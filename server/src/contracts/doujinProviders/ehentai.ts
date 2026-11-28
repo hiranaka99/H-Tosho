@@ -99,6 +99,8 @@ export const ehentaiDescriptor: DoujinProviderDescriptor = {
   id: "ehentai",
   name: "E-Hentai",
   color: "#00a1d6",
+  // E-Hentai search has no ordering parameter.
+  sorts: [{ value: "default", label: "Newest" }],
   parseGalleryReference(input, options = {}) {
     const value = referenceText(input);
     if (!value) return null;

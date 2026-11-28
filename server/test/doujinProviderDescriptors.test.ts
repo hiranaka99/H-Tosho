@@ -12,9 +12,16 @@ import { fileURLToPath } from "node:url";
 import {
   DOUJIN_PROVIDER_DESCRIPTORS,
   galleryReferencesInText,
+  offeredSort,
   parseGalleryReference,
+  type DoujinSort,
 } from "../src/contracts/doujinProviders/index.js";
 import type { DoujinSource } from "../src/contracts/doujin.js";
+import {
+  hitomiNozomiPath,
+  parseHitomiSearch,
+} from "../src/downloader/hitomiSearch.js";
+import { nhentaiSearchOrder } from "../src/downloader/nhentai.js";
 
 interface Fixtures {
   name: string;
@@ -283,5 +290,100 @@ for (const descriptor of descriptors) {
     }
     for (const input of fixtures.rejected)
       assert.equal(parseGalleryReference(input), null, input);
+  });
+}
+
+interface SortFixtures {
+  /** Advertised sorts in menu order: value, menu label, and the ordering the
+   *  provider asks its site for. */
+  sorts: Array<[value: DoujinSort, label: string, ordering: string]>;
+  /** The site ordering the provider requests for a sort. */
+  ordering(sort: DoujinSort): string;
+}
+
+const SORT_FIXTURES: Record<DoujinSource, SortFixtures> = {
+  hitomi: {
+    sorts: [
+      ["default", "Newest", "/n/index-all.nozomi desc"],
+      ["date-published", "Date published", "/n/date/published-all.nozomi desc"],
+      ["random", "Random", "/n/index-all.nozomi random"],
+      ["popular-today", "Popular — today", "/n/popular/today-all.nozomi desc"],
+      [
+        "popular-week",
+        "Popular — this week",
+        "/n/popular/week-all.nozomi desc",
+      ],
+      [
+        "popular-month",
+        "Popular — this month",
+        "/n/popular/month-all.nozomi desc",
+      ],
+      [
+        "popular-year",
+        "Popular — this year",
+        "/n/popular/year-all.nozomi desc",
+      ],
+    ],
+    ordering(sort) {
+      const { state } = parseHitomiSearch("", sort);
+      return `${hitomiNozomiPath(state)} ${state.direction}`;
+    },
+  },
+  nhentai: {
+    sorts: [
+      ["default", "Newest", "date"],
+      ["popular", "Popular — all time", "popular"],
+      ["popular-week", "Popular — this week", "popular-week"],
+      ["popular-today", "Popular — today", "popular-today"],
+      ["popular-month", "Popular — this month", "popular-month"],
+    ],
+    ordering: nhentaiSearchOrder,
+  },
+  ehentai: {
+    // E-Hentai search has no ordering parameter: results keep the site's order.
+    sorts: [["default", "Newest", "site order"]],
+    ordering: () => "site order",
+  },
+};
+
+for (const descriptor of descriptors) {
+  const fixtures = SORT_FIXTURES[descriptor.id];
+
+  test(`${descriptor.id}: advertises its sorts with their labels`, () => {
+    assert.deepEqual(
+      descriptor.sorts.map(({ value, label }) => [value, label]),
+      fixtures.sorts.map(([value, label]) => [value, label])
+    );
+  });
+
+  test(`${descriptor.id}: handles every advertised sort with its own ordering`, () => {
+    for (const [value, , ordering] of fixtures.sorts)
+      assert.equal(fixtures.ordering(value), ordering, value);
+    const orderings = descriptor.sorts.map(({ value }) =>
+      fixtures.ordering(value)
+    );
+    assert.equal(
+      new Set(orderings).size,
+      orderings.length,
+      "no advertised sort silently falls back to another ordering"
+    );
+  });
+
+  test(`${descriptor.id}: a sort it does not advertise falls back to the default`, () => {
+    for (const { value } of descriptor.sorts)
+      assert.equal(offeredSort(descriptor.id, value), value);
+    const advertised = new Set<unknown>(descriptor.sorts.map((s) => s.value));
+    for (const stale of [
+      "popular",
+      "popular-month",
+      "popular-year",
+      "random",
+      "bogus",
+      "",
+      undefined,
+      null,
+      42,
+    ].filter((value) => !advertised.has(value)))
+      assert.equal(offeredSort(descriptor.id, stale), "default", String(stale));
   });
 }

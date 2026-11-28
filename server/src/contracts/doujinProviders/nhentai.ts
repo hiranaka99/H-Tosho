@@ -17,6 +17,14 @@ export const nhentaiDescriptor: DoujinProviderDescriptor = {
   id: "nhentai",
   name: "nHentai",
   color: "#e91e63",
+  // nhentai.net's own sort controls.
+  sorts: [
+    { value: "default", label: "Newest" },
+    { value: "popular", label: "Popular — all time" },
+    { value: "popular-week", label: "Popular — this week" },
+    { value: "popular-today", label: "Popular — today" },
+    { value: "popular-month", label: "Popular — this month" },
+  ],
   parseGalleryReference(input, options = {}) {
     const value = referenceText(input);
     if (!value) return null;

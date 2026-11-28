@@ -11,43 +11,23 @@ import type {
   SearchChunk,
   SearchCursor,
 } from "../contracts/doujin.js";
+import type { DoujinSort } from "../contracts/doujinProviders/index.js";
 
 /**
  * Optional result ordering for a source search. nHentai mirrors nhentai.net's
- * `sort=popular[-week|-today]`; Hitomi mirrors hitomi.la's
- * `orderby:popular orderbykey:<period>` (today/week/year), resolved
- * server-side against the popularity index and never appended to the user's
- * query text. Each provider ignores values it does not support.
+ * `sort=popular[-week|-today|-month]`; Hitomi mirrors hitomi.la's
+ * `orderby:popular orderbykey:<period>`, resolved server-side against the
+ * popularity index and never appended to the user's query text. Each Doujin
+ * Provider's descriptor lists the sorts it offers; providers ignore others.
  */
-export type DoujinSort =
-  | "default"
-  | "popular"
-  | "popular-week"
-  | "popular-today"
-  | "popular-month"
-  | "popular-year"
-  | "date-published"
-  | "random";
-
-export const DOUJIN_SORTS: DoujinSort[] = [
-  "default",
-  "popular",
-  "popular-week",
-  "popular-today",
-  "popular-month",
-  "popular-year",
-  "date-published",
-  "random",
-];
+export type { DoujinSort };
 
 /**
- * Verified provider capabilities advertised to the UI. `sorts` lists only the
- * ordering options the provider actually honors (never a superset borrowed
- * from another catalog); `paging` says which HTTP paging shape the source's
- * search route supports.
+ * Runtime facts advertised to the UI that are not descriptor facts: `paging`
+ * says which HTTP paging shape the source's search route supports. Sorts live
+ * on the descriptor.
  */
 export interface DoujinProviderMeta {
-  sorts: DoujinSort[];
   paging: "offset" | "cursor";
 }
 

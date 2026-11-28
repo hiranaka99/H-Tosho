@@ -16,7 +16,7 @@ import {
   UnifiedSessionError,
 } from "../../services/unifiedSearch.js";
 import { rewriteDoujinCover, rewriteDoujinPages } from "../media.js";
-import { DOUJIN_SORTS, type DoujinSort } from "../../downloader/types.js";
+import { offeredSort } from "../../contracts/doujinProviders/index.js";
 import type {
   DoujinSource,
   UnifiedSearchStreamEvent,
@@ -39,7 +39,7 @@ api.post("/doujin/search", async (c) => {
   const body = await c.req.json<{
     source: string;
     query: string;
-    sort?: DoujinSort;
+    sort?: unknown;
     offset?: number;
     limit?: number;
   } | null>();
@@ -54,10 +54,9 @@ api.post("/doujin/search", async (c) => {
   const provider = getDoujinProvider(body.source);
   if (!provider)
     return c.json({ error: `Unknown source: ${body.source}` }, 400);
-  // Each provider supports its own subset of ordering options.
-  // Unknown values fall back to the default ordering.
-  const sort: DoujinSort =
-    body.sort && DOUJIN_SORTS.includes(body.sort) ? body.sort : "default";
+  // Each Doujin Provider offers the sorts its descriptor lists. Anything
+  // else (a stale saved search, an unknown value) uses the default ordering.
+  const sort = offeredSort(provider.id, body.sort);
   const paged = body.offset !== undefined || body.limit !== undefined;
   if (
     paged &&

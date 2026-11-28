@@ -7,10 +7,16 @@ import type { DoujinSource } from "../doujin.js";
 import { ehentaiDescriptor } from "./ehentai.js";
 import { hitomiDescriptor } from "./hitomi.js";
 import { nhentaiDescriptor } from "./nhentai.js";
-import type { DoujinProviderDescriptor, GalleryReference } from "./types.js";
+import type {
+  DoujinProviderDescriptor,
+  DoujinSort,
+  GalleryReference,
+} from "./types.js";
 
 export type {
   DoujinProviderDescriptor,
+  DoujinSort,
+  DoujinSortOption,
   GalleryReference,
   GalleryReferenceOptions,
 } from "./types.js";
@@ -57,5 +63,17 @@ export function galleryReferencesInText(
   if (!text) return [];
   return [...text.matchAll(/https?:\/\/[^\s<>"',;]+/gi)].flatMap(
     ([value]) => parseGalleryReference(value) ?? []
+  );
+}
+
+/**
+ * The sort to use for a requested value: the value itself when the Doujin
+ * Provider advertises it, otherwise `default`. Saved searches, stale sessions
+ * and unknown request values therefore fall back without an error.
+ */
+export function offeredSort(source: DoujinSource, value: unknown): DoujinSort {
+  return (
+    doujinProviderDescriptors[source].sorts.find((sort) => sort.value === value)
+      ?.value ?? "default"
   );
 }
