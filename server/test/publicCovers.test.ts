@@ -327,6 +327,39 @@ test("Following returns proxied covers on watches, the feed and recently added, 
   assert.deepEqual(new Set(stored), raw);
 });
 
+test("the watch list returns proxied E-Hentai and ExHentai covers for an E-Hentai watch", async () => {
+  const { addWatchedSearch, checkWatchedSearches } =
+    await import("../src/services/watchedSearches.js");
+  const EXHENTAI_COVER =
+    "https://s.exhentai.org/t/ab/cd/abcdef0123-1-jpg_250.jpg";
+  const watch = addWatchedSearch("ehentai", 'artist:"cover artist$"');
+  const search = doujinProviders.ehentai.search;
+  try {
+    doujinProviders.ehentai.search = async () => [];
+    await checkWatchedSearches(() => {}, undefined, undefined, {
+      watchIds: [watch.id],
+    });
+    doujinProviders.ehentai.search = async () => [
+      gallery("ehentai", "401-0123456789", EHENTAI_COVER),
+      gallery("ehentai", "402-0123456789", EXHENTAI_COVER),
+      gallery("ehentai", "403-0123456789", EHENTAI_OTHER_COVER),
+    ];
+    await checkWatchedSearches(() => {}, undefined, undefined, {
+      watchIds: [watch.id],
+    });
+  } finally {
+    doujinProviders.ehentai.search = search;
+  }
+  const watches = (await (
+    await api.request("/watched-searches")
+  ).json()) as (WatchFinds & { id: number })[];
+  assert.deepEqual(watchCovers(watches.find((w) => w.id === watch.id)!), [
+    proxied(EHENTAI_COVER),
+    proxied(EXHENTAI_COVER),
+    EHENTAI_OTHER_COVER,
+  ]);
+});
+
 test("recommendations return proxied covers, while the stored set stays raw", async () => {
   const { getDb, schema } = await import("../src/db/index.js");
   const { eq } = await import("drizzle-orm");

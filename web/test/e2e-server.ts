@@ -328,6 +328,76 @@ app.delete("/api/__test/discord/:project", (c) => {
   deliveryModes.delete(project);
   return c.json({ ok: true });
 });
+// One Following find per Doujin Provider, each with its own gallery link (the
+// E-Hentai one on ExHentai), for the find-link download scenario. Rows only;
+// no check runs, so no provider is called.
+const findLinkQuery = (project: string) => `artist:e2e-find-links-${project}`;
+const FIND_LINK_GALLERIES = (project: string) => {
+  const n = project === "desktop" ? 1 : 2;
+  return [
+    {
+      source: "hitomi" as const,
+      galleryId: `e2e-find-links-${project}`,
+      url: `https://hitomi.la/doujinshi/e2e-find-links-${project}.html`,
+    },
+    {
+      source: "nhentai" as const,
+      galleryId: `90000${n}`,
+      url: `https://nhentai.net/g/90000${n}/`,
+    },
+    {
+      source: "ehentai" as const,
+      galleryId: `910000${n}-abcdef012${n}`,
+      url: `https://exhentai.org/g/910000${n}/abcdef012${n}/`,
+    },
+  ];
+};
+const clearFindLinks = (project: string) => {
+  const query = findLinkQuery(project);
+  db.transaction((tx) => {
+    tx.delete(schema.watchedSearchNew)
+      .where(eq(schema.watchedSearchNew.query, query))
+      .run();
+    tx.delete(schema.watchedSearches)
+      .where(eq(schema.watchedSearches.query, query))
+      .run();
+  });
+};
+app.post("/api/__test/find-links/:project", (c) => {
+  const project = c.req.param("project");
+  if (project !== "desktop" && project !== "mobile")
+    return c.json({ error: "Unknown fixture" }, 400);
+  clearFindLinks(project);
+  const query = findLinkQuery(project);
+  const finds = FIND_LINK_GALLERIES(project).map((gallery) => {
+    const watch = addWatchedSearch(gallery.source, query);
+    const title = `Find link ${gallery.source} ${project}`;
+    db.insert(schema.watchedSearchNew)
+      .values({
+        searchId: watch.id,
+        source: gallery.source,
+        query,
+        watchLabel: query,
+        galleryId: gallery.galleryId,
+        title,
+        url: gallery.url,
+        artistsJson: JSON.stringify(["Find Link Artist"]),
+        language: "English",
+        pageCount: 20,
+        foundAt: new Date().toISOString(),
+      })
+      .run();
+    return { ...gallery, title };
+  });
+  return c.json(finds);
+});
+app.delete("/api/__test/find-links/:project", (c) => {
+  const project = c.req.param("project");
+  if (project !== "desktop" && project !== "mobile")
+    return c.json({ error: "Unknown fixture" }, 400);
+  clearFindLinks(project);
+  return c.json({ ok: true });
+});
 // Fixture GET routes must precede the application's terminal SPA fallback.
 app.route("/", createApp({ webDist }));
 const response = await app.request("/api/auth/setup", {
