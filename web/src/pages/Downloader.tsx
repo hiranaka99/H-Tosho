@@ -35,7 +35,10 @@ import {
   type DoujinSearchResult,
   type UnifiedSearchEntry,
 } from "../lib/api";
-import type { WatchedSearch } from "../../../server/src/contracts/following";
+import {
+  normalizeWatchQuery,
+  type WatchedSearch,
+} from "../../../server/src/contracts/following";
 import { cn } from "../lib/utils";
 import { downloadErrorHelp } from "../lib/downloadErrors";
 import { toast } from "../lib/toast";
@@ -188,10 +191,14 @@ const entryKeys = (entry: UnifiedSearchEntry) => [
   `${entry.primary.source}:${entry.primary.galleryId}`,
   ...entry.variants.map((v) => `${v.source}:${v.galleryId}`),
 ];
+// The server saves a watch's query normalized (an E-Hentai query always names
+// its language), so a target is compared in that saved form.
 const sameWatch = (
   watch: WatchedSearch,
   target: { source: DoujinSource; query: string }
-) => watch.source === target.source && watch.query === target.query;
+) =>
+  watch.source === target.source &&
+  watch.query === normalizeWatchQuery(target.source, target.query);
 
 const NativeSearchCard = React.memo(function NativeSearchCard({
   query,

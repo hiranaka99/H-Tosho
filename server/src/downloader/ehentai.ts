@@ -31,6 +31,8 @@ import {
   parseEhentaiGalleryId,
   parseEhentaiGalleryUrl,
   ehentaiGalleryUrl,
+  ehentaiLanguageTerms,
+  EHENTAI_DEFAULT_LANGUAGE,
 } from "../contracts/doujinProviders/ehentai.js";
 import type { EhentaiSessionInput } from "../contracts/ehentai.js";
 import {
@@ -183,10 +185,9 @@ function compileSearch(
       : "";
   // Preserve explicit native language searches; normal searches default to
   // English. E-Hentai has no f_lang parameter.
-  const languageTerms = (base.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []).filter(
-    (term) => /^(?:~)?(?:weak:)?(?:language|lang|l):/i.test(term)
-  );
-  const language = languageName || (languageTerms.length ? "all" : "english");
+  const languageTerms = ehentaiLanguageTerms(base);
+  const language =
+    languageName || (languageTerms.length ? "all" : EHENTAI_DEFAULT_LANGUAGE);
   if (!EHENTAI_LANGUAGES.has(language))
     throw new EhentaiUpstreamError(
       "This E-Hentai search language is not supported.",

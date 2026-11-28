@@ -1,7 +1,11 @@
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import type { CommonSearchQuery, DoujinSource } from "../contracts/doujin.js";
-import type { SuggestedFollow, WatchedSearch } from "../contracts/following.js";
+import {
+  normalizeWatchQuery,
+  type SuggestedFollow,
+  type WatchedSearch,
+} from "../contracts/following.js";
 import {
   compileEhentai,
   compileHitomi,
@@ -79,7 +83,7 @@ export function followedArtists(queries: readonly string[]): Set<string> {
   return out;
 }
 
-/** The watch query for one artist, in the source's own syntax. */
+/** The watch query for one artist, in the source's own syntax, as it is saved. */
 export function artistWatchQuery(source: DoujinSource, artist: string): string {
   const query: CommonSearchQuery = {
     raw: `artist:"${artist}"`,
@@ -88,13 +92,15 @@ export function artistWatchQuery(source: DoujinSource, artist: string): string {
     filters: [{ namespace: "artist", value: artist }],
     exclusions: [],
   };
-  return (
-    source === "hitomi"
+  return normalizeWatchQuery(
+    source,
+    (source === "hitomi"
       ? compileHitomi(query)
       : source === "nhentai"
         ? compileNhentai(query)
         : compileEhentai(query)
-  ).query;
+    ).query
+  );
 }
 
 export function listSuggestedFollows(): SuggestedFollow[] {
