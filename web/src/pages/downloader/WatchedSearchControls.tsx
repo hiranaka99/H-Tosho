@@ -51,6 +51,7 @@ import {
 } from "./FollowingOrganization";
 import { DATE_TIME_FMT, TIME_SHORT_FMT } from "./FollowingCheckStatus";
 import { SOURCE_LABELS } from "./state";
+import { WatchableSourceOptions } from "./WatchableSourceOptions";
 import { WATCHABLE_DOUJIN_SOURCES } from "../../../../server/src/contracts/doujinProviders/index";
 
 export {
@@ -144,11 +145,7 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
             disabled={adding}
             className="h-11 sm:w-32 sm:shrink-0"
           >
-            {WATCHABLE_DOUJIN_SOURCES.map((id) => (
-              <option key={id} value={id}>
-                {SOURCE_LABELS[id]}
-              </option>
-            ))}
+            <WatchableSourceOptions />
           </Select>
         </label>
         <div className="flex min-w-0 flex-col gap-1">

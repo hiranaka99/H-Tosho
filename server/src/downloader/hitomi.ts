@@ -18,6 +18,7 @@ import type {
   DoujinSuggestion,
   DoujinSort,
 } from "./types.js";
+import { descriptorIdentity } from "./types.js";
 
 /**
  * Hitomi.la provider.
@@ -1358,9 +1359,7 @@ async function hydrateSearchIds(
 }
 
 export const hitomiProvider: DoujinProvider = {
-  id: hitomiDescriptor.id,
-  name: hitomiDescriptor.name,
-  color: hitomiDescriptor.color,
+  ...descriptorIdentity(hitomiDescriptor),
   meta: { paging: "offset" },
 
   async search(

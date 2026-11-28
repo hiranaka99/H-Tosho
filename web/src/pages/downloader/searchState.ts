@@ -20,8 +20,8 @@ export function gallerySearchReducer(
       return { ...state, query: action.query };
     case "commit":
       return { ...state, searchKey: action.query.trim() || null };
-    // A sort the provider does not offer (a stale session, a source switch)
-    // falls back to its default order.
+    // A sort the Doujin Provider does not offer (a stale session, a source
+    // switch) falls back to its default order.
     case "sort":
       return { ...state, sort: offeredSort(state.source, action.sort) };
     case "replace": {

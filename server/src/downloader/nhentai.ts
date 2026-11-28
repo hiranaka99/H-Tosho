@@ -13,6 +13,7 @@ import {
   nhentaiSearchQuery,
 } from "./nhentaiSearch.js";
 import {
+  descriptorIdentity,
   type DoujinGallery,
   type DoujinProvider,
   type DoujinSearchResult,
@@ -1054,9 +1055,7 @@ async function mapSearchRows(
 }
 
 export const nhentaiProvider: DoujinProvider = {
-  id: nhentaiDescriptor.id,
-  name: nhentaiDescriptor.name,
-  color: nhentaiDescriptor.color,
+  ...descriptorIdentity(nhentaiDescriptor),
   meta: { paging: "offset" },
 
   async search(
@@ -1239,9 +1238,7 @@ export const nhentaiProvider: DoujinProvider = {
   },
 
   async getGallery(idOrUrl: string): Promise<DoujinGallery> {
-    const id = nhentaiDescriptor.parseGalleryReference(idOrUrl, {
-      bareId: true,
-    })?.galleryId;
+    const id = directGalleryId(idOrUrl);
     if (!id)
       throw new Error("Could not parse an nHentai gallery ID from the input.");
 

@@ -7,6 +7,7 @@ import type { DoujinSource } from "../doujin.js";
 import { ehentaiDescriptor } from "./ehentai.js";
 import { hitomiDescriptor } from "./hitomi.js";
 import { nhentaiDescriptor } from "./nhentai.js";
+import { webUrl } from "./reference.js";
 import type {
   DoujinProviderDescriptor,
   DoujinSort,
@@ -82,13 +83,8 @@ export function coverNeedsProxy(
   source: DoujinSource,
   coverUrl: string
 ): boolean {
-  let url: URL;
-  try {
-    url = new URL(coverUrl);
-  } catch {
-    return false;
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return false;
+  const url = webUrl(coverUrl);
+  if (!url) return false;
   const hosts = doujinProviderDescriptors[source].proxiedCoverHosts;
   return hosts === "all" || hosts.includes(url.hostname.toLowerCase());
 }
