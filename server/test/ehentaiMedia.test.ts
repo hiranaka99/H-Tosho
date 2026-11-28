@@ -16,7 +16,8 @@ const { getDownloaderSettings, setDownloaderSettings } =
 const { saveEhentaiAccount } =
   await import("../src/services/ehentaiAccount.js");
 const { resetEhentaiGate } = await import("../src/downloader/ehentaiGate.js");
-const { mediaRouter, mediaProxyUrl } = await import("../src/routes/media.js");
+const { mediaRouter } = await import("../src/routes/media.js");
+const { mediaProxyUrl } = await import("../src/downloader/publicCovers.js");
 const { resolvePageCandidates } = await import("../src/downloader/requests.js");
 const { downloadPages } = await import("../src/downloader/transfer.js");
 const { ehentaiProvider } = await import("../src/downloader/ehentai.js");

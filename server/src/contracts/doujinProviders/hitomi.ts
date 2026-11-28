@@ -22,6 +22,7 @@ export const hitomiDescriptor: DoujinProviderDescriptor = {
   id: "hitomi",
   name: "Hitomi.la",
   color: "#ff5722",
+  proxiedCoverHosts: "all",
   parseGalleryReference(input, options = {}) {
     const value = referenceText(input);
     if (!value) return null;

@@ -221,6 +221,18 @@ behaviour is documented in the [README](../README.md) and the
   `services/ehentaiAccount.ts` stores account cookies encrypted (AES-256-GCM)
   with revision tracking; `downloader/ehentaiGate.ts` bounds E-Hentai request
   volume.
+- Public covers: gallery covers stay raw CDN URLs everywhere inside the server
+  (provider results, the All sources page cache, watch finds, recommendation
+  sets, stored rows). They are made public only on the way out:
+  `downloader/publicCovers.ts` (`publicCover`, with `publicUnifiedCovers` and
+  `publicWatchCovers` for nested shapes) wraps a cover in the same-origin
+  `/media` proxy when the descriptor's `proxiedCoverHosts` says its CDN needs
+  it (`coverNeedsProxy`), and every route that returns galleries applies it.
+  New gallery routes must do the same. The media route (`routes/media.ts`)
+  keeps the proxy's own host allowlist and Referer rules. Dependencies point
+  one way: no service, downloader or other inner module imports a route
+  module; only `app.ts` and `index.ts` wire routes in, and
+  `test/publicCovers.test.ts` checks this.
 - E-Hentai gallery resolution follows only the same gallery's numbered
   thumbnail continuations and requires a complete, contiguous image list.
   Preview resolution selects the primary viewer image (`#img`); H@H ports are

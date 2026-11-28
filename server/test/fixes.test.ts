@@ -35,7 +35,8 @@ const {
   setWatchedSearchIntervalMinutes,
 } = await import("../src/services/settings.js");
 const { anilistProvider } = await import("../src/providers/anilist.js");
-const { mediaRouter, mediaProxyUrl } = await import("../src/routes/media.js");
+const { mediaRouter } = await import("../src/routes/media.js");
+const { mediaProxyUrl } = await import("../src/downloader/publicCovers.js");
 const { mapLimit } = await import("../src/lib/http.js");
 const { addWatchedSearch, checkWatchedSearches } =
   await import("../src/services/watchedSearches.js");

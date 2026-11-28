@@ -44,6 +44,13 @@ export interface DoujinProviderDescriptor {
   /** Brand colour used for badges and source chips. */
   readonly color: string;
   /**
+   * Cover hosts the browser can't load directly (their CDNs need a Referer it
+   * can't send), so the server's media proxy must serve them: `"all"` for
+   * every http(s) cover, or the exact hostnames. Covers stay raw inside the
+   * server; they are made public only on the way out (see `coverNeedsProxy`).
+   */
+  readonly proxiedCoverHosts: "all" | readonly string[];
+  /**
    * Recognise a reference to one of this Doujin Provider's galleries.
    * Returns null for non-gallery URLs, other sites' links, and (unless
    * `bareId` is set) bare IDs.

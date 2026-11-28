@@ -17,6 +17,7 @@ export const nhentaiDescriptor: DoujinProviderDescriptor = {
   id: "nhentai",
   name: "nHentai",
   color: "#e91e63",
+  proxiedCoverHosts: [],
   parseGalleryReference(input, options = {}) {
     const value = referenceText(input);
     if (!value) return null;
