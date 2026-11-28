@@ -10,6 +10,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  coverNeedsProxy,
   DOUJIN_PROVIDER_DESCRIPTORS,
   galleryReferencesInText,
   offeredSort,
@@ -32,6 +33,8 @@ interface Fixtures {
   bareIds: Array<[input: string, key: string]>;
   /** Links on this Doujin Provider's site that do not name a gallery. */
   rejected: string[];
+  /** Cover URLs, split by whether the browser must load them via the proxy. */
+  covers: { proxied: string[]; untouched: string[] };
 }
 
 const FIXTURES: Record<DoujinSource, Fixtures> = {
@@ -74,6 +77,15 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
       "reader 101",
       "",
     ],
+    // Every Hitomi cover needs the proxy: its CDN requires a Referer.
+    covers: {
+      proxied: [
+        "https://a1.gold-usergeneratedcontent.net/webpbigtn/1/23/abc.webp",
+        "https://tn.gold-usergeneratedcontent.net/avifbigtn/abc.avif",
+        "http://tn.hitomi.la/bigtn/abc.jpg",
+      ],
+      untouched: ["/media?u=aHR0cHM6Ly9leGFtcGxlLnRlc3Q", "not a url", ""],
+    },
   },
   nhentai: {
     name: "nHentai",
@@ -104,6 +116,15 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
       "https://example.test/g/177013/",
       "177013abc",
     ],
+    // nHentai covers load directly from its CDN.
+    covers: {
+      proxied: [],
+      untouched: [
+        "https://t3.nhentai.net/galleries/987654/cover.jpg",
+        "https://i.nhentai.net/galleries/987654/1.jpg",
+        "",
+      ],
+    },
   },
   ehentai: {
     name: "E-Hentai",
@@ -171,6 +192,24 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
       "99999999999-abcdef012345",
       "4644932-abcdef012345extra",
     ],
+    // Only the hotlink-protected thumbnail hosts need the proxy.
+    covers: {
+      proxied: [
+        "https://ehgt.org/w/01/234/56789-abcdef.webp",
+        "https://EHGT.org/t/ab/cd/abcd-1.jpg",
+        "https://t1.e-hentai.org/t/ab/cd/abcd-1.jpg",
+        "https://t2.e-hentai.org/t/ab/cd/abcd-1.jpg",
+        "https://t3.e-hentai.org/t/ab/cd/abcd-1.jpg",
+        "https://ehgt.e-hentai.org/t/ab/cd/abcd-1.jpg",
+      ],
+      untouched: [
+        "https://example.com/x.jpg",
+        "https://s.exhentai.org/t/ab/cd/abcd-1.jpg",
+        "https://ehgt.org.evil.test/x.jpg",
+        "not a url",
+        "",
+      ],
+    },
   },
 };
 
@@ -290,6 +329,13 @@ for (const descriptor of descriptors) {
     }
     for (const input of fixtures.rejected)
       assert.equal(parseGalleryReference(input), null, input);
+  });
+
+  test(`${descriptor.id}: cover hosts are proxied or left alone exactly as declared`, () => {
+    for (const url of fixtures.covers.proxied)
+      assert.equal(coverNeedsProxy(descriptor.id, url), true, url);
+    for (const url of fixtures.covers.untouched)
+      assert.equal(coverNeedsProxy(descriptor.id, url), false, url);
   });
 }
 

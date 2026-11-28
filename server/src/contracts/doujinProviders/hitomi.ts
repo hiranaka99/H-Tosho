@@ -33,6 +33,7 @@ export const hitomiDescriptor: DoujinProviderDescriptor = {
     { value: "popular-month", label: "Popular — this month" },
     { value: "popular-year", label: "Popular — this year" },
   ],
+  proxiedCoverHosts: "all",
   parseGalleryReference(input, options = {}) {
     const value = referenceText(input);
     if (!value) return null;

@@ -25,6 +25,7 @@ export const nhentaiDescriptor: DoujinProviderDescriptor = {
     { value: "popular-today", label: "Popular — today" },
     { value: "popular-month", label: "Popular — this month" },
   ],
+  proxiedCoverHosts: [],
   parseGalleryReference(input, options = {}) {
     const value = referenceText(input);
     if (!value) return null;

@@ -6,6 +6,8 @@ import { DATA_DIR } from "../db/index.js";
 import { mapLimit } from "../lib/http.js";
 import { refreshHitomiImageUrl } from "../downloader/hitomi.js";
 import { detectImageFormat } from "../downloader/ehentaiClient.js";
+import { mediaProxyUrl } from "../downloader/publicCovers.js";
+import { EHENTAI_COVER_HOSTS } from "../contracts/doujinProviders/ehentai.js";
 import {
   ehentaiPreviewBytes,
   isEhentaiViewerUrl,
@@ -68,13 +70,7 @@ let diskEvictRunning: Promise<void> | null = null;
 const ALLOWED_HOSTS = ["uploads.mangadex.org", "gold-usergeneratedcontent.net"];
 const NHENTAI_CDN_HOST = /^[it]\d+\.nhentai\.net$/i;
 /** E-Hentai cover CDN hosts (hotlink-protected: they need a family Referer). */
-const EH_COVER_HOSTS = new Set([
-  "ehgt.org",
-  "t1.e-hentai.org",
-  "t2.e-hentai.org",
-  "t3.e-hentai.org",
-  "ehgt.e-hentai.org",
-]);
+const EH_COVER_HOSTS = new Set(EHENTAI_COVER_HOSTS);
 
 function isEhentaiCoverHost(hostname: string): boolean {
   return EH_COVER_HOSTS.has(hostname.toLowerCase());
@@ -681,39 +677,6 @@ export function mediaRouter(): Hono {
     return c.body(bytes, 200, { "Content-Type": type, ...headers });
   });
 
-  return r;
-}
-
-/** Wrap an absolute image URL in a same-origin `/media` proxy URL (base64url-encoded). */
-export function mediaProxyUrl(url: string): string {
-  const b64 = Buffer.from(url, "utf8").toString("base64url");
-  return `/media?u=${b64}`;
-}
-
-/** Rewrite hitomi/E-Hentai cover URLs to route through the proxy (other
- *  sources are untouched). */
-export function rewriteDoujinCover<
-  T extends { source?: string; coverUrl?: string | null },
->(r: T): T {
-  if (
-    r.source === "hitomi" &&
-    typeof r.coverUrl === "string" &&
-    r.coverUrl.startsWith("http")
-  ) {
-    return { ...r, coverUrl: mediaProxyUrl(r.coverUrl) };
-  }
-  if (
-    r.source === "ehentai" &&
-    typeof r.coverUrl === "string" &&
-    r.coverUrl.startsWith("http")
-  ) {
-    try {
-      if (isEhentaiCoverHost(new URL(r.coverUrl).hostname))
-        return { ...r, coverUrl: mediaProxyUrl(r.coverUrl) };
-    } catch {
-      /* unparseable cover: leave as-is */
-    }
-  }
   return r;
 }
 

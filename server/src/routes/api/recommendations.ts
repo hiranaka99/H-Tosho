@@ -1,6 +1,6 @@
 import { rememberDuplicateLibraryRoots } from "../../services/galleryDuplicates.js";
 import { Hono } from "hono";
-import { rewriteDoujinCover } from "../media.js";
+import { publicCover } from "../../downloader/publicCovers.js";
 import {
   getRecommendations,
   dismissAndReplace,
@@ -20,9 +20,7 @@ export const api = new Hono();
 api.get("/recommendations", async (c) => {
   try {
     const set = await getRecommendations();
-    // Hitomi covers need the /media proxy (their CDN requires a Referer the browser can't send).
-
-    return c.json({ ...set, items: set.items.map(rewriteDoujinCover) });
+    return c.json({ ...set, items: set.items.map(publicCover) });
   } catch (e) {
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 502);
   }
@@ -32,7 +30,7 @@ api.get("/recommendations", async (c) => {
 api.post("/recommendations/refresh", async (c) => {
   try {
     const set = await refreshRecommendations();
-    return c.json({ ...set, items: set.items.map(rewriteDoujinCover) });
+    return c.json({ ...set, items: set.items.map(publicCover) });
   } catch (e) {
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 502);
   }
@@ -53,7 +51,7 @@ api.post("/recommendations/dismiss", async (c) => {
     );
   }
   const set = await dismissAndReplace(source, galleryId);
-  return c.json({ ...set, items: set.items.map(rewriteDoujinCover) });
+  return c.json({ ...set, items: set.items.map(publicCover) });
 });
 
 api.post("/recommendations/undo-dismiss", async (c) => {
@@ -69,7 +67,7 @@ api.post("/recommendations/undo-dismiss", async (c) => {
       400
     );
   const set = await undoDismiss(source, galleryId);
-  return c.json({ ...set, items: set.items.map(rewriteDoujinCover) });
+  return c.json({ ...set, items: set.items.map(publicCover) });
 });
 
 /** Which Kavita libraries feed the recommendation profile. */
@@ -125,7 +123,7 @@ api.post("/recommendations/feedback", async (c) => {
       ...result,
       recommendations: {
         ...result.recommendations,
-        items: result.recommendations.items.map(rewriteDoujinCover),
+        items: result.recommendations.items.map(publicCover),
       },
     });
   } catch (error) {
