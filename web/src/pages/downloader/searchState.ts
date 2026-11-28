@@ -1,4 +1,5 @@
 import type { DoujinSource, DoujinSort } from "../../lib/api";
+import { offeredSort } from "../../../../server/src/contracts/doujinProviders/index";
 export interface GallerySearchState {
   source: DoujinSource;
   query: string;
@@ -19,9 +20,15 @@ export function gallerySearchReducer(
       return { ...state, query: action.query };
     case "commit":
       return { ...state, searchKey: action.query.trim() || null };
+    // A sort the provider does not offer (a stale session, a source switch)
+    // falls back to its default order.
     case "sort":
-      return { ...state, sort: action.sort };
-    case "replace":
-      return action.state;
+      return { ...state, sort: offeredSort(state.source, action.sort) };
+    case "replace": {
+      const sort = offeredSort(action.state.source, action.state.sort);
+      return sort === action.state.sort
+        ? action.state
+        : { ...action.state, sort };
+    }
   }
 }

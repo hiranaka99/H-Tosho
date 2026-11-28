@@ -1361,18 +1361,7 @@ export const hitomiProvider: DoujinProvider = {
   id: hitomiDescriptor.id,
   name: hitomiDescriptor.name,
   color: hitomiDescriptor.color,
-  meta: {
-    sorts: [
-      "default",
-      "popular",
-      "popular-today",
-      "popular-week",
-      "popular-year",
-      "date-published",
-      "random",
-    ],
-    paging: "offset",
-  },
+  meta: { paging: "offset" },
 
   async search(
     query: string,

@@ -111,6 +111,8 @@ export const ehentaiDescriptor: DoujinProviderDescriptor = {
   id: "ehentai",
   name: "E-Hentai",
   color: "#00a1d6",
+  // E-Hentai search has no ordering parameter.
+  sorts: [{ value: "default", label: "Newest" }],
   // Watching E-Hentai is a separate spec; existing E-Hentai watches keep
   // running, but no new ones are created.
   capabilities: { watch: false, recommend: false },

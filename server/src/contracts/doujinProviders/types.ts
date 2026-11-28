@@ -38,6 +38,27 @@ export interface GalleryReferenceOptions {
 }
 
 /**
+ * Every result ordering any Doujin Provider offers. A provider advertises its
+ * own subset in `sorts`; the sort field is sent separately from the query.
+ */
+export type DoujinSort =
+  | "default"
+  | "popular"
+  | "popular-week"
+  | "popular-today"
+  | "popular-month"
+  | "popular-year"
+  | "date-published"
+  | "random";
+
+/** One entry of a Doujin Provider's sort menu. */
+export interface DoujinSortOption {
+  readonly value: DoujinSort;
+  /** Menu label, e.g. "Popular — this month". */
+  readonly label: string;
+}
+
+/**
  * What a Doujin Provider supports. Callers gate on these flags instead of
  * checking Doujin Provider names, so turning a capability on starts here.
  */
@@ -55,6 +76,12 @@ export interface DoujinProviderDescriptor {
   /** Brand colour used for badges and source chips. */
   readonly color: string;
   readonly capabilities: DoujinProviderCapabilities;
+  /**
+   * The sorts this Doujin Provider honours, in menu order, starting with
+   * `default`. The single source for the server's sorts metadata and the web's
+   * sort menus; a sort that is not listed falls back to `default`.
+   */
+  readonly sorts: readonly DoujinSortOption[];
   /**
    * Cover hosts the browser can't load directly (their CDNs need a Referer it
    * can't send), so the server's media proxy must serve them: `"all"` for

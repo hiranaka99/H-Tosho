@@ -3,6 +3,10 @@ import { nhentaiProvider } from "./nhentai.js";
 import { ehentaiProvider } from "./ehentai.js";
 import type { DoujinProvider } from "./types.js";
 import {
+  doujinProviderDescriptors,
+  type DoujinSortOption,
+} from "../contracts/doujinProviders/index.js";
+import {
   isEhentaiSite,
   type DoujinSource,
   type EhentaiSite,
@@ -26,7 +30,8 @@ export function listDoujinProviders(ehentaiSite?: string): Array<{
   id: DoujinSource;
   name: string;
   color: string;
-  sorts: string[];
+  /** The descriptor's sorts, with their menu labels. */
+  sorts: readonly DoujinSortOption[];
   paging: "offset" | "cursor";
   site?: EhentaiSite;
   displayName?: string;
@@ -36,7 +41,7 @@ export function listDoujinProviders(ehentaiSite?: string): Array<{
       id: p.id,
       name: p.name,
       color: p.color,
-      sorts: p.meta.sorts,
+      sorts: doujinProviderDescriptors[p.id].sorts,
       paging: p.meta.paging,
     };
     if (p.id === "ehentai") {

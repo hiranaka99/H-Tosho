@@ -81,7 +81,7 @@ import {
 } from "../lib/searchTranslation";
 
 import {
-  FALLBACK_SOURCES,
+  SOURCE_OPTIONS,
   SOURCE_COLORS,
   SOURCE_LABELS,
   sortsFor,
@@ -144,6 +144,7 @@ const MergeDownloadDialog = React.lazy(() =>
 import { useDownloaderTransitions } from "./downloader/motion";
 import {
   canWatchDoujinSource,
+  offeredSort,
   WATCHABLE_DOUJIN_SOURCES,
 } from "../../../server/src/contracts/doujinProviders/index";
 const RESULTS_PAGE_SIZE = 25;
@@ -333,7 +334,7 @@ export function Downloader() {
     () =>
       providerList && providerList.length > 0
         ? providerList.map((p) => ({ id: p.id, label: p.name }))
-        : FALLBACK_SOURCES,
+        : SOURCE_OPTIONS,
     [providerList]
   );
   const [searchState, dispatchSearch] = React.useReducer(
@@ -348,11 +349,7 @@ export function Downloader() {
           linkedQuery !== null
             ? linkedQuery.trim() || null
             : saved?.searchKey?.trim() || null,
-        sort: sortsFor(initialSource).some(
-          (option) => option.value === saved?.sort
-        )
-          ? saved!.sort
-          : "default",
+        sort: offeredSort(initialSource, saved?.sort),
       };
     }
   );
@@ -411,9 +408,8 @@ export function Downloader() {
         source: nextSource,
         query: nextQuery,
         searchKey: trimmed || null,
-        sort: sortsFor(nextSource).some((option) => option.value === sort)
-          ? sort
-          : "default",
+        // The reducer falls back to the default if nextSource lacks this sort.
+        sort,
       },
     });
     setScope(nextSource);
@@ -1069,9 +1065,8 @@ export function Downloader() {
         source: nextSource,
         query: trimmed,
         searchKey: trimmed,
-        sort: sortsFor(nextSource).some((option) => option.value === sort)
-          ? sort
-          : "default",
+        // The reducer falls back to the default if nextSource lacks this sort.
+        sort,
       },
     });
     setScope(nextSource);
