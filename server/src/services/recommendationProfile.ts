@@ -283,6 +283,10 @@ function addWatchedSearchSignals(terms: Map<string, ProfileTerm>): void {
     .where(isNull(schema.watchedSearches.pausedAt))
     .all();
   for (const watch of watches) {
+    // Every watch's terms add weight. Only Hitomi and nHentai queries use the
+    // `namespace:value` syntax parsed below, so only they record the namespace
+    // per source. This is query syntax, not a watch gate: E-Hentai watches
+    // count with no namespace, as before.
     const source =
       watch.source === "hitomi" || watch.source === "nhentai"
         ? (watch.source as DoujinSource)
@@ -721,6 +725,9 @@ export async function backfillMissingTags(
 
   const bySource = new Map<DoujinSource, typeof missing>();
   for (const row of missing) {
+    // Only Hitomi and nHentai downloads are re-fetched. E-Hentai downloads
+    // record their tags when they finish and are not re-fetched here, which
+    // keeps backfill off E-Hentai's gated request volume. Not a capability gate.
     if (row.source !== "hitomi" && row.source !== "nhentai") continue;
     const source = row.source;
     const rows = bySource.get(source);

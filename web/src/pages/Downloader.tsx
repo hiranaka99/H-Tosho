@@ -127,6 +127,7 @@ const SuggestedFollows = React.lazy(() =>
 );
 import { useLibraryMatchReports } from "./downloader/useLibraryMatches";
 import { SearchHint } from "./downloader/SearchHint";
+import { WatchableSourceOptions } from "./downloader/WatchableSourceOptions";
 import { SearchFailure } from "./downloader/SearchFailure";
 import { GallerySkeletonGrid } from "./downloader/GallerySkeletons";
 import {
@@ -145,7 +146,6 @@ import { useDownloaderTransitions } from "./downloader/motion";
 import {
   canWatchDoujinSource,
   offeredSort,
-  WATCHABLE_DOUJIN_SOURCES,
 } from "../../../server/src/contracts/doujinProviders/index";
 const RESULTS_PAGE_SIZE = 25;
 const EMPTY_GALLERIES: DoujinSearchResult[] = [];
@@ -2019,11 +2019,7 @@ export function Downloader() {
                         }}
                       >
                         <option value="">All sources</option>
-                        {WATCHABLE_DOUJIN_SOURCES.map((id) => (
-                          <option key={id} value={id}>
-                            {SOURCE_LABELS[id]}
-                          </option>
-                        ))}
+                        <WatchableSourceOptions />
                       </Select>
                     </label>
                   )}

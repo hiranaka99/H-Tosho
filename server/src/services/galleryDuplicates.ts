@@ -6,9 +6,9 @@ import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinGallery } from "../downloader/types.js";
-import type { DoujinSource } from "../contracts/doujin.js";
+import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
 import {
-  galleryKey as doujinGalleryKey,
+  galleryKey,
   galleryReferencesInText,
   parseGalleryReference,
 } from "../contracts/doujinProviders/index.js";
@@ -44,7 +44,7 @@ onEhentaiAccountChange(() => {
 /** Canonical cache key so preflight lookups by bare galleryId and worker lookups by frozen URL share one entry. */
 function duplicateCacheKey(source: DoujinSource, idOrUrl: string): string {
   const ref = parseGalleryReference(idOrUrl, source);
-  if (!ref) return `${source}:${idOrUrl.trim()}`;
+  if (!ref) return galleryKey(source, idOrUrl.trim());
   if (source !== "ehentai") return ref.key;
   // The same E-Hentai gallery resolves differently per family site, so the
   // site a bare ID will be fetched from is part of the cache identity.
@@ -56,7 +56,7 @@ function duplicateCacheKey(source: DoujinSource, idOrUrl: string): string {
       /* default */
     }
   }
-  return `ehentai:${site}:${ref.galleryId}`;
+  return galleryKey("ehentai", `${site}:${ref.galleryId}`);
 }
 
 export async function resolveDuplicateGallery(
@@ -90,6 +90,8 @@ export async function resolveDuplicateGallery(
     throw error;
   }
 }
+
+type GalleryKeyed = { source: string; galleryId: string };
 
 export interface GalleryIdentity {
   source: string;
@@ -439,12 +441,19 @@ export function betterEditionReasons(
   ];
 }
 
+/**
+ * The key of a stored or candidate identity: the canonical gallery key for a
+ * Doujin Provider gallery, and the same `<source>:<id>` shape for local
+ * library archives (`library:<path>`).
+ */
+const identityKey = ({ source, galleryId }: GalleryKeyed) =>
+  isDoujinSource(source)
+    ? galleryKey(source, galleryId)
+    : `${source}:${galleryId}`;
 const storeKey = (identity: GalleryIdentity) =>
   identity.path
     ? `duplicate-file:${identity.path}`
-    : `duplicate-gallery:${identity.source}:${identity.galleryId}`;
-const galleryKey = (identity: { source: string; galleryId: string }) =>
-  `${identity.source}:${identity.galleryId}`;
+    : `duplicate-gallery:${identityKey(identity)}`;
 const ACTIVE_TASK_STATUSES = ["completed", "queued", "downloading", "paused"];
 
 export function recordGalleryIdentity(gallery: DoujinGallery): GalleryIdentity {
@@ -521,7 +530,7 @@ function indexEntry(
     apply(index.byTitle, title, identity);
   for (const key of identity.sourceKeys ?? [])
     apply(index.bySourceKey, key, identity);
-  apply(index.byGallery, galleryKey(identity), identity);
+  apply(index.byGallery, identityKey(identity), identity);
   apply(index.byStoreKey, storeKey(identity), identity);
   if (add) {
     index.entries.set(rowKey, entry);
@@ -689,7 +698,7 @@ export async function noteDownloadedArchive(
     .filter(Boolean);
   const keys = [
     ...new Set([
-      galleryKey({ source: gallery.source, galleryId: gallery.galleryId }),
+      identityKey({ source: gallery.source, galleryId: gallery.galleryId }),
       ...(gallery.url ? sourceKeys(gallery.url) : []),
     ]),
   ];
@@ -892,27 +901,20 @@ async function scanLibrary(): Promise<void> {
           .filter(Boolean);
         const title = fields.Title?.trim() || fields.Series?.trim() || "";
         const baseName = path.basename(file);
-        const filenameKey = baseName.match(/\[(hitomi|nhentai)-(\d+)\]\.cbz$/i);
-        const ehFilenameKey = baseName.match(
-          /\[ehentai-([1-9]\d{0,9}-[0-9a-f]{10,12})\]\.cbz$/i
+        // Archives H-Tosho named itself end in `[<source>-<galleryId>].cbz`;
+        // the named Doujin Provider's descriptor validates the gallery ID.
+        const filenameKey = baseName.match(
+          /\[(hitomi|nhentai|ehentai)-(\d+|[1-9]\d{0,9}-[0-9a-f]{10,12})\]\.cbz$/i
         );
-        const parsedEhId = ehFilenameKey
-          ? parseGalleryReference(ehFilenameKey[1], "ehentai")
-          : null;
+        const filenameSource = filenameKey?.[1].toLowerCase();
+        const filenameRef =
+          filenameKey && isDoujinSource(filenameSource)
+            ? parseGalleryReference(filenameKey[2], filenameSource)
+            : null;
         const keys = [
           ...new Set([
             ...sourceKeys(fields.Web ?? ""),
-            ...(filenameKey
-              ? [
-                  doujinGalleryKey(
-                    filenameKey[1].toLowerCase() === "hitomi"
-                      ? "hitomi"
-                      : "nhentai",
-                    filenameKey[2]
-                  ),
-                ]
-              : []),
-            ...(parsedEhId ? [parsedEhId.key] : []),
+            ...(filenameRef ? [filenameRef.key] : []),
           ]),
         ];
         if ((!title || !artists.length) && !keys.length) {
@@ -1001,7 +1003,7 @@ function pruneStoredIdentities(
       })
       .from(schema.downloadQueue)
       .all()
-      .map(galleryKey)
+      .map(identityKey)
   );
   for (const row of db
     .select({
@@ -1010,7 +1012,7 @@ function pruneStoredIdentities(
     })
     .from(schema.ownedGalleries)
     .all())
-    referenced.add(galleryKey(row));
+    referenced.add(identityKey(row));
   const now = Date.now();
   for (const [key, at] of recentlyRecorded) {
     if (now - at <= RECENT_IDENTITY_MS) break;
@@ -1033,7 +1035,7 @@ function pruneStoredIdentities(
         stale.push(rowKey);
     } else if (
       rowKey === storeKey(identity) &&
-      !referenced.has(galleryKey(identity)) &&
+      !referenced.has(identityKey(identity)) &&
       !recentlyRecorded.has(rowKey)
     ) {
       stale.push(rowKey);
@@ -1117,7 +1119,7 @@ function tagIdentities(): { key: string; identity: GalleryIdentity }[] {
     })
     .from(schema.galleryTags)
     .all()) {
-    const key = galleryKey(row);
+    const key = identityKey(row);
     let profile = tagProfiles.get(key);
     if (
       !profile ||
@@ -1207,7 +1209,7 @@ function buildChecker(
       .from(schema.downloadQueue)
       .where(inArray(schema.downloadQueue.status, ACTIVE_TASK_STATUSES))
       .all()
-      .map((task) => [galleryKey(task), task])
+      .map((task) => [identityKey(task), task])
   );
   const owned = new Set(
     db
@@ -1217,7 +1219,7 @@ function buildChecker(
       })
       .from(schema.ownedGalleries)
       .all()
-      .map(galleryKey)
+      .map(identityKey)
   );
   const excluded = new Set(excludedPaths.map((file) => path.resolve(file)));
   const index = getStoredIndex();
@@ -1225,14 +1227,14 @@ function buildChecker(
   const eligible = (candidate: GalleryIdentity) =>
     candidate.path
       ? availableFiles.has(candidate.path) && !excluded.has(candidate.path)
-      : tracked(galleryKey(candidate));
+      : tracked(identityKey(candidate));
   const known = (key: string) =>
     [...(index.byStoreKey.get(key) ?? [])].some(eligible);
   // Older downloads already have title/artist/language profiles; no provider backfill is needed.
   const extras: GalleryIdentity[] = [];
   if (includeOwned)
     for (const item of ownedIncoming) {
-      if (tracked(galleryKey(item)) && !known(storeKey(item)))
+      if (tracked(identityKey(item)) && !known(storeKey(item)))
         extras.push({ ...item });
     }
   const tags: GalleryIdentity[] = [];
@@ -1257,7 +1259,7 @@ function buildChecker(
       push(local, title, candidate);
     for (const key of candidate.sourceKeys ?? [])
       push(localDirect, key, candidate);
-    if (includeOwned) push(localDirect, galleryKey(candidate), candidate);
+    if (includeOwned) push(localDirect, identityKey(candidate), candidate);
   }
   const existsCache = new Map<string, boolean>();
   const pathExists = (filePath: string): boolean => {
@@ -1280,7 +1282,7 @@ function buildChecker(
       reports: incoming.map((item) => {
         const matches: DuplicateMatch[] = [];
         const seen = new Set<string>();
-        const itemKey = galleryKey(item);
+        const itemKey = identityKey(item);
         // Candidate order matches a full scan: stored rows by key, then the
         // checked items' own owned profiles, tag profiles, and the selection.
         const itemTitleKeys = indexTitleKeys(item);
@@ -1345,7 +1347,7 @@ function buildChecker(
           )
             continue;
           seen.add(storeKey(candidate));
-          const task = tasksByGallery.get(galleryKey(candidate));
+          const task = tasksByGallery.get(identityKey(candidate));
           matches.push({
             title: candidate.title,
             source: candidate.source,
@@ -1358,7 +1360,7 @@ function buildChecker(
             status: candidate.path
               ? "In library"
               : (task?.status ??
-                (owned.has(galleryKey(candidate)) ? "Owned" : "In selection")),
+                (owned.has(identityKey(candidate)) ? "Owned" : "In selection")),
             reasons,
             confirmed: !!confirmed,
             ...(better.length ? { betterEdition: true } : {}),
@@ -1391,7 +1393,7 @@ function buildChecker(
         .where(eq(schema.downloadQueue.id, taskId))
         .get();
       if (task && ACTIVE_TASK_STATUSES.includes(task.status))
-        tasksByGallery.set(galleryKey(identity), task);
+        tasksByGallery.set(identityKey(identity), task);
     },
   };
 }
@@ -1424,7 +1426,7 @@ export function createKnownLibraryDuplicateState(): KnownLibraryDuplicateState |
       })
       .from(schema.ownedGalleries)
       .all()
-      .map(galleryKey)
+      .map(identityKey)
   );
   const tasks = new Set(
     db
@@ -1435,7 +1437,7 @@ export function createKnownLibraryDuplicateState(): KnownLibraryDuplicateState |
       .from(schema.downloadQueue)
       .where(inArray(schema.downloadQueue.status, ACTIVE_TASK_STATUSES))
       .all()
-      .map(galleryKey)
+      .map(identityKey)
   );
   return { index, owned, tasks };
 }
@@ -1458,7 +1460,7 @@ export function findKnownLibraryDuplicateKeys(
   const eligible = (candidate: GalleryIdentity) =>
     candidate.path
       ? true
-      : owned.has(galleryKey(candidate)) || tasks.has(galleryKey(candidate));
+      : owned.has(identityKey(candidate)) || tasks.has(identityKey(candidate));
   const existsCache = new Map<string, boolean>();
   const pathExists = (filePath: string): boolean => {
     let hit = existsCache.get(filePath);
@@ -1470,7 +1472,7 @@ export function findKnownLibraryDuplicateKeys(
   };
   const duplicates = new Set<string>();
   for (const item of incoming) {
-    const key = galleryKey(item);
+    const key = identityKey(item);
     let directMatched = false;
     for (const candidate of index.bySourceKey.get(key) ?? []) {
       if (

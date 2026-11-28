@@ -280,11 +280,12 @@ export interface HomeActivity {
 // DoujinSource (the registered gallery sources) is imported from the shared
 // server contract so the web can never drift from the provider registry.
 
-/** Result ordering for a source search; each descriptor lists the ones it offers. */
 import type {
   DoujinSort,
   DoujinSortOption,
 } from "../../../server/src/contracts/doujinProviders/index";
+// DoujinSort is the result ordering for a source search; each descriptor lists
+// the ones it offers (DoujinSortOption).
 export type { DoujinSort, DoujinSortOption };
 
 export interface DoujinProvider {

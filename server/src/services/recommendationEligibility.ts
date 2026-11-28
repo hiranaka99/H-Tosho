@@ -2,7 +2,10 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { getDownloaderSettings, type DownloaderSettings } from "./settings.js";
 import { getDoujinProvider } from "../downloader/providers.js";
-import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
+import {
+  doujinProviderDescriptors,
+  galleryKey,
+} from "../contracts/doujinProviders/index.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import {
   getRecommendationFeedback,
@@ -232,7 +235,7 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
       !item.title ||
       !Array.isArray(item.tags) ||
       !Array.isArray(item.artists) ||
-      excluded(`${item.source}:${item.galleryId}`)
+      excluded(galleryKey(item.source, item.galleryId))
     )
       return false;
     if (item.artists.some((a) => mutedArtists.has(normalizeArtist(a))))
@@ -265,7 +268,8 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
   }
   const allowed = libraryDuplicates.size
     ? passesLocalPolicy.filter(
-        (item) => !libraryDuplicates.has(`${item.source}:${item.galleryId}`)
+        (item) =>
+          !libraryDuplicates.has(galleryKey(item.source, item.galleryId))
       )
     : passesLocalPolicy;
   if (allowed.length === 0 || settings.hitomiBannedTags.length === 0)
@@ -278,17 +282,17 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
       if (!provider?.filterRecommendations) continue;
       const own = allowed.filter((item) => item.source === source);
       const kept = new Set(
-        (await provider.filterRecommendations(own)).map(
-          (item) => `${item.source}:${item.galleryId}`
+        (await provider.filterRecommendations(own)).map((item) =>
+          galleryKey(item.source, item.galleryId)
         )
       );
       for (const item of own) {
-        const key = `${item.source}:${item.galleryId}`;
+        const key = galleryKey(item.source, item.galleryId);
         if (!kept.has(key)) rejected.add(key);
       }
     }
     return allowed.filter(
-      (item) => !rejected.has(`${item.source}:${item.galleryId}`)
+      (item) => !rejected.has(galleryKey(item.source, item.galleryId))
     );
   } catch (error) {
     // A failed exclusion lookup is not permission to recommend excluded content.
