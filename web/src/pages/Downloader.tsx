@@ -36,6 +36,7 @@ import {
   type UnifiedSearchEntry,
 } from "../lib/api";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
+import { EHENTAI_WATCH_NEEDS_ACCOUNT } from "../../../server/src/contracts/following";
 import { cn } from "../lib/utils";
 import { downloadErrorHelp } from "../lib/downloadErrors";
 import { toast } from "../lib/toast";
@@ -1512,9 +1513,13 @@ export function Downloader() {
                             watching={!!currentWatch}
                             pending={watchPending}
                             disabledReason={
-                              canWatchDoujinSource(source)
-                                ? undefined
-                                : `Watching isn’t available for ${SOURCE_LABELS[source]}.`
+                              !canWatchDoujinSource(source)
+                                ? `Watching isn’t available for ${SOURCE_LABELS[source]}.`
+                                : source === "ehentai" &&
+                                    !currentWatch &&
+                                    ehAccount.data?.configured === false
+                                  ? EHENTAI_WATCH_NEEDS_ACCOUNT
+                                  : undefined
                             }
                             title={
                               currentWatch
