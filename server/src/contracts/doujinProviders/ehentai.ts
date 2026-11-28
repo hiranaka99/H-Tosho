@@ -99,6 +99,9 @@ export const ehentaiDescriptor: DoujinProviderDescriptor = {
   id: "ehentai",
   name: "E-Hentai",
   color: "#00a1d6",
+  // Watching E-Hentai is a separate spec; existing E-Hentai watches keep
+  // running, but no new ones are created.
+  capabilities: { watch: false, recommend: false },
   parseGalleryReference(input, options = {}) {
     const value = referenceText(input);
     if (!value) return null;

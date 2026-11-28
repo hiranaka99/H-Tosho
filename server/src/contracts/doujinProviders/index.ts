@@ -10,6 +10,7 @@ import { nhentaiDescriptor } from "./nhentai.js";
 import type { DoujinProviderDescriptor, GalleryReference } from "./types.js";
 
 export type {
+  DoujinProviderCapabilities,
   DoujinProviderDescriptor,
   GalleryReference,
   GalleryReferenceOptions,
@@ -25,6 +26,26 @@ export const doujinProviderDescriptors = {
 /** Every descriptor, in the registered Doujin Provider order. */
 export const DOUJIN_PROVIDER_DESCRIPTORS: readonly DoujinProviderDescriptor[] =
   Object.values(doujinProviderDescriptors);
+
+/** Doujin Providers whose searches can be watched, in registered order. */
+export const WATCHABLE_DOUJIN_SOURCES: readonly DoujinSource[] =
+  DOUJIN_PROVIDER_DESCRIPTORS.filter((d) => d.capabilities.watch).map(
+    (d) => d.id
+  );
+
+/** Doujin Providers that supply recommendation candidates. */
+export const RECOMMENDING_DOUJIN_SOURCES: readonly DoujinSource[] =
+  DOUJIN_PROVIDER_DESCRIPTORS.filter((d) => d.capabilities.recommend).map(
+    (d) => d.id
+  );
+
+/** Whether a Doujin Provider id names one whose searches can be watched. */
+export function canWatchDoujinSource(source: unknown): boolean {
+  return (
+    typeof source === "string" &&
+    WATCHABLE_DOUJIN_SOURCES.includes(source as DoujinSource)
+  );
+}
 
 /**
  * Recognise a gallery reference. With a known Doujin Provider, its descriptor

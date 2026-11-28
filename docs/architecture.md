@@ -215,6 +215,18 @@ behaviour is documented in the [README](../README.md) and the
   input parsing all read these functions. Do not add link parsing anywhere
   else: add the link shape to the descriptor and a fixture to the contract
   suite.
+- Capabilities: each descriptor declares `capabilities: { watch, recommend }`
+  (Hitomi both, nHentai `watch` only, E-Hentai neither). Callers read the
+  flags, or `WATCHABLE_DOUJIN_SOURCES`, `RECOMMENDING_DOUJIN_SOURCES` and
+  `canWatchDoujinSource()`, and never check Doujin Provider names. `watch`
+  gates creating a watch (`addWatchedSearch`, so the route and Suggested
+  Follows alike), the Following feed filter, review, Suggested Follows, the All
+  sources `watchQuery`, and the web's Watch button, add-watch form and feed
+  filter. Existing watches on a provider without `watch` keep running.
+  `recommend` gates recommendation candidates and eligibility. The contract
+  suite fails when a declared capability lacks the adapter methods it needs
+  (`watch`: `search`; `recommend`: `search`, `filterRecommendations`,
+  `resolveTagInfo`). Turning a capability on starts at the descriptor flag.
 - `downloader/hitomi.ts`, `nhentai.ts`, `ehentai.ts` (with `ehentaiClient.ts` and
   `ehentaiGdata.ts`) are the adapters. They take their identity from their
   descriptor and implement native search, metadata and lazy page resolution.
@@ -278,6 +290,14 @@ behaviour is documented in the [README](../README.md) and the
   selections with serve history in a transaction. Dismissal, feedback and undo
   share eligibility and reconciliation. Taste aggregation lives in
   `recommendationProfile.ts`.
+- Dismiss, undo and feedback do not check Doujin Provider names. Dismiss,
+  "more like this" and mutes accept only a gallery served in a recommendation
+  set: on today's displayed cards or in serve history (`recommendation_history`,
+  30 days), from any provider. Unserved spares are refused. Undo accepts only a
+  gallery the user dismissed. Removing feedback (unlike, unmute) is accepted
+  when that feedback exists, since liked galleries outlive history and the
+  feedback manager unmutes with placeholder gallery IDs. Anything else is a
+  `RecommendationTargetError`, which the routes answer with 400.
 - `services/watchedSearches.ts` owns watches, folders, pause/cadence and the
   bounded due-work sweep (at most 20 due watches every 15 seconds, with
   per-watch ownership so checks never overlap). A check atomically commits

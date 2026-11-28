@@ -19,6 +19,7 @@ import {
   removeWatchedSearchFolder,
 } from "../../services/watchedSearches.js";
 import { isDoujinSource, type DoujinSource } from "../../contracts/doujin.js";
+import { canWatchDoujinSource } from "../../contracts/doujinProviders/index.js";
 import {
   followSuggestedArtist,
   listSuggestedFollows,
@@ -88,7 +89,7 @@ api.get("/watched-searches/feed", (c) => {
     limit = Number(c.req.query("limit") ?? 25);
   if (
     !["inbox", "history"].includes(view) ||
-    (source && source !== "hitomi" && source !== "nhentai") ||
+    (source && !canWatchDoujinSource(source)) ||
     (watch !== undefined &&
       (!Number.isSafeInteger(Number(watch)) || Number(watch) < 1)) ||
     (folder !== undefined &&
@@ -131,7 +132,7 @@ api.post("/watched-searches/review", async (c) => {
     body.items.some(
       (item) =>
         !item ||
-        !["hitomi", "nhentai"].includes(item.source) ||
+        !canWatchDoujinSource(item.source) ||
         typeof item.galleryId !== "string" ||
         !item.galleryId.trim()
     )

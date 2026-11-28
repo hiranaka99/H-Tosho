@@ -37,12 +37,24 @@ export interface GalleryReferenceOptions {
   bareId?: boolean;
 }
 
+/**
+ * What a Doujin Provider supports. Callers gate on these flags instead of
+ * checking Doujin Provider names, so turning a capability on starts here.
+ */
+export interface DoujinProviderCapabilities {
+  /** Searches can be watched: created, filtered and reviewed in Following. */
+  readonly watch: boolean;
+  /** The Doujin Provider supplies recommendation candidates. */
+  readonly recommend: boolean;
+}
+
 export interface DoujinProviderDescriptor {
   readonly id: DoujinSource;
   /** Display name. E-Hentai's site-specific name is a runtime fact. */
   readonly name: string;
   /** Brand colour used for badges and source chips. */
   readonly color: string;
+  readonly capabilities: DoujinProviderCapabilities;
   /**
    * Recognise a reference to one of this Doujin Provider's galleries.
    * Returns null for non-gallery URLs, other sites' links, and (unless
