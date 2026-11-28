@@ -4,6 +4,14 @@ H-Tosho manages Kavita manga and doujinshi libraries: matching series to metadat
 
 ## Language
 
+**Doujin Provider**:
+A gallery site H-Tosho searches, watches and downloads doujinshi from: Hitomi, nHentai, or E-Hentai (including ExHentai).
+_Avoid_: Gallery source, provider (on its own)
+
+**Metadata Provider**:
+A catalog H-Tosho matches Kavita series against to obtain their metadata: AniList, MangaDex or MyAnimeList.
+_Avoid_: Provider (on its own), metadata source
+
 **Protected Merge**:
 An operation that combines local archives and queued downloads into a single Kavita series folder while preserving every affected series' **Field Policy** and blocking unapproved title changes.
 _Avoid_: Merge protection, series merge job, merge group
