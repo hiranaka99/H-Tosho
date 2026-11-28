@@ -1,10 +1,14 @@
-import { and, asc, eq, inArray, lte, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lte, ne, notInArray, sql } from "drizzle-orm";
 import { getDb, schema, type Db } from "../db/index.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import type { DoujinSource } from "../contracts/doujin.js";
 import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
 import { JobCancelled, type LogFn } from "../jobs/queue.js";
+import {
+  isAccountConfigured,
+  onEhentaiAccountChange,
+} from "./ehentaiAccount.js";
 import { notify, NotificationFailure } from "../notify/dispatcher.js";
 import {
   getNotificationSettings,
@@ -16,6 +20,7 @@ import {
   type BetterEditionOf,
 } from "./galleryDuplicates.js";
 import {
+  EHENTAI_WATCH_NEEDS_ACCOUNT,
   effectiveFollowingInterval,
   FOLLOWING_INTERVAL_MINUTES,
   FOLLOWING_SEARCH_LIMIT,
@@ -97,6 +102,9 @@ function notifyWatchedScheduleChanged(): void {
   }
 }
 
+// Saving or removing the account starts or stops E-Hentai watches waiting for it.
+onEhentaiAccountChange(notifyWatchedScheduleChanged);
+
 export function onWatchedScheduleChange(listener: () => void): () => void {
   scheduleListeners.add(listener);
   return () => {
@@ -113,10 +121,16 @@ export class FollowingError extends Error {
   }
 }
 
+/** E-Hentai watches wait, rather than run, while no E-Hentai account is saved. */
+function waitsForAccount(source: string, accountConfigured: boolean): boolean {
+  return source === "ehentai" && !accountConfigured;
+}
+
 function rowToWatch(
   row: WatchRow,
   seenCount: number,
-  globalMinutes: number
+  globalMinutes: number,
+  accountConfigured: boolean
 ): WatchedSearch {
   const effectiveIntervalMinutes = effectiveFollowingInterval(
     globalMinutes,
@@ -143,6 +157,7 @@ function rowToWatch(
     lastAttemptedAt: row.lastAttemptedAt,
     lastFailedAt: row.lastFailedAt,
     lastError: row.lastError,
+    needsAccount: waitsForAccount(row.source, accountConfigured),
     seenCount,
     lastResults: decodeLastResults(row.lastResultsJson),
   };
@@ -164,7 +179,8 @@ export function getWatchedSearch(id: number): WatchedSearch | undefined {
   return rowToWatch(
     row,
     Number(count?.n ?? 0),
-    getWatchedSearchIntervalMinutes()
+    getWatchedSearchIntervalMinutes(),
+    row.source === "ehentai" && isAccountConfigured()
   );
 }
 
@@ -200,8 +216,16 @@ export function listWatchedSearches(): WatchedSearch[] {
       .map((row) => [row.searchId, Number(row.n)] as const)
   );
   const globalMinutes = getWatchedSearchIntervalMinutes();
+  // One account read per list: it decrypts the stored session.
+  const accountConfigured =
+    rows.some((row) => row.source === "ehentai") && isAccountConfigured();
   return rows.map((row) =>
-    rowToWatch(row, seenCounts.get(row.id) ?? 0, globalMinutes)
+    rowToWatch(
+      row,
+      seenCounts.get(row.id) ?? 0,
+      globalMinutes,
+      accountConfigured
+    )
   );
 }
 
@@ -220,6 +244,8 @@ export function addWatchedSearch(
       `Watching isn’t available for ${descriptor?.name ?? source}.`,
       400
     );
+  if (source === "ehentai" && !isAccountConfigured())
+    throw new FollowingError(EHENTAI_WATCH_NEEDS_ACCOUNT, 400);
   query = query.trim();
   if (!query) throw new FollowingError("query is required", 400);
   const db = getDb();
@@ -610,6 +636,18 @@ export function rescheduleWatchedSearches(now = Date.now()): void {
   notifyWatchedScheduleChanged();
 }
 
+/**
+ * Scheduling filter for E-Hentai watches while no account is saved. They keep
+ * their due time but leave the schedule, so a sweep doesn't re-run straight
+ * away just to skip them, and they can't crowd other watches out of a batch.
+ * Saving an account wakes the schedule (see `onEhentaiAccountChange`).
+ */
+function waitingForAccount() {
+  return isAccountConfigured()
+    ? undefined
+    : ne(schema.watchedSearches.source, "ehentai");
+}
+
 export function dueWatchedSearchIds(
   now = Date.now(),
   limit = SCHEDULE_BATCH_SIZE
@@ -628,7 +666,8 @@ export function dueWatchedSearchIds(
       and(
         sql`${table.pausedAt} IS NULL`,
         lte(table.nextCheckAt, new Date(now).toISOString()),
-        ownedWatches.size ? notInArray(table.id, [...ownedWatches]) : undefined
+        ownedWatches.size ? notInArray(table.id, [...ownedWatches]) : undefined,
+        waitingForAccount()
       )
     )
     .orderBy(asc(table.nextCheckAt), asc(table.id))
@@ -648,7 +687,8 @@ export function nextWatchedSearchDueAt(now = Date.now()): number | null {
       and(
         sql`${table.pausedAt} IS NULL`,
         sql`${table.nextCheckAt} IS NOT NULL`,
-        ownedWatches.size ? notInArray(table.id, [...ownedWatches]) : undefined
+        ownedWatches.size ? notInArray(table.id, [...ownedWatches]) : undefined,
+        waitingForAccount()
       )
     )
     .orderBy(asc(table.nextCheckAt))
@@ -723,6 +763,7 @@ export async function checkWatchedSearches(
           .orderBy(asc(table.id))
           .all()
           .map((row) => row.id);
+  const accountConfigured = isAccountConfigured();
   const result: CheckResult = {
     checked: 0,
     notified: 0,
@@ -776,6 +817,11 @@ export async function checkWatchedSearches(
         !Number.isFinite(Date.parse(watch.nextCheckAt)))
     )
       return;
+    // Not a failure: the watch keeps its schedule and runs once an account is saved.
+    if (waitsForAccount(watch.source, accountConfigured)) {
+      log("info", `Watch ${id} "${watch.query}" needs an E-Hentai account`);
+      return;
+    }
     ownedWatches.add(id);
     try {
       let results: DoujinSearchResult[];

@@ -10,6 +10,11 @@ export type FollowingInterval = (typeof FOLLOWING_INTERVAL_MINUTES)[number];
 export const FOLLOWING_SEARCH_LIMIT = 50;
 export const FOLLOWING_TARGET_LIMIT = 100;
 
+/** Why E-Hentai watches can't be added, and wait instead of being checked:
+ *  no E-Hentai account is saved. */
+export const EHENTAI_WATCH_NEEDS_ACCOUNT =
+  "Save an E-Hentai account in Settings before watching E-Hentai.";
+
 export interface CheckWatchedSearchesCommand {
   mode?: "manual" | "due";
   watchIds?: number[];
@@ -44,6 +49,12 @@ export interface WatchedSearch {
   lastAttemptedAt: string | null;
   lastFailedAt: string | null;
   lastError: string | null;
+  /**
+   * An E-Hentai watch waiting because no E-Hentai account is saved: checks
+   * skip it, without counting a failure, until one is. Derived from the
+   * account whenever the watch is read; never stored.
+   */
+  needsAccount: boolean;
   lastResults: WatchedSearchResultItem[];
 }
 

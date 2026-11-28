@@ -330,6 +330,17 @@ behaviour is documented in the [README](../README.md) and the
   checkpoint on the discovery; outcomes are recorded in the check Task. There
   is no delivery queue, digest or backlog replay, and paused or edited watches
   never notify for obsolete work.
+- E-Hentai watches need a saved E-Hentai account. `addWatchedSearch` refuses
+  one without it (`EHENTAI_WATCH_NEEDS_ACCOUNT`), which covers the route and
+  Suggested Follows; the web's add-watch form and Watch button show the same
+  reason. While no account is saved, checks skip E-Hentai watches without
+  writing anything: no failed count, no last error, and `nextCheckAt` stays as
+  it was. The schedule (`dueWatchedSearchIds`, `nextWatchedSearchDueAt`) leaves
+  them out, so a sweep doesn't re-run just to skip them and they can't take a
+  batch from other watches. Saving or removing the account wakes the schedule
+  (`onEhentaiAccountChange`), and the next sweep checks them; a watch that has
+  never succeeded seeds silently. `WatchedSearch.needsAccount` ("needs an
+  E-Hentai account") is derived from the account on every read, never stored.
 - `services/suggestedFollows.ts` suggests artists behind at least two downloaded
   galleries (a liked pick counts double) that no watch covers on any source and
   that are not muted or dismissed. It reads only local history. Following
