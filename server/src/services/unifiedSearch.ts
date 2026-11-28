@@ -38,7 +38,10 @@ import {
   type UnifiedSearchPage,
   type UnifiedSearchProgress,
 } from "../contracts/doujin.js";
-import { parseGalleryReference } from "../contracts/doujinProviders/index.js";
+import {
+  canWatchDoujinSource,
+  parseGalleryReference,
+} from "../contracts/doujinProviders/index.js";
 import {
   getAccountRevision,
   getEhentaiAccountSite,
@@ -969,11 +972,11 @@ function laneStatuses(
       status: lane.phase === "idle" ? "success" : lane.phase,
       ...(lane.message ? { message: lane.message } : {}),
       retryable: lane.retryable,
-      // Only lanes that actually ran can be followed; E-Hentai has no watch support.
+      // Only lanes that actually ran, on a watchable Doujin Provider, can be followed.
       ...((lane.phase === "idle" ||
         lane.phase === "success" ||
         lane.phase === "exhausted") &&
-      lane.source !== "ehentai" &&
+      canWatchDoujinSource(lane.source) &&
       session.compiled[lane.source].query.trim()
         ? { watchQuery: session.compiled[lane.source].query.trim() }
         : {}),

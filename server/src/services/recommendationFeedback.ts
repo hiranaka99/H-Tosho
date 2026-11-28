@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
-import type { DoujinSource } from "../contracts/doujin.js";
+import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
 
 export interface RecommendationFeedback {
   liked: DoujinSearchResult[];
@@ -61,7 +61,7 @@ export function getRecommendationFeedback(): RecommendationFeedback {
       if (!item || typeof item !== "object") return false;
       const r = item as Record<string, unknown>;
       return (
-        r.source === "hitomi" &&
+        isDoujinSource(r.source) &&
         typeof r.galleryId === "string" &&
         typeof r.title === "string" &&
         Array.isArray(r.artists) &&

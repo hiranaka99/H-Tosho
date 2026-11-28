@@ -37,12 +37,24 @@ export interface GalleryReferenceOptions {
   bareId?: boolean;
 }
 
+/**
+ * What a Doujin Provider supports. Callers gate on these flags instead of
+ * checking Doujin Provider names, so turning a capability on starts here.
+ */
+export interface DoujinProviderCapabilities {
+  /** Searches can be watched: created, filtered and reviewed in Following. */
+  readonly watch: boolean;
+  /** The Doujin Provider supplies recommendation candidates. */
+  readonly recommend: boolean;
+}
+
 export interface DoujinProviderDescriptor {
   readonly id: DoujinSource;
   /** Display name. E-Hentai's site-specific name is a runtime fact. */
   readonly name: string;
   /** Brand colour used for badges and source chips. */
   readonly color: string;
+  readonly capabilities: DoujinProviderCapabilities;
   /**
    * Cover hosts the browser can't load directly (their CDNs need a Referer it
    * can't send), so the server's media proxy must serve them: `"all"` for

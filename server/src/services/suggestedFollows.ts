@@ -11,7 +11,10 @@ import {
   getRecommendationFeedback,
   normalizeArtist,
 } from "./recommendationFeedback.js";
-import { isAccountConfigured } from "./ehentaiAccount.js";
+import {
+  canWatchDoujinSource,
+  WATCHABLE_DOUJIN_SOURCES,
+} from "../contracts/doujinProviders/index.js";
 import {
   addWatchedSearch,
   FollowingError,
@@ -106,7 +109,6 @@ export function listSuggestedFollows(): SuggestedFollow[] {
   const feedback = getRecommendationFeedback();
   const muted = new Set(feedback.mutedArtists.map(normalizeArtist));
   const dismissed = dismissedArtists();
-  const ehentai = isAccountConfigured();
   interface Tally {
     artist: string;
     downloads: number;
@@ -195,10 +197,12 @@ export function listSuggestedFollows(): SuggestedFollow[] {
     )
     .slice(0, LIMIT)
     .map(({ entry }) => {
+      // Offer the watchable Doujin Provider the artist was seen on most.
       const ranked = [...entry.bySource.entries()]
-        .filter(([source]) => source !== "ehentai" || ehentai)
+        .filter(([source]) => canWatchDoujinSource(source))
         .sort((a, b) => b[1] - a[1]);
-      const source: DoujinSource = ranked[0]?.[0] ?? "hitomi";
+      const source: DoujinSource =
+        ranked[0]?.[0] ?? WATCHABLE_DOUJIN_SOURCES[0];
       return {
         artist: entry.artist,
         source,
@@ -223,11 +227,6 @@ export function followSuggestedArtist(
   if (!name || name.length > 120 || /[\u0000-\u001f"]/.test(name))
     throw new FollowingError(
       "Choose an artist name of 1–120 characters without quotes.",
-      400
-    );
-  if (source === "ehentai" && !isAccountConfigured())
-    throw new FollowingError(
-      "Save an E-Hentai account in Settings before following there.",
       400
     );
   const watch = addWatchedSearch(source, artistWatchQuery(source, name));

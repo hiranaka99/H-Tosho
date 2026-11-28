@@ -3,6 +3,7 @@ import { getDb, schema, type Db } from "../db/index.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import type { DoujinSource } from "../contracts/doujin.js";
+import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
 import { JobCancelled, type LogFn } from "../jobs/queue.js";
 import { notify, NotificationFailure } from "../notify/dispatcher.js";
 import {
@@ -204,11 +205,21 @@ export function listWatchedSearches(): WatchedSearch[] {
   );
 }
 
-/** Add a watch idempotently, with its first automatic attempt persisted. */
+/**
+ * Add a watch idempotently, with its first automatic attempt persisted. Only
+ * Doujin Providers whose descriptor declares `watch` can gain watches; watches
+ * that already exist elsewhere keep running.
+ */
 export function addWatchedSearch(
   source: DoujinSource,
   query: string
 ): WatchedSearch {
+  const descriptor = doujinProviderDescriptors[source];
+  if (!descriptor?.capabilities.watch)
+    throw new FollowingError(
+      `Watching isn’t available for ${descriptor?.name ?? source}.`,
+      400
+    );
   query = query.trim();
   if (!query) throw new FollowingError("query is required", 400);
   const db = getDb();

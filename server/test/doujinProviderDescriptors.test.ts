@@ -6,6 +6,7 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -14,8 +15,16 @@ import {
   DOUJIN_PROVIDER_DESCRIPTORS,
   galleryReferencesInText,
   parseGalleryReference,
+  type DoujinProviderCapabilities,
 } from "../src/contracts/doujinProviders/index.js";
 import type { DoujinSource } from "../src/contracts/doujin.js";
+
+// The capability checks look at the registered server providers. Importing
+// them opens no database or network, but keep any stray write out of the repo.
+process.env.HTOSHO_DATA_DIR ??= fs.mkdtempSync(
+  path.join(os.tmpdir(), "htosho-descriptors-")
+);
+const { doujinProviders } = await import("../src/downloader/providers.js");
 
 interface Fixtures {
   name: string;
@@ -26,8 +35,41 @@ interface Fixtures {
   bareIds: Array<[input: string, key: string]>;
   /** Links on this Doujin Provider's site that do not name a gallery. */
   rejected: string[];
+  /** What the Doujin Provider supports, as the spec's capability table states. */
+  capabilities: DoujinProviderCapabilities;
   /** Cover URLs, split by whether the browser must load them via the proxy. */
   covers: { proxied: string[]; untouched: string[] };
+}
+
+/**
+ * The provider methods each capability needs. Watching runs the watch query
+ * as a search; recommending searches for candidates, rechecks cached picks
+ * against the provider's exclusions and resolves profile tags.
+ */
+const CAPABILITY_METHODS: Record<
+  keyof DoujinProviderCapabilities,
+  readonly string[]
+> = {
+  watch: ["search"],
+  recommend: ["search", "filterRecommendations", "resolveTagInfo"],
+};
+
+/** `capability.method` for every declared capability the provider can't serve. */
+function missingCapabilityMethods(
+  capabilities: DoujinProviderCapabilities,
+  provider: object
+): string[] {
+  return Object.entries(CAPABILITY_METHODS).flatMap(([capability, methods]) =>
+    capabilities[capability as keyof DoujinProviderCapabilities]
+      ? methods
+          .filter(
+            (method) =>
+              typeof (provider as Record<string, unknown>)[method] !==
+              "function"
+          )
+          .map((method) => `${capability}.${method}`)
+      : []
+  );
 }
 
 const FIXTURES: Record<DoujinSource, Fixtures> = {
@@ -70,6 +112,7 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
       "reader 101",
       "",
     ],
+    capabilities: { watch: true, recommend: true },
     // Every Hitomi cover needs the proxy: its CDN requires a Referer.
     covers: {
       proxied: [
@@ -109,6 +152,8 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
       "https://example.test/g/177013/",
       "177013abc",
     ],
+    // nHentai stopped supplying recommendations because of its rate limits.
+    capabilities: { watch: true, recommend: false },
     // nHentai covers load directly from its CDN.
     covers: {
       proxied: [],
@@ -185,6 +230,7 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
       "99999999999-abcdef012345",
       "4644932-abcdef012345extra",
     ],
+    capabilities: { watch: false, recommend: false },
     // Only the hotlink-protected thumbnail hosts need the proxy.
     covers: {
       proxied: [
@@ -259,8 +305,38 @@ test("every Doujin Provider has a descriptor and contract fixtures", () => {
   );
 });
 
+test("the capability check flags a declared capability without its methods", () => {
+  const searchOnly = { search: async () => [] };
+  assert.deepEqual(
+    missingCapabilityMethods({ watch: true, recommend: false }, searchOnly),
+    []
+  );
+  assert.deepEqual(
+    missingCapabilityMethods({ watch: true, recommend: true }, searchOnly),
+    ["recommend.filterRecommendations", "recommend.resolveTagInfo"]
+  );
+  assert.deepEqual(
+    missingCapabilityMethods({ watch: true, recommend: false }, {}),
+    ["watch.search"]
+  );
+});
+
 for (const descriptor of descriptors) {
   const fixtures = FIXTURES[descriptor.id];
+
+  test(`${descriptor.id}: declares its capabilities`, () => {
+    assert.deepEqual(descriptor.capabilities, fixtures.capabilities);
+  });
+
+  test(`${descriptor.id}: every declared capability has the provider methods it needs`, () => {
+    assert.deepEqual(
+      missingCapabilityMethods(
+        descriptor.capabilities,
+        doujinProviders[descriptor.id]
+      ),
+      []
+    );
+  });
 
   test(`${descriptor.id}: states its display name and colour`, () => {
     assert.equal(descriptor.name, fixtures.name);

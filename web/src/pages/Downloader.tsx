@@ -142,6 +142,10 @@ const MergeDownloadDialog = React.lazy(() =>
   }))
 );
 import { useDownloaderTransitions } from "./downloader/motion";
+import {
+  canWatchDoujinSource,
+  WATCHABLE_DOUJIN_SOURCES,
+} from "../../../server/src/contracts/doujinProviders/index";
 const RESULTS_PAGE_SIZE = 25;
 const EMPTY_GALLERIES: DoujinSearchResult[] = [];
 
@@ -1310,9 +1314,9 @@ export function Downloader() {
   const galleryMotionRef = useDownloaderTransitions(galleryMotionKey);
 
   // Watch targets: the single source, or every lane of an All-sources search
-  // that ran and can be followed (E-Hentai is search-and-download only).
+  // that ran and can be followed (only Doujin Providers declaring `watch`).
   const nativeWatchTargets =
-    source === "ehentai" || !watchedQuery
+    !canWatchDoujinSource(source) || !watchedQuery
       ? []
       : [{ source, query: watchedQuery }];
   const unifiedWatchTargets = React.useMemo(
@@ -1508,9 +1512,9 @@ export function Downloader() {
                             watching={!!currentWatch}
                             pending={watchPending}
                             disabledReason={
-                              source === "ehentai"
-                                ? "Watching isn’t available for E-Hentai."
-                                : undefined
+                              canWatchDoujinSource(source)
+                                ? undefined
+                                : `Watching isn’t available for ${SOURCE_LABELS[source]}.`
                             }
                             title={
                               currentWatch
@@ -2020,8 +2024,11 @@ export function Downloader() {
                         }}
                       >
                         <option value="">All sources</option>
-                        <option value="hitomi">Hitomi.la</option>
-                        <option value="nhentai">nHentai</option>
+                        {WATCHABLE_DOUJIN_SOURCES.map((id) => (
+                          <option key={id} value={id}>
+                            {SOURCE_LABELS[id]}
+                          </option>
+                        ))}
                       </Select>
                     </label>
                   )}
