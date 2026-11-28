@@ -370,7 +370,16 @@ app.post("/api/__test/find-links/:project", (c) => {
   clearFindLinks(project);
   const query = findLinkQuery(project);
   const finds = FIND_LINK_GALLERIES(project).map((gallery) => {
-    const watch = addWatchedSearch(gallery.source, query);
+    // E-Hentai can't gain new watches yet (its `watch` capability is off),
+    // so its existing watch is a stored row, as Suggested Follows left them.
+    const watch =
+      gallery.source === "ehentai"
+        ? db
+            .insert(schema.watchedSearches)
+            .values({ source: gallery.source, query })
+            .returning({ id: schema.watchedSearches.id })
+            .get()
+        : addWatchedSearch(gallery.source, query);
     const title = `Find link ${gallery.source} ${project}`;
     db.insert(schema.watchedSearchNew)
       .values({

@@ -328,11 +328,18 @@ test("Following returns proxied covers on watches, the feed and recently added, 
 });
 
 test("the watch list returns proxied E-Hentai and ExHentai covers for an E-Hentai watch", async () => {
-  const { addWatchedSearch, checkWatchedSearches } =
+  const { checkWatchedSearches } =
     await import("../src/services/watchedSearches.js");
+  const { getDb, schema } = await import("../src/db/index.js");
   const EXHENTAI_COVER =
     "https://s.exhentai.org/t/ab/cd/abcdef0123-1-jpg_250.jpg";
-  const watch = addWatchedSearch("ehentai", 'artist:"cover artist$"');
+  // New E-Hentai watches can't be created yet (its `watch` capability is
+  // off), but ones that already exist, e.g. from Suggested Follows, still run.
+  const watch = getDb()
+    .insert(schema.watchedSearches)
+    .values({ source: "ehentai", query: 'artist:"cover artist$"' })
+    .returning({ id: schema.watchedSearches.id })
+    .get();
   const search = doujinProviders.ehentai.search;
   try {
     doujinProviders.ehentai.search = async () => [];
