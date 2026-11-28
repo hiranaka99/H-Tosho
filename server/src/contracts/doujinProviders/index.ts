@@ -1,0 +1,61 @@
+/**
+ * Index of Doujin Provider descriptors: the single place server and web code
+ * look up a Doujin Provider's own facts. Pure module (see `types.ts`).
+ */
+
+import type { DoujinSource } from "../doujin.js";
+import { ehentaiDescriptor } from "./ehentai.js";
+import { hitomiDescriptor } from "./hitomi.js";
+import { nhentaiDescriptor } from "./nhentai.js";
+import type { DoujinProviderDescriptor, GalleryReference } from "./types.js";
+
+export type {
+  DoujinProviderDescriptor,
+  GalleryReference,
+  GalleryReferenceOptions,
+} from "./types.js";
+export { galleryKey } from "./reference.js";
+
+export const doujinProviderDescriptors = {
+  hitomi: hitomiDescriptor,
+  nhentai: nhentaiDescriptor,
+  ehentai: ehentaiDescriptor,
+} as const satisfies Record<DoujinSource, DoujinProviderDescriptor>;
+
+/** Every descriptor, in the registered Doujin Provider order. */
+export const DOUJIN_PROVIDER_DESCRIPTORS: readonly DoujinProviderDescriptor[] =
+  Object.values(doujinProviderDescriptors);
+
+/**
+ * Recognise a gallery reference. With a known Doujin Provider, its descriptor
+ * also accepts a bare gallery ID; without one, only gallery URLs are
+ * recognised, since a bare number could belong to any Doujin Provider.
+ */
+export function parseGalleryReference(
+  input: unknown,
+  source?: DoujinSource
+): GalleryReference | null {
+  if (source)
+    return doujinProviderDescriptors[source].parseGalleryReference(input, {
+      bareId: true,
+    });
+  for (const descriptor of DOUJIN_PROVIDER_DESCRIPTORS) {
+    const ref = descriptor.parseGalleryReference(input);
+    if (ref) return ref;
+  }
+  return null;
+}
+
+/**
+ * Every gallery URL inside free text, such as a Kavita series' web links or a
+ * ComicInfo `Web` field, in order of appearance. Bare IDs in text are never
+ * references.
+ */
+export function galleryReferencesInText(
+  text: string | null | undefined
+): GalleryReference[] {
+  if (!text) return [];
+  return [...text.matchAll(/https?:\/\/[^\s<>"',;]+/gi)].flatMap(
+    ([value]) => parseGalleryReference(value) ?? []
+  );
+}

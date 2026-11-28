@@ -6,11 +6,12 @@ import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinGallery } from "../downloader/types.js";
+import type { DoujinSource } from "../contracts/doujin.js";
 import {
-  parseEhentaiGalleryId,
-  parseEhentaiGalleryUrl,
-  type DoujinSource,
-} from "../contracts/doujin.js";
+  galleryKey as doujinGalleryKey,
+  galleryReferencesInText,
+  parseGalleryReference,
+} from "../contracts/doujinProviders/index.js";
 import {
   readComicInfoAndImageCount,
   mapKavitaPathToLocalPath,
@@ -42,44 +43,20 @@ onEhentaiAccountChange(() => {
 
 /** Canonical cache key so preflight lookups by bare galleryId and worker lookups by frozen URL share one entry. */
 function duplicateCacheKey(source: DoujinSource, idOrUrl: string): string {
-  const trimmed = idOrUrl.trim();
-  if (source === "hitomi") {
-    if (/^\d+$/.test(trimmed)) return `hitomi:${trimmed}`;
+  const ref = parseGalleryReference(idOrUrl, source);
+  if (!ref) return `${source}:${idOrUrl.trim()}`;
+  if (source !== "ehentai") return ref.key;
+  // The same E-Hentai gallery resolves differently per family site, so the
+  // site a bare ID will be fetched from is part of the cache identity.
+  let site = ref.site ?? "e-hentai";
+  if (!ref.site) {
     try {
-      const url = new URL(trimmed);
-      if (
-        url.hostname === "hitomi.la" &&
-        (url.protocol === "https:" || url.protocol === "http:")
-      ) {
-        const id =
-          url.pathname.match(/^\/(?:reader|galleries)\/(\d+)\.html$/)?.[1] ??
-          url.pathname.match(/^\/[^/]+\/[^/]+-(\d+)\.html$/)?.[1] ??
-          url.pathname.match(/^\/(\d+)\/?$/)?.[1];
-        if (id) return `hitomi:${id}`;
-      }
+      site = getEhentaiAccountSite();
     } catch {
-      /* fall through */
-    }
-  } else if (source === "nhentai") {
-    const id = /^\d+$/.test(trimmed)
-      ? trimmed
-      : /\/(?:g|gallery)\/(\d+)/.exec(trimmed)?.[1];
-    if (id) return `nhentai:${id}`;
-  } else if (source === "ehentai") {
-    const fromUrl = parseEhentaiGalleryUrl(trimmed);
-    if (fromUrl) return `ehentai:${fromUrl.site}:${fromUrl.canonicalId}`;
-    const fromId = parseEhentaiGalleryId(trimmed);
-    if (fromId) {
-      let site = "e-hentai";
-      try {
-        site = getEhentaiAccountSite();
-      } catch {
-        /* default */
-      }
-      return `ehentai:${site}:${fromId.canonicalId}`;
+      /* default */
     }
   }
-  return `${source}:${trimmed}`;
+  return `ehentai:${site}:${ref.galleryId}`;
 }
 
 export async function resolveDuplicateGallery(
@@ -158,27 +135,7 @@ const normalize = (value: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "");
 function sourceKeys(web: string): string[] {
-  return [...web.matchAll(/https?:\/\/[^\s<>"',;]+/gi)].flatMap(([value]) => {
-    try {
-      const eh = parseEhentaiGalleryUrl(value);
-      if (eh) return [`ehentai:${eh.canonicalId}`];
-      const url = new URL(value);
-      const host = url.hostname.toLowerCase().replace(/^www\./, "");
-      const hitomi =
-        host === "hitomi.la" &&
-        (url.pathname.match(/^\/(?:reader\/|[^/]+\/)(?:[^/]*-)?(\d+)\.html$/) ||
-          url.pathname.match(/^\/(\d+)\/?$/));
-      const nhentai =
-        host === "nhentai.net" && url.pathname.match(/^\/g\/(\d+)\/?$/);
-      return hitomi
-        ? [`hitomi:${hitomi[1]}`]
-        : nhentai
-          ? [`nhentai:${nhentai[1]}`]
-          : [];
-    } catch {
-      return [];
-    }
-  });
+  return galleryReferencesInText(web).map((ref) => ref.key);
 }
 function titleKeys(identity: GalleryIdentity): Set<string> {
   return new Set(
@@ -940,15 +897,22 @@ async function scanLibrary(): Promise<void> {
           /\[ehentai-([1-9]\d{0,9}-[0-9a-f]{10,12})\]\.cbz$/i
         );
         const parsedEhId = ehFilenameKey
-          ? parseEhentaiGalleryId(ehFilenameKey[1])
+          ? parseGalleryReference(ehFilenameKey[1], "ehentai")
           : null;
         const keys = [
           ...new Set([
             ...sourceKeys(fields.Web ?? ""),
             ...(filenameKey
-              ? [`${filenameKey[1].toLowerCase()}:${filenameKey[2]}`]
+              ? [
+                  doujinGalleryKey(
+                    filenameKey[1].toLowerCase() === "hitomi"
+                      ? "hitomi"
+                      : "nhentai",
+                    filenameKey[2]
+                  ),
+                ]
               : []),
-            ...(parsedEhId ? [`ehentai:${parsedEhId.canonicalId}`] : []),
+            ...(parsedEhId ? [parsedEhId.key] : []),
           ]),
         ];
         if ((!title || !artists.length) && !keys.length) {

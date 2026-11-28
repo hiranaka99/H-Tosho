@@ -1,0 +1,287 @@
+/**
+ * Doujin Provider descriptor contract suite. Every descriptor in the index is
+ * checked against the same rules; adding a Doujin Provider means adding its
+ * fixtures here, not new tests elsewhere. Descriptors are pure, so nothing in
+ * this file touches the database or the network.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  DOUJIN_PROVIDER_DESCRIPTORS,
+  galleryReferencesInText,
+  parseGalleryReference,
+} from "../src/contracts/doujinProviders/index.js";
+import type { DoujinSource } from "../src/contracts/doujin.js";
+
+interface Fixtures {
+  name: string;
+  color: string;
+  /** Gallery links in every shape accepted today, with their stored key. */
+  links: Array<[input: string, key: string]>;
+  /** Bare gallery IDs: a reference only when the Doujin Provider is known. */
+  bareIds: Array<[input: string, key: string]>;
+  /** Links on this Doujin Provider's site that do not name a gallery. */
+  rejected: string[];
+}
+
+const FIXTURES: Record<DoujinSource, Fixtures> = {
+  hitomi: {
+    name: "Hitomi.la",
+    color: "#ff5722",
+    links: [
+      ["https://hitomi.la/reader/101.html", "hitomi:101"],
+      ["https://hitomi.la/reader/101.html#2", "hitomi:101"],
+      ["https://hitomi.la/galleries/101.html", "hitomi:101"],
+      ["http://hitomi.la/galleries/101.html", "hitomi:101"],
+      ["https://www.hitomi.la/galleries/101.html", "hitomi:101"],
+      ["https://hitomi.la/doujinshi/lovemare-jou-101.html", "hitomi:101"],
+      [
+        "https://hitomi.la/doujinshi/123-example-english-101.html?x=1",
+        "hitomi:101",
+      ],
+      ["https://hitomi.la/manga/some-title-123456.html", "hitomi:123456"],
+      ["https://hitomi.la/cg/101.html", "hitomi:101"],
+      ["https://hitomi.la/g/101", "hitomi:101"],
+      ["https://hitomi.la/doujinshi/101/", "hitomi:101"],
+      ["https://hitomi.la/manga/101", "hitomi:101"],
+      ["https://hitomi.la/cg/101/", "hitomi:101"],
+      ["https://hitomi.la/101", "hitomi:101"],
+      ["https://hitomi.la/501/", "hitomi:501"],
+    ],
+    bareIds: [
+      ["101", "hitomi:101"],
+      [" 2345678 ", "hitomi:2345678"],
+    ],
+    rejected: [
+      "https://hitomi.la/",
+      "https://hitomi.la/artist/example.html",
+      "https://hitomi.la/reader/101.html/extra",
+      "https://hitomi.la.evil.test/reader/101.html",
+      "https://hitomi.la.example.com/reader/999.html",
+      "https://example.test/reader/101.html",
+      "ftp://hitomi.la/reader/101.html",
+      "hitomi.la/reader/101.html",
+      "reader 101",
+      "",
+    ],
+  },
+  nhentai: {
+    name: "nHentai",
+    color: "#e91e63",
+    links: [
+      ["https://nhentai.net/g/177013", "nhentai:177013"],
+      ["https://nhentai.net/g/177013/", "nhentai:177013"],
+      ["http://nhentai.net/g/177013/", "nhentai:177013"],
+      ["https://www.nhentai.net/g/177013/", "nhentai:177013"],
+      ["https://nhentai.net/g/177013/1/", "nhentai:177013"],
+      ["https://nhentai.net/g/177013/?page=2#top", "nhentai:177013"],
+      ["https://nhentai.net/gallery/177013", "nhentai:177013"],
+    ],
+    bareIds: [
+      ["177013", "nhentai:177013"],
+      // nHentai's own `#<id>` shorthand and site-relative gallery paths.
+      ["#177013", "nhentai:177013"],
+      ["# 177013", "nhentai:177013"],
+      ["/g/177013/", "nhentai:177013"],
+      ["/gallery/177013?page=2", "nhentai:177013"],
+    ],
+    rejected: [
+      "https://nhentai.net/",
+      "https://nhentai.net/artist/example/",
+      "https://nhentai.net/g/",
+      "https://nhentai.net/g/abc/",
+      "https://nhentai.net.evil.test/g/177013/",
+      "https://example.test/g/177013/",
+      "177013abc",
+    ],
+  },
+  ehentai: {
+    name: "E-Hentai",
+    color: "#00a1d6",
+    links: [
+      [
+        "https://e-hentai.org/g/1234567/0123456789/",
+        "ehentai:1234567-0123456789",
+      ],
+      [
+        "https://e-hentai.org/g/1234567/0123456789",
+        "ehentai:1234567-0123456789",
+      ],
+      // The same gallery on either family host is one key.
+      [
+        "https://exhentai.org/g/1234567/0123456789/",
+        "ehentai:1234567-0123456789",
+      ],
+      [
+        "https://exhentai.org/g/1234567/ABCDEF0123/",
+        "ehentai:1234567-abcdef0123",
+      ],
+      // The default port normalizes away.
+      [
+        "https://exhentai.org:443/g/1234567/0123456789/",
+        "ehentai:1234567-0123456789",
+      ],
+      // 12-character tokens stored by earlier versions still load.
+      [
+        "https://e-hentai.org/g/11111/abcdef012345/",
+        "ehentai:11111-abcdef012345",
+      ],
+    ],
+    bareIds: [
+      ["1234567-0123456789", "ehentai:1234567-0123456789"],
+      ["1234567-ABCDEF0123", "ehentai:1234567-abcdef0123"],
+      [" 4644932-abcdef012345 ", "ehentai:4644932-abcdef012345"],
+    ],
+    rejected: [
+      "https://e-hentai.org/",
+      "http://e-hentai.org/g/1234567/0123456789/",
+      "https://www.e-hentai.org/g/1234567/0123456789/",
+      "https://exhentai.co/g/1234567/0123456789/",
+      "https://e-hentai.org:8443/g/1234567/0123456789/",
+      "https://user@e-hentai.org/g/1234567/0123456789/",
+      "https://user:pass@exhentai.org/g/1234567/0123456789/",
+      "https://e-hentai.org/g/1234567/0123456789/?p=1",
+      "https://e-hentai.org/g/1234567/0123456789/#top",
+      "https://exhentai.org/?u=g/1234567/0123456789/",
+      "https://exhentai.org/gallery/1234567-0123456789",
+      "https://e-hentai.org/s/0123456789/1234567-1",
+      "https://e-hentai.org/g/1234567/",
+      "https://e-hentai.org/g/01234567/0123456789/",
+      "https://e-hentai.org/g/0/0123456789/",
+      "https://e-hentai.org.evil.test/g/1234567/0123456789/",
+      // Bare IDs need both halves in their exact shape.
+      "1234567",
+      "04644932-abcdef012345",
+      "-1-abcdef012345",
+      "1.5-abcdef012345",
+      "abc-abcdef012345",
+      "4644932-abcdef01234",
+      "4644932-abcdef0123456",
+      "4644932-xyzdef012345",
+      "99999999999-abcdef012345",
+      "4644932-abcdef012345extra",
+    ],
+  },
+};
+
+const descriptors = DOUJIN_PROVIDER_DESCRIPTORS;
+
+test("descriptors import no server I/O, so the web can import them", () => {
+  const contracts = fileURLToPath(
+    new URL("../src/contracts/", import.meta.url)
+  );
+  const seen = new Set<string>();
+  const visit = (file: string) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    assert.ok(
+      file.startsWith(contracts),
+      `${path.relative(contracts, file)} is outside the contracts area`
+    );
+    const source = fs.readFileSync(file, "utf8");
+    for (const [, specifier] of source.matchAll(
+      /\b(?:import|export)\b[^"';]*?from\s*["']([^"']+)["']/g
+    )) {
+      assert.ok(
+        specifier.startsWith("."),
+        `${path.relative(contracts, file)} imports ${specifier}`
+      );
+      visit(
+        path.resolve(path.dirname(file), specifier.replace(/\.js$/, ".ts"))
+      );
+    }
+  };
+  visit(path.join(contracts, "doujinProviders", "index.ts"));
+  assert.ok(seen.size > 3, "the import walk found the descriptor modules");
+});
+
+test("an E-Hentai gallery link keeps its site and canonical URL", () => {
+  assert.deepEqual(
+    parseGalleryReference("https://exhentai.org/g/1234567/ABCDEF0123"),
+    {
+      source: "ehentai",
+      galleryId: "1234567-abcdef0123",
+      key: "ehentai:1234567-abcdef0123",
+      site: "exhentai",
+      url: "https://exhentai.org/g/1234567/abcdef0123/",
+    }
+  );
+  const bare = parseGalleryReference("1234567-0123456789", "ehentai");
+  assert.equal(bare?.site, undefined, "a bare ID names no site");
+});
+
+test("every Doujin Provider has a descriptor and contract fixtures", () => {
+  assert.deepEqual(
+    descriptors.map((d) => d.id).toSorted(),
+    Object.keys(FIXTURES).toSorted()
+  );
+});
+
+for (const descriptor of descriptors) {
+  const fixtures = FIXTURES[descriptor.id];
+
+  test(`${descriptor.id}: states its display name and colour`, () => {
+    assert.equal(descriptor.name, fixtures.name);
+    assert.equal(descriptor.color, fixtures.color);
+  });
+
+  test(`${descriptor.id}: every accepted link shape produces today's stored key`, () => {
+    for (const [input, key] of fixtures.links) {
+      const viaDescriptor = descriptor.parseGalleryReference(input);
+      assert.equal(viaDescriptor?.key, key, input);
+      assert.equal(viaDescriptor?.source, descriptor.id, input);
+      assert.equal(`${descriptor.id}:${viaDescriptor?.galleryId}`, key, input);
+      // Links are recognised without knowing the Doujin Provider first.
+      assert.equal(parseGalleryReference(input)?.key, key, input);
+      assert.equal(parseGalleryReference(input, descriptor.id)?.key, key);
+    }
+  });
+
+  test(`${descriptor.id}: links inside free text (Kavita web links) are recognised`, () => {
+    const text = [
+      "see",
+      ...fixtures.links.map(([input]) => input),
+      "https://example.test/g/1/",
+    ].join(", ");
+    assert.deepEqual(
+      galleryReferencesInText(text).map((ref) => ref.key),
+      fixtures.links.map(([, key]) => key)
+    );
+    // Bare IDs in text are never references.
+    assert.deepEqual(
+      galleryReferencesInText(fixtures.bareIds.map(([i]) => i).join(" ")),
+      []
+    );
+  });
+
+  test(`${descriptor.id}: bare IDs resolve only when the Doujin Provider is known`, () => {
+    for (const [input, key] of fixtures.bareIds) {
+      assert.equal(descriptor.parseGalleryReference(input), null, input);
+      assert.equal(parseGalleryReference(input), null, input);
+      assert.equal(
+        descriptor.parseGalleryReference(input, { bareId: true })?.key,
+        key,
+        input
+      );
+      assert.equal(parseGalleryReference(input, descriptor.id)?.key, key);
+    }
+  });
+
+  test(`${descriptor.id}: rejects non-gallery links and other Doujin Providers' links`, () => {
+    const others = Object.entries(FIXTURES)
+      .filter(([id]) => id !== descriptor.id)
+      .flatMap(([, other]) => other.links.map(([input]) => input));
+    for (const input of [...fixtures.rejected, ...others]) {
+      assert.equal(
+        descriptor.parseGalleryReference(input, { bareId: true }),
+        null,
+        input
+      );
+    }
+    for (const input of fixtures.rejected)
+      assert.equal(parseGalleryReference(input), null, input);
+  });
+}

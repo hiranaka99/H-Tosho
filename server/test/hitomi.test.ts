@@ -215,12 +215,11 @@ test("gallery details retain Hitomi group objects for circle display and ComicIn
   assert.deepEqual(gallery.groups, ["shirukke no ooi zakuro"]);
 });
 
+// Every accepted link shape is covered by the descriptor contract suite; these
+// check that lookup and search take the direct path for an ID and for a link.
 for (const input of [
   "101",
-  "https://hitomi.la/reader/101.html#2",
-  "https://hitomi.la/galleries/101.html",
   "https://hitomi.la/doujinshi/123-example-english-101.html?x=1",
-  "https://hitomi.la/101",
 ]) {
   test(`direct Hitomi lookup and paged search accept ${input}`, async () => {
     const gallery = await hitomiProvider.getGallery(input);
@@ -247,15 +246,11 @@ for (const input of [
     );
   });
 }
-test("Hitomi lookup rejects unrelated hosts and non-gallery URLs", async () => {
-  for (const input of [
-    "https://hitomi.la.evil.test/reader/101.html",
-    "https://example.test/reader/101.html",
-    "https://hitomi.la/artist/example.html",
-    "https://hitomi.la/reader/101.html/extra",
-  ]) {
-    await assert.rejects(hitomiProvider.getGallery(input), /Could not parse/);
-  }
+test("Hitomi lookup rejects a link that is not a Hitomi gallery without fetching", async () => {
+  await assert.rejects(
+    hitomiProvider.getGallery("https://hitomi.la.evil.test/reader/101.html"),
+    /Could not parse/
+  );
   assert.deepEqual(fetchedUrls, []);
 });
 

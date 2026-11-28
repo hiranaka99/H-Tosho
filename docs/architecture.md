@@ -7,9 +7,9 @@ behaviour is documented in the [README](../README.md) and the
 
 ## Contracts, jobs and persistence
 
-- `server/src/contracts/` defines job commands, download snapshots and pure
-  metadata rules. The frontend imports shared types and preview rules without
-  importing server I/O.
+- `server/src/contracts/` defines job commands, download snapshots, pure
+  metadata rules and the Doujin Provider descriptors. The frontend imports
+  shared types, preview rules and descriptors without importing server I/O.
 - `jobs/queue.ts` validates every enqueue, owns job conflicts, and stores
   immutable command JSON separately from execution state. Read APIs project
   legacy history without writing it. `jobs/storage.ts` keeps invalid saved
@@ -193,10 +193,31 @@ behaviour is documented in the [README](../README.md) and the
   readback requires an explicit Locked/Unlocked choice; API acknowledgement and
   observed flags stay separate.
 
-## Gallery sources and search
+## Doujin Providers and search
 
+- Each **Doujin Provider** (see the [glossary](../GLOSSARY.md)) is split into
+  a pure descriptor and a server-side adapter. The descriptors live in
+  `contracts/doujinProviders/` (`hitomi.ts`, `nhentai.ts`, `ehentai.ts`), and
+  `index.ts` lists them. Server and web import them from there. A descriptor
+  states the Doujin Provider's own facts: its id, display name and colour, and
+  how its gallery references parse. It never imports server I/O, and the
+  contract suite (`test/doujinProviderDescriptors.test.ts`) checks this. Facts
+  that change at runtime, such as the active E-Hentai site, stay in the
+  providers payload (`listDoujinProviders`).
+- Gallery references: `parseGalleryReference(input, source?)` turns an ID or
+  URL into `{ source, galleryId, key }`, or null. Keys are the stored forms
+  `hitomi:<id>`, `nhentai:<id>` and `ehentai:<gid>-<token>`. A bare ID counts
+  only when the Doujin Provider is already known. Without one, only gallery
+  URLs are recognised, so a bare number in All sources search stays
+  ambiguous. `galleryReferencesInText()` reads every gallery URL in free text
+  such as Kavita web links or ComicInfo `Web`. Duplicate detection, the
+  recommendation profile, All sources classification and each provider's own
+  input parsing all read these functions. Do not add link parsing anywhere
+  else: add the link shape to the descriptor and a fixture to the contract
+  suite.
 - `downloader/hitomi.ts`, `nhentai.ts`, `ehentai.ts` (with `ehentaiClient.ts` and
-  `ehentaiGdata.ts`) implement native search, metadata and lazy page resolution.
+  `ehentaiGdata.ts`) are the adapters. They take their identity from their
+  descriptor and implement native search, metadata and lazy page resolution.
   `services/ehentaiAccount.ts` stores account cookies encrypted (AES-256-GCM)
   with revision tracking; `downloader/ehentaiGate.ts` bounds E-Hentai request
   volume.

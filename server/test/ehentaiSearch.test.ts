@@ -26,8 +26,6 @@ const {
 } = await import("../src/downloader/ehentai.js");
 const { parseEhentaiGdata, gdataNumber } =
   await import("../src/downloader/ehentaiGdata.js");
-const { parseEhentaiGalleryId, parseEhentaiGalleryUrl } =
-  await import("../src/contracts/doujin.js");
 const { parseCommonQuery, compileEhentai } =
   await import("../src/services/unifiedQuery.js");
 
@@ -399,17 +397,6 @@ test("current compact markup preserves real gallery identities, entities, lazy c
     ],
     nextUrl: next,
   });
-  assert.equal(
-    parseEhentaiGalleryId("4335420-0C4A972EA6")?.canonicalId,
-    "4335420-0c4a972ea6"
-  );
-  for (const site of ["e-hentai", "exhentai"]) {
-    assert.equal(
-      parseEhentaiGalleryUrl(`https://${site}.org/g/4335420/0c4a972ea6/`)
-        ?.canonicalId,
-      "4335420-0c4a972ea6"
-    );
-  }
 });
 
 test("a search form alone or malformed gallery row cannot masquerade as empty results", () => {

@@ -3,7 +3,8 @@ import { promisify } from "node:util";
 
 import { getDownloaderSettings } from "../services/settings.js";
 import { fetchJson, sleep } from "../lib/http.js";
-import { extractGalleryId, toIsoDate } from "./util.js";
+import { toIsoDate } from "./util.js";
+import { nhentaiDescriptor } from "../contracts/doujinProviders/nhentai.js";
 import {
   nhentaiArtistSearch,
   nhentaiAutocompleteQuery,
@@ -189,8 +190,6 @@ const BASE = "https://nhentai.net";
 // chance of being throttled.
 const UA =
   "H-Tosho/1.0 (doujin downloader; https://github.com/hiranaka99/H-Tosho)";
-/** Accepts `/g/<id>/`, bare ids, or the legacy `/gallery/<id>` form. */
-const GALLERY_URL_RE = /\/(?:g|gallery)\/(\d+)/;
 
 /**
  * Resolve the optional nhentai.net API key (for higher rate limits) at request
@@ -722,13 +721,9 @@ interface ApiGalleryDetail {
 const SEARCH_PAGE_SIZE = 25;
 
 function directGalleryId(query: string): string | null {
-  const q = query.trim();
-  const bare = /^#?\s*(\d+)$/.exec(q);
-  if (bare) return bare[1];
   return (
-    /^(?:https?:\/\/(?:www\.)?nhentai\.net)?\/(?:g|gallery)\/(\d+)\/?(?:[?#].*)?$/i.exec(
-      q
-    )?.[1] ?? null
+    nhentaiDescriptor.parseGalleryReference(query, { bareId: true })
+      ?.galleryId ?? null
   );
 }
 
@@ -1054,9 +1049,9 @@ async function mapSearchRows(
 }
 
 export const nhentaiProvider: DoujinProvider = {
-  id: "nhentai",
-  name: "nHentai",
-  color: "#e91e63",
+  id: nhentaiDescriptor.id,
+  name: nhentaiDescriptor.name,
+  color: nhentaiDescriptor.color,
   meta: {
     sorts: [
       "default",
@@ -1248,7 +1243,9 @@ export const nhentaiProvider: DoujinProvider = {
   },
 
   async getGallery(idOrUrl: string): Promise<DoujinGallery> {
-    const id = extractGalleryId(idOrUrl, GALLERY_URL_RE);
+    const id = nhentaiDescriptor.parseGalleryReference(idOrUrl, {
+      bareId: true,
+    })?.galleryId;
     if (!id)
       throw new Error("Could not parse an nHentai gallery ID from the input.");
 

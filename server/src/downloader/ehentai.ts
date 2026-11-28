@@ -22,13 +22,16 @@ import {
 } from "./ehentaiClient.js";
 import { parseEhentaiGdata, gdataNumber } from "./ehentaiGdata.js";
 import {
-  parseEhentaiGalleryId,
-  parseEhentaiGalleryUrl,
-  ehentaiGalleryUrl,
   ehentaiHost,
   type EhentaiSite,
   type SearchCursor,
 } from "../contracts/doujin.js";
+import {
+  ehentaiDescriptor,
+  parseEhentaiGalleryId,
+  parseEhentaiGalleryUrl,
+  ehentaiGalleryUrl,
+} from "../contracts/doujinProviders/ehentai.js";
 import type { EhentaiSessionInput } from "../contracts/ehentai.js";
 import {
   getEhentaiAccountSnapshot,
@@ -977,9 +980,9 @@ export function parseEhentaiGalleryPage(
 // ---------------- provider ----------------
 
 export const ehentaiProvider: DoujinProvider = {
-  id: "ehentai",
-  name: "E-Hentai",
-  color: "#00a1d6",
+  id: ehentaiDescriptor.id,
+  name: ehentaiDescriptor.name,
+  color: ehentaiDescriptor.color,
   meta: {
     sorts: ["default"],
     paging: "cursor",

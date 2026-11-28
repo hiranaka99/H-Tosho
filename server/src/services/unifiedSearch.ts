@@ -25,7 +25,6 @@ import type { DoujinSearchResult } from "../downloader/types.js";
 import { EhentaiUpstreamError } from "../downloader/ehentaiClient.js";
 import { EHENTAI_LANGUAGES } from "../downloader/ehentai.js";
 import {
-  parseEhentaiGalleryUrl,
   toPublicSearchResult,
   type CommonSearchQuery,
   type DoujinSource,
@@ -39,6 +38,7 @@ import {
   type UnifiedSearchPage,
   type UnifiedSearchProgress,
 } from "../contracts/doujin.js";
+import { parseGalleryReference } from "../contracts/doujinProviders/index.js";
 import {
   getAccountRevision,
   getEhentaiAccountSite,
@@ -92,18 +92,10 @@ type RawClassification =
 
 function classifyRawQuery(raw: string): RawClassification {
   const input = raw.trim();
-  const eh = parseEhentaiGalleryUrl(input);
-  if (eh) return { kind: "url", source: "ehentai", url: eh.url };
-  if (
-    /^https?:\/\/(www\.)?hitomi\.la\/(?:g|doujinshi|manga|cg)\/\d+\/?$/i.test(
-      input
-    )
-  ) {
-    return { kind: "url", source: "hitomi", url: input };
-  }
-  if (/^https?:\/\/(www\.)?nhentai\.net\/g\/\d+\/(?:[^/]+\/?)?$/i.test(input)) {
-    return { kind: "url", source: "nhentai", url: input };
-  }
+  // Only gallery URLs are recognised here: without a chosen Doujin Provider a
+  // bare number could belong to any of them.
+  const ref = parseGalleryReference(input);
+  if (ref) return { kind: "url", source: ref.source, url: ref.url ?? input };
   // A bare numeric id is ambiguous: every source uses numeric ids.
   if (/^\d{1,7}$/.test(input)) return { kind: "ambiguous-id" };
   return { kind: "normal" };

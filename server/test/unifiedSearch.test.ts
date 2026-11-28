@@ -578,6 +578,38 @@ test("a recognized E-Hentai URL resolves on the owning provider only", async () 
   }
 });
 
+test("a pasted Hitomi title-slug link opens that gallery instead of a keyword search", async () => {
+  const realGetGallery = hitomi.getGallery;
+  const looked: string[] = [];
+  hitomi.getGallery = async (idOrUrl: string) => {
+    looked.push(idOrUrl);
+    return {
+      ...item("hitomi", "123456", { title: "Slug Resolved" }),
+      pages: [],
+    };
+  };
+  hitomiItems = [item("hitomi", "999", { title: "Keyword hit" })];
+  try {
+    const link = "https://hitomi.la/doujinshi/some-title-123456.html";
+    const page = await fresh(link);
+    assert.deepEqual(looked, [link]);
+    assert.deepEqual(
+      page.items.map((entry) => entry.primary.title),
+      ["Slug Resolved"]
+    );
+    assert.ok(
+      page.providers.every((p) =>
+        p.source === "hitomi"
+          ? p.status === "exhausted"
+          : p.status === "not-applicable"
+      )
+    );
+  } finally {
+    hitomi.getGallery = realGetGallery;
+    hitomiItems = [];
+  }
+});
+
 test("a language EH does not know leaves the EH lane unsupported without failing the search", async () => {
   hitomiItems = [item("hitomi", "950")];
   nhentaiItems = [];

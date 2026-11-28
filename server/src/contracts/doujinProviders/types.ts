@@ -1,0 +1,55 @@
+/**
+ * The descriptor contract: the pure facts a Doujin Provider states about
+ * itself. Both the server and the web import descriptors, so nothing here (or
+ * in any descriptor) may import server I/O: no settings, HTTP, database or
+ * downloader modules. Facts that change at runtime (the active E-Hentai site,
+ * whether an account is saved) are not descriptor facts; they stay in the
+ * providers HTTP payload.
+ *
+ * Later fields (capabilities, sorts, cover hosts that need the media proxy)
+ * are added to `DoujinProviderDescriptor` as the spec lands them.
+ */
+
+import type { DoujinSource, EhentaiSite } from "../doujin.js";
+
+/** A gallery an ID or URL points at, on one Doujin Provider. */
+export interface GalleryReference {
+  source: DoujinSource;
+  /** The gallery ID in its stored form (E-Hentai: canonical `<gid>-<token>`). */
+  galleryId: string;
+  /**
+   * The canonical gallery key, `<source>:<galleryId>`. Byte-identical to the
+   * keys already stored for downloads, duplicates, watches and history.
+   */
+  key: string;
+  /** E-Hentai family only: the site a gallery URL pointed at. */
+  site?: EhentaiSite;
+  /** E-Hentai family only: the canonical gallery URL on that site. */
+  url?: string;
+}
+
+export interface GalleryReferenceOptions {
+  /**
+   * Accept a bare gallery ID as well as a URL. Only callers that already know
+   * the Doujin Provider may set it: every Doujin Provider uses numeric IDs, so
+   * a bare number on its own is ambiguous.
+   */
+  bareId?: boolean;
+}
+
+export interface DoujinProviderDescriptor {
+  readonly id: DoujinSource;
+  /** Display name. E-Hentai's site-specific name is a runtime fact. */
+  readonly name: string;
+  /** Brand colour used for badges and source chips. */
+  readonly color: string;
+  /**
+   * Recognise a reference to one of this Doujin Provider's galleries.
+   * Returns null for non-gallery URLs, other sites' links, and (unless
+   * `bareId` is set) bare IDs.
+   */
+  parseGalleryReference(
+    input: unknown,
+    options?: GalleryReferenceOptions
+  ): GalleryReference | null;
+}
