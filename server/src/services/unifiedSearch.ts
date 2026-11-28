@@ -42,7 +42,7 @@ import {
   canWatchDoujinSource,
   parseGalleryReference,
 } from "../contracts/doujinProviders/index.js";
-import { ehentaiWatchQuery } from "../contracts/doujinProviders/ehentai.js";
+import { normalizeWatchQuery } from "../contracts/watchRules.js";
 import {
   getAccountRevision,
   getEhentaiAccountSite,
@@ -962,15 +962,14 @@ async function producePage(
 
 /**
  * The query a watch made from one lane is saved with, or "" when the lane
- * searched nothing to watch. An E-Hentai lane holds its language as a lane
- * option, so it is written back into the query as a language term (the
- * provider default when the lane searched every language).
+ * searched nothing to watch. A lane's language option is passed on, so a
+ * Doujin Provider whose watch queries name their language (E-Hentai) writes
+ * it back into the query.
  */
 function laneWatchQuery(session: UnifiedSession, source: DoujinSource): string {
   const { query, language } = session.compiled[source];
-  if (source !== "ehentai") return query.trim();
   return query.trim() || (language && language !== "all")
-    ? ehentaiWatchQuery(query, language)
+    ? normalizeWatchQuery(source, query, language)
     : "";
 }
 

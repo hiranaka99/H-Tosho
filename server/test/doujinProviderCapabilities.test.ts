@@ -174,6 +174,45 @@ test("creating an E-Hentai watch needs a saved account, like no other provider",
   ]);
 });
 
+async function suggestions(): Promise<[string, string][]> {
+  const response = await api.request("/watched-searches/suggestions");
+  assert.equal(response.status, 200);
+  return (
+    (await response.json()).items as { artist: string; source: string }[]
+  ).map((item) => [item.artist, item.source]);
+}
+
+test("without a saved account, Suggested Follows offers an E-Hentai artist on Hitomi or nHentai instead, so it can still be followed", async () => {
+  downloaded("ehentai", "Mostly Ehentai");
+  downloaded("ehentai", "Mostly Ehentai");
+  downloaded("ehentai", "Mostly Ehentai");
+  downloaded("nhentai", "Mostly Ehentai");
+  downloaded("ehentai", "Only Ehentai");
+  downloaded("ehentai", "Only Ehentai");
+  const offered = new Map(await suggestions());
+  assert.equal(offered.get("Mostly Ehentai"), "nhentai");
+  assert.equal(offered.get("Only Ehentai"), "hitomi");
+  const followed = await post("/watched-searches/suggestions/follow", {
+    artist: "Only Ehentai",
+    source: offered.get("Only Ehentai"),
+  });
+  assert.equal(followed.status, 201);
+
+  saveAccount();
+  assert.deepEqual(await suggestions(), [["Mostly Ehentai", "ehentai"]]);
+});
+
+test("an E-Hentai watch saved before queries named their language still counts as following that artist", async () => {
+  saveAccount();
+  downloaded("ehentai", "Older Watch");
+  downloaded("ehentai", "Older Watch");
+  getDb()
+    .insert(schema.watchedSearches)
+    .values({ source: "ehentai", query: 'artist:"Older Watch$"' })
+    .run();
+  assert.deepEqual(await suggestions(), []);
+});
+
 test("following a suggested E-Hentai artist gives a watch whose finds can be reviewed and downloaded", async () => {
   saveAccount();
   downloaded("ehentai", "Only On Ehentai");

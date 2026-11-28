@@ -350,6 +350,20 @@ app.delete("/api/__test/ehentai-following/:project", (c) => {
   return c.json({ ok: true });
 });
 
+// An E-Hentai watch saved before watch queries named their language: a stored
+// row with the bare fixture query. The cleanup route above removes it.
+app.post("/api/__test/ehentai-following/:project/older-watch", (c) => {
+  const project = c.req.param("project");
+  if (project !== "desktop" && project !== "mobile")
+    return c.json({ error: "Unknown fixture" }, 400);
+  const watch = db
+    .insert(schema.watchedSearches)
+    .values({ source: "ehentai", query: `artist:e2e-ehentai-${project}` })
+    .returning({ id: schema.watchedSearches.id })
+    .get();
+  return c.json(watch);
+});
+
 // Isolated real HTTP webhook for Discord send and Task-history checks.
 const deliveryModes = new Map<string, "delivered" | "unknown" | "failed">();
 const deliveryPosts = new Map<string, unknown[]>();

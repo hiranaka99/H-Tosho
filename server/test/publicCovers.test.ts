@@ -333,8 +333,8 @@ test("the watch list returns proxied E-Hentai and ExHentai covers for an E-Henta
   const { getDb, schema } = await import("../src/db/index.js");
   const EXHENTAI_COVER =
     "https://s.exhentai.org/t/ab/cd/abcdef0123-1-jpg_250.jpg";
-  // New E-Hentai watches can't be created yet (its `watch` capability is
-  // off), but ones that already exist, e.g. from Suggested Follows, still run.
+  // A stored row: creating the watch through `addWatchedSearch` would need a
+  // saved E-Hentai account, which covers don't use.
   const watch = getDb()
     .insert(schema.watchedSearches)
     .values({ source: "ehentai", query: 'artist:"cover artist$"' })

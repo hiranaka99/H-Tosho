@@ -5,6 +5,7 @@ import { api, type SuggestedFollow } from "../../lib/api";
 import { toast } from "../../lib/toast";
 import { Button, Spinner } from "../../components/ui";
 import { SourceBadge } from "./GalleryCard";
+import { useWatchAccountReason } from "../../lib/useEhentaiAccount";
 
 function evidence(item: SuggestedFollow): string {
   const parts = [
@@ -31,6 +32,11 @@ export function SuggestedFollows() {
   });
   const [pending, setPending] = React.useState(new Set<string>());
   const items = suggestions.data?.items ?? [];
+  // The server offers a source that needs the E-Hentai account only while one
+  // is saved; a suggestion fetched before the account was removed says why it
+  // can't be followed.
+  const accountReason = useWatchAccountReason(items.map((item) => item.source));
+  const reasonId = React.useId();
   if (!items.length) return null;
 
   const refresh = () =>
@@ -127,8 +133,9 @@ export function SuggestedFollows() {
         </div>
       </div>
       <ul className="mt-3 divide-y divide-border md:grid md:grid-cols-2 md:gap-x-6 md:divide-y-0 xl:grid-cols-3">
-        {items.map((item) => {
+        {items.map((item, index) => {
           const busy = pending.has(item.artist);
+          const blocked = accountReason(item.source);
           return (
             <li
               key={item.artist}
@@ -150,14 +157,25 @@ export function SuggestedFollows() {
                     e.g. {item.titles[0]}
                   </p>
                 )}
+                {blocked && (
+                  <p
+                    id={`${reasonId}-${index}`}
+                    className="mt-0.5 text-pretty text-xs text-warning"
+                  >
+                    {blocked}
+                  </p>
+                )}
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={busy}
+                  disabled={busy || !!blocked}
                   onClick={() => void follow(item)}
                   aria-label={`Follow ${item.artist}`}
+                  aria-describedby={
+                    blocked ? `${reasonId}-${index}` : undefined
+                  }
                   title={`Watch ${item.query}`}
                 >
                   {busy ? (

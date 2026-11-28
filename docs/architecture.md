@@ -227,7 +227,9 @@ behaviour is documented in the [README](../README.md) and the
 - Capabilities: each descriptor declares `capabilities: { watch, recommend }`
   (Hitomi both, nHentai and E-Hentai `watch` only). Callers read the
   flags, or `WATCHABLE_DOUJIN_SOURCES`, `RECOMMENDING_DOUJIN_SOURCES` and
-  `canWatchDoujinSource()`, and never check Doujin Provider names. `watch`
+  `canWatchDoujinSource()`, and never check Doujin Provider names. Watch rules
+  beyond the flag (E-Hentai's account, request-limit warning and query
+  language) live in `contracts/watchRules.ts`, keyed by source. `watch`
   gates creating a watch (`addWatchedSearch`, so the route and Suggested
   Follows alike), the Following feed filter, review, Suggested Follows, the All
   sources `watchQuery`, and the web's Watch button, add-watch form and feed
@@ -333,37 +335,51 @@ behaviour is documented in the [README](../README.md) and the
 - E-Hentai is watchable like Hitomi and nHentai: Watch on its searches and All
   sources lanes, the add-watch form, Suggested Follows, the feed filter, review
   (alone or in mixed batches), Home and Discord all include it through the
-  `watch` capability, with no other E-Hentai checks. A check reads one list
-  page, the same `FOLLOWING_SEARCH_LIMIT` (50) as other providers, and shares
-  the E-Hentai request gate with downloads and searches, so the web shows
-  `EHENTAI_WATCH_REQUEST_LIMITS` next to Watch on an E-Hentai search and under
-  the add-watch form while E-Hentai is chosen. There is no extra cap or pacing
-  for E-Hentai watches. Watches follow the account's selected site; switching
-  to ExHentai may bring one batch of ExHentai-only finds. An updated gallery
-  version has a new identity, so it is a new find that the title-based
-  duplicate check flags against the owned earlier version.
-- E-Hentai watches need a saved E-Hentai account. `addWatchedSearch` refuses
-  one without it (`EHENTAI_WATCH_NEEDS_ACCOUNT`), which covers the route and
-  Suggested Follows; the web's add-watch form and Watch button show the same
-  reason. While no account is saved, checks skip E-Hentai watches without
-  writing anything: no failed count, no last error, and `nextCheckAt` stays as
-  it was. The schedule (`dueWatchedSearchIds`, `nextWatchedSearchDueAt`) leaves
-  them out, so a sweep doesn't re-run just to skip them and they can't take a
-  batch from other watches. Saving or removing the account wakes the schedule
+  `watch` capability. Its other watch rules live in one shared module,
+  `contracts/watchRules.ts`, which server and web both import. Its functions
+  are keyed by source (`watchNeedsAccount`, `watchAccountReason`,
+  `watchWaitingForAccountNote`, `watchRequestLimitWarning`,
+  `normalizeWatchQuery`, `sameWatchQuery`) and hold the UI strings, and no
+  other watch code checks the E-Hentai name. A check reads one list page, the
+  same `FOLLOWING_SEARCH_LIMIT` (50) as other Doujin Providers, and shares the
+  E-Hentai request gate with downloads and searches, so the web shows
+  `watchRequestLimitWarning()` next to Watch on an E-Hentai search, whether or
+  not Watch is enabled, and under the add-watch form while E-Hentai is chosen.
+  There is no extra cap or pacing for E-Hentai watches. Watches follow the
+  account's selected site; switching to ExHentai may bring one batch of
+  ExHentai-only finds. An updated gallery version has a new identity, so it
+  is a new find that the title-based duplicate check flags against the owned
+  earlier version.
+- E-Hentai watches need a saved E-Hentai account (`watchNeedsAccount`).
+  `addWatchedSearch` refuses one without it (`watchAccountReason`), which
+  covers the route and Suggested Follows; the web's add-watch form and Watch
+  button show the same reason (`useWatchAccountReason`). Suggested Follows
+  counts E-Hentai as a candidate only while an account is saved; otherwise the
+  artist is offered on Hitomi or nHentai, and a suggestion fetched before the
+  account was removed disables Follow with the reason. While no account is
+  saved, checks skip E-Hentai watches without writing anything: no failed
+  count, no last error, and `nextCheckAt` stays as it was. The schedule
+  (`dueWatchedSearchIds`, `nextWatchedSearchDueAt`) leaves them out, so a
+  sweep doesn't re-run just to skip them and they can't take a batch from
+  other watches. Saving or removing the account wakes the schedule
   (`onEhentaiAccountChange`), and the next sweep checks them; a watch that has
   never succeeded seeds silently. `WatchedSearch.needsAccount` ("needs an
   E-Hentai account") is derived from the account on every read, never stored.
-- A watch's query is saved in the form `normalizeWatchQuery()` (in
-  `contracts/following.ts`) gives it. `addWatchedSearch` applies it to every
-  new watch, and the web's `sameWatch` compares watch targets in that form.
-  Hitomi and nHentai queries are only trimmed. An E-Hentai query always names
-  its language, because a check sends only the query text: one without a
-  language term is saved with `language:"english$"`, the provider default, and
-  one with a term is kept as typed. An All sources E-Hentai lane holds its
-  language as a lane option, so its `watchQuery` writes it back as
-  `language:"<language>$"` (`ehentaiWatchQuery()` in the E-Hentai descriptor
-  module; a lane searched in `all` languages also gets English). The E-Hentai
-  adapter detects language terms with the same `ehentaiLanguageTerms()`.
+- A watch's query is saved in the form `normalizeWatchQuery()` gives it.
+  `addWatchedSearch` applies it to every new watch. Hitomi and nHentai queries
+  are only trimmed. An E-Hentai query always names its language, because a
+  check sends only the query text: one without a language term is saved with
+  `language:"english$"`, the Doujin Provider's default, and one with a term is
+  kept as typed. An All sources lane passes its language option along, so an
+  E-Hentai lane's `watchQuery` writes it back as `language:"<language>$"`
+  (`ehentaiWatchQuery()` in the E-Hentai descriptor module; a lane searched in
+  `all` languages also gets English). The E-Hentai adapter detects language
+  terms with the same `ehentaiLanguageTerms()`. Watches saved before this
+  (E-Hentai watches without a language term) are not migrated: matching
+  compares both sides normalized (`sameWatchQuery`), so the web's `sameWatch`
+  shows their search as watched, `addWatchedSearch` returns the existing watch
+  instead of adding a duplicate, and Suggested Follows treats their artist as
+  followed.
 - `services/suggestedFollows.ts` suggests artists behind at least two downloaded
   galleries (a liked pick counts double) that no watch covers on any source and
   that are not muted or dismissed. It reads only local history. Following
