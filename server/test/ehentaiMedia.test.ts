@@ -365,6 +365,29 @@ test("E-Hentai covers are fetched with the family Referer and validated by bytes
   );
 });
 
+test("ExHentai thumbnail covers are fetched with the ExHentai Referer and no cookies", async () => {
+  const coverUrl =
+    "https://s.exhentai.org/t/ab/cd/abcdef0123-1280-1810-jpg_250.jpg";
+  const seen: { headers: Record<string, string> | null } = { headers: null };
+  globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+    seen.headers = { ...(init?.headers as Record<string, string>) };
+    return new Response(JPEG, {
+      status: 200,
+      headers: { "content-type": "image/jpeg" },
+    });
+  }) as typeof fetch;
+
+  const ok = await mediaGet(coverUrl);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(Buffer.from(await ok.arrayBuffer()), JPEG);
+  assert.equal(seen.headers?.Referer, "https://exhentai.org/");
+  assert.equal(
+    seen.headers?.Cookie,
+    undefined,
+    "covers never carry the session"
+  );
+});
+
 // ---------------- SSRF surface ----------------
 
 test("non-allowlisted and non-viewer family targets are rejected", async () => {

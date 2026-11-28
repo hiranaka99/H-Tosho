@@ -96,13 +96,15 @@ export function ehentaiGalleryUrl(
 }
 
 /** E-Hentai cover CDN hosts. They are hotlink-protected (they need a family
- *  Referer), so their covers go through the media proxy. */
+ *  Referer), so their covers go through the media proxy. `s.exhentai.org`
+ *  serves ExHentai list thumbnails. */
 export const EHENTAI_COVER_HOSTS: readonly string[] = [
   "ehgt.org",
   "t1.e-hentai.org",
   "t2.e-hentai.org",
   "t3.e-hentai.org",
   "ehgt.e-hentai.org",
+  "s.exhentai.org",
 ];
 
 export const ehentaiDescriptor: DoujinProviderDescriptor = {
