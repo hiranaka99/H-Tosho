@@ -25,6 +25,7 @@ import {
   FOLLOWING_INTERVAL_MINUTES,
   FOLLOWING_SEARCH_LIMIT,
   FOLLOWING_TARGET_LIMIT,
+  normalizeWatchQuery,
   type CheckWatchedSearchesCommand,
   type FollowingFeedOptions,
   type FollowingInterval,
@@ -246,8 +247,8 @@ export function addWatchedSearch(
     );
   if (source === "ehentai" && !isAccountConfigured())
     throw new FollowingError(EHENTAI_WATCH_NEEDS_ACCOUNT, 400);
-  query = query.trim();
-  if (!query) throw new FollowingError("query is required", 400);
+  if (!query.trim()) throw new FollowingError("query is required", 400);
+  query = normalizeWatchQuery(source, query);
   const db = getDb();
   const minutes = getWatchedSearchIntervalMinutes();
   db.insert(schema.watchedSearches)

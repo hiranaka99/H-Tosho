@@ -155,7 +155,8 @@ test("following creates a named watch once, without checking or downloading anyt
   assert.equal(getDb().select().from(schema.downloadQueue).all().length, 0);
   assert.equal(
     artistWatchQuery("ehentai", "Kirin Kakeru"),
-    'artist:"Kirin Kakeru$"'
+    'artist:"Kirin Kakeru$" language:"english$"',
+    "an E-Hentai artist watch names the language it checks"
   );
   const bad = await api.request("/watched-searches/suggestions/follow", {
     method: "POST",

@@ -187,7 +187,7 @@ test("waiting E-Hentai watches stay due but don't hold up the sweep, and run onc
   assert.equal(result.checked, 1);
   assert.equal(result.failed, 0);
   assert.equal(result.newGalleries, 0);
-  assert.deepEqual(searches, ['artist:"waiting 0$"']);
+  assert.deepEqual(searches, ['artist:"waiting 0$" language:"english$"']);
   const checked = getWatchedSearch(waiting[0].id)!;
   assert.equal(checked.needsAccount, false);
   assert.equal(checked.lastNewCount, 0);

@@ -341,6 +341,17 @@ behaviour is documented in the [README](../README.md) and the
   (`onEhentaiAccountChange`), and the next sweep checks them; a watch that has
   never succeeded seeds silently. `WatchedSearch.needsAccount` ("needs an
   E-Hentai account") is derived from the account on every read, never stored.
+- A watch's query is saved in the form `normalizeWatchQuery()` (in
+  `contracts/following.ts`) gives it. `addWatchedSearch` applies it to every
+  new watch, and the web's `sameWatch` compares watch targets in that form.
+  Hitomi and nHentai queries are only trimmed. An E-Hentai query always names
+  its language, because a check sends only the query text: one without a
+  language term is saved with `language:"english$"`, the provider default, and
+  one with a term is kept as typed. An All sources E-Hentai lane holds its
+  language as a lane option, so its `watchQuery` writes it back as
+  `language:"<language>$"` (`ehentaiWatchQuery()` in the E-Hentai descriptor
+  module; a lane searched in `all` languages also gets English). The E-Hentai
+  adapter detects language terms with the same `ehentaiLanguageTerms()`.
 - `services/suggestedFollows.ts` suggests artists behind at least two downloaded
   galleries (a liked pick counts double) that no watch covers on any source and
   that are not muted or dismissed. It reads only local history. Following

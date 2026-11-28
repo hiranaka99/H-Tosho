@@ -1,4 +1,5 @@
 import type { DoujinSource } from "./doujin.js";
+import { ehentaiWatchQuery } from "./doujinProviders/ehentai.js";
 export const NOTIFICATION_MODES = ["in-app", "immediate"] as const;
 export type NotificationMode = (typeof NOTIFICATION_MODES)[number];
 
@@ -14,6 +15,19 @@ export const FOLLOWING_TARGET_LIMIT = 100;
  *  no E-Hentai account is saved. */
 export const EHENTAI_WATCH_NEEDS_ACCOUNT =
   "Save an E-Hentai account in Settings before watching E-Hentai.";
+
+/**
+ * The query a watch is saved with. E-Hentai watch queries always name their
+ * language (the provider's default, English, when the query names none);
+ * other Doujin Providers' queries are only trimmed. The web compares its watch
+ * targets in this form, so a saved watch still matches the search it came from.
+ */
+export function normalizeWatchQuery(
+  source: DoujinSource,
+  query: string
+): string {
+  return source === "ehentai" ? ehentaiWatchQuery(query) : query.trim();
+}
 
 export interface CheckWatchedSearchesCommand {
   mode?: "manual" | "due";
