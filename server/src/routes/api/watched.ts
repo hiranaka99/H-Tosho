@@ -1,7 +1,10 @@
 import { Hono } from "hono";
 import { jobQueue } from "../../jobs/queue.js";
 import { getDoujinProvider } from "../../downloader/providers.js";
-import { rewriteDoujinCover } from "../media.js";
+import {
+  publicCover,
+  publicWatchCovers,
+} from "../../downloader/publicCovers.js";
 import {
   addWatchedSearch,
   listNewGalleries,
@@ -39,7 +42,9 @@ api.onError((error, c) => {
     return c.json({ error: error.message }, error.status);
   throw error;
 });
-api.get("/watched-searches", (c) => c.json(listWatchedSearches()));
+api.get("/watched-searches", (c) =>
+  c.json(listWatchedSearches().map(publicWatchCovers))
+);
 
 api.get("/watched-searches/suggestions", (c) =>
   c.json({ items: listSuggestedFollows() })
@@ -59,7 +64,10 @@ api.post("/watched-searches/suggestions/follow", async (c) => {
     !isDoujinSource(body.source)
   )
     return c.json({ error: "Provide an artist and source." }, 400);
-  return c.json(followSuggestedArtist(body.artist, body.source), 201);
+  return c.json(
+    publicWatchCovers(followSuggestedArtist(body.artist, body.source)),
+    201
+  );
 });
 
 api.post("/watched-searches/suggestions/dismiss", async (c) => {
@@ -115,7 +123,7 @@ api.get("/watched-searches/feed", (c) => {
     offset,
     limit,
   });
-  return c.json({ ...feed, items: feed.items.map(rewriteDoujinCover) });
+  return c.json({ ...feed, items: feed.items.map(publicCover) });
 });
 
 api.post("/watched-searches/review", async (c) => {
@@ -156,8 +164,7 @@ api.get("/watched-searches/new", (c) => {
     Number.isFinite(limitParam) && limitParam > 0
       ? Math.min(Math.floor(limitParam), 500)
       : 100;
-  // Hitomi covers need the /media proxy (their CDN requires a Referer the browser can't send).
-  return c.json(listNewGalleries(limit).map(rewriteDoujinCover));
+  return c.json(listNewGalleries(limit).map(publicCover));
 });
 
 api.post("/watched-searches", async (c) => {
@@ -182,7 +189,7 @@ api.post("/watched-searches", async (c) => {
   const query = typeof body.query === "string" ? body.query.trim() : "";
   if (!query) return c.json({ error: "query is required" }, 400);
   const added = addWatchedSearch(body.source as DoujinSource, query);
-  return c.json(added, 201);
+  return c.json(publicWatchCovers(added), 201);
 });
 
 api.delete("/watched-searches/:id", async (c) => {
@@ -284,7 +291,7 @@ api.get("/watched-searches/:id", (c) => {
   if (id === null) return c.json({ error: "Invalid watched search id" }, 400);
   const watch = getWatchedSearch(id);
   return watch
-    ? c.json(watch)
+    ? c.json(publicWatchCovers(watch))
     : c.json({ error: "Watched search not found." }, 404);
 });
 
@@ -292,7 +299,7 @@ api.patch("/watched-searches/:id", async (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null) return c.json({ error: "Invalid watched search id" }, 400);
   const patch = (await c.req.json().catch(() => null)) as WatchedSearchPatch;
-  return c.json(updateWatchedSearch(id, patch));
+  return c.json(publicWatchCovers(updateWatchedSearch(id, patch)));
 });
 
 api.get("/watched-search-folders", (c) => c.json(listWatchedSearchFolders()));

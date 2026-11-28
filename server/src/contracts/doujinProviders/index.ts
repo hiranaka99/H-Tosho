@@ -68,6 +68,26 @@ export function parseGalleryReference(
 }
 
 /**
+ * Whether a Doujin Provider's cover URL must be served through the media proxy
+ * for the browser to load it, as its descriptor declares. Only absolute
+ * http(s) URLs qualify; anything else is left as it is.
+ */
+export function coverNeedsProxy(
+  source: DoujinSource,
+  coverUrl: string
+): boolean {
+  let url: URL;
+  try {
+    url = new URL(coverUrl);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return false;
+  const hosts = doujinProviderDescriptors[source].proxiedCoverHosts;
+  return hosts === "all" || hosts.includes(url.hostname.toLowerCase());
+}
+
+/**
  * Every gallery URL inside free text, such as a Kavita series' web links or a
  * ComicInfo `Web` field, in order of appearance. Bare IDs in text are never
  * references.

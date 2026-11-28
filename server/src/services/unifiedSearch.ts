@@ -49,7 +49,6 @@ import {
   onEhentaiAccountChange,
 } from "./ehentaiAccount.js";
 import { getDownloaderSettings, onSettingChange } from "./settings.js";
-import { rewriteDoujinCover } from "../routes/media.js";
 import {
   compileEhentai,
   compileHitomi,
@@ -635,7 +634,7 @@ async function fetchLane(
   try {
     const chunk = await runWithDeadline(LANE_DEADLINE_MS, signal, fetchChunk);
     for (const item of chunk.items) {
-      const pub = toPublicSearchResult(rewriteDoujinCover(item));
+      const pub = toPublicSearchResult(item);
       if (!pub) continue;
       lane.buffer.push({ pub, rank: ++lane.rank });
     }
@@ -1083,7 +1082,7 @@ async function produceUrlPage(
     };
     throw new UnifiedQueryError(info.message);
   }
-  const pub = toPublicSearchResult(rewriteDoujinCover(gallery));
+  const pub = toPublicSearchResult(gallery);
   if (!pub) throw new UnifiedQueryError("The gallery could not be resolved.");
   states[source] = { phase: "exhausted" };
   const entry: UnifiedSearchEntry = {
