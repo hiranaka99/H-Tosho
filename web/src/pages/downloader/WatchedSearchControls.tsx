@@ -39,11 +39,12 @@ import {
 } from "../../lib/searchTranslation";
 
 import type { WatchedSearch } from "../../../../server/src/contracts/following";
+import { FOLLOWING_INTERVAL_MINUTES } from "../../../../server/src/contracts/following";
 import {
-  EHENTAI_WATCH_NEEDS_ACCOUNT,
-  EHENTAI_WATCH_REQUEST_LIMITS,
-  FOLLOWING_INTERVAL_MINUTES,
-} from "../../../../server/src/contracts/following";
+  watchRequestLimitWarning,
+  watchWaitingForAccountNote,
+} from "../../../../server/src/contracts/watchRules";
+import { useWatchAccountReason } from "../../lib/useEhentaiAccount";
 import {
   WatchEditor,
   FollowingFolders,
@@ -83,14 +84,8 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
   const watchQueryId = React.useId();
   const accountReasonId = React.useId();
   const requestLimitsId = React.useId();
-  const ehAccount = useQuery({
-    queryKey: ["ehentai-account"],
-    queryFn: api.ehentaiAccount,
-    staleTime: 30_000,
-    enabled: source === "ehentai",
-  });
-  const needsAccount =
-    source === "ehentai" && ehAccount.data?.configured === false;
+  const accountReason = useWatchAccountReason([source])(source);
+  const requestLimitWarning = watchRequestLimitWarning(source);
 
   function switchWatchSource(next: DoujinSource) {
     if (next === source) return;
@@ -111,7 +106,7 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
 
   async function add() {
     const q = query.trim();
-    if (!q || adding || needsAccount) return;
+    if (!q || adding || accountReason) return;
     setAdding(true);
     try {
       await api.addWatchedSearch(source, q);
@@ -170,11 +165,11 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
           size="sm"
           className="h-11"
           type="submit"
-          disabled={adding || needsAccount || !query.trim()}
+          disabled={adding || !!accountReason || !query.trim()}
           aria-describedby={
             [
-              source === "ehentai" && requestLimitsId,
-              needsAccount && accountReasonId,
+              requestLimitWarning && requestLimitsId,
+              accountReason && accountReasonId,
             ]
               .filter(Boolean)
               .join(" ") || undefined
@@ -188,14 +183,14 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
           Add watch
         </Button>
       </form>
-      {source === "ehentai" && (
+      {requestLimitWarning && (
         <p id={requestLimitsId} className="break-words text-sm text-muted">
-          {EHENTAI_WATCH_REQUEST_LIMITS}
+          {requestLimitWarning}
         </p>
       )}
-      {needsAccount && (
+      {accountReason && (
         <p id={accountReasonId} className="break-words text-sm text-warning">
-          {EHENTAI_WATCH_NEEDS_ACCOUNT}
+          {accountReason}
         </p>
       )}
       {watchTranslationNotice?.query === query &&
@@ -646,8 +641,7 @@ export function WatchedTab({
           </p>
           {w.needsAccount && (
             <p className="break-words text-warning">
-              Needs an E-Hentai account. Save one in Settings and this watch is
-              checked on the next sweep.
+              {watchWaitingForAccountNote(w.source)}
             </p>
           )}
           {w.lastError ? (

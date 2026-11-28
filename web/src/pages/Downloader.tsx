@@ -35,12 +35,15 @@ import {
   type DoujinSearchResult,
   type UnifiedSearchEntry,
 } from "../lib/api";
+import type { WatchedSearch } from "../../../server/src/contracts/following";
 import {
-  EHENTAI_WATCH_NEEDS_ACCOUNT,
-  EHENTAI_WATCH_REQUEST_LIMITS,
-  normalizeWatchQuery,
-  type WatchedSearch,
-} from "../../../server/src/contracts/following";
+  sameWatchQuery,
+  watchRequestLimitWarning,
+} from "../../../server/src/contracts/watchRules";
+import {
+  useEhentaiAccount,
+  useWatchAccountReason,
+} from "../lib/useEhentaiAccount";
 import { cn } from "../lib/utils";
 import { downloadErrorHelp } from "../lib/downloadErrors";
 import { toast } from "../lib/toast";
@@ -195,13 +198,14 @@ const entryKeys = (entry: UnifiedSearchEntry) => [
   ...entry.variants.map((v) => `${v.source}:${v.galleryId}`),
 ];
 // The server saves a watch's query normalized (an E-Hentai query always names
-// its language), so a target is compared in that saved form.
+// its language), and older watches may predate that, so both sides are
+// compared normalized.
 const sameWatch = (
   watch: WatchedSearch,
   target: { source: DoujinSource; query: string }
 ) =>
   watch.source === target.source &&
-  watch.query === normalizeWatchQuery(target.source, target.query);
+  sameWatchQuery(target.source, watch.query, target.query);
 
 const NativeSearchCard = React.memo(function NativeSearchCard({
   query,
@@ -577,12 +581,10 @@ export function Downloader() {
   );
   // The account view (never secrets) gates the E-Hentai empty state: an
   // unconfigured account gets a settings pointer instead of a dead search.
-  const ehAccount = useQuery({
-    queryKey: ["ehentai-account"],
-    queryFn: api.ehentaiAccount,
-    staleTime: 30_000,
-    enabled: searchNative && source === "ehentai",
-  });
+  const ehAccount = useEhentaiAccount(searchNative && source === "ehentai");
+  const watchAccountReason = useWatchAccountReason(
+    searchNative ? [source] : []
+  );
 
   // Watch follows one search on every source it can: the single source in
   // single-source scope, or each followable lane's own query in All sources.
@@ -1437,11 +1439,9 @@ export function Downloader() {
                         ? "None of these sources' searches ran, so there's nothing to watch."
                         : undefined
                     }
-                    note={
-                      unifiedWatchTargets.some((t) => t.source === "ehentai")
-                        ? EHENTAI_WATCH_REQUEST_LIMITS
-                        : undefined
-                    }
+                    note={unifiedWatchTargets
+                      .map((t) => watchRequestLimitWarning(t.source))
+                      .find(Boolean)}
                     title={
                       unifiedWatching
                         ? `Stop watching “${unified.committed}” on ${unifiedWatchNames}`
@@ -1523,17 +1523,11 @@ export function Downloader() {
                             disabledReason={
                               !canWatchDoujinSource(source)
                                 ? `Watching isn’t available for ${SOURCE_LABELS[source]}.`
-                                : source === "ehentai" &&
-                                    !currentWatch &&
-                                    ehAccount.data?.configured === false
-                                  ? EHENTAI_WATCH_NEEDS_ACCOUNT
-                                  : undefined
+                                : currentWatch
+                                  ? undefined
+                                  : watchAccountReason(source)
                             }
-                            note={
-                              source === "ehentai"
-                                ? EHENTAI_WATCH_REQUEST_LIMITS
-                                : undefined
-                            }
+                            note={watchRequestLimitWarning(source)}
                             title={
                               currentWatch
                                 ? `Stop watching “${watchedQuery}”`

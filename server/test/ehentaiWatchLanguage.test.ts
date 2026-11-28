@@ -16,6 +16,8 @@ const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { addWatchedSearch, checkWatchedSearches } =
   await import("../src/services/watchedSearches.js");
 const { runUnifiedSearch } = await import("../src/services/unifiedSearch.js");
+const { followSuggestedArtist } =
+  await import("../src/services/suggestedFollows.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { saveEhentaiAccount, getAccountRevision } =
   await import("../src/services/ehentaiAccount.js");
@@ -131,4 +133,37 @@ test("an All sources E-Hentai lane offers a watch in the lane's language, and it
   } finally {
     Object.assign(doujinProviders, lanes);
   }
+});
+
+/** A watch saved before E-Hentai queries named their language. */
+function legacyEhentaiWatch(query: string): number {
+  return getDb()
+    .insert(schema.watchedSearches)
+    .values({ source: "ehentai", query })
+    .returning({ id: schema.watchedSearches.id })
+    .get().id;
+}
+
+test("watching a search that an older E-Hentai watch without a language already covers returns that watch", () => {
+  const id = legacyEhentaiWatch('artist:"mana$"');
+  for (const query of ['artist:"mana$"', 'artist:"mana$" language:"english$"'])
+    assert.equal(addWatchedSearch("ehentai", query).id, id, query);
+  assert.equal(
+    getDb().select().from(schema.watchedSearches).all().length,
+    1,
+    "no duplicate watch is added"
+  );
+  assert.notEqual(
+    addWatchedSearch("ehentai", 'artist:"mana$" language:"japanese$"').id,
+    id,
+    "a watch in another language is its own watch"
+  );
+});
+
+test("following a suggested E-Hentai artist that an older watch already covers returns that watch, named", () => {
+  const id = legacyEhentaiWatch('artist:"Kirin Kakeru$"');
+  const watch = followSuggestedArtist("Kirin Kakeru", "ehentai");
+  assert.equal(watch.id, id);
+  assert.equal(watch.displayName, "Kirin Kakeru");
+  assert.equal(getDb().select().from(schema.watchedSearches).all().length, 1);
 });

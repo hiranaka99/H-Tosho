@@ -66,6 +66,7 @@ const AppUpdatesCard = React.lazy(() =>
 );
 import { cn, timeAgo } from "../lib/utils";
 import { toast } from "../lib/toast";
+import { useEhentaiAccount } from "../lib/useEhentaiAccount";
 import { useAuth } from "../lib/AuthContext";
 import { useTheme, type Theme } from "../lib/theme";
 import {
@@ -2398,11 +2399,7 @@ function NhentaiCard() {
 
 function EhentaiAccountCard() {
   const qc = useQueryClient();
-  const account = useQuery({
-    queryKey: ["ehentai-account"],
-    queryFn: api.ehentaiAccount,
-    staleTime: 30_000,
-  });
+  const account = useEhentaiAccount();
   const view = account.data;
   const revealed = useRevealed("ehentai-account");
   // Cookies are write-only: the draft never pre-fills saved values, so a

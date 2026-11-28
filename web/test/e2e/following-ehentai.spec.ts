@@ -27,6 +27,28 @@ async function watches(page: Page): Promise<WatchedSearch[]> {
   return response.json();
 }
 
+async function signIn(page: Page) {
+  await page.goto("/");
+  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
+  await page
+    .getByLabel("Password", { exact: true })
+    .fill("upgrade-test-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Home", exact: true })
+  ).toBeVisible();
+}
+
+async function saveAccount(page: Page) {
+  const saved = await page.request.put("/api/settings/ehentai", {
+    data: {
+      session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+      expectedRevision: await accountRevision(page),
+    },
+  });
+  expect(saved.ok()).toBeTruthy();
+}
+
 async function runCheck(page: Page, watchId: number) {
   const response = await page.request.post("/api/watched-searches/check", {
     data: { watchIds: [watchId] },
@@ -48,22 +70,8 @@ test("with an account saved, E-Hentai searches can be watched, with the request-
   test.setTimeout(60_000);
   const project = testInfo.project.name;
   const query = `artist:e2e-ehentai-${project}`;
-  await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
-  await page
-    .getByLabel("Password", { exact: true })
-    .fill("upgrade-test-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
-  const saved = await page.request.put("/api/settings/ehentai", {
-    data: {
-      session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
-      expectedRevision: await accountRevision(page),
-    },
-  });
-  expect(saved.ok()).toBeTruthy();
+  await signIn(page);
+  await saveAccount(page);
 
   // Watch on an E-Hentai search is enabled, with the warning beside it.
   await page.goto(`/downloader?source=ehentai&q=${encodeURIComponent(query)}`);
@@ -137,4 +145,46 @@ test("with an account saved, E-Hentai searches can be watched, with the request-
   await expect
     .poll(async () => (await watches(page)).map((item) => item.query))
     .toContain(`${query}-hand language:"english$"`);
+});
+
+test("without an account, Watch on an E-Hentai search says why it's unavailable and still shows the request-limit warning", async ({
+  page,
+}, testInfo) => {
+  const query = `artist:e2e-ehentai-${testInfo.project.name}`;
+  await signIn(page);
+  await page.goto(`/downloader?source=ehentai&q=${encodeURIComponent(query)}`);
+  await expect(
+    page
+      .getByText(`E-Hentai fixture gallery ${testInfo.project.name} 0`)
+      .first()
+  ).toBeVisible();
+  const watch = page.getByRole("button", { name: "Watch this search" });
+  await expect(watch).toBeDisabled();
+  const reason =
+    "Save an E-Hentai account in Settings before watching E-Hentai.";
+  await expect(page.getByText(reason, { exact: true })).toBeVisible();
+  await expect(page.getByText(WARNING, { exact: true })).toBeVisible();
+  await expect(watch).toHaveAccessibleDescription(`${reason} ${WARNING}`);
+});
+
+test("an E-Hentai watch saved before queries named their language shows its search as watched", async ({
+  page,
+}, testInfo) => {
+  const project = testInfo.project.name;
+  const query = `artist:e2e-ehentai-${project}`;
+  await signIn(page);
+  await saveAccount(page);
+  const older = await page.request.post(
+    `/api/__test/ehentai-following/${project}/older-watch`
+  );
+  expect(older.ok()).toBeTruthy();
+  await page.goto(`/downloader?source=ehentai&q=${encodeURIComponent(query)}`);
+  await expect(
+    page.getByText(`E-Hentai fixture gallery ${project} 0`).first()
+  ).toBeVisible();
+  const watch = page.getByRole("button", { name: "Watch this search" });
+  await expect(watch).toHaveAttribute("aria-pressed", "true");
+  expect(
+    (await watches(page)).filter((item) => item.query.startsWith(query))
+  ).toHaveLength(1);
 });
