@@ -22,6 +22,17 @@ export const hitomiDescriptor: DoujinProviderDescriptor = {
   id: "hitomi",
   name: "Hitomi.la",
   color: "#ff5722",
+  // hitomi.la's own sort menu. `popular` (the yearly index) is still accepted
+  // internally but not offered: it duplicates `popular-year`.
+  sorts: [
+    { value: "default", label: "Newest" },
+    { value: "date-published", label: "Date published" },
+    { value: "random", label: "Random" },
+    { value: "popular-today", label: "Popular — today" },
+    { value: "popular-week", label: "Popular — this week" },
+    { value: "popular-month", label: "Popular — this month" },
+    { value: "popular-year", label: "Popular — this year" },
+  ],
   capabilities: { watch: true, recommend: true },
   proxiedCoverHosts: "all",
   parseGalleryReference(input, options = {}) {

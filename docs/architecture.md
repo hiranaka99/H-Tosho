@@ -215,6 +215,15 @@ behaviour is documented in the [README](../README.md) and the
   input parsing all read these functions. Do not add link parsing anywhere
   else: add the link shape to the descriptor and a fixture to the contract
   suite.
+- Sorts: each descriptor's `sorts` lists the orderings that Doujin Provider
+  honours, with their menu labels. The providers payload, the search route and
+  the web's sort menus all read it. `offeredSort(source, value)` returns the
+  value if the provider advertises it, and otherwise `default`. The search
+  route and the Downloader's search state use it, so a stale or unknown sort
+  falls back without an error. Recommendations may still ask an adapter
+  directly for an unadvertised ordering, such as Hitomi `popular`. The contract
+  suite checks that every advertised sort reaches the site as its own
+  ordering.
 - Capabilities: each descriptor declares `capabilities: { watch, recommend }`
   (Hitomi both, nHentai `watch` only, E-Hentai neither). Callers read the
   flags, or `WATCHABLE_DOUJIN_SOURCES`, `RECOMMENDING_DOUJIN_SOURCES` and
@@ -241,7 +250,10 @@ behaviour is documented in the [README](../README.md) and the
   `/media` proxy when the descriptor's `proxiedCoverHosts` says its CDN needs
   it (`coverNeedsProxy`), and every route that returns galleries applies it.
   New gallery routes must do the same. The media route (`routes/media.ts`)
-  keeps the proxy's own host allowlist and Referer rules. Dependencies point
+  keeps the proxy's own host allowlist and Referer rules: E-Hentai thumbnail
+  hosts get the `https://e-hentai.org/` Referer, and ExHentai's
+  (`s.exhentai.org`) get `https://exhentai.org/`. Covers never carry the
+  account's cookies. Dependencies point
   one way: no service, downloader or other inner module imports a route
   module; only `app.ts` and `index.ts` wire routes in, and
   `test/publicCovers.test.ts` checks this.
@@ -335,6 +347,13 @@ behaviour is documented in the [README](../README.md) and the
   creates an ordinary named watch, compiled for the source most of that
   artist's galleries came from; dismissals are stored separately from
   recommendation feedback.
+- Each find keeps its own gallery link (`watched_search_new.url`), and every
+  download started from a find (the Following tab, its batch and merged
+  downloads, and Home) sends that link. The download then resolves against the
+  find's own site, so an ExHentai find stays on ExHentai after the account
+  switches back to E-Hentai. Watch routes return each watch's latest finds with
+  public covers (`publicWatchCovers`); the finds carry no source of their own,
+  so the watch's source decides the proxy.
 - No discovery, suggestion, refresh or notification path enqueues downloads.
   Credentials stay only in their settings.
 
@@ -348,6 +367,11 @@ behaviour is documented in the [README](../README.md) and the
   offers client-side; the detail modal's **Available from** group re-targets
   the resolved variant. `ownership.ts` turns library reports into one verdict
   per card (in library, downloaded, possible duplicate, better edition).
+- Doujin Provider names, colours and sort menus come from the descriptors
+  (`SOURCE_LABELS`, `SOURCE_COLORS`, `sortsFor` in `downloader/state.ts`, and
+  `sourceDisplayName`). Do not add per-provider label or sort tables in the
+  web. Search translation (`lib/searchTranslation.ts`) carries a sort over to
+  the target provider only when its descriptor offers that sort.
 - Home reuses the Downloader's recommendation cache, watched inbox, gallery
   cards, previews and shared `useGalleryDownload` setup/duplicate/queue
   workflow. It lists matching candidates, provider updates for matched series,

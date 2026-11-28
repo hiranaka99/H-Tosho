@@ -5,6 +5,7 @@ import { getDownloaderSettings } from "../services/settings.js";
 import { fetchJson, sleep } from "../lib/http.js";
 import { toIsoDate } from "./util.js";
 import { nhentaiDescriptor } from "../contracts/doujinProviders/nhentai.js";
+import { offeredSort } from "../contracts/doujinProviders/index.js";
 import {
   nhentaiArtistSearch,
   nhentaiAutocompleteQuery,
@@ -727,6 +728,16 @@ function directGalleryId(query: string): string | null {
   );
 }
 
+/**
+ * The ordering nhentai.net is asked for: an advertised popularity sort as is,
+ * anything else as its newest-first `date` order.
+ */
+export function nhentaiSearchOrder(sort?: DoujinSort): string {
+  return sort && sort !== "default" && offeredSort("nhentai", sort) === sort
+    ? sort
+    : "date";
+}
+
 async function fetchSearchPage(
   query: string,
   page: number,
@@ -734,11 +745,9 @@ async function fetchSearchPage(
   signal?: AbortSignal
 ): Promise<ApiSearchResponse> {
   const params = new URLSearchParams({ query, page: String(page) });
-  if (
-    sort &&
-    ["popular", "popular-week", "popular-today", "popular-month"].includes(sort)
-  )
-    params.set("sort", sort);
+  const order = nhentaiSearchOrder(sort);
+  // Search defaults to newest; only a popularity order is sent.
+  if (order !== "date") params.set("sort", order);
   const res = await throttledFetchJson<ApiSearchResponse>(
     "search",
     `${BASE}/api/v2/search?${params.toString()}`,
@@ -852,11 +861,7 @@ async function artistRows(
   enough?: (rows: readonly ApiGalleryListItem[]) => boolean,
   signal?: AbortSignal
 ): Promise<{ rows: ApiGalleryListItem[]; done: boolean }> {
-  const order =
-    sort &&
-    ["popular", "popular-week", "popular-today", "popular-month"].includes(sort)
-      ? sort
-      : "date";
+  const order = nhentaiSearchOrder(sort);
   const key = JSON.stringify([artist.id, order, getApiKey()]);
   let entry = artistListings.get(key);
   if (!entry || entry.until <= Date.now()) {
@@ -1052,16 +1057,7 @@ export const nhentaiProvider: DoujinProvider = {
   id: nhentaiDescriptor.id,
   name: nhentaiDescriptor.name,
   color: nhentaiDescriptor.color,
-  meta: {
-    sorts: [
-      "default",
-      "popular",
-      "popular-week",
-      "popular-today",
-      "popular-month",
-    ],
-    paging: "offset",
-  },
+  meta: { paging: "offset" },
 
   async search(
     query: string,

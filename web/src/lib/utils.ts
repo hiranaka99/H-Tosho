@@ -1,6 +1,7 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import type { DoujinSource } from "./api";
+import { doujinProviderDescriptors } from "../../../server/src/contracts/doujinProviders/index";
 
 /** Merge Tailwind classes. */
 export function cn(...inputs: ClassValue[]): string {
@@ -34,18 +35,10 @@ export function buildTagSearchFragment(
 /** Human-facing name for a source identifier, including non-doujin rows
  *  (e.g. `library` in duplicate matches). Unknown values pass through. */
 export function sourceDisplayName(source: string): string {
-  switch (source) {
-    case "hitomi":
-      return "Hitomi.la";
-    case "nhentai":
-      return "nHentai";
-    case "ehentai":
-      return "E-Hentai";
-    case "library":
-      return "Library";
-    default:
-      return source;
-  }
+  if (source === "library") return "Library";
+  return Object.prototype.hasOwnProperty.call(doujinProviderDescriptors, source)
+    ? doujinProviderDescriptors[source as DoujinSource].name
+    : source;
 }
 
 export type MatchStatus = "matched" | "unmatched" | "syncing" | "failed";

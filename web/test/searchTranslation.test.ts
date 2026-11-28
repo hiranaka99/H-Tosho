@@ -191,12 +191,7 @@ test("Hitomi inline sort directives become the target sort control", () => {
 });
 
 test("sorts without an exact equivalent reset explicitly instead of guessing a popularity period", () => {
-  for (const sort of [
-    "popular-year",
-    "popular-month",
-    "date-published",
-    "random",
-  ] as const) {
+  for (const sort of ["popular-year", "date-published", "random"] as const) {
     const translated = translateSearch(
       "artist:sample",
       "hitomi",
@@ -213,7 +208,46 @@ test("sorts without an exact equivalent reset explicitly instead of guessing a p
     "popular"
   );
   assert.equal(translated.sort, "default");
-  assert.match(translated.issues[0], /all-time popularity/);
+  assert.equal(
+    translated.issues[0],
+    "Hitomi.la has no matching “Popular — all time” sort. Sorting was reset to newest."
+  );
+});
+
+test("a sort both providers offer carries over, including the monthly ranking", () => {
+  for (const [from, to] of [
+    ["hitomi", "nhentai"],
+    ["nhentai", "hitomi"],
+  ] as const) {
+    const { sort, issues } = translateSearch(
+      "artist:sample",
+      from,
+      to,
+      "popular-month"
+    );
+    assert.deepEqual({ sort, issues }, { sort: "popular-month", issues: [] });
+  }
+  assert.equal(
+    translateSearch(
+      "artist:sample orderby:popular orderbykey:month",
+      "hitomi",
+      "nhentai"
+    ).sort,
+    "popular-month"
+  );
+});
+
+test("E-Hentai, which has no popularity order, resets a popularity sort", () => {
+  const translated = translateSearch(
+    "artist:sample",
+    "nhentai",
+    "ehentai",
+    "popular-week"
+  );
+  assert.equal(translated.sort, "default");
+  assert.deepEqual(translated.issues, [
+    "E-Hentai has no matching “Popular — this week” sort. Sorting was reset to newest.",
+  ]);
 });
 
 test("empty input stays empty and implicit English remains a provider default", () => {

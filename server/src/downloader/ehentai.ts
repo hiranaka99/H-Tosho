@@ -984,10 +984,7 @@ export const ehentaiProvider: DoujinProvider = {
   id: ehentaiDescriptor.id,
   name: ehentaiDescriptor.name,
   color: ehentaiDescriptor.color,
-  meta: {
-    sorts: ["default"],
-    paging: "cursor",
-  },
+  meta: { paging: "cursor" },
 
   async suggest(query, limit = 10, _context, signal) {
     const aliases: Record<string, string> = {
