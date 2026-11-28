@@ -8,7 +8,9 @@ import {
   refreshRecommendations,
   setExcludedLibraries,
   applyRecommendationFeedback,
+  RecommendationTargetError,
 } from "../../services/recommendations.js";
+import { isDoujinSource } from "../../contracts/doujin.js";
 import {
   getRecommendationFeedback,
   type FeedbackAction,
@@ -17,6 +19,11 @@ import { getRecommendationSettings } from "../../services/settings.js";
 
 import { connectedClient, errMsg } from "./helpers.js";
 export const api = new Hono();
+api.onError((error, c) => {
+  if (error instanceof RecommendationTargetError)
+    return c.json({ error: error.message }, 400);
+  throw error;
+});
 api.get("/recommendations", async (c) => {
   try {
     const set = await getRecommendations();
@@ -36,7 +43,10 @@ api.post("/recommendations/refresh", async (c) => {
   }
 });
 
-/** Permanently dismiss a gallery and promote a cached replacement. */
+/**
+ * Permanently dismiss a served gallery and promote a cached replacement.
+ * Galleries never served in a recommendation set are refused.
+ */
 api.post("/recommendations/dismiss", async (c) => {
   const body = await c.req
     .json<{ source?: unknown; galleryId?: unknown }>()
@@ -44,16 +54,13 @@ api.post("/recommendations/dismiss", async (c) => {
   const source = body?.source;
   const galleryId =
     typeof body?.galleryId === "string" ? body.galleryId.trim() : "";
-  if ((source !== "hitomi" && source !== "nhentai") || !galleryId) {
-    return c.json(
-      { error: "source (hitomi|nhentai) and galleryId are required" },
-      400
-    );
-  }
+  if (!isDoujinSource(source) || !galleryId)
+    return c.json({ error: "source and galleryId are required" }, 400);
   const set = await dismissAndReplace(source, galleryId);
   return c.json({ ...set, items: set.items.map(publicCover) });
 });
 
+/** Undo a dismissal; only a gallery the user dismissed is accepted. */
 api.post("/recommendations/undo-dismiss", async (c) => {
   const body = await c.req
     .json<{ source?: unknown; galleryId?: unknown }>()
@@ -61,11 +68,8 @@ api.post("/recommendations/undo-dismiss", async (c) => {
   const source = body?.source;
   const galleryId =
     typeof body?.galleryId === "string" ? body.galleryId.trim() : "";
-  if ((source !== "hitomi" && source !== "nhentai") || !galleryId)
-    return c.json(
-      { error: "source (hitomi|nhentai) and galleryId are required" },
-      400
-    );
+  if (!isDoujinSource(source) || !galleryId)
+    return c.json({ error: "source and galleryId are required" }, 400);
   const set = await undoDismiss(source, galleryId);
   return c.json({ ...set, items: set.items.map(publicCover) });
 });
@@ -102,7 +106,7 @@ api.post("/recommendations/feedback", async (c) => {
   if (
     !body ||
     !action ||
-    body.source !== "hitomi" ||
+    !isDoujinSource(body.source) ||
     typeof body.galleryId !== "string" ||
     !body.galleryId.trim() ||
     body.galleryId.length > 200 ||
@@ -114,7 +118,7 @@ api.post("/recommendations/feedback", async (c) => {
   }
   try {
     const result = await applyRecommendationFeedback(action, {
-      source: "hitomi",
+      source: body.source,
       galleryId: body.galleryId.trim(),
       artist,
       tag,

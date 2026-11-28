@@ -41,7 +41,12 @@ import { PageCountPill } from "../components/PageCountPill";
 const ConfirmDialog = React.lazy(() =>
   import("../components/dialog").then((m) => ({ default: m.ConfirmDialog }))
 );
-import { buildTagSearchFragment, cn, jobLabel } from "../lib/utils";
+import {
+  buildTagSearchFragment,
+  cn,
+  jobLabel,
+  sourceDisplayName,
+} from "../lib/utils";
 import { toast } from "../lib/toast";
 import {
   DEFAULT_REVIEW_THRESHOLD,
@@ -224,17 +229,11 @@ function Cover({
     </div>
   );
 }
-const ARTIST_SOURCE_META: Record<
-  DoujinSource,
-  { label: string; color: string; icon: string }
-> = {
-  hitomi: { label: "Hitomi.la", color: "#ff5722", icon: "hitomi.png" },
-  nhentai: { label: "nHentai", color: "#e91e63", icon: "nhentai.png" },
-  ehentai: {
-    label: "E-Hentai / ExHentai",
-    color: "#00a1d6",
-    icon: "ehentai.svg",
-  },
+/** Site icons for "More by this artist"; names come from the descriptors. */
+const ARTIST_SOURCE_ICONS: Record<DoujinSource, string> = {
+  hitomi: "hitomi.png",
+  nhentai: "nhentai.png",
+  ehentai: "ehentai.svg",
 };
 
 function CardActionMenu({
@@ -393,7 +392,7 @@ function CardActionMenu({
               <p className="px-3 pb-1 pt-1.5 text-xs font-medium text-muted">
                 More by this artist
               </p>
-              {(Object.keys(ARTIST_SOURCE_META) as DoujinSource[]).map(
+              {(Object.keys(ARTIST_SOURCE_ICONS) as DoujinSource[]).map(
                 (source) => (
                   <button
                     key={source}
@@ -404,7 +403,7 @@ function CardActionMenu({
                     className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
                   >
                     <img
-                      src={`/${ARTIST_SOURCE_META[source].icon}`}
+                      src={`/${ARTIST_SOURCE_ICONS[source]}`}
                       alt=""
                       width={20}
                       height={20}
@@ -413,7 +412,7 @@ function CardActionMenu({
                       className="h-5 w-5 rounded object-contain"
                       aria-hidden="true"
                     />
-                    {ARTIST_SOURCE_META[source].label}
+                    {sourceDisplayName(source)}
                   </button>
                 )
               )}

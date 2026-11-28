@@ -25,6 +25,9 @@ export const nhentaiDescriptor: DoujinProviderDescriptor = {
     { value: "popular-today", label: "Popular — today" },
     { value: "popular-month", label: "Popular — this month" },
   ],
+  // nHentai no longer supplies recommendations: its rate limits made each
+  // refresh take 30+ seconds.
+  capabilities: { watch: true, recommend: false },
   proxiedCoverHosts: [],
   parseGalleryReference(input, options = {}) {
     const value = referenceText(input);
