@@ -16,6 +16,11 @@ export const FOLLOWING_TARGET_LIMIT = 100;
 export const EHENTAI_WATCH_NEEDS_ACCOUNT =
   "Save an E-Hentai account in Settings before watching E-Hentai.";
 
+/** Shown wherever an E-Hentai watch is chosen: E-Hentai watches share the
+ *  E-Hentai request pacing with downloads and searches. */
+export const EHENTAI_WATCH_REQUEST_LIMITS =
+  "E-Hentai limits how fast H-Tosho can send requests. Each check takes several seconds and shares that limit with downloads and searches, so many E-Hentai watches slow those down.";
+
 /**
  * The query a watch is saved with. E-Hentai watch queries always name their
  * language (the provider's default, English, when the query names none);

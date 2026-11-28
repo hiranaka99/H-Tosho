@@ -37,33 +37,39 @@ export function SearchResultsHeader({
   );
 }
 
-/** Watch reads the same in every scope; a disabled Watch always says why. */
+/**
+ * Watch reads the same in every scope; a disabled Watch always says why. An
+ * enabled Watch can carry a note about what watching costs.
+ */
 export function WatchSearchButton({
   watching,
   pending = false,
   disabledReason,
+  note,
   title,
   onToggle,
 }: {
   watching: boolean;
   pending?: boolean;
   disabledReason?: string;
+  note?: string;
   title: string;
   onToggle: () => void;
 }) {
   const noteId = React.useId();
+  const shown = disabledReason ?? note;
   return (
     <>
-      {disabledReason && (
-        <span id={noteId} className="text-xs text-muted">
-          {disabledReason}
+      {shown && (
+        <span id={noteId} className="max-w-md text-xs text-muted">
+          {shown}
         </span>
       )}
       <Button
         type="button"
         size="sm"
         aria-label="Watch this search"
-        aria-describedby={disabledReason ? noteId : undefined}
+        aria-describedby={shown ? noteId : undefined}
         aria-pressed={watching}
         variant={watching ? "secondary" : "outline"}
         onClick={onToggle}

@@ -26,27 +26,16 @@ const {
 } = await import("../src/services/watchedSearches.js");
 const { followSuggestedArtist } =
   await import("../src/services/suggestedFollows.js");
-const { doujinProviderDescriptors } =
-  await import("../src/contracts/doujinProviders/index.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { getDb, schema } = await import("../src/db/index.js");
 const { setWatchedSearchIntervalMinutes } =
   await import("../src/services/settings.js");
 const { saveEhentaiAccount, removeEhentaiAccount, getAccountRevision } =
   await import("../src/services/ehentaiAccount.js");
-import type { DoujinProviderCapabilities } from "../src/contracts/doujinProviders/index.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 
-// E-Hentai's `watch` capability is still off in production; these tests turn
-// it on for themselves so the account rule can be observed on its own.
-const ehentaiDescriptor = doujinProviderDescriptors.ehentai as {
-  capabilities: DoujinProviderCapabilities;
-};
-const originalCapabilities = ehentaiDescriptor.capabilities;
-ehentaiDescriptor.capabilities = { ...originalCapabilities, watch: true };
 const originalProviders = { ...doujinProviders };
 after(() => {
-  ehentaiDescriptor.capabilities = originalCapabilities;
   Object.assign(doujinProviders, originalProviders);
 });
 
