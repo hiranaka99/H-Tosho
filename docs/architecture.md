@@ -241,7 +241,10 @@ behaviour is documented in the [README](../README.md) and the
   `/media` proxy when the descriptor's `proxiedCoverHosts` says its CDN needs
   it (`coverNeedsProxy`), and every route that returns galleries applies it.
   New gallery routes must do the same. The media route (`routes/media.ts`)
-  keeps the proxy's own host allowlist and Referer rules. Dependencies point
+  keeps the proxy's own host allowlist and Referer rules: E-Hentai thumbnail
+  hosts get the `https://e-hentai.org/` Referer, and ExHentai's
+  (`s.exhentai.org`) get `https://exhentai.org/`. Covers never carry the
+  account's cookies. Dependencies point
   one way: no service, downloader or other inner module imports a route
   module; only `app.ts` and `index.ts` wire routes in, and
   `test/publicCovers.test.ts` checks this.
@@ -324,6 +327,13 @@ behaviour is documented in the [README](../README.md) and the
   creates an ordinary named watch, compiled for the source most of that
   artist's galleries came from; dismissals are stored separately from
   recommendation feedback.
+- Each find keeps its own gallery link (`watched_search_new.url`), and every
+  download started from a find (the Following tab, its batch and merged
+  downloads, and Home) sends that link. The download then resolves against the
+  find's own site, so an ExHentai find stays on ExHentai after the account
+  switches back to E-Hentai. Watch routes return each watch's latest finds with
+  public covers (`publicWatchCovers`); the finds carry no source of their own,
+  so the watch's source decides the proxy.
 - No discovery, suggestion, refresh or notification path enqueues downloads.
   Credentials stay only in their settings.
 

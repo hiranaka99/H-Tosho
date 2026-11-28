@@ -240,10 +240,10 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
         "https://t2.e-hentai.org/t/ab/cd/abcd-1.jpg",
         "https://t3.e-hentai.org/t/ab/cd/abcd-1.jpg",
         "https://ehgt.e-hentai.org/t/ab/cd/abcd-1.jpg",
+        "https://s.exhentai.org/t/ab/cd/abcd-1.jpg",
       ],
       untouched: [
         "https://example.com/x.jpg",
-        "https://s.exhentai.org/t/ab/cd/abcd-1.jpg",
         "https://ehgt.org.evil.test/x.jpg",
         "not a url",
         "",
