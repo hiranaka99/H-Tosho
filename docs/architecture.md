@@ -225,7 +225,7 @@ behaviour is documented in the [README](../README.md) and the
   suite checks that every advertised sort reaches the site as its own
   ordering.
 - Capabilities: each descriptor declares `capabilities: { watch, recommend }`
-  (Hitomi both, nHentai `watch` only, E-Hentai neither). Callers read the
+  (Hitomi both, nHentai and E-Hentai `watch` only). Callers read the
   flags, or `WATCHABLE_DOUJIN_SOURCES`, `RECOMMENDING_DOUJIN_SOURCES` and
   `canWatchDoujinSource()`, and never check Doujin Provider names. `watch`
   gates creating a watch (`addWatchedSearch`, so the route and Suggested
@@ -330,6 +330,18 @@ behaviour is documented in the [README](../README.md) and the
   checkpoint on the discovery; outcomes are recorded in the check Task. There
   is no delivery queue, digest or backlog replay, and paused or edited watches
   never notify for obsolete work.
+- E-Hentai is watchable like Hitomi and nHentai: Watch on its searches and All
+  sources lanes, the add-watch form, Suggested Follows, the feed filter, review
+  (alone or in mixed batches), Home and Discord all include it through the
+  `watch` capability, with no other E-Hentai checks. A check reads one list
+  page, the same `FOLLOWING_SEARCH_LIMIT` (50) as other providers, and shares
+  the E-Hentai request gate with downloads and searches, so the web shows
+  `EHENTAI_WATCH_REQUEST_LIMITS` next to Watch on an E-Hentai search and under
+  the add-watch form while E-Hentai is chosen. There is no extra cap or pacing
+  for E-Hentai watches. Watches follow the account's selected site; switching
+  to ExHentai may bring one batch of ExHentai-only finds. An updated gallery
+  version has a new identity, so it is a new find that the title-based
+  duplicate check flags against the owned earlier version.
 - E-Hentai watches need a saved E-Hentai account. `addWatchedSearch` refuses
   one without it (`EHENTAI_WATCH_NEEDS_ACCOUNT`), which covers the route and
   Suggested Follows; the web's add-watch form and Watch button show the same

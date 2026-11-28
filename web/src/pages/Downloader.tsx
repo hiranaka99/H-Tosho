@@ -37,6 +37,7 @@ import {
 } from "../lib/api";
 import {
   EHENTAI_WATCH_NEEDS_ACCOUNT,
+  EHENTAI_WATCH_REQUEST_LIMITS,
   normalizeWatchQuery,
   type WatchedSearch,
 } from "../../../server/src/contracts/following";
@@ -1433,7 +1434,12 @@ export function Downloader() {
                       unified.status === "idle" &&
                       unified.providers.length > 0 &&
                       unifiedWatchTargets.length === 0
-                        ? "Only Hitomi.la and nHentai searches can be watched."
+                        ? "None of these sources' searches ran, so there's nothing to watch."
+                        : undefined
+                    }
+                    note={
+                      unifiedWatchTargets.some((t) => t.source === "ehentai")
+                        ? EHENTAI_WATCH_REQUEST_LIMITS
                         : undefined
                     }
                     title={
@@ -1522,6 +1528,11 @@ export function Downloader() {
                                     ehAccount.data?.configured === false
                                   ? EHENTAI_WATCH_NEEDS_ACCOUNT
                                   : undefined
+                            }
+                            note={
+                              source === "ehentai"
+                                ? EHENTAI_WATCH_REQUEST_LIMITS
+                                : undefined
                             }
                             title={
                               currentWatch

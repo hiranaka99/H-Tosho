@@ -363,6 +363,16 @@ notification errors are recorded in **Tasks**, separately from provider failures
 Results with a known upload date older than fourteen days are skipped to avoid
 stale announcements. Results without a usable upload date remain eligible.
 
+E-Hentai searches can be watched once an E-Hentai account is saved under
+**Settings → Downloader → E-Hentai account**; until then, Watch and the add form
+say why they are unavailable. If the account is removed, E-Hentai watches show
+**needs an E-Hentai account** and wait, without counting failed checks, until
+one is saved again. A watch keeps the language you searched in (English when the
+query names none) and checks whichever site, E-Hentai or ExHentai, the account
+selects. E-Hentai limits how fast H-Tosho can send requests: each E-Hentai check
+takes several seconds and shares that limit with downloads and searches, so many
+E-Hentai watches slow those down.
+
 Watches find galleries for you; choose the ones you want to download from the
 feed. Filter discoveries by folder, watch or source. Folder filters use current
 membership before gallery deduplication; removed watches remain under **Unfiled /

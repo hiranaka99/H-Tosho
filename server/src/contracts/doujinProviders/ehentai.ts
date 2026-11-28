@@ -146,9 +146,9 @@ export const ehentaiDescriptor: DoujinProviderDescriptor = {
   color: "#00a1d6",
   // E-Hentai search has no ordering parameter.
   sorts: [{ value: "default", label: "Newest" }],
-  // Watching E-Hentai is a separate spec; existing E-Hentai watches keep
-  // running, but no new ones are created.
-  capabilities: { watch: false, recommend: false },
+  // E-Hentai watches need a saved E-Hentai account (see watchedSearches);
+  // E-Hentai supplies no recommendations.
+  capabilities: { watch: true, recommend: false },
   proxiedCoverHosts: EHENTAI_COVER_HOSTS,
   parseGalleryReference(input, options = {}) {
     const value = referenceText(input);

@@ -237,7 +237,9 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
       "99999999999-abcdef012345",
       "4644932-abcdef012345extra",
     ],
-    capabilities: { watch: false, recommend: false },
+    // Watching needs a saved E-Hentai account; E-Hentai supplies no
+    // recommendations.
+    capabilities: { watch: true, recommend: false },
     // Only the hotlink-protected thumbnail hosts need the proxy.
     covers: {
       proxied: [

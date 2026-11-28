@@ -1,23 +1,13 @@
 /**
  * A saved E-Hentai watch always carries its search language explicitly, so a
  * check searches the language the watch was made in.
- *
- * E-Hentai's `watch` capability is still off in production. This file turns
- * it on for itself, before the descriptor index (and every module reading it)
- * loads, so it can create E-Hentai watches the way the Downloader will.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
-import { ehentaiDescriptor } from "../src/contracts/doujinProviders/ehentai.js";
-import type { DoujinProviderCapabilities } from "../src/contracts/doujinProviders/types.js";
 import type { DoujinProvider } from "../src/downloader/types.js";
-
-(
-  ehentaiDescriptor as { capabilities: DoujinProviderCapabilities }
-).capabilities = { ...ehentaiDescriptor.capabilities, watch: true };
 
 process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-eh-language-")

@@ -41,6 +41,7 @@ import {
 import type { WatchedSearch } from "../../../../server/src/contracts/following";
 import {
   EHENTAI_WATCH_NEEDS_ACCOUNT,
+  EHENTAI_WATCH_REQUEST_LIMITS,
   FOLLOWING_INTERVAL_MINUTES,
 } from "../../../../server/src/contracts/following";
 import {
@@ -81,6 +82,7 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
   const [adding, setAdding] = React.useState(false);
   const watchQueryId = React.useId();
   const accountReasonId = React.useId();
+  const requestLimitsId = React.useId();
   const ehAccount = useQuery({
     queryKey: ["ehentai-account"],
     queryFn: api.ehentaiAccount,
@@ -169,7 +171,14 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
           className="h-11"
           type="submit"
           disabled={adding || needsAccount || !query.trim()}
-          aria-describedby={needsAccount ? accountReasonId : undefined}
+          aria-describedby={
+            [
+              source === "ehentai" && requestLimitsId,
+              needsAccount && accountReasonId,
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined
+          }
         >
           {adding ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -179,6 +188,11 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
           Add watch
         </Button>
       </form>
+      {source === "ehentai" && (
+        <p id={requestLimitsId} className="break-words text-sm text-muted">
+          {EHENTAI_WATCH_REQUEST_LIMITS}
+        </p>
+      )}
       {needsAccount && (
         <p id={accountReasonId} className="break-words text-sm text-warning">
           {EHENTAI_WATCH_NEEDS_ACCOUNT}
