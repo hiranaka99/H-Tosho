@@ -17,7 +17,10 @@ import type {
   DoujinSort,
 } from "../downloader/types.js";
 import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
-import { RECOMMENDING_DOUJIN_SOURCES } from "../contracts/doujinProviders/index.js";
+import {
+  galleryKey,
+  RECOMMENDING_DOUJIN_SOURCES,
+} from "../contracts/doujinProviders/index.js";
 import { mapLimit } from "../lib/http.js";
 import {
   getDownloaderSettings,
@@ -1557,7 +1560,7 @@ function servedItem(
   source: DoujinSource,
   galleryId: string
 ): RecommendationItem {
-  const targetKey = `${source}:${galleryId}`;
+  const targetKey = galleryKey(source, galleryId);
   const item =
     cached?.items.find((entry) => keyOf(entry) === targetKey) ??
     readHistoryItem(source, galleryId);

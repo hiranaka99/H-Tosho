@@ -48,6 +48,7 @@ import type {
   DoujinSearchOptions,
   DoujinSuggestion,
 } from "./types.js";
+import { descriptorIdentity } from "./types.js";
 import type { EhentaiGdataEntry } from "./ehentaiGdata.js";
 
 const LIST_PAGE_LIMIT = 50; // the site's max per-list-page rendering
@@ -981,9 +982,7 @@ export function parseEhentaiGalleryPage(
 // ---------------- provider ----------------
 
 export const ehentaiProvider: DoujinProvider = {
-  id: ehentaiDescriptor.id,
-  name: ehentaiDescriptor.name,
-  color: ehentaiDescriptor.color,
+  ...descriptorIdentity(ehentaiDescriptor),
   meta: { paging: "cursor" },
 
   async suggest(query, limit = 10, _context, signal) {

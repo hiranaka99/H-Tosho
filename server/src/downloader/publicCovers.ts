@@ -1,9 +1,9 @@
 /**
  * Public covers: the one place gallery covers are made loadable by the
  * browser, on the way out of the server. Covers stay raw everywhere inside it
- * (provider results, caches, stored rows); routes that return galleries apply
- * this projection to what they send. Which covers need the media proxy is a
- * Doujin Provider descriptor fact (`proxiedCoverHosts`).
+ * (adapter search results, caches, stored rows); routes that return galleries
+ * apply this projection to what they send. Which covers need the media proxy
+ * is a Doujin Provider descriptor fact (`proxiedCoverHosts`).
  */
 
 import {

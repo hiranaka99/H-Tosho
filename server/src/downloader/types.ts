@@ -11,14 +11,17 @@ import type {
   SearchChunk,
   SearchCursor,
 } from "../contracts/doujin.js";
-import type { DoujinSort } from "../contracts/doujinProviders/index.js";
+import type {
+  DoujinProviderDescriptor,
+  DoujinSort,
+} from "../contracts/doujinProviders/index.js";
 
 /**
  * Optional result ordering for a source search. nHentai mirrors nhentai.net's
  * `sort=popular[-week|-today|-month]`; Hitomi mirrors hitomi.la's
  * `orderby:popular orderbykey:<period>`, resolved server-side against the
  * popularity index and never appended to the user's query text. Each Doujin
- * Provider's descriptor lists the sorts it offers; providers ignore others.
+ * Provider's descriptor lists the sorts it offers; adapters ignore others.
  */
 export type { DoujinSort };
 
@@ -183,6 +186,15 @@ export interface DoujinSearchOptions {
  * metadata `MetadataProvider`, but focused on gallery fetch + image list
  * resolution rather than series metadata.
  */
+/** An adapter's identity (id, display name, colour), taken from its descriptor. */
+export function descriptorIdentity({
+  id,
+  name,
+  color,
+}: DoujinProviderDescriptor): Pick<DoujinProvider, "id" | "name" | "color"> {
+  return { id, name, color };
+}
+
 export interface DoujinProvider {
   id: DoujinSource;
   name: string;

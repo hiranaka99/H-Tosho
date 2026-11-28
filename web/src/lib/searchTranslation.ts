@@ -50,7 +50,8 @@ const categories = new Set([
   "western",
   "non-h",
 ]);
-/** The menu label of a sort, preferably as the provider it came from names it. */
+/** The menu label of a sort, preferably as the Doujin Provider it came from
+ *  names it. */
 function sortLabel(sort: DoujinSort, from: DoujinSource): string {
   const offering = [
     doujinProviderDescriptors[from],
@@ -329,7 +330,7 @@ export function translateSearch(
         "nHentai does not offer ascending order. Results use descending order."
       );
   }
-  // A sort carries over only when the target provider offers it too.
+  // A sort carries over only when the target Doujin Provider offers it too.
   if (offeredSort(to, effectiveSort) !== effectiveSort) {
     addIssue(
       `${sourceName} has no matching “${sortLabel(effectiveSort, from)}” sort. Sorting was reset to newest.`

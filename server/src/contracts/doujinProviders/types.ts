@@ -5,9 +5,6 @@
  * downloader modules. Facts that change at runtime (the active E-Hentai site,
  * whether an account is saved) are not descriptor facts; they stay in the
  * providers HTTP payload.
- *
- * Later fields (capabilities, sorts, cover hosts that need the media proxy)
- * are added to `DoujinProviderDescriptor` as the spec lands them.
  */
 
 import type { DoujinSource, EhentaiSite } from "../doujin.js";
@@ -38,8 +35,9 @@ export interface GalleryReferenceOptions {
 }
 
 /**
- * Every result ordering any Doujin Provider offers. A provider advertises its
- * own subset in `sorts`; the sort field is sent separately from the query.
+ * Every result ordering any Doujin Provider offers. A Doujin Provider
+ * advertises its own subset in `sorts`; the sort field is sent separately from
+ * the query.
  */
 export type DoujinSort =
   | "default"
