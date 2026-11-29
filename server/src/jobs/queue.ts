@@ -77,6 +77,10 @@ export type DismissResult =
   | { ok: true; dismissedAt: string }
   | { ok: false; reason: "missing" | "ineligible" };
 
+/** Outcome of restoring a task to Needs attention; same reasons as {@link DismissResult}. */
+export type UndismissResult =
+  { ok: true } | { ok: false; reason: "missing" | "ineligible" };
+
 const CONCURRENCY = 2;
 /** Newest log lines returned for one job; long library jobs can write many thousands. */
 const JOB_LOG_LIMIT = 2000;
@@ -652,6 +656,23 @@ class JobQueue {
     if (!isAttentionEligible(current) || !current.dismissedAt)
       return { ok: false, reason: "ineligible" };
     return { ok: true, dismissedAt: current.dismissedAt };
+  }
+
+  /**
+   * Restore a dismissed task to Needs attention. Idempotent: a task that is
+   * not dismissed succeeds unchanged. Only `dismissed_at` changes.
+   */
+  undismiss(id: number): UndismissResult {
+    const row = this.attentionRow(id);
+    if (!row) return { ok: false, reason: "missing" };
+    if (!isAttentionEligible(row)) return { ok: false, reason: "ineligible" };
+    if (row.dismissedAt)
+      getDb()
+        .update(schema.jobs)
+        .set({ dismissedAt: null })
+        .where(and(eq(schema.jobs.id, id), eq(schema.jobs.status, row.status)))
+        .run();
+    return { ok: true };
   }
 
   /** The columns that decide whether a task needs attention, without hydrating it. */

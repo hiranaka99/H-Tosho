@@ -122,6 +122,22 @@ api.post("/jobs/:id/dismiss", (c) => {
       );
 });
 
+api.delete("/jobs/:id/dismiss", (c) => {
+  const id = intParam(c.req.param("id"));
+  if (id === null || id <= 0) return c.json({ error: "Invalid job id" }, 400);
+  const result = jobQueue.undismiss(id);
+  if (result.ok) return c.json({ ok: true });
+  return result.reason === "missing"
+    ? c.json({ error: "Job not found" }, 404)
+    : c.json(
+        {
+          error:
+            "Only failed tasks or tasks that completed with warnings can be restored to Needs attention",
+        },
+        409
+      );
+});
+
 api.post("/jobs/:id/retry", (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null) return c.json({ error: "Invalid job id" }, 400);
