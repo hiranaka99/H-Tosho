@@ -11,6 +11,9 @@ import {
   releaseYear,
   mergeTagLists,
   selectMetadataFields,
+  EXCLUDABLE_FIELDS,
+  type ProtectedField,
+  type SyncField,
 } from "../contracts/metadata.js";
 export { mergeTagLists } from "../contracts/metadata.js";
 import { eq } from "drizzle-orm";
@@ -283,7 +286,8 @@ async function applyCover(
         : await fetchCover(client, url);
     if (!image) {
       throw new Error(
-        `cover fetch by Kavita failed (${reason}) and local download failed`
+        `cover fetch by Kavita failed (${reason}) and local download failed`,
+        { cause: err }
       );
     }
     await applyBuffer(image);
@@ -439,11 +443,40 @@ export interface ApplySeriesResult {
   pushed: string[];
   errors: string[];
   warnings: string[];
+  /** Protected Fields this apply would otherwise have written; informational, not a warning. */
+  keptProtected: ProtectedField[];
   titleFilesUpdated: number;
   titleFilesVerified: number;
   coverUpdated: boolean;
   volumeCoversUpdated: number;
   meta: SeriesMetadata;
+}
+
+/**
+ * The Protected Fields whose protection changed this apply's outcome: the
+ * field was selected, the provider supplies a value for it, and (for the
+ * title) it differs from the series' current Kavita name.
+ */
+function heldBackProtectedFields(
+  protectedFields: readonly ProtectedField[],
+  meta: SeriesMetadata,
+  currentName: string,
+  opts: { excludedFields?: readonly string[]; cover?: boolean }
+): ProtectedField[] {
+  const payload = buildSeriesPayload(meta);
+  return protectedFields.filter((field) => {
+    if (opts.excludedFields?.includes(field)) return false;
+    if (field === "cover")
+      return (
+        opts.cover !== false &&
+        Boolean(meta.coverUrl || meta.volumeCovers?.length)
+      );
+    if (field === "title") {
+      const title = meta.title.trim();
+      return Boolean(title) && title !== currentName.trim();
+    }
+    return payload[EXCLUDABLE_FIELDS[field as SyncField]] !== undefined;
+  });
 }
 
 /**
@@ -526,7 +559,7 @@ async function applyResolvedSeriesMatchRecorded(
   meta: SeriesMetadata,
   resolvedSeries: KavitaSeries | undefined,
   journal: MetadataJournal,
-  protectedFields: readonly string[]
+  protectedFields: readonly ProtectedField[]
 ): Promise<ApplySeriesResult> {
   const seriesId = opts.seriesId;
   if (opts.signal?.aborted || opts.isCancelled?.())
@@ -549,9 +582,13 @@ async function applyResolvedSeriesMatchRecorded(
   const excludedFields = [
     ...new Set([...(opts.excludedFields ?? []), ...protectedFields]),
   ];
-  const preflightWarnings: string[] = protectedFields.length
-    ? [`Protected from H-Tosho sync: ${protectedFields.join(", ")}`]
-    : [];
+  const keptProtected = heldBackProtectedFields(
+    protectedFields,
+    meta,
+    series.name,
+    opts
+  );
+  const preflightWarnings: string[] = [];
   let seriesCoverReady = true;
   const coverCaptureErrors: string[] = [];
   if (
@@ -682,6 +719,7 @@ async function applyResolvedSeriesMatchRecorded(
     pushed: result.pushed,
     errors: result.errors,
     warnings: result.warnings,
+    keptProtected,
     titleFilesUpdated,
     titleFilesVerified,
     coverUpdated: result.coverUpdated,

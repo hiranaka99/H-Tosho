@@ -53,6 +53,7 @@ import {
 } from "../components/dialog";
 import { cn, timeAgo, toIsoUtc, jobLabel } from "../lib/utils";
 import { isActive, hasWarnings, needsAttention } from "../lib/jobStatus";
+import { describeKeptProtected } from "../../../server/src/contracts/metadata";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useNow } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
@@ -490,6 +491,11 @@ function jobOutcome(job: Job): string {
     parts.push(
       `Updated fields: ${result.pushed.map((field) => fieldLabel(String(field))).join(", ")}`
     );
+  // Protected Fields left untouched are the requested outcome, so this is plain information.
+  const kept = Array.isArray(result.keptProtected)
+    ? describeKeptProtected(result.keptProtected.map(String))
+    : null;
+  if (kept) parts.push(kept);
   if (result.coverUpdated === true) parts.push("series cover updated");
   if (
     typeof result.volumeCoversUpdated === "number" &&

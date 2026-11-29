@@ -40,7 +40,10 @@ In the metadata comparison, expand **Protected from H-Tosho sync** to protect
 individual fields across future provider updates. Changes save immediately.
 Protected titles also skip CBZ title rewrites; cover protection includes volume
 covers. Unmatch retains protected values. Unlock a field before syncing it;
-deliberate edits in the ComicInfo editor remain allowed.
+deliberate edits in the ComicInfo editor remain allowed. When protection keeps a
+field the sync would otherwise have written, the task summary lists it under
+**Kept protected**. That is the outcome you asked for, so it is not a warning and
+the task does not need attention.
 
 Merge dialogs load **Current protection** for indexed source and target series.
 Review affected title changes and inherited locks before queueing; a protected

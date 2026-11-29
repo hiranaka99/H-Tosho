@@ -20,6 +20,10 @@ _Avoid_: Merge protection, series merge job, merge group
 The set of metadata fields a user has locked on a Kavita series so automatic syncs, restores, and **Protected Merges** cannot overwrite them without explicit approval.
 _Avoid_: Protection settings, field locks
 
+**Protected Field**:
+A single metadata field in a series' **Field Policy**. When a sync leaves a Protected Field untouched, it is doing what the user asked: it is reported as information, never as a warning.
+_Avoid_: Locked field (Kavita's own native locks are a separate thing)
+
 **Move Intent**:
 A durable, hash-verified record of a single archive move written before moving the file so a **Protected Merge** can safely recover after a crash or interruption.
 _Avoid_: Pending publication, move checkpoint

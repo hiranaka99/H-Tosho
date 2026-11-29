@@ -663,6 +663,75 @@ test("inaccessible CBZ files skip only the rename and still apply the match", as
   assert.equal(row?.status, "matched");
 });
 
+test("a held-back Protected Field is reported as information, not a warning", async () => {
+  const { saveFieldPolicy, getFieldPolicy } =
+    await import("../src/services/fieldPolicies.js");
+  await saveFieldPolicy(42, ["title"], getFieldPolicy(42).revision);
+  const logs: { level: string; message: string }[] = [];
+  const state = { requests: [] as RequestLog[] };
+  globalThis.fetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit
+  ) => {
+    const url = String(input);
+    if (
+      url.includes(
+        "api.mangadex.org/manga/00faf1ea-5086-4d75-9621-5a597e523e21?"
+      )
+    ) {
+      return Response.json({
+        data: {
+          id: "00faf1ea-5086-4d75-9621-5a597e523e21",
+          attributes: {
+            title: { "ja-ro": "Live!: Soto de Koubi Shiyou!" },
+            status: "completed",
+            originalLanguage: "ja",
+          },
+          relationships: [],
+        },
+      });
+    }
+    if (url.includes("api.mangadex.org/cover?"))
+      return Response.json({ response: "collection", data: [] });
+    return kavitaApplyMock(state, seriesDir, "My Own Title")(input, init);
+  }) as typeof fetch;
+
+  try {
+    const result = await runJob(
+      makeJob(906, {
+        seriesId: 42,
+        providerId: "mangadex",
+        providerSeriesId: "00faf1ea-5086-4d75-9621-5a597e523e21",
+        cover: false,
+      }),
+      (level, message) => logs.push({ level, message })
+    );
+
+    assert.equal(result.failed, 0);
+    assert.equal(result.warnings, undefined);
+    assert.deepEqual(result.keptProtected, ["title"]);
+    assert.equal(
+      logs.some((entry) => entry.level === "warn"),
+      false,
+      "protection is the requested outcome, so nothing is logged as a warning"
+    );
+    assert.ok(
+      logs.some(
+        (entry) =>
+          entry.level === "info" && entry.message === "Kept protected: Title"
+      )
+    );
+    assert.ok(
+      logs.some(
+        (entry) =>
+          entry.level === "success" && entry.message.includes("My Own Title")
+      )
+    );
+  } finally {
+    await saveFieldPolicy(42, [], getFieldPolicy(42).revision);
+  }
+});
+
 test("a rejected selectedTitle fails the job without touching files or the match row", async () => {
   const rejDir = path.join(dataDir, "Rejected Title");
   fs.mkdirSync(rejDir);

@@ -24,6 +24,29 @@ export const PROTECTABLE_FIELDS = [
   "cover",
 ] as (SyncField | "cover")[];
 export type ProtectedField = SyncField | "cover";
+/** Short labels for reporting Protected Fields a sync kept untouched. */
+export const PROTECTED_FIELD_LABELS: Record<ProtectedField, string> = {
+  title: "Title",
+  summary: "Description",
+  genres: "Genres",
+  tags: "Tags",
+  writers: "Writers",
+  artists: "Artists",
+  releaseDate: "Release year",
+  language: "Language",
+  status: "Publication status",
+  url: "Source URL",
+  cover: "Cover",
+};
+/** "Kept protected: Title, Cover", or null when nothing was held back. */
+export function describeKeptProtected(
+  fields: readonly string[]
+): string | null {
+  if (!fields.length) return null;
+  return `Kept protected: ${fields
+    .map((field) => PROTECTED_FIELD_LABELS[field as ProtectedField] ?? field)
+    .join(", ")}`;
+}
 export interface FieldPolicy {
   lockedFields: ProtectedField[];
   revision: number;
