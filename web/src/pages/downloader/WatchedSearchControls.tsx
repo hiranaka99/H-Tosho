@@ -879,6 +879,7 @@ export function WatchedTab({
           if (removeTarget && !removing)
             void remove(removeTarget).then((success) => {
               if (success) setRemoveTarget(null);
+              return undefined;
             });
         }}
       />

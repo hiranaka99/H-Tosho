@@ -63,6 +63,7 @@ async function get<T>(
   // Cache hits never wait behind the rate-limit queue (or a 429 cooldown).
   const early = fromCache(path, kind, parse);
   if (early) return early.value;
+  // oxlint-disable-next-line promise/always-return -- the retry loop below only exits by returning or throwing
   const run = tail.then(async () => {
     // Another queued request may have fetched this page meanwhile.
     const queued = fromCache(path, kind, parse);

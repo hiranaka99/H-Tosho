@@ -142,6 +142,7 @@ async function acquireSlot(
     const at = Date.now();
     lastAnyAt = at;
     lastByClass.set(cls, at);
+    return undefined;
   });
   throttleTails.set(
     cls,
@@ -363,6 +364,7 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
       (value) => {
         signal.removeEventListener("abort", onAbort);
         resolve(value);
+        return undefined;
       },
       (error) => {
         signal.removeEventListener("abort", onAbort);
@@ -608,11 +610,12 @@ function awaitInflightSuggest(
     signal?.addEventListener("abort", onAbort, { once: true });
     entry.promise.then(
       (value) => {
-        if (settled) return;
+        if (settled) return undefined;
         settled = true;
         signal?.removeEventListener("abort", onAbort);
         entry.waiters--;
         resolve(value);
+        return undefined;
       },
       (error) => {
         if (settled) return;

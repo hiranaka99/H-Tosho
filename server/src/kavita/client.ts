@@ -366,6 +366,7 @@ export class KavitaClient {
                 controller.abort();
                 resolve(true);
               }
+              return undefined;
             },
             () => {
               /* unanswered; the legacy call covers the all-failed case */

@@ -530,11 +530,12 @@ function runWithDeadline<T>(
       .then(() => fn(ac.signal))
       .then(
         (value) => {
-          if (settled) return;
+          if (settled) return undefined;
           settled = true;
           cleanup();
           ac.signal.removeEventListener("abort", onStop);
           resolve(value);
+          return undefined;
         },
         (error) => {
           if (settled) return;

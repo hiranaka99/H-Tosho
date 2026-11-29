@@ -1328,6 +1328,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
       })
       .then(() => {
         if (!cancelled) setSettledJobId(finishedJobId);
+        return undefined;
       });
     return () => {
       cancelled = true;

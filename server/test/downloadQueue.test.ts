@@ -398,6 +398,7 @@ test("retry output ownership protects edits until a cancelled download unwinds",
     const edit = editComicInfo(previous, { fields: { Number: "7" } }).then(
       () => {
         edited = true;
+        return undefined;
       }
     );
     await new Promise<void>((resolve) => setImmediate(resolve));
