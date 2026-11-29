@@ -147,9 +147,13 @@ async function serveTasks(page: Page) {
     });
   });
   await page.route("**/api/jobs/*/dismiss", (route) => {
-    expect(route.request().method()).toBe("POST");
     const id = Number(new URL(route.request().url()).pathname.split("/")[3]);
     const job = jobs.find((entry) => entry.id === id)!;
+    if (route.request().method() === "DELETE") {
+      job.dismissedAt = null;
+      return route.fulfill({ json: { ok: true } });
+    }
+    expect(route.request().method()).toBe("POST");
     job.dismissedAt ??= `2026-11-29T10:00:0${dismissed.length}.000Z`;
     dismissed.push(id);
     return route.fulfill({
@@ -243,6 +247,83 @@ test("dismissed tasks leave Needs attention and the sidebar but keep their histo
     "aria-selected",
     "true"
   );
+});
+
+test("a dismissed task shows when it was dismissed and can be restored to Needs attention", async ({
+  page,
+}, testInfo) => {
+  await serveTasks(page);
+  await page.goto("/jobs");
+  for (const [id, target] of [
+    [301, anthology],
+    [302, "Evening collection"],
+  ] as const)
+    await row(page, id)
+      .getByRole("button", { name: `Dismiss task #${id}: ${target}` })
+      .click();
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 1");
+
+  // Finished: the warning task keeps its outcome and says when it was dismissed.
+  await page.getByRole("tab", { name: /^Finished/ }).click();
+  await openTask(page, 301, anthology).click();
+  const panel = taskPanel(page);
+  await expect(panel.getByText("Completed with warnings")).toBeVisible();
+  await expect(panel.getByText("Logs (2)")).toBeVisible();
+  const indicator = panel.getByText(/^Dismissed /);
+  await expect(indicator).toBeVisible();
+  await expect(indicator.locator("time")).toHaveAttribute(
+    "datetime",
+    "2026-11-29T10:00:00.000Z"
+  );
+  await expect(
+    panel.getByRole("button", { name: "Dismiss", exact: true })
+  ).toHaveCount(0);
+  const restore = panel.getByRole("button", {
+    name: "Restore to Needs attention",
+    exact: true,
+  });
+  if (testInfo.project.name === "mobile")
+    expect((await restore.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await restore.click();
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 2");
+  await expect(indicator).toHaveCount(0);
+  await expect(
+    panel.getByRole("button", { name: "Dismiss", exact: true })
+  ).toBeVisible();
+  await expect(panel.getByText("Completed with warnings")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(row(page, 301)).toHaveCount(0);
+
+  // All: the failed task keeps Retry and Remove from history; restore by keyboard.
+  await page.getByRole("tab", { name: /^All/ }).click();
+  await expect.poll(() => listedIds(page)).toEqual([303, 301, 305, 302]);
+  await openTask(page, 302, "Evening collection").click();
+  await expect(panel.getByText(/^Dismissed /)).toBeVisible();
+  await expect(
+    panel.getByText("Provider search timed out").first()
+  ).toBeVisible();
+  await expect(panel.getByText("Logs (2)")).toBeVisible();
+  await expect(
+    panel.getByRole("button", { name: "Remove from history" })
+  ).toBeVisible();
+  await panel
+    .getByRole("button", { name: "Restore to Needs attention", exact: true })
+    .focus();
+  await page.keyboard.press("Enter");
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 3");
+  await expect(panel.getByText(/^Dismissed /)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: /^All/ }).hover();
+  await expect.poll(() => listedIds(page)).toEqual([303, 302, 301, 305]);
+
+  // Restoring persists: Tasks lands on Needs attention with all three again.
+  await page.goto("/jobs");
+  await expect(
+    page.getByRole("tab", { name: /^Needs attention/ })
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 3");
+  await expect.poll(() => listedIds(page)).toEqual([303, 302, 301]);
 });
 
 test("attention tasks sort first under All until dismissed, and offer Dismiss on their rows there", async ({
