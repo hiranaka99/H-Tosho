@@ -13,6 +13,8 @@ import {
 } from "../../services/matchRefresh.js";
 import { connectedClient, intParam, kavitaCoverUrl } from "./helpers.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
+import { readField } from "../../contracts/guards.js";
+import { readJsonObject } from "../../lib/requestBody.js";
 
 export const api = new Hono();
 
@@ -20,9 +22,9 @@ export const api = new Hono();
 function firstHistoryError(detailsJson: string | null): string | null {
   if (!detailsJson) return null;
   try {
-    const errors = (JSON.parse(detailsJson) as { errors?: unknown }).errors;
+    const errors = readField(JSON.parse(detailsJson), "errors");
     const first = Array.isArray(errors)
-      ? (errors as unknown[]).find(
+      ? errors.find(
           (error): error is string =>
             typeof error === "string" && error.trim().length > 0
         )
@@ -75,9 +77,7 @@ api.post("/home/matches/scan", (c) => {
 
 api.post("/home/matches/:id/reject", async (c) => {
   const id = intParam(c.req.param("id"));
-  const body = await c.req
-    .json<{ providerId?: unknown; providerSeriesId?: unknown } | null>()
-    .catch(() => null);
+  const body = await readJsonObject(c);
   if (
     id === null ||
     !body ||
@@ -97,9 +97,7 @@ api.post("/home/matches/:id/reject", async (c) => {
 
 api.delete("/home/matches/:id/reject", async (c) => {
   const id = intParam(c.req.param("id"));
-  const body = await c.req
-    .json<{ providerId?: unknown; providerSeriesId?: unknown } | null>()
-    .catch(() => null);
+  const body = await readJsonObject(c);
   if (
     id === null ||
     !body ||

@@ -12,7 +12,7 @@ import {
 } from "../jobs/storage.js";
 import { archiveResource } from "../lib/mutations.js";
 import { pathContains } from "../lib/paths.js";
-import { isPositiveId, isRecord } from "../lib/guards.js";
+import { isPositiveId, isRecord } from "../contracts/guards.js";
 
 const validFields = (value: unknown): boolean =>
   Array.isArray(value) &&

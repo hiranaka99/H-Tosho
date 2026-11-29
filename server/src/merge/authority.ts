@@ -26,7 +26,7 @@ import {
   type KavitaMergeSession,
   type MergeSettingsPort,
 } from "./types.js";
-import { isPositiveId } from "../lib/guards.js";
+import { isPositiveId } from "../contracts/guards.js";
 
 /** Resolve existing ancestors too: a not-yet-created child can still escape through a symlink. */
 export function canonicalMergePath(file: string): string {

@@ -4,6 +4,8 @@ import { Hono } from "hono";
 import { compress } from "hono/compress";
 import { eq, inArray } from "drizzle-orm";
 import { libraryMutations } from "../../lib/mutations.js";
+import { isRecord } from "../../contracts/guards.js";
+import { readJsonObject } from "../../lib/requestBody.js";
 import { jobQueue } from "../../jobs/queue.js";
 import { downloadQueue } from "../../downloader/engine.js";
 import { kavitaConnectionKey } from "../../services/kavitaState.js";
@@ -219,19 +221,17 @@ api.post("/kavita/connection/test", async (c) => {
 });
 
 api.post("/kavita/connection", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    baseUrl?: unknown;
-    apiKey?: unknown;
-  } | null;
-  if (typeof body?.baseUrl !== "string" || !body.baseUrl.trim())
+  const body = await readJsonObject(c);
+  const baseUrl = body?.baseUrl;
+  const submittedKey = body?.apiKey;
+  if (typeof baseUrl !== "string" || !baseUrl.trim())
     return c.json({ error: "baseUrl is required" }, 400);
-  if (body.apiKey !== undefined && typeof body.apiKey !== "string")
+  if (submittedKey !== undefined && typeof submittedKey !== "string")
     return c.json({ error: "apiKey must be a string" }, 400);
-  const baseUrl = body.baseUrl;
   const previous = getKavitaConnection();
   // A blank key keeps the stored one, so the UI can change the URL without
   // re-entering the secret (the server never returns it).
-  const apiKey = body.apiKey?.trim() ? body.apiKey.trim() : previous.apiKey;
+  const apiKey = submittedKey?.trim() ? submittedKey.trim() : previous.apiKey;
   if (!apiKey) return c.json({ error: "apiKey is required" }, 400);
   if (serverSwitchBlocked(baseUrl))
     return c.json({ error: SERVER_SWITCH_BUSY }, 409);
@@ -279,12 +279,10 @@ api.post("/kavita/connection/restore", (c) => {
   if (!row) return c.json({ error: "No previous connection to restore." }, 409);
   let snapshot: { baseUrl: string; apiKey: string } | null = null;
   try {
-    const parsed = JSON.parse(row.valueJson) as {
-      baseUrl?: unknown;
-      apiKey?: unknown;
-    } | null;
+    const parsed: unknown = JSON.parse(row.valueJson);
     if (
-      typeof parsed?.baseUrl === "string" &&
+      isRecord(parsed) &&
+      typeof parsed.baseUrl === "string" &&
       parsed.baseUrl &&
       typeof parsed.apiKey === "string" &&
       parsed.apiKey
@@ -403,7 +401,8 @@ api.get("/kavita/libraries/:id/series", async (c) => {
       for (const { seriesId, stamp } of batch) {
         const meta = parseMatchMeta(blobs.get(seriesId) ?? null);
         rememberMatchMeta(seriesId, { stamp, ...meta });
-        byId.get(seriesId)!.meta = meta;
+        const entry = byId.get(seriesId);
+        if (entry) entry.meta = meta;
       }
     }
     // Series without match-derived artists fall back to Kavita's own people

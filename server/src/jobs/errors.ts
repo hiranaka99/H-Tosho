@@ -1,13 +1,15 @@
-export type JobErrorCode =
-  | "review-required"
-  | "path-too-long"
-  | "conflicting-title"
-  | "missing-files"
-  | "permissions"
-  | "kavita-connection"
-  | "provider-configuration"
-  | "upstream-unavailable"
-  | "job-failed";
+export const JOB_ERROR_CODES = [
+  "review-required",
+  "path-too-long",
+  "conflicting-title",
+  "missing-files",
+  "permissions",
+  "kavita-connection",
+  "provider-configuration",
+  "upstream-unavailable",
+  "job-failed",
+] as const;
+export type JobErrorCode = (typeof JOB_ERROR_CODES)[number];
 /** Normalize errors at the external/filesystem boundary. Legacy rows use this same decoder. */
 export function classifyJobError(message: string): JobErrorCode {
   if (

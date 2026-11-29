@@ -4,6 +4,7 @@
  */
 
 import type { DoujinSource } from "../doujin.js";
+import { isOneOf } from "../guards.js";
 import { ehentaiDescriptor } from "./ehentai.js";
 import { hitomiDescriptor } from "./hitomi.js";
 import { nhentaiDescriptor } from "./nhentai.js";
@@ -48,10 +49,7 @@ export const RECOMMENDING_DOUJIN_SOURCES: readonly DoujinSource[] =
 
 /** Whether a Doujin Provider id names one whose searches can be watched. */
 export function canWatchDoujinSource(source: unknown): boolean {
-  return (
-    typeof source === "string" &&
-    WATCHABLE_DOUJIN_SOURCES.includes(source as DoujinSource)
-  );
+  return isOneOf(WATCHABLE_DOUJIN_SOURCES, source);
 }
 
 /**

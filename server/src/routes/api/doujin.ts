@@ -21,12 +21,13 @@ import {
   publicUnifiedCovers,
 } from "../../downloader/publicCovers.js";
 import { offeredSort } from "../../contracts/doujinProviders/index.js";
-import type {
-  DoujinSource,
-  UnifiedSearchStreamEvent,
+import {
+  isDoujinSource,
+  type UnifiedSearchStreamEvent,
 } from "../../contracts/doujin.js";
 
 import { errMsg } from "./helpers.js";
+import { readJsonObject } from "../../lib/requestBody.js";
 export const api = new Hono();
 api.get("/doujin/providers", (c) => {
   // The E-Hentai entry reflects the saved account's family site (E-Hentai vs
@@ -131,42 +132,43 @@ function unifiedError(e: unknown): {
  *  query, URL lookups) keep their plain JSON error response, and a search
  *  that never reports progress is answered as a plain JSON page. */
 api.post("/doujin/search/unified", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    query?: string;
-    cursor?: string;
-    retry?: string;
-    limit?: number;
-    stream?: boolean;
-  } | null;
-  if (!body || typeof body !== "object")
-    return c.json({ error: "Invalid request body" }, 400);
-  const limit = body.limit === undefined ? undefined : body.limit;
+  const body = await readJsonObject(c);
+  if (!body) return c.json({ error: "Invalid request body" }, 400);
+  const { query, cursor, limit } = body;
+  if (
+    (query !== undefined && typeof query !== "string") ||
+    (cursor !== undefined && typeof cursor !== "string")
+  )
+    return c.json({ error: "query and cursor must be text" }, 400);
   if (
     limit !== undefined &&
-    (!Number.isSafeInteger(limit) || limit < 1 || limit > 50)
+    (typeof limit !== "number" ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 50)
   ) {
     return c.json({ error: "limit must be between 1 and 50" }, 400);
   }
-  if (body.cursor && body.query)
+  if (cursor && query)
     return c.json(
       { error: "Send either a new query or a continuation cursor, not both" },
       400
     );
-  if (!body.cursor && !body.query?.trim())
+  if (!cursor && !query?.trim())
     return c.json({ error: "query is required" }, 400);
   const controller = new AbortController();
   c.req.raw.signal.addEventListener("abort", () => controller.abort(), {
     once: true,
   });
   const req = {
-    query: body.query,
-    cursor: body.cursor,
+    query,
+    cursor,
     retry: typeof body.retry === "string" ? body.retry : undefined,
     limit,
     principal: currentPrincipal(c),
   };
 
-  if (body.stream === true && !body.cursor) {
+  if (body.stream === true && !cursor) {
     const encoder = new TextEncoder();
     const pending: Uint8Array[] = [];
     let sink: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -292,25 +294,22 @@ api.post("/doujin/suggestions", async (c) => {
 
 /** Resolve full gallery metadata + image list (for preview / page count). */
 api.post("/doujin/gallery", async (c) => {
-  const body = await c.req.json<{ source: string; idOrUrl: string } | null>();
+  const body = await readJsonObject(c);
+  const source = body?.source;
+  const idOrUrl = body?.idOrUrl;
   if (
-    !body ||
-    typeof body.source !== "string" ||
-    !body.source ||
-    typeof body.idOrUrl !== "string" ||
-    !body.idOrUrl.trim()
+    typeof source !== "string" ||
+    !source ||
+    typeof idOrUrl !== "string" ||
+    !idOrUrl.trim()
   )
     return c.json({ error: "source and idOrUrl are required" }, 400);
-  const provider = getDoujinProvider(body.source);
-  if (!provider)
-    return c.json({ error: `Unknown source: ${body.source}` }, 400);
+  if (!isDoujinSource(source))
+    return c.json({ error: `Unknown source: ${source}` }, 400);
   try {
     // Page URLs stay behind the authenticated, allowlisted media proxy so the
     // browser never needs provider-specific Referer headers or direct CDN access.
-    const gallery = await resolveDuplicateGallery(
-      body.source as DoujinSource,
-      body.idOrUrl
-    );
+    const gallery = await resolveDuplicateGallery(source, idOrUrl);
     recordGalleryIdentity(gallery);
     const {
       pages,

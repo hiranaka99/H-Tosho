@@ -2,7 +2,13 @@ import { and, asc, eq, inArray, lte, notInArray, sql } from "drizzle-orm";
 import { getDb, schema, type Db } from "../db/index.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
-import type { DoujinSource } from "../contracts/doujin.js";
+import { parseDoujinSource, type DoujinSource } from "../contracts/doujin.js";
+import {
+  isNonNegativeInteger,
+  isOneOf,
+  isPositiveId,
+  isRecord,
+} from "../contracts/guards.js";
 import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
 import {
   ACCOUNT_WATCH_SOURCES,
@@ -28,12 +34,13 @@ import {
 } from "./galleryDuplicates.js";
 import {
   effectiveFollowingInterval,
+  storedFollowingInterval,
+  storedNotificationMode,
   FOLLOWING_INTERVAL_MINUTES,
   FOLLOWING_SEARCH_LIMIT,
   FOLLOWING_TARGET_LIMIT,
   type CheckWatchedSearchesCommand,
   type FollowingFeedOptions,
-  type FollowingInterval,
   type WatchedGalleryFeed,
   type WatchedNewGallery,
   type WatchedSearch,
@@ -42,7 +49,6 @@ import {
   type WatchedSearchPatch,
   type WatchedSearchResultItem,
   NOTIFICATION_MODES,
-  type NotificationMode,
 } from "../contracts/following.js";
 
 /**
@@ -75,7 +81,8 @@ function decodeLastResults(json: string | null): WatchedSearchResultItem[] {
     const out: WatchedSearchResultItem[] = [];
     for (const item of parsed) {
       if (!item || typeof item !== "object") continue;
-      const r = item as Record<string, unknown>;
+      if (!isRecord(item)) continue;
+      const r = item;
       if (typeof r.galleryId !== "string" || typeof r.title !== "string")
         continue;
       out.push({
@@ -145,21 +152,22 @@ function rowToWatch(
   globalMinutes: number,
   needsAccount: boolean
 ): WatchedSearch {
+  const intervalMinutes = storedFollowingInterval(row.intervalMinutes);
   const effectiveIntervalMinutes = effectiveFollowingInterval(
     globalMinutes,
     row.pausedAt,
-    row.intervalMinutes as FollowingInterval | null
+    intervalMinutes
   );
   return {
     id: row.id,
-    source: row.source as DoujinSource,
+    source: parseDoujinSource(row.source),
     query: row.query,
     displayName: row.displayName,
     folderId: row.folderId,
     pausedAt: row.pausedAt,
-    intervalMinutes: row.intervalMinutes as FollowingInterval | null,
+    intervalMinutes,
     effectiveIntervalMinutes,
-    notificationMode: row.notificationMode as NotificationMode,
+    notificationMode: storedNotificationMode(row.notificationMode),
     nextCheckAt: effectiveIntervalMinutes > 0 ? row.nextCheckAt : null,
     revision: row.revision,
     coverageLimit: FOLLOWING_SEARCH_LIMIT,
@@ -174,6 +182,13 @@ function rowToWatch(
     seenCount,
     lastResults: decodeLastResults(row.lastResultsJson),
   };
+}
+
+/** A watch this module just read or wrote; it can only be missing if it was removed meanwhile. */
+function requireWatchedSearch(id: number): WatchedSearch {
+  const watch = getWatchedSearch(id);
+  if (!watch) throw new Error(`Watch ${id} no longer exists`);
+  return watch;
 }
 
 export function getWatchedSearch(id: number): WatchedSearch | undefined {
@@ -193,7 +208,7 @@ export function getWatchedSearch(id: number): WatchedSearch | undefined {
     row,
     count?.n ?? 0,
     getWatchedSearchIntervalMinutes(),
-    accountWaitCheck()(row.source as DoujinSource)
+    accountWaitCheck()(parseDoujinSource(row.source))
   );
 }
 
@@ -235,7 +250,7 @@ export function listWatchedSearches(): WatchedSearch[] {
       row,
       seenCounts.get(row.id) ?? 0,
       globalMinutes,
-      isAwaitingAccount(row.source as DoujinSource)
+      isAwaitingAccount(parseDoujinSource(row.source))
     )
   );
 }
@@ -273,7 +288,7 @@ export function addWatchedSearch(
     .orderBy(asc(schema.watchedSearches.id))
     .all()
     .find((row) => sameWatchQuery(source, row.query, query));
-  if (existing) return getWatchedSearch(existing.id)!;
+  if (existing) return requireWatchedSearch(existing.id);
   const minutes = getWatchedSearchIntervalMinutes();
   db.insert(schema.watchedSearches)
     .values({
@@ -295,20 +310,17 @@ export function addWatchedSearch(
         eq(schema.watchedSearches.query, query)
       )
     )
-    .get()!;
+    .get();
+  if (!row) throw new Error(`Watch for ${source} "${query}" was not saved`);
   notifyWatchedScheduleChanged();
-  return getWatchedSearch(row.id)!;
+  return requireWatchedSearch(row.id);
 }
 
-export function updateWatchedSearch(
-  id: number,
-  patch: WatchedSearchPatch
-): WatchedSearch {
+/** Check a client's watch patch field by field; anything malformed is a 400. */
+function parseWatchedSearchPatch(value: unknown): WatchedSearchPatch {
   if (
-    !patch ||
-    typeof patch !== "object" ||
-    Array.isArray(patch) ||
-    Object.keys(patch).some(
+    !isRecord(value) ||
+    Object.keys(value).some(
       (key) =>
         ![
           "expectedRevision",
@@ -319,42 +331,57 @@ export function updateWatchedSearch(
           "notificationMode",
         ].includes(key)
     ) ||
-    !Number.isSafeInteger(patch.expectedRevision) ||
-    patch.expectedRevision < 0
+    !isNonNegativeInteger(value.expectedRevision)
   )
     throw new FollowingError(
       "Provide a valid watch patch and expectedRevision.",
       400
     );
-  if (
-    patch.displayName !== undefined &&
-    patch.displayName !== null &&
-    (typeof patch.displayName !== "string" ||
-      patch.displayName.trim().length > 120)
-  )
-    throw new FollowingError(
-      "Watch names must be at most 120 characters.",
-      400
-    );
-  if (
-    patch.folderId !== undefined &&
-    patch.folderId !== null &&
-    (!Number.isSafeInteger(patch.folderId) || patch.folderId < 1)
-  )
-    throw new FollowingError("Invalid folder id.", 400);
-  if (patch.paused !== undefined && typeof patch.paused !== "boolean")
-    throw new FollowingError("paused must be a boolean.", 400);
-  if (
-    patch.intervalMinutes !== undefined &&
-    patch.intervalMinutes !== null &&
-    !FOLLOWING_INTERVAL_MINUTES.includes(patch.intervalMinutes)
-  )
-    throw new FollowingError("Invalid watch interval.", 400);
-  if (
-    patch.notificationMode !== undefined &&
-    !NOTIFICATION_MODES.includes(patch.notificationMode)
-  )
-    throw new FollowingError("Invalid notification mode.", 400);
+  const { displayName, folderId, paused, intervalMinutes, notificationMode } =
+    value;
+  const patch: WatchedSearchPatch = {
+    expectedRevision: value.expectedRevision,
+  };
+  if (displayName !== undefined) {
+    if (
+      displayName !== null &&
+      (typeof displayName !== "string" || displayName.trim().length > 120)
+    )
+      throw new FollowingError(
+        "Watch names must be at most 120 characters.",
+        400
+      );
+    patch.displayName = displayName;
+  }
+  if (folderId !== undefined) {
+    if (folderId !== null && !isPositiveId(folderId))
+      throw new FollowingError("Invalid folder id.", 400);
+    patch.folderId = folderId;
+  }
+  if (paused !== undefined) {
+    if (typeof paused !== "boolean")
+      throw new FollowingError("paused must be a boolean.", 400);
+    patch.paused = paused;
+  }
+  if (intervalMinutes !== undefined) {
+    if (
+      intervalMinutes !== null &&
+      !isOneOf(FOLLOWING_INTERVAL_MINUTES, intervalMinutes)
+    )
+      throw new FollowingError("Invalid watch interval.", 400);
+    patch.intervalMinutes = intervalMinutes;
+  }
+  if (notificationMode !== undefined) {
+    if (!isOneOf(NOTIFICATION_MODES, notificationMode))
+      throw new FollowingError("Invalid notification mode.", 400);
+    patch.notificationMode = notificationMode;
+  }
+  return patch;
+}
+
+/** Apply a client's watch patch; `input` is checked before anything changes. */
+export function updateWatchedSearch(id: number, input: unknown): WatchedSearch {
+  const patch = parseWatchedSearchPatch(input);
   const db = getDb();
   let changedSchedule = false;
   db.transaction((tx) => {
@@ -391,7 +418,7 @@ export function updateWatchedSearch(
     const minutes = effectiveFollowingInterval(
       getWatchedSearchIntervalMinutes(),
       pausedAt,
-      intervalMinutes as FollowingInterval | null
+      storedFollowingInterval(intervalMinutes)
     );
     tx.update(schema.watchedSearches)
       .set({
@@ -423,7 +450,7 @@ export function updateWatchedSearch(
       .run();
   });
   if (changedSchedule) notifyWatchedScheduleChanged();
-  return getWatchedSearch(id)!;
+  return requireWatchedSearch(id);
 }
 
 /** Remove monitoring and seen IDs while retaining readable discovery/review history. */
@@ -487,36 +514,44 @@ export function addWatchedSearchFolder(name: string): WatchedSearchFolder {
   });
 }
 
-export function patchWatchedSearchFolder(
-  id: number,
-  patch: WatchedSearchFolderPatch
-): WatchedSearchFolder {
+/** Check a client's folder patch field by field; anything malformed is a 400. */
+function parseWatchedSearchFolderPatch(
+  value: unknown
+): WatchedSearchFolderPatch {
   if (
-    !patch ||
-    typeof patch !== "object" ||
-    Array.isArray(patch) ||
-    Object.keys(patch).some(
+    !isRecord(value) ||
+    Object.keys(value).some(
       (key) => !["expectedRevision", "name", "position"].includes(key)
     ) ||
-    !Number.isSafeInteger(patch.expectedRevision) ||
-    patch.expectedRevision < 0
+    !isNonNegativeInteger(value.expectedRevision)
   )
     throw new FollowingError(
       "Provide a valid folder patch and expectedRevision.",
       400
     );
-  if (
-    patch.name !== undefined &&
-    (typeof patch.name !== "string" ||
-      !patch.name.trim() ||
-      patch.name.trim().length > 120)
-  )
-    throw new FollowingError("Folder names require 1–120 characters.", 400);
-  if (
-    patch.position !== undefined &&
-    (!Number.isSafeInteger(patch.position) || patch.position < 0)
-  )
-    throw new FollowingError("Invalid folder position.", 400);
+  const { name, position } = value;
+  const patch: WatchedSearchFolderPatch = {
+    expectedRevision: value.expectedRevision,
+  };
+  if (name !== undefined) {
+    if (typeof name !== "string" || !name.trim() || name.trim().length > 120)
+      throw new FollowingError("Folder names require 1–120 characters.", 400);
+    patch.name = name;
+  }
+  if (position !== undefined) {
+    if (!isNonNegativeInteger(position))
+      throw new FollowingError("Invalid folder position.", 400);
+    patch.position = position;
+  }
+  return patch;
+}
+
+/** Apply a client's folder patch; `input` is checked before anything changes. */
+export function patchWatchedSearchFolder(
+  id: number,
+  input: unknown
+): WatchedSearchFolder {
+  const patch = parseWatchedSearchFolderPatch(input);
   return getDb().transaction((tx) => {
     const folders = tx
       .select()
@@ -558,11 +593,13 @@ export function patchWatchedSearchFolder(
         )
         .run();
     }
-    return tx
+    const updated = tx
       .select()
       .from(schema.watchedSearchFolders)
       .where(eq(schema.watchedSearchFolders.id, id))
-      .get()!;
+      .get();
+    if (!updated) throw new Error(`Folder ${id} no longer exists`);
+    return updated;
   });
 }
 
@@ -612,7 +649,7 @@ export function initializeWatchedSchedule(now = Date.now()): void {
       const effective = effectiveFollowingInterval(
         minutes,
         row.pausedAt,
-        row.intervalMinutes as FollowingInterval | null
+        storedFollowingInterval(row.intervalMinutes)
       );
       if (effective === 0) {
         if (row.nextCheckAt !== null)
@@ -645,7 +682,7 @@ export function rescheduleWatchedSearches(now = Date.now()): void {
       const effective = effectiveFollowingInterval(
         minutes,
         row.pausedAt,
-        row.intervalMinutes as FollowingInterval | null
+        storedFollowingInterval(row.intervalMinutes)
       );
       tx.update(schema.watchedSearches)
         .set({
@@ -839,7 +876,7 @@ export async function checkWatchedSearches(
       (effectiveFollowingInterval(
         getWatchedSearchIntervalMinutes(),
         watch.pausedAt,
-        watch.intervalMinutes as FollowingInterval | null
+        storedFollowingInterval(watch.intervalMinutes)
       ) === 0 ||
         watch.nextCheckAt === null ||
         Date.parse(watch.nextCheckAt) > Date.now() ||
@@ -847,7 +884,7 @@ export async function checkWatchedSearches(
     )
       return;
     // Not a failure: the watch keeps its schedule and runs once an account is saved.
-    if (isAwaitingAccount(watch.source as DoujinSource)) {
+    if (isAwaitingAccount(parseDoujinSource(watch.source))) {
       log("info", `Watch ${id} "${watch.query}" needs an E-Hentai account`);
       return;
     }
@@ -878,7 +915,7 @@ export async function checkWatchedSearches(
         const minutes = effectiveFollowingInterval(
           getWatchedSearchIntervalMinutes(),
           latest.pausedAt,
-          latest.intervalMinutes as FollowingInterval | null
+          storedFollowingInterval(latest.intervalMinutes)
         );
         const message = error instanceof Error ? error.message : String(error);
         db.update(table)
@@ -932,13 +969,17 @@ export async function checkWatchedSearches(
           )
         : new Set<string>();
       const newIds = diffSeenResults(firstRun, ids, seenIds);
-      const freshIds = newIds.filter(
-        (galleryId) => !isStaleUpload(byId.get(galleryId)?.uploadedAt, now)
-      );
-      const lastResults: WatchedSearchResultItem[] = freshIds
+      const fresh = newIds
+        .map((galleryId) => byId.get(galleryId))
+        .filter(
+          (gallery): gallery is DoujinSearchResult =>
+            gallery !== undefined && !isStaleUpload(gallery.uploadedAt, now)
+        );
+      const freshIds = fresh.map((gallery) => gallery.galleryId);
+      const lastResults: WatchedSearchResultItem[] = fresh
         .slice(0, LAST_RESULTS_MAX)
-        .map((galleryId) => {
-          const gallery = byId.get(galleryId)!;
+        .map((gallery) => {
+          const { galleryId } = gallery;
           return {
             galleryId,
             title: gallery.title || galleryId,
@@ -950,7 +991,7 @@ export async function checkWatchedSearches(
       const minutes = effectiveFollowingInterval(
         getWatchedSearchIntervalMinutes(),
         latest.pausedAt,
-        latest.intervalMinutes as FollowingInterval | null
+        storedFollowingInterval(latest.intervalMinutes)
       );
       db.transaction((tx) => {
         // No await occurs between the final ownership/revision check and commit.
@@ -986,8 +1027,8 @@ export async function checkWatchedSearches(
           );
           tx.insert(schema.watchedSearchNew)
             .values(
-              freshIds.map((galleryId) => {
-                const gallery = byId.get(galleryId)!;
+              fresh.map((gallery) => {
+                const { galleryId } = gallery;
                 return {
                   searchId: id,
                   source: latest.source,
@@ -1067,10 +1108,10 @@ export async function checkWatchedSearches(
       });
       result.checked++;
       result.newGalleries += freshIds.length;
-      for (const galleryId of freshIds)
+      for (const gallery of fresh)
         freshFinds.set(
-          JSON.stringify([latest.source, galleryId]),
-          byId.get(galleryId)!
+          JSON.stringify([latest.source, gallery.galleryId]),
+          gallery
         );
       if (
         latest.pausedAt === null &&
@@ -1079,9 +1120,9 @@ export async function checkWatchedSearches(
       ) {
         foundByTarget.set(
           id,
-          freshIds.map((galleryId) => ({
-            key: JSON.stringify([latest.source, galleryId]),
-            gallery: byId.get(galleryId)!,
+          fresh.map((gallery) => ({
+            key: JSON.stringify([latest.source, gallery.galleryId]),
+            gallery,
             source: latest.source,
             watch: { id: latest.id, revision: latest.revision },
           }))
@@ -1383,8 +1424,8 @@ function betterEditionOf(
 ): WatchedNewGallery["betterEditionOf"] {
   if (!json) return undefined;
   try {
-    const value = JSON.parse(json) as { title?: unknown };
-    return typeof value?.title === "string"
+    const value: unknown = JSON.parse(json);
+    return isRecord(value) && typeof value.title === "string"
       ? { title: value.title }
       : undefined;
   } catch {
@@ -1408,7 +1449,7 @@ function feedItem(
     /* Old metadata may be incomplete. */
   }
   return {
-    source: r.source as DoujinSource,
+    source: parseDoujinSource(r.source),
     galleryId: r.galleryId,
     title: r.title,
     ...(r.url ? { url: r.url } : {}),
@@ -1538,7 +1579,7 @@ function queryGalleryFeed(
       watches.push({
         id: row.id,
         query: row.query,
-        source: row.source as DoujinSource,
+        source: parseDoujinSource(row.source),
         watchLabel: row.displayName ?? row.query,
         folderId: row.folderId,
         removed: false,
@@ -1560,7 +1601,7 @@ function queryGalleryFeed(
     for (const row of retained)
       watches.push({
         ...row,
-        source: row.source as DoujinSource,
+        source: parseDoujinSource(row.source),
         watchLabel: row.watchLabel || row.query,
         folderId: null,
         removed: true,

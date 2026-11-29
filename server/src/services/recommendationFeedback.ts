@@ -93,13 +93,15 @@ export function getRecommendationFeedback(): RecommendationFeedback {
   }
 }
 
-export type FeedbackAction =
-  | "like"
-  | "unlike"
-  | "mute-artist"
-  | "unmute-artist"
-  | "mute-tag"
-  | "unmute-tag";
+export const FEEDBACK_ACTIONS = [
+  "like",
+  "unlike",
+  "mute-artist",
+  "unmute-artist",
+  "mute-tag",
+  "unmute-tag",
+] as const;
+export type FeedbackAction = (typeof FEEDBACK_ACTIONS)[number];
 export function saveRecommendationFeedback(
   action: FeedbackAction,
   target: {

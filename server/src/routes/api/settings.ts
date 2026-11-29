@@ -43,6 +43,17 @@ import {
 import { RequestAbortedError } from "../../downloader/ehentaiGate.js";
 
 import { CREDENTIAL_FIELDS, errMsg } from "./helpers.js";
+import {
+  isNonNegativeInteger,
+  isRecord,
+  isStringArray,
+} from "../../contracts/guards.js";
+import { readJsonObject } from "../../lib/requestBody.js";
+
+/** An object whose values are all strings, such as provider credentials. */
+const isStringRecord = (value: unknown): value is Record<string, string> =>
+  isRecord(value) &&
+  Object.values(value).every((item) => typeof item === "string");
 
 /** Map account-service errors to a status + sanitized message. Conflict is
  *  409, input errors 400, and a corrupt key/ciphertext 409 (the client must
@@ -85,31 +96,19 @@ api.get("/providers", (c) => {
 api.put("/providers/:id", async (c) => {
   const id = c.req.param("id");
   if (!getProvider(id)) return c.json({ error: "Unknown provider" }, 404);
-  const body = (await c.req.json().catch(() => null)) as {
-    enabled?: unknown;
-    credentials?: unknown;
-  } | null;
-  if (!body || typeof body !== "object")
+  const body = await readJsonObject(c);
+  if (!body)
     return c.json({ error: "Provide enabled and/or credentials" }, 400);
-  if (body.enabled !== undefined && typeof body.enabled !== "boolean")
+  const { enabled, credentials } = body;
+  if (enabled !== undefined && typeof enabled !== "boolean")
     return c.json({ error: "enabled must be true or false" }, 400);
-  const credentials = body.credentials;
-  if (
-    credentials !== undefined &&
-    (!credentials ||
-      typeof credentials !== "object" ||
-      Array.isArray(credentials) ||
-      Object.values(credentials).some((value) => typeof value !== "string"))
-  ) {
+  if (credentials !== undefined && !isStringRecord(credentials)) {
     return c.json(
       { error: "credentials must map field names to strings" },
       400
     );
   }
-  setProviderSetting(id, {
-    enabled: body.enabled,
-    credentials: credentials as Record<string, string> | undefined,
-  });
+  setProviderSetting(id, { enabled, credentials });
   return c.json({ ok: true });
 });
 
@@ -138,20 +137,10 @@ api.get("/settings", (c) => {
 });
 
 api.put("/settings/priorities", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    priorities?: unknown;
-  } | null;
-  const rawPriorities = body?.priorities;
-  if (!Array.isArray(rawPriorities))
-    return c.json(
-      { error: "priorities must contain unique known providers" },
-      400
-    );
-  const priorities = rawPriorities as unknown[];
+  const priorities = (await readJsonObject(c))?.priorities;
   if (
-    priorities.some(
-      (id): id is string => typeof id !== "string" || !getProvider(id)
-    ) ||
+    !isStringArray(priorities) ||
+    priorities.some((id) => !getProvider(id)) ||
     new Set(priorities).size !== priorities.length
   ) {
     return c.json(
@@ -159,20 +148,17 @@ api.put("/settings/priorities", async (c) => {
       400
     );
   }
-  setProviderPriorities(priorities as string[]);
+  setProviderPriorities(priorities);
   return c.json({ ok: true });
 });
 
 api.put("/settings/notifications", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    notifications?: unknown;
-    expectedRevision?: unknown;
-  } | null;
+  const body = await readJsonObject(c);
   const parsed = parseNotificationSettings(body?.notifications);
+  const expectedRevision = body?.expectedRevision;
   if (
     !parsed ||
-    !Number.isSafeInteger(body?.expectedRevision) ||
-    Number(body?.expectedRevision) < 0 ||
+    !isNonNegativeInteger(expectedRevision) ||
     Object.keys(body ?? {}).some(
       (key) => !["notifications", "expectedRevision"].includes(key)
     )
@@ -184,10 +170,7 @@ api.put("/settings/notifications", async (c) => {
   try {
     return c.json({
       ok: true,
-      notifications: setNotificationSettings(
-        parsed,
-        Number(body!.expectedRevision)
-      ),
+      notifications: setNotificationSettings(parsed, expectedRevision),
     });
   } catch (error) {
     if (error instanceof NotificationSettingsConflict)
@@ -197,18 +180,14 @@ api.put("/settings/notifications", async (c) => {
 });
 
 api.put("/settings/notifications/test", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    notifications?: unknown;
-  } | null;
+  const body = await readJsonObject(c);
   const settings = parseNotificationSettings(body?.notifications);
   if (!settings) return c.json({ error: "Invalid notification settings" }, 400);
   return c.json(await testNotification(settings));
 });
 
 api.put("/settings/poll-interval", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    hours?: unknown;
-  } | null;
+  const body = await readJsonObject(c);
   // A malformed body must not silently disable scanning (Number(undefined) || 0).
   const hours =
     typeof body?.hours === "number"
@@ -223,9 +202,7 @@ api.put("/settings/poll-interval", async (c) => {
 });
 
 api.put("/settings/match-refresh-interval", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    days?: unknown;
-  } | null;
+  const body = await readJsonObject(c);
   const days =
     typeof body?.days === "number"
       ? body.days
@@ -248,9 +225,7 @@ api.put("/settings/match-refresh-interval", async (c) => {
 });
 
 api.put("/settings/watched-search-interval", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    minutes?: unknown;
-  } | null;
+  const body = await readJsonObject(c);
   const minutes =
     typeof body?.minutes === "number"
       ? body.minutes
@@ -268,11 +243,8 @@ api.put("/settings/watched-search-interval", async (c) => {
 api.get("/settings/downloader", (c) => c.json(getDownloaderSettings()));
 
 api.put("/settings/downloader", async (c) => {
-  const raw = await c.req.json<unknown>().catch(() => null);
-  const body =
-    raw && typeof raw === "object" && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : null;
+  const raw: unknown = await c.req.json<unknown>().catch(() => null);
+  const body = isRecord(raw) ? raw : null;
   // Older clients omit mappings; preserve saved library access in that case.
   const settings = parseDownloaderSettings(
     body
@@ -294,9 +266,7 @@ api.put("/settings/downloader", async (c) => {
 
 /** Update library mounts without replacing unrelated downloader settings. */
 api.put("/settings/library-path-mappings", async (c) => {
-  const body = await c.req
-    .json<{ libraryPathMappings?: unknown } | null>()
-    .catch(() => null);
+  const body = await readJsonObject(c);
   if (!Array.isArray(body?.libraryPathMappings)) {
     return c.json({ error: "Invalid library folder mappings" }, 400);
   }
@@ -332,12 +302,8 @@ api.get("/settings/ehentai", (c) => {
 });
 
 api.put("/settings/ehentai", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    site?: unknown;
-    session?: unknown;
-    expectedRevision?: unknown;
-  } | null;
-  if (!body || typeof body !== "object")
+  const body = await readJsonObject(c);
+  if (!body)
     return c.json(
       { error: "Invalid request body" },
       400,
@@ -360,13 +326,13 @@ api.put("/settings/ehentai", async (c) => {
       EHENTAI_RESPONSE_HEADERS
     );
   const parsedSite = parseEhentaiSite(body.site, getEhentaiAccountView().site);
-  if (parsedSite.error)
+  if (parsedSite.error !== undefined)
     return c.json({ error: parsedSite.error }, 400, EHENTAI_RESPONSE_HEADERS);
   try {
     const view = saveEhentaiAccount({
       site: parsedSite.site,
       session: parsedSession.session,
-      expectedRevision: body.expectedRevision as number,
+      expectedRevision: body.expectedRevision,
     });
     return c.json(view, 200, EHENTAI_RESPONSE_HEADERS);
   } catch (error) {
@@ -379,15 +345,8 @@ api.put("/settings/ehentai", async (c) => {
 });
 
 api.post("/settings/ehentai/test", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    mode?: unknown;
-    session?: unknown;
-  } | null;
-  if (
-    !body ||
-    typeof body !== "object" ||
-    (body.mode !== "saved" && body.mode !== "draft")
-  ) {
+  const body = await readJsonObject(c);
+  if (!body || (body.mode !== "saved" && body.mode !== "draft")) {
     return c.json(
       { error: 'mode must be "saved" or "draft"' },
       400,
@@ -478,11 +437,9 @@ api.post("/settings/ehentai/test", async (c) => {
 });
 
 api.delete("/settings/ehentai", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    expectedRevision?: unknown;
-  } | null;
+  const body = await readJsonObject(c);
   try {
-    const view = removeEhentaiAccount((body?.expectedRevision ?? 0) as number);
+    const view = removeEhentaiAccount(body?.expectedRevision ?? 0);
     return c.json(view, 200, EHENTAI_RESPONSE_HEADERS);
   } catch (error) {
     return c.json(

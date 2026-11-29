@@ -8,6 +8,7 @@
  */
 
 import { isEhentaiSite, type EhentaiSite } from "./doujin.js";
+import { isOneOf, isRecord } from "./guards.js";
 
 /** Session cookies the user copies from their own logged-in browser.
  *  `ipb_member_id` + `ipb_pass_hash` are the authenticated session pair;
@@ -36,7 +37,7 @@ export function validateCookieField(
   name: string,
   raw: unknown,
   required: boolean
-): { value?: string; error?: string } {
+): { value: string; error?: undefined } | { value?: undefined; error: string } {
   if (raw === undefined || raw === null || raw === "") {
     if (required) return { error: `${name} is required` };
     return { value: "" };
@@ -66,18 +67,17 @@ export function parseEhentaiSession(input: unknown): {
   error?: string;
 } {
   if (input === undefined) return {}; // omission: preserve stored session
-  if (typeof input !== "object" || input === null || Array.isArray(input))
-    return { error: "session must be an object" };
-  const obj = input as Record<string, unknown>;
+  if (!isRecord(input)) return { error: "session must be an object" };
+  const obj = input;
   const member = validateCookieField("ipb_member_id", obj.ipb_member_id, true);
-  if (member.error) return { error: member.error };
+  if (member.error !== undefined) return { error: member.error };
   const hash = validateCookieField("ipb_pass_hash", obj.ipb_pass_hash, true);
-  if (hash.error) return { error: hash.error };
+  if (hash.error !== undefined) return { error: hash.error };
   const igneous = validateCookieField("igneous", obj.igneous, false);
-  if (igneous.error) return { error: igneous.error };
+  if (igneous.error !== undefined) return { error: igneous.error };
   const session: EhentaiSessionInput = {
-    ipb_member_id: member.value!,
-    ipb_pass_hash: hash.value!,
+    ipb_member_id: member.value,
+    ipb_pass_hash: hash.value,
   };
   if (igneous.value) session.igneous = igneous.value;
   return { session };
@@ -115,10 +115,7 @@ export const EHENTAI_ACCESS_STATES: EhentaiAccessState[] = [
 export function isEhentaiAccessState(
   value: unknown
 ): value is EhentaiAccessState {
-  return (
-    typeof value === "string" &&
-    (EHENTAI_ACCESS_STATES as readonly string[]).includes(value)
-  );
+  return isOneOf(EHENTAI_ACCESS_STATES, value);
 }
 
 /** Public account view (GET /settings/ehentai and mutation responses).
@@ -145,7 +142,9 @@ export interface EhentaiAccountView {
 export function parseEhentaiSite(
   raw: unknown,
   fallback: EhentaiSite
-): { site?: EhentaiSite; error?: string } {
+):
+  | { site: EhentaiSite; error?: undefined }
+  | { site?: undefined; error: string } {
   if (raw === undefined || raw === null) return { site: fallback };
   if (isEhentaiSite(raw)) return { site: raw };
   return { error: 'site must be "e-hentai" or "exhentai"' };

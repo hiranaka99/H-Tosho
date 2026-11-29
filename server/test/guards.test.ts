@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  errnoCode,
+  hasFields,
+  isNonNegativeInteger,
+  isOneOf,
+  isStringArray,
+  oneOf,
+  parseJson,
+  parseJsonRecord,
+  readField,
+  rowOf,
+  rowsOf,
+} from "../src/contracts/guards.js";
+
+const MODES = ["in-app", "immediate"] as const;
+
+test("a value is one of a list only when it equals a listed member", () => {
+  assert.equal(isOneOf(MODES, "immediate"), true);
+  assert.equal(isOneOf(MODES, "digest"), false);
+  assert.equal(isOneOf(MODES, null), false);
+  assert.equal(isOneOf([5, 15] as const, 15), true);
+  assert.equal(isOneOf([5, 15] as const, "15"), false);
+});
+
+test("an errno code is read from a thrown error, and anything else has none", () => {
+  const enoent = Object.assign(new Error("missing"), { code: "ENOENT" });
+  assert.equal(errnoCode(enoent), "ENOENT");
+  assert.equal(errnoCode(new Error("plain")), undefined);
+  assert.equal(errnoCode({ code: 42 }), undefined);
+  assert.equal(errnoCode("ENOENT"), undefined);
+  assert.equal(errnoCode(null), undefined);
+});
+
+test("stored JSON parses to an unknown value, and malformed or missing text to undefined", () => {
+  assert.deepEqual(parseJson('{"a":[1,"x"]}'), { a: [1, "x"] });
+  assert.equal(parseJson("null"), null);
+  assert.equal(parseJson("{not json"), undefined);
+  assert.equal(parseJson(""), undefined);
+  assert.equal(parseJson(null), undefined);
+  assert.equal(parseJson(undefined), undefined);
+});
+
+test("a stored JSON object is returned only when the text holds an object", () => {
+  assert.deepEqual(parseJsonRecord('{"digest":true}'), { digest: true });
+  assert.equal(parseJsonRecord("[1,2]"), undefined);
+  assert.equal(parseJsonRecord("null"), undefined);
+  assert.equal(parseJsonRecord('"text"'), undefined);
+  assert.equal(parseJsonRecord("{broken"), undefined);
+});
+
+test("an object has the declared fields only when each one has the declared type", () => {
+  const shape = {
+    name: "string",
+    count: "number",
+    note: "string | null",
+  } as const;
+  assert.equal(
+    hasFields({ name: "a", count: 1, note: null, extra: 1 }, shape),
+    true
+  );
+  assert.equal(hasFields({ name: "a", count: 1, note: "x" }, shape), true);
+  assert.equal(hasFields({ name: "a", count: "1", note: null }, shape), false);
+  assert.equal(hasFields({ name: "a", count: 1 }, shape), false);
+  assert.equal(hasFields(null, shape), false);
+});
+
+test("query rows are returned when every row has the declared fields", () => {
+  const rows: unknown[] = [{ name: "id" }, { name: "title" }];
+  assert.deepEqual(
+    rowsOf(rows, { name: "string" }).map((row) => row.name),
+    ["id", "title"]
+  );
+});
+
+test("a query row that lacks a declared field is reported, not passed on", () => {
+  assert.throws(
+    () => rowsOf([{ name: "id" }, { title: 1 }], { name: "string" }),
+    /name/
+  );
+});
+
+test("a single query row may be absent, but a present one must have the declared fields", () => {
+  assert.equal(rowOf(undefined, { value_json: "string" }), undefined);
+  assert.deepEqual(rowOf({ value_json: "{}" }, { value_json: "string" }), {
+    value_json: "{}",
+  });
+  assert.throws(
+    () => rowOf({ value_json: 3 }, { value_json: "string" }),
+    /value_json/
+  );
+});
+
+test("a list of strings is recognised only when every item is a string", () => {
+  assert.equal(isStringArray(["a", ""]), true);
+  assert.equal(isStringArray([]), true);
+  assert.equal(isStringArray(["a", 1]), false);
+  assert.equal(isStringArray("a"), false);
+});
+
+test("a stored value outside its literal list is reported with what it was", () => {
+  assert.equal(oneOf(MODES, "in-app", "notification mode"), "in-app");
+  assert.throws(
+    () => oneOf(MODES, "digest", "notification mode"),
+    /Unknown notification mode: "digest"/
+  );
+});
+
+test("a field is read from any object, and from anything else is undefined", () => {
+  assert.equal(readField({ name: "Tag" }, "name"), "Tag");
+  assert.equal(readField({ title: "Tag" }, "name"), undefined);
+  assert.equal(readField(["x"], "name"), undefined);
+  assert.equal(readField("text", "length"), undefined);
+  assert.equal(readField(null, "name"), undefined);
+});
+
+test("a revision is a whole number from zero up", () => {
+  assert.equal(isNonNegativeInteger(0), true);
+  assert.equal(isNonNegativeInteger(7), true);
+  assert.equal(isNonNegativeInteger(-1), false);
+  assert.equal(isNonNegativeInteger(1.5), false);
+  assert.equal(isNonNegativeInteger("3"), false);
+});

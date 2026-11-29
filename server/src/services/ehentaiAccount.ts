@@ -25,11 +25,12 @@ import {
   parseEhentaiSession,
   parseEhentaiSite,
   type EhentaiAccountView,
-  type EhentaiAccessState,
+  isEhentaiAccessState,
   type EhentaiSessionInput,
   type EhentaiSiteAccess,
 } from "../contracts/ehentai.js";
 import { isEhentaiSite, type EhentaiSite } from "../contracts/doujin.js";
+import { errnoCode, hasFields, isRecord } from "../contracts/guards.js";
 
 const STORE_KEY = "ehentai_account";
 const KEY_FILE = path.join(DATA_DIR, "ehentai-account.key");
@@ -71,13 +72,12 @@ function loadKey(): Buffer {
   try {
     key = fs.readFileSync(KEY_FILE);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-      throw new EhentaiAccountCryptoError();
+    if (errnoCode(error) !== "ENOENT") throw new EhentaiAccountCryptoError();
     key = crypto.randomBytes(32);
     try {
       fs.writeFileSync(KEY_FILE, key, { flag: "wx", mode: 0o600 });
     } catch (createError) {
-      if ((createError as NodeJS.ErrnoException).code === "EEXIST") {
+      if (errnoCode(createError) === "EEXIST") {
         // A concurrent startup created it first; use it.
         key = fs.readFileSync(KEY_FILE);
       } else {
@@ -141,23 +141,10 @@ function decrypt(
 // ---------------- record read/write ----------------
 
 function parseAccess(raw: unknown): EhentaiSiteAccess {
-  if (!raw || typeof raw !== "object") return { ...untested };
-  const value = raw as Record<string, unknown>;
-  const state =
-    typeof value.state === "string" &&
-    [
-      "untested",
-      "verified",
-      "denied",
-      "content-warning",
-      "quota-limited",
-      "unavailable",
-      "rate-limited",
-    ].includes(value.state)
-      ? value.state
-      : "untested";
+  if (!isRecord(raw)) return { ...untested };
+  const value = raw;
   return {
-    state: state as EhentaiAccessState,
+    state: isEhentaiAccessState(value.state) ? value.state : "untested",
     testedAt:
       typeof value.testedAt === "string" && value.testedAt
         ? value.testedAt
@@ -219,9 +206,9 @@ function loadRecordEntry(): {
       // wiping it here would discard a user's only copy of the envelope.
       throw new EhentaiAccountCryptoError();
     }
-    const stored = parsedRaw as Record<string, unknown>;
-    const storedAccess =
-      (stored.access as Record<string, unknown> | undefined) ?? {};
+    if (!isRecord(parsedRaw)) throw new EhentaiAccountCryptoError();
+    const stored = parsedRaw;
+    const storedAccess = isRecord(stored.access) ? stored.access : {};
     record = {
       revision:
         typeof stored.revision === "number" &&
@@ -230,15 +217,17 @@ function loadRecordEntry(): {
           ? stored.revision
           : 0,
       site: isEhentaiSite(stored.site) ? stored.site : "e-hentai",
-      envelope:
-        stored.envelope &&
-        typeof stored.envelope === "object" &&
-        typeof (stored.envelope as Record<string, unknown>).iv === "string" &&
-        typeof (stored.envelope as Record<string, unknown>).tag === "string" &&
-        typeof (stored.envelope as Record<string, unknown>).ciphertext ===
-          "string"
-          ? (stored.envelope as StoredRecord["envelope"])
-          : null,
+      envelope: hasFields(stored.envelope, {
+        iv: "string",
+        tag: "string",
+        ciphertext: "string",
+      })
+        ? {
+            iv: stored.envelope.iv,
+            tag: stored.envelope.tag,
+            ciphertext: stored.envelope.ciphertext,
+          }
+        : null,
       access: {
         eHentai: parseAccess(storedAccess.eHentai),
         exHentai: parseAccess(storedAccess.exHentai),
@@ -420,7 +409,8 @@ export interface EhentaiSaveInput {
   /** Full session replacement. `undefined` preserves the stored session;
    *  empty/invalid values are an error, never a deletion. */
   session?: EhentaiSessionInput;
-  expectedRevision: number;
+  /** Checked here: anything but the record's current revision is rejected. */
+  expectedRevision: unknown;
 }
 
 /** Save the site selection and/or a complete session replacement. Bumps the
@@ -431,7 +421,7 @@ export function saveEhentaiAccount(
   const { record, readDecrypted } = loadRecordEntry();
   requireRevision(record, input.expectedRevision);
   const site = parseEhentaiSite(input.site, record.site);
-  if (site.error) throw new EhentaiAccountError(site.error);
+  if (site.error !== undefined) throw new EhentaiAccountError(site.error);
   let envelope = record.envelope;
   let nextSession: EhentaiSessionInput | null | undefined;
   if (input.session !== undefined) {
@@ -449,16 +439,17 @@ export function saveEhentaiAccount(
   }
   const next: StoredRecord = {
     revision: record.revision + 1,
-    site: site.site!,
+    site: site.site,
     envelope,
     access: record.access,
   };
   saveRecord(next, nextSession);
   notifyAccountChange();
+  const savedSession = nextSession;
   return viewFrom(
     next,
-    nextSession !== undefined
-      ? () => nextSession!
+    savedSession !== undefined
+      ? () => savedSession
       : next.envelope === record.envelope
         ? readDecrypted
         : undefined
@@ -469,7 +460,7 @@ export function saveEhentaiAccount(
  *  and invalidate account-scoped runtime state. Site selection and all
  *  unrelated settings/history are preserved. */
 export function removeEhentaiAccount(
-  expectedRevision: number
+  expectedRevision: unknown
 ): EhentaiAccountView {
   const record = loadRecord();
   requireRevision(record, expectedRevision);

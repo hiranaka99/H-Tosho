@@ -6,6 +6,7 @@ import {
   type JobPayload,
 } from "../../jobs/queue.js";
 import { mapLimit } from "../../lib/http.js";
+import { readField } from "../../contracts/guards.js";
 
 export const CREDENTIAL_FIELDS: Record<
   string,
@@ -84,15 +85,13 @@ export function stringsFromMatchMetadata(
   if (!metadataJson) return [];
   try {
     const meta: unknown = JSON.parse(metadataJson);
-    if (meta && typeof meta === "object" && field in meta) {
-      const values = (meta as Record<string, unknown>)[field];
-      if (Array.isArray(values))
-        return values
-          .filter(
-            (a): a is string => typeof a === "string" && a.trim().length > 0
-          )
-          .map((value) => value.trim());
-    }
+    const values = readField(meta, field);
+    if (Array.isArray(values))
+      return values
+        .filter(
+          (a): a is string => typeof a === "string" && a.trim().length > 0
+        )
+        .map((value) => value.trim());
   } catch {
     /* corrupt metadata JSON — treat as no values */
   }

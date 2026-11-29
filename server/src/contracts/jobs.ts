@@ -1,4 +1,5 @@
 import { isDoujinSource, type DoujinSource } from "./doujin.js";
+import { isPositiveId, isRecord, isStringArray } from "./guards.js";
 import type { RestoreMetadataCommand } from "./metadataRestore.js";
 import {
   FOLLOWING_TARGET_LIMIT,
@@ -27,8 +28,14 @@ export const JOB_TYPES = [
 export type JobType = (typeof JOB_TYPES)[number];
 
 /** Where a job is in its lifecycle. */
-export type JobStatus =
-  "queued" | "running" | "completed" | "failed" | "cancelled";
+export const JOB_STATUSES = [
+  "queued",
+  "running",
+  "completed",
+  "failed",
+  "cancelled",
+] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];
 
 export function isJobType(value: unknown): value is JobType {
   return typeof value === "string" && JOB_TYPES.some((type) => type === value);
@@ -162,15 +169,10 @@ const fieldsByType: Record<JobType, readonly string[]> = {
   ],
   "delete-series": ["seriesId"],
 };
-const id = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-const strings = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((v) => typeof v === "string");
-const stringMap = (value: unknown): boolean =>
-  !!value &&
-  typeof value === "object" &&
-  !Array.isArray(value) &&
-  Object.values(value).every((v) => typeof v === "string");
+const id = isPositiveId;
+const strings = isStringArray;
+const stringMap = (value: unknown): value is Record<string, string> =>
+  isRecord(value) && Object.values(value).every((v) => typeof v === "string");
 
 export function validMergeChapter(value: unknown): value is string {
   if (typeof value !== "string") return false;
@@ -190,12 +192,11 @@ export function validateMergeDownloads(
   if (!Array.isArray(value))
     throw new Error("downloads must be a list of galleries");
   const keys = new Set<string>();
-  for (const item of value as unknown[]) {
-    if (!item || typeof item !== "object" || Array.isArray(item))
+  for (const entry of value as unknown[]) {
+    if (!isRecord(entry))
       throw new Error(
         "Each merge download needs a supported source, galleryId, and title"
       );
-    const entry = item as Record<string, unknown>;
     if (
       !isDoujinSource(entry.source) ||
       typeof entry.galleryId !== "string" ||
@@ -233,9 +234,8 @@ export function validateMergeDownloads(
 /** Reject malformed commands before they become queued background failures. */
 export function parseJobCommand(type: unknown, value: unknown): JobCommand {
   if (!isJobType(type)) throw new Error("Unsupported job type");
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new Error("Job payload must be an object");
-  const raw = value as Record<string, unknown>;
+  if (!isRecord(value)) throw new Error("Job payload must be an object");
+  const raw = value;
   if (
     type === "check-watched-searches" &&
     Object.keys(raw).some(
@@ -248,6 +248,21 @@ export function parseJobCommand(type: unknown, value: unknown): JobCommand {
   const payload: Record<string, unknown> = {};
   for (const field of fieldsByType[type])
     if (raw[field] !== undefined) payload[field] = raw[field];
+  const command = { type, payload };
+  assertJobCommand(command, payload);
+  return command;
+}
+
+/**
+ * The field-by-field checks behind `parseJobCommand`. Each command type's
+ * fields are checked here, so a command that passes has that type's payload.
+ * `payload` is `command.payload`, as a record so its fields can be read and normalised.
+ */
+function assertJobCommand(
+  command: { type: JobType; payload: object },
+  payload: Record<string, unknown>
+): asserts command is JobCommand {
+  const { type } = command;
   for (const key of ["libraryId", "seriesId"])
     if (payload[key] !== undefined && !id(payload[key]))
       throw new Error(`${key} must be a positive integer`);
@@ -348,13 +363,13 @@ export function parseJobCommand(type: unknown, value: unknown): JobCommand {
   if (
     type === "match-series" &&
     !id(payload.seriesId) &&
-    !(payload.seriesIds as number[] | undefined)?.length
+    !(Array.isArray(payload.seriesIds) && payload.seriesIds.length)
   )
     throw new Error("seriesId or seriesIds required");
   if (
     type === "sync-series" &&
     !id(payload.libraryId) &&
-    !(payload.seriesIds as number[] | undefined)?.length
+    !(Array.isArray(payload.seriesIds) && payload.seriesIds.length)
   )
     throw new Error("seriesIds or libraryId required");
   if (type === "edit-comicinfo" && !payload.path)
@@ -390,14 +405,14 @@ export function parseJobCommand(type: unknown, value: unknown): JobCommand {
       payload.seriesName = payload.seriesName.trim();
     }
     validateMergeDownloads(payload.downloads);
-    for (const field of ["chapters", "existingChapters"])
+    for (const field of ["chapters", "existingChapters"]) {
+      const chapters = payload[field];
       if (
-        payload[field] &&
-        !Object.values(payload[field] as Record<string, string>).every(
-          validMergeChapter
-        )
+        stringMap(chapters) &&
+        !Object.values(chapters).every(validMergeChapter)
       )
         throw new Error("Chapter numbers must be positive numbers or blank");
+    }
   }
   if (
     type === "merge-series" &&
@@ -408,5 +423,4 @@ export function parseJobCommand(type: unknown, value: unknown): JobCommand {
     throw new Error(
       "Merge requires a target and at least one archive or gallery"
     );
-  return { type, payload } as JobCommand;
 }

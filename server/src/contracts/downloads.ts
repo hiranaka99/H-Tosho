@@ -1,6 +1,15 @@
 import type { DoujinSource } from "./doujin.js";
-export type DownloadStatus =
-  "queued" | "downloading" | "completed" | "failed" | "paused";
+export const DOWNLOAD_STATUSES = [
+  "queued",
+  "downloading",
+  "completed",
+  "failed",
+  "paused",
+] as const;
+export type DownloadStatus = (typeof DOWNLOAD_STATUSES)[number];
+
+export const DOWNLOAD_OUTPUT_FORMATS = ["cbz", "folder"] as const;
+export type DownloadOutputFormat = (typeof DOWNLOAD_OUTPUT_FORMATS)[number];
 
 export interface DownloadTask {
   id: number;
@@ -21,7 +30,7 @@ export interface DownloadTask {
   bytesCurrent: number;
   /** Total image bytes expected for the run (0 until known). */
   bytesTotal: number;
-  outputFormat: "cbz" | "folder";
+  outputFormat: DownloadOutputFormat;
   outputPath: string | null;
   /** When set, the task writes into this shared folder (series merge) instead of its own per-gallery folder. */
   mergeFolder: string | null;
@@ -63,17 +72,19 @@ export interface DownloadHistoryPage {
   total: number;
 }
 
-export type DownloadErrorCode =
-  | "cancelled"
-  | "network"
-  | "rate-limit"
-  | "upstream"
-  | "access-denied"
-  | "quota"
-  | "disk-full"
-  | "output-missing"
-  | "permissions"
-  | "download-failed";
+export const DOWNLOAD_ERROR_CODES = [
+  "cancelled",
+  "network",
+  "rate-limit",
+  "upstream",
+  "access-denied",
+  "quota",
+  "disk-full",
+  "output-missing",
+  "permissions",
+  "download-failed",
+] as const;
+export type DownloadErrorCode = (typeof DOWNLOAD_ERROR_CODES)[number];
 export type DownloadState =
   | { type: "retry-wait"; retryAt: string; retryCount: number }
   | { type: "cancelled" }

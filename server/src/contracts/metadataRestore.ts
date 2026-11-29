@@ -1,4 +1,5 @@
 import type { MetadataSnapshot, RecordedValue } from "./metadataHistory.js";
+import { readField } from "./guards.js";
 import type {
   CoverRestoreSelection,
   CoverRestorePreview,
@@ -51,10 +52,8 @@ export function metadataValueKey(
   const value = Array.isArray(cell.value)
     ? (cell.value as unknown[])
         .map((item): unknown => {
-          if (item && typeof item === "object") {
-            const rec = item as Record<string, unknown>;
-            return rec.name ?? rec.title;
-          }
+          if (item && typeof item === "object")
+            return readField(item, "name") ?? readField(item, "title");
           return item;
         })
         .toSorted((a, b) =>
@@ -120,11 +119,10 @@ export function getMetadataRestoreFieldAvailability(
     const rawNames = (cell.value as unknown[]).map((item): unknown =>
       typeof item === "string"
         ? item
-        : item && typeof item === "object"
-          ? (item as Record<string, unknown>)[
-              field === "genres" || field === "tags" ? "title" : "name"
-            ]
-          : undefined
+        : readField(
+            item,
+            field === "genres" || field === "tags" ? "title" : "name"
+          )
     );
     if (
       !rawNames.every(

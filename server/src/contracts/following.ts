@@ -1,4 +1,5 @@
 import type { DoujinSource } from "./doujin.js";
+import { isOneOf } from "./guards.js";
 export const NOTIFICATION_MODES = ["in-app", "immediate"] as const;
 export type NotificationMode = (typeof NOTIFICATION_MODES)[number];
 
@@ -7,6 +8,18 @@ export const FOLLOWING_INTERVAL_MINUTES = [
   5, 15, 30, 60, 180, 360, 720, 1440,
 ] as const;
 export type FollowingInterval = (typeof FOLLOWING_INTERVAL_MINUTES)[number];
+
+/** A persisted per-watch cadence; a value that is not an offered cadence falls back to the global default (null). */
+export function storedFollowingInterval(
+  minutes: number | null
+): FollowingInterval | null {
+  return isOneOf(FOLLOWING_INTERVAL_MINUTES, minutes) ? minutes : null;
+}
+
+/** A persisted notification mode; anything unrecognised gets the column default. */
+export function storedNotificationMode(mode: string): NotificationMode {
+  return isOneOf(NOTIFICATION_MODES, mode) ? mode : "immediate";
+}
 export const FOLLOWING_SEARCH_LIMIT = 50;
 export const FOLLOWING_TARGET_LIMIT = 100;
 

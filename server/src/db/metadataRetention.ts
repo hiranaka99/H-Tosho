@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { rowsOf } from "../contracts/guards.js";
 
 /** Both history checkpoints and durable preview/approval evidence own image assets. */
 export const PRUNE_UNUSED_COVER_ASSETS_SQL = `WITH plan_covers AS (
@@ -39,8 +40,11 @@ export function pruneMetadataHistory(
     sqlite
       .prepare("DELETE FROM metadata_restore_previews WHERE expires_at <= ?")
       .run(nowIso);
-    const expiredIds = (
-      sqlite.prepare(expiredQuery).all(cutoff, nowIso) as { id: string }[]
+    const expiredIds = rowsOf(
+      sqlite.prepare(expiredQuery).all(cutoff, nowIso),
+      {
+        id: "string",
+      }
     ).map((row) => row.id);
     for (let i = 0; i < expiredIds.length; i += 400) {
       const batch = expiredIds.slice(i, i + 400);

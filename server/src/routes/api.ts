@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readField } from "../contracts/guards.js";
 import { api as kavita } from "./api/kavita.js";
 import { api as series } from "./api/series.js";
 import { api as settings } from "./api/settings.js";
@@ -37,10 +38,16 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_VERSION: string | null = (() => {
   try {
     // <server>/<src|dist>/routes/ → two levels up is the server package root.
-    const pkg = JSON.parse(
-      fs.readFileSync(path.join(__dirname, "..", "..", "package.json"), "utf8")
-    ) as { version?: unknown };
-    return typeof pkg.version === "string" ? pkg.version : null;
+    const version = readField(
+      JSON.parse(
+        fs.readFileSync(
+          path.join(__dirname, "..", "..", "package.json"),
+          "utf8"
+        )
+      ),
+      "version"
+    );
+    return typeof version === "string" ? version : null;
   } catch {
     return null;
   }

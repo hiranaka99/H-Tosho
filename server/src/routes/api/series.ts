@@ -16,7 +16,8 @@ import {
   enqueueMetadataRestore,
   MetadataRestoreError,
 } from "../../services/metadataRestore.js";
-import type { RestorePreviewRequest } from "../../contracts/metadataRestore.js";
+import { readField } from "../../contracts/guards.js";
+import { readJsonObject } from "../../lib/requestBody.js";
 import { retainedCoverAsset } from "../../services/metadataCovers.js";
 import { retainedPreviewCoverAsset } from "../../services/metadataCoverRestore.js";
 import { protectedMerge } from "../../merge/index.js";
@@ -134,7 +135,7 @@ api.post(
           client,
           id,
           c.req.param("operationId"),
-          body as RestorePreviewRequest
+          body
         )
       );
     } catch (error) {
@@ -198,11 +199,8 @@ api.put("/series/:id/field-locks", async (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null || id <= 0)
     return c.json({ error: "Invalid series id" }, 400);
-  const body = await c.req
-    .json<{ lockedFields?: unknown; expectedRevision?: unknown } | null>()
-    .catch(() => null);
-  if (!body || typeof body !== "object")
-    return c.json({ error: "Invalid field policy" }, 400);
+  const body = await readJsonObject(c);
+  if (!body) return c.json({ error: "Invalid field policy" }, 400);
   try {
     await protectedMerge.recoverSeries(id);
     return c.json(
@@ -250,8 +248,7 @@ function matchArtistsAndTags(metadataJson: string | null): {
   }
   // Same rules as stringsFromMatchMetadata: trimmed non-empty strings from an array.
   const read = (field: "artists" | "tags"): string[] => {
-    if (!meta || typeof meta !== "object" || !(field in meta)) return [];
-    const values = (meta as Record<string, unknown>)[field];
+    const values = readField(meta, field);
     return Array.isArray(values)
       ? values
           .filter(
@@ -288,28 +285,27 @@ api.get("/series/needs-review", async (c) => {
     const results = await Promise.all(
       libraries.map(async (library) => {
         const series = await client.getSeries(library.id);
-        return series
-          .filter((s) => byId.has(s.id))
-          .map((s) => {
-            const match = byId.get(s.id)!;
-            return {
-              id: s.id,
-              name: s.name,
-              libraryId: library.id,
-              libraryName: library.name,
-              bookCount: s.bookCount,
-              pageCount: s.pages ?? null,
-              cover: s.cover
-                ? kavitaCoverUrl(s.id, s.cover, match.lastSyncedAt)
-                : null,
-              status: match.status,
-              providerId: match.providerId,
-              matchScore: match.matchScore,
-              confirmed: match.confirmed,
-              lastSyncedAt: match.lastSyncedAt,
-              ...matchArtistsAndTags(match.metadataJson),
-            };
-          });
+        return series.flatMap((s) => {
+          const match = byId.get(s.id);
+          if (!match) return [];
+          return {
+            id: s.id,
+            name: s.name,
+            libraryId: library.id,
+            libraryName: library.name,
+            bookCount: s.bookCount,
+            pageCount: s.pages ?? null,
+            cover: s.cover
+              ? kavitaCoverUrl(s.id, s.cover, match.lastSyncedAt)
+              : null,
+            status: match.status,
+            providerId: match.providerId,
+            matchScore: match.matchScore,
+            confirmed: match.confirmed,
+            lastSyncedAt: match.lastSyncedAt,
+            ...matchArtistsAndTags(match.metadataJson),
+          };
+        });
       })
     );
     return c.json(
@@ -317,7 +313,8 @@ api.get("/series/needs-review", async (c) => {
         .flat()
         .toSorted(
           (a, b) =>
-            a.matchScore! - b.matchScore! || a.name.localeCompare(b.name)
+            (a.matchScore ?? 0) - (b.matchScore ?? 0) ||
+            a.name.localeCompare(b.name)
         )
     );
   } catch (e) {
@@ -439,9 +436,7 @@ api.get("/series/:id/identify", async (c) => {
 api.post("/series/:id/manual-match", async (c) => {
   const client = connectedClient();
   if (!client) return c.json({ error: "Kavita not configured" }, 503);
-  const body = (await c.req.json().catch(() => null)) as {
-    url?: unknown;
-  } | null;
+  const body = await readJsonObject(c);
   if (typeof body?.url !== "string")
     return c.json({ error: "url is required" }, 400);
   const ref = parseManualProviderUrl(body.url);
@@ -485,11 +480,7 @@ api.post("/series/:id/manual-match", async (c) => {
 api.post("/series/:id/apply", async (c) => {
   const client = connectedClient();
   if (!client) return c.json({ error: "Kavita not configured" }, 503);
-  const raw = await c.req.json<unknown>();
-  const body =
-    raw && typeof raw === "object" && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : null;
+  const body = await readJsonObject(c);
   if (!body || !body.providerId || !body.providerSeriesId)
     return c.json({ error: "providerId and providerSeriesId required" }, 400);
   const seriesId = intParam(c.req.param("id"));

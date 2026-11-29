@@ -14,9 +14,20 @@ import {
   type MetadataRestorePreview,
   type MetadataRestoreResult,
   type RestoreMetadataCommand,
+  type ArchiveRestoreSelection,
   type RestorePreviewRequest,
   type RestorableMetadataField,
 } from "../contracts/metadataRestore.js";
+import {
+  COVER_NATIVE_LOCK_CHOICES,
+  type CoverRestoreSelection,
+} from "../contracts/metadataCovers.js";
+import {
+  isOneOf,
+  isPositiveId,
+  isRecord,
+  isStringArray,
+} from "../contracts/guards.js";
 import { captureMetadataSnapshot } from "./metadataHistory.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
 import { getKavitaConnection } from "./settings.js";
@@ -78,97 +89,128 @@ function validKey(value: unknown, label: string): asserts value is string {
   if (typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(value))
     throw new MetadataRestoreError(`Invalid ${label}`, 400);
 }
-function validateRequest(request: RestorePreviewRequest): void {
+const hasOnlyKeys = (
+  value: Record<string, unknown>,
+  keys: readonly string[]
+): boolean => Object.keys(value).every((key) => keys.includes(key));
+const allDistinct = (items: readonly unknown[]): boolean =>
+  new Set(items).size === items.length;
+
+/** One archive in a preview request, or null when it is malformed. */
+function parseArchiveSelection(item: unknown): ArchiveRestoreSelection | null {
   if (
-    !request ||
-    typeof request !== "object" ||
-    Array.isArray(request) ||
-    Object.keys(request).some(
-      (key) =>
-        ![
-          "snapshot",
-          "fields",
-          "nativeLockFields",
-          "archives",
-          "covers",
-        ].includes(key)
-    ) ||
-    !["before", "after"].includes(request.snapshot) ||
-    !Array.isArray(request.fields) ||
-    (request.fields.length < 1 &&
-      !request.archives?.length &&
-      !request.covers?.length) ||
-    request.fields.length > RESTORABLE_METADATA_FIELDS.length ||
-    request.fields.some((field) => !isRestorableMetadataField(field)) ||
-    new Set(request.fields).size !== request.fields.length ||
-    (request.nativeLockFields !== undefined &&
-      (!Array.isArray(request.nativeLockFields) ||
-        request.nativeLockFields.length > request.fields.length ||
-        request.nativeLockFields.some(
-          (field) =>
-            !isRestorableMetadataField(field) || !request.fields.includes(field)
-        ) ||
-        new Set(request.nativeLockFields).size !==
-          request.nativeLockFields.length)) ||
-    (request.archives !== undefined &&
-      (!Array.isArray(request.archives) ||
-        request.archives.length > 2000 ||
-        new Set(request.archives.map((item) => item?.id)).size !==
-          request.archives.length ||
-        request.archives.some(
-          (item) =>
-            !item ||
-            typeof item !== "object" ||
-            Array.isArray(item) ||
-            Object.keys(item).some(
-              (key) => !["id", "mode", "fields"].includes(key)
-            ) ||
-            !Number.isSafeInteger(item.id) ||
-            item.id <= 0 ||
-            !["fields", "document"].includes(item.mode) ||
-            (item.mode === "document"
-              ? item.fields !== undefined
-              : !Array.isArray(item.fields) ||
-                !item.fields.length ||
-                item.fields.length > RESTORABLE_COMICINFO_FIELDS.length ||
-                new Set(item.fields).size !== item.fields.length ||
-                item.fields.some(
-                  (field) =>
-                    !RESTORABLE_COMICINFO_FIELDS.includes(
-                      field as (typeof RESTORABLE_COMICINFO_FIELDS)[number]
-                    )
-                ))
-        )))
-  ) {
-    throw new MetadataRestoreError("Invalid restore preview request", 400);
-  }
-  if (
-    request.covers !== undefined &&
-    (!Array.isArray(request.covers) ||
-      request.covers.length > 2000 ||
-      new Set(
-        request.covers.map((item) => `${item?.kind}:${item?.volumeId ?? ""}`)
-      ).size !== request.covers.length ||
-      request.covers.some(
-        (item) =>
-          !item ||
-          typeof item !== "object" ||
-          Array.isArray(item) ||
-          Object.keys(item).some(
-            (key) => !["kind", "volumeId", "nativeLock"].includes(key)
-          ) ||
-          (item.kind !== "series" && item.kind !== "volume") ||
-          (item.kind === "series"
-            ? item.volumeId !== undefined
-            : !Number.isSafeInteger(item.volumeId) ||
-              Number(item.volumeId) <= 0) ||
-          (item.nativeLock !== undefined &&
-            !["preserve", "saved", "locked", "unlocked"].includes(
-              item.nativeLock
-            ))
-      ))
+    !isRecord(item) ||
+    !hasOnlyKeys(item, ["id", "mode", "fields"]) ||
+    !isPositiveId(item.id)
   )
-    throw new MetadataRestoreError("Invalid cover restore selection", 400);
+    return null;
+  const { id, mode, fields } = item;
+  if (mode === "document") return fields === undefined ? { id, mode } : null;
+  if (
+    mode !== "fields" ||
+    !isStringArray(fields) ||
+    !fields.length ||
+    fields.length > RESTORABLE_COMICINFO_FIELDS.length ||
+    !allDistinct(fields) ||
+    !fields.every((field) => isOneOf(RESTORABLE_COMICINFO_FIELDS, field))
+  )
+    return null;
+  return { id, mode, fields };
+}
+
+/** One cover in a preview request, or null when it is malformed. */
+function parseCoverSelection(item: unknown): CoverRestoreSelection | null {
+  if (!isRecord(item) || !hasOnlyKeys(item, ["kind", "volumeId", "nativeLock"]))
+    return null;
+  const { kind, volumeId, nativeLock } = item;
+  if (
+    nativeLock !== undefined &&
+    !isOneOf(COVER_NATIVE_LOCK_CHOICES, nativeLock)
+  )
+    return null;
+  const lock = nativeLock === undefined ? {} : { nativeLock };
+  if (kind === "series")
+    return volumeId === undefined ? { kind, ...lock } : null;
+  if (kind === "volume" && isPositiveId(volumeId))
+    return { kind, volumeId, ...lock };
+  return null;
+}
+
+/** Up to 2000 selections, every one well formed and distinct by `key`; otherwise null. */
+function parseSelections<T>(
+  value: unknown,
+  parse: (item: unknown) => T | null,
+  key: (selection: T) => unknown
+): T[] | null {
+  if (!Array.isArray(value) || value.length > 2000) return null;
+  const selections: T[] = [];
+  for (const item of value as unknown[]) {
+    const selection = parse(item);
+    if (selection === null) return null;
+    selections.push(selection);
+  }
+  return allDistinct(selections.map(key)) ? selections : null;
+}
+
+const invalid = () =>
+  new MetadataRestoreError("Invalid restore preview request", 400);
+
+/** Check a client's restore preview request field by field. */
+function parseRestorePreviewRequest(value: unknown): RestorePreviewRequest {
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, [
+      "snapshot",
+      "fields",
+      "nativeLockFields",
+      "archives",
+      "covers",
+    ])
+  )
+    throw invalid();
+  const { snapshot, fields, nativeLockFields } = value;
+  if (
+    (snapshot !== "before" && snapshot !== "after") ||
+    !Array.isArray(fields) ||
+    fields.length > RESTORABLE_METADATA_FIELDS.length ||
+    !fields.every(isRestorableMetadataField) ||
+    !allDistinct(fields)
+  )
+    throw invalid();
+  const request: RestorePreviewRequest = { snapshot, fields };
+  if (nativeLockFields !== undefined) {
+    if (
+      !Array.isArray(nativeLockFields) ||
+      nativeLockFields.length > fields.length ||
+      !nativeLockFields.every(isRestorableMetadataField) ||
+      !nativeLockFields.every((field) => fields.includes(field)) ||
+      !allDistinct(nativeLockFields)
+    )
+      throw invalid();
+    request.nativeLockFields = nativeLockFields;
+  }
+  if (value.archives !== undefined) {
+    const archives = parseSelections(
+      value.archives,
+      parseArchiveSelection,
+      (archive) => archive.id
+    );
+    if (!archives) throw invalid();
+    request.archives = archives;
+  }
+  if (value.covers !== undefined) {
+    const covers = parseSelections(
+      value.covers,
+      parseCoverSelection,
+      (cover) => `${cover.kind}:${cover.volumeId ?? ""}`
+    );
+    if (!covers)
+      throw new MetadataRestoreError("Invalid cover restore selection", 400);
+    request.covers = covers;
+  }
+  if (!fields.length && !request.archives?.length && !request.covers?.length)
+    throw invalid();
+  return request;
 }
 async function capture(
   client: KavitaClient,
@@ -211,11 +253,11 @@ export async function createMetadataRestorePreview(
   client: KavitaClient,
   seriesId: number,
   operationId: string,
-  request: RestorePreviewRequest
+  input: unknown
 ): Promise<MetadataRestorePreview> {
   validSeriesId(seriesId);
   validKey(operationId, "operation id");
-  validateRequest(request);
+  const request = parseRestorePreviewRequest(input);
   const key = connection();
   if (!key) throw new MetadataRestoreError("Kavita not configured", 409);
   expirePreviews();
@@ -282,7 +324,7 @@ export async function createMetadataRestorePreview(
       field,
       current.fields[field]
     );
-    const currentPresent = current.fields[field]?.present === true;
+    const currentPresent = current.fields[field]?.present;
     const titleCapability =
       field === "title" ? titleRestoreCapability(current.titleContext) : null;
     const currentSupported =

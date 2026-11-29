@@ -1,6 +1,8 @@
 import { recoverLegacyConfirmations } from "./legacyColumns.js";
 import { pruneMetadataHistory } from "./metadataRetention.js";
 import { migrateSchema, splitLegacyJobState } from "./migrations.js";
+import { tableColumns } from "./tableInfo.js";
+import { rowsOf } from "../contracts/guards.js";
 import Database from "better-sqlite3";
 import {
   drizzle,
@@ -150,12 +152,13 @@ function pruneOldData(sqlite: Database.Database): void {
   const jobCutoff = cutoff(JOB_RETENTION_DAYS);
   const historyCutoff = cutoff(HISTORY_RETENTION_DAYS);
   sqlite.transaction(() => {
-    const expiredJobIds = (
+    const expiredJobIds = rowsOf(
       sqlite
         .prepare(
           `SELECT id FROM jobs WHERE status IN ('completed','failed','cancelled') AND finished_at < ?`
         )
-        .all(jobCutoff) as { id: number }[]
+        .all(jobCutoff),
+      { id: "number" }
     ).map((row) => row.id);
     for (let i = 0; i < expiredJobIds.length; i += 400) {
       const chunk = expiredJobIds.slice(i, i + 400);
@@ -234,15 +237,10 @@ function migrateLegacyDatabases(canonicalFile: string): void {
 
           // Intersect columns present in both the legacy and canonical tables so
           // that minor schema drift never aborts the migration.
-          const sourceCols = (
-            src.prepare(`PRAGMA table_info(${table})`).all() ?? []
-          ).map((c) => (c as { name: string }).name);
-          const targetCols = new Set(
-            (
-              destination.prepare(`PRAGMA table_info(${table})`).all() ?? []
-            ).map((c: unknown) => (c as { name: string }).name)
+          const targetCols = tableColumns(destination, table);
+          const cols = [...tableColumns(src, table)].filter((n) =>
+            targetCols.has(n)
           );
-          const cols = sourceCols.filter((n) => targetCols.has(n));
           if (cols.length === 0) continue;
 
           const colList = cols.join(", ");
