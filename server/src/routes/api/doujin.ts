@@ -15,8 +15,12 @@ import {
   UnifiedQueryError,
   UnifiedSessionError,
 } from "../../services/unifiedSearch.js";
-import { rewriteDoujinCover, rewriteDoujinPages } from "../media.js";
-import { DOUJIN_SORTS, type DoujinSort } from "../../downloader/types.js";
+import { rewriteDoujinPages } from "../media.js";
+import {
+  publicCover,
+  publicUnifiedCovers,
+} from "../../downloader/publicCovers.js";
+import { offeredSort } from "../../contracts/doujinProviders/index.js";
 import type {
   DoujinSource,
   UnifiedSearchStreamEvent,
@@ -39,7 +43,7 @@ api.post("/doujin/search", async (c) => {
   const body = await c.req.json<{
     source: string;
     query: string;
-    sort?: DoujinSort;
+    sort?: unknown;
     offset?: number;
     limit?: number;
   } | null>();
@@ -54,10 +58,9 @@ api.post("/doujin/search", async (c) => {
   const provider = getDoujinProvider(body.source);
   if (!provider)
     return c.json({ error: `Unknown source: ${body.source}` }, 400);
-  // Each provider supports its own subset of ordering options.
-  // Unknown values fall back to the default ordering.
-  const sort: DoujinSort =
-    body.sort && DOUJIN_SORTS.includes(body.sort) ? body.sort : "default";
+  // Each Doujin Provider offers the sorts its descriptor lists. Anything
+  // else (a stale saved search, an unknown value) uses the default ordering.
+  const sort = offeredSort(provider.id, body.sort);
   const paged = body.offset !== undefined || body.limit !== undefined;
   if (
     paged &&
@@ -82,7 +85,7 @@ api.post("/doujin/search", async (c) => {
         body.limit ?? 25,
         sort
       );
-      return c.json({ ...page, items: page.items.map(rewriteDoujinCover) });
+      return c.json({ ...page, items: page.items.map(publicCover) });
     }
     // Request the full result set (both providers cap internally at ~1000).
     const results = await provider.search(body.query, 1000, sort);
@@ -90,12 +93,10 @@ api.post("/doujin/search", async (c) => {
       return c.json({
         items: results
           .slice(body.offset ?? 0, (body.offset ?? 0) + (body.limit ?? 25))
-          .map(rewriteDoujinCover),
+          .map(publicCover),
         total: results.length,
       });
-    // Route hitomi covers through the /media proxy so they carry the Referer
-    // their CDN requires (browsers can't send it cross-origin).
-    return c.json(results.map(rewriteDoujinCover));
+    return c.json(results.map(publicCover));
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
@@ -120,7 +121,8 @@ function unifiedError(e: unknown): {
 /** Unified search across all doujinshi sources with bounded per-source lanes.
  *  Body: { query } to start, or { cursor, retry? } to continue a session.
  *  Responses are cached per cursor server-side; repeat the last cursor to
- *  replay its page.
+ *  replay its page. Pages are cached with raw covers; they are made public
+ *  here, on the way out.
  *
  *  `stream: true` on a new query answers with NDJSON UnifiedSearchStreamEvent
  *  lines, so each provider's results show as soon as it answers. The status
@@ -179,7 +181,7 @@ api.post("/doujin/search/unified", async (c) => {
       progressed = () => resolve("progress");
     });
     const work = runUnifiedSearch(req, controller.signal, (progress) => {
-      write({ type: "progress", ...progress });
+      write({ type: "progress", ...publicUnifiedCovers(progress) });
       progressed();
     });
     const first = await Promise.race([
@@ -191,7 +193,7 @@ api.post("/doujin/search/unified", async (c) => {
     ]);
     if (first === "settled" && !pending.length) {
       try {
-        return c.json(await work, 200, {
+        return c.json(publicUnifiedCovers(await work), 200, {
           "Cache-Control": "private, no-store",
         });
       } catch (e) {
@@ -205,7 +207,7 @@ api.post("/doujin/search/unified", async (c) => {
         for (const chunk of pending.splice(0)) controllerRef.enqueue(chunk);
         void work
           .then(
-            (page) => write({ type: "page", page }),
+            (page) => write({ type: "page", page: publicUnifiedCovers(page) }),
             (e) => {
               const { status, body: errorBody } = unifiedError(e);
               write({
@@ -243,7 +245,9 @@ api.post("/doujin/search/unified", async (c) => {
 
   try {
     const page = await runUnifiedSearch(req, controller.signal);
-    return c.json(page, 200, { "Cache-Control": "private, no-store" });
+    return c.json(publicUnifiedCovers(page), 200, {
+      "Cache-Control": "private, no-store",
+    });
   } catch (e) {
     const { status, body: errorBody } = unifiedError(e);
     return c.json(errorBody, status);
@@ -315,7 +319,7 @@ api.post("/doujin/gallery", async (c) => {
       ...meta
     } = gallery;
     return c.json({
-      ...rewriteDoujinCover(meta),
+      ...publicCover(meta),
       ...rewriteDoujinPages(pages, pageFallbacks),
       pageCount: pages.length,
     });

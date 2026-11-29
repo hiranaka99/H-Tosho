@@ -842,7 +842,24 @@ test("Hitomi search preserves exclusions, scoped autocomplete and website sort c
     name: "Sort results",
     exact: true,
   });
-  for (const value of ["popular-month", "date-published", "random"]) {
+  // The menu shows exactly the Hitomi descriptor's sorts and labels.
+  await expect(sort.locator("option")).toHaveText([
+    "Newest",
+    "Date published",
+    "Random",
+    "Popular — today",
+    "Popular — this week",
+    "Popular — this month",
+    "Popular — this year",
+  ]);
+  for (const value of [
+    "date-published",
+    "random",
+    "popular-today",
+    "popular-week",
+    "popular-month",
+    "popular-year",
+  ]) {
     await sort.selectOption(value);
     await expect.poll(() => searches.at(-1)?.sort).toBe(value);
   }
@@ -1104,7 +1121,21 @@ test("nHentai search keeps quoted exclusions, website sorts and selections acros
     name: "Sort results",
     exact: true,
   });
-  for (const value of ["popular", "popular-week", "popular-today"]) {
+  // The menu shows exactly the nHentai descriptor's sorts and labels,
+  // including its monthly ranking.
+  await expect(sort.locator("option")).toHaveText([
+    "Newest",
+    "Popular — all time",
+    "Popular — this week",
+    "Popular — today",
+    "Popular — this month",
+  ]);
+  for (const value of [
+    "popular",
+    "popular-week",
+    "popular-today",
+    "popular-month",
+  ]) {
     await sort.selectOption(value);
     await expect.poll(() => searches.at(-1)?.sort).toBe(value);
   }

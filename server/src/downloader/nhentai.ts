@@ -3,7 +3,9 @@ import { promisify } from "node:util";
 
 import { getDownloaderSettings } from "../services/settings.js";
 import { fetchJson, sleep } from "../lib/http.js";
-import { extractGalleryId, toIsoDate } from "./util.js";
+import { toIsoDate } from "./util.js";
+import { nhentaiDescriptor } from "../contracts/doujinProviders/nhentai.js";
+import { offeredSort } from "../contracts/doujinProviders/index.js";
 import {
   nhentaiArtistSearch,
   nhentaiAutocompleteQuery,
@@ -11,6 +13,7 @@ import {
   nhentaiSearchQuery,
 } from "./nhentaiSearch.js";
 import {
+  descriptorIdentity,
   type DoujinGallery,
   type DoujinProvider,
   type DoujinSearchResult,
@@ -189,8 +192,6 @@ const BASE = "https://nhentai.net";
 // chance of being throttled.
 const UA =
   "H-Tosho/1.0 (doujin downloader; https://github.com/hiranaka99/H-Tosho)";
-/** Accepts `/g/<id>/`, bare ids, or the legacy `/gallery/<id>` form. */
-const GALLERY_URL_RE = /\/(?:g|gallery)\/(\d+)/;
 
 /**
  * Resolve the optional nhentai.net API key (for higher rate limits) at request
@@ -722,14 +723,20 @@ interface ApiGalleryDetail {
 const SEARCH_PAGE_SIZE = 25;
 
 function directGalleryId(query: string): string | null {
-  const q = query.trim();
-  const bare = /^#?\s*(\d+)$/.exec(q);
-  if (bare) return bare[1];
   return (
-    /^(?:https?:\/\/(?:www\.)?nhentai\.net)?\/(?:g|gallery)\/(\d+)\/?(?:[?#].*)?$/i.exec(
-      q
-    )?.[1] ?? null
+    nhentaiDescriptor.parseGalleryReference(query, { bareId: true })
+      ?.galleryId ?? null
   );
+}
+
+/**
+ * The ordering nhentai.net is asked for: an advertised popularity sort as is,
+ * anything else as its newest-first `date` order.
+ */
+export function nhentaiSearchOrder(sort?: DoujinSort): string {
+  return sort && sort !== "default" && offeredSort("nhentai", sort) === sort
+    ? sort
+    : "date";
 }
 
 async function fetchSearchPage(
@@ -739,11 +746,9 @@ async function fetchSearchPage(
   signal?: AbortSignal
 ): Promise<ApiSearchResponse> {
   const params = new URLSearchParams({ query, page: String(page) });
-  if (
-    sort &&
-    ["popular", "popular-week", "popular-today", "popular-month"].includes(sort)
-  )
-    params.set("sort", sort);
+  const order = nhentaiSearchOrder(sort);
+  // Search defaults to newest; only a popularity order is sent.
+  if (order !== "date") params.set("sort", order);
   const res = await throttledFetchJson<ApiSearchResponse>(
     "search",
     `${BASE}/api/v2/search?${params.toString()}`,
@@ -857,11 +862,7 @@ async function artistRows(
   enough?: (rows: readonly ApiGalleryListItem[]) => boolean,
   signal?: AbortSignal
 ): Promise<{ rows: ApiGalleryListItem[]; done: boolean }> {
-  const order =
-    sort &&
-    ["popular", "popular-week", "popular-today", "popular-month"].includes(sort)
-      ? sort
-      : "date";
+  const order = nhentaiSearchOrder(sort);
   const key = JSON.stringify([artist.id, order, getApiKey()]);
   let entry = artistListings.get(key);
   if (!entry || entry.until <= Date.now()) {
@@ -1054,19 +1055,8 @@ async function mapSearchRows(
 }
 
 export const nhentaiProvider: DoujinProvider = {
-  id: "nhentai",
-  name: "nHentai",
-  color: "#e91e63",
-  meta: {
-    sorts: [
-      "default",
-      "popular",
-      "popular-week",
-      "popular-today",
-      "popular-month",
-    ],
-    paging: "offset",
-  },
+  ...descriptorIdentity(nhentaiDescriptor),
+  meta: { paging: "offset" },
 
   async search(
     query: string,
@@ -1248,7 +1238,7 @@ export const nhentaiProvider: DoujinProvider = {
   },
 
   async getGallery(idOrUrl: string): Promise<DoujinGallery> {
-    const id = extractGalleryId(idOrUrl, GALLERY_URL_RE);
+    const id = directGalleryId(idOrUrl);
     if (!id)
       throw new Error("Could not parse an nHentai gallery ID from the input.");
 

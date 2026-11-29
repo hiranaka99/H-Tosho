@@ -81,7 +81,7 @@ import {
 } from "../lib/searchTranslation";
 
 import {
-  FALLBACK_SOURCES,
+  SOURCE_OPTIONS,
   SOURCE_COLORS,
   SOURCE_LABELS,
   sortsFor,
@@ -127,6 +127,7 @@ const SuggestedFollows = React.lazy(() =>
 );
 import { useLibraryMatchReports } from "./downloader/useLibraryMatches";
 import { SearchHint } from "./downloader/SearchHint";
+import { WatchableSourceOptions } from "./downloader/WatchableSourceOptions";
 import { SearchFailure } from "./downloader/SearchFailure";
 import { GallerySkeletonGrid } from "./downloader/GallerySkeletons";
 import {
@@ -142,6 +143,10 @@ const MergeDownloadDialog = React.lazy(() =>
   }))
 );
 import { useDownloaderTransitions } from "./downloader/motion";
+import {
+  canWatchDoujinSource,
+  offeredSort,
+} from "../../../server/src/contracts/doujinProviders/index";
 const RESULTS_PAGE_SIZE = 25;
 const EMPTY_GALLERIES: DoujinSearchResult[] = [];
 
@@ -329,7 +334,7 @@ export function Downloader() {
     () =>
       providerList && providerList.length > 0
         ? providerList.map((p) => ({ id: p.id, label: p.name }))
-        : FALLBACK_SOURCES,
+        : SOURCE_OPTIONS,
     [providerList]
   );
   const [searchState, dispatchSearch] = React.useReducer(
@@ -344,11 +349,7 @@ export function Downloader() {
           linkedQuery !== null
             ? linkedQuery.trim() || null
             : saved?.searchKey?.trim() || null,
-        sort: sortsFor(initialSource).some(
-          (option) => option.value === saved?.sort
-        )
-          ? saved!.sort
-          : "default",
+        sort: offeredSort(initialSource, saved?.sort),
       };
     }
   );
@@ -407,9 +408,8 @@ export function Downloader() {
         source: nextSource,
         query: nextQuery,
         searchKey: trimmed || null,
-        sort: sortsFor(nextSource).some((option) => option.value === sort)
-          ? sort
-          : "default",
+        // The reducer falls back to the default if nextSource lacks this sort.
+        sort,
       },
     });
     setScope(nextSource);
@@ -1065,9 +1065,8 @@ export function Downloader() {
         source: nextSource,
         query: trimmed,
         searchKey: trimmed,
-        sort: sortsFor(nextSource).some((option) => option.value === sort)
-          ? sort
-          : "default",
+        // The reducer falls back to the default if nextSource lacks this sort.
+        sort,
       },
     });
     setScope(nextSource);
@@ -1310,9 +1309,9 @@ export function Downloader() {
   const galleryMotionRef = useDownloaderTransitions(galleryMotionKey);
 
   // Watch targets: the single source, or every lane of an All-sources search
-  // that ran and can be followed (E-Hentai is search-and-download only).
+  // that ran and can be followed (only Doujin Providers declaring `watch`).
   const nativeWatchTargets =
-    source === "ehentai" || !watchedQuery
+    !canWatchDoujinSource(source) || !watchedQuery
       ? []
       : [{ source, query: watchedQuery }];
   const unifiedWatchTargets = React.useMemo(
@@ -1508,9 +1507,9 @@ export function Downloader() {
                             watching={!!currentWatch}
                             pending={watchPending}
                             disabledReason={
-                              source === "ehentai"
-                                ? "Watching isn’t available for E-Hentai."
-                                : undefined
+                              canWatchDoujinSource(source)
+                                ? undefined
+                                : `Watching isn’t available for ${SOURCE_LABELS[source]}.`
                             }
                             title={
                               currentWatch
@@ -2020,8 +2019,7 @@ export function Downloader() {
                         }}
                       >
                         <option value="">All sources</option>
-                        <option value="hitomi">Hitomi.la</option>
-                        <option value="nhentai">nHentai</option>
+                        <WatchableSourceOptions />
                       </Select>
                     </label>
                   )}

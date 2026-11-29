@@ -130,18 +130,6 @@ export function extFromUrl(url: string, fallback = "jpg"): string {
   return ext;
 }
 
-/** Parse an integer gallery id out of an id/URL string. */
-export function extractGalleryId(
-  input: string,
-  urlPattern: RegExp
-): string | null {
-  const trimmed = String(input ?? "").trim();
-  if (/^\d+$/.test(trimmed)) return trimmed;
-  const m = urlPattern.exec(trimmed);
-  if (m) return m[1];
-  return null;
-}
-
 /** Zero-pad a page number for stable ordering inside archives. */
 export function padPage(index: number, total: number): string {
   const width = total >= 1000 ? 4 : total >= 100 ? 3 : 2;

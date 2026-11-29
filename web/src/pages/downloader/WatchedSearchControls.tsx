@@ -38,7 +38,6 @@ import {
   type TranslationLink,
 } from "../../lib/searchTranslation";
 
-import { SOURCE_LABELS } from "./state";
 import type { WatchedSearch } from "../../../../server/src/contracts/following";
 import { FOLLOWING_INTERVAL_MINUTES } from "../../../../server/src/contracts/following";
 import {
@@ -48,6 +47,9 @@ import {
   WATCH_DRAG_TYPE,
 } from "./FollowingOrganization";
 import { DATE_TIME_FMT, TIME_SHORT_FMT } from "./FollowingCheckStatus";
+import { SOURCE_LABELS } from "./state";
+import { WatchableSourceOptions } from "./WatchableSourceOptions";
+import { WATCHABLE_DOUJIN_SOURCES } from "../../../../server/src/contracts/doujinProviders/index";
 
 export {
   FollowingCheckStatus,
@@ -57,7 +59,7 @@ export {
 
 /** Unsent add-watch draft, kept across closing and reopening the side sheet. */
 let watchDraft: { source: DoujinSource; query: string } = {
-  source: "hitomi",
+  source: WATCHABLE_DOUJIN_SOURCES[0],
   query: "",
 };
 
@@ -131,8 +133,7 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
             disabled={adding}
             className="h-11 sm:w-32 sm:shrink-0"
           >
-            <option value="hitomi">Hitomi.la</option>
-            <option value="nhentai">nHentai</option>
+            <WatchableSourceOptions />
           </Select>
         </label>
         <div className="flex min-w-0 flex-col gap-1">

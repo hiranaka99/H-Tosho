@@ -280,23 +280,20 @@ export interface HomeActivity {
 // DoujinSource (the registered gallery sources) is imported from the shared
 // server contract so the web can never drift from the provider registry.
 
-/** Result ordering for a source search (nHentai and Hitomi support popularity sorts). */
-export type DoujinSort =
-  | "default"
-  | "popular"
-  | "popular-week"
-  | "popular-today"
-  | "popular-month"
-  | "popular-year"
-  | "date-published"
-  | "random";
+import type {
+  DoujinSort,
+  DoujinSortOption,
+} from "../../../server/src/contracts/doujinProviders/index";
+// DoujinSort is the result ordering for a source search; each descriptor lists
+// the ones it offers (DoujinSortOption).
+export type { DoujinSort, DoujinSortOption };
 
 export interface DoujinProvider {
   id: DoujinSource;
   name: string;
   color: string;
-  /** Sort values this source accepts (the UI lists per-source sort options). */
-  sorts?: string[];
+  /** The descriptor's sorts, with labels (the UI reads the descriptor). */
+  sorts?: readonly DoujinSortOption[];
   /** Paging model: offset (hitomi/nhentai) or opaque cursor (E-Hentai). */
   paging?: "offset" | "cursor";
   /** E-Hentai only: the family site of the saved account. */

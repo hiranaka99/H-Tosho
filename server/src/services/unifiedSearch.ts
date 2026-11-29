@@ -25,7 +25,6 @@ import type { DoujinSearchResult } from "../downloader/types.js";
 import { EhentaiUpstreamError } from "../downloader/ehentaiClient.js";
 import { EHENTAI_LANGUAGES } from "../downloader/ehentai.js";
 import {
-  parseEhentaiGalleryUrl,
   toPublicSearchResult,
   type CommonSearchQuery,
   type DoujinSource,
@@ -40,13 +39,16 @@ import {
   type UnifiedSearchProgress,
 } from "../contracts/doujin.js";
 import {
+  canWatchDoujinSource,
+  parseGalleryReference,
+} from "../contracts/doujinProviders/index.js";
+import {
   getAccountRevision,
   getEhentaiAccountSite,
   isAccountConfigured,
   onEhentaiAccountChange,
 } from "./ehentaiAccount.js";
 import { getDownloaderSettings, onSettingChange } from "./settings.js";
-import { rewriteDoujinCover } from "../routes/media.js";
 import {
   compileEhentai,
   compileHitomi,
@@ -92,18 +94,10 @@ type RawClassification =
 
 function classifyRawQuery(raw: string): RawClassification {
   const input = raw.trim();
-  const eh = parseEhentaiGalleryUrl(input);
-  if (eh) return { kind: "url", source: "ehentai", url: eh.url };
-  if (
-    /^https?:\/\/(www\.)?hitomi\.la\/(?:g|doujinshi|manga|cg)\/\d+\/?$/i.test(
-      input
-    )
-  ) {
-    return { kind: "url", source: "hitomi", url: input };
-  }
-  if (/^https?:\/\/(www\.)?nhentai\.net\/g\/\d+\/(?:[^/]+\/?)?$/i.test(input)) {
-    return { kind: "url", source: "nhentai", url: input };
-  }
+  // Only gallery URLs are recognised here: without a chosen Doujin Provider a
+  // bare number could belong to any of them.
+  const ref = parseGalleryReference(input);
+  if (ref) return { kind: "url", source: ref.source, url: ref.url ?? input };
   // A bare numeric id is ambiguous: every source uses numeric ids.
   if (/^\d{1,7}$/.test(input)) return { kind: "ambiguous-id" };
   return { kind: "normal" };
@@ -640,7 +634,7 @@ async function fetchLane(
   try {
     const chunk = await runWithDeadline(LANE_DEADLINE_MS, signal, fetchChunk);
     for (const item of chunk.items) {
-      const pub = toPublicSearchResult(rewriteDoujinCover(item));
+      const pub = toPublicSearchResult(item);
       if (!pub) continue;
       lane.buffer.push({ pub, rank: ++lane.rank });
     }
@@ -978,11 +972,11 @@ function laneStatuses(
       status: lane.phase === "idle" ? "success" : lane.phase,
       ...(lane.message ? { message: lane.message } : {}),
       retryable: lane.retryable,
-      // Only lanes that actually ran can be followed; E-Hentai has no watch support.
+      // Only lanes that actually ran, on a watchable Doujin Provider, can be followed.
       ...((lane.phase === "idle" ||
         lane.phase === "success" ||
         lane.phase === "exhausted") &&
-      lane.source !== "ehentai" &&
+      canWatchDoujinSource(lane.source) &&
       session.compiled[lane.source].query.trim()
         ? { watchQuery: session.compiled[lane.source].query.trim() }
         : {}),
@@ -1088,7 +1082,7 @@ async function produceUrlPage(
     };
     throw new UnifiedQueryError(info.message);
   }
-  const pub = toPublicSearchResult(rewriteDoujinCover(gallery));
+  const pub = toPublicSearchResult(gallery);
   if (!pub) throw new UnifiedQueryError("The gallery could not be resolved.");
   states[source] = { phase: "exhausted" };
   const entry: UnifiedSearchEntry = {

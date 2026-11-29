@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  parseEhentaiGalleryId,
-  parseEhentaiGalleryUrl,
-  ehentaiGalleryUrl,
-  ehentaiSiteForHost,
-} from "../src/contracts/doujin.js";
+import { ehentaiSiteForHost } from "../src/contracts/doujin.js";
 import { classifyAccessEvidence } from "../src/downloader/ehentaiClient.js";
 import {
   getEhentaiGate,
@@ -13,103 +8,13 @@ import {
   RequestAbortedError,
 } from "../src/downloader/ehentaiGate.js";
 
-const GID = "4644932";
-const TOKEN = "abcdef012345";
+// Gallery identity and link parsing are covered by the descriptor contract
+// suite (doujinProviderDescriptors.test.ts).
 
-// ---------------- gallery identity ----------------
-
-test("parseEhentaiGalleryId accepts gid-token pairs and rejects anything else", () => {
-  const parsed = parseEhentaiGalleryId(`${GID}-${TOKEN}`);
-  assert.deepEqual(parsed, {
-    gid: GID,
-    token: TOKEN,
-    canonicalId: `${GID}-${TOKEN}`,
-  });
-  // Uppercase tokens canonicalize to lowercase.
-  assert.deepEqual(parseEhentaiGalleryId(`${GID}-ABCDEF012345`), {
-    gid: GID,
-    token: TOKEN,
-    canonicalId: `${GID}-${TOKEN}`,
-  });
-  // Surrounding whitespace is trimmed before validation.
-  assert.deepEqual(parseEhentaiGalleryId(` ${GID}-${TOKEN} `), {
-    gid: GID,
-    token: TOKEN,
-    canonicalId: `${GID}-${TOKEN}`,
-  });
-  for (const value of [
-    "",
-    "   ",
-    GID, // a bare gid without its token is never an identity
-    "04644932-abcdef012345", // leading-zero gid
-    "-1-abcdef012345",
-    "1.5-abcdef012345",
-    "abc-abcdef012345",
-    `${GID}-abcdef01234`, // 11-char token
-    `${GID}-abcdef0123456`, // 13-char token
-    `${GID}-xyzdef012345`, // non-hex token
-    "99999999999-abcdef012345", // 11-digit gid
-    `${GID}-${TOKEN}extra`,
-  ]) {
-    assert.equal(
-      parseEhentaiGalleryId(value),
-      null,
-      `expected null for ${JSON.stringify(value)}`
-    );
-  }
-});
-
-test("parseEhentaiGalleryUrl accepts only exact-host HTTPS gallery URLs", () => {
-  const accepted: Array<[string, "e-hentai" | "exhentai"]> = [
-    [`https://exhentai.org/g/${GID}/${TOKEN}/`, "exhentai"],
-    [`https://exhentai.org/g/${GID}/${TOKEN}`, "exhentai"], // trailing slash optional
-    [`https://exhentai.org:443/g/${GID}/${TOKEN}/`, "exhentai"], // default port normalizes away
-    [`https://e-hentai.org/g/${GID}/${TOKEN}/`, "e-hentai"],
-  ];
-  for (const [raw, site] of accepted) {
-    const parsed = parseEhentaiGalleryUrl(raw);
-    assert.ok(parsed, raw);
-    assert.equal(parsed.site, site, raw);
-    assert.equal(parsed.canonicalId, `${GID}-${TOKEN}`, raw);
-    assert.equal(parsed.url, ehentaiGalleryUrl(site, GID, TOKEN), raw);
-  }
-  for (const raw of [
-    `http://exhentai.org/g/${GID}/${TOKEN}/`, // plain http is never a safe reference
-    `https://exhentai.org:8443/g/${GID}/${TOKEN}/`, // non-default port fails exact-host
-    `https://www.exhentai.org/g/${GID}/${TOKEN}/`,
-    `https://exhentai.co/g/${GID}/${TOKEN}/`,
-    `https://evil.com/g/${GID}/${TOKEN}/`,
-    `https://exhentai.org/?u=g/${GID}/${TOKEN}/`,
-    `https://exhentai.org/gallery/${GID}-${TOKEN}`, // /gallery/ form is not a locator
-    `https://exhentai.org/g/${GID}/`,
-    `https://exhentai.org/g/0${GID}/${TOKEN}/`,
-    `https://user:pass@exhentai.org/g/${GID}/${TOKEN}/`,
-    `https://exhentai.org/g/${GID}/${TOKEN}?page=1`,
-    `https://exhentai.org/g/${GID}/${TOKEN}#extra`,
-  ]) {
-    assert.equal(parseEhentaiGalleryUrl(raw), null, `expected null for ${raw}`);
-  }
-});
-
-test("identity is host-agnostic and distinct per gallery", () => {
-  const a = parseEhentaiGalleryUrl(`https://exhentai.org/g/${GID}/${TOKEN}/`)!;
-  const b = parseEhentaiGalleryUrl(`https://e-hentai.org/g/${GID}/${TOKEN}/`)!;
-  const c = parseEhentaiGalleryId(`${GID}-0123456789ab`)!;
-  assert.equal(
-    a.canonicalId,
-    b.canonicalId,
-    "the same gallery on either family host is one entry"
-  );
-  assert.notEqual(a.canonicalId, c.canonicalId);
-  assert.equal(
-    ehentaiGalleryUrl("exhentai", GID, TOKEN),
-    `https://exhentai.org/g/${GID}/${TOKEN}/`
-  );
-  assert.equal(
-    ehentaiGalleryUrl("e-hentai", GID, TOKEN),
-    `https://e-hentai.org/g/${GID}/${TOKEN}/`
-  );
+test("family site lookup accepts only the exact hosts", () => {
   assert.equal(ehentaiSiteForHost("EXHENTAI.ORG"), "exhentai");
+  assert.equal(ehentaiSiteForHost("e-hentai.org"), "e-hentai");
+  assert.equal(ehentaiSiteForHost("www.e-hentai.org"), null);
   assert.equal(ehentaiSiteForHost("exhentai.org.evil.test"), null);
 });
 

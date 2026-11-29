@@ -1,4 +1,9 @@
 import type { DoujinSort, DoujinSource } from "./api";
+import {
+  DOUJIN_PROVIDER_DESCRIPTORS,
+  doujinProviderDescriptors,
+  offeredSort,
+} from "../../../server/src/contracts/doujinProviders/index";
 
 export interface ProviderSearch {
   query: string;
@@ -45,21 +50,19 @@ const categories = new Set([
   "western",
   "non-h",
 ]);
-const sharedSorts = new Set<DoujinSort>([
-  "default",
-  "popular-today",
-  "popular-week",
-]);
-const sortLabels: Record<DoujinSort, string> = {
-  default: "newest",
-  popular: "all-time popularity",
-  "popular-today": "today’s popularity",
-  "popular-week": "weekly popularity",
-  "popular-month": "monthly popularity",
-  "popular-year": "yearly popularity",
-  "date-published": "publication date",
-  random: "random order",
-};
+/** The menu label of a sort, preferably as the Doujin Provider it came from
+ *  names it. */
+function sortLabel(sort: DoujinSort, from: DoujinSource): string {
+  const offering = [
+    doujinProviderDescriptors[from],
+    ...DOUJIN_PROVIDER_DESCRIPTORS,
+  ];
+  for (const descriptor of offering) {
+    const option = descriptor.sorts.find((s) => s.value === sort);
+    if (option) return option.label;
+  }
+  return sort;
+}
 
 function tokenize(query: string) {
   const terms: string[] = [];
@@ -110,12 +113,7 @@ export function translateSearch(
   const addIssue = (issue: string) => {
     if (!issues.includes(issue)) issues.push(issue);
   };
-  const sourceName =
-    to === "hitomi"
-      ? "Hitomi.la"
-      : to === "ehentai"
-        ? "E-Hentai / ExHentai"
-        : "nHentai";
+  const sourceName = doujinProviderDescriptors[to].name;
   const trimmed = query.trim();
   // Catalog IDs are unrelated: copying one can open a different gallery.
   if (
@@ -127,7 +125,7 @@ export function translateSearch(
   ) {
     return {
       query: "",
-      sort: sharedSorts.has(sort) ? sort : "default",
+      sort: offeredSort(to, sort),
       issues: [
         `Gallery IDs and URLs cannot be transferred between providers. Search by title or artist instead.`,
       ],
@@ -332,9 +330,10 @@ export function translateSearch(
         "nHentai does not offer ascending order. Results use descending order."
       );
   }
-  if (!sharedSorts.has(effectiveSort)) {
+  // A sort carries over only when the target Doujin Provider offers it too.
+  if (offeredSort(to, effectiveSort) !== effectiveSort) {
     addIssue(
-      `${sourceName} has no matching ${sortLabels[effectiveSort]} sort. Sorting was reset to newest.`
+      `${sourceName} has no matching “${sortLabel(effectiveSort, from)}” sort. Sorting was reset to newest.`
     );
     effectiveSort = "default";
   }

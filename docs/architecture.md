@@ -7,9 +7,9 @@ behaviour is documented in the [README](../README.md) and the
 
 ## Contracts, jobs and persistence
 
-- `server/src/contracts/` defines job commands, download snapshots and pure
-  metadata rules. The frontend imports shared types and preview rules without
-  importing server I/O.
+- `server/src/contracts/` defines job commands, download snapshots, pure
+  metadata rules and the Doujin Provider descriptors. The frontend imports
+  shared types, preview rules and descriptors without importing server I/O.
 - `jobs/queue.ts` validates every enqueue, owns job conflicts, and stores
   immutable command JSON separately from execution state. Read APIs project
   legacy history without writing it. `jobs/storage.ts` keeps invalid saved
@@ -193,13 +193,67 @@ behaviour is documented in the [README](../README.md) and the
   readback requires an explicit Locked/Unlocked choice; API acknowledgement and
   observed flags stay separate.
 
-## Gallery sources and search
+## Doujin Providers and search
 
+- Each **Doujin Provider** (see the [glossary](../GLOSSARY.md)) is split into
+  a pure descriptor and a server-side adapter. The descriptors live in
+  `contracts/doujinProviders/` (`hitomi.ts`, `nhentai.ts`, `ehentai.ts`), and
+  `index.ts` lists them. Server and web import them from there. A descriptor
+  states the Doujin Provider's own facts: its id, display name and colour, and
+  how its gallery references parse. It never imports server I/O, and the
+  contract suite (`test/doujinProviderDescriptors.test.ts`) checks this. Facts
+  that change at runtime, such as the active E-Hentai site, stay in the
+  providers payload (`listDoujinProviders`).
+- Gallery references: `parseGalleryReference(input, source?)` turns an ID or
+  URL into `{ source, galleryId, key }`, or null. Keys are the stored forms
+  `hitomi:<id>`, `nhentai:<id>` and `ehentai:<gid>-<token>`. A bare ID counts
+  only when the Doujin Provider is already known. Without one, only gallery
+  URLs are recognised, so a bare number in All sources search stays
+  ambiguous. `galleryReferencesInText()` reads every gallery URL in free text
+  such as Kavita web links or ComicInfo `Web`. Duplicate detection, the
+  recommendation profile, All sources classification and each adapter's own
+  input parsing all read these functions. Do not add link parsing anywhere
+  else: add the link shape to the descriptor and a fixture to the contract
+  suite.
+- Sorts: each descriptor's `sorts` lists the orderings that Doujin Provider
+  honours, with their menu labels. The providers payload, the search route and
+  the web's sort menus all read it. `offeredSort(source, value)` returns the
+  value if the Doujin Provider advertises it, and otherwise `default`. The
+  search route and the Downloader's search state use it, so a stale or unknown
+  sort falls back without an error. Recommendations may still ask an adapter
+  directly for an unadvertised ordering, such as Hitomi `popular`. The contract
+  suite checks that every advertised sort reaches the site as its own
+  ordering.
+- Capabilities: each descriptor declares `capabilities: { watch, recommend }`
+  (Hitomi both, nHentai `watch` only, E-Hentai neither). Callers read the
+  flags, or `WATCHABLE_DOUJIN_SOURCES`, `RECOMMENDING_DOUJIN_SOURCES` and
+  `canWatchDoujinSource()`, and never check Doujin Provider names. `watch`
+  gates creating a watch (`addWatchedSearch`, so the route and Suggested
+  Follows alike), the Following feed filter, review, Suggested Follows, the All
+  sources `watchQuery`, and the web's Watch button, add-watch form and feed
+  filter. Existing watches on a Doujin Provider without `watch` keep
+  running. `recommend` gates recommendation candidates and eligibility. The contract
+  suite fails when a declared capability lacks the adapter methods it needs
+  (`watch`: `search`; `recommend`: `search`, `filterRecommendations`,
+  `resolveTagInfo`). Turning a capability on starts at the descriptor flag.
 - `downloader/hitomi.ts`, `nhentai.ts`, `ehentai.ts` (with `ehentaiClient.ts` and
-  `ehentaiGdata.ts`) implement native search, metadata and lazy page resolution.
+  `ehentaiGdata.ts`) are the adapters. They take their identity from their
+  descriptor and implement native search, metadata and lazy page resolution.
   `services/ehentaiAccount.ts` stores account cookies encrypted (AES-256-GCM)
   with revision tracking; `downloader/ehentaiGate.ts` bounds E-Hentai request
   volume.
+- Public covers: gallery covers stay raw CDN URLs everywhere inside the server
+  (adapter search results, the All sources page cache, watch finds,
+  recommendation sets, stored rows). They are made public only on the way out:
+  `downloader/publicCovers.ts` (`publicCover`, with `publicUnifiedCovers` and
+  `publicWatchCovers` for nested shapes) wraps a cover in the same-origin
+  `/media` proxy when the descriptor's `proxiedCoverHosts` says its CDN needs
+  it (`coverNeedsProxy`), and every route that returns galleries applies it.
+  New gallery routes must do the same. The media route (`routes/media.ts`)
+  keeps the proxy's own host allowlist and Referer rules. Dependencies point
+  one way: no service, downloader or other inner module imports a route
+  module; only `app.ts` and `index.ts` wire routes in, and
+  `test/publicCovers.test.ts` checks this.
 - E-Hentai gallery resolution follows only the same gallery's numbered
   thumbnail continuations and requires a complete, contiguous image list.
   Preview resolution selects the primary viewer image (`#img`); H@H ports are
@@ -257,6 +311,14 @@ behaviour is documented in the [README](../README.md) and the
   selections with serve history in a transaction. Dismissal, feedback and undo
   share eligibility and reconciliation. Taste aggregation lives in
   `recommendationProfile.ts`.
+- Dismiss, undo and feedback do not check Doujin Provider names. Dismiss,
+  "more like this" and mutes accept only a gallery served in a recommendation
+  set: on today's displayed cards or in serve history (`recommendation_history`,
+  30 days), from any Doujin Provider. Unserved spares are refused. Undo
+  accepts only a gallery the user dismissed. Removing feedback (unlike, unmute) is accepted
+  when that feedback exists, since liked galleries outlive history and the
+  feedback manager unmutes with placeholder gallery IDs. Anything else is a
+  `RecommendationTargetError`, which the routes answer with 400.
 - `services/watchedSearches.ts` owns watches, folders, pause/cadence and the
   bounded due-work sweep (at most 20 due watches every 15 seconds, with
   per-watch ownership so checks never overlap). A check atomically commits
@@ -284,6 +346,11 @@ behaviour is documented in the [README](../README.md) and the
   offers client-side; the detail modal's **Available from** group re-targets
   the resolved variant. `ownership.ts` turns library reports into one verdict
   per card (in library, downloaded, possible duplicate, better edition).
+- Doujin Provider names, colours and sort menus come from the descriptors
+  (`SOURCE_LABELS`, `SOURCE_COLORS`, `sortsFor` in `downloader/state.ts`, and
+  `sourceDisplayName`). Do not add per-Doujin-Provider label or sort tables in
+  the web. Search translation (`lib/searchTranslation.ts`) carries a sort over to
+  the target Doujin Provider only when its descriptor offers that sort.
 - Home reuses the Downloader's recommendation cache, watched inbox, gallery
   cards, previews and shared `useGalleryDownload` setup/duplicate/queue
   workflow. It lists matching candidates, provider updates for matched series,

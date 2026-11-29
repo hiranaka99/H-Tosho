@@ -3,6 +3,7 @@ import { getDb, schema } from "../db/index.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinGallery } from "../downloader/types.js";
 import type { DoujinSource } from "../contracts/doujin.js";
+import { galleryReferencesInText } from "../contracts/doujinProviders/index.js";
 import { mapKavitaPathToLocalPath } from "../lib/cbz.js";
 import type { GalleryTagEntry } from "./recommendations.js";
 import {
@@ -216,33 +217,6 @@ function kavitaEngagementWeight(sig: KavitaSeriesSignal): number {
   return 1.0;
 }
 
-function extractSourceKeysFromWebLinks(webLinks?: string | null): string[] {
-  if (!webLinks) return [];
-  return [...webLinks.matchAll(/https?:\/\/[^\s<>"',;]+/gi)].flatMap(
-    ([value]) => {
-      try {
-        const url = new URL(value);
-        const host = url.hostname.toLowerCase().replace(/^www\./, "");
-        const hitomi =
-          host === "hitomi.la" &&
-          (url.pathname.match(
-            /^\/(?:reader\/|[^/]+\/)(?:[^/]*-)?(\d+)\.html$/
-          ) ||
-            url.pathname.match(/^\/(\d+)\/?$/));
-        const nhentai =
-          host === "nhentai.net" && url.pathname.match(/^\/g\/(\d+)\/?$/);
-        return hitomi
-          ? [`hitomi:${hitomi[1]}`]
-          : nhentai
-            ? [`nhentai:${nhentai[1]}`]
-            : [];
-      } catch {
-        return [];
-      }
-    }
-  );
-}
-
 function normalizePathPrefix(p: string): string {
   const normalized = p.replace(/\\/g, "/").replace(/\/+$/, "");
   return /^[a-z]:\//i.test(normalized) || normalized.startsWith("//")
@@ -309,6 +283,10 @@ function addWatchedSearchSignals(terms: Map<string, ProfileTerm>): void {
     .where(isNull(schema.watchedSearches.pausedAt))
     .all();
   for (const watch of watches) {
+    // Every watch's terms add weight. Only Hitomi and nHentai queries use the
+    // `namespace:value` syntax parsed below, so only they record the namespace
+    // per source. This is query syntax, not a watch gate: E-Hentai watches
+    // count with no namespace, as before.
     const source =
       watch.source === "hitomi" || watch.source === "nhentai"
         ? (watch.source as DoujinSource)
@@ -563,7 +541,9 @@ export function buildProfile(signals: KavitaSeriesSignal[]): TasteProfile {
     const name = sig.name.trim();
     if (!name) continue;
     const engagement = kavitaEngagementWeight(sig);
-    const linkedKeys = extractSourceKeysFromWebLinks(sig.webLinks);
+    const linkedKeys = galleryReferencesInText(sig.webLinks).map(
+      (ref) => ref.key
+    );
     const alreadyCounted = linkedKeys.some((key) =>
       countedDownloadKeys.has(key)
     );
@@ -745,6 +725,9 @@ export async function backfillMissingTags(
 
   const bySource = new Map<DoujinSource, typeof missing>();
   for (const row of missing) {
+    // Only Hitomi and nHentai downloads are re-fetched. E-Hentai downloads
+    // record their tags when they finish and are not re-fetched here, which
+    // keeps backfill off E-Hentai's gated request volume. Not a capability gate.
     if (row.source !== "hitomi" && row.source !== "nhentai") continue;
     const source = row.source;
     const rows = bySource.get(source);

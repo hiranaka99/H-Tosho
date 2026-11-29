@@ -22,13 +22,16 @@ import {
 } from "./ehentaiClient.js";
 import { parseEhentaiGdata, gdataNumber } from "./ehentaiGdata.js";
 import {
-  parseEhentaiGalleryId,
-  parseEhentaiGalleryUrl,
-  ehentaiGalleryUrl,
   ehentaiHost,
   type EhentaiSite,
   type SearchCursor,
 } from "../contracts/doujin.js";
+import {
+  ehentaiDescriptor,
+  parseEhentaiGalleryId,
+  parseEhentaiGalleryUrl,
+  ehentaiGalleryUrl,
+} from "../contracts/doujinProviders/ehentai.js";
 import type { EhentaiSessionInput } from "../contracts/ehentai.js";
 import {
   getEhentaiAccountSnapshot,
@@ -43,6 +46,7 @@ import type {
   DoujinSearchOptions,
   DoujinSuggestion,
 } from "./types.js";
+import { descriptorIdentity } from "./types.js";
 import type { EhentaiGdataEntry } from "./ehentaiGdata.js";
 
 const LIST_PAGE_LIMIT = 50; // the site's max per-list-page rendering
@@ -977,13 +981,8 @@ export function parseEhentaiGalleryPage(
 // ---------------- provider ----------------
 
 export const ehentaiProvider: DoujinProvider = {
-  id: "ehentai",
-  name: "E-Hentai",
-  color: "#00a1d6",
-  meta: {
-    sorts: ["default"],
-    paging: "cursor",
-  },
+  ...descriptorIdentity(ehentaiDescriptor),
+  meta: { paging: "cursor" },
 
   async suggest(query, limit = 10, _context, signal) {
     const aliases: Record<string, string> = {

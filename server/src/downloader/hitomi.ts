@@ -9,6 +9,7 @@ import {
 import { fetchBuffer, mapLimit } from "../lib/http.js";
 import { getDownloaderSettings } from "../services/settings.js";
 import { stripTags, toIsoDate } from "./util.js";
+import { hitomiDescriptor } from "../contracts/doujinProviders/hitomi.js";
 import type {
   DoujinGallery,
   DoujinProvider,
@@ -17,6 +18,7 @@ import type {
   DoujinSuggestion,
   DoujinSort,
 } from "./types.js";
+import { descriptorIdentity } from "./types.js";
 
 /**
  * Hitomi.la provider.
@@ -58,26 +60,12 @@ const API_BASE = `https://ltn.${CDN}`;
 const TAG_INDEX = "https://tagindex.hitomi.la";
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 H-Tosho/1.0";
-/** Accept the site's reader, gallery, and title-slug URLs, with an exact host. */
+/** A Hitomi gallery ID from a bare ID or any Hitomi gallery link. */
 function galleryIdFromInput(input: string): string | null {
-  const value = input.trim();
-  if (/^\d+$/.test(value)) return value;
-  try {
-    const url = new URL(value);
-    if (
-      url.hostname !== "hitomi.la" ||
-      !["https:", "http:"].includes(url.protocol)
-    )
-      return null;
-    return (
-      url.pathname.match(/^\/(?:reader|galleries)\/(\d+)\.html$/)?.[1] ??
-      url.pathname.match(/^\/[^/]+\/[^/]+-(\d+)\.html$/)?.[1] ??
-      url.pathname.match(/^\/(\d+)\/?$/)?.[1] ??
-      null
-    );
-  } catch {
-    return null;
-  }
+  return (
+    hitomiDescriptor.parseGalleryReference(input, { bareId: true })
+      ?.galleryId ?? null
+  );
 }
 
 const MAX_NODE_SIZE = 464;
@@ -1371,21 +1359,8 @@ async function hydrateSearchIds(
 }
 
 export const hitomiProvider: DoujinProvider = {
-  id: "hitomi",
-  name: "Hitomi.la",
-  color: "#ff5722",
-  meta: {
-    sorts: [
-      "default",
-      "popular",
-      "popular-today",
-      "popular-week",
-      "popular-year",
-      "date-published",
-      "random",
-    ],
-    paging: "offset",
-  },
+  ...descriptorIdentity(hitomiDescriptor),
+  meta: { paging: "offset" },
 
   async search(
     query: string,

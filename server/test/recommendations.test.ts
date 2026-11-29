@@ -1463,6 +1463,44 @@ test("parodies, co-occurring tag pairs, watched searches, Kavita engagement, and
   );
 });
 
+test("an E-Hentai gallery downloaded and linked from a Kavita series counts once toward taste", () => {
+  const db = getDb();
+  db.delete(schema.galleryTags).run();
+  recs.recordGalleryTags("ehentai", {
+    source: "ehentai",
+    galleryId: "1234567-0123456789",
+    title: "[Circle] Linked Work",
+    pages: [],
+    artists: ["eh linked artist"],
+    tags: ["elf"],
+    language: "japanese",
+  });
+  const artistWeight = (signals: Parameters<typeof buildProfile>[0]) =>
+    buildProfile(signals).terms.find(
+      (t) => t.kind === "artist" && t.name === "eh linked artist"
+    )?.weight;
+  const series = {
+    name: "Linked Work",
+    tags: [],
+    genres: [],
+    artists: ["eh linked artist"],
+  };
+  const downloadOnly = artistWeight([]);
+  assert.ok(downloadOnly);
+  assert.equal(
+    artistWeight([
+      { ...series, webLinks: "https://e-hentai.org/g/1234567/0123456789/" },
+    ]),
+    downloadOnly,
+    "the Kavita copy of a downloaded gallery must not count again"
+  );
+  assert.ok(
+    artistWeight([series])! > downloadOnly,
+    "an unlinked Kavita series still counts on its own"
+  );
+  db.delete(schema.galleryTags).run();
+});
+
 test("active downloads, unreviewed Following finds, and known library duplicates are excluded from recommendations", async () => {
   const db = getDb();
   db.delete(schema.recommendationHistory).run();

@@ -16,7 +16,11 @@ import type {
   DoujinSearchResult,
   DoujinSort,
 } from "../downloader/types.js";
-import type { DoujinSource } from "../contracts/doujin.js";
+import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
+import {
+  galleryKey,
+  RECOMMENDING_DOUJIN_SOURCES,
+} from "../contracts/doujinProviders/index.js";
 import { mapLimit } from "../lib/http.js";
 import {
   getDownloaderSettings,
@@ -41,6 +45,8 @@ import {
 import type { Candidate } from "./recommendationRanking.js";
 import {
   getRecommendationFeedback,
+  normalizeArtist,
+  normalizeTag,
   saveRecommendationFeedback,
   type FeedbackAction,
   type RecommendationFeedback,
@@ -72,13 +78,15 @@ import {
  */
 
 /**
- * Sources the daily picks are drawn from — Hitomi only. nHentai stays fully
- * available in search, watched searches and downloads; it just no longer feeds
- * the recommender, whose roll of ~9 rate-limited nHentai searches took 30+
+ * Doujin Providers the daily picks are drawn from: those whose descriptor
+ * declares `recommend` (today Hitomi only). nHentai stays fully available in
+ * search, watched searches and downloads; it just no longer feeds the
+ * recommender, whose roll of ~9 rate-limited nHentai searches took 30+
  * seconds per refresh. The taste profile still learns from nHentai galleries
- * downloaded through the engine (recordGalleryTags at download time).
+ * downloaded through the engine (recordGalleryTags at download time). Query
+ * fragments and tag resolution below use Hitomi's search syntax.
  */
-const SOURCES = ["hitomi"] as const;
+const SOURCES = RECOMMENDING_DOUJIN_SOURCES;
 
 /** Top-N profile terms turned into one search query each, per source (capped at <=9 total). */
 const ARTIST_QUERIES = 2; // artist terms per source — artists rotate, tags/series carry the set
@@ -162,7 +170,7 @@ const CANDIDATE_POOL_TTL_MS = 30 * 60_000;
 let candidatePool: {
   key: string;
   at: number;
-  provider: DoujinProvider | null;
+  providers: (DoujinProvider | null)[];
   candidates: Map<string, Candidate>;
   popular: RecommendationItem[];
 } | null = null;
@@ -627,9 +635,8 @@ async function gatherCandidates(
 // Cold-start popularity fallback
 // ---------------------------------------------------------------------------
 
-const POPULAR_FALLBACK: Record<
-  (typeof SOURCES)[number],
-  { query: string; sort: DoujinSort }
+const POPULAR_FALLBACK: Partial<
+  Record<DoujinSource, { query: string; sort: DoujinSort }>
 > = {
   hitomi: { query: "doujinshi", sort: "popular-year" },
 };
@@ -644,8 +651,8 @@ async function gatherPopular(
   await Promise.all(
     SOURCES.map(async (source) => {
       const provider = getDoujinProvider(source);
-      if (!provider) return;
       const spec = POPULAR_FALLBACK[source];
+      if (!provider || !spec) return;
       try {
         const results = await provider.search(
           spec.query,
@@ -729,7 +736,7 @@ function isRecommendationItem(value: unknown): value is RecommendationItem {
   if (!value || typeof value !== "object") return false;
   const item = value as Partial<RecommendationItem>;
   return (
-    (item.source === "hitomi" || item.source === "nhentai") &&
+    isDoujinSource(item.source) &&
     typeof item.galleryId === "string" &&
     item.galleryId.length > 0 &&
     typeof item.title === "string" &&
@@ -1045,17 +1052,19 @@ async function doGenerate(
     profile,
     getDownloaderSettings().hitomiBannedTags,
   ]);
-  const provider = getDoujinProvider("hitomi");
+  // The recommending Doujin Providers; a swapped provider invalidates the pool.
+  const providers = SOURCES.map((source) => getDoujinProvider(source));
   if (
     !candidatePool ||
     candidatePool.key !== poolKey ||
-    candidatePool.provider !== provider ||
+    candidatePool.providers.length !== providers.length ||
+    candidatePool.providers.some((p, i) => p !== providers[i]) ||
     Date.now() - candidatePool.at >= CANDIDATE_POOL_TTL_MS
   ) {
     candidatePool = {
       key: poolKey,
       at: Date.now(),
-      provider,
+      providers,
       candidates: new Map(),
       popular: [],
     };
@@ -1112,7 +1121,10 @@ async function doGenerate(
       profile.terms.length >= MIN_PROFILE_TERMS ||
       getRecommendationFeedback().liked.length > 0
     ) {
-      resolvedTags = await resolveProfileTags(profile, provider);
+      resolvedTags = await resolveProfileTags(
+        profile,
+        providers.find((p) => p?.resolveTagInfo !== undefined)
+      );
       const termIndex = new Map(
         profile.terms.map((term) => [
           `${term.kind}:${term.name.toLowerCase()}`,
@@ -1534,6 +1546,31 @@ export async function refreshRecommendations(): Promise<RecommendationResponse> 
     return withOwned(await generateFor(date, ++refreshNonce));
   });
 }
+/** A dismiss, undo or feedback request names a gallery it may not act on. */
+export class RecommendationTargetError extends Error {}
+
+/**
+ * The gallery as it was served in a recommendation set: on today's displayed
+ * cards or in serve history, from any Doujin Provider. Unserved spares and
+ * galleries never shown are refused, so stray requests can't change
+ * recommendations.
+ */
+function servedItem(
+  cached: CachedRecommendationSet | null,
+  source: DoujinSource,
+  galleryId: string
+): RecommendationItem {
+  const targetKey = galleryKey(source, galleryId);
+  const item =
+    cached?.items.find((entry) => keyOf(entry) === targetKey) ??
+    readHistoryItem(source, galleryId);
+  if (!item)
+    throw new RecommendationTargetError(
+      "This gallery wasn’t shown in your recommendations."
+    );
+  return item;
+}
+
 /** Explicit feedback excludes this gallery and records its metadata as a soft negative taste signal. */
 export async function dismissAndReplace(
   source: DoujinSource,
@@ -1541,19 +1578,15 @@ export async function dismissAndReplace(
 ): Promise<RecommendationResponse> {
   return recommendationMutations.run(["displayed-set"], async () => {
     const cached = readDisplayedSet();
-    const targetKey = `${source}:${galleryId}`;
-    const known =
-      cached?.items.find((item) => keyOf(item) === targetKey) ??
-      cached?.reserve.find((item) => keyOf(item) === targetKey) ??
-      readHistoryItem(source, galleryId);
+    const known = servedItem(cached, source, galleryId);
     getDb()
       .insert(schema.dismissedGalleries)
       .values({
         source,
         galleryId,
-        title: known?.title ?? null,
-        artistsJson: JSON.stringify(known?.artists ?? []),
-        tagsJson: JSON.stringify(known?.tags ?? []),
+        title: known.title,
+        artistsJson: JSON.stringify(known.artists),
+        tagsJson: JSON.stringify(known.tags),
       })
       .onConflictDoUpdate({
         target: [
@@ -1561,9 +1594,9 @@ export async function dismissAndReplace(
           schema.dismissedGalleries.galleryId,
         ],
         set: {
-          title: known?.title ?? null,
-          artistsJson: JSON.stringify(known?.artists ?? []),
-          tagsJson: JSON.stringify(known?.tags ?? []),
+          title: known.title,
+          artistsJson: JSON.stringify(known.artists),
+          tagsJson: JSON.stringify(known.tags),
         },
       })
       .run();
@@ -1662,13 +1695,16 @@ function commitDisplayedSet(
   });
 }
 
-/** Undo removes feedback, not true ownership; restore the original card when still eligible. */
+/**
+ * Undo removes feedback, not true ownership; restore the original card when
+ * still eligible. Only a gallery the user dismissed can be undone.
+ */
 export async function undoDismiss(
   source: DoujinSource,
   galleryId: string
 ): Promise<RecommendationResponse> {
   return recommendationMutations.run(["displayed-set"], async () => {
-    getDb()
+    const removed = getDb()
       .delete(schema.dismissedGalleries)
       .where(
         and(
@@ -1677,6 +1713,10 @@ export async function undoDismiss(
         )
       )
       .run();
+    if (removed.changes === 0)
+      throw new RecommendationTargetError(
+        "This gallery isn’t dismissed, so there is nothing to undo."
+      );
     profileRevision += 1;
     return restoreHistoryItem(source, galleryId);
   });
@@ -1692,7 +1732,39 @@ async function restoreHistoryItem(
   return displayedRecommendations();
 }
 
-/** Use server-side history/provider metadata, not client-supplied taste signals. */
+/**
+ * Removing feedback needs no served gallery: liked galleries can outlive serve
+ * history, and the feedback manager unmutes with a placeholder gallery ID. It
+ * is accepted when the feedback it removes exists.
+ */
+function hasFeedbackToRemove(
+  action: "unlike" | "unmute-artist" | "unmute-tag",
+  target: {
+    source: DoujinSource;
+    galleryId: string;
+    artist?: string;
+    tag?: string;
+  }
+): boolean {
+  const feedback = getRecommendationFeedback();
+  if (action === "unlike")
+    return feedback.liked.some(
+      (g) => g.source === target.source && g.galleryId === target.galleryId
+    );
+  if (action === "unmute-artist")
+    return feedback.mutedArtists.some(
+      (a) => normalizeArtist(a) === normalizeArtist(target.artist ?? "")
+    );
+  return feedback.mutedTags.some(
+    (t) => normalizeTag(t) === normalizeTag(target.tag ?? "")
+  );
+}
+
+/**
+ * Use server-side history metadata, not client-supplied taste signals. New
+ * feedback needs a gallery served in a recommendation set; removing feedback
+ * needs that feedback to exist.
+ */
 export async function applyRecommendationFeedback(
   action: FeedbackAction,
   target: {
@@ -1707,23 +1779,12 @@ export async function applyRecommendationFeedback(
 }> {
   return recommendationMutations.run(["displayed-set"], async () => {
     let item: DoujinSearchResult | undefined;
-    if (
-      action === "like" ||
-      action === "mute-artist" ||
-      action === "mute-tag"
-    ) {
-      const targetKey = `${target.source}:${target.galleryId}`;
-      const cached = readDisplayedSet();
-      item =
-        cached?.items.find((entry) => keyOf(entry) === targetKey) ??
-        readHistoryItem(target.source, target.galleryId);
-      if (!item) {
-        const provider = getDoujinProvider(target.source);
-        if (!provider?.getGallery)
-          throw new Error("Gallery metadata is unavailable");
-        item = await provider.getGallery(target.galleryId);
-      }
-    }
+    if (action === "like" || action === "mute-artist" || action === "mute-tag")
+      item = servedItem(readDisplayedSet(), target.source, target.galleryId);
+    else if (!hasFeedbackToRemove(action, target))
+      throw new RecommendationTargetError(
+        "There is no such preference to remove."
+      );
     const feedback = saveRecommendationFeedback(action, target, item);
     profileRevision++;
     candidatePool = null;

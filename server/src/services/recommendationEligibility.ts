@@ -2,6 +2,10 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { getDownloaderSettings, type DownloaderSettings } from "./settings.js";
 import { getDoujinProvider } from "../downloader/providers.js";
+import {
+  doujinProviderDescriptors,
+  galleryKey,
+} from "../contracts/doujinProviders/index.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import {
   getRecommendationFeedback,
@@ -226,12 +230,12 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
   });
   const passesLocalPolicy = items.filter((item) => {
     if (
-      item.source !== "hitomi" ||
+      !doujinProviderDescriptors[item.source]?.capabilities.recommend ||
       !item.galleryId ||
       !item.title ||
       !Array.isArray(item.tags) ||
       !Array.isArray(item.artists) ||
-      excluded(`${item.source}:${item.galleryId}`)
+      excluded(galleryKey(item.source, item.galleryId))
     )
       return false;
     if (item.artists.some((a) => mutedArtists.has(normalizeArtist(a))))
@@ -264,20 +268,31 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
   }
   const allowed = libraryDuplicates.size
     ? passesLocalPolicy.filter(
-        (item) => !libraryDuplicates.has(`${item.source}:${item.galleryId}`)
+        (item) =>
+          !libraryDuplicates.has(galleryKey(item.source, item.galleryId))
       )
     : passesLocalPolicy;
   if (allowed.length === 0 || settings.hitomiBannedTags.length === 0)
     return allowed;
-  const provider = getDoujinProvider("hitomi");
-  if (!provider?.filterRecommendations) return allowed;
   try {
-    const filtered = await provider.filterRecommendations(allowed);
-    const keys = new Set(
-      filtered.map((item) => `${item.source}:${item.galleryId}`)
-    );
-    return allowed.filter((item) =>
-      keys.has(`${item.source}:${item.galleryId}`)
+    // Each recommending Doujin Provider rechecks its own items.
+    const rejected = new Set<string>();
+    for (const source of new Set(allowed.map((item) => item.source))) {
+      const provider = getDoujinProvider(source);
+      if (!provider?.filterRecommendations) continue;
+      const own = allowed.filter((item) => item.source === source);
+      const kept = new Set(
+        (await provider.filterRecommendations(own)).map((item) =>
+          galleryKey(item.source, item.galleryId)
+        )
+      );
+      for (const item of own) {
+        const key = galleryKey(item.source, item.galleryId);
+        if (!kept.has(key)) rejected.add(key);
+      }
+    }
+    return allowed.filter(
+      (item) => !rejected.has(galleryKey(item.source, item.galleryId))
     );
   } catch (error) {
     // A failed exclusion lookup is not permission to recommend excluded content.

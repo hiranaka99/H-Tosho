@@ -419,6 +419,19 @@ test("more-like-this adds query signals even for a cold-start profile without re
       return { ...item(id), tags: [], pages: [] };
     },
   };
+  // Feedback needs a served gallery: hitomi:123 was shown in an earlier set.
+  const served = new Date(Date.now() - 2 * 86_400_000);
+  const servedDate = `${served.getFullYear()}-${String(served.getMonth() + 1).padStart(2, "0")}-${String(served.getDate()).padStart(2, "0")}`;
+  getDb()
+    .insert(schema.recommendationHistory)
+    .values({
+      source: "hitomi",
+      galleryId: "123",
+      servedDate,
+      servedAt: served.toISOString(),
+      itemJson: JSON.stringify({ ...item(), reasons: [] }),
+    })
+    .run();
   await recs.applyRecommendationFeedback("like", {
     source: "hitomi",
     galleryId: "123",
@@ -431,9 +444,11 @@ test("more-like-this adds query signals even for a cold-start profile without re
   assert.equal(getDb().select().from(schema.ownedGalleries).all().length, 0);
 });
 
-test("feedback API rejects removed snooze actions, unsupported actions, sources, and unlisted artists", async () => {
+test("feedback API rejects removed snooze actions, unsupported actions, unknown sources, unserved galleries, and unlisted artists", async () => {
   for (const patch of [
     { action: "unknown" },
+    { source: "unknown" },
+    // nhentai:123 was never served in a recommendation set.
     { source: "nhentai" },
     { galleryId: "" },
     { action: "snooze", days: 7 },

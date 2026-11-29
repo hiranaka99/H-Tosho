@@ -578,6 +578,76 @@ test("a recognized E-Hentai URL resolves on the owning provider only", async () 
   }
 });
 
+test("a pasted Hitomi title-slug link opens that gallery instead of a keyword search", async () => {
+  const realGetGallery = hitomi.getGallery;
+  const looked: string[] = [];
+  hitomi.getGallery = async (idOrUrl: string) => {
+    looked.push(idOrUrl);
+    return {
+      ...item("hitomi", "123456", { title: "Slug Resolved" }),
+      pages: [],
+    };
+  };
+  hitomiItems = [item("hitomi", "999", { title: "Keyword hit" })];
+  try {
+    const link = "https://hitomi.la/doujinshi/some-title-123456.html";
+    const page = await fresh(link);
+    assert.deepEqual(looked, [link]);
+    assert.deepEqual(
+      page.items.map((entry) => entry.primary.title),
+      ["Slug Resolved"]
+    );
+    assert.ok(
+      page.providers.every((p) =>
+        p.source === "hitomi"
+          ? p.status === "exhausted"
+          : p.status === "not-applicable"
+      )
+    );
+  } finally {
+    hitomi.getGallery = realGetGallery;
+    hitomiItems = [];
+  }
+});
+
+test("the All sources route resolves a pasted Hitomi title-slug link to that gallery", async () => {
+  const realGetGallery = hitomi.getGallery;
+  const looked: string[] = [];
+  hitomi.getGallery = async (idOrUrl: string) => {
+    looked.push(idOrUrl);
+    return {
+      ...item("hitomi", "654321", { title: "Route Slug Resolved" }),
+      pages: [],
+    };
+  };
+  hitomiItems = [item("hitomi", "998", { title: "Keyword hit" })];
+  nhentaiItems = [item("nhentai", "997", { title: "Keyword hit" })];
+  try {
+    const { api } = await import("../src/routes/api/doujin.js");
+    const link = "https://hitomi.la/doujinshi/route-title-654321.html";
+    const res = await api.request("/doujin/search/unified", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: link }),
+    });
+    assert.equal(res.status, 200);
+    const page = (await res.json()) as UnifiedSearchPage;
+    assert.deepEqual(looked, [link]);
+    assert.deepEqual(
+      page.items.map((entry) => [
+        entry.primary.source,
+        entry.primary.galleryId,
+        entry.primary.title,
+      ]),
+      [["hitomi", "654321", "Route Slug Resolved"]]
+    );
+  } finally {
+    hitomi.getGallery = realGetGallery;
+    hitomiItems = [];
+    nhentaiItems = [];
+  }
+});
+
 test("a language EH does not know leaves the EH lane unsupported without failing the search", async () => {
   hitomiItems = [item("hitomi", "950")];
   nhentaiItems = [];

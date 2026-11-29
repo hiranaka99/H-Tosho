@@ -1,8 +1,8 @@
 /**
  * Shared JSON-safe doujinshi contracts.
  *
- * Single definition of the registered gallery sources, the E-Hentai family
- * gallery identity, and the public search / unified-search DTOs. Pure module:
+ * Single definition of the registered Doujin Providers, the E-Hentai family
+ * sites, and the public search / unified-search DTOs. Pure module:
  * no settings, HTTP, DB, or provider imports — every value here is
  * serializable and deterministic so routes, queue rows, and the (mirrored)
  * web DTOs validate the same shapes. Server-only request machinery (cookies,
@@ -62,91 +62,8 @@ export function ehentaiSiteForHost(host: string): EhentaiSite | null {
   return null;
 }
 
-const GID_RE = /^[1-9]\d{0,9}$/;
-// The site uses 10-character tokens. Keep accepting the 12-character IDs
-// previously accepted by H-Tosho so persisted queue/history entries still load.
-const TOKEN_RE = /^(?:[0-9a-f]{10}|[0-9a-f]{12})$/;
-
-/**
- * Canonical E-Hentai gallery identity. The `(gid, token)` pair is validated
- * once; the canonical ID is the shared queue/ownership key across both family
- * hosts. A bare gid without its token is never a resolvable identity.
- */
-export interface EhentaiGalleryIdentity {
-  gid: string;
-  token: string;
-  canonicalId: string;
-}
-
-/** Validate and canonicalize a bare `<gid>-<token>` gallery ID. */
-export function parseEhentaiGalleryId(
-  input: unknown
-): EhentaiGalleryIdentity | null {
-  if (typeof input !== "string" || input.length > 64) return null;
-  const m = /^(\d+)-([0-9a-fA-F]{10}|[0-9a-fA-F]{12})$/.exec(input.trim());
-  if (!m) return null;
-  const gid = m[1];
-  const token = m[2].toLowerCase();
-  if (!GID_RE.test(gid) || !TOKEN_RE.test(token)) return null;
-  return { gid, token, canonicalId: `${gid}-${token}` };
-}
-
-/** A validated gallery URL on one family host, with its canonical form. */
-export interface EhentaiGalleryUrl extends EhentaiGalleryIdentity {
-  /** The actual host the locator points at. */
-  site: EhentaiSite;
-  /** Canonical `https://<host>/g/<gid>/<token>/` URL. */
-  url: string;
-}
-
-/**
- * Parse a gallery locator from either family host. Only exact-host, HTTPS,
- * `/g/<gid>/<token>/` URLs are accepted. Rejected: other schemes, ports,
- * userinfo, mirrors/subdomains, query/fragment, non-gallery paths, and
- * malformed gid/token. A bare numeric ID is not a locator.
- */
-export function parseEhentaiGalleryUrl(raw: unknown): EhentaiGalleryUrl | null {
-  if (typeof raw !== "string" || raw.length > 1024) return null;
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "https:") return null;
-  const site = ehentaiSiteForHost(url.hostname);
-  if (!site) return null;
-  if (
-    url.port !== "" ||
-    url.username !== "" ||
-    url.password !== "" ||
-    url.search !== "" ||
-    url.hash !== ""
-  )
-    return null;
-  const m = /^\/g\/(\d+)\/([0-9a-fA-F]{10}|[0-9a-fA-F]{12})\/?$/.exec(
-    url.pathname
-  );
-  if (!m) return null;
-  const gid = m[1];
-  const token = m[2].toLowerCase();
-  if (!GID_RE.test(gid) || !TOKEN_RE.test(token)) return null;
-  return {
-    gid,
-    token,
-    canonicalId: `${gid}-${token}`,
-    site,
-    url: ehentaiGalleryUrl(site, gid, token),
-  };
-}
-
-export function ehentaiGalleryUrl(
-  site: EhentaiSite,
-  gid: string,
-  token: string
-): string {
-  return `https://${EHENTAI_HOSTS[site]}/g/${gid}/${token.toLowerCase()}/`;
-}
+// Gallery identity and link parsing live in the E-Hentai descriptor
+// (`doujinProviders/ehentai.ts`).
 
 // ---------------------------------------------------------------------------
 // Public result DTO
