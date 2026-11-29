@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isXmlCharCode } from "../lib/xmlChar.js";
 
 /**
  * Shared helpers for the doujinshi downloader: filename sanitization,
@@ -274,12 +275,15 @@ export function extractJsonObject(text: string): unknown {
 /** Decode the most common HTML entities present in scraped titles/tags. */
 export function decodeHtmlEntities(s: string): string {
   return String(s ?? "").replace(
-    /&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g,
+    /&(#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g,
     (match, entity: string) => {
       if (entity[0] === "#") {
         const hex = entity[1] === "x" || entity[1] === "X";
         const code = parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
-        return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+        // A reference to anything but a real text character (beyond U+10FFFF,
+        // NUL, a control character, a lone surrogate) stays as written, like
+        // an unknown named entity.
+        return isXmlCharCode(code) ? String.fromCodePoint(code) : match;
       }
       switch (entity) {
         case "amp":
@@ -291,7 +295,6 @@ export function decodeHtmlEntities(s: string): string {
         case "quot":
           return '"';
         case "apos":
-        case "#39":
           return "'";
         case "nbsp":
           return " ";

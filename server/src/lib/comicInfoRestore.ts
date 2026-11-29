@@ -1,3 +1,5 @@
+import { isXmlCharCode } from "./xmlChar.js";
+
 /** Lossless edits: keep the current document, replacing only selected top-level elements. */
 export const RESTORABLE_COMICINFO_FIELDS = [
   "Title",
@@ -37,14 +39,7 @@ function decodeText(value: string): string {
           entity.slice(entity[1] === "x" ? 2 : 1),
           entity[1] === "x" ? 16 : 10
         );
-        if (!(
-          code === 9 ||
-          code === 10 ||
-          code === 13 ||
-          (code >= 32 && code <= 0xd7ff) ||
-          (code >= 0xe000 && code <= 0xfffd) ||
-          (code >= 0x10000 && code <= 0x10ffff)
-        ))
+        if (!isXmlCharCode(code))
           throw new Error(
             "ComicInfo XML contains an invalid character reference"
           );

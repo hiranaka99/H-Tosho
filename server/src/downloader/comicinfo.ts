@@ -1,4 +1,5 @@
 import type { DoujinGallery } from "./types.js";
+import { isXmlCharCode } from "../lib/xmlChar.js";
 
 /**
  * ComicInfo.xml generation (the CBz standard used by Kavita, Calibre-Web, etc).
@@ -160,14 +161,7 @@ function decodeEntities(text: string): string {
       if (entity[0] !== "#") return XML_ENTITIES[entity];
       const hex = entity[1] === "x";
       const code = Number.parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
-      const allowed =
-        code === 0x9 ||
-        code === 0xa ||
-        code === 0xd ||
-        (code >= 0x20 && code <= 0xd7ff) ||
-        (code >= 0xe000 && code <= 0xfffd) ||
-        (code >= 0x10000 && code <= 0x10ffff);
-      return allowed ? String.fromCodePoint(code) : match;
+      return isXmlCharCode(code) ? String.fromCodePoint(code) : match;
     }
   );
 }
