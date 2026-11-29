@@ -3,6 +3,11 @@ import { getDb, schema } from "../db/index.js";
 import type { CommonSearchQuery, DoujinSource } from "../contracts/doujin.js";
 import type { SuggestedFollow, WatchedSearch } from "../contracts/following.js";
 import {
+  normalizeWatchQuery,
+  watchNeedsAccount,
+} from "../contracts/watchRules.js";
+import { isAccountConfigured } from "./ehentaiAccount.js";
+import {
   compileEhentai,
   compileHitomi,
   compileNhentai,
@@ -11,10 +16,7 @@ import {
   getRecommendationFeedback,
   normalizeArtist,
 } from "./recommendationFeedback.js";
-import {
-  canWatchDoujinSource,
-  WATCHABLE_DOUJIN_SOURCES,
-} from "../contracts/doujinProviders/index.js";
+import { WATCHABLE_DOUJIN_SOURCES } from "../contracts/doujinProviders/index.js";
 import {
   addWatchedSearch,
   FollowingError,
@@ -79,7 +81,7 @@ export function followedArtists(queries: readonly string[]): Set<string> {
   return out;
 }
 
-/** The watch query for one artist, in the source's own syntax. */
+/** The watch query for one artist, in the source's own syntax, as it is saved. */
 export function artistWatchQuery(source: DoujinSource, artist: string): string {
   const query: CommonSearchQuery = {
     raw: `artist:"${artist}"`,
@@ -88,13 +90,15 @@ export function artistWatchQuery(source: DoujinSource, artist: string): string {
     filters: [{ namespace: "artist", value: artist }],
     exclusions: [],
   };
-  return (
-    source === "hitomi"
+  return normalizeWatchQuery(
+    source,
+    (source === "hitomi"
       ? compileHitomi(query)
       : source === "nhentai"
         ? compileNhentai(query)
         : compileEhentai(query)
-  ).query;
+    ).query
+  );
 }
 
 export function listSuggestedFollows(): SuggestedFollow[] {
@@ -109,6 +113,13 @@ export function listSuggestedFollows(): SuggestedFollow[] {
   const feedback = getRecommendationFeedback();
   const muted = new Set(feedback.mutedArtists.map(normalizeArtist));
   const dismissed = dismissedArtists();
+  // A Doujin Provider counts only when its watches can be added now: one that
+  // needs the E-Hentai account counts once the account is saved.
+  const accountSaved =
+    WATCHABLE_DOUJIN_SOURCES.some(watchNeedsAccount) && isAccountConfigured();
+  const followable = WATCHABLE_DOUJIN_SOURCES.filter(
+    (source) => !watchNeedsAccount(source) || accountSaved
+  );
   interface Tally {
     artist: string;
     downloads: number;
@@ -197,12 +208,11 @@ export function listSuggestedFollows(): SuggestedFollow[] {
     )
     .slice(0, LIMIT)
     .map(({ entry }) => {
-      // Offer the watchable Doujin Provider the artist was seen on most.
+      // Offer the followable Doujin Provider the artist was seen on most.
       const ranked = [...entry.bySource.entries()]
-        .filter(([source]) => canWatchDoujinSource(source))
+        .filter(([source]) => followable.includes(source))
         .sort((a, b) => b[1] - a[1]);
-      const source: DoujinSource =
-        ranked[0]?.[0] ?? WATCHABLE_DOUJIN_SOURCES[0];
+      const source: DoujinSource = ranked[0]?.[0] ?? followable[0];
       return {
         artist: entry.artist,
         source,

@@ -210,6 +210,47 @@ doujinProviders.nhentai = {
     throw new Error("Live gallery requests are disabled in browser tests");
   },
 };
+// E-Hentai Following fixture: a native search and its watch checks, for
+// `artist:e2e-ehentai-<project>` only. A saved watch query names its language,
+// so a check is told apart from the Downloader search by that term. The first
+// check seeds one gallery; later checks add a second, ExHentai-only find.
+const EHENTAI_FIXTURE = /^artist:e2e-ehentai-(desktop|mobile)$/;
+const EHENTAI_WATCH_FIXTURE =
+  /^artist:e2e-ehentai-(desktop|mobile) language:"english\$"$/;
+const ehentaiFixtureGallery = (project: string, n: number) => {
+  const gid = `${project === "desktop" ? 93 : 94}0000${n}`;
+  return {
+    source: "ehentai" as const,
+    galleryId: `${gid}-abcdef012${n}`,
+    title: `E-Hentai fixture gallery ${project} ${n}`,
+    language: "english",
+    tags: [],
+    artists: ["E-Hentai Fixture Artist"],
+    pageCount: 20,
+    url: `https://${n === 0 ? "e-hentai" : "exhentai"}.org/g/${gid}/abcdef012${n}/`,
+  };
+};
+doujinProviders.ehentai = {
+  ...doujinProviders.ehentai,
+  async search(query) {
+    const project = (EHENTAI_FIXTURE.exec(query) ??
+      EHENTAI_WATCH_FIXTURE.exec(query))?.[1];
+    if (!project)
+      throw new Error("Live provider queries are disabled in browser tests");
+    if (EHENTAI_FIXTURE.test(query)) return [ehentaiFixtureGallery(project, 0)];
+    const attempt = (followingChecks.get(query) ?? 0) + 1;
+    followingChecks.set(query, attempt);
+    return Array.from({ length: Math.min(attempt, 2) }, (_, n) =>
+      ehentaiFixtureGallery(project, n)
+    );
+  },
+  async searchChunk() {
+    throw new Error("Live provider queries are disabled in browser tests");
+  },
+  async getGallery() {
+    throw new Error("Live gallery requests are disabled in browser tests");
+  },
+};
 const webDist = fileURLToPath(new URL("../dist/", import.meta.url));
 if (!fs.existsSync(path.join(webDist, "index.html")))
   throw new Error("Run npm run build before the browser tests.");
@@ -236,7 +277,10 @@ jobQueue.registerHandler((job, log, signal) => {
     .get();
   if (
     !watch ||
-    !/^artist:e2e-(following|discord)-(desktop|mobile)$/.test(watch.query)
+    !(
+      /^artist:e2e-(following|discord)-(desktop|mobile)$/.test(watch.query) ||
+      EHENTAI_WATCH_FIXTURE.test(watch.query)
+    )
   )
     throw new Error("Non-fixture watch execution is disabled in browser tests");
   return runJob(job, log, signal);
@@ -276,6 +320,48 @@ app.delete("/api/__test/following/:project", (c) => {
   });
   followingChecks.delete(query);
   return c.json({ ok: true });
+});
+
+app.delete("/api/__test/ehentai-following/:project", (c) => {
+  const project = c.req.param("project");
+  if (project !== "desktop" && project !== "mobile")
+    return c.json({ error: "Unknown fixture" }, 400);
+  const prefix = `artist:e2e-ehentai-${project}`;
+  db.transaction((tx) => {
+    const ids = tx
+      .select({ id: schema.watchedSearches.id })
+      .from(schema.watchedSearches)
+      .where(like(schema.watchedSearches.query, `${prefix}%`))
+      .all()
+      .map((row) => row.id);
+    for (const id of ids) {
+      tx.delete(schema.watchedSearchNew)
+        .where(eq(schema.watchedSearchNew.searchId, id))
+        .run();
+      tx.delete(schema.watchedSearchSeen)
+        .where(eq(schema.watchedSearchSeen.searchId, id))
+        .run();
+      tx.delete(schema.watchedSearches)
+        .where(eq(schema.watchedSearches.id, id))
+        .run();
+    }
+  });
+  followingChecks.delete(`${prefix} language:"english$"`);
+  return c.json({ ok: true });
+});
+
+// An E-Hentai watch saved before watch queries named their language: a stored
+// row with the bare fixture query. The cleanup route above removes it.
+app.post("/api/__test/ehentai-following/:project/older-watch", (c) => {
+  const project = c.req.param("project");
+  if (project !== "desktop" && project !== "mobile")
+    return c.json({ error: "Unknown fixture" }, 400);
+  const watch = db
+    .insert(schema.watchedSearches)
+    .values({ source: "ehentai", query: `artist:e2e-ehentai-${project}` })
+    .returning({ id: schema.watchedSearches.id })
+    .get();
+  return c.json(watch);
 });
 
 // Isolated real HTTP webhook for Discord send and Task-history checks.
@@ -326,6 +412,85 @@ app.delete("/api/__test/discord/:project", (c) => {
   followingChecks.delete(query);
   deliveryPosts.delete(project);
   deliveryModes.delete(project);
+  return c.json({ ok: true });
+});
+// One Following find per Doujin Provider, each with its own gallery link (the
+// E-Hentai one on ExHentai), for the find-link download scenario. Rows only;
+// no check runs, so no provider is called.
+const findLinkQuery = (project: string) => `artist:e2e-find-links-${project}`;
+const FIND_LINK_GALLERIES = (project: string) => {
+  const n = project === "desktop" ? 1 : 2;
+  return [
+    {
+      source: "hitomi" as const,
+      galleryId: `e2e-find-links-${project}`,
+      url: `https://hitomi.la/doujinshi/e2e-find-links-${project}.html`,
+    },
+    {
+      source: "nhentai" as const,
+      galleryId: `90000${n}`,
+      url: `https://nhentai.net/g/90000${n}/`,
+    },
+    {
+      source: "ehentai" as const,
+      galleryId: `910000${n}-abcdef012${n}`,
+      url: `https://exhentai.org/g/910000${n}/abcdef012${n}/`,
+    },
+  ];
+};
+const clearFindLinks = (project: string) => {
+  const query = findLinkQuery(project);
+  db.transaction((tx) => {
+    tx.delete(schema.watchedSearchNew)
+      .where(eq(schema.watchedSearchNew.query, query))
+      .run();
+    tx.delete(schema.watchedSearches)
+      .where(eq(schema.watchedSearches.query, query))
+      .run();
+  });
+};
+app.post("/api/__test/find-links/:project", (c) => {
+  const project = c.req.param("project");
+  if (project !== "desktop" && project !== "mobile")
+    return c.json({ error: "Unknown fixture" }, 400);
+  clearFindLinks(project);
+  const query = findLinkQuery(project);
+  const finds = FIND_LINK_GALLERIES(project).map((gallery) => {
+    // Creating an E-Hentai watch needs a saved E-Hentai account, which this
+    // fixture doesn't save, so its watch is a stored row.
+    const watch =
+      gallery.source === "ehentai"
+        ? db
+            .insert(schema.watchedSearches)
+            .values({ source: gallery.source, query })
+            .returning({ id: schema.watchedSearches.id })
+            .get()
+        : addWatchedSearch(gallery.source, query);
+    const title = `Find link ${gallery.source} ${project}`;
+    db.insert(schema.watchedSearchNew)
+      .values({
+        searchId: watch.id,
+        source: gallery.source,
+        query,
+        watchLabel: query,
+        galleryId: gallery.galleryId,
+        title,
+        url: gallery.url,
+        artistsJson: JSON.stringify(["Find Link Artist"]),
+        language: "English",
+        pageCount: 20,
+        foundAt: new Date().toISOString(),
+      })
+      .run();
+    return { ...gallery, title };
+  });
+  return c.json(finds);
+});
+app.delete("/api/__test/find-links/:project", (c) => {
+  const project = c.req.param("project");
+  if (project !== "desktop" && project !== "mobile")
+    return c.json({ error: "Unknown fixture" }, 400);
+  clearFindLinks(project);
   return c.json({ ok: true });
 });
 // Fixture GET routes must precede the application's terminal SPA fallback.

@@ -237,7 +237,9 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
       "99999999999-abcdef012345",
       "4644932-abcdef012345extra",
     ],
-    capabilities: { watch: false, recommend: false },
+    // Watching needs a saved E-Hentai account; E-Hentai supplies no
+    // recommendations.
+    capabilities: { watch: true, recommend: false },
     // Only the hotlink-protected thumbnail hosts need the proxy.
     covers: {
       proxied: [
@@ -247,10 +249,10 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
         "https://t2.e-hentai.org/t/ab/cd/abcd-1.jpg",
         "https://t3.e-hentai.org/t/ab/cd/abcd-1.jpg",
         "https://ehgt.e-hentai.org/t/ab/cd/abcd-1.jpg",
+        "https://s.exhentai.org/t/ab/cd/abcd-1.jpg",
       ],
       untouched: [
         "https://example.com/x.jpg",
-        "https://s.exhentai.org/t/ab/cd/abcd-1.jpg",
         "https://ehgt.org.evil.test/x.jpg",
         "not a url",
         "",

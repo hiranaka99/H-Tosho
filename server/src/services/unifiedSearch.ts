@@ -42,6 +42,7 @@ import {
   canWatchDoujinSource,
   parseGalleryReference,
 } from "../contracts/doujinProviders/index.js";
+import { normalizeWatchQuery } from "../contracts/watchRules.js";
 import {
   getAccountRevision,
   getEhentaiAccountSite,
@@ -959,6 +960,19 @@ async function producePage(
   return finishPage(session, items);
 }
 
+/**
+ * The query a watch made from one lane is saved with, or "" when the lane
+ * searched nothing to watch. A lane's language option is passed on, so a
+ * Doujin Provider whose watch queries name their language (E-Hentai) writes
+ * it back into the query.
+ */
+function laneWatchQuery(session: UnifiedSession, source: DoujinSource): string {
+  const { query, language } = session.compiled[source];
+  return query.trim() || (language && language !== "all")
+    ? normalizeWatchQuery(source, query, language)
+    : "";
+}
+
 /** Public lane states; lanes in `searching` are still waiting on their provider. */
 function laneStatuses(
   session: UnifiedSession,
@@ -967,19 +981,20 @@ function laneStatuses(
   return session.lanes.map((lane): ProviderSearchStatus => {
     if (searching.has(lane))
       return { source: lane.source, status: "searching", retryable: false };
+    // Only lanes that actually ran, on a watchable Doujin Provider, can be followed.
+    const watchQuery =
+      (lane.phase === "idle" ||
+        lane.phase === "success" ||
+        lane.phase === "exhausted") &&
+      canWatchDoujinSource(lane.source)
+        ? laneWatchQuery(session, lane.source)
+        : "";
     return {
       source: lane.source,
       status: lane.phase === "idle" ? "success" : lane.phase,
       ...(lane.message ? { message: lane.message } : {}),
       retryable: lane.retryable,
-      // Only lanes that actually ran, on a watchable Doujin Provider, can be followed.
-      ...((lane.phase === "idle" ||
-        lane.phase === "success" ||
-        lane.phase === "exhausted") &&
-      canWatchDoujinSource(lane.source) &&
-      session.compiled[lane.source].query.trim()
-        ? { watchQuery: session.compiled[lane.source].query.trim() }
-        : {}),
+      ...(watchQuery ? { watchQuery } : {}),
     };
   });
 }

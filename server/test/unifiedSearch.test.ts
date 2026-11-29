@@ -442,10 +442,12 @@ test("one failed lane does not erase the others; a scoped retry adds its results
     undefined,
     "a failed lane offers nothing to watch"
   );
+  const eh = first.providers.find((p) => p.source === "ehentai");
+  assert.equal(eh?.status, "not-configured");
   assert.equal(
-    first.providers.find((p) => p.source === "ehentai")?.watchQuery,
+    eh?.watchQuery,
     undefined,
-    "E-Hentai searches cannot be watched"
+    "an E-Hentai lane that couldn't run without an account offers nothing to watch"
   );
 
   nhentaiFail = false;
