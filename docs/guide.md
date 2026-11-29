@@ -27,7 +27,10 @@ This preview uses sample metadata and generated cover art._
 If the suggested match is wrong, paste the series' AniList, MangaDex, or
 MyAnimeList URL under **Use a provider URL** and choose **Load**.
 Provider search diagnostics are expandable below the matches. Sync progress
-and warnings are available in **Tasks**.
+and warnings are available in **Tasks**. Once you have reviewed a failed task
+or one that completed with warnings, choose **Dismiss** on its row or in its
+details to clear it from **Needs attention**; it stays under **Finished** and
+**All** with its result and logs.
 Use **Back to matches** to compare another candidate; your provider filter and
 list position are preserved. Applying stays disabled until both current and
 proposed metadata are available. Failed requests offer a retry.

@@ -22,7 +22,7 @@ import {
 import { jobsPollInterval } from "../lib/jobsQuery";
 import { formatBytes, formatSpeed } from "../lib/format";
 import { jobLabel } from "../lib/utils";
-import { needsAttention } from "../lib/jobStatus";
+import { needsAttention } from "../../../server/src/contracts/jobAttention";
 import { ProgressBar } from "./ui";
 
 const JobRow = React.memo(function JobRow({ job }: { job: Job }) {

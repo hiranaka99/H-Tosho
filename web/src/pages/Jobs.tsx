@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowDown,
   Ban,
+  Check,
   CheckCheck,
   CheckCircle2,
   Circle,
@@ -52,7 +53,11 @@ import {
   DialogTitle,
 } from "../components/dialog";
 import { cn, timeAgo, toIsoUtc, jobLabel } from "../lib/utils";
-import { isActive, hasWarnings, needsAttention } from "../lib/jobStatus";
+import { isActive } from "../lib/jobStatus";
+import {
+  hasWarnings,
+  needsAttention,
+} from "../../../server/src/contracts/jobAttention";
 import {
   describeKeptProtected,
   isProtectedField,
@@ -61,6 +66,7 @@ import { useMediaQuery } from "../lib/useMediaQuery";
 import { useNow } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
 import { toast } from "../lib/toast";
+import { patchJobCaches } from "../lib/jobsQuery";
 
 type JobFilter = "active" | "failed" | "done" | "all";
 type JobDetails = { job: Job; logs: JobLog[] };
@@ -825,6 +831,34 @@ interface RetryControl {
   disabled: boolean;
 }
 
+interface DismissControl {
+  onDismiss: () => void;
+  pending: boolean;
+}
+
+/** Acknowledge a task that needs attention; it stays in history under Finished and All. */
+function AttentionActions({
+  job,
+  dismiss,
+}: {
+  job: Job;
+  dismiss: DismissControl;
+}) {
+  if (!needsAttention(job)) return null;
+  return (
+    <Button
+      className={controlClass}
+      size="sm"
+      variant="outline"
+      disabled={dismiss.pending}
+      onClick={dismiss.onDismiss}
+    >
+      {dismiss.pending ? <Spinner /> : <Check className="h-4 w-4" />}
+      Dismiss
+    </Button>
+  );
+}
+
 /** What happened, what to do next, then (collapsed) the raw error. */
 function FailureCard({ job, retry }: { job: Job; retry?: RetryControl }) {
   const guidance = failureGuidance(job);
@@ -1260,9 +1294,44 @@ function PanelDescription({
 interface JobRowActions {
   open: (id: number) => void;
   retry: (id: number) => void;
+  dismiss: (id: number) => void;
   requestStop: (id: number) => void;
   keep: () => void;
   stop: (id: number) => void;
+}
+
+/** Selection wins; otherwise only an undismissed failure keeps the danger tint. */
+function rowTint(job: Job, selected: boolean): string {
+  if (selected) return "bg-primary/10 ring-1 ring-inset ring-primary/50";
+  return job.status === "failed" && needsAttention(job)
+    ? "bg-danger/5 hover:bg-danger/10"
+    : "hover:bg-surface-2/50";
+}
+
+/** One-click Dismiss on a row, without opening its details. */
+function RowDismiss({
+  job,
+  pending,
+  onDismiss,
+}: {
+  job: Job;
+  pending: boolean;
+  onDismiss: (id: number) => void;
+}) {
+  if (!needsAttention(job)) return null;
+  return (
+    <Button
+      className={controlClass}
+      size="sm"
+      variant="ghost"
+      aria-label={`Dismiss task #${job.id}: ${jobTarget(job)}`}
+      disabled={pending}
+      onClick={() => onDismiss(job.id)}
+    >
+      {pending ? <Spinner /> : <Check className="h-4 w-4" />}
+      Dismiss
+    </Button>
+  );
 }
 
 /** One task in the list. Memoized: a poll re-renders only the rows whose job (or row state) changed. */
@@ -1273,6 +1342,7 @@ const JobListRow = React.memo(function JobListRow({
   stopPending,
   retryPending,
   retryDisabled,
+  dismissPending,
   actions,
 }: {
   job: Job;
@@ -1281,6 +1351,7 @@ const JobListRow = React.memo(function JobListRow({
   stopPending: boolean;
   retryPending: boolean;
   retryDisabled: boolean;
+  dismissPending: boolean;
   actions: JobRowActions;
 }) {
   const summary = jobSummary(job);
@@ -1290,11 +1361,7 @@ const JobListRow = React.memo(function JobListRow({
       className={cn(
         "cv-row grid min-w-0 cursor-pointer grid-cols-[2rem_minmax(0,1fr)] gap-x-3 gap-y-2 px-3 py-3 transition-colors duration-150 sm:grid-cols-[2.5rem_minmax(0,1fr)_auto] sm:gap-y-0 sm:px-4",
         confirmingStop ? "sm:items-start" : "sm:items-center",
-        selected
-          ? "bg-primary/10 ring-1 ring-inset ring-primary/50"
-          : job.status === "failed"
-            ? "bg-danger/5 hover:bg-danger/10"
-            : "hover:bg-surface-2/50"
+        rowTint(job, selected)
       )}
       onClick={(event) => {
         if (
@@ -1380,6 +1447,11 @@ const JobListRow = React.memo(function JobListRow({
             {retryPending ? "Retrying…" : "Retry"}
           </Button>
         )}
+        <RowDismiss
+          job={job}
+          pending={dismissPending}
+          onDismiss={actions.dismiss}
+        />
         {isActive(job) && !confirmingStop && (
           <Button
             className={cn(controlClass, "hover:bg-danger/10 hover:text-danger")}
@@ -1536,6 +1608,42 @@ export function Jobs() {
         description: error.message,
       }),
   });
+  const dismissMutation = useMutation({
+    mutationFn: api.dismissJob,
+    onMutate: async (id: number) => {
+      await Promise.all([
+        qc.cancelQueries({ queryKey: ["jobs"] }),
+        qc.cancelQueries({ queryKey: ["job", id] }),
+      ]);
+      return {
+        restore: patchJobCaches(qc, id, {
+          dismissedAt: new Date().toISOString(),
+        }),
+      };
+    },
+    onSuccess: (result, id) => {
+      patchJobCaches(qc, id, { dismissedAt: result.dismissedAt });
+      toast({ tone: "success", title: `Task #${id} dismissed` });
+    },
+    onError: (error, _id, context) => {
+      context?.restore();
+      toast({
+        tone: "danger",
+        title: "Could not dismiss task",
+        description: error.message,
+      });
+    },
+    onSettled: (_result, _error, id) =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ["jobs"] }),
+        qc.invalidateQueries({ queryKey: ["job", id] }),
+      ]),
+  });
+  /** The Dismiss control disappears with the dismissal, so focus moves on first instead of falling to the page. */
+  const dismissTask = (id: number, moveFocus: () => void) => {
+    moveFocus();
+    dismissMutation.mutate(id);
+  };
   const clearMutation = useMutation({
     mutationFn: (target: number | "all") =>
       target === "all" ? api.clearFailedJobs() : api.removeFailedJob(target),
@@ -1644,9 +1752,11 @@ export function Jobs() {
     let failedOnly = 0;
     for (const job of jobs) {
       if (isActive(job)) activeCount++;
-      else if (needsAttention(job)) attentionCount++;
-      else doneCount++;
-      if (job.status === "failed") failedOnly++;
+      else if (needsAttention(job)) {
+        attentionCount++;
+        // Dismissed failures are not counted, so the warning share never goes negative.
+        if (job.status === "failed") failedOnly++;
+      } else doneCount++;
     }
     return {
       statusCounts: {
@@ -1685,15 +1795,27 @@ export function Jobs() {
       />
     );
   // Rows are memoized, so their callbacks must be stable; they read the latest render through a ref.
+  const dismissFromRow = (id: number) => {
+    const ids = visibleJobs.map((job) => job.id);
+    const neighbour = ids[ids.indexOf(id) + 1] ?? ids[ids.indexOf(id) - 1];
+    dismissTask(id, () =>
+      (
+        document.getElementById(`task-open-${id}`) ??
+        document.getElementById(`task-open-${neighbour}`)
+      )?.focus()
+    );
+  };
   const latestRowHandlers = React.useRef({
     openJob,
     retry: (id: number) => retryMutation.mutate(id),
+    dismiss: dismissFromRow,
     stop: (id: number) => cancelMutation.mutate(id),
   });
   React.useLayoutEffect(() => {
     latestRowHandlers.current = {
       openJob,
       retry: (id: number) => retryMutation.mutate(id),
+      dismiss: dismissFromRow,
       stop: (id: number) => cancelMutation.mutate(id),
     };
   });
@@ -1701,6 +1823,7 @@ export function Jobs() {
     () => ({
       open: (id) => latestRowHandlers.current.openJob(id),
       retry: (id) => latestRowHandlers.current.retry(id),
+      dismiss: (id) => latestRowHandlers.current.dismiss(id),
       requestStop: (id) => setStopConfirmId(id),
       keep: () => setStopConfirmId(null),
       stop: (id) => latestRowHandlers.current.stop(id),
@@ -1748,8 +1871,20 @@ export function Jobs() {
               {selectedId}
             </PanelDescription>
             {job && (
-              <div className="mt-3">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 <JobStatus job={job} />
+                <AttentionActions
+                  job={job}
+                  dismiss={{
+                    onDismiss: () =>
+                      dismissTask(job.id, () =>
+                        titleRef.current?.focus({ preventScroll: true })
+                      ),
+                    pending:
+                      dismissMutation.isPending &&
+                      dismissMutation.variables === job.id,
+                  }}
+                />
               </div>
             )}
           </div>
@@ -2055,7 +2190,7 @@ export function Jobs() {
                 disabled={clearMutation.isPending || retryMutation.isPending}
                 onClick={() => setClearTarget("all")}
               >
-                <Trash2 className="h-4 w-4" /> Clear {failedCount} failed
+                <Trash2 className="h-4 w-4" /> Clear failed
               </Button>
             </div>
           )}
@@ -2155,6 +2290,10 @@ export function Jobs() {
                   }
                   retryDisabled={
                     retryMutation.isPending || clearMutation.isPending
+                  }
+                  dismissPending={
+                    dismissMutation.isPending &&
+                    dismissMutation.variables === job.id
                   }
                   actions={rowActions}
                 />

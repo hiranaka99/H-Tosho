@@ -206,6 +206,8 @@ export interface Job {
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;
+  /** When the user dismissed this task from Needs attention (UTC ISO-8601). */
+  dismissedAt: string | null;
   recovery?: {
     explanation: string;
     actions: { label: string; href: string }[];
@@ -977,6 +979,10 @@ export const api = {
     request<{ ok: boolean }>(`/jobs/${id}/cancel`, { method: "POST" }),
   retryJob: (id: number) =>
     request<{ ok: boolean; id: number }>(`/jobs/${id}/retry`, {
+      method: "POST",
+    }),
+  dismissJob: (id: number) =>
+    request<{ ok: boolean; dismissedAt: string }>(`/jobs/${id}/dismiss`, {
       method: "POST",
     }),
   removeFailedJob: (id: number) =>
