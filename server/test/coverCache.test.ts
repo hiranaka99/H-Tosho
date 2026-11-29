@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 
 // The cover cache writes under DATA_DIR: keep test covers out of the real one.
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-cover-cache-")
-);
+const dataDir = mkdtempSync(path.join(tmpdir(), "htosho-cover-cache-"));
+process.env.HTOSHO_DATA_DIR = dataDir;
 
 /** Every cover in these tests is this many bytes. */
 const COVER_BYTES = 4096;
@@ -56,6 +55,13 @@ function stubCdn(covers: Record<string, Uint8Array>): string[] {
 }
 
 describe("cover cache byte budget", () => {
+  // Each test ages its covers on its own mocked clock: start from an empty disk.
+  afterEach(async () => {
+    await coverCacheSettled();
+    const dir = path.join(dataDir, "media-cache");
+    for (const name of readdirSync(dir)) rmSync(path.join(dir, name));
+  });
+
   it("evicts the least recently accessed covers until the disk cache is under budget", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
     const covers = {
@@ -99,5 +105,39 @@ describe("cover cache byte budget", () => {
     await show("b");
     await show("c");
     assert.deepEqual(requested, ["a", "b", "c", "d", "b", "c"]);
+  });
+
+  it("counts a cover served from memory as an access, so it outlives covers not shown since", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const covers = {
+      e: jpeg(COVER_BYTES, 5),
+      f: jpeg(COVER_BYTES, 6),
+      g: jpeg(COVER_BYTES, 7),
+      h: jpeg(2 * COVER_BYTES, 8),
+    };
+    const requested = stubCdn(covers);
+    const app = mediaRouter();
+    async function show(name: keyof typeof covers): Promise<void> {
+      const res = await app.request(proxyRequest(coverUrl(name)));
+      assert.equal(res.status, 200);
+      assert.deepEqual(new Uint8Array(await res.arrayBuffer()), covers[name]);
+      await coverCacheSettled();
+    }
+
+    await show("e");
+    await show("f");
+    await show("g");
+    // Still within the memory cache's lifetime: E is served from memory.
+    t.mock.timers.tick(2 * 60_000);
+    await show("e");
+    assert.deepEqual(requested, ["e", "f", "g"]);
+
+    // The double-size cover leaves room for one other: the most recently
+    // shown one, E, stays on disk while F and G go.
+    t.mock.timers.tick(60_000);
+    await show("h");
+    t.mock.timers.tick(2 * HOUR_MS);
+    await show("e");
+    assert.deepEqual(requested, ["e", "f", "g", "h"]);
   });
 });
