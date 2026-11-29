@@ -30,6 +30,13 @@ import {
 } from "../lib/comicInfoRestore.js";
 
 import { getDownloaderSettings } from "./settings.js";
+import {
+  hasFields,
+  isOneOf,
+  isStringArray,
+  parseJson,
+  readField,
+} from "../contracts/guards.js";
 
 export interface ApprovedArchiveRestore {
   sourceId: number | null;
@@ -39,6 +46,65 @@ export interface ApprovedArchiveRestore {
   mode: "fields" | "document" | "title";
   fields: string[];
 }
+function isArchiveSnapshot(value: unknown): value is ArchiveSnapshot {
+  return hasFields(value, {
+    xml: "string | null",
+    size: "number",
+    mtimeMs: "number",
+    hash: "string",
+    fileHash: "string",
+    contentHash: "string",
+    device: "number",
+    inode: "number",
+  });
+}
+
+function isApprovedArchiveRestore(
+  value: unknown
+): value is ApprovedArchiveRestore {
+  return (
+    hasFields(value, {
+      sourceId: "number | null",
+      target: "string",
+      desiredXml: "string | null",
+    }) &&
+    isArchiveSnapshot(readField(value, "expected")) &&
+    isOneOf(
+      ["fields", "document", "title"] as const,
+      readField(value, "mode")
+    ) &&
+    isStringArray(readField(value, "fields"))
+  );
+}
+
+/** Read the archive restores a stored preview or plan approved; a malformed record throws. */
+export function parseApprovedArchiveRestores(
+  json: string
+): ApprovedArchiveRestore[] {
+  const value = parseJson(json);
+  if (!Array.isArray(value) || !value.every(isApprovedArchiveRestore))
+    throw new Error("Approved archive restore evidence is malformed");
+  return value;
+}
+
+/**
+ * The parts of a stored archive snapshot a restore reads. Older snapshots
+ * predate the content identity, so `contentHash` may be missing.
+ */
+function parseSavedArchive(json: string): {
+  xml: string | null;
+  contentHash?: string;
+} {
+  const value = parseJson(json);
+  if (!hasFields(value, { xml: "string | null" }))
+    throw new Error("Saved archive snapshot is malformed");
+  const contentHash = readField(value, "contentHash");
+  return {
+    xml: value.xml,
+    ...(typeof contentHash === "string" ? { contentHash } : {}),
+  };
+}
+
 export interface PreparedArchiveRestores {
   approved: ApprovedArchiveRestore[];
   previews: ArchiveRestorePreview[];
@@ -225,7 +291,7 @@ export async function prepareArchiveRestores(
     desiredBytes = nextDesired;
   };
   interface SelectionPrep {
-    saved?: ArchiveSnapshot;
+    saved?: ReturnType<typeof parseSavedArchive>;
     target?: string;
     expected?: ArchiveSnapshot;
     error?: unknown;
@@ -240,7 +306,7 @@ export async function prepareArchiveRestores(
     const json = side === "before" ? step.beforeJson : step.afterJson;
     if (!json) continue;
     try {
-      const saved = JSON.parse(json) as ArchiveSnapshot;
+      const saved = parseSavedArchive(json);
       if (!saved.contentHash) continue;
       const target = targetByKey.get(await archiveResourceAsync(step.target));
       if (!target) continue;
@@ -278,7 +344,7 @@ export async function prepareArchiveRestores(
       const json = side === "before" ? step.beforeJson : step.afterJson;
       if (!json) throw new Error("Archive snapshot was not captured");
       const prep = selectionPrep.get(index);
-      const saved = prep?.saved ?? (JSON.parse(json) as ArchiveSnapshot);
+      const saved = prep?.saved ?? parseSavedArchive(json);
       if (!saved.contentHash)
         throw new Error(
           "This older snapshot has no archive content identity; archive restoration is unavailable"
@@ -307,7 +373,7 @@ export async function prepareArchiveRestores(
       validateRestoreXml(expected.xml);
       const currentSeries = comicInfoSeries(expected.xml);
       const fields =
-        selection.mode === "document" ? [] : [...selection.fields!];
+        selection.mode === "document" ? [] : [...(selection.fields ?? [])];
       let desiredXml =
         selection.mode === "document"
           ? saved.xml
@@ -350,7 +416,7 @@ export async function prepareArchiveRestores(
         );
       preview.laterEdit =
         !!step.afterJson &&
-        expected.xml !== (JSON.parse(step.afterJson) as ArchiveSnapshot).xml;
+        expected.xml !== parseSavedArchive(step.afterJson).xml;
       preview.changes =
         selection.mode === "document"
           ? [

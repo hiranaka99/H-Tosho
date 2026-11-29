@@ -3,11 +3,17 @@ import fs from "node:fs/promises";
 import { and, eq, inArray, lte } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import type { KavitaClient } from "../kavita/client.js";
-import type { MetadataSnapshot } from "../contracts/metadataHistory.js";
+import {
+  parseMetadataSnapshot,
+  type MetadataSnapshot,
+} from "../contracts/metadataHistory.js";
 import {
   RESTORABLE_METADATA_FIELDS,
   getMetadataRestoreFieldAvailability,
+  isRestorableFieldList,
   isRestorableMetadataField,
+  parseExactRestoreValues,
+  parseRestorableFieldList,
   metadataValueKey,
   titleRestoreCapability,
   type ExactMetadataRestoreValues,
@@ -20,6 +26,7 @@ import {
 } from "../contracts/metadataRestore.js";
 import {
   COVER_NATIVE_LOCK_CHOICES,
+  type CoverRestorePreview,
   type CoverRestoreSelection,
 } from "../contracts/metadataCovers.js";
 import {
@@ -27,6 +34,7 @@ import {
   isPositiveId,
   isRecord,
   isStringArray,
+  parseJson,
 } from "../contracts/guards.js";
 import { captureMetadataSnapshot } from "./metadataHistory.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
@@ -44,6 +52,7 @@ import {
   prepareArchiveRestores,
   recheckArchiveRestores,
   archiveProtectedFields,
+  parseApprovedArchiveRestores,
   type ApprovedArchiveRestore,
   type PreparedArchiveRestores,
 } from "./metadataArchiveRestore.js";
@@ -154,6 +163,38 @@ function parseSelections<T>(
 
 const invalid = () =>
   new MetadataRestoreError("Invalid restore preview request", 400);
+
+/** The title a restore writes; title restores are only offered for text titles. */
+function restoredTitle(desired: ExactMetadataRestoreValues): string {
+  const title = desired.title?.value;
+  if (typeof title !== "string")
+    throw new MetadataRestoreError("Restored title is not text", 409);
+  return title;
+}
+
+/** The approval evidence a stored preview holds. Previews are written only by this app, so a malformed one throws. */
+function parsePreviewApproval(json: string): {
+  canRestore: boolean;
+  policyRevision: number;
+  effectiveFields: RestorableMetadataField[];
+  nativeLockFields: RestorableMetadataField[];
+} {
+  const value = parseJson(json);
+  if (
+    !isRecord(value) ||
+    typeof value.canRestore !== "boolean" ||
+    typeof value.policyRevision !== "number" ||
+    !isRestorableFieldList(value.effectiveFields) ||
+    !isRestorableFieldList(value.nativeLockFields)
+  )
+    throw new Error("Stored restore preview is malformed");
+  return {
+    canRestore: value.canRestore,
+    policyRevision: value.policyRevision,
+    effectiveFields: value.effectiveFields,
+    nativeLockFields: value.nativeLockFields,
+  };
+}
 
 /** Check a client's restore preview request field by field. */
 function parseRestorePreviewRequest(value: unknown): RestorePreviewRequest {
@@ -295,10 +336,10 @@ export async function createMetadataRestorePreview(
       409
     );
   }
-  const selected = JSON.parse(selectedJson) as MetadataSnapshot;
+  const selected = parseMetadataSnapshot(selectedJson);
   const historicalAfter =
     source.afterJson && source.status !== "unverified"
-      ? (JSON.parse(source.afterJson) as MetadataSnapshot)
+      ? parseMetadataSnapshot(source.afterJson)
       : null;
   let current: MetadataSnapshot;
   await protectedMerge.recoverSeries(seriesId);
@@ -381,9 +422,7 @@ export async function createMetadataRestorePreview(
       operationId,
       request.snapshot,
       request.archives ?? [],
-      effectiveFields.includes("title")
-        ? (desired.title!.value as string)
-        : undefined,
+      effectiveFields.includes("title") ? restoredTitle(desired) : undefined,
       policy.lockedFields
     );
     for (const archive of archives.previews)
@@ -397,6 +436,7 @@ export async function createMetadataRestorePreview(
     );
   }
   const createdAt = now();
+  const coverPreviews: CoverRestorePreview[] = [];
   const preview: MetadataRestorePreview = {
     id: randomUUID(),
     operationId,
@@ -410,7 +450,7 @@ export async function createMetadataRestorePreview(
     fields,
     conflicts,
     archives: archives.previews,
-    covers: [],
+    covers: coverPreviews,
     canRestore: false,
   };
   // A preparing preview cannot be approved; it atomically pins each inspected current image.
@@ -441,7 +481,7 @@ export async function createMetadataRestorePreview(
       request.covers ?? [],
       policy.lockedFields,
       (cover, observed) => {
-        preview.covers!.push(cover);
+        coverPreviews.push(cover);
         db.transaction(() => {
           db.update(schema.metadataRestorePreviews)
             .set({ previewJson: JSON.stringify(preview) })
@@ -528,8 +568,8 @@ export function enqueueMetadataRestore(
     if (row.consumedAt) conflict("Restore preview has already been approved");
     if (Date.parse(row.expiresAt) <= Date.now())
       conflict("Restore preview expired; create a new preview");
-    const preview = JSON.parse(row.previewJson) as MetadataRestorePreview;
-    const archives = JSON.parse(row.archivesJson) as ApprovedArchiveRestore[];
+    const preview = parsePreviewApproval(row.previewJson);
+    const archives = parseApprovedArchiveRestores(row.archivesJson);
     const covers = parseApprovedCoverRestores(row.coversJson);
     if (covers.length && !acceptCoverConversion)
       throw new MetadataRestoreError(
@@ -598,9 +638,7 @@ export async function executeMetadataRestore(
     .from(schema.metadataRestorePlans)
     .where(eq(schema.metadataRestorePlans.id, command.planId))
     .get();
-  const archives = plan
-    ? (JSON.parse(plan.archivesJson) as ApprovedArchiveRestore[])
-    : [];
+  const archives = plan ? parseApprovedArchiveRestores(plan.archivesJson) : [];
   const execute = () =>
     executeApprovedMetadataRestore(
       client,
@@ -659,15 +697,12 @@ async function executeApprovedMetadataRestore(
     .run();
   if (claimed.changes !== 1)
     conflict("Restore plan was consumed by another execution");
-  const expected = JSON.parse(plan.expectedJson) as MetadataSnapshot;
-  const desired = JSON.parse(plan.desiredJson) as ExactMetadataRestoreValues;
-  const fields = Object.keys(desired) as RestorableMetadataField[];
-  const nativeLockFields = JSON.parse(
-    plan.nativeLockFieldsJson
-  ) as RestorableMetadataField[];
+  const expected = parseMetadataSnapshot(plan.expectedJson);
+  const desired = parseExactRestoreValues(plan.desiredJson);
+  const fields = Object.keys(desired).filter(isRestorableMetadataField);
+  const nativeLockFields = parseRestorableFieldList(plan.nativeLockFieldsJson);
   const archives =
-    preloaded?.archives ??
-    (JSON.parse(plan.archivesJson) as ApprovedArchiveRestore[]);
+    preloaded?.archives ?? parseApprovedArchiveRestores(plan.archivesJson);
   const covers = parseApprovedCoverRestores(plan.coversJson);
   const operationId = randomUUID();
   let before: MetadataSnapshot | null = null,
@@ -750,17 +785,18 @@ async function executeApprovedMetadataRestore(
     ) {
       conflict("Approved restore values are unavailable");
     }
+    const observedBefore = before;
     const changed = fields.filter(
       (field) =>
         metadataValueKey(expected.fields[field]) !==
-        metadataValueKey(before!.fields[field])
+        metadataValueKey(observedBefore.fields[field])
     );
     if (changed.length)
       conflict(
         `Selected metadata or native locks changed after preview: ${changed.join(", ")}`
       );
-    if (fields.includes("title") && titleRestoreCapability(before.titleContext))
-      conflict(titleRestoreCapability(before.titleContext)!);
+    const titleBlocked = titleRestoreCapability(before.titleContext);
+    if (fields.includes("title") && titleBlocked) conflict(titleBlocked);
     await recheckArchiveRestores(
       client,
       before,
@@ -836,7 +872,8 @@ async function executeApprovedMetadataRestore(
       });
     for (const [index, cover] of covers.entries()) {
       checkCancelled();
-      await coverCapture!.capture(cover.target, {
+      if (!coverCapture) throw new Error("Cover restore has no journal");
+      await coverCapture.capture(cover.target, {
         skipVerify: archives.length === 0 && fields.length === 0 && index === 0,
       });
       const asset = retainedCoverAsset(
@@ -845,7 +882,7 @@ async function executeApprovedMetadataRestore(
         cover.sourceAssetId
       );
       if (!asset) conflict("Retained image became unavailable before upload");
-      coverCapture!.beginWrite(
+      coverCapture.beginWrite(
         cover.target,
         cover.requestedLock,
         cover.sourceAssetId
@@ -862,7 +899,7 @@ async function executeApprovedMetadataRestore(
           asset.data,
           cover.requestedLock
         );
-      coverCapture!.acknowledge(cover.target);
+      coverCapture.acknowledge(cover.target);
     }
     checkCancelled();
   } catch (error) {
@@ -895,7 +932,7 @@ async function executeApprovedMetadataRestore(
             ...expected,
             series: {
               ...expected.series,
-              name: desired.title!.value as string,
+              name: restoredTitle(desired),
             },
           }
         : expected;
@@ -926,7 +963,7 @@ async function executeApprovedMetadataRestore(
         );
       const changedUnselected = Object.keys(before.fields).filter(
         (field) =>
-          !fields.includes(field as RestorableMetadataField) &&
+          !(isRestorableMetadataField(field) && fields.includes(field)) &&
           metadataValueKey(before.fields[field]) !==
             metadataValueKey(observedAfter.fields[field])
       );

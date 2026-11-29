@@ -10,6 +10,7 @@ import {
   isAttentionEligible,
   type AttentionJob,
 } from "../contracts/jobAttention.js";
+import { deleteOldest } from "../lib/collections.js";
 
 export { JobCancelled };
 
@@ -327,8 +328,7 @@ class JobQueue {
       // Projection only: GET/list never write persistent job state.
       if (!this.stateHasContext(row, decodedContext)) {
         this.legacyContexts.set(row.id, payload);
-        if (this.legacyContexts.size > 300)
-          this.legacyContexts.delete(this.legacyContexts.keys().next().value!);
+        if (this.legacyContexts.size > 300) deleteOldest(this.legacyContexts);
       }
     }
     return {

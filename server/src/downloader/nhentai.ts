@@ -20,6 +20,15 @@ import {
   type DoujinSort,
   type DoujinSuggestion,
 } from "./types.js";
+import { deleteOldest } from "../lib/collections.js";
+import {
+  hasFields,
+  isNonNegativeInteger,
+  isPositiveId,
+  isRecord,
+  isStringArray,
+  readField,
+} from "../contracts/guards.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -160,21 +169,21 @@ async function acquireSlot(
  * subsequent call) so a sustained throttle backs off rather than hammering.
  * Non-2xx responses are returned as-is (raw mode) for callers to interpret.
  */
-async function throttledFetchJson<T>(
+async function throttledFetchJson(
   cls: RateClass,
   url: string,
   init: RequestInit = {},
   timeoutMs = 15_000
-): Promise<{ status: number; data: T | null }> {
+): Promise<{ status: number; data: unknown }> {
   const signal = init.signal ?? undefined;
   for (let attempt = 0; ; attempt++) {
     await acquireSlot(cls, signal);
-    const res = await fetchJson<T>(url, init, timeoutMs, { raw: true });
+    const res = await fetchJson(url, init, timeoutMs, { raw: true });
     if (
       (res.status !== 429 && res.status < 500) ||
       attempt >= nhentaiRateLimits.maxRetries
     ) {
-      return { status: res.status, data: (res.data ?? null) as T | null };
+      return { status: res.status, data: res.data ?? null };
     }
     if (res.status === 429) {
       last429At = Date.now();
@@ -282,16 +291,21 @@ async function getCdn(forceRefresh = false): Promise<CdnConfig> {
 }
 
 async function fetchCdn(): Promise<CdnConfig> {
-  const res = await throttledFetchJson<{
-    image_servers: string[];
-    thumb_servers: string[];
-  }>("gallery", `${BASE}/api/v2/cdn`, { headers: headers() });
-  if (res.status !== 200 || !res.data?.image_servers?.length) {
+  const res = await throttledFetchJson("gallery", `${BASE}/api/v2/cdn`, {
+    headers: headers(),
+  });
+  const imageServers = readField(res.data, "image_servers");
+  const thumbServers = readField(res.data, "thumb_servers");
+  if (
+    res.status !== 200 ||
+    !isStringArray(imageServers) ||
+    !imageServers.length
+  ) {
     throw new Error("nHentai CDN config fetch failed");
   }
   cdnCache = {
-    imageServers: res.data.image_servers,
-    thumbServers: res.data.thumb_servers,
+    imageServers,
+    thumbServers: isStringArray(thumbServers) ? thumbServers : [],
   };
   cdnCacheAt = Date.now();
   return cdnCache;
@@ -393,14 +407,14 @@ async function resolveTags(
   const CHUNK = 100;
   for (let i = 0; i < missing.length; i += CHUNK) {
     const chunk = missing.slice(i, i + CHUNK);
-    const res = await throttledFetchJson<ApiTag[]>(
+    const res = await throttledFetchJson(
       "tags",
       `${BASE}/api/v2/tags/ids?ids=${chunk.join(",")}`,
       { headers: headers(), ...(signal ? { signal } : {}) }
     );
-    if (res.status !== 200 || !Array.isArray(res.data)) continue;
-    for (const t of res.data) {
-      if (typeof t?.id !== "number" || !t.name) continue;
+    const listed = res.status === 200 ? parseTagList(res.data) : null;
+    for (const t of listed ?? []) {
+      if (t.id === undefined || !t.name) continue;
       rememberTag(t.id, t);
       out.set(t.id, t);
     }
@@ -538,8 +552,8 @@ async function fetchTagsViaCurl(
         // keystroke) gives up.
         { timeout: 8_000, signal }
       );
-      const parsed: unknown = JSON.parse(stdout);
-      if (Array.isArray(parsed)) return parsed as ApiTag[];
+      const parsed = parseTagList(JSON.parse(stdout));
+      if (parsed) return parsed;
     } catch {
       // curl missing / non-zero exit / non-JSON (Cloudflare challenge) -> retry.
       signal?.throwIfAborted();
@@ -558,7 +572,7 @@ async function postTagSearch(
   body: string,
   signal?: AbortSignal
 ): Promise<ApiTag[] | null> {
-  const res = await throttledFetchJson<ApiTag[]>(
+  const res = await throttledFetchJson(
     "suggest",
     `${BASE}/api/v2/tags/search`,
     {
@@ -568,7 +582,7 @@ async function postTagSearch(
       ...(signal ? { signal } : {}),
     }
   );
-  return res.status === 200 && Array.isArray(res.data) ? res.data : null;
+  return res.status === 200 ? parseTagList(res.data) : null;
 }
 
 /**
@@ -683,11 +697,13 @@ interface ApiGalleryListItem {
 interface ApiSearchResponse {
   result: ApiGalleryListItem[];
   /** Total number of pages for this query (1-based). */
-  num_pages?: number;
+  num_pages: number;
   /** Fixed page size as served by the API (25 live-observed; the search endpoint has no `limit` parameter). */
   per_page?: number;
   /** Total matching galleries. */
   total?: number;
+  /** Result rows dropped because they were not gallery rows with a numeric id. */
+  rejectedRows: number;
 }
 
 interface ApiTag {
@@ -706,7 +722,6 @@ interface ApiPage {
 }
 
 interface ApiGalleryDetail {
-  id: number;
   media_id?: string | number;
   title?: {
     english?: string | null;
@@ -721,6 +736,147 @@ interface ApiGalleryDetail {
   pages?: ApiPage[];
   /** Upload date as unix seconds. */
   upload_date?: number;
+}
+
+/** A tag nHentai identified by id, such as an artist or language looked up by slug. */
+interface KnownTag extends ApiTag {
+  id: number;
+}
+
+/** An artist listing row, which always carries its tag ids. */
+type ArtistRow = ApiGalleryListItem & { tag_ids: number[] };
+
+// ---- API parsing --------------------------------------------------------------
+// nHentai responses are external data: each field is kept only when it has the
+// documented type, so a changed or broken response cannot pass as a valid one.
+
+const isNullableText = (value: unknown): value is string | null =>
+  value === null || typeof value === "string";
+const isNumberList = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "number");
+const isMediaId = (value: unknown): value is string | number =>
+  typeof value === "string" || typeof value === "number";
+
+function parseTag(value: unknown): ApiTag | null {
+  if (!hasFields(value, { type: "string", name: "string" })) return null;
+  const id = readField(value, "id");
+  const slug = readField(value, "slug");
+  const url = readField(value, "url");
+  const count = readField(value, "count");
+  return {
+    type: value.type,
+    name: value.name,
+    ...(typeof id === "number" ? { id } : {}),
+    ...(typeof slug === "string" ? { slug } : {}),
+    ...(typeof url === "string" ? { url } : {}),
+    ...(typeof count === "number" ? { count } : {}),
+  };
+}
+
+/** A list of tags, without entries that are not tags; null when it is not a list. */
+function parseTagList(value: unknown): ApiTag[] | null {
+  if (!Array.isArray(value)) return null;
+  return (value as unknown[])
+    .map(parseTag)
+    .filter((tag): tag is ApiTag => tag !== null);
+}
+
+function parseListItem(value: unknown): ApiGalleryListItem | null {
+  if (!isRecord(value) || typeof value.id !== "number") return null;
+  const {
+    media_id: mediaId,
+    english_title: englishTitle,
+    japanese_title: japaneseTitle,
+    thumbnail,
+    num_pages: numPages,
+    tag_ids: tagIds,
+  } = value;
+  return {
+    id: value.id,
+    ...(isMediaId(mediaId) ? { media_id: mediaId } : {}),
+    ...(isNullableText(englishTitle) ? { english_title: englishTitle } : {}),
+    ...(isNullableText(japaneseTitle) ? { japanese_title: japaneseTitle } : {}),
+    ...(isNullableText(thumbnail) ? { thumbnail } : {}),
+    ...(typeof numPages === "number" ? { num_pages: numPages } : {}),
+    ...(isNumberList(tagIds) ? { tag_ids: tagIds } : {}),
+  };
+}
+
+/** A search or listing page; null unless it has a result list and a whole page count. */
+function parseSearchResponse(value: unknown): ApiSearchResponse | null {
+  if (!isRecord(value) || !Array.isArray(value.result)) return null;
+  const { num_pages: numPages, per_page: perPage, total } = value;
+  if (!isNonNegativeInteger(numPages)) return null;
+  const rows = (value.result as unknown[]).map(parseListItem);
+  const result = rows.filter((row): row is ApiGalleryListItem => row !== null);
+  return {
+    result,
+    num_pages: numPages,
+    ...(typeof perPage === "number" ? { per_page: perPage } : {}),
+    ...(typeof total === "number" ? { total } : {}),
+    rejectedRows: rows.length - result.length,
+  };
+}
+
+function parseImageRef(value: unknown): { path?: string } | string | null {
+  if (value === null || typeof value === "string") return value;
+  const path = readField(value, "path");
+  return typeof path === "string" ? { path } : {};
+}
+
+function parsePage(value: unknown): ApiPage | null {
+  if (!hasFields(value, { number: "number", path: "string" })) return null;
+  const thumbnail = readField(value, "thumbnail");
+  return {
+    number: value.number,
+    path: value.path,
+    ...(typeof thumbnail === "string" ? { thumbnail } : {}),
+  };
+}
+
+/** A gallery's detail, keeping only the fields that have their documented types. */
+function parseGalleryDetail(value: unknown): ApiGalleryDetail | null {
+  if (!isRecord(value)) return null;
+  const {
+    media_id: mediaId,
+    title,
+    cover,
+    thumbnail,
+    scanlator,
+    num_pages: numPages,
+    tags,
+    pages,
+    upload_date: uploadDate,
+  } = value;
+  const english = readField(title, "english");
+  const japanese = readField(title, "japanese");
+  const pretty = readField(title, "pretty");
+  const parsedTags = parseTagList(tags);
+  return {
+    ...(isMediaId(mediaId) ? { media_id: mediaId } : {}),
+    ...(isRecord(title)
+      ? {
+          title: {
+            ...(isNullableText(english) ? { english } : {}),
+            ...(isNullableText(japanese) ? { japanese } : {}),
+            ...(isNullableText(pretty) ? { pretty } : {}),
+          },
+        }
+      : {}),
+    ...(cover !== undefined ? { cover: parseImageRef(cover) } : {}),
+    ...(thumbnail !== undefined ? { thumbnail: parseImageRef(thumbnail) } : {}),
+    ...(isNullableText(scanlator) ? { scanlator } : {}),
+    ...(typeof numPages === "number" ? { num_pages: numPages } : {}),
+    ...(parsedTags ? { tags: parsedTags } : {}),
+    ...(Array.isArray(pages)
+      ? {
+          pages: (pages as unknown[])
+            .map(parsePage)
+            .filter((page): page is ApiPage => page !== null),
+        }
+      : {}),
+    ...(typeof uploadDate === "number" ? { upload_date: uploadDate } : {}),
+  };
 }
 
 const SEARCH_PAGE_SIZE = 25;
@@ -752,7 +908,7 @@ async function fetchSearchPage(
   const order = nhentaiSearchOrder(sort);
   // Search defaults to newest; only a popularity order is sent.
   if (order !== "date") params.set("sort", order);
-  const res = await throttledFetchJson<ApiSearchResponse>(
+  const res = await throttledFetchJson(
     "search",
     `${BASE}/api/v2/search?${params.toString()}`,
     { headers: headers(), ...(signal ? { signal } : {}) }
@@ -761,43 +917,41 @@ async function fetchSearchPage(
     throw new Error(
       "nHentai is rate-limiting this search. Set a valid nHentai API key in Settings to raise the limit, then try again."
     );
-  if (
-    res.status !== 200 ||
-    !Array.isArray(res.data?.result) ||
-    !Number.isSafeInteger(res.data.num_pages) ||
-    res.data.num_pages! < 0
-  ) {
-    throw new Error(`nHentai search failed (HTTP ${res.status})`);
-  }
-  return res.data;
+  const response = res.status === 200 ? parseSearchResponse(res.data) : null;
+  if (!response) throw new Error(`nHentai search failed (HTTP ${res.status})`);
+  return response;
 }
 
-const slugTags = new Map<string, ApiTag>();
+const slugTags = new Map<string, KnownTag>();
 async function tagBySlug(
   type: string,
   slug: string,
   signal?: AbortSignal
-): Promise<ApiTag | null> {
+): Promise<KnownTag | null> {
   const key = `${type}/${slug}`;
-  if (slugTags.has(key)) return slugTags.get(key)!;
-  const res = await throttledFetchJson<ApiTag>(
+  const cached = slugTags.get(key);
+  if (cached) return cached;
+  const res = await throttledFetchJson(
     "tags",
     `${BASE}/api/v2/tags/${type}/${encodeURIComponent(slug)}`,
     { headers: headers(), ...(signal ? { signal } : {}) }
   );
   if (res.status === 404) return null;
+  const tag = res.status === 200 ? parseTag(res.data) : null;
+  const id = tag?.id;
   if (
-    res.status !== 200 ||
-    !Number.isSafeInteger(res.data?.id) ||
-    res.data!.id! < 1 ||
-    mapTagType(res.data!.type) !== type ||
-    res.data!.slug !== slug
+    !tag ||
+    id === undefined ||
+    !isPositiveId(id) ||
+    mapTagType(tag.type) !== type ||
+    tag.slug !== slug
   ) {
     throw new Error(`nHentai ${type} lookup failed (HTTP ${res.status})`);
   }
-  boundedSet(slugTags, 2048, key, res.data!);
-  rememberTag(res.data!.id!, res.data!);
-  return res.data!;
+  const known: KnownTag = { ...tag, id };
+  boundedSet(slugTags, 2048, key, known);
+  rememberTag(id, known);
+  return known;
 }
 
 // Artist pages have no language/exclusion parameters. Cache their native rows
@@ -806,7 +960,7 @@ async function tagBySlug(
 // rows, while searchPage() (which reports an exact total) reads to the end.
 interface ArtistListing {
   until: number;
-  rows: ApiGalleryListItem[];
+  rows: ArtistRow[];
   seen: Set<number>;
   nextPage: number;
   done: boolean;
@@ -816,7 +970,7 @@ const artistListings = new Map<string, ArtistListing>();
 
 async function fetchArtistListingPage(
   entry: ArtistListing,
-  artist: ApiTag,
+  artist: KnownTag,
   order: string
 ): Promise<void> {
   const page = entry.nextPage;
@@ -826,30 +980,29 @@ async function fetchArtistListingPage(
     page: String(page),
     per_page: "100",
   });
-  const res = await throttledFetchJson<ApiSearchResponse>(
+  const res = await throttledFetchJson(
     "listing",
     `${BASE}/api/v2/galleries/tagged?${params.toString()}`,
     { headers: headers() }
   );
-  if (
-    res.status !== 200 ||
-    !Array.isArray(res.data?.result) ||
-    !Number.isSafeInteger(res.data.num_pages) ||
-    res.data.num_pages! < 0
-  ) {
+  const listing = res.status === 200 ? parseSearchResponse(res.data) : null;
+  if (!listing) {
     throw new Error(`nHentai artist listing failed (HTTP ${res.status})`);
   }
-  const fresh: ApiGalleryListItem[] = [];
-  for (const row of res.data.result) {
-    if (!Number.isSafeInteger(row.id) || !Array.isArray(row.tag_ids))
+  if (listing.rejectedRows)
+    throw new Error("nHentai artist listing contained invalid metadata.");
+  const fresh: ArtistRow[] = [];
+  for (const row of listing.result) {
+    const tagIds = row.tag_ids;
+    if (!Number.isSafeInteger(row.id) || !tagIds)
       throw new Error("nHentai artist listing contained invalid metadata.");
-    if (row.tag_ids.includes(artist.id!) && !entry.seen.has(row.id)) {
-      fresh.push(row);
+    if (tagIds.includes(artist.id) && !entry.seen.has(row.id)) {
+      fresh.push({ ...row, tag_ids: tagIds });
       entry.seen.add(row.id);
     }
   }
-  const done = page >= res.data.num_pages!;
-  if (!done && !res.data.result.length)
+  const done = page >= listing.num_pages;
+  if (!done && !listing.result.length)
     throw new Error("nHentai artist listing was incomplete. Please retry.");
   // Commit only after the whole page validated, so a failure never leaves a
   // half-applied page behind.
@@ -860,11 +1013,11 @@ async function fetchArtistListingPage(
 
 /** The artist's native rows, read until `enough(rows)` holds or the listing ends. */
 async function artistRows(
-  artist: ApiTag,
+  artist: KnownTag,
   sort?: DoujinSort,
   enough?: (rows: readonly ApiGalleryListItem[]) => boolean,
   signal?: AbortSignal
-): Promise<{ rows: ApiGalleryListItem[]; done: boolean }> {
+): Promise<{ rows: ArtistRow[]; done: boolean }> {
   const order = nhentaiSearchOrder(sort);
   const key = JSON.stringify([artist.id, order, getApiKey()]);
   let entry = artistListings.get(key);
@@ -878,8 +1031,7 @@ async function artistRows(
       loading: null,
     };
     artistListings.set(key, entry);
-    while (artistListings.size > 8)
-      artistListings.delete(artistListings.keys().next().value!);
+    while (artistListings.size > 8) deleteOldest(artistListings);
   }
   const current = entry;
   try {
@@ -988,20 +1140,20 @@ async function exactArtistRows(
 }
 
 async function filterArtistRows(
-  all: readonly ApiGalleryListItem[],
-  language: ApiTag | null,
+  all: readonly ArtistRow[],
+  language: KnownTag | null,
   exclusions: readonly BannedExclusion[],
   signal?: AbortSignal
-): Promise<ApiGalleryListItem[]> {
+): Promise<ArtistRow[]> {
   let rows = language
-    ? all.filter((row) => row.tag_ids!.includes(language.id!))
+    ? all.filter((row) => row.tag_ids.includes(language.id))
     : [...all];
   if (exclusions.length && rows.length) {
     const tags = await resolveTags(
-      rows.flatMap((row) => row.tag_ids!),
+      rows.flatMap((row) => row.tag_ids),
       signal
     );
-    if (rows.some((row) => row.tag_ids!.some((id) => !tags.has(id))))
+    if (rows.some((row) => row.tag_ids.some((id) => !tags.has(id))))
       throw new Error(
         "nHentai tag metadata could not be loaded to apply banned tags. Please retry."
       );
@@ -1012,9 +1164,10 @@ async function filterArtistRows(
             [row.english_title, row.japanese_title].some(
               (title) => !!title && !!exclusion.title?.test(title)
             ) ||
-            row.tag_ids!.some((id) => {
-              const tag = tags.get(id)!;
+            row.tag_ids.some((id) => {
+              const tag = tags.get(id);
               return (
+                !!tag &&
                 (!exclusion.ns || mapTagType(tag.type) === exclusion.ns) &&
                 normalizeTagName(tag.name) === exclusion.name
               );
@@ -1182,56 +1335,63 @@ export const nhentaiProvider: DoujinProvider = {
     if (!searchQuery) return { items: [], total: 0 };
     const fetched = new Map<number, ApiSearchResponse>();
     const getPage = async (page: number) => {
-      if (!fetched.has(page))
-        fetched.set(
-          page,
-          await fetchSearchPage(searchQuery, page, sort, signal)
-        );
-      return fetched.get(page)!;
+      const cached = fetched.get(page);
+      if (cached) return cached;
+      const loaded = await fetchSearchPage(searchQuery, page, sort, signal);
+      fetched.set(page, loaded);
+      return loaded;
     };
     let page = Math.floor(offset / SEARCH_PAGE_SIZE) + 1;
     let response = await getPage(page);
+    const reportedPerPage = response.per_page;
     const perPage =
-      Number.isSafeInteger(response.per_page) && response.per_page! > 0
-        ? response.per_page!
+      reportedPerPage !== undefined &&
+      Number.isSafeInteger(reportedPerPage) &&
+      reportedPerPage > 0
+        ? reportedPerPage
         : SEARCH_PAGE_SIZE;
     const correctPage = Math.floor(offset / perPage) + 1;
     if (correctPage !== page) {
       page = correctPage;
       response = await getPage(page);
     }
-    const numPages = response.num_pages ?? 0;
-    let total = response.total;
+    const numPages = response.num_pages;
+    const reportedTotal = response.total;
+    let total: number;
     // The public schema permits a null total; skip fetching the last page when
     // exact totals aren't requested unless we're already reading it.
-    if (!Number.isSafeInteger(total) || total! < 0) {
-      if (opts?.exactTotal === false && page < numPages) {
-        total = numPages * perPage;
-      } else {
-        total = numPages
-          ? (numPages - 1) * perPage + (await getPage(numPages)).result.length
-          : 0;
-      }
+    if (
+      reportedTotal !== undefined &&
+      Number.isSafeInteger(reportedTotal) &&
+      reportedTotal >= 0
+    ) {
+      total = reportedTotal;
+    } else if (opts?.exactTotal === false && page < numPages) {
+      total = numPages * perPage;
+    } else {
+      total = numPages
+        ? (numPages - 1) * perPage + (await getPage(numPages)).result.length
+        : 0;
     }
     const rows = response.result.slice(
       offset % perPage,
       (offset % perPage) + limit
     );
-    if (offset < total! && !rows.length)
+    if (offset < total && !rows.length)
       throw new Error(
         "Could not load this nHentai results page. Please retry."
       );
     while (
       rows.length < limit &&
       page < numPages &&
-      offset + rows.length < total!
+      offset + rows.length < total
     ) {
       page++;
       const next = (await getPage(page)).result;
       if (!next.length) break;
       rows.push(...next.slice(0, limit - rows.length));
     }
-    return { items: await mapSearchRows(rows, signal), total: total! };
+    return { items: await mapSearchRows(rows, signal), total };
   },
 
   /**
@@ -1276,15 +1436,15 @@ export const nhentaiProvider: DoujinProvider = {
     if (!id)
       throw new Error("Could not parse an nHentai gallery ID from the input.");
 
-    const res = await throttledFetchJson<ApiGalleryDetail>(
+    const res = await throttledFetchJson(
       "gallery",
       `${BASE}/api/v2/galleries/${id}`,
       { headers: headers() }
     );
-    if (res.status !== 200 || !res.data) {
+    const g = res.status === 200 ? parseGalleryDetail(res.data) : null;
+    if (!g) {
       throw new Error(`nHentai gallery fetch failed (HTTP ${res.status})`);
     }
-    const g = res.data;
 
     const title =
       g.title?.pretty ||

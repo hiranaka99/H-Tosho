@@ -5,6 +5,7 @@ import {
   mapLimit,
 } from "../lib/http.js";
 import { onSettingChange } from "../services/settings.js";
+import { readField } from "../contracts/guards.js";
 import {
   KAVITA_MIN_SERVER_VERSION,
   KavitaLibraryType,
@@ -118,16 +119,15 @@ const cellFrom = (
   metadata: KavitaSeriesMetadataDto,
   field: RestorableMetadataField
 ): RecordedValue => {
-  const mapping = RESTORE_FIELD_MAPPINGS[field],
-    record = metadata as unknown as Record<string, unknown>;
+  const mapping = RESTORE_FIELD_MAPPINGS[field];
+  const nativeLocked =
+    "lock" in mapping ? readField(metadata, mapping.lock) : undefined;
   return {
-    present: Object.hasOwn(record, mapping.key),
-    ...(Object.hasOwn(record, mapping.key)
-      ? { value: record[mapping.key] }
+    present: Object.hasOwn(metadata, mapping.key),
+    ...(Object.hasOwn(metadata, mapping.key)
+      ? { value: readField(metadata, mapping.key) }
       : {}),
-    ...("lock" in mapping && typeof record[mapping.lock] === "boolean"
-      ? { nativeLocked: record[mapping.lock] as boolean }
-      : {}),
+    ...(typeof nativeLocked === "boolean" ? { nativeLocked } : {}),
   };
 };
 
@@ -553,7 +553,11 @@ export class KavitaClient {
       }
       resolvedByKey.set(lower, await lookup);
     });
-    return trimmed.map((name) => resolvedByKey.get(name.toLowerCase())!);
+    return trimmed.map((name) => {
+      const person = resolvedByKey.get(name.toLowerCase());
+      if (!person) throw new Error(`Person ${name} was not resolved`);
+      return person;
+    });
   }
 
   /** Read, merge, and write using Kavita's split v0.9 update endpoints. */
@@ -654,7 +658,7 @@ export class KavitaClient {
     for (const field of Object.keys(values)) {
       const availability = getMetadataRestoreFieldAvailability(
         field,
-        values[field as RestorableMetadataField]
+        isRestorableMetadataField(field) ? values[field] : undefined
       );
       if (!availability.available)
         throw new Error(`Cannot restore ${field}: ${availability.reason}`);
@@ -678,6 +682,9 @@ export class KavitaClient {
       const availability = getMetadataRestoreFieldAvailability("title", title);
       if (!availability.available)
         throw new Error(`Cannot restore title: ${availability.reason}`);
+      const name = title.value;
+      if (typeof name !== "string")
+        throw new Error("Cannot restore title: the saved title is not text");
       options.checkCancelled?.();
       const current = await this.getSeriesDto(seriesId);
       const cell = {
@@ -738,7 +745,7 @@ export class KavitaClient {
       try {
         await post({
           ...current,
-          name: title.value as string,
+          name,
           nameLocked: lock,
           ...(stageSortLock ? { sortNameLocked: true } : {}),
         });
@@ -769,10 +776,8 @@ export class KavitaClient {
         observed.name === title.value &&
         observed.nameLocked === lock;
       const differs = (key: string, before: KavitaSeriesDto) =>
-        JSON.stringify(
-          (observed as unknown as Record<string, unknown>)[key]
-        ) !==
-        JSON.stringify((before as unknown as Record<string, unknown>)[key]);
+        JSON.stringify(readField(observed, key)) !==
+        JSON.stringify(readField(before, key));
       if (
         !identityMatches() ||
         observed.sortName !== current.sortName ||
@@ -828,7 +833,7 @@ export class KavitaClient {
         );
       expected = {
         ...expected,
-        series: { ...expected.series, name: title.value as string },
+        series: { ...expected.series, name },
         fields: { ...expected.fields, title: { ...title, nativeLocked: lock } },
       };
     }
@@ -855,13 +860,13 @@ export class KavitaClient {
     for (const field of fields) {
       const availability = getMetadataRestoreFieldAvailability(
         field,
-        values[field as RestorableMetadataField]
+        isRestorableMetadataField(field) ? values[field] : undefined
       );
       if (!availability.available)
         throw new Error(`Cannot restore ${field}: ${availability.reason}`);
     }
     // Runtime validation is intentional: historical JSON is not a trusted DTO.
-    const selected = fields as RestorableMetadataField[];
+    const selected = fields.filter(isRestorableMetadataField);
     if (
       !Array.isArray(options.nativeLockFields) ||
       options.nativeLockFields.some(
@@ -882,22 +887,31 @@ export class KavitaClient {
     options.checkCancelled?.();
     await Promise.all(
       selected.map(async (field) => {
-        const value = values[field]!.value;
+        const value = values[field]?.value;
         const names: string[] | undefined = Array.isArray(value)
-          ? value.map((item) => {
+          ? (value as unknown[]).map((item) => {
               if (typeof item === "string") return item;
               // Availability validation above has already proved this historical entry.
-              const entry = item as Record<string, string>;
-              return entry[
+              const name = readField(
+                item,
                 field === "genres" || field === "tags" ? "title" : "name"
-              ];
+              );
+              if (typeof name !== "string")
+                throw new Error(
+                  `Cannot restore ${field}: an entry has no name`
+                );
+              return name;
             })
           : undefined;
+        const listed = (): string[] => {
+          if (!names) throw new Error(`Cannot restore ${field}: not a list`);
+          return names;
+        };
         if (field === "writers" || field === "artists") {
           // Do not reuse provider caches or historical ids: resolve against this
           // connection now, and never turn a lookup failure into person creation.
           const people = await Promise.all(
-            names!.map(async (name) => {
+            listed().map(async (name) => {
               const found = await this.getJson<KavitaPersonDto | null>(
                 `/Person?name=${encodeURIComponent(name)}`,
                 `Resolve restore person ${name}`
@@ -920,7 +934,7 @@ export class KavitaClient {
         } else if (field === "genres" || field === "tags") {
           prepared.set(
             field,
-            names!.map((title) => ({ id: 0, title }))
+            listed().map((title) => ({ id: 0, title }))
           );
         } else {
           prepared.set(field, value);
@@ -1011,14 +1025,15 @@ export class KavitaClient {
             "totalCount",
             ...Object.keys(before).filter((key) => key.endsWith("Locked")),
           ];
-      const record = metadata as unknown as Record<string, unknown>;
       const changed = keys.filter(
         (key) =>
           !selectedDtoKeys.has(key) &&
           metadataValueKey(
             {
-              present: Object.hasOwn(record, key),
-              ...(Object.hasOwn(record, key) ? { value: record[key] } : {}),
+              present: Object.hasOwn(metadata, key),
+              ...(Object.hasOwn(metadata, key)
+                ? { value: readField(metadata, key) }
+                : {}),
             },
             false
           ) !==
@@ -1074,7 +1089,8 @@ export class KavitaClient {
     let needsRelock = false;
     for (const field of selected) {
       const mapping = RESTORE_FIELD_MAPPINGS[field],
-        target = values[field]!;
+        target = values[field];
+      if (!target) throw new Error(`Cannot restore ${field}: no saved value`);
       unlocked[mapping.key] = prepared.get(field);
       interim[field] = { present: true, value: target.value };
       final[field] = { present: true, value: target.value };
@@ -1085,8 +1101,10 @@ export class KavitaClient {
             `Cannot preserve the current native lock for ${field}; its flag was not returned by Kavita.`
           );
         const finalLock = historicalLocks.has(field)
-          ? target.nativeLocked!
+          ? target.nativeLocked
           : currentLock;
+        if (typeof finalLock !== "boolean")
+          throw new Error(`Cannot restore the native lock for ${field}`);
         unlocked[mapping.lock] = false;
         interim[field].nativeLocked = false;
         final[field].nativeLocked = finalLock;

@@ -8,12 +8,20 @@ import { captureArchiveSnapshot } from "../lib/cbz.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
 import { archiveMutations, archiveResource } from "../lib/mutations.js";
 import { EXCLUDABLE_FIELDS } from "../contracts/metadata.js";
-import type {
-  MetadataSnapshot,
-  MetadataHistoryEntry,
-  MetadataHistoryDetail,
-  ArchiveHistory,
+import {
+  parseFieldList,
+  parseMetadataSnapshot,
+  type MetadataSnapshot,
+  type MetadataHistoryEntry,
+  type MetadataHistoryDetail,
+  type ArchiveHistory,
 } from "../contracts/metadataHistory.js";
+import {
+  hasFields,
+  isStringArray,
+  parseJson,
+  readField,
+} from "../contracts/guards.js";
 import {
   RESTORABLE_METADATA_FIELDS,
   getMetadataRestoreFieldAvailability,
@@ -37,7 +45,7 @@ export function describeMetadataPatch(
   return Object.fromEntries(
     Object.entries(EXCLUDABLE_FIELDS)
       .filter(([, key]) => Object.hasOwn(payload, key))
-      .map(([field, key]) => [field, (payload as Record<string, unknown>)[key]])
+      .map(([field, key]) => [field, readField(payload, key)])
   );
 }
 const keys: Record<string, [string, string?]> = {
@@ -77,15 +85,16 @@ export async function captureMetadataSnapshotWithRaw(
     throw new Error("Metadata target identity could not be verified");
   const fields: MetadataSnapshot["fields"] = {};
   for (const [field, [key, lock]] of Object.entries(keys)) {
-    const source = (["title", "sortName", "localizedName"].includes(field)
+    const source: object = ["title", "sortName", "localizedName"].includes(
+      field
+    )
       ? series
-      : metadata) as unknown as Record<string, unknown>;
+      : metadata;
+    const nativeLocked = lock ? readField(source, lock) : undefined;
     fields[field] = {
       present: Object.hasOwn(source, key),
-      ...(Object.hasOwn(source, key) ? { value: source[key] } : {}),
-      ...(lock && typeof source[lock] === "boolean"
-        ? { nativeLocked: source[lock] }
-        : {}),
+      ...(Object.hasOwn(source, key) ? { value: readField(source, key) } : {}),
+      ...(typeof nativeLocked === "boolean" ? { nativeLocked } : {}),
     };
   }
   return {
@@ -150,10 +159,8 @@ function comparable(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
   return (value as unknown[])
     .map((item): unknown => {
-      if (typeof item === "object" && item !== null) {
-        const rec = item as Record<string, unknown>;
-        return rec.name ?? rec.title;
-      }
+      if (typeof item === "object" && item !== null)
+        return readField(item, "name") ?? readField(item, "title");
       return item;
     })
     .map((item) =>
@@ -226,8 +233,9 @@ export async function withMetadataHistory<T>(
       .select({ fieldsJson: schema.metadataOperations.fieldsJson })
       .from(schema.metadataOperations)
       .where(eq(schema.metadataOperations.id, id))
-      .get()!;
-    const fields = JSON.parse(row.fieldsJson) as string[];
+      .get();
+    if (!row) throw new Error(`Metadata operation ${id} is missing`);
+    const fields = parseFieldList(row.fieldsJson);
     if (!fields.includes("cover"))
       db.update(schema.metadataOperations)
         .set({ fieldsJson: JSON.stringify([...fields, "cover"]) })
@@ -273,15 +281,15 @@ export async function withMetadataHistory<T>(
       }
     },
   };
-  let result: T | undefined,
-    failure: unknown,
-    failed = false;
+  let outcome: { failed: false; result: T } | { failed: true; error: unknown };
   try {
-    result = await operation(journal);
+    outcome = { failed: false, result: await operation(journal) };
   } catch (error) {
-    failure = error;
-    failed = true;
+    outcome = { failed: true, error };
   }
+  const { failed } = outcome;
+  const failure = outcome.failed ? outcome.error : undefined;
+  const result = outcome.failed ? undefined : outcome.result;
   let after: MetadataSnapshot | null = null;
   const problems: string[] = [];
   const coverResult = await covers.finish();
@@ -328,11 +336,13 @@ export async function withMetadataHistory<T>(
       );
     }
   }
-  const outcome = result as
-    { errors?: string[]; warnings?: string[]; failed?: number } | undefined;
-  if (outcome?.errors?.length) problems.push(...outcome.errors);
-  if (outcome?.failed)
-    problems.push(`${outcome.failed} operation step(s) failed`);
+  const resultErrors = readField(result, "errors");
+  const failedSteps = readField(result, "failed");
+  const warnings = readField(result, "warnings");
+  const resultWarnings = isStringArray(warnings) ? warnings : [];
+  if (isStringArray(resultErrors)) problems.push(...resultErrors);
+  if (typeof failedSteps === "number" && failedSteps)
+    problems.push(`${failedSteps} operation step(s) failed`);
   if (after && (origin === "provider-apply" || origin === "automatic-sync")) {
     const fields = unverifiedFields(after, desired);
     if (fields.length)
@@ -360,7 +370,7 @@ export async function withMetadataHistory<T>(
             : "",
           ...problems,
           ...coverResult.warnings,
-          ...(outcome?.warnings ?? []),
+          ...resultWarnings,
         ]
           .filter(Boolean)
           .join("; ") || null,
@@ -373,8 +383,8 @@ export async function withMetadataHistory<T>(
       )
     )
     .run();
-  if (failed) throw failure;
-  return result as T;
+  if (outcome.failed) throw outcome.error;
+  return outcome.result;
 }
 
 type Row = Omit<
@@ -387,13 +397,12 @@ function summary(
   parsedBefore?: MetadataSnapshot,
   parsedAfter?: MetadataSnapshot | null
 ): MetadataHistoryEntry {
-  const before =
-    parsedBefore ?? (JSON.parse(row.beforeJson) as MetadataSnapshot);
+  const before = parsedBefore ?? parseMetadataSnapshot(row.beforeJson);
   const after =
     parsedAfter !== undefined
       ? parsedAfter
       : row.afterJson
-        ? (JSON.parse(row.afterJson) as MetadataSnapshot)
+        ? parseMetadataSnapshot(row.afterJson)
         : null;
   return {
     id: row.id,
@@ -402,7 +411,7 @@ function summary(
     status: row.status,
     createdAt: row.createdAt,
     finishedAt: row.finishedAt,
-    fields: JSON.parse(row.fieldsJson) as string[],
+    fields: parseFieldList(row.fieldsJson),
     changedFields: [
       ...(after
         ? Object.keys(before.fields).filter(
@@ -454,7 +463,7 @@ export function listMetadataHistory(seriesId: number, cursor?: number) {
   const items = page.map((row) => summary(row, coversByOp.get(row.id)));
   return {
     items,
-    nextCursor: rows.length > 20 ? items.at(-1)!.sequence : null,
+    nextCursor: rows.length > 20 ? (items.at(-1)?.sequence ?? null) : null,
   };
 }
 export function metadataHistoryDetail(
@@ -473,10 +482,8 @@ export function metadataHistoryDetail(
     )
     .get();
   if (!row) return null;
-  const before = JSON.parse(row.beforeJson) as MetadataSnapshot;
-  const after = row.afterJson
-    ? (JSON.parse(row.afterJson) as MetadataSnapshot)
-    : null;
+  const before = parseMetadataSnapshot(row.beforeJson);
+  const after = row.afterJson ? parseMetadataSnapshot(row.afterJson) : null;
   const policy = getFieldPolicy(seriesId);
   const covers = coverHistoryBatch([row]).get(id);
   const availability = (
@@ -545,13 +552,19 @@ function publicSnapshot(value: MetadataSnapshot): MetadataSnapshot {
   return { ...value, series };
 }
 
+/** The ComicInfo.xml held by a stored archive snapshot. */
+function parseArchiveXml(json: string): { xml: string | null } {
+  const value = parseJson(json);
+  if (!hasFields(value, { xml: "string | null" }))
+    throw new Error("Stored archive snapshot is malformed");
+  return { xml: value.xml };
+}
+
 function archiveDetail(
   row: typeof schema.metadataOperationSteps.$inferSelect
 ): ArchiveHistory {
-  const before = JSON.parse(row.beforeJson) as { xml: string | null };
-  const after = row.afterJson
-    ? (JSON.parse(row.afterJson) as { xml: string | null })
-    : null;
+  const before = parseArchiveXml(row.beforeJson);
+  const after = row.afterJson ? parseArchiveXml(row.afterJson) : null;
   const beforeFields =
     before.xml === null ? {} : parseComicInfo(before.xml).fields;
   const afterFields =

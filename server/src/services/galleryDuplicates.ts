@@ -27,6 +27,7 @@ import {
   withoutCensorshipLabels,
   type CensorshipEdition,
 } from "./unifiedTitle.js";
+import { deleteOldest } from "../lib/collections.js";
 
 // A preflight resolves metadata, never image bytes. Reuse that result at enqueue
 // and consume it in the worker so duplicate checking does not double provider traffic.
@@ -80,7 +81,7 @@ export async function resolveDuplicateGallery(
       gallery: provider.getGallery(galleryId),
     };
     prepared.set(key, cached);
-    while (prepared.size > 64) prepared.delete(prepared.keys().next().value!);
+    while (prepared.size > 64) deleteOldest(prepared);
   }
   if (consume) prepared.delete(key);
   try {
@@ -613,8 +614,7 @@ const RECENT_IDENTITY_MS = 60 * 60_000;
 function noteRecorded(key: string): void {
   recentlyRecorded.delete(key);
   recentlyRecorded.set(key, Date.now());
-  while (recentlyRecorded.size > 5000)
-    recentlyRecorded.delete(recentlyRecorded.keys().next().value!);
+  while (recentlyRecorded.size > 5000) deleteOldest(recentlyRecorded);
 }
 
 function saveIdentity(identity: GalleryIdentity): void {

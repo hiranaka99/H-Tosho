@@ -20,6 +20,7 @@ import type {
   DoujinSort,
 } from "./types.js";
 import { descriptorIdentity } from "./types.js";
+import { deleteOldest } from "../lib/collections.js";
 
 /**
  * Hitomi.la provider.
@@ -1043,8 +1044,7 @@ async function bannedIdSet(
   }
   if (!banned.size) return null;
   if (complete) {
-    while (merged.size >= BANNED_MERGED_MAX)
-      merged.delete(merged.keys().next().value!);
+    while (merged.size >= BANNED_MERGED_MAX) deleteOldest(merged);
     merged.set(activeKey, banned);
   }
   return banned;
@@ -1364,7 +1364,7 @@ function rememberSearchDetail(id: string, info: HitomiGalleryInfo): void {
     detail: searchDetailFrom(id, info),
   });
   while (searchDetailCache.size > SEARCH_DETAIL_MAX)
-    searchDetailCache.delete(searchDetailCache.keys().next().value!);
+    deleteOldest(searchDetailCache);
 }
 
 /** A gallery's search details, from memory when seen within the TTL. */

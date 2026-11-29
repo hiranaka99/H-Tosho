@@ -1,5 +1,9 @@
-import type { MetadataSnapshot, RecordedValue } from "./metadataHistory.js";
-import { readField } from "./guards.js";
+import {
+  isRecordedValue,
+  type MetadataSnapshot,
+  type RecordedValue,
+} from "./metadataHistory.js";
+import { isRecord, parseJson, readField } from "./guards.js";
 import type {
   CoverRestoreSelection,
   CoverRestorePreview,
@@ -275,6 +279,44 @@ export interface ExactMetadataRestoreOptions {
 export type ExactMetadataRestoreValues = Partial<
   Record<RestorableMetadataField, RecordedValue>
 >;
+
+function isExactRestoreValues(
+  value: unknown
+): value is ExactMetadataRestoreValues {
+  return (
+    isRecord(value) &&
+    Object.entries(value).every(
+      ([field, cell]) =>
+        isRestorableMetadataField(field) && isRecordedValue(cell)
+    )
+  );
+}
+
+/** Read the exact values a stored preview or plan restores; a malformed record throws. */
+export function parseExactRestoreValues(
+  json: string
+): ExactMetadataRestoreValues {
+  const value = parseJson(json);
+  if (!isExactRestoreValues(value))
+    throw new Error("Stored restore values are malformed");
+  return value;
+}
+
+/** A list of restorable metadata fields, such as a plan's native-lock fields. */
+export const isRestorableFieldList = (
+  value: unknown
+): value is RestorableMetadataField[] =>
+  Array.isArray(value) && value.every(isRestorableMetadataField);
+
+/** Read a stored list of restorable fields; a malformed list throws. */
+export function parseRestorableFieldList(
+  json: string
+): RestorableMetadataField[] {
+  const value = parseJson(json);
+  if (!isRestorableFieldList(value))
+    throw new Error("Stored restore field list is malformed");
+  return value;
+}
 
 export function titleRestoreCapability(
   context: MetadataSnapshot["titleContext"]

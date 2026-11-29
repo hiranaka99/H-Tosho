@@ -1,4 +1,5 @@
 import { isXmlCharCode } from "./xmlChar.js";
+import { deleteOldest } from "./collections.js";
 
 /** Lossless edits: keep the current document, replacing only selected top-level elements. */
 export const RESTORABLE_COMICINFO_FIELDS = [
@@ -81,8 +82,7 @@ function spans(xml: string): DocumentSpans {
   }
   const parsed = parseSpans(xml);
   spanCache.set(xml, parsed);
-  if (spanCache.size > SPAN_CACHE_ENTRIES)
-    spanCache.delete(spanCache.keys().next().value!);
+  if (spanCache.size > SPAN_CACHE_ENTRIES) deleteOldest(spanCache);
   return parsed;
 }
 

@@ -10,6 +10,7 @@ import {
   type ArtistWorksPage,
 } from "../contracts/artists.js";
 import type { SearchResult } from "./types.js";
+import { deleteOldest } from "../lib/collections.js";
 
 const origin = "https://myanimelist.net";
 /** Gap between MAL page requests. Tests shorten it so they do not sleep for real. */
@@ -106,7 +107,7 @@ async function get<T>(
           "MyAnimeList returned an unexpected artist page. Please retry later."
         );
       const data = parse(response.body);
-      if (cache.size >= 128) cache.delete(cache.keys().next().value!);
+      if (cache.size >= 128) deleteOldest(cache);
       cache.set(path, {
         expires: Date.now() + CACHE_TTL_MS,
         html: response.body,
