@@ -1012,7 +1012,7 @@ function termsFromPicks(items: RecommendationItem[]): {
   }
   const top = (list: [string, number][]) =>
     list
-      .sort((a, b) => b[1] - a[1])
+      .toSorted((a, b) => b[1] - a[1])
       .slice(0, 8)
       .map(([name]) => name);
   return {
@@ -1228,7 +1228,7 @@ async function doGenerate(
   const visibleKeys = new Set(items.map(keyOf));
   const leftovers = [...candidates.values()]
     .filter((candidate) => !visibleKeys.has(keyOf(candidate.result)))
-    .sort((a, b) => b.score - a.score);
+    .toSorted((a, b) => b.score - a.score);
   const reserve = selectRecommendations(leftovers, RESERVE_PICKS, () => 0);
   reserve.push(
     ...selectRecommendations(

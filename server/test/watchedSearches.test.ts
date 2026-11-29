@@ -583,7 +583,12 @@ describe("stale upload suppression (provider index hiccup)", () => {
       .where(eq(schema.watchedSearchSeen.searchId, watch.id))
       .all()
       .map((r) => r.galleryId);
-    assert.deepEqual(seen.sort(), ["s-fresh", "s-old-1", "s-old-2", "s-seed"]);
+    assert.deepEqual(seen.toSorted(), [
+      "s-fresh",
+      "s-old-1",
+      "s-old-2",
+      "s-seed",
+    ]);
 
     // The next check over the same window reports nothing new.
     const again = await checkWatchedSearches(log);
@@ -675,8 +680,8 @@ describe("stale upload suppression (provider index hiccup)", () => {
       listNewGalleries(500)
         .filter((g) => g.query === query)
         .map((g) => g.galleryId)
-        .sort(),
-      searchResults.map((r) => r.galleryId).sort()
+        .toSorted(),
+      searchResults.map((r) => r.galleryId).toSorted()
     );
     removeWatchedSearch(watch.id, watch.revision);
   });

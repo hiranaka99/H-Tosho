@@ -435,7 +435,7 @@ describe("KavitaClient", () => {
       const method = new URL(url).searchParams.get("methodName") ?? "";
       if (!methods.includes(method)) methods.push(method);
     }
-    assert.deepEqual(methods.sort(), [
+    assert.deepEqual(methods.toSorted(), [
       "ScanLibraries",
       "ScanLibrary",
       "ScanSeries",

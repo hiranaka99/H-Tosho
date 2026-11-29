@@ -125,7 +125,7 @@ test("groups the same work across providers into one entry with both variants", 
     "hitomi",
     "primary is the first-arriving source"
   );
-  assert.deepEqual(grouped!.variants.map((v) => v.source).sort(), [
+  assert.deepEqual(grouped!.variants.map((v) => v.source).toSorted(), [
     "hitomi",
     "nhentai",
   ]);

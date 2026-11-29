@@ -242,7 +242,7 @@ api.post("/watched-searches/check", async (c) => {
   const watchIds =
     ids === undefined
       ? undefined
-      : [...new Set(ids as number[])].sort((a, b) => a - b);
+      : [...new Set(ids as number[])].toSorted((a, b) => a - b);
   if (watchIds && !watchedSearchesExist(watchIds))
     return c.json(
       { error: "Watched search not found. Refresh and try again." },
@@ -256,7 +256,7 @@ api.post("/watched-searches/check", async (c) => {
     const runningIds =
       command.watchIds === undefined
         ? undefined
-        : [...new Set(command.watchIds)].sort((a, b) => a - b);
+        : [...new Set(command.watchIds)].toSorted((a, b) => a - b);
     return watchIds === undefined
       ? runningIds === undefined
       : runningIds !== undefined &&

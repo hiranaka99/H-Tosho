@@ -1182,7 +1182,7 @@ const LogConsole = React.memo(function LogConsole({
         new Set(
           logs.map((log) => (log.level === "warning" ? "warn" : log.level))
         )
-      ).sort(),
+      ).toSorted(),
     [logs]
   );
   const latestId = logs[logs.length - 1]?.id;
@@ -1847,7 +1847,7 @@ export function Jobs() {
   }, [inspector, selectedId, clearTarget]);
 
   const types = React.useMemo(
-    () => Array.from(new Set(jobs.map((job) => job.type))).sort(),
+    () => Array.from(new Set(jobs.map((job) => job.type))).toSorted(),
     [jobs]
   );
   // Typing stays responsive: the list filters against the deferred value, and
@@ -1865,7 +1865,7 @@ export function Jobs() {
             (!query || getJobHaystack(job, buildJobHaystack).includes(query))
           );
         })
-        .sort((a, b) => {
+        .toSorted((a, b) => {
           const priority = (job: Job) =>
             job.status === "running"
               ? 0
@@ -1883,7 +1883,7 @@ export function Jobs() {
   const visibleJobs = React.useMemo(() => {
     if (!frozen) return sorted;
     const position = new Map(frozen.map((id, index) => [id, index]));
-    return [...sorted].sort(
+    return [...sorted].toSorted(
       (a, b) =>
         (position.get(a.id) ?? Infinity) - (position.get(b.id) ?? Infinity) ||
         b.id - a.id

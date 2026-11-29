@@ -200,7 +200,7 @@ export function listSuggestedFollows(): SuggestedFollow[] {
   return [...tallies.values()]
     .map((entry) => ({ entry, score: entry.downloads + 2 * entry.liked }))
     .filter(({ score }) => score >= MIN_SCORE)
-    .sort(
+    .toSorted(
       (a, b) =>
         b.score - a.score ||
         (b.entry.last ?? "").localeCompare(a.entry.last ?? "") ||
@@ -211,7 +211,7 @@ export function listSuggestedFollows(): SuggestedFollow[] {
       // Offer the followable Doujin Provider the artist was seen on most.
       const ranked = [...entry.bySource.entries()]
         .filter(([source]) => followable.includes(source))
-        .sort((a, b) => b[1] - a[1]);
+        .toSorted((a, b) => b[1] - a[1]);
       const source: DoujinSource = ranked[0]?.[0] ?? followable[0];
       return {
         artist: entry.artist,

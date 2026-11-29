@@ -751,7 +751,7 @@ function nozomiFilterFromTerm(term: string): NozomiFilter | null {
 /** AND-intersect a list of id sets (empty result if any set is empty). */
 function intersectIds(sets: number[][]): number[] {
   if (!sets.length) return [];
-  const ordered = [...sets].sort((a, b) => a.length - b.length);
+  const ordered = [...sets].toSorted((a, b) => a.length - b.length);
   if (!ordered[0].length) return [];
   let current = new Set(ordered[0]);
   for (let i = 1; i < ordered.length; i++) {

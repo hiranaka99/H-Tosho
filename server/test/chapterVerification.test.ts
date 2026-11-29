@@ -377,7 +377,7 @@ for (const correctFirst of [false, true]) {
             { id: 1, number: "4", files: [{ filePath: state.file }] },
             { id: 2, number: "5", files: [{ filePath: state.file }] },
           ];
-          return Response.json(correctFirst ? chapters.reverse() : chapters);
+          return Response.json(correctFirst ? chapters.toReversed() : chapters);
         }
       },
     });

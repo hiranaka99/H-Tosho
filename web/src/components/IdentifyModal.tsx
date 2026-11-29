@@ -917,7 +917,7 @@ export function IdentifyModal({
       c.providerId + ":" + c.providerSeriesId === manualKey
         ? 1
         : 0;
-    return [...filtered].sort(
+    return [...filtered].toSorted(
       (a, b) => pinned(b) - pinned(a) || b.score - a.score
     );
   }, [alternatives, tab, manualKey]);

@@ -50,7 +50,7 @@ export function canonicalize(normalized: string): string {
     .split(" ")
     .map((w) => (ALIASES[w] !== undefined ? ALIASES[w] : w))
     .filter((w) => w.length > 0)
-    .sort();
+    .toSorted();
   return words.join(" ");
 }
 

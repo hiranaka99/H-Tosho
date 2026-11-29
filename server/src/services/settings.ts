@@ -67,7 +67,7 @@ export function getProviderPriorities(): string[] {
       const map = new Map(rows.map((r) => [r.providerId, r.position]));
       const known = allProviderIds()
         .filter((id) => map.has(id))
-        .sort((a, b) => (map.get(a) ?? 0) - (map.get(b) ?? 0));
+        .toSorted((a, b) => (map.get(a) ?? 0) - (map.get(b) ?? 0));
       // Providers added to the registry after priorities were last saved have no
       // stored position; append them in canonical order so they are still tried
       // (at the end) instead of being silently excluded from matching.

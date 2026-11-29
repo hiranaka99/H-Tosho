@@ -1416,7 +1416,7 @@ test("parodies, co-occurring tag pairs, watched searches, Kavita engagement, and
   );
   assert.ok(
     kavitaProfile.tagPairs.some(
-      (p) => [p.a.name, p.b.name].sort().join("+") === "elf+stockings"
+      (p) => [p.a.name, p.b.name].toSorted().join("+") === "elf+stockings"
     ),
     "distinctive co-occurring pair should be extracted"
   );

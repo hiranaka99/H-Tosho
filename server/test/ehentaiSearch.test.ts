@@ -346,8 +346,8 @@ test("E-Hentai autocomplete uses native tag completion with scoped session cooki
   assert.deepEqual(
     suggestions
       .map((s) => s.filter ?? "")
-      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-    ['artist:"mana$"', 'artist:"manabe jouji$"'].sort((a, b) =>
+      .toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ['artist:"mana$"', 'artist:"manabe jouji$"'].toSorted((a, b) =>
       a < b ? -1 : a > b ? 1 : 0
     )
   );

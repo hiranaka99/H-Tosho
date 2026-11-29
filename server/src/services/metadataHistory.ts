@@ -158,7 +158,7 @@ function comparable(value: unknown): unknown {
     .map((item) =>
       typeof item === "string" ? item.trim().toLowerCase() : item
     )
-    .sort((a, b) => {
+    .toSorted((a, b) => {
       const sa = asText(a);
       const sb = asText(b);
       return sa < sb ? -1 : sa > sb ? 1 : 0;

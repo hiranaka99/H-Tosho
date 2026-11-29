@@ -909,7 +909,7 @@ test("deferred Kavita library scan triggers follow-up series rescan until all mo
   assert.deepEqual(result, { processed: 3, matched: 0, failed: 0 });
   assert.equal(f.kavita.libraryScans.length, 1);
   assert.deepEqual(f.kavita.seriesScans, [newSeriesId]);
-  assert.deepEqual(fs.readdirSync(newTarget).sort(), [
+  assert.deepEqual(fs.readdirSync(newTarget).toSorted(), [
     "Chapter 1.cbz",
     "Chapter 2.cbz",
     "Chapter 3.cbz",

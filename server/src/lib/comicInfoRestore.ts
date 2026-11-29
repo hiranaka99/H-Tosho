@@ -298,7 +298,7 @@ export function restoreComicInfoFields(
       text: append.join("\n") + "\n",
     });
   return replacements
-    .sort((a, b) => b.start - a.start)
+    .toSorted((a, b) => b.start - a.start)
     .reduce(
       (xml, edit) => xml.slice(0, edit.start) + edit.text + xml.slice(edit.end),
       document

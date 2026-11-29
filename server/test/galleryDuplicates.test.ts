@@ -581,7 +581,7 @@ test("concurrent cross-source requests cannot both bypass review", async () => {
     post("/downloads", { source: "nhentai", galleryId: "2" }),
   ]);
   assert.deepEqual(
-    responses.map((response) => response.status).sort((a, b) => a - b),
+    responses.map((response) => response.status).toSorted((a, b) => a - b),
     [202, 409]
   );
   assert.equal(queued, 1);

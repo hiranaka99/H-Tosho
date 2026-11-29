@@ -64,7 +64,7 @@ test("upgrade recovers only successful manual approvals of the current candidate
     .select()
     .from(schema.seriesMatches)
     .all()
-    .sort((a, b) => a.kavitaSeriesId - b.kavitaSeriesId);
+    .toSorted((a, b) => a.kavitaSeriesId - b.kavitaSeriesId);
   assert.deepEqual(
     rows.map((r) => r.confirmed),
     [true, false, false, false, false, false, false]

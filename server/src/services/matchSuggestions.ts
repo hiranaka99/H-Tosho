@@ -148,7 +148,7 @@ export function listMatchSuggestions() {
       const { candidatesJson: _, ...identity } = row;
       return [{ ...identity, candidate }];
     })
-    .sort(
+    .toSorted(
       (a, b) =>
         b.candidate.score - a.candidate.score || a.name.localeCompare(b.name)
     );

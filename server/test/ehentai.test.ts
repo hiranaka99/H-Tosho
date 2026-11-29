@@ -209,7 +209,7 @@ test("gate bounds per-lane concurrency; lanes are independent", async () => {
     "html-second",
     "the second html request finishes last"
   );
-  assert.deepEqual(order.sort(), [
+  assert.deepEqual(order.toSorted(), [
     "api",
     "html-end",
     "html-second",

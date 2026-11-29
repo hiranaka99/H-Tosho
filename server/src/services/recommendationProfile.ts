@@ -443,7 +443,7 @@ export function buildProfile(signals: KavitaSeriesSignal[]): TasteProfile {
   const tagDocCounts = new Map<string, number>();
 
   const recordPairs = (tagKeys: string[], weight: number) => {
-    const unique = [...new Set(tagKeys)].sort();
+    const unique = [...new Set(tagKeys)].toSorted();
     for (const key of unique)
       tagDocCounts.set(key, (tagDocCounts.get(key) ?? 0) + weight);
     // Cap per-gallery tag list so mega-tagged anthologies don't explode pair counts.
@@ -660,7 +660,7 @@ export function buildProfile(signals: KavitaSeriesSignal[]): TasteProfile {
   }
 
   return {
-    terms: [...terms.values()].sort((a, b) => b.weight - a.weight),
+    terms: [...terms.values()].toSorted((a, b) => b.weight - a.weight),
     tagPairs: tagPairs.slice(0, 16),
     dislikedTerms,
     language,

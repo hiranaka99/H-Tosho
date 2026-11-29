@@ -803,7 +803,7 @@ export function WatchedTab({
     FOLLOWING_INTERVAL_MINUTES.some((minutes) => minutes === intervalMinutes) ||
     intervalMinutes === 0
       ? [0, ...FOLLOWING_INTERVAL_MINUTES]
-      : [0, ...FOLLOWING_INTERVAL_MINUTES, intervalMinutes].sort(
+      : [0, ...FOLLOWING_INTERVAL_MINUTES, intervalMinutes].toSorted(
           (a, b) => a - b
         );
 

@@ -1523,7 +1523,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
         const rowTop = direction === 1 ? Math.min(...tops) : Math.max(...tops);
         next = beyond
           .filter(({ bounds }) => Math.abs(bounds.top - rowTop) < 4)
-          .sort(
+          .toSorted(
             (a, b) =>
               Math.abs(a.bounds.left - rect.left) -
               Math.abs(b.bounds.left - rect.left)

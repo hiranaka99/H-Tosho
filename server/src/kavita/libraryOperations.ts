@@ -84,7 +84,9 @@ export async function rescanLibraryContainingDir(
     );
     const ordered = evaluated
       .filter(({ directLibrary }) => !inMappedRoot || directLibrary)
-      .sort((a, b) => Number(b.matchingLibrary) - Number(a.matchingLibrary));
+      .toSorted(
+        (a, b) => Number(b.matchingLibrary) - Number(a.matchingLibrary)
+      );
 
     for (const { lib, matchingLibrary } of ordered) {
       let series;

@@ -160,7 +160,7 @@ export function ComicInfoEditor({
         ? n
         : null;
     };
-    return [...files].sort((a, b) => {
+    return [...files].toSorted((a, b) => {
       const na = numOf(a);
       const nb = numOf(b);
       if (na !== null && nb !== null) return na - nb || a.localeCompare(b);

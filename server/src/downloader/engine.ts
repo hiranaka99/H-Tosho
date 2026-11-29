@@ -546,7 +546,7 @@ export class DownloadQueue {
       .limit(completedLimit)
       .all();
     return [...open, ...completed]
-      .sort((a, b) => b.id - a.id)
+      .toSorted((a, b) => b.id - a.id)
       .map((row) => this.overlayLive(rowToTask(row)));
   }
 

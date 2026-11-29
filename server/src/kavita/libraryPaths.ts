@@ -41,7 +41,7 @@ export function mapKavitaPathToLocalPath(
       const b = windowsPath ? root.toLowerCase() : root;
       return a === b || a.startsWith(b + "/");
     })
-    .sort((a, b) => norm(b.kavitaPath).length - norm(a.kavitaPath).length);
+    .toSorted((a, b) => norm(b.kavitaPath).length - norm(a.kavitaPath).length);
   const mapping = matches[0];
   if (!mapping) return null;
   const relative = remote
@@ -206,7 +206,7 @@ export function mapLocalPathToKavita(
       mapping,
       root: safeRealpath(path.resolve(mapping.localPath)),
     }))
-    .sort((a, b) => b.root.length - a.root.length);
+    .toSorted((a, b) => b.root.length - a.root.length);
   const matched = roots.find((entry) => pathContains(entry.root, target));
   if (!matched) return localPath;
   return (

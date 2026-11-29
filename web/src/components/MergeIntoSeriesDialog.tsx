@@ -265,7 +265,7 @@ export function MergeIntoSeriesDialog({
       return {
         options: results
           .flatMap((result) => result.options)
-          .sort((a, b) => NAME_COLLATOR.compare(a.name, b.name)),
+          .toSorted((a, b) => NAME_COLLATOR.compare(a.name, b.name)),
         failedLibraries: results.flatMap((result) =>
           result.failed ? [result.failed] : []
         ),

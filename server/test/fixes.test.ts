@@ -141,7 +141,7 @@ describe("provider priority updates", () => {
   it("rejects duplicate providers without losing the saved search order", async () => {
     const original = (await readJson(await api.request("/settings")))
       .priorities as string[];
-    const chosen = [...original].reverse();
+    const chosen = [...original].toReversed();
     const request = (priorities: string[]) =>
       api.request("/settings/priorities", {
         method: "PUT",

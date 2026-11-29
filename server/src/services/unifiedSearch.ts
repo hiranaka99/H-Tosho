@@ -195,7 +195,7 @@ function evictExpired(): void {
   // back under the cap. Dead sessions only hold a replay error, so they go
   // first; dropping only alive ones let a burst of invalidated sessions keep
   // the map over the cap until the idle TTL.
-  const byAge = [...activeSessions].sort(
+  const byAge = [...activeSessions].toSorted(
     (a, b) => Number(!a.dead) - Number(!b.dead) || a.lastUsedAt - b.lastUsedAt
   );
   for (const session of byAge) {

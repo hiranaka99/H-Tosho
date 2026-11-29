@@ -161,7 +161,7 @@ export async function resolveRestoreArchiveTargets(
       "Indexed and on-disk archive membership differ; rescan and review"
     );
   return keyed
-    .sort((a, b) => a.key.localeCompare(b.key))
+    .toSorted((a, b) => a.key.localeCompare(b.key))
     .map((item) => item.file);
 }
 

@@ -341,7 +341,7 @@ async function evictDiskCache(): Promise<void> {
       const doomed = stamped.filter((e) => now - e.writtenAt > DISK_TTL_MS);
       const kept = stamped
         .filter((e) => now - e.writtenAt <= DISK_TTL_MS)
-        .sort((a, b) => a.usedAt - b.usedAt);
+        .toSorted((a, b) => a.usedAt - b.usedAt);
       let total = kept.reduce((sum, e) => sum + e.size, 0);
       const budget = diskMaxBytes();
       let evicted = 0;

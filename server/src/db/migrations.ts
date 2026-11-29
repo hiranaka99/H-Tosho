@@ -622,7 +622,7 @@ function migrateFollowing(sqlite: Database.Database): void {
     }
     for (const rows of galleries.values()) {
       const survivor = rows[0];
-      const newest = [...rows].sort(
+      const newest = [...rows].toSorted(
         (a, b) => b.found_at.localeCompare(a.found_at) || b.id - a.id
       );
       const known = <K extends keyof Find>(
@@ -667,7 +667,7 @@ function migrateFollowing(sqlite: Database.Database): void {
         | "last_attempted_at"
         | "last_failed_at"
     ) =>
-      [...group].sort(
+      [...group].toSorted(
         (a, b) => (b[key] ?? "").localeCompare(a[key] ?? "") || a.id - b.id
       )[0];
     const checked = latest("last_checked_at"),

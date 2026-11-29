@@ -844,7 +844,7 @@ class JobQueue {
       .orderBy(desc(schema.jobLogs.id))
       .limit(limit)
       .all()
-      .reverse();
+      .toReversed();
   }
 
   recentLogs(limit = 300): JobLog[] {
@@ -854,7 +854,7 @@ class JobQueue {
       .orderBy(desc(schema.jobLogs.id))
       .limit(limit)
       .all()
-      .reverse();
+      .toReversed();
   }
 
   log(jobId: number, level: string, message: string): void {

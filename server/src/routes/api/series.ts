@@ -315,7 +315,7 @@ api.get("/series/needs-review", async (c) => {
     return c.json(
       results
         .flat()
-        .sort(
+        .toSorted(
           (a, b) =>
             a.matchScore! - b.matchScore! || a.name.localeCompare(b.name)
         )

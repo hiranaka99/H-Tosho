@@ -270,7 +270,7 @@ export class AniListProvider extends BaseProvider {
           .map((id) => Number(id))
           .filter((id) => Number.isSafeInteger(id) && id > 0)
       ),
-    ].sort((a, b) => a - b);
+    ].toSorted((a, b) => a - b);
     for (let i = 0; i < validIds.length; i += 50) {
       signal?.throwIfAborted();
       const ids = validIds.slice(i, i + 50);

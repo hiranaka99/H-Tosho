@@ -120,7 +120,7 @@ const rootEntries = [
   { key: hashTerm("moon"), offset: MOON_DATA_OFFSET, data: moonData },
   { key: hashTerm("blue sky"), offset: BLUE_DATA_OFFSET, data: blueData },
   { key: hashTerm("many"), offset: MANY_DATA_OFFSET, data: manyData },
-].sort((a, b) => cmpBytes(a.key, b.key));
+].toSorted((a, b) => cmpBytes(a.key, b.key));
 const rootNodeBuffer = btreeNodeBuffer(
   rootEntries.map((e) => e.key),
   rootEntries.map((e) => [e.offset, e.data.length])
@@ -229,7 +229,7 @@ function detailRequests(): number[] {
     .map((url) => /\/galleries\/(\d+)\.js$/.exec(url)?.[1])
     .filter((id): id is string => !!id)
     .map(Number)
-    .sort((a, b) => a - b);
+    .toSorted((a, b) => a - b);
 }
 
 // ---------------------------------------------------------------------------
@@ -453,7 +453,7 @@ for (const { query, sort, expected } of [
 test("random ordering preserves the filtered gallery set", async () => {
   const results = await hitomiProvider.search("cat -loli orderby:random", 24);
   assert.deepEqual(
-    results.map((result) => Number(result.galleryId)).sort((a, b) => a - b),
+    results.map((result) => Number(result.galleryId)).toSorted((a, b) => a - b),
     [101, 103, 104, 108]
   );
 });
@@ -555,7 +555,7 @@ test("random search pages share one ranking snapshot without duplicates or gaps"
   assert.deepEqual(
     [...first.items, ...second.items]
       .map((item) => Number(item.galleryId))
-      .sort((a, b) => a - b),
+      .toSorted((a, b) => a - b),
     [101, 103, 104, 105, 107, 108]
   );
 });
@@ -614,11 +614,11 @@ test("ranking indexes are cached briefly and reordering never mutates the cached
   );
   assert.deepEqual(
     ascending.map((r) => r.galleryId),
-    first.map((r) => r.galleryId).reverse()
+    first.map((r) => r.galleryId).toReversed()
   );
   assert.deepEqual(
-    shuffled.map((r) => r.galleryId).sort(),
-    first.map((r) => r.galleryId).sort()
+    shuffled.map((r) => r.galleryId).toSorted(),
+    first.map((r) => r.galleryId).toSorted()
   );
   assert.deepEqual(
     again.map((r) => r.galleryId),
