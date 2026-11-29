@@ -653,9 +653,9 @@ export function SegmentedControl<T extends string | number>({
               const group = Array.from(
                 document.querySelectorAll('[role="radiogroup"]')
               ).find((element) => element.getAttribute("aria-label") === label);
-              group
-                ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
-                [nextIndex]?.focus();
+              const radios =
+                group?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+              radios?.[nextIndex]?.focus();
             });
           }}
           className={cn(
