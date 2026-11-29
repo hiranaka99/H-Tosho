@@ -1396,7 +1396,7 @@ function buildChecker(
               : (task?.status ??
                 (owned.has(identityKey(candidate)) ? "Owned" : "In selection")),
             reasons,
-            confirmed: !!confirmed,
+            confirmed,
             ...(better.length ? { betterEdition: true } : {}),
           });
         }

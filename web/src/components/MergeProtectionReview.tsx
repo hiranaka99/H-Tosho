@@ -66,7 +66,7 @@ export function useMergeProtectionReview(
     !isDebouncing &&
     query.isSuccess &&
     !query.isFetching &&
-    !!query.data.canQueue &&
+    query.data.canQueue &&
     reviewed === reviewKey &&
     !unlock.isPending;
   const ensureCurrent = async () => {

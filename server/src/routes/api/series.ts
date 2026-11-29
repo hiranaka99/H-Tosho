@@ -231,7 +231,7 @@ api.get("/series/low-confidence", (c) => {
     )
     .get();
   return c.json({
-    count: Number(row?.n ?? 0),
+    count: row?.n ?? 0,
     threshold: LOW_CONFIDENCE_THRESHOLD,
   });
 });

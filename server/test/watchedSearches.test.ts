@@ -353,7 +353,7 @@ describe("recently added feed", () => {
       .where(eq(schema.watchedSearchNew.galleryId, "f-4"))
       .get();
     assert.ok(
-      Number(rawForF4?.n ?? 0) >= 2,
+      (rawForF4?.n ?? 0) >= 2,
       "expected one row per discovering watch"
     );
 
@@ -377,10 +377,7 @@ describe("recently added feed", () => {
       .from(schema.watchedSearchNew)
       .where(eq(schema.watchedSearchNew.searchId, watchB.id))
       .get();
-    assert.ok(
-      Number(rowsForB?.n ?? 0) > 0,
-      "Stopping a watch preserves history"
-    );
+    assert.ok((rowsForB?.n ?? 0) > 0, "Stopping a watch preserves history");
   });
 
   it("backfills lastResults written by older builds into the feed exactly once", async () => {
@@ -426,7 +423,7 @@ describe("recently added feed", () => {
       .from(schema.watchedSearchNew)
       .where(eq(schema.watchedSearchNew.galleryId, "legacy-7"))
       .get();
-    assert.equal(Number(count?.n ?? 0), 1);
+    assert.equal(count?.n ?? 0, 1);
   });
 });
 
