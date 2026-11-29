@@ -29,7 +29,7 @@ import {
   type DownloadLibraryState,
 } from "../../lib/api";
 import { useDownloads, needsAttention } from "../../lib/DownloadsContext";
-import { useNow } from "../../lib/useNow";
+import { useNowUntil } from "../../lib/useNow";
 import { useStableValue } from "../../lib/useStableValue";
 import { retryWaitReason } from "../../lib/downloadErrors";
 import { toast } from "../../lib/toast";
@@ -154,8 +154,7 @@ function TaskCover({ id, folder }: { id: number; folder: boolean }) {
 /** Seconds tick on the shared second clock, so waiting retries don't own per-row timers. */
 function RetryCountdown({ at }: { at: string }) {
   const target = time(at);
-  // Keeps ticking past the target: the row leaves the retry wait moments later.
-  const now = useNow(1000);
+  const now = useNowUntil(1000, target);
   const seconds = Math.max(0, Math.round((target - now) / 1000));
   return (
     <span className="tabular-nums">
