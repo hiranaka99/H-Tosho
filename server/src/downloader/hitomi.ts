@@ -1006,6 +1006,7 @@ async function bannedIdSet(
     Array.from(
       { length: Math.min(BANNED_RESOLVE_CONCURRENCY, cold.length) },
       async () => {
+        // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- strict is a fixed mode flag; next and firstError change inside the loop
         while (next < cold.length && !(strict && firstError)) {
           const entry = cold[next++];
           try {

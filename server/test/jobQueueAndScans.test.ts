@@ -41,6 +41,7 @@ async function finishWithScanClock<T>(
   });
   void result.catch(() => {});
   const deadline = performance.now() + 15_000;
+  // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- run()'s finally callback sets done
   while (!done && performance.now() < deadline) {
     // setImmediate alone can advance simulated timeouts before archive
     // filesystem callbacks finish on slower runners.

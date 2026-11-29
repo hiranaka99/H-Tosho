@@ -880,6 +880,7 @@ async function artistRows(
   }
   const current = entry;
   try {
+    // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- enough() re-reads current.rows, which each page fetch grows
     while (!current.done && !enough?.(current.rows)) {
       signal?.throwIfAborted();
       current.loading ??= fetchArtistListingPage(
