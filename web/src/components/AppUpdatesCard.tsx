@@ -114,11 +114,10 @@ export function AppUpdatesCard() {
   // Poll the public auth-status endpoint while the server restarts. Once the
   // newly booted server responds (with its fresh session table, authenticated=false,
   // or after a connection drop recovers), reload so the browser picks up the new UI.
+  // A restart that finished, or never began, has not timed out.
+  if (!isRestarting && restartingTimedOut) setRestartingTimedOut(false);
   React.useEffect(() => {
-    if (!isRestarting) {
-      setRestartingTimedOut(false);
-      return;
-    }
+    if (!isRestarting) return;
     let cancelled = false;
     let sawDrop = false;
     const deadline = Date.now() + 90_000;

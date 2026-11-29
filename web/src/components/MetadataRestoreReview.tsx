@@ -135,14 +135,19 @@ export function MetadataRestoreReview({
     return () => window.clearTimeout(timer);
   }, [preview]);
   const policyRevision = policy.data?.revision;
-  React.useEffect(() => {
-    if (
-      preview &&
-      policyRevision !== undefined &&
-      preview.policyRevision !== policyRevision
-    )
-      invalidate();
-  }, [policyRevision, preview, invalidate]);
+  // A field-policy change makes the preview stale. Its load has finished (a
+  // load clears the preview first), so there is no request to cancel.
+  if (
+    preview &&
+    policyRevision !== undefined &&
+    preview.policyRevision !== policyRevision
+  ) {
+    setPreview(null);
+    setReviewed(false);
+    setCoverReviewed(false);
+    setError(null);
+    setTaskId(null);
+  }
   async function loadPreview() {
     const version = ++generation.current;
     setPending("preview");

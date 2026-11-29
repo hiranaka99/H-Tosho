@@ -418,6 +418,7 @@ export function Downloader() {
     const trimmed = nextQuery.trim();
     rememberSearch();
     translation.current = null;
+    // oxlint-disable-next-line react/set-state-in-effect -- a new deep link also saves the current search and clears the translation, which live in refs that render must not write
     setTranslationNotice(null);
     dispatchSearch({
       type: "replace",

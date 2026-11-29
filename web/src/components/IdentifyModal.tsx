@@ -927,6 +927,7 @@ export function IdentifyModal({
     if (!autoReview || openedExisting.current) return;
     if (matchProviderId && matchProviderSeriesId) {
       openedExisting.current = true;
+      // oxlint-disable-next-line react/set-state-in-effect -- reviewCandidate records the scroll positions and focus origin to restore, in refs that render must not write
       setAutoReviewDone(true);
       reviewCandidate(
         {
