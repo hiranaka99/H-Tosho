@@ -608,6 +608,64 @@ async function buildSearchResults(
   );
 }
 
+// ---------------- direct gallery lookup ----------------
+
+/**
+ * A search that is a pasted gallery URL (either family host) or a bare
+ * canonical `<gid>-<token>` ID resolves to that one gallery: null when the
+ * query is not a gallery reference, so it searches as text. Every search entry
+ * point goes through here. Banned tags are not applied (an explicit request,
+ * as on the other Doujin Providers). One gdata request builds the row: unlike
+ * getGallery it never walks the gallery's thumbnail pages.
+ */
+async function directGalleryLookup(
+  query: string,
+  accountSite: EhentaiSite,
+  signal?: AbortSignal
+): Promise<DoujinSearchResult[] | null> {
+  const ref = ehentaiDescriptor.parseGalleryReference(query, { bareId: true });
+  const id = ref ? parseEhentaiGalleryId(ref.galleryId) : null;
+  if (!ref || !id) return null;
+  const site = ref.site ?? accountSite;
+  const response = await ehentaiApiPost(
+    { method: "gdata", gidlist: [[Number(id.gid), id.token]], namespace: 1 },
+    { signal }
+  );
+  const entries =
+    response.status === 200 ? parseEhentaiGdata(response.body) : null;
+  if (!entries)
+    throw new EhentaiUpstreamError(
+      "The E-Hentai gallery metadata host returned an unexpected response.",
+      "unavailable",
+      response.status
+    );
+  const entry = entries.find((e) => e.gid === id.gid && e.token === id.token);
+  const hyd = hydrateFromGdata(entries, id.gid, id.token, null);
+  if (!entry || !hyd)
+    throw new EhentaiUpstreamError(
+      "The E-Hentai gallery is unavailable or was removed.",
+      "unavailable",
+      404
+    );
+  const thumb = entry.fields.get("thumb");
+  return [
+    {
+      source: "ehentai",
+      site,
+      galleryId: id.canonicalId,
+      title: decodeEntities(entry.fields.get("title") ?? "").trim(),
+      coverUrl: thumb?.startsWith("https://") ? thumb : undefined,
+      language: hyd.language ?? undefined,
+      tags: hyd.tags,
+      artists: hyd.artists,
+      tagNamespaces: hyd.tags.length ? hyd.tagNamespaces : undefined,
+      pageCount: hyd.pageCount ?? undefined,
+      url: ehentaiGalleryUrl(site, id.gid, id.token),
+      uploadedAt: hyd.uploadedAt ?? undefined,
+    },
+  ];
+}
+
 // ---------------- cursor state ----------------
 
 interface CursorState {
@@ -1072,6 +1130,8 @@ export const ehentaiProvider: DoujinProvider = {
 
   async search(query, limit = 25, sort, opts) {
     const { site, session } = currentSession();
+    const direct = await directGalleryLookup(query, site);
+    if (direct) return direct;
     const compiled = compileSearch(query, sort, opts);
     const url = buildListUrl(site, compiled).toString();
     const page = await fetchListPage(site, url, session, compiled);
@@ -1085,6 +1145,8 @@ export const ehentaiProvider: DoujinProvider = {
 
   async searchChunk(query, cursor, limit, sort, opts, signal) {
     const { site, revision: acctRev, session } = currentSession();
+    const direct = await directGalleryLookup(query, site, signal);
+    if (direct) return { items: direct, nextCursor: null, exhausted: true };
     const compiled = compileSearch(query, sort, opts);
     const wanted = Math.min(Math.max(1, limit), LIST_PAGE_LIMIT);
     const state = decodeCursor(cursor, compiled, site, acctRev);
