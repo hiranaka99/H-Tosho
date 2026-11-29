@@ -79,51 +79,6 @@ export const COMMON_LANGUAGE_NAMES = new Set([
   "vietnamese",
 ]);
 
-/** nHentai's language codes, per its API. */
-const NHENTAI_LANGUAGE_CODES: Record<string, string> = {
-  all: "", // nHentai has no "all" filter; the lane treats it as no language filter
-  afrikaans: "af",
-  arabic: "ar",
-  bulgarian: "bg",
-  catalan: "ca",
-  chinese: "zh",
-  czech: "cs",
-  danish: "da",
-  dutch: "nl",
-  english: "en",
-  estonian: "et",
-  finnish: "fi",
-  french: "fr",
-  german: "de",
-  greek: "el",
-  hebrew: "he",
-  hindi: "hi",
-  hungarian: "hu",
-  indonesian: "id",
-  italian: "it",
-  japanese: "ja",
-  korean: "ko",
-  lithuanian: "lt",
-  latvian: "lv",
-  mongolian: "mn",
-  norwegian: "no",
-  persian: "fa",
-  polish: "pl",
-  portuguese: "pt",
-  romanian: "ro",
-  russian: "ru",
-  serbian: "sr",
-  slovak: "sk",
-  slovenian: "sl",
-  spanish: "es",
-  swedish: "sv",
-  thai: "th",
-  turkish: "tr",
-  ukrainian: "uk",
-  ukranian: "uk",
-  vietnamese: "vi",
-};
-
 export const MAX_QUERY_LENGTH = 400;
 
 export interface ParsedCommonQuery {
@@ -342,33 +297,41 @@ export function compileHitomi(q: CommonSearchQuery): CompiledLaneQuery {
   return { query: out.join(" "), unsupported };
 }
 
-/** nHentai: namespaced filters are quoted; languages map to API codes. */
+function nhentaiLanguageName(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, "");
+}
+
+/** nHentai: namespaced filters are quoted; languages go by nHentai's language
+ *  tag names (`language:"japanese"`). `language:all` passes through as the
+ *  nHentai Doujin Provider's "no language restriction" directive. */
 export function compileNhentai(q: CommonSearchQuery): CompiledLaneQuery {
   const out: string[] = [];
   let unsupported: string | undefined;
   for (const f of q.filters) {
     if (f.namespace === "language") {
-      const code =
-        NHENTAI_LANGUAGE_CODES[f.value.toLowerCase().replace(/\s+/g, "")];
-      if (code === undefined) {
-        unsupported ??= `nHentai does not know the language "${f.value}".`;
-        continue;
-      }
-      if (code) out.push(`language:${quote(code)}`);
-      // 'all' → no language filter (nHentai default).
+      const name = nhentaiLanguageName(f.value);
+      out.push(name === "all" ? "language:all" : `language:${quote(name)}`);
       continue;
     }
     out.push(`${f.namespace}:${quote(f.value)}`);
   }
   for (const ex of q.exclusions) {
     if (ex.namespace === "language") {
-      const code =
-        NHENTAI_LANGUAGE_CODES[ex.value.toLowerCase().replace(/\s+/g, "")];
-      if (code) out.push(`-language:${quote(code)}`);
+      const name = nhentaiLanguageName(ex.value);
+      if (name === "all") {
+        unsupported ??=
+          "nHentai cannot exclude every language, so this search was not run there.";
+        continue;
+      }
+      out.push(`-language:${quote(name)}`);
       continue;
     }
     out.push(
-      ex.namespace ? `-${ex.namespace}:${quote(ex.value)}` : `-${ex.value}`
+      ex.namespace
+        ? `-${ex.namespace}:${quote(ex.value)}`
+        : /\s/.test(ex.value)
+          ? `-${quote(ex.value)}`
+          : `-${ex.value}`
     );
   }
   for (const phrase of q.phrases) out.push(quote(phrase));
