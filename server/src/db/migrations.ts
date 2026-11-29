@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { SQL } from "drizzle-orm";
+import { getTableName, SQL } from "drizzle-orm";
 import { getTableConfig, SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import * as schema from "./schema.js";
 import {
@@ -18,7 +18,6 @@ const tables = Object.values(schema).map((table) => getTableConfig(table));
 export function createSchemaTables(sqlite: Database.Database): void {
   for (const table of tables) {
     if (
-      table.foreignKeys.length ||
       table.checks.length ||
       table.primaryKeys.length ||
       table.uniqueConstraints.length
@@ -51,8 +50,22 @@ export function createSchemaTables(sqlite: Database.Database): void {
       }
       return parts.join(" ");
     });
+    const foreignKeys = table.foreignKeys.map((foreignKey) => {
+      const reference = foreignKey.reference();
+      const list = (cols: { name: string }[]) =>
+        cols.map((column) => quote(column.name)).join(", ");
+      const actions = [
+        foreignKey.onDelete && `ON DELETE ${foreignKey.onDelete.toUpperCase()}`,
+        foreignKey.onUpdate && `ON UPDATE ${foreignKey.onUpdate.toUpperCase()}`,
+      ].filter(Boolean);
+      return [
+        `FOREIGN KEY (${list(reference.columns)})`,
+        `REFERENCES ${quote(getTableName(reference.foreignTable))} (${list(reference.foreignColumns)})`,
+        ...actions,
+      ].join(" ");
+    });
     sqlite.exec(
-      `CREATE TABLE IF NOT EXISTS ${quote(table.name)} (${columns.join(", ")})`
+      `CREATE TABLE IF NOT EXISTS ${quote(table.name)} (${[...columns, ...foreignKeys].join(", ")})`
     );
   }
 }
@@ -321,6 +334,11 @@ export function migrateSchema(sqlite: Database.Database): void {
       // 21: saved Kavita series search metadata (library artists and tags).
       createSchemaTables(sqlite);
       createIndexes(sqlite, true);
+    },
+    () => {
+      // 22: download history thumbnails, removed with their download row by
+      // `ON DELETE CASCADE`. Existing downloads get none (no backfill).
+      createSchemaTables(sqlite);
     },
   ];
   for (const [index, migration] of migrations.entries()) {
