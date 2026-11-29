@@ -78,7 +78,14 @@ api.post("/doujin/search", async (c) => {
     );
   }
   try {
-    if (paged && provider.searchPage) {
+    // Every Doujin Provider pages its own results; a paged request never
+    // falls back to slicing one capped search.
+    if (paged) {
+      if (!provider.searchPage)
+        return c.json(
+          { error: `${provider.name} search does not support paging` },
+          400
+        );
       const page = await provider.searchPage(
         body.query,
         body.offset ?? 0,
@@ -87,15 +94,8 @@ api.post("/doujin/search", async (c) => {
       );
       return c.json({ ...page, items: page.items.map(publicCover) });
     }
-    // Request the full result set (both providers cap internally at ~1000).
+    // An unpaged request returns one capped list (providers cap internally).
     const results = await provider.search(body.query, 1000, sort);
-    if (paged)
-      return c.json({
-        items: results
-          .slice(body.offset ?? 0, (body.offset ?? 0) + (body.limit ?? 25))
-          .map(publicCover),
-        total: results.length,
-      });
     return c.json(results.map(publicCover));
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);

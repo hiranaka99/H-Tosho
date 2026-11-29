@@ -824,6 +824,104 @@ async function fetchListPage(
   return parseEhentaiListPage(response.body, url, compiled.language);
 }
 
+// ---------------- paged search ----------------
+
+/** One compiled search's walked list-page sequence: its filtered rows in
+ *  site order and the continuation link the walk resumes from. */
+interface PagedWalk {
+  expiresAt: number;
+  rows: DoujinSearchResult[];
+  /** Gallery ids already read, so a list that shifts between site pages
+   *  never repeats a row. */
+  seen: Set<string>;
+  /** The next list page to read; null once the walk reached the end. */
+  nextUrl: string | null;
+  /** The list page being read right now, shared by concurrent requests. */
+  loading: Promise<void> | null;
+}
+
+// Short-lived and bounded like Hitomi's paged-search cache: a few searches,
+// five minutes (the web's search cache), and a cap on retained rows.
+const PAGED_WALK_TTL_MS = 5 * 60_000;
+const PAGED_WALK_MAX_WALKS = 4;
+const PAGED_WALK_MAX_ROWS = 20_000;
+const pagedWalks = new Map<string, PagedWalk>();
+let pagedWalksAccount: string | null = null;
+
+/** The cached walk for this search, or a fresh one from the first list page.
+ *  An account or site change drops every cached walk. */
+function pagedWalk(
+  site: EhentaiSite,
+  revision: number,
+  compiled: CompiledSearch
+): PagedWalk {
+  const account = JSON.stringify([site, revision]);
+  if (pagedWalksAccount !== account) {
+    pagedWalks.clear();
+    pagedWalksAccount = account;
+  }
+  // The fingerprint covers the query text (bans included), language and sort.
+  const key = JSON.stringify([site, revision, compiled.fingerprint]);
+  const cached = pagedWalks.get(key);
+  pagedWalks.delete(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    pagedWalks.set(key, cached); // most recently used last
+    return cached;
+  }
+  for (const oldest of pagedWalks.keys()) {
+    if (pagedWalks.size < PAGED_WALK_MAX_WALKS) break;
+    pagedWalks.delete(oldest);
+  }
+  const walk: PagedWalk = {
+    expiresAt: Date.now() + PAGED_WALK_TTL_MS,
+    rows: [],
+    seen: new Set(),
+    nextUrl: buildListUrl(site, compiled).toString(),
+    loading: null,
+  };
+  pagedWalks.set(key, walk);
+  return walk;
+}
+
+/** Read the walk's next list page through the family pacing gate, applying
+ *  the language check and bans to its rows. A failed read leaves the walk
+ *  where it was, so the next request retries the same continuation. */
+async function readNextListPage(
+  walk: PagedWalk,
+  url: string,
+  site: EhentaiSite,
+  session: ResolvedSession["session"],
+  compiled: CompiledSearch
+): Promise<void> {
+  const page = await fetchListPage(site, url, session, compiled);
+  const fresh = page.galleries.filter((g) => !walk.seen.has(g.gid));
+  const rows = await buildSearchResults(
+    { galleries: fresh, nextUrl: page.nextUrl },
+    site,
+    fresh.length,
+    compiled.language
+  );
+  for (const g of fresh) walk.seen.add(g.gid);
+  walk.rows.push(...rows);
+  // Follow only the site's own link for this search; never invent a page.
+  walk.nextUrl =
+    page.galleries.length &&
+    page.nextUrl &&
+    page.nextUrl !== url &&
+    validateContinuationUrl(page.nextUrl, site, compiled)
+      ? page.nextUrl
+      : null;
+  // Bound retained rows, dropping the least recently used other walks.
+  let retained = 0;
+  for (const cached of pagedWalks.values()) retained += cached.rows.length;
+  for (const [key, cached] of pagedWalks) {
+    if (retained <= PAGED_WALK_MAX_ROWS) break;
+    if (cached === walk) continue;
+    pagedWalks.delete(key);
+    retained -= cached.rows.length;
+  }
+}
+
 // ---------------- getGallery: info page + lazy page refs ----------------
 
 interface ParsedGalleryInfo {
@@ -1207,6 +1305,40 @@ export const ehentaiProvider: DoujinProvider = {
             buffer: remaining,
           }),
       exhausted,
+    };
+  },
+
+  /**
+   * Offset paging over a cached walk of the site's list pages. A later offset
+   * follows continuation links in order. The total is exact once the walk
+   * reaches the last site page; until then it is a lower bound one past the
+   * loaded rows (as on nHentai artist listings), so a next page is offered.
+   * The site reports no usable count, so `exactTotal` is not honoured.
+   */
+  async searchPage(query, offset, limit, sort, opts) {
+    const { site, revision, session } = currentSession();
+    const signal = opts?.signal;
+    const direct = await directGalleryLookup(query, site, signal);
+    if (direct) return { items: offset ? [] : direct, total: direct.length };
+    const compiled = compileSearch(query, sort, undefined);
+    const walk = pagedWalk(site, revision, compiled);
+    const end = offset + limit;
+    while (walk.rows.length < end && walk.nextUrl !== null) {
+      signal?.throwIfAborted();
+      walk.loading ??= readNextListPage(
+        walk,
+        walk.nextUrl,
+        site,
+        session,
+        compiled
+      ).finally(() => {
+        walk.loading = null;
+      });
+      await walk.loading;
+    }
+    return {
+      items: walk.rows.slice(offset, end),
+      total: walk.nextUrl === null ? walk.rows.length : walk.rows.length + 1,
     };
   },
 
