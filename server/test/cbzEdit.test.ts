@@ -14,6 +14,7 @@ const { buildZip } = await import("../src/downloader/zip.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
 const { readComicInfo, setSeriesTitleInCbzFiles } =
   await import("../src/lib/cbz.js");
+const { comicInfoSeries } = await import("../src/lib/comicInfoRestore.js");
 const { runJob } = await import("../src/jobs/executor.js");
 const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
 // Poll Kavita's task queue every few milliseconds instead of every 5 s.
@@ -131,4 +132,121 @@ test("rewrites ComicInfo.Series in every CBZ while preserving chapter metadata",
     await setSeriesTitleInCbzFiles(files, "Live!: Soto de Koubi Shiyou!"),
     { changed: 0, verified: 2 }
   );
+});
+
+/** A CBZ with one page and, optionally, a ComicInfo.xml entry. */
+function archive(name: string, comicInfo?: string): string {
+  const file = path.join(dataDir, name);
+  fs.writeFileSync(
+    file,
+    buildZip([
+      { name: "001.jpg", data: Buffer.from("image") },
+      ...(comicInfo
+        ? [{ name: "ComicInfo.xml", data: Buffer.from(comicInfo) }]
+        : []),
+    ])
+  );
+  return file;
+}
+
+for (const [index, title] of ["Love & Peace", "A <3 B", "A > B"].entries()) {
+  test(`writes the series title "${title}" into an archive without ComicInfo.xml`, async () => {
+    const file = archive(`bare-${index}.cbz`);
+
+    assert.deepEqual(await setSeriesTitleInCbzFiles([file], title), {
+      changed: 1,
+      verified: 1,
+    });
+    const xml = await readComicInfo(file);
+    // Both readers agree on what was written: the lenient one and the strict one.
+    assert.equal(parseComicInfo(xml!).fields.Series, title);
+    assert.equal(comicInfoSeries(xml), title);
+    assert.deepEqual(await setSeriesTitleInCbzFiles([file], title), {
+      changed: 0,
+      verified: 1,
+    });
+  });
+}
+
+test("leaves an entity-escaped ComicInfo.Series alone when it already holds the title", async () => {
+  const original =
+    "<ComicInfo><Series>Tom &amp; Jerry</Series><Number>1</Number></ComicInfo>";
+  const file = archive("escaped.cbz", original);
+
+  assert.deepEqual(await setSeriesTitleInCbzFiles([file], "Tom & Jerry"), {
+    changed: 0,
+    verified: 1,
+  });
+  assert.equal(await readComicInfo(file), original);
+});
+
+test("a failed title rewrite removes the ComicInfo.xml it added to an archive that had none", async () => {
+  const bare = archive("rollback-bare.cbz");
+  const tagged = archive(
+    "rollback-tagged.cbz",
+    "<ComicInfo><Series>Old Name</Series></ComicInfo>"
+  );
+  // Readable central directory, unreadable page: the rewrite of this archive
+  // fails only after the two before it were already changed.
+  const corrupt = archive("rollback-corrupt.cbz");
+  const bytes = fs.readFileSync(corrupt);
+  bytes.writeUInt32LE(0, 0);
+  fs.writeFileSync(corrupt, bytes);
+
+  await assert.rejects(
+    setSeriesTitleInCbzFiles([bare, tagged, corrupt], "New Name"),
+    /Corrupt ZIP/
+  );
+  assert.equal(await readComicInfo(bare), null);
+  assert.equal(
+    await readComicInfo(tagged),
+    "<ComicInfo><Series>Old Name</Series></ComicInfo>"
+  );
+});
+
+test("a raw XML edit renames the Kavita series to the decoded ComicInfo.Series", async () => {
+  const file = archive(
+    "raw-edit.cbz",
+    "<ComicInfo><Series>Tom and Jerry</Series></ComicInfo>"
+  );
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    requests.push({ url, init });
+    if (url.endsWith("/api/Series/42")) {
+      return Response.json({
+        id: 42,
+        libraryId: 7,
+        name: "Tom and Jerry",
+        sortName: "Tom and Jerry",
+      });
+    }
+    return Response.json({ ok: true });
+  }) as typeof fetch;
+
+  const job: Job = {
+    id: 2,
+    type: "edit-comicinfo",
+    payload: {
+      path: file,
+      // What the editor's XML view sends: XMLSerializer escapes "&" in text.
+      xml: "<ComicInfo><Series>Tom &amp; Jerry</Series></ComicInfo>",
+      seriesId: 42,
+    },
+    status: "running",
+    progressCurrent: 0,
+    progressTotal: 0,
+    result: null,
+    errorMessage: null,
+    createdAt: "",
+    startedAt: "",
+    finishedAt: null,
+    dismissedAt: null,
+  };
+  await runJob(job, () => {});
+
+  const update = requests.find((request) =>
+    request.url.endsWith("/api/Series/update")
+  );
+  assert.equal(JSON.parse(String(update?.init?.body)).name, "Tom & Jerry");
 });

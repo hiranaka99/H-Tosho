@@ -140,12 +140,67 @@ export interface ComicInfoDoc {
   rawInner: Record<string, string>;
 }
 
-/** Decode a tag's inner content to display text (CDATA unwrapped). */
+const XML_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+/**
+ * Decode the references XML defines: the five named entities and numeric
+ * references to characters XML allows. Anything else stays as written, because
+ * this reader also serves archives tagged by other tools and must not throw.
+ */
+function decodeEntities(text: string): string {
+  return text.replace(
+    /&(#x[\da-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g,
+    (match, entity: string) => {
+      if (entity[0] !== "#") return XML_ENTITIES[entity];
+      const hex = entity[1] === "x";
+      const code = Number.parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
+      const allowed =
+        code === 0x9 ||
+        code === 0xa ||
+        code === 0xd ||
+        (code >= 0x20 && code <= 0xd7ff) ||
+        (code >= 0xe000 && code <= 0xfffd) ||
+        (code >= 0x10000 && code <= 0x10ffff);
+      return allowed ? String.fromCodePoint(code) : match;
+    }
+  );
+}
+
+/**
+ * Decode a tag's inner content to display text: CDATA sections are literal,
+ * text outside them has its entities decoded, and nested markup is dropped.
+ */
 function decodeValue(inner: string): string {
-  const t = inner.trim();
-  const m = /^<!\[CDATA\[([\s\S]*)\]\]>$/i.exec(t);
-  if (m) return m[1];
-  return t.replace(/<[^>]+>/g, "").trim();
+  const source = inner.trim();
+  let value = "";
+  let literal = true;
+  let position = 0;
+  while (position < source.length) {
+    const open = source.indexOf("<", position);
+    const text = source.slice(position, open < 0 ? source.length : open);
+    if (text) {
+      value += decodeEntities(text);
+      literal = false;
+    }
+    if (open < 0) break;
+    if (source.startsWith("<![CDATA[", open)) {
+      const close = source.indexOf("]]>", open + 9);
+      value += source.slice(open + 9, close < 0 ? source.length : close);
+      position = close < 0 ? source.length : close + 3;
+    } else {
+      const close = source.indexOf(">", open);
+      literal = false;
+      position = close < 0 ? source.length : close + 1;
+    }
+  }
+  // A value made only of CDATA is returned exactly as written.
+  return literal ? value : value.trim();
 }
 
 /**

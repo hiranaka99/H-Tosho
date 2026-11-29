@@ -89,3 +89,27 @@ test("generateComicInfoXml emits the new roles and they survive a round-trip", (
   assert.equal(doc.fields["SeriesGroup"], "Blue Archive");
   assert.ok(doc.order.indexOf("Characters") < doc.order.indexOf("Publisher"));
 });
+
+test("parseComicInfo decodes entity-escaped text and keeps CDATA literal", () => {
+  const { fields } = parseComicInfo(
+    [
+      "<ComicInfo>",
+      "<Series>Tom &amp; Jerry</Series>",
+      "<Title>A &lt;3 B &gt; C</Title>",
+      "<Writer>O&apos;Neil &quot;The Pen&quot; &#38; Co &#x65E5;&#26412;</Writer>",
+      "<Summary><![CDATA[literal &amp; <b>kept</b>]]></Summary>",
+      "<Tags><![CDATA[a]]]]><![CDATA[>b]]></Tags>",
+      "<Notes>&nbsp; &#0; &#xD800; &#99999999; AT&T</Notes>",
+      "</ComicInfo>",
+    ].join("\n")
+  );
+  assert.equal(fields.Series, "Tom & Jerry");
+  assert.equal(fields.Title, "A <3 B > C");
+  assert.equal(fields.Writer, `O'Neil "The Pen" & Co 日本`);
+  // CDATA is already literal text: nothing inside it is an entity or markup.
+  assert.equal(fields.Summary, "literal &amp; <b>kept</b>");
+  // "]]>" can only be written by splitting it across two CDATA sections.
+  assert.equal(fields.Tags, "a]]>b");
+  // Anything XML does not define stays as written rather than throwing.
+  assert.equal(fields.Notes, "&nbsp; &#0; &#xD800; &#99999999; AT&T");
+});
