@@ -15,6 +15,7 @@ import { getDb, schema } from "../../db/index.js";
 import { getDownloaderSettings } from "../../services/settings.js";
 import { downloadQueue } from "../../downloader/engine.js";
 import { getDoujinProvider } from "../../downloader/providers.js";
+import { getDownloadThumbnail } from "../../downloader/thumbnails.js";
 import { type DoujinSource } from "../../contracts/doujin.js";
 import { listCbzFilesAsync, readCoverImage } from "../../lib/cbz.js";
 import {
@@ -601,7 +602,8 @@ api.get("/downloads/:id", (c) => {
 });
 
 /**
- * Cover thumbnail for a completed download: the first image of its .cbz (or
+ * Cover thumbnail for a completed download: the provider cover saved at
+ * completion when there is one, otherwise the first image of its .cbz (or
  * output folder), read locally so history rows show covers without any
  * provider round-trip. Served same-origin, so the session cookie authenticates it.
  */
@@ -611,6 +613,18 @@ api.get("/downloads/:id/cover", async (c) => {
   const task = downloadQueue.get(id);
   if (!task || task.status !== "completed" || !task.outputPath)
     return c.json({ error: "No cover available" }, 404);
+  const thumbnail = getDownloadThumbnail(id);
+  if (thumbnail) {
+    const etag = coverTag(thumbnail.data);
+    if (ifNoneMatch(c.req.header("If-None-Match"), etag))
+      return coverNotModified(etag);
+    return new Response(thumbnail.data, {
+      headers: {
+        "Content-Type": thumbnail.contentType,
+        ...coverHeaders(etag),
+      },
+    });
+  }
   const outputPath = task.outputPath;
   let stat: fs.Stats;
   try {

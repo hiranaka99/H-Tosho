@@ -483,6 +483,19 @@ export const downloadQueue = sqliteTable(
   ]
 );
 
+/**
+ * Small cover thumbnail of a completed download, fetched from the Doujin
+ * Provider's own cover image after completion so download history never
+ * decodes a full-resolution first page. Removed with its download row.
+ */
+export const downloadThumbnails = sqliteTable("download_thumbnails", {
+  downloadId: integer("download_id")
+    .primaryKey()
+    .references(() => downloadQueue.id, { onDelete: "cascade" }),
+  contentType: text("content_type").notNull(),
+  data: blob("data", { mode: "buffer" }).notNull(),
+});
+
 export const watchedSearchFolders = sqliteTable("watched_search_folders", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),

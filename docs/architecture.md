@@ -297,6 +297,19 @@ behaviour is documented in the [README](../README.md) and the
   `errorCode`, `retryAt` and `phase` expose the precise lifecycle. `attempt` and
   `revision` order polling and SSE snapshots. Download origin is frozen at
   enqueue time.
+- Download thumbnails: once a task is marked completed, the engine fetches the
+  gallery's own cover (`coverUrl`, as search results show it) through
+  `fetchCover`, without awaiting it, so a thumbnail never delays or fails its
+  download or holds a download slot. `downloader/thumbnails.ts` bounds the
+  fetch with a 30 s timeout and stores only safe raster images up to 1 MB in
+  `download_thumbnails` (content type and bytes per download id). Rows have a
+  foreign key to `download_queue` with `ON DELETE CASCADE`, so every removal
+  path (remove from history, clear completed and the rest) drops them with
+  no extra code; schema bootstrap emits declared foreign keys for this. The
+  download cover endpoint (`GET /downloads/:id/cover`) serves the stored
+  thumbnail with an ETag of its bytes, and otherwise falls back to the
+  archive's or folder's first page, which covers older downloads (no
+  backfill) and failed fetches.
 - `services/galleryDuplicates.ts` compares galleries with owned downloads and
   local CBZ ComicInfo (title, artist, language, page count, source links and
   filename IDs). These are metadata matches, never image comparisons. Archive

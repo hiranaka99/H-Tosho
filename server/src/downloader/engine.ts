@@ -52,6 +52,7 @@ import { generateComicInfoXml } from "./comicinfo.js";
 import { buildZipFromFiles } from "./zip.js";
 import { galleryFilesystemName, sanitizeFilename } from "./util.js";
 import { getDoujinProvider } from "./providers.js";
+import { saveDownloadThumbnail } from "./thumbnails.js";
 import type { DoujinGallery } from "./types.js";
 import type { DoujinSource } from "../contracts/doujin.js";
 import {
@@ -1571,6 +1572,10 @@ export class DownloadQueue {
           // Only completed downloads are taste signals. Failed or cancelled work
           // must not permanently bias the recommendation profile.
           recordGalleryTags(row.source as DoujinSource, gallery);
+          // Fetched after completion and never awaited: a thumbnail must not
+          // delay or fail its download.
+          if (completedRow)
+            void saveDownloadThumbnail(row.id, gallery.coverUrl);
         };
         const old = row.outputPath ? archiveResource(row.outputPath) : null;
         const next = archiveResource(destination);
