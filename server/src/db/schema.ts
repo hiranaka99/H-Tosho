@@ -392,6 +392,8 @@ export const jobs = sqliteTable(
       .default(sql`(current_timestamp)`),
     startedAt: text("started_at"),
     finishedAt: text("finished_at"),
+    /** UTC ISO-8601 time the user dismissed a failed or warning task from Needs attention. */
+    dismissedAt: text("dismissed_at"),
   },
   (table) => [
     index("idx_jobs_status").on(table.status),

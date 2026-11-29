@@ -1,11 +1,17 @@
 import * as React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
   Activity,
   AlertTriangle,
   ArrowDown,
   Ban,
+  Check,
   CheckCheck,
   CheckCircle2,
   Circle,
@@ -21,6 +27,7 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  Undo2,
   X,
   XCircle,
   type LucideIcon,
@@ -52,7 +59,12 @@ import {
   DialogTitle,
 } from "../components/dialog";
 import { cn, timeAgo, toIsoUtc, jobLabel } from "../lib/utils";
-import { isActive, hasWarnings, needsAttention } from "../lib/jobStatus";
+import { isActive } from "../lib/jobStatus";
+import {
+  hasWarnings,
+  isAttentionEligible,
+  needsAttention,
+} from "../../../server/src/contracts/jobAttention";
 import {
   describeKeptProtected,
   isProtectedField,
@@ -61,6 +73,7 @@ import { useMediaQuery } from "../lib/useMediaQuery";
 import { useNow } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
 import { toast } from "../lib/toast";
+import { optimisticJobMutation, patchJobCaches } from "../lib/jobsQuery";
 
 type JobFilter = "active" | "failed" | "done" | "all";
 type JobDetails = { job: Job; logs: JobLog[] };
@@ -825,6 +838,88 @@ interface RetryControl {
   disabled: boolean;
 }
 
+interface DismissControl {
+  onDismiss: () => void;
+  pending: boolean;
+}
+
+interface RestoreControl {
+  onRestore: () => void;
+  pending: boolean;
+}
+
+/**
+ * Acknowledge a task that needs attention; it stays in history under Finished
+ * and All. A dismissed task says when, and can be restored to Needs attention.
+ */
+function AttentionActions({
+  job,
+  dismiss,
+  restore,
+}: {
+  job: Job;
+  dismiss: DismissControl;
+  restore: RestoreControl;
+}) {
+  if (job.dismissedAt && isAttentionEligible(job))
+    return (
+      <>
+        <p className="text-xs text-muted">
+          Dismissed{" "}
+          <time dateTime={toIsoUtc(job.dismissedAt)}>
+            {timestamp(job.dismissedAt)}
+          </time>
+        </p>
+        <Button
+          className={controlClass}
+          size="sm"
+          variant="outline"
+          disabled={restore.pending}
+          onClick={restore.onRestore}
+        >
+          {restore.pending ? <Spinner /> : <Undo2 className="h-4 w-4" />}
+          Restore to Needs attention
+        </Button>
+      </>
+    );
+  if (!needsAttention(job)) return null;
+  return (
+    <DismissButton
+      variant="outline"
+      pending={dismiss.pending}
+      onClick={dismiss.onDismiss}
+    />
+  );
+}
+
+/** Acknowledge one task that needs attention. */
+function DismissButton({
+  variant,
+  pending,
+  onClick,
+  label,
+}: {
+  variant: "outline" | "ghost";
+  pending: boolean;
+  onClick: () => void;
+  /** Accessible name when the visible "Dismiss" alone is ambiguous, as in a list row. */
+  label?: string;
+}) {
+  return (
+    <Button
+      className={controlClass}
+      size="sm"
+      variant={variant}
+      aria-label={label}
+      disabled={pending}
+      onClick={onClick}
+    >
+      {pending ? <Spinner /> : <Check className="h-4 w-4" />}
+      Dismiss
+    </Button>
+  );
+}
+
 /** What happened, what to do next, then (collapsed) the raw error. */
 function FailureCard({ job, retry }: { job: Job; retry?: RetryControl }) {
   const guidance = failureGuidance(job);
@@ -1260,9 +1355,98 @@ function PanelDescription({
 interface JobRowActions {
   open: (id: number) => void;
   retry: (id: number) => void;
+  dismiss: (id: number) => void;
   requestStop: (id: number) => void;
   keep: () => void;
   stop: (id: number) => void;
+}
+
+/** Selection wins; otherwise only an undismissed failure keeps the danger tint. */
+function rowTint(job: Job, selected: boolean): string {
+  if (selected) return "bg-primary/10 ring-1 ring-inset ring-primary/50";
+  return job.status === "failed" && needsAttention(job)
+    ? "bg-danger/5 hover:bg-danger/10"
+    : "hover:bg-surface-2/50";
+}
+
+/** Undismissed counts over Needs attention, with the bulk actions for them. */
+function AttentionBanner({
+  failedCount,
+  warningCount,
+  dismissAll,
+  clearDisabled,
+  onClearFailed,
+}: {
+  failedCount: number;
+  warningCount: number;
+  dismissAll: { pending: boolean; onDismissAll: () => void };
+  clearDisabled: boolean;
+  onClearFailed: () => void;
+}) {
+  const summary = [
+    failedCount > 0 && `${failedCount} failed`,
+    warningCount > 0 && `${warningCount} with warnings`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-2 border-y border-border px-3 py-1.5 text-sm sm:px-4",
+        failedCount > 0 ? "bg-danger/5" : "bg-warning/5"
+      )}
+    >
+      <span>{summary}</span>
+      <div className="flex flex-wrap items-center gap-1">
+        <Button
+          variant="ghost"
+          size="sm"
+          className={controlClass}
+          disabled={dismissAll.pending}
+          onClick={dismissAll.onDismissAll}
+        >
+          {dismissAll.pending ? (
+            <Spinner />
+          ) : (
+            <CheckCheck className="h-4 w-4" />
+          )}
+          Dismiss all
+        </Button>
+        {failedCount > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className={controlClass}
+            disabled={clearDisabled}
+            onClick={onClearFailed}
+          >
+            <Trash2 className="h-4 w-4" /> Clear failed
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** One-click Dismiss on a row, without opening its details. */
+function RowDismiss({
+  job,
+  pending,
+  onDismiss,
+}: {
+  job: Job;
+  pending: boolean;
+  onDismiss: (id: number) => void;
+}) {
+  if (!needsAttention(job)) return null;
+  return (
+    <DismissButton
+      variant="ghost"
+      label={`Dismiss task #${job.id}: ${jobTarget(job)}`}
+      pending={pending}
+      onClick={() => onDismiss(job.id)}
+    />
+  );
 }
 
 /** One task in the list. Memoized: a poll re-renders only the rows whose job (or row state) changed. */
@@ -1273,6 +1457,7 @@ const JobListRow = React.memo(function JobListRow({
   stopPending,
   retryPending,
   retryDisabled,
+  dismissPending,
   actions,
 }: {
   job: Job;
@@ -1281,6 +1466,7 @@ const JobListRow = React.memo(function JobListRow({
   stopPending: boolean;
   retryPending: boolean;
   retryDisabled: boolean;
+  dismissPending: boolean;
   actions: JobRowActions;
 }) {
   const summary = jobSummary(job);
@@ -1290,11 +1476,7 @@ const JobListRow = React.memo(function JobListRow({
       className={cn(
         "cv-row grid min-w-0 cursor-pointer grid-cols-[2rem_minmax(0,1fr)] gap-x-3 gap-y-2 px-3 py-3 transition-colors duration-150 sm:grid-cols-[2.5rem_minmax(0,1fr)_auto] sm:gap-y-0 sm:px-4",
         confirmingStop ? "sm:items-start" : "sm:items-center",
-        selected
-          ? "bg-primary/10 ring-1 ring-inset ring-primary/50"
-          : job.status === "failed"
-            ? "bg-danger/5 hover:bg-danger/10"
-            : "hover:bg-surface-2/50"
+        rowTint(job, selected)
       )}
       onClick={(event) => {
         if (
@@ -1380,6 +1562,11 @@ const JobListRow = React.memo(function JobListRow({
             {retryPending ? "Retrying…" : "Retry"}
           </Button>
         )}
+        <RowDismiss
+          job={job}
+          pending={dismissPending}
+          onDismiss={actions.dismiss}
+        />
         {isActive(job) && !confirmingStop && (
           <Button
             className={cn(controlClass, "hover:bg-danger/10 hover:text-danger")}
@@ -1398,6 +1585,18 @@ const JobListRow = React.memo(function JobListRow({
 
 function buildJobHaystack(job: Job): string {
   return `${job.id} ${jobLabel(job.type, job.payload)} ${job.type} ${jobTarget(job)} ${job.context?.series.map((series) => series.name).join(" ") ?? ""} ${job.context?.libraryName ?? ""} ${JOB_PURPOSE[job.type] ?? ""} ${jobOutcome(job)} ${job.errorMessage ?? ""} ${readableValue(job.result)}`;
+}
+
+const DISMISS_KEY = ["jobs", "dismiss"];
+const RESTORE_KEY = ["jobs", "restore"];
+
+/** Ids of the tasks with a request still in flight for this per-task mutation. */
+function usePendingJobIds(mutationKey: readonly unknown[]): Set<number> {
+  const variables = useMutationState({
+    filters: { mutationKey, status: "pending" },
+    select: (mutation) => mutation.state.variables,
+  });
+  return new Set(variables.filter((id) => typeof id === "number"));
 }
 
 export function Jobs() {
@@ -1536,6 +1735,59 @@ export function Jobs() {
         description: error.message,
       }),
   });
+  const dismissMutation = useMutation(
+    optimisticJobMutation(qc, {
+      mutationKey: DISMISS_KEY,
+      mutationFn: api.dismissJob,
+      targets: (id) => [id],
+      patch: () => ({ dismissedAt: new Date().toISOString() }),
+      onSuccess: (result, id) => {
+        patchJobCaches(qc, [id], { dismissedAt: result.dismissedAt });
+        toast({ tone: "success", title: `Task #${id} dismissed` });
+      },
+      errorTitle: "Could not dismiss task",
+    })
+  );
+  /** The Dismiss control disappears with the dismissal, so focus moves on first instead of falling to the page. */
+  const dismissTask = (id: number, moveFocus: () => void) => {
+    moveFocus();
+    dismissMutation.mutate(id);
+  };
+  const dismissAllMutation = useMutation(
+    optimisticJobMutation(qc, {
+      mutationKey: ["jobs", "dismiss-all"],
+      mutationFn: api.dismissAllJobs,
+      targets: (_variables: void, jobs) =>
+        jobs.filter(needsAttention).map((job) => job.id),
+      patch: () => ({ dismissedAt: new Date().toISOString() }),
+      onSuccess: (result) =>
+        toast({
+          tone: "success",
+          title:
+            result.dismissed === 1
+              ? "1 task dismissed"
+              : `${result.dismissed} tasks dismissed`,
+        }),
+      errorTitle: "Could not dismiss tasks",
+    })
+  );
+  const restoreMutation = useMutation(
+    optimisticJobMutation(qc, {
+      mutationKey: RESTORE_KEY,
+      mutationFn: api.undismissJob,
+      targets: (id) => [id],
+      patch: () => ({ dismissedAt: null }),
+      onSuccess: (_result, id) =>
+        toast({
+          tone: "success",
+          title: `Task #${id} restored to Needs attention`,
+        }),
+      errorTitle: "Could not restore task",
+    })
+  );
+  // Several tasks can be dismissed or restored at once; each control tracks its own request.
+  const pendingDismissIds = usePendingJobIds(DISMISS_KEY);
+  const pendingRestoreIds = usePendingJobIds(RESTORE_KEY);
   const clearMutation = useMutation({
     mutationFn: (target: number | "all") =>
       target === "all" ? api.clearFailedJobs() : api.removeFailedJob(target),
@@ -1644,9 +1896,11 @@ export function Jobs() {
     let failedOnly = 0;
     for (const job of jobs) {
       if (isActive(job)) activeCount++;
-      else if (needsAttention(job)) attentionCount++;
-      else doneCount++;
-      if (job.status === "failed") failedOnly++;
+      else if (needsAttention(job)) {
+        attentionCount++;
+        // Dismissed failures are not counted, so the warning share never goes negative.
+        if (job.status === "failed") failedOnly++;
+      } else doneCount++;
     }
     return {
       statusCounts: {
@@ -1685,15 +1939,27 @@ export function Jobs() {
       />
     );
   // Rows are memoized, so their callbacks must be stable; they read the latest render through a ref.
+  const dismissFromRow = (id: number) => {
+    const ids = visibleJobs.map((job) => job.id);
+    const neighbour = ids[ids.indexOf(id) + 1] ?? ids[ids.indexOf(id) - 1];
+    dismissTask(id, () =>
+      (
+        document.getElementById(`task-open-${id}`) ??
+        document.getElementById(`task-open-${neighbour}`)
+      )?.focus()
+    );
+  };
   const latestRowHandlers = React.useRef({
     openJob,
     retry: (id: number) => retryMutation.mutate(id),
+    dismiss: dismissFromRow,
     stop: (id: number) => cancelMutation.mutate(id),
   });
   React.useLayoutEffect(() => {
     latestRowHandlers.current = {
       openJob,
       retry: (id: number) => retryMutation.mutate(id),
+      dismiss: dismissFromRow,
       stop: (id: number) => cancelMutation.mutate(id),
     };
   });
@@ -1701,6 +1967,7 @@ export function Jobs() {
     () => ({
       open: (id) => latestRowHandlers.current.openJob(id),
       retry: (id) => latestRowHandlers.current.retry(id),
+      dismiss: (id) => latestRowHandlers.current.dismiss(id),
       requestStop: (id) => setStopConfirmId(id),
       keep: () => setStopConfirmId(null),
       stop: (id) => latestRowHandlers.current.stop(id),
@@ -1748,8 +2015,26 @@ export function Jobs() {
               {selectedId}
             </PanelDescription>
             {job && (
-              <div className="mt-3">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 <JobStatus job={job} />
+                <AttentionActions
+                  job={job}
+                  dismiss={{
+                    onDismiss: () =>
+                      dismissTask(job.id, () =>
+                        titleRef.current?.focus({ preventScroll: true })
+                      ),
+                    pending: pendingDismissIds.has(job.id),
+                  }}
+                  restore={{
+                    // The Restore control is replaced by Dismiss, so keep focus on the task.
+                    onRestore: () => {
+                      titleRef.current?.focus({ preventScroll: true });
+                      restoreMutation.mutate(job.id);
+                    },
+                    pending: pendingRestoreIds.has(job.id),
+                  }}
+                />
               </div>
             )}
           </div>
@@ -2042,22 +2327,21 @@ export function Jobs() {
               {visibleJobs.length} of {statusCounts[filter]} tasks
             </p>
           )}
-          {filter === "failed" && failedCount > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-y border-border bg-danger/5 px-3 py-1.5 text-sm sm:px-4">
-              <span>
-                {failedCount} failed
-                {warningCount > 0 ? ` · ${warningCount} with warnings` : ""}
-              </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                className={controlClass}
-                disabled={clearMutation.isPending || retryMutation.isPending}
-                onClick={() => setClearTarget("all")}
-              >
-                <Trash2 className="h-4 w-4" /> Clear {failedCount} failed
-              </Button>
-            </div>
+          {filter === "failed" && statusCounts.failed > 0 && (
+            <AttentionBanner
+              failedCount={failedCount}
+              warningCount={warningCount}
+              dismissAll={{
+                pending: dismissAllMutation.isPending,
+                // The banner goes with the dismissal, so focus lands on its tab first.
+                onDismissAll: () => {
+                  document.getElementById("jobs-panel-tab-failed")?.focus();
+                  dismissAllMutation.mutate();
+                },
+              }}
+              clearDisabled={clearMutation.isPending || retryMutation.isPending}
+              onClearFailed={() => setClearTarget("all")}
+            />
           )}
           <CardContent
             id="jobs-panel"
@@ -2156,6 +2440,7 @@ export function Jobs() {
                   retryDisabled={
                     retryMutation.isPending || clearMutation.isPending
                   }
+                  dismissPending={pendingDismissIds.has(job.id)}
                   actions={rowActions}
                 />
               ))
@@ -2197,7 +2482,7 @@ export function Jobs() {
         }
         description={
           clearTarget === "all"
-            ? "Permanently remove all failed tasks and their logs, including those outside the current filters or loaded history. Active, completed, and cancelled tasks are kept. This cannot be undone."
+            ? "Permanently remove all failed tasks and their logs, including dismissed ones and those outside the current filters or loaded history. Active, completed, and cancelled tasks are kept. This cannot be undone."
             : "Permanently remove this failed task and its logs from history. This does not change your library or files and cannot be undone."
         }
         confirmLabel={

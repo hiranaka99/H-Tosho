@@ -6,10 +6,14 @@ import {
   prepareDuplicateCheck,
   findDuplicateReports,
 } from "../../services/galleryDuplicates.js";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { desc } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
-import { jobQueue, type JobPayload } from "../../jobs/queue.js";
+import {
+  jobQueue,
+  type AttentionRefusal,
+  type JobPayload,
+} from "../../jobs/queue.js";
 
 import { resolveJobContext, errMsg, intParam } from "./helpers.js";
 export const api = new Hono();
@@ -79,6 +83,9 @@ api.post("/jobs", async (c) => {
 
 api.get("/jobs", (c) => c.json(jobQueue.list(100)));
 
+// Registered before the /jobs/:id routes so "dismiss" is never read as an id.
+api.post("/jobs/dismiss", (c) => c.json({ dismissed: jobQueue.dismissAll() }));
+
 api.delete("/jobs/failed", (c) => c.json({ removed: jobQueue.clearFailed() }));
 
 api.delete("/jobs/:id", (c) => {
@@ -105,6 +112,41 @@ api.post("/jobs/:id/cancel", (c) => {
   if (!jobQueue.cancel(id)) return c.json({ error: "Job is not active" }, 409);
   return c.json({ ok: true });
 });
+
+/**
+ * Dismiss a task from, or restore it to, Needs attention: 404 for an unknown
+ * task, 409 for one that is not failed or completed with warnings.
+ */
+function attentionChange(
+  change: (id: number) => { ok: true } | AttentionRefusal,
+  ineligibleError: string
+) {
+  return (c: Context) => {
+    const id = intParam(c.req.param("id"));
+    if (id === null || id <= 0) return c.json({ error: "Invalid job id" }, 400);
+    const result = change(id);
+    if (result.ok) return c.json(result);
+    return result.reason === "missing"
+      ? c.json({ error: "Job not found" }, 404)
+      : c.json({ error: ineligibleError }, 409);
+  };
+}
+
+api.post(
+  "/jobs/:id/dismiss",
+  attentionChange(
+    (id) => jobQueue.dismiss(id),
+    "Only failed tasks or tasks that completed with warnings can be dismissed"
+  )
+);
+
+api.delete(
+  "/jobs/:id/dismiss",
+  attentionChange(
+    (id) => jobQueue.undismiss(id),
+    "Only failed tasks or tasks that completed with warnings can be restored to Needs attention"
+  )
+);
 
 api.post("/jobs/:id/retry", (c) => {
   const id = intParam(c.req.param("id"));

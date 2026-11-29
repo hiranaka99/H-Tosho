@@ -50,6 +50,7 @@ function makeJob(id: number, payload: Record<string, unknown>): Job {
     createdAt: new Date().toISOString(),
     startedAt: null,
     finishedAt: null,
+    dismissedAt: null,
   };
 }
 

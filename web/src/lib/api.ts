@@ -1,4 +1,8 @@
-import type { JobType, JobPayloads } from "../../../server/src/contracts/jobs";
+import type {
+  JobType,
+  JobPayloads,
+  JobStatus,
+} from "../../../server/src/contracts/jobs";
 import type {
   ArtistProviderId,
   ArtistSearchPage,
@@ -197,7 +201,7 @@ export interface Job {
     libraryId?: number;
     libraryName?: string;
   };
-  status: string;
+  status: JobStatus;
   progressCurrent: number;
   progressTotal: number;
   /** Arbitrary JSON summary stored by the job executor (often an object). */
@@ -206,6 +210,8 @@ export interface Job {
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;
+  /** When the user dismissed this task from Needs attention (UTC ISO-8601). */
+  dismissedAt: string | null;
   recovery?: {
     explanation: string;
     actions: { label: string; href: string }[];
@@ -979,6 +985,15 @@ export const api = {
     request<{ ok: boolean; id: number }>(`/jobs/${id}/retry`, {
       method: "POST",
     }),
+  dismissJob: (id: number) =>
+    request<{ ok: boolean; dismissedAt: string }>(`/jobs/${id}/dismiss`, {
+      method: "POST",
+    }),
+  dismissAllJobs: () =>
+    request<{ dismissed: number }>("/jobs/dismiss", { method: "POST" }),
+  /** Restore a dismissed task to Needs attention. */
+  undismissJob: (id: number) =>
+    request<{ ok: boolean }>(`/jobs/${id}/dismiss`, { method: "DELETE" }),
   removeFailedJob: (id: number) =>
     request<{ removed: number }>(`/jobs/${id}`, { method: "DELETE" }),
   clearFailedJobs: () =>

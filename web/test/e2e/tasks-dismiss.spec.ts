@@ -1,0 +1,357 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
+const taskPanel = (page: Page) =>
+  page
+    .getByRole("dialog")
+    .or(page.getByRole("complementary", { name: "Task details" }));
+const tasksList = (page: Page) => page.locator("#jobs-panel");
+const openTask = (page: Page, id: number, target: string) =>
+  page.getByRole("button", {
+    name: `View details for task #${id}: ${target}`,
+    exact: true,
+  });
+const row = (page: Page, id: number) =>
+  tasksList(page)
+    .locator("article")
+    .filter({
+      has: page.locator(`[data-task-open="${id}"]`),
+    });
+// The sidebar sits in the navigation drawer on narrow screens; read it in place.
+const sidebarAttention = (page: Page) =>
+  page.locator('nav[aria-label="Activity shortcuts"] button', {
+    hasText: "Needs attention",
+  });
+const listedIds = async (page: Page) =>
+  (
+    await tasksList(page)
+      .locator("[data-task-open]")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getAttribute("data-task-open"))
+      )
+  ).map(Number);
+
+const anthology = "Summer anthology";
+const base = {
+  payload: {},
+  progressCurrent: 1,
+  progressTotal: 1,
+  createdAt: "2026-11-28T08:00:00Z",
+  startedAt: "2026-11-28T08:00:00Z",
+  finishedAt: "2026-11-28T08:05:00Z",
+  dismissedAt: null as string | null,
+};
+const fixture = () => [
+  {
+    ...base,
+    id: 305,
+    type: "scan-new",
+    status: "completed",
+    result: { processed: 4, failed: 0 },
+    errorMessage: null,
+    context: { series: [], libraryId: 7, libraryName: "Doujinshi" },
+  },
+  {
+    ...base,
+    id: 303,
+    type: "scan-new",
+    status: "failed",
+    result: null,
+    errorMessage: "Kavita did not answer the library scan",
+    context: { series: [], libraryId: 8, libraryName: "Magazines" },
+  },
+  {
+    ...base,
+    id: 302,
+    type: "match-series",
+    payload: { seriesId: 12 },
+    status: "failed",
+    result: null,
+    errorMessage: "Provider search timed out",
+    context: { series: [{ id: 12, name: "Evening collection" }] },
+  },
+  {
+    ...base,
+    id: 301,
+    type: "apply-series",
+    payload: { seriesId: 11, providerId: "anilist", providerSeriesId: "1" },
+    status: "completed",
+    result: {
+      processed: 1,
+      matched: 1,
+      failed: 0,
+      warnings: ["Chapter 3 archive could not be opened"],
+    },
+    errorMessage: null,
+    context: { series: [{ id: 11, name: anthology }] },
+  },
+];
+
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/recommendations", (route) =>
+    route.fulfill({
+      json: {
+        date: "2026-11-28",
+        generatedAt: "2026-11-28T00:00:00Z",
+        mode: "popular",
+        profile: { artists: [], tags: [], series: [], language: null },
+        items: [],
+        repeatedCount: 0,
+        degradedReason: null,
+        ownedKeys: [],
+        dismissedKeys: [],
+      },
+    })
+  );
+  await page.goto("/");
+  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
+  await page
+    .getByLabel("Password", { exact: true })
+    .fill("upgrade-test-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Home", exact: true })
+  ).toBeVisible();
+});
+
+/** A stateful stand-in for the jobs API: dismissals persist across reloads. */
+async function serveTasks(page: Page) {
+  const jobs = fixture();
+  const dismissed: number[] = [];
+  await page.route("**/api/jobs", (route) => route.fulfill({ json: jobs }));
+  await page.route("**/api/jobs/*", (route) => {
+    const id = Number(new URL(route.request().url()).pathname.split("/").pop());
+    const job = jobs.find((entry) => entry.id === id);
+    if (!job) return route.fulfill({ status: 404, json: {} });
+    return route.fulfill({
+      json: {
+        job,
+        logs: [
+          {
+            id: id * 10,
+            jobId: id,
+            level: "info",
+            message: `Starting task #${id}`,
+            createdAt: "2026-11-28T08:00:00Z",
+          },
+          {
+            id: id * 10 + 1,
+            level: job.status === "failed" ? "error" : "warn",
+            jobId: id,
+            message:
+              job.errorMessage ?? "Chapter 3 archive could not be opened",
+            createdAt: "2026-11-28T08:05:00Z",
+          },
+        ],
+      },
+    });
+  });
+  await page.route("**/api/jobs/*/dismiss", (route) => {
+    const id = Number(new URL(route.request().url()).pathname.split("/")[3]);
+    const job = jobs.find((entry) => entry.id === id)!;
+    if (route.request().method() === "DELETE") {
+      job.dismissedAt = null;
+      return route.fulfill({ json: { ok: true } });
+    }
+    expect(route.request().method()).toBe("POST");
+    job.dismissedAt ??= `2026-11-29T10:00:0${dismissed.length}.000Z`;
+    dismissed.push(id);
+    return route.fulfill({
+      json: { ok: true, dismissedAt: job.dismissedAt },
+    });
+  });
+  return dismissed;
+}
+
+test("dismissed tasks leave Needs attention and the sidebar but keep their history", async ({
+  page,
+}) => {
+  const dismissed = await serveTasks(page);
+  await page.goto("/jobs");
+  const attentionTab = page.getByRole("tab", { name: /^Needs attention/ });
+  await expect(attentionTab).toHaveAttribute("aria-selected", "true");
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 3");
+  await expect(
+    page.getByText("2 failed · 1 with warnings", { exact: true })
+  ).toBeVisible();
+
+  // A failed task, straight from its row without opening details.
+  await row(page, 302)
+    .getByRole("button", {
+      name: "Dismiss task #302: Evening collection",
+      exact: true,
+    })
+    .click();
+  await expect(row(page, 302)).toHaveCount(0);
+  await expect(taskPanel(page)).toHaveCount(0);
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 2");
+  await expect(
+    page.getByText("1 failed · 1 with warnings", { exact: true })
+  ).toBeVisible();
+  expect(dismissed).toEqual([302]);
+
+  // A warning task, from inside its details: the panel stays on that task.
+  await openTask(page, 301, anthology).click();
+  const panel = taskPanel(page);
+  await expect(panel.getByText("Completed with warnings")).toBeVisible();
+  await panel.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 1");
+  await expect(panel.getByText(anthology).first()).toBeVisible();
+  await expect(panel.getByText("Completed with warnings")).toBeVisible();
+  await expect(
+    panel.getByRole("button", { name: "Dismiss", exact: true })
+  ).toHaveCount(0);
+  await expect(page).toHaveURL(/job=301/);
+  expect(dismissed).toEqual([302, 301]);
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(row(page, 301)).toHaveCount(0);
+
+  await row(page, 303)
+    .getByRole("button", { name: "Dismiss task #303: Magazines", exact: true })
+    .click();
+  await expect(page.getByText("All clear", { exact: true })).toBeVisible();
+  await expect(sidebarAttention(page)).toHaveCount(0);
+
+  // Finished keeps the original outcome, error and logs.
+  await page.getByRole("tab", { name: /^Finished/ }).click();
+  await expect(
+    row(page, 301).getByText("Completed with warnings")
+  ).toBeVisible();
+  await expect(
+    row(page, 302).getByText("Failed", { exact: true })
+  ).toBeVisible();
+  await expect(
+    row(page, 303).getByText("Failed", { exact: true })
+  ).toBeVisible();
+  await openTask(page, 302, "Evening collection").click();
+  await expect(
+    panel.getByText("Provider search timed out").first()
+  ).toBeVisible();
+  await expect(panel.getByText("Logs (2)")).toBeVisible();
+  await expect(
+    panel.getByText("Starting task #302", { exact: true })
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("button", { name: "Remove from history" })
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // All sorts dismissed tasks chronologically instead of pinning them first.
+  await page.getByRole("tab", { name: /^All/ }).click();
+  await expect.poll(() => listedIds(page)).toEqual([305, 303, 302, 301]);
+
+  // Opening Tasks again no longer lands on an empty Needs attention tab.
+  await page.goto("/jobs");
+  await expect(page.getByRole("tab", { name: /^All/ })).toHaveAttribute(
+    "aria-selected",
+    "true"
+  );
+});
+
+test("a dismissed task shows when it was dismissed and can be restored to Needs attention", async ({
+  page,
+}, testInfo) => {
+  await serveTasks(page);
+  await page.goto("/jobs");
+  for (const [id, target] of [
+    [301, anthology],
+    [302, "Evening collection"],
+  ] as const)
+    await row(page, id)
+      .getByRole("button", { name: `Dismiss task #${id}: ${target}` })
+      .click();
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 1");
+
+  // Finished: the warning task keeps its outcome and says when it was dismissed.
+  await page.getByRole("tab", { name: /^Finished/ }).click();
+  await openTask(page, 301, anthology).click();
+  const panel = taskPanel(page);
+  await expect(panel.getByText("Completed with warnings")).toBeVisible();
+  await expect(panel.getByText("Logs (2)")).toBeVisible();
+  const indicator = panel.getByText(/^Dismissed /);
+  await expect(indicator).toBeVisible();
+  await expect(indicator.locator("time")).toHaveAttribute(
+    "datetime",
+    "2026-11-29T10:00:00.000Z"
+  );
+  await expect(
+    panel.getByRole("button", { name: "Dismiss", exact: true })
+  ).toHaveCount(0);
+  const restore = panel.getByRole("button", {
+    name: "Restore to Needs attention",
+    exact: true,
+  });
+  if (testInfo.project.name === "mobile")
+    expect((await restore.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await restore.click();
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 2");
+  await expect(indicator).toHaveCount(0);
+  await expect(
+    panel.getByRole("button", { name: "Dismiss", exact: true })
+  ).toBeVisible();
+  await expect(panel.getByText("Completed with warnings")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(row(page, 301)).toHaveCount(0);
+
+  // All: the failed task keeps Retry and Remove from history; restore by keyboard.
+  await page.getByRole("tab", { name: /^All/ }).click();
+  await expect.poll(() => listedIds(page)).toEqual([303, 301, 305, 302]);
+  await openTask(page, 302, "Evening collection").click();
+  await expect(panel.getByText(/^Dismissed /)).toBeVisible();
+  await expect(
+    panel.getByText("Provider search timed out").first()
+  ).toBeVisible();
+  await expect(panel.getByText("Logs (2)")).toBeVisible();
+  await expect(
+    panel.getByRole("button", { name: "Remove from history" })
+  ).toBeVisible();
+  await panel
+    .getByRole("button", { name: "Restore to Needs attention", exact: true })
+    .focus();
+  await page.keyboard.press("Enter");
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 3");
+  await expect(panel.getByText(/^Dismissed /)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: /^All/ }).hover();
+  await expect.poll(() => listedIds(page)).toEqual([303, 302, 301, 305]);
+
+  // Restoring persists: Tasks lands on Needs attention with all three again.
+  await page.goto("/jobs");
+  await expect(
+    page.getByRole("tab", { name: /^Needs attention/ })
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 3");
+  await expect.poll(() => listedIds(page)).toEqual([303, 302, 301]);
+});
+
+test("attention tasks sort first under All until dismissed, and offer Dismiss on their rows there", async ({
+  page,
+}, testInfo) => {
+  await serveTasks(page);
+  await page.goto("/jobs?filter=all");
+  await expect.poll(() => listedIds(page)).toEqual([303, 302, 301, 305]);
+  await expect(
+    row(page, 305).getByRole("button", { name: /^Dismiss/ })
+  ).toHaveCount(0);
+  const dismiss = row(page, 301).getByRole("button", {
+    name: `Dismiss task #301: ${anthology}`,
+    exact: true,
+  });
+  if (testInfo.project.name === "mobile")
+    expect((await dismiss.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // Keyboard users keep their place on the task once its Dismiss control is gone.
+  await dismiss.focus();
+  await page.keyboard.press("Enter");
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 2");
+  await expect(openTask(page, 301, anthology)).toBeFocused();
+  await page.getByRole("tab", { name: /^All/ }).hover();
+  await expect.poll(() => listedIds(page)).toEqual([303, 302, 305, 301]);
+  await expect(
+    row(page, 301).getByRole("button", { name: /^Dismiss/ })
+  ).toHaveCount(0);
+  await expect(
+    row(page, 301).getByText("Completed with warnings")
+  ).toBeVisible();
+});

@@ -49,6 +49,7 @@ function makeJob(seriesId: number): Job {
     createdAt: "",
     startedAt: "",
     finishedAt: null,
+    dismissedAt: null,
   };
 }
 

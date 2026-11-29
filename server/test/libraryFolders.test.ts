@@ -220,6 +220,7 @@ test("locates and renames mapped Manga archives without changing an identically 
     createdAt: new Date().toISOString(),
     startedAt: null,
     finishedAt: null,
+    dismissedAt: null,
   };
   const result = await runJob(job, () => {});
   assert.equal(result.processed, 1);
