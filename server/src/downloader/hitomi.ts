@@ -947,6 +947,9 @@ let bannedMerged: { version: string; sets: Map<string, Set<number>> } | null =
 const BANNED_MERGED_MAX = 2;
 const BANNED_RESOLVE_CONCURRENCY = 4;
 
+const termKey = (t: { ns?: string; val: string }) =>
+  t.ns ? `${t.ns.toLowerCase()}:${t.val}` : t.val.toLowerCase();
+
 async function bannedIdSet(
   query: string,
   version: string,
@@ -960,8 +963,6 @@ async function bannedIdSet(
   }
   if (!Array.isArray(rawTags) || !rawTags.length) return null;
 
-  const termKey = (t: { ns?: string; val: string }) =>
-    t.ns ? `${t.ns.toLowerCase()}:${t.val}` : t.val.toLowerCase();
   const queryTerms = new Set(tokenizeQuery(query).map(termKey));
 
   if (!bannedCache || bannedCache.version !== version) {
@@ -1316,6 +1317,9 @@ function normalizeGalleryType(type: string): string {
   return type.toLowerCase().replace(/[^a-z]/g, "");
 }
 
+const names = (list: (HitomiTagEntry | string)[] | undefined) =>
+  tagNames(list).slice(0, 8);
+
 function searchDetailFrom(
   id: string,
   info: HitomiGalleryInfo
@@ -1330,8 +1334,6 @@ function searchDetailFrom(
     tags.push(name);
     tagNamespaces.push(tagNamespace(t));
   }
-  const names = (list: (HitomiTagEntry | string)[] | undefined) =>
-    tagNames(list).slice(0, 8);
   const first = files[0];
   const ext = coverExt(first);
   return {

@@ -852,6 +852,62 @@ function useLibraryMotion(state: string, filterKey: string) {
   return ref;
 }
 
+/** Arrow keys move between books; Tab still walks the actions inside each card. */
+const gridKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
+  if (
+    ![
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+      "Home",
+      "End",
+    ].includes(event.key)
+  )
+    return;
+  const target = event.target as HTMLElement;
+  if (
+    !target.matches("[data-grid-cell]") ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey
+  )
+    return;
+  const cells = Array.from(
+    event.currentTarget.querySelectorAll<HTMLElement>("[data-grid-cell]")
+  );
+  const index = cells.indexOf(target);
+  const rect = target.getBoundingClientRect();
+  let next: HTMLElement | undefined;
+  if (event.key === "ArrowRight") next = cells[index + 1];
+  else if (event.key === "ArrowLeft") next = cells[index - 1];
+  else if (event.key === "Home") next = cells[0];
+  else if (event.key === "End") next = cells[cells.length - 1];
+  else {
+    const direction = event.key === "ArrowDown" ? 1 : -1;
+    // Measure every cell once, then compare plain numbers.
+    const beyond = cells
+      .map((cell) => ({ cell, bounds: cell.getBoundingClientRect() }))
+      .filter(({ bounds }) => direction * (bounds.top - rect.top) > 4);
+    if (beyond.length) {
+      const tops = beyond.map(({ bounds }) => bounds.top);
+      const rowTop = direction === 1 ? Math.min(...tops) : Math.max(...tops);
+      next = beyond
+        .filter(({ bounds }) => Math.abs(bounds.top - rowTop) < 4)
+        .toSorted(
+          (a, b) =>
+            Math.abs(a.bounds.left - rect.left) -
+            Math.abs(b.bounds.left - rect.left)
+        )[0]?.cell;
+    }
+  }
+  if (next) {
+    event.preventDefault();
+    next.focus();
+    next.scrollIntoView({ block: "nearest" });
+  }
+};
+
 export function Libraries({ review = false }: { review?: boolean }) {
   const { libraryId } = useParams();
   const [searchParams] = useSearchParams();
@@ -1480,62 +1536,6 @@ export function Libraries({ review = false }: { review?: boolean }) {
       if (idle !== undefined) window.cancelIdleCallback(idle);
     };
   }, [hasSeries]);
-
-  /** Arrow keys move between books; Tab still walks the actions inside each card. */
-  const gridKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (
-      ![
-        "ArrowUp",
-        "ArrowDown",
-        "ArrowLeft",
-        "ArrowRight",
-        "Home",
-        "End",
-      ].includes(event.key)
-    )
-      return;
-    const target = event.target as HTMLElement;
-    if (
-      !target.matches("[data-grid-cell]") ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey
-    )
-      return;
-    const cells = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>("[data-grid-cell]")
-    );
-    const index = cells.indexOf(target);
-    const rect = target.getBoundingClientRect();
-    let next: HTMLElement | undefined;
-    if (event.key === "ArrowRight") next = cells[index + 1];
-    else if (event.key === "ArrowLeft") next = cells[index - 1];
-    else if (event.key === "Home") next = cells[0];
-    else if (event.key === "End") next = cells[cells.length - 1];
-    else {
-      const direction = event.key === "ArrowDown" ? 1 : -1;
-      // Measure every cell once, then compare plain numbers.
-      const beyond = cells
-        .map((cell) => ({ cell, bounds: cell.getBoundingClientRect() }))
-        .filter(({ bounds }) => direction * (bounds.top - rect.top) > 4);
-      if (beyond.length) {
-        const tops = beyond.map(({ bounds }) => bounds.top);
-        const rowTop = direction === 1 ? Math.min(...tops) : Math.max(...tops);
-        next = beyond
-          .filter(({ bounds }) => Math.abs(bounds.top - rowTop) < 4)
-          .toSorted(
-            (a, b) =>
-              Math.abs(a.bounds.left - rect.left) -
-              Math.abs(b.bounds.left - rect.left)
-          )[0]?.cell;
-      }
-    }
-    if (next) {
-      event.preventDefault();
-      next.focus();
-      next.scrollIntoView({ block: "nearest" });
-    }
-  };
 
   if (needsConnection) {
     return (

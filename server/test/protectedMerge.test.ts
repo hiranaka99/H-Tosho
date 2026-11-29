@@ -209,6 +209,8 @@ function createInMemoryKavita(
   return { state, port };
 }
 
+const readTask = (id: number): DownloadTask | null => downloadQueue.get(id);
+
 /** In-memory + SQLite-backed download adapter so tests drive download staging without real HTTP image transfers. */
 function createScriptedDownloads(root: string): {
   port: MergeDownloadPort;
@@ -246,7 +248,6 @@ function createScriptedDownloads(root: string): {
   }[] = [];
   const cancelledIds: number[] = [];
 
-  const readTask = (id: number): DownloadTask | null => downloadQueue.get(id);
   const emit = (id: number) => {
     const task = readTask(id);
     if (!task) return;
@@ -1779,28 +1780,30 @@ test("registerMergedDownloads reuses chapter listings for its recheck only withi
   );
 });
 
+const queued = (galleryId: string) =>
+  Number(
+    getDb()
+      .insert(schema.downloadQueue)
+      .values({
+        source: "hitomi",
+        galleryId,
+        status: "queued",
+        outputFormat: "cbz",
+      })
+      .run().lastInsertRowid
+  );
+
+const entry = (downloadId: number, galleryId: string) => ({
+  downloadId,
+  source: "hitomi" as const,
+  galleryId,
+  title: galleryId,
+  chapter: "1",
+  allowDuplicate: true,
+});
+
 test("registerMergedDownloads cancels downloads attached by a failed or async enqueue step instead of leaving them unlinked", async () => {
   const f = makeFixture("register-merged-failure");
-  const queued = (galleryId: string) =>
-    Number(
-      getDb()
-        .insert(schema.downloadQueue)
-        .values({
-          source: "hitomi",
-          galleryId,
-          status: "queued",
-          outputFormat: "cbz",
-        })
-        .run().lastInsertRowid
-    );
-  const entry = (downloadId: number, galleryId: string) => ({
-    downloadId,
-    source: "hitomi" as const,
-    galleryId,
-    title: galleryId,
-    chapter: "1",
-    allowDuplicate: true,
-  });
 
   const thrownId = queued("fail-sync");
   await assert.rejects(
@@ -2068,6 +2071,28 @@ test("the download engine publishes a legacy merged download only through the in
   }
 });
 
+const settled = (id: number) =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      const task = downloadQueue.get(id);
+      return (
+        !!task &&
+        (task.status === "completed" || task.status === "failed") &&
+        !downloadQueue.isRunning(id)
+      );
+    };
+    const unsubscribe = downloadQueue.subscribe(() => {
+      if (done()) {
+        unsubscribe();
+        resolve();
+      }
+    });
+    if (done()) {
+      unsubscribe();
+      resolve();
+    }
+  });
+
 test("the download engine hands every publication, CBZ and folder, to the guard with its merge job", async () => {
   const f = makeFixture("engine-guard-targets");
   getDb().delete(schema.downloadQueue).run();
@@ -2100,27 +2125,6 @@ test("the download engine hands every publication, CBZ and folder, to the guard 
       throw new Error(`Unexpected fetch: ${String(input)}`);
     return new Response("image");
   };
-  const settled = (id: number) =>
-    new Promise<void>((resolve) => {
-      const done = () => {
-        const task = downloadQueue.get(id);
-        return (
-          !!task &&
-          (task.status === "completed" || task.status === "failed") &&
-          !downloadQueue.isRunning(id)
-        );
-      };
-      const unsubscribe = downloadQueue.subscribe(() => {
-        if (done()) {
-          unsubscribe();
-          resolve();
-        }
-      });
-      if (done()) {
-        unsubscribe();
-        resolve();
-      }
-    });
   try {
     const mergeJobId = jobQueue.enqueue("merge-series", {
       targetDir: f.targetDir,

@@ -45,6 +45,44 @@ function jobCreatedAtMs(createdAt: string | undefined): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+// Discovery is independent of the auto-apply scan. Catch up once at startup,
+// then check daily, including installations that disable automatic matching.
+const scanMatchableIfDue = () => {
+  const connection = getKavitaConnection();
+  if (
+    !connection.baseUrl ||
+    !connection.apiKey ||
+    !getCredentialMap().enabledProviders.length
+  )
+    return;
+  if (jobQueue.hasActiveType("scan-matchable")) return;
+  const lastAttempt = jobCreatedAtMs(
+    jobQueue.latestCreatedAt("scan-matchable") ?? undefined
+  );
+  if (!lastAttempt || Date.now() - lastAttempt >= 86_400_000)
+    jobQueue.enqueue("scan-matchable", {});
+};
+
+// Matched series are re-read from their exact provider candidate on their own
+// cadence. Only changes to that candidate surface; nothing is searched or applied.
+const refreshMatchedIfDue = () => {
+  const days = getMatchRefreshIntervalDays();
+  const connection = getKavitaConnection();
+  if (
+    days <= 0 ||
+    !connection.baseUrl ||
+    !connection.apiKey ||
+    !getCredentialMap().enabledProviders.length
+  )
+    return;
+  if (jobQueue.hasActiveType("refresh-matched")) return;
+  const lastAttempt = jobCreatedAtMs(
+    jobQueue.latestCreatedAt("refresh-matched") ?? undefined
+  );
+  if (!lastAttempt || Date.now() - lastAttempt >= days * 86_400_000)
+    jobQueue.enqueue("refresh-matched", {});
+};
+
 function main(): void {
   initDb();
   // initDb applied the retention windows once; keep applying them daily.
@@ -64,42 +102,6 @@ function main(): void {
   jobQueue.registerHandler(runJob);
   downloadQueue.start();
 
-  // Discovery is independent of the auto-apply scan. Catch up once at startup,
-  // then check daily, including installations that disable automatic matching.
-  const scanMatchableIfDue = () => {
-    const connection = getKavitaConnection();
-    if (
-      !connection.baseUrl ||
-      !connection.apiKey ||
-      !getCredentialMap().enabledProviders.length
-    )
-      return;
-    if (jobQueue.hasActiveType("scan-matchable")) return;
-    const lastAttempt = jobCreatedAtMs(
-      jobQueue.latestCreatedAt("scan-matchable") ?? undefined
-    );
-    if (!lastAttempt || Date.now() - lastAttempt >= 86_400_000)
-      jobQueue.enqueue("scan-matchable", {});
-  };
-  // Matched series are re-read from their exact provider candidate on their own
-  // cadence. Only changes to that candidate surface; nothing is searched or applied.
-  const refreshMatchedIfDue = () => {
-    const days = getMatchRefreshIntervalDays();
-    const connection = getKavitaConnection();
-    if (
-      days <= 0 ||
-      !connection.baseUrl ||
-      !connection.apiKey ||
-      !getCredentialMap().enabledProviders.length
-    )
-      return;
-    if (jobQueue.hasActiveType("refresh-matched")) return;
-    const lastAttempt = jobCreatedAtMs(
-      jobQueue.latestCreatedAt("refresh-matched") ?? undefined
-    );
-    if (!lastAttempt || Date.now() - lastAttempt >= days * 86_400_000)
-      jobQueue.enqueue("refresh-matched", {});
-  };
   scanMatchableIfDue();
   refreshMatchedIfDue();
   const matchableTimer = setInterval(() => {

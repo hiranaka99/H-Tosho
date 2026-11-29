@@ -512,11 +512,11 @@ function runWithDeadline<T>(
   );
   timer.unref?.();
   let settled = false;
+  const cleanup = () => {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
+  };
   return new Promise<T>((resolve, reject) => {
-    const cleanup = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-    };
     const onStop = () => {
       if (settled) return;
       settled = true;

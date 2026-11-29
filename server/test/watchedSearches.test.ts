@@ -427,32 +427,32 @@ describe("recently added feed", () => {
   });
 });
 
+function captureDiscord(t: TestContext) {
+  const settings = getNotificationSettings();
+  t.after(() => setNotificationSettings(settings));
+  setNotificationSettings({
+    discord: {
+      enabled: true,
+      webhookUrl: "https://discord.com/api/webhooks/test",
+    },
+  });
+  const embeds: { description: string; thumbnail?: { url: string } }[] = [];
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_input: unknown, init?: RequestInit) => {
+      embeds.push(...JSON.parse(String(init?.body)).embeds);
+      return Response.json({ id: "fixture-receipt" });
+    }
+  );
+  return embeds;
+}
+
 describe("stale upload suppression (provider index hiccup)", () => {
   const STALE_QUERY = "artist:stalegate";
   const DAY_MS = 24 * 60 * 60 * 1000;
   const daysAgo = (n: number, now = Date.now()) =>
     new Date(now - n * DAY_MS).toISOString();
-
-  function captureDiscord(t: TestContext) {
-    const settings = getNotificationSettings();
-    t.after(() => setNotificationSettings(settings));
-    setNotificationSettings({
-      discord: {
-        enabled: true,
-        webhookUrl: "https://discord.com/api/webhooks/test",
-      },
-    });
-    const embeds: { description: string; thumbnail?: { url: string } }[] = [];
-    t.mock.method(
-      globalThis,
-      "fetch",
-      async (_input: unknown, init?: RequestInit) => {
-        embeds.push(...JSON.parse(String(init?.body)).embeds);
-        return Response.json({ id: "fixture-receipt" });
-      }
-    );
-    return embeds;
-  }
 
   it("classifies by upload age and fails open on unknown dates", () => {
     const now = Date.now();

@@ -61,17 +61,18 @@ function cmpBytes(a: Uint8Array, b: Uint8Array): number {
   return a.length - b.length;
 }
 
+const int32 = (v: number) => [
+  (v >>> 24) & 0xff,
+  (v >>> 16) & 0xff,
+  (v >>> 8) & 0xff,
+  v & 0xff,
+];
+
 /** B-tree node buffer: the given keys each with one data pointer. */
 function btreeNodeBuffer(
   keys: Uint8Array[],
   datas: [number, number][]
 ): Buffer {
-  const int32 = (v: number) => [
-    (v >>> 24) & 0xff,
-    (v >>> 16) & 0xff,
-    (v >>> 8) & 0xff,
-    v & 0xff,
-  ];
   const parts: number[] = [...int32(keys.length)];
   for (const key of keys) parts.push(...int32(4), ...key);
   parts.push(...int32(datas.length));
@@ -700,10 +701,11 @@ test("a repeat or overlapping search fetches no gallery details already seen", a
   );
 });
 
+const cover = (base: string) =>
+  `https://w1.gold-usergeneratedcontent.net/${base}/p//${"ab".repeat(32)}.webp`;
+
 test("remembered galleries get cover URLs from the current image routing", async (t) => {
   const first = await hitomiProvider.search("cat", 3);
-  const cover = (base: string) =>
-    `https://w1.gold-usergeneratedcontent.net/${base}/p//${"ab".repeat(32)}.webp`;
   assert.ok(first.every((r) => r.coverUrl === cover("base/")));
 
   // gg.js rotates its base path; step past its short routing cache.

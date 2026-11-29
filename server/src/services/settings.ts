@@ -564,6 +564,16 @@ export const DEFAULT_DOWNLOADER: DownloaderSettings = {
   ehentaiBannedTags: [],
 };
 
+const rootKey = (p: string) => {
+  const normalized = p.replace(/\\/g, "/").replace(/\/+$/, "");
+  return /^[a-z]:\//i.test(normalized) || normalized.startsWith("//")
+    ? normalized.toLowerCase()
+    : normalized;
+};
+
+const isStringArray = (v: unknown): v is string[] =>
+  Array.isArray(v) && (v as unknown[]).every((tag) => typeof tag === "string");
+
 /** Validate the complete downloader configuration accepted from storage or HTTP. */
 export function parseDownloaderSettings(
   value: unknown
@@ -598,20 +608,11 @@ export function parseDownloaderSettings(
       localPath: localPath.trim(),
     });
   }
-  const rootKey = (p: string) => {
-    const normalized = p.replace(/\\/g, "/").replace(/\/+$/, "");
-    return /^[a-z]:\//i.test(normalized) || normalized.startsWith("//")
-      ? normalized.toLowerCase()
-      : normalized;
-  };
   if (
     new Set(libraryPathMappings.map((m) => rootKey(m.kavitaPath))).size !==
     libraryPathMappings.length
   )
     return null;
-  const isStringArray = (v: unknown): v is string[] =>
-    Array.isArray(v) &&
-    (v as unknown[]).every((tag) => typeof tag === "string");
   if (
     typeof s.downloadDirectory !== "string" ||
     (s.format !== "cbz" && s.format !== "folder") ||

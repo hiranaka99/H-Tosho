@@ -1599,6 +1599,15 @@ function usePendingJobIds(mutationKey: readonly unknown[]): Set<number> {
   return new Set(variables.filter((id) => typeof id === "number"));
 }
 
+const priority = (job: Job) =>
+  job.status === "running"
+    ? 0
+    : job.status === "queued"
+      ? 1
+      : needsAttention(job)
+        ? 2
+        : 3;
+
 export function Jobs() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawFilter = searchParams.get("filter");
@@ -1866,14 +1875,6 @@ export function Jobs() {
           );
         })
         .toSorted((a, b) => {
-          const priority = (job: Job) =>
-            job.status === "running"
-              ? 0
-              : job.status === "queued"
-                ? 1
-                : needsAttention(job)
-                  ? 2
-                  : 3;
           return priority(a) - priority(b) || b.id - a.id;
         }),
     [jobs, filter, type, query]

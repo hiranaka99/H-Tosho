@@ -91,6 +91,12 @@ function spans(xml: string): DocumentSpans {
   return parsed;
 }
 
+const invalid = (): never => {
+  throw new Error(
+    "ComicInfo XML is malformed or ambiguous; exact selective restoration is unavailable"
+  );
+};
+
 function parseSpans(xml: string): DocumentSpans {
   const fields = new Map<string, ElementSpan>();
   const stack: { name: string; start: number }[] = [];
@@ -100,11 +106,6 @@ function parseSpans(xml: string): DocumentSpans {
     close = -1;
   let selfClosed: ElementSpan | undefined;
   let namespace = "";
-  const invalid = (): never => {
-    throw new Error(
-      "ComicInfo XML is malformed or ambiguous; exact selective restoration is unavailable"
-    );
-  };
   while (position < xml.length) {
     const start = xml.indexOf("<", position);
     const text = xml.slice(position, start < 0 ? xml.length : start);

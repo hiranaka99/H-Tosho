@@ -163,6 +163,9 @@ for (const [method, dismissed] of [
   });
 }
 
+const timestamp = (value: string) =>
+  Date.parse(value.includes("T") ? value : value.replace(" ", "T") + "Z");
+
 api.get("/home/activity", (c) => {
   const db = getDb();
   const history = db
@@ -208,8 +211,6 @@ api.get("/home/activity", (c) => {
       createdAt: row.finishedAt ?? row.createdAt,
       href: "/downloader?tab=downloads",
     }));
-  const timestamp = (value: string) =>
-    Date.parse(value.includes("T") ? value : value.replace(" ", "T") + "Z");
   return c.json(
     [...history, ...downloads]
       .toSorted(

@@ -1271,6 +1271,12 @@ export interface MergeCbzOutcome {
   failed: { file: string; error: string }[];
 }
 
+const pathExists = (p: string) =>
+  fs.promises.access(p).then(
+    () => true,
+    () => false
+  );
+
 /**
  * Move a set of .cbz files into one folder and stamp the given chapter numbers
  * into their ComicInfo.Number and the merged series name into ComicInfo.Series —
@@ -1304,11 +1310,6 @@ export async function mergeCbzFiles(
   };
   await fs.promises.mkdir(targetDir, { recursive: true });
   const targetResource = await archiveResourceAsync(targetDir);
-  const pathExists = (p: string) =>
-    fs.promises.access(p).then(
-      () => true,
-      () => false
-    );
 
   const seen = new Set<string>();
   for (const src of sourceFiles) {

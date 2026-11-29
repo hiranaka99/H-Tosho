@@ -66,6 +66,9 @@ interface ComicInfoModalProps {
   }) => void;
 }
 
+const fieldId = (field: string): string =>
+  `comicinfo-${field.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+
 export function ComicInfoEditor({
   initialPath,
   seriesId,
@@ -270,8 +273,6 @@ export function ComicInfoEditor({
   const extraTags =
     draft?.scalarFields.filter((tag) => !EDITOR_FIELDS.includes(tag)) ?? [];
 
-  const fieldId = (field: string): string =>
-    `comicinfo-${field.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   const renderField = (field: string) => {
     const id = fieldId(field);
     const changed = changedFields.includes(field);

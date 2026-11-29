@@ -132,6 +132,12 @@ const HISTORY_RETENTION_DAYS = 90;
 /** Saved series search metadata not read from Kavita for this long (series gone or library unused). */
 const SERIES_SEARCH_METADATA_RETENTION_DAYS = 30;
 
+const cutoff = (days: number): string =>
+  new Date(Date.now() - days * 86_400_000)
+    .toISOString()
+    .slice(0, 19)
+    .replace("T", " ");
+
 /**
  * Delete finished jobs (and their logs) older than JOB_RETENTION_DAYS, sync
  * history older than HISTORY_RETENTION_DAYS and saved series search metadata
@@ -141,11 +147,6 @@ const SERIES_SEARCH_METADATA_RETENTION_DAYS = 30;
  * comparison against both default-generated and app-written timestamps.
  */
 function pruneOldData(sqlite: Database.Database): void {
-  const cutoff = (days: number): string =>
-    new Date(Date.now() - days * 86_400_000)
-      .toISOString()
-      .slice(0, 19)
-      .replace("T", " ");
   const jobCutoff = cutoff(JOB_RETENTION_DAYS);
   const historyCutoff = cutoff(HISTORY_RETENTION_DAYS);
   sqlite.transaction(() => {

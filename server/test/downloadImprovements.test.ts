@@ -43,6 +43,8 @@ const { api } = await import("../src/routes/api.js");
 import type { DoujinGallery } from "../src/downloader/types.js";
 import type { RunContext } from "../src/downloader/runtime.js";
 
+/** Placeholder until subscribe() returns, since the listener can fire first. */
+const noop = (): void => {};
 initDb();
 fs.mkdirSync(outputDir, { recursive: true });
 
@@ -80,7 +82,7 @@ function waitForStatus(
   status: string
 ): Promise<void> {
   return new Promise((resolve) => {
-    let unsubscribe = () => {};
+    let unsubscribe = noop;
     const finish = (): void => {
       unsubscribe();
       resolve();
@@ -97,7 +99,7 @@ function waitForIdle(
   id: number
 ): Promise<void> {
   return new Promise((resolve) => {
-    let unsubscribe = () => {};
+    let unsubscribe = noop;
     const finish = (): void => {
       unsubscribe();
       resolve();

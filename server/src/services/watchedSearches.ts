@@ -767,6 +767,9 @@ interface CheckResult {
   betterEditions: number;
 }
 
+const escape = (value: string, limit: number) =>
+  value.slice(0, limit).replace(/[\\`*_~[\]()<>]/g, "\\$&");
+
 /** Manual checks include explicit paused targets; scheduled work must still be due. */
 export async function checkWatchedSearches(
   log: LogFn,
@@ -1235,8 +1238,6 @@ export async function checkWatchedSearches(
       const label = [
         ...new Set(current.map((watch) => watch.displayName ?? watch.query)),
       ].join(", ");
-      const escape = (value: string, limit: number) =>
-        value.slice(0, limit).replace(/[\\`*_~[\]()<>]/g, "\\$&");
       const title = escape(gallery.title, 100);
       const url =
         gallery.url && /^https?:\/\//i.test(gallery.url)

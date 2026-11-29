@@ -1065,6 +1065,13 @@ function KavitaConnectionCard() {
   );
 }
 
+const rootKey = (value: string) => {
+  const root = value.replace(/\\/g, "/").replace(/\/+$/, "");
+  return /^[a-z]:\//i.test(root) || root.startsWith("//")
+    ? root.toLowerCase()
+    : root;
+};
+
 /** Kavita reports its own mount paths; local folders are where H-Tosho can actually edit CBZs. */
 function KavitaLibraryFoldersCard({ connected }: { connected: boolean }) {
   const qc = useQueryClient();
@@ -1104,12 +1111,6 @@ function KavitaLibraryFoldersCard({ connected }: { connected: boolean }) {
   });
   const draft = folders.value;
   const setDraft = folders.setValue;
-  const rootKey = (value: string) => {
-    const root = value.replace(/\\/g, "/").replace(/\/+$/, "");
-    return /^[a-z]:\//i.test(root) || root.startsWith("//")
-      ? root.toLowerCase()
-      : root;
-  };
   const libraryPaths = (libs.data ?? []).flatMap((lib) =>
     (lib.paths ?? (lib.path ? [lib.path] : [])).map((remote) => ({
       id: lib.id,
@@ -1953,40 +1954,52 @@ function saveDownloaderRecord(
   });
 }
 
+const appendTags = (tags: string[], input: string) => [
+  ...new Set([
+    ...tags,
+    ...input
+      .split(",")
+      .map((tag) => tag.trim().replace(/^"+|"+$/g, ""))
+      .filter(Boolean),
+  ]),
+];
+
+type SavedDownloaderSettings = Omit<
+  DownloaderSettings,
+  "libraryPathMappings" | "nhentaiApiKey"
+>;
+type DownloadDraft = Omit<
+  SavedDownloaderSettings,
+  "maxConcurrentDownloads" | "maxImageConcurrency" | "requestDelayMs"
+> & {
+  maxConcurrentDownloads: number | "";
+  maxImageConcurrency: number | "";
+  requestDelayMs: number | "";
+  nhentaiTagInput: string;
+  hitomiTagInput: string;
+  ehentaiTagInput: string;
+};
+
+const toDraft = (settings: DownloaderSettings): DownloadDraft => {
+  const {
+    libraryPathMappings: _mappings,
+    nhentaiApiKey: _key,
+    ...rest
+  } = settings;
+  return {
+    ...rest,
+    nhentaiTagInput: "",
+    hitomiTagInput: "",
+    ehentaiTagInput: "",
+  };
+};
+
 function DownloaderSettingsCard() {
   const qc = useQueryClient();
   const dl = useQuery({
     queryKey: ["downloader-settings"],
     queryFn: api.downloaderSettings,
   });
-  type Saved = Omit<
-    DownloaderSettings,
-    "libraryPathMappings" | "nhentaiApiKey"
-  >;
-  type DownloadDraft = Omit<
-    Saved,
-    "maxConcurrentDownloads" | "maxImageConcurrency" | "requestDelayMs"
-  > & {
-    maxConcurrentDownloads: number | "";
-    maxImageConcurrency: number | "";
-    requestDelayMs: number | "";
-    nhentaiTagInput: string;
-    hitomiTagInput: string;
-    ehentaiTagInput: string;
-  };
-  const toDraft = (settings: DownloaderSettings): DownloadDraft => {
-    const {
-      libraryPathMappings: _mappings,
-      nhentaiApiKey: _key,
-      ...rest
-    } = settings;
-    return {
-      ...rest,
-      nhentaiTagInput: "",
-      hitomiTagInput: "",
-      ehentaiTagInput: "",
-    };
-  };
   const source = React.useMemo(
     () => (dl.data ? toDraft(dl.data) : undefined),
     [dl.data]
@@ -2011,15 +2024,6 @@ function DownloaderSettingsCard() {
       if (!value) throw new Error("Downloader settings have not loaded.");
       const { nhentaiTagInput, hitomiTagInput, ehentaiTagInput, ...settings } =
         value;
-      const appendTags = (tags: string[], input: string) => [
-        ...new Set([
-          ...tags,
-          ...input
-            .split(",")
-            .map((tag) => tag.trim().replace(/^"+|"+$/g, ""))
-            .filter(Boolean),
-        ]),
-      ];
       const saved = await saveDownloaderRecord(qc, {
         ...settings,
         downloadDirectory: settings.downloadDirectory.trim(),

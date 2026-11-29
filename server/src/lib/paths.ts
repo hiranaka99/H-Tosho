@@ -10,10 +10,11 @@ export function lastSegment(p: string): string {
   );
 }
 
+const normalize = (value: string) =>
+  value.replace(/\\/g, "/").replace(/\/+$/, "");
+
 /** True when candidate is root itself or a descendant, never merely a shared prefix. */
 export function pathContains(root: string, candidate: string): boolean {
-  const normalize = (value: string) =>
-    value.replace(/\\/g, "/").replace(/\/+$/, "");
   const normalizedRoot = normalize(root);
   const normalizedCandidate = normalize(candidate);
   return (

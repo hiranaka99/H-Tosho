@@ -216,19 +216,20 @@ interface CompiledSearch {
   fingerprint: string;
 }
 
+// E-Hentai's long artist namespace needs a quoted value (artist:mana
+// returns no matches where artist:"mana" and a:mana both match).
+const quoteArtists = (text: string): string =>
+  text.replace(
+    /"[^"]*"|(^|\s)((?:[-~])?(?:weak:)?(?:artist|a)):([^\s"]+)/gi,
+    (whole, space: string, namespace: string, value: string) =>
+      namespace ? `${space}${namespace}:"${value}"` : whole
+  );
+
 function compileSearch(
   query: string,
   sort: DoujinSort | undefined,
   opts: DoujinSearchOptions | undefined
 ): CompiledSearch {
-  // E-Hentai's long artist namespace needs a quoted value (artist:mana
-  // returns no matches where artist:"mana" and a:mana both match).
-  const quoteArtists = (text: string): string =>
-    text.replace(
-      /"[^"]*"|(^|\s)((?:[-~])?(?:weak:)?(?:artist|a)):([^\s"]+)/gi,
-      (whole, space: string, namespace: string, value: string) =>
-        namespace ? `${space}${namespace}:"${value}"` : whole
-    );
   const base = quoteArtists((query ?? "").trim());
   const terms = ehentaiBannedTerms();
   const languageName =

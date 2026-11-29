@@ -109,6 +109,17 @@ function validateExistingMergeChapters(
   return entries;
 }
 
+const reviewRequestForJob = (
+  job: Job,
+  fallbackSourceFiles?: string[]
+): MergeProtectionRequest => ({
+  seriesId: job.payload.seriesId,
+  sourceSeriesIds: job.payload.sourceSeriesIds,
+  sourceFiles: job.payload.sourceFiles ?? fallbackSourceFiles,
+  targetDir: job.payload.targetDir,
+  seriesName: job.payload.seriesName?.trim() || undefined,
+});
+
 /** Construct a deepened Protected Merge module behind explicit remote/collaborator ports. */
 export function createProtectedMerge(
   deps: ProtectedMergeDeps,
@@ -135,17 +146,6 @@ export function createProtectedMerge(
     if (!session) throw new ProtectedMergeError(message, status);
     return session;
   };
-
-  const reviewRequestForJob = (
-    job: Job,
-    fallbackSourceFiles?: string[]
-  ): MergeProtectionRequest => ({
-    seriesId: job.payload.seriesId,
-    sourceSeriesIds: job.payload.sourceSeriesIds,
-    sourceFiles: job.payload.sourceFiles ?? fallbackSourceFiles,
-    targetDir: job.payload.targetDir,
-    seriesName: job.payload.seriesName?.trim() || undefined,
-  });
 
   /** Only durable, hash-verified Move Intents can repair the move/checkpoint crash window. */
   async function recoverPendingMoveIntents(

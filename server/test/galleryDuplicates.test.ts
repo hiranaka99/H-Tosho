@@ -357,6 +357,20 @@ test("alternate titles match but missing language/page data stays possible metad
   });
   assert.deepEqual(reasons, ["Same title", "Same artist"]);
 });
+
+const result = (
+  title: string,
+  patch: Partial<DoujinGallery & { pageCount: number }> = {}
+) => ({
+  ...gallery("hitomi", "9", {
+    title,
+    artists: ["mana"],
+    language: undefined,
+  }),
+  pageCount: 20,
+  ...patch,
+});
+
 test("renamed and re-annotated titles match only with the same artist and identical page count", () => {
   const library = {
     source: "library",
@@ -367,18 +381,6 @@ test("renamed and re-annotated titles match only with the same artist and identi
     artists: ["mana"],
     pageCount: 20,
   };
-  const result = (
-    title: string,
-    patch: Partial<DoujinGallery & { pageCount: number }> = {}
-  ) => ({
-    ...gallery("hitomi", "9", {
-      title,
-      artists: ["mana"],
-      language: undefined,
-    }),
-    pageCount: 20,
-    ...patch,
-  });
   for (const title of [
     "Ganyu",
     "[mana] Ganyu (Genshin Impact) [English]",
@@ -889,16 +891,18 @@ test("a shared batch checker sees each enqueued item exactly like a fresh per-it
   assert.equal(shared.reports[0].matches[0].taskId, id);
   assert.equal(shared.reports[0].matches[0].status, "queued");
 });
+
+const keys = () =>
+  getDb()
+    .select({ key: schema.keyValueStore.key })
+    .from(schema.keyValueStore)
+    .all()
+    .map((row) => row.key);
+
 test("library scans prune identities for deleted archives and untracked galleries", async () => {
   const kept = archive("Kept.cbz");
   const removed = archive("Removed.cbz");
   await prepareDuplicateCheck([{ source: "nhentai", galleryId: "2" }]);
-  const keys = () =>
-    getDb()
-      .select({ key: schema.keyValueStore.key })
-      .from(schema.keyValueStore)
-      .all()
-      .map((row) => row.key);
   assert.ok(keys().includes(`duplicate-file:${removed}`));
   fs.unlinkSync(removed);
   for (const id of ["orphan", "tracked"])

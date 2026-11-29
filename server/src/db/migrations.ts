@@ -367,6 +367,16 @@ export function migrateSchema(sqlite: Database.Database): void {
   }
 }
 
+const object = (json: string): Record<string, unknown> | undefined => {
+  try {
+    const value: unknown = JSON.parse(json);
+    if (value && typeof value === "object" && !Array.isArray(value))
+      return value as Record<string, unknown>;
+  } catch {
+    /* Keep malformed historical JSON verbatim. */
+  }
+};
+
 /** Remove the retired delivery queue without deleting discoveries, Tasks, logs or Discord credentials. */
 function retireFollowingDelivery(sqlite: Database.Database): void {
   const columns = sqlite
@@ -384,15 +394,6 @@ function retireFollowingDelivery(sqlite: Database.Database): void {
   sqlite.exec(
     "UPDATE watched_searches SET notification_mode = 'immediate', revision = revision + 1 WHERE notification_mode = 'digest'"
   );
-  const object = (json: string): Record<string, unknown> | undefined => {
-    try {
-      const value: unknown = JSON.parse(json);
-      if (value && typeof value === "object" && !Array.isArray(value))
-        return value as Record<string, unknown>;
-    } catch {
-      /* Keep malformed historical JSON verbatim. */
-    }
-  };
   const stored = sqlite
     .prepare(
       "SELECT value_json FROM key_value_store WHERE key = 'notifications'"

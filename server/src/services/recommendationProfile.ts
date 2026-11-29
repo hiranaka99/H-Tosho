@@ -314,6 +314,13 @@ function addWatchedSearchSignals(terms: Map<string, ProfileTerm>): void {
   }
 }
 
+const entryText = (value: unknown) =>
+  typeof value === "string"
+    ? value.trim()
+    : typeof value === "number"
+      ? String(value)
+      : "";
+
 function buildDislikedTerms(): Record<string, number> {
   const db = getDb();
   const dismissed = db
@@ -334,12 +341,6 @@ function buildDislikedTerms(): Record<string, number> {
     tags: string[];
   }[] = [];
   const legacyBySource = new Map<string, Set<string>>();
-  const entryText = (value: unknown) =>
-    typeof value === "string"
-      ? value.trim()
-      : typeof value === "number"
-        ? String(value)
-        : "";
   for (const row of dismissed) {
     const artists = parseEntries(row.artistsJson)
       .map(entryText)
