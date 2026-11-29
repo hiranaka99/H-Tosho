@@ -709,14 +709,199 @@ test("artist searches use exact artist listings with English filtering, bans, an
   );
 });
 
-test("an unknown exact artist returns no matches without falling back to fuzzy search", async () => {
-  handler = () => jsonResponse({}, 404);
+test("an artist whose slug does not resolve falls back to the normal search", async () => {
+  handler = (raw) => {
+    const url = new URL(raw);
+    if (url.pathname === "/api/v2/cdn") return jsonResponse(CDN);
+    if (url.pathname === "/api/v2/tags/artist/unslugged-artist")
+      return jsonResponse({}, 404);
+    if (url.pathname === "/api/v2/tags/ids")
+      return jsonResponse([TAGS_BY_ID[10], TAGS_BY_ID[60]]);
+    if (url.pathname === "/api/v2/search")
+      return jsonResponse({
+        result: [
+          {
+            id: 9101,
+            english_title: "Found by search",
+            tag_ids: [10, 60],
+            num_pages: 3,
+          },
+        ],
+        num_pages: 1,
+        per_page: 25,
+        total: 1,
+      });
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  };
+  const searchQueries = () =>
+    requests
+      .filter((r) => new URL(r.url).pathname === "/api/v2/search")
+      .map((r) => new URL(r.url).searchParams.get("query"));
+
+  const paged = await nhentaiProvider.searchPage!(
+    'artist:"unslugged artist"',
+    0,
+    25
+  );
   assert.deepEqual(
-    await nhentaiProvider.searchPage!('artist:"no such exact artist"', 0, 25),
+    paged.items.map((row) => row.galleryId),
+    ["9101"]
+  );
+  assert.equal(paged.total, 1);
+  assert.deepEqual(searchQueries(), [
+    'artist:"unslugged artist" language:english',
+  ]);
+
+  requests = [];
+  assert.deepEqual(
+    (await nhentaiProvider.search('artist:"unslugged artist"')).map(
+      (row) => row.galleryId
+    ),
+    ["9101"]
+  );
+  assert.deepEqual(searchQueries(), [
+    'artist:"unslugged artist" language:english',
+  ]);
+});
+
+test("a resolved artist with an empty listing returns nothing without a normal search", async () => {
+  const artist = {
+    id: 9120,
+    type: "artist",
+    name: "empty artist",
+    slug: "empty-artist",
+  };
+  handler = (raw) => {
+    const url = new URL(raw);
+    if (url.pathname === "/api/v2/tags/artist/empty-artist")
+      return jsonResponse(artist);
+    if (url.pathname === "/api/v2/tags/language/english")
+      return jsonResponse({
+        id: 9060,
+        type: "language",
+        name: "english",
+        slug: "english",
+      });
+    if (url.pathname === "/api/v2/galleries/tagged")
+      return jsonResponse({ result: [], num_pages: 0 });
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  };
+  assert.deepEqual(
+    await nhentaiProvider.searchPage!('artist:"empty artist"', 0, 25),
     { items: [], total: 0 }
   );
-  assert.equal(requests.length, 1);
-  assert.ok(requests[0].url.endsWith("/tags/artist/no-such-exact-artist"));
+  assert.deepEqual(await nhentaiProvider.search('artist:"empty artist"'), []);
+  assert.ok(
+    !requests.some((r) => new URL(r.url).pathname === "/api/v2/search")
+  );
+});
+
+/** Serve one artist listing page with the given rows and tag metadata. */
+function serveArtistListing(
+  artist: { id: number; type: string; name: string; slug: string },
+  rows: Array<{ id: number; english_title: string; tag_ids: number[] }>,
+  tags: Array<{ id: number; type: string; name: string; slug: string }>
+): void {
+  const english = {
+    id: 9060,
+    type: "language",
+    name: "english",
+    slug: "english",
+  };
+  handler = (raw) => {
+    const url = new URL(raw);
+    if (url.pathname === "/api/v2/cdn") return jsonResponse(CDN);
+    if (url.pathname === `/api/v2/tags/artist/${artist.slug}`)
+      return jsonResponse(artist);
+    if (url.pathname === "/api/v2/tags/language/english")
+      return jsonResponse(english);
+    if (url.pathname === "/api/v2/tags/ids")
+      return jsonResponse([artist, english, ...tags]);
+    if (url.pathname === "/api/v2/galleries/tagged")
+      return jsonResponse({
+        result: rows.map((row) => ({ ...row, num_pages: 10 })),
+        num_pages: 1,
+      });
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  };
+}
+
+test("a bare ban drops artist galleries with that exact tag or title word, not substrings", async () => {
+  const artist = { id: 9200, type: "artist", name: "ban a", slug: "ban-a" };
+  const ntr = { id: 9201, type: "tag", name: "ntr", slug: "ntr" };
+  const ntrLike = { id: 9202, type: "tag", name: "ntrx", slug: "ntrx" };
+  serveArtistListing(
+    artist,
+    [
+      { id: 9211, english_title: "Country Road", tag_ids: [9200, 9060] },
+      { id: 9212, english_title: "Tagged", tag_ids: [9200, 9060, 9201] },
+      { id: 9213, english_title: "NTR Story", tag_ids: [9200, 9060] },
+      { id: 9214, english_title: "Entrance", tag_ids: [9200, 9060, 9202] },
+      { id: 9215, english_title: "Last (ntr)", tag_ids: [9200, 9060] },
+    ],
+    [ntr, ntrLike]
+  );
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, nhentaiBannedTags: ["ntr"] });
+  const paged = await nhentaiProvider.searchPage!('artist:"ban a"', 0, 1);
+  assert.equal(paged.total, 2, "the total counts only surviving galleries");
+  assert.deepEqual(
+    paged.items.map((row) => row.galleryId),
+    ["9211"]
+  );
+  assert.deepEqual(
+    (await nhentaiProvider.searchPage!('artist:"ban a"', 1, 1)).items.map(
+      (row) => row.galleryId
+    ),
+    ["9214"]
+  );
+  assert.deepEqual(
+    (await nhentaiProvider.search('artist:"ban a"')).map(
+      (row) => row.galleryId
+    ),
+    ["9211", "9214"]
+  );
+});
+
+test("a namespaced ban drops only artist galleries with exactly that tag in that namespace", async () => {
+  const artist = { id: 9300, type: "artist", name: "ban b", slug: "ban-b" };
+  const exact = {
+    id: 9301,
+    type: "tag",
+    name: "big breasts",
+    slug: "big-breasts",
+  };
+  const longer = {
+    id: 9302,
+    type: "tag",
+    name: "big breasts expansion",
+    slug: "big-breasts-expansion",
+  };
+  const otherNs = {
+    id: 9303,
+    type: "parody",
+    name: "big breasts",
+    slug: "big-breasts-parody",
+  };
+  serveArtistListing(
+    artist,
+    [
+      { id: 9311, english_title: "Exact", tag_ids: [9300, 9060, 9301] },
+      { id: 9312, english_title: "Longer", tag_ids: [9300, 9060, 9302] },
+      { id: 9313, english_title: "Other ns", tag_ids: [9300, 9060, 9303] },
+      { id: 9314, english_title: "Big Breasts Title", tag_ids: [9300, 9060] },
+    ],
+    [exact, longer, otherNs]
+  );
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    nhentaiBannedTags: ["tag:Big Breasts"],
+  });
+  const paged = await nhentaiProvider.searchPage!('artist:"ban b"', 0, 25);
+  assert.equal(paged.total, 3);
+  assert.deepEqual(
+    paged.items.map((row) => row.galleryId),
+    ["9312", "9313", "9314"]
+  );
 });
 
 test("artist listing failures remain errors and can be retried", async () => {
