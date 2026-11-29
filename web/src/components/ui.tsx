@@ -756,19 +756,18 @@ export function InlineConfirm({
 }) {
   const keepRef = React.useRef<HTMLButtonElement>(null);
   const groupRef = React.useRef<HTMLDivElement>(null);
-  const keep = React.useRef(onKeep);
-  keep.current = onKeep;
+  const keep = React.useEffectEvent(() => onKeep());
   React.useEffect(() => {
     const trigger =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
     keepRef.current?.focus({ preventScroll: true });
-    const timer = window.setTimeout(() => keep.current(), INLINE_CONFIRM_MS);
+    const timer = window.setTimeout(() => keep(), INLINE_CONFIRM_MS);
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.stopPropagation();
-      keep.current();
+      keep();
     };
     window.addEventListener("keydown", onKey, true);
     const group = groupRef.current;
