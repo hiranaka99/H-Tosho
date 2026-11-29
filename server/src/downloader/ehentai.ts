@@ -50,6 +50,7 @@ import type {
 } from "./types.js";
 import { descriptorIdentity } from "./types.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
+import { decodeHtmlEntities } from "./util.js";
 import type { EhentaiGdataEntry } from "./ehentaiGdata.js";
 
 const LIST_PAGE_LIMIT = 50; // the site's max per-list-page rendering
@@ -312,26 +313,9 @@ export interface EhentaiListPage {
   nextUrl: string | null;
 }
 
-const decodeEntities = (text: string): string =>
-  text
-    .replace(/&#(x[0-9a-f]+|\d+);/gi, (whole, code: string) => {
-      const value =
-        code[0].toLowerCase() === "x"
-          ? parseInt(code.slice(1), 16)
-          : Number(code);
-      return value > 0 && value <= 0x10ffff
-        ? String.fromCodePoint(value)
-        : whole;
-    })
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;/g, "'")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&");
-
+/** Unlike util's stripTags, joins the text around tags and keeps whitespace. */
 const stripTags = (html: string): string =>
-  decodeEntities(html.replace(/<[^>]*>/g, ""));
+  decodeHtmlEntities(html.replace(/<[^>]*>/g, ""));
 
 // Attribute and element patterns are compiled once per name, not per call:
 // a gallery page runs these thousands of times. Attribute patterns are
@@ -350,7 +334,7 @@ function htmlAttribute(tag: string, name: string): string | null {
     attributePatterns.set(name, pattern);
   }
   const match = pattern.exec(tag);
-  return match ? decodeEntities(match[1] ?? match[2]) : null;
+  return match ? decodeHtmlEntities(match[1] ?? match[2]) : null;
 }
 
 function parseUploadedAt(raw: string | null): string | null {
@@ -463,7 +447,7 @@ export function parseEhentaiListPage(
       token: identity.token,
       title: stripTags(titleMatch[2]).trim(),
       coverUrl,
-      language: language ? decodeEntities(language).trim() : null,
+      language: language ? decodeHtmlEntities(language).trim() : null,
       pageCount: pages ? Number(pages) : null,
       // List timestamps are UTC and omit the explicit offset.
       uploadedAt: posted ? parseUploadedAt(`${posted.trim()} +0000`) : null,
@@ -691,7 +675,7 @@ async function directGalleryLookup(
       source: "ehentai",
       site,
       galleryId: id.canonicalId,
-      title: decodeEntities(entry.fields.get("title") ?? "").trim(),
+      title: decodeHtmlEntities(entry.fields.get("title") ?? "").trim(),
       coverUrl: thumb?.startsWith("https://") ? thumb : undefined,
       language: hydrated.language ?? undefined,
       tags: hydrated.tags,
@@ -1126,7 +1110,7 @@ export function parseEhentaiGalleryPage(
     const coverUrl = cover
       ? /url\(\s*['"]?(https:\/\/[^\s)'"<>]+)/i.exec(cover.inner)?.[1]
       : null;
-    if (coverUrl) info.coverUrl = decodeEntities(coverUrl);
+    if (coverUrl) info.coverUrl = decodeHtmlEntities(coverUrl);
   }
 
   // Thumbnails can be CSS sprites: the viewer href identifies each page;

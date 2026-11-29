@@ -401,6 +401,27 @@ test("current compact markup preserves real gallery identities, entities, lazy c
   });
 });
 
+test("list titles decode each entity once and keep invalid references as written", () => {
+  const html = listPageHtml(
+    [
+      {
+        gid: "4335420",
+        token: "0c4a972ea6",
+        title: "Tom &#38;lt;3 Jerry &#99999999; &apos;s",
+        pages: 8,
+        language: "english",
+        date: "2026-11-17 06:24",
+      },
+    ],
+    null
+  );
+  const [gallery] = parseEhentaiListPage(
+    html,
+    "https://e-hentai.org/"
+  ).galleries;
+  assert.equal(gallery.title, "Tom &lt;3 Jerry &#99999999; 's");
+});
+
 test("a search form alone or malformed gallery row cannot masquerade as empty results", () => {
   for (const html of [
     '<html><form><input name="f_search"></form><p>Unexpected upstream response</p></html>',
