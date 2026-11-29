@@ -129,10 +129,13 @@ export function closeDb(): void {
 /** Retention windows for finished work so the database does not grow unbounded. */
 const JOB_RETENTION_DAYS = 30;
 const HISTORY_RETENTION_DAYS = 90;
+/** Saved series search metadata not read from Kavita for this long (series gone or library unused). */
+const SERIES_SEARCH_METADATA_RETENTION_DAYS = 30;
 
 /**
- * Delete finished jobs (and their logs) older than JOB_RETENTION_DAYS and sync
- * history older than HISTORY_RETENTION_DAYS. Runs at process start and daily
+ * Delete finished jobs (and their logs) older than JOB_RETENTION_DAYS, sync
+ * history older than HISTORY_RETENTION_DAYS and saved series search metadata
+ * not read for SERIES_SEARCH_METADATA_RETENTION_DAYS. Runs at process start and daily
  * thereafter; the tables are small and indexed, so this is cheap. Cutoffs use SQLite's own
  * timestamp format ('YYYY-MM-DD HH:MM:SS') for consistent lexicographic
  * comparison against both default-generated and app-written timestamps.
@@ -166,6 +169,10 @@ function pruneOldData(sqlite: Database.Database): void {
     sqlite
       .prepare(`DELETE FROM sync_history WHERE created_at < ?`)
       .run(historyCutoff);
+    // read_at is epoch milliseconds.
+    sqlite
+      .prepare(`DELETE FROM series_search_metadata WHERE read_at < ?`)
+      .run(Date.now() - SERIES_SEARCH_METADATA_RETENTION_DAYS * 86_400_000);
   })();
   pruneMetadataHistory(sqlite);
 }
