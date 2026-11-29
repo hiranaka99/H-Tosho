@@ -81,7 +81,9 @@ test.beforeEach(async ({ page }) => {
 
 /** A stateful stand-in for the jobs API, with a bulk dismiss that persists. */
 type TaskFixture = typeof base & { id: number; type: string; status: string };
-async function serveTasks(page: Page, jobs: TaskFixture[]) {
+async function serveTasks(page: Page, fixtures: TaskFixture[]) {
+  // A copy, so one test's dismissals never leak into the next.
+  const jobs = structuredClone(fixtures);
   const calls = { dismissAll: 0 };
   await page.route("**/api/jobs", (route) => route.fulfill({ json: jobs }));
   await page.route("**/api/jobs/*", (route) => {
@@ -105,13 +107,13 @@ async function serveTasks(page: Page, jobs: TaskFixture[]) {
       }
     return route.fulfill({ json: { dismissed } });
   });
-  return calls;
+  return { calls, jobs };
 }
 
 test("Dismiss all clears a warnings-only Needs attention backlog", async ({
   page,
 }, testInfo) => {
-  const calls = await serveTasks(page, [
+  const { calls } = await serveTasks(page, [
     clean,
     warning(409),
     warning(408),
@@ -156,7 +158,7 @@ test("Dismiss all clears a warnings-only Needs attention backlog", async ({
 test("Dismiss all clears failed and warning tasks while Clear failed stays a separate permanent action", async ({
   page,
 }) => {
-  const calls = await serveTasks(page, [
+  const { calls } = await serveTasks(page, [
     clean,
     warning(409),
     warning(408),
@@ -192,4 +194,36 @@ test("Dismiss all clears failed and warning tasks while Clear failed stays a sep
   await expect(
     row(page, 409).getByText("Completed with warnings")
   ).toBeVisible();
+});
+
+test("a failed Dismiss all puts every task back in Needs attention", async ({
+  page,
+}) => {
+  const { jobs } = await serveTasks(page, [
+    clean,
+    warning(409),
+    warning(408),
+    failed,
+  ]);
+  // The server goes away mid-click, so the list cannot be refetched either.
+  let down = false;
+  await page.route("**/api/jobs", (route) =>
+    down
+      ? route.fulfill({ status: 503, json: { error: "Unavailable" } })
+      : route.fulfill({ json: jobs })
+  );
+  await page.route("**/api/jobs/dismiss", (route) => {
+    down = true;
+    return route.fulfill({ status: 503, json: { error: "Unavailable" } });
+  });
+  await page.goto("/jobs");
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 3");
+
+  await page.getByRole("button", { name: "Dismiss all", exact: true }).click();
+  await expect(page.getByText("Could not dismiss tasks")).toBeVisible();
+  await expect(sidebarAttention(page)).toHaveText("Needs attention · 3");
+  await expect(
+    page.getByText("1 failed · 2 with warnings", { exact: true })
+  ).toBeVisible();
+  for (const id of [409, 408, 401]) await expect(row(page, id)).toBeVisible();
 });

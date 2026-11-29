@@ -1748,7 +1748,13 @@ export function Jobs() {
       const restores = (previous ?? [])
         .filter(needsAttention)
         .map((job) => patchJobCaches(qc, job.id, { dismissedAt }));
-      return { restore: () => restores.forEach((restore) => restore()) };
+      // Each restore puts back the caches as they were before its own patch, so undo newest first.
+      return {
+        restore: () => {
+          for (let index = restores.length - 1; index >= 0; index--)
+            restores[index]();
+        },
+      };
     },
     onSuccess: (result) =>
       toast({
