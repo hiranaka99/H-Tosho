@@ -9,13 +9,10 @@ import { afterEach, describe, it } from "node:test";
 // level) — otherwise cached test covers leak into the real data dir.
 process.env.HTOSHO_DATA_DIR = mkdtempSync(path.join(tmpdir(), "htosho-media-"));
 
-const {
-  mediaRouter,
-  prefetchMedia,
-  rewriteDoujinPages,
-  rewriteMangaDexCoverUrl,
-} = await import("../src/routes/media.js");
-const { coverCacheSettled } = await import("../src/downloader/coverFetch.js");
+const { mediaRouter, rewriteDoujinPages, rewriteMangaDexCoverUrl } =
+  await import("../src/routes/media.js");
+const { coverCacheSettled, prefetchMedia } =
+  await import("../src/downloader/coverFetch.js");
 
 const originalFetch = globalThis.fetch;
 

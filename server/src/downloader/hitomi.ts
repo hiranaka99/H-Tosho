@@ -294,6 +294,11 @@ function tagValue(t: HitomiTagEntry | string): string {
   return String(t.tag ?? t.artist ?? t.character ?? t.group ?? "");
 }
 
+/** The non-empty names of a galleryinfo artist, character, group or parody list. */
+function tagNames(list: (HitomiTagEntry | string)[] | undefined): string[] {
+  return (list ?? []).map(tagValue).filter(Boolean);
+}
+
 /**
  * Search area for a gallery tag. Hitomi's galleryinfo tags carry `female`/`male`
  * flags ("1" when the tag belongs to that area); unflagged tags (e.g. "digital")
@@ -319,12 +324,17 @@ function galleryUrlFor(info: { galleryurl?: unknown }, id: string): string {
   return `${BASE}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
+/** The format a gallery's cover (its first file) is served in, if it has one. */
+function coverExt(file: HitomiFile | undefined): "webp" | "avif" | null {
+  if (file?.haswebp) return "webp";
+  if (file?.hasavif) return "avif";
+  return null;
+}
+
 function coverUrlFor(gg: GG, files: HitomiFile[]): string | undefined {
   const f = files?.[0];
-  if (!f) return undefined;
-  if (f.haswebp) return imageUrl(gg, f.hash, "webp");
-  if (f.hasavif) return imageUrl(gg, f.hash, "avif");
-  return undefined;
+  const ext = coverExt(f);
+  return f && ext ? imageUrl(gg, f.hash, ext) : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -1328,9 +1338,9 @@ function searchDetailFrom(
     tagNamespaces.push(tagNamespace(t));
   }
   const names = (list: (HitomiTagEntry | string)[] | undefined) =>
-    (list ?? []).map(tagValue).filter(Boolean).slice(0, 8);
+    tagNames(list).slice(0, 8);
   const first = files[0];
-  const coverExt = first?.haswebp ? "webp" : first?.hasavif ? "avif" : null;
+  const ext = coverExt(first);
   return {
     title: stripTags(info.title ?? "") || `Gallery ${id}`,
     type: typeof info.type === "string" ? normalizeGalleryType(info.type) : "",
@@ -1347,9 +1357,7 @@ function searchDetailFrom(
     pageCount: files.length || undefined,
     uploadedAt: toIsoDate(info.date),
     url: galleryUrlFor(info, id),
-    ...(first?.hash && coverExt
-      ? { cover: { hash: first.hash, ext: coverExt } }
-      : {}),
+    ...(first?.hash && ext ? { cover: { hash: first.hash, ext } } : {}),
   };
 }
 
@@ -1655,12 +1663,10 @@ export const hitomiProvider: DoujinProvider = {
     }
 
     const title = stripTags(info.title ?? "") || `Gallery ${id}`;
-    const artists = (info.artists ?? []).map(tagValue).filter(Boolean);
-    const characters = (info.characters ?? []).map(tagValue).filter(Boolean);
-    const groups = (info.groups ?? []).map(tagValue).filter(Boolean);
-    const parodies = (info.parodys ?? info.parody ?? [])
-      .map(tagValue)
-      .filter(Boolean);
+    const artists = tagNames(info.artists);
+    const characters = tagNames(info.characters);
+    const groups = tagNames(info.groups);
+    const parodies = tagNames(info.parodys ?? info.parody);
     const series = parodies[0] ?? undefined;
     const language =
       typeof info.language === "string" && info.language
