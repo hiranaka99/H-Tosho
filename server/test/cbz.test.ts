@@ -460,6 +460,24 @@ describe("mergeCbzFiles", () => {
     );
   });
 
+  it("shortens a clashing name so its numeric suffix still fits 255 bytes", async () => {
+    // 85 three-byte characters: the .cbz name uses all 255 bytes.
+    const name = `${"あ".repeat(83)}a.cbz`;
+    fs.mkdirSync(srcDir, { recursive: true });
+    const incoming = path.join(srcDir, name);
+    makeCbz(incoming);
+    const target = path.join(base, "FullLengthCollision");
+    fs.mkdirSync(target);
+    makeCbz(path.join(target, name));
+
+    const r = await mergeCbzFiles([incoming], target);
+
+    assert.equal(r.failed.length, 0);
+    const moved = path.basename(r.moved[0]);
+    assert.ok(Buffer.byteLength(moved, "utf8") <= 255, moved);
+    assert.equal(moved, `${"あ".repeat(82)} (2).cbz`);
+  });
+
   it("keeps files already in the target folder in place and still stamps them", async () => {
     const target = path.join(base, "InPlace");
     fs.mkdirSync(target);

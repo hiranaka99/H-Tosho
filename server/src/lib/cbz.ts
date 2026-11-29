@@ -18,6 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { crc32 } from "./crc.js";
 import { parseComicInfo, renderComicInfoXml } from "../downloader/comicinfo.js";
+import { fitFilename } from "../downloader/util.js";
 
 const deflateRawAsync = promisify(deflateRaw);
 const inflateRawAsync = promisify(inflateRaw);
@@ -1279,7 +1280,8 @@ export interface MergeCbzOutcome {
  * with ordered chapters.
  *
  * `chapters` is keyed by the original source path; name collisions inside the
- * target are resolved by appending " (2)", " (3)", … before the extension.
+ * target are resolved by appending " (2)", " (3)", … before the extension,
+ * shortening the name when the suffix would push it past the filename limit.
  * A source folder left empty by the move is removed, so a merge leaves no
  * litter behind; folders that still hold other content survive.
  */
@@ -1328,7 +1330,10 @@ export async function mergeCbzFiles(
             const ext = path.extname(file);
             const stem = path.basename(file, ext);
             for (let n = 2; ; n++) {
-              const candidate = path.join(targetDir, `${stem} (${n})${ext}`);
+              const candidate = path.join(
+                targetDir,
+                fitFilename(stem, ` (${n})${ext}`)
+              );
               if (!(await pathExists(candidate))) {
                 dest = candidate;
                 break;
