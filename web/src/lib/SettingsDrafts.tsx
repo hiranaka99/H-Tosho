@@ -367,9 +367,9 @@ export function useSettingsNavigation() {
           try {
             await entry.save();
           } catch (cause) {
+            // oxlint-disable-next-line eslint/preserve-caught-error -- the web app's ES2020 lib has no Error cause option; the message carries the cause's
             throw new Error(
-              `${entry.label} was not saved. ${cause instanceof Error ? cause.message : String(cause)}`,
-              { cause: cause }
+              `${entry.label} was not saved. ${cause instanceof Error ? cause.message : String(cause)}`
             );
           }
         }
