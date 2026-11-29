@@ -85,7 +85,50 @@ test("protected title avoids filesystem resolution and covers/tags never write",
   assert.equal(result.titleFilesUpdated, 0);
   assert.equal(result.coverUpdated, false);
   assert.equal(result.volumeCoversUpdated, 0);
-  assert.match(result.warnings.join(" "), /Protected/);
+  // Skipping a Protected Field is the requested outcome: reported, never a warning.
+  assert.deepEqual(result.warnings, []);
+  assert.deepEqual(result.keptProtected, ["title", "tags", "cover"]);
+});
+
+test("only Protected Fields the apply would have written are reported as kept", async () => {
+  await saveFieldPolicy(
+    4,
+    ["title", "summary", "writers", "language", "cover"],
+    0
+  );
+  const client = {
+    getSeriesDto: async () => ({ id: 4, libraryId: 1, name: "Same title" }),
+    getSeriesMetadata: async () => ({}),
+    getSeriesById: async () => ({ id: 4, libraryId: 1, name: "Same title" }),
+    updateSeriesMetadata: async () => undefined,
+  } as unknown as KavitaClient;
+  const meta: SeriesMetadata = {
+    providerId: "anilist",
+    providerSeriesId: "4",
+    title: "Same title",
+    summary: "New description",
+    tags: ["new"],
+    genres: [],
+    writers: [],
+    artists: [],
+    language: "en",
+  };
+  const result = await libraryMutations.run(["series:4"], () =>
+    applyResolvedSeriesMatch(
+      client,
+      {
+        seriesId: 4,
+        providerId: "anilist",
+        providerSeriesId: "4",
+        excludedFields: ["language"],
+      },
+      meta
+    )
+  );
+  // Title is unchanged, writers and cover have no provider value, and
+  // language was deselected: only the summary was actually held back.
+  assert.deepEqual(result.keptProtected, ["summary"]);
+  assert.deepEqual(result.warnings, []);
 });
 
 test("a queued operation observes protection committed before it executes", async () => {

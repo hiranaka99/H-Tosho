@@ -54,6 +54,7 @@ import {
   applySeriesMatch,
   type ApplySeriesResult,
 } from "../services/sync.js";
+import { describeKeptProtected } from "../contracts/metadata.js";
 import { checkWatchedSearches } from "../services/watchedSearches.js";
 import { scanMatchSuggestions } from "../services/matchSuggestions.js";
 import { refreshMatchedSeries } from "../services/matchRefresh.js";
@@ -188,6 +189,8 @@ async function matchAndApply(
       meta
     );
     for (const warning of result.warnings) log?.("warn", warning);
+    const kept = describeKeptProtected(result.keptProtected);
+    if (kept) log?.("info", `${series.name}: ${kept}`);
     base.errors = result.errors;
     base.coverUrl = meta.coverUrl ?? best.coverUrl;
 
@@ -280,10 +283,12 @@ async function runApplySeries(
     if (e instanceof JobCancelled) throw e;
     const msg = e instanceof Error ? e.message : String(e);
     log("error", `Apply failed for series ${seriesId}: ${msg}`);
-    throw new Error(msg);
+    throw new Error(msg, { cause: e });
   }
   const ok = result.errors.length === 0;
   for (const warning of result.warnings) log("warn", warning);
+  const kept = describeKeptProtected(result.keptProtected);
+  if (kept) log("info", kept);
   log(
     ok && result.warnings.length === 0 ? "success" : "warn",
     `${result.name} -> ${p.providerId}${ok ? "" : ` — ${result.errors.join("; ")}`}`
@@ -297,6 +302,8 @@ async function runApplySeries(
     volumeCoversUpdated: result.volumeCoversUpdated,
   };
   if (result.warnings.length > 0) summary.warnings = result.warnings.length;
+  if (result.keptProtected.length > 0)
+    summary.keptProtected = result.keptProtected;
   if (result.titleFilesUpdated > 0)
     summary.titleFilesUpdated = result.titleFilesUpdated;
   if (result.titleFilesVerified > 0)
