@@ -80,6 +80,11 @@ behaviour is documented in the [README](../README.md) and the
   writes, also deletes the series' saved row for the current connection. A
   connection change only clears memory; the daily database maintenance
   deletes rows not read from Kavita for 30 days.
+- `GET /kavita/status` (`routes/api/kavita.ts`), which the connection
+  indicator polls from every open tab, reuses its last connection test for 30
+  seconds, errors included, and concurrent polls share one in-flight test.
+  Changing the Kavita connection setting clears it, so a freshly saved
+  connection's real state shows at once.
 - `services/downloadDiscovery.ts` queues persistent `scan-downloaded` jobs after
   publication, imports only the output folder through Kavita's path mappings,
   waits for indexing, and scopes candidate discovery to the resulting series.
@@ -346,7 +351,9 @@ behaviour is documented in the [README](../README.md) and the
   download cover endpoint (`GET /downloads/:id/cover`) serves the stored
   thumbnail with an ETag of its bytes, and otherwise falls back to the
   archive's or folder's first page, which covers older downloads (no
-  backfill) and failed fetches.
+  backfill) and failed fetches. While a recently completed download's
+  thumbnail may still arrive, that fallback is sent `no-cache`, so the
+  browser revalidates and picks up the thumbnail's different ETag.
 - `services/galleryDuplicates.ts` compares galleries with owned downloads and
   local CBZ ComicInfo (title, artist, language, page count, source links and
   filename IDs). These are metadata matches, never image comparisons. Archive
@@ -354,7 +361,8 @@ behaviour is documented in the [README](../README.md) and the
 - Duplicate checks keep the owned-gallery set (`owned_galleries`) and the
   downloaded galleries' tag profiles (title, artists and language from
   `gallery_tags`) in memory, loaded on first use. Both tables have one writer,
-  `recordGalleryTags` in `services/recommendations.ts`, which updates the
+  `persistGalleryTags` in `services/recommendations.ts` (behind both
+  `recordGalleryTags` and the tag backfill), which updates the
   in-memory copies through `noteGalleryTagsRecorded()` after its writes commit.
   Profiles keep the table's row order, so matches are reported in the same
   order as a fresh read. The copies belong to the open database handle: a
