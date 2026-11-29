@@ -6,6 +6,8 @@ import { after, test } from "node:test";
 import type { DownloadTask } from "../src/contracts/downloads.js";
 import { galleryFilesystemName } from "../src/downloader/util.js";
 
+/** Placeholder until subscribe() returns, since the listener can fire first. */
+const noop = (): void => {};
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-download-queue-")
 );
@@ -30,7 +32,7 @@ function waitForStatus(
 ): Promise<void> {
   // DownloadQueue exposes callbacks rather than an EventEmitter; adapt that API once for deterministic tests.
   return new Promise((resolve) => {
-    let unsubscribe = () => {};
+    let unsubscribe = noop;
     const finish = (): void => {
       unsubscribe();
       resolve();
@@ -197,7 +199,7 @@ test("cancelling staged folder output preserves existing media and unrelated fil
     hitomiBannedTags: [],
     ehentaiBannedTags: [],
   }));
-  let unsubscribe = () => {};
+  let unsubscribe = noop;
   const settled = new Promise<void>((resolve) => {
     unsubscribe = queue.subscribe((task) => {
       if (
@@ -396,6 +398,7 @@ test("retry output ownership protects edits until a cancelled download unwinds",
     const edit = editComicInfo(previous, { fields: { Number: "7" } }).then(
       () => {
         edited = true;
+        return undefined;
       }
     );
     await new Promise<void>((resolve) => setImmediate(resolve));

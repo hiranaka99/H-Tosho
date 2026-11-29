@@ -153,7 +153,7 @@ export async function rescanAndVerifyMerge(
         "warn",
         "No mapped Kavita library contains this output folder — archives remain outside indexed series policy coverage"
       );
-      return;
+      return undefined;
     }
     const library = lib;
     jobs.updateContext(opts.jobId, {
@@ -352,7 +352,7 @@ export async function rescanAndVerifyMerge(
             ? `Kavita did not index ${missing.length} of ${movedFiles.length} moved file(s) within ${timing.mergeVerifyTimeoutMs / 60_000} minutes: ${missing.join(", ")} — run a manual scan in Kavita`
             : `Kavita merge verification timed out after ${timing.mergeVerifyTimeoutMs / 60_000} minutes — run a manual scan in Kavita`
         );
-        return;
+        return undefined;
       }
       series = after;
       await timing.sleep(timing.scanPollMs, opts.signal);
@@ -360,7 +360,8 @@ export async function rescanAndVerifyMerge(
   } catch (error) {
     if (error instanceof JobCancelled) throw error;
     throw new Error(
-      `Archives were merged, but Kavita could not verify their target identity. Retry the merge: ${error instanceof Error ? error.message : String(error)}`
+      `Archives were merged, but Kavita could not verify their target identity. Retry the merge: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error }
     );
   }
 }

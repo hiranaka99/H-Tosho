@@ -112,6 +112,59 @@ export interface UpdateMetadataOptions {
   metadata?: KavitaSeriesMetadataDto;
 }
 
+const parse = (data: unknown): boolean => data === true || data === "true";
+
+const cellFrom = (
+  metadata: KavitaSeriesMetadataDto,
+  field: RestorableMetadataField
+): RecordedValue => {
+  const mapping = RESTORE_FIELD_MAPPINGS[field],
+    record = metadata as unknown as Record<string, unknown>;
+  return {
+    present: Object.hasOwn(record, mapping.key),
+    ...(Object.hasOwn(record, mapping.key)
+      ? { value: record[mapping.key] }
+      : {}),
+    ...("lock" in mapping && typeof record[mapping.lock] === "boolean"
+      ? { nativeLocked: record[mapping.lock] as boolean }
+      : {}),
+  };
+};
+
+const tags = (values: string[]): KavitaTagDto[] =>
+  values.map((title) => ({ id: 0, title }));
+
+const removeTags = (
+  current: KavitaTagDto[],
+  values?: string[]
+): KavitaTagDto[] => {
+  const removed = new Set(
+    (values ?? []).map((value) => value.trim().toLowerCase())
+  );
+  return current.filter(
+    (item) => !removed.has((item.title ?? "").trim().toLowerCase())
+  );
+};
+
+const removePeople = (
+  current: KavitaPersonDto[],
+  values?: string[]
+): KavitaPersonDto[] => {
+  const removed = new Set(
+    (values ?? []).map((value) => value.trim().toLowerCase())
+  );
+  return current.filter(
+    (item) => !removed.has((item.name ?? "").trim().toLowerCase())
+  );
+};
+
+const same = (
+  left: string | null | undefined,
+  right: string | undefined
+): boolean =>
+  right !== undefined &&
+  (left ?? "").trim().toLowerCase() === right.trim().toLowerCase();
+
 /** Thin typed wrapper over the Kavita v0.9.0.22 REST API. */
 export class KavitaClient {
   private readonly baseUrl: string;
@@ -199,7 +252,7 @@ export class KavitaClient {
   }
 
   private async deleteJson(path: string, action: string): Promise<void> {
-    const res = await fetchJsonRetry<unknown>(
+    const res = await fetchJsonRetry(
       this.url(path),
       { method: "DELETE", headers: this.headers },
       15_000,
@@ -270,7 +323,6 @@ export class KavitaClient {
    * parameter) the legacy bare call is used instead.
    */
   async isTaskRunning(): Promise<boolean> {
-    const parse = (data: unknown): boolean => data === true || data === "true";
     const legacy = async () =>
       parse(
         await this.getJson<boolean | string>(
@@ -314,6 +366,7 @@ export class KavitaClient {
                 controller.abort();
                 resolve(true);
               }
+              return undefined;
             },
             () => {
               /* unanswered; the legacy call covers the all-failed case */
@@ -913,22 +966,6 @@ export class KavitaClient {
       }
       return metadata;
     };
-    const cellFrom = (
-      metadata: KavitaSeriesMetadataDto,
-      field: RestorableMetadataField
-    ): RecordedValue => {
-      const mapping = RESTORE_FIELD_MAPPINGS[field],
-        record = metadata as unknown as Record<string, unknown>;
-      return {
-        present: Object.hasOwn(record, mapping.key),
-        ...(Object.hasOwn(record, mapping.key)
-          ? { value: record[mapping.key] }
-          : {}),
-        ...("lock" in mapping && typeof record[mapping.lock] === "boolean"
-          ? { nativeLocked: record[mapping.lock] as boolean }
-          : {}),
-      };
-    };
     const assertSelected = (
       metadata: KavitaSeriesMetadataDto,
       expected: MetadataSnapshot["fields"],
@@ -1079,6 +1116,7 @@ export class KavitaClient {
       );
     } catch (error) {
       if (writeFailed)
+        // oxlint-disable-next-line eslint/preserve-caught-error -- the failed write is the root cause; the read error is in the message
         throw new Error(
           `Metadata restore outcome is unverified: ${String(writeFailure)}; ${String(error)}`,
           { cause: writeFailure }
@@ -1124,6 +1162,7 @@ export class KavitaClient {
         assertCollateral(observed, relocked, false);
       } catch (error) {
         if (lockFailed)
+          // oxlint-disable-next-line eslint/preserve-caught-error -- the failed relock is the root cause; the read error is in the message
           throw new Error(
             `Metadata restore native-lock outcome is unverified: ${String(lockFailure)}; ${String(error)}`,
             { cause: lockFailure }
@@ -1202,9 +1241,6 @@ export class KavitaClient {
     lock = true,
     people?: { writers?: KavitaPersonDto[]; artists?: KavitaPersonDto[] }
   ): void {
-    const tags = (values: string[]): KavitaTagDto[] =>
-      values.map((title) => ({ id: 0, title }));
-
     if (patch.summary !== undefined) {
       metadata.summary = patch.summary;
       metadata.summaryLocked = lock;
@@ -1295,34 +1331,6 @@ export class KavitaClient {
 
     if (metadataDto) {
       const metadata = this.normalizeMetadata(await metadataDto, seriesId);
-      const removeTags = (
-        current: KavitaTagDto[],
-        values?: string[]
-      ): KavitaTagDto[] => {
-        const removed = new Set(
-          (values ?? []).map((value) => value.trim().toLowerCase())
-        );
-        return current.filter(
-          (item) => !removed.has((item.title ?? "").trim().toLowerCase())
-        );
-      };
-      const removePeople = (
-        current: KavitaPersonDto[],
-        values?: string[]
-      ): KavitaPersonDto[] => {
-        const removed = new Set(
-          (values ?? []).map((value) => value.trim().toLowerCase())
-        );
-        return current.filter(
-          (item) => !removed.has((item.name ?? "").trim().toLowerCase())
-        );
-      };
-      const same = (
-        left: string | null | undefined,
-        right: string | undefined
-      ): boolean =>
-        right !== undefined &&
-        (left ?? "").trim().toLowerCase() === right.trim().toLowerCase();
       if (remove.has("summary") && same(metadata.summary, applied.summary))
         metadata.summary = "";
       if (remove.has("genres"))
@@ -1467,7 +1475,7 @@ export class KavitaClient {
    * (some provider CDNs require a Referer header Kavita cannot send).
    */
   async fetchCoverViaServer(url: string): Promise<Buffer> {
-    const staged = await this.postJson<unknown>(
+    const staged = await this.postJson(
       "/Upload/upload-by-url",
       { url },
       "Stage cover upload from URL"

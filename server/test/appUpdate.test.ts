@@ -554,6 +554,18 @@ test("bundle checksum mismatch fails safely without writing active.json or resta
   assert.equal(restarted, false);
 });
 
+const fetchFn: typeof fetch = async () =>
+  new Response(
+    JSON.stringify({
+      tag_name: "v4.3.0",
+      name: "v4.3.0",
+      body: "Release notes.",
+      html_url: "https://github.com/hiranaka99/H-Tosho/releases/tag/v4.3.0",
+      assets: [],
+    }),
+    { status: 200 }
+  );
+
 test("Git checkout updates cleanly, blocks on active work, and rolls back on build failure", async () => {
   const root = makeTempDir("htosho-git-");
   const appRoot = path.join(root, "repo");
@@ -564,18 +576,6 @@ test("Git checkout updates cleanly, blocks on active work, and rolls back on bui
     JSON.stringify({ version: "4.2.0", engines: { node: ">=22.22.0" } })
   );
   fs.writeFileSync(path.join(appRoot, "package-lock.json"), "{}");
-
-  const fetchFn: typeof fetch = async () =>
-    new Response(
-      JSON.stringify({
-        tag_name: "v4.3.0",
-        name: "v4.3.0",
-        body: "Release notes.",
-        html_url: "https://github.com/hiranaka99/H-Tosho/releases/tag/v4.3.0",
-        assets: [],
-      }),
-      { status: 200 }
-    );
 
   const commands: string[] = [];
   let failBuild = true;

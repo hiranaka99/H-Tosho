@@ -156,7 +156,7 @@ test("only a change to the exact matched candidate is reported, and nothing is s
     failed: 0,
     skipped: 0,
   });
-  assert.deepEqual(metadataReads.sort(), ["100", "200"]);
+  assert.deepEqual(metadataReads.toSorted(), ["100", "200"]);
   const [update] = listMatchUpdates();
   assert.equal(update.seriesId, 1);
   assert.equal(update.providerSeriesId, "100");

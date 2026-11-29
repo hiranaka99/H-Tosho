@@ -785,15 +785,16 @@ test("watch/folder HTTP mutations validate shape and reject stale revisions and 
   );
 });
 
+const request = (body: unknown) =>
+  api.request("/watched-searches/check", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
 test("HTTP derives manual mode, validates targets and refuses to misidentify unrelated active Tasks", async () => {
   const a = addWatchedSearch("hitomi", "artist:api-a"),
     b = addWatchedSearch("hitomi", "artist:api-b");
-  const request = (body: unknown) =>
-    api.request("/watched-searches/check", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
   for (const body of [
     null,
     [],

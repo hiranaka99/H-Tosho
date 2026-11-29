@@ -810,8 +810,8 @@ export async function captureArchiveSnapshot(
       throw new Error("Duplicate ComicInfo.xml ZIP entries are ambiguous");
     const reader = new WindowedReader(fh, before.size, hash);
     for (const entry of entries
-      .filter((entry) => entry.name !== "ComicInfo.xml")
-      .sort((a, b) => NAME_COLLATOR.compare(a.name, b.name))) {
+      .filter((zipEntry) => zipEntry.name !== "ComicInfo.xml")
+      .toSorted((a, b) => NAME_COLLATOR.compare(a.name, b.name))) {
       content.update(
         JSON.stringify([
           entry.name,
@@ -1044,7 +1044,7 @@ export async function listCbzImages(p: string): Promise<string[]> {
     return entries
       .map((e) => e.name)
       .filter((name) => imageMime(name) !== null)
-      .sort(comparePageNames);
+      .toSorted(comparePageNames);
   } finally {
     await fh.close();
   }
@@ -1133,7 +1133,7 @@ export async function readCoverImage(
       return null;
     }
     const image = [...names]
-      .sort(comparePageNames)
+      .toSorted(comparePageNames)
       .find((n) => imageMime(n) !== null);
     if (!image) return null;
     try {
@@ -1161,7 +1161,7 @@ export async function readCoverImage(
           e.uncompressedSize > 0 &&
           e.uncompressedSize <= COVER_MAX_BYTES
       )
-      .sort((a, b) => comparePageNames(a.name, b.name));
+      .toSorted((a, b) => comparePageNames(a.name, b.name));
     for (const e of imageEntries) {
       const mime = imageMime(e.name)!;
       let data: Buffer;
@@ -1236,7 +1236,7 @@ export async function listCbzFilesAsync(
     }
   };
   await walk(dir, 0);
-  return out.sort((a, b) => a.localeCompare(b));
+  return out.toSorted((a, b) => a.localeCompare(b));
 }
 
 /** .cbz files under dir, recursive to a bounded depth (series folders may nest volume subfolders). */
@@ -1258,7 +1258,7 @@ export function listCbzFiles(dir: string, maxDepth = 3): string[] {
     }
   };
   walk(dir, 0);
-  return out.sort((a, b) => a.localeCompare(b));
+  return out.toSorted((a, b) => a.localeCompare(b));
 }
 
 export interface MergeCbzOutcome {
@@ -1270,6 +1270,12 @@ export interface MergeCbzOutcome {
   chaptered: string[];
   failed: { file: string; error: string }[];
 }
+
+const pathExists = (p: string) =>
+  fs.promises.access(p).then(
+    () => true,
+    () => false
+  );
 
 /**
  * Move a set of .cbz files into one folder and stamp the given chapter numbers
@@ -1304,11 +1310,6 @@ export async function mergeCbzFiles(
   };
   await fs.promises.mkdir(targetDir, { recursive: true });
   const targetResource = await archiveResourceAsync(targetDir);
-  const pathExists = (p: string) =>
-    fs.promises.access(p).then(
-      () => true,
-      () => false
-    );
 
   const seen = new Set<string>();
   for (const src of sourceFiles) {
@@ -1527,7 +1528,7 @@ async function rewriteSeriesTitles(
       }
     }
   } catch (error) {
-    for (const file of changed.reverse()) {
+    for (const file of changed.toReversed()) {
       const original = originals.get(file);
       if (original === undefined) continue;
       // An archive that had no ComicInfo.xml gets the added entry removed

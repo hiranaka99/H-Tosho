@@ -69,21 +69,22 @@ test("retryJob copies a failed job into a NEW queued job with the same payload",
   );
 });
 
+// Static rows are never pumped, so statuses stay exactly as inserted.
+const insert = (status: string, payload: Record<string, unknown>): number => {
+  const res = getDb()
+    .insert(schema.jobs)
+    .values({
+      type: "match-library",
+      payloadJson: JSON.stringify(payload),
+      status,
+    })
+    .run();
+  return Number(res.lastInsertRowid);
+};
+
 test("retryJob rejects missing and non-failed jobs", async () => {
   assert.equal(jobQueue.retryJob(999_999), null, "missing job");
 
-  // Static rows are never pumped, so statuses stay exactly as inserted.
-  const insert = (status: string, payload: Record<string, unknown>): number => {
-    const res = getDb()
-      .insert(schema.jobs)
-      .values({
-        type: "match-library",
-        payloadJson: JSON.stringify(payload),
-        status,
-      })
-      .run();
-    return Number(res.lastInsertRowid);
-  };
   const runningId = insert("running", { libraryId: 7 });
   const completedId = insert("completed", { libraryId: 7 });
   const cancelledId = insert("cancelled", { libraryId: 7 });

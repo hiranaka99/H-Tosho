@@ -137,7 +137,7 @@ test("the review threshold comes from the caller and the legacy filter id still 
   assert.deepEqual(
     filterLibraryRows(index, "", "low-score", false)
       .map((row) => row.id)
-      .sort((a, b) => a - b),
+      .toSorted((a, b) => a - b),
     [11, 15]
   );
 });

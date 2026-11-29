@@ -314,6 +314,13 @@ function addWatchedSearchSignals(terms: Map<string, ProfileTerm>): void {
   }
 }
 
+const entryText = (value: unknown) =>
+  typeof value === "string"
+    ? value.trim()
+    : typeof value === "number"
+      ? String(value)
+      : "";
+
 function buildDislikedTerms(): Record<string, number> {
   const db = getDb();
   const dismissed = db
@@ -334,12 +341,6 @@ function buildDislikedTerms(): Record<string, number> {
     tags: string[];
   }[] = [];
   const legacyBySource = new Map<string, Set<string>>();
-  const entryText = (value: unknown) =>
-    typeof value === "string"
-      ? value.trim()
-      : typeof value === "number"
-        ? String(value)
-        : "";
   for (const row of dismissed) {
     const artists = parseEntries(row.artistsJson)
       .map(entryText)
@@ -443,7 +444,7 @@ export function buildProfile(signals: KavitaSeriesSignal[]): TasteProfile {
   const tagDocCounts = new Map<string, number>();
 
   const recordPairs = (tagKeys: string[], weight: number) => {
-    const unique = [...new Set(tagKeys)].sort();
+    const unique = [...new Set(tagKeys)].toSorted();
     for (const key of unique)
       tagDocCounts.set(key, (tagDocCounts.get(key) ?? 0) + weight);
     // Cap per-gallery tag list so mega-tagged anthologies don't explode pair counts.
@@ -660,7 +661,7 @@ export function buildProfile(signals: KavitaSeriesSignal[]): TasteProfile {
   }
 
   return {
-    terms: [...terms.values()].sort((a, b) => b.weight - a.weight),
+    terms: [...terms.values()].toSorted((a, b) => b.weight - a.weight),
     tagPairs: tagPairs.slice(0, 16),
     dislikedTerms,
     language,

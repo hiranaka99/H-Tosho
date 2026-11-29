@@ -57,7 +57,7 @@ const session = (first.status === 201 ? first : second).headers
 
 test("concurrent setup admits exactly one account", () => {
   assert.deepEqual(
-    [first.status, second.status].sort((a, b) => a - b),
+    [first.status, second.status].toSorted((a, b) => a - b),
     [201, 409]
   );
 });

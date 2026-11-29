@@ -215,7 +215,7 @@ function collectMatchUpdates(
         .run();
     }
   }
-  return collected.sort(
+  return collected.toSorted(
     (a, b) =>
       b.item.detectedAt.localeCompare(a.item.detectedAt) ||
       a.item.name.localeCompare(b.item.name)

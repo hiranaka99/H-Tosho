@@ -18,7 +18,7 @@ export function jobRecovery(job: {
     typeof job.payload !== "object" ||
     Array.isArray(job.payload)
   )
-    return;
+    return undefined;
   const message = job.errorMessage;
   const classified = classifyJobError(message);
   // Older jobs can have stored misleading mount/path classifications.
@@ -142,4 +142,5 @@ export function jobRecovery(job: {
       actions: [{ label: "Check providers", href: "/settings?tab=providers" }],
     };
   }
+  return undefined;
 }

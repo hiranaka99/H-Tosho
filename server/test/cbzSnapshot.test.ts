@@ -26,7 +26,7 @@ function referenceHashes(file: string): {
   const content = createHash("sha256");
   for (const entry of readZipEntries(buf)
     .filter((e) => e.name !== "ComicInfo.xml")
-    .sort((a, b) => a.name.localeCompare(b.name))) {
+    .toSorted((a, b) => a.name.localeCompare(b.name))) {
     content.update(
       JSON.stringify([
         entry.name,
@@ -90,7 +90,7 @@ test("streaming writer output round-trips every entry", async () => {
 test("single-pass capture matches the reference fingerprint for in-order and out-of-order layouts", async () => {
   for (const [name, order] of [
     ["ordered.cbz", Object.keys(pages)],
-    ["reversed.cbz", Object.keys(pages).reverse()],
+    ["reversed.cbz", Object.keys(pages).toReversed()],
   ] as const) {
     const file = await buildFromFiles(name, [...order]);
     const snapshot = await captureArchiveSnapshot(file);
@@ -181,7 +181,7 @@ test("truncated archives fail capture instead of producing a fingerprint", async
 test("single-pass restoreComicInfoArchive on out-of-order archive matches reference fingerprint verbatim", async () => {
   const file = await buildFromFiles(
     "single-pass-restore.cbz",
-    Object.keys(pages).reverse()
+    Object.keys(pages).toReversed()
   );
   const before = await captureArchiveSnapshot(file);
   const restoredXml =

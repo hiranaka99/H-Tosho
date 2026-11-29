@@ -339,7 +339,8 @@ export function useSettingsNavigation() {
             await entry.save();
           } catch (cause) {
             throw new Error(
-              `${entry.label} was not saved. ${cause instanceof Error ? cause.message : String(cause)}`
+              `${entry.label} was not saved. ${cause instanceof Error ? cause.message : String(cause)}`,
+              { cause }
             );
           }
         }

@@ -744,7 +744,7 @@ export function IdentifyModal({
   // cached rows instead of refetching every library shelf and this series.
   const identifyOutcome = identify.data;
   React.useEffect(() => {
-    if (!identifyOutcome) return;
+    if (!identifyOutcome) return undefined;
     let cancelled = false;
     void (async () => {
       // Reuses the cached (or in-flight) series detail the caller already loads.
@@ -754,15 +754,21 @@ export function IdentifyModal({
           queryFn: () => api.series(seriesId),
         })
         .catch(() => null);
-      const match = detail?.match;
-      if (cancelled || !match?.providerId || !match.providerSeriesId) return;
-      const current = identifyOutcome.candidates.find(
+      const storedMatch = detail?.match;
+      if (
+        cancelled ||
+        !storedMatch?.providerId ||
+        !storedMatch.providerSeriesId
+      )
+        return;
+      const storedCandidate = identifyOutcome.candidates.find(
         (candidate) =>
-          candidate.providerId === match.providerId &&
-          candidate.providerSeriesId === match.providerSeriesId
+          candidate.providerId === storedMatch.providerId &&
+          candidate.providerSeriesId === storedMatch.providerSeriesId
       );
-      if (!current || current.score === match.matchScore) return;
-      const score = current.score;
+      if (!storedCandidate || storedCandidate.score === storedMatch.matchScore)
+        return;
+      const score = storedCandidate.score;
       qc.setQueryData<Awaited<ReturnType<typeof api.series>>>(
         ["series", seriesId],
         (prev) =>
@@ -917,7 +923,7 @@ export function IdentifyModal({
       c.providerId + ":" + c.providerSeriesId === manualKey
         ? 1
         : 0;
-    return [...filtered].sort(
+    return [...filtered].toSorted(
       (a, b) => pinned(b) - pinned(a) || b.score - a.score
     );
   }, [alternatives, tab, manualKey]);

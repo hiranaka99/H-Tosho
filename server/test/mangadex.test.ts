@@ -90,7 +90,7 @@ describe("MangaDexProvider cover URLs", () => {
     // One batched collection request covers every cover-bearing candidate.
     assert.equal(coverRequests.length, 1);
     const coverParams = new URL(coverRequests[0]).searchParams;
-    assert.deepEqual(coverParams.getAll("manga[]").sort(), [
+    assert.deepEqual(coverParams.getAll("manga[]").toSorted(), [
       "manga-1",
       "manga-2",
       "manga-3",

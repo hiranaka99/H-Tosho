@@ -90,7 +90,10 @@ describe("file-based archive replacement", () => {
         readZipEntry(readFileSync(destination), "001.jpg")?.toString(),
         "replacement image"
       );
-      assert.deepEqual(readdirSync(fixture).sort(), ["existing.cbz", "page"]);
+      assert.deepEqual(readdirSync(fixture).toSorted(), [
+        "existing.cbz",
+        "page",
+      ]);
     } finally {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
@@ -211,8 +214,8 @@ describe("cbz rewrite", () => {
       assert.deepEqual(readZipEntry(archive, "ComicInfo.xml"), metadata);
     }
     assert.deepEqual(
-      readdirSync(fixture).sort(),
-      names.sort(),
+      readdirSync(fixture).toSorted(),
+      names.toSorted(),
       "only the original archive names remain"
     );
   });
@@ -421,8 +424,8 @@ describe("mergeCbzFiles", () => {
 
     assert.equal(r.failed.length, 0);
     assert.deepEqual(
-      r.moved.sort(),
-      [path.join(target, "ch1.cbz"), path.join(target, "ch2.cbz")].sort()
+      r.moved.toSorted(),
+      [path.join(target, "ch1.cbz"), path.join(target, "ch2.cbz")].toSorted()
     );
     assert.equal(r.chaptered.length, 2);
     // Sources are gone — this is a move, not a copy.

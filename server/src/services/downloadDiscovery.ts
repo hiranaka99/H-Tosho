@@ -28,7 +28,7 @@ export function queueDownloadedMatchDiscovery(
   seriesName?: string
 ): number | undefined {
   const connection = getKavitaConnection();
-  if (!connection.baseUrl || !connection.apiKey) return;
+  if (!connection.baseUrl || !connection.apiKey) return undefined;
   const command: DownloadDiscoveryCommand = {
     path: path.resolve(outputPath),
     connectionKey: currentMatchConnection(),
@@ -46,6 +46,11 @@ export function queueDownloadedMatchDiscovery(
     );
   return queued?.id ?? jobQueue.enqueue("scan-downloaded", command);
 }
+
+const stripTrailing = (value: string) => {
+  const cleaned = value.replace(/\\/g, "/").replace(/\/+$/, "");
+  return process.platform === "win32" ? cleaned.toLowerCase() : cleaned;
+};
 
 /** Import only the completed output, then discover review candidates without applying them. */
 export async function runDownloadedMatchDiscovery(
@@ -93,10 +98,6 @@ export async function runDownloadedMatchDiscovery(
     }
     realpathCache.set(resolved, real);
     return real;
-  };
-  const stripTrailing = (value: string) => {
-    const cleaned = value.replace(/\\/g, "/").replace(/\/+$/, "");
-    return process.platform === "win32" ? cleaned.toLowerCase() : cleaned;
   };
   await Promise.all(
     mappings.map((mapping) => realpathAsync(mapping.localPath))

@@ -512,7 +512,7 @@ test("merge saves existing target and source names before moving and deleting so
   assert.equal(sourceDeleted, true);
   const context = storedPayload(id).context!;
   assert.deepEqual(
-    { ...context, series: [...context.series].sort((a, b) => a.id - b.id) },
+    { ...context, series: [...context.series].toSorted((a, b) => a.id - b.id) },
     {
       series: [
         { id: 70, name: "Target title" },

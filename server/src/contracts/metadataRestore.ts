@@ -57,7 +57,7 @@ export function metadataValueKey(
           }
           return item;
         })
-        .sort((a, b) =>
+        .toSorted((a, b) =>
           (JSON.stringify(a) ?? "undefined").localeCompare(
             JSON.stringify(b) ?? "undefined"
           )

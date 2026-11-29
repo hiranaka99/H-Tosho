@@ -164,6 +164,9 @@ type DownloadInput = {
   allowDuplicate?: boolean;
 };
 
+const respond = (value: unknown, status: number) =>
+  Response.json(value, { status });
+
 /** Resolve and validate before starting workers, so a batch is registered together. */
 async function prepareDownload(
   body: DownloadInput,
@@ -175,8 +178,6 @@ async function prepareDownload(
       attach?: (entry: AttachedMergeDownload) => void
     ) => Response)
 > {
-  const respond = (value: unknown, status: number) =>
-    Response.json(value, { status });
   if (
     !body ||
     typeof body !== "object" ||

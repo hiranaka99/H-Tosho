@@ -128,6 +128,10 @@ for (let i = 0; i < 2; i++) {
   });
 }
 
+// Distinct galleries per query, so every refresh has a large fresh pool.
+const uniquePerQuery = (q: string) =>
+  Array.from({ length: 30 }, (_, i) => `${slug(q)}#${i}`);
+
 test("fresh picks do not repeat across refreshes and days while candidates remain", async () => {
   // Legacy per-day seen row from the pre-history format: must migrate into the rolling history.
   const today = localDate(new Date());
@@ -156,9 +160,6 @@ test("fresh picks do not repeat across refreshes and days while candidates remai
     })
     .run();
 
-  // Distinct galleries per query, so every refresh has a large fresh pool.
-  const uniquePerQuery = (q: string) =>
-    Array.from({ length: 30 }, (_, i) => `${slug(q)}#${i}`);
   doujinProviders.hitomi = stubProvider("hitomi", uniquePerQuery);
   // The recommender must not touch nHentai — picks come from Hitomi only.
   let nhentaiSearches = 0;
@@ -321,12 +322,13 @@ test("empty daily generation is persisted and changes only on a manual refresh",
   );
 });
 
+// Twenty-four galleries shared by every query — two fresh sets, then the
+// least-recent first set must be reused to preserve the twelve-card contract.
+const shared = () => Array.from({ length: 24 }, (_, i) => String(i));
+
 test("same-day exhaustion reuses least-recent picks to keep twelve visible", async () => {
   getDb().delete(schema.recommendationHistory).run();
 
-  // Twenty-four galleries shared by every query — two fresh sets, then the
-  // least-recent first set must be reused to preserve the twelve-card contract.
-  const shared = () => Array.from({ length: 24 }, (_, i) => String(i));
   doujinProviders.hitomi = stubProvider("hitomi", shared);
   const set1 = await recs.refreshRecommendations();
   assert.equal(set1.items.length, 12);
@@ -348,7 +350,6 @@ test("same-day exhaustion reuses least-recent picks to keep twelve visible", asy
 test("exhausted pool recycles previously-served picks from earlier days, never today's", async () => {
   getDb().delete(schema.recommendationHistory).run();
 
-  const shared = () => Array.from({ length: 24 }, (_, i) => String(i));
   doujinProviders.hitomi = stubProvider("hitomi", shared);
   const set1 = await recs.refreshRecommendations();
   const set2 = await recs.refreshRecommendations();
@@ -984,6 +985,15 @@ test("metadata and recommendation preference changes preserve the daily set unti
   assert.ok(calls > before, "explicit refresh uses updated inputs");
 });
 
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+const cachedPicks = (date: string) =>
+  getDb()
+    .select()
+    .from(schema.keyValueStore)
+    .where(eq(schema.keyValueStore.key, `recommendations-v2:${date}`))
+    .get();
+
 test("background preloading persists picks at startup and each local day without app requests", async (t) => {
   t.mock.timers.enable({
     apis: ["Date", "setInterval"],
@@ -1003,18 +1013,11 @@ test("background preloading persists picks at startup and each local day without
       }));
     },
   };
-  const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
-  const cached = (date: string) =>
-    getDb()
-      .select()
-      .from(schema.keyValueStore)
-      .where(eq(schema.keyValueStore.key, `recommendations-v2:${date}`))
-      .get();
   const stop = recs.startRecommendationPreloading();
   t.after(stop);
   await tick();
   assert.ok(
-    cached("2030-01-10"),
+    cachedPicks("2030-01-10"),
     "startup must persist picks before any app request"
   );
   assert.ok(calls > 0);
@@ -1042,7 +1045,7 @@ test("background preloading persists picks at startup and each local day without
   t.mock.timers.tick(30_000);
   await tick();
   assert.ok(
-    cached("2030-01-11"),
+    cachedPicks("2030-01-11"),
     "daily picks must be ready without an app request"
   );
   const afterPreload = calls;
@@ -1074,12 +1077,12 @@ test("background preloading persists picks at startup and each local day without
   t.mock.timers.tick(86_400_000);
   await tick();
   assert.equal(calls, afterPreload, "shutdown must stop background preloading");
-  assert.equal(cached("2030-01-12"), undefined);
+  assert.equal(cachedPicks("2030-01-12"), undefined);
   const stopCatchUp = recs.startRecommendationPreloading();
   t.after(stopCatchUp);
   await tick();
   assert.ok(
-    cached("2030-01-12"),
+    cachedPicks("2030-01-12"),
     "startup after downtime must prepare the current day"
   );
 });
@@ -1164,7 +1167,6 @@ test("background preloading retries a failed attempt on the next tick", async (t
   };
   const stop = recs.startRecommendationPreloading();
   t.after(stop);
-  const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
   await tick();
   selectMock.mock.restore();
   assert.equal(calls, 0);
@@ -1251,6 +1253,11 @@ test("concurrent dismissals preserve both replacements when provider eligibility
   }
 });
 
+const settle = async () => {
+  for (let i = 0; i < 5; i++)
+    await new Promise<void>((resolve) => setImmediate(resolve));
+};
+
 test("background preloading warms every daily cover once and retries only failed sets", async (t) => {
   t.mock.timers.enable({
     apis: ["Date", "setInterval"],
@@ -1279,10 +1286,6 @@ test("background preloading warms every daily cover once and retries only failed
     return { loaded: urls.length - failed, failed };
   });
   t.after(stop);
-  const settle = async () => {
-    for (let i = 0; i < 5; i++)
-      await new Promise<void>((resolve) => setImmediate(resolve));
-  };
   await settle();
   const today = await recs.getRecommendations();
   assert.equal(
@@ -1416,7 +1419,7 @@ test("parodies, co-occurring tag pairs, watched searches, Kavita engagement, and
   );
   assert.ok(
     kavitaProfile.tagPairs.some(
-      (p) => [p.a.name, p.b.name].sort().join("+") === "elf+stockings"
+      (p) => [p.a.name, p.b.name].toSorted().join("+") === "elf+stockings"
     ),
     "distinctive co-occurring pair should be extracted"
   );
@@ -1479,6 +1482,11 @@ test("parodies, co-occurring tag pairs, watched searches, Kavita engagement, and
   );
 });
 
+const artistWeight = (signals: Parameters<typeof buildProfile>[0]) =>
+  buildProfile(signals).terms.find(
+    (t) => t.kind === "artist" && t.name === "eh linked artist"
+  )?.weight;
+
 test("an E-Hentai gallery downloaded and linked from a Kavita series counts once toward taste", () => {
   const db = getDb();
   db.delete(schema.galleryTags).run();
@@ -1491,10 +1499,6 @@ test("an E-Hentai gallery downloaded and linked from a Kavita series counts once
     tags: ["elf"],
     language: "japanese",
   });
-  const artistWeight = (signals: Parameters<typeof buildProfile>[0]) =>
-    buildProfile(signals).terms.find(
-      (t) => t.kind === "artist" && t.name === "eh linked artist"
-    )?.weight;
   const series = {
     name: "Linked Work",
     tags: [],

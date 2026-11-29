@@ -45,7 +45,7 @@ export function useSelectionIndicator(
 
   React.useLayoutEffect(() => {
     const group = ref.current;
-    if (!group || typeof ResizeObserver === "undefined") return;
+    if (!group || typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(measure);
     observer.observe(group);
     observerRef.current = observer;
@@ -59,7 +59,7 @@ export function useSelectionIndicator(
     measure();
     const group = ref.current,
       observer = observerRef.current;
-    if (!group || !observer) return;
+    if (!group || !observer) return undefined;
     const buttons = Array.from(group.querySelectorAll("button"));
     buttons.forEach((button) => observer.observe(button));
     return () => buttons.forEach((button) => observer.unobserve(button));

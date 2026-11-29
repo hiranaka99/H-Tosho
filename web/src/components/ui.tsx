@@ -542,7 +542,7 @@ export function TabPanel({
       (preference.matches && !tabOrder) ||
       (tabOrder && previous === value)
     )
-      return;
+      return undefined;
     const direction =
       tabOrder && tabOrder.indexOf(value) < tabOrder.indexOf(previous) ? -1 : 1;
     const frames = preference.matches
@@ -653,9 +653,9 @@ export function SegmentedControl<T extends string | number>({
               const group = Array.from(
                 document.querySelectorAll('[role="radiogroup"]')
               ).find((element) => element.getAttribute("aria-label") === label);
-              group
-                ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
-                [nextIndex]?.focus();
+              const radios =
+                group?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+              radios?.[nextIndex]?.focus();
             });
           }}
           className={cn(

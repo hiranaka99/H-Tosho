@@ -218,9 +218,9 @@ async function fixture(
           for (const key of ["genres", "tags", "writers", "pencillers"]) {
             const entries = next[key];
             if (Array.isArray(entries))
-              next[key] = entries.map((entry, index) => ({
+              next[key] = entries.map((entry, entryIndex) => ({
                 ...entry,
-                id: Number(entry.id) || 100 + index,
+                id: Number(entry.id) || 100 + entryIndex,
               }));
           }
           state.metadata = next;
@@ -699,6 +699,7 @@ test("lost write response still restores proven native flags but remains a faile
   const f = await fixture(t, {
     onPost(_state, _payload, index) {
       if (index === 1) return { dropResponse: true };
+      return undefined;
     },
   });
   await assert.rejects(
@@ -722,6 +723,7 @@ test("failed relock remains an inspectable failure even when the remote post app
   const f = await fixture(t, {
     onPost(_state, _payload, index) {
       if (index === 2) return { status: 503 };
+      return undefined;
     },
   });
   await assert.rejects(

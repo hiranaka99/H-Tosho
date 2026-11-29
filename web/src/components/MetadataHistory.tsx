@@ -291,10 +291,10 @@ export function MetadataHistory({
                                     </dt>
                                     {(
                                       [change.before, change.after] as const
-                                    ).map((cell, index) => (
-                                      <dd key={index} className="min-w-0">
+                                    ).map((cell, cellIndex) => (
+                                      <dd key={cellIndex} className="min-w-0">
                                         <span className="mb-1 block text-xs font-medium text-muted">
-                                          {index
+                                          {cellIndex
                                             ? "After (observed)"
                                             : "Before"}
                                         </span>

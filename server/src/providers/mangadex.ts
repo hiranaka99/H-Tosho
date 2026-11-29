@@ -459,7 +459,7 @@ class MangaDexProvider extends BaseProvider {
       if (opts?.stopAtVolume1 && byVolume.has(1)) break;
     }
     return [...byVolume.entries()]
-      .sort((x, y) => x[0] - y[0])
+      .toSorted((x, y) => x[0] - y[0])
       .map(([number, entry]) => ({
         number,
         url: `${this.imageBaseUrl}/covers/${mangaId}/${entry.fileName}`,

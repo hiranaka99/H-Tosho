@@ -78,7 +78,7 @@ test("the manager list never drops active or failed tasks behind a long complete
     list
       .filter((task) => task.status === "completed")
       .map((task) => task.outputPath)
-      .sort((a, b) =>
+      .toSorted((a, b) =>
         (a ?? "") < (b ?? "") ? -1 : (a ?? "") > (b ?? "") ? 1 : 0
       ),
     ["/out/0.cbz", "/out/1.cbz", "/out/2.cbz"]

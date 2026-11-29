@@ -85,7 +85,7 @@ function activeRank(task: DownloadTask): number {
         : 3;
 }
 function sortActive(tasks: DownloadTask[]): DownloadTask[] {
-  return [...tasks].sort(
+  return [...tasks].toSorted(
     (a, b) =>
       activeRank(a) - activeRank(b) ||
       (a.status === "queued" && b.status === "queued"
@@ -97,7 +97,9 @@ function sortActive(tasks: DownloadTask[]): DownloadTask[] {
 /** Newest finish first; parses each timestamp once instead of inside the comparator. */
 function sortByFinished(tasks: DownloadTask[]): DownloadTask[] {
   const keys = new Map(tasks.map((task) => [task, time(task.finishedAt)]));
-  return [...tasks].sort((a, b) => keys.get(b)! - keys.get(a)! || b.id - a.id);
+  return [...tasks].toSorted(
+    (a, b) => keys.get(b)! - keys.get(a)! || b.id - a.id
+  );
 }
 
 /** Keep the previous array when its members are the same objects, so SSE ticks
@@ -737,7 +739,7 @@ export function ManagerTab() {
   );
 
   const attention = React.useMemo(
-    () => tasks.filter(needsAttention).sort((a, b) => b.id - a.id),
+    () => tasks.filter(needsAttention).toSorted((a, b) => b.id - a.id),
     [tasks]
   );
   const active = React.useMemo(
@@ -754,7 +756,7 @@ export function ManagerTab() {
     [tasks]
   );
   const cancelledTasks = React.useMemo(
-    () => tasks.filter(isCancelled).sort((a, b) => b.id - a.id),
+    () => tasks.filter(isCancelled).toSorted((a, b) => b.id - a.id),
     [tasks]
   );
   const liveCompleted = useStableList(

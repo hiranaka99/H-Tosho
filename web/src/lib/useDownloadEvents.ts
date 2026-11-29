@@ -50,7 +50,7 @@ export function useDownloadEvents(
       es = new EventSource("/api/downloads/events");
     } catch {
       setState("offline"); // EventSource unsupported — rely on polling fallback.
-      return;
+      return undefined;
     }
 
     const pending = new Map<number, DownloadTask>();

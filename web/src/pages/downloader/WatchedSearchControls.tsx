@@ -510,7 +510,7 @@ export function WatchedTab({
           >
             <Button
               ref={(button) => {
-                if (!button) return;
+                if (!button) return undefined;
                 editButtons.current.set(w.id, button);
                 return () => {
                   if (editButtons.current.get(w.id) === button)
@@ -803,7 +803,7 @@ export function WatchedTab({
     FOLLOWING_INTERVAL_MINUTES.some((minutes) => minutes === intervalMinutes) ||
     intervalMinutes === 0
       ? [0, ...FOLLOWING_INTERVAL_MINUTES]
-      : [0, ...FOLLOWING_INTERVAL_MINUTES, intervalMinutes].sort(
+      : [0, ...FOLLOWING_INTERVAL_MINUTES, intervalMinutes].toSorted(
           (a, b) => a - b
         );
 
@@ -879,6 +879,7 @@ export function WatchedTab({
           if (removeTarget && !removing)
             void remove(removeTarget).then((success) => {
               if (success) setRemoveTarget(null);
+              return undefined;
             });
         }}
       />

@@ -65,11 +65,11 @@ api.get("/cbz/browse", async (c) => {
   const dirs = entries
     .filter((e) => e.isDirectory())
     .map((e) => e.name)
-    .sort((a, b) => a.localeCompare(b));
+    .toSorted((a, b) => a.localeCompare(b));
   const files = entries
     .filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".cbz"))
     .map((e) => e.name)
-    .sort((a, b) => a.localeCompare(b));
+    .toSorted((a, b) => a.localeCompare(b));
   const parent = path.dirname(full);
   return c.json({
     path: full,

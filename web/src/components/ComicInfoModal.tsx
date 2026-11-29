@@ -66,6 +66,9 @@ interface ComicInfoModalProps {
   }) => void;
 }
 
+const fieldId = (field: string): string =>
+  `comicinfo-${field.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+
 export function ComicInfoEditor({
   initialPath,
   seriesId,
@@ -160,7 +163,7 @@ export function ComicInfoEditor({
         ? n
         : null;
     };
-    return [...files].sort((a, b) => {
+    return [...files].toSorted((a, b) => {
       const na = numOf(a);
       const nb = numOf(b);
       if (na !== null && nb !== null) return na - nb || a.localeCompare(b);
@@ -251,7 +254,7 @@ export function ComicInfoEditor({
     onStateChange?.({ dirty, pending: save.isPending, file });
   }, [dirty, save.isPending, file, onStateChange]);
   React.useEffect(() => {
-    if (!dirty && !save.isPending) return;
+    if (!dirty && !save.isPending) return undefined;
     const guard = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
@@ -270,8 +273,6 @@ export function ComicInfoEditor({
   const extraTags =
     draft?.scalarFields.filter((tag) => !EDITOR_FIELDS.includes(tag)) ?? [];
 
-  const fieldId = (field: string): string =>
-    `comicinfo-${field.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   const renderField = (field: string) => {
     const id = fieldId(field);
     const changed = changedFields.includes(field);

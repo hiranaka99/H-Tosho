@@ -88,6 +88,7 @@ export async function downloadPages(
       } catch {
         /* best-effort: resume falls back to URL-derived names */
       }
+      return undefined;
     });
     return namesWriteChain;
   };

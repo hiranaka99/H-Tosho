@@ -40,9 +40,10 @@ test("unmarked, censored, and uncensored or decensored editions cannot mix", () 
   assert.notEqual(key("Sample Story 2 [Censored] [Uncensored]"), censored);
 });
 
+const artistKey = (title: string) =>
+  unifiedTitleKey(title, ["mmchair"], "english");
+
 test("author credits do not change edition identity", () => {
-  const artistKey = (title: string) =>
-    unifiedTitleKey(title, ["mmchair"], "english");
   for (const title of [
     "Gurabiuaidoru to ecchina koto suru | Doing sexual things with a gravure idol",
     "Ecchi na Omise ni Ittara, Mukashi no Doukyuusei ga Ita Hanashi Sono 8",

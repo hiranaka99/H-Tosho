@@ -184,6 +184,7 @@ test("gate bounds per-lane concurrency; lanes are independent", async () => {
     await sleep(60); // hold the html slot
     order.push("html-end");
     release();
+    return undefined;
   });
   const htmlSecond = gate.html.acquire().then(async (release) => {
     // One html request in flight: the second must start after the first ends
@@ -196,11 +197,13 @@ test("gate bounds per-lane concurrency; lanes are independent", async () => {
     );
     order.push("html-second");
     release();
+    return undefined;
   });
   // The api lane is a separate lane: it proceeds while html is busy.
   const apiRequest = gate.api.acquire().then(async (release) => {
     order.push("api");
     release();
+    return undefined;
   });
   const result = await Promise.all([htmlHold, htmlSecond, apiRequest]);
   assert.ok(Array.isArray(result));
@@ -209,7 +212,7 @@ test("gate bounds per-lane concurrency; lanes are independent", async () => {
     "html-second",
     "the second html request finishes last"
   );
-  assert.deepEqual(order.sort(), [
+  assert.deepEqual(order.toSorted(), [
     "api",
     "html-end",
     "html-second",
@@ -253,6 +256,7 @@ test("gate honors caller cancellation, including queued waiters", async () => {
   const first = gate.html.acquire().then(async (release) => {
     await sleep(60);
     release();
+    return undefined;
   });
   const queued = new AbortController();
   const second = gate.html.acquire(queued.signal);

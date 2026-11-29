@@ -35,7 +35,7 @@ export class AniListClient {
     signal?.throwIfAborted();
     const run = this.tail.then(() => this.perform<T>(body, signal));
     this.tail = run.then(
-      () => {},
+      () => undefined,
       () => {}
     );
     if (!signal) return run;
@@ -57,6 +57,7 @@ export class AniListClient {
         (value) => {
           signal.removeEventListener("abort", abort);
           resolve(value);
+          return undefined;
         },
         (error) => {
           signal.removeEventListener("abort", abort);

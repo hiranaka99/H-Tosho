@@ -84,7 +84,9 @@ export async function rescanLibraryContainingDir(
     );
     const ordered = evaluated
       .filter(({ directLibrary }) => !inMappedRoot || directLibrary)
-      .sort((a, b) => Number(b.matchingLibrary) - Number(a.matchingLibrary));
+      .toSorted(
+        (a, b) => Number(b.matchingLibrary) - Number(a.matchingLibrary)
+      );
 
     for (const { lib, matchingLibrary } of ordered) {
       let series;
@@ -259,7 +261,8 @@ export async function rescanAndVerifyChapter(
       // A deleted/recreated series can return 401 here even with a valid key.
       // Another scan against the same stale ID cannot repair that lookup.
       throw new Error(
-        `Could not verify chapter indexing for Kavita series ${seriesId}: ${error instanceof Error ? error.message : String(error)}. ComicInfo.xml was saved — refresh the library and check the current series in Kavita`
+        `Could not verify chapter indexing for Kavita series ${seriesId}: ${error instanceof Error ? error.message : String(error)}. ComicInfo.xml was saved — refresh the library and check the current series in Kavita`,
+        { cause: error }
       );
     }
     throwIfJobCancelled(jobId);

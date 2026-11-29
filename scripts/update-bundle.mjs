@@ -56,7 +56,7 @@ export function computeRuntimeDepsHash(rootDir = REPO_ROOT) {
   const packages = lock?.packages ?? {};
 
   const visited = new Set();
-  const queue = Object.keys(directDeps).sort();
+  const queue = Object.keys(directDeps).toSorted();
   const resolved = {};
 
   while (queue.length > 0) {
@@ -76,17 +76,17 @@ export function computeRuntimeDepsHash(rootDir = REPO_ROOT) {
       hasInstallScript: Boolean(entry.hasInstallScript),
     };
     const nextDeps = { ...entry.dependencies, ...entry.optionalDependencies };
-    for (const child of Object.keys(nextDeps).sort()) {
+    for (const child of Object.keys(nextDeps).toSorted()) {
       if (!visited.has(child)) queue.push(child);
     }
   }
 
   const canonical = JSON.stringify({
     direct: Object.keys(directDeps)
-      .sort()
+      .toSorted()
       .map((k) => [k, directDeps[k]]),
     resolved: Object.keys(resolved)
-      .sort()
+      .toSorted()
       .map((k) => [k, resolved[k]]),
   });
   return sha256Hex(canonical);
@@ -210,7 +210,7 @@ function collectFiles(rootDir, relDir, out) {
     throw new Error(`Required build directory missing: ${relDir}`);
   for (const entry of fs
     .readdirSync(full, { withFileTypes: true })
-    .sort((a, b) => a.name.localeCompare(b.name))) {
+    .toSorted((a, b) => a.name.localeCompare(b.name))) {
     const rel = `${relDir}/${entry.name}`;
     if (entry.isDirectory()) collectFiles(rootDir, rel, out);
     else if (entry.isFile())
