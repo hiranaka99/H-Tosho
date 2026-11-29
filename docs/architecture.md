@@ -278,6 +278,18 @@ behaviour is documented in the [README](../README.md) and the
   since that routing rotates. Failed detail requests are not remembered.
   Downloads bypass the cache: `getGallery` always fetches fresh details and
   pages (and refreshes the remembered entry).
+- Paged-search caches: single-source search pages (`POST /doujin/search` with
+  an offset or limit) always go through the Doujin Provider's `searchPage`; a
+  provider without it answers 400, never a slice of one capped search. Hitomi
+  keeps each search's ranked gallery ids, and E-Hentai keeps each search's
+  walk of list pages (the filtered rows read so far and the site's next
+  continuation link, so a later page follows the site's own links in order).
+  Both use `lib/boundedTtlCache.ts`: five minutes (the web's search cache), at
+  most four searches, least recently used evicted first, and a cap on retained
+  ids (Hitomi, 2,000,000) or rows (E-Hentai, 20,000). E-Hentai keys walks by
+  site, account revision and compiled search (query, bans, language, sort), and
+  a site or account change drops every walk. Concurrent requests share the list
+  page being read; a failed read leaves the walk where it was.
 - Public covers: gallery covers stay raw CDN URLs everywhere inside the server
   (adapter search results, the All sources page cache, watch finds,
   recommendation sets, stored rows). They are made public only on the way out:

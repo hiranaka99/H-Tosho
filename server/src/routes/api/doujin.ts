@@ -94,7 +94,8 @@ api.post("/doujin/search", async (c) => {
       );
       return c.json({ ...page, items: page.items.map(publicCover) });
     }
-    // An unpaged request returns one capped list (providers cap internally).
+    // An unpaged request returns one capped list (Doujin Providers cap
+    // internally).
     const results = await provider.search(body.query, 1000, sort);
     return c.json(results.map(publicCover));
   } catch (e) {
