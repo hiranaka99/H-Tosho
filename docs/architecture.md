@@ -262,6 +262,14 @@ behaviour is documented in the [README](../README.md) and the
   one way: no service, downloader or other inner module imports a route
   module; only `app.ts` and `index.ts` wire routes in, and
   `test/publicCovers.test.ts` checks this.
+- Cover cache: `fetchCover` serves covers from memory (1 hour, 64 MB), then
+  from disk under `<data dir>/media-cache` (7 days from the write), then from
+  the CDN. The disk layer has a 256 MB total byte budget
+  (`HTOSHO_COVER_CACHE_MAX_BYTES` overrides it; tests set it small). Once
+  writes take it over budget, a background sweep removes expired entries,
+  then the least recently accessed ones until it is back under. Disk hits
+  record the access. Browsers keep proxied covers for a day
+  (`Cache-Control: private, max-age=86400`) and revalidate them by ETag.
 - E-Hentai gallery resolution follows only the same gallery's numbered
   thumbnail continuations and requires a complete, contiguous image list.
   Preview resolution selects the primary viewer image (`#img`); H@H ports are

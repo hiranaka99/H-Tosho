@@ -61,7 +61,7 @@ export function mediaRouter(): Hono {
       );
     const etag = weakEtag(result.bytes);
     const headers = {
-      "Cache-Control": "private, max-age=3600",
+      "Cache-Control": "private, max-age=86400",
       ETag: etag,
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "default-src 'none'; sandbox",
