@@ -654,6 +654,58 @@ class JobQueue {
     return { ok: true, dismissedAt: current.dismissedAt };
   }
 
+  /**
+   * Dismiss every task that needs attention, across the whole jobs table (not
+   * only the loaded list). Already-dismissed tasks keep their original time.
+   * Returns how many tasks were newly dismissed.
+   */
+  dismissAll(): number {
+    const candidates = getDb()
+      .select({
+        id: schema.jobs.id,
+        status: schema.jobs.status,
+        resultJson: schema.jobs.resultJson,
+      })
+      .from(schema.jobs)
+      .where(
+        and(
+          inArray(schema.jobs.status, ["failed", "completed"]),
+          isNull(schema.jobs.dismissedAt)
+        )
+      )
+      .all()
+      .filter((row) =>
+        isAttentionEligible({
+          status: row.status,
+          result: row.resultJson ? safeParse(row.resultJson, null) : null,
+        })
+      );
+    if (!candidates.length) return 0;
+    const dismissedAt = new Date().toISOString();
+    return getDb().transaction((tx) => {
+      let dismissed = 0;
+      for (const status of ["failed", "completed"]) {
+        const ids = candidates
+          .filter((row) => row.status === status)
+          .map((row) => row.id);
+        // Guarded by status so a concurrent transition never dismisses other work.
+        for (const chunk of chunks(ids))
+          dismissed += tx
+            .update(schema.jobs)
+            .set({ dismissedAt })
+            .where(
+              and(
+                inArray(schema.jobs.id, chunk),
+                eq(schema.jobs.status, status),
+                isNull(schema.jobs.dismissedAt)
+              )
+            )
+            .run().changes;
+      }
+      return dismissed;
+    });
+  }
+
   /** The columns that decide whether a task needs attention, without hydrating it. */
   private attentionRow(
     id: number

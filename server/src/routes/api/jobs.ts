@@ -79,6 +79,9 @@ api.post("/jobs", async (c) => {
 
 api.get("/jobs", (c) => c.json(jobQueue.list(100)));
 
+// Registered before the /jobs/:id routes so "dismiss" is never read as an id.
+api.post("/jobs/dismiss", (c) => c.json({ dismissed: jobQueue.dismissAll() }));
+
 api.delete("/jobs/failed", (c) => c.json({ removed: jobQueue.clearFailed() }));
 
 api.delete("/jobs/:id", (c) => {
