@@ -166,6 +166,8 @@ export function MetadataRestoreReview({
       if (generation.current !== version) return;
       approvalKey.current = crypto.randomUUID();
       setPreview(result);
+      // A preview that arrives already expired is never approvable.
+      if (Date.parse(result.expiresAt) <= Date.now()) setExpiredPreview(result);
       requestAnimationFrame(() => previewHeading.current?.focus());
     } catch (cause) {
       if (generation.current === version)

@@ -80,14 +80,16 @@ export function useNow(intervalMs: number, enabled = true): number {
 
 /**
  * Like useNow, but stops ticking once the clock reaches `deadline`, and never
- * ticks without one. Countdowns use it so a passed deadline holds no timer.
+ * ticks without a finite one. Countdowns use it so a passed deadline holds no
+ * timer.
  */
 export function useNowUntil(
   intervalMs: number,
   deadline: number | null
 ): number {
   const [reached, setReached] = React.useState<number | null>(null);
-  const ticking = deadline !== null && reached !== deadline;
+  const ticking =
+    deadline !== null && Number.isFinite(deadline) && reached !== deadline;
   const now = useNow(intervalMs, ticking);
   if (ticking && now >= deadline) setReached(deadline);
   return now;
