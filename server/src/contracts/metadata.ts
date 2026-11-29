@@ -40,12 +40,18 @@ export const PROTECTED_FIELD_LABELS: Record<ProtectedField, string> = {
 };
 /** "Kept protected: Title, Cover", or null when nothing was held back. */
 export function describeKeptProtected(
-  fields: readonly string[]
+  fields: readonly ProtectedField[]
 ): string | null {
   if (!fields.length) return null;
   return `Kept protected: ${fields
-    .map((field) => PROTECTED_FIELD_LABELS[field as ProtectedField] ?? field)
+    .map((field) => PROTECTED_FIELD_LABELS[field])
     .join(", ")}`;
+}
+export function isProtectedField(value: unknown): value is ProtectedField {
+  return (
+    typeof value === "string" &&
+    (PROTECTABLE_FIELDS as readonly string[]).includes(value)
+  );
 }
 export interface FieldPolicy {
   lockedFields: ProtectedField[];

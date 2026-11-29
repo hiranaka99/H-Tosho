@@ -457,7 +457,7 @@ export interface ApplySeriesResult {
  * field was selected, the provider supplies a value for it, and (for the
  * title) it differs from the series' current Kavita name.
  */
-function heldBackProtectedFields(
+function keptProtectedFields(
   protectedFields: readonly ProtectedField[],
   meta: SeriesMetadata,
   currentName: string,
@@ -582,7 +582,7 @@ async function applyResolvedSeriesMatchRecorded(
   const excludedFields = [
     ...new Set([...(opts.excludedFields ?? []), ...protectedFields]),
   ];
-  const keptProtected = heldBackProtectedFields(
+  const keptProtected = keptProtectedFields(
     protectedFields,
     meta,
     series.name,
