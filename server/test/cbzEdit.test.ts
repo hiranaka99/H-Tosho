@@ -180,6 +180,30 @@ test("leaves an entity-escaped ComicInfo.Series alone when it already holds the 
   assert.equal(await readComicInfo(file), original);
 });
 
+test("a failed title rewrite removes the ComicInfo.xml it added to an archive that had none", async () => {
+  const bare = archive("rollback-bare.cbz");
+  const tagged = archive(
+    "rollback-tagged.cbz",
+    "<ComicInfo><Series>Old Name</Series></ComicInfo>"
+  );
+  // Readable central directory, unreadable page: the rewrite of this archive
+  // fails only after the two before it were already changed.
+  const corrupt = archive("rollback-corrupt.cbz");
+  const bytes = fs.readFileSync(corrupt);
+  bytes.writeUInt32LE(0, 0);
+  fs.writeFileSync(corrupt, bytes);
+
+  await assert.rejects(
+    setSeriesTitleInCbzFiles([bare, tagged, corrupt], "New Name"),
+    /Corrupt ZIP/
+  );
+  assert.equal(await readComicInfo(bare), null);
+  assert.equal(
+    await readComicInfo(tagged),
+    "<ComicInfo><Series>Old Name</Series></ComicInfo>"
+  );
+});
+
 test("a raw XML edit renames the Kavita series to the decoded ComicInfo.Series", async () => {
   const file = archive(
     "raw-edit.cbz",

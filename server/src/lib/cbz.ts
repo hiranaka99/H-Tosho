@@ -1524,13 +1524,14 @@ async function rewriteSeriesTitles(
   } catch (error) {
     for (const file of changed.reverse()) {
       const original = originals.get(file);
-      if (original !== undefined && original !== null) {
-        await rewriteZipEntryUnlocked(
-          file,
-          "ComicInfo.xml",
-          Buffer.from(original, "utf8")
-        );
-      }
+      if (original === undefined) continue;
+      // An archive that had no ComicInfo.xml gets the added entry removed
+      // again; leaving it would give that one chapter a different series.
+      await rewriteZipEntryUnlocked(
+        file,
+        "ComicInfo.xml",
+        original === null ? null : Buffer.from(original, "utf8")
+      );
     }
     throw error;
   }
