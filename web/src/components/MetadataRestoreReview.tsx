@@ -648,15 +648,15 @@ export function MetadataRestoreReview({
                         className="grid min-w-0 gap-2 py-3 sm:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)]"
                       >
                         <dt className="text-xs font-medium">{row.field}</dt>
-                        {[row.current, row.restoreTo].map((cell, index) => (
-                          <dd key={index} className="min-w-0">
+                        {[row.current, row.restoreTo].map((cell, cellIndex) => (
+                          <dd key={cellIndex} className="min-w-0">
                             <span className="mb-1 block text-xs font-medium text-muted">
-                              {index ? "Restore to" : "Current"}
+                              {cellIndex ? "Restore to" : "Current"}
                             </span>
                             {archive.mode === "document" ? (
                               <pre
                                 tabIndex={0}
-                                aria-label={`${index ? "Saved" : "Current"} complete XML for ${archive.target}`}
+                                aria-label={`${cellIndex ? "Saved" : "Current"} complete XML for ${archive.target}`}
                                 className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs [overflow-wrap:anywhere]"
                               >
                                 {display(cell)}

@@ -754,15 +754,21 @@ export function IdentifyModal({
           queryFn: () => api.series(seriesId),
         })
         .catch(() => null);
-      const match = detail?.match;
-      if (cancelled || !match?.providerId || !match.providerSeriesId) return;
-      const current = identifyOutcome.candidates.find(
+      const storedMatch = detail?.match;
+      if (
+        cancelled ||
+        !storedMatch?.providerId ||
+        !storedMatch.providerSeriesId
+      )
+        return;
+      const storedCandidate = identifyOutcome.candidates.find(
         (candidate) =>
-          candidate.providerId === match.providerId &&
-          candidate.providerSeriesId === match.providerSeriesId
+          candidate.providerId === storedMatch.providerId &&
+          candidate.providerSeriesId === storedMatch.providerSeriesId
       );
-      if (!current || current.score === match.matchScore) return;
-      const score = current.score;
+      if (!storedCandidate || storedCandidate.score === storedMatch.matchScore)
+        return;
+      const score = storedCandidate.score;
       qc.setQueryData<Awaited<ReturnType<typeof api.series>>>(
         ["series", seriesId],
         (prev) =>

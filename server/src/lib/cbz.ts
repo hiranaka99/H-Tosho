@@ -810,7 +810,7 @@ export async function captureArchiveSnapshot(
       throw new Error("Duplicate ComicInfo.xml ZIP entries are ambiguous");
     const reader = new WindowedReader(fh, before.size, hash);
     for (const entry of entries
-      .filter((entry) => entry.name !== "ComicInfo.xml")
+      .filter((zipEntry) => zipEntry.name !== "ComicInfo.xml")
       .toSorted((a, b) => NAME_COLLATOR.compare(a.name, b.name))) {
       content.update(
         JSON.stringify([

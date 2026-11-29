@@ -1867,7 +1867,11 @@ function BannedTagsEditor({
     if (!parts.length) return;
     const next = [...value];
     for (const part of parts)
-      if (!next.some((value) => value.toLowerCase() === part.toLowerCase()))
+      if (
+        !next.some(
+          (existingTag) => existingTag.toLowerCase() === part.toLowerCase()
+        )
+      )
         next.push(part);
     onChange(next);
     setDraft("");
@@ -1891,7 +1895,9 @@ function BannedTagsEditor({
               {tag}
               <button
                 type="button"
-                onClick={() => onChange(value.filter((value) => value !== tag))}
+                onClick={() =>
+                  onChange(value.filter((listedTag) => listedTag !== tag))
+                }
                 className="ui-button-icon flex h-7 w-7 items-center justify-center rounded-full text-muted hover:bg-border/60 hover:text-foreground"
                 aria-label={`Remove ${tag}`}
               >

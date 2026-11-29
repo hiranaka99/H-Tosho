@@ -2148,8 +2148,8 @@ export function Downloader() {
                   <Pager
                     page={feedCurPage}
                     count={feedPageCount}
-                    onPageChange={(page) => {
-                      setFeedPage(page);
+                    onPageChange={(targetPage) => {
+                      setFeedPage(targetPage);
                       document.querySelector("main")?.scrollTo({ top: 0 });
                     }}
                   />

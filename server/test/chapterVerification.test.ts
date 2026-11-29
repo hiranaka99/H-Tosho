@@ -131,11 +131,11 @@ async function edit(t: TestContext, options: Options = {}) {
 
 test("cancelling a stale chapter verification stops further scans and records cancelled", async (t) => {
   const { job, state, fields, logs } = await edit(t, {
-    respond(url, state) {
+    respond(url, fake) {
       if (url.includes("/api/Search/chapters-by-series")) {
-        assert.equal(jobQueue.cancel(state.id), true);
+        assert.equal(jobQueue.cancel(fake.id), true);
         return Response.json([
-          { id: 1, number: "4", files: [{ filePath: state.file }] },
+          { id: 1, number: "4", files: [{ filePath: fake.file }] },
         ]);
       }
       return undefined;
@@ -154,8 +154,8 @@ test("cancelling a stale chapter verification stops further scans and records ca
 
 test("cancellation before the archive write preserves the original chapter number", async (t) => {
   const { job, state, fields } = await edit(t, {
-    respond(url, state) {
-      if (url.endsWith("/api/Series/42")) jobQueue.cancel(state.id);
+    respond(url, fake) {
+      if (url.endsWith("/api/Series/42")) jobQueue.cancel(fake.id);
     },
   });
   assert.equal(job.status, "cancelled");
@@ -175,9 +175,9 @@ test("an indexed chapter response cannot complete a cancelled job", async (t) =>
 
 test("cancellation is checked while Kavita tasks stay running", async (t) => {
   const { job, state } = await edit(t, {
-    respond(url, state) {
+    respond(url, fake) {
       if (url.includes("/api/Server/is-task-running")) {
-        if (state.statusPolls === 2) jobQueue.cancel(state.id);
+        if (fake.statusPolls === 2) jobQueue.cancel(fake.id);
         return Response.json(true);
       }
       return undefined;
@@ -193,9 +193,9 @@ test("cancellation is checked while Kavita tasks stay running", async (t) => {
 
 test("cancellation is checked during the idle task grace window", async (t) => {
   const { job, state } = await edit(t, {
-    respond(url, state) {
+    respond(url, fake) {
       if (url.includes("/api/Server/is-task-running")) {
-        if (state.statusPolls === 2) jobQueue.cancel(state.id);
+        if (fake.statusPolls === 2) jobQueue.cancel(fake.id);
         return Response.json(false);
       }
       return undefined;
@@ -221,8 +221,8 @@ test("unavailable task status cannot swallow a cancellation request", async (t) 
 test("cancellation during the scan request stops before polling, including edits without a number", async (t) => {
   const { job, state } = await edit(t, {
     number: "",
-    respond(url, state) {
-      if (url.endsWith("/api/Series/scan")) jobQueue.cancel(state.id);
+    respond(url, fake) {
+      if (url.endsWith("/api/Series/scan")) jobQueue.cancel(fake.id);
     },
   });
   assert.equal(job.status, "cancelled");
@@ -232,11 +232,11 @@ test("cancellation during the scan request stops before polling, including edits
 
 test("cancelling during the verification sleep stops at the next poll without another request", async (t) => {
   const { job, state } = await edit(t, {
-    respond(url, state) {
+    respond(url, fake) {
       if (url.includes("/api/Search/chapters-by-series")) {
-        setTimeout(() => jobQueue.cancel(state.id), 1_000);
+        setTimeout(() => jobQueue.cancel(fake.id), 1_000);
         return Response.json([
-          { id: 1, number: "4", files: [{ filePath: state.file }] },
+          { id: 1, number: "4", files: [{ filePath: fake.file }] },
         ]);
       }
       return undefined;
@@ -254,10 +254,10 @@ test("cancelling during the verification sleep stops at the next poll without an
 test("stale chapter numbers time out as failed without flooding Kavita with scans", async (t) => {
   const { job, state, fields, logs } = await edit(t, {
     timeoutMs: 30_000,
-    respond(url, state) {
+    respond(url, fake) {
       if (url.includes("/api/Search/chapters-by-series")) {
         return Response.json([
-          { id: 1, number: "4", files: [{ filePath: state.file }] },
+          { id: 1, number: "4", files: [{ filePath: fake.file }] },
         ]);
       }
       return undefined;
@@ -273,17 +273,18 @@ test("stale chapter numbers time out as failed without flooding Kavita with scan
 
 test("scan retries allow the deferred scan to run before requesting another", async (t) => {
   const { job, state } = await edit(t, {
-    respond(url, state) {
+    respond(url, fake) {
       if (url.includes("/api/Search/chapters-by-series")) {
         const elapsed =
           Date.now() -
-          state.requests.find(({ url }) => url.endsWith("/api/Series/scan"))!
-            .at;
+          fake.requests.find(({ url: requestUrl }) =>
+            requestUrl.endsWith("/api/Series/scan")
+          )!.at;
         return Response.json([
           {
             id: 1,
             number: elapsed >= 11 * 60_000 ? "5" : "4",
-            files: [{ filePath: state.file }],
+            files: [{ filePath: fake.file }],
           },
         ]);
       }
@@ -304,16 +305,16 @@ test("scan retries allow the deferred scan to run before requesting another", as
 
 test("a chapter can become indexed while waiting for the deferred scan", async (t) => {
   const { job, state } = await edit(t, {
-    respond(url, state) {
+    respond(url, fake) {
       if (url.includes("/api/Search/chapters-by-series")) {
-        const reads = state.requests.filter(({ url }) =>
-          url.includes("/chapters-by-series")
+        const reads = fake.requests.filter(({ url: requestUrl }) =>
+          requestUrl.includes("/chapters-by-series")
         ).length;
         return Response.json([
           {
             id: 1,
             number: reads >= 3 ? "5.0" : "4",
-            files: [{ filePath: state.file }],
+            files: [{ filePath: fake.file }],
           },
         ]);
       }
@@ -381,11 +382,11 @@ test("a chapter-only edit preserves the Kavita series name when it differs from 
 for (const correctFirst of [false, true]) {
   test(`conflicting chapter entries fail without repeated scans when the correct entry is ${correctFirst ? "first" : "last"}`, async (t) => {
     const { job, state, fields, logs } = await edit(t, {
-      respond(url, state) {
+      respond(url, fake) {
         if (url.includes("/api/Search/chapters-by-series")) {
           const chapters = [
-            { id: 1, number: "4", files: [{ filePath: state.file }] },
-            { id: 2, number: "5", files: [{ filePath: state.file }] },
+            { id: 1, number: "4", files: [{ filePath: fake.file }] },
+            { id: 2, number: "5", files: [{ filePath: fake.file }] },
           ];
           return Response.json(correctFirst ? chapters.toReversed() : chapters);
         }

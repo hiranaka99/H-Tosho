@@ -1766,8 +1766,8 @@ export function Jobs() {
     optimisticJobMutation(qc, {
       mutationKey: ["jobs", "dismiss-all"],
       mutationFn: api.dismissAllJobs,
-      targets: (_variables: void, jobs) =>
-        jobs.filter(needsAttention).map((job) => job.id),
+      targets: (_variables: void, cachedJobs) =>
+        cachedJobs.filter(needsAttention).map((job) => job.id),
       patch: () => ({ dismissedAt: new Date().toISOString() }),
       onSuccess: (result) =>
         toast({

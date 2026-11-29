@@ -1232,11 +1232,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const enqueue = useMutation({
     mutationFn: ({
       type,
-      libraryId,
+      libraryId: targetLibraryId,
     }: {
       type: "scan-new" | "match-unmatched";
       libraryId: number;
-    }) => api.enqueue(type, { libraryId }),
+    }) => api.enqueue(type, { libraryId: targetLibraryId }),
     onSuccess: (result, variables) => {
       setLastQueuedJob({ id: result.id, ...variables });
       if (variables.type === "match-unmatched") {
@@ -1376,12 +1376,12 @@ export function Libraries({ review = false }: { review?: boolean }) {
   };
   const saveAutoMatch = useMutation({
     mutationFn: ({
-      libraryId,
+      libraryId: targetLibraryId,
       autoMatch,
     }: {
       libraryId: number;
       autoMatch: boolean;
-    }) => api.saveLibraryOverride(libraryId, { autoMatch }),
+    }) => api.saveLibraryOverride(targetLibraryId, { autoMatch }),
     onSuccess: (_result, variables) =>
       qc.invalidateQueries({
         queryKey: ["library-override", variables.libraryId],

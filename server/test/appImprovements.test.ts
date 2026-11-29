@@ -566,12 +566,12 @@ test("paged search exposes full totals, validates page bounds and avoids bulk hy
     { limit: 101 },
     { limit: "25" },
   ]) {
-    const response = await api.request("/doujin/search", {
+    const secondResponse = await api.request("/doujin/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...body, ...invalid }),
     });
-    assert.equal(response.status, 400);
+    assert.equal(secondResponse.status, 400);
   }
   assert.equal(pageCalls, 1);
 });

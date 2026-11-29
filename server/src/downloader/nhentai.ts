@@ -1054,7 +1054,7 @@ async function mapSearchRows(
       const title =
         item.english_title || item.japanese_title || `Gallery ${id}`;
       const resolved = (item.tag_ids ?? [])
-        .map((id) => tagsById.get(id))
+        .map((tagId) => tagsById.get(tagId))
         .filter((tag): tag is ApiTag => !!tag);
       const split = splitTags(resolved);
       return {

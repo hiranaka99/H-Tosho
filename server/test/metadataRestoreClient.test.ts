@@ -218,9 +218,9 @@ async function fixture(
           for (const key of ["genres", "tags", "writers", "pencillers"]) {
             const entries = next[key];
             if (Array.isArray(entries))
-              next[key] = entries.map((entry, index) => ({
+              next[key] = entries.map((entry, entryIndex) => ({
                 ...entry,
-                id: Number(entry.id) || 100 + index,
+                id: Number(entry.id) || 100 + entryIndex,
               }));
           }
           state.metadata = next;

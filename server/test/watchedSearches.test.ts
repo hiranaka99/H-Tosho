@@ -720,10 +720,10 @@ describe("watched inbox and history", () => {
     assert.deepEqual(feed.items[0].artists, ["Akatsuki Myuuto"]);
     assert.equal(feed.items[0].language, "Japanese");
     await checkWatchedSearches(log);
-    const after = listWatchedSearches().find((item) => item.id === watch.id)!;
-    assert.equal(after.lastNewCount, 0);
-    assert.equal(after.lastFindsAt, before.lastFindsAt);
-    assert.equal(after.lastResults.length, 1);
+    const updated = listWatchedSearches().find((item) => item.id === watch.id)!;
+    assert.equal(updated.lastNewCount, 0);
+    assert.equal(updated.lastFindsAt, before.lastFindsAt);
+    assert.equal(updated.lastResults.length, 1);
   });
 
   it("filters before deduplicating and paging, and shares review state across watches", () => {
@@ -947,9 +947,9 @@ describe("watched inbox and history", () => {
   });
 
   it("migration 20 creates performance indexes used by feed dedupe, active job checks, and asset size sums", async () => {
-    const { default: Database } = await import("better-sqlite3");
+    const { default: FreshDatabase } = await import("better-sqlite3");
     const { migrateSchema } = await import("../src/db/migrations.js");
-    const sqlite = new Database(":memory:");
+    const sqlite = new FreshDatabase(":memory:");
     try {
       migrateSchema(sqlite);
       const indexNames = new Set(

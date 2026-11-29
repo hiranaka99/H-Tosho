@@ -923,16 +923,16 @@ test("library scans prune identities for deleted archives and untracked gallerie
     gallery("hitomi", "tracked", { title: "Another Work" })
   );
   await prepareDuplicateCheck([{ source: "nhentai", galleryId: "2" }], true);
-  const after = keys();
-  assert.ok(after.includes(`duplicate-file:${kept}`));
-  assert.ok(!after.includes(`duplicate-file:${removed}`));
+  const keysAfter = keys();
+  assert.ok(keysAfter.includes(`duplicate-file:${kept}`));
+  assert.ok(!keysAfter.includes(`duplicate-file:${removed}`));
   assert.ok(
-    !after.includes("duplicate-gallery:hitomi:orphan"),
+    !keysAfter.includes("duplicate-gallery:hitomi:orphan"),
     "untracked preview identities are pruned"
   );
-  assert.ok(after.includes("duplicate-gallery:hitomi:tracked"));
+  assert.ok(keysAfter.includes("duplicate-gallery:hitomi:tracked"));
   assert.ok(
-    after.includes("duplicate-gallery:nhentai:2"),
+    keysAfter.includes("duplicate-gallery:nhentai:2"),
     "an identity recorded for the pending enqueue survives"
   );
 });

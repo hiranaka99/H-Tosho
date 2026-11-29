@@ -217,8 +217,8 @@ export function parseMalArtistWorks(html: string): SearchResult[] {
   const items = new Map<string, SearchResult>();
   for (const row of section.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
     const link = [...row[1].matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].find(
-      (link) =>
-        attribute(link[1], "class").split(/\s+/).includes("js-people-title")
+      (anchor) =>
+        attribute(anchor[1], "class").split(/\s+/).includes("js-people-title")
     );
     if (!link) continue;
     const id = attribute(link[1], "href").match(

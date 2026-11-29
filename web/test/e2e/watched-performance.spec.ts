@@ -25,7 +25,7 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
     lastAttemptedAt: null,
     lastFailedAt: null,
     lastError: null,
-    lastResults: Array.from({ length: 20 }, (_, find) => ({
+    lastResults: Array.from({ length: 20 }, (_result, find) => ({
       galleryId: `sample-${index}-${find}`,
       title: `Saved find ${index}-${find}`,
       pageCount: 28,

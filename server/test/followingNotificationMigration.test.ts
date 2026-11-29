@@ -182,13 +182,13 @@ for (const table of ["watched_searches", "key_value_store", "jobs"])
         ).some((column) => column.name === "notification_attempted_at"),
         false
       );
-      for (const table of retired)
+      for (const retiredTable of retired)
         assert.ok(
           db
             .prepare(
               "SELECT name FROM sqlite_master WHERE type='table' AND name=?"
             )
-            .get(table)
+            .get(retiredTable)
         );
       assert.deepEqual(db.prepare("SELECT COUNT(*) AS n FROM jobs").get(), {
         n: 2,

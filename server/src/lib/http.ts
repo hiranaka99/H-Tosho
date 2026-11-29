@@ -151,7 +151,7 @@ export function parseRetryAfterMs(
     : Math.max(0, Math.min(date - Date.now(), maxMs));
 }
 
-function retryAfterMs(headers: Headers | undefined): number | null {
+function retryAfterFromHeaders(headers: Headers | undefined): number | null {
   return parseRetryAfterMs(headers, 15_000);
 }
 
@@ -184,7 +184,8 @@ export async function fetchJsonRetry<T = unknown>(
     }
     if (RETRYABLE_STATUS[res.status] && attempt < attempts) {
       await sleep(
-        retryAfterMs(res.headers) ?? Math.min(500 * 2 ** (attempt - 1), 4000),
+        retryAfterFromHeaders(res.headers) ??
+          Math.min(500 * 2 ** (attempt - 1), 4000),
         init.signal ?? undefined
       );
       continue;
