@@ -5,13 +5,18 @@ import { JobCancelled, getJobLifecycleHook } from "./lifecycle.js";
 import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { getDb, schema, type Db } from "../db/index.js";
 import { jobRecovery, type JobRecovery } from "./recovery.js";
-import { isAttentionEligible } from "../contracts/jobAttention.js";
+import {
+  ATTENTION_STATUSES,
+  isAttentionEligible,
+  type AttentionJob,
+} from "../contracts/jobAttention.js";
 
 export { JobCancelled };
 
 export { JOB_TYPES, isJobType } from "../contracts/jobs.js";
 export type {
   JobType,
+  JobStatus,
   JobContext,
   JobPayload,
   JobCommand,
@@ -19,14 +24,13 @@ export type {
 import {
   parseJobCommand,
   type JobType,
+  type JobStatus,
   type JobContext,
   type JobPayload,
   type JobCommand,
   type JobPayloads,
   type JobExecutionState,
 } from "../contracts/jobs.js";
-export type JobStatus =
-  "queued" | "running" | "completed" | "failed" | "cancelled";
 
 export interface Job {
   id: number;
@@ -72,14 +76,18 @@ export class JobConflict extends Error {
   }
 }
 
-/** Outcome of dismissing a task; `reason` maps to 404 (missing) or 409 (ineligible). */
-export type DismissResult =
-  | { ok: true; dismissedAt: string }
-  | { ok: false; reason: "missing" | "ineligible" };
+/**
+ * Why a task could not be dismissed or restored: it does not exist (404), or
+ * it is not failed or completed with warnings (409).
+ */
+export type AttentionRefusal = { ok: false; reason: "missing" | "ineligible" };
 
-/** Outcome of restoring a task to Needs attention; same reasons as {@link DismissResult}. */
-export type UndismissResult =
-  { ok: true } | { ok: false; reason: "missing" | "ineligible" };
+/** Outcome of dismissing a task. */
+export type DismissResult =
+  { ok: true; dismissedAt: string } | AttentionRefusal;
+
+/** Outcome of restoring a task to Needs attention. */
+export type UndismissResult = { ok: true } | AttentionRefusal;
 
 const CONCURRENCY = 2;
 /** Newest log lines returned for one job; long library jobs can write many thousands. */
@@ -116,7 +124,7 @@ function rowToJob(row: JobRow, payload: JobPayload): Job {
     status: row.status as JobStatus,
     progressCurrent: row.progressCurrent,
     progressTotal: row.progressTotal,
-    result: row.resultJson ? safeParse(row.resultJson, null) : null,
+    result: parseResult(row.resultJson),
     errorMessage: row.errorMessage,
     errorCode: row.errorCode as JobErrorCode | null,
     createdAt: row.createdAt,
@@ -132,6 +140,11 @@ function rowToJob(row: JobRow, payload: JobPayload): Job {
     }),
     context: payload.context,
   };
+}
+
+/** A job's recorded result, or null when it has none or it is unreadable. */
+function parseResult(resultJson: string | null): unknown {
+  return resultJson ? safeParse(resultJson, null) : null;
 }
 
 function safeParse<T>(json: string, fallback: T): T {
@@ -664,48 +677,37 @@ class JobQueue {
    * Returns how many tasks were newly dismissed.
    */
   dismissAll(): number {
-    const candidates = getDb()
-      .select({
-        id: schema.jobs.id,
-        status: schema.jobs.status,
-        resultJson: schema.jobs.resultJson,
-      })
-      .from(schema.jobs)
-      .where(
-        and(
-          inArray(schema.jobs.status, ["failed", "completed"]),
-          isNull(schema.jobs.dismissedAt)
-        )
-      )
-      .all()
-      .filter((row) =>
-        isAttentionEligible({
-          status: row.status,
-          result: row.resultJson ? safeParse(row.resultJson, null) : null,
-        })
-      );
-    if (!candidates.length) return 0;
     const dismissedAt = new Date().toISOString();
+    // Synchronous, so no task changes between choosing and marking them.
     return getDb().transaction((tx) => {
+      const ids = tx
+        .select({
+          id: schema.jobs.id,
+          status: schema.jobs.status,
+          resultJson: schema.jobs.resultJson,
+        })
+        .from(schema.jobs)
+        .where(
+          and(
+            inArray(schema.jobs.status, ATTENTION_STATUSES),
+            isNull(schema.jobs.dismissedAt)
+          )
+        )
+        .all()
+        .filter((row) =>
+          isAttentionEligible({
+            status: row.status as JobStatus,
+            result: parseResult(row.resultJson),
+          })
+        )
+        .map((row) => row.id);
       let dismissed = 0;
-      for (const status of ["failed", "completed"]) {
-        const ids = candidates
-          .filter((row) => row.status === status)
-          .map((row) => row.id);
-        // Guarded by status so a concurrent transition never dismisses other work.
-        for (const chunk of chunks(ids))
-          dismissed += tx
-            .update(schema.jobs)
-            .set({ dismissedAt })
-            .where(
-              and(
-                inArray(schema.jobs.id, chunk),
-                eq(schema.jobs.status, status),
-                isNull(schema.jobs.dismissedAt)
-              )
-            )
-            .run().changes;
-      }
+      for (const chunk of chunks(ids))
+        dismissed += tx
+          .update(schema.jobs)
+          .set({ dismissedAt })
+          .where(inArray(schema.jobs.id, chunk))
+          .run().changes;
       return dismissed;
     });
   }
@@ -728,9 +730,7 @@ class JobQueue {
   }
 
   /** The columns that decide whether a task needs attention, without hydrating it. */
-  private attentionRow(
-    id: number
-  ): { status: string; result: unknown; dismissedAt: string | null } | null {
+  private attentionRow(id: number): AttentionJob | null {
     const row = getDb()
       .select({
         status: schema.jobs.status,
@@ -742,8 +742,8 @@ class JobQueue {
       .get();
     if (!row) return null;
     return {
-      status: row.status,
-      result: row.resultJson ? safeParse(row.resultJson, null) : null,
+      status: row.status as JobStatus,
+      result: parseResult(row.resultJson),
       dismissedAt: row.dismissedAt,
     };
   }

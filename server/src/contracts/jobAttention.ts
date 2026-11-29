@@ -1,10 +1,12 @@
+import type { JobStatus } from "./jobs.js";
+
 /**
  * Which Tasks need the user's attention. Shared by the server (dismiss
  * eligibility) and the web app (Needs attention tab, sidebar count) so both
  * agree on exactly the same rows. Pure: no I/O.
  */
 export interface AttentionJob {
-  status: string;
+  status: JobStatus;
   result: unknown;
   /** UTC ISO-8601 time the user dismissed the task from Needs attention. */
   dismissedAt?: string | null;
@@ -29,6 +31,12 @@ export function hasWarnings(result: unknown): boolean {
     }
   );
 }
+
+/** The only statuses a task can have while it is eligible for Needs attention. */
+export const ATTENTION_STATUSES = [
+  "failed",
+  "completed",
+] as const satisfies readonly JobStatus[];
 
 /**
  * Failed work, or work that finished but left something behind for the user

@@ -1,4 +1,8 @@
-import type { JobType, JobPayloads } from "../../../server/src/contracts/jobs";
+import type {
+  JobType,
+  JobPayloads,
+  JobStatus,
+} from "../../../server/src/contracts/jobs";
 import type {
   ArtistProviderId,
   ArtistSearchPage,
@@ -197,7 +201,7 @@ export interface Job {
     libraryId?: number;
     libraryName?: string;
   };
-  status: string;
+  status: JobStatus;
   progressCurrent: number;
   progressTotal: number;
   /** Arbitrary JSON summary stored by the job executor (often an object). */
