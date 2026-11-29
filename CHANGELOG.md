@@ -1,5 +1,26 @@
 # Changelog
 
+## v4.5.0
+
+H-Tosho can now watch E-Hentai searches on **Following**, and each site's search now does what the query says. Libraries, repeat searches, and download history are also faster.
+
+- **Watch E-Hentai searches.** Choose **Watch** on an E-Hentai search, or add an E-Hentai watch on **Following**. E-Hentai watches need an E-Hentai account saved in Settings, and Suggested Follows offers E-Hentai only while one is saved. A watch keeps its search language, English unless the query names another. Each check takes several seconds and shares E-Hentai's request limit with downloads and searches, so the add-watch form and the **Watch** button warn about it.
+- **Following downloads use the gallery that was found.** A download from the Following tab keeps the find's own link, so an ExHentai find still downloads from ExHentai after you switch sites. ExHentai covers now load in the watch list.
+- **E-Hentai search.** Searching E-Hentai on its own now pages through every result. A pasted gallery URL or ID opens that gallery. A banned tag excludes only that tag in its own namespace, so banning `female:futanari` keeps `male:futanari` galleries. Namespace shortcuts such as `f:` work in bans.
+- **nHentai search.** `language:all` now means any language instead of falling back to English. An artist search whose artist can't be found falls back to a normal search instead of returning nothing. Bans in artist listings match whole tags and words, not parts of words. A new sort, **Popular — this month**, is available.
+- **All sources search.** The nHentai lane now sends languages and phrase exclusions such as `-"full color"` in a form nHentai understands. In the Hitomi lane, `parody:` searches Hitomi's series. Phrase exclusions, which Hitomi can't run, now show an unsupported-query error instead of being ignored. A Hitomi link that includes the gallery's title opens that gallery.
+- **Faster libraries.** Library artists and tags are saved in the database, so reopening a library, even after a restart, no longer waits for Kavita to send every series again. Saved data older than an hour is shown at once and refreshed in the background.
+- **Faster repeat searches.** Hitomi gallery details are remembered for 6 hours, so repeat searches, Following checks, recommendations, and All sources send far fewer requests. Duplicate checks and Kavita connection tests also repeat less work.
+- **Lighter download history.** Finished downloads show the site's small cover thumbnail instead of the full first page. Downloads from before this release, or whose thumbnail couldn't be fetched, keep showing the first page.
+- **Cover cache by size.** The cover disk cache holds up to 256 MB, removing the least recently used covers first, instead of 400 files. Browsers keep covers for a day.
+
+### Upgrade notes
+
+- **Existing E-Hentai watches** keep running while an E-Hentai account is saved. Without one they wait, and they're checked on the next sweep after you save an account.
+- **nHentai links** must be on an nHentai address. A `/g/<id>` link on another site no longer opens an nHentai gallery.
+- **Library tags:** when Kavita has no metadata for a series, that series now shows no tags instead of tags filled in from its match.
+- The database is updated automatically on the first start. This release doesn't change the Docker image's `Dockerfile` or runtime dependencies, so Docker installs can update from **App updates**.
+
 ## v4.4.0
 
 H-Tosho now runs on Node.js 26 and ships a prebuilt Docker image with every release. The project now has an MIT License, a security policy, and contribution guidelines.
