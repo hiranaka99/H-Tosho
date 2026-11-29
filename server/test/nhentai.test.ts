@@ -457,6 +457,114 @@ for (const { query, expected } of [
   });
 }
 
+for (const { query, expected } of [
+  { query: "sample language:all", expected: "sample" },
+  { query: "LANGUAGES:ALL sample", expected: "sample" },
+  { query: 'Language:"All" sample pages:>20', expected: "sample pages:>20" },
+  {
+    query: 'title:"a language:all example"',
+    expected: 'title:"a language:all example" language:english',
+  },
+  {
+    query: '"language:all" sample',
+    expected: '"language:all" sample language:english',
+  },
+]) {
+  test(`language:all searches every language instead of adding the English default: ${query}`, async () => {
+    handler = (url) =>
+      url.includes("/api/v2/search")
+        ? jsonResponse({ result: [], num_pages: 0, total: 0 })
+        : jsonResponse(CDN);
+    await nhentaiProvider.search(query);
+    assert.equal(
+      new URL(
+        requests.find((request) => request.url.includes("/api/v2/search"))!.url
+      ).searchParams.get("query"),
+      expected
+    );
+  });
+}
+
+test("language:all is stripped from paged searches and banned tags still apply", async () => {
+  handler = (url) =>
+    url.includes("/api/v2/search")
+      ? jsonResponse({ result: [], num_pages: 0, total: 0 })
+      : jsonResponse(CDN);
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    nhentaiBannedTags: ["blocked tag"],
+  });
+  try {
+    await nhentaiProvider.searchPage!("sample language:all", 0, 25);
+  } finally {
+    setDownloaderSettings({ ...DEFAULT_DOWNLOADER, nhentaiBannedTags: [] });
+  }
+  assert.equal(
+    new URL(
+      requests.find((request) => request.url.includes("/api/v2/search"))!.url
+    ).searchParams.get("query"),
+    'sample -"blocked tag"'
+  );
+});
+
+test("artist searches with language:all use the artist listing unfiltered by language", async () => {
+  const artist = {
+    id: 9110,
+    type: "artist",
+    name: "polyglot",
+    slug: "polyglot",
+  };
+  const english = {
+    id: 9160,
+    type: "language",
+    name: "english",
+    slug: "english",
+  };
+  const japanese = {
+    id: 9161,
+    type: "language",
+    name: "japanese",
+    slug: "japanese",
+  };
+  handler = (raw) => {
+    const url = new URL(raw);
+    if (url.pathname === "/api/v2/cdn") return jsonResponse(CDN);
+    if (url.pathname === "/api/v2/tags/artist/polyglot")
+      return jsonResponse(artist);
+    if (url.pathname === "/api/v2/tags/ids")
+      return jsonResponse([artist, english, japanese]);
+    if (url.pathname === "/api/v2/galleries/tagged")
+      return jsonResponse({
+        result: [
+          { id: 9101, english_title: "English", tag_ids: [9110, 9160] },
+          { id: 9102, english_title: "Japanese", tag_ids: [9110, 9161] },
+        ],
+        num_pages: 1,
+        per_page: 100,
+        total: 2,
+      });
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  };
+  const result = await nhentaiProvider.searchPage!(
+    "artist:polyglot language:all",
+    0,
+    25,
+    "popular-today"
+  );
+  assert.deepEqual(
+    result.items.map((row) => row.galleryId),
+    ["9101", "9102"]
+  );
+  assert.ok(
+    !requests.some((r) => {
+      const path = new URL(r.url).pathname;
+      return (
+        path === "/api/v2/search" || path.startsWith("/api/v2/tags/language")
+      );
+    })
+  );
+});
+
 test("artist searches use exact artist listings with English filtering, bans, and filtered pagination", async () => {
   const artist = { id: 9010, type: "artist", name: "mana", slug: "mana" };
   const english = {
