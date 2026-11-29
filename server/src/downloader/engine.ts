@@ -94,6 +94,8 @@ function runIdChunks<T>(ids: number[], fn: (chunk: number[]) => T[]): T[] {
 const MAX_AUTO_RETRY_DELAY_MS = 5 * 60_000;
 /** Age margin before a staging dir is treated as left by a previous process. */
 const STAGING_MTIME_MARGIN_MS = 10_000;
+/** Per-task progress broadcast interval, matching the browser's progress fold interval. */
+const PROGRESS_BROADCAST_MS = 200;
 
 /**
  * Replace a published file with a staged file without relying on POSIX rename
@@ -220,6 +222,8 @@ export class DownloadQueue {
   private live = new Map<number, DownloadTask>();
   /** id -> last SSE broadcast timestamp (ms) for throttling. */
   private lastBroadcast = new Map<number, number>();
+  /** id -> pending broadcast of progress held back by the throttle. */
+  private heldProgress = new Map<number, NodeJS.Timeout>();
   /** id -> last DB persist timestamp (ms) for throttling. */
   private lastWrite = new Map<number, number>();
   /** id -> pending cooldown timer that will re-queue the task. */
@@ -678,15 +682,16 @@ export class DownloadQueue {
         t.state = downloadState(t);
         this.live.set(id, t);
         this.lastWrite.set(id, Date.now());
+        this.broadcastProgress(id, t, Date.now());
       } else {
         this.live.delete(id);
-        this.lastBroadcast.delete(id);
+        this.forgetBroadcast(id);
         this.lastWrite.delete(id);
+        this.broadcast(t);
       }
-      this.broadcast(t);
     } else {
       this.live.delete(id);
-      this.lastBroadcast.delete(id);
+      this.forgetBroadcast(id);
       this.lastWrite.delete(id);
     }
   }
@@ -694,12 +699,13 @@ export class DownloadQueue {
   /**
    * Merge volatile progress fields into the in-memory snapshot, then fan out to
    * subscribers and persist to SQLite — each on its own throttle so high-frequency
-   * byte-level updates stay smooth without overloading the database.
+   * byte-level updates stay smooth without overloading the database. Phase
+   * changes broadcast at once; `persist` writes the snapshot immediately.
    */
   private updateProgress(
     id: number,
     patch: LiveFields,
-    opts?: { force?: boolean; forceBroadcast?: boolean }
+    opts?: { persist?: boolean }
   ): void {
     const run = this.activeRuns.get(id);
     if (run && (run.cancelled || run.paused || run.shuttingDown || run.stopped))
@@ -715,15 +721,58 @@ export class DownloadQueue {
     this.live.set(id, merged);
 
     const now = Date.now();
-    const lastB = this.lastBroadcast.get(id) ?? 0;
-    if (opts?.force || opts?.forceBroadcast || now - lastB >= 80) {
-      this.broadcast(merged);
-      this.lastBroadcast.set(id, now);
+    // Phase changes (and with them state changes) go out at once; progress-only
+    // updates at most once per interval, the latest held back until it ends.
+    if (merged.phase !== snap.phase) {
+      this.broadcastProgress(id, merged, now);
+    } else {
+      const wait =
+        (this.lastBroadcast.get(id) ?? 0) + PROGRESS_BROADCAST_MS - now;
+      if (wait <= 0) this.broadcastProgress(id, merged, now);
+      else this.holdProgress(id, wait);
     }
     const lastW = this.lastWrite.get(id) ?? 0;
-    if (opts?.force || now - lastW >= 500) {
+    if (opts?.persist || now - lastW >= 500) {
       this.persistProgress(id, merged);
       this.lastWrite.set(id, now);
+    }
+  }
+
+  private broadcastProgress(id: number, task: DownloadTask, now: number): void {
+    const held = this.heldProgress.get(id);
+    if (held) {
+      clearTimeout(held);
+      this.heldProgress.delete(id);
+    }
+    this.broadcast(task);
+    this.lastBroadcast.set(id, now);
+  }
+
+  /** Send the freshest snapshot once the throttle interval ends. */
+  private holdProgress(id: number, wait: number): void {
+    if (this.heldProgress.has(id)) return;
+    const timer = setTimeout(() => {
+      this.heldProgress.delete(id);
+      const snap = this.live.get(id);
+      const run = this.activeRuns.get(id);
+      if (!snap || run?.stopped || run?.cancelled || run?.paused) return;
+      const now = Date.now();
+      const remaining =
+        (this.lastBroadcast.get(id) ?? 0) + PROGRESS_BROADCAST_MS - now;
+      if (remaining > 0) this.holdProgress(id, remaining);
+      else this.broadcastProgress(id, snap, now);
+    }, wait);
+    timer.unref?.();
+    this.heldProgress.set(id, timer);
+  }
+
+  /** Drop a task's throttle state, including any held progress. */
+  private forgetBroadcast(id: number): void {
+    this.lastBroadcast.delete(id);
+    const held = this.heldProgress.get(id);
+    if (held) {
+      clearTimeout(held);
+      this.heldProgress.delete(id);
     }
   }
 
@@ -810,7 +859,7 @@ export class DownloadQueue {
       );
       for (const id of ids) {
         this.live.delete(id);
-        this.lastBroadcast.delete(id);
+        this.forgetBroadcast(id);
         this.lastWrite.delete(id);
       }
       for (const row of paused) {
@@ -1177,7 +1226,7 @@ export class DownloadQueue {
       .where(eq(schema.downloadQueue.id, id))
       .run();
     this.live.delete(id);
-    this.lastBroadcast.delete(id);
+    this.forgetBroadcast(id);
     this.lastWrite.delete(id);
     const pending = this.retryTimers.get(id);
     if (pending) {
@@ -1206,7 +1255,7 @@ export class DownloadQueue {
       .all();
     for (const { id } of removed) {
       this.live.delete(id);
-      this.lastBroadcast.delete(id);
+      this.forgetBroadcast(id);
       this.lastWrite.delete(id);
     }
     this.broadcastRemovals(removed.map((row) => row.id));
@@ -1238,7 +1287,7 @@ export class DownloadQueue {
     );
     for (const { id } of removed) {
       this.live.delete(id);
-      this.lastBroadcast.delete(id);
+      this.forgetBroadcast(id);
       this.lastWrite.delete(id);
       const pending = this.retryTimers.get(id);
       if (pending) {
@@ -1475,7 +1524,7 @@ export class DownloadQueue {
             bytesCurrent: 0,
             bytesTotal: 0,
           },
-          { force: true }
+          { persist: true }
         );
         // The frozen canonical URL (sourceUrl) wins over re-derivation from
         // the current account/site settings: a site cutover must not rewrite
@@ -1504,7 +1553,7 @@ export class DownloadQueue {
             bytesCurrent: 0,
             bytesTotal: 0,
           },
-          { force: true }
+          { persist: true }
         );
 
         const destination = this.outputDestination(row, gallery, settings);
@@ -1525,7 +1574,7 @@ export class DownloadQueue {
           this.updateProgress(
             row.id,
             { phase: "packing", currentFile: "Packing archive…" },
-            { force: true }
+            { persist: true }
           );
           const outputPath = await this.writeOutput(
             row,
@@ -1649,7 +1698,7 @@ export class DownloadQueue {
         // it is removed here only implicitly by success above or by an explicit remove().
         // Drop the in-memory snapshot so subsequent reads reflect the authoritative DB state.
         this.live.delete(row.id);
-        this.lastBroadcast.delete(row.id);
+        this.forgetBroadcast(row.id);
         this.lastWrite.delete(row.id);
         // Defensive: no worker may stay parked on the pause gate after the run ends.
         wakePaused(ctx);
@@ -1673,7 +1722,7 @@ export class DownloadQueue {
     } catch (error) {
       // Cancellation/pause/shutdown can reject a reservation before perform() enters its cleanup block.
       this.live.delete(row.id);
-      this.lastBroadcast.delete(row.id);
+      this.forgetBroadcast(row.id);
       this.lastWrite.delete(row.id);
       wakePaused(ctx);
       this.activeRuns.delete(row.id);
