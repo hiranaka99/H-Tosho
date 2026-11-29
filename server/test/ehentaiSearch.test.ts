@@ -608,6 +608,25 @@ test("a namespaced ban drops only galleries with the tag in that namespace", asy
   );
 });
 
+test("a ban with a short namespace alias drops only galleries with the tag in that namespace", async () => {
+  resetRequests();
+  setDownloaderSettings({
+    ...getDownloaderSettings(),
+    ehentaiBannedTags: ["f:futanari"],
+  });
+  routeTaggedGalleries([
+    { gid: "3150001", token: "aaaaaaaaaa", tags: ["male:futanari"] },
+    { gid: "3150002", token: "bbbbbbbbbb", tags: ["female:futanari"] },
+  ]);
+
+  const results = await ehentaiProvider.search("foo", 25);
+
+  assert.deepEqual(
+    results.map((r) => r.galleryId),
+    ["3150001-aaaaaaaaaa"]
+  );
+});
+
 test("bare bans keep their query text and drop the tag in any namespace", async () => {
   resetRequests();
   setDownloaderSettings({

@@ -132,6 +132,32 @@ export const EHENTAI_LANGUAGES = new Set([
   "swedish",
 ]);
 
+/** E-Hentai's short and plural namespace aliases, by the full namespace name
+ *  its tags carry. */
+const EHENTAI_NAMESPACE_ALIASES: Record<string, string> = {
+  artists: "artist",
+  a: "artist",
+  groups: "group",
+  g: "group",
+  parodies: "parody",
+  p: "parody",
+  characters: "character",
+  c: "character",
+  languages: "language",
+  l: "language",
+  lang: "language",
+  f: "female",
+  m: "male",
+  x: "mixed",
+  o: "other",
+};
+
+/** The full namespace name for a namespace or one of its aliases. */
+function ehentaiNamespace(name: string): string {
+  const lower = name.toLowerCase();
+  return EHENTAI_NAMESPACE_ALIASES[lower] ?? lower;
+}
+
 /** A configured ban: `namespace:value` bans only that namespace; a bare
  *  value (namespace null) bans the tag in any namespace. */
 interface EhentaiBan {
@@ -152,7 +178,8 @@ function ehentaiBans(): EhentaiBan[] {
   for (const entry of raw) {
     const tag = String(entry ?? "").trim();
     const match = /^([a-z]+):(.*)$/i.exec(tag);
-    const namespace = match ? match[1].toLowerCase() : null;
+    // Aliases (`f:`) map to the full name (`female:`) the tags carry.
+    const namespace = match ? ehentaiNamespace(match[1]) : null;
     const value = match
       ? match[2].replace(/["$]/g, "").trim()
       : tag.replace(/"/g, "");
@@ -1152,23 +1179,6 @@ export const ehentaiProvider: DoujinProvider = {
   meta: { paging: "cursor" },
 
   async suggest(query, limit = 10, _context, signal) {
-    const aliases: Record<string, string> = {
-      artists: "artist",
-      a: "artist",
-      groups: "group",
-      g: "group",
-      parodies: "parody",
-      p: "parody",
-      characters: "character",
-      c: "character",
-      languages: "language",
-      l: "language",
-      lang: "language",
-      f: "female",
-      m: "male",
-      x: "mixed",
-      o: "other",
-    };
     const namespaces = new Set([
       "artist",
       "group",
@@ -1185,9 +1195,7 @@ export const ehentaiProvider: DoujinProvider = {
     ]);
     const raw = query.trim().replace(/^[-~]/, "");
     const field = /^([a-z]+):(.*)$/is.exec(raw);
-    const namespace = field
-      ? (aliases[field[1].toLowerCase()] ?? field[1].toLowerCase())
-      : null;
+    const namespace = field ? ehentaiNamespace(field[1]) : null;
     if (namespace && !namespaces.has(namespace)) return [];
     const prefix = (field ? field[2] : raw).replace(/^"|"$/g, "").trim();
     if (!namespace && prefix.length < 2) return [];
