@@ -30,6 +30,7 @@ import {
 } from "../../lib/api";
 import { useDownloads, needsAttention } from "../../lib/DownloadsContext";
 import { useNow } from "../../lib/useNow";
+import { useStableValue } from "../../lib/useStableValue";
 import { retryWaitReason } from "../../lib/downloadErrors";
 import { toast } from "../../lib/toast";
 import { cn, timeAgo, toIsoUtc } from "../../lib/utils";
@@ -102,16 +103,11 @@ function sortByFinished(tasks: DownloadTask[]): DownloadTask[] {
 
 /** Keep the previous array when its members are the same objects, so SSE ticks
  * on active rows don't rebuild memos that only depend on finished ones. */
+function sameMembers<T>(a: readonly T[], b: readonly T[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index]);
+}
 function useStableList<T>(next: T[]): T[] {
-  const ref = React.useRef(next);
-  const prev = ref.current;
-  if (
-    prev !== next &&
-    (prev.length !== next.length ||
-      prev.some((item, index) => item !== next[index]))
-  )
-    ref.current = next;
-  return ref.current;
+  return useStableValue(next, sameMembers);
 }
 
 function fileName(outputPath: string): string {
@@ -158,7 +154,8 @@ function TaskCover({ id, folder }: { id: number; folder: boolean }) {
 /** Seconds tick on the shared second clock, so waiting retries don't own per-row timers. */
 function RetryCountdown({ at }: { at: string }) {
   const target = time(at);
-  const now = useNow(1000, target > Date.now());
+  // Keeps ticking past the target: the row leaves the retry wait moments later.
+  const now = useNow(1000);
   const seconds = Math.max(0, Math.round((target - now) / 1000));
   return (
     <span className="tabular-nums">
