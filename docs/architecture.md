@@ -260,6 +260,19 @@ behaviour is documented in the [README](../README.md) and the
   `services/ehentaiAccount.ts` stores account cookies encrypted (AES-256-GCM)
   with revision tracking; `downloader/ehentaiGate.ts` bounds E-Hentai request
   volume.
+- Hitomi gallery-detail cache: `downloader/hitomi.ts` remembers the details a
+  search result needs per gallery id (title, artists, groups, series,
+  characters, tags with namespaces, gallery type, language, page count, upload
+  date, and the cover's file hash and extension), in memory for 6 hours, at
+  most 5,000 entries, least recently used evicted first. Search and search
+  pages read it, so Following checks, recommendations and All sources lanes
+  only fetch galleries they haven't seen recently; concurrent detail requests
+  still share one fetch. Entries hold no settings: banned tags and excluded
+  gallery types are applied when results are built. They hold no cover URL
+  either: the cover URL is built from the current `gg.js` routing each time,
+  since that routing rotates. Failed detail requests are not remembered.
+  Downloads bypass the cache: `getGallery` always fetches fresh details and
+  pages (and refreshes the remembered entry).
 - Public covers: gallery covers stay raw CDN URLs everywhere inside the server
   (adapter search results, the All sources page cache, watch finds,
   recommendation sets, stored rows). They are made public only on the way out:
@@ -267,8 +280,11 @@ behaviour is documented in the [README](../README.md) and the
   `publicWatchCovers` for nested shapes) wraps a cover in the same-origin
   `/media` proxy when the descriptor's `proxiedCoverHosts` says its CDN needs
   it (`coverNeedsProxy`), and every route that returns galleries applies it.
-  New gallery routes must do the same. The media route (`routes/media.ts`)
-  keeps the proxy's own host allowlist and Referer rules: E-Hentai thumbnail
+  New gallery routes must do the same. The proxy's fetch rules live in
+  `downloader/coverFetch.ts`, whose `fetchCover` the media route
+  (`routes/media.ts`) and any server code needing a cover's bytes call: the
+  host allowlist, Referer rules, redirect validation, size cap, upstream
+  timeout, image sniffing and the cover caches. E-Hentai thumbnail
   hosts get the `https://e-hentai.org/` Referer, and ExHentai's
   (`s.exhentai.org`) get `https://exhentai.org/`. Covers never carry the
   account's cookies. Dependencies point
