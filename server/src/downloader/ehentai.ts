@@ -49,6 +49,7 @@ import type {
   DoujinSuggestion,
 } from "./types.js";
 import { descriptorIdentity } from "./types.js";
+import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import type { EhentaiGdataEntry } from "./ehentaiGdata.js";
 
 const LIST_PAGE_LIMIT = 50; // the site's max per-list-page rendering
@@ -615,22 +616,22 @@ async function buildSearchResults(
     signal
   );
   const results: DoujinSearchResult[] = chunk.map((g) => {
-    const hyd = hydrateFromGdata(hydration, g.gid, g.token, language);
-    const tags = hyd?.tags?.length ? hyd.tags : [];
-    const artists = hyd?.artists?.length ? hyd.artists : [];
+    const hydrated = hydrateFromGdata(hydration, g.gid, g.token, language);
+    const tags = hydrated?.tags?.length ? hydrated.tags : [];
+    const artists = hydrated?.artists?.length ? hydrated.artists : [];
     return {
       source: "ehentai",
       site,
       galleryId: `${g.gid}-${g.token}`,
       title: g.title,
       coverUrl: g.coverUrl ?? undefined,
-      language: hyd?.language ?? g.language ?? undefined,
+      language: hydrated?.language ?? g.language ?? undefined,
       tags,
       artists,
-      tagNamespaces: tags.length ? hyd!.tagNamespaces : undefined,
-      pageCount: hyd?.pageCount ?? g.pageCount ?? undefined,
+      tagNamespaces: tags.length ? hydrated!.tagNamespaces : undefined,
+      pageCount: hydrated?.pageCount ?? g.pageCount ?? undefined,
       url: ehentaiGalleryUrl(site, g.gid, g.token),
-      uploadedAt: hyd?.uploadedAt ?? g.uploadedAt ?? undefined,
+      uploadedAt: hydrated?.uploadedAt ?? g.uploadedAt ?? undefined,
     };
   });
   // The upstream query applies the language restriction. Also reject known
@@ -677,8 +678,8 @@ async function directGalleryLookup(
       response.status
     );
   const entry = entries.find((e) => e.gid === id.gid && e.token === id.token);
-  const hyd = hydrateFromGdata(entries, id.gid, id.token, null);
-  if (!entry || !hyd)
+  const hydrated = hydrateFromGdata(entries, id.gid, id.token, null);
+  if (!entry || !hydrated)
     throw new EhentaiUpstreamError(
       "The E-Hentai gallery is unavailable or was removed.",
       "unavailable",
@@ -692,13 +693,13 @@ async function directGalleryLookup(
       galleryId: id.canonicalId,
       title: decodeEntities(entry.fields.get("title") ?? "").trim(),
       coverUrl: thumb?.startsWith("https://") ? thumb : undefined,
-      language: hyd.language ?? undefined,
-      tags: hyd.tags,
-      artists: hyd.artists,
-      tagNamespaces: hyd.tags.length ? hyd.tagNamespaces : undefined,
-      pageCount: hyd.pageCount ?? undefined,
+      language: hydrated.language ?? undefined,
+      tags: hydrated.tags,
+      artists: hydrated.artists,
+      tagNamespaces: hydrated.tags.length ? hydrated.tagNamespaces : undefined,
+      pageCount: hydrated.pageCount ?? undefined,
       url: ehentaiGalleryUrl(site, id.gid, id.token),
-      uploadedAt: hyd.uploadedAt ?? undefined,
+      uploadedAt: hydrated.uploadedAt ?? undefined,
     },
   ];
 }
@@ -856,7 +857,9 @@ async function fetchListPage(
 /** One compiled search's walked list-page sequence: its filtered rows in
  *  site order and the continuation link the walk resumes from. */
 interface PagedWalk {
-  expiresAt: number;
+  /** The account (site and session) and compiled search the walk reads. */
+  account: ResolvedSession;
+  compiled: CompiledSearch;
   rows: DoujinSearchResult[];
   /** Gallery ids already read, so a list that shifts between site pages
    *  never repeats a row. */
@@ -869,38 +872,34 @@ interface PagedWalk {
 
 // Short-lived and bounded like Hitomi's paged-search cache: a few searches,
 // five minutes (the web's search cache), and a cap on retained rows.
-const PAGED_WALK_TTL_MS = 5 * 60_000;
-const PAGED_WALK_MAX_WALKS = 4;
-const PAGED_WALK_MAX_ROWS = 20_000;
-const pagedWalks = new Map<string, PagedWalk>();
-let pagedWalksAccount: string | null = null;
+const pagedWalks = new BoundedTtlCache<PagedWalk>({
+  ttlMs: 5 * 60_000,
+  maxEntries: 4,
+  maxWeight: 20_000,
+  weight: (walk) => walk.rows.length,
+});
+/** The site and account revision the cached walks were read with. */
+let pagedWalksSiteRevision: string | null = null;
 
 /** The cached walk for this search, or a fresh one from the first list page.
  *  An account or site change drops every cached walk. */
 function pagedWalk(
-  site: EhentaiSite,
-  revision: number,
+  account: ResolvedSession,
   compiled: CompiledSearch
 ): PagedWalk {
-  const account = JSON.stringify([site, revision]);
-  if (pagedWalksAccount !== account) {
+  const { site, revision } = account;
+  const siteRevision = JSON.stringify([site, revision]);
+  if (pagedWalksSiteRevision !== siteRevision) {
     pagedWalks.clear();
-    pagedWalksAccount = account;
+    pagedWalksSiteRevision = siteRevision;
   }
   // The fingerprint covers the query text (bans included), language and sort.
   const key = JSON.stringify([site, revision, compiled.fingerprint]);
   const cached = pagedWalks.get(key);
-  pagedWalks.delete(key);
-  if (cached && cached.expiresAt > Date.now()) {
-    pagedWalks.set(key, cached); // most recently used last
-    return cached;
-  }
-  for (const oldest of pagedWalks.keys()) {
-    if (pagedWalks.size < PAGED_WALK_MAX_WALKS) break;
-    pagedWalks.delete(oldest);
-  }
+  if (cached) return cached;
   const walk: PagedWalk = {
-    expiresAt: Date.now() + PAGED_WALK_TTL_MS,
+    account,
+    compiled,
     rows: [],
     seen: new Set(),
     nextUrl: buildListUrl(site, compiled).toString(),
@@ -910,21 +909,35 @@ function pagedWalk(
   return walk;
 }
 
+/** Extend the walk by its next list page, sharing one read between
+ *  concurrent requests, then bound the rows the cache retains by dropping the
+ *  least recently used other walks. */
+function advancePagedWalk(walk: PagedWalk): Promise<void> {
+  walk.loading ??= readNextListPage(walk)
+    .then(() => pagedWalks.trim(walk))
+    .finally(() => {
+      walk.loading = null;
+    });
+  return walk.loading;
+}
+
 /** Read the walk's next list page through the family pacing gate, applying
  *  the language check and bans to its rows. A failed read leaves the walk
  *  where it was, so the next request retries the same continuation. */
-async function readNextListPage(
-  walk: PagedWalk,
-  url: string,
-  site: EhentaiSite,
-  session: ResolvedSession["session"],
-  compiled: CompiledSearch
-): Promise<void> {
-  const page = await fetchListPage(site, url, session, compiled);
+async function readNextListPage(walk: PagedWalk): Promise<void> {
+  const url = walk.nextUrl;
+  if (url === null) return;
+  const { account, compiled } = walk;
+  const page = await fetchListPage(
+    account.site,
+    url,
+    account.session,
+    compiled
+  );
   const fresh = page.galleries.filter((g) => !walk.seen.has(g.gid));
   const rows = await buildSearchResults(
     { galleries: fresh, nextUrl: page.nextUrl },
-    site,
+    account.site,
     fresh.length,
     compiled.language
   );
@@ -935,18 +948,9 @@ async function readNextListPage(
     page.galleries.length &&
     page.nextUrl &&
     page.nextUrl !== url &&
-    validateContinuationUrl(page.nextUrl, site, compiled)
+    validateContinuationUrl(page.nextUrl, account.site, compiled)
       ? page.nextUrl
       : null;
-  // Bound retained rows, dropping the least recently used other walks.
-  let retained = 0;
-  for (const cached of pagedWalks.values()) retained += cached.rows.length;
-  for (const [key, cached] of pagedWalks) {
-    if (retained <= PAGED_WALK_MAX_ROWS) break;
-    if (cached === walk) continue;
-    pagedWalks.delete(key);
-    retained -= cached.rows.length;
-  }
 }
 
 // ---------------- getGallery: info page + lazy page refs ----------------
@@ -1324,25 +1328,15 @@ export const ehentaiProvider: DoujinProvider = {
    * The site reports no usable count, so `exactTotal` is not honoured.
    */
   async searchPage(query, offset, limit, sort, opts) {
-    const { site, revision, session } = currentSession();
+    const account = currentSession();
     const signal = opts?.signal;
-    const direct = await directGalleryLookup(query, site, signal);
+    const direct = await directGalleryLookup(query, account.site, signal);
     if (direct) return { items: offset ? [] : direct, total: direct.length };
-    const compiled = compileSearch(query, sort, undefined);
-    const walk = pagedWalk(site, revision, compiled);
+    const walk = pagedWalk(account, compileSearch(query, sort, undefined));
     const end = offset + limit;
     while (walk.rows.length < end && walk.nextUrl !== null) {
       signal?.throwIfAborted();
-      walk.loading ??= readNextListPage(
-        walk,
-        walk.nextUrl,
-        site,
-        session,
-        compiled
-      ).finally(() => {
-        walk.loading = null;
-      });
-      await walk.loading;
+      await advancePagedWalk(walk);
     }
     return {
       items: walk.rows.slice(offset, end),
