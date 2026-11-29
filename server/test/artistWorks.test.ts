@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseProviderArtistUrl } from "../src/contracts/artists.js";
 import { anilistProvider } from "../src/providers/anilist.js";
+import { anilistPacing } from "../src/providers/anilistClient.js";
 import { mangaDexProvider } from "../src/providers/mangadex.js";
+import { readJson } from "./helpers/json.js";
 
 process.env.HTOSHO_DATA_DIR = mkdtempSync(
   path.join(tmpdir(), "htosho-artist-works-")
@@ -13,6 +15,9 @@ process.env.HTOSHO_DATA_DIR = mkdtempSync(
 const { initDb } = await import("../src/db/index.js");
 const { setProviderSetting } = await import("../src/services/settings.js");
 const { api } = await import("../src/routes/api.js");
+
+// Pace the shared AniList client in milliseconds instead of seconds.
+Object.assign(anilistPacing, { minIntervalMs: 0, retryBaseMs: 1 });
 initDb();
 const originalFetch = globalThis.fetch;
 const artistId = "9abe212d-e010-413d-b0de-8c14b96c19e8";
@@ -190,10 +195,10 @@ test("artist name search and direct example links resolve only through provider 
     ["mangadex", `https://mangadex.org/author/${artistId}/ichinomiya-yuu`],
   ]) {
     const response = await api.request(
-      `/providers/${provider}/artists?${new URLSearchParams({ query: url })}`
+      `/providers/${provider}/artists?${new URLSearchParams({ query: url }).toString()}`
     );
     assert.equal(response.status, 200);
-    assert.equal((await response.json()).items.length, 1);
+    assert.equal((await readJson(response)).items.length, 1);
   }
   const result = await mangaDexProvider.searchArtists("Ichinomiya Yuu", 2);
   assert.equal(result.hasNextPage, false);
@@ -237,7 +242,7 @@ test("artist queries surface GraphQL and upstream failures rather than pretend t
     Response.json({ errors: [{ message: "Provider unavailable" }] });
   const response = await api.request("/providers/anilist/artists/126726/works");
   assert.equal(response.status, 502);
-  assert.match((await response.json()).error, /Provider unavailable/);
+  assert.match((await readJson(response)).error, /Provider unavailable/);
   globalThis.fetch = async () =>
     Response.json(
       { errors: [{ detail: "Artist unavailable" }] },
@@ -263,15 +268,15 @@ test("MAL artist routes accept the supplied people link, paginate works, and hon
     );
   };
   const search = await api.request(
-    `/providers/myanimelist/artists?${new URLSearchParams({ query: "https://myanimelist.net/people/15043/Myuuto_Akatsuki?q=akatsuki%20myuuto&cat=person" })}`
+    `/providers/myanimelist/artists?${new URLSearchParams({ query: "https://myanimelist.net/people/15043/Myuuto_Akatsuki?q=akatsuki%20myuuto&cat=person" }).toString()}`
   );
   assert.equal(search.status, 200);
-  assert.equal((await search.json()).items[0].artistId, "15043");
+  assert.equal((await readJson(search)).items[0].artistId, "15043");
   const works = await api.request(
     "/providers/myanimelist/artists/15043/works?page=1"
   );
   assert.equal(works.status, 200);
-  assert.equal((await works.json()).items[0].providerId, "myanimelist");
+  assert.equal((await readJson(works)).items[0].providerId, "myanimelist");
   for (const url of [
     "/providers/myanimelist/artists/0/works",
     "/providers/myanimelist/artists/15043/works?page=201",

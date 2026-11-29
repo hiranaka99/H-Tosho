@@ -40,7 +40,7 @@ for how the code is organized and the terms it uses, and the
 
 ## Checks
 
-CI runs these on every pull request; please run them before you push:
+CI runs these on every pull request, along with the browser tests:
 
 ```bash
 npm run format:check
@@ -50,16 +50,20 @@ npm test
 npm run build
 ```
 
-The pre-commit hook formats staged files and runs lint, typecheck, and the tests.
-For interface changes, also run the browser tests with `npm run test:e2e` after
-installing Chromium once with
+The pre-commit hook lints and formats the staged files. The pre-push hook runs
+lint, typecheck, and the tests. `npm run typecheck` covers the test files as
+well as the app. For interface changes, also run the browser tests with
+`npm run test:e2e` after installing Chromium once with
 `npm exec --workspace @h-tosho/web -- playwright install chromium`. They build
 the app and start an isolated server with a fresh temporary database, without
 download workers or scheduled jobs. `npm run screenshots` regenerates the README
 screenshots from the same isolated server, using fictional sample data.
 
 Tests must not contact real providers or download real galleries. Stub network
-calls the way the existing tests do.
+calls the way the existing tests do. Tests must not sleep through real rate
+limits or polling intervals either: shorten them through the timing objects the
+modules export (`anilistPacing`, `nhentaiRateLimits`, `malPagePacing`,
+`kavitaScanTiming`).
 
 ## Pull requests
 

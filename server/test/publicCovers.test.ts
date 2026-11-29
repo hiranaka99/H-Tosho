@@ -10,6 +10,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type {
+  DoujinSource,
   UnifiedSearchEntry,
   UnifiedSearchPage,
   UnifiedSearchStreamEvent,
@@ -17,8 +18,8 @@ import type {
 import type {
   DoujinProvider,
   DoujinSearchResult,
-  DoujinSource,
 } from "../src/downloader/types.js";
+import { readJson } from "./helpers/json.js";
 
 process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-public-covers-")
@@ -89,6 +90,7 @@ function standIn(source: DoujinSource): DoujinProvider {
     id: source,
     name: source,
     color: "#000",
+    meta: { paging: source === "ehentai" ? "cursor" : "offset" },
     async search() {
       return structuredClone(items);
     },
@@ -137,14 +139,14 @@ test("search returns proxied covers for declared hosts and leaves others untouch
         coverUrl: PUBLIC[`${g.source}:${g.galleryId}`],
       }))
     );
-    assert.deepEqual(covers(await response.json()), expected);
+    assert.deepEqual(covers(await readJson(response)), expected);
     const paged = await post("/doujin/search", {
       source,
       query: "x",
       offset: 0,
       limit: 10,
     });
-    assert.deepEqual(covers((await paged.json()).items), expected);
+    assert.deepEqual(covers((await readJson(paged)).items), expected);
   }
 });
 
@@ -156,7 +158,7 @@ function entryCovers(entries: UnifiedSearchEntry[]) {
 test("All sources returns proxied covers on cards and variants, while the search itself keeps raw covers", async () => {
   const response = await post("/doujin/search/unified", { query: "cover" });
   assert.equal(response.status, 200);
-  const page = (await response.json()) as UnifiedSearchPage;
+  const page = (await readJson(response)) as UnifiedSearchPage;
   assert.deepEqual(entryCovers(page.items), PUBLIC);
 
   // Inside the server (and its page cache) covers stay raw.
@@ -201,9 +203,9 @@ test("All sources streams proxied covers in progress events and the final page",
 });
 
 test("All sources pages continued and replayed by cursor keep proxied covers", async () => {
-  const first = (await (
+  const first = (await readJson(
     await post("/doujin/search/unified", { query: "cover", limit: 1 })
-  ).json()) as UnifiedSearchPage;
+  )) as UnifiedSearchPage;
   assert.ok(first.nextCursor, "a one-card page continues");
   const next = await post("/doujin/search/unified", {
     cursor: first.nextCursor,
@@ -213,8 +215,8 @@ test("All sources pages continued and replayed by cursor keep proxied covers", a
     cursor: first.nextCursor,
     limit: 1,
   });
-  const nextPage = (await next.json()) as UnifiedSearchPage;
-  const replayPage = (await replay.json()) as UnifiedSearchPage;
+  const nextPage = (await readJson(next)) as UnifiedSearchPage;
+  const replayPage = (await readJson(replay)) as UnifiedSearchPage;
   assert.ok(nextPage.items.length, "the continuation has cards");
   for (const page of [first, nextPage, replayPage])
     for (const [key, cover] of Object.entries(entryCovers(page.items)))
@@ -227,7 +229,7 @@ test("All sources gallery-link lookup returns a proxied cover", async () => {
     query: "https://hitomi.la/galleries/101.html",
   });
   assert.equal(response.status, 200);
-  const page = (await response.json()) as UnifiedSearchPage;
+  const page = (await readJson(response)) as UnifiedSearchPage;
   assert.deepEqual(entryCovers(page.items), {
     "hitomi:101": proxied(HITOMI_COVER),
   });
@@ -239,7 +241,7 @@ test("gallery details return a proxied cover", async () => {
     idOrUrl: "303-0123456789",
   });
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).coverUrl, proxied(EHENTAI_COVER));
+  assert.equal((await readJson(response)).coverUrl, proxied(EHENTAI_COVER));
 });
 
 type WatchFinds = { lastResults: { galleryId: string; coverUrl?: string }[] };
@@ -268,18 +270,18 @@ test("Following returns proxied covers on watches, the feed and recently added, 
     doujinProviders.hitomi.search = search.hitomi;
     doujinProviders.nhentai.search = search.nhentai;
   }
-  const watches = (await (
+  const watches = (await readJson(
     await api.request("/watched-searches")
-  ).json()) as (WatchFinds & { id: number })[];
+  )) as (WatchFinds & { id: number })[];
   const listed = (id: number) => watches.find((w) => w.id === id)!;
   assert.deepEqual(watchCovers(listed(hitomiWatch.id)), [
     proxied(HITOMI_COVER),
   ]);
   assert.deepEqual(watchCovers(listed(nhentaiWatch.id)), [NHENTAI_COVER]);
 
-  const one = await (
+  const one = await readJson(
     await api.request(`/watched-searches/${hitomiWatch.id}`)
-  ).json();
+  );
   assert.deepEqual(watchCovers(one), [proxied(HITOMI_COVER)]);
 
   const patched = await api.request(`/watched-searches/${hitomiWatch.id}`, {
@@ -291,14 +293,16 @@ test("Following returns proxied covers on watches, the feed and recently added, 
     }),
   });
   assert.equal(patched.status, 200);
-  assert.deepEqual(watchCovers(await patched.json()), [proxied(HITOMI_COVER)]);
+  assert.deepEqual(watchCovers(await readJson(patched)), [
+    proxied(HITOMI_COVER),
+  ]);
 
-  const feed = await (await api.request("/watched-searches/feed")).json();
+  const feed = await readJson(await api.request("/watched-searches/feed"));
   assert.deepEqual(covers(feed.items), {
     "hitomi:101": proxied(HITOMI_COVER),
     "nhentai:202": NHENTAI_COVER,
   });
-  const recent = await (await api.request("/watched-searches/new")).json();
+  const recent = await readJson(await api.request("/watched-searches/new"));
   assert.deepEqual(covers(recent), {
     "hitomi:101": proxied(HITOMI_COVER),
     "nhentai:202": NHENTAI_COVER,
@@ -357,9 +361,9 @@ test("the watch list returns proxied E-Hentai and ExHentai covers for an E-Henta
   } finally {
     doujinProviders.ehentai.search = search;
   }
-  const watches = (await (
+  const watches = (await readJson(
     await api.request("/watched-searches")
-  ).json()) as (WatchFinds & { id: number })[];
+  )) as (WatchFinds & { id: number })[];
   assert.deepEqual(watchCovers(watches.find((w) => w.id === watch.id)!), [
     proxied(EHENTAI_COVER),
     proxied(EXHENTAI_COVER),
@@ -405,7 +409,7 @@ test("recommendations return proxied covers, while the stored set stays raw", as
     );
   };
 
-  const shown = await (await api.request("/recommendations")).json();
+  const shown = await readJson(await api.request("/recommendations"));
   assert.deepEqual(covers(shown.items), {
     "hitomi:701": proxied(HITOMI_COVER),
   });
@@ -415,7 +419,7 @@ test("recommendations return proxied covers, while the stored set stays raw", as
     galleryId: "701",
   });
   assert.equal(dismissed.status, 200);
-  assert.deepEqual(covers((await dismissed.json()).items), {
+  assert.deepEqual(covers((await readJson(dismissed)).items), {
     "hitomi:702": proxied(HITOMI_COVER),
   });
   assert.ok(storedCovers().length > 0);

@@ -13,13 +13,14 @@ process.env.HTOSHO_DATA_DIR = mkdtempSync(
 );
 
 import type { KavitaClient } from "../src/kavita/client.js";
+import type { SeriesMetadata } from "../src/providers/types.js";
 const { initDb } = await import("../src/db/index.js");
 const { applyToKavita, applyVolumeCovers } =
   await import("../src/services/sync.js");
 initDb();
 
 interface CapturedPush {
-  patch: { tags?: string[]; name?: string; summary?: string };
+  patch?: { tags?: string[]; name?: string; summary?: string };
 }
 
 /** Stub client exposing only what applyToKavita touches; captures the pushed payload. */
@@ -61,7 +62,7 @@ describe("applyToKavita tag merging", () => {
       title: "Test Series",
     });
 
-    assert.deepEqual(captured.patch.tags, [
+    assert.deepEqual(captured.patch?.tags, [
       "Found Family",
       "User tag",
       "New tag",
@@ -87,7 +88,7 @@ describe("applyToKavita tag merging", () => {
       title: "Test Series",
     });
 
-    assert.deepEqual(captured.patch.tags, ["Found family", "New tag"]);
+    assert.deepEqual(captured.patch?.tags, ["Found family", "New tag"]);
   });
 });
 
@@ -117,8 +118,8 @@ describe("applyToKavita field exclusions", () => {
       excludedFields: ["title"],
     });
 
-    assert.equal(captured.patch.name, undefined);
-    assert.deepEqual(captured.patch.tags, ["Found Family", "New tag"]);
+    assert.equal(captured.patch?.name, undefined);
+    assert.deepEqual(captured.patch?.tags, ["Found Family", "New tag"]);
   });
 });
 
@@ -131,7 +132,7 @@ describe("applyToKavita name verification", () => {
     });
 
     // The rename was still sent (recent builds apply it); the report must not claim it landed.
-    assert.equal(captured.patch.name, "Test Series");
+    assert.equal(captured.patch?.name, "Test Series");
     assert.ok(!result.pushed.includes("name"));
     assert.match(result.warnings[0] ?? "", /rename/);
   });

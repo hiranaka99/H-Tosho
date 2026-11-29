@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { eq } from "drizzle-orm";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 import type { KavitaSeriesMetadataDto } from "../src/kavita/types.js";
+import { readJson } from "./helpers/json.js";
 
 process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-improvements-")
@@ -100,6 +101,7 @@ test("search, gallery details, and recommendation eligibility do not scan Kavita
     id: "hitomi",
     name: "Hitomi",
     color: "#000",
+    meta: { paging: "offset" },
     async search() {
       return [item()];
     },
@@ -117,7 +119,7 @@ test("search, gallery details, and recommendation eligibility do not scan Kavita
   });
   assert.equal(response.status, 200);
   assert.equal(
-    Object.hasOwn((await response.json())[0], "libraryMatch"),
+    Object.hasOwn((await readJson(response))[0], "libraryMatch"),
     false
   );
   const gallery = await api.request("/doujin/gallery", {
@@ -126,7 +128,7 @@ test("search, gallery details, and recommendation eligibility do not scan Kavita
     body: JSON.stringify({ source: "hitomi", idOrUrl: "123" }),
   });
   assert.equal(gallery.status, 200);
-  const body = await gallery.json();
+  const body = await readJson(gallery);
   assert.equal(body.pageCount, 20);
   assert.equal(Object.hasOwn(body, "libraryMatch"), false);
   assert.deepEqual(await eligibleRecommendations([item()]), [item()]);
@@ -159,7 +161,7 @@ test("thumbs-down dismisses a gallery manually without changing ownership or sca
     body: JSON.stringify({ source: "hitomi", galleryId: "123" }),
   });
   assert.equal(response.status, 200);
-  const body = await response.json();
+  const body = await readJson(response);
   assert.deepEqual(body.dismissedKeys, ["hitomi:123"]);
   assert.equal(body.items[0].galleryId, "456");
   assert.deepEqual(await eligibleRecommendations([item()]), []);
@@ -191,7 +193,7 @@ test("downloads reject missing output folders before queuing or fetching gallery
         body: JSON.stringify({ source: "hitomi", galleryId: "no-folder" }),
       });
       assert.equal(response.status, 400);
-      assert.match((await response.json()).error, /output folder/);
+      assert.match((await readJson(response)).error, /output folder/);
     }
     assert.equal(enqueue.mock.callCount(), 0);
     assert.equal(getGallery.mock.callCount(), 0);
@@ -223,7 +225,7 @@ test("downloads preflight source metadata without checking Kavita, including whe
       body: JSON.stringify({ source: "hitomi", galleryId: "123" }),
     });
     assert.equal(response.status, 202);
-    assert.deepEqual(await response.json(), { id: 100, status: "queued" });
+    assert.deepEqual(await readJson(response), { id: 100, status: "queued" });
   }
   assert.equal(enqueue.mock.callCount(), 2);
   assert.equal(
@@ -407,6 +409,7 @@ test("more-like-this adds query signals even for a cold-start profile without re
     id: "hitomi",
     name: "Hitomi",
     color: "#000",
+    meta: { paging: "offset" },
     async search(query) {
       queries.push(query);
       return Array.from({ length: 40 }, (_, i) => ({
@@ -470,7 +473,7 @@ test("feedback API rejects removed snooze actions, unsupported actions, unknown 
   }
   const response = await api.request("/recommendations/feedback");
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).liked[0].galleryId, "123");
+  assert.equal((await readJson(response)).liked[0].galleryId, "123");
 });
 
 test("known failures offer relevant safe destinations, unknown failures are not misdiagnosed", () => {
@@ -553,7 +556,7 @@ test("paged search exposes full totals, validates page bounds and avoids bulk hy
     body: JSON.stringify(body),
   });
   assert.equal(response.status, 200);
-  const page = await response.json();
+  const page = await readJson(response);
   assert.equal(page.total, 1500);
   assert.equal(page.items[0].galleryId, "1101");
   for (const invalid of [
@@ -613,7 +616,7 @@ test("library lists expose saved Kavita tags for matched and unmatched series an
     .run();
   const response = await api.request("/kavita/libraries/7/series");
   assert.equal(response.status, 200);
-  const rows = await response.json();
+  const rows = await readJson(response);
   assert.deepEqual(
     rows.map((row: { tags: string[] }) => row.tags),
     [["Saved Tag"], [], ["Fallback Tag"], []]
@@ -636,7 +639,7 @@ test("switching Kavita connections clears cached library tags", async () => {
   KavitaClient.prototype.getSeries = async () => [{ ...series, id: 4101 }];
   KavitaClient.prototype.getSeriesMetadata = async () =>
     metadata({ tags: [{ id: 2, title: "Other Server Tag" }] });
-  const rows = await (await api.request("/kavita/libraries/7/series")).json();
+  const rows = await readJson(await api.request("/kavita/libraries/7/series"));
   assert.deepEqual(rows[0].tags, ["Other Server Tag"]);
 });
 
@@ -657,7 +660,7 @@ test("the library picker lists libraries without downloading their series", asyn
   const response = await api.request("/kavita/libraries");
   assert.equal(response.status, 200);
   assert.deepEqual(
-    (await response.json()).map((library: { id: number; name: string }) => [
+    (await readJson(response)).map((library: { id: number; name: string }) => [
       library.id,
       library.name,
     ]),
@@ -696,5 +699,5 @@ test("large library series lists are gzip-compressed for clients that accept it"
   assert.deepEqual(rows[0].tags, ["Romance"]);
   const plain = await api.request("/kavita/libraries/7/series");
   assert.equal(plain.headers.get("Content-Encoding"), null);
-  assert.equal((await plain.json()).length, 200);
+  assert.equal((await readJson(plain)).length, 200);
 });

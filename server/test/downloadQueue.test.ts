@@ -51,6 +51,8 @@ test("a task keeps its enqueue-time output format when settings later change", a
     autoSyncKavita: false,
     nhentaiApiKey: "",
     nhentaiBannedTags: [],
+    hitomiBannedTags: [],
+    ehentaiBannedTags: [],
   }));
   doujinProviders.hitomi = {
     ...originalHitomi,
@@ -125,6 +127,8 @@ test("resuming a failed task clears its old failure before downloading again", a
     autoSyncKavita: false,
     nhentaiApiKey: "",
     nhentaiBannedTags: [],
+    hitomiBannedTags: [],
+    ehentaiBannedTags: [],
   }));
   const completed = waitForStatus(queue, id, "completed");
   try {
@@ -189,6 +193,8 @@ test("cancelling staged folder output preserves existing media and unrelated fil
     autoSyncKavita: false,
     nhentaiApiKey: "",
     nhentaiBannedTags: [],
+    hitomiBannedTags: [],
+    ehentaiBannedTags: [],
   }));
   let unsubscribe = () => {};
   const settled = new Promise<void>((resolve) => {
@@ -281,6 +287,8 @@ test("re-download replaces an existing CBZ when the platform does not overwrite 
       autoSyncKavita: false,
       nhentaiApiKey: "",
       nhentaiBannedTags: [],
+      hitomiBannedTags: [],
+      ehentaiBannedTags: [],
     }));
     const id = queue.enqueue("hitomi", galleryId, null, "cbz");
     await waitForStatus(queue, id, "completed");
@@ -313,6 +321,8 @@ test("startup restores durable retry deadlines and does not duplicate timers on 
     autoSyncKavita: false,
     nhentaiApiKey: "",
     nhentaiBannedTags: [],
+    hitomiBannedTags: [],
+    ehentaiBannedTags: [],
   }));
   const id = Number(row.lastInsertRowid);
   queue.start();
@@ -362,6 +372,8 @@ test("retry output ownership protects edits until a cancelled download unwinds",
     autoSyncKavita: false,
     nhentaiApiKey: "",
     nhentaiBannedTags: [],
+    hitomiBannedTags: [],
+    ehentaiBannedTags: [],
   }));
   const originalFetch = globalThis.fetch;
   const entered = Promise.withResolvers<void>(),

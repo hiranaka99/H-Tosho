@@ -42,6 +42,7 @@ beforeEach(() => {
     nhentaiRateLimits.anonIntervalMs[cls] = 0;
   }
   nhentaiRateLimits.backoffBaseMs = 1;
+  nhentaiRateLimits.minAnyGapMs = 0;
   delete process.env.NHENTAI_API_KEY;
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER });
   requests = [];
@@ -314,7 +315,7 @@ test("suggest uses the official POST /api/v2/tags/search first when an API key i
     return jsonResponse({}, 404);
   };
 
-  const out = await nhentaiProvider.suggest("art", 5);
+  const out = await nhentaiProvider.suggest!("art", 5);
   // The direct POST answered — no curl subprocess was needed, and the request
   // body followed the documented AutocompleteRequest shape.
   assert.equal(postBodies.length, 1);

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, beforeEach, test } from "node:test";
+import { after, beforeEach, test, type TestContext } from "node:test";
 
 process.env.HTOSHO_DATA_DIR = mkdtempSync(
   path.join(tmpdir(), "htosho-eh-watch-")
@@ -80,7 +80,9 @@ function sweep(command: Parameters<typeof checkWatchedSearches>[3]) {
   return checkWatchedSearches(log, undefined, undefined, command);
 }
 
-beforeEach((t) => {
+beforeEach((context) => {
+  // beforeEach runs once per test, so its context is that test's TestContext.
+  const t = context as TestContext;
   now = NOW;
   t.mock.method(Date, "now", () => now);
   t.mock.method(globalThis, "fetch", async () => {

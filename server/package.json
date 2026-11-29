@@ -6,9 +6,9 @@
   "main": "dist/index.js",
   "scripts": {
     "dev": "node --watch --import tsx src/index.ts",
-    "build": "tsc -p tsconfig.json",
-    "test": "tsx --test test/*.test.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "tsx --test --test-concurrency=8 test/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json",
     "start": "npm run build && node dist/index.js"
   },
   "dependencies": {

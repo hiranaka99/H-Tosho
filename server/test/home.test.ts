@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { SearchResult } from "../src/providers/types.js";
+import { readJson } from "./helpers/json.js";
 
 process.env.HTOSHO_DATA_DIR = mkdtempSync(path.join(tmpdir(), "htosho-home-"));
 const { initDb, getDb, schema } = await import("../src/db/index.js");
@@ -91,7 +92,7 @@ test("background scan discovers only unmatched series without accepting or apply
   assert.equal(getDb().select().from(schema.seriesMatches).all().length, 1);
   assert.equal(getDb().select().from(schema.syncHistory).all().length, 0);
   const response = await api.request("/home/matches");
-  const body = await response.json();
+  const body = await readJson(response);
   assert.equal(body.items[0].cover, "/api/kavita/series/1/cover?v=cover.jpg");
 });
 
@@ -265,7 +266,7 @@ test("recent activity combines completed downloads with match history in UTC tim
       },
     ])
     .run();
-  const rows = await (await api.request("/home/activity")).json();
+  const rows = await readJson(await api.request("/home/activity"));
   assert.deepEqual(
     rows.map((item: { action: string }) => item.action),
     ["downloaded", "matched", "failed"]
@@ -287,9 +288,9 @@ test("scan requests deduplicate active jobs and reject invalid or stale dismissa
         .run().lastInsertRowid
     ),
   };
-  const second = await (
+  const second = await readJson(
     await api.request("/home/matches/scan", { method: "POST" })
-  ).json();
+  );
   assert.equal(first.id, second.id);
   assert.equal(second.alreadyRunning, true);
   const reject = (id: string, body: unknown) =>

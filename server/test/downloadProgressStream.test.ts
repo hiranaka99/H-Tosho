@@ -45,6 +45,8 @@ function newQueue(): Queue {
     autoSyncKavita: false,
     nhentaiApiKey: "",
     nhentaiBannedTags: [],
+    hitomiBannedTags: [],
+    ehentaiBannedTags: [],
   }));
 }
 

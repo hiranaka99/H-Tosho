@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
 import type { Job } from "../src/jobs/queue.js";
+import { readJson } from "./helpers/json.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-library-folders-")
@@ -55,7 +56,7 @@ test("saves multiple mappings and preserves them when an older client saves down
     200
   );
   assert.deepEqual(
-    (await (await api.request("/settings/downloader")).json())
+    (await readJson(await api.request("/settings/downloader")))
       .libraryPathMappings,
     mappings
   );
@@ -65,7 +66,7 @@ test("saves multiple mappings and preserves them when an older client saves down
     200
   );
   assert.deepEqual(
-    (await (await api.request("/settings/downloader")).json())
+    (await readJson(await api.request("/settings/downloader")))
       .libraryPathMappings,
     mappings
   );
@@ -85,7 +86,7 @@ test("saves multiple mappings and preserves them when an older client saves down
     ).status,
     200
   );
-  assert.deepEqual(await (await api.request("/settings/downloader")).json(), {
+  assert.deepEqual(await readJson(await api.request("/settings/downloader")), {
     ...DEFAULT_DOWNLOADER,
     downloadDirectory: downloads,
     libraryPathMappings: [{ kavitaPath: "/kavita/Manga", localPath: manga }],
@@ -102,7 +103,7 @@ test("saves multiple mappings and preserves them when an older client saves down
   );
   assert.equal((await mapSave({})).status, 400);
   assert.deepEqual(
-    (await (await api.request("/settings/downloader")).json())
+    (await readJson(await api.request("/settings/downloader")))
       .libraryPathMappings,
     [{ kavitaPath: "/kavita/Manga", localPath: manga }]
   );
@@ -198,9 +199,9 @@ test("locates and renames mapped Manga archives without changing an identically 
     artists: [],
     writers: [],
   });
-  const roots = await (await api.request("/cbz/roots")).json();
+  const roots = await readJson(await api.request("/cbz/roots"));
   assert.deepEqual(new Set(roots.roots), new Set([downloads, manga]));
-  const files = await (await api.request("/cbz/series/1")).json();
+  const files = await readJson(await api.request("/cbz/series/1"));
   assert.equal(files.dir, mangaDir);
   const job: Job = {
     id: 999,

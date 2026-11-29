@@ -1,8 +1,13 @@
 import { fetchJson, sleep, type HttpResponse } from "../lib/http.js";
 
 export const ANILIST_API_URL = "https://graphql.anilist.co";
-// Keep below AniList's documented degraded 30/minute limit, including burst spacing.
-const MIN_INTERVAL_MS = 2_100;
+/**
+ * Request pacing for every AniList client. `minIntervalMs` keeps below
+ * AniList's documented degraded 30/minute limit, including burst spacing;
+ * `retryBaseMs` is the first network/5xx retry delay, doubling per attempt.
+ * Tests shorten both so the shared client does not sleep for real.
+ */
+export const anilistPacing = { minIntervalMs: 2_100, retryBaseMs: 500 };
 const DEFAULT_COOLDOWN_MS = 60_000;
 const MAX_ATTEMPTS = 4;
 
@@ -11,7 +16,8 @@ export class AniListClient {
   private tail: Promise<void> = Promise.resolve();
   private nextAt = 0;
   private cooldownUntil = 0;
-  private intervalMs = MIN_INTERVAL_MS;
+  /** Spacing derived from AniList's x-ratelimit-limit header, once seen. */
+  private limitIntervalMs = 0;
   private readonly now: () => number;
   private readonly wait: (ms: number, signal?: AbortSignal) => Promise<void>;
 
@@ -102,7 +108,7 @@ export class AniListClient {
       }
       signal?.throwIfAborted();
       const startedAt = this.now();
-      this.nextAt = startedAt + this.intervalMs;
+      this.nextAt = startedAt + this.intervalMs();
       let response: HttpResponse<T>;
       try {
         response = await fetchJson<T>(
@@ -119,16 +125,13 @@ export class AniListClient {
       } catch (error) {
         signal?.throwIfAborted();
         if (attempt + 1 >= MAX_ATTEMPTS) throw error;
-        await this.wait(Math.min(500 * 2 ** attempt, 4_000), signal);
+        await this.wait(this.retryDelay(attempt), signal);
         continue;
       }
       const limit = Number(response.headers?.get("x-ratelimit-limit"));
       if (Number.isFinite(limit) && limit > 0)
-        this.intervalMs = Math.max(
-          MIN_INTERVAL_MS,
-          Math.ceil(60_000 / limit) + 100
-        );
-      this.nextAt = Math.max(this.nextAt, startedAt + this.intervalMs);
+        this.limitIntervalMs = Math.ceil(60_000 / limit) + 100;
+      this.nextAt = Math.max(this.nextAt, startedAt + this.intervalMs());
       const errors = (
         response.data as {
           errors?: { status?: number; message?: string }[];
@@ -154,12 +157,20 @@ export class AniListClient {
       if (attempt + 1 < MAX_ATTEMPTS) {
         if (limited) continue;
         if ([502, 503, 504].includes(response.status)) {
-          await this.wait(Math.min(500 * 2 ** attempt, 4_000), signal);
+          await this.wait(this.retryDelay(attempt), signal);
           continue;
         }
       }
       return response;
     }
+  }
+
+  private intervalMs(): number {
+    return Math.max(anilistPacing.minIntervalMs, this.limitIntervalMs);
+  }
+
+  private retryDelay(attempt: number): number {
+    return Math.min(anilistPacing.retryBaseMs * 2 ** attempt, 4_000);
   }
 }
 

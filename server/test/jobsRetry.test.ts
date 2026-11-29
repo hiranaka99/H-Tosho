@@ -80,7 +80,6 @@ test("retryJob rejects missing and non-failed jobs", async () => {
         type: "match-library",
         payloadJson: JSON.stringify(payload),
         status,
-        libraryId: 7,
       })
       .run();
     return Number(res.lastInsertRowid);

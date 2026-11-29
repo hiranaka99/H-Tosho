@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { readJson } from "./helpers/json.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-queue-hardening-")
@@ -53,6 +54,7 @@ doujinProviders.hitomi = {
   id: "hitomi",
   name: "Hitomi",
   color: "#000",
+  meta: { paging: "offset" },
   async search() {
     return [];
   },
@@ -78,10 +80,15 @@ const settings = () => ({
   autoSyncKavita: false,
   nhentaiApiKey: "",
   nhentaiBannedTags: [],
+  hitomiBannedTags: [],
+  ehentaiBannedTags: [],
 });
 
 function insertRow(
-  values: Partial<{ galleryId: string; status: string; priority: number }>
+  values: Pick<
+    typeof schema.downloadQueue.$inferInsert,
+    "galleryId" | "status" | "priority"
+  >
 ): number {
   const res = getDb()
     .insert(schema.downloadQueue)
@@ -206,7 +213,7 @@ test("POST /downloads blocks duplicates in flight and already owned, with distin
       body: JSON.stringify({ source: "hitomi", galleryId, title: "Dup" }),
     });
     assert.equal(res.status, 409, galleryId);
-    const body = (await res.json()) as {
+    const body = (await readJson(res)) as {
       error: string;
       status?: string;
       message?: string;
@@ -220,7 +227,7 @@ test("POST /downloads blocks duplicates in flight and already owned, with distin
     body: JSON.stringify({ source: "hitomi", galleryId: "dup-owned" }),
   });
   assert.equal(owned.status, 409);
-  const ownedBody = (await owned.json()) as {
+  const ownedBody = (await readJson(owned)) as {
     error: string;
     message?: string;
     finishedAt?: string | null;
@@ -248,7 +255,7 @@ test("POST /downloads blocks duplicates in flight and already owned, with distin
   });
   assert.equal(mergedFolder.status, 400);
   assert.equal(
-    (await mergedFolder.json()).error,
+    (await readJson(mergedFolder)).error,
     "Merged downloads require CBZ output"
   );
 
@@ -272,7 +279,7 @@ test("POST /downloads blocks duplicates in flight and already owned, with distin
     }),
   });
   assert.equal(res.status, 202);
-  const { id } = (await res.json()) as { id: number };
+  const { id } = (await readJson(res)) as { id: number };
   const row = getDb()
     .select()
     .from(schema.downloadQueue)

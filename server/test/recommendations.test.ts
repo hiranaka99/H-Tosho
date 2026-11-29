@@ -9,8 +9,8 @@ import type {
   DoujinSearchOptions,
   DoujinSearchResult,
   DoujinSort,
-  DoujinSource,
 } from "../src/downloader/types.js";
+import type { DoujinSource } from "../src/contracts/doujin.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-recommendations-")
@@ -46,6 +46,10 @@ function stubProvider(
     id: source,
     name: source,
     color: "#000",
+    meta: { paging: source === "ehentai" ? "cursor" : "offset" },
+    async getGallery() {
+      throw new Error("not used");
+    },
     async search(query: string, limit?: number): Promise<DoujinSearchResult[]> {
       const ids = idsForQuery(query).slice(0, limit ?? undefined);
       return ids.map((galleryId) => ({
@@ -229,6 +233,10 @@ test("manual refresh during an in-flight generation re-rolls instead of joining 
     id: source,
     name: source,
     color: "#000",
+    meta: { paging: source === "ehentai" ? "cursor" : "offset" },
+    async getGallery() {
+      throw new Error("not used");
+    },
     async search(query: string, limit?: number): Promise<DoujinSearchResult[]> {
       searchCalls++;
       await gate;
@@ -271,6 +279,10 @@ test("empty daily generation is persisted and changes only on a manual refresh",
     id: source,
     name: source,
     color: "#000",
+    meta: { paging: source === "ehentai" ? "cursor" : "offset" },
+    async getGallery() {
+      throw new Error("not used");
+    },
     async search(): Promise<DoujinSearchResult[]> {
       searchCalls++;
       return [];
@@ -437,8 +449,12 @@ test("repeated refreshes rotate through a static ranking via seeded skips", asyn
     id: "hitomi",
     name: "hitomi",
     color: "#000",
+    meta: { paging: "offset" },
+    async getGallery() {
+      throw new Error("not used");
+    },
     async search(
-      query: string,
+      _query: string,
       limit?: number,
       _sort?: DoujinSort,
       opts?: DoujinSearchOptions

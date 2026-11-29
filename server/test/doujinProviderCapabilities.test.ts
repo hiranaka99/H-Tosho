@@ -15,6 +15,7 @@ import type {
   DoujinGallery,
   DoujinSearchResult,
 } from "../src/downloader/types.js";
+import { readJson } from "./helpers/json.js";
 
 process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-capabilities-")
@@ -118,11 +119,12 @@ async function findOnSecondCheck(
 async function feed(query = ""): Promise<WatchedGalleryFeed> {
   const response = await api.request(`/watched-searches/feed${query}`);
   assert.equal(response.status, 200, query);
-  return (await response.json()) as WatchedGalleryFeed;
+  return (await readJson(response)) as WatchedGalleryFeed;
 }
 
-beforeEach((t: TestContext) => {
-  t.mock.method(globalThis, "fetch", async () => {
+beforeEach((t) => {
+  // beforeEach runs once per test, so its context is that test's TestContext.
+  (t as TestContext).mock.method(globalThis, "fetch", async () => {
     throw new Error("Unexpected network request");
   });
   for (const table of [
@@ -147,7 +149,7 @@ test("creating an E-Hentai watch needs a saved account, like no other provider",
     query: 'artist:"someone$"',
   });
   assert.equal(refused.status, 400);
-  assert.match((await refused.json()).error, /E-Hentai account/);
+  assert.match((await readJson(refused)).error, /E-Hentai account/);
   for (const source of ["hitomi", "nhentai"]) {
     const created = await post("/watched-searches", {
       source,
@@ -162,11 +164,11 @@ test("creating an E-Hentai watch needs a saved account, like no other provider",
     query: 'artist:"someone$"',
   });
   assert.equal(created.status, 201);
-  const watch = await created.json();
+  const watch = await readJson(created);
   assert.equal(watch.source, "ehentai");
   assert.equal(watch.query, 'artist:"someone$" language:"english$"');
   assert.equal(watch.needsAccount, false);
-  const listed = await (await api.request("/watched-searches")).json();
+  const listed = await readJson(await api.request("/watched-searches"));
   assert.deepEqual(listed.map((w: { source: string }) => w.source).toSorted(), [
     "ehentai",
     "hitomi",
@@ -178,7 +180,7 @@ async function suggestions(): Promise<[string, string][]> {
   const response = await api.request("/watched-searches/suggestions");
   assert.equal(response.status, 200);
   return (
-    (await response.json()).items as { artist: string; source: string }[]
+    (await readJson(response)).items as { artist: string; source: string }[]
   ).map((item) => [item.artist, item.source]);
 }
 
@@ -218,7 +220,7 @@ test("following a suggested E-Hentai artist gives a watch whose finds can be rev
   downloaded("ehentai", "Only On Ehentai");
   downloaded("ehentai", "Only On Ehentai");
   const response = await api.request("/watched-searches/suggestions");
-  const items = (await response.json()).items as Array<{
+  const items = (await readJson(response)).items as Array<{
     artist: string;
     source: string;
   }>;
@@ -232,7 +234,7 @@ test("following a suggested E-Hentai artist gives a watch whose finds can be rev
     source: "ehentai",
   });
   assert.equal(followed.status, 201);
-  assert.equal((await followed.json()).source, "ehentai");
+  assert.equal((await readJson(followed)).source, "ehentai");
 
   await findOnSecondCheck(
     { hitomi: [], ehentai: [result("ehentai", "100-0123456789")] },
@@ -316,7 +318,7 @@ test("E-Hentai finds are announced on Discord like other providers' finds", asyn
     source: "ehentai",
     query: 'artist:"announced$"',
   });
-  const watch = await created.json();
+  const watch = await readJson(created);
   const patched = await send("PATCH", `/watched-searches/${watch.id}`, {
     expectedRevision: watch.revision,
     notificationMode: "immediate",
@@ -393,7 +395,7 @@ test("an updated E-Hentai gallery version is a possible duplicate of the owned e
     ],
   });
   assert.equal(response.status, 200);
-  const [report] = (await response.json()).reports as Array<{
+  const [report] = (await readJson(response)).reports as Array<{
     galleryId: string;
     matches: Array<{
       title: string;

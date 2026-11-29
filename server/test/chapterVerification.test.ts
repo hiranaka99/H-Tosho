@@ -8,7 +8,7 @@ const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-chapter-verification-")
 );
 process.env.HTOSHO_DATA_DIR = dataDir;
-const { initDb, getDb } = await import("../src/db/index.js");
+const { initDb, closeDb } = await import("../src/db/index.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { readComicInfo } = await import("../src/lib/cbz.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
@@ -32,7 +32,7 @@ afterEach(() => {
   else process.env.HTOSHO_EDIT_VERIFY_TIMEOUT_MS = originalTimeout;
 });
 after(() => {
-  getDb().$client.close();
+  closeDb();
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 

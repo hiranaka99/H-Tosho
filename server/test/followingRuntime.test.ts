@@ -75,7 +75,9 @@ function captureDiscord(t: TestContext): string[] {
   return messages;
 }
 
-beforeEach((t) => {
+beforeEach((context) => {
+  // beforeEach runs once per test, so its context is that test's TestContext.
+  const t = context as TestContext;
   now = NOW;
   t.mock.method(Date, "now", () => now);
   t.mock.method(globalThis, "fetch", async () => {
@@ -100,6 +102,7 @@ beforeEach((t) => {
     id: "hitomi",
     name: "Hitomi.la",
     color: "#ff5722",
+    meta: { paging: "offset" },
     async getGallery() {
       throw new Error("Following must not hydrate or download galleries");
     },
@@ -935,6 +938,7 @@ test("providers check as concurrent lanes while each provider stays serial", asy
     id: "nhentai",
     name: "nhentai",
     color: "#000",
+    meta: { paging: "offset" },
     async getGallery() {
       throw new Error("Following must not hydrate or download galleries");
     },

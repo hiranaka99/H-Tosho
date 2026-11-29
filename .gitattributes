@@ -1,0 +1,6 @@
+# Check out text files with LF on every platform so they match Prettier's
+# default `endOfLine: "lf"` (Windows `core.autocrlf=true` would write CRLF).
+* text=auto eol=lf
+
+*.png binary
+*.woff2 binary

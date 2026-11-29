@@ -31,6 +31,9 @@ const { createProtectedMerge } = await import("../src/merge/index.js");
 const { recordGalleryTags } =
   await import("../src/services/recommendations.js");
 import type { DoujinGallery } from "../src/downloader/types.js";
+import type { KavitaSeriesMetadataDto } from "../src/kavita/types.js";
+import { readJson } from "./helpers/json.js";
+import { kavitaLibrary, kavitaSeries } from "./helpers/kavita.js";
 initDb();
 const originalProviders = { ...doujinProviders };
 const originalEnqueue = downloadQueue.enqueue;
@@ -177,7 +180,7 @@ test("merged Lovemare chapters show library ownership before download without fe
   }));
   const response = await post("/downloads/library-matches", { items });
   assert.equal(response.status, 200);
-  const { reports } = await response.json();
+  const { reports } = await readJson(response);
   assert.equal(requests, 0);
   assert.equal(reports[0].matches[0].confirmed, true);
   assert.equal(reports[1].matches[0].confirmed, true);
@@ -394,7 +397,7 @@ test("renamed and re-annotated titles match only with the same artist and identi
     ["Ganyu", { pageCount: 21 }],
     ["Ganyu", { artists: ["someone"] }],
     ["Gan", {}],
-  ] as const)
+  ] satisfies [string, Parameters<typeof result>[1]][])
     assert.deepEqual(
       duplicateReasons(result(title, patch), library),
       [],
@@ -560,7 +563,7 @@ test("download API blocks possible duplicates without starting work and supports
   const body = { source: "nhentai", galleryId: "2" };
   const blocked = await post("/downloads", body);
   assert.equal(blocked.status, 409);
-  assert.equal((await blocked.json()).error, "possible-duplicate");
+  assert.equal((await readJson(blocked)).error, "possible-duplicate");
   assert.equal(queued, 0);
   assert.equal(
     (await post("/downloads", { ...body, allowDuplicate: "true" })).status,
@@ -641,17 +644,28 @@ test("merge execution rechecks duplicates discovered after queueing before start
       current: () => ({
         connectionKey: "https://dup.test",
         getLibraries: async () => [
-          { id: 7, name: "Lib", path: dataDir, paths: [dataDir] },
+          kavitaLibrary({
+            id: 7,
+            name: "Lib",
+            path: dataDir,
+            paths: [dataDir],
+          }),
         ],
         getSeries: async () => [
-          { id: 50, libraryId: 7, name: "Target", folderPath: targetDir },
+          kavitaSeries({
+            id: 50,
+            libraryId: 7,
+            name: "Target",
+            folderPath: targetDir,
+          }),
         ],
-        getSeriesById: async () => ({
-          id: 50,
-          libraryId: 7,
-          name: "Target",
-          folderPath: targetDir,
-        }),
+        getSeriesById: async () =>
+          kavitaSeries({
+            id: 50,
+            libraryId: 7,
+            name: "Target",
+            folderPath: targetDir,
+          }),
         getChaptersBySeries: async () => [],
         scanLibrary: async () => {},
         scanSeries: async () => {},
@@ -664,7 +678,21 @@ test("merge execution rechecks duplicates discovered after queueing before start
           name: "Target",
           folderPath: targetDir,
         }),
-        getSeriesMetadata: async () => ({ seriesId: 50 }),
+        // The merge reads only the series id from this payload.
+        getSeriesMetadata: async () =>
+          ({ seriesId: 50 }) as KavitaSeriesMetadataDto,
+        getServerInfo: async () => {
+          throw new Error("Duplicate merges must not read cover history");
+        },
+        getSeriesCoverForHistory: async () => {
+          throw new Error("Duplicate merges must not read cover history");
+        },
+        getVolumeCoverForHistory: async () => {
+          throw new Error("Duplicate merges must not read cover history");
+        },
+        getVolumeForCoverHistory: async () => {
+          throw new Error("Duplicate merges must not read cover history");
+        },
       }),
     },
     settings: {
@@ -821,7 +849,9 @@ test("normal library browsing supplies persistent local roots without querying K
     baseUrl: "https://offline-kavita.invalid",
     apiKey: "fixture",
   });
-  rememberDuplicateLibraryRoots([{ id: 1, name: "Fixture", paths: [folder] }]);
+  rememberDuplicateLibraryRoots([
+    kavitaLibrary({ id: 1, name: "Fixture", paths: [folder] }),
+  ]);
   const matches = findDuplicateReports(
     await prepareDuplicateCheck([{ source: "nhentai", galleryId: "2" }])
   ).reports[0].matches;

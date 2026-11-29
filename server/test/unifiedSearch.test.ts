@@ -15,11 +15,9 @@ const { getDownloaderSettings, setDownloaderSettings } =
   await import("../src/services/settings.js");
 const { saveEhentaiAccount, removeEhentaiAccount, getAccountRevision } =
   await import("../src/services/ehentaiAccount.js");
+import type { DoujinSearchResult } from "../src/downloader/types.js";
 import type {
-  DoujinSearchResult,
   DoujinSource,
-} from "../src/downloader/types.js";
-import type {
   UnifiedSearchPage,
   UnifiedSearchProgress,
   UnifiedSearchStreamEvent,
@@ -59,11 +57,11 @@ let nhentaiFail = false;
 /** When set, the nHentai lane waits for it: a provider slower than Hitomi. */
 let nhentaiGate: Promise<void> | null = null;
 
-hitomi.searchPage = async (query: string, offset: number, limit: number) => ({
+hitomi.searchPage = async (_query: string, offset: number, limit: number) => ({
   items: hitomiItems.slice(offset, offset + limit),
   total: hitomiItems.length,
 });
-nhentai.searchPage = async (query: string, offset: number, limit: number) => {
+nhentai.searchPage = async (_query: string, offset: number, limit: number) => {
   if (nhentaiGate) await nhentaiGate;
   if (nhentaiFail) throw new Error("upstream down");
   return {
@@ -357,7 +355,7 @@ test("pages through results without duplicates and reports the exact total", asy
       new AbortController().signal
     );
     all.push(...lastPage.items);
-    cursor = lastPage.nextCursor;
+    cursor = lastPage.nextCursor ?? "";
   }
   assert.ok(lastPage, "a final page must be reached");
   assert.equal(lastPage.hasMore, false);

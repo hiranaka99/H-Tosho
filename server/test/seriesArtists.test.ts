@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { eq } from "drizzle-orm";
+import type { MetadataSource } from "../src/services/seriesArtists.js";
 
 process.env.HTOSHO_DATA_DIR = mkdtempSync(
   path.join(tmpdir(), "htosho-series-artists-")
@@ -54,6 +55,8 @@ type Meta = {
   tags?: { id: number; title: string | null }[] | null;
 };
 
+type SourceMetadata = Awaited<ReturnType<MetadataSource["getSeriesMetadata"]>>;
+
 /** Stub MetadataSource with a per-id response table and a fetch log. */
 function makeSource() {
   const calls: number[] = [];
@@ -75,12 +78,13 @@ function makeSource() {
       byId.set(id, new Error("fetch failed"));
     },
     source: {
-      async getSeriesMetadata(id: number): Promise<Meta> {
+      async getSeriesMetadata(id: number): Promise<SourceMetadata> {
         calls.push(id);
         const v = byId.get(id);
         if (!v) throw new Error(`unexpected fetch for ${id}`);
         if (v instanceof Error) throw v;
-        return v;
+        // Stubs mirror what Kavita can really send: omitted fields and people without ids.
+        return v as SourceMetadata;
       },
     },
   };

@@ -5,6 +5,7 @@ import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, test, type TestContext } from "node:test";
 import { eq } from "drizzle-orm";
+import { readJson } from "./helpers/json.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-download-discovery-")
@@ -366,7 +367,7 @@ test("merged API registers the entire selection and discovers only after its pro
   }
   const response = await request;
   assert.equal(response.status, 202);
-  const result = await response.json();
+  const result = await readJson(response);
   assert.equal(result.items.length, 3);
   const ids = result.items.map((item: { id: number }) => {
     assert.ok(item.id);
@@ -573,7 +574,7 @@ test("queued discovery survives cleared download history and imports only its fo
   queue.clearCompleted();
   indexDelay = 1;
   assert.equal(
-    (await (await api.request("/home/matches")).json()).scan.type,
+    (await readJson(await api.request("/home/matches"))).scan.type,
     "scan-downloaded"
   );
   const result = await clock(t, () => runJob(job, () => {}));
@@ -587,7 +588,7 @@ test("queued discovery survives cleared download history and imports only its fo
   assert.equal(scanBodies[0].folderPath, reportedFolder);
   assert.equal(scanBodies[0].abortOnNoSeriesMatch, false);
   assert.deepEqual(searches, ["Sample title"]);
-  const home = await (await api.request("/home/matches")).json();
+  const home = await readJson(await api.request("/home/matches"));
   assert.equal(home.items[0].seriesId, 1);
   assert.equal(home.items[0].candidate.providerSeriesId, "candidate");
   assert.equal(getDb().select().from(schema.seriesMatches).all().length, 0);
@@ -850,7 +851,7 @@ test("the registered background worker completes discovery and records its resul
   const finished = jobQueue.get(job.id)!;
   assert.equal(finished.status, "completed", finished.errorMessage ?? "");
   assert.deepEqual(finished.result, { processed: 1, matchable: 1, failed: 0 });
-  const home = await (await api.request("/home/matches")).json();
+  const home = await readJson(await api.request("/home/matches"));
   assert.equal(home.scan.id, job.id);
   assert.equal(home.scan.status, "completed");
   assert.equal(home.items[0].candidate.providerSeriesId, "candidate");

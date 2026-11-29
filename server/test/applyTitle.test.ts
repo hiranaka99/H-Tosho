@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, test } from "node:test";
 import { eq } from "drizzle-orm";
 import type { Job, JobPayload } from "../src/jobs/queue.js";
+import { readJson } from "./helpers/json.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-apply-title-"));
 const seriesDir = path.join(dataDir, "Live!");
@@ -80,7 +81,7 @@ function kavitaApplyMock(
   dir: string,
   oldName: string
 ) {
-  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     state.requests.push({ url, init });
     if (url.endsWith("/api/Series/update")) {
@@ -147,7 +148,10 @@ test("selected MangaDex title rewrites every chapter and renames the record via 
   });
   let notifications = 0;
   const state = { requests: [] as RequestLog[] };
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit
+  ) => {
     const url = String(input);
     if (url === "https://discord.test/webhook") {
       notifications += 1;
@@ -254,11 +258,11 @@ test("selected MangaDex title rewrites every chapter and renames the record via 
     "approval must not inflate the automatic confidence"
   );
   assert.equal(
-    (await (await api.request("/series/low-confidence")).json()).count,
+    (await readJson(await api.request("/series/low-confidence"))).count,
     0
   );
   assert.deepEqual(
-    await (await api.request("/series/needs-review")).json(),
+    await readJson(await api.request("/series/needs-review")),
     []
   );
   assert.equal(
@@ -314,7 +318,10 @@ test("punctuation-only title change rewrites ComicInfo.Series and renames via AP
     return file;
   });
   const state = { requests: [] as RequestLog[] };
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit
+  ) => {
     const url = String(input);
     if (url.includes("graphql.anilist.co")) {
       return Response.json({
@@ -407,7 +414,10 @@ test("remaining metadata is pushed to the same record, and the match row stays p
     );
   }
   const state = { requests: [] as RequestLog[] };
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit
+  ) => {
     const url = String(input);
     if (
       url.includes(
@@ -499,7 +509,10 @@ test("alternate English title (not display or romanized) is accepted as selected
     return file;
   });
   const state = { requests: [] as RequestLog[] };
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit
+  ) => {
     const url = String(input);
     if (
       url.includes(
@@ -572,7 +585,10 @@ test("inaccessible CBZ files skip only the rename and still apply the match", as
     discord: { enabled: true, webhookUrl: "https://discord.test/webhook" },
   });
   const state = { requests: [] as RequestLog[] };
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit
+  ) => {
     const url = String(input);
     if (url === "https://discord.test/webhook") {
       notifications.push(JSON.parse(String(init?.body)));
@@ -626,7 +642,7 @@ test("inaccessible CBZ files skip only the rename and still apply the match", as
         entry.message.includes("Title was not changed")
     )
   );
-  const history = await (await api.request("/series/42/history")).json();
+  const history = await readJson(await api.request("/series/42/history"));
   assert.match(history[0].details.warnings[0], /Mount.*retry Apply & Sync/);
   assert.deepEqual(
     notifications,
@@ -662,7 +678,10 @@ test("a rejected selectedTitle fails the job without touching files or the match
     ])
   );
   const state = { requests: [] as RequestLog[] };
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit
+  ) => {
     const url = String(input);
     if (
       url.includes(
@@ -742,7 +761,7 @@ test("POST /series/:id/apply enqueues an apply-series job and rejects concurrent
       }),
     });
     assert.equal(res.status, 200);
-    const { id } = await res.json();
+    const { id } = await readJson(res);
     const job = jobQueue.get(id)!;
     assert.equal(job.type, "apply-series");
     assert.deepEqual(job.context?.series, [

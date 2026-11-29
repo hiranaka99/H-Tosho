@@ -36,7 +36,7 @@ test("Language comes from the language field, not a language: tag prefix", () =>
     gallery({
       language: "english",
       tags: ["language:japanese", "vanilla"],
-      tagNamespaces: [null, null],
+      tagNamespaces: [undefined, undefined],
     })
   );
   assert.equal(fields.Language, "english");

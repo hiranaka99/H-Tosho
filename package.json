@@ -9,15 +9,14 @@
     "web"
   ],
   "allowScripts": {
-    "better-sqlite3@13.0.3": false,
-    "esbuild@0.28.2": false,
-    "esbuild@0.25.12": false
+    "better-sqlite3": false,
+    "esbuild": false
   },
   "scripts": {
     "dev": "concurrently -k -n server,web -c cyan,magenta \"npm run dev --workspace @h-tosho/server\" \"npm run dev --workspace @h-tosho/web\"",
     "build": "npm run build --workspace @h-tosho/web && npm run build --workspace @h-tosho/server",
-    "format": "prettier --ignore-unknown --write .",
-    "format:check": "prettier --ignore-unknown --check .",
+    "format": "prettier --experimental-cli --ignore-unknown --write .",
+    "format:check": "prettier --experimental-cli --ignore-unknown --check .",
     "lint": "oxlint --type-aware",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "start": "npm run build && node server/dist/index.js",

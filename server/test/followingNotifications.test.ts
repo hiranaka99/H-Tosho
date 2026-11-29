@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, beforeEach, test } from "node:test";
+import { after, beforeEach, test, type TestContext } from "node:test";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 
 process.env.HTOSHO_DATA_DIR = mkdtempSync(
@@ -39,7 +39,9 @@ const gallery = (id: string): DoujinSearchResult => ({
   artists: [],
 });
 
-beforeEach((t) => {
+beforeEach((context) => {
+  // beforeEach runs once per test, so its context is that test's TestContext.
+  const t = context as TestContext;
   const db = getDb();
   for (const table of [
     schema.watchedSearchNew,

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { eq } from "drizzle-orm";
+import { readJson } from "./helpers/json.js";
 
 // Isolated DB before the db module loads.
 process.env.HTOSHO_DATA_DIR = mkdtempSync(path.join(tmpdir(), "htosho-fixes-"));
@@ -43,6 +44,9 @@ const { addWatchedSearch, checkWatchedSearches } =
 const { autoMatch } = await import("../src/match/autoMatcher.js");
 const { titleSearchParts } = await import("../src/match/normalize.js");
 const { api, kavitaCoverUrl } = await import("../src/routes/api.js");
+const { anilistPacing } = await import("../src/providers/anilistClient.js");
+// Pace the shared AniList client in milliseconds instead of seconds.
+Object.assign(anilistPacing, { minIntervalMs: 0, retryBaseMs: 1 });
 
 describe("fetchJson error contract", () => {
   it("throws on non-2xx by default", async () => {
@@ -135,7 +139,7 @@ describe("notification settings validation", () => {
 
 describe("provider priority updates", () => {
   it("rejects duplicate providers without losing the saved search order", async () => {
-    const original = (await (await api.request("/settings")).json())
+    const original = (await readJson(await api.request("/settings")))
       .priorities as string[];
     const chosen = [...original].reverse();
     const request = (priorities: string[]) =>
@@ -147,7 +151,7 @@ describe("provider priority updates", () => {
     assert.equal((await request(chosen)).status, 200);
     assert.equal((await request([chosen[0], chosen[0]])).status, 400);
     assert.deepEqual(
-      (await (await api.request("/settings")).json()).priorities,
+      (await readJson(await api.request("/settings"))).priorities,
       chosen
     );
   });
@@ -177,12 +181,12 @@ describe("downloader settings persistence", () => {
     });
     assert.equal(res.status, 200);
     assert.equal(
-      (await res.json()).settings.downloadDirectory,
+      (await readJson(res)).settings.downloadDirectory,
       downloadDirectory
     );
 
     const stored = await api.request("/settings/downloader");
-    assert.equal((await stored.json()).downloadDirectory, downloadDirectory);
+    assert.equal((await readJson(stored)).downloadDirectory, downloadDirectory);
   });
 
   it("rejects malformed and out-of-range downloader settings", async () => {
@@ -385,7 +389,7 @@ describe("dispatcher status handling", () => {
       }),
     });
     assert.equal(res.status, 200);
-    assert.equal((await res.json()).discord, "ok");
+    assert.equal((await readJson(res)).discord, "ok");
     assert.equal(requested, "https://discord.com/api/webhooks/draft");
     assert.equal(getNotificationSettings().discord.enabled, false);
   });
@@ -449,10 +453,19 @@ describe("job queue fixes", () => {
   });
 });
 
+/** MangaDex's cover lookup with no covers, so autoMatch never retries it with backoff. */
+function emptyMangaDexCovers(url: string): Response | undefined {
+  if (url.startsWith("https://api.mangadex.org/cover?"))
+    return Response.json({ result: "ok", response: "collection", data: [] });
+  return undefined;
+}
+
 describe("autoMatch candidate dedup", () => {
   it("collapses the same title returned by repeated provider searches", async () => {
     globalThis.fetch = (async (input: unknown) => {
       const url = String(input);
+      const covers = emptyMangaDexCovers(url);
+      if (covers) return covers;
       if (url.startsWith("https://api.mangadex.org/manga?")) {
         return Response.json({
           result: "ok",
@@ -493,6 +506,8 @@ describe("autoMatch candidate dedup", () => {
   it("breaks exact score ties by token overlap with the series name", async () => {
     globalThis.fetch = (async (input: unknown) => {
       const url = String(input);
+      const covers = emptyMangaDexCovers(url);
+      if (covers) return covers;
       if (url.startsWith("https://api.mangadex.org/manga?")) {
         return Response.json({
           result: "ok",
@@ -542,6 +557,8 @@ describe("autoMatch fallback search for compound names", () => {
   it("retries separator-delimited parts when the full name matches nothing, scoring title variants", async () => {
     globalThis.fetch = (async (input: unknown) => {
       const url = String(input);
+      const covers = emptyMangaDexCovers(url);
+      if (covers) return covers;
       if (!url.startsWith("https://api.mangadex.org/manga?"))
         throw new Error(`Unexpected fetch: ${url}`);
       // The fallback part "Aizome" surfaces the real title: no English main
@@ -627,6 +644,8 @@ describe("autoMatch fallback search for compound names", () => {
   it("finds Houkai Kazoku through a pipe-separated alias when the full search returns another work", async () => {
     const queries: string[] = [];
     globalThis.fetch = (async (input: unknown) => {
+      const covers = emptyMangaDexCovers(String(input));
+      if (covers) return covers;
       const url = new URL(String(input));
       assert.equal(url.origin + url.pathname, "https://api.mangadex.org/manga");
       const query = url.searchParams.get("title")!;
@@ -677,7 +696,7 @@ describe("autoMatch fallback search for compound names", () => {
 describe("AniList provider fixes", () => {
   it("queries Media by id without a MANGA type filter (NOVEL works)", async () => {
     let capturedQuery = "";
-    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}"));
       capturedQuery = String(body.query ?? "");
       return Response.json({

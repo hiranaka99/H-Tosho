@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
+import { readJson } from "./helpers/json.js";
 
 process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-served-set-")
@@ -62,7 +63,7 @@ const post = async (route: string, body: unknown) => {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  return { status: response.status, body: await response.json() };
+  return { status: response.status, body: await readJson(response) };
 };
 
 /**
@@ -224,7 +225,7 @@ test("feedback accepts any served gallery and refuses unserved ones", async () =
 
   // Saved feedback for every served Doujin Provider is read back.
   const stored = await api.request("/recommendations/feedback");
-  const feedback = await stored.json();
+  const feedback = await readJson(stored);
   assert.deepEqual(
     feedback.liked.map((g: DoujinSearchResult) => `${g.source}:${g.galleryId}`),
     ["nhentai:9"]

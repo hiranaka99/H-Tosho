@@ -5,6 +5,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
+import type { EhentaiAccountView } from "../src/contracts/ehentai.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-ehentai-account-")
@@ -12,7 +13,7 @@ const dataDir = fs.mkdtempSync(
 process.env.HTOSHO_DATA_DIR = dataDir;
 
 // Dynamic imports: the DB and account modules snapshot HTOSHO_DATA_DIR at load.
-const { initDb, getDb } = await import("../src/db/index.js");
+const { initDb, closeDb } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");
 
 initDb();
@@ -28,6 +29,14 @@ const SESSION = {
 };
 
 let sessionCookie = "";
+
+async function accountView(response: Response): Promise<EhentaiAccountView> {
+  return (await response.json()) as EhentaiAccountView;
+}
+
+async function getAccount(): Promise<EhentaiAccountView> {
+  return accountView(await app.request("/api/settings/ehentai", json("GET")));
+}
 
 function json(method: string, body?: unknown): RequestInit {
   return {
@@ -56,7 +65,7 @@ test("GET before any account is configured reports unconfigured with revision 0"
   const response = await app.request("/api/settings/ehentai", json("GET"));
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "private, no-store");
-  const view = await response.json();
+  const view = await accountView(response);
   assert.equal(view.configured, false);
   assert.equal(view.revision, 0);
   assert.equal(view.hasIgneous, false);
@@ -73,7 +82,7 @@ test("save stores the encrypted session and exposes no secrets", async () => {
     200,
     JSON.stringify(await response.clone().json())
   );
-  const view = await response.json();
+  const view = await accountView(response);
   assert.equal(view.configured, true);
   assert.equal(view.revision, 1);
   assert.equal(view.hasIgneous, true);
@@ -109,12 +118,10 @@ test("concurrent-save protection: stale expectedRevision conflicts (409)", async
     json("PUT", { site: "exhentai", session: SESSION, expectedRevision: 0 })
   );
   assert.equal(response.status, 409);
-  const body = await response.json();
+  const body = (await response.json()) as { error?: string };
   assert.ok(body.error);
   // The failed save must not have changed the revision.
-  const current = await (
-    await app.request("/api/settings/ehentai", json("GET"))
-  ).json();
+  const current = await getAccount();
   assert.equal(current.revision, 1);
 });
 
@@ -125,7 +132,7 @@ test("save with the current revision bumps it; omitted fields keep their values"
     json("PUT", { expectedRevision: 1 })
   );
   assert.equal(response.status, 200);
-  let view = await response.json();
+  let view = await accountView(response);
   assert.equal(view.revision, 2);
   assert.equal(
     view.configured,
@@ -141,7 +148,7 @@ test("save with the current revision bumps it; omitted fields keep their values"
     json("PUT", { site: "e-hentai", expectedRevision: 2 })
   );
   assert.equal(response.status, 200);
-  view = await response.json();
+  view = await accountView(response);
   assert.equal(view.revision, 3);
   assert.equal(view.site, "e-hentai");
 
@@ -210,9 +217,7 @@ test("session validation rejects malformed cookie input", async () => {
 });
 
 test("delete removes the session, bumps the revision, and requires the current revision", async () => {
-  const view = await (
-    await app.request("/api/settings/ehentai", json("GET"))
-  ).json();
+  const view = await getAccount();
   const currentRevision = view.revision;
 
   const stale = await app.request(
@@ -226,7 +231,7 @@ test("delete removes the session, bumps the revision, and requires the current r
     json("DELETE", { expectedRevision: currentRevision })
   );
   assert.equal(ok.status, 200);
-  const removed = await ok.json();
+  const removed = await accountView(ok);
   assert.equal(removed.configured, false);
   assert.equal(removed.revision, currentRevision + 1);
   assert.equal(removed.hasIgneous, false);
@@ -252,9 +257,7 @@ test("draft tests require a complete session and never save", async () => {
   );
   assert.equal(badMode.status, 400);
 
-  const view = await (
-    await app.request("/api/settings/ehentai", json("GET"))
-  ).json();
+  const view = await getAccount();
   assert.equal(
     view.configured,
     false,
@@ -264,9 +267,7 @@ test("draft tests require a complete session and never save", async () => {
 
 test("stored session survives a process restart and never leaks in responses (separate process)", async () => {
   // Re-save through the API, then read the record from a fresh process.
-  const before = await (
-    await app.request("/api/settings/ehentai", json("GET"))
-  ).json();
+  const before = await getAccount();
   const seed = await app.request(
     "/api/settings/ehentai",
     json("PUT", {
@@ -391,9 +392,7 @@ test("a corrupted key is an explicit error, not a silent reset", async () => {
   }
 
   // The in-process record is intact: a re-save repairs and the view clears.
-  const current = (async () =>
-    (await app.request("/api/settings/ehentai", json("GET"))).json())();
-  const revision = (await current).revision;
+  const revision = (await getAccount()).revision;
   const repair = await app.request(
     "/api/settings/ehentai",
     json("PUT", {
@@ -403,7 +402,7 @@ test("a corrupted key is an explicit error, not a silent reset", async () => {
     })
   );
   assert.equal(repair.status, 200);
-  const repaired = await repair.json();
+  const repaired = await accountView(repair);
   assert.equal(repaired.sessionError, null);
   assert.equal(repaired.hasIgneous, true);
 });
@@ -412,7 +411,7 @@ after(() => {
   // Release the SQLite handle before deleting: Windows refuses to remove a
   // directory containing an open database file.
   try {
-    getDb().$client.close();
+    closeDb();
   } catch {
     /* already closed */
   }
