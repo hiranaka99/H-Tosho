@@ -251,8 +251,11 @@ behaviour is documented in the [README](../README.md) and the
   `publicWatchCovers` for nested shapes) wraps a cover in the same-origin
   `/media` proxy when the descriptor's `proxiedCoverHosts` says its CDN needs
   it (`coverNeedsProxy`), and every route that returns galleries applies it.
-  New gallery routes must do the same. The media route (`routes/media.ts`)
-  keeps the proxy's own host allowlist and Referer rules: E-Hentai thumbnail
+  New gallery routes must do the same. The proxy's fetch rules live in
+  `downloader/coverFetch.ts`, whose `fetchCover` the media route
+  (`routes/media.ts`) and any server code needing a cover's bytes call: the
+  host allowlist, Referer rules, redirect validation, size cap, upstream
+  timeout, image sniffing and the cover caches. E-Hentai thumbnail
   hosts get the `https://e-hentai.org/` Referer, and ExHentai's
   (`s.exhentai.org`) get `https://exhentai.org/`. Covers never carry the
   account's cookies. Dependencies point
