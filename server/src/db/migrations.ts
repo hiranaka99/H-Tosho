@@ -317,6 +317,11 @@ export function migrateSchema(sqlite: Database.Database): void {
       `);
       createIndexes(sqlite, true);
     },
+    () => {
+      // 21: saved Kavita series search metadata (library artists and tags).
+      createSchemaTables(sqlite);
+      createIndexes(sqlite, true);
+    },
   ];
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1;
