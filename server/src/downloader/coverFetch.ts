@@ -45,14 +45,37 @@ const MAX_REDIRECTS = 5;
 const UPSTREAM_TIMEOUT_MS = 20_000;
 // Disk layer under the data dir so cover bytes survive restarts and hold far
 // more entries than memory. Covers are immutable once a gallery exists, so
-// the TTL is long; eviction is by mtime when the file count exceeds the cap.
+// the TTL is long. The layer has a total byte budget: once it is exceeded,
+// eviction removes the least recently accessed entries until it fits.
 const MEDIA_CACHE_DIR = path.join(DATA_DIR, "media-cache");
 const DISK_TTL_MS = 7 * 24 * 60 * 60_000;
-const DISK_MAX_FILES = 400;
+const DEFAULT_DISK_MAX_BYTES = 256 * 1024 * 1024;
+/** Sweep at least this often, so expired entries are removed even under budget. */
+const DISK_SWEEP_INTERVAL_MS = 10 * 60_000;
 let mediaCacheDirReady = false;
-let diskWritesSinceEvict = 0;
+/** Bytes on disk as of the last sweep plus writes since; null until the first sweep. */
+let diskBytes: number | null = null;
+/** Bytes written while a sweep runs (its directory listing may miss them). */
+let diskBytesDuringSweep = 0;
 let lastDiskEvictAt = 0;
 let diskEvictRunning: Promise<void> | null = null;
+/** Background disk-cache work (writes, access bumps, eviction) still running. */
+const diskPending = new Set<Promise<unknown>>();
+
+/** Run disk-cache work in the background without failing the request. */
+function inBackground(work: Promise<unknown>): void {
+  const tracked = work.catch(() => undefined);
+  diskPending.add(tracked);
+  void tracked.finally(() => diskPending.delete(tracked));
+}
+
+/**
+ * Resolve once the cover cache's background disk work has finished, so tests
+ * can observe a settled cache. Requests never wait for it.
+ */
+export async function coverCacheSettled(): Promise<void> {
+  while (diskPending.size > 0) await Promise.all(diskPending);
+}
 
 /**
  * Hosts allowed as /media targets. A target host matches when it equals an
@@ -247,7 +270,7 @@ async function getFromDisk(
     // the oldest written. Fire-and-forget; explicit utimes works even on
     // noatime mounts.
     if (Date.now() - st.atimeMs > DISK_TOUCH_INTERVAL_MS) {
-      void fs.utimes(file, new Date(), st.mtime).catch(() => undefined);
+      inBackground(fs.utimes(file, new Date(), st.mtime));
     }
     return { type, buf };
   } catch {
@@ -255,51 +278,79 @@ async function getFromDisk(
   }
 }
 
+/**
+ * The disk layer's total byte budget. `HTOSHO_COVER_CACHE_MAX_BYTES` overrides
+ * the 256 MB default (tests use it to exercise eviction with small covers).
+ */
+function diskMaxBytes(): number {
+  const v = Number(process.env.HTOSHO_COVER_CACHE_MAX_BYTES);
+  return Number.isFinite(v) && v > 0 ? v : DEFAULT_DISK_MAX_BYTES;
+}
+
+/**
+ * Sweep the disk layer: drop expired entries, then remove the least recently
+ * accessed ones until the total is within the byte budget.
+ */
 async function evictDiskCache(): Promise<void> {
   if (diskEvictRunning) return diskEvictRunning;
+  diskBytesDuringSweep = 0;
   diskEvictRunning = (async () => {
+    let remaining: number | null = null;
     try {
       const entries = await fs.readdir(MEDIA_CACHE_DIR);
       const dataFiles = entries.filter(
         (e) => !e.endsWith(".type") && !e.endsWith(".tmp")
       );
-      if (dataFiles.length <= DISK_MAX_FILES) return;
       const stamped = (
         await mapLimit(dataFiles, 16, async (name) => {
           try {
             const st = await fs.stat(path.join(MEDIA_CACHE_DIR, name));
-            // Last access (bumped on L2 hits) or write, whichever is newer.
-            return { name, mtime: Math.max(st.atimeMs, st.mtimeMs) };
+            return {
+              name,
+              size: st.size,
+              writtenAt: st.mtimeMs,
+              // Last access (bumped on L2 hits) or write, whichever is newer.
+              usedAt: Math.max(st.atimeMs, st.mtimeMs),
+            };
           } catch {
             return null;
           }
         })
-      ).filter(
-        (entry): entry is { name: string; mtime: number } => entry !== null
-      );
-      stamped.sort((a, b) => a.mtime - b.mtime);
-      const excess = stamped.slice(
-        0,
-        Math.max(0, stamped.length - DISK_MAX_FILES)
-      );
-      await mapLimit(excess, 16, async (old) => {
+      ).filter((entry) => entry !== null);
+      const now = Date.now();
+      const doomed = stamped.filter((e) => now - e.writtenAt > DISK_TTL_MS);
+      const kept = stamped
+        .filter((e) => now - e.writtenAt <= DISK_TTL_MS)
+        .sort((a, b) => a.usedAt - b.usedAt);
+      let total = kept.reduce((sum, e) => sum + e.size, 0);
+      const budget = diskMaxBytes();
+      let evicted = 0;
+      while (total > budget && evicted < kept.length) {
+        total -= kept[evicted].size;
+        doomed.push(kept[evicted]);
+        evicted += 1;
+      }
+      await mapLimit(doomed, 16, async (old) => {
         await fs.rm(path.join(MEDIA_CACHE_DIR, old.name), { force: true });
         await fs.rm(path.join(MEDIA_CACHE_DIR, old.name + ".type"), {
           force: true,
         });
       });
+      remaining = total;
     } catch {
       /* disk cache eviction is best-effort */
     } finally {
       lastDiskEvictAt = Date.now();
-      diskWritesSinceEvict = 0;
+      // Writes that landed mid-sweep may be missing from its listing; counting
+      // them again only brings the next sweep forward.
+      diskBytes = remaining === null ? null : remaining + diskBytesDuringSweep;
       diskEvictRunning = null;
     }
   })();
   return diskEvictRunning;
 }
 
-/** L2 store (best-effort): write bytes + content-type atomically, evict oldest lazily. */
+/** L2 store (best-effort): write bytes + content-type atomically, sweep once over budget. */
 async function setDisk(key: string, type: string, buf: Buffer): Promise<void> {
   if (buf.length > CACHE_MAX_BYTES) return;
   try {
@@ -314,16 +365,21 @@ async function setDisk(key: string, type: string, buf: Buffer): Promise<void> {
     MEDIA_MAGIC.copy(header, 0);
     header.writeUInt16BE(typeBuf.length, 5);
     const packed = Buffer.concat([header, typeBuf, buf]);
-    await fs
-      .writeFile(file + suffix, packed)
-      .then(() => fs.rename(file + suffix, file));
-    void fs.rm(file + ".type", { force: true }).catch(() => undefined);
-    diskWritesSinceEvict += 1;
-    if (
-      !diskEvictRunning &&
-      (diskWritesSinceEvict >= 16 || Date.now() - lastDiskEvictAt >= 30_000)
+    await fs.writeFile(file + suffix, packed);
+    // Stamp write and access with the clock the TTL and eviction compare
+    // against, so every entry is aged on one clock.
+    const now = new Date();
+    await fs.utimes(file + suffix, now, now);
+    await fs.rename(file + suffix, file);
+    inBackground(fs.rm(file + ".type", { force: true }));
+    if (diskBytes !== null) diskBytes += packed.length;
+    if (diskEvictRunning) diskBytesDuringSweep += packed.length;
+    else if (
+      diskBytes === null ||
+      diskBytes > diskMaxBytes() ||
+      Date.now() - lastDiskEvictAt >= DISK_SWEEP_INTERVAL_MS
     ) {
-      void evictDiskCache();
+      inBackground(evictDiskCache());
     }
   } catch {
     mediaCacheDirReady = false;
@@ -510,7 +566,7 @@ async function loadMediaUncached(
     if (out.buf.length > MAX_DOWNLOAD_BYTES)
       return { ok: false, error: "Response too large" };
     setCached(key, out.type, out.buf);
-    void setDisk(key, out.type, out.buf);
+    inBackground(setDisk(key, out.type, out.buf));
     return { ok: true, ...out };
   }
 
@@ -579,7 +635,7 @@ async function loadMediaUncached(
       error: "Upstream did not return an image",
     };
   setCached(key, type, buf);
-  void setDisk(key, type, buf);
+  inBackground(setDisk(key, type, buf));
   return { ok: true, type, buf };
 }
 

@@ -15,6 +15,7 @@ const {
   rewriteDoujinPages,
   rewriteMangaDexCoverUrl,
 } = await import("../src/routes/media.js");
+const { coverCacheSettled } = await import("../src/downloader/coverFetch.js");
 
 const originalFetch = globalThis.fetch;
 
@@ -364,5 +365,66 @@ describe("media proxy caching", () => {
       headers: { "If-None-Match": 'W/"other"' },
     });
     assert.equal(changed.status, 200);
+  });
+
+  it("serves covers from disk for up to 7 days, then fetches them again", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      return new Response(new Uint8Array([0xff, 0xd8, 0xff, calls]), {
+        status: 200,
+        headers: { "Content-Type": "image/jpeg" },
+      });
+    };
+    const app = mediaRouter();
+    const url = proxyRequest(
+      "https://uploads.mangadex.org/covers/manga-expiry/cover.jpg"
+    );
+    const day = 24 * 60 * 60_000;
+
+    assert.equal((await app.request(url)).status, 200);
+    await coverCacheSettled();
+    // Past the memory cache's lifetime: still on disk.
+    t.mock.timers.tick(6 * day);
+    const kept = await app.request(url);
+    await coverCacheSettled();
+    t.mock.timers.tick(2 * day);
+    const expired = await app.request(url);
+
+    assert.deepEqual(
+      new Uint8Array(await kept.arrayBuffer()),
+      new Uint8Array([0xff, 0xd8, 0xff, 1])
+    );
+    assert.deepEqual(
+      new Uint8Array(await expired.arrayBuffer()),
+      new Uint8Array([0xff, 0xd8, 0xff, 2])
+    );
+    assert.equal(calls, 2);
+  });
+
+  it("lets browsers keep proxied covers for a day", async () => {
+    globalThis.fetch = async () =>
+      new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
+        status: 200,
+        headers: { "Content-Type": "image/jpeg" },
+      });
+    const app = mediaRouter();
+    const url = proxyRequest(
+      "https://uploads.mangadex.org/covers/manga-lifetime/cover.jpg"
+    );
+
+    const fresh = await app.request(url);
+    const revalidated = await app.request(url, {
+      headers: { "If-None-Match": fresh.headers.get("etag")! },
+    });
+
+    assert.equal(fresh.status, 200);
+    assert.equal(fresh.headers.get("cache-control"), "private, max-age=86400");
+    assert.equal(revalidated.status, 304);
+    assert.equal(
+      revalidated.headers.get("cache-control"),
+      "private, max-age=86400"
+    );
   });
 });
