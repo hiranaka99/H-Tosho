@@ -10,9 +10,11 @@ import path from "node:path";
  * Longest name one path component may have. ext4, btrfs, XFS and APFS count
  * UTF-8 bytes, so a CJK character costs 3 of them.
  */
-export const FILENAME_MAX_BYTES = 255;
+const FILENAME_MAX_BYTES = 255;
 /** Length cap of the original rule, kept so names that already fit stay the same. */
 const LEGACY_MAX_LENGTH = 220;
+/** Cap on the `source-id` inside a gallery name's ` [source-id]` suffix. */
+const IDENTITY_MAX_LENGTH = 80;
 const CBZ_EXTENSION = ".cbz";
 
 /**
@@ -32,7 +34,7 @@ function truncateName(s: string, maxLength: number, maxBytes: number): string {
 }
 
 /** Path separators and illegal characters removed, with no length limit. */
-function cleanFilename(name: string, fallback: string): string {
+function stripIllegalFilenameChars(name: string, fallback: string): string {
   let out = String(name ?? "")
     .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, " ")
     .replace(/\s+/g, " ")
@@ -52,10 +54,39 @@ function cleanFilename(name: string, fallback: string): string {
  */
 export function sanitizeFilename(name: string, fallback = "Gallery"): string {
   return truncateName(
-    cleanFilename(name, fallback),
+    stripIllegalFilenameChars(name, fallback),
     LEGACY_MAX_LENGTH,
     FILENAME_MAX_BYTES
   ).trim();
+}
+
+/** `sanitizeFilename` under the original rule: 220 UTF-16 units, no byte count. */
+function legacySanitizeFilename(name: string, fallback: string): string {
+  return stripIllegalFilenameChars(name, fallback)
+    .slice(0, LEGACY_MAX_LENGTH)
+    .trim();
+}
+
+/**
+ * `galleryFilesystemName` under the original rule, kept verbatim, including
+ * its cuts that can split a surrogate pair, so lookups find what it wrote.
+ */
+function legacyGalleryFilesystemName(
+  title: string,
+  source: string,
+  galleryId: string
+): string {
+  const base = legacySanitizeFilename(
+    title || `Gallery ${galleryId}`,
+    `Gallery-${galleryId}`
+  );
+  const identity = legacySanitizeFilename(
+    `${source}-${galleryId}`,
+    "gallery"
+  ).slice(0, IDENTITY_MAX_LENGTH);
+  const suffix = ` [${identity}]`;
+  const maxBaseLength = Math.max(1, LEGACY_MAX_LENGTH - suffix.length);
+  return `${base.slice(0, maxBaseLength).trim()}${suffix}`;
 }
 
 /** A gallery name of at most `maxBytes`, ending in its ` [source-id]` suffix. */
@@ -65,14 +96,14 @@ function fitGalleryName(
   galleryId: string,
   maxBytes: number
 ): string {
-  const base = cleanFilename(
+  const base = stripIllegalFilenameChars(
     title || `Gallery ${galleryId}`,
     `Gallery-${galleryId}`
   );
   const identity = truncateName(
-    cleanFilename(`${source}-${galleryId}`, "gallery"),
-    80,
-    80
+    stripIllegalFilenameChars(`${source}-${galleryId}`, "gallery"),
+    IDENTITY_MAX_LENGTH,
+    IDENTITY_MAX_LENGTH
   );
   const suffix = ` [${identity}]`;
   const fitted = truncateName(
@@ -110,16 +141,11 @@ export function galleryFolderCandidates(
   source: string,
   galleryId: string
 ): string[] {
-  const legacy = (name: string, fallback: string): string =>
-    cleanFilename(name, fallback).slice(0, LEGACY_MAX_LENGTH).trim();
-  const base = legacy(title || `Gallery ${galleryId}`, `Gallery-${galleryId}`);
-  const suffix = ` [${legacy(`${source}-${galleryId}`, "gallery").slice(0, 80)}]`;
-  const legacyName = `${base.slice(0, Math.max(1, LEGACY_MAX_LENGTH - suffix.length)).trim()}${suffix}`;
   return [
     ...new Set([
       galleryFilesystemName(title, source, galleryId),
-      legacyName,
-      legacy(title, `Gallery-${galleryId}`),
+      legacyGalleryFilesystemName(title, source, galleryId),
+      legacySanitizeFilename(title, `Gallery-${galleryId}`),
     ]),
   ];
 }
