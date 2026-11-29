@@ -6,8 +6,33 @@ import path from "node:path";
  * helpers used by the scraper modules and the queue writer.
  */
 
-/** Strip path separators + illegal filename characters and trim. */
-export function sanitizeFilename(name: string, fallback = "Gallery"): string {
+/**
+ * Longest name one path component may have. ext4, btrfs, XFS and APFS count
+ * UTF-8 bytes, so a CJK character costs 3 of them.
+ */
+export const FILENAME_MAX_BYTES = 255;
+/** Length cap of the original rule, kept so names that already fit stay the same. */
+const LEGACY_MAX_LENGTH = 220;
+const CBZ_EXTENSION = ".cbz";
+
+/**
+ * Longest prefix of `s` that is at most `maxLength` UTF-16 units and
+ * `maxBytes` UTF-8 bytes, never splitting a code point.
+ */
+function truncateName(s: string, maxLength: number, maxBytes: number): string {
+  let length = 0;
+  let size = 0;
+  for (const char of s) {
+    const charBytes = Buffer.byteLength(char, "utf8");
+    if (length + char.length > maxLength || size + charBytes > maxBytes) break;
+    length += char.length;
+    size += charBytes;
+  }
+  return s.slice(0, length);
+}
+
+/** Path separators and illegal characters removed, with no length limit. */
+function cleanFilename(name: string, fallback: string): string {
   let out = String(name ?? "")
     .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, " ")
     .replace(/\s+/g, " ")
@@ -18,27 +43,108 @@ export function sanitizeFilename(name: string, fallback = "Gallery"): string {
   out = out.replace(/\.\.+/g, ".");
   if (out.startsWith(".")) out = out.replace(/^\.+/, "");
   if (!out) out = fallback;
-  if (out.length > 220) out = out.slice(0, 220).trim();
   return out;
 }
 
-/** Stable, readable filesystem name that cannot collide across galleries. */
+/**
+ * Strip path separators + illegal filename characters and trim, then cut the
+ * name to fit one path component.
+ */
+export function sanitizeFilename(name: string, fallback = "Gallery"): string {
+  return truncateName(
+    cleanFilename(name, fallback),
+    LEGACY_MAX_LENGTH,
+    FILENAME_MAX_BYTES
+  ).trim();
+}
+
+/** A gallery name of at most `maxBytes`, ending in its ` [source-id]` suffix. */
+function fitGalleryName(
+  title: string,
+  source: string,
+  galleryId: string,
+  maxBytes: number
+): string {
+  const base = cleanFilename(
+    title || `Gallery ${galleryId}`,
+    `Gallery-${galleryId}`
+  );
+  const identity = truncateName(
+    cleanFilename(`${source}-${galleryId}`, "gallery"),
+    80,
+    80
+  );
+  const suffix = ` [${identity}]`;
+  const fitted = truncateName(
+    base,
+    Math.max(1, LEGACY_MAX_LENGTH - suffix.length),
+    maxBytes - Buffer.byteLength(suffix, "utf8")
+  ).trim();
+  return `${fitted}${suffix}`;
+}
+
+/**
+ * Stable, readable filesystem name that cannot collide across galleries. It
+ * names the gallery's folder and, with `.cbz` added, fits as its archive name.
+ */
 export function galleryFilesystemName(
   title: string,
   source: string,
   galleryId: string
 ): string {
-  const base = sanitizeFilename(
-    title || `Gallery ${galleryId}`,
-    `Gallery-${galleryId}`
+  return fitGalleryName(
+    title,
+    source,
+    galleryId,
+    FILENAME_MAX_BYTES - CBZ_EXTENSION.length
   );
-  const identity = sanitizeFilename(`${source}-${galleryId}`, "gallery").slice(
-    0,
-    80
+}
+
+/**
+ * Folder names a gallery's download may have on disk, current rule first. The
+ * older names come from the 220-character rule, which counted no bytes, and
+ * from title-only folders written before the ` [source-id]` suffix existed.
+ */
+export function galleryFolderCandidates(
+  title: string,
+  source: string,
+  galleryId: string
+): string[] {
+  const legacy = (name: string, fallback: string): string =>
+    cleanFilename(name, fallback).slice(0, LEGACY_MAX_LENGTH).trim();
+  const base = legacy(title || `Gallery ${galleryId}`, `Gallery-${galleryId}`);
+  const suffix = ` [${legacy(`${source}-${galleryId}`, "gallery").slice(0, 80)}]`;
+  const legacyName = `${base.slice(0, Math.max(1, LEGACY_MAX_LENGTH - suffix.length)).trim()}${suffix}`;
+  return [
+    ...new Set([
+      galleryFilesystemName(title, source, galleryId),
+      legacyName,
+      legacy(title, `Gallery-${galleryId}`),
+    ]),
+  ];
+}
+
+/**
+ * The gallery's `.cbz` file name. A chapter number adds a `chNN ` prefix, and
+ * the title gives up the bytes it takes.
+ */
+export function galleryArchiveName(
+  title: string,
+  source: string,
+  galleryId: string,
+  chapterNumber: number | null
+): string {
+  const prefix =
+    chapterNumber != null ? `ch${String(chapterNumber).padStart(2, "0")} ` : "";
+  const name = fitGalleryName(
+    title,
+    source,
+    galleryId,
+    FILENAME_MAX_BYTES -
+      CBZ_EXTENSION.length -
+      Buffer.byteLength(prefix, "utf8")
   );
-  const suffix = ` [${identity}]`;
-  const maxBaseLength = Math.max(1, 220 - suffix.length);
-  return `${base.slice(0, maxBaseLength).trim()}${suffix}`;
+  return `${prefix}${name}${CBZ_EXTENSION}`;
 }
 
 /**

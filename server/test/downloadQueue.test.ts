@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import type { DownloadTask } from "../src/contracts/downloads.js";
 import { galleryFilesystemName } from "../src/downloader/util.js";
 
 const dataDir = fs.mkdtempSync(
@@ -411,6 +412,98 @@ test("retry output ownership protects edits until a cancelled download unwinds",
   } finally {
     release.resolve();
     unsubscribe();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+/** Models ext4, which rejects any path component over 255 UTF-8 bytes. */
+function assertFits(p: fs.PathLike): void {
+  const long = String(p)
+    .split(/[\\/]/)
+    .find((part) => Buffer.byteLength(part, "utf8") > 255);
+  if (long)
+    throw Object.assign(new Error(`ENAMETOOLONG: ${long}`), {
+      code: "ENAMETOOLONG",
+    });
+}
+
+/** The task once it has completed or failed. */
+async function settle(
+  queue: InstanceType<typeof DownloadQueue>,
+  id: number
+): Promise<DownloadTask> {
+  await Promise.race([
+    waitForStatus(queue, id, "completed"),
+    waitForStatus(queue, id, "failed"),
+  ]);
+  return queue.get(id)!;
+}
+
+test("a long Japanese title with a chapter number downloads and re-downloads under names that fit 255 bytes", async () => {
+  const title = "あ".repeat(120);
+  const galleryId = "long-cjk";
+  doujinProviders.hitomi = {
+    ...originalHitomi,
+    async getGallery(idOrUrl) {
+      return {
+        source: "hitomi",
+        galleryId: idOrUrl,
+        title,
+        tags: [],
+        artists: [],
+        pages: ["https://example.test/page.jpg"],
+      };
+    },
+  };
+  const originalFetch = globalThis.fetch;
+  const { rename, mkdir } = fs.promises;
+  globalThis.fetch = (async () =>
+    new Response(Buffer.from("image"))) as typeof fetch;
+  fs.promises.rename = async (from, to) => {
+    assertFits(from);
+    assertFits(to);
+    return rename(from, to);
+  };
+  fs.promises.mkdir = (async (
+    p: fs.PathLike,
+    options?: fs.MakeDirectoryOptions
+  ) => {
+    assertFits(p);
+    return mkdir(p, options);
+  }) as typeof fs.promises.mkdir;
+  try {
+    const queue = new DownloadQueue(() => ({
+      downloadDirectory: outputDir,
+      format: "cbz",
+      maxConcurrentDownloads: 1,
+      maxImageConcurrency: 1,
+      requestDelayMs: 0,
+      autoSyncKavita: false,
+      nhentaiApiKey: "",
+      nhentaiBannedTags: [],
+      hitomiBannedTags: [],
+      ehentaiBannedTags: [],
+    }));
+    const first = await settle(
+      queue,
+      queue.enqueue("hitomi", galleryId, null, "cbz", undefined, 1000)
+    );
+    assert.equal(first.status, "completed", first.errorMessage ?? "");
+    const archive = path.basename(first.outputPath!);
+    assert.ok(Buffer.byteLength(archive, "utf8") <= 255);
+    assert.match(archive, /^ch1000 あ+ \[hitomi-long-cjk\]\.cbz$/);
+
+    // Publishing over the existing archive moves it aside first.
+    const second = await settle(
+      queue,
+      queue.enqueue("hitomi", galleryId, null, "cbz", undefined, 1000)
+    );
+    assert.equal(second.status, "completed", second.errorMessage ?? "");
+    assert.equal(second.outputPath, first.outputPath);
+    assert.ok(fs.statSync(second.outputPath!).isFile());
+  } finally {
+    fs.promises.rename = rename;
+    fs.promises.mkdir = mkdir;
     globalThis.fetch = originalFetch;
   }
 });

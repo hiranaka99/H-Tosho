@@ -21,10 +21,7 @@ import {
 } from "../../downloader/thumbnails.js";
 import { type DoujinSource } from "../../contracts/doujin.js";
 import { listCbzFilesAsync, readCoverImage } from "../../lib/cbz.js";
-import {
-  galleryFilesystemName,
-  sanitizeFilename,
-} from "../../downloader/util.js";
+import { galleryFolderCandidates } from "../../downloader/util.js";
 import { mapLimit } from "../../lib/http.js";
 import {
   protectedMerge,
@@ -518,15 +515,11 @@ api.get("/downloads/gallery-files", async (c) => {
     const dl = getDownloaderSettings();
     if (dl.downloadDirectory) {
       const base = path.resolve(dl.downloadDirectory);
-      const candidates = [
-        path.join(base, galleryFilesystemName(title, source, galleryId)),
-        path.join(base, sanitizeFilename(title, `Gallery-${galleryId}`)),
-      ];
-      for (const dir of candidates) {
+      for (const name of galleryFolderCandidates(title, source, galleryId)) {
         try {
-          files = await listCbzFilesAsync(dir);
+          files = await listCbzFilesAsync(path.join(base, name));
         } catch {
-          /* try the legacy title-only directory */
+          /* try the next, older folder name */
         }
         if (files.length > 0) break;
       }

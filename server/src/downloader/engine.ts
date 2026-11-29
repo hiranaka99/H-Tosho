@@ -50,7 +50,11 @@ import { getDb, getTmpDir, schema } from "../db/index.js";
 import { mapLimit } from "../lib/http.js";
 import { generateComicInfoXml } from "./comicinfo.js";
 import { buildZipFromFiles } from "./zip.js";
-import { galleryFilesystemName, sanitizeFilename } from "./util.js";
+import {
+  galleryArchiveName,
+  galleryFilesystemName,
+  sanitizeFilename,
+} from "./util.js";
 import { getDoujinProvider } from "./providers.js";
 import { saveDownloadThumbnail } from "./thumbnails.js";
 import type { DoujinGallery } from "./types.js";
@@ -103,7 +107,8 @@ const PROGRESS_BROADCAST_MS = 200;
  * semantics. Windows refuses `rename(staged, destination)` when destination
  * already exists, which made retries and re-downloads fail at the final
  * publish step. Keep the previous file until the staged replacement has been
- * put in place, and restore it if that step fails.
+ * put in place, and restore it if that step fails. The backup name does not
+ * derive from the destination's, which may already use the whole name limit.
  */
 async function replacePublishedFile(
   staged: string,
@@ -114,7 +119,7 @@ async function replacePublishedFile(
     await fs.promises.access(destination);
     backup = path.join(
       path.dirname(destination),
-      `.${path.basename(destination)}.htosho-backup-${randomUUID()}`
+      `.htosho-backup-${randomUUID()}`
     );
     await fs.promises.rename(destination, backup);
   } catch (error) {
@@ -1748,20 +1753,22 @@ export class DownloadQueue {
     if (row.mergeFolder && row.outputFormat === "folder")
       throw new Error("Merged downloads require CBZ output");
     const base = path.resolve(settings.downloadDirectory);
-    const name = galleryFilesystemName(
-      gallery.title,
-      row.source,
-      gallery.galleryId
-    );
     const dir = row.mergeFolder
       ? path.join(base, sanitizeFilename(row.mergeFolder, "merged"))
-      : path.join(base, name);
+      : path.join(
+          base,
+          galleryFilesystemName(gallery.title, row.source, gallery.galleryId)
+        );
     if (row.outputFormat === "folder") return dir;
-    const prefix =
-      row.chapterNumber != null
-        ? `ch${String(row.chapterNumber).padStart(2, "0")} `
-        : "";
-    return path.join(dir, `${prefix}${name}.cbz`);
+    return path.join(
+      dir,
+      galleryArchiveName(
+        gallery.title,
+        row.source,
+        gallery.galleryId,
+        row.chapterNumber
+      )
+    );
   }
 
   private async writeOutput(
