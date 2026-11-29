@@ -681,6 +681,8 @@ for (const { query, expected } of [
   { query: "sample -language:chinese", expected: '-language:"chinese" sample' },
   { query: "sample language:all", expected: "language:all sample" },
   { query: 'sample -"full color"', expected: '-"full color" sample' },
+  // The same text a suggested follow saves for an nHentai artist.
+  { query: 'artist:"Kirin Kakeru"', expected: 'artist:"Kirin Kakeru"' },
 ]) {
   test(`the nHentai lane searches and watches ${query} in nHentai's syntax`, async () => {
     hitomiItems = [];
