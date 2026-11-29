@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import {
+  galleryArchivePath,
   galleryFilesystemName,
+  mergeFolderPath,
   sanitizeFilename,
 } from "../src/downloader/util.js";
 
@@ -37,4 +42,37 @@ test("a long Korean merge folder name fits 255 bytes", () => {
   const name = sanitizeFilename("한".repeat(120), "merged");
   assert.ok(bytes(name) <= 255, `${bytes(name)} bytes`);
   assert.equal(name, "한".repeat(85));
+});
+
+// The old 220-character cut could end on half an emoji, which the filesystem
+// stores as U+FFFD. The current rule drops the whole emoji instead.
+const splitTitle = `${"a".repeat(219)}😀`;
+
+test("a merged series keeps using the folder the old rule created", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-merge-folder-"));
+  assert.equal(
+    mergeFolderPath(base, splitTitle),
+    path.join(base, "a".repeat(219))
+  );
+  const legacy = path.join(base, `${"a".repeat(219)}�`);
+  fs.mkdirSync(legacy);
+  assert.equal(mergeFolderPath(base, splitTitle), legacy);
+  // Once a folder by the current name exists, it wins.
+  fs.mkdirSync(path.join(base, "a".repeat(219)));
+  assert.equal(
+    mergeFolderPath(base, splitTitle),
+    path.join(base, "a".repeat(219))
+  );
+});
+
+test("a re-downloaded chapter replaces the archive the old rule wrote", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-archive-name-"));
+  const title = `${"a".repeat(208)}😀`;
+  assert.equal(
+    galleryArchivePath(dir, title, "hitomi", "1", 3),
+    path.join(dir, `ch03 ${"a".repeat(208)} [hitomi-1].cbz`)
+  );
+  const legacy = path.join(dir, `ch03 ${"a".repeat(208)}� [hitomi-1].cbz`);
+  fs.writeFileSync(legacy, "zip");
+  assert.equal(galleryArchivePath(dir, title, "hitomi", "1", 3), legacy);
 });

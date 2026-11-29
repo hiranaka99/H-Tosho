@@ -51,9 +51,9 @@ import { mapLimit } from "../lib/http.js";
 import { generateComicInfoXml } from "./comicinfo.js";
 import { buildZipFromFiles } from "./zip.js";
 import {
-  galleryArchiveName,
-  galleryFilesystemName,
-  sanitizeFilename,
+  galleryArchivePath,
+  galleryFolderPath,
+  mergeFolderPath,
 } from "./util.js";
 import { getDoujinProvider } from "./providers.js";
 import { saveDownloadThumbnail } from "./thumbnails.js";
@@ -1754,20 +1754,15 @@ export class DownloadQueue {
       throw new Error("Merged downloads require CBZ output");
     const base = path.resolve(settings.downloadDirectory);
     const dir = row.mergeFolder
-      ? path.join(base, sanitizeFilename(row.mergeFolder, "merged"))
-      : path.join(
-          base,
-          galleryFilesystemName(gallery.title, row.source, gallery.galleryId)
-        );
+      ? mergeFolderPath(base, row.mergeFolder)
+      : galleryFolderPath(base, gallery.title, row.source, gallery.galleryId);
     if (row.outputFormat === "folder") return dir;
-    return path.join(
+    return galleryArchivePath(
       dir,
-      galleryArchiveName(
-        gallery.title,
-        row.source,
-        gallery.galleryId,
-        row.chapterNumber
-      )
+      gallery.title,
+      row.source,
+      gallery.galleryId,
+      row.chapterNumber
     );
   }
 

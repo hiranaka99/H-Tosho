@@ -507,3 +507,50 @@ test("a long Japanese title with a chapter number downloads and re-downloads und
     globalThis.fetch = originalFetch;
   }
 });
+
+test("a re-download writes into the folder the 220-character rule created", async () => {
+  const title = `${"あ".repeat(80)}ab`;
+  const galleryId = "7";
+  // 253 bytes: the old rule wrote it, the 251-byte budget now cuts the "ab".
+  const legacyDir = path.join(outputDir, `${title} [hitomi-${galleryId}]`);
+  fs.mkdirSync(legacyDir, { recursive: true });
+  doujinProviders.hitomi = {
+    ...originalHitomi,
+    async getGallery(idOrUrl) {
+      return {
+        source: "hitomi",
+        galleryId: idOrUrl,
+        title,
+        tags: [],
+        artists: [],
+        pages: ["https://example.test/page.jpg"],
+      };
+    },
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(Buffer.from("image"))) as typeof fetch;
+  try {
+    const queue = new DownloadQueue(() => ({
+      downloadDirectory: outputDir,
+      format: "folder",
+      maxConcurrentDownloads: 1,
+      maxImageConcurrency: 1,
+      requestDelayMs: 0,
+      autoSyncKavita: false,
+      nhentaiApiKey: "",
+      nhentaiBannedTags: [],
+      hitomiBannedTags: [],
+      ehentaiBannedTags: [],
+    }));
+    const task = await settle(
+      queue,
+      queue.enqueue("hitomi", galleryId, null, "folder")
+    );
+    assert.equal(task.status, "completed", task.errorMessage ?? "");
+    assert.equal(task.outputPath, legacyDir);
+    assert.ok(fs.existsSync(path.join(legacyDir, "ComicInfo.xml")));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

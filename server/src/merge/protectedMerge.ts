@@ -10,7 +10,7 @@ import type {
   MergeProtectionRequest,
 } from "../contracts/mergeProtection.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
-import { sanitizeFilename } from "../downloader/util.js";
+import { mergeFolderPath } from "../downloader/util.js";
 import { JobCancelled, type JobTypeLifecycleHook } from "../jobs/lifecycle.js";
 import type { Job, LogFn } from "../jobs/queue.js";
 import { readJobPayload } from "../jobs/storage.js";
@@ -880,9 +880,9 @@ export function createProtectedMerge(
           400
         );
       }
-      const targetDir = path.join(
+      const targetDir = mergeFolderPath(
         path.resolve(dl.downloadDirectory),
-        sanitizeFilename(folder, "merged")
+        folder
       );
       const chapterCache = new MergeChapterCache(
         timing.chapterCacheTtlMs,

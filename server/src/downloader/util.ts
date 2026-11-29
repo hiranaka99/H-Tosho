@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 
 /**
@@ -33,6 +34,15 @@ function truncateName(s: string, maxLength: number, maxBytes: number): string {
   return s.slice(0, length);
 }
 
+/**
+ * `stem` followed by `ending`, cutting the stem so the whole name fits one
+ * path component, e.g. a ` (2).cbz` collision suffix on a full-length name.
+ */
+export function fitFilename(stem: string, ending: string): string {
+  const budget = FILENAME_MAX_BYTES - Buffer.byteLength(ending, "utf8");
+  return `${truncateName(stem, Infinity, budget).trimEnd()}${ending}`;
+}
+
 /** Path separators and illegal characters removed, with no length limit. */
 function stripIllegalFilenameChars(name: string, fallback: string): string {
   let out = String(name ?? "")
@@ -60,16 +70,21 @@ export function sanitizeFilename(name: string, fallback = "Gallery"): string {
   ).trim();
 }
 
-/** `sanitizeFilename` under the original rule: 220 UTF-16 units, no byte count. */
+/**
+ * `sanitizeFilename` under the original rule: 220 UTF-16 units, no byte count.
+ * Old-rule names come back as the filesystem stored them: a cut that split a
+ * surrogate pair left half of it, which was written as U+FFFD.
+ */
 function legacySanitizeFilename(name: string, fallback: string): string {
   return stripIllegalFilenameChars(name, fallback)
     .slice(0, LEGACY_MAX_LENGTH)
-    .trim();
+    .trim()
+    .toWellFormed();
 }
 
 /**
- * `galleryFilesystemName` under the original rule, kept verbatim, including
- * its cuts that can split a surrogate pair, so lookups find what it wrote.
+ * `galleryFilesystemName` under the original rule, kept verbatim so lookups
+ * find what it wrote, as stored on disk (see `legacySanitizeFilename`).
  */
 function legacyGalleryFilesystemName(
   title: string,
@@ -86,7 +101,7 @@ function legacyGalleryFilesystemName(
   ).slice(0, IDENTITY_MAX_LENGTH);
   const suffix = ` [${identity}]`;
   const maxBaseLength = Math.max(1, LEGACY_MAX_LENGTH - suffix.length);
-  return `${base.slice(0, maxBaseLength).trim()}${suffix}`;
+  return `${base.slice(0, maxBaseLength).trim()}${suffix}`.toWellFormed();
 }
 
 /** A gallery name of at most `maxBytes`, ending in its ` [source-id]` suffix. */
@@ -151,10 +166,52 @@ export function galleryFolderCandidates(
 }
 
 /**
- * The gallery's `.cbz` file name. A chapter number adds a `chNN ` prefix, and
- * the title gives up the bytes it takes.
+ * `name` under `dir`, unless only `legacyName` exists there: a folder or file
+ * the old rule wrote keeps receiving its gallery's downloads.
  */
-export function galleryArchiveName(
+function existingOrCurrentPath(
+  dir: string,
+  name: string,
+  legacyName: string
+): string {
+  const current = path.join(dir, name);
+  if (legacyName === name || fs.existsSync(current)) return current;
+  const legacy = path.join(dir, legacyName);
+  return fs.existsSync(legacy) ? legacy : current;
+}
+
+/** The gallery's own folder under `base`, reusing one the old rule created. */
+export function galleryFolderPath(
+  base: string,
+  title: string,
+  source: string,
+  galleryId: string
+): string {
+  return existingOrCurrentPath(
+    base,
+    galleryFilesystemName(title, source, galleryId),
+    legacyGalleryFilesystemName(title, source, galleryId)
+  );
+}
+
+/**
+ * The shared folder of a merged series under `base`, reusing one the old rule
+ * created. Protected Merge reviews this folder and downloads publish into it.
+ */
+export function mergeFolderPath(base: string, mergeFolder: string): string {
+  return existingOrCurrentPath(
+    base,
+    sanitizeFilename(mergeFolder, "merged"),
+    legacySanitizeFilename(mergeFolder, "merged")
+  );
+}
+
+/**
+ * The gallery's `.cbz` file in `dir`, reusing one the old rule wrote. A chapter
+ * number adds a `chNN ` prefix, and the title gives up the bytes it takes.
+ */
+export function galleryArchivePath(
+  dir: string,
   title: string,
   source: string,
   galleryId: string,
@@ -170,7 +227,11 @@ export function galleryArchiveName(
       CBZ_EXTENSION.length -
       Buffer.byteLength(prefix, "utf8")
   );
-  return `${prefix}${name}${CBZ_EXTENSION}`;
+  return existingOrCurrentPath(
+    dir,
+    `${prefix}${name}${CBZ_EXTENSION}`,
+    `${prefix}${legacyGalleryFilesystemName(title, source, galleryId)}${CBZ_EXTENSION}`
+  );
 }
 
 /**
