@@ -260,9 +260,13 @@ function quote(value: string): string {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
-/** Hitomi calls the shared parody filter its `series` namespace. */
-function hitomiNamespace(namespace: string): string {
-  return namespace === "parody" ? "series" : namespace;
+/** A Hitomi `namespace:value` term: the shared parody filter is Hitomi's
+ *  `series` namespace, and values are lowercase with underscores for spaces
+ *  (language names are lowercased as they are). */
+function hitomiTerm(namespace: string, value: string): string {
+  const ns = namespace === "parody" ? "series" : namespace;
+  const lower = value.toLowerCase();
+  return `${ns}:${namespace === "language" ? lower : lower.replace(/\s+/g, "_")}`;
 }
 
 /** Hitomi: namespace filters use underscored lowercase values; parody maps to
@@ -270,17 +274,10 @@ function hitomiNamespace(namespace: string): string {
 export function compileHitomi(q: CommonSearchQuery): CompiledLaneQuery {
   const out: string[] = [];
   let unsupported: string | undefined;
-  const nsValue = (value: string) => value.toLowerCase().replace(/\s+/g, "_");
-  for (const f of q.filters) {
-    out.push(
-      `${hitomiNamespace(f.namespace)}:${f.namespace === "language" ? f.value.toLowerCase() : nsValue(f.value)}`
-    );
-  }
+  for (const f of q.filters) out.push(hitomiTerm(f.namespace, f.value));
   for (const ex of q.exclusions) {
     if (ex.namespace) {
-      out.push(
-        `-${hitomiNamespace(ex.namespace)}:${ex.namespace === "language" ? ex.value.toLowerCase() : nsValue(ex.value)}`
-      );
+      out.push(`-${hitomiTerm(ex.namespace, ex.value)}`);
     } else if (/\s/.test(ex.value)) {
       // Keywords never hold whitespace, so this is an excluded phrase.
       unsupported ??=
