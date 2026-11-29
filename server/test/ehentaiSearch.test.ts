@@ -205,6 +205,7 @@ function gdataJson(
     pages: number;
     uploadedTs: string;
     artist?: string;
+    tags?: string[];
     error?: string;
   }>
 ): string {
@@ -220,6 +221,7 @@ function gdataJson(
             posted: e.uploadedTs,
             tags: [
               ...(e.artist ? [`artist:${e.artist}`] : []),
+              ...(e.tags ?? []),
               ...(e.languages ?? [e.language]).map(
                 (language) => `language:${language}`
               ),
@@ -445,7 +447,7 @@ test("search hydrates list results through one gdata batch and applies bans", as
     },
   ];
   const nextUrl =
-    "https://exhentai.org/?f_search=foo%20-artist%3A%22konboi%22%20language%3Aenglish%24&next=1111111";
+    "https://exhentai.org/?f_search=foo%20-artist%3A%22konboi%24%22%20language%3Aenglish%24&next=1111111";
   route = (hostname, _requestPath) => {
     if (hostname === "api.e-hentai.org") {
       return {
@@ -482,7 +484,7 @@ test("search hydrates list results through one gdata batch and applies bans", as
     .searchParams;
   assert.equal(
     searchParams.get("f_search"),
-    'foo -artist:"konboi" language:english$'
+    'foo -artist:"konboi$" language:english$'
   );
   assert.equal(searchParams.get("f_lang"), null);
   assert.equal(
@@ -529,6 +531,107 @@ test("search hydrates list results through one gdata batch and applies bans", as
   assert.equal(
     results[0].uploadedAt,
     new Date(1763100000 * 1000).toISOString()
+  );
+});
+
+test("a namespaced ban is sent in E-Hentai's exact tag syntax", async () => {
+  resetRequests();
+  setDownloaderSettings({
+    ...getDownloaderSettings(),
+    ehentaiBannedTags: ["female:big breasts"],
+  });
+  route = () => ({ status: 200, body: listPageHtml([], null) });
+
+  await ehentaiProvider.search("foo", 25);
+
+  const searchPath = listRequests()[0]?.path;
+  assert.ok(searchPath, "a search request must be made");
+  assert.equal(
+    new URL(`https://exhentai.org${searchPath}`).searchParams.get("f_search"),
+    'foo -female:"big breasts$" language:english$'
+  );
+});
+
+/** Serve one list page of the given galleries, each hydrated with its tags. */
+function routeTaggedGalleries(
+  galleries: Array<{ gid: string; token: string; tags: string[] }>
+): void {
+  route = (hostname) =>
+    hostname === "api.e-hentai.org"
+      ? {
+          status: 200,
+          body: gdataJson(
+            galleries.map((g) => ({
+              gid: g.gid,
+              token: g.token,
+              language: "English",
+              pages: 10,
+              uploadedTs: "1763100000",
+              tags: g.tags,
+            }))
+          ),
+          contentType: "application/json",
+        }
+      : {
+          status: 200,
+          body: listPageHtml(
+            galleries.map((g) => ({
+              gid: g.gid,
+              token: g.token,
+              title: `Gallery ${g.gid}`,
+              pages: 10,
+              language: "English",
+              date: "2026-11-15 12:34",
+            })),
+            null
+          ),
+        };
+}
+
+test("a namespaced ban drops only galleries with the tag in that namespace", async () => {
+  resetRequests();
+  setDownloaderSettings({
+    ...getDownloaderSettings(),
+    ehentaiBannedTags: ["female:futanari"],
+  });
+  routeTaggedGalleries([
+    { gid: "3100001", token: "aaaaaaaaaa", tags: ["male:futanari"] },
+    { gid: "3100002", token: "bbbbbbbbbb", tags: ["female:futanari"] },
+    { gid: "3100003", token: "cccccccccc", tags: ["female:glasses"] },
+  ]);
+
+  const results = await ehentaiProvider.search("foo", 25);
+
+  assert.deepEqual(
+    results.map((r) => r.galleryId),
+    ["3100001-aaaaaaaaaa", "3100003-cccccccccc"]
+  );
+});
+
+test("bare bans keep their query text and drop the tag in any namespace", async () => {
+  resetRequests();
+  setDownloaderSettings({
+    ...getDownloaderSettings(),
+    ehentaiBannedTags: ["futanari", "full color"],
+  });
+  routeTaggedGalleries([
+    { gid: "3200001", token: "aaaaaaaaaa", tags: ["male:futanari"] },
+    { gid: "3200002", token: "bbbbbbbbbb", tags: ["female:futanari"] },
+    { gid: "3200003", token: "cccccccccc", tags: ["other:full color"] },
+    { gid: "3200004", token: "dddddddddd", tags: ["female:glasses"] },
+  ]);
+
+  const results = await ehentaiProvider.search("foo", 25);
+
+  const searchPath = listRequests()[0]?.path;
+  assert.ok(searchPath, "a search request must be made");
+  assert.equal(
+    new URL(`https://exhentai.org${searchPath}`).searchParams.get("f_search"),
+    'foo -futanari -"full color" language:english$'
+  );
+  assert.deepEqual(
+    results.map((r) => r.galleryId),
+    ["3200004-dddddddddd"]
   );
 });
 
