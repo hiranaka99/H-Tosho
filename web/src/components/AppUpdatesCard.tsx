@@ -117,7 +117,7 @@ export function AppUpdatesCard() {
   React.useEffect(() => {
     if (!isRestarting) {
       setRestartingTimedOut(false);
-      return;
+      return undefined;
     }
     let cancelled = false;
     let sawDrop = false;

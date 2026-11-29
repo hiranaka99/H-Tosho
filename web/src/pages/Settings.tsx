@@ -431,7 +431,7 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
     if (drafts.dirty) setResult((current) => (current?.ok ? null : current));
   }, [drafts.dirty]);
   React.useEffect(() => {
-    if (!result?.ok) return;
+    if (!result?.ok) return undefined;
     const timer = window.setTimeout(() => setResult(null), 3000);
     return () => window.clearTimeout(timer);
   }, [result]);
@@ -3139,7 +3139,7 @@ export function Settings() {
       );
   }, [legacyTab, setSearchParams]);
   React.useEffect(() => {
-    if (!location.hash) return;
+    if (!location.hash) return undefined;
     const timer = window.setTimeout(() => {
       const section = document.getElementById(
         decodeURIComponent(location.hash.slice(1))

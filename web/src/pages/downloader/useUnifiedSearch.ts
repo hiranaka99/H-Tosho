@@ -138,6 +138,7 @@ function applyEntries(
   return entries;
 }
 
+// oxlint-disable-next-line typescript/consistent-return -- every case of the exhaustive switch returns
 export function reducer(state: UnifiedState, action: Action): UnifiedState {
   switch (action.type) {
     case "draft":

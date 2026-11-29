@@ -744,7 +744,7 @@ export function IdentifyModal({
   // cached rows instead of refetching every library shelf and this series.
   const identifyOutcome = identify.data;
   React.useEffect(() => {
-    if (!identifyOutcome) return;
+    if (!identifyOutcome) return undefined;
     let cancelled = false;
     void (async () => {
       // Reuses the cached (or in-flight) series detail the caller already loads.

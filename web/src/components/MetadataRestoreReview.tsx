@@ -123,11 +123,11 @@ export function MetadataRestoreReview({
     setTaskId(null);
   }, []);
   React.useEffect(() => {
-    if (!preview) return;
+    if (!preview) return undefined;
     const remaining = Date.parse(preview.expiresAt) - Date.now();
     if (remaining <= 0) {
       setNow(Date.now());
-      return;
+      return undefined;
     }
     const timer = window.setTimeout(() => setNow(Date.now()), remaining + 50);
     return () => window.clearTimeout(timer);

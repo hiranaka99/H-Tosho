@@ -49,7 +49,7 @@ async function finishWithScanClock<T>(
     if (done) return result;
     t.mock.timers.tick(5_000);
   }
-  assert.fail("Scan verification did not finish");
+  return assert.fail("Scan verification did not finish");
 }
 
 function makeEditJob(

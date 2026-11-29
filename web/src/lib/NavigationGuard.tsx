@@ -20,7 +20,7 @@ export function NavigationGuard() {
   // A beforeunload listener makes the page ineligible for the back/forward
   // cache, so attach it only while there are unsaved drafts to protect.
   React.useEffect(() => {
-    if (!drafts.dirty) return;
+    if (!drafts.dirty) return undefined;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";

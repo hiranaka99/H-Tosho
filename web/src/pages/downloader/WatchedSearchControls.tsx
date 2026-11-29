@@ -510,7 +510,7 @@ export function WatchedTab({
           >
             <Button
               ref={(button) => {
-                if (!button) return;
+                if (!button) return undefined;
                 editButtons.current.set(w.id, button);
                 return () => {
                   if (editButtons.current.get(w.id) === button)

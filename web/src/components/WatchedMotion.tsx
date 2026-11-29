@@ -21,13 +21,13 @@ export function WatchedReveal({
   const mountedRef = React.useRef(mounted);
   mountedRef.current = mounted;
   React.useLayoutEffect(() => {
-    if (!open && !mountedRef.current) return;
+    if (!open && !mountedRef.current) return undefined;
     setClipping(true);
     const reduced = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
     ).matches;
     if (!open) {
-      if (!lazy) return;
+      if (!lazy) return undefined;
       const timer = window.setTimeout(
         () => setMounted(false),
         reduced ? 0 : 220

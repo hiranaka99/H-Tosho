@@ -241,12 +241,13 @@ export const requireAuth: MiddlewareHandler = async (c, next) => {
     c.req.path === "/api/auth/login"
   ) {
     await next();
-    return;
+    return undefined;
   }
   if (!credentials()) return c.json({ error: "Setup required" }, 403);
   if (!authenticatedUsername(c))
     return c.json({ error: "Authentication required" }, 401);
   await next();
+  return undefined;
 };
 
 /** The authenticated principal for the current request (null when unauthenticated).

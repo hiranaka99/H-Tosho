@@ -22,14 +22,14 @@ export function useMergeProtectionReview(
   React.useEffect(() => {
     if (!enabled) {
       wasEnabled.current = false;
-      return;
+      return undefined;
     }
     if (!wasEnabled.current) {
       wasEnabled.current = true;
       setDebounced({ key: requestKey, value: request });
-      return;
+      return undefined;
     }
-    if (debounced.key === requestKey) return;
+    if (debounced.key === requestKey) return undefined;
     const timer = window.setTimeout(
       () => setDebounced({ key: requestKey, value: request }),
       250

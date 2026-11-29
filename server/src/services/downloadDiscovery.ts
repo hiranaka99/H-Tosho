@@ -28,7 +28,7 @@ export function queueDownloadedMatchDiscovery(
   seriesName?: string
 ): number | undefined {
   const connection = getKavitaConnection();
-  if (!connection.baseUrl || !connection.apiKey) return;
+  if (!connection.baseUrl || !connection.apiKey) return undefined;
   const command: DownloadDiscoveryCommand = {
     path: path.resolve(outputPath),
     connectionKey: currentMatchConnection(),

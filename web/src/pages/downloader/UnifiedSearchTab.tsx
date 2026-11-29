@@ -347,7 +347,7 @@ const UnifiedSearchCard = React.memo(function UnifiedSearchCard({
     }
   }, [draft]);
   React.useEffect(() => {
-    if (formDraft === syncedDraftRef.current) return;
+    if (formDraft === syncedDraftRef.current) return undefined;
     const timer = window.setTimeout(() => {
       syncedDraftRef.current = formDraft;
       onDraftChange(formDraft);

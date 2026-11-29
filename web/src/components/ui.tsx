@@ -542,7 +542,7 @@ export function TabPanel({
       (preference.matches && !tabOrder) ||
       (tabOrder && previous === value)
     )
-      return;
+      return undefined;
     const direction =
       tabOrder && tabOrder.indexOf(value) < tabOrder.indexOf(previous) ? -1 : 1;
     const frames = preference.matches

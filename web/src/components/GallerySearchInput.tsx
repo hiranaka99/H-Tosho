@@ -64,7 +64,7 @@ export function GallerySearchInput({
   const [highlight, setHighlight] = React.useState(-1);
   React.useEffect(() => {
     const input = inputRef.current;
-    if (!input) return;
+    if (!input) return undefined;
     const updateCaret = () =>
       setCaret(input.selectionStart ?? input.value.length);
     input.addEventListener("select", updateCaret);
@@ -92,7 +92,7 @@ export function GallerySearchInput({
       (source === "hitomi" ? !lookup : seed.length < 2 && !lookup.includes(":"))
     ) {
       setLoading(false);
-      return;
+      return undefined;
     }
     let cancelled = false;
     const controller = new AbortController();

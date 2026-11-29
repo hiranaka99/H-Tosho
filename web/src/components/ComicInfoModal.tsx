@@ -254,7 +254,7 @@ export function ComicInfoEditor({
     onStateChange?.({ dirty, pending: save.isPending, file });
   }, [dirty, save.isPending, file, onStateChange]);
   React.useEffect(() => {
-    if (!dirty && !save.isPending) return;
+    if (!dirty && !save.isPending) return undefined;
     const guard = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";

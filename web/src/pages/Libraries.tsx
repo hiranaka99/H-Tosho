@@ -257,7 +257,7 @@ function CardActionMenu({
   const focusLast = React.useRef(false);
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) return undefined;
     const menu = root.current?.querySelector<HTMLElement>('[role="menu"]');
     if (menu) {
       const bounds = menu.getBoundingClientRect();
@@ -480,7 +480,7 @@ function LibraryToolsMenu({
   const trigger = React.useRef<HTMLButtonElement>(null);
   const panelId = React.useId();
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) return undefined;
     const close = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
@@ -768,18 +768,18 @@ function useLibraryMotion(state: string, filterKey: string) {
     const filterChanged = previousFilter.current !== filterKey;
     previousFilter.current = filterKey;
     const container = ref.current;
-    if (!container) return;
+    if (!container) return undefined;
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
     if (filterChanged || preference.matches || document.hidden) {
       previous.current = null;
-      return;
+      return undefined;
     }
     const elements = Array.from(
       container.querySelectorAll<HTMLElement>("[data-library-motion-id]")
     );
     if (elements.length === 0 || elements.length > MOTION_MAX_ITEMS) {
       previous.current = null;
-      return;
+      return undefined;
     }
     const origin = container.getBoundingClientRect();
     const positions = new Map<string, { x: number; y: number }>();
@@ -1320,7 +1320,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
       : null;
   // The shelf only polls while a job runs, so refresh once when it ends to capture the outcome.
   React.useEffect(() => {
-    if (finishedJobId === null) return;
+    if (finishedJobId === null) return undefined;
     let cancelled = false;
     void qc
       .invalidateQueries({
@@ -1516,13 +1516,13 @@ export function Libraries({ review = false }: { review?: boolean }) {
 
   const hasSeries = series.data !== undefined;
   React.useEffect(() => {
-    if (!hasSeries) return;
+    if (!hasSeries) return undefined;
     // Respect Data Saver: the dialogs still load on first open.
     if (
       (navigator as Navigator & { connection?: { saveData?: boolean } })
         .connection?.saveData
     )
-      return;
+      return undefined;
     let idle: number | undefined;
     const timer = window.setTimeout(() => {
       if (typeof window.requestIdleCallback === "function")

@@ -1836,7 +1836,8 @@ export function Jobs() {
 
   // The open stop confirmation reverts on Escape and times out on its own (InlineConfirm).
   React.useEffect(() => {
-    if (!inspector || selectedId === null || clearTarget !== null) return;
+    if (!inspector || selectedId === null || clearTarget !== null)
+      return undefined;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (

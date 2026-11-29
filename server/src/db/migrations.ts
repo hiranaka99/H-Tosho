@@ -375,6 +375,7 @@ const object = (json: string): Record<string, unknown> | undefined => {
   } catch {
     /* Keep malformed historical JSON verbatim. */
   }
+  return undefined;
 };
 
 /** Remove the retired delivery queue without deleting discoveries, Tasks, logs or Discord credentials. */

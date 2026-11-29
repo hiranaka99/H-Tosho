@@ -126,7 +126,7 @@ async function edit(t: TestContext, options: Options = {}) {
     }
     t.mock.timers.tick(5_000);
   }
-  assert.fail("Edit did not reach a terminal job status");
+  return assert.fail("Edit did not reach a terminal job status");
 }
 
 test("cancelling a stale chapter verification stops further scans and records cancelled", async (t) => {
@@ -138,6 +138,7 @@ test("cancelling a stale chapter verification stops further scans and records ca
           { id: 1, number: "4", files: [{ filePath: state.file }] },
         ]);
       }
+      return undefined;
     },
   });
   assert.equal(job.status, "cancelled");
@@ -179,6 +180,7 @@ test("cancellation is checked while Kavita tasks stay running", async (t) => {
         if (state.statusPolls === 2) jobQueue.cancel(state.id);
         return Response.json(true);
       }
+      return undefined;
     },
   });
   assert.equal(job.status, "cancelled");
@@ -196,6 +198,7 @@ test("cancellation is checked during the idle task grace window", async (t) => {
         if (state.statusPolls === 2) jobQueue.cancel(state.id);
         return Response.json(false);
       }
+      return undefined;
     },
   });
   assert.equal(job.status, "cancelled");
@@ -209,6 +212,7 @@ test("unavailable task status cannot swallow a cancellation request", async (t) 
         jobQueue.cancel(state.id);
         return new Response("Unavailable", { status: 401 });
       }
+      return undefined;
     },
   });
   assert.equal(job.status, "cancelled");
@@ -235,6 +239,7 @@ test("cancelling during the verification sleep stops at the next poll without an
           { id: 1, number: "4", files: [{ filePath: state.file }] },
         ]);
       }
+      return undefined;
     },
   });
   assert.equal(job.status, "cancelled");
@@ -255,6 +260,7 @@ test("stale chapter numbers time out as failed without flooding Kavita with scan
           { id: 1, number: "4", files: [{ filePath: state.file }] },
         ]);
       }
+      return undefined;
     },
   });
   assert.equal(job.status, "failed");
@@ -281,6 +287,7 @@ test("scan retries allow the deferred scan to run before requesting another", as
           },
         ]);
       }
+      return undefined;
     },
   });
   assert.equal(job.status, "completed");
@@ -310,6 +317,7 @@ test("a chapter can become indexed while waiting for the deferred scan", async (
           },
         ]);
       }
+      return undefined;
     },
   });
   assert.equal(job.status, "completed");
@@ -322,6 +330,7 @@ test("a failed chapter lookup reports the error without continuing to scan a sta
     respond(url) {
       if (url.includes("/api/Search/chapters-by-series"))
         return new Response("Unavailable", { status: 401 });
+      return undefined;
     },
   });
   assert.equal(job.status, "failed");
@@ -345,6 +354,7 @@ test("a scan that never drains fails at the deadline, including edits without a 
     respond(url) {
       if (url.includes("/api/Server/is-task-running"))
         return Response.json(true);
+      return undefined;
     },
   });
   assert.equal(job.status, "failed");
@@ -379,6 +389,7 @@ for (const correctFirst of [false, true]) {
           ];
           return Response.json(correctFirst ? chapters.toReversed() : chapters);
         }
+        return undefined;
       },
     });
     assert.equal(job.status, "failed");
