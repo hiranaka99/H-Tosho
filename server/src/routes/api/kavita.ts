@@ -50,9 +50,58 @@ const matchMetaCache = new Map<
   { stamp: string; artists: string[]; tags: string[] }
 >();
 
+/**
+ * The connection indicator polls /kavita/status from every open tab, so the last
+ * connection test (errors included) is reused for 30 seconds and concurrent polls
+ * share one in-flight test. Saving a connection drops it, so the indicator shows a
+ * freshly saved connection's real state at once.
+ */
+const KAVITA_STATUS_TTL_MS = 30_000;
+type KavitaStatusTest = { version: string | null; error: string | null };
+let kavitaStatusTest: {
+  result: Promise<KavitaStatusTest>;
+  settledAt: number | null;
+} | null = null;
+
+async function runKavitaStatusTest(
+  baseUrl: string,
+  apiKey: string
+): Promise<KavitaStatusTest> {
+  try {
+    const info = await new KavitaClient(baseUrl, apiKey).testConnection();
+    return { version: info.version, error: null };
+  } catch (e) {
+    return { version: null, error: errMsg(e) };
+  }
+}
+
+function testKavitaStatus(
+  baseUrl: string,
+  apiKey: string
+): Promise<KavitaStatusTest> {
+  const cached = kavitaStatusTest;
+  if (
+    cached &&
+    (cached.settledAt === null ||
+      Date.now() - cached.settledAt < KAVITA_STATUS_TTL_MS)
+  )
+    return cached.result;
+  const entry: NonNullable<typeof kavitaStatusTest> = {
+    settledAt: null,
+    result: runKavitaStatusTest(baseUrl, apiKey),
+  };
+  // A test that outlives a connection change settles into a dropped entry.
+  void entry.result.finally(() => {
+    entry.settledAt = Date.now();
+  });
+  kavitaStatusTest = entry;
+  return entry.result;
+}
+
 onSettingChange("kavita-connection", () => {
   matchMetaCache.clear();
   invalidateSeriesCoverCache();
+  kavitaStatusTest = null;
 });
 
 function etagMatches(header: string | undefined, tag: string): boolean {
@@ -125,29 +174,15 @@ api.get("/kavita/status", async (c) => {
       baseUrl: conn.baseUrl,
       hasApiKey: Boolean(conn.apiKey),
     });
-  try {
-    const info = await new KavitaClient(
-      conn.baseUrl,
-      conn.apiKey
-    ).testConnection();
-    return c.json({
-      configured: true,
-      baseUrl: conn.baseUrl,
-      hasApiKey: true,
-      version: info.version,
-      apiVersion: KAVITA_OPENAPI_VERSION,
-      error: null,
-    });
-  } catch (e) {
-    return c.json({
-      configured: true,
-      baseUrl: conn.baseUrl,
-      hasApiKey: true,
-      version: null,
-      apiVersion: KAVITA_OPENAPI_VERSION,
-      error: errMsg(e),
-    });
-  }
+  const { version, error } = await testKavitaStatus(conn.baseUrl, conn.apiKey);
+  return c.json({
+    configured: true,
+    baseUrl: conn.baseUrl,
+    hasApiKey: true,
+    version,
+    apiVersion: KAVITA_OPENAPI_VERSION,
+    error,
+  });
 });
 
 /** Tests candidate values without persisting them, so a working connection is never replaced by a failed guess. */
