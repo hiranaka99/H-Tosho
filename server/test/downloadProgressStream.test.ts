@@ -1,0 +1,277 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, afterEach, test } from "node:test";
+import type { DownloadTask } from "../src/contracts/downloads.js";
+
+const dataDir = fs.mkdtempSync(
+  path.join(os.tmpdir(), "htosho-download-progress-")
+);
+const outputDir = path.join(dataDir, "output");
+process.env.HTOSHO_DATA_DIR = dataDir;
+
+// Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
+const { initDb } = await import("../src/db/index.js");
+const { DownloadQueue } = await import("../src/downloader/engine.js");
+const { doujinProviders } = await import("../src/downloader/providers.js");
+const originalHitomi = doujinProviders.hitomi;
+const originalFetch = globalThis.fetch;
+
+initDb();
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+after(() => {
+  doujinProviders.hitomi = originalHitomi;
+});
+
+type Queue = InstanceType<typeof DownloadQueue>;
+type Frame = { at: number; task: DownloadTask };
+
+const CHUNK = Buffer.alloc(100, 1);
+/** The progress broadcast interval the browser folds at. */
+const PROGRESS_INTERVAL_MS = 200;
+/** Slack for millisecond clock rounding between the queue's clock and ours. */
+const CLOCK_SLACK_MS = 10;
+
+function newQueue(): Queue {
+  return new DownloadQueue(() => ({
+    downloadDirectory: outputDir,
+    format: "folder",
+    maxConcurrentDownloads: 1,
+    maxImageConcurrency: 1,
+    requestDelayMs: 0,
+    autoSyncKavita: false,
+    nhentaiApiKey: "",
+    nhentaiBannedTags: [],
+  }));
+}
+
+function stubSinglePageGallery(): void {
+  doujinProviders.hitomi = {
+    ...originalHitomi,
+    async getGallery(idOrUrl) {
+      return {
+        source: "hitomi",
+        galleryId: idOrUrl,
+        title: `Progress ${idOrUrl}`,
+        tags: [],
+        artists: [],
+        pages: ["https://example.test/page.jpg"],
+      };
+    },
+  };
+}
+
+/**
+ * Serve the page as a body whose chunks are produced by `script`, which
+ * receives a `push` for one chunk and an `end`. Stops when the download aborts.
+ */
+function stubStreamingPage(
+  script: (io: {
+    push: () => void;
+    end: () => void;
+    aborted: () => boolean;
+  }) => Promise<void>
+): void {
+  globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+    const signal = init?.signal ?? undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        let done = false;
+        const aborted = () => done || Boolean(signal?.aborted);
+        signal?.addEventListener("abort", () => {
+          if (done) return;
+          done = true;
+          controller.error(signal.reason);
+        });
+        void script({
+          push: () => {
+            if (!aborted()) controller.enqueue(new Uint8Array(CHUNK));
+          },
+          end: () => {
+            if (aborted()) return;
+            done = true;
+            controller.close();
+          },
+          aborted,
+        });
+      },
+    });
+    return new Response(body, { headers: { "content-type": "image/jpeg" } });
+  }) as typeof fetch;
+}
+
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function record(
+  queue: Queue,
+  id: () => number | null
+): {
+  frames: Frame[];
+  stop: () => void;
+} {
+  const frames: Frame[] = [];
+  const stop = queue.subscribe((task) => {
+    if (task.id === id()) frames.push({ at: Date.now(), task });
+  });
+  return { frames, stop };
+}
+
+function waitFor(
+  queue: Queue,
+  predicate: (task: DownloadTask) => boolean
+): Promise<DownloadTask> {
+  return new Promise((resolve) => {
+    const stop = queue.subscribe((task) => {
+      if (predicate(task)) {
+        stop();
+        resolve(task);
+      }
+    });
+  });
+}
+
+/** Two frames differ only in progress counters (bytes, pages, speed, label). */
+function progressOnly(previous: DownloadTask, next: DownloadTask): boolean {
+  return (
+    previous.status === next.status &&
+    previous.phase === next.phase &&
+    previous.errorCode === next.errorCode &&
+    previous.errorMessage === next.errorMessage &&
+    JSON.stringify(previous.state) === JSON.stringify(next.state)
+  );
+}
+
+test("progress-only updates for a task arrive no more often than every 200 ms", async () => {
+  stubSinglePageGallery();
+  // ~1.2 s of steady chunks every 20 ms: far more often than the interval.
+  stubStreamingPage(async ({ push, end, aborted }) => {
+    for (let i = 0; i < 60 && !aborted(); i++) {
+      push();
+      await delay(20);
+    }
+    end();
+  });
+  const queue = newQueue();
+  let id: number | null = null;
+  const { frames, stop } = record(queue, () => id);
+  try {
+    const completed = waitFor(
+      queue,
+      (t) => t.id === id && t.status === "completed"
+    );
+    id = queue.enqueue("hitomi", "steady", null, "folder");
+    await completed;
+
+    const gaps: number[] = [];
+    for (let i = 1; i < frames.length; i++) {
+      if (progressOnly(frames[i - 1].task, frames[i].task))
+        gaps.push(frames[i].at - frames[i - 1].at);
+    }
+    // A 1.2 s stream at 200 ms must still show several progress steps.
+    assert.ok(
+      gaps.length >= 3,
+      `expected progress frames, got ${gaps.join(", ")}`
+    );
+    for (const gap of gaps)
+      assert.ok(
+        gap >= PROGRESS_INTERVAL_MS - CLOCK_SLACK_MS,
+        `progress frames ${gap} ms apart (all gaps: ${gaps.join(", ")})`
+      );
+    // The page's last bytes are not lost to the throttle: the packing phase
+    // change carries them at once.
+    const packing = frames.find((f) => f.task.phase === "packing")!.task;
+    assert.equal(packing.bytesCurrent, 60 * CHUNK.length);
+  } finally {
+    stop();
+    await queue.shutdown();
+  }
+});
+
+/**
+ * One chunk after the first progress interval, then four more at once, then a
+ * stall until the download is stopped. The four arrive inside a throttle
+ * interval, so they are the latest progress that must not be lost.
+ */
+function stubBurstThenStall(stallMs: number): void {
+  stubStreamingPage(async ({ push, end, aborted }) => {
+    await delay(PROGRESS_INTERVAL_MS + 50);
+    push();
+    await delay(20);
+    for (let i = 0; i < 4; i++) push();
+    for (let waited = 0; waited < stallMs && !aborted(); waited += 20)
+      await delay(20);
+    push();
+    end();
+  });
+}
+
+const BURST_BYTES = 5 * CHUNK.length;
+
+test("the latest progress arrives even when the transfer goes quiet", async () => {
+  stubSinglePageGallery();
+  stubBurstThenStall(1000);
+  const queue = newQueue();
+  let id: number | null = null;
+  const { frames, stop } = record(queue, () => id);
+  try {
+    const completed = waitFor(
+      queue,
+      (t) => t.id === id && t.status === "completed"
+    );
+    const firstBytes = waitFor(queue, (t) => t.id === id && t.bytesCurrent > 0);
+    id = queue.enqueue("hitomi", "burst", null, "folder");
+    const first = await firstBytes;
+    assert.ok(first.bytesCurrent < BURST_BYTES, "burst arrived as one frame");
+    // Well inside the stall: the burst's last chunk must already be shown.
+    await delay(600);
+    const shown = frames[frames.length - 1].task;
+    assert.equal(shown.status, "downloading");
+    assert.equal(shown.bytesCurrent, BURST_BYTES);
+    await completed;
+  } finally {
+    stop();
+    await queue.shutdown();
+  }
+});
+
+test("a state change arrives immediately and carries the latest progress", async () => {
+  stubSinglePageGallery();
+  stubBurstThenStall(10_000);
+  const queue = newQueue();
+  let id: number | null = null;
+  const { frames, stop } = record(queue, () => id);
+  try {
+    const firstBytes = waitFor(queue, (t) => t.id === id && t.bytesCurrent > 0);
+    id = queue.enqueue("hitomi", "pause", null, "folder");
+    await firstBytes;
+    // Pause inside the throttle interval that is holding the burst back.
+    // Timers fire in deadline order, so this runs before the held progress.
+    await delay(PROGRESS_INTERVAL_MS - 60);
+    const lastShown = frames[frames.length - 1].task;
+    assert.ok(
+      lastShown.bytesCurrent < BURST_BYTES,
+      "the burst was not held back by the throttle"
+    );
+    const pausedFrame = waitFor(
+      queue,
+      (t) => t.id === id && t.status === "paused"
+    );
+    const pausedAt = Date.now();
+    assert.equal(queue.pause(id!), true);
+    const paused = await pausedFrame;
+    const arrival = frames.find((f) => f.task === paused)!.at;
+
+    assert.ok(
+      arrival - pausedAt < 50,
+      `paused frame took ${arrival - pausedAt} ms`
+    );
+    assert.equal(paused.bytesCurrent, BURST_BYTES);
+  } finally {
+    stop();
+    if (id !== null) queue.cancel(id);
+    await queue.shutdown();
+  }
+});

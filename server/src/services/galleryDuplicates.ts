@@ -1005,14 +1005,7 @@ function pruneStoredIdentities(
       .all()
       .map(identityKey)
   );
-  for (const row of db
-    .select({
-      source: schema.ownedGalleries.source,
-      galleryId: schema.ownedGalleries.galleryId,
-    })
-    .from(schema.ownedGalleries)
-    .all())
-    referenced.add(identityKey(row));
+  for (const key of ownedGalleryKeys()) referenced.add(key);
   const now = Date.now();
   for (const [key, at] of recentlyRecorded) {
     if (now - at <= RECENT_IDENTITY_MS) break;
@@ -1098,71 +1091,120 @@ export async function lookupLibraryMatches(items: GalleryIdentity[]) {
   return findDuplicateReports(items, [], true);
 }
 
-/** Older galleries' tag profiles, reused across checks while their row is unchanged. */
-interface TagProfile {
+/* ---------------------------------------------------------------------------
+ * Ownership and tag profiles, held in memory.
+ *
+ * Both tables have one writer, recordGalleryTags in the recommendations
+ * module, which calls noteGalleryTagsRecorded after its writes commit. Rows
+ * written any other way (legacy-database migration, tests) are only seen
+ * after the database is reopened: a new handle drops both copies, and the next
+ * check loads them again. Profiles keep the table's row order, which is the
+ * order a fresh read reports them in.
+ * ------------------------------------------------------------------------- */
+interface TagRow {
+  source: string;
+  galleryId: string;
   title: string | null;
   artistsJson: string;
   language: string | null;
-  identity: GalleryIdentity | null;
 }
-let tagProfiles = new Map<string, TagProfile>();
-function tagIdentities(): { key: string; identity: GalleryIdentity }[] {
-  const next = new Map<string, TagProfile>();
-  const out: { key: string; identity: GalleryIdentity }[] = [];
-  for (const row of getDb()
-    .select({
-      source: schema.galleryTags.source,
-      galleryId: schema.galleryTags.galleryId,
-      title: schema.galleryTags.title,
-      artistsJson: schema.galleryTags.artistsJson,
-      language: schema.galleryTags.language,
-    })
-    .from(schema.galleryTags)
-    .all()) {
-    const key = identityKey(row);
-    let profile = tagProfiles.get(key);
-    if (
-      !profile ||
-      profile.title !== row.title ||
-      profile.artistsJson !== row.artistsJson ||
-      profile.language !== row.language
-    ) {
-      let identity: GalleryIdentity | null = {
-        source: row.source,
-        galleryId: row.galleryId,
-        title: row.title ?? "",
-        artists: [],
-        language: row.language,
-      };
-      try {
-        const parsedArtists: unknown = JSON.parse(row.artistsJson);
-        if (Array.isArray(parsedArtists)) {
-          const artists = parsedArtists as unknown[];
-          if (
-            artists.every(
-              (artist): artist is string => typeof artist === "string"
-            )
-          )
-            identity.artists = artists;
-          else identity = null;
-        } else {
-          identity = null;
-        }
-      } catch {
-        identity = null;
-      }
-      profile = {
-        title: row.title,
-        artistsJson: row.artistsJson,
-        language: row.language,
-        identity,
-      };
-    }
-    next.set(key, profile);
-    if (profile.identity) out.push({ key, identity: profile.identity });
+let heldFor: ReturnType<typeof getDb> | null = null;
+let ownedKeys: Set<string> | null = null;
+let tagProfiles: Map<string, GalleryIdentity | null> | null = null;
+
+/** Drop the held copies when the database handle changed since they were loaded. */
+function heldDb(): ReturnType<typeof getDb> {
+  const db = getDb();
+  if (db !== heldFor) {
+    heldFor = db;
+    ownedKeys = null;
+    tagProfiles = null;
   }
-  tagProfiles = next;
+  return db;
+}
+function ownedGalleryKeys(): Set<string> {
+  const db = heldDb();
+  ownedKeys ??= new Set(
+    db
+      .select({
+        source: schema.ownedGalleries.source,
+        galleryId: schema.ownedGalleries.galleryId,
+      })
+      .from(schema.ownedGalleries)
+      .all()
+      .map(identityKey)
+  );
+  return ownedKeys;
+}
+const TAG_ROW = {
+  source: schema.galleryTags.source,
+  galleryId: schema.galleryTags.galleryId,
+  title: schema.galleryTags.title,
+  artistsJson: schema.galleryTags.artistsJson,
+  language: schema.galleryTags.language,
+};
+/** A row's comparable identity, or null when its artists are unreadable. */
+function tagProfile(row: TagRow): GalleryIdentity | null {
+  try {
+    const artists: unknown = JSON.parse(row.artistsJson);
+    if (
+      !Array.isArray(artists) ||
+      !artists.every((artist): artist is string => typeof artist === "string")
+    )
+      return null;
+    return {
+      source: row.source,
+      galleryId: row.galleryId,
+      title: row.title ?? "",
+      artists,
+      language: row.language,
+    };
+  } catch {
+    return null;
+  }
+}
+function galleryTagProfiles(): Map<string, GalleryIdentity | null> {
+  const db = heldDb();
+  if (!tagProfiles) {
+    tagProfiles = new Map();
+    for (const row of db.select(TAG_ROW).from(schema.galleryTags).all())
+      tagProfiles.set(identityKey(row), tagProfile(row));
+  }
+  return tagProfiles;
+}
+function tagIdentities(): { key: string; identity: GalleryIdentity }[] {
+  const out: { key: string; identity: GalleryIdentity }[] = [];
+  for (const [key, identity] of galleryTagProfiles())
+    if (identity) out.push({ key, identity });
   return out;
+}
+
+/**
+ * A gallery's tag row and ownership were written (and committed): update the
+ * held copies so the next check matches a fresh read. Copies not loaded yet
+ * are left alone; their first use reads the table.
+ */
+export function noteGalleryTagsRecorded(
+  source: string,
+  galleryId: string,
+  { owned }: { owned: boolean }
+): void {
+  const db = heldDb();
+  const key = identityKey({ source, galleryId });
+  if (owned) ownedKeys?.add(key);
+  if (!tagProfiles) return;
+  const row = db
+    .select(TAG_ROW)
+    .from(schema.galleryTags)
+    .where(
+      and(
+        eq(schema.galleryTags.source, source),
+        eq(schema.galleryTags.galleryId, galleryId)
+      )
+    )
+    .get();
+  // An upsert keeps an existing row's position; a new row is appended.
+  if (row) tagProfiles.set(key, tagProfile(row));
 }
 
 interface TaskRef {
@@ -1188,13 +1230,15 @@ export interface DuplicateChecker {
 export function createDuplicateChecker(
   excludedPaths: string[] = []
 ): DuplicateChecker {
-  return buildChecker(excludedPaths, false, []);
+  // The checker outlives this call: it keeps its own copy of ownership.
+  return buildChecker(excludedPaths, false, [], new Set(ownedGalleryKeys()));
 }
 
 function buildChecker(
   excludedPaths: string[],
   includeOwned: boolean,
-  ownedIncoming: GalleryIdentity[]
+  ownedIncoming: GalleryIdentity[],
+  owned: ReadonlySet<string>
 ): DuplicateChecker {
   const db = getDb();
   const tasksByGallery = new Map<string, TaskRef>(
@@ -1210,16 +1254,6 @@ function buildChecker(
       .where(inArray(schema.downloadQueue.status, ACTIVE_TASK_STATUSES))
       .all()
       .map((task) => [identityKey(task), task])
-  );
-  const owned = new Set(
-    db
-      .select({
-        source: schema.ownedGalleries.source,
-        galleryId: schema.ownedGalleries.galleryId,
-      })
-      .from(schema.ownedGalleries)
-      .all()
-      .map(identityKey)
   );
   const excluded = new Set(excludedPaths.map((file) => path.resolve(file)));
   const index = getStoredIndex();
@@ -1404,7 +1438,12 @@ export function findDuplicateReports(
   excludedPaths: string[] = [],
   includeOwned = false
 ): { reports: DuplicateReport[]; warnings: string[] } {
-  return buildChecker(excludedPaths, includeOwned, incoming).check(incoming);
+  return buildChecker(
+    excludedPaths,
+    includeOwned,
+    incoming,
+    ownedGalleryKeys()
+  ).check(incoming);
 }
 
 export interface KnownLibraryDuplicateState {
@@ -1418,16 +1457,7 @@ export function createKnownLibraryDuplicateState(): KnownLibraryDuplicateState |
   const index = getStoredIndex();
   if (!index.entries.size) return null;
   const db = getDb();
-  const owned = new Set(
-    db
-      .select({
-        source: schema.ownedGalleries.source,
-        galleryId: schema.ownedGalleries.galleryId,
-      })
-      .from(schema.ownedGalleries)
-      .all()
-      .map(identityKey)
-  );
+  const owned = new Set(ownedGalleryKeys());
   const tasks = new Set(
     db
       .select({

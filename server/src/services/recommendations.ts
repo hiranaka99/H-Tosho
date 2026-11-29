@@ -22,6 +22,7 @@ import {
   RECOMMENDING_DOUJIN_SOURCES,
 } from "../contracts/doujinProviders/index.js";
 import { mapLimit } from "../lib/http.js";
+import { noteGalleryTagsRecorded } from "./galleryDuplicates.js";
 import {
   getDownloaderSettings,
   onSettingChange,
@@ -223,6 +224,7 @@ function persistGalleryTags(
   const groups = (gallery.groups ?? [])
     .map((g) => String(g ?? "").trim())
     .filter(Boolean);
+  let tagged = false;
   try {
     getDb()
       .insert(schema.galleryTags)
@@ -252,13 +254,17 @@ function persistGalleryTags(
         },
       })
       .run();
+    tagged = true;
     getDb()
       .insert(schema.ownedGalleries)
       .values({ source, galleryId: gallery.galleryId })
       .onConflictDoNothing()
       .run();
+    noteGalleryTagsRecorded(source, gallery.galleryId, { owned: true });
     if (invalidate) invalidateTasteInputs();
   } catch (err) {
+    if (tagged)
+      noteGalleryTagsRecorded(source, gallery.galleryId, { owned: false });
     console.warn("[h-tosho] failed to record gallery tags:", err);
   }
 }

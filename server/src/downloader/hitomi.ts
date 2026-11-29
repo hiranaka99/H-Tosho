@@ -1246,6 +1246,11 @@ async function resolveHitomiTagInfo(
 const HITOMI_HYDRATE_CONCURRENCY = 12;
 const galleryInfoInflight = new Map<string, Promise<HitomiGalleryInfo>>();
 
+/**
+ * Fetch a gallery's details, sharing a request already in flight. Every caller
+ * gets fresh details: the search-detail cache below is only read by searches.
+ * A successful fetch refreshes that cache; a failed one leaves it untouched.
+ */
 async function loadGalleryInfo(
   id: number | string,
   signal?: AbortSignal
@@ -1255,6 +1260,10 @@ async function loadGalleryInfo(
   if (!pending) {
     pending = fetchText(`${API_BASE}/galleries/${key}.js`)
       .then(parseGalleryInfo)
+      .then((info) => {
+        rememberSearchDetail(key, info);
+        return info;
+      })
       .finally(() => {
         if (galleryInfoInflight.get(key) === pending)
           galleryInfoInflight.delete(key);
@@ -1262,6 +1271,140 @@ async function loadGalleryInfo(
     galleryInfoInflight.set(key, pending);
   }
   return raceAbort(pending, signal);
+}
+
+// ---------------------------------------------------------------------------
+// Search-detail cache
+// ---------------------------------------------------------------------------
+// Searches, search pages, Following checks, recommendations and All sources
+// lanes re-rank the same galleries constantly, so the details a search result
+// needs are remembered per gallery id. Entries hold no settings-dependent state
+// (bans and excluded types are applied when results are built) and no cover
+// URL: the cover's file identity is kept and routed through the current gg.js
+// table at build time, so rotating routing never yields a stale cover.
+
+const SEARCH_DETAIL_TTL_MS = 6 * 60 * 60_000;
+const SEARCH_DETAIL_MAX = 5_000;
+
+interface HitomiSearchDetail {
+  title: string;
+  /** Normalized gallery type (lowercase letters only), e.g. "artistcg". */
+  type: string;
+  language?: string;
+  artists: string[];
+  groups: string[];
+  parodies: string[];
+  characters: string[];
+  tags: string[];
+  tagNamespaces: (string | undefined)[];
+  pageCount?: number;
+  uploadedAt?: string;
+  url: string;
+  cover?: { hash: string; ext: "webp" | "avif" };
+}
+
+/** Least recently used first (Map insertion order, bumped on every hit). */
+const searchDetailCache = new Map<
+  string,
+  { at: number; detail: HitomiSearchDetail }
+>();
+
+function normalizeGalleryType(type: string): string {
+  return type.toLowerCase().replace(/[^a-z]/g, "");
+}
+
+function searchDetailFrom(
+  id: string,
+  info: HitomiGalleryInfo
+): HitomiSearchDetail {
+  const files: HitomiFile[] = info.files ?? [];
+  const tags: string[] = [];
+  const tagNamespaces: (string | undefined)[] = [];
+  for (const t of info.tags ?? []) {
+    if (tags.length >= 24) break;
+    const name = tagValue(t);
+    if (!name) continue;
+    tags.push(name);
+    tagNamespaces.push(tagNamespace(t));
+  }
+  const names = (list: (HitomiTagEntry | string)[] | undefined) =>
+    (list ?? []).map(tagValue).filter(Boolean).slice(0, 8);
+  const first = files[0];
+  const coverExt = first?.haswebp ? "webp" : first?.hasavif ? "avif" : null;
+  return {
+    title: stripTags(info.title ?? "") || `Gallery ${id}`,
+    type: typeof info.type === "string" ? normalizeGalleryType(info.type) : "",
+    language:
+      typeof info.language === "string" && info.language
+        ? info.language
+        : undefined,
+    artists: names(info.artists),
+    groups: names(info.groups),
+    parodies: names(info.parodys ?? info.parody),
+    characters: names(info.characters),
+    tags,
+    tagNamespaces,
+    pageCount: files.length || undefined,
+    uploadedAt: toIsoDate(info.date),
+    url: galleryUrlFor(info, id),
+    ...(first?.hash && coverExt
+      ? { cover: { hash: first.hash, ext: coverExt } }
+      : {}),
+  };
+}
+
+function rememberSearchDetail(id: string, info: HitomiGalleryInfo): void {
+  searchDetailCache.delete(id);
+  searchDetailCache.set(id, {
+    at: Date.now(),
+    detail: searchDetailFrom(id, info),
+  });
+  while (searchDetailCache.size > SEARCH_DETAIL_MAX)
+    searchDetailCache.delete(searchDetailCache.keys().next().value!);
+}
+
+/** A gallery's search details, from memory when seen within the TTL. */
+async function loadSearchDetail(
+  id: number,
+  signal?: AbortSignal
+): Promise<HitomiSearchDetail> {
+  const key = String(id);
+  const cached = searchDetailCache.get(key);
+  if (cached) {
+    searchDetailCache.delete(key);
+    if (Date.now() - cached.at < SEARCH_DETAIL_TTL_MS) {
+      searchDetailCache.set(key, cached);
+      return cached.detail;
+    }
+  }
+  const info = await loadGalleryInfo(id, signal);
+  return searchDetailCache.get(key)?.detail ?? searchDetailFrom(key, info);
+}
+
+function searchResultFrom(
+  id: number,
+  detail: HitomiSearchDetail,
+  gg: GG
+): DoujinSearchResult {
+  return {
+    source: "hitomi",
+    galleryId: String(id),
+    title: detail.title,
+    coverUrl: detail.cover
+      ? imageUrl(gg, detail.cover.hash, detail.cover.ext)
+      : undefined,
+    language: detail.language,
+    tags: [...detail.tags],
+    ...(detail.tagNamespaces.some((ns) => ns !== undefined)
+      ? { tagNamespaces: [...detail.tagNamespaces] }
+      : {}),
+    artists: [...detail.artists],
+    ...(detail.parodies.length ? { parodies: [...detail.parodies] } : {}),
+    ...(detail.groups.length ? { groups: [...detail.groups] } : {}),
+    pageCount: detail.pageCount,
+    url: detail.url,
+    uploadedAt: detail.uploadedAt,
+  };
 }
 
 async function hydrateSearchIds(
@@ -1281,7 +1424,7 @@ async function hydrateSearchIds(
   const scanLimit = Math.min(ids.length - start, target * 4);
   const excludedTypes = new Set(Object.keys(EXCLUDED_GALLERY_TYPES));
   for (const type of opts?.excludeTypes ?? [])
-    excludedTypes.add(type.toLowerCase().replace(/[^a-z]/g, ""));
+    excludedTypes.add(normalizeGalleryType(type));
   const out: DoujinSearchResult[] = [];
   let ggPromise: ReturnType<typeof loadGG> | null = null;
   const getGG = () => (ggPromise ??= loadGG());
@@ -1296,54 +1439,9 @@ async function hydrateSearchIds(
     await mapLimit(batch, HITOMI_HYDRATE_CONCURRENCY, async (id) => {
       if (signal?.aborted) return;
       try {
-        const info = await loadGalleryInfo(id, signal);
-        const type =
-          typeof info.type === "string"
-            ? info.type.toLowerCase().replace(/[^a-z]/g, "")
-            : "";
-        if (excludedTypes.has(type)) return;
-        const gg = await getGG();
-        const files: HitomiFile[] = info.files ?? [];
-        const tags: string[] = [];
-        const tagNamespaces: (string | undefined)[] = [];
-        for (const t of info.tags ?? []) {
-          if (tags.length >= 24) break;
-          const name = tagValue(t);
-          if (!name) continue;
-          tags.push(name);
-          tagNamespaces.push(tagNamespace(t));
-        }
-        const parodies = (info.parodys ?? info.parody ?? [])
-          .map(tagValue)
-          .filter(Boolean)
-          .slice(0, 8);
-        const groups = (info.groups ?? [])
-          .map(tagValue)
-          .filter(Boolean)
-          .slice(0, 8);
-        out.push({
-          source: "hitomi",
-          galleryId: String(id),
-          title: stripTags(info.title ?? "") || `Gallery ${id}`,
-          coverUrl: coverUrlFor(gg, files),
-          language:
-            typeof info.language === "string" && info.language
-              ? info.language
-              : undefined,
-          tags,
-          ...(tagNamespaces.some((ns) => ns !== undefined)
-            ? { tagNamespaces }
-            : {}),
-          artists: (info.artists ?? [])
-            .map(tagValue)
-            .filter(Boolean)
-            .slice(0, 8),
-          ...(parodies.length ? { parodies } : {}),
-          ...(groups.length ? { groups } : {}),
-          pageCount: files.length || undefined,
-          url: galleryUrlFor(info, String(id)),
-          uploadedAt: toIsoDate(info.date),
-        });
+        const detail = await loadSearchDetail(id, signal);
+        if (excludedTypes.has(detail.type)) return;
+        out.push(searchResultFrom(id, detail, await getGG()));
       } catch (error) {
         if (signal?.aborted) throw error;
         /* Preserve partial results when an individual metadata lookup fails. */

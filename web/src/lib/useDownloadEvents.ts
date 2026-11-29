@@ -8,8 +8,8 @@ import {
 } from "./downloadEventBuffer";
 import { newerDownload } from "./downloadPoll";
 
-/** Progress-only ticks (the server sends one per task every ~80ms) are folded
- * into the cache at most this often. */
+/** Progress-only ticks (the server sends one per task at most every 200ms) are
+ * folded into the cache at most this often. */
 const PROGRESS_FLUSH_MS = 200;
 /** Give the stream this long to deliver its snapshot before polling instead. */
 const CONNECT_TIMEOUT_MS = 4000;
