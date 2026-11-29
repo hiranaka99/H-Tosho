@@ -199,7 +199,7 @@ export class KavitaClient {
   }
 
   private async deleteJson(path: string, action: string): Promise<void> {
-    const res = await fetchJsonRetry<unknown>(
+    const res = await fetchJsonRetry(
       this.url(path),
       { method: "DELETE", headers: this.headers },
       15_000,
@@ -1079,6 +1079,7 @@ export class KavitaClient {
       );
     } catch (error) {
       if (writeFailed)
+        // oxlint-disable-next-line eslint/preserve-caught-error -- the failed write is the root cause; the read error is in the message
         throw new Error(
           `Metadata restore outcome is unverified: ${String(writeFailure)}; ${String(error)}`,
           { cause: writeFailure }
@@ -1124,6 +1125,7 @@ export class KavitaClient {
         assertCollateral(observed, relocked, false);
       } catch (error) {
         if (lockFailed)
+          // oxlint-disable-next-line eslint/preserve-caught-error -- the failed relock is the root cause; the read error is in the message
           throw new Error(
             `Metadata restore native-lock outcome is unverified: ${String(lockFailure)}; ${String(error)}`,
             { cause: lockFailure }
@@ -1467,7 +1469,7 @@ export class KavitaClient {
    * (some provider CDNs require a Referer header Kavita cannot send).
    */
   async fetchCoverViaServer(url: string): Promise<Buffer> {
-    const staged = await this.postJson<unknown>(
+    const staged = await this.postJson(
       "/Upload/upload-by-url",
       { url },
       "Stage cover upload from URL"

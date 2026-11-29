@@ -2472,7 +2472,8 @@ function EhentaiAccountCard() {
         if (error instanceof ApiError && error.status === 409) {
           setConflict(true);
           throw new Error(
-            "The account changed since you started editing. Your draft is kept. Reload the saved account and try again."
+            "The account changed since you started editing. Your draft is kept. Reload the saved account and try again.",
+            { cause: error }
           );
         }
         throw error;

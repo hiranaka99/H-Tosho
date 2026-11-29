@@ -360,7 +360,8 @@ export async function rescanAndVerifyMerge(
   } catch (error) {
     if (error instanceof JobCancelled) throw error;
     throw new Error(
-      `Archives were merged, but Kavita could not verify their target identity. Retry the merge: ${error instanceof Error ? error.message : String(error)}`
+      `Archives were merged, but Kavita could not verify their target identity. Retry the merge: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error }
     );
   }
 }
