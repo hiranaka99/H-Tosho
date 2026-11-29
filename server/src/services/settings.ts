@@ -7,6 +7,14 @@ import path from "node:path";
 import type { LibraryPathMapping } from "../lib/cbz.js";
 import { createHash } from "node:crypto";
 import type { NotificationSettings } from "../contracts/notifications.js";
+import {
+  hasFields,
+  isRecord,
+  isStringArray,
+  parseJson,
+  parseJsonRecord,
+  readField,
+} from "../contracts/guards.js";
 
 export interface KavitaConnection {
   baseUrl: string;
@@ -25,58 +33,89 @@ export interface LibraryOverride {
   autoMatch: boolean;
 }
 
-/** JSON.parse that returns null on malformed input instead of throwing. */
-function safeParseJson<T>(text: string): T | null {
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    return null;
-  }
+/** The stored Kavita connection; a malformed record reads as not configured. */
+function parseKavitaConnection(json: string): KavitaConnection {
+  const stored = parseJson(json);
+  return hasFields(stored, { baseUrl: "string", apiKey: "string" })
+    ? { baseUrl: stored.baseUrl, apiKey: stored.apiKey }
+    : { baseUrl: "", apiKey: "" };
 }
 
-/**
- * Write-invalidated read-through cache for the settings getters. Only
+/** Stored credentials: the string fields of a stored object. */
+function parseCredentials(json: string): ProviderCredentials {
+  const stored = parseJsonRecord(json) ?? {};
+  return Object.fromEntries(
+    Object.entries(stored).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string"
+    )
+  );
+}
+
+/*
+ * Write-invalidated read-through caches for the settings getters. Only
  * tables/keys this module exclusively writes are cached (grep-verified):
  * foreign key_value_store keys ('app-auth' in auth.ts, the recommendation
  * rows in recommendations.ts) stay uncached, and executor.ts deletes
  * library_overrides through clearLibraryOverrides below, so no writer
  * bypasses the invalidation.
- */
-const settingsCache = new Map<string, unknown>();
-
-/**
+ *
  * Read-through: load on a miss, clone on a hit so a caller can never mutate
  * the cached value (every getter used to return a fresh parse per call).
  */
-function cachedSetting<T>(key: string, clone: (v: T) => T, load: () => T): T {
-  const hit = settingsCache.get(key);
-  if (hit !== undefined) return clone(hit as T);
-  const value = load();
-  settingsCache.set(key, value);
-  return clone(value);
+function settingCache<T>(clone: (v: T) => T, load: () => T) {
+  let cached: { value: T } | undefined;
+  return {
+    get(): T {
+      cached ??= { value: load() };
+      return clone(cached.value);
+    },
+    clear(): void {
+      cached = undefined;
+    },
+  };
 }
+
+/** `settingCache` for a setting stored once per key, such as per library. */
+function keyedSettingCache<K, T>(clone: (v: T) => T, load: (key: K) => T) {
+  const cached = new Map<K, { value: T }>();
+  return {
+    get(key: K): T {
+      let entry = cached.get(key);
+      if (!entry) {
+        entry = { value: load(key) };
+        cached.set(key, entry);
+      }
+      return clone(entry.value);
+    },
+    clear(key?: K): void {
+      if (key === undefined) cached.clear();
+      else cached.delete(key);
+    },
+  };
+}
+const providerPrioritiesSetting = settingCache<string[]>(
+  (v) => [...v],
+  () => {
+    const db = getDb();
+    const rows = db.select().from(schema.providerPriorities).all();
+    if (rows.length === 0) return allProviderIds();
+    const map = new Map(rows.map((r) => [r.providerId, r.position]));
+    const known = allProviderIds()
+      .filter((id) => map.has(id))
+      .toSorted((a, b) => (map.get(a) ?? 0) - (map.get(b) ?? 0));
+    // Providers added to the registry after priorities were last saved have no
+    // stored position; append them in canonical order so they are still tried
+    // (at the end) instead of being silently excluded from matching.
+    for (const id of allProviderIds()) {
+      if (!map.has(id)) known.push(id);
+    }
+    return known;
+  }
+);
+
 /** Ordered global provider priorities. */
 export function getProviderPriorities(): string[] {
-  return cachedSetting(
-    "provider-priorities",
-    (v) => [...v],
-    () => {
-      const db = getDb();
-      const rows = db.select().from(schema.providerPriorities).all();
-      if (rows.length === 0) return allProviderIds();
-      const map = new Map(rows.map((r) => [r.providerId, r.position]));
-      const known = allProviderIds()
-        .filter((id) => map.has(id))
-        .toSorted((a, b) => (map.get(a) ?? 0) - (map.get(b) ?? 0));
-      // Providers added to the registry after priorities were last saved have no
-      // stored position; append them in canonical order so they are still tried
-      // (at the end) instead of being silently excluded from matching.
-      for (const id of allProviderIds()) {
-        if (!map.has(id)) known.push(id);
-      }
-      return known;
-    }
-  );
+  return providerPrioritiesSetting.get();
 }
 
 export function setProviderPriorities(orderedIds: string[]): void {
@@ -88,24 +127,25 @@ export function setProviderPriorities(orderedIds: string[]): void {
         .values({ providerId: id, position: i })
         .run();
   });
-  settingsCache.delete("provider-priorities");
+  providerPrioritiesSetting.clear();
 }
 
+const kavitaConnectionSetting = settingCache<KavitaConnection>(
+  (v) => ({ ...v }),
+  () => {
+    const db = getDb();
+    const row = db
+      .select()
+      .from(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, "kavita"))
+      .get();
+    if (!row) return { baseUrl: "", apiKey: "" };
+    return parseKavitaConnection(row.valueJson);
+  }
+);
+
 export function getKavitaConnection(): KavitaConnection {
-  return cachedSetting(
-    "kavita-connection",
-    (v) => ({ ...v }),
-    () => {
-      const db = getDb();
-      const row = db
-        .select()
-        .from(schema.keyValueStore)
-        .where(eq(schema.keyValueStore.key, "kavita"))
-        .get();
-      if (!row) return { baseUrl: "", apiKey: "" };
-      return JSON.parse(row.valueJson) as KavitaConnection;
-    }
-  );
+  return kavitaConnectionSetting.get();
 }
 
 export function setKavitaConnection(conn: KavitaConnection): void {
@@ -121,40 +161,38 @@ export function setKavitaConnection(conn: KavitaConnection): void {
       })
       .run();
   });
-  for (const key of settingsCache.keys())
-    if (key.startsWith("library-override:")) settingsCache.delete(key);
-  settingsCache.delete("kavita-connection");
+  libraryOverrideSetting.clear();
+  kavitaConnectionSetting.clear();
   notifySettingChange("kavita-connection");
 }
 
-export function getProviderSettings(): Record<string, ProviderSetting> {
-  return cachedSetting(
-    "provider-settings",
-    (v) => structuredClone(v),
-    () => {
-      const db = getDb();
-      const out: Record<string, ProviderSetting> = {};
-      // One read for every provider instead of one query per provider.
-      const rows = new Map(
-        db
-          .select()
-          .from(schema.providerCredentials)
-          .all()
-          .map((row) => [row.providerId, row] as const)
-      );
-      for (const p of allProviderIds()) {
-        const row = rows.get(p);
-        out[p] = {
-          providerId: p,
-          enabled: row?.enabled ?? true,
-          credentials: row
-            ? (safeParseJson<ProviderCredentials>(row.credentialsJson) ?? {})
-            : {},
-        };
-      }
-      return out;
+const providerSettingsSetting = settingCache<Record<string, ProviderSetting>>(
+  (v) => structuredClone(v),
+  () => {
+    const db = getDb();
+    const out: Record<string, ProviderSetting> = {};
+    // One read for every provider instead of one query per provider.
+    const rows = new Map(
+      db
+        .select()
+        .from(schema.providerCredentials)
+        .all()
+        .map((row) => [row.providerId, row] as const)
+    );
+    for (const p of allProviderIds()) {
+      const row = rows.get(p);
+      out[p] = {
+        providerId: p,
+        enabled: row?.enabled ?? true,
+        credentials: row ? parseCredentials(row.credentialsJson) : {},
+      };
     }
-  );
+    return out;
+  }
+);
+
+export function getProviderSettings(): Record<string, ProviderSetting> {
+  return providerSettingsSetting.get();
 }
 
 export function setProviderSetting(
@@ -186,7 +224,7 @@ export function setProviderSetting(
       },
     })
     .run();
-  settingsCache.delete("provider-settings");
+  providerSettingsSetting.clear();
 }
 
 /** Credentials map for the auto-matcher (enabled providers only). */
@@ -206,28 +244,33 @@ export function getCredentialMap(): {
   return { credentials, enabledProviders };
 }
 
+// Per-library key: read once per series inside the match loop.
+const libraryOverrideSetting = keyedSettingCache<
+  number,
+  LibraryOverride | null
+>(
+  (v) => structuredClone(v),
+  (libraryId) => {
+    const db = getDb();
+    const row = db
+      .select()
+      .from(schema.libraryOverrides)
+      .where(eq(schema.libraryOverrides.libraryId, libraryId))
+      .get();
+    if (!row) return null;
+    const priority = parseJson(row.priorityJson);
+    // A malformed override falls back to the global priorities.
+    if (!isStringArray(priority)) return null;
+    return {
+      libraryId,
+      priority,
+      autoMatch: row.autoMatch,
+    };
+  }
+);
+
 export function getLibraryOverride(libraryId: number): LibraryOverride | null {
-  // Per-library key: called once per series inside the match loop.
-  return cachedSetting(
-    `library-override:${libraryId}`,
-    (v) => structuredClone(v),
-    () => {
-      const db = getDb();
-      const row = db
-        .select()
-        .from(schema.libraryOverrides)
-        .where(eq(schema.libraryOverrides.libraryId, libraryId))
-        .get();
-      if (!row) return null;
-      const priority = safeParseJson<string[]>(row.priorityJson);
-      if (!priority) return null; // malformed override — fall back to global priorities
-      return {
-        libraryId,
-        priority,
-        autoMatch: row.autoMatch,
-      };
-    }
-  );
+  return libraryOverrideSetting.get(libraryId);
 }
 
 export function setLibraryOverride(lib: LibraryOverride): void {
@@ -246,7 +289,7 @@ export function setLibraryOverride(lib: LibraryOverride): void {
       },
     })
     .run();
-  settingsCache.delete(`library-override:${lib.libraryId}`);
+  libraryOverrideSetting.clear(lib.libraryId);
 }
 
 /** Effective provider order for a library (override-aware, enabled providers only). */
@@ -270,7 +313,7 @@ export function clearLibraryOverrides(libraryIds: number[]): void {
     db.delete(schema.libraryOverrides)
       .where(eq(schema.libraryOverrides.libraryId, id))
       .run();
-    settingsCache.delete(`library-override:${id}`);
+    libraryOverrideSetting.clear(id);
   }
 }
 
@@ -278,8 +321,8 @@ export function getAllLibraryOverrides(): LibraryOverride[] {
   const db = getDb();
   const out: LibraryOverride[] = [];
   for (const r of db.select().from(schema.libraryOverrides).all()) {
-    const priority = safeParseJson<string[]>(r.priorityJson);
-    if (!priority) continue; // skip malformed rows rather than crashing the settings page
+    const priority = parseJson(r.priorityJson);
+    if (!isStringArray(priority)) continue; // skip malformed rows rather than crashing the settings page
     out.push({ libraryId: r.libraryId, priority, autoMatch: r.autoMatch });
   }
   return out;
@@ -288,25 +331,26 @@ export function getAllLibraryOverrides(): LibraryOverride[] {
 const DEFAULT_POLL_INTERVAL_HOURS = 12;
 export const MAX_POLL_INTERVAL_HOURS = 24 * 24;
 
+const pollIntervalSetting = settingCache<number>(
+  (v) => v,
+  () => {
+    const db = getDb();
+    const row = db
+      .select()
+      .from(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, "pollIntervalHours"))
+      .get();
+    if (!row) return DEFAULT_POLL_INTERVAL_HOURS;
+    const parsed = Number(parseJson(row.valueJson) ?? null);
+    return Number.isFinite(parsed) && parsed >= 0
+      ? Math.min(parsed, MAX_POLL_INTERVAL_HOURS)
+      : DEFAULT_POLL_INTERVAL_HOURS;
+  }
+);
+
 /** Polling interval (hours) for detecting new series in Kavita. 0 disables. */
 export function getPollIntervalHours(): number {
-  return cachedSetting(
-    "poll-interval",
-    (v) => v,
-    () => {
-      const db = getDb();
-      const row = db
-        .select()
-        .from(schema.keyValueStore)
-        .where(eq(schema.keyValueStore.key, "pollIntervalHours"))
-        .get();
-      if (!row) return DEFAULT_POLL_INTERVAL_HOURS;
-      const parsed = Number(safeParseJson<unknown>(row.valueJson));
-      return Number.isFinite(parsed) && parsed >= 0
-        ? Math.min(parsed, MAX_POLL_INTERVAL_HOURS)
-        : DEFAULT_POLL_INTERVAL_HOURS;
-    }
-  );
+  return pollIntervalSetting.get();
 }
 
 export function setPollIntervalHours(hours: number): void {
@@ -319,31 +363,32 @@ export function setPollIntervalHours(hours: number): void {
       set: { valueJson: JSON.stringify(safeHours) },
     })
     .run();
-  settingsCache.delete("poll-interval");
+  pollIntervalSetting.clear();
   notifySettingChange("poll-interval");
 }
 
 const DEFAULT_MATCH_REFRESH_INTERVAL_DAYS = 7;
 export const MAX_MATCH_REFRESH_INTERVAL_DAYS = 60;
 
+const matchRefreshIntervalSetting = settingCache<number>(
+  (v) => v,
+  () => {
+    const row = getDb()
+      .select()
+      .from(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, "matchRefreshIntervalDays"))
+      .get();
+    if (!row) return DEFAULT_MATCH_REFRESH_INTERVAL_DAYS;
+    const parsed = Number(parseJson(row.valueJson) ?? null);
+    return Number.isInteger(parsed) && parsed >= 0
+      ? Math.min(parsed, MAX_MATCH_REFRESH_INTERVAL_DAYS)
+      : DEFAULT_MATCH_REFRESH_INTERVAL_DAYS;
+  }
+);
+
 /** Days between scheduled provider refreshes of matched series. 0 disables. */
 export function getMatchRefreshIntervalDays(): number {
-  return cachedSetting(
-    "match-refresh-interval",
-    (v) => v,
-    () => {
-      const row = getDb()
-        .select()
-        .from(schema.keyValueStore)
-        .where(eq(schema.keyValueStore.key, "matchRefreshIntervalDays"))
-        .get();
-      if (!row) return DEFAULT_MATCH_REFRESH_INTERVAL_DAYS;
-      const parsed = Number(safeParseJson<unknown>(row.valueJson));
-      return Number.isInteger(parsed) && parsed >= 0
-        ? Math.min(parsed, MAX_MATCH_REFRESH_INTERVAL_DAYS)
-        : DEFAULT_MATCH_REFRESH_INTERVAL_DAYS;
-    }
-  );
+  return matchRefreshIntervalSetting.get();
 }
 
 export function setMatchRefreshIntervalDays(days: number): void {
@@ -362,32 +407,33 @@ export function setMatchRefreshIntervalDays(days: number): void {
       set: { valueJson: JSON.stringify(safeDays) },
     })
     .run();
-  settingsCache.delete("match-refresh-interval");
+  matchRefreshIntervalSetting.clear();
   notifySettingChange("match-refresh-interval");
 }
 
 const DEFAULT_WATCHED_SEARCH_INTERVAL_MINUTES = 15;
 export const MAX_WATCHED_SEARCH_INTERVAL_MINUTES = 24 * 60;
 
+const watchedSearchIntervalSetting = settingCache<number>(
+  (v) => v,
+  () => {
+    const db = getDb();
+    const row = db
+      .select()
+      .from(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, "watchedSearchIntervalMinutes"))
+      .get();
+    if (!row) return DEFAULT_WATCHED_SEARCH_INTERVAL_MINUTES;
+    const parsed = Number(parseJson(row.valueJson) ?? null);
+    return Number.isFinite(parsed) && parsed >= 0
+      ? Math.min(parsed, MAX_WATCHED_SEARCH_INTERVAL_MINUTES)
+      : DEFAULT_WATCHED_SEARCH_INTERVAL_MINUTES;
+  }
+);
+
 /** Interval (minutes) at which watched searches are re-checked. 0 disables auto-checks. */
 export function getWatchedSearchIntervalMinutes(): number {
-  return cachedSetting(
-    "watched-search-interval",
-    (v) => v,
-    () => {
-      const db = getDb();
-      const row = db
-        .select()
-        .from(schema.keyValueStore)
-        .where(eq(schema.keyValueStore.key, "watchedSearchIntervalMinutes"))
-        .get();
-      if (!row) return DEFAULT_WATCHED_SEARCH_INTERVAL_MINUTES;
-      const parsed = Number(safeParseJson<unknown>(row.valueJson));
-      return Number.isFinite(parsed) && parsed >= 0
-        ? Math.min(parsed, MAX_WATCHED_SEARCH_INTERVAL_MINUTES)
-        : DEFAULT_WATCHED_SEARCH_INTERVAL_MINUTES;
-    }
-  );
+  return watchedSearchIntervalSetting.get();
 }
 
 export function setWatchedSearchIntervalMinutes(minutes: number): void {
@@ -406,7 +452,7 @@ export function setWatchedSearchIntervalMinutes(minutes: number): void {
       set: { valueJson: JSON.stringify(safeMinutes) },
     })
     .run();
-  settingsCache.delete("watched-search-interval");
+  watchedSearchIntervalSetting.clear();
   notifySettingChange("watched-search-interval");
 }
 
@@ -443,17 +489,17 @@ const destinationIdentity = (url: string) =>
 export function parseNotificationSettings(
   v: unknown
 ): NotificationSettings | null {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
-  const o = v as Record<string, unknown>;
+  if (!isRecord(v)) return null;
+  const o = v;
   if (
     Object.keys(o).some(
       (key) => !["discord", "revision", "destinationIdentity"].includes(key)
     )
   )
     return null;
-  const discord = o.discord as Record<string, unknown> | undefined;
+  const discord = o.discord;
   if (
-    !discord ||
+    !isRecord(discord) ||
     Object.keys(discord).some(
       (key) => !["enabled", "webhookUrl"].includes(key)
     ) ||
@@ -477,23 +523,24 @@ export function parseNotificationSettings(
 }
 
 export class NotificationSettingsConflict extends Error {}
+const notificationsSetting = settingCache<NotificationSettings>(
+  (v) => structuredClone(v),
+  () => {
+    const db = getDb();
+    const row = db
+      .select()
+      .from(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, "notifications"))
+      .get();
+    const parsed = row
+      ? parseNotificationSettings(parseJson(row.valueJson))
+      : null;
+    return parsed ?? structuredClone(DEFAULT_NOTIFICATIONS);
+  }
+);
+
 export function getNotificationSettings(): NotificationSettings {
-  return cachedSetting(
-    "notifications",
-    (v) => structuredClone(v),
-    () => {
-      const db = getDb();
-      const row = db
-        .select()
-        .from(schema.keyValueStore)
-        .where(eq(schema.keyValueStore.key, "notifications"))
-        .get();
-      const parsed = row
-        ? parseNotificationSettings(safeParseJson(row.valueJson))
-        : null;
-      return parsed ?? structuredClone(DEFAULT_NOTIFICATIONS);
-    }
-  );
+  return notificationsSetting.get();
 }
 
 export function setNotificationSettings(
@@ -516,7 +563,7 @@ export function setNotificationSettings(
       set: { valueJson: JSON.stringify(settings) },
     })
     .run();
-  settingsCache.delete("notifications");
+  notificationsSetting.clear();
   notifySettingChange("notifications");
   return settings;
 }
@@ -571,22 +618,20 @@ const rootKey = (p: string) => {
     : normalized;
 };
 
-const isStringArray = (v: unknown): v is string[] =>
-  Array.isArray(v) && (v as unknown[]).every((tag) => typeof tag === "string");
-
 /** Validate the complete downloader configuration accepted from storage or HTTP. */
 export function parseDownloaderSettings(
   value: unknown
 ): DownloaderSettings | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const s = value as Record<string, unknown>;
+  if (!isRecord(value)) return null;
+  const s = value;
   const rawMappings =
     s.libraryPathMappings === undefined ? [] : s.libraryPathMappings;
   if (!Array.isArray(rawMappings)) return null;
   const libraryPathMappings: LibraryPathMapping[] = [];
   for (const m of rawMappings as unknown[]) {
     if (!m || typeof m !== "object") return null;
-    const { kavitaPath, localPath } = m as Record<string, unknown>;
+    const kavitaPath = readField(m, "kavitaPath");
+    const localPath = readField(m, "localPath");
     if (
       typeof kavitaPath !== "string" ||
       typeof localPath !== "string" ||
@@ -647,26 +692,27 @@ export function parseDownloaderSettings(
   };
 }
 
+const downloaderSetting = settingCache<DownloaderSettings>(
+  (v) => structuredClone(v),
+  () => {
+    const db = getDb();
+    const row = db
+      .select()
+      .from(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, "downloader"))
+      .get();
+    if (!row) return { ...DEFAULT_DOWNLOADER };
+    const stored = parseJsonRecord(row.valueJson);
+    return (
+      parseDownloaderSettings({ ...DEFAULT_DOWNLOADER, ...stored }) ?? {
+        ...DEFAULT_DOWNLOADER,
+      }
+    );
+  }
+);
+
 export function getDownloaderSettings(): DownloaderSettings {
-  return cachedSetting(
-    "downloader",
-    (v) => structuredClone(v),
-    () => {
-      const db = getDb();
-      const row = db
-        .select()
-        .from(schema.keyValueStore)
-        .where(eq(schema.keyValueStore.key, "downloader"))
-        .get();
-      if (!row) return { ...DEFAULT_DOWNLOADER };
-      const stored = safeParseJson<Partial<DownloaderSettings>>(row.valueJson);
-      return (
-        parseDownloaderSettings({ ...DEFAULT_DOWNLOADER, ...stored }) ?? {
-          ...DEFAULT_DOWNLOADER,
-        }
-      );
-    }
-  );
+  return downloaderSetting.get();
 }
 
 export function setDownloaderSettings(s: DownloaderSettings): void {
@@ -678,7 +724,7 @@ export function setDownloaderSettings(s: DownloaderSettings): void {
       set: { valueJson: JSON.stringify(s) },
     })
     .run();
-  settingsCache.delete("downloader");
+  downloaderSetting.clear();
   notifySettingChange("downloader");
 }
 
@@ -693,28 +739,29 @@ const DEFAULT_RECOMMENDATION_SETTINGS: RecommendationSettings = {
   excludedLibraryIds: [],
 };
 
+const recommendationsSetting = settingCache<RecommendationSettings>(
+  (v) => structuredClone(v),
+  () => {
+    const db = getDb();
+    const row = db
+      .select()
+      .from(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, "recommendations"))
+      .get();
+    if (!row) return { ...DEFAULT_RECOMMENDATION_SETTINGS };
+    const excluded = readField(parseJson(row.valueJson), "excludedLibraryIds");
+    return {
+      excludedLibraryIds: Array.isArray(excluded)
+        ? (excluded as unknown[]).filter(
+            (x): x is number => typeof x === "number"
+          )
+        : [],
+    };
+  }
+);
+
 export function getRecommendationSettings(): RecommendationSettings {
-  return cachedSetting(
-    "recommendations",
-    (v) => structuredClone(v),
-    () => {
-      const db = getDb();
-      const row = db
-        .select()
-        .from(schema.keyValueStore)
-        .where(eq(schema.keyValueStore.key, "recommendations"))
-        .get();
-      if (!row) return { ...DEFAULT_RECOMMENDATION_SETTINGS };
-      const stored = safeParseJson<Partial<RecommendationSettings>>(
-        row.valueJson
-      );
-      return {
-        excludedLibraryIds: Array.isArray(stored?.excludedLibraryIds)
-          ? stored.excludedLibraryIds.filter((x) => typeof x === "number")
-          : [],
-      };
-    }
-  );
+  return recommendationsSetting.get();
 }
 
 export function setRecommendationSettings(s: RecommendationSettings): void {
@@ -726,7 +773,7 @@ export function setRecommendationSettings(s: RecommendationSettings): void {
       set: { valueJson: JSON.stringify(s) },
     })
     .run();
-  settingsCache.delete("recommendations");
+  recommendationsSetting.clear();
 }
 
 export { getProvider };

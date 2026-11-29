@@ -7,20 +7,21 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { inflateRawSync } from "node:zlib";
 import {
+  type AppUpdateStatus,
   compareSemver,
+  type DockerUpdateGuidance,
   evaluateDockerCompatibility,
   IDLE_UPDATE_PROGRESS,
+  type InstallMode,
   isNewerVersion,
   parseMinNodeVersion,
+  parseRuntimeManifest,
   parseSemver,
+  type ReleaseUpdateManifest,
+  type RuntimeManifest,
   satisfiesMinNodeVersion,
   UPDATE_BUNDLE_ASSET_NAME,
   UPDATE_MANIFEST_ASSET_NAME,
-  type AppUpdateStatus,
-  type DockerUpdateGuidance,
-  type InstallMode,
-  type ReleaseUpdateManifest,
-  type RuntimeManifest,
   type UpdateProgress,
   type UpdateReleaseInfo,
 } from "../contracts/appUpdate.js";
@@ -29,11 +30,8 @@ import { downloadQueue } from "../downloader/engine.js";
 import { jobQueue } from "../jobs/queue.js";
 import { readZipEntries } from "../lib/cbz.js";
 import { crc32 } from "../lib/crc.js";
-import {
-  resolveUpdatesDir,
-  type ActiveBundlePointer,
-  type RollbackRecord,
-} from "../bootstrap.js";
+import { resolveUpdatesDir, type ActiveBundlePointer } from "../bootstrap.js";
+import { isRecord, readField } from "../contracts/guards.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -124,9 +122,11 @@ export interface AppUpdateManagerOptions {
   restartDelayMs?: number;
 }
 
-function readJsonSafe<T>(filePath: string): T | null {
+/** A JSON file's parsed contents, untrusted; a missing or malformed file gives null. */
+function readJsonSafe(filePath: string): unknown {
   try {
-    return JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
+    const value: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return value;
   } catch {
     return null;
   }
@@ -144,9 +144,8 @@ function readPackageVersion(appRoot: string, activeBundleDir?: string): string {
     path.join(appRoot, "package.json"),
   ];
   for (const file of candidates) {
-    const pkg = readJsonSafe<{ version?: unknown }>(file);
-    if (typeof pkg?.version === "string" && pkg.version.trim())
-      return pkg.version.trim();
+    const version = readField(readJsonSafe(file), "version");
+    if (typeof version === "string" && version.trim()) return version.trim();
   }
   return "0.0.0";
 }
@@ -209,8 +208,8 @@ function parseReleaseManifest(
   raw: unknown,
   expectedVersion: string
 ): ReleaseUpdateManifest | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const obj = raw as Record<string, unknown>;
+  if (!isRecord(raw)) return null;
+  const obj = raw;
   if (
     typeof obj.version !== "string" ||
     typeof obj.tag !== "string" ||
@@ -435,18 +434,17 @@ export class AppUpdateManager {
   }
 
   private readLocalRuntimeManifest(): RuntimeManifest | null {
-    return readJsonSafe<RuntimeManifest>(
-      path.join(this.appRoot, "runtime-manifest.json")
+    return parseRuntimeManifest(
+      readJsonSafe(path.join(this.appRoot, "runtime-manifest.json"))
     );
   }
 
   private readRollbackVersion(): string | null {
-    const record = readJsonSafe<RollbackRecord>(
-      path.join(resolveUpdatesDir(this.dataDir), "rollback.json")
+    const version = readField(
+      readJsonSafe(path.join(resolveUpdatesDir(this.dataDir), "rollback.json")),
+      "version"
     );
-    return typeof record?.version === "string" && record.version
-      ? record.version
-      : null;
+    return typeof version === "string" && version ? version : null;
   }
 
   dismissRollbackNotice(): void {
@@ -525,7 +523,8 @@ export class AppUpdateManager {
           bundleDownloadUrl: null,
         };
       }
-      const data = (await res.json()) as GitHubReleaseResponse;
+      const body: unknown = await res.json();
+      const data: GitHubReleaseResponse = isRecord(body) ? body : {};
       if (data.draft === true || data.prerelease === true) {
         return {
           checkedAt,
@@ -551,7 +550,7 @@ export class AppUpdateManager {
       }
       const version = `${parsed.major}.${parsed.minor}.${parsed.patch}${parsed.prerelease.length ? `-${parsed.prerelease.join(".")}` : ""}`;
       const assets: GitHubReleaseAsset[] = Array.isArray(data.assets)
-        ? (data.assets as GitHubReleaseAsset[])
+        ? (data.assets as unknown[]).filter(isRecord)
         : [];
       const manifestAsset = assets.find(
         (asset) =>
@@ -1059,8 +1058,9 @@ export class AppUpdateManager {
       // Verify essential bundle structure and version match.
       const entryPath = path.join(stagingDir, "server", "dist", "index.js");
       const webIndex = path.join(stagingDir, "web", "dist", "index.html");
-      const extractedPkg = readJsonSafe<{ version?: unknown }>(
-        path.join(stagingDir, "server", "package.json")
+      const extractedVersion = readField(
+        readJsonSafe(path.join(stagingDir, "server", "package.json")),
+        "version"
       );
       if (!fs.existsSync(entryPath) || !fs.existsSync(webIndex)) {
         throw new AppUpdateError(
@@ -1069,8 +1069,8 @@ export class AppUpdateManager {
         );
       }
       if (
-        typeof extractedPkg?.version !== "string" ||
-        compareSemver(extractedPkg.version, release.version) !== 0
+        typeof extractedVersion !== "string" ||
+        compareSemver(extractedVersion, release.version) !== 0
       ) {
         throw new AppUpdateError(
           `Update bundle version mismatch (expected v${release.version}).`,
@@ -1195,15 +1195,19 @@ export class AppUpdateManager {
       checkedOut = true;
 
       // Verify Node engine requirement in the newly checked-out package.json.
-      const nextPkg = readJsonSafe<{ engines?: { node?: string } }>(
-        path.join(this.appRoot, "package.json")
+      const requiredNode = readField(
+        readField(
+          readJsonSafe(path.join(this.appRoot, "package.json")),
+          "engines"
+        ),
+        "node"
       );
       if (
-        nextPkg?.engines?.node &&
-        !satisfiesMinNodeVersion(this.nodeVersion, nextPkg.engines.node)
+        typeof requiredNode === "string" &&
+        requiredNode &&
+        !satisfiesMinNodeVersion(this.nodeVersion, requiredNode)
       ) {
-        const required =
-          parseMinNodeVersion(nextPkg.engines.node) ?? nextPkg.engines.node;
+        const required = parseMinNodeVersion(requiredNode) ?? requiredNode;
         throw new AppUpdateError(
           `Release v${release.version} requires Node.js ${required} or newer (host has ${this.nodeVersion}).`,
           409

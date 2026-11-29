@@ -131,3 +131,17 @@ export function readField(value: unknown, key: string): unknown {
 /** A whole number from zero up, such as a revision or a list position. */
 export const isNonNegativeInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/** The trimmed, non-empty texts in an untrusted list; numbers count as their text and anything else is skipped. */
+export function textList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return (value as unknown[])
+    .map((item) =>
+      typeof item === "string"
+        ? item.trim()
+        : typeof item === "number"
+          ? String(item)
+          : ""
+    )
+    .filter(Boolean);
+}

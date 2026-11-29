@@ -1,4 +1,5 @@
 export { lastSegment, pathContains } from "./paths.js";
+import { errnoCode } from "../contracts/guards.js";
 export {
   mapKavitaPathToLocalPath,
   resolveSeriesHostDir,
@@ -1404,7 +1405,7 @@ async function moveFileAcross(src: string, dest: string): Promise<void> {
   try {
     await fs.promises.rename(src, dest);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e;
+    if (errnoCode(e) !== "EXDEV") throw e;
     const staging = path.join(
       path.dirname(dest),
       `.cbzmerge-${randomUUID()}.tmp`
@@ -1422,8 +1423,7 @@ async function moveFileAcross(src: string, dest: string): Promise<void> {
     try {
       await fs.promises.unlink(staging);
     } catch (error) {
-      if (!failed && (error as NodeJS.ErrnoException).code !== "ENOENT")
-        throw error;
+      if (!failed && errnoCode(error) !== "ENOENT") throw error;
     }
     if (failed) throw primaryError;
   }

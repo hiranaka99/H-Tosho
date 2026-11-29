@@ -19,6 +19,7 @@ import type { FieldPolicy } from "../contracts/metadata.js";
 import { getFieldPolicies } from "./fieldPolicies.js";
 import { currentMatchConnection } from "./matchSuggestions.js";
 import { getCredentialMap, getKavitaConnection } from "./settings.js";
+import { parseStoredSeriesMetadata } from "../providers/storedMetadata.js";
 
 /**
  * Scheduled refresh of matched series. Each series is re-read from exactly the
@@ -31,19 +32,7 @@ type MatchRow = typeof schema.matchUpdates.$inferSelect;
 const fingerprint = (meta: SeriesMetadata) =>
   createHash("sha256").update(matchedMetadataProjection(meta)).digest("hex");
 
-function parseMetadata(json: string | null | undefined): SeriesMetadata | null {
-  if (!json) return null;
-  try {
-    const value = JSON.parse(json) as SeriesMetadata;
-    return value &&
-      typeof value === "object" &&
-      typeof value.providerId === "string"
-      ? value
-      : null;
-  } catch {
-    return null;
-  }
-}
+const parseMetadata = parseStoredSeriesMetadata;
 
 interface MatchedRow {
   seriesId: number;
@@ -53,6 +42,16 @@ interface MatchedRow {
   applied: SeriesMetadata;
 }
 /** Current exact matches, with the provider metadata last applied to each. */
+/** A match whose series is still in a Kavita library, with that live series. */
+type LiveMatch = MatchedRow & {
+  series: {
+    name: string;
+    libraryId: number;
+    libraryName: string;
+    cover: string | null;
+  };
+};
+
 function matchedSeries(ids?: number[]): Map<number, MatchedRow> {
   const table = schema.seriesMatches;
   const out = new Map<number, MatchedRow>();
@@ -78,7 +77,7 @@ function matchedSeries(ids?: number[]): Map<number, MatchedRow> {
       // The stored metadata must describe this very candidate.
       if (
         applied.providerId !== row.providerId ||
-        String(applied.providerSeriesId) !== row.providerSeriesId
+        applied.providerSeriesId !== row.providerSeriesId
       )
         continue;
       out.set(row.seriesId, {
@@ -287,15 +286,7 @@ export async function refreshMatchedSeries(options: {
     return client.getSeries(library.id);
   });
   check();
-  const live = new Map<
-    number,
-    {
-      name: string;
-      libraryId: number;
-      libraryName: string;
-      cover: string | null;
-    }
-  >();
+  const live = new Map<number, LiveMatch["series"]>();
   for (const [index, library] of libraries.entries())
     for (const series of listings[index])
       live.set(series.id, {
@@ -304,9 +295,10 @@ export async function refreshMatchedSeries(options: {
         libraryName: library.name,
         cover: series.cover ?? null,
       });
-  const matches = [...matchedSeries().values()].filter((match) =>
-    live.has(match.seriesId)
-  );
+  const matches = [...matchedSeries().values()].flatMap((match) => {
+    const series = live.get(match.seriesId);
+    return series ? [{ ...match, series }] : [];
+  });
   const table = schema.matchUpdates;
   const existing = new Map(
     db
@@ -342,7 +334,7 @@ export async function refreshMatchedSeries(options: {
   const initialPolicies = getFieldPolicies(
     matches.map((match) => match.seriesId)
   );
-  const byProvider = new Map<string, MatchedRow[]>();
+  const byProvider = new Map<string, LiveMatch[]>();
   for (const match of matches) {
     check();
     if (!enabledProviders.includes(match.providerId)) {
@@ -365,7 +357,7 @@ export async function refreshMatchedSeries(options: {
       const uniqueIds = [
         ...new Set(chunk.map((match) => match.providerSeriesId)),
       ];
-      const matchesByProviderId = new Map<string, MatchedRow[]>();
+      const matchesByProviderId = new Map<string, LiveMatch[]>();
       for (const match of chunk) {
         let list = matchesByProviderId.get(match.providerSeriesId);
         if (!list) {
@@ -403,7 +395,7 @@ export async function refreshMatchedSeries(options: {
         } else {
           chunkFailed = true;
           for (const match of chunk) {
-            const series = live.get(match.seriesId)!;
+            const { series } = match;
             result.failed++;
             options.log(
               "warn",
@@ -420,7 +412,7 @@ export async function refreshMatchedSeries(options: {
       const fallbackCache = new Map<string, SeriesMetadata | Error>();
       for (const match of chunk) {
         check();
-        const series = live.get(match.seriesId)!;
+        const { series } = match;
         const batchHit = batch?.get(match.providerSeriesId);
         if (batchHit) {
           latestBySeriesId.set(match.seriesId, batchHit);
@@ -472,7 +464,7 @@ export async function refreshMatchedSeries(options: {
           if (failedInChunk.has(match.seriesId)) continue;
           const latest = latestBySeriesId.get(match.seriesId);
           if (!latest) continue;
-          const series = live.get(match.seriesId)!;
+          const { series } = match;
           const where = and(
             eq(table.connectionKey, connectionKey),
             eq(table.seriesId, match.seriesId)

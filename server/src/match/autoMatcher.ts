@@ -12,6 +12,7 @@ import {
   titleSearchParts,
 } from "./normalize.js";
 import type { KavitaSeries } from "../kavita/types.js";
+import { hasFields, parseJson, readField } from "../contracts/guards.js";
 
 export interface CandidateMatch {
   providerId: string;
@@ -22,6 +23,41 @@ export interface CandidateMatch {
   coverUrl?: string;
   summary?: string;
   score: number;
+}
+
+function parseCandidateMatch(value: unknown): CandidateMatch | null {
+  if (
+    !hasFields(value, {
+      providerId: "string",
+      providerSeriesId: "string",
+      title: "string",
+      type: "string",
+      score: "number",
+    })
+  )
+    return null;
+  const year = readField(value, "year");
+  const coverUrl = readField(value, "coverUrl");
+  const summary = readField(value, "summary");
+  return {
+    providerId: value.providerId,
+    providerSeriesId: value.providerSeriesId,
+    title: value.title,
+    type: value.type,
+    score: value.score,
+    ...(typeof year === "number" ? { year } : {}),
+    ...(typeof coverUrl === "string" ? { coverUrl } : {}),
+    ...(typeof summary === "string" ? { summary } : {}),
+  };
+}
+
+/** Stored match candidates, without any entry that is not a candidate. */
+export function parseCandidateMatches(json: string): CandidateMatch[] {
+  const value = parseJson(json);
+  if (!Array.isArray(value)) return [];
+  return (value as unknown[])
+    .map(parseCandidateMatch)
+    .filter((candidate): candidate is CandidateMatch => candidate !== null);
 }
 
 export interface MatchOutcome {

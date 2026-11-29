@@ -1,4 +1,5 @@
 import type { DoujinSource } from "./doujin.js";
+import { isOneOf, oneOf } from "./guards.js";
 export const DOWNLOAD_STATUSES = [
   "queued",
   "downloading",
@@ -85,6 +86,19 @@ export const DOWNLOAD_ERROR_CODES = [
   "download-failed",
 ] as const;
 export type DownloadErrorCode = (typeof DOWNLOAD_ERROR_CODES)[number];
+
+/** A persisted task status; a value outside the known statuses is corrupt data and throws. */
+export function parseDownloadStatus(status: string): DownloadStatus {
+  return oneOf(DOWNLOAD_STATUSES, status, "download status");
+}
+
+/** A persisted error code; one this build does not know reads as a plain download failure. */
+export function storedDownloadErrorCode(
+  code: string | null
+): DownloadErrorCode | null {
+  if (code === null) return null;
+  return isOneOf(DOWNLOAD_ERROR_CODES, code) ? code : "download-failed";
+}
 export type DownloadState =
   | { type: "retry-wait"; retryAt: string; retryCount: number }
   | { type: "cancelled" }

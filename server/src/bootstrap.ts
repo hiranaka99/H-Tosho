@@ -2,7 +2,12 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isNewerVersion, type RuntimeManifest } from "./contracts/appUpdate.js";
+import {
+  isNewerVersion,
+  parseRuntimeManifest,
+  type RuntimeManifest,
+} from "./contracts/appUpdate.js";
+import { hasFields, readField } from "./contracts/guards.js";
 
 /** Exit code emitted by server/src/index.ts when requesting an immediate restart after an in-app update. */
 export const RESTART_EXIT_CODE = 75;
@@ -37,13 +42,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, "..", "..");
 const BUILTIN_ENTRY = path.join(__dirname, "index.js");
 
-function readJsonSafe<T>(filePath: string): T | null {
+/** A JSON file's parsed contents, untrusted; a missing or malformed file gives null. */
+function readJsonSafe(filePath: string): unknown {
   try {
-    return JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
+    const value: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return value;
   } catch {
     return null;
   }
 }
+
+const nullableText = (value: unknown): string | null =>
+  typeof value === "string" ? value : null;
 
 export function resolveUpdatesDir(dataDir: string): string {
   return path.join(dataDir, "updates");
@@ -51,16 +61,14 @@ export function resolveUpdatesDir(dataDir: string): string {
 
 function readBuiltinVersion(appRoot: string): string | null {
   const pkg =
-    readJsonSafe<{ version?: unknown }>(
-      path.join(appRoot, "server", "package.json")
-    ) ??
-    readJsonSafe<{ version?: unknown }>(path.join(appRoot, "package.json"));
-  return typeof pkg?.version === "string" ? pkg.version : null;
+    readJsonSafe(path.join(appRoot, "server", "package.json")) ??
+    readJsonSafe(path.join(appRoot, "package.json"));
+  return nullableText(readField(pkg, "version"));
 }
 
 function readRuntimeManifest(appRoot: string): RuntimeManifest | null {
-  return readJsonSafe<RuntimeManifest>(
-    path.join(appRoot, "runtime-manifest.json")
+  return parseRuntimeManifest(
+    readJsonSafe(path.join(appRoot, "runtime-manifest.json"))
   );
 }
 
@@ -91,14 +99,20 @@ export function selectBootTarget(options: {
     baseImageVersion,
   };
 
-  const pointer = readJsonSafe<ActiveBundlePointer>(pointerPath);
-  if (
-    !pointer ||
-    typeof pointer.bundleDir !== "string" ||
-    typeof pointer.version !== "string"
-  ) {
+  const stored = readJsonSafe(pointerPath);
+  if (!hasFields(stored, { bundleDir: "string", version: "string" })) {
     return fallback;
   }
+  const pointer = {
+    version: stored.version,
+    bundleDir: stored.bundleDir,
+    baseDockerfileSha256: nullableText(
+      readField(stored, "baseDockerfileSha256")
+    ),
+    baseRuntimeDepsSha256: nullableText(
+      readField(stored, "baseRuntimeDepsSha256")
+    ),
+  };
 
   const bundleDir = path.resolve(pointer.bundleDir);
   const entryPath = path.join(bundleDir, "server", "dist", "index.js");

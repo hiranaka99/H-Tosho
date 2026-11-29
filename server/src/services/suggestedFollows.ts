@@ -1,6 +1,10 @@
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
-import type { CommonSearchQuery, DoujinSource } from "../contracts/doujin.js";
+import {
+  type CommonSearchQuery,
+  type DoujinSource,
+  parseDoujinSource,
+} from "../contracts/doujin.js";
 import type { SuggestedFollow, WatchedSearch } from "../contracts/following.js";
 import {
   normalizeWatchQuery,
@@ -179,7 +183,7 @@ export function listSuggestedFollows(): SuggestedFollow[] {
       const norm = normalizeArtist(raw);
       if (seen.has(norm)) continue;
       seen.add(norm);
-      const entry = tally(raw, row.source as DoujinSource);
+      const entry = tally(raw, parseDoujinSource(row.source));
       if (!entry) continue;
       entry.downloads++;
       if (

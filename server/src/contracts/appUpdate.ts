@@ -1,3 +1,4 @@
+import { hasFields } from "./guards.js";
 /**
  * Shared contract and pure compatibility rules for in-app updates.
  * Imported by both the server and the web frontend (no Node/browser I/O).
@@ -107,6 +108,33 @@ export interface RuntimeManifest {
   dockerfileSha256: string;
   runtimeDepsSha256: string;
   inDocker: boolean;
+}
+
+/** A runtime manifest read from disk; null when the file does not hold one. */
+export function parseRuntimeManifest(value: unknown): RuntimeManifest | null {
+  if (
+    !hasFields(value, {
+      version: "string",
+      nodeVersion: "string",
+      minNodeVersion: "string | null",
+      platform: "string",
+      arch: "string",
+      dockerfileSha256: "string",
+      runtimeDepsSha256: "string",
+      inDocker: "boolean",
+    })
+  )
+    return null;
+  return {
+    version: value.version,
+    nodeVersion: value.nodeVersion,
+    minNodeVersion: value.minNodeVersion,
+    platform: value.platform,
+    arch: value.arch,
+    dockerfileSha256: value.dockerfileSha256,
+    runtimeDepsSha256: value.runtimeDepsSha256,
+    inDocker: value.inDocker,
+  };
 }
 
 /** Manifest attached to a GitHub release (h-tosho-update-manifest.json). */

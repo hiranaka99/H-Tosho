@@ -12,6 +12,7 @@ import {
   readField,
   rowOf,
   rowsOf,
+  textList,
 } from "../src/contracts/guards.js";
 
 const MODES = ["in-app", "immediate"] as const;
@@ -121,4 +122,14 @@ test("a revision is a whole number from zero up", () => {
   assert.equal(isNonNegativeInteger(-1), false);
   assert.equal(isNonNegativeInteger(1.5), false);
   assert.equal(isNonNegativeInteger("3"), false);
+});
+
+test("a stored list keeps its texts trimmed, counts numbers as text and skips anything else", () => {
+  assert.deepEqual(textList([" Artist ", "", 42, null, { name: "x" }, "Tag"]), [
+    "Artist",
+    "42",
+    "Tag",
+  ]);
+  assert.deepEqual(textList("Artist"), []);
+  assert.deepEqual(textList(undefined), []);
 });

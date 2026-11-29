@@ -1,4 +1,4 @@
-import type { JobPayload, JobType } from "../contracts/jobs.js";
+import { isJobType, type JobPayload, type JobType } from "../contracts/jobs.js";
 import type { Job, JobStatus } from "./queue.js";
 import type { JobStateHydrator } from "./storage.js";
 
@@ -42,7 +42,7 @@ export function registerJobLifecycleHook(
 }
 
 export function getJobLifecycleHook(
-  type: JobType
+  type: string
 ): JobTypeLifecycleHook | undefined {
-  return lifecycleHooks.get(type);
+  return isJobType(type) ? lifecycleHooks.get(type) : undefined;
 }

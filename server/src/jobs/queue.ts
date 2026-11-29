@@ -1,6 +1,11 @@
-import { classifyJobError, type JobErrorCode } from "./errors.js";
+import {
+  classifyJobError,
+  storedJobErrorCode,
+  type JobErrorCode,
+} from "./errors.js";
+import { oneOf, parseJson } from "../contracts/guards.js";
 import { onSettingChange } from "../services/settings.js";
-import { readJobPayload } from "./storage.js";
+import { readJobPayload, readStateObject } from "./storage.js";
 import { JobCancelled, getJobLifecycleHook } from "./lifecycle.js";
 import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { getDb, schema, type Db } from "../db/index.js";
@@ -23,6 +28,8 @@ export type {
   JobCommand,
 } from "../contracts/jobs.js";
 import {
+  JOB_STATUSES,
+  JOB_TYPES,
   parseJobCommand,
   type JobType,
   type JobStatus,
@@ -118,16 +125,17 @@ interface JobRow {
 }
 
 function rowToJob(row: JobRow, payload: JobPayload): Job {
+  const errorCode = storedJobErrorCode(row.errorCode ?? null);
   return {
     id: row.id,
-    type: row.type as JobType,
+    type: oneOf(JOB_TYPES, row.type, "job type"),
     payload,
-    status: row.status as JobStatus,
+    status: parseJobStatus(row.status),
     progressCurrent: row.progressCurrent,
     progressTotal: row.progressTotal,
     result: parseResult(row.resultJson),
     errorMessage: row.errorMessage,
-    errorCode: row.errorCode as JobErrorCode | null,
+    errorCode,
     createdAt: row.createdAt,
     startedAt: row.startedAt,
     finishedAt: row.finishedAt,
@@ -137,7 +145,7 @@ function rowToJob(row: JobRow, payload: JobPayload): Job {
       type: row.type,
       payload: { ...payload },
       errorMessage: row.errorMessage,
-      errorCode: row.errorCode as JobErrorCode | null,
+      errorCode,
     }),
     context: payload.context,
   };
@@ -145,23 +153,12 @@ function rowToJob(row: JobRow, payload: JobPayload): Job {
 
 /** A job's recorded result, or null when it has none or it is unreadable. */
 function parseResult(resultJson: string | null): unknown {
-  return resultJson ? safeParse(resultJson, null) : null;
+  return parseJson(resultJson) ?? null;
 }
 
-function safeParse<T>(json: string, fallback: T): T {
-  try {
-    const parsed: unknown = JSON.parse(json);
-    if (
-      fallback &&
-      typeof fallback === "object" &&
-      (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-    )
-      return fallback;
-    return parsed as T;
-  } catch {
-    return fallback;
-  }
-}
+/** A persisted job status; a value outside the known statuses is corrupt data and throws. */
+const parseJobStatus = (status: string): JobStatus =>
+  oneOf(JOB_STATUSES, status, "job status");
 
 /**
  * A small persistent job queue backed by the SQLite `jobs` / `job_logs`
@@ -296,11 +293,11 @@ class JobQueue {
     // With no context in the command JSON, a decoded context can only have come
     // from the state column, and a decoded context is always a truthy object.
     if (decodedContext && !row.payloadJson.includes('"context"')) return true;
-    return !!safeParse<JobPayload>(stateJson, {}).context;
+    return !!readStateObject(stateJson).context;
   }
 
   private hydrate(row: JobRow): Job {
-    const hook = getJobLifecycleHook(row.type as JobType);
+    const hook = getJobLifecycleHook(row.type);
     const decoded = readJobPayload(
       row.type,
       row.payloadJson,
@@ -342,6 +339,7 @@ class JobQueue {
     const db = getDb();
     const row = db
       .select({
+        type: schema.jobs.type,
         payloadJson: schema.jobs.payloadJson,
         stateJson: schema.jobs.stateJson,
       })
@@ -349,11 +347,9 @@ class JobQueue {
       .where(eq(schema.jobs.id, jobId))
       .get();
     if (!row) return undefined;
-    const parsedState = safeParse<JobPayload>(row.stateJson ?? "{}", {});
-    const payload = {
-      ...safeParse<JobPayload>(row.payloadJson, {}),
-      ...parsedState,
-    };
+    const stateJson = row.stateJson ?? "{}";
+    const parsedState = readStateObject(stateJson);
+    const { payload } = readJobPayload(row.type, row.payloadJson, stateJson);
     const previous = payload.context;
     const series = new Map(
       (previous?.series ?? []).map((target) => [target.id, target])
@@ -696,7 +692,7 @@ class JobQueue {
         .all()
         .filter((row) =>
           isAttentionEligible({
-            status: row.status as JobStatus,
+            status: parseJobStatus(row.status),
             result: parseResult(row.resultJson),
           })
         )
@@ -742,7 +738,7 @@ class JobQueue {
       .get();
     if (!row) return null;
     return {
-      status: row.status as JobStatus,
+      status: parseJobStatus(row.status),
       result: parseResult(row.resultJson),
       dismissedAt: row.dismissedAt,
     };
@@ -764,7 +760,7 @@ class JobQueue {
       .where(failed)
       .all()
       .filter((row) => {
-        const hook = getJobLifecycleHook(row.type as JobType);
+        const hook = getJobLifecycleHook(row.type);
         return hook?.canClearFailed ? hook.canClearFailed(row) : true;
       })
       .map((row) => row.id);
@@ -814,10 +810,7 @@ class JobQueue {
       .returning({ id: schema.jobs.id, type: schema.jobs.type })
       .all();
     for (const job of interrupted) {
-      getJobLifecycleHook(job.type as JobType)?.onStopped?.(
-        job.id,
-        "interrupted"
-      );
+      getJobLifecycleHook(job.type)?.onStopped?.(job.id, "interrupted");
     }
     return interrupted.length;
   }

@@ -6,7 +6,11 @@ import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinGallery } from "../downloader/types.js";
-import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
+import {
+  type DoujinSource,
+  isDoujinSource,
+  parseDoujinSource,
+} from "../contracts/doujin.js";
 import {
   galleryKey,
   galleryReferencesInText,
@@ -28,6 +32,14 @@ import {
   type CensorshipEdition,
 } from "./unifiedTitle.js";
 import { deleteOldest } from "../lib/collections.js";
+import {
+  errnoCode,
+  hasFields,
+  isOneOf,
+  isStringArray,
+  parseJson,
+  readField,
+} from "../contracts/guards.js";
 
 // A preflight resolves metadata, never image bytes. Reuse that result at enqueue
 // and consume it in the worker so duplicate checking does not double provider traffic.
@@ -93,6 +105,48 @@ export async function resolveDuplicateGallery(
 }
 
 type GalleryKeyed = { source: string; galleryId: string };
+
+const GALLERY_EDITIONS = ["uncensored", "censored"] as const;
+
+/** A stored gallery identity; a malformed row throws, and callers skip it. */
+function parseGalleryIdentity(json: string): GalleryIdentity {
+  const value = parseJson(json);
+  const artists = readField(value, "artists");
+  if (
+    !hasFields(value, {
+      source: "string",
+      galleryId: "string",
+      title: "string",
+    }) ||
+    !isStringArray(artists)
+  )
+    throw new Error("Stored gallery identity is malformed");
+  const read = (key: string) => readField(value, key);
+  const titleAlt = read("titleAlt"),
+    language = read("language"),
+    pageCount = read("pageCount"),
+    storedPath = read("path"),
+    stamp = read("stamp"),
+    storedSourceKeys = read("sourceKeys"),
+    tags = read("tags"),
+    edition = read("edition");
+  return {
+    source: value.source,
+    galleryId: value.galleryId,
+    title: value.title,
+    artists,
+    ...(typeof titleAlt === "string" ? { titleAlt } : {}),
+    ...(language === null || typeof language === "string" ? { language } : {}),
+    ...(typeof pageCount === "number" ? { pageCount } : {}),
+    ...(typeof storedPath === "string" ? { path: storedPath } : {}),
+    ...(typeof stamp === "string" ? { stamp } : {}),
+    ...(isStringArray(storedSourceKeys)
+      ? { sourceKeys: storedSourceKeys }
+      : {}),
+    ...(isStringArray(tags) ? { tags } : {}),
+    ...(isOneOf(GALLERY_EDITIONS, edition) ? { edition } : {}),
+  };
+}
 
 export interface GalleryIdentity {
   source: string;
@@ -417,12 +471,12 @@ export function betterEditionReasons(
   if (languageA && languageB && languageA !== languageB) return [];
   const a = withoutCensorship(incoming),
     b = withoutCensorship(owned);
-  const pageGap =
-    a.pageCount && b.pageCount ? Math.abs(a.pageCount - b.pageCount) : null;
+  const pagesA = a.pageCount ?? 0,
+    pagesB = b.pageCount ?? 0;
+  const pageGap = pagesA && pagesB ? Math.abs(pagesA - pagesB) : null;
   if (
     pageGap !== null &&
-    pageGap >
-      Math.max(2, Math.round(Math.max(a.pageCount!, b.pageCount!) * 0.1))
+    pageGap > Math.max(2, Math.round(Math.max(pagesA, pagesB) * 0.1))
   )
     return [];
   const keysA = keySets(a),
@@ -574,7 +628,7 @@ function loadStoredIndex(previous: StoredIndex | null): StoredIndex {
         row.key,
         {
           json: row.valueJson,
-          identity: JSON.parse(row.valueJson) as GalleryIdentity,
+          identity: parseGalleryIdentity(row.valueJson),
         },
         true
       );
@@ -642,7 +696,7 @@ function saveIdentity(identity: GalleryIdentity): void {
   indexEntry(
     index,
     key,
-    { json: valueJson, identity: JSON.parse(valueJson) as GalleryIdentity },
+    { json: valueJson, identity: parseGalleryIdentity(valueJson) },
     true
   );
 }
@@ -790,14 +844,17 @@ async function scanLibrary(): Promise<void> {
     let rootsKnown = false;
     if (storedRoots) {
       try {
-        const known = JSON.parse(storedRoots.valueJson) as {
-          baseUrl: string;
-          paths: string[];
-        };
+        const known = parseJson(storedRoots.valueJson);
+        const knownPaths = readField(known, "paths");
+        if (
+          !hasFields(known, { baseUrl: "string" }) ||
+          !isStringArray(knownPaths)
+        )
+          throw new Error("Saved library folders are malformed");
         if (known.baseUrl === conn.baseUrl) {
           rootsKnown = true;
           roots.push(
-            ...known.paths.map(
+            ...knownPaths.map(
               (root) =>
                 mapKavitaPathToLocalPath(root, settings.libraryPathMappings) ??
                 root
@@ -852,7 +909,7 @@ async function scanLibrary(): Promise<void> {
           }
         } catch (error) {
           // A new output directory may not exist until the first download.
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          if (errnoCode(error) !== "ENOENT") {
             problems.push(`Could not check folder: ${absolute}`);
             unreadable.push(absolute);
           } else if (
@@ -1401,7 +1458,7 @@ function buildChecker(
           });
         }
         return {
-          source: item.source as DoujinSource,
+          source: parseDoujinSource(item.source),
           galleryId: item.galleryId,
           title: item.title,
           matches,

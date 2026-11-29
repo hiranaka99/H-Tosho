@@ -1,5 +1,7 @@
-import { eq, inArray, ne } from "drizzle-orm";
+import { eq, inArray, ne, type Table } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
+import { isTableRow } from "../db/tableInfo.js";
+import { parseJsonRecord } from "../contracts/guards.js";
 
 let lastRawUrl: string | undefined;
 let lastKey = "";
@@ -19,11 +21,40 @@ export function kavitaConnectionKey(baseUrl: string): string {
 }
 
 interface ConnectionState {
-  matches: (typeof schema.seriesMatches.$inferSelect)[];
-  history: (typeof schema.syncHistory.$inferSelect)[];
-  overrides: (typeof schema.libraryOverrides.$inferSelect)[];
-  jobs: (typeof schema.jobs.$inferSelect)[];
-  logs: (typeof schema.jobLogs.$inferSelect)[];
+  matches: (typeof schema.seriesMatches.$inferInsert)[];
+  history: (typeof schema.syncHistory.$inferInsert)[];
+  overrides: (typeof schema.libraryOverrides.$inferInsert)[];
+  jobs: (typeof schema.jobs.$inferInsert)[];
+  logs: (typeof schema.jobLogs.$inferInsert)[];
+}
+
+/** The rows of one table in a saved state; a missing list or a row that does not fit throws. */
+function storedRows<T extends Table>(
+  table: T,
+  value: unknown
+): T["$inferInsert"][] {
+  if (!Array.isArray(value))
+    throw new Error("Saved Kavita server state is malformed");
+  const rows: T["$inferInsert"][] = [];
+  for (const row of value as unknown[]) {
+    if (!isTableRow(table, row))
+      throw new Error("Saved Kavita server state is malformed");
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** A server's saved state. It is restored inside the switch transaction, so a malformed one fails the switch. */
+function parseConnectionState(json: string): ConnectionState {
+  const value = parseJsonRecord(json);
+  if (!value) throw new Error("Saved Kavita server state is malformed");
+  return {
+    matches: storedRows(schema.seriesMatches, value.matches),
+    history: storedRows(schema.syncHistory, value.history),
+    overrides: storedRows(schema.libraryOverrides, value.overrides),
+    jobs: storedRows(schema.jobs, value.jobs),
+    logs: storedRows(schema.jobLogs, value.logs),
+  };
 }
 
 const key = (url: string) => `kavita-state:${url}`;
@@ -49,9 +80,7 @@ export function switchKavitaState(
     .from(schema.keyValueStore)
     .where(eq(schema.keyValueStore.key, key(next)))
     .get();
-  const restored = stored
-    ? (JSON.parse(stored.valueJson) as ConnectionState)
-    : undefined;
+  const restored = stored ? parseConnectionState(stored.valueJson) : undefined;
   // The first configured server inherits legacy data already in this installation.
   if (!previous && !restored) return false;
   const scopedJobs = db
