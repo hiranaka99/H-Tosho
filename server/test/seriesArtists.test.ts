@@ -3,13 +3,15 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { eq } from "drizzle-orm";
 
 process.env.HTOSHO_DATA_DIR = mkdtempSync(
   path.join(tmpdir(), "htosho-series-artists-")
 );
 const { kavitaSeriesSearchMetadata, invalidateSeriesArtists } =
   await import("../src/services/seriesArtists.js");
-const { closeDb, pruneDatabase } = await import("../src/db/index.js");
+const { closeDb, getDb, pruneDatabase, schema } =
+  await import("../src/db/index.js");
 const { getKavitaConnection, setKavitaConnection } =
   await import("../src/services/settings.js");
 
@@ -82,6 +84,19 @@ function makeSource() {
       },
     },
   };
+}
+
+/** Overwrite a saved row with JSON another version or a damaged file could leave. */
+function corruptSavedRow(
+  seriesId: number,
+  artistsJson: string,
+  tagsJson: string | null
+): void {
+  getDb()
+    .update(schema.seriesSearchMetadata)
+    .set({ artistsJson, tagsJson })
+    .where(eq(schema.seriesSearchMetadata.seriesId, seriesId))
+    .run();
 }
 
 describe("kavitaSeriesSearchMetadata", () => {
@@ -499,6 +514,38 @@ describe("saved series search metadata", () => {
       ["Recent"],
       "a younger row is still served from the database"
     );
+  });
+
+  it("a saved row with malformed artists or tags is read from Kavita again", async () => {
+    const s = makeSource();
+    const ids = [216, 217, 218, 219];
+    for (const id of ids)
+      s.set(id, {
+        writers: [{ name: `Saved ${id}` }],
+        tags: [{ id: 1, title: `Tag ${id}` }],
+      });
+    await kavitaSeriesSearchMetadata(s.source, ids);
+    corruptSavedRow(216, '{"name":"Not A List"}', "[]");
+    corruptSavedRow(217, '["Fine"]', "[1, 2]");
+    corruptSavedRow(218, "null", null);
+    for (const id of ids)
+      s.set(id, {
+        writers: [{ name: `Reread ${id}` }],
+        tags: [{ id: 1, title: `Fresh ${id}` }],
+      });
+    const restarted = await restart();
+    const rows = await restarted.kavitaSeriesSearchMetadata(s.source, ids);
+    for (const id of [216, 217, 218])
+      assert.deepEqual(rows.get(id), {
+        artists: [`Reread ${id}`],
+        tags: [`Fresh ${id}`],
+      });
+    assert.deepEqual(
+      rows.get(219),
+      { artists: ["Saved 219"], tags: ["Tag 219"] },
+      "a well-formed row is still served from the database"
+    );
+    assert.deepEqual(s.calls, [...ids, 216, 217, 218]);
   });
 
   it("never-seen series are read from Kavita before the response, next to saved ones", async () => {
