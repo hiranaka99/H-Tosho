@@ -124,6 +124,7 @@ const makeJob = (id: number, payload: JobPayload): Job => ({
   createdAt: new Date().toISOString(),
   startedAt: null,
   finishedAt: null,
+  dismissedAt: null,
 });
 
 test("selected MangaDex title rewrites every chapter and renames the record via API", async () => {

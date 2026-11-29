@@ -340,6 +340,15 @@ export function migrateSchema(sqlite: Database.Database): void {
       // `ON DELETE CASCADE`. Existing downloads get none (no backfill).
       createSchemaTables(sqlite);
     },
+    () => {
+      // 23: Tasks dismissed from Needs attention. Existing rows stay NULL, so
+      // tasks already flagged keep needing attention until the user dismisses them.
+      const columns = sqlite.prepare("PRAGMA table_info(jobs)").all() as {
+        name: string;
+      }[];
+      if (!columns.some((column) => column.name === "dismissed_at"))
+        sqlite.exec("ALTER TABLE jobs ADD COLUMN dismissed_at TEXT");
+    },
   ];
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1;

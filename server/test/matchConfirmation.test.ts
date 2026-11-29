@@ -82,6 +82,7 @@ function job(type: Job["type"], payload: JobPayload): Job {
     createdAt: new Date().toISOString(),
     startedAt: null,
     finishedAt: null,
+    dismissedAt: null,
   };
 }
 const row = () => getDb().select().from(schema.seriesMatches).get()!;

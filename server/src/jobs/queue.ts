@@ -2,9 +2,10 @@ import { classifyJobError, type JobErrorCode } from "./errors.js";
 import { onSettingChange } from "../services/settings.js";
 import { readJobPayload } from "./storage.js";
 import { JobCancelled, getJobLifecycleHook } from "./lifecycle.js";
-import { and, asc, desc, eq, gt, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { getDb, schema, type Db } from "../db/index.js";
 import { jobRecovery, type JobRecovery } from "./recovery.js";
+import { isAttentionEligible } from "../contracts/jobAttention.js";
 
 export { JobCancelled };
 
@@ -40,6 +41,8 @@ export interface Job {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  /** When the user dismissed this task from Needs attention (UTC ISO-8601). */
+  dismissedAt: string | null;
   recovery?: JobRecovery;
   context?: JobContext;
   validationError?: string;
@@ -69,6 +72,11 @@ export class JobConflict extends Error {
   }
 }
 
+/** Outcome of dismissing a task; `reason` maps to 404 (missing) or 409 (ineligible). */
+export type DismissResult =
+  | { ok: true; dismissedAt: string }
+  | { ok: false; reason: "missing" | "ineligible" };
+
 const CONCURRENCY = 2;
 /** Newest log lines returned for one job; long library jobs can write many thousands. */
 const JOB_LOG_LIMIT = 2000;
@@ -93,6 +101,7 @@ interface JobRow {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  dismissedAt?: string | null;
 }
 
 function rowToJob(row: JobRow, payload: JobPayload): Job {
@@ -109,6 +118,7 @@ function rowToJob(row: JobRow, payload: JobPayload): Job {
     createdAt: row.createdAt,
     startedAt: row.startedAt,
     finishedAt: row.finishedAt,
+    dismissedAt: row.dismissedAt ?? null,
     recovery: jobRecovery({
       status: row.status,
       type: row.type,
@@ -611,6 +621,58 @@ class JobQueue {
     const newId = this.enqueue(job.type, job.payload, carriedState);
     this.log(id, "info", `Retried as job #${newId}`);
     return newId;
+  }
+
+  /**
+   * Dismiss a failed or completed-with-warnings task from Needs attention.
+   * Idempotent: an already-dismissed task keeps its original time. Only
+   * `dismissed_at` changes; status, result, state, error and logs stay as
+   * recorded.
+   */
+  dismiss(id: number): DismissResult {
+    const db = getDb();
+    const row = this.attentionRow(id);
+    if (!row) return { ok: false, reason: "missing" };
+    if (!isAttentionEligible(row)) return { ok: false, reason: "ineligible" };
+    if (row.dismissedAt) return { ok: true, dismissedAt: row.dismissedAt };
+    const dismissedAt = new Date().toISOString();
+    // Guarded by status so a concurrent transition never dismisses other work.
+    db.update(schema.jobs)
+      .set({ dismissedAt })
+      .where(
+        and(
+          eq(schema.jobs.id, id),
+          eq(schema.jobs.status, row.status),
+          isNull(schema.jobs.dismissedAt)
+        )
+      )
+      .run();
+    const current = this.attentionRow(id);
+    if (!current) return { ok: false, reason: "missing" };
+    if (!isAttentionEligible(current) || !current.dismissedAt)
+      return { ok: false, reason: "ineligible" };
+    return { ok: true, dismissedAt: current.dismissedAt };
+  }
+
+  /** The columns that decide whether a task needs attention, without hydrating it. */
+  private attentionRow(
+    id: number
+  ): { status: string; result: unknown; dismissedAt: string | null } | null {
+    const row = getDb()
+      .select({
+        status: schema.jobs.status,
+        resultJson: schema.jobs.resultJson,
+        dismissedAt: schema.jobs.dismissedAt,
+      })
+      .from(schema.jobs)
+      .where(eq(schema.jobs.id, id))
+      .get();
+    if (!row) return null;
+    return {
+      status: row.status,
+      result: row.resultJson ? safeParse(row.resultJson, null) : null,
+      dismissedAt: row.dismissedAt,
+    };
   }
 
   /** Remove failed history and its logs atomically; never delete active or successful work. */

@@ -73,6 +73,7 @@ test("editing ComicInfo.Series updates Kavita and forces a targeted series scan"
     createdAt: "",
     startedAt: "",
     finishedAt: null,
+    dismissedAt: null,
   };
   await runJob(job, () => {});
 

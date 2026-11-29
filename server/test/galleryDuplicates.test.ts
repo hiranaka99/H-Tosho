@@ -777,6 +777,7 @@ test("merge execution rechecks duplicates discovered after queueing before start
         createdAt: "",
         startedAt: "",
         finishedAt: null,
+        dismissedAt: null,
       },
       () => {}
     ),

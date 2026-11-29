@@ -111,6 +111,64 @@ test("server changes isolate and restore matches, approvals, history, overrides 
   assert.equal(db.select().from(schema.seriesMatches).get()?.confirmed, false);
 });
 
+test("server changes keep each server's task dismissals, and older snapshots restore undismissed", async () => {
+  const db = getDb();
+  setKavitaConnection({ baseUrl: "https://c.test", apiKey: "key" });
+  const failedId = Number(
+    db
+      .insert(schema.jobs)
+      .values({ type: "scan-new", status: "failed", errorMessage: "Offline" })
+      .run().lastInsertRowid
+  );
+  const dismissed = await api.request(`/jobs/${failedId}/dismiss`, {
+    method: "POST",
+  });
+  assert.equal(dismissed.status, 200);
+  const { dismissedAt } = (await dismissed.json()) as { dismissedAt: string };
+  const dismissedAtOf = async (id: number) =>
+    (
+      (await (await api.request(`/jobs/${id}`)).json()) as {
+        job: { dismissedAt: string | null };
+      }
+    ).job.dismissedAt;
+
+  // A snapshot saved before Tasks could be dismissed has no dismissedAt.
+  db.insert(schema.keyValueStore)
+    .values({
+      key: "kavita-state:https://older.test",
+      valueJson: JSON.stringify({
+        matches: [],
+        history: [],
+        overrides: [],
+        jobs: [
+          {
+            id: 9001,
+            type: "scan-new",
+            payloadJson: "{}",
+            stateJson: "{}",
+            status: "completed",
+            progressCurrent: 1,
+            progressTotal: 1,
+            resultJson: '{"warnings":2}',
+            errorMessage: null,
+            errorCode: null,
+            createdAt: "2026-10-01 09:00:00",
+            startedAt: null,
+            finishedAt: "2026-10-01T09:01:00.000Z",
+          },
+        ],
+        logs: [],
+      }),
+    })
+    .run();
+  setKavitaConnection({ baseUrl: "https://older.test", apiKey: "key" });
+  assert.equal(await dismissedAtOf(9001), null);
+
+  setKavitaConnection({ baseUrl: "https://c.test", apiKey: "key" });
+  assert.equal(await dismissedAtOf(failedId), dismissedAt);
+  setKavitaConnection({ baseUrl: "https://b.test", apiKey: "key" });
+});
+
 test("changing servers while a library job is queued is rejected without changing state", async () => {
   getDb()
     .insert(schema.jobs)

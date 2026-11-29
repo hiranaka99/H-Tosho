@@ -68,6 +68,7 @@ function makeEditJob(
     createdAt: "",
     startedAt: "",
     finishedAt: null,
+    dismissedAt: null,
   };
 }
 
