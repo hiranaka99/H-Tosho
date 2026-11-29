@@ -48,6 +48,7 @@ import {
   sourceDisplayName,
 } from "../lib/utils";
 import { toast } from "../lib/toast";
+import { useStableCallback } from "../lib/useStableCallback";
 import {
   DEFAULT_REVIEW_THRESHOLD,
   filterLibraryRows,
@@ -92,17 +93,6 @@ function prefetchLibraryDialogs() {
     loadMergeSeriesModal,
   ])
     void load().catch(() => undefined);
-}
-
-/** A stable function identity that always runs the latest render's closure, so memoized cards skip unrelated renders. */
-function useStableCallback<A extends unknown[], R>(
-  callback: (...args: A) => R
-): (...args: A) => R {
-  const latest = React.useRef(callback);
-  React.useLayoutEffect(() => {
-    latest.current = callback;
-  });
-  return React.useCallback((...args: A) => latest.current(...args), []);
 }
 
 const LIBRARY_STATE_KEY = "h-tosho:library-state";

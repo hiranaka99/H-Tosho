@@ -39,18 +39,24 @@ export function useDownloadEvents(
   onStateChange?: (tasks: DownloadTask[]) => void
 ): DownloadStreamState {
   const qc = useQueryClient();
-  const [state, setState] = React.useState<DownloadStreamState>("connecting");
-  const onStateChangeRef = React.useRef(onStateChange);
-  onStateChangeRef.current = onStateChange;
+  // Without EventSource, rely on the polling fallback from the start.
+  const [state, setState] = React.useState<DownloadStreamState>(() =>
+    typeof EventSource === "undefined" ? "offline" : "connecting"
+  );
+  const notifyStateChange = React.useEffectEvent((tasks: DownloadTask[]) =>
+    onStateChange?.(tasks)
+  );
 
   React.useEffect(() => {
+    if (typeof EventSource === "undefined") return;
     let active = true;
     let es: EventSource | null = null;
     try {
       es = new EventSource("/api/downloads/events");
     } catch {
-      setState("offline"); // EventSource unsupported — rely on polling fallback.
-      return;
+      // A stream that cannot open falls back to polling, like one that drops.
+      const fallback = setTimeout(() => setState("offline"));
+      return () => clearTimeout(fallback);
     }
 
     const pending = new Map<number, DownloadTask>();
@@ -78,7 +84,7 @@ export function useDownloadEvents(
       });
       if (nextTasks) {
         syncKnown(nextTasks);
-        if (notify && active) onStateChangeRef.current?.(nextTasks);
+        if (notify && active) notifyStateChange(nextTasks);
       }
     };
     const scheduleFlush = () => {
@@ -112,7 +118,7 @@ export function useDownloadEvents(
           });
           if (nextTasks) {
             syncKnown(nextTasks);
-            if (active) onStateChangeRef.current?.(nextTasks);
+            if (active) notifyStateChange(nextTasks);
           }
           setState("live");
         } else if (msg.type === "task") {
@@ -145,7 +151,7 @@ export function useDownloadEvents(
           });
           if (nextTasks) {
             syncKnown(nextTasks);
-            if (active) onStateChangeRef.current?.(nextTasks);
+            if (active) notifyStateChange(nextTasks);
           }
           void qc.invalidateQueries({ queryKey: ["downloads-completed"] });
         }
