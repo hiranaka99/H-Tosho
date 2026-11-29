@@ -193,8 +193,9 @@ function Cover({
   className?: string;
   priority?: boolean;
 }) {
-  const [failed, setFailed] = React.useState(false);
-  React.useEffect(() => setFailed(false), [src]);
+  // Remember which URL failed, so a new cover gets its own chance to load.
+  const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
+  const failed = failedSrc !== null && failedSrc === src;
   // Covers may be absolute provider URLs or same-origin relative paths
   // (e.g. the Kavita proxy at /api/kavita/series/{id}/cover). Fall back to a
   // letter placeholder when there is no URL or the image fails to load
@@ -214,7 +215,7 @@ function Cover({
         loading={priority ? "eager" : "lazy"}
         decoding="async"
         fetchPriority={priority ? "high" : undefined}
-        onError={() => setFailed(true)}
+        onError={() => setFailedSrc(src)}
       />
     );
   }
@@ -863,7 +864,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     Number.isSafeInteger(requestedSeries) && requestedSeries > 0
       ? requestedSeries
       : null;
-  const initialState = React.useMemo(readLibraryState, []);
+  const [initialState] = React.useState(readLibraryState);
   const [selected, setSelected] = React.useState<number | null>(() => {
     if (libraryId) return Number(libraryId);
     if (!review && linkedSeriesId === null && !searchParams.has("file"))
@@ -886,34 +887,15 @@ export function Libraries({ review = false }: { review?: boolean }) {
     cover?: string | null;
     hasMatch?: boolean;
   } | null>(null);
-  const reviewQueue = React.useRef<SeriesRow[]>([]);
+  const [reviewQueue, setReviewQueue] = React.useState<readonly SeriesRow[]>(
+    []
+  );
   const browseScroll = React.useRef(0);
-  /** A filtered shelf is a work queue: opening any book lets you step through the rest. */
-  const openIdentify = (row: SeriesRow, queue?: readonly SeriesRow[]) => {
-    browseScroll.current = document.querySelector("main")?.scrollTop ?? 0;
-    reviewQueue.current = queue
-      ? [...queue]
-      : review || statusFilter !== "all"
-        ? [...filtered]
-        : [];
-    setIdentify({
-      id: row.id,
-      name: row.name,
-      cover: row.cover,
-      hasMatch: Boolean(row.providerId),
-    });
-  };
-  const closeIdentify = () => {
-    setIdentify(null);
-    requestAnimationFrame(() =>
-      document.querySelector("main")?.scrollTo({ top: browseScroll.current })
-    );
-  };
   const reviewIndex = identify
-    ? reviewQueue.current.findIndex((row) => row.id === identify.id)
+    ? reviewQueue.findIndex((row) => row.id === identify.id)
     : -1;
   const nextReview =
-    reviewIndex >= 0 ? reviewQueue.current[reviewIndex + 1] : undefined;
+    reviewIndex >= 0 ? reviewQueue[reviewIndex + 1] : undefined;
   const [comicInfo, setComicInfo] = React.useState<{
     id: number;
     name: string;
@@ -943,34 +925,32 @@ export function Libraries({ review = false }: { review?: boolean }) {
   } | null>(null);
   const [dismissedJob, setDismissedJob] = React.useState<number | null>(null);
   const [settledJobId, setSettledJobId] = React.useState<number | null>(null);
-  const [flashIds, setFlashIds] = React.useState<ReadonlySet<number>>(
-    new Set()
-  );
+  const [flashDoneJob, setFlashDoneJob] = React.useState<number | null>(null);
   const [bulkUnmatchOpen, setBulkUnmatchOpen] = React.useState(false);
+  // The confirm dialogs mount on first use and then stay, so they can animate out.
   const [confirmMounted, setConfirmMounted] = React.useState(false);
-  React.useEffect(() => {
-    if (unmatchTarget !== null || bulkUnmatchOpen || deleteTarget !== null)
-      setConfirmMounted(true);
-  }, [unmatchTarget, bulkUnmatchOpen, deleteTarget]);
+  if (
+    !confirmMounted &&
+    (unmatchTarget !== null || bulkUnmatchOpen || deleteTarget !== null)
+  )
+    setConfirmMounted(true);
   /** Which books were waiting when a match run was queued, so its result can be summarised. */
-  const matchBaseline = React.useRef<{
+  const [matchBaseline, setMatchBaseline] = React.useState<{
     jobId: number;
-    ids: Set<number>;
+    ids: ReadonlySet<number>;
   } | null>(null);
-  const flashTimer = React.useRef<number | undefined>(undefined);
-  React.useEffect(() => () => window.clearTimeout(flashTimer.current), []);
   const linkedSeries = useQuery({
     queryKey: ["series", linkedSeriesId],
     queryFn: () => api.series(linkedSeriesId!),
     enabled: linkedSeriesId !== null,
   });
-  const handledLink = React.useRef("");
-  React.useEffect(() => {
-    const key = searchParams.toString();
-    if (key === handledLink.current) return;
+  // Apply each new link (?series, ?q, ?file) once, as soon as what it needs has loaded.
+  const linkKey = searchParams.toString();
+  const [handledLink, setHandledLink] = React.useState("");
+  if (linkKey !== handledLink) {
     if (searchParams.get("file") && !linkedSeriesId) {
       setRecoveryFile(searchParams.get("file"));
-      handledLink.current = key;
+      setHandledLink(linkKey);
     } else if (linkedSeries.data && linkedSeriesId !== null) {
       const series = linkedSeries.data.series;
       setSelected(series.libraryId);
@@ -985,24 +965,28 @@ export function Libraries({ review = false }: { review?: boolean }) {
       };
       if (searchParams.get("action") === "identify") setIdentify(target);
       if (searchParams.get("action") === "comicinfo") setComicInfo(target);
-      handledLink.current = key;
+      setHandledLink(linkKey);
     } else if (!linkedSeriesId) {
       if (searchParams.has("q")) {
         setQuery(searchParams.get("q") ?? "");
         setStatusFilter("all");
         setPage(1);
       }
-      handledLink.current = key;
+      setHandledLink(linkKey);
     }
-  }, [searchParams, linkedSeries.data, linkedSeriesId]);
+  }
 
-  React.useEffect(() => {
-    if (!libraryId) return;
-    setSelected(Number(libraryId));
-    setPage(readLibraryState().pages?.[libraryId] ?? 1);
-    setChecked(new Set());
-    setMergeOpen(false);
-  }, [libraryId]);
+  // Moving to another library's route opens it on its remembered page, with nothing selected.
+  const [routeLibraryId, setRouteLibraryId] = React.useState(libraryId);
+  if (libraryId !== routeLibraryId) {
+    setRouteLibraryId(libraryId);
+    if (libraryId) {
+      setSelected(Number(libraryId));
+      setPage(readLibraryState().pages?.[libraryId] ?? 1);
+      setChecked(new Set());
+      setMergeOpen(false);
+    }
+  }
 
   const pickLibrary = (id: number) => {
     setSelected(id);
@@ -1072,34 +1056,36 @@ export function Libraries({ review = false }: { review?: boolean }) {
   });
 
   // Land on the last visited library (or first available) once libraries load.
+  // A recovery link (?file) stays on /libraries, so it picks the library here
+  // instead of navigating.
+  const landingLibraries =
+    review || linkedSeriesId !== null || !libs.data || libs.data.length === 0
+      ? null
+      : libs.data;
+  const selectionMissing =
+    landingLibraries !== null &&
+    (selected === null || !landingLibraries.some((l) => l.id === selected));
+  if (selectionMissing && searchParams.has("file"))
+    setSelected(landingLibraries[0].id);
   React.useEffect(() => {
-    if (
-      review ||
-      linkedSeriesId !== null ||
-      !libs.data ||
-      libs.data.length === 0
-    )
-      return;
-    if (selected === null || !libs.data.some((l) => l.id === selected)) {
-      if (searchParams.has("file")) setSelected(libs.data[0].id);
-      else
-        void navigate(
-          `/libraries/${libs.data[0].id}${searchParams.size ? `?${searchParams}` : ""}`,
-          { replace: true }
-        );
-    } else if (!libraryId && !searchParams.has("file")) {
+    if (landingLibraries === null || searchParams.has("file")) return;
+    if (selectionMissing)
+      void navigate(
+        `/libraries/${landingLibraries[0].id}${searchParams.size ? `?${searchParams}` : ""}`,
+        { replace: true }
+      );
+    else if (!libraryId) {
       void navigate(
         `/libraries/${selected}${searchParams.size ? `?${searchParams}` : ""}`,
         { replace: true }
       );
     }
   }, [
-    libs.data,
+    landingLibraries,
+    selectionMissing,
     selected,
     libraryId,
     navigate,
-    review,
-    linkedSeriesId,
     searchParams,
   ]);
 
@@ -1114,13 +1100,30 @@ export function Libraries({ review = false }: { review?: boolean }) {
     () => new Map(shelf.entries.map((entry) => [entry.row.id, entry.bucket])),
     [shelf]
   );
-  const rowsRef = React.useRef(rows);
-  rowsRef.current = rows;
   const deferredQuery = React.useDeferredValue(query);
   const filtered = React.useMemo(
     () => filterLibraryRows(shelf, deferredQuery, statusFilter, review),
     [shelf, statusFilter, deferredQuery, review]
   );
+  /** A filtered shelf is a work queue: opening any book lets you step through the rest. */
+  const openIdentify = (row: SeriesRow, queue?: readonly SeriesRow[]) => {
+    browseScroll.current = document.querySelector("main")?.scrollTop ?? 0;
+    setReviewQueue(
+      queue ? [...queue] : review || statusFilter !== "all" ? [...filtered] : []
+    );
+    setIdentify({
+      id: row.id,
+      name: row.name,
+      cover: row.cover,
+      hasMatch: Boolean(row.providerId),
+    });
+  };
+  const closeIdentify = () => {
+    setIdentify(null);
+    requestAnimationFrame(() =>
+      document.querySelector("main")?.scrollTo({ top: browseScroll.current })
+    );
+  };
   const selectedRows = React.useMemo(
     () => rows.filter((row) => checked.has(row.id)),
     [rows, checked]
@@ -1184,14 +1187,14 @@ export function Libraries({ review = false }: { review?: boolean }) {
     onSuccess: (result, variables) => {
       setLastQueuedJob({ id: result.id, ...variables });
       if (variables.type === "match-unmatched") {
-        matchBaseline.current = {
+        setMatchBaseline({
           jobId: result.id,
           ids: new Set(
-            rowsRef.current
+            rows
               .filter((row) => row.status === "unmatched")
               .map((row) => row.id)
           ),
-        };
+        });
       }
       void qc.invalidateQueries({ queryKey: ["jobs"] });
       const libraryName = libs.data?.find(
@@ -1278,7 +1281,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     };
   }, [finishedJobId, qc, review, selected]);
   const outcome = React.useMemo(() => {
-    const baseline = matchBaseline.current;
+    const baseline = matchBaseline;
     if (
       !lastJob ||
       lastJob.status !== "completed" ||
@@ -1304,15 +1307,22 @@ export function Libraries({ review = false }: { review?: boolean }) {
       if (bucket !== "unmatched") changed.push(row.id);
     }
     return { ...tally, changed };
-  }, [lastJob, settledJobId, rows, threshold]);
-  const flashedJob = React.useRef<number | null>(null);
+  }, [lastJob, settledJobId, matchBaseline, rows, threshold]);
+  // Books the finished match run changed flash once, for a moment.
+  const flashJobId =
+    outcome && outcome.changed.length > 0 && lastJob?.id !== flashDoneJob
+      ? (lastJob?.id ?? null)
+      : null;
+  const flashChanged = flashJobId === null ? null : outcome?.changed;
+  const flashIds = React.useMemo<ReadonlySet<number>>(
+    () => new Set(flashChanged),
+    [flashChanged]
+  );
   React.useEffect(() => {
-    if (!outcome || !lastJob || flashedJob.current === lastJob.id) return;
-    flashedJob.current = lastJob.id;
-    if (!outcome.changed.length) return;
-    setFlashIds(new Set(outcome.changed));
-    flashTimer.current = window.setTimeout(() => setFlashIds(new Set()), 2600);
-  }, [outcome, lastJob]);
+    if (flashJobId === null) return;
+    const timer = window.setTimeout(() => setFlashDoneJob(flashJobId), 2600);
+    return () => window.clearTimeout(timer);
+  }, [flashJobId]);
   const showFilter = (status: LibraryStatusFilter) => {
     setStatusFilter(status);
     setPage(1);
@@ -1448,11 +1458,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const openCard = useStableCallback((row: SeriesRow) => openIdentify(row));
   const previewCard = React.useCallback(
     (row: SeriesRow) => setPreview({ id: row.id, name: row.name }),
-    []
+    [setPreview]
   );
   const editCard = React.useCallback(
     (row: SeriesRow) => setComicInfo({ id: row.id, name: row.name }),
-    []
+    [setComicInfo]
   );
   const deleteCard = useStableCallback((row: SeriesRow) =>
     prepareDelete.mutate(row)
@@ -2304,7 +2314,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
             key={identify.id}
             reviewPosition={
               reviewIndex >= 0
-                ? `${reviewIndex + 1} of ${reviewQueue.current.length}`
+                ? `${reviewIndex + 1} of ${reviewQueue.length}`
                 : undefined
             }
             onNext={
