@@ -1,5 +1,10 @@
 import * as React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
   Activity,
@@ -68,7 +73,7 @@ import { useMediaQuery } from "../lib/useMediaQuery";
 import { useNow } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
 import { toast } from "../lib/toast";
-import { patchJobCaches } from "../lib/jobsQuery";
+import { optimisticJobMutation, patchJobCaches } from "../lib/jobsQuery";
 
 type JobFilter = "active" | "failed" | "done" | "all";
 type JobDetails = { job: Job; logs: JobLog[] };
@@ -879,14 +884,37 @@ function AttentionActions({
     );
   if (!needsAttention(job)) return null;
   return (
+    <DismissButton
+      variant="outline"
+      pending={dismiss.pending}
+      onClick={dismiss.onDismiss}
+    />
+  );
+}
+
+/** Acknowledge one task that needs attention. */
+function DismissButton({
+  variant,
+  pending,
+  onClick,
+  label,
+}: {
+  variant: "outline" | "ghost";
+  pending: boolean;
+  onClick: () => void;
+  /** Accessible name when the visible "Dismiss" alone is ambiguous, as in a list row. */
+  label?: string;
+}) {
+  return (
     <Button
       className={controlClass}
       size="sm"
-      variant="outline"
-      disabled={dismiss.pending}
-      onClick={dismiss.onDismiss}
+      variant={variant}
+      aria-label={label}
+      disabled={pending}
+      onClick={onClick}
     >
-      {dismiss.pending ? <Spinner /> : <Check className="h-4 w-4" />}
+      {pending ? <Spinner /> : <Check className="h-4 w-4" />}
       Dismiss
     </Button>
   );
@@ -1341,7 +1369,6 @@ function rowTint(job: Job, selected: boolean): string {
     : "hover:bg-surface-2/50";
 }
 
-/** One-click Dismiss on a row, without opening its details. */
 /** Undismissed counts over Needs attention, with the bulk actions for them. */
 function AttentionBanner({
   failedCount,
@@ -1401,6 +1428,7 @@ function AttentionBanner({
   );
 }
 
+/** One-click Dismiss on a row, without opening its details. */
 function RowDismiss({
   job,
   pending,
@@ -1412,17 +1440,12 @@ function RowDismiss({
 }) {
   if (!needsAttention(job)) return null;
   return (
-    <Button
-      className={controlClass}
-      size="sm"
+    <DismissButton
       variant="ghost"
-      aria-label={`Dismiss task #${job.id}: ${jobTarget(job)}`}
-      disabled={pending}
+      label={`Dismiss task #${job.id}: ${jobTarget(job)}`}
+      pending={pending}
       onClick={() => onDismiss(job.id)}
-    >
-      {pending ? <Spinner /> : <Check className="h-4 w-4" />}
-      Dismiss
-    </Button>
+    />
   );
 }
 
@@ -1564,6 +1587,18 @@ function buildJobHaystack(job: Job): string {
   return `${job.id} ${jobLabel(job.type, job.payload)} ${job.type} ${jobTarget(job)} ${job.context?.series.map((series) => series.name).join(" ") ?? ""} ${job.context?.libraryName ?? ""} ${JOB_PURPOSE[job.type] ?? ""} ${jobOutcome(job)} ${job.errorMessage ?? ""} ${readableValue(job.result)}`;
 }
 
+const DISMISS_KEY = ["jobs", "dismiss"];
+const RESTORE_KEY = ["jobs", "restore"];
+
+/** Ids of the tasks with a request still in flight for this per-task mutation. */
+function usePendingJobIds(mutationKey: readonly unknown[]): Set<number> {
+  const variables = useMutationState({
+    filters: { mutationKey, status: "pending" },
+    select: (mutation) => mutation.state.variables,
+  });
+  return new Set(variables.filter((id) => typeof id === "number"));
+}
+
 export function Jobs() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawFilter = searchParams.get("filter");
@@ -1700,112 +1735,59 @@ export function Jobs() {
         description: error.message,
       }),
   });
-  const dismissMutation = useMutation({
-    mutationFn: api.dismissJob,
-    onMutate: async (id: number) => {
-      await Promise.all([
-        qc.cancelQueries({ queryKey: ["jobs"] }),
-        qc.cancelQueries({ queryKey: ["job", id] }),
-      ]);
-      return {
-        restore: patchJobCaches(qc, id, {
-          dismissedAt: new Date().toISOString(),
-        }),
-      };
-    },
-    onSuccess: (result, id) => {
-      patchJobCaches(qc, id, { dismissedAt: result.dismissedAt });
-      toast({ tone: "success", title: `Task #${id} dismissed` });
-    },
-    onError: (error, _id, context) => {
-      context?.restore();
-      toast({
-        tone: "danger",
-        title: "Could not dismiss task",
-        description: error.message,
-      });
-    },
-    onSettled: (_result, _error, id) =>
-      Promise.all([
-        qc.invalidateQueries({ queryKey: ["jobs"] }),
-        qc.invalidateQueries({ queryKey: ["job", id] }),
-      ]),
-  });
+  const dismissMutation = useMutation(
+    optimisticJobMutation(qc, {
+      mutationKey: DISMISS_KEY,
+      mutationFn: api.dismissJob,
+      targets: (id) => [id],
+      patch: () => ({ dismissedAt: new Date().toISOString() }),
+      onSuccess: (result, id) => {
+        patchJobCaches(qc, [id], { dismissedAt: result.dismissedAt });
+        toast({ tone: "success", title: `Task #${id} dismissed` });
+      },
+      errorTitle: "Could not dismiss task",
+    })
+  );
   /** The Dismiss control disappears with the dismissal, so focus moves on first instead of falling to the page. */
   const dismissTask = (id: number, moveFocus: () => void) => {
     moveFocus();
     dismissMutation.mutate(id);
   };
-  const dismissAllMutation = useMutation({
-    mutationFn: api.dismissAllJobs,
-    onMutate: async () => {
-      await Promise.all([
-        qc.cancelQueries({ queryKey: ["jobs"] }),
-        qc.cancelQueries({ queryKey: ["job"] }),
-      ]);
-      const dismissedAt = new Date().toISOString();
-      const previous = qc.getQueryData<Job[]>(["jobs"]);
-      const restores = (previous ?? [])
-        .filter(needsAttention)
-        .map((job) => patchJobCaches(qc, job.id, { dismissedAt }));
-      // Each restore puts back the caches as they were before its own patch, so undo newest first.
-      return {
-        restore: () => {
-          for (let index = restores.length - 1; index >= 0; index--)
-            restores[index]();
-        },
-      };
-    },
-    onSuccess: (result) =>
-      toast({
-        tone: "success",
-        title:
-          result.dismissed === 1
-            ? "1 task dismissed"
-            : `${result.dismissed} tasks dismissed`,
-      }),
-    onError: (error, _variables, context) => {
-      context?.restore();
-      toast({
-        tone: "danger",
-        title: "Could not dismiss tasks",
-        description: error.message,
-      });
-    },
-    onSettled: () =>
-      Promise.all([
-        qc.invalidateQueries({ queryKey: ["jobs"] }),
-        qc.invalidateQueries({ queryKey: ["job"] }),
-      ]),
-  });
-  const restoreMutation = useMutation({
-    mutationFn: api.undismissJob,
-    onMutate: async (id: number) => {
-      await Promise.all([
-        qc.cancelQueries({ queryKey: ["jobs"] }),
-        qc.cancelQueries({ queryKey: ["job", id] }),
-      ]);
-      return { restore: patchJobCaches(qc, id, { dismissedAt: null }) };
-    },
-    onSuccess: (_result, id) =>
-      toast({
-        tone: "success",
-        title: `Task #${id} restored to Needs attention`,
-      }),
-    onError: (error, _id, context) => {
-      context?.restore();
-      toast({
-        tone: "danger",
-        title: "Could not restore task",
-        description: error.message,
-      });
-    },
-    onSettled: (_result, _error, id) =>
-      Promise.all([
-        qc.invalidateQueries({ queryKey: ["jobs"] }),
-        qc.invalidateQueries({ queryKey: ["job", id] }),
-      ]),
-  });
+  const dismissAllMutation = useMutation(
+    optimisticJobMutation(qc, {
+      mutationKey: ["jobs", "dismiss-all"],
+      mutationFn: api.dismissAllJobs,
+      targets: (_variables: void, jobs) =>
+        jobs.filter(needsAttention).map((job) => job.id),
+      patch: () => ({ dismissedAt: new Date().toISOString() }),
+      onSuccess: (result) =>
+        toast({
+          tone: "success",
+          title:
+            result.dismissed === 1
+              ? "1 task dismissed"
+              : `${result.dismissed} tasks dismissed`,
+        }),
+      errorTitle: "Could not dismiss tasks",
+    })
+  );
+  const restoreMutation = useMutation(
+    optimisticJobMutation(qc, {
+      mutationKey: RESTORE_KEY,
+      mutationFn: api.undismissJob,
+      targets: (id) => [id],
+      patch: () => ({ dismissedAt: null }),
+      onSuccess: (_result, id) =>
+        toast({
+          tone: "success",
+          title: `Task #${id} restored to Needs attention`,
+        }),
+      errorTitle: "Could not restore task",
+    })
+  );
+  // Several tasks can be dismissed or restored at once; each control tracks its own request.
+  const pendingDismissIds = usePendingJobIds(DISMISS_KEY);
+  const pendingRestoreIds = usePendingJobIds(RESTORE_KEY);
   const clearMutation = useMutation({
     mutationFn: (target: number | "all") =>
       target === "all" ? api.clearFailedJobs() : api.removeFailedJob(target),
@@ -2042,9 +2024,7 @@ export function Jobs() {
                       dismissTask(job.id, () =>
                         titleRef.current?.focus({ preventScroll: true })
                       ),
-                    pending:
-                      dismissMutation.isPending &&
-                      dismissMutation.variables === job.id,
+                    pending: pendingDismissIds.has(job.id),
                   }}
                   restore={{
                     // The Restore control is replaced by Dismiss, so keep focus on the task.
@@ -2052,9 +2032,7 @@ export function Jobs() {
                       titleRef.current?.focus({ preventScroll: true });
                       restoreMutation.mutate(job.id);
                     },
-                    pending:
-                      restoreMutation.isPending &&
-                      restoreMutation.variables === job.id,
+                    pending: pendingRestoreIds.has(job.id),
                   }}
                 />
               </div>
@@ -2462,10 +2440,7 @@ export function Jobs() {
                   retryDisabled={
                     retryMutation.isPending || clearMutation.isPending
                   }
-                  dismissPending={
-                    dismissMutation.isPending &&
-                    dismissMutation.variables === job.id
-                  }
+                  dismissPending={pendingDismissIds.has(job.id)}
                   actions={rowActions}
                 />
               ))
