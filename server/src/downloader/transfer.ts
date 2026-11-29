@@ -30,7 +30,7 @@ export async function downloadPages(
   updateProgress: (
     id: number,
     patch: LiveFields,
-    options?: { force?: boolean; forceBroadcast?: boolean }
+    options?: { persist?: boolean }
   ) => void
 ): Promise<{ name: string; path: string }[]> {
   const pages = gallery.pages;
@@ -251,9 +251,9 @@ export async function downloadPages(
   // a page that completed just after a tick) is never stranded until the next
   // chunk arrives.
   let trailingReport: ReturnType<typeof setTimeout> | null = null;
-  const report = (forceBroadcast: boolean): void => {
+  const report = (immediate: boolean): void => {
     const now = Date.now();
-    if (!forceBroadcast && now - lastReport < 100) {
+    if (!immediate && now - lastReport < 100) {
       trailingReport ??= setTimeout(
         () => {
           trailingReport = null;
@@ -268,18 +268,14 @@ export async function downloadPages(
       trailingReport = null;
     }
     lastReport = now;
-    updateProgress(
-      taskId,
-      {
-        progressCurrent: bs.completed.size,
-        progressTotal: total,
-        speed: speed(),
-        currentFile: lastFileName,
-        bytesCurrent: Math.round(currentBytes()),
-        bytesTotal: estimateTotal(),
-      },
-      { forceBroadcast }
-    );
+    updateProgress(taskId, {
+      progressCurrent: bs.completed.size,
+      progressTotal: total,
+      speed: speed(),
+      currentFile: lastFileName,
+      bytesCurrent: Math.round(currentBytes()),
+      bytesTotal: estimateTotal(),
+    });
   };
 
   const onChunk = (
@@ -296,8 +292,8 @@ export async function downloadPages(
   const onPageDone = (i: number, size: number): void => {
     markCompleted(i, size);
     touchPage(i);
-    // Throttled like byte ticks: intermediate pages need no forced SSE frame
-    // (the final page is followed by the forced completion update below).
+    // Throttled like byte ticks, except the final page: the queue's own
+    // throttle then carries it on the packing phase change that follows.
     report(bs.completed.size >= total);
   };
 
@@ -483,7 +479,7 @@ export async function downloadPages(
       bytesCurrent: Math.round(currentBytes()),
       bytesTotal: estimateTotal(),
     },
-    { force: true }
+    { persist: true }
   );
   return out;
 }

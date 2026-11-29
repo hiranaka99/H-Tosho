@@ -26,7 +26,7 @@ import {
 } from "./services/watchedSearches.js";
 import { downloadQueue } from "./downloader/engine.js";
 import { startRecommendationPreloading } from "./services/recommendations.js";
-import { prefetchMedia } from "./routes/media.js";
+import { prefetchMedia } from "./downloader/coverFetch.js";
 import { interruptMetadataHistory } from "./services/metadataHistory.js";
 import { interruptMetadataRestore } from "./services/metadataRestore.js";
 import { closeDownloadEventStreams } from "./routes/api/downloads.js";

@@ -15,6 +15,10 @@ import { getDb, schema } from "../../db/index.js";
 import { getDownloaderSettings } from "../../services/settings.js";
 import { downloadQueue } from "../../downloader/engine.js";
 import { getDoujinProvider } from "../../downloader/providers.js";
+import {
+  getDownloadThumbnail,
+  thumbnailMayStillArrive,
+} from "../../downloader/thumbnails.js";
 import { type DoujinSource } from "../../contracts/doujin.js";
 import { listCbzFilesAsync, readCoverImage } from "../../lib/cbz.js";
 import {
@@ -601,9 +605,12 @@ api.get("/downloads/:id", (c) => {
 });
 
 /**
- * Cover thumbnail for a completed download: the first image of its .cbz (or
+ * Cover thumbnail for a completed download: the Doujin Provider's cover saved
+ * at completion when there is one, otherwise the first image of its .cbz (or
  * output folder), read locally so history rows show covers without any
- * provider round-trip. Served same-origin, so the session cookie authenticates it.
+ * Doujin Provider round-trip. Served same-origin, so the session cookie
+ * authenticates it. While the thumbnail may still arrive, the first-page
+ * fallback must be revalidated, so the thumbnail's different ETag replaces it.
  */
 api.get("/downloads/:id/cover", async (c) => {
   const id = intParam(c.req.param("id"));
@@ -611,6 +618,21 @@ api.get("/downloads/:id/cover", async (c) => {
   const task = downloadQueue.get(id);
   if (!task || task.status !== "completed" || !task.outputPath)
     return c.json({ error: "No cover available" }, 404);
+  const thumbnail = getDownloadThumbnail(id);
+  if (thumbnail) {
+    const etag = coverTag(thumbnail.data);
+    if (ifNoneMatch(c.req.header("If-None-Match"), etag))
+      return coverNotModified(etag);
+    return new Response(thumbnail.data, {
+      headers: {
+        "Content-Type": thumbnail.contentType,
+        ...coverHeaders(etag),
+      },
+    });
+  }
+  const headers = thumbnailMayStillArrive(task.finishedAt)
+    ? pendingCoverHeaders
+    : coverHeaders;
   const outputPath = task.outputPath;
   let stat: fs.Stats;
   try {
@@ -625,7 +647,7 @@ api.get("/downloads/:id/cover", async (c) => {
     ? null
     : coverTag(JSON.stringify([outputPath, stat.mtimeMs, stat.size]));
   if (archiveTag && ifNoneMatch(c.req.header("If-None-Match"), archiveTag))
-    return coverNotModified(archiveTag);
+    return coverNotModified(archiveTag, headers);
   let cover = archiveTag ? coverCacheGet(archiveTag) : undefined;
   if (!cover) {
     const img = await readCoverImage(outputPath);
@@ -637,10 +659,10 @@ api.get("/downloads/:id/cover", async (c) => {
     };
     if (archiveTag) coverCacheSet(archiveTag, cover);
     else if (ifNoneMatch(c.req.header("If-None-Match"), cover.etag))
-      return coverNotModified(cover.etag);
+      return coverNotModified(cover.etag, headers);
   }
   return new Response(cover.data, {
-    headers: { "Content-Type": cover.mime, ...coverHeaders(cover.etag) },
+    headers: { "Content-Type": cover.mime, ...headers(cover.etag) },
   });
 });
 
@@ -684,8 +706,13 @@ const coverHeaders = (etag: string) => ({
   "Cache-Control": "private, max-age=86400",
   "X-Content-Type-Options": "nosniff",
 });
-const coverNotModified = (etag: string) =>
-  new Response(null, { status: 304, headers: coverHeaders(etag) });
+/** A first-page fallback whose thumbnail may still arrive: kept, but always revalidated. */
+const pendingCoverHeaders = (etag: string) => ({
+  ...coverHeaders(etag),
+  "Cache-Control": "private, no-cache",
+});
+const coverNotModified = (etag: string, headers = coverHeaders) =>
+  new Response(null, { status: 304, headers: headers(etag) });
 /** If-None-Match uses weak comparison: `W/` prefixes are ignored and `*` matches any tag. */
 function ifNoneMatch(header: string | undefined, etag: string): boolean {
   if (!header) return false;

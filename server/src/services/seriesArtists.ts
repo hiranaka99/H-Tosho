@@ -1,6 +1,9 @@
+import { and, eq, inArray } from "drizzle-orm";
+import { getDb, schema } from "../db/index.js";
 import type { KavitaSeriesMetadataDto } from "../kavita/types.js";
+import { kavitaConnectionKey } from "./kavitaState.js";
 import { invalidateRecommendationSeries } from "./recommendationSignals.js";
-import { onSettingChange } from "./settings.js";
+import { getKavitaConnection, onSettingChange } from "./settings.js";
 import { invalidateSeriesCoverCache } from "./seriesCoverCache.js";
 import {
   clearCachedSeriesMetadataForSignals,
@@ -25,11 +28,13 @@ export interface MetadataSource {
  * Matched series carry provider artists in the local match row (and H-Tosho
  * pushes them into Kavita's penciller role), but unmatched entries have no
  * match row at all — their people live only in Kavita metadata. `/Series/all-v2`
- * does not embed metadata, so names are fetched per series and cached here.
+ * does not embed metadata, so names are fetched per series, cached in memory
+ * and saved per Kavita connection (`series_search_metadata`) so a restart does
+ * not repeat the fan-out.
  */
 
-/** How long a fetched (or definitively empty) result stays fresh. */
-const TTL_MS = 5 * 60 * 1000;
+/** How long a fetched (or definitively empty) result stays fresh, in memory and saved. */
+const TTL_MS = 60 * 60 * 1000;
 /** Parallel metadata requests while filling the cache. */
 const CONCURRENCY = 8;
 /** Parallel metadata requests while re-reading expired entries nobody is waiting on. */
@@ -50,6 +55,12 @@ interface Entry extends SeriesSearchMetadata {
 interface Flight {
   epoch: number;
   promise: Promise<SeriesSearchMetadata>;
+}
+
+/** A definitive answer to save once its library load finishes, unless the series was invalidated meanwhile. */
+interface Save extends Entry {
+  id: number;
+  generation: number;
 }
 
 const cache = new Map<number, Entry>();
@@ -77,8 +88,18 @@ function setCacheEntry(id: number, entry: Entry): void {
   }
 }
 
-/** Drop cached artists and tags after Kavita metadata is rewritten. */
+/** Drop remembered and saved artists and tags after Kavita metadata is rewritten. */
 export function invalidateSeriesArtists(seriesId: number): void {
+  const table = schema.seriesSearchMetadata;
+  getDb()
+    .delete(table)
+    .where(
+      and(
+        eq(table.connectionKey, currentConnectionKey()),
+        eq(table.seriesId, seriesId)
+      )
+    )
+    .run();
   cache.delete(seriesId);
   clearCachedSeriesMetadataForSignals(seriesId);
   inflight.delete(seriesId);
@@ -129,11 +150,97 @@ function isNotFound(e: unknown): boolean {
   return e instanceof Error && e.message.includes("HTTP 404");
 }
 
-/** Read one series' metadata, caching definitive answers unless the connection or series changed meanwhile. Never throws. */
+function currentConnectionKey(): string {
+  return kavitaConnectionKey(getKavitaConnection().baseUrl);
+}
+
+/** SQLite's bound-variable limit is far above this; it keeps statements small. */
+const ID_CHUNK = 400;
+
+/** Saved answers for the given series on one connection, as memory entries read at their save time. */
+function loadSaved(connectionKey: string, ids: number[]): Map<number, Entry> {
+  const out = new Map<number, Entry>();
+  const table = schema.seriesSearchMetadata;
+  const db = getDb();
+  for (let i = 0; i < ids.length; i += ID_CHUNK) {
+    const rows = db
+      .select()
+      .from(table)
+      .where(
+        and(
+          eq(table.connectionKey, connectionKey),
+          inArray(table.seriesId, ids.slice(i, i + ID_CHUNK))
+        )
+      )
+      .all();
+    for (const row of rows) {
+      // An unreadable or malformed row is treated as missing and overwritten
+      // by the next read.
+      const artists = parseStrings(row.artistsJson);
+      const tags = row.tagsJson === null ? null : parseStrings(row.tagsJson);
+      if (artists && tags !== undefined)
+        out.set(row.seriesId, { artists, tags, at: row.readAt });
+    }
+  }
+  return out;
+}
+
+/** A saved JSON list of names, or `undefined` when it is not one. */
+function parseStrings(json: string): string[] | undefined {
+  try {
+    const value: unknown = JSON.parse(json);
+    return Array.isArray(value) &&
+      value.every((item) => typeof item === "string")
+      ? value
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Save one library load's definitive answers in a single transaction. Reads
+ * that started before a connection change or a series invalidation are
+ * dropped. A failed save only costs a Kavita read after the next restart.
+ */
+function persist(connectionKey: string, epoch: number, saves: Save[]): void {
+  if (epoch !== connectionEpoch) return;
+  const rows = saves.filter(
+    (save) => save.generation === (generations.get(save.id) ?? 0)
+  );
+  if (rows.length === 0) return;
+  const table = schema.seriesSearchMetadata;
+  try {
+    getDb().transaction((tx) => {
+      for (const row of rows) {
+        const values = {
+          artistsJson: JSON.stringify(row.artists),
+          tagsJson: row.tags === null ? null : JSON.stringify(row.tags),
+          readAt: row.at,
+        };
+        tx.insert(table)
+          .values({ connectionKey, seriesId: row.id, ...values })
+          .onConflictDoUpdate({
+            target: [table.connectionKey, table.seriesId],
+            set: values,
+          })
+          .run();
+      }
+    });
+  } catch (error) {
+    console.warn("[h-tosho] could not save series search metadata:", error);
+  }
+}
+
+/**
+ * Read one series' metadata, caching definitive answers in memory unless the
+ * connection or series changed meanwhile, and adding them to `saves`. Never throws.
+ */
 async function readOne(
   client: MetadataSource,
   id: number,
-  epoch: number
+  epoch: number,
+  saves: Save[]
 ): Promise<SeriesSearchMetadata> {
   const generation = generations.get(id) ?? 0;
   const remember = (
@@ -147,6 +254,7 @@ async function readOne(
       const now = Date.now();
       setCacheEntry(id, { ...entry, at: now });
       if (rawMeta) setCachedSeriesMetadataForSignals(id, rawMeta, now);
+      saves.push({ ...entry, at: now, id, generation });
     }
   };
   try {
@@ -155,7 +263,12 @@ async function readOne(
     remember(summary, meta);
     return summary;
   } catch (e) {
-    if (isNotFound(e)) remember({ artists: [], tags: null });
+    if (isNotFound(e)) {
+      // Kavita has no metadata row for this series: definitively no artists or tags.
+      const empty = { artists: [], tags: [] };
+      remember(empty);
+      return empty;
+    }
     // A transient failure stays uncached (or keeps its stale entry) so the next request retries.
     return { artists: [], tags: null };
   }
@@ -177,22 +290,26 @@ async function runPool<T>(
 }
 
 /**
- * Artists and tags for the given series from Kavita metadata. Cached entries are
- * served immediately; expired ones are re-read in the background
- * (stale-while-revalidate), so only series never seen before wait on Kavita,
- * and concurrent requests for the same uncached series share one fetch.
- * The first load of a large library still takes a few seconds; later visits
- * no longer repeat that fan-out every TTL. 404s (series without a metadata row)
- * are cached as empty so they are not re-fetched on every poll; other errors
- * are not cached and retry next time.
+ * Artists and tags for the given series from Kavita metadata, read from
+ * memory, then the saved rows for the current Kavita connection, then Kavita.
+ * Remembered and saved entries are served immediately; ones older than the
+ * refresh window are re-read in the background (stale-while-revalidate), so
+ * only series never seen before wait on Kavita, and concurrent requests for
+ * the same uncached series share one fetch. The first-ever load of a large
+ * library still takes a few seconds; restarts and later visits do not repeat
+ * that fan-out. 404s (series without a metadata row) are saved as empty so
+ * they are not re-fetched on every poll; other errors are not saved and retry
+ * next time.
  */
 export async function kavitaSeriesSearchMetadata(
   client: MetadataSource,
   seriesIds: number[]
 ): Promise<Map<number, SeriesSearchMetadata>> {
   const epoch = connectionEpoch;
+  const connectionKey = currentConnectionKey();
   const out = new Map<number, SeriesSearchMetadata>();
   const stale: number[] = [];
+  const unremembered: number[] = [];
   const joining: [number, Promise<SeriesSearchMetadata>][] = [];
   const pending: {
     id: number;
@@ -204,7 +321,7 @@ export async function kavitaSeriesSearchMetadata(
     const hit = cache.get(id);
     if (hit) {
       setCacheEntry(id, hit);
-      out.set(id, hit);
+      out.set(id, { artists: hit.artists, tags: hit.tags });
       if (now - hit.at >= TTL_MS && !refreshing.has(id)) stale.push(id);
       continue;
     }
@@ -212,7 +329,20 @@ export async function kavitaSeriesSearchMetadata(
     if (signalMeta) {
       const entry = { ...summarizeSeriesMetadata(signalMeta), at: now };
       setCacheEntry(id, entry);
-      out.set(id, entry);
+      out.set(id, { artists: entry.artists, tags: entry.tags });
+      continue;
+    }
+    unremembered.push(id);
+  }
+  const saved = unremembered.length
+    ? loadSaved(connectionKey, unremembered)
+    : new Map<number, Entry>();
+  for (const id of unremembered) {
+    const row = saved.get(id);
+    if (row) {
+      setCacheEntry(id, row);
+      out.set(id, { artists: row.artists, tags: row.tags });
+      if (now - row.at >= TTL_MS && !refreshing.has(id)) stale.push(id);
       continue;
     }
     const existing = inflight.get(id);
@@ -232,16 +362,19 @@ export async function kavitaSeriesSearchMetadata(
   }
   if (stale.length > 0) {
     for (const id of stale) refreshing.add(id);
+    const refreshed: Save[] = [];
     // Gentler than a blocking fill: this competes with nothing the user waits on.
     void runPool(stale, BACKGROUND_CONCURRENCY, async (id) => {
-      await readOne(client, id, epoch);
+      await readOne(client, id, epoch, refreshed);
     }).finally(() => {
+      persist(connectionKey, epoch, refreshed);
       for (const id of stale) refreshing.delete(id);
     });
   }
+  const filled: Save[] = [];
   await Promise.all([
     runPool(pending, CONCURRENCY, async ({ id, flight, resolve }) => {
-      const result = await readOne(client, id, epoch);
+      const result = await readOne(client, id, epoch, filled);
       if (inflight.get(id) === flight) inflight.delete(id);
       out.set(id, result);
       resolve(result);
@@ -250,5 +383,6 @@ export async function kavitaSeriesSearchMetadata(
       out.set(id, await promise);
     }),
   ]);
+  persist(connectionKey, epoch, filled);
   return out;
 }

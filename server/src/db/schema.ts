@@ -345,6 +345,33 @@ export const matchUpdates = sqliteTable(
   ]
 );
 
+/**
+ * Kavita series search metadata (library artists and tags) saved across
+ * restarts, so a library opens without one Kavita request per series. A
+ * definitive Kavita answer per series, refreshed in the background once it is
+ * older than the refresh window (see `services/seriesArtists.ts`).
+ */
+export const seriesSearchMetadata = sqliteTable(
+  "series_search_metadata",
+  {
+    connectionKey: text("connection_key").notNull(),
+    seriesId: integer("series_id").notNull(),
+    /** Summarized artist names, in display priority order. */
+    artistsJson: text("artists_json").notNull(),
+    /** Tag titles; `[]` means no tags, NULL means Kavita sent no tag list. */
+    tagsJson: text("tags_json"),
+    /** When Kavita was last read for this series (epoch milliseconds). */
+    readAt: integer("read_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_series_search_metadata_series").on(
+      table.connectionKey,
+      table.seriesId
+    ),
+    index("idx_series_search_metadata_read_at").on(table.readAt),
+  ]
+);
+
 export const jobs = sqliteTable(
   "jobs",
   {
@@ -482,6 +509,19 @@ export const downloadQueue = sqliteTable(
     index("idx_download_queue_merge_job").on(table.mergeJobId),
   ]
 );
+
+/**
+ * Small cover thumbnail of a completed download, fetched from the Doujin
+ * Provider's own cover image after completion so download history never
+ * decodes a full-resolution first page. Removed with its download row.
+ */
+export const downloadThumbnails = sqliteTable("download_thumbnails", {
+  downloadId: integer("download_id")
+    .primaryKey()
+    .references(() => downloadQueue.id, { onDelete: "cascade" }),
+  contentType: text("content_type").notNull(),
+  data: blob("data", { mode: "buffer" }).notNull(),
+});
 
 export const watchedSearchFolders = sqliteTable("watched_search_folders", {
   id: integer("id").primaryKey({ autoIncrement: true }),

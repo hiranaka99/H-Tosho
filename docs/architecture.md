@@ -64,6 +64,27 @@ behaviour is documented in the [README](../README.md) and the
   unmatch, a rematch or new protection resolve an update immediately.
   Dismissal hides one provider state until it changes; Discord announces each
   state once and never replays a backlog. The job writes nothing to Kavita.
+- `services/seriesArtists.ts` owns library series search metadata: the
+  artists (pencillers, inkers, writers) and tags each Kavita series' own
+  metadata gives the library view. It reads memory, then the saved row in
+  `series_search_metadata` (keyed by `connection_key` and Kavita series id),
+  then Kavita, so after a restart a library answers from saved rows without
+  one Kavita request per series. The refresh window is 1 hour for memory and
+  saved rows alike: older entries are served at once and re-read in the
+  background, 4 at a time; only series with neither wait on Kavita. Only
+  definitive answers are saved, one transaction per library load: a
+  successful read, or a 404 as no artists and no tags. Tags keep `[]` (no
+  tags) apart from `null` (unknown). Transient failures, and reads that
+  started before a connection change or a series invalidation, are never
+  saved. `invalidateSeriesArtists`, called after H-Tosho's own metadata
+  writes, also deletes the series' saved row for the current connection. A
+  connection change only clears memory; the daily database maintenance
+  deletes rows not read from Kavita for 30 days.
+- `GET /kavita/status` (`routes/api/kavita.ts`), which the connection
+  indicator polls from every open tab, reuses its last connection test for 30
+  seconds, errors included, and concurrent polls share one in-flight test.
+  Changing the Kavita connection setting clears it, so a freshly saved
+  connection's real state shows at once.
 - `services/downloadDiscovery.ts` queues persistent `scan-downloaded` jobs after
   publication, imports only the output folder through Kavita's path mappings,
   waits for indexing, and scopes candidate discovery to the resulting series.
@@ -244,6 +265,19 @@ behaviour is documented in the [README](../README.md) and the
   `services/ehentaiAccount.ts` stores account cookies encrypted (AES-256-GCM)
   with revision tracking; `downloader/ehentaiGate.ts` bounds E-Hentai request
   volume.
+- Hitomi gallery-detail cache: `downloader/hitomi.ts` remembers the details a
+  search result needs per gallery id (title, artists, groups, series,
+  characters, tags with namespaces, gallery type, language, page count, upload
+  date, and the cover's file hash and extension), in memory for 6 hours, at
+  most 5,000 entries, least recently used evicted first. Search and search
+  pages read it, so Following checks, recommendations and All sources lanes
+  only fetch galleries they haven't seen recently; concurrent detail requests
+  still share one fetch. Entries hold no settings: banned tags and excluded
+  gallery types are applied when results are built. They hold no cover URL
+  either: the cover URL is built from the current `gg.js` routing each time,
+  since that routing rotates. Failed detail requests are not remembered.
+  Downloads bypass the cache: `getGallery` always fetches fresh details and
+  pages (and refreshes the remembered entry).
 - Public covers: gallery covers stay raw CDN URLs everywhere inside the server
   (adapter search results, the All sources page cache, watch finds,
   recommendation sets, stored rows). They are made public only on the way out:
@@ -251,14 +285,25 @@ behaviour is documented in the [README](../README.md) and the
   `publicWatchCovers` for nested shapes) wraps a cover in the same-origin
   `/media` proxy when the descriptor's `proxiedCoverHosts` says its CDN needs
   it (`coverNeedsProxy`), and every route that returns galleries applies it.
-  New gallery routes must do the same. The media route (`routes/media.ts`)
-  keeps the proxy's own host allowlist and Referer rules: E-Hentai thumbnail
+  New gallery routes must do the same. The proxy's fetch rules live in
+  `downloader/coverFetch.ts`, whose `fetchCover` the media route
+  (`routes/media.ts`) and any server code needing a cover's bytes call: the
+  host allowlist, Referer rules, redirect validation, size cap, upstream
+  timeout, image sniffing and the cover caches. E-Hentai thumbnail
   hosts get the `https://e-hentai.org/` Referer, and ExHentai's
   (`s.exhentai.org`) get `https://exhentai.org/`. Covers never carry the
   account's cookies. Dependencies point
   one way: no service, downloader or other inner module imports a route
   module; only `app.ts` and `index.ts` wire routes in, and
   `test/publicCovers.test.ts` checks this.
+- Cover cache: `fetchCover` serves covers from memory (1 hour, 64 MB), then
+  from disk under `<data dir>/media-cache` (7 days from the write), then from
+  the CDN. The disk layer has a 256 MB total byte budget
+  (`HTOSHO_COVER_CACHE_MAX_BYTES` overrides it; tests set it small). Once
+  writes take it over budget, a background sweep removes expired entries,
+  then the least recently accessed ones until it is back under. Disk hits
+  record the access. Browsers keep proxied covers for a day
+  (`Cache-Control: private, max-age=86400`) and revalidate them by ETag.
 - E-Hentai gallery resolution follows only the same gallery's numbered
   thumbnail continuations and requires a complete, contiguous image list.
   Preview resolution selects the primary viewer image (`#img`); H@H ports are
@@ -294,10 +339,38 @@ behaviour is documented in the [README](../README.md) and the
   `errorCode`, `retryAt` and `phase` expose the precise lifecycle. `attempt` and
   `revision` order polling and SSE snapshots. Download origin is frozen at
   enqueue time.
+- Download thumbnails: once a task is marked completed, the engine fetches the
+  gallery's own cover (`coverUrl`, as search results show it) through
+  `fetchCover`, without awaiting it, so a thumbnail never delays or fails its
+  download or holds a download slot. `downloader/thumbnails.ts` bounds the
+  fetch with a 30 s timeout and stores only safe raster images up to 1 MB in
+  `download_thumbnails` (content type and bytes per download id). Rows have a
+  foreign key to `download_queue` with `ON DELETE CASCADE`, so every removal
+  path (remove from history, clear completed and the rest) drops them with
+  no extra code; schema bootstrap emits declared foreign keys for this. The
+  download cover endpoint (`GET /downloads/:id/cover`) serves the stored
+  thumbnail with an ETag of its bytes, and otherwise falls back to the
+  archive's or folder's first page, which covers older downloads (no
+  backfill) and failed fetches. While a recently completed download's
+  thumbnail may still arrive, that fallback is sent `no-cache`, so the
+  browser revalidates and picks up the thumbnail's different ETag.
 - `services/galleryDuplicates.ts` compares galleries with owned downloads and
   local CBZ ComicInfo (title, artist, language, page count, source links and
   filename IDs). These are metadata matches, never image comparisons. Archive
   identities are cached per file stamp and pruned when archives disappear.
+- Duplicate checks keep the owned-gallery set (`owned_galleries`) and the
+  downloaded galleries' tag profiles (title, artists and language from
+  `gallery_tags`) in memory, loaded on first use. Both tables have one writer,
+  `persistGalleryTags` in `services/recommendations.ts` (behind both
+  `recordGalleryTags` and the tag backfill), which updates the
+  in-memory copies through `noteGalleryTagsRecorded()` after its writes commit.
+  Profiles keep the table's row order, so matches are reported in the same
+  order as a fresh read. The copies belong to the open database handle: a
+  reopen (`closeDb()`, then the next `getDb()`) drops them, so tests and
+  legacy-database migration start clean. Any other write to these tables must
+  go through that writer or a reopen. Active download tasks are few and
+  indexed, and are still read on every check. Rule: a check's results are
+  identical to a check that reads everything fresh.
 - Better editions are part of the same check. `betterEditionReasons()` reports an
   incoming gallery as an uncensored/decensored edition of an owned copy that is
   censored or not marked either way: same work with censorship labels removed,

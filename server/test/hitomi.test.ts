@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { beforeEach, test } from "node:test";
+import { afterEach, beforeEach, mock, test } from "node:test";
 
 // Isolate the (lazily created) settings DB from any real data dir before the
 // provider module (and its settings import) is loaded.
@@ -129,7 +129,7 @@ const rootNodeBuffer = btreeNodeBuffer(
 function galleryInfo(id: number): string {
   return `var galleryinfo = ${JSON.stringify({
     id,
-    title: `Cat Gallery ${id}`,
+    title: titleOverrides.get(id) ?? `Cat Gallery ${id}`,
     language: id === 301 ? "japanese" : "english",
     type: TYPE_BY_ID[id],
     date: id === 101 ? "2026-08-01" : "2026-08-01 00:00:00",
@@ -149,8 +149,13 @@ function galleryInfo(id: number): string {
 }
 
 // Trivial routing table satisfying loadGG's shape check (m/s functions, b string).
-const GG_JS =
-  'gg.m = function (g) { return 0; }; gg.s = function (h) { return "/p/"; }; gg.b = "base/";';
+const ggJs = (base: string) =>
+  `gg.m = function (g) { return 0; }; gg.s = function (h) { return "/p/"; }; gg.b = "${base}";`;
+let servedGgJs = ggJs("base/");
+/** Gallery ids whose detail request currently answers 500. */
+const failingGalleries = new Set<number>();
+/** Gallery titles changed upstream since a gallery was first served. */
+const titleOverrides = new Map<number, string>();
 
 let fetchedUrls: string[] = [];
 let servedVersion = VERSION;
@@ -195,16 +200,37 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   if (gallery) {
     const id = Number(gallery[1]);
     if (!TYPE_BY_ID[id]) throw new Error(`Unexpected gallery fetch: ${url}`);
+    if (failingGalleries.has(id)) return new Response(null, { status: 500 });
     return new Response(galleryInfo(id));
   }
-  if (url.endsWith("/gg.js")) return new Response(GG_JS);
+  if (url.endsWith("/gg.js")) return new Response(servedGgJs);
   throw new Error(`Unexpected fetch: ${url}`);
 }) as typeof fetch;
 
+// Each test runs on its own clock, a day after the previous one, so nothing the
+// provider remembers from one test (gallery details, indexes, routing) carries
+// into the next. Tests that move time further mock Date.now on top of this.
+const realNow = Date.now.bind(Date);
+let clockOffset = 0;
 beforeEach(() => {
   fetchedUrls = [];
+  servedGgJs = ggJs("base/");
+  failingGalleries.clear();
+  titleOverrides.clear();
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER });
+  clockOffset += 24 * 60 * 60_000;
+  mock.method(Date, "now", () => realNow() + clockOffset);
 });
+afterEach(() => mock.restoreAll());
+
+/** The gallery ids whose details were requested since the last reset. */
+function detailRequests(): number[] {
+  return fetchedUrls
+    .map((url) => /\/galleries\/(\d+)\.js$/.exec(url)?.[1])
+    .filter((id): id is string => !!id)
+    .map(Number)
+    .sort((a, b) => a - b);
+}
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -625,4 +651,165 @@ test("merged ban sets are reused across searches without re-resolving entries", 
     1,
     "only the searched keyword reads the data file"
   );
+});
+
+// ---------------------------------------------------------------------------
+// Remembered gallery details
+// ---------------------------------------------------------------------------
+
+test("a repeat or overlapping search fetches no gallery details already seen", async () => {
+  const first = await hitomiProvider.search("cat", 3);
+  assert.deepEqual(
+    first.map((r) => r.galleryId),
+    ["101", "103", "104"]
+  );
+  const seen = detailRequests();
+
+  fetchedUrls = [];
+  const repeat = await hitomiProvider.search("cat", 3);
+  assert.deepEqual(repeat, first);
+  assert.deepEqual(detailRequests(), [], "a repeat search fetches no details");
+
+  fetchedUrls = [];
+  const wider = await hitomiProvider.search("cat", 24);
+  assert.deepEqual(
+    wider.map((r) => r.galleryId),
+    ["101", "103", "104", "105", "107", "108"]
+  );
+  assert.deepEqual(
+    detailRequests(),
+    CAT_IDS.filter((id) => !seen.includes(id)),
+    "an overlapping search fetches only galleries it has not seen"
+  );
+
+  fetchedUrls = [];
+  const pages = [
+    await hitomiProvider.searchPage!("cat", 0, 3),
+    await hitomiProvider.searchPage!("cat", 3, 3),
+    await hitomiProvider.searchPage!("cat", 0, 3),
+  ];
+  assert.deepEqual(
+    pages.flatMap((page) => page.items.map((item) => item.galleryId)),
+    ["101", "103", "104", "105", "107", "108", "101", "103", "104"]
+  );
+  assert.deepEqual(pages[0].items, first);
+  assert.deepEqual(
+    detailRequests(),
+    [],
+    "search pages and paging back reuse the details searches saw"
+  );
+});
+
+test("remembered galleries get cover URLs from the current image routing", async (t) => {
+  const first = await hitomiProvider.search("cat", 3);
+  const cover = (base: string) =>
+    `https://w1.gold-usergeneratedcontent.net/${base}/p//${"ab".repeat(32)}.webp`;
+  assert.ok(first.every((r) => r.coverUrl === cover("base/")));
+
+  // gg.js rotates its base path; step past its short routing cache.
+  servedGgJs = ggJs("rotated/");
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 60_000);
+  fetchedUrls = [];
+  const again = await hitomiProvider.search("cat", 3);
+  assert.deepEqual(detailRequests(), []);
+  assert.deepEqual(
+    again.map((r) => r.galleryId),
+    first.map((r) => r.galleryId)
+  );
+  for (const result of again) assert.equal(result.coverUrl, cover("rotated/"));
+});
+
+test("a newly banned tag or excluded gallery type excludes remembered galleries", async () => {
+  const all = await hitomiProvider.search("cat", 24);
+  assert.deepEqual(
+    all.map((r) => r.galleryId),
+    ["101", "103", "104", "105", "107", "108"]
+  );
+
+  fetchedUrls = [];
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, hitomiBannedTags: ["loli"] });
+  const banned = await hitomiProvider.search("cat", 24);
+  assert.deepEqual(
+    banned.map((r) => r.galleryId),
+    ["101", "103", "104", "108"]
+  );
+  const bannedPage = await hitomiProvider.searchPage!("cat", 0, 25);
+  assert.deepEqual(
+    bannedPage.items.map((r) => r.galleryId),
+    ["101", "103", "104", "108"]
+  );
+
+  const noArtistCg = await hitomiProvider.search("cat", 24, undefined, {
+    excludeTypes: ["artistcg"],
+  });
+  assert.deepEqual(
+    noArtistCg.map((r) => r.galleryId),
+    ["101", "104", "108"]
+  );
+  assert.deepEqual(
+    detailRequests(),
+    [],
+    "settings apply to remembered details"
+  );
+});
+
+test("remembered gallery details expire after 6 hours", async (t) => {
+  await hitomiProvider.search("cat", 3);
+  const seen = detailRequests();
+  assert.ok(seen.length > 0);
+  const now = Date.now();
+
+  t.mock.method(Date, "now", () => now + 6 * 60 * 60_000 - 60_000);
+  fetchedUrls = [];
+  await hitomiProvider.search("cat", 3);
+  assert.deepEqual(
+    detailRequests(),
+    [],
+    "still remembered just before 6 hours"
+  );
+
+  t.mock.method(Date, "now", () => now + 6 * 60 * 60_000);
+  fetchedUrls = [];
+  titleOverrides.set(101, "Renamed Upstream");
+  const expired = await hitomiProvider.search("cat", 3);
+  assert.deepEqual(detailRequests(), seen, "expired details are fetched again");
+  assert.equal(expired[0].title, "Renamed Upstream");
+});
+
+test("a failed gallery detail request is retried by the next search", async () => {
+  failingGalleries.add(104);
+  const partial = await hitomiProvider.search("cat", 24);
+  assert.deepEqual(
+    partial.map((r) => r.galleryId),
+    ["101", "103", "105", "107", "108"]
+  );
+
+  failingGalleries.clear();
+  fetchedUrls = [];
+  const recovered = await hitomiProvider.search("cat", 24);
+  assert.deepEqual(
+    recovered.map((r) => r.galleryId),
+    ["101", "103", "104", "105", "107", "108"]
+  );
+  assert.deepEqual(detailRequests(), [104]);
+});
+
+test("looking up a gallery for download always fetches fresh details", async () => {
+  const [searched] = await hitomiProvider.search("artist:sample_group cat", 1);
+  assert.equal(searched.galleryId, "104");
+  assert.equal(searched.title, "Cat Gallery 104");
+
+  titleOverrides.set(104, "Revised Upstream");
+  fetchedUrls = [];
+  const gallery = await hitomiProvider.getGallery("104");
+  assert.deepEqual(detailRequests(), [104]);
+  assert.equal(gallery.title, "Revised Upstream");
+  assert.deepEqual(gallery.pages, [
+    `https://w1.gold-usergeneratedcontent.net/base//p//${"ab".repeat(32)}.webp`,
+  ]);
+
+  fetchedUrls = [];
+  await hitomiProvider.getGallery("104");
+  assert.deepEqual(detailRequests(), [104], "every download lookup is fresh");
 });

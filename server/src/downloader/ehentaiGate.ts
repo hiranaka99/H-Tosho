@@ -147,6 +147,20 @@ function createLane(minGapMs: number, maxConcurrent: number): GateLane {
     });
   }
 
+  /**
+   * Sleep until the next start is due (minGap after the last start, and past
+   * any cooldown). A timer can fire a millisecond early by `Date.now()`, so it
+   * sleeps again until the clock really reaches the due time. Rejects when
+   * `signal` aborts.
+   */
+  async function paceUntilDue(signal?: AbortSignal): Promise<void> {
+    for (;;) {
+      const wait = Math.max(lastStartAt + minGapMs, cooldownUntil) - Date.now();
+      if (wait <= 0) return;
+      await abortableSleep(wait, signal);
+    }
+  }
+
   function pump(): void {
     if (scheduling) return;
     scheduling = true;
@@ -165,15 +179,11 @@ function createLane(minGapMs: number, maxConcurrent: number): GateLane {
 
           // Pacing: the head may start no earlier than minGap after the last
           // start and never during a cooldown.
-          let now = Date.now();
-          let earliest = Math.max(now, lastStartAt + minGapMs, cooldownUntil);
-          if (earliest > now) {
-            await abortableSleep(earliest - now, head.signal);
-            if (head.signal?.aborted) {
-              queue.shift();
-              if (!head.settled) head.reject(abortError());
-              continue;
-            }
+          await paceUntilDue(head.signal);
+          if (head.signal?.aborted) {
+            queue.shift();
+            if (!head.settled) head.reject(abortError());
+            continue;
           }
 
           // Concurrency: park until a lane slot is free.
@@ -186,15 +196,11 @@ function createLane(minGapMs: number, maxConcurrent: number): GateLane {
             }
             // Time may have passed while waiting for the slot; re-check pacing
             // so the gap guarantee holds against other lane activity.
-            now = Date.now();
-            earliest = Math.max(now, lastStartAt + minGapMs, cooldownUntil);
-            if (earliest > now) {
-              await abortableSleep(earliest - now, head.signal);
-              if (head.signal?.aborted) {
-                queue.shift();
-                if (!head.settled) head.reject(abortError());
-                continue;
-              }
+            await paceUntilDue(head.signal);
+            if (head.signal?.aborted) {
+              queue.shift();
+              if (!head.settled) head.reject(abortError());
+              continue;
             }
           }
 
