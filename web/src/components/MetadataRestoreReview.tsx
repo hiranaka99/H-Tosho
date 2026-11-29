@@ -2,6 +2,7 @@ import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, ApiError } from "../lib/api";
+import { withUniqueKeys } from "../lib/utils";
 import { Button, Spinner } from "./ui";
 import { LazyDetails } from "./LazyDetails";
 import type {
@@ -591,10 +592,15 @@ export function MetadataRestoreReview({
                     </Button>
                   )}
                 </dt>
-                {[row.current, row.restoreTo].map((cell, index) => (
-                  <dd key={index} className="min-w-0">
+                {(
+                  [
+                    ["Current", row.current],
+                    ["Restore to", row.restoreTo],
+                  ] as const
+                ).map(([label, cell]) => (
+                  <dd key={label} className="min-w-0">
                     <span className="mb-1 block text-xs font-medium text-muted">
-                      {index ? "Restore to" : "Current"}
+                      {label}
                     </span>
                     <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">
                       {display(cell)}
@@ -617,9 +623,9 @@ export function MetadataRestoreReview({
           {!!preview.archives?.length && (
             <div className="min-w-0 space-y-3">
               <h5 className="text-sm font-semibold">Archive changes</h5>
-              {preview.archives.map((archive, index) => (
+              {preview.archives.map((archive) => (
                 <div
-                  key={`${archive.id}:${index}`}
+                  key={`${archive.id ?? "new"}:${archive.target}`}
                   className="min-w-0 border-t border-border pt-3"
                 >
                   <p className="break-words text-sm font-medium [overflow-wrap:anywhere]">
@@ -648,15 +654,20 @@ export function MetadataRestoreReview({
                         className="grid min-w-0 gap-2 py-3 sm:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)]"
                       >
                         <dt className="text-xs font-medium">{row.field}</dt>
-                        {[row.current, row.restoreTo].map((cell, index) => (
-                          <dd key={index} className="min-w-0">
+                        {(
+                          [
+                            ["Current", "Current", row.current],
+                            ["Restore to", "Saved", row.restoreTo],
+                          ] as const
+                        ).map(([label, xmlLabel, cell]) => (
+                          <dd key={label} className="min-w-0">
                             <span className="mb-1 block text-xs font-medium text-muted">
-                              {index ? "Restore to" : "Current"}
+                              {label}
                             </span>
                             {archive.mode === "document" ? (
                               <pre
                                 tabIndex={0}
-                                aria-label={`${index ? "Saved" : "Current"} complete XML for ${archive.target}`}
+                                aria-label={`${xmlLabel} complete XML for ${archive.target}`}
                                 className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs [overflow-wrap:anywhere]"
                               >
                                 {display(cell)}
@@ -705,11 +716,13 @@ export function MetadataRestoreReview({
             >
               <p className="font-medium">Review required</p>
               <ul className="list-inside list-disc">
-                {preview.conflicts.map((conflict, index) => (
-                  <li key={index} className="break-words">
-                    {conflict}
-                  </li>
-                ))}
+                {withUniqueKeys(preview.conflicts, (c) => c).map(
+                  ({ key, item: conflict }) => (
+                    <li key={key} className="break-words">
+                      {conflict}
+                    </li>
+                  )
+                )}
               </ul>
               <p>Resolve conflicts and refresh the preview before queueing.</p>
             </div>

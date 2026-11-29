@@ -34,7 +34,7 @@ import {
   type SeriesMatch,
   type SeriesRow,
 } from "../lib/api";
-import { PROVIDER_NAMES, cn } from "../lib/utils";
+import { PROVIDER_NAMES, cn, withUniqueKeys } from "../lib/utils";
 import { toast } from "../lib/toast";
 import { Button, Input, Label, ProviderBadge, Spinner } from "./ui";
 import {
@@ -216,8 +216,8 @@ function UrlValue({ text }: { text: string }) {
   if (urls.length === 0) return <span>{text || "—"}</span>;
   return (
     <>
-      {urls.map((u, i) => (
-        <React.Fragment key={i}>
+      {withUniqueKeys(urls, (u) => u).map(({ key, item: u }, i) => (
+        <React.Fragment key={key}>
           {i > 0 ? ", " : null}
           <a
             href={u}

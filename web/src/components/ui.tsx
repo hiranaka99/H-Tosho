@@ -340,9 +340,13 @@ export function Pager({
       >
         <ChevronLeft className="h-3.5 w-3.5" /> Previous
       </Button>
-      {pageList(page, count).map((p, i) =>
+      {pageList(page, count).map((p, i, pages) =>
         p === "…" ? (
-          <span key={`e${i}`} className="px-1 text-xs text-muted">
+          // A gap is known by the page before it: at most one gap follows each.
+          <span
+            key={`gap-after-${pages[i - 1]}`}
+            className="px-1 text-xs text-muted"
+          >
             …
           </span>
         ) : (

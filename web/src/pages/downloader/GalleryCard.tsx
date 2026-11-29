@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { type DoujinSource, type DoujinSearchResult } from "../../lib/api";
 import { useGalleryDownloadStatus } from "../../lib/DownloadsContext";
-import { cn, timeAgo, toIsoUtc } from "../../lib/utils";
+import { cn, timeAgo, toIsoUtc, withUniqueKeys } from "../../lib/utils";
 import { Button, Badge } from "../../components/ui";
 import { PageCountPill } from "../../components/PageCountPill";
 
@@ -499,9 +499,9 @@ export const GalleryCard = React.memo(function GalleryCard({
               className="flex max-h-12 flex-wrap gap-1 overflow-hidden"
               aria-label="Tags"
             >
-              {tags.map((tag, i) => (
+              {withUniqueKeys(tags, (tag) => tag).map(({ key, item: tag }) => (
                 <span
-                  key={i}
+                  key={key}
                   className="max-w-full truncate rounded-full bg-surface-2 px-2 py-0.5 text-xs text-muted"
                 >
                   {tag}
