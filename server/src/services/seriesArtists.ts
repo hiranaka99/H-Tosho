@@ -174,21 +174,28 @@ function loadSaved(connectionKey: string, ids: number[]): Map<number, Entry> {
       )
       .all();
     for (const row of rows) {
-      try {
-        out.set(row.seriesId, {
-          artists: JSON.parse(row.artistsJson) as string[],
-          tags:
-            row.tagsJson === null
-              ? null
-              : (JSON.parse(row.tagsJson) as string[]),
-          at: row.readAt,
-        });
-      } catch {
-        // An unreadable row is treated as missing and overwritten by the next read.
-      }
+      // An unreadable or malformed row is treated as missing and overwritten
+      // by the next read.
+      const artists = parseStrings(row.artistsJson);
+      const tags = row.tagsJson === null ? null : parseStrings(row.tagsJson);
+      if (artists && tags !== undefined)
+        out.set(row.seriesId, { artists, tags, at: row.readAt });
     }
   }
   return out;
+}
+
+/** A saved JSON list of names, or `undefined` when it is not one. */
+function parseStrings(json: string): string[] | undefined {
+  try {
+    const value: unknown = JSON.parse(json);
+    return Array.isArray(value) &&
+      value.every((item) => typeof item === "string")
+      ? value
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

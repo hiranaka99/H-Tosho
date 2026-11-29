@@ -212,6 +212,53 @@ async function assertFallsBackToFirstPage(
   assert.equal(revalidated.status, 304);
 }
 
+test("a thumbnail that arrives after completion replaces the first page on the next revalidation", async () => {
+  const thumbnail = jpeg("late-thumbnail");
+  const answer = Promise.withResolvers<void>();
+  const download = await completeDownload("thumb-late", async () => {
+    await answer.promise;
+    return new Response(thumbnail, {
+      status: 200,
+      headers: { "content-type": "image/jpeg" },
+    });
+  });
+  const fallback = await coverBody(download.id);
+  assert.ok(fallback.body.equals(firstPage("thumb-late")));
+  // While the thumbnail may still arrive, the first page must not be cached
+  // for a day: the browser has to revalidate it.
+  assert.equal(fallback.res.headers.get("cache-control"), "private, no-cache");
+  const fallbackTag = fallback.res.headers.get("etag")!;
+
+  answer.resolve();
+  await download.coverServed;
+  await waitForCover(download.id, thumbnail);
+  const revalidated = await api.request(`/downloads/${download.id}/cover`, {
+    headers: { "If-None-Match": fallbackTag },
+  });
+  assert.equal(revalidated.status, 200);
+  assert.notEqual(revalidated.headers.get("etag"), fallbackTag);
+  assert.ok(Buffer.from(await revalidated.arrayBuffer()).equals(thumbnail));
+  assert.equal(
+    revalidated.headers.get("cache-control"),
+    "private, max-age=86400"
+  );
+});
+
+test("a download that completed long ago without a thumbnail caches its first page for a day", async () => {
+  const download = await completeDownload(
+    "thumb-old",
+    () => new Response("upstream down", { status: 500 })
+  );
+  await download.coverServed;
+  getDb()
+    .update(schema.downloadQueue)
+    .set({ finishedAt: new Date(Date.now() - 86_400_000).toISOString() })
+    .run();
+  const { res, body } = await coverBody(download.id);
+  assert.ok(body.equals(firstPage("thumb-old")));
+  assert.equal(res.headers.get("cache-control"), "private, max-age=86400");
+});
+
 test("a failing cover fetch leaves the download completed and history falls back to the first page", async () => {
   const download = await completeDownload(
     "thumb-fail",

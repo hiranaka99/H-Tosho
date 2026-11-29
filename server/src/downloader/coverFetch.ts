@@ -29,8 +29,14 @@ import { ehentaiPreviewBytes, isEhentaiViewerUrl } from "./ehentai.js";
  * unbounded memory, and only sniffed or declared raster types are returned.
  */
 
-/** In-memory LRU cache of proxied image bytes so repeated renders don't re-fetch the CDN. */
-const cache = new Map<string, { at: number; type: string; buf: Buffer }>();
+/**
+ * In-memory LRU cache of proxied image bytes so repeated renders don't re-fetch
+ * the CDN. `touchedAt` is when the entry's disk copy last had its access recorded.
+ */
+const cache = new Map<
+  string,
+  { at: number; touchedAt: number; type: string; buf: Buffer }
+>();
 let cacheBytes = 0;
 const inflight = new Map<string, Promise<MediaResult>>();
 const CACHE_TTL_MS = 60 * 60_000; // covers are stable once a gallery exists
@@ -185,6 +191,12 @@ function getCached(key: string): { type: string; buf: Buffer } | null {
   // Promote to MRU.
   cache.delete(key);
   cache.set(key, hit);
+  // A memory hit is an access too: record it on the disk copy, or eviction
+  // would treat a cover shown only from memory as unused.
+  if (Date.now() - hit.touchedAt > DISK_TOUCH_INTERVAL_MS) {
+    hit.touchedAt = Date.now();
+    inBackground(touchDisk(key));
+  }
   return { type: hit.type, buf: hit.buf };
 }
 
@@ -205,7 +217,8 @@ function setCached(key: string, type: string, buf: Buffer): void {
     cache.delete(oldestKey);
     if (oldest) cacheBytes -= oldest.buf.length;
   }
-  cache.set(key, { at: Date.now(), type, buf });
+  // Only called right after a disk read or write, which recorded the access.
+  cache.set(key, { at: Date.now(), touchedAt: Date.now(), type, buf });
   cacheBytes += buf.length;
 }
 
@@ -276,6 +289,13 @@ async function getFromDisk(
   } catch {
     return null;
   }
+}
+
+/** Record an access on a disk entry, keeping its write time (mtime) for the TTL. */
+async function touchDisk(key: string): Promise<void> {
+  const file = diskFile(key);
+  const st = await fs.stat(file);
+  await fs.utimes(file, new Date(), st.mtime);
 }
 
 /**

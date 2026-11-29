@@ -11,7 +11,7 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");
 const { resetLoginThrottle } = await import("../src/services/auth.js");
-const { safeMediaType } = await import("../src/routes/media.js");
+const { safeMediaType } = await import("../src/downloader/coverFetch.js");
 const { readCoverImage, readZipEntryFromDisk } =
   await import("../src/lib/cbz.js");
 const { buildZip } = await import("../src/downloader/zip.js");

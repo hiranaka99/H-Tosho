@@ -3,8 +3,6 @@ import { createHash } from "node:crypto";
 import { mediaProxyUrl } from "../downloader/publicCovers.js";
 import { fetchCover } from "../downloader/coverFetch.js";
 
-export { prefetchMedia, safeMediaType } from "../downloader/coverFetch.js";
-
 /**
  * Media proxy for CDN cover images that browsers cannot load directly (see
  * `downloader/coverFetch.ts` for the hosts, Referers and fetch rules).
