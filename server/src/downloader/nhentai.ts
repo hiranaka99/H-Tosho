@@ -943,7 +943,8 @@ function parseBannedExclusions(): BannedExclusion[] {
  * The artist's rows after language and ban filtering. With `need`, listing
  * pages are only fetched until at least that many rows survive the filters
  * (or the listing ends); without it, the whole catalog is read. Null when the
- * artist slug doesn't resolve, so the caller falls back to the search engine.
+ * artist or language slug doesn't resolve, so the caller falls back to the
+ * search engine.
  */
 async function exactArtistRows(
   lookup: NonNullable<ReturnType<typeof nhentaiArtistSearch>>,
@@ -957,7 +958,7 @@ async function exactArtistRows(
     lookup.language === "all"
       ? null
       : await tagBySlug("language", lookup.language, signal);
-  if (lookup.language !== "all" && !language) return { rows: [], done: true };
+  if (lookup.language !== "all" && !language) return null;
   const exclusions = parseBannedExclusions();
   let minRows = Number.isFinite(need) ? need : Infinity;
   let processed = 0;
@@ -1089,7 +1090,8 @@ export const nhentaiProvider: DoujinProvider = {
     // DoujinGallery doubles as a search row (it extends DoujinSearchResult).
     const id = directGalleryId(q);
     if (id) return [await this.getGallery(id)];
-    // An artist whose slug doesn't resolve falls through to the search engine.
+    // An artist or language slug that doesn't resolve falls through to the
+    // search engine.
     const artist = nhentaiArtistSearch(q);
     const cap = Math.min(Math.max(1, limit), 250);
     const artistListing = artist
@@ -1101,6 +1103,7 @@ export const nhentaiProvider: DoujinProvider = {
     // never show up in keyword/tag searches. (A bare gallery-ID lookup above is
     // an explicit request and intentionally skips this filter.)
     const searchQuery = nhentaiSearchQuery(q, buildBannedExclusions());
+    if (!searchQuery) return [];
     const want = Math.max(limit, 1);
     // The API serves a fixed page size (`per_page`, 25 live-observed; there is
     // no `limit` parameter) and paginates via `page`. Walk the pages until
@@ -1172,6 +1175,7 @@ export const nhentaiProvider: DoujinProvider = {
       return { items: await mapSearchRows(slice, signal), total };
     }
     const searchQuery = nhentaiSearchQuery(q, buildBannedExclusions());
+    if (!searchQuery) return { items: [], total: 0 };
     const fetched = new Map<number, ApiSearchResponse>();
     const getPage = async (page: number) => {
       if (!fetched.has(page))

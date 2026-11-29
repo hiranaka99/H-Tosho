@@ -485,6 +485,24 @@ for (const { query, expected } of [
   });
 }
 
+test("language:all alone is an empty search, like an empty query, with or without bans", async () => {
+  handler = (url) =>
+    url.includes("/api/v2/search")
+      ? jsonResponse({ result: [], num_pages: 0, total: 0 })
+      : jsonResponse(CDN);
+  assert.deepEqual(await nhentaiProvider.search("language:all"), []);
+  // Banned-tag exclusions alone are not a search either.
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    nhentaiBannedTags: ["blocked tag"],
+  });
+  assert.deepEqual(
+    await nhentaiProvider.searchPage!(' Language:"All" ', 0, 25),
+    { items: [], total: 0 }
+  );
+  assert.ok(!requests.some((r) => r.url.includes("/api/v2/search")));
+});
+
 test("language:all is stripped from paged searches and banned tags still apply", async () => {
   handler = (url) =>
     url.includes("/api/v2/search")
@@ -762,6 +780,65 @@ test("an artist whose slug does not resolve falls back to the normal search", as
   assert.deepEqual(searchQueries(), [
     'artist:"unslugged artist" language:english',
   ]);
+});
+
+test("a resolved artist whose language does not resolve falls back to the normal search", async () => {
+  const artist = {
+    id: 9130,
+    type: "artist",
+    name: "linguist",
+    slug: "linguist",
+  };
+  handler = (raw) => {
+    const url = new URL(raw);
+    if (url.pathname === "/api/v2/cdn") return jsonResponse(CDN);
+    if (url.pathname === "/api/v2/tags/artist/linguist")
+      return jsonResponse(artist);
+    if (url.pathname === "/api/v2/tags/language/klingon")
+      return jsonResponse({}, 404);
+    if (url.pathname === "/api/v2/tags/ids")
+      return jsonResponse([TAGS_BY_ID[10], TAGS_BY_ID[60]]);
+    if (url.pathname === "/api/v2/search")
+      return jsonResponse({
+        result: [
+          {
+            id: 9131,
+            english_title: "Found by search",
+            tag_ids: [10, 60],
+            num_pages: 3,
+          },
+        ],
+        num_pages: 1,
+        per_page: 25,
+        total: 1,
+      });
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  };
+  const searchQueries = () =>
+    requests
+      .filter((r) => new URL(r.url).pathname === "/api/v2/search")
+      .map((r) => new URL(r.url).searchParams.get("query"));
+
+  const paged = await nhentaiProvider.searchPage!(
+    "artist:linguist language:klingon",
+    0,
+    25
+  );
+  assert.deepEqual(
+    paged.items.map((row) => row.galleryId),
+    ["9131"]
+  );
+  assert.equal(paged.total, 1);
+  assert.deepEqual(searchQueries(), ["artist:linguist language:klingon"]);
+
+  requests = [];
+  assert.deepEqual(
+    (await nhentaiProvider.search("artist:linguist language:klingon")).map(
+      (row) => row.galleryId
+    ),
+    ["9131"]
+  );
+  assert.deepEqual(searchQueries(), ["artist:linguist language:klingon"]);
 });
 
 test("a resolved artist with an empty listing returns nothing without a normal search", async () => {

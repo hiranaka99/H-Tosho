@@ -80,12 +80,17 @@ export function nhentaiArtistSearch(
  * nHentai syntax: it suppresses the English default and is never sent. */
 const ALL_LANGUAGES = /^languages?:(?:all|"all")$/i;
 
+/** The query sent to nHentai's search engine: the user's terms plus the
+ *  English default (unless a language is given) and banned-tag exclusions.
+ *  Empty when nothing is left to search once `language:all` is stripped, so
+ *  callers treat it like an empty query. */
 export function nhentaiSearchQuery(query: string, banned = ""): string {
   let q = query.trim();
   const terms = queryTerms(q);
   const explicitLanguage = terms.some((term) => /^languages?:\S/i.test(term));
   if (terms.some((term) => ALL_LANGUAGES.test(term)))
     q = terms.filter((term) => !ALL_LANGUAGES.test(term)).join(" ");
+  if (!q) return "";
   return [q, explicitLanguage ? "" : "language:english", banned]
     .filter(Boolean)
     .join(" ");
