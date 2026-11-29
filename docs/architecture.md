@@ -298,6 +298,18 @@ behaviour is documented in the [README](../README.md) and the
   local CBZ ComicInfo (title, artist, language, page count, source links and
   filename IDs). These are metadata matches, never image comparisons. Archive
   identities are cached per file stamp and pruned when archives disappear.
+- Duplicate checks keep the owned-gallery set (`owned_galleries`) and the
+  downloaded galleries' tag profiles (title, artists and language from
+  `gallery_tags`) in memory, loaded on first use. Both tables have one writer,
+  `recordGalleryTags` in `services/recommendations.ts`, which updates the
+  in-memory copies through `noteGalleryTagsRecorded()` after its writes commit.
+  Profiles keep the table's row order, so matches are reported in the same
+  order as a fresh read. The copies belong to the open database handle: a
+  reopen (`closeDb()`, then the next `getDb()`) drops them, so tests and
+  legacy-database migration start clean. Any other write to these tables must
+  go through that writer or a reopen. Active download tasks are few and
+  indexed, and are still read on every check. Rule: a check's results are
+  identical to a check that reads everything fresh.
 - Better editions are part of the same check. `betterEditionReasons()` reports an
   incoming gallery as an uncensored/decensored edition of an owned copy that is
   censored or not marked either way: same work with censorship labels removed,

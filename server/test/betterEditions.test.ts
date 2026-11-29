@@ -75,6 +75,8 @@ beforeEach(() => {
     schema.watchedSearchNew,
   ])
     getDb().delete(table).run();
+  // Reopening drops in-memory duplicate state, as a restart would.
+  closeDb();
   folder = fs.mkdtempSync(path.join(dataDir, "library-"));
   setKavitaConnection({ baseUrl: "", apiKey: "" });
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: folder });

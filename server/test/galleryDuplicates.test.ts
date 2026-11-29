@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
+import { eq } from "drizzle-orm";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-duplicates-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -27,6 +28,8 @@ const { jobQueue } = await import("../src/jobs/queue.js");
 const { api } = await import("../src/routes/api.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { createProtectedMerge } = await import("../src/merge/index.js");
+const { recordGalleryTags } =
+  await import("../src/services/recommendations.js");
 import type { DoujinGallery } from "../src/downloader/types.js";
 initDb();
 const originalProviders = { ...doujinProviders };
@@ -56,6 +59,8 @@ beforeEach(() => {
     schema.keyValueStore,
   ])
     getDb().delete(table).run();
+  // Reopening drops in-memory duplicate state, as a restart would.
+  closeDb();
   folder = fs.mkdtempSync(path.join(dataDir, "output-"));
   queued = 0;
   setKavitaConnection({ baseUrl: "", apiKey: "" });
@@ -101,7 +106,7 @@ function owned(
   patch: Partial<DoujinGallery> = {}
 ) {
   recordGalleryIdentity(gallery(source, id, patch));
-  getDb().insert(schema.ownedGalleries).values({ source, galleryId: id }).run();
+  recordGalleryTags(source, gallery(source, id, patch));
 }
 function archive(
   name: string,
@@ -878,10 +883,10 @@ test("library scans prune identities for deleted archives and untracked gallerie
         }),
       })
       .run();
-  getDb()
-    .insert(schema.ownedGalleries)
-    .values({ source: "hitomi", galleryId: "tracked" })
-    .run();
+  recordGalleryTags(
+    "hitomi",
+    gallery("hitomi", "tracked", { title: "Another Work" })
+  );
   await prepareDuplicateCheck([{ source: "nhentai", galleryId: "2" }], true);
   const after = keys();
   assert.ok(after.includes(`duplicate-file:${kept}`));
@@ -895,4 +900,117 @@ test("library scans prune identities for deleted archives and untracked gallerie
     after.includes("duplicate-gallery:nhentai:2"),
     "an identity recorded for the pending enqueue survives"
   );
+});
+
+test("checks match a fresh read after gallery tags are recorded and ownership is marked between checks", async () => {
+  recordGalleryTags("hitomi", gallery("hitomi", "10", { title: "Older Work" }));
+  recordGalleryIdentity(gallery("hitomi", "12"));
+  const [incoming] = await prepareDuplicateCheck([
+    { source: "nhentai", galleryId: "2" },
+  ]);
+  const checker = createDuplicateChecker();
+  assert.equal(findDuplicateReports([incoming]).reports[0].matches.length, 0);
+  assert.equal(checker.check([incoming]).reports[0].matches.length, 0);
+  // A re-recorded profile with a matching title, a new downloaded gallery,
+  // and ownership of a gallery that had only been previewed.
+  recordGalleryTags("hitomi", gallery("hitomi", "10"));
+  recordGalleryTags("hitomi", gallery("hitomi", "11"));
+  recordGalleryTags("hitomi", gallery("hitomi", "12"));
+  const recorded = findDuplicateReports([incoming]);
+  assert.deepEqual(
+    recorded.reports[0].matches.map((match) => [match.galleryId, match.status]),
+    [
+      ["12", "Owned"],
+      ["10", "Owned"],
+      ["11", "Owned"],
+    ]
+  );
+  assert.deepEqual(createDuplicateChecker().check([incoming]), recorded);
+  const ownedLookup = await lookupLibraryMatches([gallery("hitomi", "11")]);
+  assert.equal(ownedLookup.reports[0].matches[0].status, "Owned");
+  assert.equal(ownedLookup.reports[0].matches[0].confirmed, true);
+  // Changing an owned profile away from the work drops it from the next check.
+  recordGalleryTags("hitomi", gallery("hitomi", "11", { title: "Renamed" }));
+  const renamed = findDuplicateReports([incoming]);
+  assert.deepEqual(
+    renamed.reports[0].matches.map((match) => match.galleryId),
+    ["12", "10"]
+  );
+  const ownedAfterRename = await lookupLibraryMatches([
+    gallery("hitomi", "11"),
+  ]);
+  closeDb();
+  assert.deepEqual(findDuplicateReports([incoming]), renamed);
+  assert.deepEqual(
+    await lookupLibraryMatches([gallery("hitomi", "11")]),
+    ownedAfterRename
+  );
+});
+
+test("checks after the database is reopened match a fresh read", async () => {
+  recordGalleryTags("hitomi", gallery("hitomi", "10"));
+  const [incoming] = await prepareDuplicateCheck([
+    { source: "nhentai", galleryId: "2" },
+  ]);
+  assert.equal(findDuplicateReports([incoming]).reports[0].matches.length, 1);
+  // Rows written while the database is reopened, as legacy migration does.
+  closeDb();
+  getDb().delete(schema.galleryTags).run();
+  getDb().delete(schema.ownedGalleries).run();
+  getDb()
+    .insert(schema.ownedGalleries)
+    .values({ source: "hitomi", galleryId: "20" })
+    .run();
+  getDb()
+    .insert(schema.galleryTags)
+    .values({
+      source: "hitomi",
+      galleryId: "20",
+      title: "The Lantern Keeper",
+      artistsJson: '["Sample Artist"]',
+      language: "English",
+    })
+    .run();
+  const reopened = findDuplicateReports([incoming]);
+  assert.deepEqual(
+    reopened.reports[0].matches.map((match) => [match.galleryId, match.status]),
+    [["20", "Owned"]]
+  );
+  closeDb();
+  assert.deepEqual(findDuplicateReports([incoming]), reopened);
+});
+
+test("active download tasks are reflected in every check", async () => {
+  recordGalleryTags("hitomi", gallery("hitomi", "10", { title: "Older Work" }));
+  recordGalleryIdentity(gallery("hitomi", "1"));
+  const [incoming] = await prepareDuplicateCheck([
+    { source: "nhentai", galleryId: "2" },
+  ]);
+  assert.equal(findDuplicateReports([incoming]).reports[0].matches.length, 0);
+  const id = Number(
+    getDb()
+      .insert(schema.downloadQueue)
+      .values({ source: "hitomi", galleryId: "1", status: "queued" })
+      .run().lastInsertRowid
+  );
+  const queuedMatch = findDuplicateReports([incoming]).reports[0].matches;
+  assert.deepEqual(
+    queuedMatch.map((match) => [match.galleryId, match.status, match.taskId]),
+    [["1", "queued", id]]
+  );
+  getDb()
+    .update(schema.downloadQueue)
+    .set({ status: "downloading" })
+    .where(eq(schema.downloadQueue.id, id))
+    .run();
+  assert.equal(
+    findDuplicateReports([incoming]).reports[0].matches[0].status,
+    "downloading"
+  );
+  getDb()
+    .update(schema.downloadQueue)
+    .set({ status: "failed" })
+    .where(eq(schema.downloadQueue.id, id))
+    .run();
+  assert.equal(findDuplicateReports([incoming]).reports[0].matches.length, 0);
 });
