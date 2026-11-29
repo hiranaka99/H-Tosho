@@ -260,36 +260,37 @@ function quote(value: string): string {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
-/** Hitomi: namespace filters use underscored lowercase values; it has no
- *  parody namespace and no exact-phrase search (both are lane-level gaps). */
+/** Hitomi calls the shared parody filter its `series` namespace. */
+function hitomiNamespace(namespace: string): string {
+  return namespace === "parody" ? "series" : namespace;
+}
+
+/** Hitomi: namespace filters use underscored lowercase values; parody maps to
+ *  `series`. It can neither search nor exclude exact phrases (lane-level gaps). */
 export function compileHitomi(q: CommonSearchQuery): CompiledLaneQuery {
   const out: string[] = [];
   let unsupported: string | undefined;
   const nsValue = (value: string) => value.toLowerCase().replace(/\s+/g, "_");
   for (const f of q.filters) {
-    if (f.namespace === "parody") {
-      unsupported ??=
-        "Hitomi has no parody filter, so this search was not run there.";
-      continue;
-    }
     out.push(
-      `${f.namespace}:${f.namespace === "language" ? f.value.toLowerCase() : nsValue(f.value)}`
+      `${hitomiNamespace(f.namespace)}:${f.namespace === "language" ? f.value.toLowerCase() : nsValue(f.value)}`
     );
   }
   for (const ex of q.exclusions) {
-    if (ex.namespace === "parody") {
+    if (ex.namespace) {
+      out.push(
+        `-${hitomiNamespace(ex.namespace)}:${ex.namespace === "language" ? ex.value.toLowerCase() : nsValue(ex.value)}`
+      );
+    } else if (/\s/.test(ex.value)) {
+      // Keywords never hold whitespace, so this is an excluded phrase.
       unsupported ??=
-        "Hitomi has no parody filter, so this exclusion was not applied there.";
-      continue;
+        "Hitomi can't exclude exact phrases, so this search was not run there.";
+    } else {
+      out.push(`-${ex.value}`);
     }
-    out.push(
-      ex.namespace
-        ? `-${ex.namespace}:${ex.namespace === "language" ? ex.value.toLowerCase() : nsValue(ex.value)}`
-        : `-${ex.value.replace(/\s+/g, "_")}`
-    );
   }
-  if (q.phrases.length && !unsupported) {
-    unsupported =
+  if (q.phrases.length) {
+    unsupported ??=
       "Hitomi cannot search exact phrases, so this search was not run there.";
   }
   for (const kw of q.keywords) out.push(kw);

@@ -132,7 +132,14 @@ export const EHENTAI_LANGUAGES = new Set([
   "swedish",
 ]);
 
-function ehentaiBannedTerms(): string[] {
+/** A configured ban: `namespace:value` bans only that namespace; a bare
+ *  value (namespace null) bans the tag in any namespace. */
+interface EhentaiBan {
+  namespace: string | null;
+  value: string;
+}
+
+function ehentaiBans(): EhentaiBan[] {
   let raw: unknown;
   try {
     raw = getDownloaderSettings().ehentaiBannedTags;
@@ -141,18 +148,34 @@ function ehentaiBannedTerms(): string[] {
   }
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
-  const terms: string[] = [];
+  const bans: EhentaiBan[] = [];
   for (const entry of raw) {
     const tag = String(entry ?? "").trim();
-    if (!tag) continue;
-    const key = tag.toLowerCase();
+    const match = /^([a-z]+):(.*)$/i.exec(tag);
+    const namespace = match ? match[1].toLowerCase() : null;
+    const value = match
+      ? match[2].replace(/["$]/g, "").trim()
+      : tag.replace(/"/g, "");
+    if (!value) continue;
+    const key = `${namespace ?? ""}:${value.toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    // E-Hentai negates a term with a leading '-'; quote multi-word tags so the
-    // whole tag is negated, not one of its words.
-    terms.push(tag.includes(" ") ? `-"${tag.replace(/"/g, "")}"` : `-${tag}`);
+    bans.push({ namespace, value });
   }
-  return terms;
+  return bans;
+}
+
+function ehentaiBannedTerms(): string[] {
+  // E-Hentai negates a term with a leading '-'. A namespaced ban uses the
+  // exact tag syntax shared filters use; a bare multi-word ban is quoted so
+  // the whole phrase is negated, not one of its words.
+  return ehentaiBans().map(({ namespace, value }) =>
+    namespace
+      ? `-${namespace}:"${value}$"`
+      : value.includes(" ")
+        ? `-"${value}"`
+        : `-${value}`
+  );
 }
 
 interface CompiledSearch {
@@ -527,37 +550,24 @@ async function fetchGdataBatch(
 
 // ---------------- search result assembly ----------------
 
-function bannedTagSet(): Set<string> {
-  let raw: unknown;
-  try {
-    raw = getDownloaderSettings().ehentaiBannedTags;
-  } catch {
-    return new Set();
-  }
-  const set = new Set<string>();
-  if (!Array.isArray(raw)) return set;
-  for (const entry of raw) {
-    const tag = String(entry ?? "")
-      .trim()
-      .toLowerCase();
-    if (!tag) continue;
-    set.add(tag);
-    if (tag.includes(":")) set.add(tag.slice(tag.indexOf(":") + 1).trim()); // also match the bare name
-  }
-  return set;
-}
-
-/** Drop results whose tags (any namespace) match a configured ban. */
+/** Drop results carrying a banned tag: a namespaced ban matches only that
+ *  namespace, a bare ban matches the tag name in any namespace. */
 function applyBans<
   T extends { tags: string[]; tagNamespaces?: (string | undefined)[] },
 >(items: T[]): T[] {
-  const bans = bannedTagSet();
-  if (!bans.size) return items;
+  const bare = new Set<string>();
+  const namespaced = new Set<string>();
+  for (const { namespace, value } of ehentaiBans()) {
+    const name = value.toLowerCase();
+    if (namespace) namespaced.add(`${namespace}:${name}`);
+    else bare.add(name);
+  }
+  if (!bare.size && !namespaced.size) return items;
   return items.filter((item) => {
     for (let i = 0; i < item.tags.length; i++) {
       const tag = item.tags[i].toLowerCase();
-      const namespace = item.tagNamespaces?.[i];
-      if (bans.has(tag) || (namespace && bans.has(`${namespace}:${tag}`)))
+      const namespace = item.tagNamespaces?.[i]?.toLowerCase();
+      if (bare.has(tag) || (namespace && namespaced.has(`${namespace}:${tag}`)))
         return false;
     }
     return true;
@@ -606,6 +616,64 @@ async function buildSearchResults(
         result.language.trim().toLowerCase() === language
     )
   );
+}
+
+// ---------------- direct gallery lookup ----------------
+
+/**
+ * A search that is a pasted gallery URL (either family host) or a bare
+ * canonical `<gid>-<token>` ID resolves to that one gallery: null when the
+ * query is not a gallery reference, so it searches as text. Every search entry
+ * point goes through here. Banned tags are not applied (an explicit request,
+ * as on the other Doujin Providers). One gdata request builds the row: unlike
+ * getGallery it never walks the gallery's thumbnail pages.
+ */
+async function directGalleryLookup(
+  query: string,
+  accountSite: EhentaiSite,
+  signal?: AbortSignal
+): Promise<DoujinSearchResult[] | null> {
+  const ref = ehentaiDescriptor.parseGalleryReference(query, { bareId: true });
+  const id = ref ? parseEhentaiGalleryId(ref.galleryId) : null;
+  if (!ref || !id) return null;
+  const site = ref.site ?? accountSite;
+  const response = await ehentaiApiPost(
+    { method: "gdata", gidlist: [[Number(id.gid), id.token]], namespace: 1 },
+    { signal }
+  );
+  const entries =
+    response.status === 200 ? parseEhentaiGdata(response.body) : null;
+  if (!entries)
+    throw new EhentaiUpstreamError(
+      "The E-Hentai gallery metadata host returned an unexpected response.",
+      "unavailable",
+      response.status
+    );
+  const entry = entries.find((e) => e.gid === id.gid && e.token === id.token);
+  const hyd = hydrateFromGdata(entries, id.gid, id.token, null);
+  if (!entry || !hyd)
+    throw new EhentaiUpstreamError(
+      "The E-Hentai gallery is unavailable or was removed.",
+      "unavailable",
+      404
+    );
+  const thumb = entry.fields.get("thumb");
+  return [
+    {
+      source: "ehentai",
+      site,
+      galleryId: id.canonicalId,
+      title: decodeEntities(entry.fields.get("title") ?? "").trim(),
+      coverUrl: thumb?.startsWith("https://") ? thumb : undefined,
+      language: hyd.language ?? undefined,
+      tags: hyd.tags,
+      artists: hyd.artists,
+      tagNamespaces: hyd.tags.length ? hyd.tagNamespaces : undefined,
+      pageCount: hyd.pageCount ?? undefined,
+      url: ehentaiGalleryUrl(site, id.gid, id.token),
+      uploadedAt: hyd.uploadedAt ?? undefined,
+    },
+  ];
 }
 
 // ---------------- cursor state ----------------
@@ -1072,6 +1140,8 @@ export const ehentaiProvider: DoujinProvider = {
 
   async search(query, limit = 25, sort, opts) {
     const { site, session } = currentSession();
+    const direct = await directGalleryLookup(query, site);
+    if (direct) return direct;
     const compiled = compileSearch(query, sort, opts);
     const url = buildListUrl(site, compiled).toString();
     const page = await fetchListPage(site, url, session, compiled);
@@ -1085,6 +1155,8 @@ export const ehentaiProvider: DoujinProvider = {
 
   async searchChunk(query, cursor, limit, sort, opts, signal) {
     const { site, revision: acctRev, session } = currentSession();
+    const direct = await directGalleryLookup(query, site, signal);
+    if (direct) return { items: direct, nextCursor: null, exhausted: true };
     const compiled = compileSearch(query, sort, opts);
     const wanted = Math.min(Math.max(1, limit), LIST_PAGE_LIMIT);
     const state = decodeCursor(cursor, compiled, site, acctRev);
