@@ -30,7 +30,8 @@ Provider search diagnostics are expandable below the matches. Sync progress
 and warnings are available in **Tasks**. Once you have reviewed a failed task
 or one that completed with warnings, choose **Dismiss** on its row or in its
 details to clear it from **Needs attention**; it stays under **Finished** and
-**All** with its result and logs.
+**All** with its result and logs. Its details show when it was dismissed;
+choose **Restore to Needs attention** there to bring it back.
 Use **Back to matches** to compare another candidate; your provider filter and
 list position are preserved. Applying stays disabled until both current and
 proposed metadata are available. Failed requests offer a retry.

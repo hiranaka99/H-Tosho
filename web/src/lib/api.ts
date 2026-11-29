@@ -987,6 +987,9 @@ export const api = {
     }),
   dismissAllJobs: () =>
     request<{ dismissed: number }>("/jobs/dismiss", { method: "POST" }),
+  /** Restore a dismissed task to Needs attention. */
+  undismissJob: (id: number) =>
+    request<{ ok: boolean }>(`/jobs/${id}/dismiss`, { method: "DELETE" }),
   removeFailedJob: (id: number) =>
     request<{ removed: number }>(`/jobs/${id}`, { method: "DELETE" }),
   clearFailedJobs: () =>

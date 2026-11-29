@@ -22,6 +22,7 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  Undo2,
   X,
   XCircle,
   type LucideIcon,
@@ -56,6 +57,7 @@ import { cn, timeAgo, toIsoUtc, jobLabel } from "../lib/utils";
 import { isActive } from "../lib/jobStatus";
 import {
   hasWarnings,
+  isAttentionEligible,
   needsAttention,
 } from "../../../server/src/contracts/jobAttention";
 import {
@@ -836,14 +838,45 @@ interface DismissControl {
   pending: boolean;
 }
 
-/** Acknowledge a task that needs attention; it stays in history under Finished and All. */
+interface RestoreControl {
+  onRestore: () => void;
+  pending: boolean;
+}
+
+/**
+ * Acknowledge a task that needs attention; it stays in history under Finished
+ * and All. A dismissed task says when, and can be restored to Needs attention.
+ */
 function AttentionActions({
   job,
   dismiss,
+  restore,
 }: {
   job: Job;
   dismiss: DismissControl;
+  restore: RestoreControl;
 }) {
+  if (job.dismissedAt && isAttentionEligible(job))
+    return (
+      <>
+        <p className="text-xs text-muted">
+          Dismissed{" "}
+          <time dateTime={toIsoUtc(job.dismissedAt)}>
+            {timestamp(job.dismissedAt)}
+          </time>
+        </p>
+        <Button
+          className={controlClass}
+          size="sm"
+          variant="outline"
+          disabled={restore.pending}
+          onClick={restore.onRestore}
+        >
+          {restore.pending ? <Spinner /> : <Undo2 className="h-4 w-4" />}
+          Restore to Needs attention
+        </Button>
+      </>
+    );
   if (!needsAttention(job)) return null;
   return (
     <Button
@@ -1739,6 +1772,34 @@ export function Jobs() {
         qc.invalidateQueries({ queryKey: ["job"] }),
       ]),
   });
+  const restoreMutation = useMutation({
+    mutationFn: api.undismissJob,
+    onMutate: async (id: number) => {
+      await Promise.all([
+        qc.cancelQueries({ queryKey: ["jobs"] }),
+        qc.cancelQueries({ queryKey: ["job", id] }),
+      ]);
+      return { restore: patchJobCaches(qc, id, { dismissedAt: null }) };
+    },
+    onSuccess: (_result, id) =>
+      toast({
+        tone: "success",
+        title: `Task #${id} restored to Needs attention`,
+      }),
+    onError: (error, _id, context) => {
+      context?.restore();
+      toast({
+        tone: "danger",
+        title: "Could not restore task",
+        description: error.message,
+      });
+    },
+    onSettled: (_result, _error, id) =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ["jobs"] }),
+        qc.invalidateQueries({ queryKey: ["job", id] }),
+      ]),
+  });
   const clearMutation = useMutation({
     mutationFn: (target: number | "all") =>
       target === "all" ? api.clearFailedJobs() : api.removeFailedJob(target),
@@ -1978,6 +2039,16 @@ export function Jobs() {
                     pending:
                       dismissMutation.isPending &&
                       dismissMutation.variables === job.id,
+                  }}
+                  restore={{
+                    // The Restore control is replaced by Dismiss, so keep focus on the task.
+                    onRestore: () => {
+                      titleRef.current?.focus({ preventScroll: true });
+                      restoreMutation.mutate(job.id);
+                    },
+                    pending:
+                      restoreMutation.isPending &&
+                      restoreMutation.variables === job.id,
                   }}
                 />
               </div>
