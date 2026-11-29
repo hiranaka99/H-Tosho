@@ -15,7 +15,7 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 const { initDb } = await import("../src/db/index.js");
 const { getDownloaderSettings, setDownloaderSettings } =
   await import("../src/services/settings.js");
-const { saveEhentaiAccount } =
+const { saveEhentaiAccount, getAccountRevision } =
   await import("../src/services/ehentaiAccount.js");
 const { resetEhentaiGate } = await import("../src/downloader/ehentaiGate.js");
 const {
@@ -1103,6 +1103,36 @@ test("getGallery parses the info page and exposes ordered lazy page refs", async
   // A bare gid-token is also accepted.
   const byId = await ehentaiProvider.getGallery("6666666-eeeeeeeeee");
   assert.equal(byId.galleryId, "6666666-eeeeeeeeee");
+});
+
+test("an ExHentai gallery link still resolves against ExHentai after the account switches back to E-Hentai", async () => {
+  saveEhentaiAccount({
+    site: "e-hentai",
+    expectedRevision: getAccountRevision(),
+  });
+  try {
+    resetRequests();
+    route = (_hostname, requestPath) =>
+      requestPath.startsWith("/g/")
+        ? {
+            status: 200,
+            body: galleryPageHtml("6666666", "eeeeeeeeee", ["1", "2"]),
+          }
+        : { status: 404, body: "nope" };
+    const gallery = await ehentaiProvider.getGallery(
+      "https://exhentai.org/g/6666666/eeeeeeeeee/"
+    );
+    assert.equal(gallery.site, "exhentai");
+    assert.deepEqual(
+      [...new Set(requests.map((r) => r.hostname))],
+      ["exhentai.org"]
+    );
+  } finally {
+    saveEhentaiAccount({
+      site: "exhentai",
+      expectedRevision: getAccountRevision(),
+    });
+  }
 });
 
 test("getGallery follows thumbnail pagination and includes every image without fetching viewer pages", async () => {

@@ -41,6 +41,11 @@ import {
 import type { WatchedSearch } from "../../../../server/src/contracts/following";
 import { FOLLOWING_INTERVAL_MINUTES } from "../../../../server/src/contracts/following";
 import {
+  watchRequestLimitWarning,
+  watchWaitingForAccountNote,
+} from "../../../../server/src/contracts/watchRules";
+import { useWatchAccountReason } from "../../lib/useEhentaiAccount";
+import {
   WatchEditor,
   FollowingFolders,
   cadenceLabel,
@@ -77,6 +82,10 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
   } | null>(null);
   const [adding, setAdding] = React.useState(false);
   const watchQueryId = React.useId();
+  const accountReasonId = React.useId();
+  const requestLimitsId = React.useId();
+  const accountReason = useWatchAccountReason([source])(source);
+  const requestLimitWarning = watchRequestLimitWarning(source);
 
   function switchWatchSource(next: DoujinSource) {
     if (next === source) return;
@@ -97,7 +106,7 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
 
   async function add() {
     const q = query.trim();
-    if (!q || adding) return;
+    if (!q || adding || accountReason) return;
     setAdding(true);
     try {
       await api.addWatchedSearch(source, q);
@@ -156,7 +165,15 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
           size="sm"
           className="h-11"
           type="submit"
-          disabled={adding || !query.trim()}
+          disabled={adding || !!accountReason || !query.trim()}
+          aria-describedby={
+            [
+              requestLimitWarning && requestLimitsId,
+              accountReason && accountReasonId,
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined
+          }
         >
           {adding ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -166,6 +183,16 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
           Add watch
         </Button>
       </form>
+      {requestLimitWarning && (
+        <p id={requestLimitsId} className="break-words text-sm text-muted">
+          {requestLimitWarning}
+        </p>
+      )}
+      {accountReason && (
+        <p id={accountReasonId} className="break-words text-sm text-warning">
+          {accountReason}
+        </p>
+      )}
       {watchTranslationNotice?.query === query &&
         watchTranslationNotice.issues.length > 0 && (
           <p
@@ -597,18 +624,26 @@ export function WatchedTab({
                 ? "Not checked while paused"
                 : "Automatic checks off"
               : `Every ${cadenceLabel(w.effectiveIntervalMinutes)}${w.intervalMinutes === null ? " (default)" : ""}`}
-            {w.nextCheckAt && !w.pausedAt && w.effectiveIntervalMinutes > 0 && (
-              <>
-                {" · next "}
-                <time
-                  dateTime={w.nextCheckAt}
-                  title={DATE_TIME_FMT.format(new Date(w.nextCheckAt))}
-                >
-                  {TIME_SHORT_FMT.format(new Date(w.nextCheckAt))}
-                </time>
-              </>
-            )}
+            {w.nextCheckAt &&
+              !w.pausedAt &&
+              !w.needsAccount &&
+              w.effectiveIntervalMinutes > 0 && (
+                <>
+                  {" · next "}
+                  <time
+                    dateTime={w.nextCheckAt}
+                    title={DATE_TIME_FMT.format(new Date(w.nextCheckAt))}
+                  >
+                    {TIME_SHORT_FMT.format(new Date(w.nextCheckAt))}
+                  </time>
+                </>
+              )}
           </p>
+          {w.needsAccount && (
+            <p className="break-words text-warning">
+              {watchWaitingForAccountNote(w.source)}
+            </p>
+          )}
           {w.lastError ? (
             <p className="break-words text-warning">
               {w.lastFailedAt

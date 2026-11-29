@@ -100,6 +100,8 @@ export function useWatchedFeed(
       (galleryFeed?.items ?? []).map((g) => ({
         source: g.source,
         galleryId: g.galleryId,
+        // Downloads resolve against the find's own site (E-Hentai or ExHentai).
+        url: g.url,
         title: g.title,
         coverUrl: g.coverUrl ?? undefined,
         pageCount: g.pageCount,

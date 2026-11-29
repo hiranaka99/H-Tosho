@@ -95,14 +95,49 @@ export function ehentaiGalleryUrl(
   return `https://${ehentaiHost(site)}/g/${gid}/${token.toLowerCase()}/`;
 }
 
+/** E-Hentai's search language when a query names none. */
+export const EHENTAI_DEFAULT_LANGUAGE = "english";
+
+/**
+ * The language terms in E-Hentai query text (`language:`, `lang:` or `l:`,
+ * optionally `~` or `weak:`). Exclusions (`-language:`) aren't language terms:
+ * they leave the search on the default language.
+ */
+export function ehentaiLanguageTerms(query: string): string[] {
+  return (query.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []).filter((term) =>
+    /^(?:~)?(?:weak:)?(?:language|lang|l):/i.test(term)
+  );
+}
+
+/**
+ * An E-Hentai watch query that names its language explicitly. `language` is
+ * the language the search used outside its query text (an All sources lane
+ * option): it is written back as an exact language term. Without one, or with
+ * `"all"`, a query that already has a language term is kept as it is, and one
+ * without gets the default language, so the saved query shows what a check
+ * searches.
+ */
+export function ehentaiWatchQuery(query: string, language?: string): string {
+  const base = query.trim();
+  const name = (language ?? "").trim().toLowerCase();
+  if (name && name !== "all")
+    return [base, `language:"${name}$"`].filter(Boolean).join(" ");
+  if (ehentaiLanguageTerms(base).length) return base;
+  return [base, `language:"${EHENTAI_DEFAULT_LANGUAGE}$"`]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** E-Hentai cover CDN hosts. They are hotlink-protected (they need a family
- *  Referer), so their covers go through the media proxy. */
+ *  Referer), so their covers go through the media proxy. `s.exhentai.org`
+ *  serves ExHentai list thumbnails. */
 export const EHENTAI_COVER_HOSTS: readonly string[] = [
   "ehgt.org",
   "t1.e-hentai.org",
   "t2.e-hentai.org",
   "t3.e-hentai.org",
   "ehgt.e-hentai.org",
+  "s.exhentai.org",
 ];
 
 export const ehentaiDescriptor: DoujinProviderDescriptor = {
@@ -111,9 +146,9 @@ export const ehentaiDescriptor: DoujinProviderDescriptor = {
   color: "#00a1d6",
   // E-Hentai search has no ordering parameter.
   sorts: [{ value: "default", label: "Newest" }],
-  // Watching E-Hentai is a separate spec; existing E-Hentai watches keep
-  // running, but no new ones are created.
-  capabilities: { watch: false, recommend: false },
+  // E-Hentai watches need a saved E-Hentai account (see watchedSearches);
+  // E-Hentai supplies no recommendations.
+  capabilities: { watch: true, recommend: false },
   proxiedCoverHosts: EHENTAI_COVER_HOSTS,
   parseGalleryReference(input, options = {}) {
     const value = referenceText(input);

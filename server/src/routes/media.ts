@@ -358,7 +358,11 @@ function decodeUrlParam(value: string | undefined): string | null {
 function refererForHost(hostname: string): string | undefined {
   if (hostname === "uploads.mangadex.org") return undefined;
   if (NHENTAI_CDN_HOST.test(hostname)) return "https://nhentai.net/";
-  if (isEhentaiCoverHost(hostname)) return "https://e-hentai.org/";
+  if (isEhentaiCoverHost(hostname))
+    // Covers never carry the session; ExHentai thumbnails get their own site.
+    return hostname.toLowerCase().endsWith(".exhentai.org")
+      ? "https://exhentai.org/"
+      : "https://e-hentai.org/";
   return "https://hitomi.la/";
 }
 

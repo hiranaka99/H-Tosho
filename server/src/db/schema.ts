@@ -505,7 +505,7 @@ export const watchedSearches = sqliteTable(
   "watched_searches",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    /** hitomi | nhentai */
+    /** A Doujin Provider whose `watch` capability is on: hitomi | nhentai | ehentai */
     source: text("source").notNull(),
     query: text("query").notNull(),
     displayName: text("display_name"),

@@ -17,11 +17,13 @@ export const TIME_SHORT_FMT = new Intl.DateTimeFormat(undefined, {
   minute: "2-digit",
 });
 
-/** The soonest automatic check across active watches, or null when none is scheduled. */
+/** The soonest automatic check across active watches, or null when none is
+ *  scheduled. Watches waiting for an E-Hentai account have no next check. */
 export function nextScheduledCheck(watches: WatchedSearch[]): string | null {
   return watches.reduce<string | null>(
     (soonest, watch) =>
       !watch.pausedAt &&
+      !watch.needsAccount &&
       watch.effectiveIntervalMinutes > 0 &&
       watch.nextCheckAt &&
       (!soonest || watch.nextCheckAt < soonest)

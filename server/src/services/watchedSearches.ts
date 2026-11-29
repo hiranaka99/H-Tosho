@@ -4,7 +4,18 @@ import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import type { DoujinSource } from "../contracts/doujin.js";
 import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
+import {
+  ACCOUNT_WATCH_SOURCES,
+  normalizeWatchQuery,
+  sameWatchQuery,
+  watchAccountReason,
+  watchNeedsAccount,
+} from "../contracts/watchRules.js";
 import { JobCancelled, type LogFn } from "../jobs/queue.js";
+import {
+  isAccountConfigured,
+  onEhentaiAccountChange,
+} from "./ehentaiAccount.js";
 import { notify, NotificationFailure } from "../notify/dispatcher.js";
 import {
   getNotificationSettings,
@@ -97,6 +108,9 @@ function notifyWatchedScheduleChanged(): void {
   }
 }
 
+// Saving or removing the account starts or stops E-Hentai watches waiting for it.
+onEhentaiAccountChange(notifyWatchedScheduleChanged);
+
 export function onWatchedScheduleChange(listener: () => void): () => void {
   scheduleListeners.add(listener);
   return () => {
@@ -113,10 +127,23 @@ export class FollowingError extends Error {
   }
 }
 
+/**
+ * A check of whether watches on a source wait, rather than run, because the
+ * E-Hentai account they need isn't saved. The account is read at most once
+ * per check, and only for a source that needs it: the read decrypts the
+ * stored session.
+ */
+function accountWaitCheck(): (source: DoujinSource) => boolean {
+  let saved: boolean | undefined;
+  return (source) =>
+    watchNeedsAccount(source) && !(saved ??= isAccountConfigured());
+}
+
 function rowToWatch(
   row: WatchRow,
   seenCount: number,
-  globalMinutes: number
+  globalMinutes: number,
+  needsAccount: boolean
 ): WatchedSearch {
   const effectiveIntervalMinutes = effectiveFollowingInterval(
     globalMinutes,
@@ -143,6 +170,7 @@ function rowToWatch(
     lastAttemptedAt: row.lastAttemptedAt,
     lastFailedAt: row.lastFailedAt,
     lastError: row.lastError,
+    needsAccount,
     seenCount,
     lastResults: decodeLastResults(row.lastResultsJson),
   };
@@ -164,7 +192,8 @@ export function getWatchedSearch(id: number): WatchedSearch | undefined {
   return rowToWatch(
     row,
     Number(count?.n ?? 0),
-    getWatchedSearchIntervalMinutes()
+    getWatchedSearchIntervalMinutes(),
+    accountWaitCheck()(row.source as DoujinSource)
   );
 }
 
@@ -200,8 +229,14 @@ export function listWatchedSearches(): WatchedSearch[] {
       .map((row) => [row.searchId, Number(row.n)] as const)
   );
   const globalMinutes = getWatchedSearchIntervalMinutes();
+  const isAwaitingAccount = accountWaitCheck();
   return rows.map((row) =>
-    rowToWatch(row, seenCounts.get(row.id) ?? 0, globalMinutes)
+    rowToWatch(
+      row,
+      seenCounts.get(row.id) ?? 0,
+      globalMinutes,
+      isAwaitingAccount(row.source as DoujinSource)
+    )
   );
 }
 
@@ -220,9 +255,25 @@ export function addWatchedSearch(
       `Watching isn’t available for ${descriptor?.name ?? source}.`,
       400
     );
-  query = query.trim();
-  if (!query) throw new FollowingError("query is required", 400);
+  const accountReason = watchAccountReason(source);
+  if (accountReason && !isAccountConfigured())
+    throw new FollowingError(accountReason, 400);
+  if (!query.trim()) throw new FollowingError("query is required", 400);
+  query = normalizeWatchQuery(source, query);
   const db = getDb();
+  // A watch saved before its query was normalized (an E-Hentai watch without a
+  // language term) still covers this search; rows are never rewritten.
+  const existing = db
+    .select({
+      id: schema.watchedSearches.id,
+      query: schema.watchedSearches.query,
+    })
+    .from(schema.watchedSearches)
+    .where(eq(schema.watchedSearches.source, source))
+    .orderBy(asc(schema.watchedSearches.id))
+    .all()
+    .find((row) => sameWatchQuery(source, row.query, query));
+  if (existing) return getWatchedSearch(existing.id)!;
   const minutes = getWatchedSearchIntervalMinutes();
   db.insert(schema.watchedSearches)
     .values({
@@ -610,6 +661,19 @@ export function rescheduleWatchedSearches(now = Date.now()): void {
   notifyWatchedScheduleChanged();
 }
 
+/**
+ * SQL filter that leaves out watches needing the E-Hentai account while none
+ * is saved. They keep their due time but leave the schedule, so a sweep
+ * doesn't re-run straight away just to skip them, and they can't crowd other
+ * watches out of a batch. Saving an account wakes the schedule (see
+ * `onEhentaiAccountChange`).
+ */
+function excludeAccountlessWatches() {
+  return !ACCOUNT_WATCH_SOURCES.length || isAccountConfigured()
+    ? undefined
+    : notInArray(schema.watchedSearches.source, [...ACCOUNT_WATCH_SOURCES]);
+}
+
 export function dueWatchedSearchIds(
   now = Date.now(),
   limit = SCHEDULE_BATCH_SIZE
@@ -628,7 +692,8 @@ export function dueWatchedSearchIds(
       and(
         sql`${table.pausedAt} IS NULL`,
         lte(table.nextCheckAt, new Date(now).toISOString()),
-        ownedWatches.size ? notInArray(table.id, [...ownedWatches]) : undefined
+        ownedWatches.size ? notInArray(table.id, [...ownedWatches]) : undefined,
+        excludeAccountlessWatches()
       )
     )
     .orderBy(asc(table.nextCheckAt), asc(table.id))
@@ -648,7 +713,8 @@ export function nextWatchedSearchDueAt(now = Date.now()): number | null {
       and(
         sql`${table.pausedAt} IS NULL`,
         sql`${table.nextCheckAt} IS NOT NULL`,
-        ownedWatches.size ? notInArray(table.id, [...ownedWatches]) : undefined
+        ownedWatches.size ? notInArray(table.id, [...ownedWatches]) : undefined,
+        excludeAccountlessWatches()
       )
     )
     .orderBy(asc(table.nextCheckAt))
@@ -723,6 +789,7 @@ export async function checkWatchedSearches(
           .orderBy(asc(table.id))
           .all()
           .map((row) => row.id);
+  const isAwaitingAccount = accountWaitCheck();
   const result: CheckResult = {
     checked: 0,
     notified: 0,
@@ -776,6 +843,11 @@ export async function checkWatchedSearches(
         !Number.isFinite(Date.parse(watch.nextCheckAt)))
     )
       return;
+    // Not a failure: the watch keeps its schedule and runs once an account is saved.
+    if (isAwaitingAccount(watch.source as DoujinSource)) {
+      log("info", `Watch ${id} "${watch.query}" needs an E-Hentai account`);
+      return;
+    }
     ownedWatches.add(id);
     try {
       let results: DoujinSearchResult[];
