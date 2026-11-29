@@ -87,10 +87,10 @@ export const Cover = React.memo(function Cover({
   className?: string;
   priority?: boolean;
 }) {
-  const [failed, setFailed] = React.useState(false);
-  React.useEffect(() => setFailed(false), [url]);
+  // Remember which URL failed, so a new cover gets its own chance to load.
+  const [failedUrl, setFailedUrl] = React.useState<string | null>(null);
   const size = className ?? "h-40 w-full";
-  if (!url || failed) {
+  if (!url || failedUrl === url) {
     // No preview is a quiet absence, not an error: the title's initial stands in for the cover.
     const initial = Array.from(title.trim())[0]?.toLocaleUpperCase() ?? "";
     return (
@@ -115,7 +115,7 @@ export const Cover = React.memo(function Cover({
       loading={priority ? "eager" : "lazy"}
       decoding="async"
       fetchPriority={priority ? "high" : undefined}
-      onError={() => setFailed(true)}
+      onError={() => setFailedUrl(url)}
       className={cn("object-cover", size)}
     />
   );

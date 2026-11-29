@@ -101,12 +101,14 @@ export function MetadataRestoreReview({
   >(null);
   const [error, setError] = React.useState<string | null>(null);
   const [taskId, setTaskId] = React.useState<number | null>(null);
-  const [now, setNow] = React.useState(Date.now());
+  // The preview whose approval window has run out.
+  const [expiredPreview, setExpiredPreview] =
+    React.useState<MetadataRestorePreview | null>(null);
   const generation = React.useRef(0);
   const approvalKey = React.useRef("");
   const previewHeading = React.useRef<HTMLHeadingElement>(null);
   const availability = detail.restoreAvailability?.[side] ?? [];
-  const expired = !!preview && now >= Date.parse(preview.expiresAt);
+  const expired = !!preview && expiredPreview === preview;
   const coverCheckpoints = React.useMemo<CoverCheckpoint[]>(
     () => [
       ...(detail.covers?.series ? [detail.covers.series] : []),
@@ -126,11 +128,10 @@ export function MetadataRestoreReview({
   React.useEffect(() => {
     if (!preview) return;
     const remaining = Date.parse(preview.expiresAt) - Date.now();
-    if (remaining <= 0) {
-      setNow(Date.now());
-      return;
-    }
-    const timer = window.setTimeout(() => setNow(Date.now()), remaining + 50);
+    const timer = window.setTimeout(
+      () => setExpiredPreview(preview),
+      remaining > 0 ? remaining + 50 : 0
+    );
     return () => window.clearTimeout(timer);
   }, [preview]);
   const policyRevision = policy.data?.revision;
@@ -159,7 +160,6 @@ export function MetadataRestoreReview({
       });
       if (generation.current !== version) return;
       approvalKey.current = crypto.randomUUID();
-      setNow(Date.now());
       setPreview(result);
       requestAnimationFrame(() => previewHeading.current?.focus());
     } catch (cause) {

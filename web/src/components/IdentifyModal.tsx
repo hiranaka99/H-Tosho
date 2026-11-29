@@ -494,12 +494,10 @@ function CoverThumb({
   alt: string;
   onZoom?: (src: string, alt: string) => void;
 }) {
-  const [failed, setFailed] = React.useState(false);
-  React.useEffect(() => {
-    setFailed(false);
-  }, [src]);
+  // Remember which URL failed, so a new cover gets its own chance to load.
+  const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
   const size = "aspect-[2/3] h-48 sm:h-72";
-  if (!src || failed)
+  if (!src || failedSrc === src)
     return (
       <span
         className={cn(
@@ -516,7 +514,7 @@ function CoverThumb({
       alt={alt}
       loading="lazy"
       decoding="async"
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
       className={cn(size, "rounded object-cover")}
     />
   );
@@ -535,18 +533,15 @@ function CoverThumb({
 
 /** Thumbnail for candidate rows: falls back to the search icon when the cover is missing or fails to load. */
 function CandidateCover({ src }: { src?: string }) {
-  const [failed, setFailed] = React.useState(false);
-  React.useEffect(() => {
-    setFailed(false);
-  }, [src]);
-  if (!src || failed) return <Search className="h-4 text-muted" />;
+  const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
+  if (!src || failedSrc === src) return <Search className="h-4 text-muted" />;
   return (
     <img
       src={src}
       alt=""
       loading="lazy"
       decoding="async"
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
       className="h-full w-full object-cover"
     />
   );
@@ -669,11 +664,13 @@ export function IdentifyModal({
 
   const [confirmUnmatch, setConfirmUnmatch] = React.useState(false);
   // A fresh selection starts with every syncable field opted in.
-  React.useEffect(() => {
+  const [choicesFor, setChoicesFor] = React.useState(selectedId);
+  if (selectedId !== choicesFor) {
+    setChoicesFor(selectedId);
     setExcluded(new Set());
     setCoverChoice(null);
     setSelectedTitle(null);
-  }, [selectedId]);
+  }
 
   React.useLayoutEffect(() => {
     if (selectedId) {
@@ -889,14 +886,16 @@ export function IdentifyModal({
       candidate.providerId === match?.providerId &&
       candidate.providerSeriesId === match.providerSeriesId
   );
+  const matchProviderId = match?.providerId;
+  const matchProviderSeriesId = match?.providerSeriesId;
   const alternatives = React.useMemo(
     () =>
       candidates.filter(
         (candidate) =>
-          candidate.providerId !== match?.providerId ||
-          candidate.providerSeriesId !== match.providerSeriesId
+          candidate.providerId !== matchProviderId ||
+          candidate.providerSeriesId !== matchProviderSeriesId
       ),
-    [candidates, match?.providerId, match?.providerSeriesId]
+    [candidates, matchProviderId, matchProviderSeriesId]
   );
 
   // Only offer filters that have matches to show.
@@ -923,8 +922,6 @@ export function IdentifyModal({
   }, [alternatives, tab, manualKey]);
   const openedExisting = React.useRef(false);
   const hasExistingMatch = Boolean(match);
-  const matchProviderId = match?.providerId;
-  const matchProviderSeriesId = match?.providerSeriesId;
   const matchScore = match?.matchScore;
   React.useEffect(() => {
     if (!autoReview || openedExisting.current) return;

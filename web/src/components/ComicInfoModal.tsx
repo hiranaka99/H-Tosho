@@ -80,7 +80,12 @@ export function ComicInfoEditor({
   const [file, setFile] = React.useState<string | null>(initialPath ?? null);
   const [dir, setDir] = React.useState<string | null>(null);
   const [browseFilter, setBrowseFilter] = React.useState("");
-  React.useEffect(() => setBrowseFilter(""), [dir]);
+  // Each folder opens unfiltered.
+  const [filteredDir, setFilteredDir] = React.useState(dir);
+  if (dir !== filteredDir) {
+    setFilteredDir(dir);
+    setBrowseFilter("");
+  }
   const [drafts, setDrafts] = React.useState<Record<string, ComicInfoDraft>>(
     {}
   );
@@ -172,14 +177,8 @@ export function ComicInfoEditor({
 
   // Initialize the file's draft when its parsed document arrives. An existing
   // draft is kept so pending edits survive refetches and file switches.
-  React.useEffect(() => {
-    if (!doc.data || !file) return;
-    setDrafts((previous) =>
-      previous[file]
-        ? previous
-        : { ...previous, [file]: createComicInfoDraft(doc.data.raw) }
-    );
-  }, [doc.data, file]);
+  if (doc.data && file && !drafts[file])
+    setDrafts({ ...drafts, [file]: createComicInfoDraft(doc.data.raw) });
 
   const openFile = (p: string) => {
     const trimmed = p.trim();

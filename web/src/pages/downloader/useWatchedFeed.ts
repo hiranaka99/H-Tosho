@@ -133,9 +133,7 @@ export function useWatchedFeed(
     Math.ceil((galleryFeed?.total ?? 0) / WATCH_PAGE_SIZE)
   );
   const feedCurPage = Math.min(feedPage, feedPageCount);
-  React.useEffect(() => {
-    if (galleryFeed && feedPage > feedPageCount) setFeedPage(feedPageCount);
-  }, [galleryFeed, feedPage, feedPageCount]);
+  if (galleryFeed && feedPage > feedPageCount) setFeedPage(feedPageCount);
   const feedPageItems = feedItems;
   const [reviewingKeys, setReviewingKeys] = React.useState(new Set<string>());
   // In-flight keys live in a ref too, so the review callbacks stay stable and

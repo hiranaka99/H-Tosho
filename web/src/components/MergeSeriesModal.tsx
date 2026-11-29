@@ -81,14 +81,16 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
   // Build the draft list once when the files first arrive, then merge later
   // refetches: chapter numbers the user typed (keyed by file path) survive
   // window-focus refetches, while files added or removed server-side still sync.
-  React.useEffect(() => {
-    if (!perSeries.data) return;
+  const [mergedData, setMergedData] = React.useState<typeof perSeries.data>();
+  if (perSeries.data && perSeries.data !== mergedData) {
+    const data = perSeries.data;
+    setMergedData(data);
     setFiles((prev) => {
       const prevChapter: Record<string, string> = {};
       for (const f of prev ?? []) prevChapter[f.path] = f.chapter;
       const seen = new Set<string>();
       const list: MergeFile[] = [];
-      for (const entry of perSeries.data) {
+      for (const entry of data) {
         for (const f of entry.files) {
           if (seen.has(f)) continue;
           seen.add(f);
@@ -102,7 +104,7 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
       }
       return list;
     });
-  }, [perSeries.data]);
+  }
 
   // Default target = the download directory (first root) + the merged series name.
   const defaultTarget = React.useMemo(() => {

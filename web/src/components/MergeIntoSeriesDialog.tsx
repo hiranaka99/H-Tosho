@@ -502,7 +502,11 @@ export function MergeIntoSeriesDialog({
   );
   // The grid is not virtualized: render a page of targets at a time.
   const [visibleLimit, setVisibleLimit] = React.useState(TARGET_PAGE_SIZE);
-  React.useEffect(() => setVisibleLimit(TARGET_PAGE_SIZE), [search]);
+  const [limitedSearch, setLimitedSearch] = React.useState(search);
+  if (search !== limitedSearch) {
+    setLimitedSearch(search);
+    setVisibleLimit(TARGET_PAGE_SIZE);
+  }
   const shownTargets =
     visible.length > visibleLimit ? visible.slice(0, visibleLimit) : visible;
   const busy = save.isPending;
