@@ -64,6 +64,22 @@ behaviour is documented in the [README](../README.md) and the
   unmatch, a rematch or new protection resolve an update immediately.
   Dismissal hides one provider state until it changes; Discord announces each
   state once and never replays a backlog. The job writes nothing to Kavita.
+- `services/seriesArtists.ts` owns library series search metadata: the
+  artists (pencillers, inkers, writers) and tags each Kavita series' own
+  metadata gives the library view. It reads memory, then the saved row in
+  `series_search_metadata` (keyed by `connection_key` and Kavita series id),
+  then Kavita, so after a restart a library answers from saved rows without
+  one Kavita request per series. The refresh window is 1 hour for memory and
+  saved rows alike: older entries are served at once and re-read in the
+  background, 4 at a time; only series with neither wait on Kavita. Only
+  definitive answers are saved, one transaction per library load: a
+  successful read, or a 404 as no artists and no tags. Tags keep `[]` (no
+  tags) apart from `null` (unknown). Transient failures, and reads that
+  started before a connection change or a series invalidation, are never
+  saved. `invalidateSeriesArtists`, called after H-Tosho's own metadata
+  writes, also deletes the series' saved row for the current connection. A
+  connection change only clears memory; the daily database maintenance
+  deletes rows not read from Kavita for 30 days.
 - `services/downloadDiscovery.ts` queues persistent `scan-downloaded` jobs after
   publication, imports only the output folder through Kavita's path mappings,
   waits for indexing, and scopes candidate discovery to the resulting series.
