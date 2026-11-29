@@ -15,6 +15,9 @@ const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
 const { readComicInfo, setSeriesTitleInCbzFiles } =
   await import("../src/lib/cbz.js");
 const { runJob } = await import("../src/jobs/executor.js");
+const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
+// Poll Kavita's task queue every few milliseconds instead of every 5 s.
+Object.assign(kavitaScanTiming, { pollMs: 5, graceMs: 50 });
 const { setKavitaConnection } = await import("../src/services/settings.js");
 
 initDb();

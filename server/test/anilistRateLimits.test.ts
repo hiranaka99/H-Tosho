@@ -12,7 +12,10 @@ afterEach(() => {
 });
 const epoch = 1_700_000_000_000;
 const ok = () => Response.json({ data: { Page: { media: [] } } });
-const limited = (headers?: HeadersInit, status = 429) =>
+const limited = (
+  headers?: ConstructorParameters<typeof Headers>[0],
+  status = 429
+) =>
   Response.json(
     { data: null, errors: [{ status: 429, message: "Too Many Requests." }] },
     { status, headers }

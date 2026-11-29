@@ -145,15 +145,16 @@ export async function rescanLibraryContainingDir(
   }
 }
 const SCAN_WAIT_TIMEOUT_MS = 30 * 60_000;
-const SCAN_STATUS_POLL_MS = 5_000;
 // Leave time for a deferred series scan to run before requesting another one.
 const EDIT_RESCAN_RETRY_MS = 10 * 60_000;
 /**
- * Kavita enqueues scans asynchronously (Hangfire), so an idle isTaskRunning
- * answer right after the request is not proof the scan finished. Allow this
- * much time for the task to appear in the queue before trusting an idle read.
+ * Kavita task-queue polling cadence. `graceMs`: Kavita enqueues scans
+ * asynchronously (Hangfire), so an idle isTaskRunning answer right after the
+ * request is not proof the scan finished; allow this much time for the task to
+ * appear in the queue before trusting an idle read. Tests shorten both values
+ * so scan waits do not sleep for real; production never changes them.
  */
-const SCAN_TASK_GRACE_MS = 15_000;
+export const kavitaScanTiming = { pollMs: 5_000, graceMs: 15_000 };
 
 /** Budget for waiting until a ComicInfo edit shows up in Kavita. Must outlive Kavita's 10-minute deferral of a series scan that arrives while another scan is still in flight, or the wait always times out before the deferred scan can run. */
 function editVerifyTimeoutMs(): number {
@@ -177,8 +178,8 @@ export async function waitForKavitaTasksToDrain(
 ): Promise<ScanOutcome> {
   const outcome = await waitForScan(client, {
     deadline,
-    pollMs: SCAN_STATUS_POLL_MS,
-    graceMs: SCAN_TASK_GRACE_MS,
+    pollMs: kavitaScanTiming.pollMs,
+    graceMs: kavitaScanTiming.graceMs,
     checkCancelled:
       jobId === undefined ? undefined : () => throwIfJobCancelled(jobId),
   });
@@ -305,7 +306,7 @@ export async function rescanAndVerifyChapter(
       );
     }
     if (Date.now() >= deadline) throw timeoutError();
-    await sleep(Math.min(SCAN_STATUS_POLL_MS, deadline - Date.now()));
+    await sleep(Math.min(kavitaScanTiming.pollMs, deadline - Date.now()));
   }
 }
 

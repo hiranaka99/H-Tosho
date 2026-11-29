@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { readJson } from "./helpers/json.js";
 
 process.env.HTOSHO_DATA_DIR = mkdtempSync(
   path.join(tmpdir(), "htosho-review-")
@@ -80,7 +81,7 @@ describe("review queue", () => {
       .run();
     const response = await api.request("/series/needs-review");
     assert.equal(response.status, 200);
-    const rows = await response.json();
+    const rows = await readJson(response);
     assert.deepEqual(
       rows.map((row: { id: number; libraryName: string; name: string }) => [
         row.id,
@@ -107,7 +108,7 @@ describe("review queue", () => {
     }) as typeof fetch;
     const response = await api.request("/series/needs-review");
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), []);
+    assert.deepEqual(await readJson(response), []);
   });
 
   it("excludes confirmed low scores from both the review queue and sidebar count", async () => {
@@ -124,13 +125,13 @@ describe("review queue", () => {
         { kavitaSeriesId: 2, status: "matched", matchScore: 0.62 },
       ])
       .run();
-    const rows = await (await api.request("/series/needs-review")).json();
+    const rows = await readJson(await api.request("/series/needs-review"));
     assert.deepEqual(
       rows.map((row: { id: number }) => row.id),
       [2]
     );
     assert.equal(
-      (await (await api.request("/series/low-confidence")).json()).count,
+      (await readJson(await api.request("/series/low-confidence"))).count,
       1
     );
   });
@@ -143,7 +144,7 @@ describe("review queue", () => {
       .run();
     const response = await api.request("/series/needs-review");
     assert.equal(response.status, 502);
-    assert.match((await response.json()).error, /403/);
+    assert.match((await readJson(response)).error, /403/);
   });
 
   it("requires a configured Kavita connection", async () => {

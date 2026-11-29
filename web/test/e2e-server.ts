@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { eq, like } from "drizzle-orm";
+import type { DoujinSearchResult } from "../../server/src/downloader/types.js";
 
 // A fresh DB, no download workers or schedulers. Only explicitly targeted F1
 // fixture checks may execute through the real Task handler; all other jobs fail closed.
@@ -50,17 +51,7 @@ const followingChecks = new Map<string, number>();
 // query still fails closed, keeping all Following/real-provider behavior live.
 const UNIFIED_OK = "artist:e2e-unified";
 const UNIFIED_PARTIAL = "artist:e2e-unified-partial";
-const unifiedChunk = (
-  items: {
-    source: "hitomi" | "nhentai";
-    galleryId: string;
-    title: string;
-    language: string;
-    artists: string[];
-    pageCount: number;
-    url: string;
-  }[]
-) => ({
+const unifiedChunk = (items: DoujinSearchResult[]) => ({
   items,
   nextCursor: null,
   exhausted: true,

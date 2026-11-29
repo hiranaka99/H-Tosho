@@ -4,10 +4,16 @@ import { readFileSync } from "node:fs";
 import { myAnimeListProvider } from "../src/providers/myanimelist.js";
 import { parseProviderArtistUrl } from "../src/contracts/artists.js";
 import {
+  malPagePacing,
   parseMalArtistSearch,
   parseMalArtist,
   parseMalArtistWorks,
 } from "../src/providers/malArtistPages.js";
+import { anilistPacing } from "../src/providers/anilistClient.js";
+
+// Space MAL page requests (and any AniList fallback) by milliseconds, not seconds.
+malPagePacing.intervalMs = 1;
+Object.assign(anilistPacing, { minIntervalMs: 0, retryBaseMs: 1 });
 const originalFetch = globalThis.fetch;
 const searchHtml = readFileSync(
   new URL("./fixtures/mal-people.html", import.meta.url),

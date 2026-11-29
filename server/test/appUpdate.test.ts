@@ -378,7 +378,7 @@ test("Docker compatible bundle update downloads, verifies SHA-256, stages active
   assert.equal(
     finalStatus.progress.phase,
     "restarting",
-    finalStatus.progress.error ?? undefined
+    finalStatus.progress.error ?? "update did not reach restarting"
   );
   const pointer = JSON.parse(
     fs.readFileSync(path.join(dataDir, "updates", "active.json"), "utf8")

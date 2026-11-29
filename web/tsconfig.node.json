@@ -1,12 +1,16 @@
 {
+  "extends": "./tsconfig.json",
   "compilerOptions": {
-    "composite": true,
-    "skipLibCheck": true,
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "allowSyntheticDefaultImports": true,
-    "types": ["node"],
-    "strict": true
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["node", "vite/client"]
   },
-  "include": ["vite.config.ts"]
+  "include": [
+    "src",
+    "test",
+    "vite.config.ts",
+    "playwright.config.ts",
+    "playwright.screenshots.config.ts"
+  ],
+  // Server fixture: checked with the server's settings by tsconfig.e2e-server.json.
+  "exclude": ["test/e2e-server.ts"]
 }

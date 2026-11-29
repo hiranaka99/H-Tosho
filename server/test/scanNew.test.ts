@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import type { Job } from "../src/jobs/executor.js";
+import type { Job } from "../src/jobs/queue.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-scan-new-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -13,8 +13,29 @@ const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { setKavitaConnection } = await import("../src/services/settings.js");
 
 const { runJob } = await import("../src/jobs/executor.js");
+const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
+// Poll Kavita's task queue every few milliseconds instead of every 5 s.
+Object.assign(kavitaScanTiming, { pollMs: 5, graceMs: 50 });
+const { anilistPacing } = await import("../src/providers/anilistClient.js");
+// Pace the shared AniList client in milliseconds instead of seconds.
+Object.assign(anilistPacing, { minIntervalMs: 0, retryBaseMs: 1 });
 initDb();
 setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
+
+/**
+ * Metadata providers answer a non-retryable error, so auto-matching a new
+ * series fails at once instead of sleeping through each client's backoff.
+ */
+function unreachableProvider(url: string): Response | undefined {
+  const { hostname } = new URL(url);
+  if (
+    hostname === "graphql.anilist.co" ||
+    hostname === "api.mangadex.org" ||
+    hostname === "api.myanimelist.net"
+  )
+    return new Response("provider unavailable in tests", { status: 400 });
+  return undefined;
+}
 
 function makeJob(id: number, payload: Record<string, unknown>): Job {
   return {
@@ -100,6 +121,8 @@ test("global scan-new triggers a Kavita scan before listing series and skips aut
           : [{ id: 201, libraryId: 2, name: "S201" }]
       );
     }
+    const offline = unreachableProvider(url);
+    if (offline) return offline;
     throw new Error(`Unexpected fetch: ${url}`);
   }) as typeof fetch;
 
@@ -191,6 +214,10 @@ test("library-scoped scan-new requests a single-library Kavita scan", async () =
       seriesCalls += 1;
       return Response.json([{ id: 103, libraryId: 1, name: "S103" }]);
     }
+    const offline = unreachableProvider(url);
+    if (offline) return offline;
+    if (url.includes("/api/Server/is-task-running"))
+      return Response.json(false);
     throw new Error(`Unexpected fetch: ${url}`);
   }) as typeof fetch;
 
@@ -254,6 +281,10 @@ test("global scan-new prunes match rows for series no longer present in Kavita",
           : [{ id: 201, libraryId: 2, name: "S201" }]
       );
     }
+    const offline = unreachableProvider(url);
+    if (offline) return offline;
+    if (url.includes("/api/Server/is-task-running"))
+      return Response.json(false);
     throw new Error(`Unexpected fetch: ${url}`);
   }) as typeof fetch;
 
@@ -301,6 +332,10 @@ test("library-scoped scan-new does not prune match rows it cannot see", async ()
     if (url.includes("/api/Series/all-v2?")) {
       return Response.json([{ id: 103, libraryId: 1, name: "S103" }]);
     }
+    const offline = unreachableProvider(url);
+    if (offline) return offline;
+    if (url.includes("/api/Server/is-task-running"))
+      return Response.json(false);
     throw new Error(`Unexpected fetch: ${url}`);
   }) as typeof fetch;
 

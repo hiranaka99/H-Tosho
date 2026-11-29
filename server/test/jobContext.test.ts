@@ -7,11 +7,12 @@ import Database from "better-sqlite3";
 import { after, afterEach, test } from "node:test";
 import { eq } from "drizzle-orm";
 import type { JobPayload, JobType } from "../src/jobs/queue.js";
+import { readJson } from "./helpers/json.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-job-context-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
 // The DB module snapshots HTOSHO_DATA_DIR at load time; imports must follow this test's temporary-directory setup.
-const { initDb, getDb, schema } = await import("../src/db/index.js");
+const { initDb, getDb, closeDb, schema } = await import("../src/db/index.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { api } = await import("../src/routes/api.js");
 const { runJob } = await import("../src/jobs/executor.js");
@@ -29,7 +30,7 @@ afterEach(() => {
   KavitaClient.prototype.isTaskRunning = originalTaskStatus;
 });
 after(() => {
-  getDb().$client.close();
+  closeDb();
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -89,7 +90,7 @@ test("API target context smoke with temporary DB and fake Kavita server", async 
       }),
     });
     assert.equal(response.status, 202);
-    const { id } = (await response.json()) as { id: number };
+    const { id } = (await readJson(response)) as { id: number };
     const expected = {
       series: [
         { id: 42, name: "Original target" },
@@ -102,13 +103,13 @@ test("API target context smoke with temporary DB and fake Kavita server", async 
     assert.deepEqual(storedPayload(id).context, expected);
     liveName = "Renamed target";
     const before = requests.length;
-    const list = (await (await api.request("/jobs")).json()) as Array<{
+    const list = (await readJson(await api.request("/jobs"))) as Array<{
       id: number;
       context: unknown;
     }>;
     assert.deepEqual(list.find((job) => job.id === id)?.context, expected);
     assert.deepEqual(
-      (await (await api.request(`/jobs/${id}`)).json()).job.context,
+      (await readJson(await api.request(`/jobs/${id}`))).job.context,
       expected
     );
     assert.equal(
@@ -116,7 +117,8 @@ test("API target context smoke with temporary DB and fake Kavita server", async 
       before,
       "list and detail polling perform no remote identity lookups"
     );
-    const dbPath = getDb().$client.name;
+    // Read the file directly, as a separate connection would after a restart.
+    const dbPath = path.join(dataDir, "htosho.db");
     const fresh = new Database(dbPath, { readonly: true });
     try {
       const row = fresh
@@ -240,7 +242,7 @@ test("unconfigured Kavita still enqueues explicit unresolved targets", async () 
     body: JSON.stringify({ type: "delete-series", seriesId: 900 }),
   });
   assert.equal(response.status, 202);
-  const { id } = (await response.json()) as { id: number };
+  const { id } = (await readJson(response)) as { id: number };
   assert.deepEqual(jobQueue.get(id)?.context?.series, [
     { id: 900, name: "Series #900" },
   ]);
@@ -431,7 +433,7 @@ test("unavailable Kavita cannot prevent enqueue and retains locally known target
     }),
   });
   assert.equal(response.status, 202);
-  const { id } = (await response.json()) as { id: number };
+  const { id } = (await readJson(response)) as { id: number };
   assert.deepEqual(jobQueue.get(id)?.context?.series, [
     { id: 901, name: "Known during outage" },
     { id: 902, name: "Series #902" },

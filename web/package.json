@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -p tsconfig.json --noEmit && vite build && node scripts/precompress.mjs",
     "preview": "vite preview",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json && tsc -p tsconfig.e2e-server.json",
     "test": "tsx --test test/*.test.ts",
     "test:e2e": "playwright test",
     "screenshots": "playwright test -c playwright.screenshots.config.ts"

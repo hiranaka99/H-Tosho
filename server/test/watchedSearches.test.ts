@@ -5,6 +5,7 @@ import path from "node:path";
 import { after, describe, it, type TestContext } from "node:test";
 import { eq, sql } from "drizzle-orm";
 import Database from "better-sqlite3";
+import { readJson } from "./helpers/json.js";
 
 // Point the DB at a throwaway directory before the service loads (it imports
 // db/index.js at module level); diffSeenResults itself is pure.
@@ -63,6 +64,7 @@ doujinProviders.hitomi = {
   id: "hitomi",
   name: "Hitomi.la",
   color: "#ff5722",
+  meta: { paging: "offset" },
   async getGallery() {
     throw new Error("not used");
   },
@@ -897,7 +899,7 @@ describe("watched inbox and history", () => {
     const response = await api.request(
       "/watched-searches/feed?view=history&searchId=90001&limit=12&offset=12"
     );
-    const feed = await response.json();
+    const feed = await readJson(response);
     assert.equal(response.status, 200);
     assert.equal(feed.total, 17);
     assert.equal(feed.items.length, 5);
@@ -937,7 +939,7 @@ describe("watched inbox and history", () => {
       )
       .run();
     assert.equal(
-      (await (await api.request("/watched-searches/check-status")).json()).id,
+      (await readJson(await api.request("/watched-searches/check-status"))).id,
       id
     );
   });

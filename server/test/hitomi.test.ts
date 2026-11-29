@@ -459,19 +459,19 @@ test("random ordering preserves the filtered gallery set", async () => {
 });
 
 test("autocomplete scopes namespaces and encodes multi-word prefixes like the website", async () => {
-  const suggestions = await hitomiProvider.suggest("-artist:sample_gr");
+  const suggestions = await hitomiProvider.suggest!("-artist:sample_gr");
   assert.ok(
     fetchedUrls.includes(
       "https://tagindex.hitomi.la/artist/s/a/m/p/l/e/_/g/r.json"
     )
   );
   assert.equal(suggestions[0].filter, "artist:Sample_Group");
-  await hitomiProvider.suggest("artist:");
+  await hitomiProvider.suggest!("artist:");
   assert.ok(fetchedUrls.includes("https://tagindex.hitomi.la/artist.json"));
 });
 
 test("sort autocomplete offers the website periods in popularity context", async () => {
-  const suggestions = await hitomiProvider.suggest(
+  const suggestions = await hitomiProvider.suggest!(
     "orderbykey:",
     10,
     "cat orderby:popular orderbykey:"

@@ -28,6 +28,7 @@ test("queued Check once targets a paused watch without checking other active wat
     id: "hitomi",
     name: "Hitomi.la",
     color: "#ff5722",
+    meta: { paging: "offset" },
     async getGallery() {
       throw new Error("Unexpected gallery hydration");
     },

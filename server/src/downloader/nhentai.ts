@@ -90,6 +90,8 @@ export const nhentaiRateLimits = {
   backoffBaseMs: 800,
   /** Max retries per request on 429/5xx before surfacing the failure. */
   maxRetries: 3,
+  /** Minimum gap between any two requests, regardless of endpoint class. */
+  minAnyGapMs: 250,
 };
 
 type RateClass = "search" | "listing" | "gallery" | "tags" | "suggest";
@@ -105,8 +107,6 @@ let last429At = 0;
 /** After this long without a 429, the adaptive slowdown decays back to 1x. */
 const THROTTLE_DECAY_MS = 5 * 60_000;
 const THROTTLE_MULTIPLIER_MAX = 6;
-/** Minimum gap between any two requests, regardless of endpoint class. */
-const MIN_ANY_GAP_MS = 250;
 
 async function acquireSlot(
   cls: RateClass,
@@ -117,7 +117,7 @@ async function acquireSlot(
     signal?.throwIfAborted();
     // Re-check after every sleep: another RateClass may have fired meanwhile,
     // and the global gap must hold across classes. The final check and the
-    // timestamp update run synchronously, so lanes cannot violate MIN_ANY_GAP_MS.
+    // timestamp update run synchronously, so lanes cannot violate minAnyGapMs.
     for (;;) {
       if (
         throttleMultiplier > 1 &&
@@ -133,7 +133,7 @@ async function acquireSlot(
             nhentaiRateLimits.anonIntervalMs[cls]
           );
       const waitMs = Math.max(
-        lastAnyAt + MIN_ANY_GAP_MS - now,
+        lastAnyAt + nhentaiRateLimits.minAnyGapMs - now,
         (lastByClass.get(cls) ?? 0) + intervalMs * throttleMultiplier - now
       );
       if (waitMs <= 0) break;

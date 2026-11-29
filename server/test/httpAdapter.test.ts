@@ -24,11 +24,12 @@ const filename = path.join(webDist, asset);
 fs.writeFileSync(filename, script);
 fs.writeFileSync(`${filename}.br`, brotliCompressSync(script));
 fs.writeFileSync(`${filename}.gz`, gzipSync(script));
+// Without HTTP/2 options, serve() starts a plain node:http server.
 const server = serve({
   fetch: createApp({ webDist }).fetch,
   hostname: "127.0.0.1",
   port: 0,
-});
+}) as http.Server;
 await once(server, "listening");
 const address = server.address();
 assert.ok(address && typeof address !== "string");

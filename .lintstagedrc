@@ -1,3 +1,4 @@
 {
-  "*": "prettier --ignore-unknown --write"
+  "*.{ts,tsx,js,mjs,cjs}": ["oxlint --fix", "prettier --write"],
+  "!(*.{ts,tsx,js,mjs,cjs})": "prettier --ignore-unknown --write"
 }

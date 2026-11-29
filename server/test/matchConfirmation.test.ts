@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { Job, JobPayload } from "../src/jobs/queue.js";
+import { readJson } from "./helpers/json.js";
 
 process.env.HTOSHO_DATA_DIR = mkdtempSync(
   path.join(tmpdir(), "htosho-confirm-")
@@ -100,9 +101,9 @@ test("confirmation survives score recalculation and syncing the same identity, b
   await apply();
   assert.equal(row().confirmed, true);
   assert.equal(row().matchScore, 0.39);
-  const library = await (
+  const library = await readJson(
     await api.request("/kavita/libraries/1/series")
-  ).json();
+  );
   assert.equal(
     library[0].confirmed,
     true,
@@ -136,7 +137,7 @@ test("failed applies do not approve a new candidate, and retries record confirma
   await apply();
   assert.equal(row().confirmed, true);
   assert.equal(
-    (await (await api.request("/series/low-confidence")).json()).count,
+    (await readJson(await api.request("/series/low-confidence"))).count,
     0
   );
   failPush = true;

@@ -10,12 +10,14 @@ import type {
   KavitaChapterDto,
   KavitaLibrary,
   KavitaSeries,
+  KavitaSeriesMetadataDto,
 } from "../src/kavita/types.js";
 import type {
   KavitaMergePort,
   MergeDownloadPort,
   ProtectedMerge,
 } from "../src/merge/types.js";
+import { kavitaLibrary, kavitaSeries } from "./helpers/kavita.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-protected-merge-")
@@ -105,13 +107,12 @@ function createInMemoryKavita(
     connectionKey: initial.connectionKey ?? "https://protected-merge.test",
     configured: initial.configured ?? true,
     libraries: initial.libraries ?? [
-      {
+      kavitaLibrary({
         id: 7,
         name: "Library",
         path: initial.root,
         paths: [initial.root],
-        type: 0,
-      },
+      }),
     ],
     series: initial.series ?? [],
     files: initial.files ?? new Map(),
@@ -176,17 +177,19 @@ function createInMemoryKavita(
         getSeriesDto: async (seriesId) => {
           const hit = state.series.find((s) => s.id === seriesId);
           if (!hit) throw new Error(`Series ${seriesId} not found`);
-          return {
+          return kavitaSeries({
             id: hit.id,
             libraryId: hit.libraryId,
             name: hit.name,
             folderPath: hit.folderPath,
-          };
+          });
         },
-        getSeriesMetadata: async (seriesId) => ({
-          seriesId,
-          summary: "Fixture summary",
-        }),
+        // The merge reads only the series id and summary from this payload.
+        getSeriesMetadata: async (seriesId) =>
+          ({
+            seriesId,
+            summary: "Fixture summary",
+          }) as KavitaSeriesMetadataDto,
         // Merges never capture covers; any cover read is a test failure.
         getServerInfo: async () => {
           throw new Error("Protected Merge must not read cover history");
@@ -471,13 +474,18 @@ function makeFixture(
     root,
     connectionKey,
     series: [
-      {
+      kavitaSeries({
         id: sourceId,
         libraryId: 7,
         name: "Source",
         folderPath: path.dirname(source),
-      },
-      { id: targetId, libraryId: 7, name: "Target", folderPath: targetDir },
+      }),
+      kavitaSeries({
+        id: targetId,
+        libraryId: 7,
+        name: "Target",
+        folderPath: targetDir,
+      }),
     ],
     files: new Map([
       [sourceId, [source]],
@@ -607,13 +615,18 @@ test("matching Kavita series names never bypass protected ComicInfo.Series chang
   const f = makeFixture("xml-title");
   await saveFieldPolicy(f.sourceId, ["title"], 0);
   f.kavita.series = [
-    {
+    kavitaSeries({
       id: f.sourceId,
       libraryId: 7,
       name: "Target",
       folderPath: path.dirname(f.source),
-    },
-    { id: f.targetId, libraryId: 7, name: "Target", folderPath: f.targetDir },
+    }),
+    kavitaSeries({
+      id: f.targetId,
+      libraryId: 7,
+      name: "Target",
+      folderPath: f.targetDir,
+    }),
   ];
   for (const xml of [
     "<ComicInfo><Series>Different XML</Series></ComicInfo>",
@@ -715,21 +728,20 @@ test("invalid requests, escaping symlinks, ambiguous ownership, unmapped sources
   // Unmapped Kavita library paths fail closed rather than treating sources as unassociated.
   writeCbz(f.source, "<ComicInfo><Series>Source</Series></ComicInfo>");
   f.kavita.libraries = [
-    {
+    kavitaLibrary({
       id: 7,
       name: "Remote",
       path: "/unmounted-kavita-library",
       paths: ["/unmounted-kavita-library"],
-      type: 0,
-    },
+    }),
   ];
   f.kavita.series = [
-    {
+    kavitaSeries({
       id: f.sourceId,
       libraryId: 7,
       name: "Source",
       folderPath: "/unmounted-kavita-library/Source",
-    },
+    }),
   ];
   f.kavita.files = new Map([
     [f.sourceId, ["/unmounted-kavita-library/Source/Chapter.cbz"]],
@@ -745,12 +757,14 @@ test("preview skips unrelated mapped series chapters and still inspects unmapped
   const unrelatedId = nextId++;
   const unrelatedDir = path.join(f.root, "UnrelatedMapped");
   fs.mkdirSync(unrelatedDir, { recursive: true });
-  f.kavita.series.push({
-    id: unrelatedId,
-    libraryId: 7,
-    name: "Completely Different",
-    folderPath: unrelatedDir,
-  });
+  f.kavita.series.push(
+    kavitaSeries({
+      id: unrelatedId,
+      libraryId: 7,
+      name: "Completely Different",
+      folderPath: unrelatedDir,
+    })
+  );
   f.kavita.files.set(unrelatedId, [path.join(unrelatedDir, "Other.cbz")]);
 
   await f.merge.preview({ sourceFiles: [f.source], targetDir: f.targetDir });
@@ -763,7 +777,12 @@ test("preview skips unrelated mapped series chapters and still inspects unmapped
   f.kavita.chapterCalls.length = 0;
   f.kavita.series = [
     ...f.kavita.series.filter((s) => s.id !== unrelatedId),
-    { id: unrelatedId, libraryId: 7, name: "Unmapped", folderPath: undefined },
+    kavitaSeries({
+      id: unrelatedId,
+      libraryId: 7,
+      name: "Unmapped",
+      folderPath: undefined,
+    }),
   ];
   f.kavita.files.set(unrelatedId, ["/unmapped-lib/Unmapped/Book.cbz"]);
   await assert.rejects(
@@ -866,12 +885,14 @@ test("deferred Kavita library scan triggers follow-up series rescan until all mo
   f.kavita.onScanLibrary = () => {
     libScans += 1;
     if (!f.kavita.series.some((s) => s.id === newSeriesId)) {
-      f.kavita.series.push({
-        id: newSeriesId,
-        libraryId: 7,
-        name: "Promeia",
-        folderPath: newTarget,
-      });
+      f.kavita.series.push(
+        kavitaSeries({
+          id: newSeriesId,
+          libraryId: 7,
+          name: "Promeia",
+          folderPath: newTarget,
+        })
+      );
     }
     // First scan misses chapter 3 (simulating an in-flight scan dropping our request).
     f.kavita.files.set(newSeriesId, libScans === 1 ? moved.slice(0, 2) : moved);
@@ -939,21 +960,20 @@ test("bind-mount path mapping rescans and verifies existing target series", asyn
   writeCbz(src, "<ComicInfo><Series>Incoming</Series></ComicInfo>");
   const bindSeriesId = nextId++;
   f.kavita.libraries = [
-    {
+    kavitaLibrary({
       id: 7,
       name: "Doujins",
       path: "/media/Doujins",
       paths: ["/media/Doujins"],
-      type: 0,
-    },
+    }),
   ];
   f.kavita.series = [
-    {
+    kavitaSeries({
       id: bindSeriesId,
       libraryId: 7,
       name: "BindTarget",
       folderPath: "/media/Doujins/BindTarget",
-    },
+    }),
   ];
   f.kavita.files = new Map([
     [bindSeriesId, ["/media/Doujins/BindTarget/Existing.cbz"]],
@@ -1022,12 +1042,12 @@ test("vacant source cleanup rechecks an ID regrouped into target while chapter l
       regrouped = true;
       const moved = path.join(f.targetDir, path.basename(f.source));
       f.kavita.series = [
-        {
+        kavitaSeries({
           id: f.sourceId,
           libraryId: 7,
           name: "Target",
           folderPath: f.targetDir,
-        },
+        }),
       ];
       f.kavita.files = new Map([[f.sourceId, [f.targetFile, moved]]]);
     }
@@ -1058,13 +1078,18 @@ test("per-archive publication guard observes a mid-step Field Policy lock while 
   writeCbz(source2, "<ComicInfo><Series>Target</Series></ComicInfo>");
   writeCbz(f.source, "<ComicInfo><Series>Target</Series></ComicInfo>");
   f.kavita.series = [
-    {
+    kavitaSeries({
       id: f.sourceId,
       libraryId: 7,
       name: "Target",
       folderPath: path.dirname(f.source),
-    },
-    { id: f.targetId, libraryId: 7, name: "Target", folderPath: f.targetDir },
+    }),
+    kavitaSeries({
+      id: f.targetId,
+      libraryId: 7,
+      name: "Target",
+      folderPath: f.targetDir,
+    }),
   ];
   f.kavita.files.set(f.sourceId, [f.source, source2]);
 
@@ -1235,7 +1260,12 @@ test("Move Intent crash recovery preserves evidence, blocks clearFailed, and com
   );
   const newTargetId = nextId++;
   f.kavita.series = [
-    { id: newTargetId, libraryId: 7, name: "Target", folderPath: f.targetDir },
+    kavitaSeries({
+      id: newTargetId,
+      libraryId: 7,
+      name: "Target",
+      folderPath: f.targetDir,
+    }),
   ];
   f.kavita.files = new Map([[newTargetId, [f.targetFile, destination]]]);
 
@@ -1340,7 +1370,12 @@ test("late-index recovery skips Kavita when no pending merge exists and runs saf
   fs.renameSync(f.source, destination);
   const newTarget = nextId++;
   f.kavita.series = [
-    { id: newTarget, libraryId: 7, name: "Target", folderPath: f.targetDir },
+    kavitaSeries({
+      id: newTarget,
+      libraryId: 7,
+      name: "Target",
+      folderPath: f.targetDir,
+    }),
   ];
   f.kavita.files = new Map([[newTarget, [f.targetFile, destination]]]);
 
@@ -1389,13 +1424,18 @@ test("connection switch or archive ownership drift invalidates retained Protecte
   f.kavita.connectionKey = "https://protected-merge.test";
   const otherId = nextId++;
   f.kavita.series = [
-    {
+    kavitaSeries({
       id: otherId,
       libraryId: 7,
       name: "Other",
       folderPath: path.dirname(f.source),
-    },
-    { id: f.targetId, libraryId: 7, name: "Target", folderPath: f.targetDir },
+    }),
+    kavitaSeries({
+      id: f.targetId,
+      libraryId: 7,
+      name: "Target",
+      folderPath: f.targetDir,
+    }),
   ];
   f.kavita.files = new Map([
     [otherId, [f.source]],

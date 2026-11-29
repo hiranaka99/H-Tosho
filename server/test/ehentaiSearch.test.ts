@@ -343,7 +343,7 @@ test("E-Hentai autocomplete uses native tag completion with scoped session cooki
   const suggestions = await ehentaiProvider.suggest!('artists:"mana', 2);
   assert.deepEqual(
     suggestions
-      .map((s) => s.filter)
+      .map((s) => s.filter ?? "")
       .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ['artist:"mana$"', 'artist:"manabe jouji$"'].sort((a, b) =>
       a < b ? -1 : a > b ? 1 : 0
@@ -583,7 +583,7 @@ test("searchChunk walks two continuation pages with bounded limits and no fabric
       }))
     );
   const allFixtures = [...page1, ...page2];
-  route = (hostname, requestPath, method, formBody) => {
+  route = (hostname, requestPath, _method, formBody) => {
     if (hostname === "api.e-hentai.org") {
       const tokens = (
         JSON.parse(formBody!) as { gidlist: Array<[number, string]> }

@@ -12,6 +12,8 @@ import {
 import type { SearchResult } from "./types.js";
 
 const origin = "https://myanimelist.net";
+/** Gap between MAL page requests. Tests shorten it so they do not sleep for real. */
+export const malPagePacing = { intervalMs: 1_050 };
 const CACHE_TTL_MS = 5 * 60_000;
 /**
  * Fetched pages, with each parser's result memoized next to the HTML: page
@@ -68,7 +70,7 @@ async function get<T>(
     for (let attempt = 0; ; attempt++) {
       while (nextAt > Date.now())
         await sleep(Math.min(60_000, nextAt - Date.now()));
-      nextAt = Date.now() + 1_050;
+      nextAt = Date.now() + malPagePacing.intervalMs;
       let response;
       try {
         response = await fetchPage(origin + path);

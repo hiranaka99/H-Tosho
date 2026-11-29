@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { anilistProvider } from "../src/providers/anilist.js";
+import { anilistPacing } from "../src/providers/anilistClient.js";
+
+// Pace the shared AniList client in milliseconds instead of seconds.
+Object.assign(anilistPacing, { minIntervalMs: 0, retryBaseMs: 1 });
 
 const originalFetch = globalThis.fetch;
 
