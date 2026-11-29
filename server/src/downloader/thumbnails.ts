@@ -14,6 +14,20 @@ export const MAX_THUMBNAIL_BYTES = 1024 * 1024;
 const THUMBNAIL_TIMEOUT_MS = 30_000;
 
 /**
+ * Whether a completed download without a stored thumbnail may still get one:
+ * the fetch starts at completion and gives up after its timeout, so only a
+ * download that finished within that window (with margin) is still waiting.
+ */
+export function thumbnailMayStillArrive(
+  finishedAt: string | null,
+  now = Date.now()
+): boolean {
+  if (!finishedAt) return false;
+  const finished = Date.parse(finishedAt);
+  return Number.isFinite(finished) && now - finished < THUMBNAIL_TIMEOUT_MS * 2;
+}
+
+/**
  * Fetch and store a completed download's cover thumbnail. Best-effort: it
  * never throws, and a failed, slow, oversized or non-raster cover simply
  * stores nothing (the cover endpoint then falls back to the first page).
