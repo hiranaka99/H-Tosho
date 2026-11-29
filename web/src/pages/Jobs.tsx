@@ -1309,6 +1309,65 @@ function rowTint(job: Job, selected: boolean): string {
 }
 
 /** One-click Dismiss on a row, without opening its details. */
+/** Undismissed counts over Needs attention, with the bulk actions for them. */
+function AttentionBanner({
+  failedCount,
+  warningCount,
+  dismissAll,
+  clearDisabled,
+  onClearFailed,
+}: {
+  failedCount: number;
+  warningCount: number;
+  dismissAll: { pending: boolean; onDismissAll: () => void };
+  clearDisabled: boolean;
+  onClearFailed: () => void;
+}) {
+  const summary = [
+    failedCount > 0 && `${failedCount} failed`,
+    warningCount > 0 && `${warningCount} with warnings`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-2 border-y border-border px-3 py-1.5 text-sm sm:px-4",
+        failedCount > 0 ? "bg-danger/5" : "bg-warning/5"
+      )}
+    >
+      <span>{summary}</span>
+      <div className="flex flex-wrap items-center gap-1">
+        <Button
+          variant="ghost"
+          size="sm"
+          className={controlClass}
+          disabled={dismissAll.pending}
+          onClick={dismissAll.onDismissAll}
+        >
+          {dismissAll.pending ? (
+            <Spinner />
+          ) : (
+            <CheckCheck className="h-4 w-4" />
+          )}
+          Dismiss all
+        </Button>
+        {failedCount > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className={controlClass}
+            disabled={clearDisabled}
+            onClick={onClearFailed}
+          >
+            <Trash2 className="h-4 w-4" /> Clear failed
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function RowDismiss({
   job,
   pending,
@@ -1644,6 +1703,42 @@ export function Jobs() {
     moveFocus();
     dismissMutation.mutate(id);
   };
+  const dismissAllMutation = useMutation({
+    mutationFn: api.dismissAllJobs,
+    onMutate: async () => {
+      await Promise.all([
+        qc.cancelQueries({ queryKey: ["jobs"] }),
+        qc.cancelQueries({ queryKey: ["job"] }),
+      ]);
+      const dismissedAt = new Date().toISOString();
+      const previous = qc.getQueryData<Job[]>(["jobs"]);
+      const restores = (previous ?? [])
+        .filter(needsAttention)
+        .map((job) => patchJobCaches(qc, job.id, { dismissedAt }));
+      return { restore: () => restores.forEach((restore) => restore()) };
+    },
+    onSuccess: (result) =>
+      toast({
+        tone: "success",
+        title:
+          result.dismissed === 1
+            ? "1 task dismissed"
+            : `${result.dismissed} tasks dismissed`,
+      }),
+    onError: (error, _variables, context) => {
+      context?.restore();
+      toast({
+        tone: "danger",
+        title: "Could not dismiss tasks",
+        description: error.message,
+      });
+    },
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ["jobs"] }),
+        qc.invalidateQueries({ queryKey: ["job"] }),
+      ]),
+  });
   const clearMutation = useMutation({
     mutationFn: (target: number | "all") =>
       target === "all" ? api.clearFailedJobs() : api.removeFailedJob(target),
@@ -2177,22 +2272,21 @@ export function Jobs() {
               {visibleJobs.length} of {statusCounts[filter]} tasks
             </p>
           )}
-          {filter === "failed" && failedCount > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-y border-border bg-danger/5 px-3 py-1.5 text-sm sm:px-4">
-              <span>
-                {failedCount} failed
-                {warningCount > 0 ? ` · ${warningCount} with warnings` : ""}
-              </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                className={controlClass}
-                disabled={clearMutation.isPending || retryMutation.isPending}
-                onClick={() => setClearTarget("all")}
-              >
-                <Trash2 className="h-4 w-4" /> Clear failed
-              </Button>
-            </div>
+          {filter === "failed" && statusCounts.failed > 0 && (
+            <AttentionBanner
+              failedCount={failedCount}
+              warningCount={warningCount}
+              dismissAll={{
+                pending: dismissAllMutation.isPending,
+                // The banner goes with the dismissal, so focus lands on its tab first.
+                onDismissAll: () => {
+                  document.getElementById("jobs-panel-tab-failed")?.focus();
+                  dismissAllMutation.mutate();
+                },
+              }}
+              clearDisabled={clearMutation.isPending || retryMutation.isPending}
+              onClearFailed={() => setClearTarget("all")}
+            />
           )}
           <CardContent
             id="jobs-panel"
@@ -2336,7 +2430,7 @@ export function Jobs() {
         }
         description={
           clearTarget === "all"
-            ? "Permanently remove all failed tasks and their logs, including those outside the current filters or loaded history. Active, completed, and cancelled tasks are kept. This cannot be undone."
+            ? "Permanently remove all failed tasks and their logs, including dismissed ones and those outside the current filters or loaded history. Active, completed, and cancelled tasks are kept. This cannot be undone."
             : "Permanently remove this failed task and its logs from history. This does not change your library or files and cannot be undone."
         }
         confirmLabel={

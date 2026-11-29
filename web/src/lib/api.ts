@@ -985,6 +985,8 @@ export const api = {
     request<{ ok: boolean; dismissedAt: string }>(`/jobs/${id}/dismiss`, {
       method: "POST",
     }),
+  dismissAllJobs: () =>
+    request<{ dismissed: number }>("/jobs/dismiss", { method: "POST" }),
   removeFailedJob: (id: number) =>
     request<{ removed: number }>(`/jobs/${id}`, { method: "DELETE" }),
   clearFailedJobs: () =>
