@@ -55,6 +55,48 @@ async function folders(page: Page): Promise<WatchedSearchFolder[]> {
   return response.json();
 }
 
+test("Following restores focus after saving a folder while animation frames are paused", async ({
+  page,
+}) => {
+  await expect(
+    await page.request.post("/api/auth/login", {
+      data: { username: "upgrade-test", password: "upgrade-test-password" },
+    })
+  ).toBeOK();
+  const startTime = Date.now();
+  await page.clock.install({ time: startTime });
+  await page.goto("/downloader?tab=watched");
+  await page.getByRole("button", { name: /^Manage watches/ }).click();
+  const trigger = page.getByRole("button", { name: "New folder", exact: true });
+  await trigger.press("Enter");
+  const form = page.getByRole("form", { name: "Add a watch folder" });
+  const nameField = form.getByLabel("New folder name", { exact: true });
+  await nameField.fill("Folder focus fixture");
+
+  // The save and its focus handoff should work even when rendering frames wait.
+  await page.clock.pauseAt(startTime + 60_000);
+  const [saveResponse] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/watched-search-folders") &&
+        response.request().method() === "POST"
+    ),
+    nameField.press("Enter"),
+  ]);
+  expect(saveResponse.status()).toBe(201);
+  const folder: WatchedSearchFolder = await saveResponse.json();
+  try {
+    await expect(form).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  } finally {
+    await expect(
+      await page.request.delete(`/api/watched-search-folders/${folder.id}`, {
+        data: { expectedRevision: folder.revision },
+      })
+    ).toBeOK();
+  }
+});
+
 // Seed check results through the API; individual manual checks are absent from Following.
 async function runFixtureCheck(page: Page, query: string) {
   const watch = await watchByQuery(page, query);

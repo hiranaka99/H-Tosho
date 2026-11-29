@@ -392,7 +392,7 @@ export function FollowingFolders({
   const qc = useQueryClient();
   const [name, setName] = React.useState("");
   const [creating, setCreating] = React.useState(false);
-  const createTrigger = React.useRef<HTMLButtonElement>(null);
+  const restoreCreateFocus = React.useRef(false);
   const [editing, setEditing] = React.useState<number | null>(null);
   const [editName, setEditName] = React.useState("");
   const [removeTarget, setRemoveTarget] = React.useState<number | null>(null);
@@ -410,11 +410,20 @@ export function FollowingFolders({
     );
   const target = folders.find((folder) => folder.id === removeTarget);
   const id = React.useId();
+  const focusCreateTrigger = React.useCallback(
+    (trigger: HTMLButtonElement | null) => {
+      if (trigger && restoreCreateFocus.current) {
+        restoreCreateFocus.current = false;
+        trigger.focus();
+      }
+    },
+    []
+  );
   function closeCreate() {
+    restoreCreateFocus.current = true;
     setCreating(false);
     setName("");
     setError("");
-    requestAnimationFrame(() => createTrigger.current?.focus());
   }
   const groups = React.useMemo(() => {
     const next = new Map<number | null, WatchedSearch[]>(
@@ -563,7 +572,7 @@ export function FollowingFolders({
           </form>
         ) : (
           <Button
-            ref={createTrigger}
+            ref={focusCreateTrigger}
             className="min-h-11 shrink-0"
             size="sm"
             variant="ghost"
