@@ -244,6 +244,19 @@ behaviour is documented in the [README](../README.md) and the
   `services/ehentaiAccount.ts` stores account cookies encrypted (AES-256-GCM)
   with revision tracking; `downloader/ehentaiGate.ts` bounds E-Hentai request
   volume.
+- Hitomi gallery-detail cache: `downloader/hitomi.ts` remembers the details a
+  search result needs per gallery id (title, artists, groups, series,
+  characters, tags with namespaces, gallery type, language, page count, upload
+  date, and the cover's file hash and extension), in memory for 6 hours, at
+  most 5,000 entries, least recently used evicted first. Search and search
+  pages read it, so Following checks, recommendations and All sources lanes
+  only fetch galleries they haven't seen recently; concurrent detail requests
+  still share one fetch. Entries hold no settings: banned tags and excluded
+  gallery types are applied when results are built. They hold no cover URL
+  either: the cover URL is built from the current `gg.js` routing each time,
+  since that routing rotates. Failed detail requests are not remembered.
+  Downloads bypass the cache: `getGallery` always fetches fresh details and
+  pages (and refreshes the remembered entry).
 - Public covers: gallery covers stay raw CDN URLs everywhere inside the server
   (adapter search results, the All sources page cache, watch finds,
   recommendation sets, stored rows). They are made public only on the way out:
@@ -309,6 +322,18 @@ behaviour is documented in the [README](../README.md) and the
   local CBZ ComicInfo (title, artist, language, page count, source links and
   filename IDs). These are metadata matches, never image comparisons. Archive
   identities are cached per file stamp and pruned when archives disappear.
+- Duplicate checks keep the owned-gallery set (`owned_galleries`) and the
+  downloaded galleries' tag profiles (title, artists and language from
+  `gallery_tags`) in memory, loaded on first use. Both tables have one writer,
+  `recordGalleryTags` in `services/recommendations.ts`, which updates the
+  in-memory copies through `noteGalleryTagsRecorded()` after its writes commit.
+  Profiles keep the table's row order, so matches are reported in the same
+  order as a fresh read. The copies belong to the open database handle: a
+  reopen (`closeDb()`, then the next `getDb()`) drops them, so tests and
+  legacy-database migration start clean. Any other write to these tables must
+  go through that writer or a reopen. Active download tasks are few and
+  indexed, and are still read on every check. Rule: a check's results are
+  identical to a check that reads everything fresh.
 - Better editions are part of the same check. `betterEditionReasons()` reports an
   incoming gallery as an uncensored/decensored edition of an owned copy that is
   censored or not marked either way: same work with censorship labels removed,
