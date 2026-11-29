@@ -79,51 +79,6 @@ export const COMMON_LANGUAGE_NAMES = new Set([
   "vietnamese",
 ]);
 
-/** nHentai's language codes, per its API. */
-const NHENTAI_LANGUAGE_CODES: Record<string, string> = {
-  all: "", // nHentai has no "all" filter; the lane treats it as no language filter
-  afrikaans: "af",
-  arabic: "ar",
-  bulgarian: "bg",
-  catalan: "ca",
-  chinese: "zh",
-  czech: "cs",
-  danish: "da",
-  dutch: "nl",
-  english: "en",
-  estonian: "et",
-  finnish: "fi",
-  french: "fr",
-  german: "de",
-  greek: "el",
-  hebrew: "he",
-  hindi: "hi",
-  hungarian: "hu",
-  indonesian: "id",
-  italian: "it",
-  japanese: "ja",
-  korean: "ko",
-  lithuanian: "lt",
-  latvian: "lv",
-  mongolian: "mn",
-  norwegian: "no",
-  persian: "fa",
-  polish: "pl",
-  portuguese: "pt",
-  romanian: "ro",
-  russian: "ru",
-  serbian: "sr",
-  slovak: "sk",
-  slovenian: "sl",
-  spanish: "es",
-  swedish: "sv",
-  thai: "th",
-  turkish: "tr",
-  ukrainian: "uk",
-  ukranian: "uk",
-  vietnamese: "vi",
-};
-
 export const MAX_QUERY_LENGTH = 400;
 
 export interface ParsedCommonQuery {
@@ -305,69 +260,75 @@ function quote(value: string): string {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
-/** Hitomi: namespace filters use underscored lowercase values; it has no
- *  parody namespace and no exact-phrase search (both are lane-level gaps). */
+/** A Hitomi `namespace:value` term: the shared parody filter is Hitomi's
+ *  `series` namespace, and values are lowercase with underscores for spaces
+ *  (language names are lowercased as they are). */
+function hitomiTerm(namespace: string, value: string): string {
+  const ns = namespace === "parody" ? "series" : namespace;
+  const lower = value.toLowerCase();
+  return `${ns}:${namespace === "language" ? lower : lower.replace(/\s+/g, "_")}`;
+}
+
+/** Hitomi: namespace filters use underscored lowercase values; parody maps to
+ *  `series`. It can neither search nor exclude exact phrases (lane-level gaps). */
 export function compileHitomi(q: CommonSearchQuery): CompiledLaneQuery {
   const out: string[] = [];
   let unsupported: string | undefined;
-  const nsValue = (value: string) => value.toLowerCase().replace(/\s+/g, "_");
-  for (const f of q.filters) {
-    if (f.namespace === "parody") {
-      unsupported ??=
-        "Hitomi has no parody filter, so this search was not run there.";
-      continue;
-    }
-    out.push(
-      `${f.namespace}:${f.namespace === "language" ? f.value.toLowerCase() : nsValue(f.value)}`
-    );
-  }
+  for (const f of q.filters) out.push(hitomiTerm(f.namespace, f.value));
   for (const ex of q.exclusions) {
-    if (ex.namespace === "parody") {
+    if (ex.namespace) {
+      out.push(`-${hitomiTerm(ex.namespace, ex.value)}`);
+    } else if (/\s/.test(ex.value)) {
+      // Keywords never hold whitespace, so this is an excluded phrase.
       unsupported ??=
-        "Hitomi has no parody filter, so this exclusion was not applied there.";
-      continue;
+        "Hitomi can't exclude exact phrases, so this search was not run there.";
+    } else {
+      out.push(`-${ex.value}`);
     }
-    out.push(
-      ex.namespace
-        ? `-${ex.namespace}:${ex.namespace === "language" ? ex.value.toLowerCase() : nsValue(ex.value)}`
-        : `-${ex.value.replace(/\s+/g, "_")}`
-    );
   }
-  if (q.phrases.length && !unsupported) {
-    unsupported =
+  if (q.phrases.length) {
+    unsupported ??=
       "Hitomi cannot search exact phrases, so this search was not run there.";
   }
   for (const kw of q.keywords) out.push(kw);
   return { query: out.join(" "), unsupported };
 }
 
-/** nHentai: namespaced filters are quoted; languages map to API codes. */
+function nhentaiLanguageName(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, "");
+}
+
+/** nHentai: namespaced filters are quoted; languages go by nHentai's language
+ *  tag names (`language:"japanese"`). `language:all` passes through as the
+ *  nHentai Doujin Provider's "no language restriction" directive. */
 export function compileNhentai(q: CommonSearchQuery): CompiledLaneQuery {
   const out: string[] = [];
   let unsupported: string | undefined;
   for (const f of q.filters) {
     if (f.namespace === "language") {
-      const code =
-        NHENTAI_LANGUAGE_CODES[f.value.toLowerCase().replace(/\s+/g, "")];
-      if (code === undefined) {
-        unsupported ??= `nHentai does not know the language "${f.value}".`;
-        continue;
-      }
-      if (code) out.push(`language:${quote(code)}`);
-      // 'all' → no language filter (nHentai default).
+      const name = nhentaiLanguageName(f.value);
+      out.push(name === "all" ? "language:all" : `language:${quote(name)}`);
       continue;
     }
     out.push(`${f.namespace}:${quote(f.value)}`);
   }
   for (const ex of q.exclusions) {
     if (ex.namespace === "language") {
-      const code =
-        NHENTAI_LANGUAGE_CODES[ex.value.toLowerCase().replace(/\s+/g, "")];
-      if (code) out.push(`-language:${quote(code)}`);
+      const name = nhentaiLanguageName(ex.value);
+      if (name === "all") {
+        unsupported ??=
+          "nHentai cannot exclude every language, so this search was not run there.";
+        continue;
+      }
+      out.push(`-language:${quote(name)}`);
       continue;
     }
     out.push(
-      ex.namespace ? `-${ex.namespace}:${quote(ex.value)}` : `-${ex.value}`
+      ex.namespace
+        ? `-${ex.namespace}:${quote(ex.value)}`
+        : /\s/.test(ex.value)
+          ? `-${quote(ex.value)}`
+          : `-${ex.value}`
     );
   }
   for (const phrase of q.phrases) out.push(quote(phrase));

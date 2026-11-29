@@ -235,6 +235,15 @@ doujinProviders.ehentai = {
       ehentaiFixtureGallery(project, n)
     );
   },
+  // The Downloader pages E-Hentai searches; only the Downloader fixture query
+  // pages, so watch checks keep counting attempts through `search`.
+  async searchPage(query, offset, limit) {
+    const project = EHENTAI_FIXTURE.exec(query)?.[1];
+    if (!project)
+      throw new Error("Live provider queries are disabled in browser tests");
+    const items = [ehentaiFixtureGallery(project, 0)];
+    return { items: items.slice(offset, offset + limit), total: items.length };
+  },
   async searchChunk() {
     throw new Error("Live provider queries are disabled in browser tests");
   },

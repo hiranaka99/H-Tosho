@@ -6,6 +6,7 @@ import {
   normalizeHitomiQuery,
   parseHitomiSearch,
 } from "./hitomiSearch.js";
+import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import { fetchBuffer, mapLimit } from "../lib/http.js";
 import { getDownloaderSettings } from "../services/settings.js";
 import { stripTags, toIsoDate } from "./util.js";
@@ -1165,10 +1166,15 @@ async function imageSetIds(version: string): Promise<Set<number>> {
 
 // Keep one ranking snapshot across page requests, including a random shuffle.
 // Match the frontend's five-minute search cache and bound retained catalog IDs.
-const searchPageCache = new Map<
-  string,
-  { expiresAt: number; ids: Promise<number[]>; count: number }
->();
+const searchPageCache = new BoundedTtlCache<{
+  ids: Promise<number[]>;
+  count: number;
+}>({
+  ttlMs: 5 * 60_000,
+  maxEntries: 4,
+  maxWeight: 2_000_000,
+  weight: (entry) => entry.count,
+});
 async function pagedSearchIds(
   query: string,
   sort?: DoujinSort,
@@ -1180,14 +1186,7 @@ async function pagedSearchIds(
     getDownloaderSettings().hitomiBannedTags,
   ]);
   const cached = searchPageCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) {
-    searchPageCache.delete(key);
-    searchPageCache.set(key, cached);
-    return raceAbort(cached.ids, signal);
-  }
-  searchPageCache.delete(key);
-  while (searchPageCache.size >= 4)
-    searchPageCache.delete(searchPageCache.keys().next().value!);
+  if (cached) return raceAbort(cached.ids, signal);
   const ids = (async () => {
     const version = await getGalleriesIndexVersion();
     const [ranked, imageSets] = await Promise.all([
@@ -1196,22 +1195,15 @@ async function pagedSearchIds(
     ]);
     return ranked.filter((id) => !imageSets.has(id));
   })();
-  const entry = { expiresAt: Date.now() + 5 * 60_000, ids, count: 0 };
+  const entry = { ids, count: 0 };
   searchPageCache.set(key, entry);
   try {
     const result = await raceAbort(ids, signal);
     entry.count = result.length;
-    while (
-      searchPageCache.size > 1 &&
-      [...searchPageCache.values()].reduce((sum, item) => sum + item.count, 0) >
-        2_000_000
-    ) {
-      searchPageCache.delete(searchPageCache.keys().next().value!);
-    }
+    searchPageCache.trim(entry);
     return result;
   } catch (error) {
-    if (!signal?.aborted && searchPageCache.get(key) === entry)
-      searchPageCache.delete(key);
+    if (!signal?.aborted) searchPageCache.delete(key, entry);
     throw error;
   }
 }

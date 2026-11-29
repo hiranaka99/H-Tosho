@@ -32,6 +32,7 @@ const nhentai = doujinProviders.nhentai;
 const ehentai = doujinProviders.ehentai;
 if (!hitomi.searchPage || !nhentai.searchPage)
   throw new Error("stubbed lanes need searchPage");
+const realNhentaiSearchPage = nhentai.searchPage;
 
 function item(
   source: DoujinSource,
@@ -52,16 +53,28 @@ function item(
 }
 
 let hitomiItems: DoujinSearchResult[] = [];
+/** Every query the Hitomi lane was asked to search, in order. */
+const hitomiQueries: string[] = [];
 let nhentaiItems: DoujinSearchResult[] = [];
+/** Every query the nHentai lane sent, in order. */
+const nhentaiQueries: string[] = [];
 let nhentaiFail = false;
 /** When set, the nHentai lane waits for it: a provider slower than Hitomi. */
 let nhentaiGate: Promise<void> | null = null;
 
-hitomi.searchPage = async (_query: string, offset: number, limit: number) => ({
-  items: hitomiItems.slice(offset, offset + limit),
-  total: hitomiItems.length,
-});
-nhentai.searchPage = async (_query: string, offset: number, limit: number) => {
+hitomi.searchPage = async (query: string, offset: number, limit: number) => {
+  hitomiQueries.push(query);
+  return {
+    items: hitomiItems.slice(offset, offset + limit),
+    total: hitomiItems.length,
+  };
+};
+const stubNhentaiSearchPage = async (
+  query: string,
+  offset: number,
+  limit: number
+) => {
+  nhentaiQueries.push(query);
   if (nhentaiGate) await nhentaiGate;
   if (nhentaiFail) throw new Error("upstream down");
   return {
@@ -69,6 +82,7 @@ nhentai.searchPage = async (_query: string, offset: number, limit: number) => {
     total: nhentaiItems.length,
   };
 };
+nhentai.searchPage = stubNhentaiSearchPage;
 
 const PRINCIPAL = "tester";
 async function fresh(query: string): Promise<UnifiedSearchPage> {
@@ -655,6 +669,127 @@ test("a language EH does not know leaves the EH lane unsupported without failing
   const eh = page.providers.find((p) => p.source === "ehentai");
   assert.equal(eh?.status, "unsupported-query");
   assert.ok(page.items.length >= 1, "other lanes still deliver results");
+});
+
+// ---------------- nHentai lane translation ----------------
+
+for (const { query, expected } of [
+  {
+    query: 'artist:"shindol" language:japanese',
+    expected: 'artist:"shindol" language:"japanese"',
+  },
+  { query: "sample -language:chinese", expected: '-language:"chinese" sample' },
+  { query: "sample language:all", expected: "language:all sample" },
+  { query: 'sample -"full color"', expected: '-"full color" sample' },
+  // The same text a suggested follow saves for an nHentai artist.
+  { query: 'artist:"Kirin Kakeru"', expected: 'artist:"Kirin Kakeru"' },
+]) {
+  test(`the nHentai lane searches and watches ${query} in nHentai's syntax`, async () => {
+    hitomiItems = [];
+    nhentaiItems = [item("nhentai", "nh-lane")];
+    nhentaiQueries.length = 0;
+    const page = await fresh(query);
+    assert.deepEqual([...new Set(nhentaiQueries)], [expected]);
+    assert.equal(
+      page.providers.find((p) => p.source === "nhentai")?.watchQuery,
+      expected
+    );
+  });
+}
+
+test("All sources language:all reaches nHentai with no language term", async () => {
+  const { nhentaiRateLimits } = await import("../src/downloader/nhentai.js");
+  const { DEFAULT_DOWNLOADER } = await import("../src/services/settings.js");
+  const before = getDownloaderSettings();
+  const realFetch = globalThis.fetch;
+  const intervals = structuredClone({
+    intervalMs: nhentaiRateLimits.intervalMs,
+    anonIntervalMs: nhentaiRateLimits.anonIntervalMs,
+    minAnyGapMs: nhentaiRateLimits.minAnyGapMs,
+  });
+  const searched: string[] = [];
+  globalThis.fetch = (async (input: unknown) => {
+    const url = new URL(String(input));
+    if (url.pathname.includes("/api/v2/search")) {
+      searched.push(url.searchParams.get("query") ?? "");
+      return Response.json({ result: [], num_pages: 0, total: 0 });
+    }
+    return Response.json({
+      image_servers: ["https://i1.nhentai.net"],
+      thumb_servers: ["https://t1.nhentai.net"],
+    });
+  }) as typeof fetch;
+  for (const cls of Object.keys(nhentaiRateLimits.intervalMs) as Array<
+    keyof typeof nhentaiRateLimits.intervalMs
+  >) {
+    nhentaiRateLimits.intervalMs[cls] = 0;
+    nhentaiRateLimits.anonIntervalMs[cls] = 0;
+  }
+  nhentaiRateLimits.minAnyGapMs = 0;
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, nhentaiBannedTags: [] });
+  nhentai.searchPage = realNhentaiSearchPage;
+  hitomiItems = [];
+  try {
+    await fresh("sample language:all");
+  } finally {
+    nhentai.searchPage = stubNhentaiSearchPage;
+    globalThis.fetch = realFetch;
+    Object.assign(nhentaiRateLimits.intervalMs, intervals.intervalMs);
+    Object.assign(nhentaiRateLimits.anonIntervalMs, intervals.anonIntervalMs);
+    nhentaiRateLimits.minAnyGapMs = intervals.minAnyGapMs;
+    setDownloaderSettings(before);
+  }
+  assert.deepEqual(searched, ["sample"]);
+});
+
+test("All sources -language:all leaves the nHentai lane unsupported instead of dropping it", async () => {
+  hitomiItems = [item("hitomi", "nh-all-excluded")];
+  nhentaiQueries.length = 0;
+  const page = await fresh("sample -language:all");
+  const nh = page.providers.find((p) => p.source === "nhentai");
+  assert.equal(nh?.status, "unsupported-query");
+  assert.deepEqual(nhentaiQueries, []);
+});
+
+// ---------------- Hitomi lane translation ----------------
+
+async function hitomiLane(query: string) {
+  hitomiItems = [item("hitomi", "960")];
+  nhentaiItems = [item("nhentai", "961")];
+  hitomiQueries.length = 0;
+  const page = await fresh(query);
+  return {
+    page,
+    lane: page.providers.find((p) => p.source === "hitomi"),
+    queries: [...hitomiQueries],
+  };
+}
+
+test("a parody filter searches Hitomi's series namespace", async () => {
+  const { lane, queries } = await hitomiLane('parody:"touhou project"');
+  assert.equal(lane?.status, "exhausted", "the lane ran to its end");
+  assert.deepEqual(queries, ["series:touhou_project"]);
+  assert.equal(lane?.watchQuery, "series:touhou_project");
+});
+
+test("a parody exclusion excludes that series on Hitomi", async () => {
+  const { lane, queries } = await hitomiLane('sample -parody:"touhou project"');
+  assert.equal(lane?.status, "exhausted");
+  assert.deepEqual(queries, ["-series:touhou_project sample"]);
+  assert.equal(lane?.watchQuery, "-series:touhou_project sample");
+});
+
+test("a phrase exclusion leaves the Hitomi lane unsupported while other lanes run", async () => {
+  const { page, lane, queries } = await hitomiLane('sample -"full color"');
+  assert.equal(lane?.status, "unsupported-query");
+  assert.match(lane?.message ?? "", /Hitomi can(no|')t exclude exact phrases/);
+  assert.deepEqual(queries, [], "Hitomi was not searched");
+  assert.equal(lane?.watchQuery, undefined, "an unrun lane offers no watch");
+  assert.equal(
+    page.providers.find((p) => p.source === "nhentai")?.status,
+    "exhausted",
+    "the nHentai lane still runs"
+  );
 });
 
 test("true zero results report an exact unique total", async () => {

@@ -88,6 +88,18 @@ test("artists behind several downloads are suggested on the source they came fro
   assert.ok(items[0].titles.includes("Moth and Flame"));
 });
 
+test("an artist seen on nHentai is suggested with the All sources nHentai lane's watch query", () => {
+  downloaded("nhentai", ["Kirin Kakeru"]);
+  downloaded("nhentai", ["Kirin Kakeru"]);
+  downloaded("hitomi", ["Kirin Kakeru"]);
+  const [suggestion] = listSuggestedFollows();
+  assert.equal(suggestion.source, "nhentai");
+  // The text the All sources nHentai lane watches for `artist:"Kirin Kakeru"`:
+  // a quoted tag value and no language term, so the follow searches the
+  // artist listing in the nHentai Doujin Provider's default language.
+  assert.equal(suggestion.query, 'artist:"Kirin Kakeru"');
+});
+
 test("followed, muted and dismissed artists are not suggested; a liked pick counts double", () => {
   downloaded("hitomi", ["Followed One"]);
   downloaded("hitomi", ["Followed One"]);

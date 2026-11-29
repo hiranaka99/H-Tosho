@@ -49,6 +49,7 @@ import type {
   DoujinSuggestion,
 } from "./types.js";
 import { descriptorIdentity } from "./types.js";
+import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import type { EhentaiGdataEntry } from "./ehentaiGdata.js";
 
 const LIST_PAGE_LIMIT = 50; // the site's max per-list-page rendering
@@ -132,7 +133,40 @@ export const EHENTAI_LANGUAGES = new Set([
   "swedish",
 ]);
 
-function ehentaiBannedTerms(): string[] {
+/** E-Hentai's short and plural namespace aliases, by the full namespace name
+ *  its tags carry. */
+const EHENTAI_NAMESPACE_ALIASES: Record<string, string> = {
+  artists: "artist",
+  a: "artist",
+  groups: "group",
+  g: "group",
+  parodies: "parody",
+  p: "parody",
+  characters: "character",
+  c: "character",
+  languages: "language",
+  l: "language",
+  lang: "language",
+  f: "female",
+  m: "male",
+  x: "mixed",
+  o: "other",
+};
+
+/** The full namespace name for a namespace or one of its aliases. */
+function ehentaiNamespace(name: string): string {
+  const lower = name.toLowerCase();
+  return EHENTAI_NAMESPACE_ALIASES[lower] ?? lower;
+}
+
+/** A configured ban: `namespace:value` bans only that namespace; a bare
+ *  value (namespace null) bans the tag in any namespace. */
+interface EhentaiBan {
+  namespace: string | null;
+  value: string;
+}
+
+function ehentaiBans(): EhentaiBan[] {
   let raw: unknown;
   try {
     raw = getDownloaderSettings().ehentaiBannedTags;
@@ -141,18 +175,35 @@ function ehentaiBannedTerms(): string[] {
   }
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
-  const terms: string[] = [];
+  const bans: EhentaiBan[] = [];
   for (const entry of raw) {
     const tag = String(entry ?? "").trim();
-    if (!tag) continue;
-    const key = tag.toLowerCase();
+    const match = /^([a-z]+):(.*)$/i.exec(tag);
+    // Aliases (`f:`) map to the full name (`female:`) the tags carry.
+    const namespace = match ? ehentaiNamespace(match[1]) : null;
+    const value = match
+      ? match[2].replace(/["$]/g, "").trim()
+      : tag.replace(/"/g, "");
+    if (!value) continue;
+    const key = `${namespace ?? ""}:${value.toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    // E-Hentai negates a term with a leading '-'; quote multi-word tags so the
-    // whole tag is negated, not one of its words.
-    terms.push(tag.includes(" ") ? `-"${tag.replace(/"/g, "")}"` : `-${tag}`);
+    bans.push({ namespace, value });
   }
-  return terms;
+  return bans;
+}
+
+function ehentaiBannedTerms(): string[] {
+  // E-Hentai negates a term with a leading '-'. A namespaced ban uses the
+  // exact tag syntax shared filters use; a bare multi-word ban is quoted so
+  // the whole phrase is negated, not one of its words.
+  return ehentaiBans().map(({ namespace, value }) =>
+    namespace
+      ? `-${namespace}:"${value}$"`
+      : value.includes(" ")
+        ? `-"${value}"`
+        : `-${value}`
+  );
 }
 
 interface CompiledSearch {
@@ -527,37 +578,24 @@ async function fetchGdataBatch(
 
 // ---------------- search result assembly ----------------
 
-function bannedTagSet(): Set<string> {
-  let raw: unknown;
-  try {
-    raw = getDownloaderSettings().ehentaiBannedTags;
-  } catch {
-    return new Set();
-  }
-  const set = new Set<string>();
-  if (!Array.isArray(raw)) return set;
-  for (const entry of raw) {
-    const tag = String(entry ?? "")
-      .trim()
-      .toLowerCase();
-    if (!tag) continue;
-    set.add(tag);
-    if (tag.includes(":")) set.add(tag.slice(tag.indexOf(":") + 1).trim()); // also match the bare name
-  }
-  return set;
-}
-
-/** Drop results whose tags (any namespace) match a configured ban. */
+/** Drop results carrying a banned tag: a namespaced ban matches only that
+ *  namespace, a bare ban matches the tag name in any namespace. */
 function applyBans<
   T extends { tags: string[]; tagNamespaces?: (string | undefined)[] },
 >(items: T[]): T[] {
-  const bans = bannedTagSet();
-  if (!bans.size) return items;
+  const bare = new Set<string>();
+  const namespaced = new Set<string>();
+  for (const { namespace, value } of ehentaiBans()) {
+    const name = value.toLowerCase();
+    if (namespace) namespaced.add(`${namespace}:${name}`);
+    else bare.add(name);
+  }
+  if (!bare.size && !namespaced.size) return items;
   return items.filter((item) => {
     for (let i = 0; i < item.tags.length; i++) {
       const tag = item.tags[i].toLowerCase();
-      const namespace = item.tagNamespaces?.[i];
-      if (bans.has(tag) || (namespace && bans.has(`${namespace}:${tag}`)))
+      const namespace = item.tagNamespaces?.[i]?.toLowerCase();
+      if (bare.has(tag) || (namespace && namespaced.has(`${namespace}:${tag}`)))
         return false;
     }
     return true;
@@ -578,22 +616,22 @@ async function buildSearchResults(
     signal
   );
   const results: DoujinSearchResult[] = chunk.map((g) => {
-    const hyd = hydrateFromGdata(hydration, g.gid, g.token, language);
-    const tags = hyd?.tags?.length ? hyd.tags : [];
-    const artists = hyd?.artists?.length ? hyd.artists : [];
+    const hydrated = hydrateFromGdata(hydration, g.gid, g.token, language);
+    const tags = hydrated?.tags?.length ? hydrated.tags : [];
+    const artists = hydrated?.artists?.length ? hydrated.artists : [];
     return {
       source: "ehentai",
       site,
       galleryId: `${g.gid}-${g.token}`,
       title: g.title,
       coverUrl: g.coverUrl ?? undefined,
-      language: hyd?.language ?? g.language ?? undefined,
+      language: hydrated?.language ?? g.language ?? undefined,
       tags,
       artists,
-      tagNamespaces: tags.length ? hyd!.tagNamespaces : undefined,
-      pageCount: hyd?.pageCount ?? g.pageCount ?? undefined,
+      tagNamespaces: tags.length ? hydrated!.tagNamespaces : undefined,
+      pageCount: hydrated?.pageCount ?? g.pageCount ?? undefined,
       url: ehentaiGalleryUrl(site, g.gid, g.token),
-      uploadedAt: hyd?.uploadedAt ?? g.uploadedAt ?? undefined,
+      uploadedAt: hydrated?.uploadedAt ?? g.uploadedAt ?? undefined,
     };
   });
   // The upstream query applies the language restriction. Also reject known
@@ -606,6 +644,64 @@ async function buildSearchResults(
         result.language.trim().toLowerCase() === language
     )
   );
+}
+
+// ---------------- direct gallery lookup ----------------
+
+/**
+ * A search that is a pasted gallery URL (either family host) or a bare
+ * canonical `<gid>-<token>` ID resolves to that one gallery: null when the
+ * query is not a gallery reference, so it searches as text. Every search entry
+ * point goes through here. Banned tags are not applied (an explicit request,
+ * as on the other Doujin Providers). One gdata request builds the row: unlike
+ * getGallery it never walks the gallery's thumbnail pages.
+ */
+async function directGalleryLookup(
+  query: string,
+  accountSite: EhentaiSite,
+  signal?: AbortSignal
+): Promise<DoujinSearchResult[] | null> {
+  const ref = ehentaiDescriptor.parseGalleryReference(query, { bareId: true });
+  const id = ref ? parseEhentaiGalleryId(ref.galleryId) : null;
+  if (!ref || !id) return null;
+  const site = ref.site ?? accountSite;
+  const response = await ehentaiApiPost(
+    { method: "gdata", gidlist: [[Number(id.gid), id.token]], namespace: 1 },
+    { signal }
+  );
+  const entries =
+    response.status === 200 ? parseEhentaiGdata(response.body) : null;
+  if (!entries)
+    throw new EhentaiUpstreamError(
+      "The E-Hentai gallery metadata host returned an unexpected response.",
+      "unavailable",
+      response.status
+    );
+  const entry = entries.find((e) => e.gid === id.gid && e.token === id.token);
+  const hydrated = hydrateFromGdata(entries, id.gid, id.token, null);
+  if (!entry || !hydrated)
+    throw new EhentaiUpstreamError(
+      "The E-Hentai gallery is unavailable or was removed.",
+      "unavailable",
+      404
+    );
+  const thumb = entry.fields.get("thumb");
+  return [
+    {
+      source: "ehentai",
+      site,
+      galleryId: id.canonicalId,
+      title: decodeEntities(entry.fields.get("title") ?? "").trim(),
+      coverUrl: thumb?.startsWith("https://") ? thumb : undefined,
+      language: hydrated.language ?? undefined,
+      tags: hydrated.tags,
+      artists: hydrated.artists,
+      tagNamespaces: hydrated.tags.length ? hydrated.tagNamespaces : undefined,
+      pageCount: hydrated.pageCount ?? undefined,
+      url: ehentaiGalleryUrl(site, id.gid, id.token),
+      uploadedAt: hydrated.uploadedAt ?? undefined,
+    },
+  ];
 }
 
 // ---------------- cursor state ----------------
@@ -754,6 +850,107 @@ async function fetchListPage(
       response.status
     );
   return parseEhentaiListPage(response.body, url, compiled.language);
+}
+
+// ---------------- paged search ----------------
+
+/** One compiled search's walked list-page sequence: its filtered rows in
+ *  site order and the continuation link the walk resumes from. */
+interface PagedWalk {
+  /** The account (site and session) and compiled search the walk reads. */
+  account: ResolvedSession;
+  compiled: CompiledSearch;
+  rows: DoujinSearchResult[];
+  /** Gallery ids already read, so a list that shifts between site pages
+   *  never repeats a row. */
+  seen: Set<string>;
+  /** The next list page to read; null once the walk reached the end. */
+  nextUrl: string | null;
+  /** The list page being read right now, shared by concurrent requests. */
+  loading: Promise<void> | null;
+}
+
+// Short-lived and bounded like Hitomi's paged-search cache: a few searches,
+// five minutes (the web's search cache), and a cap on retained rows.
+const pagedWalks = new BoundedTtlCache<PagedWalk>({
+  ttlMs: 5 * 60_000,
+  maxEntries: 4,
+  maxWeight: 20_000,
+  weight: (walk) => walk.rows.length,
+});
+/** The site and account revision the cached walks were read with. */
+let pagedWalksSiteRevision: string | null = null;
+
+/** The cached walk for this search, or a fresh one from the first list page.
+ *  An account or site change drops every cached walk. */
+function pagedWalk(
+  account: ResolvedSession,
+  compiled: CompiledSearch
+): PagedWalk {
+  const { site, revision } = account;
+  const siteRevision = JSON.stringify([site, revision]);
+  if (pagedWalksSiteRevision !== siteRevision) {
+    pagedWalks.clear();
+    pagedWalksSiteRevision = siteRevision;
+  }
+  // The fingerprint covers the query text (bans included), language and sort.
+  const key = JSON.stringify([site, revision, compiled.fingerprint]);
+  const cached = pagedWalks.get(key);
+  if (cached) return cached;
+  const walk: PagedWalk = {
+    account,
+    compiled,
+    rows: [],
+    seen: new Set(),
+    nextUrl: buildListUrl(site, compiled).toString(),
+    loading: null,
+  };
+  pagedWalks.set(key, walk);
+  return walk;
+}
+
+/** Extend the walk by its next list page, sharing one read between
+ *  concurrent requests, then bound the rows the cache retains by dropping the
+ *  least recently used other walks. */
+function advancePagedWalk(walk: PagedWalk): Promise<void> {
+  walk.loading ??= readNextListPage(walk)
+    .then(() => pagedWalks.trim(walk))
+    .finally(() => {
+      walk.loading = null;
+    });
+  return walk.loading;
+}
+
+/** Read the walk's next list page through the family pacing gate, applying
+ *  the language check and bans to its rows. A failed read leaves the walk
+ *  where it was, so the next request retries the same continuation. */
+async function readNextListPage(walk: PagedWalk): Promise<void> {
+  const url = walk.nextUrl;
+  if (url === null) return;
+  const { account, compiled } = walk;
+  const page = await fetchListPage(
+    account.site,
+    url,
+    account.session,
+    compiled
+  );
+  const fresh = page.galleries.filter((g) => !walk.seen.has(g.gid));
+  const rows = await buildSearchResults(
+    { galleries: fresh, nextUrl: page.nextUrl },
+    account.site,
+    fresh.length,
+    compiled.language
+  );
+  for (const g of fresh) walk.seen.add(g.gid);
+  walk.rows.push(...rows);
+  // Follow only the site's own link for this search; never invent a page.
+  walk.nextUrl =
+    page.galleries.length &&
+    page.nextUrl &&
+    page.nextUrl !== url &&
+    validateContinuationUrl(page.nextUrl, account.site, compiled)
+      ? page.nextUrl
+      : null;
 }
 
 // ---------------- getGallery: info page + lazy page refs ----------------
@@ -986,23 +1183,6 @@ export const ehentaiProvider: DoujinProvider = {
   meta: { paging: "cursor" },
 
   async suggest(query, limit = 10, _context, signal) {
-    const aliases: Record<string, string> = {
-      artists: "artist",
-      a: "artist",
-      groups: "group",
-      g: "group",
-      parodies: "parody",
-      p: "parody",
-      characters: "character",
-      c: "character",
-      languages: "language",
-      l: "language",
-      lang: "language",
-      f: "female",
-      m: "male",
-      x: "mixed",
-      o: "other",
-    };
     const namespaces = new Set([
       "artist",
       "group",
@@ -1019,9 +1199,7 @@ export const ehentaiProvider: DoujinProvider = {
     ]);
     const raw = query.trim().replace(/^[-~]/, "");
     const field = /^([a-z]+):(.*)$/is.exec(raw);
-    const namespace = field
-      ? (aliases[field[1].toLowerCase()] ?? field[1].toLowerCase())
-      : null;
+    const namespace = field ? ehentaiNamespace(field[1]) : null;
     if (namespace && !namespaces.has(namespace)) return [];
     const prefix = (field ? field[2] : raw).replace(/^"|"$/g, "").trim();
     if (!namespace && prefix.length < 2) return [];
@@ -1072,6 +1250,8 @@ export const ehentaiProvider: DoujinProvider = {
 
   async search(query, limit = 25, sort, opts) {
     const { site, session } = currentSession();
+    const direct = await directGalleryLookup(query, site);
+    if (direct) return direct;
     const compiled = compileSearch(query, sort, opts);
     const url = buildListUrl(site, compiled).toString();
     const page = await fetchListPage(site, url, session, compiled);
@@ -1085,6 +1265,8 @@ export const ehentaiProvider: DoujinProvider = {
 
   async searchChunk(query, cursor, limit, sort, opts, signal) {
     const { site, revision: acctRev, session } = currentSession();
+    const direct = await directGalleryLookup(query, site, signal);
+    if (direct) return { items: direct, nextCursor: null, exhausted: true };
     const compiled = compileSearch(query, sort, opts);
     const wanted = Math.min(Math.max(1, limit), LIST_PAGE_LIMIT);
     const state = decodeCursor(cursor, compiled, site, acctRev);
@@ -1135,6 +1317,30 @@ export const ehentaiProvider: DoujinProvider = {
             buffer: remaining,
           }),
       exhausted,
+    };
+  },
+
+  /**
+   * Offset paging over a cached walk of the site's list pages. A later offset
+   * follows continuation links in order. The total is exact once the walk
+   * reaches the last site page; until then it is a lower bound one past the
+   * loaded rows (as on nHentai artist listings), so a next page is offered.
+   * The site reports no usable count, so `exactTotal` is not honoured.
+   */
+  async searchPage(query, offset, limit, sort, opts) {
+    const account = currentSession();
+    const signal = opts?.signal;
+    const direct = await directGalleryLookup(query, account.site, signal);
+    if (direct) return { items: offset ? [] : direct, total: direct.length };
+    const walk = pagedWalk(account, compileSearch(query, sort, undefined));
+    const end = offset + limit;
+    while (walk.rows.length < end && walk.nextUrl !== null) {
+      signal?.throwIfAborted();
+      await advancePagedWalk(walk);
+    }
+    return {
+      items: walk.rows.slice(offset, end),
+      total: walk.nextUrl === null ? walk.rows.length : walk.rows.length + 1,
     };
   },
 

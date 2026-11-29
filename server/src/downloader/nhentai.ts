@@ -902,17 +902,38 @@ async function artistRows(
 interface BannedExclusion {
   ns?: string;
   name: string;
+  /** Bare bans only: the ban as a whole word or phrase in a title. */
+  title?: RegExp;
 }
 
+function normalizeTagName(name: string): string {
+  return name.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * Banned tags as artist-listing filters. A namespaced ban matches a tag of
+ * exactly that name in that namespace; a bare ban matches a tag of exactly
+ * that name in any namespace, or a whole word or phrase in a title.
+ */
 function parseBannedExclusions(): BannedExclusion[] {
   const exclusions = buildBannedExclusions().match(/-([a-z]+:)?"[^"]*"/g) ?? [];
   const out: BannedExclusion[] = [];
   for (const exclusion of exclusions) {
     const match = /^-(?:([a-z]+):)?"([^"]*)"$/.exec(exclusion);
     if (!match) continue;
+    const name = normalizeTagName(match[2]);
+    if (!name) continue;
+    if (match[1]) {
+      out.push({ ns: match[1], name });
+      continue;
+    }
+    const phrase = name
+      .split(" ")
+      .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("\\s+");
     out.push({
-      ...(match[1] ? { ns: match[1] } : {}),
-      name: match[2].toLowerCase(),
+      name,
+      title: new RegExp(`(?<![\\p{L}\\p{N}])${phrase}(?![\\p{L}\\p{N}])`, "iu"),
     });
   }
   return out;
@@ -921,21 +942,23 @@ function parseBannedExclusions(): BannedExclusion[] {
 /**
  * The artist's rows after language and ban filtering. With `need`, listing
  * pages are only fetched until at least that many rows survive the filters
- * (or the listing ends); without it, the whole catalog is read.
+ * (or the listing ends); without it, the whole catalog is read. Null when the
+ * artist or language slug doesn't resolve, so the caller falls back to the
+ * search engine.
  */
 async function exactArtistRows(
   lookup: NonNullable<ReturnType<typeof nhentaiArtistSearch>>,
   sort?: DoujinSort,
   need = Infinity,
   signal?: AbortSignal
-): Promise<{ rows: ApiGalleryListItem[]; done: boolean }> {
+): Promise<{ rows: ApiGalleryListItem[]; done: boolean } | null> {
   const artist = await tagBySlug("artist", lookup.slug, signal);
-  if (!artist) return { rows: [], done: true };
+  if (!artist) return null;
   const language =
     lookup.language === "all"
       ? null
       : await tagBySlug("language", lookup.language, signal);
-  if (lookup.language !== "all" && !language) return { rows: [], done: true };
+  if (lookup.language !== "all" && !language) return null;
   const exclusions = parseBannedExclusions();
   let minRows = Number.isFinite(need) ? need : Infinity;
   let processed = 0;
@@ -980,22 +1003,19 @@ async function filterArtistRows(
       );
     rows = rows.filter(
       (row) =>
-        !exclusions.some((exclusion) => {
-          const name = exclusion.name;
-          return (
-            (!exclusion.ns &&
-              [row.english_title, row.japanese_title].some((title) =>
-                title?.toLowerCase().includes(name)
-              )) ||
+        !exclusions.some(
+          (exclusion) =>
+            [row.english_title, row.japanese_title].some(
+              (title) => !!title && !!exclusion.title?.test(title)
+            ) ||
             row.tag_ids!.some((id) => {
               const tag = tags.get(id)!;
               return (
                 (!exclusion.ns || mapTagType(tag.type) === exclusion.ns) &&
-                tag.name.toLowerCase().includes(name)
+                normalizeTagName(tag.name) === exclusion.name
               );
             })
-          );
-        })
+        )
     );
   }
   return rows;
@@ -1070,18 +1090,20 @@ export const nhentaiProvider: DoujinProvider = {
     // DoujinGallery doubles as a search row (it extends DoujinSearchResult).
     const id = directGalleryId(q);
     if (id) return [await this.getGallery(id)];
+    // An artist or language slug that doesn't resolve falls through to the
+    // search engine.
     const artist = nhentaiArtistSearch(q);
-    if (artist) {
-      const cap = Math.min(Math.max(1, limit), 250);
-      return mapSearchRows(
-        (await exactArtistRows(artist, sort, cap)).rows.slice(0, cap)
-      );
-    }
+    const cap = Math.min(Math.max(1, limit), 250);
+    const artistListing = artist
+      ? await exactArtistRows(artist, sort, cap)
+      : null;
+    if (artistListing) return mapSearchRows(artistListing.rows.slice(0, cap));
 
     // Append configured banned-tag exclusions so galleries carrying any of them
     // never show up in keyword/tag searches. (A bare gallery-ID lookup above is
     // an explicit request and intentionally skips this filter.)
     const searchQuery = nhentaiSearchQuery(q, buildBannedExclusions());
+    if (!searchQuery) return [];
     const want = Math.max(limit, 1);
     // The API serves a fixed page size (`per_page`, 25 live-observed; there is
     // no `limit` parameter) and paginates via `page`. Walk the pages until
@@ -1136,9 +1158,16 @@ export const nhentaiProvider: DoujinProvider = {
       return { items: offset ? [] : [gallery], total: 1 };
     }
     const artist = nhentaiArtistSearch(q);
-    if (artist) {
-      const need = opts?.exactTotal === false ? offset + limit : Infinity;
-      const { rows, done } = await exactArtistRows(artist, sort, need, signal);
+    const artistListing = artist
+      ? await exactArtistRows(
+          artist,
+          sort,
+          opts?.exactTotal === false ? offset + limit : Infinity,
+          signal
+        )
+      : null;
+    if (artistListing) {
+      const { rows, done } = artistListing;
       const slice = rows.slice(offset, offset + limit);
       const total = !done
         ? Math.max(rows.length, offset + slice.length + 1)
@@ -1146,6 +1175,7 @@ export const nhentaiProvider: DoujinProvider = {
       return { items: await mapSearchRows(slice, signal), total };
     }
     const searchQuery = nhentaiSearchQuery(q, buildBannedExclusions());
+    if (!searchQuery) return { items: [], total: 0 };
     const fetched = new Map<number, ApiSearchResponse>();
     const getPage = async (page: number) => {
       if (!fetched.has(page))
