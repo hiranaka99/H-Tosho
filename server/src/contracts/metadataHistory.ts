@@ -1,6 +1,11 @@
 import type { RestoreFieldAvailability } from "./metadataRestore.js";
 import type { CoverHistory } from "./metadataCovers.js";
-import { isRecord, isStringArray, parseJson } from "./guards.js";
+import {
+  isNullableString,
+  isRecord,
+  isStringArray,
+  parseJson,
+} from "./guards.js";
 
 export interface RecordedValue {
   present: boolean;
@@ -27,8 +32,6 @@ export interface MetadataSnapshot {
 }
 const optional = (value: unknown, check: (item: unknown) => boolean) =>
   value === undefined || check(value);
-const nullableText = (value: unknown) =>
-  value === null || typeof value === "string";
 const isBoolean = (value: unknown) => typeof value === "boolean";
 
 export function isRecordedValue(value: unknown): value is RecordedValue {
@@ -47,14 +50,14 @@ export function isMetadataSnapshot(value: unknown): value is MetadataSnapshot {
   return (
     typeof series.id === "number" &&
     typeof series.libraryId === "number" &&
-    nullableText(series.name) &&
-    optional(series.folderPath, nullableText) &&
+    isNullableString(series.name) &&
+    optional(series.folderPath, isNullableString) &&
     optional(value.installationId, (id) => typeof id === "string") &&
     (titleContext === undefined ||
       (isRecord(titleContext) &&
-        optional(titleContext.sortName, nullableText) &&
+        optional(titleContext.sortName, isNullableString) &&
         optional(titleContext.sortNameLocked, isBoolean) &&
-        optional(titleContext.localizedName, nullableText) &&
+        optional(titleContext.localizedName, isNullableString) &&
         optional(titleContext.localizedNameLocked, isBoolean) &&
         optional(titleContext.coverImageLocked, isBoolean))) &&
     Object.values(value.fields).every(isRecordedValue)

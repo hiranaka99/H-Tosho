@@ -12,7 +12,7 @@ import {
 } from "../jobs/storage.js";
 import { archiveResource } from "../lib/mutations.js";
 import { pathContains } from "../lib/paths.js";
-import { isPositiveId, isRecord } from "../contracts/guards.js";
+import { isPositiveId, isRecord, isStringRecord } from "../contracts/guards.js";
 
 const validFields = (value: unknown): boolean =>
   Array.isArray(value) &&
@@ -25,10 +25,6 @@ export type MergeStateUpdate = Pick<
   JobPayload,
   "mergeDownloadIds" | "sourceFiles" | "chapters" | "mergeProtection"
 >;
-
-const isStringRecord = (value: unknown): value is Record<string, string> =>
-  isRecord(value) &&
-  Object.values(value).every((item) => typeof item === "string");
 
 /** Retained Protected Merge evidence, with every field the merge relies on checked. */
 function isMergeProtectionState(

@@ -1,5 +1,10 @@
 import { isDoujinSource, type DoujinSource } from "./doujin.js";
-import { isPositiveId, isRecord, isStringArray } from "./guards.js";
+import {
+  isPositiveId,
+  isRecord,
+  isStringArray,
+  isStringRecord,
+} from "./guards.js";
 import type { RestoreMetadataCommand } from "./metadataRestore.js";
 import {
   FOLLOWING_TARGET_LIMIT,
@@ -171,8 +176,6 @@ const fieldsByType: Record<JobType, readonly string[]> = {
 };
 const id = isPositiveId;
 const strings = isStringArray;
-const stringMap = (value: unknown): value is Record<string, string> =>
-  isRecord(value) && Object.values(value).every((v) => typeof v === "string");
 
 export function validMergeChapter(value: unknown): value is string {
   if (typeof value !== "string") return false;
@@ -318,7 +321,7 @@ function assertJobCommand(
     if (payload[key] !== undefined && typeof payload[key] !== "string")
       throw new Error(`${key} must be a string`);
   for (const key of ["fields", "chapters", "existingChapters"])
-    if (payload[key] !== undefined && !stringMap(payload[key]))
+    if (payload[key] !== undefined && !isStringRecord(payload[key]))
       throw new Error(`${key} must contain string values`);
   if (payload.cover !== undefined && typeof payload.cover !== "boolean")
     throw new Error("cover must be a boolean");
@@ -408,7 +411,7 @@ function assertJobCommand(
     for (const field of ["chapters", "existingChapters"]) {
       const chapters = payload[field];
       if (
-        stringMap(chapters) &&
+        isStringRecord(chapters) &&
         !Object.values(chapters).every(validMergeChapter)
       )
         throw new Error("Chapter numbers must be positive numbers or blank");

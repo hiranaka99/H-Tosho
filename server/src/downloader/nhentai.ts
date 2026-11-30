@@ -24,6 +24,7 @@ import { deleteOldest } from "../lib/collections.js";
 import {
   hasFields,
   isNonNegativeInteger,
+  isNullableString,
   isPositiveId,
   isRecord,
   isStringArray,
@@ -750,8 +751,6 @@ type ArtistRow = ApiGalleryListItem & { tag_ids: number[] };
 // nHentai responses are external data: each field is kept only when it has the
 // documented type, so a changed or broken response cannot pass as a valid one.
 
-const isNullableText = (value: unknown): value is string | null =>
-  value === null || typeof value === "string";
 const isNumberList = (value: unknown): value is number[] =>
   Array.isArray(value) && value.every((item) => typeof item === "number");
 const isMediaId = (value: unknown): value is string | number =>
@@ -794,9 +793,11 @@ function parseListItem(value: unknown): ApiGalleryListItem | null {
   return {
     id: value.id,
     ...(isMediaId(mediaId) ? { media_id: mediaId } : {}),
-    ...(isNullableText(englishTitle) ? { english_title: englishTitle } : {}),
-    ...(isNullableText(japaneseTitle) ? { japanese_title: japaneseTitle } : {}),
-    ...(isNullableText(thumbnail) ? { thumbnail } : {}),
+    ...(isNullableString(englishTitle) ? { english_title: englishTitle } : {}),
+    ...(isNullableString(japaneseTitle)
+      ? { japanese_title: japaneseTitle }
+      : {}),
+    ...(isNullableString(thumbnail) ? { thumbnail } : {}),
     ...(typeof numPages === "number" ? { num_pages: numPages } : {}),
     ...(isNumberList(tagIds) ? { tag_ids: tagIds } : {}),
   };
@@ -824,12 +825,17 @@ function parseImageRef(value: unknown): { path?: string } | string | null {
   return typeof path === "string" ? { path } : {};
 }
 
+/**
+ * One page entry. An entry without a path still counts toward the page total:
+ * its URL is then built from the media id, as for galleries with no page list.
+ */
 function parsePage(value: unknown): ApiPage | null {
-  if (!hasFields(value, { number: "number", path: "string" })) return null;
-  const thumbnail = readField(value, "thumbnail");
+  if (!isRecord(value)) return null;
+  const { number, path, thumbnail } = value;
   return {
-    number: value.number,
-    path: value.path,
+    // Page numbers are 1-based, so 0 never matches a page and falls back too.
+    number: typeof number === "number" ? number : 0,
+    path: typeof path === "string" ? path : "",
     ...(typeof thumbnail === "string" ? { thumbnail } : {}),
   };
 }
@@ -852,27 +858,30 @@ function parseGalleryDetail(value: unknown): ApiGalleryDetail | null {
   const japanese = readField(title, "japanese");
   const pretty = readField(title, "pretty");
   const parsedTags = parseTagList(tags);
+  const pageList = Array.isArray(pages)
+    ? (pages as unknown[]).map(parsePage)
+    : undefined;
+  // A page entry that is not an object would leave a hole in the page count.
+  if (pageList?.includes(null)) return null;
   return {
     ...(isMediaId(mediaId) ? { media_id: mediaId } : {}),
     ...(isRecord(title)
       ? {
           title: {
-            ...(isNullableText(english) ? { english } : {}),
-            ...(isNullableText(japanese) ? { japanese } : {}),
-            ...(isNullableText(pretty) ? { pretty } : {}),
+            ...(isNullableString(english) ? { english } : {}),
+            ...(isNullableString(japanese) ? { japanese } : {}),
+            ...(isNullableString(pretty) ? { pretty } : {}),
           },
         }
       : {}),
     ...(cover !== undefined ? { cover: parseImageRef(cover) } : {}),
     ...(thumbnail !== undefined ? { thumbnail: parseImageRef(thumbnail) } : {}),
-    ...(isNullableText(scanlator) ? { scanlator } : {}),
+    ...(isNullableString(scanlator) ? { scanlator } : {}),
     ...(typeof numPages === "number" ? { num_pages: numPages } : {}),
     ...(parsedTags ? { tags: parsedTags } : {}),
-    ...(Array.isArray(pages)
+    ...(pageList
       ? {
-          pages: (pages as unknown[])
-            .map(parsePage)
-            .filter((page): page is ApiPage => page !== null),
+          pages: pageList.filter((page): page is ApiPage => page !== null),
         }
       : {}),
     ...(typeof uploadDate === "number" ? { upload_date: uploadDate } : {}),
@@ -919,6 +928,11 @@ async function fetchSearchPage(
     );
   const response = res.status === 200 ? parseSearchResponse(res.data) : null;
   if (!response) throw new Error(`nHentai search failed (HTTP ${res.status})`);
+  // Paging works on offsets into each page, so a dropped row would shift them.
+  if (response.rejectedRows)
+    throw new Error(
+      "nHentai search returned invalid result rows. Please retry."
+    );
   return response;
 }
 

@@ -289,6 +289,15 @@ function toFile(value: unknown): HitomiFile | null {
   };
 }
 
+/** Every file of a gallery; one without a name and hash would leave a page out, so it fails the parse. */
+function toFiles(values: unknown[]): HitomiFile[] {
+  return values.map((value) => {
+    const file = toFile(value);
+    if (!file) throw new Error("Could not parse galleryinfo files.");
+    return file;
+  });
+}
+
 function toTagEntry(value: unknown): HitomiTagEntry | string | null {
   if (typeof value === "string") return value;
   if (!isRecord(value)) return null;
@@ -320,11 +329,7 @@ function toGalleryInfo(value: unknown): HitomiGalleryInfo {
     date:
       typeof date === "string" || typeof date === "number" ? date : undefined,
     galleryurl: optionalString(value.galleryurl),
-    files: Array.isArray(files)
-      ? (files as unknown[])
-          .map(toFile)
-          .filter((file): file is HitomiFile => file !== null)
-      : undefined,
+    files: Array.isArray(files) ? toFiles(files) : undefined,
     tags: toTagList(value.tags),
     artists: toTagList(value.artists),
     characters: toTagList(value.characters),

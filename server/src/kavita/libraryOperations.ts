@@ -30,13 +30,14 @@ function normLocalPath(targetPath: string): string {
   return process.platform === "win32" ? clean.toLowerCase() : clean;
 }
 
-/** Best-effort Kavita refresh after a local ComicInfo edit. */
 /** A chapter's number as text. Kavita's DTOs are not validated, and older
  *  servers have sent it as a JSON number, so either form is accepted. */
 function chapterNumberText(value: unknown): string {
   if (typeof value === "string") return value;
   return typeof value === "number" ? String(value) : "";
 }
+
+/** Best-effort Kavita refresh after a local ComicInfo edit. */
 
 export async function rescanLibraryContainingDir(
   dir: string,

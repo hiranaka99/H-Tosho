@@ -5,7 +5,9 @@ import {
   hasFields,
   isNonNegativeInteger,
   isOneOf,
+  isNullableString,
   isStringArray,
+  isStringRecord,
   oneOf,
   parseJson,
   parseJsonRecord,
@@ -132,4 +134,18 @@ test("a stored list keeps its texts trimmed, counts numbers as text and skips an
   ]);
   assert.deepEqual(textList("Artist"), []);
   assert.deepEqual(textList(undefined), []);
+});
+
+test("an object of strings is recognised only when every value is a string", () => {
+  assert.equal(isStringRecord({ a: "1", b: "" }), true);
+  assert.equal(isStringRecord({}), true);
+  assert.equal(isStringRecord({ a: 1 }), false);
+  assert.equal(isStringRecord(["a"]), false);
+});
+
+test("nullable text is a string or null, and nothing else", () => {
+  assert.equal(isNullableString("x"), true);
+  assert.equal(isNullableString(null), true);
+  assert.equal(isNullableString(undefined), false);
+  assert.equal(isNullableString(0), false);
 });

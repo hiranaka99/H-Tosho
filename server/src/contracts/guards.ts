@@ -145,3 +145,14 @@ export function textList(value: unknown): string[] {
     )
     .filter(Boolean);
 }
+
+/** An object whose values are all strings, such as a field-to-text map. */
+export const isStringRecord = (
+  value: unknown
+): value is Record<string, string> =>
+  isRecord(value) &&
+  Object.values(value).every((item) => typeof item === "string");
+
+/** A string or null, such as an optional text column. */
+export const isNullableString = (value: unknown): value is string | null =>
+  value === null || typeof value === "string";

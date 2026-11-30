@@ -47,13 +47,9 @@ import {
   isNonNegativeInteger,
   isRecord,
   isStringArray,
+  isStringRecord,
 } from "../../contracts/guards.js";
 import { readJsonObject } from "../../lib/requestBody.js";
-
-/** An object whose values are all strings, such as provider credentials. */
-const isStringRecord = (value: unknown): value is Record<string, string> =>
-  isRecord(value) &&
-  Object.values(value).every((item) => typeof item === "string");
 
 /** Map account-service errors to a status + sanitized message. Conflict is
  *  409, input errors 400, and a corrupt key/ciphertext 409 (the client must

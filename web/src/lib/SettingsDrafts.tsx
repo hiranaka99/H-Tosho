@@ -171,11 +171,7 @@ export function useSettingsDraft<T>({
    * The draft's value. Each id belongs to one settings section, and only that
    * section's `useSettingsDraft<T>` writes the entry, so its value is a `T`.
    */
-  const valueOf = React.useCallback(
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the store is keyed by section id, and each id's entry is written only with that section's T
-    (): T => draft.value as T,
-    [draft]
-  );
+  const valueOf = React.useCallback((): T => draft.value as T, [draft]);
   const callbacks = React.useRef({ save, valid });
   callbacks.current = { save, valid };
   const isValid = valid(valueOf());
