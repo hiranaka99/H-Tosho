@@ -1,3 +1,17 @@
+import {
+  anyOf,
+  arrayOf,
+  isBoolean,
+  isNumber,
+  isString,
+  literal,
+  maybe,
+  nullable,
+  objectOf,
+  optional,
+  type Guard,
+} from "./guards.js";
+
 /** Retention budgets are hard admission limits; active history is never evicted to admit a new image. */
 export const MAX_RETAINED_COVER_BYTES = 5 * 1024 * 1024;
 export const MAX_RETAINED_COVER_STORE_BYTES = 256 * 1024 * 1024;
@@ -58,3 +72,56 @@ export interface CoverRestorePreview {
   nativeLockReadbackAvailable: boolean;
   laterEdit: boolean;
 }
+
+export const isRecordedCover: Guard<RecordedCover> = objectOf({
+  state: literal("captured", "absent", "unavailable"),
+  assetId: nullable(isString),
+  mediaType: nullable(isString),
+  byteSize: nullable(isNumber),
+  nativeLocked: nullable(isBoolean),
+  nativeLockReason: maybe(isString),
+  reason: nullable(isString),
+});
+
+const isAvailability = objectOf({
+  available: isBoolean,
+  reason: nullable(isString),
+});
+const isCoverKind = literal("series", "volume");
+
+const isCoverCheckpoint: Guard<CoverCheckpoint> = objectOf({
+  kind: isCoverKind,
+  volumeId: optional(isNumber),
+  name: isString,
+  status: isString,
+  before: isRecordedCover,
+  after: isRecordedCover,
+  changed: nullable(isBoolean),
+  requestedLock: nullable(isBoolean),
+  writeAcknowledged: isBoolean,
+  restoreAvailability: objectOf({
+    before: isAvailability,
+    after: isAvailability,
+  }),
+});
+
+export const isCoverHistory: Guard<CoverHistory> = objectOf({
+  series: optional(isCoverCheckpoint),
+  volumes: arrayOf(isCoverCheckpoint),
+});
+
+export const isCoverRestorePreview: Guard<CoverRestorePreview> = objectOf({
+  target: anyOf(
+    objectOf({ kind: literal("series") }),
+    objectOf({ kind: literal("volume"), volumeId: isNumber })
+  ),
+  name: isString,
+  current: isRecordedCover,
+  restoreTo: isRecordedCover,
+  available: isBoolean,
+  reason: nullable(isString),
+  nativeLock: literal(...COVER_NATIVE_LOCK_CHOICES),
+  requestedLock: nullable(isBoolean),
+  nativeLockReadbackAvailable: isBoolean,
+  laterEdit: isBoolean,
+});

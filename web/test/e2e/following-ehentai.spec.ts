@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
+import { downloaderSettings } from "./fixtures";
 
 const WARNING =
   "E-Hentai limits how fast H-Tosho can send requests. Each check takes several seconds and shares that limit with downloads and searches, so many E-Hentai watches slow those down.";
@@ -95,7 +96,7 @@ test("with an account saved, E-Hentai searches can be watched, with the request-
   const sent: { source: string; galleryId: string; url?: string }[] = [];
   await page.route("**/api/settings/downloader", (route) =>
     route.fulfill({
-      json: { downloadDirectory: "C:/Downloads", format: "cbz" },
+      json: downloaderSettings(),
     })
   );
   await page.route("**/api/downloads/duplicates", (route) =>

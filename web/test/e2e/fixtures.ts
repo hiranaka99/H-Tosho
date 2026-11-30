@@ -1,0 +1,96 @@
+/**
+ * Complete replies for the endpoints browser tests mock. The web checks every
+ * reply against its contract, so a mock must be a whole reply: these builders
+ * are typed by the web's response types, and each test overrides only what it
+ * exercises.
+ */
+import type {
+  DownloaderSettings,
+  Job,
+  KavitaSeriesMetadata,
+  RecommendationSet,
+  SeriesMatch,
+  SeriesMetadata,
+} from "../../src/lib/api";
+
+export function downloaderSettings(
+  overrides: Partial<DownloaderSettings> = {}
+): DownloaderSettings {
+  return {
+    downloadDirectory: "C:/Downloads",
+    format: "cbz",
+    maxConcurrentDownloads: 2,
+    maxImageConcurrency: 4,
+    requestDelayMs: 150,
+    autoSyncKavita: false,
+    nhentaiApiKey: "",
+    nhentaiBannedTags: [],
+    hitomiBannedTags: [],
+    ehentaiBannedTags: [],
+    libraryPathMappings: [],
+    ...overrides,
+  };
+}
+
+export function recommendationSet(
+  overrides: Partial<RecommendationSet> = {}
+): RecommendationSet {
+  return {
+    date: "2026-10-12",
+    generatedAt: "2026-10-12T00:00:00Z",
+    mode: "popular",
+    profile: { artists: [], tags: [], series: [], language: null },
+    items: [],
+    repeatedCount: 0,
+    degradedReason: null,
+    ownedKeys: [],
+    dismissedKeys: [],
+    ...overrides,
+  };
+}
+
+export function jobFixture(
+  overrides: Partial<Job> & Pick<Job, "id" | "type">
+): Job {
+  return {
+    payload: {},
+    status: "completed",
+    progressCurrent: 0,
+    progressTotal: 0,
+    result: null,
+    errorMessage: null,
+    createdAt: "2026-11-15T09:00:00Z",
+    startedAt: null,
+    finishedAt: null,
+    dismissedAt: null,
+    ...overrides,
+  };
+}
+
+/** `GET /series/:id`: a series view plus whatever match and metadata a test needs. */
+export function seriesDetail(detail: {
+  series: {
+    id: number;
+    libraryId: number;
+    name: string | null;
+    cover?: string;
+  };
+  kavita?: KavitaSeriesMetadata | null;
+  match?: SeriesMatch | null;
+  metadata?: SeriesMetadata | null;
+}) {
+  const { id, libraryId, name, cover } = detail.series;
+  return {
+    series: {
+      id,
+      libraryId,
+      name: name ?? "",
+      slug: String(id),
+      bookCount: 0,
+      ...(cover === undefined ? {} : { cover }),
+    },
+    match: detail.match ?? null,
+    metadata: detail.metadata ?? null,
+    kavita: detail.kavita ?? null,
+  };
+}

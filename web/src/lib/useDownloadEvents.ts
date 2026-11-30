@@ -1,6 +1,8 @@
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { type DownloadEvent, type DownloadTask } from "./api";
+import { type DownloadTask } from "./api";
+import { isDownloadEvent } from "./apiResponses";
+import { parseJson } from "../../../server/src/contracts/guards";
 import {
   applyTaskUpdates,
   isProgressOnlyUpdate,
@@ -107,7 +109,8 @@ export function useDownloadEvents(
     es.onmessage = (ev) => {
       try {
         if (typeof ev.data !== "string") return;
-        const msg = JSON.parse(ev.data) as DownloadEvent;
+        const msg = parseJson(ev.data);
+        if (!isDownloadEvent(msg)) return; // a frame this bundle cannot read
         if (msg.type === "snapshot") {
           flush(false);
           let nextTasks: DownloadTask[] | undefined;
@@ -156,7 +159,7 @@ export function useDownloadEvents(
           void qc.invalidateQueries({ queryKey: ["downloads-completed"] });
         }
       } catch {
-        /* ignore malformed frames */
+        /* a frame that fails to apply is dropped like a malformed one */
       }
     };
 

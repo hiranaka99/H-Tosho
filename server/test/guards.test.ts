@@ -3,7 +3,18 @@ import { test } from "node:test";
 import {
   errnoCode,
   hasFields,
+  anyOf,
+  arrayOf,
+  isNumber,
+  mismatchPath,
+  recordOf,
   isNonNegativeInteger,
+  isPositiveId,
+  isString,
+  literal,
+  nullable,
+  objectOf,
+  optional,
   isOneOf,
   isNullableString,
   isStringArray,
@@ -148,4 +159,57 @@ test("nullable text is a string or null, and nothing else", () => {
   assert.equal(isNullableString(null), true);
   assert.equal(isNullableString(undefined), false);
   assert.equal(isNullableString(0), false);
+});
+
+test("a shaped guard accepts values whose fields match, nested lists included", () => {
+  const isEntry = objectOf({
+    id: isPositiveId,
+    title: nullable(isString),
+    note: optional(isString),
+    tags: arrayOf(isString),
+    state: literal("queued", "done"),
+  });
+  assert.equal(
+    isEntry({ id: 3, title: null, tags: ["a"], state: "done", extra: 1 }),
+    true
+  );
+  assert.equal(
+    isEntry({ id: 3, title: "x", note: "n", tags: [], state: "queued" }),
+    true
+  );
+  assert.equal(
+    isEntry({ id: 3, title: "x", tags: [5], state: "queued" }),
+    false
+  );
+  assert.equal(isEntry({ id: 3, title: "x", tags: [], state: "lost" }), false);
+  assert.equal(isEntry({ id: 3, tags: [], state: "done" }), false);
+  assert.equal(isEntry([]), false);
+});
+
+test("a mismatch names the path of the first failing field", () => {
+  const isPage = objectOf({
+    items: arrayOf(objectOf({ id: isPositiveId, title: isString })),
+  });
+  assert.equal(
+    mismatchPath(isPage, { items: [{ id: 1, title: "a" }, { id: 2 }] }),
+    "items[1].title"
+  );
+  assert.equal(mismatchPath(isPage, "nope"), "(root)");
+  assert.equal(mismatchPath(isPage, { items: [] }), undefined);
+});
+
+test("a union accepts any of its members, and a map checks every value", () => {
+  const isEvent = anyOf(
+    objectOf({ type: literal("progress"), done: isNumber }),
+    objectOf({ type: literal("error"), error: isString })
+  );
+  assert.equal(isEvent({ type: "progress", done: 2 }), true);
+  assert.equal(isEvent({ type: "error", error: "x" }), true);
+  assert.equal(isEvent({ type: "error", done: 2 }), false);
+  assert.equal(isNumber(Number.NaN), false);
+
+  const isCounts = recordOf(isNumber);
+  assert.equal(isCounts({ a: 1, b: 2 }), true);
+  assert.equal(isCounts({ a: 1, b: "2" }), false);
+  assert.equal(mismatchPath(isCounts, { a: 1, b: "2" }), "b");
 });

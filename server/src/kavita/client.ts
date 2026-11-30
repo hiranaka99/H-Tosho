@@ -5,24 +5,37 @@ import {
   mapLimit,
 } from "../lib/http.js";
 import { onSettingChange } from "../services/settings.js";
-import { readField } from "../contracts/guards.js";
+import {
+  arrayOf,
+  isUnknown,
+  maybe,
+  mismatchPath,
+  nullable,
+  readField,
+  type Guard,
+} from "../contracts/guards.js";
 import {
   KAVITA_MIN_SERVER_VERSION,
   KavitaLibraryType,
+  isKavitaChapterDto,
+  isKavitaLibraryDto,
+  isKavitaPersonDto,
+  isKavitaSeriesDto,
+  isKavitaSeriesMetadataDto,
+  isKavitaServerInfoDto,
+  isKavitaUserDto,
+  isKavitaVolumeDto,
   parseVolumeCoverDto,
   type KavitaChapterDto,
   type KavitaCoverImage,
   type KavitaLibrary,
-  type KavitaLibraryDto,
   type KavitaPersonDto,
   type KavitaSeries,
   type KavitaSeriesDto,
   type KavitaVolume,
   type KavitaVolumeCoverDto,
-  type KavitaVolumeDto,
   type KavitaSeriesMetadataDto,
   type KavitaServerInfo,
-  type KavitaServerInfoDto,
   type KavitaTagDto,
   type KavitaUpdateSeriesDto,
   type KavitaUpdateSeriesMetadataDto,
@@ -76,6 +89,9 @@ const personCache = new Map<string, { id: number; name: string; at: number }>();
 const PERSON_CACHE_TTL_MS = 60 * 60_000;
 const PERSON_CACHE_MAX_ENTRIES = 5000;
 const legacyTaskHosts = new Map<string, boolean>();
+
+/** GET /api/Person?name= answers the person, or null when Kavita has none by that name. */
+const isPersonLookup = maybe(isKavitaPersonDto);
 onSettingChange("kavita-connection", () => legacyTaskHosts.clear());
 const inflightLibraries = new Map<string, Promise<KavitaLibrary[]>>();
 const inflightPeople = new Map<string, Promise<KavitaPersonDto>>();
@@ -212,12 +228,30 @@ export class KavitaClient {
     );
   }
 
+  /** `data` narrowed by `guard`, or an error naming the request and the mismatching field. */
+  private checked<T>(
+    action: string,
+    path: string,
+    guard: Guard<T>,
+    data: unknown
+  ): T {
+    if (guard(data)) return data;
+    return this.unexpected(action, path, mismatchPath(guard, data));
+  }
+
+  private unexpected(action: string, path: string, field?: string): never {
+    throw new Error(
+      `${action} failed at ${this.baseUrl}/api${path.split("?")[0]}: unexpected response${field ? ` (${field})` : ""}.`
+    );
+  }
+
   private async getJson<T>(
     path: string,
     action: string,
+    guard: Guard<T>,
     signal?: AbortSignal
   ): Promise<T> {
-    const res = await fetchJsonRetry<T>(
+    const res = await fetchJsonRetry(
       this.url(path),
       { headers: this.headers, signal },
       15_000,
@@ -225,16 +259,17 @@ export class KavitaClient {
     );
     if (res.status !== 200)
       throw this.requestError(action, path, res.status, res.data);
-    return res.data;
+    return this.checked(action, path, guard, res.data);
   }
 
-  private async postJson<T = unknown>(
+  /** POST a JSON body; the reply is returned unchecked, for callers that read it to narrow. */
+  private async postJson(
     path: string,
     body: unknown,
     action: string,
     signal?: AbortSignal
-  ): Promise<T> {
-    const res = await fetchJsonRetry<T>(
+  ): Promise<unknown> {
+    const res = await fetchJsonRetry(
       this.url(path),
       {
         method: "POST",
@@ -266,9 +301,10 @@ export class KavitaClient {
   /** GET /api/Server/server-info-slim */
   async getServerInfo(signal?: AbortSignal): Promise<KavitaServerInfo> {
     const path = "/Server/server-info-slim";
-    const data = await this.getJson<KavitaServerInfoDto>(
+    const data = await this.getJson(
       path,
       "Kavita server info",
+      isKavitaServerInfoDto,
       signal
     );
     if (!data?.kavitaVersion) {
@@ -279,7 +315,7 @@ export class KavitaClient {
     return {
       version: data.kavitaVersion,
       installId: data.installId ?? undefined,
-      isDocker: data.isDocker,
+      isDocker: data.isDocker ?? undefined,
       firstInstallDate: data.firstInstallDate ?? undefined,
       firstInstallVersion: data.firstInstallVersion ?? undefined,
     };
@@ -287,7 +323,7 @@ export class KavitaClient {
 
   /** GET /api/Account */
   async getCurrentUser(): Promise<KavitaUserDto> {
-    return this.getJson<KavitaUserDto>("/Account", "Kavita account");
+    return this.getJson("/Account", "Kavita account", isKavitaUserDto);
   }
 
   /** Validate reachability, the Auth Key, and the admin access needed for writes. */
@@ -325,9 +361,10 @@ export class KavitaClient {
   async isTaskRunning(): Promise<boolean> {
     const legacy = async () =>
       parse(
-        await this.getJson<boolean | string>(
+        await this.getJson(
           "/Server/is-task-running",
-          "Kavita task status"
+          "Kavita task status",
+          isUnknown
         )
       );
     // A server already seen answering only the bare call is pre-0.9.1; skip
@@ -343,9 +380,10 @@ export class KavitaClient {
     const controller = new AbortController();
     const scoped = SCAN_TASK_METHODS.flatMap((method) =>
       SCAN_TASK_QUEUES.map((queue) =>
-        this.getJson<boolean | string>(
+        this.getJson(
           `/Server/is-task-running?methodName=${encodeURIComponent(method)}&queue=${queue}`,
           "Kavita task status",
+          isUnknown,
           controller.signal
         )
       )
@@ -388,9 +426,10 @@ export class KavitaClient {
     const key = `${this.baseUrl}\0${this.apiKey}`;
     const existing = inflightLibraries.get(key);
     if (existing) return existing;
-    const promise = this.getJson<KavitaLibraryDto[]>(
+    const promise = this.getJson(
       "/Library/libraries",
-      "Get libraries"
+      "Get libraries",
+      arrayOf(isKavitaLibraryDto)
     )
       .then((libraries) =>
         libraries.map((library) => ({
@@ -399,7 +438,10 @@ export class KavitaClient {
           path: library.folders?.[0] ?? undefined,
           paths: library.folders ?? [],
           monitor: library.folderWatching ?? false,
-          mediaFormat: LIBRARY_MEDIA_FORMATS[library.type] ?? "other",
+          mediaFormat:
+            library.type === undefined
+              ? "other"
+              : (LIBRARY_MEDIA_FORMATS[library.type] ?? "other"),
           lastModified: library.lastScanned,
         }))
       )
@@ -417,7 +459,7 @@ export class KavitaClient {
     signal?: AbortSignal
   ): Promise<KavitaSeries[]> {
     const path = "/Series/all-v2?PageNumber=1&PageSize=0";
-    const series = await this.postJson<KavitaSeriesDto[]>(
+    const reply = await this.postJson(
       path,
       {
         statements: [{ comparison: 5, field: 19, value: String(libraryId) }],
@@ -428,7 +470,12 @@ export class KavitaClient {
       "Get series",
       signal
     );
-    return series.map((item) => this.mapSeries(item));
+    return this.checked(
+      "Get series",
+      path,
+      arrayOf(isKavitaSeriesDto),
+      reply
+    ).map((item) => this.mapSeries(item));
   }
 
   private mapSeries(series: KavitaSeriesDto): KavitaSeries {
@@ -461,35 +508,39 @@ export class KavitaClient {
     seriesId: number,
     signal?: AbortSignal
   ): Promise<KavitaSeriesDto> {
-    return this.getJson<KavitaSeriesDto>(
+    return this.getJson(
       `/Series/${seriesId}`,
       `Get series ${seriesId}`,
+      isKavitaSeriesDto,
       signal
     );
   }
 
   /** GET /api/Series/metadata?seriesId={seriesId} */
   async getSeriesMetadata(seriesId: number): Promise<KavitaSeriesMetadataDto> {
-    return this.getJson<KavitaSeriesMetadataDto>(
+    return this.getJson(
       `/Series/metadata?seriesId=${encodeURIComponent(seriesId)}`,
-      `Get series ${seriesId} metadata`
+      `Get series ${seriesId} metadata`,
+      isKavitaSeriesMetadataDto
     );
   }
 
   /** GET /api/Search/chapters-by-series?seriesId={seriesId} — every book Kavita has indexed for a series. */
   async getChaptersBySeries(seriesId: number): Promise<KavitaChapterDto[]> {
-    return this.getJson<KavitaChapterDto[]>(
+    return this.getJson(
       `/Search/chapters-by-series?seriesId=${encodeURIComponent(seriesId)}`,
-      `Get chapters for series ${seriesId}`
+      `Get chapters for series ${seriesId}`,
+      arrayOf(isKavitaChapterDto)
     );
   }
 
   /** GET /api/Person?name={name} — exact-name lookup; null when Kavita has no such person. */
   private async findPerson(name: string): Promise<KavitaPersonDto | null> {
     try {
-      const found = await this.getJson<KavitaPersonDto | null>(
+      const found = await this.getJson(
         `/Person?name=${encodeURIComponent(name)}`,
-        `Find person ${name}`
+        `Find person ${name}`,
+        isPersonLookup
       );
       if (
         found?.id &&
@@ -912,9 +963,10 @@ export class KavitaClient {
           // connection now, and never turn a lookup failure into person creation.
           const people = await Promise.all(
             listed().map(async (name) => {
-              const found = await this.getJson<KavitaPersonDto | null>(
+              const found = await this.getJson(
                 `/Person?name=${encodeURIComponent(name)}`,
-                `Resolve restore person ${name}`
+                `Resolve restore person ${name}`,
+                isPersonLookup
               );
               if (found === null) return { id: 0, name };
               if (
@@ -945,7 +997,12 @@ export class KavitaClient {
     const readCurrent = async (): Promise<KavitaSeriesMetadataDto> => {
       const [series, metadata, serverInfo] = await Promise.all([
         this.getSeriesDto(seriesId),
-        this.getSeriesMetadata(seriesId),
+        // A missing readback (null) gets the specific error below.
+        this.getJson(
+          `/Series/metadata?seriesId=${encodeURIComponent(seriesId)}`,
+          `Get series ${seriesId} metadata`,
+          nullable(isKavitaSeriesMetadataDto)
+        ),
         options.expected.installationId === undefined
           ? undefined
           : this.getServerInfo(),
@@ -968,9 +1025,8 @@ export class KavitaClient {
       }
       if (
         !metadata ||
-        typeof metadata !== "object" ||
-        Array.isArray(metadata) ||
         metadata.seriesId !== seriesId ||
+        metadata.id === undefined ||
         !Number.isSafeInteger(metadata.id) ||
         metadata.id < 0
       ) {
@@ -1434,9 +1490,10 @@ export class KavitaClient {
 
   async getVolumes(seriesId: number): Promise<KavitaVolume[]> {
     const path = `/Series/volumes?seriesId=${encodeURIComponent(seriesId)}`;
-    const volumes = await this.getJson<KavitaVolumeDto[]>(
+    const volumes = await this.getJson(
       path,
-      `Get series ${seriesId} volumes`
+      `Get series ${seriesId} volumes`,
+      nullable(arrayOf(isKavitaVolumeDto))
     );
     return (volumes ?? []).map((volume) => ({
       id: volume.id,
@@ -1451,9 +1508,10 @@ export class KavitaClient {
   async getVolumeForCoverHistory(
     volumeId: number
   ): Promise<KavitaVolumeCoverDto> {
-    const value = await this.getJson<unknown>(
+    const value = await this.getJson(
       `/Series/volume?volumeId=${encodeURIComponent(volumeId)}`,
-      `Read volume ${volumeId} cover identity`
+      `Read volume ${volumeId} cover identity`,
+      isUnknown
     );
     const volume = parseVolumeCoverDto(value);
     if (volume.id !== volumeId)

@@ -32,9 +32,9 @@ export class AniListClient {
     this.wait = timing.wait ?? sleep;
   }
 
-  async post<T>(body: unknown, signal?: AbortSignal): Promise<HttpResponse<T>> {
+  async post(body: unknown, signal?: AbortSignal): Promise<HttpResponse> {
     signal?.throwIfAborted();
-    const run = this.tail.then(() => this.perform<T>(body, signal));
+    const run = this.tail.then(() => this.perform(body, signal));
     this.tail = run.then(
       () => undefined,
       () => {}
@@ -96,10 +96,10 @@ export class AniListClient {
     return (delays.length ? Math.max(...delays) : DEFAULT_COOLDOWN_MS) + 250;
   }
 
-  private async perform<T>(
+  private async perform(
     body: unknown,
     signal?: AbortSignal
-  ): Promise<HttpResponse<T>> {
+  ): Promise<HttpResponse> {
     for (let attempt = 0; ; attempt++) {
       signal?.throwIfAborted();
       let delay: number;
@@ -111,9 +111,9 @@ export class AniListClient {
       signal?.throwIfAborted();
       const startedAt = this.now();
       this.nextAt = startedAt + this.intervalMs();
-      let response: HttpResponse<T>;
+      let response: HttpResponse;
       try {
-        response = await fetchJson<T>(
+        response = await fetchJson(
           ANILIST_API_URL,
           {
             method: "POST",

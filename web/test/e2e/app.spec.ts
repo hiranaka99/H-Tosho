@@ -91,7 +91,12 @@ test("changing Kavita servers clears cached library series before returning to L
   await page.route("**/api/kavita/connection", async (route) => {
     server = "b";
     await route.fulfill({
-      json: { saved: true, connected: true, test: "Connected" },
+      json: {
+        saved: true,
+        connected: true,
+        test: "Connected",
+        canRestore: false,
+      },
     });
   });
   await page.goto("/libraries/7");
@@ -403,6 +408,7 @@ test("watched queries use full-height autocomplete shared with Search", async ({
     await route.fulfill({
       json: [
         {
+          source: body.source,
           name: "Mizu Artist",
           type: "artist",
           count: 42,
@@ -412,6 +418,7 @@ test("watched queries use full-height autocomplete shared with Search", async ({
               : 'artist:"Mizu Artist"',
         },
         {
+          source: body.source,
           name: "Mizu Group",
           type: "group",
           count: 12,
@@ -796,6 +803,7 @@ test("Hitomi search preserves exclusions, scoped autocomplete and website sort c
       return route.fulfill({
         json: [
           {
+            source: body.source,
             name: "Mizu Artist",
             type: "artist",
             filter: "artist:mizu_artist",
@@ -1051,6 +1059,7 @@ test("nHentai search keeps quoted exclusions, website sorts and selections acros
       json: body.query.startsWith("artists:")
         ? [
             {
+              source: body.source,
               name: "Mizu Artist",
               type: "artist",
               filter: 'artist:"Mizu Artist"',
@@ -1515,7 +1524,7 @@ test("daily recommendations stay fixed and returning from Libraries restores For
     await route.fulfill({ json: { excludedLibraryIds } });
   });
   await page.route("**/api/downloads/library-matches", (route) =>
-    route.fulfill({ json: { items: [], incomplete: false, errors: [] } })
+    route.fulfill({ json: { reports: [], warnings: [] } })
   );
   await page.route("**/api/doujin/search", (route) =>
     route.fulfill({ json: { items: [], total: 0 } })
@@ -1609,6 +1618,8 @@ test("a failed initial recommendation load retries only on an explicit Retry", a
               items: [],
               repeatedCount: 0,
               degradedReason: "insufficient-eligible",
+              ownedKeys: [],
+              dismissedKeys: [],
             },
           }
         : { status: 503, json: { error: "Temporarily unavailable" } }

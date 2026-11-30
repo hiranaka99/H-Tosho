@@ -1,11 +1,19 @@
 import * as React from "react";
 import { useStableCallback } from "./useStableCallback";
 
+/**
+ * Each settings section's draft value type, by section id. The settings page
+ * declares its sections here by declaration merging, so the store hands every
+ * section back its own value type.
+ */
+export interface SettingsDraftValues {}
+export type SettingsDraftId = Extract<keyof SettingsDraftValues, string>;
+
 type DraftStatus = "clean" | "dirty" | "pending" | "saved" | "error";
-interface DraftEntry {
+interface DraftEntry<T> {
   label: string;
-  value: unknown;
-  baseline: unknown;
+  value: T;
+  baseline: T;
   valueJson: string;
   baselineJson: string;
   isDirty: boolean;
@@ -17,19 +25,49 @@ interface DraftEntry {
   valid: boolean;
   save?: () => Promise<void>;
 }
+/**
+ * Every registered section's entry, typed by its id. Generic in the registry
+ * so `DraftEntries<V>[K]` stays `DraftEntry<V[K]>` for a generic id `K`.
+ */
+type DraftEntries<V = SettingsDraftValues> = {
+  [K in keyof V]?: DraftEntry<V[K]>;
+};
+
+/** `entries[id] = entry`, written generically so the compiler can relate the id to its entry. */
+function putEntry<V, K extends keyof V>(
+  entries: DraftEntries<V>,
+  id: K,
+  entry: DraftEntry<V[K]>
+): void {
+  entries[id] = entry;
+}
 interface DraftStore {
-  entries: Map<string, DraftEntry>;
-  subscribeEntry: (id: string, listener: () => void) => () => void;
-  entryRevision: (id: string) => number;
+  entries: DraftEntries;
+  /** Registered ids, in registration order. */
+  ids: SettingsDraftId[];
+  subscribeEntry: (id: SettingsDraftId, listener: () => void) => () => void;
+  entryRevision: (id: SettingsDraftId) => number;
   subscribeNav: (listener: () => void) => () => void;
   navRevision: () => number;
-  notifyEntry: (id: string) => void;
+  notifyEntry: (id: SettingsDraftId) => void;
   notifyAll: () => void;
+}
+
+/** The registered entries with their ids, in registration order. */
+function entryList(
+  store: Pick<DraftStore, "entries" | "ids">
+): [SettingsDraftId, DraftEntry<unknown>][] {
+  const list: [SettingsDraftId, DraftEntry<unknown>][] = [];
+  for (const id of store.ids) {
+    const entry = store.entries[id];
+    if (entry) list.push([id, entry]);
+  }
+  return list;
 }
 const DraftContext = React.createContext<DraftStore | null>(null);
 const serialize = (value: unknown) => JSON.stringify(value) ?? "";
 
-function updateDirty(entry: DraftEntry, updateBaseline = false): void {
+function updateDirty<T>(entry: DraftEntry<T>, updateBaseline = false): void {
   entry.valueJson = serialize(entry.value);
   if (updateBaseline) entry.baselineJson = serialize(entry.baseline);
   entry.isDirty = entry.valueJson !== entry.baselineJson;
@@ -39,16 +77,16 @@ function updateDirty(entry: DraftEntry, updateBaseline = false): void {
  * Entry changes go through these functions, which look the entry up in the
  * store, so components never mutate an entry they read during render.
  */
-function updateEntry(
+function updateEntry<K extends SettingsDraftId>(
   store: DraftStore,
-  id: string,
-  change: (entry: DraftEntry) => boolean | void
+  id: K,
+  change: (entry: DraftEntry<SettingsDraftValues[K]>) => boolean | void
 ): void {
-  const entry = store.entries.get(id);
+  const entry = store.entries[id];
   if (entry && change(entry) !== false) store.notifyEntry(id);
 }
 
-function revertToBaseline(entry: DraftEntry): void {
+function revertToBaseline<T>(entry: DraftEntry<T>): void {
   entry.value = entry.baseline;
   entry.valueJson = entry.baselineJson;
   entry.isDirty = false;
@@ -57,7 +95,7 @@ function revertToBaseline(entry: DraftEntry): void {
 }
 
 /** Adopt a newer server value, unless the section has unsaved edits or a save in flight. */
-function adoptSource(entry: DraftEntry, source: unknown): boolean {
+function adoptSource<T>(entry: DraftEntry<T>, source: T): boolean {
   if (entry.pending || (entry.initialized && entry.isDirty)) return false;
   // Same object as the baseline already in the store: nothing to compare.
   if (entry.initialized && Object.is(source, entry.baseline)) return false;
@@ -72,15 +110,6 @@ function adoptSource(entry: DraftEntry, source: unknown): boolean {
   return true;
 }
 
-/**
- * A draft's value as its section's type. Each id belongs to one settings
- * section, and only that section's `useSettingsDraft<T>` writes the entry;
- * the section's validator names the type.
- */
-function draftValue<T>(entry: DraftEntry, _valid: (value: T) => boolean): T {
-  return entry.value as T;
-}
-
 /** A state update given as a function of the previous value (settings drafts are never functions). */
 function isUpdater<T>(
   next: React.SetStateAction<T>
@@ -89,21 +118,26 @@ function isUpdater<T>(
 }
 
 /** The entry `useSettingsDraft` registered for `id` during this render. */
-function registeredEntry(store: DraftStore, id: string): DraftEntry {
-  const entry = store.entries.get(id);
+function registeredEntry<K extends SettingsDraftId>(
+  store: DraftStore,
+  id: K
+): DraftEntry<SettingsDraftValues[K]> {
+  const entry = store.entries[id];
   if (!entry) throw new Error(`Settings draft "${id}" was not registered`);
   return entry;
 }
 
-async function saveEntry<T>(
+async function saveEntry<K extends SettingsDraftId>(
   store: DraftStore,
-  id: string,
-  save: (value: T) => Promise<T | void>,
-  valid: (value: T) => boolean
+  id: K,
+  save: (
+    value: SettingsDraftValues[K]
+  ) => Promise<SettingsDraftValues[K] | void>,
+  valid: (value: SettingsDraftValues[K]) => boolean
 ): Promise<void> {
-  const entry = store.entries.get(id);
+  const entry = store.entries[id];
   if (!entry?.isDirty) return;
-  const submitted = draftValue(entry, valid);
+  const submitted = entry.value;
   if (entry.pending || !valid(submitted))
     throw new Error(`${entry.label} has invalid or pending changes.`);
   const submittedJson = serialize(submitted);
@@ -127,9 +161,9 @@ async function saveEntry<T>(
   }
 }
 
-function navSignature(entries: Map<string, DraftEntry>): string {
+function navSignature(store: Pick<DraftStore, "entries" | "ids">): string {
   let out = "";
-  for (const [id, entry] of entries) {
+  for (const [id, entry] of entryList(store)) {
     if (entry.isDirty || entry.pending) {
       out += `${id}:${entry.isDirty ? 1 : 0}:${entry.pending ? 1 : 0}:${entry.valid ? 1 : 0}:${entry.save ? 1 : 0};`;
     }
@@ -143,13 +177,14 @@ export function SettingsDraftsProvider({
   children: React.ReactNode;
 }) {
   const [store] = React.useState<DraftStore>(() => {
-    const entries = new Map<string, DraftEntry>();
+    const entries: DraftEntries = {};
+    const ids: SettingsDraftId[] = [];
     const entryListeners = new Map<string, Set<() => void>>();
     const navListeners = new Set<() => void>();
     let navRev = 0;
     let lastNavSig = "";
     const maybeNotifyNav = () => {
-      const nextSig = navSignature(entries);
+      const nextSig = navSignature({ entries, ids });
       if (nextSig !== lastNavSig) {
         lastNavSig = nextSig;
         navRev++;
@@ -158,6 +193,7 @@ export function SettingsDraftsProvider({
     };
     return {
       entries,
+      ids,
       subscribeEntry: (id, listener) => {
         let set = entryListeners.get(id);
         if (!set) {
@@ -171,7 +207,7 @@ export function SettingsDraftsProvider({
           if (idListeners.size === 0) entryListeners.delete(id);
         };
       },
-      entryRevision: (id) => entries.get(id)?.revision ?? 0,
+      entryRevision: (id) => entries[id]?.revision ?? 0,
       subscribeNav: (listener) => {
         navListeners.add(listener);
         return () => {
@@ -180,13 +216,13 @@ export function SettingsDraftsProvider({
       },
       navRevision: () => navRev,
       notifyEntry: (id) => {
-        const entry = entries.get(id);
+        const entry = entries[id];
         if (entry) entry.revision++;
         entryListeners.get(id)?.forEach((listener) => listener());
         maybeNotifyNav();
       },
       notifyAll: () => {
-        for (const [id, entry] of entries) {
+        for (const [id, entry] of entryList({ entries, ids })) {
           entry.revision++;
           entryListeners.get(id)?.forEach((listener) => listener());
         }
@@ -207,7 +243,7 @@ function useDraftStore() {
   return store;
 }
 
-export function useSettingsDraft<T>({
+export function useSettingsDraft<K extends SettingsDraftId>({
   id,
   label,
   initial,
@@ -215,18 +251,21 @@ export function useSettingsDraft<T>({
   valid = () => true,
   save,
 }: {
-  id: string;
+  id: K;
   label: string;
-  initial: T;
-  source?: T;
-  valid?: (value: T) => boolean;
-  save: (value: T) => Promise<T | void>;
+  initial: SettingsDraftValues[K];
+  source?: SettingsDraftValues[K];
+  valid?: (value: SettingsDraftValues[K]) => boolean;
+  save: (
+    value: SettingsDraftValues[K]
+  ) => Promise<SettingsDraftValues[K] | void>;
 }) {
+  type T = SettingsDraftValues[K];
   const store = useDraftStore();
-  if (!store.entries.has(id)) {
+  if (!store.entries[id]) {
     const initialValue = source ?? initial;
     const json = serialize(initialValue);
-    store.entries.set(id, {
+    const created: DraftEntry<T> = {
       label,
       value: initialValue,
       baseline: initialValue,
@@ -239,7 +278,9 @@ export function useSettingsDraft<T>({
       saved: false,
       error: "",
       valid: true,
-    });
+    };
+    putEntry(store.entries, id, created);
+    store.ids.push(id);
   }
   const subscribe = React.useCallback(
     (listener: () => void) => store.subscribeEntry(id, listener),
@@ -253,7 +294,7 @@ export function useSettingsDraft<T>({
   const entry = registeredEntry(store, id);
   const latestSave = useStableCallback(save);
   const latestValid = useStableCallback(valid);
-  const isValid = valid(draftValue(entry, valid));
+  const isValid = valid(entry.value);
   React.useLayoutEffect(() => {
     updateEntry(store, id, (current) => {
       if (current.valid === isValid) return false;
@@ -268,12 +309,10 @@ export function useSettingsDraft<T>({
   const setValue = React.useCallback(
     (next: React.SetStateAction<T>) =>
       updateEntry(store, id, (current) => {
-        current.value = isUpdater(next)
-          ? next(draftValue(current, latestValid))
-          : next;
+        current.value = isUpdater(next) ? next(current.value) : next;
         current.saved = false;
         current.error = "";
-        current.valid = latestValid(draftValue(current, latestValid));
+        current.valid = latestValid(current.value);
         updateDirty(current);
       }),
     [id, store, latestValid]
@@ -290,7 +329,7 @@ export function useSettingsDraft<T>({
       return current.isDirty || current.pending;
     });
     return () => {
-      const current = store.entries.get(id);
+      const current = store.entries[id];
       if (current) current.save = undefined;
     };
   }, [id, saveDraft, store]);
@@ -304,7 +343,7 @@ export function useSettingsDraft<T>({
           ? "saved"
           : "clean";
   return {
-    value: draftValue(entry, valid),
+    value: entry.value,
     setValue,
     save: saveDraft,
     submit: () => {
@@ -365,17 +404,16 @@ export function useSettingsNavigation() {
     store.navRevision,
     store.navRevision
   );
-  const entries = [...store.entries.values()];
+  const list = entryList(store);
+  const entries = list.map(([, entry]) => entry);
   const changed = entries.filter((entry) => entry.isDirty);
   return {
     dirty: changed.length > 0,
     pending: entries.some((entry) => entry.pending),
     labels: changed.map((entry) => entry.label),
-    dirtyIds: [...store.entries]
-      .filter(([, entry]) => entry.isDirty)
-      .map(([id]) => id),
+    dirtyIds: list.filter(([, entry]) => entry.isDirty).map(([id]) => id),
     /** Changed sections that cannot be saved until a field is fixed. */
-    invalid: [...store.entries]
+    invalid: list
       .filter(([, entry]) => entry.isDirty && !entry.valid)
       .map(([id, entry]) => ({ id, label: entry.label })),
     canSave:
@@ -383,7 +421,7 @@ export function useSettingsNavigation() {
       changed.every((entry) => entry.valid && !entry.pending && entry.save),
     saveAll: async () => {
       // Sequential saves avoid races between sections sharing settings queries.
-      for (const entry of store.entries.values())
+      for (const [, entry] of entryList(store))
         if (entry.isDirty) {
           if (!entry.valid || entry.pending || !entry.save)
             throw new Error(`${entry.label} cannot be saved yet.`);
@@ -398,7 +436,7 @@ export function useSettingsNavigation() {
         }
     },
     discardAll: () => {
-      for (const entry of store.entries.values()) revertToBaseline(entry);
+      for (const [, entry] of entryList(store)) revertToBaseline(entry);
       store.notifyAll();
     },
   };

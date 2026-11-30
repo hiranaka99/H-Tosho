@@ -80,6 +80,7 @@ test.beforeEach(async ({ page }) => {
     return route.fulfill({
       json: {
         seriesId: id,
+        name: `Series ${id}`,
         dir: `/library/${id}`,
         reason: null,
         files: [file],
@@ -91,7 +92,7 @@ test.beforeEach(async ({ page }) => {
     route.fulfill({ json: { items: [gallery], total: 1 } })
   );
   await page.route("**/api/downloads/library-matches", (route) =>
-    route.fulfill({ json: { items: [], incomplete: false, errors: [] } })
+    route.fulfill({ json: { reports: [], warnings: [] } })
   );
   await page.route("**/api/downloads/gallery-files?**", (route) =>
     route.fulfill({ json: { files: [] } })
@@ -407,7 +408,11 @@ test("gallery details show searchable groups and circles", async ({
   });
   await page.route("**/api/doujin/gallery", (route) =>
     route.fulfill({
-      json: { ...gallery, groups: ["shirukke no ooi zakuro"], pages: [] },
+      json: {
+        ...gallery,
+        groups: ["shirukke no ooi zakuro"],
+        previewPages: [],
+      },
     })
   );
   await page.goto("/downloader?tab=search&q=garden");

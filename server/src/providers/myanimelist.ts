@@ -1,6 +1,17 @@
 import { BaseProvider } from "./base.js";
 import type { MediaType, SeriesMetadata, SearchResult } from "./types.js";
 import {
+  anyOf,
+  arrayOf,
+  isNumber,
+  isString,
+  isUnknown,
+  maybe,
+  objectOf,
+  readField,
+  type Guarded,
+} from "../contracts/guards.js";
+import {
   searchMalArtists,
   getMalArtist,
   getMalArtistWorks,
@@ -15,34 +26,55 @@ const MAX_SEARCH_LENGTH = 64;
  * MyAnimeList - REST API v2. Requires a Client ID (obtain at
  * https://myanimelist.net/devs). Auth uses `X-MAL-CLIENT-ID`.
  */
-interface MalImageSet {
-  large_image_url?: string;
-  image_url?: string;
-}
+const isMalImageSet = objectOf({
+  large_image_url: maybe(isString),
+  image_url: maybe(isString),
+});
 
-interface MalNode {
-  id?: number | string;
-  mal_id?: number | string;
-  title?: string;
-  alternative_titles?: { en?: string; ja?: string; synonyms?: string[] };
-  media_type?: string;
-  type?: string;
-  start_date?: string;
-  synopsis?: string;
-  images?: { jpg?: MalImageSet };
-  main_picture?: { large?: string; medium?: string };
-  genres?: { name?: string }[];
-  tags?: { name?: string }[];
-  authors?: {
-    node?: { first_name?: string; last_name?: string };
-    role?: string;
-  }[];
-  status?: string;
-}
+const isNamed = objectOf({ name: maybe(isString) });
 
-interface MalSearchEntry {
-  node?: MalNode;
-}
+/** A manga node, in the approved-client (`mal_id`, `images`) or public stub (`id`, `main_picture`) shape. */
+const isMalNode = objectOf({
+  id: maybe(anyOf(isNumber, isString)),
+  mal_id: maybe(anyOf(isNumber, isString)),
+  title: maybe(isString),
+  alternative_titles: maybe(
+    objectOf({
+      en: maybe(isString),
+      ja: maybe(isString),
+      synonyms: maybe(arrayOf(isString)),
+    })
+  ),
+  media_type: maybe(isString),
+  type: maybe(isString),
+  start_date: maybe(isString),
+  synopsis: maybe(isString),
+  images: maybe(objectOf({ jpg: maybe(isMalImageSet) })),
+  main_picture: maybe(
+    objectOf({ large: maybe(isString), medium: maybe(isString) })
+  ),
+  genres: maybe(arrayOf(isNamed)),
+  tags: maybe(arrayOf(isNamed)),
+  authors: maybe(
+    arrayOf(
+      objectOf({
+        node: maybe(
+          objectOf({ first_name: maybe(isString), last_name: maybe(isString) })
+        ),
+        role: maybe(isString),
+      })
+    )
+  ),
+  status: maybe(isString),
+});
+type MalNode = Guarded<typeof isMalNode>;
+
+const isMalSearchPage = objectOf({
+  data: maybe(arrayOf(objectOf({ node: maybe(isMalNode) }))),
+});
+
+/** Approved clients wrap the node in `data`; the public stub returns it directly. */
+const isMalDetail = anyOf(objectOf({ data: isMalNode }), isMalNode);
 
 class MyAnimeListProvider extends BaseProvider {
   id = "myanimelist";
@@ -76,11 +108,10 @@ class MyAnimeListProvider extends BaseProvider {
     if (!this.credentials?.["clientId"])
       throw new Error("MyAnimeList: missing Client ID");
     // The /manga endpoint requires a `q` search term; use one to validate the key.
-    const data = await this.get<{ data?: MalSearchEntry[] }>(
-      "/manga?q=test&limit=1",
-      { headers: this.headers() }
-    );
-    if (!Array.isArray(data?.data))
+    const data = await this.get("/manga?q=test&limit=1", isUnknown, {
+      headers: this.headers(),
+    });
+    if (!Array.isArray(readField(data, "data")))
       throw new Error("MyAnimeList: bad response (check Client ID)");
   }
 
@@ -90,7 +121,8 @@ class MyAnimeListProvider extends BaseProvider {
       node?.images?.jpg?.large_image_url ??
       node?.images?.jpg?.image_url ??
       node?.main_picture?.large ??
-      node?.main_picture?.medium
+      node?.main_picture?.medium ??
+      undefined
     );
   }
 
@@ -108,8 +140,9 @@ class MyAnimeListProvider extends BaseProvider {
       nsfw: "true",
       fields: "alternative_titles,media_type,start_date,synopsis",
     });
-    const data = await this.get<{ data?: MalSearchEntry[] }>(
+    const data = await this.get(
       `/manga?${params.toString()}`,
+      isMalSearchPage,
       {
         headers: this.headers(),
         ...(signal ? { signal } : {}),
@@ -158,16 +191,17 @@ class MyAnimeListProvider extends BaseProvider {
     // what the mapping below consumes so the payload stays small.
     const fields =
       "id,title,main_picture,alternative_titles,start_date,synopsis,genres,authors{first_name,last_name},status,media_type";
-    const data = await this.get<{ data?: MalNode } & MalNode>(
+    const data = await this.get(
       `/manga/${providerSeriesId}?fields=${encodeURIComponent(fields)}`,
+      isMalDetail,
       {
         headers: this.headers(),
         ...(signal ? { signal } : {}),
       }
     );
-    // Approved clients wrap the node in `data`; the public stub returns it directly.
-    const node = data?.data ?? data;
-    if (!node || (node.id == null && node.mal_id == null)) {
+    const node: MalNode =
+      "data" in data && isMalNode(data.data) ? data.data : data;
+    if (node.id == null && node.mal_id == null) {
       throw new Error(`MyAnimeList: manga ${providerSeriesId} not found`);
     }
 
@@ -184,7 +218,7 @@ class MyAnimeListProvider extends BaseProvider {
     const authors: { name: string; role?: string }[] = (node.authors ?? []).map(
       (p) => ({
         name: `${p.node?.first_name ?? ""} ${p.node?.last_name ?? ""}`.trim(),
-        role: p.role,
+        role: p.role ?? undefined,
       })
     );
 
@@ -227,7 +261,7 @@ class MyAnimeListProvider extends BaseProvider {
         .filter(Boolean),
       readingDirection: "RTL",
       language: "en",
-      status: mapMalStatus(node.status),
+      status: mapMalStatus(node.status ?? undefined),
       url: `https://myanimelist.net/manga/${providerSeriesId}`,
     };
   }

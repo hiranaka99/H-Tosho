@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { downloaderSettings } from "./fixtures";
 
 type Find = { source: string; galleryId: string; url: string; title: string };
 
@@ -36,7 +37,7 @@ test("downloading a find from the Following tab sends the find's own gallery lin
   const sent: { source: string; galleryId: string; url?: string }[] = [];
   await page.route("**/api/settings/downloader", (route) =>
     route.fulfill({
-      json: { downloadDirectory: "C:/Downloads", format: "cbz" },
+      json: downloaderSettings(),
     })
   );
   await page.route("**/api/downloads/duplicates", (route) =>

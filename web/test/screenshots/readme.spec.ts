@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { recommendationSet, seriesDetail } from "../e2e/fixtures";
 
 // README screenshots: the real interface with fictional series, artists and
 // generated cover art, so no third-party artwork or personal data is shown.
@@ -201,7 +202,7 @@ async function sampleLibrary(page: Page) {
     });
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({
-      json: { items: [], ownedKeys: [], dismissedKeys: [], mode: "popular" },
+      json: recommendationSet(),
     })
   );
   await page.route("**/api/kavita/status", (route) =>
@@ -245,15 +246,13 @@ async function sampleLibrary(page: Page) {
   };
   await page.route(`**/api/series/${PREVIEW.id}`, (route) =>
     route.fulfill({
-      json: {
+      json: seriesDetail({
         series: {
           id: PREVIEW.id,
           libraryId: 7,
           name: PREVIEW.name,
           cover: coverUrl(PREVIEW),
         },
-        match: null,
-        metadata: null,
         kavita: {
           summary: null,
           genres: [],
@@ -262,7 +261,7 @@ async function sampleLibrary(page: Page) {
           pencillers: [],
           releaseYear: 0,
         },
-      },
+      }),
     })
   );
   await page.route(`**/api/series/${PREVIEW.id}/identify`, (route) =>

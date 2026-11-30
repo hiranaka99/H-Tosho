@@ -9,7 +9,21 @@
  * live page resolvers, provider closures) lives in the downloader
  * implementation, never here.
  */
-import { isOneOf, oneOf } from "./guards.js";
+import {
+  anyOf,
+  arrayOf,
+  isBoolean,
+  isNumber,
+  isOneOf,
+  isString,
+  isStringArray,
+  literal,
+  nullable,
+  objectOf,
+  oneOf,
+  optional,
+  type Guard,
+} from "./guards.js";
 
 // ---------------------------------------------------------------------------
 // Registered sources
@@ -203,16 +217,18 @@ export interface GalleryVariant {
   providerPosition: number;
 }
 
-export type ProviderLaneStatus =
-  | "searching" // still running (only in streamed progress events)
-  | "success" // results delivered; more may follow
-  | "exhausted" // provider returned all of its results
-  | "failed" // provider error (sanitized message)
-  | "unavailable" // provider temporarily unreachable
-  | "not-configured" // e.g. ExHentai selected but no valid session
-  | "rate-limited" // provider pacing/quota exhausted for this search
-  | "unsupported-query" // a shared filter cannot be represented without widening
-  | "not-applicable"; // the input (e.g. another provider's gallery URL) does not apply
+export const PROVIDER_LANE_STATUSES = [
+  "searching", // still running (only in streamed progress events)
+  "success", // results delivered; more may follow
+  "exhausted", // provider returned all of its results
+  "failed", // provider error (sanitized message)
+  "unavailable", // provider temporarily unreachable
+  "not-configured", // e.g. ExHentai selected but no valid session
+  "rate-limited", // provider pacing/quota exhausted for this search
+  "unsupported-query", // a shared filter cannot be represented without widening
+  "not-applicable", // the input (e.g. another provider's gallery URL) does not apply
+] as const;
+export type ProviderLaneStatus = (typeof PROVIDER_LANE_STATUSES)[number];
 
 export interface ProviderSearchStatus {
   source: DoujinSource;
@@ -270,3 +286,71 @@ export type UnifiedSearchStreamEvent =
   | ({ type: "progress" } & UnifiedSearchProgress)
   | { type: "page"; page: UnifiedSearchPage }
   | { type: "error"; error: string; status: number; kind?: string };
+
+const isPublicSearchResult: Guard<PublicDoujinSearchResult> = objectOf({
+  source: isDoujinSource,
+  galleryId: isString,
+  title: isString,
+  coverUrl: nullable(isString),
+  language: nullable(isString),
+  tags: isStringArray,
+  artists: isStringArray,
+  pageCount: nullable(isNumber),
+  url: nullable(isString),
+  uploadedAt: nullable(isString),
+  site: optional(isEhentaiSite),
+});
+
+const isGalleryVariant: Guard<GalleryVariant> = objectOf({
+  source: isDoujinSource,
+  galleryId: isString,
+  site: optional(isEhentaiSite),
+  title: isString,
+  coverUrl: nullable(isString),
+  url: nullable(isString),
+  artists: isStringArray,
+  language: nullable(isString),
+  pageCount: nullable(isNumber),
+  uploadedAt: nullable(isString),
+  providerPosition: isNumber,
+});
+
+const isUnifiedSearchEntry: Guard<UnifiedSearchEntry> = objectOf({
+  entryId: isString,
+  primary: isPublicSearchResult,
+  variants: arrayOf(isGalleryVariant),
+});
+
+const isProviderSearchStatus: Guard<ProviderSearchStatus> = objectOf({
+  source: isDoujinSource,
+  status: literal(...PROVIDER_LANE_STATUSES),
+  message: optional(isString),
+  retryable: isBoolean,
+  watchQuery: optional(isString),
+});
+
+const progressFields = {
+  items: arrayOf(isUnifiedSearchEntry),
+  updates: arrayOf(isUnifiedSearchEntry),
+  loadedUniqueCount: isNumber,
+  providers: arrayOf(isProviderSearchStatus),
+};
+
+export const isUnifiedSearchPage: Guard<UnifiedSearchPage> = objectOf({
+  ...progressFields,
+  nextCursor: nullable(isString),
+  hasMore: isBoolean,
+  totalUnique: optional(isNumber),
+});
+
+export const isUnifiedSearchStreamEvent: Guard<UnifiedSearchStreamEvent> =
+  anyOf(
+    objectOf({ type: literal("progress"), ...progressFields }),
+    objectOf({ type: literal("page"), page: isUnifiedSearchPage }),
+    objectOf({
+      type: literal("error"),
+      error: isString,
+      status: isNumber,
+      kind: optional(isString),
+    })
+  );

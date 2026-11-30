@@ -1,19 +1,39 @@
-import { hasFields } from "./guards.js";
+import {
+  arrayOf,
+  hasFields,
+  isBoolean,
+  isNumber,
+  isString,
+  literal,
+  maybe,
+  nullable,
+  objectOf,
+  type Guard,
+} from "./guards.js";
 /**
  * Shared contract and pure compatibility rules for in-app updates.
  * Imported by both the server and the web frontend (no Node/browser I/O).
  */
 
-export type InstallMode = "docker" | "git" | "standalone" | "development";
+export const INSTALL_MODES = [
+  "docker",
+  "git",
+  "standalone",
+  "development",
+] as const;
+export type InstallMode = (typeof INSTALL_MODES)[number];
 
+export const DOCKER_REPLACEMENT_REASON_CODES = [
+  "dockerfile-changed",
+  "runtime-deps-changed",
+  "node-version-unsupported",
+  "release-requires-image",
+  "missing-update-bundle",
+  "legacy-image",
+  "data-dir-readonly",
+] as const;
 export type DockerReplacementReasonCode =
-  | "dockerfile-changed"
-  | "runtime-deps-changed"
-  | "node-version-unsupported"
-  | "release-requires-image"
-  | "missing-update-bundle"
-  | "legacy-image"
-  | "data-dir-readonly";
+  (typeof DOCKER_REPLACEMENT_REASON_CODES)[number];
 
 export interface DockerReplacementReason {
   code: DockerReplacementReasonCode;
@@ -48,18 +68,20 @@ export interface UpdateReleaseInfo {
   bundleSize: number | null;
 }
 
-export type UpdateJobPhase =
-  | "idle"
-  | "checking"
-  | "downloading"
-  | "verifying"
-  | "extracting"
-  | "fetching-git"
-  | "installing-deps"
-  | "building"
-  | "restarting"
-  | "completed"
-  | "failed";
+export const UPDATE_JOB_PHASES = [
+  "idle",
+  "checking",
+  "downloading",
+  "verifying",
+  "extracting",
+  "fetching-git",
+  "installing-deps",
+  "building",
+  "restarting",
+  "completed",
+  "failed",
+] as const;
+export type UpdateJobPhase = (typeof UPDATE_JOB_PHASES)[number];
 
 export interface UpdateProgress {
   phase: UpdateJobPhase;
@@ -341,3 +363,55 @@ export const IDLE_UPDATE_PROGRESS: UpdateProgress = {
   bytesReceived: null,
   bytesTotal: null,
 };
+
+const isDockerUpdateGuidance: Guard<DockerUpdateGuidance> = objectOf({
+  requiresImageReplacement: isBoolean,
+  reasons: arrayOf(
+    objectOf({
+      code: literal(...DOCKER_REPLACEMENT_REASON_CODES),
+      summary: isString,
+    })
+  ),
+  pullCommand: isString,
+  buildCommand: isString,
+  dataDirectory: isString,
+  runningBundledOverlay: isBoolean,
+  baseImageVersion: nullable(isString),
+});
+
+const isUpdateReleaseInfo: Guard<UpdateReleaseInfo> = objectOf({
+  version: isString,
+  tagName: isString,
+  name: isString,
+  publishedAt: nullable(isString),
+  htmlUrl: isString,
+  notes: isString,
+  hasBundle: isBoolean,
+  bundleSize: nullable(isNumber),
+});
+
+export const isAppUpdateStatus: Guard<AppUpdateStatus> = objectOf({
+  currentVersion: isString,
+  nodeVersion: isString,
+  installMode: literal(...INSTALL_MODES),
+  repo: isString,
+  checkedAt: nullable(isString),
+  checkError: nullable(isString),
+  updateAvailable: isBoolean,
+  latestRelease: nullable(isUpdateReleaseInfo),
+  canUpdateInApp: isBoolean,
+  unavailableReason: nullable(isString),
+  activeWork: objectOf({ jobs: isNumber, downloads: isNumber }),
+  docker: nullable(isDockerUpdateGuidance),
+  progress: objectOf({
+    phase: literal(...UPDATE_JOB_PHASES),
+    message: isString,
+    targetVersion: nullable(isString),
+    startedAt: nullable(isString),
+    finishedAt: nullable(isString),
+    error: nullable(isString),
+    bytesReceived: maybe(isNumber),
+    bytesTotal: maybe(isNumber),
+  }),
+  rolledBackVersion: nullable(isString),
+});

@@ -5,7 +5,21 @@
  * candidate can never produce an update. No I/O dependencies.
  */
 import type { SeriesMetadata } from "../providers/types.js";
-import { releaseYear, type ProtectedField } from "./metadata.js";
+import {
+  isProtectedField,
+  releaseYear,
+  type ProtectedField,
+} from "./metadata.js";
+import {
+  anyOf,
+  arrayOf,
+  isNumber,
+  isString,
+  literal,
+  nullable,
+  objectOf,
+  type Guard,
+} from "./guards.js";
 
 export type MatchUpdateField = ProtectedField | "volumeCovers";
 export interface MatchUpdateChange {
@@ -204,3 +218,24 @@ export function matchedMetadataProjection(meta: SeriesMetadata): string {
       .map((cover) => [cover.number, cover.url]),
   });
 }
+
+export const isMatchUpdate: Guard<MatchUpdate> = objectOf({
+  seriesId: isNumber,
+  name: isString,
+  libraryId: nullable(isNumber),
+  libraryName: nullable(isString),
+  cover: nullable(isString),
+  providerId: isString,
+  providerSeriesId: isString,
+  candidateTitle: isString,
+  candidateCoverUrl: nullable(isString),
+  score: nullable(isNumber),
+  changes: arrayOf(
+    objectOf({
+      field: anyOf(isProtectedField, literal("volumeCovers")),
+      summary: isString,
+    })
+  ),
+  detectedAt: isString,
+  checkedAt: isString,
+});

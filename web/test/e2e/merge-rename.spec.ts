@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { seriesDetail } from "./fixtures";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/settings/downloader", async (route) => {
@@ -47,6 +48,7 @@ test.beforeEach(async ({ page }) => {
     return route.fulfill({
       json: {
         seriesId: id,
+        name: `Series ${id}`,
         dir: `/library/${id}`,
         reason: null,
         files: [`/library/${id}/Chapter 01.cbz`],
@@ -74,6 +76,7 @@ test.beforeEach(async ({ page }) => {
         total: 1,
         inboxCount: 1,
         historyCount: 0,
+        betterEditionCount: 0,
         watches: [],
       },
     })
@@ -84,7 +87,8 @@ test.beforeEach(async ({ page }) => {
       json: {
         series: [
           {
-            seriesId: body.seriesId,
+            // A merge into a new folder names no target series; 50 is the sample target.
+            seriesId: body.seriesId ?? 50,
             libraryId: 7,
             name:
               body.seriesId === 51 ? "Seasonal Stories" : "Garden Stories 01",
@@ -386,17 +390,9 @@ test("ComicInfo authoring explains protection, keeps manual editing enabled, and
   );
   await page.route("**/api/series/50", (route) =>
     route.fulfill({
-      json: {
-        series: {
-          id: 50,
-          libraryId: 7,
-          name: "Garden Stories 01",
-          cover: null,
-          status: "unmatched",
-        },
-        match: null,
-        history: [],
-      },
+      json: seriesDetail({
+        series: { id: 50, libraryId: 7, name: "Garden Stories 01" },
+      }),
     })
   );
   await page.route("**/api/cbz/comicinfo?**", (route) =>

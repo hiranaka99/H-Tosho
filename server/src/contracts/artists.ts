@@ -1,4 +1,15 @@
 import type { SearchResult } from "../providers/types.js";
+import { isSearchResult } from "./providerResults.js";
+import {
+  arrayOf,
+  isBoolean,
+  isNumber,
+  isString,
+  isStringArray,
+  literal,
+  objectOf,
+  type Guard,
+} from "./guards.js";
 
 export type ArtistProviderId = "anilist" | "mangadex" | "myanimelist";
 export interface ProviderArtist {
@@ -59,3 +70,23 @@ export function parseProviderArtistUrl(
     return { providerId: "mangadex", artistId: id.toLowerCase() };
   return null;
 }
+
+export const isArtistSearchPage: Guard<ArtistSearchPage> = objectOf({
+  items: arrayOf(
+    objectOf({
+      providerId: literal("anilist", "mangadex", "myanimelist"),
+      artistId: isString,
+      name: isString,
+      aliases: isStringArray,
+      url: isString,
+    })
+  ),
+  page: isNumber,
+  hasNextPage: isBoolean,
+});
+
+export const isArtistWorksPage: Guard<ArtistWorksPage> = objectOf({
+  items: arrayOf(isSearchResult),
+  page: isNumber,
+  hasNextPage: isBoolean,
+});

@@ -210,6 +210,7 @@ api.get("/cbz/series/:id", async (c) => {
       reason:
         "Could not locate this series on this machine — type a path manually.",
       files: [],
+      chapterNumbers: {},
     });
   }
   const files = await listCbzFilesAsync(dir);

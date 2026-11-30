@@ -156,3 +156,121 @@ export const isStringRecord = (
 /** A string or null, such as an optional text column. */
 export const isNullableString = (value: unknown): value is string | null =>
   value === null || typeof value === "string";
+
+/**
+ * A type guard. Guards built by the combinators below also take a `trail`:
+ * on a mismatch they prepend the path of the failing field to it, so a caller
+ * can say where an untrusted value went wrong (see `mismatchPath`).
+ */
+export type Guard<T> = (value: unknown, trail?: string[]) => value is T;
+/** The type a guard narrows to. */
+export type Guarded<G> = G extends Guard<infer T> ? T : never;
+
+export const isString = (value: unknown): value is string =>
+  typeof value === "string";
+/** A finite number (JSON has no NaN or Infinity). */
+export const isNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+export const isBoolean = (value: unknown): value is boolean =>
+  typeof value === "boolean";
+/** Accepts anything: for fields that are passed on without being read. */
+export const isUnknown = (_value: unknown): _value is unknown => true;
+
+/** The guarded type, or `null`. */
+export function nullable<T>(guard: Guard<T>): Guard<T | null> {
+  return (value, trail): value is T | null =>
+    value === null || guard(value, trail);
+}
+
+/** The guarded type, or absent. In `objectOf`, such a field becomes optional. */
+export function optional<T>(guard: Guard<T>): Guard<T | undefined> {
+  return (value, trail): value is T | undefined =>
+    value === undefined || guard(value, trail);
+}
+
+/** The guarded type, `null`, or absent: an external field that may be left out or sent empty. */
+export function maybe<T>(guard: Guard<T>): Guard<T | null | undefined> {
+  return optional(nullable(guard));
+}
+
+/** One of the listed literal values. */
+export function literal<const T extends readonly (string | number | boolean)[]>(
+  ...values: T
+): Guard<T[number]> {
+  return (value): value is T[number] => isOneOf(values, value);
+}
+
+/** An array whose items all pass `guard`. */
+export function arrayOf<T>(guard: Guard<T>): Guard<T[]> {
+  return (value, trail): value is T[] => {
+    if (!Array.isArray(value)) return false;
+    const items: unknown[] = value;
+    const bad = items.findIndex((item) => !guard(item, trail));
+    if (bad === -1) return true;
+    trail?.unshift(`[${bad}]`);
+    return false;
+  };
+}
+
+type GuardShape = Readonly<Record<string, Guard<unknown>>>;
+type OptionalKeys<S extends GuardShape> = {
+  [K in keyof S]: unknown extends Guarded<S[K]>
+    ? never
+    : undefined extends Guarded<S[K]>
+      ? K
+      : never;
+}[keyof S];
+/**
+ * The object type a shape describes. Fields whose guard accepts `undefined`
+ * are optional, except `unknown` ones, which stay present but untyped.
+ */
+export type ShapeOf<S extends GuardShape> = {
+  [K in Exclude<keyof S, OptionalKeys<S>>]: Guarded<S[K]>;
+} & { [K in OptionalKeys<S>]?: Guarded<S[K]> };
+
+/**
+ * An object whose listed fields pass their guards. Unlisted fields are allowed
+ * and kept: the value is narrowed, never copied, so it can be passed on whole.
+ */
+export function objectOf<const S extends GuardShape>(
+  shape: S
+): Guard<ShapeOf<S>> {
+  const entries = Object.entries(shape);
+  return (value, trail): value is ShapeOf<S> => {
+    if (!isRecord(value)) return false;
+    const bad = entries.find(([key, guard]) => !guard(value[key], trail));
+    if (!bad) return true;
+    trail?.unshift(bad[0]);
+    return false;
+  };
+}
+
+/** An object used as a map: every value passes `guard`. */
+export function recordOf<T>(guard: Guard<T>): Guard<Record<string, T>> {
+  return (value, trail): value is Record<string, T> => {
+    if (!isRecord(value)) return false;
+    const bad = Object.entries(value).find(([, item]) => !guard(item, trail));
+    if (!bad) return true;
+    trail?.unshift(bad[0]);
+    return false;
+  };
+}
+
+/** A value that passes any of the guards, such as one member of a tagged union. */
+export function anyOf<const G extends readonly Guard<unknown>[]>(
+  ...guards: G
+): Guard<Guarded<G[number]>> {
+  return (value): value is Guarded<G[number]> =>
+    guards.some((guard) => guard(value));
+}
+
+/** Where `value` fails `guard`, as a field path (`items[1].title`); `undefined` when it passes. */
+export function mismatchPath(
+  guard: Guard<unknown>,
+  value: unknown
+): string | undefined {
+  const trail: string[] = [];
+  if (guard(value, trail)) return undefined;
+  if (!trail.length) return "(root)";
+  return trail.join(".").replaceAll(".[", "[");
+}

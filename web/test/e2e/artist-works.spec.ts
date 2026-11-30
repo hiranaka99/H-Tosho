@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { recommendationSet, seriesDetail } from "./fixtures";
 
 const mangaDexArtist = "9abe212d-e010-413d-b0de-8c14b96c19e8";
 const mangaDexWork = "12345678-1234-4234-8234-123456789abc";
@@ -75,12 +76,12 @@ test.beforeEach(async ({ page }) => {
   );
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({
-      json: { items: [], ownedKeys: [], dismissedKeys: [], mode: "popular" },
+      json: recommendationSet(),
     })
   );
   await page.route("**/api/series/11", (route) =>
     route.fulfill({
-      json: {
+      json: seriesDetail({
         series: {
           id: 11,
           libraryId: 7,
@@ -94,7 +95,7 @@ test.beforeEach(async ({ page }) => {
           genres: [],
           tags: [],
         },
-      },
+      }),
     })
   );
   await page.route("**/api/series/11/identify", (route) =>

@@ -1,5 +1,18 @@
-import type { DoujinSource } from "./doujin.js";
-import { isOneOf, oneOf } from "./guards.js";
+import { isDoujinSource, type DoujinSource } from "./doujin.js";
+import {
+  anyOf,
+  arrayOf,
+  isBoolean,
+  isNumber,
+  isOneOf,
+  isString,
+  literal,
+  maybe,
+  nullable,
+  objectOf,
+  oneOf,
+  type Guard,
+} from "./guards.js";
 export const DOWNLOAD_STATUSES = [
   "queued",
   "downloading",
@@ -124,3 +137,64 @@ export function downloadState(task: {
     };
   return { type: task.status };
 }
+
+const isDownloadState: Guard<DownloadState> = anyOf(
+  objectOf({
+    type: literal("retry-wait"),
+    retryAt: isString,
+    retryCount: isNumber,
+  }),
+  objectOf({ type: literal("cancelled", "packing", ...DOWNLOAD_STATUSES) })
+);
+
+export const isDownloadTask: Guard<DownloadTask> = objectOf({
+  id: isNumber,
+  source: isDoujinSource,
+  galleryId: isString,
+  sourceUrl: nullable(isString),
+  title: nullable(isString),
+  status: literal(...DOWNLOAD_STATUSES),
+  progressCurrent: isNumber,
+  progressTotal: isNumber,
+  speed: nullable(isNumber),
+  currentFile: nullable(isString),
+  bytesCurrent: isNumber,
+  bytesTotal: isNumber,
+  outputFormat: literal(...DOWNLOAD_OUTPUT_FORMATS),
+  outputPath: nullable(isString),
+  mergeFolder: nullable(isString),
+  chapterNumber: nullable(isNumber),
+  mergeJobId: maybe(isNumber),
+  priority: isNumber,
+  phase: nullable(literal("resolving", "downloading", "packing")),
+  errorMessage: nullable(isString),
+  errorCode: nullable(literal(...DOWNLOAD_ERROR_CODES)),
+  retryAt: nullable(isString),
+  retryCount: isNumber,
+  attempt: isNumber,
+  revision: isNumber,
+  state: isDownloadState,
+  createdAt: isString,
+  startedAt: nullable(isString),
+  finishedAt: nullable(isString),
+});
+
+export const isDownloadLibraryState: Guard<DownloadLibraryState> = anyOf(
+  objectOf({ state: literal("importing"), jobId: isNumber }),
+  objectOf({
+    state: literal("imported"),
+    jobId: isNumber,
+    series: arrayOf(objectOf({ id: isNumber, name: isString })),
+    review: isBoolean,
+  }),
+  objectOf({
+    state: literal("failed"),
+    jobId: isNumber,
+    message: nullable(isString),
+  })
+);
+
+export const isDownloadHistoryPage: Guard<DownloadHistoryPage> = objectOf({
+  items: arrayOf(isDownloadTask),
+  total: isNumber,
+});

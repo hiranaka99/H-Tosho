@@ -230,7 +230,12 @@ test("kavita cover LRU + 304 invalidates on invalidateSeriesArtists and library 
       if (url.includes("/Series/all-v2")) {
         seriesFetches++;
         return Response.json([
-          { id: 77, name: "Cached Series", coverImage: "cover.png" },
+          {
+            id: 77,
+            libraryId: 1,
+            name: "Cached Series",
+            coverImage: "cover.png",
+          },
         ]);
       }
       if (url.includes("/Series/metadata")) {

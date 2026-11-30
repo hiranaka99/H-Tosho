@@ -55,7 +55,8 @@ api.get("/home/matches", (c) => {
     configured: !!connectedClient(),
     scan:
       jobQueue.activeByTypes(["scan-matchable", "scan-downloaded"])[0] ??
-      latest,
+      latest ??
+      null,
   });
 });
 
