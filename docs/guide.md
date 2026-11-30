@@ -339,6 +339,11 @@ artist on the source most of their galleries came from; its first check is
 silent. The **×** button stops suggesting that artist. Muted artists are never
 suggested.
 
+Use **Search** beside a suggested artist to open Discover's Search tab and run
+an artist search on Hitomi, nHentai, E-Hentai, or **All sources**. Browser **Back**
+returns you to your place in Following. If you choose E-Hentai before saving an
+account, Search keeps the artist filled in and links to the account settings.
+
 Watch controls stay above the feed. **Manage watches** opens saved searches and
 the add form. Check progress and outcomes remain visible, with a link to the job.
 The query field offers the same tag and artist autocomplete as Search; choose

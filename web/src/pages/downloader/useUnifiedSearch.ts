@@ -204,13 +204,13 @@ function classifyError(e: unknown): UnifiedSessionError | null {
   };
 }
 
-export function useUnifiedSearch(visible: boolean) {
+export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
   const [state, dispatch] = React.useReducer(reducer, undefined, () => {
     const saved = readDownloaderState();
     return {
       ...INITIAL,
-      draft: saved.unifiedQuery ?? "",
-      committed: saved.unifiedSearchKey?.trim() ? saved.unifiedSearchKey : null,
+      draft: linkedQuery ?? saved.unifiedQuery ?? "",
+      committed: (linkedQuery ?? saved.unifiedSearchKey)?.trim() || null,
     };
   });
 
@@ -293,6 +293,7 @@ export function useUnifiedSearch(visible: boolean) {
     (query?: string) => {
       const q = (query ?? state.draft).trim();
       if (!q) return;
+      startedRef.current = true;
       if (query !== undefined) dispatch({ type: "draft", value: query });
       run({ query: q }, "start");
       // eslint-disable-next-line react-hooks/exhaustive-deps

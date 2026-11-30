@@ -1,12 +1,14 @@
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, UserPlus, X } from "lucide-react";
+import { Link } from "react-router";
+import { ChevronDown, Plus, UserPlus, X } from "lucide-react";
 import { api, type SuggestedFollow } from "../../lib/api";
 import { toast } from "../../lib/toast";
 import { Button, Spinner } from "../../components/ui";
 import { SourceBadge } from "./GalleryCard";
 import { useWatchAccountReason } from "../../lib/useEhentaiAccount";
 import { errorMessage } from "../../lib/utils";
+import type { SearchScope } from "./state";
 
 function evidence(item: SuggestedFollow): string {
   const parts = [
@@ -24,7 +26,15 @@ function evidence(item: SuggestedFollow): string {
  * Artists the user keeps collecting but does not follow yet. Following creates
  * an ordinary watch (its first check seeds silently); nothing is downloaded.
  */
-export function SuggestedFollows() {
+export function SuggestedFollows({
+  searchScopes,
+  onSearch,
+  restoreScrollTop,
+}: {
+  searchScopes: readonly { id: SearchScope; label: string }[];
+  onSearch: (link: HTMLAnchorElement) => void;
+  restoreScrollTop: number | undefined;
+}) {
   const qc = useQueryClient();
   const suggestions = useQuery({
     queryKey: ["suggested-follows"],
@@ -38,6 +48,16 @@ export function SuggestedFollows() {
   // can't be followed.
   const accountReason = useWatchAccountReason(items.map((item) => item.source));
   const reasonId = React.useId();
+  const sectionRef = React.useRef<HTMLElement>(null);
+  const hasItems = items.length > 0;
+  React.useLayoutEffect(() => {
+    if (hasItems && restoreScrollTop !== undefined) {
+      sectionRef.current?.closest("main")?.scrollTo({
+        top: restoreScrollTop,
+        behavior: "instant",
+      });
+    }
+  }, [hasItems, restoreScrollTop]);
   if (!items.length) return null;
 
   const refresh = () =>
@@ -116,6 +136,7 @@ export function SuggestedFollows() {
 
   return (
     <section
+      ref={sectionRef}
       aria-labelledby="suggested-follows"
       className="min-w-0 rounded-xl border border-border bg-surface p-4 sm:p-5"
     >
@@ -137,14 +158,15 @@ export function SuggestedFollows() {
         {items.map((item, index) => {
           const busy = pending.has(item.artist);
           const blocked = accountReason(item.source);
+          const searchId = `${reasonId}-search-${index}`;
           return (
             <li
               key={item.artist}
-              className="flex min-w-0 items-start gap-3 py-3 md:border-b md:border-border"
+              className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2 py-3 md:border-b md:border-border"
             >
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-[1_1_8rem] max-sm:basis-full">
                 <p className="flex min-w-0 flex-wrap items-center gap-2">
-                  <span className="break-words text-sm font-medium">
+                  <span className="min-w-0 break-words text-sm font-medium">
                     {item.artist}
                   </span>
                   <SourceBadge source={item.source} />
@@ -169,8 +191,50 @@ export function SuggestedFollows() {
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="max-lg:min-h-11 pointer-coarse:min-h-11"
+                  popoverTarget={searchId}
+                  aria-label={`Search for ${item.artist}`}
+                >
+                  Search
+                  <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
+                </Button>
+                <ul
+                  id={searchId}
+                  popover="auto"
+                  aria-label={`Search sources for ${item.artist}`}
+                  className="w-40 rounded-lg border border-border bg-surface p-1 text-foreground shadow-xl supports-[position-area:bottom]:inset-auto supports-[position-area:bottom]:m-0 supports-[position-area:bottom]:mt-1 [position-area:block-end_span-inline-end] [position-try-fallbacks:flip-block,flip-inline,flip-block_flip-inline]"
+                >
+                  {searchScopes.map(({ id, label }) => (
+                    <li key={id}>
+                      <Link
+                        to={`?${new URLSearchParams({
+                          tab: "search",
+                          source: id,
+                          artist: item.artist,
+                        })}`}
+                        onClick={(event) => {
+                          if (
+                            !event.ctrlKey &&
+                            !event.metaKey &&
+                            !event.shiftKey &&
+                            !event.altKey
+                          )
+                            onSearch(event.currentTarget);
+                        }}
+                        className="flex min-h-9 items-center rounded-md px-3 py-2 text-sm hover:bg-surface-2 max-lg:min-h-11 pointer-coarse:min-h-11"
+                      >
+                        {label}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <Button
                   size="sm"
                   variant="outline"
+                  className="max-lg:min-h-11 pointer-coarse:min-h-11"
                   disabled={busy || !!blocked}
                   onClick={() => void follow(item)}
                   aria-label={`Follow ${item.artist}`}

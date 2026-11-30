@@ -8,6 +8,9 @@ H-Tosho manages Kavita manga and doujinshi libraries: matching series to metadat
 A gallery site H-Tosho searches, watches and downloads doujinshi from: Hitomi, nHentai, or E-Hentai (including ExHentai).
 _Avoid_: Gallery source, provider (on its own)
 
+**Suggested Follow**:
+A recommendation to follow an artist based on downloaded galleries or picks marked **More like this**. It proposes a **Doujin Provider** for the artist’s watch.
+
 **Metadata Provider**:
 A catalog H-Tosho matches Kavita series against to obtain their metadata: AniList, MangaDex or MyAnimeList.
 _Avoid_: Provider (on its own), metadata source

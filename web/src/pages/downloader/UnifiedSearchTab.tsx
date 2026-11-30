@@ -217,6 +217,7 @@ function extraSources(entry: UnifiedSearchEntry): DoujinSource[] {
 
 interface UnifiedSearchTabProps {
   unified: UnifiedSearchValue;
+  onStartSearch: (query: string) => void;
   /** The "Search in" control, rendered inside the search card with the input it scopes. */
   scopeControl: React.ReactNode;
   /** Watch control for the results header; the parent owns watched-search state. */
@@ -402,6 +403,7 @@ const galleries = (n: number) => `${n} ${n === 1 ? "gallery" : "galleries"}`;
 
 export function UnifiedSearchTab({
   unified,
+  onStartSearch,
   scopeControl,
   watchControl,
   onOpenEntry,
@@ -429,7 +431,6 @@ export function UnifiedSearchTab({
     error,
     retrying,
     setDraft,
-    startSearch,
   } = unified;
   const busy = status === "searching" || status === "loading-more";
   const failedProviders = providers.filter(isFailed);
@@ -453,7 +454,7 @@ export function UnifiedSearchTab({
         busy={busy}
         scopeControl={scopeControl}
         onDraftChange={setDraft}
-        onStartSearch={startSearch}
+        onStartSearch={onStartSearch}
       />
 
       {/* A shortlist carried over from another search stays reachable while this one has no cards. */}
