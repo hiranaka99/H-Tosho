@@ -4,7 +4,9 @@
  * layer operate on, decoupled from any provider's raw API schema.
  */
 
-export type MediaType = "MANGA" | "NOVEL" | "COMIC" | "WEBTOON";
+import type { MEDIA_TYPES } from "../contracts/providerResults.js";
+
+export type MediaType = (typeof MEDIA_TYPES)[number];
 
 export interface SearchResult {
   providerId: string;

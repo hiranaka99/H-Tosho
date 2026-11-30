@@ -125,6 +125,30 @@ describe("KavitaClient", () => {
     );
   });
 
+  it("names the malformed field when a Kavita reply does not match its DTO", async () => {
+    globalThis.fetch = async () =>
+      Response.json([
+        { id: 2, name: "Manga", type: 0 },
+        { id: "3", name: "Comics", type: 1 },
+      ]);
+    await assert.rejects(
+      () => new KavitaClient("https://kavita.example", "secret").getLibraries(),
+      /Get libraries failed at https:\/\/kavita\.example\/api\/Library\/libraries: unexpected response \(\[1\]\.id\)/
+    );
+  });
+
+  it("accepts replies that leave out optional fields or send them as null", async () => {
+    globalThis.fetch = async () =>
+      Response.json([
+        { id: 2, type: 0, name: null, folders: null },
+        { id: 3, type: 1, folderWatching: false },
+      ]);
+    const client = new KavitaClient("https://kavita.example", "secret");
+    const [library] = await client.getLibraries();
+    assert.equal(library?.name, "Library 2");
+    assert.deepEqual(library?.paths, []);
+  });
+
   it("rejects Kavita server versions older than the supported v0.9 API", async () => {
     globalThis.fetch = async () => Response.json({ kavitaVersion: "0.8.7.4" });
     await assert.rejects(

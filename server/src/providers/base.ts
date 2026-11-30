@@ -6,7 +6,12 @@ import type {
   SeriesMetadata,
   SearchResult,
 } from "./types.js";
-import { isRecord, readField } from "../contracts/guards.js";
+import {
+  isRecord,
+  mismatchPath,
+  readField,
+  type Guard,
+} from "../contracts/guards.js";
 
 /**
  * Base class offering shared HTTP helpers for providers. Concrete providers
@@ -58,39 +63,23 @@ export abstract class BaseProvider implements MetadataProvider {
     return `${this.name} request failed (HTTP ${status})${detail ? `: ${detail.slice(0, 240)}` : ""}`;
   }
 
+  /** GET a JSON path and narrow the reply with `guard`; a reply that fails it is an error naming the field. */
   protected async get<T>(
     path: string,
+    guard: Guard<T>,
     init: RequestInit = {},
     timeoutMs = 20_000
   ): Promise<T> {
     const url = this.baseUrl.replace(/\/+$/, "") + path;
-    const res = await fetchJsonRetry<T>(url, init, timeoutMs, { raw: true });
+    const res = await fetchJsonRetry(url, init, timeoutMs, { raw: true });
     if (res.status >= 400) {
       throw new Error(this.describeError(res.status, res.data));
     }
-    return res.data;
-  }
-
-  protected async getPost<T>(
-    path: string,
-    body: unknown,
-    headers: Record<string, string>
-  ): Promise<T> {
-    const url = this.baseUrl.replace(/\/+$/, "") + path;
-    const res = await fetchJsonRetry<T>(
-      url,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...headers },
-        body: JSON.stringify(body),
-      },
-      15_000,
-      { raw: true }
+    if (guard(res.data)) return res.data;
+    const field = mismatchPath(guard, res.data);
+    throw new Error(
+      `${this.name} sent an unexpected response for ${path.split("?")[0]} (${field})`
     );
-    if (res.status >= 400) {
-      throw new Error(this.describeError(res.status, res.data));
-    }
-    return res.data;
   }
 
   async testConnection(): Promise<void> {

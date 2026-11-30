@@ -26,6 +26,7 @@ import { Hono } from "hono";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
 import { getProvider } from "../../providers/registry.js";
+import { parseStoredSeriesMetadata } from "../../providers/storedMetadata.js";
 import { mangaDexProvider } from "../../providers/mangadex.js";
 import type { CandidateMatch } from "../../match/autoMatcher.js";
 import { titleScore } from "../../match/normalize.js";
@@ -338,14 +339,9 @@ api.get("/series/:id", async (c) => {
       .from(schema.seriesMatches)
       .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
       .get();
-    let metadata: unknown = null;
-    if (row?.metadataJson) {
-      try {
-        metadata = JSON.parse(row.metadataJson) as unknown;
-      } catch {
-        metadata = null;
-      }
-    }
+    // Normalised like every other read of stored metadata: older rows may
+    // hold a numeric provider id or leave list fields out.
+    const metadata = parseStoredSeriesMetadata(row?.metadataJson);
     return c.json({ series, match: row ?? null, metadata, kavita });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);

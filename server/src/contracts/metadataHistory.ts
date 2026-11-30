@@ -1,6 +1,14 @@
 import type { RestoreFieldAvailability } from "./metadataRestore.js";
-import type { CoverHistory } from "./metadataCovers.js";
+import { isCoverHistory, type CoverHistory } from "./metadataCovers.js";
 import {
+  arrayOf,
+  isBoolean,
+  isNumber,
+  isString,
+  nullable,
+  objectOf,
+  optional,
+  type Guard,
   isNullableString,
   isRecord,
   isStringArray,
@@ -30,15 +38,14 @@ export interface MetadataSnapshot {
   };
   fields: Record<string, RecordedValue>;
 }
-const optional = (value: unknown, check: (item: unknown) => boolean) =>
+const absentOr = (value: unknown, check: (item: unknown) => boolean) =>
   value === undefined || check(value);
-const isBoolean = (value: unknown) => typeof value === "boolean";
 
 export function isRecordedValue(value: unknown): value is RecordedValue {
   return (
     isRecord(value) &&
     typeof value.present === "boolean" &&
-    optional(value.nativeLocked, isBoolean)
+    absentOr(value.nativeLocked, isBoolean)
   );
 }
 
@@ -51,15 +58,15 @@ export function isMetadataSnapshot(value: unknown): value is MetadataSnapshot {
     typeof series.id === "number" &&
     typeof series.libraryId === "number" &&
     isNullableString(series.name) &&
-    optional(series.folderPath, isNullableString) &&
-    optional(value.installationId, (id) => typeof id === "string") &&
+    absentOr(series.folderPath, isNullableString) &&
+    absentOr(value.installationId, (id) => typeof id === "string") &&
     (titleContext === undefined ||
       (isRecord(titleContext) &&
-        optional(titleContext.sortName, isNullableString) &&
-        optional(titleContext.sortNameLocked, isBoolean) &&
-        optional(titleContext.localizedName, isNullableString) &&
-        optional(titleContext.localizedNameLocked, isBoolean) &&
-        optional(titleContext.coverImageLocked, isBoolean))) &&
+        absentOr(titleContext.sortName, isNullableString) &&
+        absentOr(titleContext.sortNameLocked, isBoolean) &&
+        absentOr(titleContext.localizedName, isNullableString) &&
+        absentOr(titleContext.localizedNameLocked, isBoolean) &&
+        absentOr(titleContext.coverImageLocked, isBoolean))) &&
     Object.values(value.fields).every(isRecordedValue)
   );
 }
@@ -115,3 +122,69 @@ export interface MetadataHistoryDetail extends MetadataHistoryEntry {
     restore: string;
   };
 }
+
+export const isMetadataHistoryEntry: Guard<MetadataHistoryEntry> = objectOf({
+  id: isString,
+  sequence: isNumber,
+  origin: isString,
+  status: isString,
+  createdAt: isString,
+  finishedAt: nullable(isString),
+  fields: isStringArray,
+  changedFields: isStringArray,
+  message: nullable(isString),
+  jobId: nullable(isNumber),
+  restoredFromOperationId: nullable(isString),
+});
+
+/** Defined here rather than beside its type: metadataRestore imports this module. */
+export const isRestoreFieldAvailability: Guard<RestoreFieldAvailability> =
+  objectOf({
+    field: isString,
+    available: isBoolean,
+    reason: nullable(isString),
+    nativeLockAvailable: isBoolean,
+  });
+
+const isArchiveHistory: Guard<ArchiveHistory> = objectOf({
+  id: isNumber,
+  target: isString,
+  status: isString,
+  beforePresent: isBoolean,
+  afterPresent: nullable(isBoolean),
+  changes: arrayOf(
+    objectOf({
+      field: isString,
+      before: isRecordedValue,
+      after: optional(isRecordedValue),
+    })
+  ),
+});
+
+export const isMetadataHistoryDetail: Guard<MetadataHistoryDetail> = objectOf({
+  id: isString,
+  sequence: isNumber,
+  origin: isString,
+  status: isString,
+  createdAt: isString,
+  finishedAt: nullable(isString),
+  fields: isStringArray,
+  changedFields: isStringArray,
+  message: nullable(isString),
+  jobId: nullable(isNumber),
+  restoredFromOperationId: nullable(isString),
+  covers: optional(isCoverHistory),
+  before: isMetadataSnapshot,
+  after: nullable(isMetadataSnapshot),
+  archives: arrayOf(isArchiveHistory),
+  restoreAvailability: objectOf({
+    before: arrayOf(isRestoreFieldAvailability),
+    after: arrayOf(isRestoreFieldAvailability),
+  }),
+  availability: objectOf({
+    metadata: isString,
+    archives: isString,
+    covers: isString,
+    restore: isString,
+  }),
+});

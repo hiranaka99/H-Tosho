@@ -4,9 +4,10 @@ import * as fsp from "node:fs/promises";
  * Small shared HTTP helpers for outbound calls to providers & Kavita.
  */
 
-export interface HttpResponse<T = unknown> {
+export interface HttpResponse {
   status: number;
-  data: T;
+  /** The parsed JSON body (raw text when it is not JSON), unchecked: callers narrow it with a guard. */
+  data: unknown;
   /** Response headers (exposed so retry wrappers can read Retry-After). */
   headers?: Headers;
 }
@@ -21,12 +22,12 @@ export interface FetchJsonOptions {
   raw?: boolean;
 }
 
-export async function fetchJson<T = unknown>(
+export async function fetchJson(
   url: string,
   init: RequestInit = {},
   timeoutMs = 15_000,
   opts: FetchJsonOptions = {}
-): Promise<HttpResponse<T>> {
+): Promise<HttpResponse> {
   init.signal?.throwIfAborted();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -39,11 +40,11 @@ export async function fetchJson<T = unknown>(
       redirect: "follow",
     });
     const text = await res.text();
-    let data: T;
+    let data: unknown;
     try {
-      data = text ? (JSON.parse(text) as T) : (undefined as T);
+      data = text ? JSON.parse(text) : undefined;
     } catch {
-      data = text as unknown as T;
+      data = text;
     }
     if (!res.ok && !opts.raw) {
       // Strip the query string from the display URL — some endpoints carry
@@ -161,18 +162,18 @@ function retryAfterFromHeaders(headers: Headers | undefined): number | null {
  * backoff. Non-retryable failures and exhausted attempts behave exactly like
  * fetchJson (throw unless opts.raw).
  */
-export async function fetchJsonRetry<T = unknown>(
+export async function fetchJsonRetry(
   url: string,
   init: RequestInit = {},
   timeoutMs = 15_000,
   opts: FetchJsonOptions = {},
   attempts = 3
-): Promise<HttpResponse<T>> {
+): Promise<HttpResponse> {
   for (let attempt = 1; ; attempt++) {
-    let res: HttpResponse<T>;
+    let res: HttpResponse;
     try {
       // raw:true so 429/5xx statuses reach the retry check instead of throwing.
-      res = await fetchJson<T>(url, init, timeoutMs, { ...opts, raw: true });
+      res = await fetchJson(url, init, timeoutMs, { ...opts, raw: true });
     } catch (e) {
       init.signal?.throwIfAborted();
       if (attempt >= attempts) throw e;

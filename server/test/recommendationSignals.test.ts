@@ -67,11 +67,11 @@ test("large libraries share the sample and a metadata edit refetches only its se
       const id = Number(match[1]);
       metadataCalls.push(id);
       return Response.json({
-        genres: [{ title: "Action" }],
-        tags: [{ title: id === 900 && edited ? "new tag" : "old tag" }],
-        writers: [{ name: "Writer One" }],
-        pencillers: [{ name: "Artist Two" }],
-        inkers: [{ name: "artist two" }],
+        genres: [{ id: 1, title: "Action" }],
+        tags: [{ id: 2, title: id === 900 && edited ? "new tag" : "old tag" }],
+        writers: [{ id: 3, name: "Writer One" }],
+        pencillers: [{ id: 4, name: "Artist Two" }],
+        inkers: [{ id: 5, name: "artist two" }],
         language: "en",
         webLinks: id === 900 ? "https://hitomi.la/galleries/555.html" : "",
       });

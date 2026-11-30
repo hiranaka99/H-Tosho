@@ -58,12 +58,9 @@ describe("fetchJson error contract", () => {
   it("returns the response when raw is set", async () => {
     globalThis.fetch = (async () =>
       Response.json({ error: "boom" }, { status: 429 })) as typeof fetch;
-    const res = await fetchJson<{ error: string }>(
-      "https://example.com/x",
-      {},
-      5_000,
-      { raw: true }
-    );
+    const res = await fetchJson("https://example.com/x", {}, 5_000, {
+      raw: true,
+    });
     assert.equal(res.status, 429);
     assert.deepEqual(res.data, { error: "boom" });
   });

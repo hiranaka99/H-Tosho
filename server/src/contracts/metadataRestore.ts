@@ -3,10 +3,25 @@ import {
   type MetadataSnapshot,
   type RecordedValue,
 } from "./metadataHistory.js";
-import { isRecord, parseJson, readField } from "./guards.js";
-import type {
-  CoverRestoreSelection,
-  CoverRestorePreview,
+import {
+  arrayOf,
+  isBoolean,
+  isNumber,
+  isRecord,
+  isString,
+  isStringArray,
+  literal,
+  nullable,
+  objectOf,
+  optional,
+  parseJson,
+  readField,
+  type Guard,
+} from "./guards.js";
+import {
+  isCoverRestorePreview,
+  type CoverRestoreSelection,
+  type CoverRestorePreview,
 } from "./metadataCovers.js";
 
 /** Title requires complete accessible archive inventory; retained images have separately reviewed API restore plans. */
@@ -339,3 +354,50 @@ export function titleRestoreCapability(
   }
   return null;
 }
+
+const isRestorableField = literal(...RESTORABLE_METADATA_FIELDS);
+
+const isArchiveRestorePreview: Guard<ArchiveRestorePreview> = objectOf({
+  id: nullable(isNumber),
+  target: isString,
+  mode: literal("fields", "document", "title"),
+  available: isBoolean,
+  reason: nullable(isString),
+  laterEdit: isBoolean,
+  changes: arrayOf(
+    objectOf({
+      field: isString,
+      current: isRecordedValue,
+      restoreTo: isRecordedValue,
+    })
+  ),
+});
+
+export const isMetadataRestorePreview: Guard<MetadataRestorePreview> = objectOf(
+  {
+    id: isString,
+    operationId: isString,
+    seriesId: isNumber,
+    snapshot: literal("before", "after"),
+    expiresAt: isString,
+    policyRevision: isNumber,
+    requestedFields: arrayOf(isRestorableField),
+    effectiveFields: arrayOf(isRestorableField),
+    nativeLockFields: arrayOf(isRestorableField),
+    fields: arrayOf(
+      objectOf({
+        field: isRestorableField,
+        current: isRecordedValue,
+        restoreTo: isRecordedValue,
+        protected: isBoolean,
+        available: isBoolean,
+        reason: nullable(isString),
+        laterEdit: isBoolean,
+      })
+    ),
+    conflicts: isStringArray,
+    canRestore: isBoolean,
+    archives: optional(arrayOf(isArchiveRestorePreview)),
+    covers: optional(arrayOf(isCoverRestorePreview)),
+  }
+);

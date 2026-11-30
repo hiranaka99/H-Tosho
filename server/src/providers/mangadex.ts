@@ -11,6 +11,19 @@ import type {
   ArtistWorksPage,
 } from "../contracts/artists.js";
 import { mapLimit } from "../lib/http.js";
+import {
+  anyOf,
+  arrayOf,
+  isNumber,
+  isString,
+  isUnknown,
+  maybe,
+  objectOf,
+  optional,
+  readField,
+  recordOf,
+  type Guard,
+} from "../contracts/guards.js";
 
 /**
  * Every contentRating value in MangaDex's current enum. The API's default
@@ -73,7 +86,7 @@ interface CoverListItem {
   attributes?: {
     volume?: string | number | null;
     fileName?: string;
-    locale?: string;
+    locale?: string | null;
     updatedAt?: string;
   };
   relationships?: Array<{ id?: string; type?: string }>;
@@ -83,7 +96,7 @@ interface CoverListItem {
 interface MangaListItem {
   id: string;
   attributes?: {
-    year?: number | string;
+    year?: number | string | null;
     title?: MangaDexLocalizedMap;
     altTitles?: MangaDexLocalizedMap[];
     description?: { en?: string };
@@ -199,6 +212,101 @@ interface MangaDexManga {
   attributes?: MangaDexAttributes;
   relationships?: MangaDexRelationship[];
 }
+
+/**
+ * A localized text map. MangaDex sends an empty one as `[]` rather than `{}`,
+ * so an empty array is read as a map with no entries.
+ */
+const isLocalizedMap: Guard<MangaDexLocalizedMap> = (
+  value,
+  trail
+): value is MangaDexLocalizedMap =>
+  (Array.isArray(value) && value.length === 0) ||
+  recordOf(isString)(value, trail);
+
+const isCoverListItem: Guard<CoverListItem> = objectOf({
+  id: isString,
+  attributes: optional(
+    objectOf({
+      volume: maybe(anyOf(isString, isNumber)),
+      fileName: optional(isString),
+      locale: maybe(isString),
+      updatedAt: optional(isString),
+    })
+  ),
+  relationships: optional(
+    arrayOf(objectOf({ id: optional(isString), type: optional(isString) }))
+  ),
+});
+
+const isRelationship: Guard<MangaDexRelationship> = objectOf({
+  id: optional(isString),
+  type: optional(isString),
+  attributes: optional(
+    objectOf({ fileName: optional(isString), name: optional(isString) })
+  ),
+});
+
+const isMangaListItem: Guard<MangaListItem> = objectOf({
+  id: isString,
+  attributes: optional(
+    objectOf({
+      year: maybe(anyOf(isNumber, isString)),
+      title: optional(isLocalizedMap),
+      altTitles: optional(arrayOf(isLocalizedMap)),
+      description: optional(isLocalizedMap),
+    })
+  ),
+  relationships: optional(arrayOf(isRelationship)),
+});
+
+const isMangaDexManga: Guard<MangaDexManga> = objectOf({
+  id: optional(anyOf(isString, isNumber)),
+  attributes: optional(
+    objectOf({
+      title: optional(isLocalizedMap),
+      altTitles: optional(arrayOf(isLocalizedMap)),
+      published: optional(isString),
+      description: optional(isLocalizedMap),
+      tags: optional(
+        arrayOf(
+          objectOf({
+            attributes: optional(
+              objectOf({
+                name: optional(anyOf(isString, isLocalizedMap)),
+                group: optional(isString),
+              })
+            ),
+          })
+        )
+      ),
+      status: optional(isString),
+      year: maybe(anyOf(isNumber, isString)),
+      originalLanguage: optional(isString),
+    })
+  ),
+  relationships: optional(arrayOf(isRelationship)),
+});
+
+const isAuthor = objectOf({
+  id: isString,
+  attributes: optional(objectOf({ name: optional(isString) })),
+});
+
+/** A page of a MangaDex collection (`/manga`, `/author`) with its paging counts. */
+function collectionOf<T>(item: Guard<T>) {
+  return objectOf({
+    data: arrayOf(item),
+    total: isNumber,
+    offset: isNumber,
+    limit: isNumber,
+  });
+}
+
+const isCoverList = objectOf({
+  response: optional(isString),
+  data: optional(arrayOf(isCoverListItem)),
+});
 
 export function stripDescriptionTagLines(
   description: string | null | undefined
@@ -338,10 +446,11 @@ class MangaDexProvider extends BaseProvider {
   }
 
   async testConnection(): Promise<void> {
-    const data = await this.get<{ result: string }>("/manga?limit=1", {
+    const data = await this.get("/manga?limit=1", isUnknown, {
       headers: this.headers(),
     });
-    if (data?.result !== "ok") throw new Error("MangaDex: unexpected response");
+    if (readField(data, "result") !== "ok")
+      throw new Error("MangaDex: unexpected response");
   }
 
   /**
@@ -356,10 +465,18 @@ class MangaDexProvider extends BaseProvider {
   ): Promise<string | undefined> {
     if (!coverId) return undefined;
     try {
-      const res = await this.get<{
-        data?: { attributes?: { fileName?: string } };
-      }>(`/cover/${coverId}`, this.init(signal));
-      const fileName = res?.data?.attributes?.fileName;
+      const res = await this.get(
+        `/cover/${coverId}`,
+        objectOf({
+          data: optional(
+            objectOf({
+              attributes: optional(objectOf({ fileName: optional(isString) })),
+            })
+          ),
+        }),
+        this.init(signal)
+      );
+      const fileName = res.data?.attributes?.fileName;
       if (fileName) return `${this.imageBaseUrl}/covers/${mangaId}/${fileName}`;
     } catch {
       signal?.throwIfAborted();
@@ -388,8 +505,9 @@ class MangaDexProvider extends BaseProvider {
         .map((entry) => `manga%5B%5D=${encodeURIComponent(entry.mangaId)}`)
         .join("&");
       try {
-        const res = await this.get<{ data?: CoverListItem[] }>(
+        const res = await this.get(
           `/cover?${query}&limit=100`,
+          isCoverList,
           this.init(signal)
         );
         const preferred = new Set(
@@ -397,7 +515,7 @@ class MangaDexProvider extends BaseProvider {
             .map((entry) => entry.coverId)
             .filter((id): id is string => Boolean(id))
         );
-        for (const item of res?.data ?? []) {
+        for (const item of res.data ?? []) {
           const fileName = item.attributes?.fileName;
           const mangaId = (item.relationships ?? []).find(
             (rel) => rel.type === "manga"
@@ -431,11 +549,12 @@ class MangaDexProvider extends BaseProvider {
     // Page through the collection (100/page); cap at 5 pages so a runaway
     // catalogue can't stall metadata fetches.
     for (let offset = 0; offset < 500; offset += 100) {
-      const res = await this.get<{ response?: string; data?: CoverListItem[] }>(
+      const res = await this.get(
         `/cover?manga%5B%5D=${mangaId}&limit=100&offset=${offset}&order%5Bvolume%5D=asc`,
+        isCoverList,
         this.init(opts?.signal)
       );
-      const items = res?.data ?? [];
+      const items = res.data ?? [];
       for (const item of items) {
         const attrs = item.attributes;
         if (!attrs?.fileName) continue;
@@ -453,7 +572,7 @@ class MangaDexProvider extends BaseProvider {
           byVolume.set(num, { rank, updatedAt, fileName: attrs.fileName });
         }
       }
-      if (res?.response !== "collection" || items.length < 100) break;
+      if (res.response !== "collection" || items.length < 100) break;
       // Volumes arrive in ascending order, so once Volume 1 has been seen the
       // remaining pages can only add higher volumes — stop paging early.
       if (opts?.stopAtVolume1 && byVolume.has(1)) break;
@@ -522,8 +641,9 @@ class MangaDexProvider extends BaseProvider {
         params.append("contentRating[]", rating);
       // Inline each main cover's fileName so thumbnails need no /cover round-trip.
       params.append("includes[]", "cover_art");
-      const data = await this.get<{ data?: MangaListItem[] }>(
+      const data = await this.get(
         `/manga?${params.toString()}`,
+        objectOf({ data: optional(arrayOf(isMangaListItem)) }),
         this.init(signal)
       );
       return data.data ?? [];
@@ -615,12 +735,11 @@ class MangaDexProvider extends BaseProvider {
       offset: String((page - 1) * 25),
       "order[name]": "asc",
     });
-    const data = await this.get<{
-      data: { id: string; attributes?: { name?: string } }[];
-      total: number;
-      offset: number;
-      limit: number;
-    }>(`/author?${params.toString()}`, { headers: this.headers() });
+    const data = await this.get(
+      `/author?${params.toString()}`,
+      collectionOf(isAuthor),
+      { headers: this.headers() }
+    );
     return {
       items: data.data.map((item) => this.artist(item)),
       page,
@@ -629,9 +748,11 @@ class MangaDexProvider extends BaseProvider {
   }
 
   async getArtist(artistId: string): Promise<ProviderArtist> {
-    const data = await this.get<{
-      data?: { id: string; attributes?: { name?: string } };
-    }>(`/author/${encodeURIComponent(artistId)}`, { headers: this.headers() });
+    const data = await this.get(
+      `/author/${encodeURIComponent(artistId)}`,
+      objectOf({ data: optional(isAuthor) }),
+      { headers: this.headers() }
+    );
     if (!data.data) throw new Error("MangaDex artist not found");
     return this.artist(data.data);
   }
@@ -648,12 +769,11 @@ class MangaDexProvider extends BaseProvider {
     for (const rating of CONTENT_RATINGS)
       params.append("contentRating[]", rating);
     params.append("includes[]", "cover_art");
-    const data = await this.get<{
-      data: MangaListItem[];
-      total: number;
-      offset: number;
-      limit: number;
-    }>(`/manga?${params.toString()}`, { headers: this.headers() });
+    const data = await this.get(
+      `/manga?${params.toString()}`,
+      collectionOf(isMangaListItem),
+      { headers: this.headers() }
+    );
     return {
       items: await this.mapSearchResults(data.data),
       page,
@@ -801,8 +921,9 @@ class MangaDexProvider extends BaseProvider {
     }).catch(() => undefined);
     // MangaDex v5's relationship type is `cover_art` (not `cover`); including
     // it inlines the main cover's fileName, so no /cover/{id} lookup is needed.
-    const data = await this.get<{ data?: MangaDexManga }>(
+    const data = await this.get(
       `/manga/${providerSeriesId}?${this.includesParam(["cover_art", "author", "artist"])}`,
+      objectOf({ data: optional(isMangaDexManga) }),
       this.init(signal)
     );
     const m = data.data;
@@ -827,8 +948,9 @@ class MangaDexProvider extends BaseProvider {
         params.append("contentRating[]", rating);
       for (const inc of ["cover_art", "author", "artist"])
         params.append("includes[]", inc);
-      const data = await this.get<{ data?: MangaDexManga[] }>(
+      const data = await this.get(
         `/manga?${params.toString()}`,
+        objectOf({ data: optional(arrayOf(isMangaDexManga)) }),
         this.init(signal)
       );
       const rows = data.data ?? [];

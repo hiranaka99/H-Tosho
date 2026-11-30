@@ -1,4 +1,18 @@
-import type { FieldPolicy, ProtectedField } from "./metadata.js";
+import {
+  isProtectedField,
+  type FieldPolicy,
+  type ProtectedField,
+} from "./metadata.js";
+import {
+  arrayOf,
+  isBoolean,
+  isNumber,
+  isString,
+  isStringArray,
+  literal,
+  objectOf,
+  type Guard,
+} from "./guards.js";
 
 /** Review hints are verified against authoritative indexed files; they never authorize a write. */
 export interface MergeProtectionRequest {
@@ -50,3 +64,23 @@ export interface MergeProtectionState {
     status: "pending" | "published";
   }[];
 }
+
+export const isMergeProtectionPreview: Guard<MergeProtectionPreview> = objectOf(
+  {
+    series: arrayOf(
+      objectOf({
+        lockedFields: arrayOf(isProtectedField),
+        revision: isNumber,
+        seriesId: isNumber,
+        libraryId: isNumber,
+        name: isString,
+        role: literal("source", "target"),
+        titleChange: isBoolean,
+      })
+    ),
+    inheritedFields: arrayOf(isProtectedField),
+    unassociatedArchives: isNumber,
+    canQueue: isBoolean,
+    warnings: isStringArray,
+  }
+);

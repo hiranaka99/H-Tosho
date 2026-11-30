@@ -6,38 +6,79 @@ import type {
   ArtistWorksPage,
 } from "../contracts/artists.js";
 import { anilistClient, ANILIST_API_URL } from "./anilistClient.js";
-import { readField } from "../contracts/guards.js";
+import {
+  arrayOf,
+  isBoolean,
+  isNumber,
+  isString,
+  maybe,
+  mismatchPath,
+  nullable,
+  objectOf,
+  readField,
+  type Guard,
+  type Guarded,
+} from "../contracts/guards.js";
 
-interface AniListMedia {
-  id: number;
-  title: {
-    romaji?: string;
-    english?: string;
-    native?: string;
-    userPreferred?: string;
-  };
-  /** Alternate titles as entered by the community — may carry stray whitespace. */
-  synonyms?: string[] | null;
-  format: string;
-  coverImage: { extraLarge?: string; large?: string };
-  description: string;
-  averageScore: number;
-  startDate: { year: number; month?: number; day?: number } | null;
-  genres: string[];
-  tags: { name: string; userId: number }[];
+const isAniListTitle = objectOf({
+  romaji: maybe(isString),
+  english: maybe(isString),
+  native: maybe(isString),
+  userPreferred: maybe(isString),
+});
+
+/**
+ * A Media node. Each query selects its own fields and GraphQL sends null for
+ * any it lacks, so everything but the id and title may be missing.
+ */
+const isAniListMedia = objectOf({
+  id: isNumber,
+  title: isAniListTitle,
+  /** Alternate titles as entered by the community — may carry stray whitespace or nulls. */
+  synonyms: maybe(arrayOf(nullable(isString))),
+  format: maybe(isString),
+  coverImage: maybe(
+    objectOf({ extraLarge: maybe(isString), large: maybe(isString) })
+  ),
+  description: maybe(isString),
+  averageScore: maybe(isNumber),
+  startDate: maybe(
+    objectOf({
+      year: maybe(isNumber),
+      month: maybe(isNumber),
+      day: maybe(isNumber),
+    })
+  ),
+  genres: maybe(arrayOf(isString)),
+  tags: maybe(arrayOf(objectOf({ name: isString }))),
   // NOTE: AniList removed the `authors`/`artists` fields and `Studio.isMain`;
   // `studios` is now a connection exposing `nodes`.
-  studios: { nodes: { name: string }[] } | null;
-  status: string;
+  studios: maybe(
+    objectOf({ nodes: maybe(arrayOf(objectOf({ name: maybe(isString) }))) })
+  ),
+  status: maybe(isString),
+});
+type AniListMedia = Guarded<typeof isAniListMedia>;
+
+/** The title a candidate is shown under: romaji, then English, then native. */
+function displayTitle(title: AniListMedia["title"]): string {
+  return title.romaji || title.english || title.native || "Unknown";
 }
-interface GqlEnvelope<TData> {
-  data?: TData | null;
-  errors?: { message?: string }[];
-}
-interface AniListStaff {
-  id: number;
-  name: { full?: string; native?: string; alternative?: string[] };
-}
+
+const isAniListStaff = objectOf({
+  id: isNumber,
+  name: objectOf({
+    full: maybe(isString),
+    native: maybe(isString),
+    alternative: maybe(arrayOf(nullable(isString))),
+  }),
+});
+type AniListStaff = Guarded<typeof isAniListStaff>;
+
+const isPageInfo = objectOf({ hasNextPage: isBoolean });
+const isMediaPage = objectOf({
+  Page: maybe(objectOf({ media: maybe(arrayOf(isAniListMedia)) })),
+});
 
 /** Short-lived response cache bounds (per provider instance). */
 const GQL_CACHE_TTL_MS = 10 * 60_000;
@@ -79,53 +120,65 @@ export class AniListProvider extends BaseProvider {
    */
   private readonly responseCache = new Map<
     string,
-    { at: number; value: GqlEnvelope<unknown> }
+    { at: number; data: unknown }
   >();
 
+  /**
+   * Run a query and narrow its `data` with `guard`. A cached answer is checked
+   * again, since one query string is cached for every caller that sends it.
+   */
   private async gql<TData>(
     query: string,
     variables: Record<string, unknown>,
+    guard: Guard<TData>,
     signal?: AbortSignal,
     cache = true
-  ): Promise<GqlEnvelope<TData>> {
+  ): Promise<TData | null> {
     const key = JSON.stringify([query, variables]);
     const hit = cache ? this.responseCache.get(key) : undefined;
     if (hit && Date.now() - hit.at < GQL_CACHE_TTL_MS) {
       signal?.throwIfAborted();
       this.responseCache.delete(key);
       this.responseCache.set(key, hit);
-      return hit.value as GqlEnvelope<TData>;
+      return this.checkedData(guard, hit.data);
     }
     if (hit) this.responseCache.delete(key);
-    const response = await this.client.post<GqlEnvelope<TData>>(
-      { query, variables },
-      signal
-    );
+    const response = await this.client.post({ query, variables }, signal);
     if (response.status >= 400)
       throw new Error(this.describeError(response.status, response.data));
-    const result = response.data;
     // GraphQL can return validation/execution errors with HTTP 200 — surface them
     // instead of silently treating the response as an empty result.
-    const firstError: unknown = result.errors?.[0];
+    const errors = readField(response.data, "errors");
+    const firstError: unknown = Array.isArray(errors) ? errors[0] : undefined;
     const err = readField(firstError, "message");
     if (err)
       throw new Error(
         `AniList GraphQL error: ${(typeof err === "string" ? err : (JSON.stringify(err) ?? "")).slice(0, 240)}`
       );
+    const data = readField(response.data, "data") ?? null;
+    const checked = this.checkedData(guard, data);
     while (this.responseCache.size >= GQL_CACHE_MAX) {
       const oldest = this.responseCache.keys().next();
       if (oldest.done) break;
       this.responseCache.delete(oldest.value);
     }
-    this.responseCache.set(key, { at: Date.now(), value: result });
-    return result;
+    this.responseCache.set(key, { at: Date.now(), data });
+    return checked;
+  }
+
+  private checkedData<TData>(guard: Guard<TData>, data: unknown): TData | null {
+    if (data === null || guard(data)) return data;
+    throw new Error(
+      `AniList sent an unexpected response (${mismatchPath(guard, data)})`
+    );
   }
 
   async testConnection(): Promise<void> {
     // Always a live round-trip: a cached answer would not prove connectivity.
-    await this.gql<{ Media?: { id: number } | null }>(
+    await this.gql(
       "{ Media(id: 1) { id } }",
       {},
+      objectOf({ Media: maybe(objectOf({ id: isNumber })) }),
       undefined,
       false
     );
@@ -138,7 +191,7 @@ export class AniListProvider extends BaseProvider {
   ): Promise<SearchResult[]> {
     const isNovel = type === "NOVEL";
     const formatIn = isNovel ? "NOVEL" : "MANGA, ONE_SHOT, NOVEL";
-    const result = await this.gql<{ Page?: { media?: AniListMedia[] } | null }>(
+    const result = await this.gql(
       `query ($search: String) {
         Page(perPage: 20, page: 1) {
           media(format_in: [${formatIn}] search: $search sort: SEARCH_MATCH) {
@@ -154,15 +207,16 @@ export class AniListProvider extends BaseProvider {
         }
       }`,
       { search: query },
+      isMediaPage,
       signal
     );
-    const media: AniListMedia[] = result.data?.Page?.media ?? [];
+    const media: AniListMedia[] = result?.Page?.media ?? [];
     return media
       .filter((m) => (isNovel ? m.format === "NOVEL" : true))
       .map((m) => ({
         providerId: this.id,
         providerSeriesId: String(m.id),
-        title: m.title.romaji || m.title.english || m.title.native || "Unknown",
+        title: displayTitle(m.title),
         altTitles: [
           ...new Set(
             [
@@ -181,24 +235,24 @@ export class AniListProvider extends BaseProvider {
         type: (m.format === "NOVEL"
           ? "NOVEL"
           : "MANGA") as SearchResult["type"],
-        year: m.startDate?.year,
-        coverUrl: m.coverImage?.extraLarge,
+        year: m.startDate?.year ?? undefined,
+        coverUrl: m.coverImage?.extraLarge ?? undefined,
         summary: m.description?.replace(/<[^>]*>/g, "").trim(),
       }));
   }
 
   private mapMediaToSeriesMetadata(m: AniListMedia): SeriesMetadata {
     const date = m.startDate;
-    const releaseDate = date
-      ? `${date.year}-${String(date.month ?? 1).padStart(2, "0")}-${String(date.day ?? 1).padStart(2, "0")}`
-      : undefined;
+    const releaseDate =
+      date?.year != null
+        ? `${date.year}-${String(date.month ?? 1).padStart(2, "0")}-${String(date.day ?? 1).padStart(2, "0")}`
+        : undefined;
 
     // Every known title (main fields + community synonyms) as plain strings —
     // the same convention as MangaDex's titleVariants: the identify dialog
     // offers each one for the ComicInfo.Series value, and apply validates
     // selectedTitle against this list. Synonyms may carry stray whitespace.
-    const title =
-      m.title.romaji || m.title.english || m.title.native || "Unknown";
+    const title = displayTitle(m.title);
     const titleOptions = [
       ...new Set(
         [
@@ -219,17 +273,17 @@ export class AniListProvider extends BaseProvider {
       providerSeriesId: String(m.id),
       title,
       titleOptions,
-      year: date?.year,
+      year: date?.year ?? undefined,
       releaseDate,
       summary: m.description?.replace(/<[^>]*>/g, "").trim(),
-      coverUrl: m.coverImage?.extraLarge || m.coverImage?.large,
+      coverUrl: m.coverImage?.extraLarge || m.coverImage?.large || undefined,
       genres: m.genres ?? [],
       tags: m.tags?.map((t) => t.name) ?? [],
       // AniList no longer exposes author/artist data for media, so these are empty.
       writers: [],
       artists: [],
       readingDirection: "RTL",
-      status: mapAniListStatus(m.status),
+      status: mapAniListStatus(m.status ?? ""),
       url: `https://anilist.co/manga/${m.id}`,
     };
   }
@@ -238,7 +292,7 @@ export class AniListProvider extends BaseProvider {
     providerSeriesId: string,
     signal?: AbortSignal
   ): Promise<SeriesMetadata> {
-    const result = await this.gql<{ Media?: AniListMedia | null }>(
+    const result = await this.gql(
       `query ($id: Int) {
         Media(id: $id) {
           id
@@ -256,9 +310,10 @@ export class AniListProvider extends BaseProvider {
         }
       }`,
       { id: Number(providerSeriesId) },
+      objectOf({ Media: maybe(isAniListMedia) }),
       signal
     );
-    const m = result.data?.Media;
+    const m = result?.Media;
     if (!m) throw new Error(`AniList: media ${providerSeriesId} not found`);
     return this.mapMediaToSeriesMetadata(m);
   }
@@ -278,9 +333,7 @@ export class AniListProvider extends BaseProvider {
     for (let i = 0; i < validIds.length; i += 50) {
       signal?.throwIfAborted();
       const ids = validIds.slice(i, i + 50);
-      const result = await this.gql<{
-        Page?: { media?: AniListMedia[] } | null;
-      }>(
+      const result = await this.gql(
         `query ($ids: [Int]) {
           Page(page: 1, perPage: 50) {
             media(id_in: $ids) {
@@ -300,9 +353,10 @@ export class AniListProvider extends BaseProvider {
           }
         }`,
         { ids },
+        isMediaPage,
         signal
       );
-      for (const m of result.data?.Page?.media ?? []) {
+      for (const m of result?.Page?.media ?? []) {
         out.set(String(m.id), this.mapMediaToSeriesMetadata(m));
       }
     }
@@ -326,44 +380,40 @@ export class AniListProvider extends BaseProvider {
   }
 
   async searchArtists(search: string, page = 1): Promise<ArtistSearchPage> {
-    const result = await this.gql<{
-      Page?: { staff: AniListStaff[]; pageInfo: { hasNextPage: boolean } };
-    }>(
+    const result = await this.gql(
       `query ($search: String!, $page: Int!) {
         Page(page: $page, perPage: 25) {
           pageInfo { hasNextPage }
           staff(search: $search, sort: SEARCH_MATCH) { id name { full native alternative } }
         }
       }`,
-      { search, page }
+      { search, page },
+      objectOf({
+        Page: maybe(
+          objectOf({ staff: arrayOf(isAniListStaff), pageInfo: isPageInfo })
+        ),
+      })
     );
-    if (!result.data?.Page)
-      throw new Error("AniList did not return artist results");
+    if (!result?.Page) throw new Error("AniList did not return artist results");
     return {
-      items: result.data.Page.staff.map((item) => this.artist(item)),
+      items: result.Page.staff.map((item) => this.artist(item)),
       page,
-      hasNextPage: result.data.Page.pageInfo.hasNextPage,
+      hasNextPage: result.Page.pageInfo.hasNextPage,
     };
   }
 
   async getArtist(artistId: string): Promise<ProviderArtist> {
-    const result = await this.gql<{ Staff?: AniListStaff }>(
+    const result = await this.gql(
       `query ($id: Int!) { Staff(id: $id) { id name { full native alternative } } }`,
-      { id: Number(artistId) }
+      { id: Number(artistId) },
+      objectOf({ Staff: maybe(isAniListStaff) })
     );
-    if (!result.data?.Staff) throw new Error("AniList artist not found");
-    return this.artist(result.data.Staff);
+    if (!result?.Staff) throw new Error("AniList artist not found");
+    return this.artist(result.Staff);
   }
 
   async getArtistWorks(artistId: string, page = 1): Promise<ArtistWorksPage> {
-    const result = await this.gql<{
-      Staff?: {
-        staffMedia: {
-          nodes: AniListMedia[];
-          pageInfo: { hasNextPage: boolean };
-        };
-      };
-    }>(
+    const result = await this.gql(
       `query ($id: Int!, $page: Int!) {
         Staff(id: $id) {
           staffMedia(type: MANGA, page: $page, perPage: 25, sort: [TITLE_ROMAJI, ID]) {
@@ -372,10 +422,20 @@ export class AniListProvider extends BaseProvider {
           }
         }
       }`,
-      { id: Number(artistId), page }
+      { id: Number(artistId), page },
+      objectOf({
+        Staff: maybe(
+          objectOf({
+            staffMedia: objectOf({
+              nodes: arrayOf(isAniListMedia),
+              pageInfo: isPageInfo,
+            }),
+          })
+        ),
+      })
     );
-    if (!result.data?.Staff) throw new Error("AniList artist not found");
-    const works = result.data.Staff.staffMedia;
+    if (!result?.Staff) throw new Error("AniList artist not found");
+    const works = result.Staff.staffMedia;
     // staffMedia includes every production role and has no title-search filter.
     // Keep the whole page; title similarity must not hide manual candidates.
     const items: SearchResult[] = [
@@ -383,11 +443,7 @@ export class AniListProvider extends BaseProvider {
     ].map((media) => ({
       providerId: this.id,
       providerSeriesId: String(media.id),
-      title:
-        media.title.romaji ||
-        media.title.english ||
-        media.title.native ||
-        "Unknown",
+      title: displayTitle(media.title),
       altTitles: [
         ...new Set(
           [
@@ -399,8 +455,8 @@ export class AniListProvider extends BaseProvider {
         ),
       ],
       type: media.format === "NOVEL" ? "NOVEL" : "MANGA",
-      year: media.startDate?.year,
-      coverUrl: media.coverImage?.extraLarge,
+      year: media.startDate?.year ?? undefined,
+      coverUrl: media.coverImage?.extraLarge ?? undefined,
       summary: media.description?.replace(/<[^>]*>/g, "").trim(),
     }));
     return { items, page, hasNextPage: works.pageInfo.hasNextPage };

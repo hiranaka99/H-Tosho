@@ -1,5 +1,17 @@
-import type { DoujinSource } from "./doujin.js";
-import { isOneOf } from "./guards.js";
+import { isDoujinSource, type DoujinSource } from "./doujin.js";
+import {
+  arrayOf,
+  isBoolean,
+  isNumber,
+  isOneOf,
+  isString,
+  isStringArray,
+  literal,
+  nullable,
+  objectOf,
+  optional,
+  type Guard,
+} from "./guards.js";
 export const NOTIFICATION_MODES = ["in-app", "immediate"] as const;
 export type NotificationMode = (typeof NOTIFICATION_MODES)[number];
 
@@ -160,3 +172,91 @@ export interface SuggestedFollow {
   titles: string[];
   lastDownloadedAt: string | null;
 }
+
+const isWatchedSearchResultItem: Guard<WatchedSearchResultItem> = objectOf({
+  galleryId: isString,
+  title: isString,
+  url: optional(isString),
+  coverUrl: optional(isString),
+  pageCount: optional(isNumber),
+});
+
+export const isWatchedSearch: Guard<WatchedSearch> = objectOf({
+  id: isNumber,
+  source: isDoujinSource,
+  query: isString,
+  displayName: nullable(isString),
+  folderId: nullable(isNumber),
+  pausedAt: nullable(isString),
+  intervalMinutes: nullable(literal(...FOLLOWING_INTERVAL_MINUTES)),
+  notificationMode: literal(...NOTIFICATION_MODES),
+  effectiveIntervalMinutes: isNumber,
+  nextCheckAt: nullable(isString),
+  revision: isNumber,
+  coverageLimit: isNumber,
+  lastCheckedAt: nullable(isString),
+  lastResultCount: nullable(isNumber),
+  seenCount: isNumber,
+  lastNewCount: nullable(isNumber),
+  lastFindsAt: nullable(isString),
+  lastAttemptedAt: nullable(isString),
+  lastFailedAt: nullable(isString),
+  lastError: nullable(isString),
+  needsAccount: isBoolean,
+  lastResults: arrayOf(isWatchedSearchResultItem),
+});
+
+export const isWatchedSearchFolder: Guard<WatchedSearchFolder> = objectOf({
+  id: isNumber,
+  name: isString,
+  position: isNumber,
+  revision: isNumber,
+  createdAt: isString,
+  updatedAt: isString,
+});
+
+export const isWatchedNewGallery: Guard<WatchedNewGallery> = objectOf({
+  source: isDoujinSource,
+  galleryId: isString,
+  title: isString,
+  url: optional(isString),
+  coverUrl: optional(isString),
+  pageCount: optional(isNumber),
+  query: isString,
+  watchLabel: isString,
+  watchRemoved: isBoolean,
+  foundAt: isString,
+  searchId: isNumber,
+  artists: isStringArray,
+  language: optional(isString),
+  reviewedAt: nullable(isString),
+  betterEditionOf: optional(objectOf({ title: isString })),
+});
+
+export const isWatchedGalleryFeed: Guard<WatchedGalleryFeed> = objectOf({
+  items: arrayOf(isWatchedNewGallery),
+  total: isNumber,
+  inboxCount: isNumber,
+  historyCount: isNumber,
+  betterEditionCount: isNumber,
+  watches: arrayOf(
+    objectOf({
+      id: isNumber,
+      query: isString,
+      source: isDoujinSource,
+      watchLabel: isString,
+      folderId: nullable(isNumber),
+      removed: isBoolean,
+    })
+  ),
+});
+
+export const isSuggestedFollow: Guard<SuggestedFollow> = objectOf({
+  artist: isString,
+  source: isDoujinSource,
+  query: isString,
+  downloads: isNumber,
+  liked: isNumber,
+  titles: isStringArray,
+  lastDownloadedAt: nullable(isString),
+});
