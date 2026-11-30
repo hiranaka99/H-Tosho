@@ -26,7 +26,7 @@ import {
   type KavitaMergeSession,
   type MergeSettingsPort,
 } from "./types.js";
-import { isPositiveId } from "../contracts/guards.js";
+import { isPositiveId, isRecord } from "../contracts/guards.js";
 
 /** Resolve existing ancestors too: a not-yet-created child can still escape through a symlink. */
 export function canonicalMergePath(file: string): string {
@@ -44,9 +44,9 @@ export function canonicalMergePath(file: string): string {
 export function parseMergeProtectionRequest(
   value: unknown
 ): MergeProtectionRequest {
-  if (!value || typeof value !== "object" || Array.isArray(value))
+  if (!isRecord(value))
     throw new ProtectedMergeError("Invalid merge protection request", 400);
-  const body = value as Record<string, unknown>;
+  const body = value;
   if (
     Object.keys(body).some(
       (key) =>
@@ -233,17 +233,16 @@ export async function resolveMergeAuthority(
     );
   }
   const seriesDirectory = (series: (typeof all)[number]): string | null => {
-    if (!series.folderPath) return null;
-    const absolute = map(series.folderPath);
+    const { folderPath } = series;
+    if (!folderPath) return null;
+    const absolute = map(folderPath);
     if (absolute) return absolute;
-    if (path.isAbsolute(series.folderPath)) return null;
+    if (path.isAbsolute(folderPath)) return null;
     const library = libraries.find((lib) => lib.id === series.libraryId);
     const candidates = (library?.paths ?? (library?.path ? [library.path] : []))
       .map((root) => {
         const local = map(root);
-        return local
-          ? path.resolve(local, ...series.folderPath!.split(/[\\/]/))
-          : null;
+        return local ? path.resolve(local, ...folderPath.split(/[\\/]/)) : null;
       })
       .filter(
         (candidate): candidate is string => !!candidate && allowed(candidate)
@@ -267,7 +266,8 @@ export async function resolveMergeAuthority(
   const xmlCache = new Map<string, string | null>();
   const cachedReadComicInfo = async (file: string): Promise<string | null> => {
     const resourceKey = cachedResource(file);
-    if (xmlCache.has(resourceKey)) return xmlCache.get(resourceKey)!;
+    const cached = xmlCache.get(resourceKey);
+    if (cached !== undefined) return cached;
     const xml = await readComicInfo(file);
     xmlCache.set(resourceKey, xml);
     return xml;
@@ -305,16 +305,17 @@ export async function resolveMergeAuthority(
     targetDir = mapped;
   }
   targetDir ??= previous?.targetDir;
+  const chosenDir = targetDir;
   if (
-    !targetDir ||
-    !allowed(targetDir) ||
-    roots.some((root) => archiveResource(root) === archiveResource(targetDir!))
+    !chosenDir ||
+    !allowed(chosenDir) ||
+    roots.some((root) => archiveResource(root) === archiveResource(chosenDir))
   ) {
     throw new ProtectedMergeError(
       "Target must be inside an allowed library or output folder, not the root itself"
     );
   }
-  targetDir = canonicalMergePath(targetDir);
+  targetDir = canonicalMergePath(chosenDir);
   if (
     previous &&
     archiveResource(previous.targetDir) !== archiveResource(targetDir)

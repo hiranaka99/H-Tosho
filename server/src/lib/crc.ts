@@ -31,8 +31,7 @@ function jsCrc32(buf: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-const native = zlib as unknown as { crc32?: (buf: Buffer) => number };
-
 export function crc32(buf: Buffer): number {
-  return typeof native.crc32 === "function" ? native.crc32(buf) : jsCrc32(buf);
+  // zlib.crc32 needs Node 22.2; the fallback covers older runtimes.
+  return typeof zlib.crc32 === "function" ? zlib.crc32(buf) : jsCrc32(buf);
 }

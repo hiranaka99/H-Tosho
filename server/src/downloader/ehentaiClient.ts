@@ -138,7 +138,9 @@ export function isPublicAddress(ip: string): boolean {
     if (!parts) return false;
     const n = ipv4ToNumber(parts);
     const inRange = (base: string, bits: number): boolean => {
-      const b = ipv4ToNumber(ipv4Parts(base)!);
+      const baseParts = ipv4Parts(base);
+      if (!baseParts) throw new Error(`Invalid IPv4 range base: ${base}`);
+      const b = ipv4ToNumber(baseParts);
       const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
       return (n & mask) === (b & mask);
     };
@@ -420,7 +422,8 @@ function pinnedGet(
               let writeError: Error | null = null;
               let written = 0;
               try {
-                fh = await fs.open(partPath, "w");
+                const file = await fs.open(partPath, "w");
+                fh = file;
                 let received = 0;
                 const totalHeader = res.headers["content-length"];
                 const parsedTotal = totalHeader ? Number(totalHeader) : NaN;
@@ -444,13 +447,18 @@ function pinnedGet(
                       : Buffer.concat(pending, pendingBytes);
                   pending = [];
                   pendingBytes = 0;
-                  await fh!.write(batch);
+                  await file.write(batch);
                 };
                 for await (const chunk of res) {
                   if (settled || options.signal?.aborted)
                     throw new RequestAbortedError();
                   armTimeout(); // bytes arrived — reset idle timeout for slow large images
-                  const buf = chunk as Buffer;
+                  const buf: unknown = chunk;
+                  if (!Buffer.isBuffer(buf))
+                    throw new EhentaiUpstreamError(
+                      "E-Hentai sent an unreadable response body.",
+                      "unavailable"
+                    );
                   received += buf.byteLength;
                   if (received > options.maxBytes) {
                     throw new EhentaiUpstreamError(

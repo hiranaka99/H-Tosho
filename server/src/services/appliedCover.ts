@@ -2,6 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { getKavitaConnection } from "./settings.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
+import { isRecord, readField } from "../contracts/guards.js";
 
 const APPLY_ORIGINS = new Set(["provider-apply", "automatic-sync"]);
 const APPLY_ACTIONS = new Set(["matched", "updated", "failed"]);
@@ -10,9 +11,7 @@ function parseObject(json: string | null): Record<string, unknown> | null {
   if (!json) return null;
   try {
     const value: unknown = JSON.parse(json);
-    return value && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null;
+    return isRecord(value) ? value : null;
   } catch {
     return null;
   }
@@ -93,9 +92,7 @@ export function appliedSeriesCovers(seriesId: number): AppliedCovers | null {
       const metadata = parseObject(match.metadataJson);
       const coverUrl = metadata?.coverUrl;
       const volumeCovers = Array.isArray(metadata?.volumeCovers)
-        ? metadata.volumeCovers.map(
-            (cover: unknown) => (cover as { url?: unknown } | null)?.url
-          )
+        ? metadata.volumeCovers.map((cover: unknown) => readField(cover, "url"))
         : null;
       return typeof coverUrl === "string" && coverUrl
         ? { coverUrl, volumeCoverUrls: urls(volumeCovers) }

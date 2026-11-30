@@ -11,6 +11,7 @@ import {
 } from "../contracts/artists.js";
 import type { SearchResult } from "./types.js";
 import { deleteOldest } from "../lib/collections.js";
+import { readField } from "../contracts/guards.js";
 
 const origin = "https://myanimelist.net";
 /** Gap between MAL page requests. Tests shorten it so they do not sleep for real. */
@@ -19,27 +20,43 @@ const CACHE_TTL_MS = 5 * 60_000;
 /**
  * Fetched pages, with each parser's result memoized next to the HTML: page
  * flips and profile/works lookups of one artist re-use the parse instead of
- * re-scanning ~200 KB of markup. Parsed values are keyed by parser kind, so
+ * re-scanning ~200 KB of markup. Each parser kind keeps its own results, so
  * one page parsed two ways never confuses the result types.
  */
-const cache = new Map<
-  string,
-  { expires: number; html: string; parsed: Map<string, unknown> }
->();
+interface CachedPage {
+  expires: number;
+  html: string;
+}
+const cache = new Map<string, CachedPage>();
+
+/** One way of parsing a page, with its results memoized per cached page. */
+class PageKind<T> {
+  private readonly parsed = new WeakMap<CachedPage, { value: T }>();
+  read(page: CachedPage): { value: T } | undefined {
+    return this.parsed.get(page);
+  }
+  remember(page: CachedPage, value: T): void {
+    this.parsed.set(page, { value });
+  }
+}
+const artistPage = new PageKind<ProviderArtist>();
+const worksPage = new PageKind<SearchResult[]>();
+const searchPage = new PageKind<ArtistSearchPage>();
 let tail: Promise<unknown> = Promise.resolve();
 let nextAt = 0;
 
 /** A fresh cache hit for `path`, parsed (and memoized) as `kind`; undefined on a miss. */
 function fromCache<T>(
   path: string,
-  kind: string,
+  kind: PageKind<T>,
   parse: (html: string) => T
 ): { value: T } | undefined {
   const hit = cache.get(path);
   if (!hit || hit.expires <= Date.now()) return undefined;
-  if (hit.parsed.has(kind)) return { value: hit.parsed.get(kind) as T };
+  const memoized = kind.read(hit);
+  if (memoized) return memoized;
   const value = parse(hit.html); // a parse failure is not memoized
-  hit.parsed.set(kind, value);
+  kind.remember(hit, value);
   return { value };
 }
 
@@ -58,7 +75,7 @@ async function fetchPage(
 /** Read public MAL pages only; never send API credentials or fetch user URLs. */
 async function get<T>(
   path: string,
-  kind: string,
+  kind: PageKind<T>,
   parse: (html: string) => T
 ): Promise<T> {
   // Cache hits never wait behind the rate-limit queue (or a 429 cooldown).
@@ -78,7 +95,7 @@ async function get<T>(
         response = await fetchPage(origin + path);
       } catch (error) {
         if (attempt < 2) continue;
-        const cause = (error as { cause?: { code?: string } })?.cause?.code;
+        const cause = readField(readField(error, "cause"), "code");
         const code =
           typeof cause === "string" && /^[A-Z_\d]+$/.test(cause)
             ? ` (${cause})`
@@ -108,11 +125,9 @@ async function get<T>(
         );
       const data = parse(response.body);
       if (cache.size >= 128) deleteOldest(cache);
-      cache.set(path, {
-        expires: Date.now() + CACHE_TTL_MS,
-        html: response.body,
-        parsed: new Map([[kind, data]]),
-      });
+      const page = { expires: Date.now() + CACHE_TTL_MS, html: response.body };
+      cache.set(path, page);
+      kind.remember(page, data);
       return data;
     }
   });
@@ -153,6 +168,12 @@ function metaContent(html: string, property: string): string {
     (tag) => attribute(tag[0], "property") === property
   );
   return meta ? attribute(meta[0], "content") : "";
+}
+
+/** The first four-digit year from 1900 to 2099 in a work's info line. */
+function yearOf(info: string): number | undefined {
+  const match = /\b(?:19|20)\d{2}\b/.exec(info);
+  return match ? Number(match[0]) : undefined;
 }
 
 export function parseMalArtistSearch(
@@ -254,9 +275,7 @@ export function parseMalArtistWorks(html: string): SearchResult[] {
         : /doujinshi/i.test(info)
           ? "COMIC"
           : "MANGA",
-      year: info.match(/\b(?:19|20)\d{2}\b/)
-        ? Number(info.match(/\b(?:19|20)\d{2}\b/)![0])
-        : undefined,
+      year: yearOf(info),
       coverUrl,
     });
   }
@@ -270,18 +289,18 @@ export function searchMalArtists(
 ): Promise<ArtistSearchPage> {
   return get(
     `/people.php?${new URLSearchParams({ q: query, show: String((page - 1) * 50) }).toString()}`,
-    `search:${page}`,
+    searchPage,
     (html) => parseMalArtistSearch(html, page)
   );
 }
 export function getMalArtist(id: string): Promise<ProviderArtist> {
-  return get(`/people/${id}`, "artist", (html) => parseMalArtist(html, id));
+  return get(`/people/${id}`, artistPage, (html) => parseMalArtist(html, id));
 }
 export async function getMalArtistWorks(
   id: string,
   page = 1
 ): Promise<ArtistWorksPage> {
-  const items = await get(`/people/${id}`, "works", parseMalArtistWorks),
+  const items = await get(`/people/${id}`, worksPage, parseMalArtistWorks),
     offset = (page - 1) * 25;
   return {
     items: items.slice(offset, offset + 25),

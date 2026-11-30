@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
+import { isRecord } from "../contracts/guards.js";
 
 export interface RecommendationFeedback {
   liked: DoujinSearchResult[];
@@ -43,8 +44,8 @@ function cloneFeedback(value: RecommendationFeedback): RecommendationFeedback {
 }
 
 const isLiked = (item: unknown): item is DoujinSearchResult => {
-  if (!item || typeof item !== "object") return false;
-  const r = item as Record<string, unknown>;
+  if (!isRecord(item)) return false;
+  const r = item;
   return (
     isDoujinSource(r.source) &&
     typeof r.galleryId === "string" &&
@@ -67,10 +68,7 @@ export function getRecommendationFeedback(): RecommendationFeedback {
     if (feedbackCache && feedbackCache.raw === raw)
       return cloneFeedback(feedbackCache.value);
     const parsedJson: unknown = JSON.parse(raw ?? "{}");
-    const stored =
-      parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)
-        ? (parsedJson as Record<string, unknown>)
-        : {};
+    const stored = isRecord(parsedJson) ? parsedJson : {};
     const parsed: RecommendationFeedback = {
       liked: Array.isArray(stored.liked)
         ? (stored.liked as unknown[]).filter(isLiked)

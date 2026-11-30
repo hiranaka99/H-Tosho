@@ -232,12 +232,12 @@ export async function observeCover(
     afterSeries.id !== series.id ||
     afterSeries.libraryId !== series.libraryId ||
     afterSeries.folderPath !== series.folderPath ||
-    (afterVolume
+    (volume && afterVolume
       ? afterVolume.coverImage !== token ||
         afterVolume.coverImageLocked !== rawLock ||
-        afterVolume.createdUtc !== volume!.createdUtc ||
+        afterVolume.createdUtc !== volume.createdUtc ||
         afterVolume.seriesId !== seriesId ||
-        volumeMembership(afterVolume) !== evidence.volume!.membership
+        volumeMembership(afterVolume) !== evidence.volume?.membership
       : afterSeries.coverImage !== token ||
         afterSeries.coverImageLocked !== rawLock)
   )
@@ -273,26 +273,29 @@ export function sameCoverObservation(
 }
 
 function coverBudgetUsage(db: ReturnType<typeof getDb>): number {
-  const used = db
-    .select({
-      bytes: sql<number>`coalesce(sum(${schema.metadataAssets.byteSize}), 0)`,
-    })
-    .from(schema.metadataAssets)
-    .get()!.bytes;
-  const seriesReserved = db
-    .select({
-      bytes: sql<number>`coalesce(sum(${schema.metadataSeriesCovers.reservedBytes}), 0)`,
-    })
-    .from(schema.metadataSeriesCovers)
-    .where(sql`${schema.metadataSeriesCovers.reservedBytes} > 0`)
-    .get()!.bytes;
-  const volumeReserved = db
-    .select({
-      bytes: sql<number>`coalesce(sum(${schema.metadataVolumeCovers.reservedBytes}), 0)`,
-    })
-    .from(schema.metadataVolumeCovers)
-    .where(sql`${schema.metadataVolumeCovers.reservedBytes} > 0`)
-    .get()!.bytes;
+  const used =
+    db
+      .select({
+        bytes: sql<number>`coalesce(sum(${schema.metadataAssets.byteSize}), 0)`,
+      })
+      .from(schema.metadataAssets)
+      .get()?.bytes ?? 0;
+  const seriesReserved =
+    db
+      .select({
+        bytes: sql<number>`coalesce(sum(${schema.metadataSeriesCovers.reservedBytes}), 0)`,
+      })
+      .from(schema.metadataSeriesCovers)
+      .where(sql`${schema.metadataSeriesCovers.reservedBytes} > 0`)
+      .get()?.bytes ?? 0;
+  const volumeReserved =
+    db
+      .select({
+        bytes: sql<number>`coalesce(sum(${schema.metadataVolumeCovers.reservedBytes}), 0)`,
+      })
+      .from(schema.metadataVolumeCovers)
+      .where(sql`${schema.metadataVolumeCovers.reservedBytes} > 0`)
+      .get()?.bytes ?? 0;
   return used + seriesReserved + volumeReserved;
 }
 

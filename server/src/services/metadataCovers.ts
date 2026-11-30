@@ -286,7 +286,9 @@ export function coverJournal(
         }
         try {
           const intent = requested.get(targetKey),
-            checkpoint = getCoverCheckpoint(operationId, previous.target)!;
+            checkpoint = getCoverCheckpoint(operationId, previous.target);
+          if (!checkpoint)
+            throw new Error("The cover checkpoint for this target is missing");
           const problems: string[] = [];
           if (
             JSON.stringify(value.evidence.volume) !==

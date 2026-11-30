@@ -1,4 +1,5 @@
 import { classifyJobError, type JobErrorCode } from "./errors.js";
+import { isRecord } from "../contracts/guards.js";
 export interface JobRecovery {
   explanation: string;
   actions: { label: string; href: string }[];
@@ -60,10 +61,7 @@ export function jobRecovery(job: {
   }
   if (code === "conflicting-title") {
     const actions = [{ label: "Inspect series", href: target }];
-    const fields =
-      job.payload.fields && typeof job.payload.fields === "object"
-        ? (job.payload.fields as Record<string, unknown>)
-        : {};
+    const fields = isRecord(job.payload.fields) ? job.payload.fields : {};
     const title =
       typeof job.payload.selectedTitle === "string"
         ? job.payload.selectedTitle

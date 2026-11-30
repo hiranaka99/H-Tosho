@@ -1,6 +1,7 @@
 import { getNotificationSettings } from "../services/settings.js";
 import { getProvider } from "../providers/registry.js";
 import { sleep } from "../lib/http.js";
+import { readField } from "../contracts/guards.js";
 
 export interface EmbedField {
   name: string;
@@ -201,15 +202,14 @@ async function postDiscord(
     );
   }
   if (!acknowledged) return null;
-  const receipt = (await res.json().catch(() => null)) as {
-    id?: unknown;
-  } | null;
-  if (!receipt || typeof receipt.id !== "string" || !receipt.id)
+  const receipt: unknown = await res.json().catch(() => null);
+  const id = readField(receipt, "id");
+  if (typeof id !== "string" || !id)
     throw new NotificationFailure(
       "Discord returned no message receipt; delivery is uncertain.",
       "unknown"
     );
-  return receipt.id;
+  return id;
 }
 
 async function sendDiscord(

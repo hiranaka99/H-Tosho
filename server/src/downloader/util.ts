@@ -45,8 +45,11 @@ export function fitFilename(stem: string, ending: string): string {
 }
 
 /** Path separators and illegal characters removed, with no length limit. */
-function stripIllegalFilenameChars(name: string, fallback: string): string {
-  let out = String(name ?? "")
+function stripIllegalFilenameChars(
+  name: string | null | undefined,
+  fallback: string
+): string {
+  let out = (name ?? "")
     .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, " ")
     .replace(/\s+/g, " ")
     .replace(/^[.\s]+|[.\s]+$/g, "")
@@ -273,8 +276,8 @@ export function extractJsonObject(text: string): unknown {
 }
 
 /** Decode the most common HTML entities present in scraped titles/tags. */
-export function decodeHtmlEntities(s: string): string {
-  return String(s ?? "").replace(
+export function decodeHtmlEntities(s: string | null | undefined): string {
+  return (s ?? "").replace(
     /&(#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g,
     (match, entity: string) => {
       if (entity[0] === "#") {
@@ -306,8 +309,8 @@ export function decodeHtmlEntities(s: string): string {
 }
 
 /** Remove HTML tags from a fragment. */
-export function stripTags(s: string): string {
-  return decodeHtmlEntities(String(s ?? "").replace(/<[^>]*>/g, " "))
+export function stripTags(s: string | null | undefined): string {
+  return decodeHtmlEntities((s ?? "").replace(/<[^>]*>/g, " "))
     .replace(/\s+/g, " ")
     .trim();
 }

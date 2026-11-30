@@ -52,6 +52,7 @@ import { descriptorIdentity } from "./types.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import { decodeHtmlEntities } from "./util.js";
 import type { EhentaiGdataEntry } from "./ehentaiGdata.js";
+import { hasFields, isRecord, readField } from "../contracts/guards.js";
 
 const LIST_PAGE_LIMIT = 50; // the site's max per-list-page rendering
 // f_cats excludes categories: enable only Doujinshi (2), Manga (4), Artist CG (8).
@@ -613,7 +614,7 @@ async function buildSearchResults(
       language: hydrated?.language ?? g.language ?? undefined,
       tags,
       artists,
-      tagNamespaces: tags.length ? hydrated!.tagNamespaces : undefined,
+      tagNamespaces: tags.length ? hydrated?.tagNamespaces : undefined,
       pageCount: hydrated?.pageCount ?? g.pageCount ?? undefined,
       url: ehentaiGalleryUrl(site, g.gid, g.token),
       uploadedAt: hydrated?.uploadedAt ?? g.uploadedAt ?? undefined,
@@ -702,6 +703,18 @@ interface CursorState {
   buffer: EhentaiListGallery[];
 }
 
+function isListGallery(value: unknown): value is EhentaiListGallery {
+  return hasFields(value, {
+    gid: "string",
+    token: "string",
+    title: "string",
+    coverUrl: "string | null",
+    language: "string | null",
+    pageCount: "number | null",
+    uploadedAt: "string | null",
+  });
+}
+
 function encodeCursor(state: CursorState): SearchCursor {
   return Buffer.from(JSON.stringify(state), "utf8").toString("base64url");
 }
@@ -723,20 +736,35 @@ function decodeCursor(
     };
   if (typeof cursor !== "string" || cursor.length > 16384) return null;
   try {
-    const state = JSON.parse(
+    // The cursor comes back from the client, so every field is checked.
+    const state: unknown = JSON.parse(
       Buffer.from(cursor, "base64url").toString("utf8")
-    ) as CursorState;
+    );
     if (
-      state?.v !== 1 ||
-      typeof state.fp !== "string" ||
+      !hasFields(state, {
+        v: "number",
+        fp: "string",
+        acctRev: "number",
+        nextUrl: "string | null",
+      }) ||
+      state.v !== 1 ||
       state.fp !== expected.fingerprint
     )
       return null;
-    if (state.site !== site || state.acctRev !== acctRev) return null; // account/site cutover invalidates the sequence
+    const stateSite = readField(state, "site");
+    if (stateSite !== site || state.acctRev !== acctRev) return null; // account/site cutover invalidates the sequence
     if (state.nextUrl !== null && !state.nextUrl.startsWith("https://"))
       return null;
-    if (!Array.isArray(state.buffer)) return null;
-    return state;
+    const buffer = readField(state, "buffer");
+    if (!Array.isArray(buffer) || !buffer.every(isListGallery)) return null;
+    return {
+      v: 1,
+      fp: state.fp,
+      site,
+      acctRev: state.acctRev,
+      nextUrl: state.nextUrl,
+      buffer,
+    };
   } catch {
     return null;
   }
@@ -1002,8 +1030,11 @@ function viewerReference(
 ): { url: string; gid: string; page: number; token: string } | null {
   try {
     const url = new URL(raw, baseUrl);
-    if (!isEhentaiViewerUrl(url)) return null;
-    const [, token, gid, page] = VIEWER_PATH_RE.exec(url.pathname)!;
+    const parts = isEhentaiViewerUrl(url)
+      ? VIEWER_PATH_RE.exec(url.pathname)
+      : null;
+    if (!parts) return null;
+    const [, token, gid, page] = parts;
     return { url: url.toString(), gid, page: Number(page), token };
   } catch {
     return null;
@@ -1212,8 +1243,8 @@ export const ehentaiProvider: DoujinProvider = {
       return [];
     const out: DoujinSuggestion[] = [];
     for (const rawTag of Object.values(data.tags)) {
-      if (!rawTag || typeof rawTag !== "object") continue;
-      const tag = rawTag as Record<string, unknown>;
+      if (!isRecord(rawTag)) continue;
+      const tag = rawTag;
       if (
         typeof tag.ns !== "string" ||
         typeof tag.tn !== "string" ||
@@ -1405,8 +1436,9 @@ export const ehentaiProvider: DoujinProvider = {
           "parse"
         );
       for (const raw of page.pageRefs) {
-        const ref = viewerReference(raw, url)!;
+        const ref = viewerReference(raw, url);
         if (
+          !ref ||
           ref.gid !== identity.gid ||
           new URL(ref.url).hostname !== ehentaiHost(site) ||
           ref.page !== refs.length + 1
@@ -1649,13 +1681,17 @@ export async function ehentaiPreviewBytes(
   viewerUrl: string
 ): Promise<{ buf: Buffer; type: string }> {
   const url = new URL(viewerUrl);
-  if (url.protocol !== "https:" || !isEhentaiViewerUrl(url)) {
+  const parts =
+    url.protocol === "https:" && isEhentaiViewerUrl(url)
+      ? VIEWER_PATH_RE.exec(url.pathname)
+      : null;
+  if (!parts) {
     throw new EhentaiUpstreamError(
       "Not a valid E-Hentai viewer reference.",
       "parse"
     );
   }
-  const [, token, gid] = VIEWER_PATH_RE.exec(url.pathname)!;
+  const [, token, gid] = parts;
   const { session } = currentSession();
   const site: EhentaiSite =
     url.hostname === "exhentai.org" ? "exhentai" : "e-hentai";

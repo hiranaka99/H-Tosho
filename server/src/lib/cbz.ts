@@ -1135,12 +1135,15 @@ export async function readCoverImage(
     }
     const image = [...names]
       .toSorted(comparePageNames)
-      .find((n) => imageMime(n) !== null);
-    if (!image) return null;
+      .map((name) => ({ name, mime: imageMime(name) }))
+      .find((page) => page.mime !== null);
+    if (!image?.mime) return null;
     try {
-      const data = await fs.promises.readFile(path.join(outputPath, image));
+      const data = await fs.promises.readFile(
+        path.join(outputPath, image.name)
+      );
       if (data.length === 0 || data.length > COVER_MAX_BYTES) return null;
-      return { data, mime: imageMime(image)! };
+      return { data, mime: image.mime };
     } catch {
       return null;
     }
@@ -1155,16 +1158,17 @@ export async function readCoverImage(
   try {
     const entries = await readZipEntriesFromDisk(fh, st.size);
     const imageEntries = entries
-      .filter(
-        (e) =>
-          imageMime(e.name) !== null &&
+      .flatMap((e) => {
+        const mime = imageMime(e.name);
+        return mime !== null &&
           (e.method === 0 || e.method === 8) &&
           e.uncompressedSize > 0 &&
           e.uncompressedSize <= COVER_MAX_BYTES
-      )
-      .toSorted((a, b) => comparePageNames(a.name, b.name));
-    for (const e of imageEntries) {
-      const mime = imageMime(e.name)!;
+          ? [{ e, mime }]
+          : [];
+      })
+      .toSorted((a, b) => comparePageNames(a.e.name, b.e.name));
+    for (const { e, mime } of imageEntries) {
       let data: Buffer;
       try {
         const start = await payloadStartFromDisk(fh, e);

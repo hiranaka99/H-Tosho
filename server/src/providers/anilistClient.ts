@@ -1,4 +1,5 @@
 import { fetchJson, sleep, type HttpResponse } from "../lib/http.js";
+import { readField } from "../contracts/guards.js";
 
 export const ANILIST_API_URL = "https://graphql.anilist.co";
 /**
@@ -133,19 +134,18 @@ export class AniListClient {
       if (Number.isFinite(limit) && limit > 0)
         this.limitIntervalMs = Math.ceil(60_000 / limit) + 100;
       this.nextAt = Math.max(this.nextAt, startedAt + this.intervalMs());
-      const errors = (
-        response.data as {
-          errors?: { status?: number; message?: string }[];
-        } | null
-      )?.errors;
+      const errors = readField(response.data, "errors");
       const limited =
         response.status === 429 ||
         (Array.isArray(errors) &&
-          errors.some(
-            (error) =>
-              error.status === 429 ||
-              /too many requests/i.test(error.message ?? "")
-          ));
+          (errors as unknown[]).some((error) => {
+            const message = readField(error, "message");
+            return (
+              readField(error, "status") === 429 ||
+              (typeof message === "string" &&
+                /too many requests/i.test(message))
+            );
+          }));
       if (
         limited ||
         response.headers?.get("x-ratelimit-remaining")?.trim() === "0"

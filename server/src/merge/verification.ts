@@ -330,12 +330,12 @@ export async function rescanAndVerifyMerge(
           /* chapter list unavailable — treat as not yet indexed */
         }
       }
-      if (missing !== null && missing.length === 0) {
+      if (after && missing !== null && missing.length === 0) {
         log(
           "success",
           `Kavita has indexed all ${movedFiles.length} moved file(s) into the merged series`
         );
-        return { id: after!.id, libraryId: library.id, name: after!.name };
+        return { id: after.id, libraryId: library.id, name: after.name };
       }
       log(
         "info",

@@ -19,6 +19,7 @@ import {
   type RunContext,
   type LiveFields,
 } from "./runtime.js";
+import { isRecord } from "../contracts/guards.js";
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 H-Tosho/1.0";
 export async function downloadPages(
@@ -54,11 +55,9 @@ export async function downloadPages(
       const parsed: unknown = JSON.parse(
         await fs.promises.readFile(namesPath, "utf8")
       );
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      if (isRecord(parsed)) {
         const names: Record<string, string> = {};
-        for (const [key, value] of Object.entries(
-          parsed as Record<string, unknown>
-        )) {
+        for (const [key, value] of Object.entries(parsed)) {
           if (typeof value === "string" && value.length > 0) names[key] = value;
         }
         return names;

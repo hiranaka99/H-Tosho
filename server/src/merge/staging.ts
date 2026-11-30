@@ -40,9 +40,15 @@ export async function stageMergeDownloads(
     if (signal?.aborted || deps.jobs.isCancelRequested(job.id))
       throw new JobCancelled();
   };
+  /** The task's CBZ output when it exists on disk. */
+  const archivePath = (task: ReturnType<typeof queue.get>): string | null => {
+    const output = task?.outputPath;
+    return output?.toLowerCase().endsWith(".cbz") && fs.existsSync(output)
+      ? output
+      : null;
+  };
   const archiveExists = (task: ReturnType<typeof queue.get>) =>
-    !!task?.outputPath?.toLowerCase().endsWith(".cbz") &&
-    fs.existsSync(task.outputPath);
+    archivePath(task) !== null;
   const remember = (key: string, id: number) => {
     job.payload.mergeDownloadIds = {
       ...job.payload.mergeDownloadIds,
@@ -218,7 +224,8 @@ export async function stageMergeDownloads(
           );
         }
         if (task.status !== "completed" || queue.isRunning(task.id)) continue;
-        if (!archiveExists(task)) {
+        const output = archivePath(task);
+        if (!output) {
           if (task.outputFormat === "folder") {
             entry.id = queue.enqueueForMerge({
               source: entry.plan.source,
@@ -242,7 +249,7 @@ export async function stageMergeDownloads(
             `Downloaded archive not found for ${entry.plan.title}. Check Downloads before retrying the merge.`
           );
         }
-        completedOutputs.set(entry.id, task.outputPath!);
+        completedOutputs.set(entry.id, output);
         complete += 1;
       }
       if (complete !== lastComplete) {
@@ -277,8 +284,11 @@ export async function stageMergeDownloads(
       });
     }
     checkCancelled();
-    const outputFor = (id: number) =>
-      completedOutputs.get(id) ?? queue.get(id)!.outputPath!;
+    const outputFor = (id: number): string => {
+      const output = completedOutputs.get(id) ?? queue.get(id)?.outputPath;
+      if (!output) throw new Error(`Download #${id} has no archive to merge`);
+      return output;
+    };
     const files = tracked.map((entry) => outputFor(entry.id));
     const chapters = Object.fromEntries(
       tracked

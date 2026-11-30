@@ -31,11 +31,11 @@ function parseCandidateMatch(value: unknown): CandidateMatch | null {
       providerId: "string",
       providerSeriesId: "string",
       title: "string",
-      type: "string",
-      score: "number",
     })
   )
     return null;
+  const type = readField(value, "type");
+  const score = readField(value, "score");
   const year = readField(value, "year");
   const coverUrl = readField(value, "coverUrl");
   const summary = readField(value, "summary");
@@ -43,15 +43,15 @@ function parseCandidateMatch(value: unknown): CandidateMatch | null {
     providerId: value.providerId,
     providerSeriesId: value.providerSeriesId,
     title: value.title,
-    type: value.type,
-    score: value.score,
+    type: typeof type === "string" ? type : "",
+    score: typeof score === "number" ? score : 0,
     ...(typeof year === "number" ? { year } : {}),
     ...(typeof coverUrl === "string" ? { coverUrl } : {}),
     ...(typeof summary === "string" ? { summary } : {}),
   };
 }
 
-/** Stored match candidates, without any entry that is not a candidate. */
+/** Stored match candidates, without any entry that lacks a provider identity and title. */
 export function parseCandidateMatches(json: string): CandidateMatch[] {
   const value = parseJson(json);
   if (!Array.isArray(value)) return [];
@@ -267,7 +267,10 @@ export async function fetchProviderMetadata(
  * Use the provider's batch metadata fetcher unless single-item `getSeriesMetadata`
  * was monkey-patched directly on the instance (e.g. test mocks) without its batch peer.
  */
-export function canBatchProviderMetadata(provider: MetadataProvider): boolean {
+export function canBatchProviderMetadata(
+  provider: MetadataProvider
+): provider is MetadataProvider &
+  Required<Pick<MetadataProvider, "getSeriesMetadataBatch">> {
   return (
     typeof provider.getSeriesMetadataBatch === "function" &&
     (Object.prototype.hasOwnProperty.call(provider, "getSeriesMetadataBatch") ||
@@ -286,5 +289,5 @@ export async function fetchProviderMetadataBatch(
   if (!provider) throw new Error(`Unknown provider: ${providerId}`);
   provider.setCredentials(credentials[providerId] ?? {});
   if (!canBatchProviderMetadata(provider)) return null;
-  return provider.getSeriesMetadataBatch!(providerSeriesIds, signal, opts);
+  return provider.getSeriesMetadataBatch(providerSeriesIds, signal, opts);
 }

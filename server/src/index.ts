@@ -250,9 +250,7 @@ function main(): void {
       // forced exit below.
       closeDownloadEventStreams();
       server.close(exit);
-      (
-        server as { closeIdleConnections?: () => void }
-      ).closeIdleConnections?.();
+      if ("closeIdleConnections" in server) server.closeIdleConnections();
     });
     setTimeout(exit, 2500).unref();
   };

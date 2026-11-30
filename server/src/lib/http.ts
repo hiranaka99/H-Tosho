@@ -312,13 +312,8 @@ export async function fetchToFileStreaming(
     const hasEncoding = Boolean(res.headers.get("content-encoding"));
     handlers.onAttemptStart?.();
 
-    interface StreamReader {
-      read(): Promise<{ done: boolean; value?: Uint8Array }>;
-      cancel?: () => Promise<unknown>;
-    }
-    const body = res.body as unknown as {
-      getReader?: () => StreamReader;
-    } | null;
+    // Test doubles and some fetch polyfills hand back a body without a reader.
+    const body = res.body;
     if (!body || typeof body.getReader !== "function") {
       const buf = Buffer.from(await res.arrayBuffer());
       signal.throwIfAborted();
@@ -354,10 +349,11 @@ export async function fetchToFileStreaming(
     };
     let written = 0;
     for (;;) {
-      const { done, value } = await reader.read();
+      const chunk = await reader.read();
       signal.throwIfAborted();
-      if (done) break;
-      if (value) {
+      if (chunk.done) break;
+      const value: unknown = chunk.value;
+      if (value instanceof Uint8Array) {
         armTimer(); // bytes arrived — reset the idle window
         pending.push(value);
         pendingBytes += value.byteLength;

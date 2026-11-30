@@ -1,3 +1,4 @@
+import { isRecord } from "../contracts/guards.js";
 /** JSON metadata returned by https://api.e-hentai.org/api.php (method=gdata).
  * See https://ehwiki.org/wiki/API. Per-gallery errors remain distinguishable
  * from an invalid response so search can fall back to list-page metadata. */
@@ -25,9 +26,8 @@ export function parseEhentaiGdata(body: string): EhentaiGdataEntry[] | null {
     return null;
   const entries: EhentaiGdataEntry[] = [];
   for (const rawItem of data.gmetadata as unknown[]) {
-    if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem))
-      return null;
-    const item = rawItem as Record<string, unknown>;
+    if (!isRecord(rawItem)) return null;
+    const item = rawItem;
     const fields = new Map<string, string>();
     for (const [key, value] of Object.entries(item)) {
       if (typeof value === "string" || typeof value === "number")

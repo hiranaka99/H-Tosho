@@ -7,19 +7,19 @@ import { isXmlCharCode } from "../lib/xmlChar.js";
  * angle brackets survive a round-trip.
  */
 
-function cdata(value: string): string {
+function cdata(value: string | null | undefined): string {
   // CDATA cannot contain the closing sequence `]]>`.
-  const safe = String(value ?? "").replace(/\]\]>/g, "]] >");
+  const safe = (value ?? "").replace(/\]\]>/g, "]] >");
   return `<![CDATA[${safe}]]>`;
 }
 
-function clean(values?: string[]): string {
+function clean(values?: (string | null | undefined)[]): string {
   if (!values?.length) return "";
   // de-duplicate while preserving order
   const seen = new Set<string>();
   const out: string[] = [];
   for (const v of values) {
-    const t = String(v ?? "").trim();
+    const t = (v ?? "").trim();
     if (!t) continue;
     const key = t.toLowerCase();
     if (seen.has(key)) continue;

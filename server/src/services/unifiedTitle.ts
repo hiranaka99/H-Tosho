@@ -93,7 +93,7 @@ export function censorshipEdition(
   titles: readonly string[],
   tags: readonly string[] = []
 ): CensorshipEdition {
-  const labels = new Set<string>();
+  const labels = new Set<"uncensored" | "censored">();
   for (const title of titles) {
     for (const match of title
       .normalize("NFKC")
@@ -107,9 +107,7 @@ export function censorshipEdition(
     const edition = tagCensorship(tag);
     if (edition) labels.add(edition);
   }
-  return labels.size > 1
-    ? "mixed"
-    : (([...labels][0] as CensorshipEdition | undefined) ?? "unmarked");
+  return labels.size > 1 ? "mixed" : ([...labels].at(0) ?? "unmarked");
 }
 
 /** Remove censorship release labels so two editions of one work share a title. */

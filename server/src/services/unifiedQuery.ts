@@ -12,6 +12,7 @@
  */
 
 import type { CommonSearchQuery } from "../contracts/doujin.js";
+import { isOneOf } from "../contracts/guards.js";
 
 export const SHARED_FILTERS = [
   "artist",
@@ -109,6 +110,8 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
   let quotedFilter = false;
   let buffer = "";
   let pendingExclusion = false;
+  /** The first filter (or language value) unified search cannot represent. */
+  const unsupported: { filter: string | null } = { filter: null };
 
   const pushBuffer = () => {
     const value = buffer;
@@ -120,8 +123,8 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
       const canonical =
         alias in FILTER_ALIASES_TO_CANONICAL
           ? FILTER_ALIASES_TO_CANONICAL[alias]
-          : SHARED_FILTERS.includes(alias as SharedFilter)
-            ? (alias as SharedFilter)
+          : isOneOf(SHARED_FILTERS, alias)
+            ? alias
             : null;
       if (canonical) {
         if (!canonicalFilterValue(canonical, field[2])) return;
@@ -132,7 +135,7 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
           value: field[2].trim(),
         });
       } else {
-        terms.push({ __unsupportedFilter: alias } as unknown as ParsedTerm);
+        unsupported.filter ??= alias;
       }
     } else {
       terms.push({
@@ -152,9 +155,7 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
     if (namespace === "language") {
       const name = value.trim().toLowerCase().replace(/\s+/g, "");
       if (!COMMON_LANGUAGE_NAMES.has(name)) {
-        terms.push({
-          __unsupportedFilter: "language",
-        } as unknown as ParsedTerm);
+        unsupported.filter ??= "language";
         return false;
       }
     }
@@ -202,21 +203,16 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
     };
   pushBuffer();
 
-  if (!terms.length) return { error: "Enter a search query." };
-
-  // Validate: sentinel terms mark unsupported filters/language values.
-  for (const term of terms) {
-    const alias = (term as { __unsupportedFilter?: string })
-      .__unsupportedFilter;
-    if (alias) {
-      return {
-        error:
-          alias === "language"
-            ? "That language is not a supported unified-search language. Try one like english, japanese, chinese, korean, or all."
-            : `Filter "${alias}" is not available in unified search. Choose a single source under Search in to use its own filters.`,
-      };
-    }
+  const unsupportedFilter = unsupported.filter;
+  if (unsupportedFilter) {
+    return {
+      error:
+        unsupportedFilter === "language"
+          ? "That language is not a supported unified-search language. Try one like english, japanese, chinese, korean, or all."
+          : `Filter "${unsupportedFilter}" is not available in unified search. Choose a single source under Search in to use its own filters.`,
+    };
   }
+  if (!terms.length) return { error: "Enter a search query." };
 
   const keywords = terms
     .filter((t) => t.kind === "keyword" && !t.excluded)
@@ -224,16 +220,17 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
   const phrases = terms
     .filter((t) => t.kind === "phrase" && !t.excluded)
     .map((t) => t.value);
-  const filters = terms
-    .filter((t) => t.kind === "filter" && !t.excluded)
-    .map((t) => ({ namespace: t.namespace!, value: t.value }));
+  const filters = terms.flatMap((t) =>
+    t.kind === "filter" && !t.excluded && t.namespace
+      ? [{ namespace: t.namespace, value: t.value }]
+      : []
+  );
   const exclusions = terms
     .filter((t) => t.excluded)
-    .map((t) =>
-      t.kind === "filter"
-        ? { namespace: t.namespace as string, value: t.value }
-        : { namespace: null as string | null, value: t.value }
-    );
+    .map((t): { namespace: string | null; value: string } => ({
+      namespace: t.kind === "filter" ? (t.namespace ?? null) : null,
+      value: t.value,
+    }));
 
   if (
     !keywords.length &&

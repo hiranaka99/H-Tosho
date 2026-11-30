@@ -114,6 +114,14 @@ export function parseApprovedCoverRestores(
   return value;
 }
 
+/** The cover a selection names; a volume selection always carries its id once parsed. */
+function selectedTarget(selection: CoverRestoreSelection): CoverTarget {
+  if (selection.kind === "series") return { kind: "series" };
+  if (selection.volumeId === undefined)
+    throw new Error("A volume cover selection has no volume id");
+  return { kind: "volume", volumeId: selection.volumeId };
+}
+
 function historicalIdentityMatches(
   row: CoverCheckpointRow,
   target: CoverTarget,
@@ -195,10 +203,7 @@ export async function prepareCoverRestores(
       : []
   );
   for (const selection of selections) {
-    const target: CoverTarget =
-      selection.kind === "volume"
-        ? { kind: "volume", volumeId: selection.volumeId! }
-        : { kind: "series" };
+    const target = selectedTarget(selection);
     const checkpoint =
       target.kind === "series"
         ? history?.series

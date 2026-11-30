@@ -161,7 +161,7 @@ describe("Wave 2 backend performance primitives", () => {
   test("AniListProvider.getSeriesMetadataBatch chunks requests and maps results by ID", async () => {
     const postPayloads: Record<string, unknown>[] = [];
     const provider = new AniListProvider({
-      post: async <T>(payload: {
+      post: async (payload: {
         query: string;
         variables: Record<string, unknown>;
       }) => {
@@ -188,7 +188,7 @@ describe("Wave 2 backend performance primitives", () => {
                 })),
               },
             },
-          } as T,
+          },
         };
       },
     } as never);
