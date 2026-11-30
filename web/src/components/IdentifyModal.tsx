@@ -1010,7 +1010,8 @@ export function IdentifyModal({
       },
       {
         label: PROTECT_LABELS.releaseDate,
-        current: k && k.releaseYear > 0 ? String(k.releaseYear) : "",
+        current:
+          k?.releaseYear && k.releaseYear > 0 ? String(k.releaseYear) : "",
         candidate: candidateYear(m, selected.year),
         field: "releaseDate",
       },
@@ -1067,7 +1068,10 @@ export function IdentifyModal({
       },
       {
         label: PROTECT_LABELS.status,
-        current: k ? (STATUS_LABELS[k.publicationStatus] ?? "") : "",
+        current:
+          k?.publicationStatus !== undefined
+            ? (STATUS_LABELS[k.publicationStatus] ?? "")
+            : "",
         candidate: candStatus != null ? (STATUS_LABELS[candStatus] ?? "") : "",
         field: "status",
       },

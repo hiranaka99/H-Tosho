@@ -1,11 +1,13 @@
 import { expect, test } from "@playwright/test";
+import type { WatchedSearch } from "../../../server/src/contracts/following";
+import { jobFixture } from "./fixtures";
 
 test("Watched keeps large saved lists cheap and follows checks promptly", async ({
   page,
 }, testInfo) => {
   test.setTimeout(60_000);
   const baseline = process.env.HTOSHO_WATCHED_BASELINE === "1";
-  const watches = Array.from({ length: 52 }, (_, index) => ({
+  const watches = Array.from({ length: 52 }, (_, index): WatchedSearch => ({
     id: index + 1000,
     source: "hitomi",
     query: `artist:performance_${index}`,
@@ -13,6 +15,7 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
     folderId: null,
     pausedAt: null,
     intervalMinutes: null,
+    notificationMode: "immediate",
     effectiveIntervalMinutes: 15,
     nextCheckAt: "2026-11-16T12:15:00Z",
     revision: 0,
@@ -25,6 +28,7 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
     lastAttemptedAt: null,
     lastFailedAt: null,
     lastError: null,
+    needsAccount: false,
     lastResults: Array.from({ length: 20 }, (_result, find) => ({
       galleryId: `sample-${index}-${find}`,
       title: `Saved find ${index}-${find}`,
@@ -44,7 +48,7 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
     activeRequests++;
     const completed = activeRequests >= 3;
     return route.fulfill({
-      json: {
+      json: jobFixture({
         id: 9000,
         type: "check-watched-searches",
         status: completed ? "completed" : "running",
@@ -54,7 +58,7 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
           ? { newGalleries: 3, failed: 0, processed: 52 }
           : null,
         finishedAt: completed ? new Date().toISOString() : null,
-      },
+      }),
     });
   });
   await page.route("**/api/watched-searches/check", (route) => {

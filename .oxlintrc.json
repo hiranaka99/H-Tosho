@@ -41,6 +41,7 @@
     "typescript/no-unnecessary-type-parameters": "error",
     "typescript/ban-ts-comment": "error",
     "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/no-unsafe-type-assertion": "error",
 
     "typescript/no-floating-promises": "error",
     "typescript/no-misused-promises": "error",

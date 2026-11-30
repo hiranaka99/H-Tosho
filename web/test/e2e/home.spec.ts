@@ -3,11 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { coverImage } from "../../../server/test/fixtures/coverImage";
 import type {
+  MetadataHistoryDetail,
+  MetadataHistoryEntry,
+} from "../../../server/src/contracts/metadataHistory";
+import type {
   CoverHistory,
   RecordedCover,
   CoverRestorePreview,
 } from "../../../server/src/contracts/metadataCovers";
 import type { RestorePreviewRequest } from "../../../server/src/contracts/metadataRestore";
+import { downloaderSettings, jobFixture, seriesDetail } from "./fixtures";
 
 // At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
 const taskPanel = (page: Page) =>
@@ -101,7 +106,7 @@ test.beforeEach(async ({ page }) => {
   );
   await page.route("**/api/settings/downloader", (route) =>
     route.fulfill({
-      json: { downloadDirectory: "C:/Downloads", format: "cbz" },
+      json: downloaderSettings(),
     })
   );
   await page.route("**/api/kavita/status", (route) =>
@@ -124,12 +129,13 @@ test.beforeEach(async ({ page }) => {
           },
         ],
         configured: true,
-        scan: {
+        scan: jobFixture({
           id: 1,
+          type: "scan-matchable",
           status: "completed",
           finishedAt: "2026-11-15T09:00:00Z",
           result: { processed: 32, matchable: 2, failed: 0 },
-        },
+        }),
       },
     })
   );
@@ -140,6 +146,7 @@ test.beforeEach(async ({ page }) => {
         total: 8,
         inboxCount: 8,
         historyCount: 12,
+        betterEditionCount: 0,
         watches: [],
       },
     })
@@ -286,6 +293,7 @@ test("Not a match persists the displayed candidate identity and can be undone; d
         total: reviewed ? 0 : 1,
         inboxCount: reviewed ? 0 : 1,
         historyCount: 1,
+        betterEditionCount: 0,
         watches: [],
       },
     })
@@ -343,11 +351,11 @@ test("review opens the discovered candidate directly, returns to provider matche
 }, testInfo) => {
   await page.route("**/api/series/11", (route) =>
     route.fulfill({
-      json: {
+      json: seriesDetail({
         series: { id: 11, libraryId: 7, name: "Summer anthology" },
         kavita: { summary: "Current summary" },
         match: null,
-      },
+      }),
     })
   );
   await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
@@ -454,11 +462,11 @@ test("Home match search shows a recoverable error after Back to matches and hand
   let failing = true;
   await page.route("**/api/series/11", (route) =>
     route.fulfill({
-      json: {
+      json: seriesDetail({
         series: { id: 11, libraryId: 7, name: match.name },
         kavita: { summary: "Current summary" },
         match: null,
-      },
+      }),
     })
   );
   await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
@@ -544,6 +552,7 @@ test("download discovery updates Home automatically and explains its review-only
     startedAt: "2026-11-15T09:00:00Z",
     finishedAt: done ? "2026-11-15T09:01:00Z" : null,
     errorMessage: null,
+    dismissedAt: null,
   });
   await page.route("**/api/home/matches", (route) =>
     route.fulfill({
@@ -600,18 +609,7 @@ test("download discovery updates Home automatically and explains its review-only
   await expect(dialog).toHaveCount(0);
   await page.route("**/api/settings/downloader", (route) =>
     route.fulfill({
-      json: {
-        downloadDirectory: "C:/Downloads",
-        format: "cbz",
-        maxConcurrentDownloads: 2,
-        maxImageConcurrency: 4,
-        requestDelayMs: 150,
-        autoSyncKavita: false,
-        nhentaiApiKey: "",
-        nhentaiBannedTags: [],
-        hitomiBannedTags: [],
-        libraryPathMappings: [],
-      },
+      json: downloaderSettings(),
     })
   );
   await navigate(page, "Settings");
@@ -647,11 +645,11 @@ test("field protection persists across candidate review and prevents selecting p
   });
   await page.route("**/api/series/11", (route) =>
     route.fulfill({
-      json: {
+      json: seriesDetail({
         series: { id: 11, libraryId: 7, name: match.name },
         kavita: { summary: "Current summary" },
         match: null,
-      },
+      }),
     })
   );
   await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
@@ -733,7 +731,8 @@ test("metadata history browses observed values, archive changes and older pages"
     changedFields: ["summary", "tags"],
     message: null,
     jobId: 71,
-  };
+    restoredFromOperationId: null,
+  } satisfies MetadataHistoryEntry;
   const before = {
     series: { id: 11, libraryId: 7, name: match.name },
     fields: {
@@ -752,11 +751,11 @@ test("metadata history browses observed values, archive changes and older pages"
   };
   await page.route("**/api/series/11", (route) =>
     route.fulfill({
-      json: {
+      json: seriesDetail({
         series: before.series,
         kavita: { summary: "Current summary" },
         match: null,
-      },
+      }),
     })
   );
   await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
@@ -801,6 +800,7 @@ test("metadata history browses observed values, archive changes and older pages"
           after,
           archives: [
             {
+              id: 1,
               target: "chapter.cbz",
               status: "observed",
               beforePresent: true,
@@ -814,13 +814,14 @@ test("metadata history browses observed values, archive changes and older pages"
               ],
             },
           ],
+          restoreAvailability: { before: [], after: [] },
           availability: {
             metadata: "captured",
             archives: "captured files only",
             covers: "not captured",
             restore: "not enabled",
           },
-        },
+        } satisfies MetadataHistoryDetail,
       })
   );
   await page
@@ -920,7 +921,7 @@ test("series-cover history shows retained images and locks, retries image loadin
     message: null,
     jobId: 71,
     restoredFromOperationId: null,
-  };
+  } satisfies Omit<MetadataHistoryEntry, "id">;
   const entries = [
     { ...base, id: "cover-change" },
     { ...base, id: "cover-uncertain", status: "unverified", sequence: 2 },
@@ -958,11 +959,11 @@ test("series-cover history shows retained images and locks, retries image loadin
   );
   await page.route("**/api/series/11", (route) =>
     route.fulfill({
-      json: {
+      json: seriesDetail({
         series: snapshot.series,
         kavita: { summary: "Current summary" },
         match: null,
-      },
+      }),
     })
   );
   await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
@@ -1205,7 +1206,11 @@ test("cover restore requires refreshed protection, explicit unreadable native lo
     createdAt: "2026-11-16T08:00:00Z",
     fields: ["cover"],
     changedFields: ["cover"],
-  };
+    finishedAt: "2026-11-16T08:01:00Z",
+    message: null,
+    jobId: null,
+    restoredFromOperationId: null,
+  } satisfies MetadataHistoryEntry;
   const snapshot = {
     series: { id: 11, libraryId: 7, name: match.name },
     fields: {},
@@ -1273,7 +1278,7 @@ test("cover restore requires refreshed protection, explicit unreadable native lo
   });
   await page.route("**/api/series/11", (route) =>
     route.fulfill({
-      json: { series: snapshot.series, kavita: {}, match: null },
+      json: seriesDetail({ series: snapshot.series, kavita: {}, match: null }),
     })
   );
   await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
@@ -1302,7 +1307,13 @@ test("cover restore requires refreshed protection, explicit unreadable native lo
           archives: [],
           covers: history,
           restoreAvailability: { before: [], after: [] },
-        },
+          availability: {
+            metadata: "captured",
+            archives: "none",
+            covers: "retained",
+            restore: "selective",
+          },
+        } satisfies MetadataHistoryDetail,
       })
   );
   await page.route("**/api/series/11/metadata-history/*/assets/*", (route) =>
@@ -1546,11 +1557,11 @@ test("metadata history retries failed loading and explains an empty history", as
   let failing = true;
   await page.route("**/api/series/11", (route) =>
     route.fulfill({
-      json: {
+      json: seriesDetail({
         series: { id: 11, libraryId: 7, name: match.name },
         kavita: {},
         match: null,
-      },
+      }),
     })
   );
   await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
@@ -1608,7 +1619,7 @@ test("metadata restore requires preview review, preserves locks by default and q
     message: null,
     jobId: 71,
     restoredFromOperationId: null,
-  };
+  } satisfies MetadataHistoryEntry;
   const before = {
     series: { id: 11, libraryId: 7, name: match.name },
     fields: {
@@ -1649,11 +1660,11 @@ test("metadata restore requires preview review, preserves locks by default and q
   );
   await page.route("**/api/series/11", (route) =>
     route.fulfill({
-      json: {
+      json: seriesDetail({
         series: before.series,
         kavita: { summary: "Current summary" },
         match: null,
-      },
+      }),
     })
   );
   await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
@@ -1695,7 +1706,7 @@ test("metadata restore requires preview review, preserves locks by default and q
             covers: "not captured",
             restore: "selective",
           },
-        },
+        } satisfies MetadataHistoryDetail,
       })
   );
   await page.route(
@@ -1877,7 +1888,11 @@ test("title and archive restoration reviews paired files, explicit XML replaceme
     createdAt: "2026-11-16T08:00:00Z",
     fields: ["title", "archives"],
     changedFields: ["title"],
-  };
+    finishedAt: "2026-11-16T08:01:00Z",
+    message: null,
+    jobId: null,
+    restoredFromOperationId: null,
+  } satisfies MetadataHistoryEntry;
   const before = {
     series: { id: 11, libraryId: 7, name: match.name },
     fields: {
@@ -1907,7 +1922,9 @@ test("title and archive restoration reviews paired files, explicit XML replaceme
     route.fulfill({ json: { lockedFields: [], revision: 0 } })
   );
   await page.route("**/api/series/11", (route) =>
-    route.fulfill({ json: { series: before.series, kavita: {}, match: null } })
+    route.fulfill({
+      json: seriesDetail({ series: before.series, kavita: {}, match: null }),
+    })
   );
   await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
     route.fulfill({
@@ -1961,7 +1978,7 @@ test("title and archive restoration reviews paired files, explicit XML replaceme
             covers: "not captured",
             restore: "selective",
           },
-        },
+        } satisfies MetadataHistoryDetail,
       })
   );
   await page.route(
@@ -2180,7 +2197,8 @@ test("metadata restore conflicts require explicit protection unlock and a fresh 
     message: null,
     jobId: null,
     restoredFromOperationId: null,
-  };
+    finishedAt: "2026-11-16T08:01:00Z",
+  } satisfies MetadataHistoryEntry;
   const snapshot = {
     series: { id: 11, libraryId: 7, name: match.name },
     fields: {
@@ -2200,11 +2218,11 @@ test("metadata restore conflicts require explicit protection unlock and a fresh 
   });
   await page.route("**/api/series/11", (route) =>
     route.fulfill({
-      json: {
+      json: seriesDetail({
         series: snapshot.series,
         kavita: { summary: "Current summary" },
         match: null,
-      },
+      }),
     })
   );
   await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
@@ -2250,7 +2268,13 @@ test("metadata restore conflicts require explicit protection unlock and a fresh 
               },
             ],
           },
-        },
+          availability: {
+            metadata: "captured",
+            archives: "none",
+            covers: "not captured",
+            restore: "selective",
+          },
+        } satisfies MetadataHistoryDetail,
       })
   );
   await page.route(
@@ -2414,6 +2438,7 @@ test("restore Tasks show verified fields and send failed restores back to series
     createdAt: "2026-11-16T08:00:00Z",
     startedAt: "2026-11-16T08:01:00Z",
     finishedAt: "2026-11-16T08:02:00Z",
+    dismissedAt: null,
   };
   const completed = {
     ...base,

@@ -1,12 +1,7 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import {
-  api,
-  ApiError,
-  type DoujinSearchResult,
-  duplicateCheckOf,
-} from "../../lib/api";
+import { api, type DoujinSearchResult, duplicateCheckOf } from "../../lib/api";
 import { useDownloadActions } from "../../lib/DownloadsContext";
 import { useDuplicateReview } from "../../components/DuplicateReview";
 import { downloadErrorHelp } from "../../lib/downloadErrors";
@@ -87,12 +82,9 @@ export function useGalleryDownload() {
         try {
           await startDownload(input);
         } catch (error) {
-          if (
-            !(error instanceof ApiError) ||
-            error.message !== "possible-duplicate"
-          )
-            throw error;
-          const approval = await reviewCheck(duplicateCheckOf(error));
+          const duplicates = duplicateCheckOf(error);
+          if (!duplicates) throw error;
+          const approval = await reviewCheck(duplicates);
           if (approval !== null)
             await startDownload({
               ...input,

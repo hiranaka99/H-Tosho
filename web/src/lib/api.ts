@@ -3,34 +3,20 @@ import type {
   JobPayloads,
   JobStatus,
 } from "../../../server/src/contracts/jobs";
-import type {
-  ArtistProviderId,
-  ArtistSearchPage,
-  ArtistWorksPage,
-} from "../../../server/src/contracts/artists";
-import type {
-  MetadataRestorePreview,
-  RestorePreviewRequest,
-} from "../../../server/src/contracts/metadataRestore";
+import type { ArtistProviderId } from "../../../server/src/contracts/artists";
+import type { RestorePreviewRequest } from "../../../server/src/contracts/metadataRestore";
 import type {
   FollowingFeedOptions,
   SuggestedFollow,
-  WatchedSearch,
   WatchedSearchPatch,
-  WatchedSearchFolder,
   WatchedSearchFolderPatch,
-  WatchedNewGallery,
-  WatchedGalleryFeed,
 } from "../../../server/src/contracts/following";
 import type {
   MatchUpdate,
   MatchUpdateChange,
 } from "../../../server/src/contracts/matchUpdates";
 export type { SuggestedFollow, MatchUpdate, MatchUpdateChange };
-import type {
-  MergeProtectionPreview,
-  MergeProtectionRequest,
-} from "../../../server/src/contracts/mergeProtection";
+import type { MergeProtectionRequest } from "../../../server/src/contracts/mergeProtection";
 import type { NotificationSettings } from "../../../server/src/contracts/notifications";
 export type {
   ArtistProviderId,
@@ -56,7 +42,6 @@ import type {
   EhentaiSite,
   UnifiedSearchPage,
   UnifiedSearchProgress,
-  UnifiedSearchStreamEvent,
 } from "../../../server/src/contracts/doujin";
 import type {
   EhentaiAccountView,
@@ -74,7 +59,6 @@ export type {
   UpdateProgress,
   UpdateReleaseInfo,
 } from "../../../server/src/contracts/appUpdate";
-import type { AppUpdateStatus } from "../../../server/src/contracts/appUpdate";
 // Typed client for the H-Tosho REST API.
 
 export interface KavitaConnection {
@@ -142,22 +126,22 @@ export interface KavitaPerson {
   name: string | null;
 }
 
-/** Subset of Kavita's series metadata DTO that H-Tosho displays and edits. */
+/** Subset of Kavita's series metadata DTO that H-Tosho displays and edits; Kavita may leave fields out. */
 export interface KavitaSeriesMetadata {
-  summary: string | null;
-  genres: KavitaTag[] | null;
-  tags: KavitaTag[] | null;
-  writers: KavitaPerson[] | null;
-  coverArtists: KavitaPerson[] | null;
-  publishers: KavitaPerson[] | null;
+  summary?: string | null;
+  genres?: KavitaTag[] | null;
+  tags?: KavitaTag[] | null;
+  writers?: KavitaPerson[] | null;
+  coverArtists?: KavitaPerson[] | null;
+  publishers?: KavitaPerson[] | null;
   /** H-Tosho writes provider "artists" into Kavita's penciller role. */
-  pencillers: KavitaPerson[] | null;
-  imprints: KavitaPerson[] | null;
-  ageRating: number;
-  releaseYear: number;
-  language: string | null;
-  publicationStatus: number;
-  webLinks: string | null;
+  pencillers?: KavitaPerson[] | null;
+  imprints?: KavitaPerson[] | null;
+  ageRating?: number;
+  releaseYear?: number;
+  language?: string | null;
+  publicationStatus?: number;
+  webLinks?: string | null;
 }
 
 export interface KavitaSeriesView {
@@ -237,7 +221,6 @@ export interface SearchResult {
 }
 
 export type { SeriesMetadata } from "../../../server/src/providers/types";
-import type { SeriesMetadata } from "../../../server/src/providers/types";
 
 /** A scored match candidate (mirrors the server's CandidateMatch). */
 export interface MatchCandidate extends SearchResult {
@@ -246,7 +229,8 @@ export interface MatchCandidate extends SearchResult {
 
 export interface MatchOutcome {
   matched: boolean;
-  best?: MatchCandidate;
+  /** The top candidate; null when no provider found one. */
+  best?: MatchCandidate | null;
   candidates: MatchCandidate[];
   /** Providers that were actually consulted, in evaluation order. */
   searchedProviders: string[];
@@ -391,12 +375,92 @@ export type {
   DownloadLibraryState,
   DownloadHistoryPage,
 } from "../../../server/src/contracts/downloads";
-import type {
-  DownloadTask,
-  DownloadLibraryState,
-  DownloadHistoryPage,
+import type { DownloadTask } from "../../../server/src/contracts/downloads";
+import {
+  arrayOf,
+  isBoolean,
+  isNumber,
+  isRecord,
+  isString,
+  isStringArray,
+  isStringRecord,
+  literal,
+  maybe,
+  mismatchPath,
+  nullable,
+  objectOf,
+  optional,
+  parseJson,
+  recordOf,
+  type Guard,
+} from "../../../server/src/contracts/guards";
+import {
+  isDoujinSource,
+  isUnifiedSearchPage,
+  isUnifiedSearchStreamEvent,
+} from "../../../server/src/contracts/doujin";
+import { isAppUpdateStatus } from "../../../server/src/contracts/appUpdate";
+import {
+  isArtistSearchPage,
+  isArtistWorksPage,
+} from "../../../server/src/contracts/artists";
+import {
+  isDownloadHistoryPage,
+  isDownloadLibraryState,
+  isDownloadTask,
 } from "../../../server/src/contracts/downloads";
-import { isRecord } from "../../../server/src/contracts/guards";
+import {
+  isEhentaiAccountView,
+  isEhentaiSiteAccess,
+} from "../../../server/src/contracts/ehentai";
+import {
+  isSuggestedFollow,
+  isWatchedGalleryFeed,
+  isWatchedNewGallery,
+  isWatchedSearch,
+  isWatchedSearchFolder,
+} from "../../../server/src/contracts/following";
+import { isFieldPolicy } from "../../../server/src/contracts/metadata";
+import {
+  isMetadataHistoryDetail,
+  isMetadataHistoryEntry,
+} from "../../../server/src/contracts/metadataHistory";
+import { isMetadataRestorePreview } from "../../../server/src/contracts/metadataRestore";
+import { isMergeProtectionPreview } from "../../../server/src/contracts/mergeProtection";
+import { isNotificationSettings } from "../../../server/src/contracts/notifications";
+import { isSeriesMetadata } from "../../../server/src/contracts/providerResults";
+import {
+  isAuthStatus,
+  isDoujinGallery,
+  isDoujinProvider,
+  isDoujinSearchPage,
+  isDoujinSearchResult,
+  isDoujinSuggestion,
+  isDownloadedGallery,
+  isDownloaderSettings,
+  isDuplicateCheck,
+  isHomeActivity,
+  isHomeMatches,
+  isHomeUpdates,
+  isJob,
+  isJobLog,
+  isKavitaLibrary,
+  isKavitaSeriesMetadata,
+  isKavitaSeriesView,
+  isLibraryPathMapping,
+  isMatchCandidate,
+  isMatchOutcome,
+  isOk,
+  isProviderInfo,
+  isQueuedJob,
+  isRecommendationFeedback,
+  isRecommendationSet,
+  isRecommendationSettings,
+  isSeriesMatch,
+  isSeriesRow,
+  isSettings,
+  isSignedIn,
+} from "./apiResponses";
 
 /** A single frame pushed over the download SSE stream. */
 export type DownloadEvent =
@@ -431,12 +495,15 @@ export interface DuplicateCheck {
 }
 
 /**
- * The duplicate report a `possible-duplicate` refusal carries. Like every
- * `request<T>` response, it is this app's own server's JSON, trusted to match
- * the shared contract.
+ * The duplicate report a `possible-duplicate` refusal carries; `null` for any
+ * other error, or a refusal whose report this bundle cannot read.
  */
-export function duplicateCheckOf(error: ApiError): DuplicateCheck {
-  return error.details as unknown as DuplicateCheck;
+export function duplicateCheckOf(error: unknown): DuplicateCheck | null {
+  return error instanceof ApiError &&
+    error.message === "possible-duplicate" &&
+    isDuplicateCheck(error.details)
+    ? error.details
+    : null;
 }
 
 /** A gallery with a completed download task (duplicate-download guard). */
@@ -530,6 +597,8 @@ async function apiError(res: Response): Promise<ApiError> {
   return new ApiError(message, details, res.status);
 }
 
+const UNIFIED_SEARCH_PATH = "/doujin/search/unified";
+
 /** Start a unified search that reports each provider as it answers. Resolves
  *  with the complete first page; `onProgress` sees the partial cards first.
  *  The server may answer with a plain JSON page when nothing streamed. */
@@ -538,7 +607,7 @@ async function unifiedSearchStream(
   onProgress: (progress: UnifiedSearchProgress) => void,
   signal?: AbortSignal
 ): Promise<UnifiedSearchPage> {
-  const res = await fetch("/api/doujin/search/unified", {
+  const res = await fetch(`/api${UNIFIED_SEARCH_PATH}`, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
@@ -548,8 +617,15 @@ async function unifiedSearchStream(
   if (res.status === 401)
     window.dispatchEvent(new Event("htosho:unauthorized"));
   if (!res.ok) throw await apiError(res);
-  if (!res.headers.get("content-type")?.includes("ndjson") || !res.body)
-    return res.json() as Promise<UnifiedSearchPage>;
+  if (!res.headers.get("content-type")?.includes("ndjson") || !res.body) {
+    const body: unknown = await res.json();
+    return checkedReply(
+      UNIFIED_SEARCH_PATH,
+      isUnifiedSearchPage,
+      body,
+      res.status
+    );
+  }
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffered = "";
   for (;;) {
@@ -559,7 +635,12 @@ async function unifiedSearchStream(
     buffered = done ? "" : (lines.pop() ?? "");
     for (const line of lines) {
       if (!line.trim()) continue;
-      const event = JSON.parse(line) as UnifiedSearchStreamEvent;
+      const event = checkedReply(
+        UNIFIED_SEARCH_PATH,
+        isUnifiedSearchStreamEvent,
+        parseJson(line),
+        res.status
+      );
       if (event.type === "progress") onProgress(event);
       else if (event.type === "page") return event.page;
       else
@@ -578,7 +659,31 @@ async function unifiedSearchStream(
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+/**
+ * Narrow a reply body with `guard`. A body that fails it means the server and
+ * this bundle disagree on the contract, so it fails as an `ApiError` naming
+ * the mismatching field.
+ */
+function checkedReply<T>(
+  path: string,
+  guard: Guard<T>,
+  body: unknown,
+  status: number
+): T {
+  if (guard(body)) return body;
+  const field = mismatchPath(guard, body);
+  throw new ApiError(
+    "The server sent an unexpected response. Reload the page if H-Tosho was just updated.",
+    { path, ...(field ? { field } : {}) },
+    status
+  );
+}
+
+async function request<T>(
+  guard: Guard<T>,
+  path: string,
+  init: RequestInit = {}
+): Promise<T> {
   const headers = new Headers(init.headers);
   if (!headers.has("Content-Type"))
     headers.set("Content-Type", "application/json");
@@ -590,25 +695,31 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (res.status === 401 && !path.startsWith("/auth/"))
     window.dispatchEvent(new Event("htosho:unauthorized"));
   if (!res.ok) throw await apiError(res);
-  return res.json() as Promise<T>;
+  const body: unknown = await res.json();
+  return checkedReply(path, guard, body, res.status);
 }
 
 export const api = {
   metadataHistory: (id: number, cursor?: number) =>
-    request<{
-      items: import("../../../server/src/contracts/metadataHistory").MetadataHistoryEntry[];
-      nextCursor: number | null;
-    }>(`/series/${id}/metadata-history${cursor ? `?cursor=${cursor}` : ""}`),
+    request(
+      objectOf({
+        items: arrayOf(isMetadataHistoryEntry),
+        nextCursor: nullable(isNumber),
+      }),
+      `/series/${id}/metadata-history${cursor ? `?cursor=${cursor}` : ""}`
+    ),
   metadataHistoryDetail: (id: number, operationId: string) =>
-    request<
-      import("../../../server/src/contracts/metadataHistory").MetadataHistoryDetail
-    >(`/series/${id}/metadata-history/${encodeURIComponent(operationId)}`),
+    request(
+      isMetadataHistoryDetail,
+      `/series/${id}/metadata-history/${encodeURIComponent(operationId)}`
+    ),
   metadataRestorePreview: (
     id: number,
     operationId: string,
     body: RestorePreviewRequest
   ) =>
-    request<MetadataRestorePreview>(
+    request(
+      isMetadataRestorePreview,
       `/series/${id}/metadata-history/${encodeURIComponent(operationId)}/restore-preview`,
       { method: "POST", body: JSON.stringify(body) }
     ),
@@ -620,14 +731,12 @@ export const api = {
       acceptCoverConversion?: boolean;
     }
   ) =>
-    request<{ id: number }>(`/series/${id}/metadata-restore`, {
+    request(objectOf({ id: isNumber }), `/series/${id}/metadata-restore`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
   fieldPolicy: (id: number) =>
-    request<import("../../../server/src/contracts/metadata").FieldPolicy>(
-      `/series/${id}/field-locks`
-    ),
+    request(isFieldPolicy, `/series/${id}/field-locks`),
   saveFieldPolicy: (
     id: number,
     body: {
@@ -635,22 +744,22 @@ export const api = {
       expectedRevision: number;
     }
   ) =>
-    request<import("../../../server/src/contracts/metadata").FieldPolicy>(
-      `/series/${id}/field-locks`,
-      { method: "PUT", body: JSON.stringify(body) }
-    ),
+    request(isFieldPolicy, `/series/${id}/field-locks`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   mergeProtectionPreview: (body: MergeProtectionRequest) =>
-    request<MergeProtectionPreview>("/merge-protection/preview", {
+    request(isMergeProtectionPreview, "/merge-protection/preview", {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  homeMatches: () => request<HomeMatches>("/home/matches"),
+  homeMatches: () => request(isHomeMatches, "/home/matches"),
   scanMatchable: () =>
-    request<{ id: number; alreadyRunning: boolean }>("/home/matches/scan", {
+    request(isQueuedJob, "/home/matches/scan", {
       method: "POST",
     }),
   rejectMatchCandidate: (item: MatchSuggestion) =>
-    request<{ ok: boolean }>(`/home/matches/${item.seriesId}/reject`, {
+    request(isOk, `/home/matches/${item.seriesId}/reject`, {
       method: "POST",
       body: JSON.stringify({
         providerId: item.candidate.providerId,
@@ -658,104 +767,126 @@ export const api = {
       }),
     }),
   restoreMatchCandidate: (item: MatchSuggestion) =>
-    request<{ ok: boolean }>(`/home/matches/${item.seriesId}/reject`, {
+    request(isOk, `/home/matches/${item.seriesId}/reject`, {
       method: "DELETE",
       body: JSON.stringify({
         providerId: item.candidate.providerId,
         providerSeriesId: item.candidate.providerSeriesId,
       }),
     }),
-  homeActivity: () => request<HomeActivity[]>("/home/activity"),
-  homeUpdates: () => request<HomeUpdates>("/home/updates"),
+  homeActivity: () => request(arrayOf(isHomeActivity), "/home/activity"),
+  homeUpdates: () => request(isHomeUpdates, "/home/updates"),
   refreshMatchedSeries: () =>
-    request<{ id: number; alreadyRunning: boolean }>("/home/updates/refresh", {
+    request(isQueuedJob, "/home/updates/refresh", {
       method: "POST",
     }),
   dismissMatchUpdate: (seriesId: number, dismissed: boolean) =>
-    request<{ ok: boolean }>(`/home/updates/${seriesId}/dismiss`, {
+    request(isOk, `/home/updates/${seriesId}/dismiss`, {
       method: dismissed ? "POST" : "DELETE",
     }),
   suggestedFollows: () =>
-    request<{ items: SuggestedFollow[] }>("/watched-searches/suggestions"),
+    request(
+      objectOf({ items: arrayOf(isSuggestedFollow) }),
+      "/watched-searches/suggestions"
+    ),
   followSuggestedArtist: (artist: string, source: DoujinSource) =>
-    request<WatchedSearch>("/watched-searches/suggestions/follow", {
+    request(isWatchedSearch, "/watched-searches/suggestions/follow", {
       method: "POST",
       body: JSON.stringify({ artist, source }),
     }),
   dismissSuggestedFollow: (artist: string, dismissed: boolean) =>
-    request<{ ok: boolean }>("/watched-searches/suggestions/dismiss", {
+    request(isOk, "/watched-searches/suggestions/dismiss", {
       method: "POST",
       body: JSON.stringify({ artist, dismissed }),
     }),
-  authStatus: () => request<AuthStatus>("/auth/status"),
-  version: () => request<{ version: string | null }>("/version"),
-  appUpdateStatus: () => request<AppUpdateStatus>("/app-update/status"),
+  authStatus: () => request(isAuthStatus, "/auth/status"),
+  version: () => request(objectOf({ version: nullable(isString) }), "/version"),
+  appUpdateStatus: () => request(isAppUpdateStatus, "/app-update/status"),
   checkAppUpdate: () =>
-    request<AppUpdateStatus>("/app-update/check", { method: "POST" }),
+    request(isAppUpdateStatus, "/app-update/check", { method: "POST" }),
   applyAppUpdate: (targetVersion: string) =>
-    request<AppUpdateStatus>("/app-update/apply", {
+    request(isAppUpdateStatus, "/app-update/apply", {
       method: "POST",
       body: JSON.stringify({ targetVersion }),
     }),
   dismissUpdateRollback: () =>
-    request<{ ok: boolean }>("/app-update/dismiss-rollback", {
+    request(isOk, "/app-update/dismiss-rollback", {
       method: "POST",
     }),
   setup: (username: string, password: string) =>
-    request<{ authenticated: true; username: string }>("/auth/setup", {
+    request(isSignedIn, "/auth/setup", {
       method: "POST",
       body: JSON.stringify({ username, password }),
     }),
   login: (username: string, password: string) =>
-    request<{ authenticated: true; username: string }>("/auth/login", {
+    request(isSignedIn, "/auth/login", {
       method: "POST",
       body: JSON.stringify({ username, password }),
     }),
   logout: () =>
-    request<{ authenticated: false }>("/auth/logout", { method: "POST" }),
+    request(objectOf({ authenticated: literal(false) }), "/auth/logout", {
+      method: "POST",
+    }),
   changeCredentials: (
     currentPassword: string,
     username: string,
     password: string
   ) =>
-    request<{ authenticated: true; username: string }>("/auth/credentials", {
+    request(isSignedIn, "/auth/credentials", {
       method: "PUT",
       body: JSON.stringify({ currentPassword, username, password }),
     }),
   kavitaStatus: () =>
-    request<{
-      configured: boolean;
-      baseUrl?: string;
-      hasApiKey?: boolean;
-      version?: string | null;
-      apiVersion?: string;
-      error?: string | null;
-    }>("/kavita/status"),
+    request(
+      objectOf({
+        configured: isBoolean,
+        baseUrl: optional(isString),
+        hasApiKey: optional(isBoolean),
+        version: maybe(isString),
+        apiVersion: optional(isString),
+        error: maybe(isString),
+      }),
+      "/kavita/status"
+    ),
   saveConnection: (conn: KavitaConnection) =>
-    request<{
-      saved: boolean;
-      connected: boolean;
-      test: string;
-      canRestore: boolean;
-    }>("/kavita/connection", {
-      method: "POST",
-      body: JSON.stringify(conn),
-    }),
+    request(
+      objectOf({
+        saved: isBoolean,
+        connected: isBoolean,
+        test: isString,
+        canRestore: isBoolean,
+      }),
+      "/kavita/connection",
+      {
+        method: "POST",
+        body: JSON.stringify(conn),
+      }
+    ),
   testConnection: (conn: Partial<KavitaConnection>) =>
-    request<{ connected: boolean; test: string }>("/kavita/connection/test", {
-      method: "POST",
-      body: JSON.stringify(conn),
-    }),
+    request(
+      objectOf({ connected: isBoolean, test: isString }),
+      "/kavita/connection/test",
+      {
+        method: "POST",
+        body: JSON.stringify(conn),
+      }
+    ),
   restoreConnection: () =>
-    request<{ restored: boolean; baseUrl: string }>(
+    request(
+      objectOf({ restored: isBoolean, baseUrl: isString }),
       "/kavita/connection/restore",
       { method: "POST" }
     ),
-  libraries: () => request<KavitaLibrary[]>("/kavita/libraries"),
+  libraries: () => request(arrayOf(isKavitaLibrary), "/kavita/libraries"),
   librarySeries: (libraryId: number) =>
-    request<SeriesRow[]>(`/kavita/libraries/${libraryId}/series`),
+    request(arrayOf(isSeriesRow), `/kavita/libraries/${libraryId}/series`),
   libraryOverride: (id: number) =>
-    request<{ libraryId: number; priority: string[]; autoMatch: boolean }>(
+    request(
+      objectOf({
+        libraryId: isNumber,
+        priority: isStringArray,
+        autoMatch: isBoolean,
+      }),
       `/libraries/${id}/override`
     ),
   saveLibraryOverride: (
@@ -764,34 +895,43 @@ export const api = {
       Omit<{ priority: string[]; autoMatch: boolean }, "libraryId">
     >
   ) =>
-    request<{ ok: boolean }>(`/libraries/${id}/override`, {
+    request(isOk, `/libraries/${id}/override`, {
       method: "PUT",
       body: JSON.stringify(patch),
     }),
 
   series: (id: number) =>
-    request<{
-      series: KavitaSeriesView;
-      match: SeriesMatch | null;
-      metadata: SeriesMetadata | null;
-      kavita: KavitaSeriesMetadata | null;
-    }>(`/series/${id}`),
+    request(
+      objectOf({
+        series: isKavitaSeriesView,
+        match: nullable(isSeriesMatch),
+        metadata: nullable(isSeriesMetadata),
+        kavita: nullable(isKavitaSeriesMetadata),
+      }),
+      `/series/${id}`
+    ),
   /** Provider covers H-Tosho last applied to this series, when still current. */
   appliedCover: (id: number) =>
-    request<{ coverUrl: string | null; volumeCoverUrls: string[] | null }>(
+    request(
+      objectOf({
+        coverUrl: nullable(isString),
+        volumeCoverUrls: nullable(isStringArray),
+      }),
       `/series/${id}/applied-cover`
     ),
-  identify: (id: number) => request<MatchOutcome>(`/series/${id}/identify`),
+  identify: (id: number) => request(isMatchOutcome, `/series/${id}/identify`),
   providerArtists: (provider: ArtistProviderId, query: string, page: number) =>
-    request<ArtistSearchPage>(
+    request(
+      isArtistSearchPage,
       `/providers/${provider}/artists?${new URLSearchParams({ query, page: String(page) })}`
     ),
   artistWorks: (provider: ArtistProviderId, artistId: string, page: number) =>
-    request<ArtistWorksPage>(
+    request(
+      isArtistWorksPage,
       `/providers/${provider}/artists/${encodeURIComponent(artistId)}/works?page=${page}`
     ),
   manualMatch: (id: number, url: string) =>
-    request<MatchCandidate>(`/series/${id}/manual-match`, {
+    request(isMatchCandidate, `/series/${id}/manual-match`, {
       method: "POST",
       body: JSON.stringify({ url }),
     }),
@@ -807,59 +947,67 @@ export const api = {
       score?: number;
     }
   ) =>
-    request<{ id: number }>(`/series/${id}/apply`, {
+    request(objectOf({ id: isNumber }), `/series/${id}/apply`, {
       method: "POST",
       body: JSON.stringify({ providerId, providerSeriesId, ...opts }),
     }),
   /** Manually unmatch a series (drops the local match row). */
   unmatch: (id: number) =>
-    request<{ ok: boolean; removed: boolean }>(`/series/${id}/match`, {
-      method: "DELETE",
-    }),
+    request(
+      objectOf({ ok: isBoolean, removed: isBoolean }),
+      `/series/${id}/match`,
+      {
+        method: "DELETE",
+      }
+    ),
   /** Matched series whose confidence is below the review threshold (local DB only). */
   lowConfidenceCount: () =>
-    request<{ count: number; threshold: number }>("/series/low-confidence"),
-  reviewSeries: () => request<SeriesRow[]>("/series/needs-review"),
-  watchedSearches: () => request<WatchedSearch[]>("/watched-searches"),
+    request(
+      objectOf({ count: isNumber, threshold: isNumber }),
+      "/series/low-confidence"
+    ),
+  reviewSeries: () => request(arrayOf(isSeriesRow), "/series/needs-review"),
+  watchedSearches: () => request(arrayOf(isWatchedSearch), "/watched-searches"),
   addWatchedSearch: (source: DoujinSource, query: string) =>
-    request<WatchedSearch>("/watched-searches", {
+    request(isWatchedSearch, "/watched-searches", {
       method: "POST",
       body: JSON.stringify({ source, query }),
     }),
   updateWatchedSearch: (id: number, patch: WatchedSearchPatch) =>
-    request<WatchedSearch>(`/watched-searches/${id}`, {
+    request(isWatchedSearch, `/watched-searches/${id}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
   removeWatchedSearch: (id: number, expectedRevision: number) =>
-    request<{ ok: boolean }>(`/watched-searches/${id}`, {
+    request(isOk, `/watched-searches/${id}`, {
       method: "DELETE",
       body: JSON.stringify({ expectedRevision }),
     }),
   watchedSearchFolders: () =>
-    request<WatchedSearchFolder[]>("/watched-search-folders"),
+    request(arrayOf(isWatchedSearchFolder), "/watched-search-folders"),
   addWatchedSearchFolder: (name: string) =>
-    request<WatchedSearchFolder>("/watched-search-folders", {
+    request(isWatchedSearchFolder, "/watched-search-folders", {
       method: "POST",
       body: JSON.stringify({ name }),
     }),
   updateWatchedSearchFolder: (id: number, patch: WatchedSearchFolderPatch) =>
-    request<WatchedSearchFolder>(`/watched-search-folders/${id}`, {
+    request(isWatchedSearchFolder, `/watched-search-folders/${id}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
   removeWatchedSearchFolder: (id: number, expectedRevision: number) =>
-    request<{ ok: boolean }>(`/watched-search-folders/${id}`, {
+    request(isOk, `/watched-search-folders/${id}`, {
       method: "DELETE",
       body: JSON.stringify({ expectedRevision }),
     }),
   checkWatchedSearches: () =>
-    request<{ id: number; alreadyRunning?: boolean }>(
+    request(
+      objectOf({ id: isNumber, alreadyRunning: optional(isBoolean) }),
       "/watched-searches/check",
       { method: "POST", body: JSON.stringify({}) }
     ),
   watchedCheckStatus: () =>
-    request<Job | null>("/watched-searches/check-status"),
+    request(nullable(isJob), "/watched-searches/check-status"),
   watchedGalleryFeed: (options: FollowingFeedOptions) => {
     const params = new URLSearchParams();
     if (options.view) params.set("view", options.view);
@@ -871,87 +1019,103 @@ export const api = {
       params.set("searchId", String(options.searchId));
     if (options.folderId !== undefined)
       params.set("folderId", String(options.folderId));
-    return request<WatchedGalleryFeed>(`/watched-searches/feed?${params}`);
+    return request(isWatchedGalleryFeed, `/watched-searches/feed?${params}`);
   },
   reviewWatchedGalleries: (
     items: { source: DoujinSource; galleryId: string }[],
     reviewed: boolean
   ) =>
-    request<{ ok: boolean }>("/watched-searches/review", {
+    request(isOk, "/watched-searches/review", {
       method: "POST",
       body: JSON.stringify({ items, reviewed }),
     }),
   watchedSearchNew: (limit?: number) =>
-    request<WatchedNewGallery[]>(
+    request(
+      arrayOf(isWatchedNewGallery),
       `/watched-searches/new${limit ? `?limit=${limit}` : ""}`
     ),
 
   // ---------------- Recommendations ----------------
   /** Today's recommendation set (cached per local date server-side). */
-  recommendations: () => request<RecommendationSet>("/recommendations"),
+  recommendations: () => request(isRecommendationSet, "/recommendations"),
   /** Re-roll today's picks with a fresh seed. */
   refreshRecommendations: () =>
-    request<RecommendationSet>("/recommendations/refresh", { method: "POST" }),
+    request(isRecommendationSet, "/recommendations/refresh", {
+      method: "POST",
+    }),
   /** Exclude a gallery from recommendations without marking it owned. */
   dismissGallery: (body: { source: DoujinSource; galleryId: string }) =>
-    request<RecommendationSet>("/recommendations/dismiss", {
+    request(isRecommendationSet, "/recommendations/dismiss", {
       method: "POST",
       body: JSON.stringify(body),
     }),
   /** Reallow a previously dismissed gallery. */
   undoDismissGallery: (body: { source: DoujinSource; galleryId: string }) =>
-    request<RecommendationSet>("/recommendations/undo-dismiss", {
+    request(isRecommendationSet, "/recommendations/undo-dismiss", {
       method: "POST",
       body: JSON.stringify(body),
     }),
   recommendationSettings: () =>
-    request<RecommendationSettings>("/recommendations/settings"),
+    request(isRecommendationSettings, "/recommendations/settings"),
   recommendationFeedback: () =>
-    request<RecommendationFeedback>("/recommendations/feedback"),
+    request(isRecommendationFeedback, "/recommendations/feedback"),
   saveRecommendationFeedback: (body: FeedbackRequest) =>
-    request<{
-      feedback: RecommendationFeedback;
-      recommendations: RecommendationSet;
-    }>("/recommendations/feedback", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
+    request(
+      objectOf({
+        feedback: isRecommendationFeedback,
+        recommendations: isRecommendationSet,
+      }),
+      "/recommendations/feedback",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    ),
   saveRecommendationSettings: (body: RecommendationSettings) =>
-    request<RecommendationSettings>("/recommendations/settings", {
+    request(isRecommendationSettings, "/recommendations/settings", {
       method: "POST",
       body: JSON.stringify(body),
     }),
   /** Light Kavita library list (id + name) for the recommendation settings row. */
   recommendationLibraries: () =>
-    request<{ id: number; name: string }[]>("/recommendations/libraries"),
+    request(
+      arrayOf(objectOf({ id: isNumber, name: isString })),
+      "/recommendations/libraries"
+    ),
 
   /** Aggregated metadata a candidate would sync — same path as apply. */
   providerMetadata: (providerId: string, providerSeriesId: string) =>
-    request<SeriesMetadata>(
+    request(
+      isSeriesMetadata,
       `/providers/${providerId}/series/${providerSeriesId}`
     ),
 
-  providers: () => request<ProviderInfo[]>("/providers"),
+  providers: () => request(arrayOf(isProviderInfo), "/providers"),
   saveProvider: (
     id: string,
     setting: { enabled?: boolean; credentials?: Record<string, string> }
   ) =>
-    request<{ ok: boolean }>(`/providers/${id}`, {
+    request(isOk, `/providers/${id}`, {
       method: "PUT",
       body: JSON.stringify(setting),
     }),
   testProvider: (id: string) =>
-    request<{ ok: boolean; error?: string }>(`/providers/${id}/test`, {
-      method: "POST",
-    }),
-  settings: () => request<Settings>("/settings"),
+    request(
+      objectOf({ ok: isBoolean, error: optional(isString) }),
+      `/providers/${id}/test`,
+      {
+        method: "POST",
+      }
+    ),
+  settings: () => request(isSettings, "/settings"),
   savePriorities: (priorities: string[]) =>
-    request<{ ok: boolean }>("/settings/priorities", {
+    request(isOk, "/settings/priorities", {
       method: "PUT",
       body: JSON.stringify({ priorities }),
     }),
   saveNotifications: (notifications: Settings["notifications"]) =>
-    request<{ ok: boolean; notifications: NotificationSettings }>(
+    request(
+      objectOf({ ok: isBoolean, notifications: isNotificationSettings }),
       "/settings/notifications",
       {
         method: "PUT",
@@ -962,61 +1126,74 @@ export const api = {
       }
     ),
   testNotifications: (notifications: Settings["notifications"]) =>
-    request<{ discord: string }>("/settings/notifications/test", {
+    request(objectOf({ discord: isString }), "/settings/notifications/test", {
       method: "PUT",
       body: JSON.stringify({ notifications }),
     }),
   saveMatchRefreshInterval: (days: number) =>
-    request<{ ok: boolean }>("/settings/match-refresh-interval", {
+    request(isOk, "/settings/match-refresh-interval", {
       method: "PUT",
       body: JSON.stringify({ days }),
     }),
   savePollInterval: (hours: number) =>
-    request<{ ok: boolean }>("/settings/poll-interval", {
+    request(isOk, "/settings/poll-interval", {
       method: "PUT",
       body: JSON.stringify({ hours }),
     }),
   saveWatchedSearchInterval: (minutes: number) =>
-    request<{ ok: boolean }>("/settings/watched-search-interval", {
+    request(isOk, "/settings/watched-search-interval", {
       method: "PUT",
       body: JSON.stringify({ minutes }),
     }),
 
   enqueue: <T extends JobType>(type: T, payload: JobPayloads[NoInfer<T>]) =>
-    request<{ id: number }>("/jobs", {
+    request(objectOf({ id: isNumber }), "/jobs", {
       method: "POST",
       body: JSON.stringify({ type, ...payload }),
     }),
-  jobs: () => request<Job[]>("/jobs"),
-  job: (id: number) => request<{ job: Job; logs: JobLog[] }>(`/jobs/${id}`),
+  jobs: () => request(arrayOf(isJob), "/jobs"),
+  job: (id: number) =>
+    request(objectOf({ job: isJob, logs: arrayOf(isJobLog) }), `/jobs/${id}`),
   cancelJob: (id: number) =>
-    request<{ ok: boolean }>(`/jobs/${id}/cancel`, { method: "POST" }),
+    request(isOk, `/jobs/${id}/cancel`, { method: "POST" }),
   retryJob: (id: number) =>
-    request<{ ok: boolean; id: number }>(`/jobs/${id}/retry`, {
+    request(objectOf({ ok: isBoolean, id: isNumber }), `/jobs/${id}/retry`, {
       method: "POST",
     }),
   dismissJob: (id: number) =>
-    request<{ ok: boolean; dismissedAt: string }>(`/jobs/${id}/dismiss`, {
+    request(
+      objectOf({ ok: isBoolean, dismissedAt: isString }),
+      `/jobs/${id}/dismiss`,
+      {
+        method: "POST",
+      }
+    ),
+  dismissAllJobs: () =>
+    request(objectOf({ dismissed: isNumber }), "/jobs/dismiss", {
       method: "POST",
     }),
-  dismissAllJobs: () =>
-    request<{ dismissed: number }>("/jobs/dismiss", { method: "POST" }),
   /** Restore a dismissed task to Needs attention. */
   undismissJob: (id: number) =>
-    request<{ ok: boolean }>(`/jobs/${id}/dismiss`, { method: "DELETE" }),
+    request(isOk, `/jobs/${id}/dismiss`, { method: "DELETE" }),
   removeFailedJob: (id: number) =>
-    request<{ removed: number }>(`/jobs/${id}`, { method: "DELETE" }),
+    request(objectOf({ removed: isNumber }), `/jobs/${id}`, {
+      method: "DELETE",
+    }),
   clearFailedJobs: () =>
-    request<{ removed: number }>("/jobs/failed", { method: "DELETE" }),
-  logs: () => request<JobLog[]>("/logs"),
+    request(objectOf({ removed: isNumber }), "/jobs/failed", {
+      method: "DELETE",
+    }),
+  logs: () => request(arrayOf(isJobLog), "/logs"),
 
   // ---------------- Doujinshi downloader ----------------
-  downloaderSettings: () => request<DownloaderSettings>("/settings/downloader"),
+  downloaderSettings: () =>
+    request(isDownloaderSettings, "/settings/downloader"),
   saveDownloaderSettings: ({
     libraryPathMappings: _mappings,
     ...settings
   }: DownloaderSettings) =>
-    request<{ ok: boolean; settings: DownloaderSettings }>(
+    request(
+      objectOf({ ok: isBoolean, settings: isDownloaderSettings }),
       "/settings/downloader",
       {
         method: "PUT",
@@ -1024,7 +1201,8 @@ export const api = {
       }
     ),
   saveLibraryPathMappings: (libraryPathMappings: LibraryPathMapping[]) =>
-    request<{ libraryPathMappings: LibraryPathMapping[] }>(
+    request(
+      objectOf({ libraryPathMappings: arrayOf(isLibraryPathMapping) }),
       "/settings/library-path-mappings",
       {
         method: "PUT",
@@ -1033,7 +1211,7 @@ export const api = {
     ),
   // ---------------- E-Hentai account (Settings) ----------------
   /** Public account view — never contains cookie values. */
-  ehentaiAccount: () => request<EhentaiAccountView>("/settings/ehentai"),
+  ehentaiAccount: () => request(isEhentaiAccountView, "/settings/ehentai"),
   /** Save/replace the stored session. `expectedRevision` guards against concurrent saves.
    *  Omit `session` (with a saved account) to change only the site. */
   saveEhentaiAccount: (body: {
@@ -1041,7 +1219,7 @@ export const api = {
     session?: EhentaiSessionInput;
     expectedRevision: number;
   }) =>
-    request<EhentaiAccountView>("/settings/ehentai", {
+    request(isEhentaiAccountView, "/settings/ehentai", {
       method: "PUT",
       body: JSON.stringify(body),
     }),
@@ -1050,23 +1228,28 @@ export const api = {
     mode: "saved" | "draft",
     session?: EhentaiSessionInput
   ) =>
-    request<{
-      eHentai: EhentaiSiteAccess;
-      exHentai: EhentaiSiteAccess;
-      testedAt: string;
-      saved: boolean;
-    }>("/settings/ehentai/test", {
-      method: "POST",
-      body: JSON.stringify({ mode, ...(session ? { session } : {}) }),
-    }),
+    request(
+      objectOf({
+        eHentai: isEhentaiSiteAccess,
+        exHentai: isEhentaiSiteAccess,
+        testedAt: isString,
+        saved: isBoolean,
+      }),
+      "/settings/ehentai/test",
+      {
+        method: "POST",
+        body: JSON.stringify({ mode, ...(session ? { session } : {}) }),
+      }
+    ),
   removeEhentaiAccount: (expectedRevision: number) =>
-    request<EhentaiAccountView>("/settings/ehentai", {
+    request(isEhentaiAccountView, "/settings/ehentai", {
       method: "DELETE",
       body: JSON.stringify({ expectedRevision }),
     }),
-  doujinProviders: () => request<DoujinProvider[]>("/doujin/providers"),
+  doujinProviders: () =>
+    request(arrayOf(isDoujinProvider), "/doujin/providers"),
   doujinSearch: (source: DoujinSource, query: string, sort?: DoujinSort) =>
-    request<DoujinSearchResult[]>("/doujin/search", {
+    request(arrayOf(isDoujinSearchResult), "/doujin/search", {
       method: "POST",
       body: JSON.stringify({
         source,
@@ -1081,9 +1264,7 @@ export const api = {
     limit: number,
     sort?: DoujinSort
   ) =>
-    request<
-      { items: DoujinSearchResult[]; total: number } | DoujinSearchResult[]
-    >("/doujin/search", {
+    request(isDoujinSearchPage, "/doujin/search", {
       method: "POST",
       body: JSON.stringify({
         source,
@@ -1101,7 +1282,7 @@ export const api = {
     context?: string,
     signal?: AbortSignal
   ) =>
-    request<DoujinSuggestion[]>("/doujin/suggestions", {
+    request(arrayOf(isDoujinSuggestion), "/doujin/suggestions", {
       method: "POST",
       body: JSON.stringify({
         source,
@@ -1116,14 +1297,14 @@ export const api = {
     body: { query?: string; cursor?: string; retry?: string },
     signal?: AbortSignal
   ) =>
-    request<UnifiedSearchPage>("/doujin/search/unified", {
+    request(isUnifiedSearchPage, "/doujin/search/unified", {
       method: "POST",
       body: JSON.stringify(body),
       signal,
     }),
   unifiedSearchStream,
   doujinGallery: (source: DoujinSource, idOrUrl: string) =>
-    request<DoujinGallery>("/doujin/gallery", {
+    request(isDoujinGallery, "/doujin/gallery", {
       method: "POST",
       body: JSON.stringify({ source, idOrUrl }),
     }),
@@ -1137,7 +1318,7 @@ export const api = {
     chapter?: number;
     allowDuplicate?: boolean;
   }) =>
-    request<{ id: number; status: string }>("/downloads", {
+    request(objectOf({ id: isNumber, status: isString }), "/downloads", {
       method: "POST",
       body: JSON.stringify(body),
     }),
@@ -1151,24 +1332,30 @@ export const api = {
       allowDuplicate?: boolean;
     }[];
   }) =>
-    request<{
-      items: {
-        source: DoujinSource;
-        galleryId: string;
-        id?: number;
-        error?: string;
-      }[];
-    }>("/downloads/merged", { method: "POST", body: JSON.stringify(body) }),
+    request(
+      objectOf({
+        items: arrayOf(
+          objectOf({
+            source: isDoujinSource,
+            galleryId: isString,
+            id: optional(isNumber),
+            error: optional(isString),
+          })
+        ),
+      }),
+      "/downloads/merged",
+      { method: "POST", body: JSON.stringify(body) }
+    ),
   checkDuplicates: (
     items: { source: DoujinSource; galleryId: string; url?: string }[],
     refreshLibrary = false
   ) =>
-    request<DuplicateCheck>("/downloads/duplicates", {
+    request(isDuplicateCheck, "/downloads/duplicates", {
       method: "POST",
       body: JSON.stringify({ items, refreshLibrary }),
     }),
   libraryMatches: (items: DoujinSearchResult[]) =>
-    request<DuplicateCheck>("/downloads/library-matches", {
+    request(isDuplicateCheck, "/downloads/library-matches", {
       method: "POST",
       body: JSON.stringify({
         items: items.map(
@@ -1192,89 +1379,121 @@ export const api = {
         ),
       }),
     }),
-  downloads: () => request<DownloadTask[]>("/downloads"),
+  downloads: () => request(arrayOf(isDownloadTask), "/downloads"),
   /** Older completed downloads beyond the live list, newest finish first. */
   downloadHistory: (offset: number, limit = 50) =>
-    request<DownloadHistoryPage>(
+    request(
+      isDownloadHistoryPage,
       `/downloads/history?offset=${offset}&limit=${limit}`
     ),
   /** Kavita import state for completed downloads, keyed by task id. */
   downloadLibrary: (ids: number[]) =>
-    request<Record<number, DownloadLibraryState>>(
+    request(
+      recordOf(isDownloadLibraryState),
       `/downloads/library?ids=${ids.join(",")}`
     ),
   /** Completed galleries for the duplicate-download badges. */
   downloadsCompleted: () =>
-    request<DownloadedGallery[]>("/downloads/completed"),
+    request(arrayOf(isDownloadedGallery), "/downloads/completed"),
   /** .cbz files on disk for a gallery (completed task first, per-gallery folder as fallback). */
   galleryFiles: (source: DoujinSource, galleryId: string, title: string) =>
-    request<{ files: string[] }>(
+    request(
+      objectOf({ files: isStringArray }),
       `/downloads/gallery-files?source=${encodeURIComponent(source)}&galleryId=${encodeURIComponent(galleryId)}&title=${encodeURIComponent(title)}`
     ),
-  download: (id: number) => request<DownloadTask>(`/downloads/${id}`),
+  download: (id: number) => request(isDownloadTask, `/downloads/${id}`),
   downloadAction: (
     id: number,
     action: "pause" | "resume" | "cancel" | "retry"
-  ) =>
-    request<{ ok: boolean }>(`/downloads/${id}/${action}`, { method: "POST" }),
+  ) => request(isOk, `/downloads/${id}/${action}`, { method: "POST" }),
   prioritizeDownload: (id: number) =>
-    request<{ ok: boolean }>(`/downloads/${id}/prioritize`, { method: "POST" }),
+    request(isOk, `/downloads/${id}/prioritize`, { method: "POST" }),
   pauseAllDownloads: () =>
-    request<{ ok: boolean; count: number }>("/downloads/pause-all", {
-      method: "POST",
-    }),
+    request(
+      objectOf({ ok: isBoolean, count: isNumber }),
+      "/downloads/pause-all",
+      {
+        method: "POST",
+      }
+    ),
   resumeAllDownloads: () =>
-    request<{ ok: boolean; count: number }>("/downloads/resume-all", {
-      method: "POST",
-    }),
+    request(
+      objectOf({ ok: isBoolean, count: isNumber }),
+      "/downloads/resume-all",
+      {
+        method: "POST",
+      }
+    ),
   retryFailedDownloads: () =>
-    request<{ ok: boolean; count: number }>("/downloads/retry-failed", {
-      method: "POST",
-    }),
+    request(
+      objectOf({ ok: isBoolean, count: isNumber }),
+      "/downloads/retry-failed",
+      {
+        method: "POST",
+      }
+    ),
   deleteDownload: (id: number) =>
-    request<{ ok: boolean }>(`/downloads/${id}`, { method: "DELETE" }),
+    request(isOk, `/downloads/${id}`, { method: "DELETE" }),
   clearCompletedDownloads: () =>
-    request<{ ok: boolean; removed: number }>("/downloads/clear-completed", {
-      method: "POST",
-    }),
+    request(
+      objectOf({ ok: isBoolean, removed: isNumber }),
+      "/downloads/clear-completed",
+      {
+        method: "POST",
+      }
+    ),
   clearCancelledDownloads: () =>
-    request<{ ok: boolean; removed: number }>("/downloads/clear-cancelled", {
-      method: "POST",
-    }),
+    request(
+      objectOf({ ok: isBoolean, removed: isNumber }),
+      "/downloads/clear-cancelled",
+      {
+        method: "POST",
+      }
+    ),
 
   // ---------------- ComicInfo editor ----------------
   /** Browse roots for the file picker (download dir + Kavita library paths). */
-  cbzRoots: () => request<{ roots: string[] }>("/cbz/roots"),
+  cbzRoots: () => request(objectOf({ roots: isStringArray }), "/cbz/roots"),
   /** List a directory's subdirectories and .cbz files. */
   cbzBrowse: (dir: string) =>
-    request<{
-      path: string;
-      parent: string | null;
-      dirs: string[];
-      files: string[];
-    }>(`/cbz/browse?path=${encodeURIComponent(dir)}`),
+    request(
+      objectOf({
+        path: isString,
+        parent: nullable(isString),
+        dirs: isStringArray,
+        files: isStringArray,
+      }),
+      `/cbz/browse?path=${encodeURIComponent(dir)}`
+    ),
   /** Read + parse the ComicInfo.xml embedded in a .cbz. */
   cbzComicInfo: (file: string) =>
-    request<{
-      path: string;
-      hasEntry: boolean;
-      fields: Record<string, string>;
-      order: string[];
-      raw: string | null;
-    }>(`/cbz/comicinfo?path=${encodeURIComponent(file)}`),
+    request(
+      objectOf({
+        path: isString,
+        hasEntry: isBoolean,
+        fields: isStringRecord,
+        order: isStringArray,
+        raw: nullable(isString),
+      }),
+      `/cbz/comicinfo?path=${encodeURIComponent(file)}`
+    ),
   /** .cbz archives on disk for a Kavita series (resolved host-side). */
   cbzSeriesFiles: (seriesId: number) =>
-    request<{
-      seriesId: number;
-      name: string;
-      dir: string | null;
-      reason: string | null;
-      files: string[];
-      chapterNumbers: Record<string, string>;
-    }>(`/cbz/series/${seriesId}`),
+    request(
+      objectOf({
+        seriesId: isNumber,
+        name: isString,
+        dir: nullable(isString),
+        reason: nullable(isString),
+        files: isStringArray,
+        chapterNumbers: isStringRecord,
+      }),
+      `/cbz/series/${seriesId}`
+    ),
   /** Image entries (pages) of a .cbz, in reading order. */
   cbzImages: (file: string) =>
-    request<{ path: string; images: string[] }>(
+    request(
+      objectOf({ path: isString, images: isStringArray }),
       `/cbz/images?path=${encodeURIComponent(file)}`
     ),
   /** Same-origin URL serving one page image from a .cbz. */

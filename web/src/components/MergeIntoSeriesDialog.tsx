@@ -11,7 +11,6 @@ import { Check, ImageOff, Merge, RotateCcw, Search } from "lucide-react";
 import { Link } from "react-router";
 import {
   api,
-  ApiError,
   type DoujinSearchResult,
   type DoujinSource,
   type DownloadTask,
@@ -402,12 +401,9 @@ export function MergeIntoSeriesDialog({
       try {
         return await enqueue(approved);
       } catch (error) {
-        if (
-          !(error instanceof ApiError) ||
-          error.message !== "possible-duplicate"
-        )
-          throw error;
-        const approval = await reviewCheck(duplicateCheckOf(error));
+        const duplicates = duplicateCheckOf(error);
+        if (!duplicates) throw error;
+        const approval = await reviewCheck(duplicates);
         if (approval === null) return null;
         return enqueue(new Set([...approved, ...approval]));
       }

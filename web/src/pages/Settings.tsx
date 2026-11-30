@@ -34,6 +34,7 @@ import {
   type Settings as SettingsType,
   type ProviderInfo,
   type DownloaderSettings,
+  type KavitaConnection,
   type LibraryPathMapping,
   type EhentaiSite,
   type EhentaiSessionInput,
@@ -78,6 +79,38 @@ import {
 import { isEhentaiSite } from "../../../server/src/contracts/doujin";
 
 type Notif = SettingsType["notifications"];
+
+interface AccountDraft {
+  currentPassword: string;
+  username: string;
+  password: string;
+  confirmPassword: string;
+}
+
+interface EhDraft {
+  site: EhentaiSite;
+  memberId: string;
+  passHash: string;
+  igneous: string;
+  revision: number;
+}
+
+// The value type of each settings section's draft, by its id.
+declare module "../lib/SettingsDrafts" {
+  interface SettingsDraftValues {
+    account: AccountDraft;
+    connection: KavitaConnection;
+    "library-folders": LibraryPathMapping[];
+    "match-refresh": string;
+    poll: string;
+    priorities: string[];
+    [provider: `provider:${string}`]: Record<string, string>;
+    downloader: DownloadDraft | null;
+    "nhentai-api-key": string;
+    "ehentai-account": EhDraft;
+    notifications: Notif;
+  }
+}
 const DEFAULT_NOTIFICATION_DRAFT: Notif = {
   discord: { enabled: false, webhookUrl: "" },
   revision: 0,
@@ -597,7 +630,7 @@ function AccountSettingsCard() {
   const auth = useAuth();
   const { touched, onBlur } = useFieldTouched();
   const revealed = useRevealed("account");
-  const accountSource = React.useMemo(
+  const accountSource = React.useMemo<AccountDraft>(
     () => ({
       currentPassword: "",
       username: auth.username ?? "",
@@ -1094,7 +1127,7 @@ function KavitaLibraryFoldersCard({ connected }: { connected: boolean }) {
     () => dl.data?.libraryPathMappings ?? (dl.data ? [] : undefined),
     [dl.data]
   );
-  const folders = useSettingsDraft<LibraryPathMapping[]>({
+  const folders = useSettingsDraft({
     id: "library-folders",
     label: "Kavita library folders",
     initial: [],
@@ -1439,7 +1472,7 @@ function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
   const priorities = useSettingsDraft({
     id: "priorities",
     label: "Provider order",
-    initial: [] as string[],
+    initial: [],
     source: savedOrder,
     save: async (value) => {
       await api.savePriorities(value);
@@ -1588,13 +1621,13 @@ function ProviderRow({
 }) {
   const qc = useQueryClient();
   const { touched, onBlur } = useFieldTouched();
-  const draftId = `provider:${provider.id}`;
+  const draftId: `provider:${string}` = `provider:${provider.id}`;
   const revealed = useRevealed(draftId);
   const credentialsSource = React.useMemo(
     () => provider.credentials ?? {},
     [provider.credentials]
   );
-  const credentials = useSettingsDraft<Record<string, string>>({
+  const credentials = useSettingsDraft({
     id: draftId,
     label: `${provider.name} credentials`,
     initial: {},
@@ -2020,7 +2053,7 @@ function DownloaderSettingsCard() {
   );
   const revealed = useRevealed("downloader");
   const { touched, onBlur } = useFieldTouched();
-  const downloader = useSettingsDraft<DownloadDraft | null>({
+  const downloader = useSettingsDraft({
     id: "downloader",
     label: "Downloads",
     initial: null,
@@ -2381,7 +2414,7 @@ function NhentaiCard() {
     queryKey: ["downloader-settings"],
     queryFn: api.downloaderSettings,
   });
-  const key = useSettingsDraft<string>({
+  const key = useSettingsDraft({
     id: "nhentai-api-key",
     label: "nHentai API key",
     initial: "",
@@ -2431,13 +2464,6 @@ function EhentaiAccountCard() {
   const revealed = useRevealed("ehentai-account");
   // Cookies are write-only: the draft never pre-fills saved values, so a
   // blank field means "keep the stored session" once an account exists.
-  type EhDraft = {
-    site: EhentaiSite;
-    memberId: string;
-    passHash: string;
-    igneous: string;
-    revision: number;
-  };
   const source = React.useMemo<EhDraft | undefined>(
     () =>
       view
@@ -2452,7 +2478,7 @@ function EhentaiAccountCard() {
     [view]
   );
   const [conflict, setConflict] = React.useState(false);
-  const draft = useSettingsDraft<EhDraft>({
+  const draft = useSettingsDraft({
     id: "ehentai-account",
     label: "E-Hentai account",
     initial: {
@@ -2939,7 +2965,7 @@ function NotificationsCard({
 }) {
   const qc = useQueryClient();
   const revealed = useRevealed("notifications");
-  const notifications = useSettingsDraft<Notif>({
+  const notifications = useSettingsDraft({
     id: "notifications",
     label: "Notifications",
     initial: DEFAULT_NOTIFICATION_DRAFT,
