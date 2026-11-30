@@ -1,3 +1,6 @@
-npm run lint
+# T3 Code aborts a push whose output passes 1,000,000 bytes per stream. Pin compact formats:
+# oxlint picks its graphical format (~1.6 MB here) unless it sees an agent's env vars, which a
+# push started by T3's server does not have.
+npm run lint -- --format=unix
 npm run typecheck
-npm test
+NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--test-reporter=dot" npm test
