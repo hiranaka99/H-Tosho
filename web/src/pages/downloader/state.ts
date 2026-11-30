@@ -34,6 +34,7 @@ export const SOURCE_OPTIONS: { id: DoujinSource; label: string }[] =
 export const SOURCE_COLORS = descriptorFact((d) => d.color);
 
 const DOWNLOADER_STATE_KEY = "h-tosho:downloader-state";
+const FOLLOWING_SCROLL_PREFIX = "h-tosho:following-scroll:";
 export type DownloaderTab = (typeof DOWNLOADER_TABS)[number];
 /** Search scope: every source at once, or one provider with its own sort and Watch. */
 export type SearchScope = "all" | DoujinSource;
@@ -140,6 +141,25 @@ export function writeDownloaderState(update: Partial<DownloaderStateCache>) {
     DOWNLOADER_STATE_KEY,
     JSON.stringify({ ...readDownloaderState(), ...update })
   );
+}
+
+/** Save the inner scroll container's position on a Following history entry. */
+export function writeFollowingScrollTop(key: string, top: number) {
+  try {
+    sessionStorage.setItem(`${FOLLOWING_SCROLL_PREFIX}${key}`, String(top));
+  } catch {
+    // Searching still works if the browser cannot store the scroll position.
+  }
+}
+
+export function readFollowingScrollTop(key: string): number | undefined {
+  try {
+    const raw = sessionStorage.getItem(`${FOLLOWING_SCROLL_PREFIX}${key}`);
+    const top = raw === null ? NaN : Number(raw);
+    return Number.isFinite(top) ? top : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The sorts a source offers, from its descriptor (sent as a separate field —

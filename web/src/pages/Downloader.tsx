@@ -14,7 +14,13 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import {
+  Link,
+  NavigationType,
+  useLocation,
+  useNavigationType,
+  useSearchParams,
+} from "react-router";
 import {
   Search,
   Loader2,
@@ -45,7 +51,7 @@ import {
   useEhentaiAccount,
   useWatchAccountReason,
 } from "../lib/useEhentaiAccount";
-import { cn, eventElement } from "../lib/utils";
+import { buildTagSearchFragment, cn, eventElement } from "../lib/utils";
 import { downloadErrorHelp } from "../lib/downloadErrors";
 import { toast } from "../lib/toast";
 import { useStableCallback } from "../lib/useStableCallback";
@@ -91,16 +97,19 @@ import {
 } from "../lib/searchTranslation";
 
 import {
+  EHENTAI_ACCOUNT_SETTINGS_URL,
   type DownloaderStateCache,
   type DownloaderTab,
   isDownloaderTab,
   readDownloaderState,
+  readFollowingScrollTop,
   type SearchScope,
   sortsFor,
   SOURCE_COLORS,
   SOURCE_LABELS,
   SOURCE_OPTIONS,
   writeDownloaderState,
+  writeFollowingScrollTop,
 } from "./downloader/state";
 import { DownloadDestination } from "./downloader/DownloadSetup";
 import { GalleryCard, PRIORITY_COVERS } from "./downloader/GalleryCard";
@@ -328,6 +337,16 @@ export function Downloader() {
   // state; ordinary navigation restores the last input, committed search, and
   // result page.
   const [searchParams, setSearchParams] = useSearchParams();
+  const { key: locationKey, search: locationSearch } = useLocation();
+  const navigationType = useNavigationType();
+  const followingEntry = `${locationKey}:${locationSearch}`;
+  const followingScrollTop = React.useMemo(
+    () =>
+      navigationType === NavigationType.Pop
+        ? readFollowingScrollTop(followingEntry)
+        : undefined,
+    [navigationType, followingEntry]
+  );
   const [initialState] = React.useState(readDownloaderState);
   const initialSearches = React.useMemo(() => {
     const previousSource = initialState.source ?? "hitomi";
@@ -340,10 +359,36 @@ export function Downloader() {
       ...initialState.searches,
     };
   }, [initialState]);
-  const linkedQuery = searchParams.get("q");
+  const linkedSource = searchParams.get("source");
+  const linkedScope =
+    linkedSource === "all" || isDoujinSource(linkedSource)
+      ? linkedSource
+      : null;
+  const linkedArtist = searchParams.get("artist");
+  const linkedQuery =
+    linkedArtist && linkedScope
+      ? buildTagSearchFragment(linkedArtist, "artist", linkedScope)
+      : searchParams.get("q");
+  const deepLink =
+    linkedQuery === null ? null : JSON.stringify([linkedScope, linkedQuery]);
+  const [appliedDeepLink, setAppliedDeepLink] = React.useState(deepLink);
+  const pendingDeepLink = deepLink !== appliedDeepLink;
+  const nativeLinkedQuery = linkedScope === "all" ? null : linkedQuery;
+  const clearSearchLink = React.useCallback(() => {
+    if (linkedQuery === null && linkedSource === null) return;
+    setSearchParams(
+      (current) => {
+        const params = new URLSearchParams(current);
+        params.delete("artist");
+        params.delete("q");
+        params.delete("source");
+        return params;
+      },
+      { replace: true }
+    );
+  }, [linkedQuery, linkedSource, setSearchParams]);
   const [initialSource] = React.useState<DoujinSource>(() => {
-    const requested = searchParams.get("source");
-    if (isDoujinSource(requested)) return requested;
+    if (linkedScope && linkedScope !== "all") return linkedScope;
     return initialState.source && SOURCE_COLORS[initialState.source]
       ? initialState.source
       : "hitomi";
@@ -352,7 +397,7 @@ export function Downloader() {
   // One Search tab: 'all' fans out to every source, a provider id searches just
   // that source (with its own sort and Watch). Deep links pin their source.
   const [scope, setScope] = React.useState<SearchScope>(() => {
-    if (linkedQuery !== null) return initialSource;
+    if (linkedQuery !== null) return linkedScope ?? initialSource;
     if (searchParams.get("tab") === "unified") return "all";
     return initialState.scope === "all" ||
       (initialState.scope && SOURCE_COLORS[initialState.scope])
@@ -381,10 +426,10 @@ export function Downloader() {
       const saved = initialSearches[initialSource];
       return {
         source: initialSource,
-        query: linkedQuery ?? saved?.query ?? "",
+        query: nativeLinkedQuery ?? saved?.query ?? "",
         searchKey:
-          linkedQuery !== null
-            ? linkedQuery.trim() || null
+          nativeLinkedQuery !== null
+            ? nativeLinkedQuery.trim() || null
             : saved?.searchKey?.trim() || null,
         sort: offeredSort(initialSource, saved?.sort),
       };
@@ -395,10 +440,15 @@ export function Downloader() {
     (next: string) => dispatchSearch({ type: "input", query: next }),
     []
   );
-  const onNativeCommit = React.useCallback((raw: string) => {
-    const trimmed = raw.trim();
-    if (trimmed) dispatchSearch({ type: "commit", query: trimmed });
-  }, []);
+  const onNativeCommit = React.useCallback(
+    (raw: string) => {
+      const trimmed = raw.trim();
+      if (!trimmed) return;
+      if (trimmed !== linkedQuery?.trim()) clearSearchLink();
+      dispatchSearch({ type: "commit", query: trimmed });
+    },
+    [clearSearchLink, linkedQuery]
+  );
   const onNativeSort = React.useCallback(
     (next: DoujinSort) => dispatchSearch({ type: "sort", sort: next }),
     []
@@ -423,36 +473,27 @@ export function Downloader() {
       [source]: { query, searchKey, sort },
     };
   }, [source, query, searchKey, sort]);
+  const replaceNativeSearch = React.useCallback(
+    (nextSource: DoujinSource, nextQuery: string) => {
+      rememberSearch();
+      translation.current = null;
+      setTranslationNotice(null);
+      dispatchSearch({
+        type: "replace",
+        state: {
+          source: nextSource,
+          query: nextQuery,
+          searchKey: nextQuery.trim() || null,
+          // The reducer falls back to the default if nextSource lacks this sort.
+          sort,
+        },
+      });
+    },
+    [rememberSearch, sort]
+  );
   const [selected, setSelected] = React.useState<DoujinSearchResult | null>(
     null
   );
-  const deepLink = JSON.stringify([searchParams.get("source"), linkedQuery]);
-  const previousDeepLink = React.useRef(deepLink);
-  React.useEffect(() => {
-    if (deepLink === previousDeepLink.current) return;
-    previousDeepLink.current = deepLink;
-    const linkedSource = searchParams.get("source");
-    const nextSource = isDoujinSource(linkedSource) ? linkedSource : source;
-    const nextQuery = searchParams.get("q");
-    if (nextQuery === null) return;
-    const trimmed = nextQuery.trim();
-    rememberSearch();
-    translation.current = null;
-    // oxlint-disable-next-line react/set-state-in-effect -- a new deep link also saves the current search and clears the translation, which live in refs that render must not write
-    setTranslationNotice(null);
-    dispatchSearch({
-      type: "replace",
-      state: {
-        source: nextSource,
-        query: nextQuery,
-        searchKey: trimmed || null,
-        // The reducer falls back to the default if nextSource lacks this sort.
-        sort,
-      },
-    });
-    setScope(nextSource);
-    setSelected(null);
-  }, [deepLink, searchParams, source, sort, rememberSearch]);
 
   // Unified search (all sources at once). State is isolated from native
   // per-source searches and only runs while its tab is visible.
@@ -501,7 +542,9 @@ export function Downloader() {
         ? requestedTab
         : requestedTab !== null || linkedQuery !== null
           ? "search"
-          : rememberedTab;
+          : followingScrollTop !== undefined
+            ? "watched"
+            : rememberedTab;
   // A tab picked by the URL becomes the remembered one.
   if (rememberedTab !== tab) setRememberedTab(tab);
   // The retired ?tab=unified link opens Search scoped to every source, once
@@ -514,7 +557,18 @@ export function Downloader() {
   }
   const searchAll = tab === "search" && scope === "all";
   const searchNative = tab === "search" && scope !== "all";
-  const unified = useUnifiedSearch(searchAll);
+  const unified = useUnifiedSearch(
+    searchAll && !pendingDeepLink,
+    linkedScope === "all" ? linkedQuery : null
+  );
+  const startUnifiedSearch = unified.startSearch;
+  const onUnifiedCommit = React.useCallback(
+    (nextQuery: string) => {
+      if (nextQuery !== linkedQuery?.trim()) clearSearchLink();
+      startUnifiedSearch(nextQuery);
+    },
+    [clearSearchLink, linkedQuery, startUnifiedSearch]
+  );
   React.useEffect(() => {
     writeDownloaderState({ tab });
   }, [tab]);
@@ -528,6 +582,11 @@ export function Downloader() {
       (current) => {
         const params = new URLSearchParams(current);
         params.set("tab", next === "manager" ? "downloads" : next);
+        if (params.has("q") || params.has("artist")) {
+          params.delete("artist");
+          params.delete("q");
+          params.delete("source");
+        }
         return params;
       },
       { replace: true }
@@ -536,11 +595,51 @@ export function Downloader() {
   const searchIdentity = JSON.stringify([source, searchKey, sort]);
   const [pagination, setPagination] = React.useState(() => ({
     identity: searchIdentity,
-    page: linkedQuery !== null ? 1 : Math.max(1, initialState.page ?? 1),
+    page: nativeLinkedQuery !== null ? 1 : Math.max(1, initialState.page ?? 1),
   }));
   const page = pagination.identity === searchIdentity ? pagination.page : 1;
   const setPage = (next: number) =>
     setPagination({ identity: searchIdentity, page: next });
+  React.useEffect(() => {
+    if (!pendingDeepLink) return;
+    // oxlint-disable-next-line react/set-state-in-effect -- a new route query also starts a request or updates the translation refs
+    setAppliedDeepLink(deepLink);
+    if (linkedQuery === null) return;
+    setSelected(null);
+    setUnifiedSelectedEntry(null);
+    const nextScope = linkedScope ?? source;
+    setScope(nextScope);
+    if (nextScope === "all") {
+      startUnifiedSearch(linkedQuery);
+      return;
+    }
+    setPagination({ identity: searchIdentity, page: 1 });
+    replaceNativeSearch(nextScope, linkedQuery);
+  }, [
+    pendingDeepLink,
+    deepLink,
+    linkedQuery,
+    linkedScope,
+    source,
+    searchIdentity,
+    replaceNativeSearch,
+    startUnifiedSearch,
+  ]);
+  React.useLayoutEffect(() => {
+    if (tab === "search" && linkedQuery !== null) {
+      document
+        .getElementById("main-content")
+        ?.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }, [tab, locationKey, linkedQuery]);
+  const searchEhentai = searchNative && source === "ehentai";
+  const ehAccount = useEhentaiAccount(searchEhentai);
+  const ehentaiNeedsAccount =
+    searchEhentai && ehAccount.data?.configured === false;
+  const linkedEhentaiArtist =
+    searchEhentai && linkedScope === "ehentai" && Boolean(linkedArtist);
+  const showEhentaiSetup =
+    ehentaiNeedsAccount && (linkedEhentaiArtist || searchKey === null);
   const {
     data: searchResponse,
     isFetching,
@@ -560,7 +659,12 @@ export function Downloader() {
               sort
             )
         : skipToken,
-    enabled: searchNative && searchKey !== null && searchKey.trim().length > 0,
+    enabled:
+      searchNative &&
+      !pendingDeepLink &&
+      searchKey !== null &&
+      searchKey.trim().length > 0 &&
+      (!linkedEhentaiArtist || (!ehentaiNeedsAccount && !ehAccount.isPending)),
     // Refocusing the window must not re-scrape Hitomi/nHentai, and while a new
     // search loads the grid keeps the previous results instead of blanking.
     staleTime: 5 * 60_000,
@@ -608,9 +712,6 @@ export function Downloader() {
   const currentWatch = (watches ?? []).find((w) =>
     sameWatch(w, { source, query: watchedQuery })
   );
-  // The account view (never secrets) gates the E-Hentai empty state: an
-  // unconfigured account gets a settings pointer instead of a dead search.
-  const ehAccount = useEhentaiAccount(searchNative && source === "ehentai");
   const watchAccountReason = useWatchAccountReason(
     searchNative ? [source] : []
   );
@@ -1058,35 +1159,16 @@ export function Downloader() {
    */
   function searchTagFragment(
     fragment: string,
-    itemSource?: DoujinSource | "all"
+    nextScope: SearchScope = source
   ) {
     const trimmed = fragment.trim();
     if (!trimmed) return;
-    if (itemSource === "all") {
+    if (nextScope === "all") {
       // A shared filter from an All-sources result keeps searching every source.
-      unified.setDraft(trimmed);
-      unified.startSearch(trimmed);
-      setScope("all");
-      setTab("search");
-      setSelected(null);
+      startUnifiedSearch(trimmed);
       setUnifiedSelectedEntry(null);
-      return;
-    }
-    rememberSearch();
-    translation.current = null;
-    setTranslationNotice(null);
-    const nextSource = itemSource ?? source;
-    dispatchSearch({
-      type: "replace",
-      state: {
-        source: nextSource,
-        query: trimmed,
-        searchKey: trimmed,
-        // The reducer falls back to the default if nextSource lacks this sort.
-        sort,
-      },
-    });
-    setScope(nextSource);
+    } else replaceNativeSearch(nextScope, trimmed);
+    setScope(nextScope);
     setTab("search");
     setSelected(null);
   }
@@ -1110,21 +1192,13 @@ export function Downloader() {
       type: "replace",
       state: { ...translated.search, source: next },
     });
-    // A consumed deep link must not overwrite the restored draft on refresh.
-    setSearchParams(
-      (current) => {
-        const params = new URLSearchParams(current);
-        params.delete("q");
-        params.delete("source");
-        return params;
-      },
-      { replace: true }
-    );
   }
 
   /** Moving between scopes carries a typed-but-unsent query along instead of dropping it. */
   const changeScope = useStableHandler((next: SearchScope) => {
     if (next === scope) return;
+    // A consumed deep link must not overwrite a later scope on refresh.
+    clearSearchLink();
     if (next === "all") {
       if (!unified.draft.trim() && query.trim()) unified.setDraft(query.trim());
       setScope("all");
@@ -1435,6 +1509,7 @@ export function Downloader() {
             {searchAll ? (
               <UnifiedSearchTab
                 unified={unified}
+                onStartSearch={onUnifiedCommit}
                 scopeControl={searchInControl}
                 watchControl={
                   <WatchSearchButton
@@ -1489,29 +1564,42 @@ export function Downloader() {
                   onSortChange={onNativeSort}
                 />
 
-                {searchKey === null && showSelection && (
+                {(showEhentaiSetup || searchKey === null) && showSelection && (
                   <GallerySelectionBar {...selectionActions} />
                 )}
 
                 {/* Before the first search there is nothing below the bar — give it a purpose. */}
-                {searchKey === null && (
+                {(showEhentaiSetup || searchKey === null) && (
                   <Card className="flex items-center justify-center">
                     <EmptyState
                       icon={<Search className="h-8 w-8" />}
-                      title="Search for galleries"
+                      title={
+                        showEhentaiSetup
+                          ? "Set up E-Hentai search"
+                          : "Search for galleries"
+                      }
                       description={
-                        source === "ehentai" &&
-                        ehAccount.data &&
-                        !ehAccount.data.configured
-                          ? "This source needs your own E-Hentai or ExHentai account. Save it under Settings → Downloader → E-Hentai account, then search here."
-                          : "Search one source with its own sort and filters. Choose Watch on a search to have new releases land in Following."
+                        showEhentaiSetup ? (
+                          <>
+                            Save your E-Hentai or ExHentai account in{" "}
+                            <Link
+                              to={EHENTAI_ACCOUNT_SETTINGS_URL}
+                              className="underline underline-offset-2 hover:text-foreground"
+                            >
+                              Settings
+                            </Link>{" "}
+                            to search this source.
+                          </>
+                        ) : (
+                          "Search one source with its own sort and filters. Choose Watch on a search to have new releases land in Following."
+                        )
                       }
                     />
                   </Card>
                 )}
 
                 {/* Results grid */}
-                {searchKey !== null && (
+                {!showEhentaiSetup && searchKey !== null && (
                   <div>
                     <SearchResultsHeader
                       status={
@@ -2246,7 +2334,17 @@ export function Downloader() {
               )}
             </section>
             <React.Suspense fallback={null}>
-              <SuggestedFollows />
+              <SuggestedFollows
+                searchScopes={scopeItems}
+                onSearch={(link) => {
+                  const main = link.closest("main");
+                  if (main)
+                    writeFollowingScrollTop(followingEntry, main.scrollTop);
+                }}
+                restoreScrollTop={
+                  !galleryFeed && feedLoading ? undefined : followingScrollTop
+                }
+              />
               {manageWatchesMounted && (
                 <WatchedManagerDrawer
                   open={manageWatchesOpen}

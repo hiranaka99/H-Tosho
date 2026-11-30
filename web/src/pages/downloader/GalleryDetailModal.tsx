@@ -400,7 +400,10 @@ export function GalleryDetailModal({
       shared &&
       ["artist", "group", "character", "parody"].includes(shared)
     ) {
-      return { fragment: `${shared}:"${clean}"`, source: "all" };
+      return {
+        fragment: buildTagSearchFragment(clean, shared, "all"),
+        source: "all",
+      };
     }
     const fragment = buildTagSearchFragment(value, ns, item.source);
     return fragment ? { fragment, source: item.source } : null;

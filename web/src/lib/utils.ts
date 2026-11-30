@@ -24,19 +24,20 @@ export function cn(...inputs: ClassValue[]): string {
  * the target source's query syntax. Hitomi uses bare underscored multi-word values
  * (e.g. `artist:charu_lee`); nHentai wraps values in quotes (e.g. `artist:"Charu Lee"`);
  * E-Hentai/ExHentai quotes namespace values (e.g. `artist:"charu lee"`).
+ * All sources takes a shared filter with a quoted value.
  * An empty namespace yields a plain keyword search on the raw value.
  */
 export function buildTagSearchFragment(
   value: string,
   ns: string | null | undefined,
-  source: DoujinSource
+  source: DoujinSource | "all"
 ): string {
   const v = value.trim();
   if (!v) return "";
   if (source === "nhentai") {
     return ns ? `${ns}:"${v}"` : `"${v}"`;
   }
-  if (source === "ehentai") {
+  if (source === "ehentai" || source === "all") {
     return ns ? `${ns}:"${v.replace(/"/g, "")}"` : v;
   }
   const underscored = v.replace(/\s+/g, "_");
