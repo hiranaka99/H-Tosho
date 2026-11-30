@@ -19,7 +19,12 @@ import {
   useDownloadsSelector,
   needsAttention as downloadNeedsAttention,
 } from "../lib/DownloadsContext";
-import { jobsPollInterval } from "../lib/jobsQuery";
+import {
+  jobsPollInterval,
+  settledJobQueryKeys,
+  snapshotJobs,
+  type JobSnapshot,
+} from "../lib/jobsQuery";
 import { formatBytes, formatSpeed } from "../lib/format";
 import { jobLabel } from "../lib/utils";
 import { needsAttention } from "../../../server/src/contracts/jobAttention";
@@ -249,53 +254,12 @@ export function SidebarStatus({ live = true }: { live?: boolean }) {
     () => jobs.filter((j) => j.status === "running" || j.status === "queued"),
     [jobs]
   );
-  const previousJobs = React.useRef<Map<
-    number,
-    { status: string; type: string }
-  > | null>(null);
+  const previousJobs = React.useRef<JobSnapshot | null>(null);
   React.useEffect(() => {
-    // A short apply can finish between polls without ever appearing as active.
-    // Refresh only the queries affected by the settled job types.
-    const previous = previousJobs.current;
-    const current = new Map(
-      jobs.map((j) => [j.id, { status: j.status, type: j.type }])
-    );
-    if (previous) {
-      const settledTypes = new Set<string>();
-      for (const j of jobs) {
-        if (
-          ["completed", "failed", "cancelled"].includes(j.status) &&
-          previous.get(j.id)?.status !== j.status
-        ) {
-          settledTypes.add(j.type);
-        }
-      }
-      for (const [id, prev] of previous) {
-        if (
-          (prev.status === "running" || prev.status === "queued") &&
-          !current.has(id)
-        ) {
-          settledTypes.add(prev.type);
-        }
-      }
-      if (settledTypes.size > 0) {
-        const onlyWatched =
-          settledTypes.size === 1 && settledTypes.has("check-watched-searches");
-        if (settledTypes.has("check-watched-searches")) {
-          void qc.invalidateQueries({ queryKey: ["watched-gallery-feed"] });
-          void qc.invalidateQueries({ queryKey: ["watched-searches"] });
-        }
-        if (!onlyWatched) {
-          void qc.invalidateQueries({ queryKey: ["library-series"] });
-          void qc.invalidateQueries({ queryKey: ["libraries"] });
-          void qc.invalidateQueries({ queryKey: ["low-confidence"] });
-          void qc.invalidateQueries({ queryKey: ["home-matches"] });
-          void qc.invalidateQueries({ queryKey: ["home-activity"] });
-          void qc.invalidateQueries({ queryKey: ["downloads-library"] });
-        }
-      }
-    }
-    previousJobs.current = current;
+    // Refresh only the queries affected by the tasks that settled since the last poll.
+    for (const queryKey of settledJobQueryKeys(previousJobs.current, jobs))
+      void qc.invalidateQueries({ queryKey });
+    previousJobs.current = snapshotJobs(jobs);
   }, [jobs, qc]);
   const attentionJobs = React.useMemo(
     () => jobs.filter(needsAttention),
