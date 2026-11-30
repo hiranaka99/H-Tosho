@@ -11,6 +11,7 @@ import {
   type DownloadStreamState,
 } from "./useDownloadEvents";
 import { toast } from "./toast";
+import { useStableCallback } from "./useStableCallback";
 import { downloadErrorHelp } from "./downloadErrors";
 import { mergeDownloadSnapshot } from "./downloadEventBuffer";
 import { SOURCE_LABELS } from "../pages/downloader/state";
@@ -259,18 +260,13 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
 
   const stream = useDownloadEvents(handleStateChange);
   const liveConnected = stream === "live";
-  // Mutation callbacks read this ref so they stay stable across reconnects.
-  const liveRef = React.useRef(liveConnected);
-  liveRef.current = liveConnected;
-
   // Every queue mutation is broadcast on the stream, so refetching the list
-  // after one is only needed while the stream is down.
-  const invalidate = React.useCallback(
-    () =>
-      liveRef.current
-        ? Promise.resolve()
-        : qc.invalidateQueries({ queryKey: ["downloads"] }),
-    [qc]
+  // after one is only needed while the stream is down. A stable callback keeps
+  // the mutation callbacks stable across reconnects.
+  const invalidate = useStableCallback(() =>
+    liveConnected
+      ? Promise.resolve()
+      : qc.invalidateQueries({ queryKey: ["downloads"] })
   );
   const invalidateCompleted = React.useCallback(
     () => qc.invalidateQueries({ queryKey: ["downloads-completed"] }),

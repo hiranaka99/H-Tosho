@@ -50,9 +50,8 @@ function WatchFolderDropTarget({
   const acceptsWatch =
     !disabled && draggedWatch !== null && draggedWatch.folderId !== folderId;
   const active = acceptsWatch && over;
-  React.useEffect(() => {
-    if (!draggedWatch) setOver(false);
-  }, [draggedWatch]);
+  // A drag that ends anywhere leaves no folder highlighted.
+  if (!draggedWatch && over) setOver(false);
   return (
     <li
       data-watch-folder-id={folderId ?? "unfiled"}

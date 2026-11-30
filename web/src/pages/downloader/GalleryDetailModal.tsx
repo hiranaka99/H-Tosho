@@ -20,7 +20,7 @@ import {
   useGalleryDownloadStatus,
   useGalleryDownloadTask,
 } from "../../lib/DownloadsContext";
-import { buildTagSearchFragment, cn } from "../../lib/utils";
+import { buildTagSearchFragment, cn, withUniqueKeys } from "../../lib/utils";
 import { Button, Spinner, Disclosure, ProgressBar } from "../../components/ui";
 import { Dialog, DialogContent, DialogTitle } from "../../components/dialog";
 import {
@@ -115,9 +115,9 @@ function TagList({
     <div className="flex flex-col gap-1.5">
       <SectionLabel icon={icon}>{label}</SectionLabel>
       <div className="flex flex-wrap gap-1.5">
-        {items.map((t, i) => (
+        {withUniqueKeys(items, (t) => t).map(({ key, item: t }) => (
           <TagChip
-            key={i}
+            key={key}
             value={t}
             namespace={namespace}
             onClick={() => onSearch(t, namespace)}
@@ -167,15 +167,17 @@ function TagGroups({
     (label) => ({ label, items: visible.filter((tag) => tag.label === label) })
   );
   const chips = (items: typeof visible) =>
-    items.map((tag, i) => (
-      <TagChip
-        key={`${tag.ns}:${tag.value}:${i}`}
-        value={tag.value}
-        namespace={tag.ns}
-        onClick={() => onSearch(tag.value, tag.ns)}
-        title={titleFor(tag.value, tag.ns)}
-      />
-    ));
+    withUniqueKeys(items, (tag) => `${tag.ns}:${tag.value}`).map(
+      ({ key, item: tag }) => (
+        <TagChip
+          key={key}
+          value={tag.value}
+          namespace={tag.ns}
+          onClick={() => onSearch(tag.value, tag.ns)}
+          title={titleFor(tag.value, tag.ns)}
+        />
+      )
+    );
   return (
     <div className="flex flex-col gap-1.5">
       <SectionLabel icon={<Tags className="h-3 w-3" />}>

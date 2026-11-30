@@ -71,7 +71,7 @@ import {
   isProtectedField,
 } from "../../../server/src/contracts/metadata";
 import { useMediaQuery } from "../lib/useMediaQuery";
-import { useNow } from "../lib/useNow";
+import { useNow, useNowUntil } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
 import { toast } from "../lib/toast";
 import { optimisticJobMutation, patchJobCaches } from "../lib/jobsQuery";
@@ -709,6 +709,7 @@ function StructuredValue({ value }: { value: unknown }) {
     return value.length ? (
       <ul className="space-y-2">
         {(value as unknown[]).map((item, index) => (
+          // oxlint-disable-next-line react/no-array-index-key -- a read-only JSON array: items have no identity but their position, and never reorder
           <li key={index} className="rounded-md border border-border p-2">
             <StructuredValue value={item} />
           </li>
@@ -935,7 +936,7 @@ function FailureCard({ job, retry }: { job: Job; retry?: RetryControl }) {
     guidance.retryAfter !== null && Number.isFinite(finished)
       ? finished + guidance.retryAfter * 1000
       : null;
-  const now = useNow(1000, deadline !== null && Date.now() < deadline);
+  const now = useNowUntil(1000, deadline);
   // Capped at the server's own Retry-After so a skewed clock can never lock Retry for long.
   const wait =
     guidance.retryAfter !== null && deadline !== null
@@ -1633,8 +1634,8 @@ export function Jobs() {
     null
   );
   const [stopConfirmId, setStopConfirmId] = React.useState<number | null>(null);
-  const [hovering, setHovering] = React.useState(false);
-  const frozenOrder = React.useRef<number[] | null>(null);
+  // While the pointer is over the list, the order it saw on entry.
+  const [frozen, setFrozen] = React.useState<readonly number[] | null>(null);
   const titleRef = React.useRef<HTMLHeadingElement>(null);
   const inspector = useMediaQuery(INSPECTOR_QUERY);
   const qc = useQueryClient();
@@ -1646,10 +1647,10 @@ export function Jobs() {
   });
   const jobs = jobsQuery.data ?? EMPTY_JOBS;
   // Resolved once from the first load so tabs never jump while a task finishes.
-  const autoFilter = React.useRef<JobFilter | null>(null);
-  if (autoFilter.current === null && jobsQuery.data)
-    autoFilter.current = defaultFilter(jobsQuery.data);
-  const filter: JobFilter = urlFilter ?? autoFilter.current ?? "all";
+  const [autoFilter, setAutoFilter] = React.useState<JobFilter | null>(null);
+  if (autoFilter === null && jobsQuery.data)
+    setAutoFilter(defaultFilter(jobsQuery.data));
+  const filter: JobFilter = urlFilter ?? autoFilter ?? "all";
   const previousStatuses = React.useRef<Map<number, string> | null>(null);
   const [announcement, setAnnouncement] = React.useState("");
   React.useEffect(() => {
@@ -1883,7 +1884,6 @@ export function Jobs() {
     [jobs, filter, type, query]
   );
   // While the pointer is over the list, rows keep their place instead of re-sorting under it.
-  const frozen = hovering ? frozenOrder.current : null;
   const visibleJobs = React.useMemo(() => {
     if (!frozen) return sorted;
     const position = new Map(frozen.map((id, index) => [id, index]));
@@ -2357,15 +2357,10 @@ export function Jobs() {
             className="!p-0 divide-y divide-border"
             onKeyDown={onListKeyDown}
             onPointerEnter={(event) => {
-              if (event.pointerType === "mouse") {
-                frozenOrder.current = sorted.map((job) => job.id);
-                setHovering(true);
-              }
+              if (event.pointerType === "mouse")
+                setFrozen(sorted.map((job) => job.id));
             }}
-            onPointerLeave={() => {
-              setHovering(false);
-              frozenOrder.current = null;
-            }}
+            onPointerLeave={() => setFrozen(null)}
           >
             {jobsQuery.isError && (
               <ErrorState

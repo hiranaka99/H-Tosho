@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useStableCallback } from "./useStableCallback";
 
 type DraftStatus = "clean" | "dirty" | "pending" | "saved" | "error";
 interface DraftEntry {
@@ -32,6 +33,98 @@ function updateDirty(entry: DraftEntry, updateBaseline = false): void {
   entry.valueJson = serialize(entry.value);
   if (updateBaseline) entry.baselineJson = serialize(entry.baseline);
   entry.isDirty = entry.valueJson !== entry.baselineJson;
+}
+
+/**
+ * Entry changes go through these functions, which look the entry up in the
+ * store, so components never mutate an entry they read during render.
+ */
+function updateEntry(
+  store: DraftStore,
+  id: string,
+  change: (entry: DraftEntry) => boolean | void
+): void {
+  const entry = store.entries.get(id);
+  if (entry && change(entry) !== false) store.notifyEntry(id);
+}
+
+function revertToBaseline(entry: DraftEntry): void {
+  entry.value = entry.baseline;
+  entry.valueJson = entry.baselineJson;
+  entry.isDirty = false;
+  entry.error = "";
+  entry.saved = false;
+}
+
+/** Adopt a newer server value, unless the section has unsaved edits or a save in flight. */
+function adoptSource(entry: DraftEntry, source: unknown): boolean {
+  if (entry.pending || (entry.initialized && entry.isDirty)) return false;
+  // Same object as the baseline already in the store: nothing to compare.
+  if (entry.initialized && Object.is(source, entry.baseline)) return false;
+  const sourceJson = serialize(source);
+  if (entry.initialized && sourceJson === entry.baselineJson) return false;
+  entry.value = source;
+  entry.baseline = source;
+  entry.valueJson = sourceJson;
+  entry.baselineJson = sourceJson;
+  entry.isDirty = false;
+  entry.initialized = true;
+  return true;
+}
+
+/**
+ * A draft's value as its section's type. Each id belongs to one settings
+ * section, and only that section's `useSettingsDraft<T>` writes the entry;
+ * the section's validator names the type.
+ */
+function draftValue<T>(entry: DraftEntry, _valid: (value: T) => boolean): T {
+  return entry.value as T;
+}
+
+/** A state update given as a function of the previous value (settings drafts are never functions). */
+function isUpdater<T>(
+  next: React.SetStateAction<T>
+): next is (previous: T) => T {
+  return typeof next === "function";
+}
+
+/** The entry `useSettingsDraft` registered for `id` during this render. */
+function registeredEntry(store: DraftStore, id: string): DraftEntry {
+  const entry = store.entries.get(id);
+  if (!entry) throw new Error(`Settings draft "${id}" was not registered`);
+  return entry;
+}
+
+async function saveEntry<T>(
+  store: DraftStore,
+  id: string,
+  save: (value: T) => Promise<T | void>,
+  valid: (value: T) => boolean
+): Promise<void> {
+  const entry = store.entries.get(id);
+  if (!entry?.isDirty) return;
+  const submitted = draftValue(entry, valid);
+  if (entry.pending || !valid(submitted))
+    throw new Error(`${entry.label} has invalid or pending changes.`);
+  const submittedJson = serialize(submitted);
+  entry.pending = true;
+  entry.error = "";
+  store.notifyEntry(id);
+  try {
+    const result = await save(submitted);
+    const persisted = result === undefined ? submitted : result;
+    if (entry.valueJson === submittedJson) entry.value = persisted;
+    entry.baseline = persisted;
+    updateDirty(entry, true);
+    entry.initialized = true;
+    entry.saved = true;
+  } catch (cause) {
+    entry.error = cause instanceof Error ? cause.message : String(cause);
+    throw cause;
+  } finally {
+    entry.pending = false;
+    store.notifyEntry(id);
+  }
 }
 
 function navSignature(entries: Map<string, DraftEntry>): string {
@@ -108,13 +201,6 @@ export function SettingsDraftsProvider({
   );
 }
 
-/** A state update given as a function of the previous value (settings drafts are never functions). */
-function isUpdater<T>(
-  next: React.SetStateAction<T>
-): next is (previous: T) => T {
-  return typeof next === "function";
-}
-
 function useDraftStore() {
   const store = React.useContext(DraftContext);
   if (!store) throw new Error("Settings drafts require SettingsDraftsProvider");
@@ -137,11 +223,10 @@ export function useSettingsDraft<T>({
   save: (value: T) => Promise<T | void>;
 }) {
   const store = useDraftStore();
-  let entry = store.entries.get(id);
-  if (!entry) {
+  if (!store.entries.has(id)) {
     const initialValue = source ?? initial;
     const json = serialize(initialValue);
-    entry = {
+    store.entries.set(id, {
       label,
       value: initialValue,
       baseline: initialValue,
@@ -154,8 +239,7 @@ export function useSettingsDraft<T>({
       saved: false,
       error: "",
       valid: true,
-    };
-    store.entries.set(id, entry);
+    });
   }
   const subscribe = React.useCallback(
     (listener: () => void) => store.subscribeEntry(id, listener),
@@ -166,86 +250,50 @@ export function useSettingsDraft<T>({
     [store, id]
   );
   React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const draft = entry;
-  /**
-   * The draft's value. Each id belongs to one settings section, and only that
-   * section's `useSettingsDraft<T>` writes the entry, so its value is a `T`.
-   */
-  const valueOf = React.useCallback((): T => draft.value as T, [draft]);
-  const callbacks = React.useRef({ save, valid });
-  callbacks.current = { save, valid };
-  const isValid = valid(valueOf());
+  const entry = registeredEntry(store, id);
+  const latestSave = useStableCallback(save);
+  const latestValid = useStableCallback(valid);
+  const isValid = valid(draftValue(entry, valid));
   React.useLayoutEffect(() => {
-    if (entry.valid !== isValid) {
-      entry.valid = isValid;
-      store.notifyEntry(id);
-    }
-  }, [entry, id, isValid, store]);
+    updateEntry(store, id, (current) => {
+      if (current.valid === isValid) return false;
+      current.valid = isValid;
+      return true;
+    });
+  }, [id, isValid, store]);
   React.useEffect(() => {
-    if (
-      source === undefined ||
-      entry.pending ||
-      (entry.initialized && entry.isDirty)
-    )
-      return;
-    // Same object as the baseline already in the store: nothing to compare.
-    if (entry.initialized && Object.is(source, entry.baseline)) return;
-    const sourceJson = serialize(source);
-    if (!entry.initialized || sourceJson !== entry.baselineJson) {
-      entry.value = source;
-      entry.baseline = source;
-      entry.valueJson = sourceJson;
-      entry.baselineJson = sourceJson;
-      entry.isDirty = false;
-      entry.initialized = true;
-      store.notifyEntry(id);
-    }
-  }, [source, entry, id, store]);
+    if (source === undefined) return;
+    updateEntry(store, id, (current) => adoptSource(current, source));
+  }, [source, id, store]);
   const setValue = React.useCallback(
-    (next: React.SetStateAction<T>) => {
-      entry.value = isUpdater(next) ? next(valueOf()) : next;
-      entry.saved = false;
-      entry.error = "";
-      entry.valid = callbacks.current.valid(valueOf());
-      updateDirty(entry);
-      store.notifyEntry(id);
-    },
-    [entry, id, store, valueOf]
+    (next: React.SetStateAction<T>) =>
+      updateEntry(store, id, (current) => {
+        current.value = isUpdater(next)
+          ? next(draftValue(current, latestValid))
+          : next;
+        current.saved = false;
+        current.error = "";
+        current.valid = latestValid(draftValue(current, latestValid));
+        updateDirty(current);
+      }),
+    [id, store, latestValid]
   );
-  const saveDraft = React.useCallback(async () => {
-    if (!entry.isDirty) return;
-    if (entry.pending || !callbacks.current.valid(valueOf()))
-      throw new Error(`${entry.label} has invalid or pending changes.`);
-    const submitted = valueOf();
-    const submittedJson = serialize(submitted);
-    entry.pending = true;
-    entry.error = "";
-    store.notifyEntry(id);
-    try {
-      const result = await callbacks.current.save(submitted);
-      const persisted = result === undefined ? submitted : result;
-      if (entry.valueJson === submittedJson) entry.value = persisted;
-      entry.baseline = persisted;
-      updateDirty(entry, true);
-      entry.initialized = true;
-      entry.saved = true;
-    } catch (cause) {
-      entry.error = cause instanceof Error ? cause.message : String(cause);
-      throw cause;
-    } finally {
-      entry.pending = false;
-      store.notifyEntry(id);
-    }
-  }, [entry, id, store, valueOf]);
+  const saveDraft = React.useCallback(
+    () => saveEntry(store, id, latestSave, latestValid),
+    [id, store, latestSave, latestValid]
+  );
   React.useLayoutEffect(() => {
-    entry.save = saveDraft;
     // `save` only matters to the page save bar for changed or saving sections;
     // a clean section mounting needs no extra render.
-    if (entry.isDirty || entry.pending) store.notifyEntry(id);
+    updateEntry(store, id, (current) => {
+      current.save = saveDraft;
+      return current.isDirty || current.pending;
+    });
     return () => {
-      entry.save = undefined;
+      const current = store.entries.get(id);
+      if (current) current.save = undefined;
     };
-  }, [entry, id, saveDraft, store]);
+  }, [id, saveDraft, store]);
   const status: DraftStatus = entry.pending
     ? "pending"
     : entry.error
@@ -256,7 +304,7 @@ export function useSettingsDraft<T>({
           ? "saved"
           : "clean";
   return {
-    value: valueOf(),
+    value: draftValue(entry, valid),
     setValue,
     save: saveDraft,
     submit: () => {
@@ -264,14 +312,7 @@ export function useSettingsDraft<T>({
         /* The section displays the rejection. */
       });
     },
-    discard: () => {
-      entry.value = entry.baseline;
-      entry.valueJson = entry.baselineJson;
-      entry.isDirty = false;
-      entry.error = "";
-      entry.saved = false;
-      store.notifyEntry(id);
-    },
+    discard: () => updateEntry(store, id, revertToBaseline),
     dirty: entry.isDirty,
     pending: entry.pending,
     valid: isValid,
@@ -357,13 +398,7 @@ export function useSettingsNavigation() {
         }
     },
     discardAll: () => {
-      for (const entry of store.entries.values()) {
-        entry.value = entry.baseline;
-        entry.valueJson = entry.baselineJson;
-        entry.isDirty = false;
-        entry.error = "";
-        entry.saved = false;
-      }
+      for (const entry of store.entries.values()) revertToBaseline(entry);
       store.notifyAll();
     },
   };

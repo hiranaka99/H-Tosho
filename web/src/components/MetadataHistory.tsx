@@ -225,13 +225,16 @@ export function MetadataHistory({
                                 </dt>
                                 {(
                                   [
-                                    before,
-                                    detail.data.after?.fields[field],
+                                    ["Before", before],
+                                    [
+                                      "After (observed)",
+                                      detail.data.after?.fields[field],
+                                    ],
                                   ] as const
-                                ).map((cell, index) => (
-                                  <dd key={index} className="min-w-0">
+                                ).map(([label, cell]) => (
+                                  <dd key={label} className="min-w-0">
                                     <span className="mb-1 block text-xs font-medium text-muted">
-                                      {index ? "After (observed)" : "Before"}
+                                      {label}
                                     </span>
                                     <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">
                                       {value(cell)}
@@ -254,9 +257,9 @@ export function MetadataHistory({
                           {detail.data.archives.length} archive snapshot(s).
                           Archive moves and deletions cannot be undone here.
                         </p>
-                        {detail.data.archives.map((file, index) => (
+                        {detail.data.archives.map((file) => (
                           <LazyDetails
-                            key={index}
+                            key={file.id}
                             className="group/archive mt-2 border-t border-border pt-1"
                             summary={
                               <summary className="flex min-h-[44px] cursor-pointer list-none items-center gap-2 break-words py-3 text-xs font-medium [&::-webkit-details-marker]:hidden">
@@ -292,13 +295,14 @@ export function MetadataHistory({
                                       {change.field}
                                     </dt>
                                     {(
-                                      [change.before, change.after] as const
-                                    ).map((cell, cellIndex) => (
-                                      <dd key={cellIndex} className="min-w-0">
+                                      [
+                                        ["Before", change.before],
+                                        ["After (observed)", change.after],
+                                      ] as const
+                                    ).map(([label, cell]) => (
+                                      <dd key={label} className="min-w-0">
                                         <span className="mb-1 block text-xs font-medium text-muted">
-                                          {cellIndex
-                                            ? "After (observed)"
-                                            : "Before"}
+                                          {label}
                                         </span>
                                         <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">
                                           {value(cell)}

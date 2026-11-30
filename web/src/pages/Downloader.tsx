@@ -48,6 +48,7 @@ import {
 import { cn, eventElement } from "../lib/utils";
 import { downloadErrorHelp } from "../lib/downloadErrors";
 import { toast } from "../lib/toast";
+import { useStableCallback } from "../lib/useStableCallback";
 import { useDownloadSummary } from "../lib/DownloadsContext";
 import {
   Button,
@@ -327,7 +328,7 @@ export function Downloader() {
   // state; ordinary navigation restores the last input, committed search, and
   // result page.
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialState = React.useMemo(readDownloaderState, []);
+  const [initialState] = React.useState(readDownloaderState);
   const initialSearches = React.useMemo(() => {
     const previousSource = initialState.source ?? "hitomi";
     return {
@@ -404,14 +405,14 @@ export function Downloader() {
   );
   const searches =
     React.useRef<DownloaderStateCache["searches"]>(initialSearches);
-  const translation = React.useRef<TranslationLink | null>(
-    linkedQuery === null ? (initialState.translation ?? null) : null
-  );
+  const initialTranslation =
+    linkedQuery === null ? (initialState.translation ?? null) : null;
+  const translation = React.useRef<TranslationLink | null>(initialTranslation);
   const [translationNotice, setTranslationNotice] = React.useState<{
     query: string;
     issues: string[];
   } | null>(() => {
-    const saved = translation.current;
+    const saved = initialTranslation;
     return saved?.to === source
       ? { query: saved.output.query, issues: saved.issues }
       : null;
@@ -422,6 +423,9 @@ export function Downloader() {
       [source]: { query, searchKey, sort },
     };
   }, [source, query, searchKey, sort]);
+  const [selected, setSelected] = React.useState<DoujinSearchResult | null>(
+    null
+  );
   const deepLink = JSON.stringify([searchParams.get("source"), linkedQuery]);
   const previousDeepLink = React.useRef(deepLink);
   React.useEffect(() => {
@@ -434,6 +438,7 @@ export function Downloader() {
     const trimmed = nextQuery.trim();
     rememberSearch();
     translation.current = null;
+    // oxlint-disable-next-line react/set-state-in-effect -- a new deep link also saves the current search and clears the translation, which live in refs that render must not write
     setTranslationNotice(null);
     dispatchSearch({
       type: "replace",
@@ -448,9 +453,6 @@ export function Downloader() {
     setScope(nextSource);
     setSelected(null);
   }, [deepLink, searchParams, source, sort, rememberSearch]);
-  const [selected, setSelected] = React.useState<DoujinSearchResult | null>(
-    null
-  );
 
   // Unified search (all sources at once). State is isolated from native
   // per-source searches and only runs while its tab is visible.
@@ -500,16 +502,20 @@ export function Downloader() {
         : requestedTab !== null || linkedQuery !== null
           ? "search"
           : rememberedTab;
+  // A tab picked by the URL becomes the remembered one.
+  if (rememberedTab !== tab) setRememberedTab(tab);
+  // The retired ?tab=unified link opens Search scoped to every source, once
+  // per arrival, so the scope can still be changed afterwards.
+  const wantsUnified = requestedTab === "unified";
+  const [unifiedLinkSeen, setUnifiedLinkSeen] = React.useState(false);
+  if (wantsUnified !== unifiedLinkSeen) {
+    setUnifiedLinkSeen(wantsUnified);
+    if (wantsUnified) setScope("all");
+  }
   const searchAll = tab === "search" && scope === "all";
   const searchNative = tab === "search" && scope !== "all";
-  // The retired ?tab=unified link opens Search scoped to every source.
-  const wantsUnified = requestedTab === "unified";
-  React.useEffect(() => {
-    if (wantsUnified) setScope("all");
-  }, [wantsUnified]);
   const unified = useUnifiedSearch(searchAll);
   React.useEffect(() => {
-    setRememberedTab(tab);
     writeDownloaderState({ tab });
   }, [tab]);
   React.useEffect(() => {
@@ -722,7 +728,7 @@ export function Downloader() {
         selection.chosen,
         results ?? EMPTY_GALLERIES,
         feedItems,
-        knownDiscoveries.current
+        knownDiscoveries
       ),
     [selection.chosen, results, feedItems, knownDiscoveries]
   );
@@ -836,20 +842,6 @@ export function Downloader() {
     setUnifiedSelectedEntry(null);
     setUnifiedVariantKey(null);
   }, [unified.committed]);
-  function unifiedOwnership(entry: UnifiedSearchEntry) {
-    // Every variant is inspected, but only exact source+galleryId matches claim ownership.
-    const primaryKey = `${entry.primary.source}:${entry.primary.galleryId}`;
-    const variantKeys = entry.variants
-      .map((v) => `${v.source}:${v.galleryId}`)
-      .filter((k) => k !== primaryKey);
-    return galleryOwnership(
-      [primaryKey, ...variantKeys],
-      libraryMatches,
-      downloadedAt,
-      ownedKeys
-    );
-  }
-
   const showSelection =
     (tab === "search" || tab === "recommend" || tab === "watched") &&
     (selectMode || selectedGalleries.size > 0);
@@ -1183,10 +1175,12 @@ export function Downloader() {
     ttlMs: 60_000,
   });
   const libraryMatches = React.useMemo(() => {
-    const verdicts = new Map<string, ReturnType<typeof libraryMatchFor>>();
-    for (const [key, report] of reportsByKey) {
-      verdicts.set(key, libraryMatchFor(report));
-    }
+    const verdicts = new Map<string, ReturnType<typeof libraryMatchFor>>(
+      Array.from(reportsByKey, ([key, report]) => [
+        key,
+        libraryMatchFor(report),
+      ])
+    );
     // A Following find checked against the library when it arrived keeps that
     // verdict even though feed rows carry no tags for a fresh check.
     for (const item of galleryFeed?.items ?? []) {
@@ -1196,6 +1190,20 @@ export function Downloader() {
     }
     return verdicts;
   }, [reportsByKey, galleryFeed]);
+  function unifiedOwnership(entry: UnifiedSearchEntry) {
+    // Every variant is inspected, but only exact source+galleryId matches claim ownership.
+    const primaryKey = `${entry.primary.source}:${entry.primary.galleryId}`;
+    const variantKeys = entry.variants
+      .map((v) => `${v.source}:${v.galleryId}`)
+      .filter((k) => k !== primaryKey);
+    return galleryOwnership(
+      [primaryKey, ...variantKeys],
+      libraryMatches,
+      downloadedAt,
+      ownedKeys
+    );
+  }
+
   const ownershipFor = (item: DoujinSearchResult) =>
     galleryOwnership(
       [galleryKey(item)],
@@ -1224,27 +1232,20 @@ export function Downloader() {
   // After a dismissal removes a card from Inbox, focus moves to the next find's
   // Dismiss so keyboard triage continues where it was.
   const feedGridRef = React.useRef<HTMLDivElement>(null);
-  const feedTriageState = React.useRef({
-    items: feedPageItems,
-    view: feedView,
-  });
-  feedTriageState.current = { items: feedPageItems, view: feedView };
   const refocusAfterDismiss = React.useRef<{
     index: number;
     key: string;
   } | null>(null);
-  const triageGallery = React.useCallback(
+  const triageGallery = useStableCallback(
     (item: DoujinSearchResult, reviewed: boolean) => {
       const key = galleryKey(item);
-      const { items, view } = feedTriageState.current;
-      if (reviewed && view === "inbox")
+      if (reviewed && feedView === "inbox")
         refocusAfterDismiss.current = {
-          index: items.findIndex((entry) => galleryKey(entry) === key),
+          index: feedPageItems.findIndex((entry) => galleryKey(entry) === key),
           key,
         };
       reviewGallery(item, reviewed);
-    },
-    [reviewGallery]
+    }
   );
   React.useLayoutEffect(() => {
     const pending = refocusAfterDismiss.current;

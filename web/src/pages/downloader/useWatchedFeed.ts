@@ -17,19 +17,18 @@ export function useWatchedFeed(
     enabled: tab === "watched",
     staleTime: 30_000,
   });
-  React.useEffect(() => {
-    if (
-      foldersQuery.isSuccess &&
-      feedFolder &&
-      feedFolder !== "unfiled" &&
-      !foldersQuery.data.some((folder) => String(folder.id) === feedFolder)
-    ) {
-      setFeedFolder("");
-      setFeedWatch("");
-      setFeedPage(1);
-    }
-  }, [foldersQuery.data, foldersQuery.isSuccess, feedFolder]);
   const [feedPage, setFeedPage] = React.useState(1);
+  // A deleted folder drops out of the filters.
+  if (
+    foldersQuery.isSuccess &&
+    feedFolder &&
+    feedFolder !== "unfiled" &&
+    !foldersQuery.data.some((folder) => String(folder.id) === feedFolder)
+  ) {
+    setFeedFolder("");
+    setFeedWatch("");
+    setFeedPage(1);
+  }
   const WATCH_PAGE_SIZE = 12;
   const {
     data: galleryFeed,
@@ -87,14 +86,17 @@ export function useWatchedFeed(
     setFeedFolder("");
     setFeedPage(1);
   }, []);
-  React.useEffect(() => {
-    if (!feedSucceeded || feedLoading || !feedWatch || !feedWatches) return;
-    const watchId = Number(feedWatch);
-    if (!feedWatches.some((watch) => watch.id === watchId)) {
-      setFeedWatch("");
-      setFeedPage(1);
-    }
-  }, [feedSucceeded, feedLoading, feedWatch, feedWatches]);
+  // So does a watch the other filters no longer match.
+  if (
+    feedSucceeded &&
+    !feedLoading &&
+    feedWatch &&
+    feedWatches &&
+    !feedWatches.some((watch) => watch.id === Number(feedWatch))
+  ) {
+    setFeedWatch("");
+    setFeedPage(1);
+  }
   const feedItems = React.useMemo<DoujinSearchResult[]>(
     () =>
       (galleryFeed?.items ?? []).map((g) => ({
@@ -111,11 +113,14 @@ export function useWatchedFeed(
       })),
     [galleryFeed]
   );
-  const knownDiscoveries = React.useRef(new Set<string>());
-  React.useEffect(() => {
-    for (const item of feedItems)
-      knownDiscoveries.current.add(`${item.source}:${item.galleryId}`);
-  }, [feedItems]);
+  // Every find this feed has shown, so a selection keeps them reviewable after
+  // they leave the current page.
+  const [knownDiscoveries, setKnownDiscoveries] = React.useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const feedKeys = feedItems.map((item) => `${item.source}:${item.galleryId}`);
+  if (feedKeys.some((key) => !knownDiscoveries.has(key)))
+    setKnownDiscoveries(new Set([...knownDiscoveries, ...feedKeys]));
   const feedMetaByKey = React.useMemo(
     () =>
       new Map(
@@ -128,9 +133,7 @@ export function useWatchedFeed(
     Math.ceil((galleryFeed?.total ?? 0) / WATCH_PAGE_SIZE)
   );
   const feedCurPage = Math.min(feedPage, feedPageCount);
-  React.useEffect(() => {
-    if (galleryFeed && feedPage > feedPageCount) setFeedPage(feedPageCount);
-  }, [galleryFeed, feedPage, feedPageCount]);
+  if (galleryFeed && feedPage > feedPageCount) setFeedPage(feedPageCount);
   const feedPageItems = feedItems;
   const [reviewingKeys, setReviewingKeys] = React.useState(new Set<string>());
   // In-flight keys live in a ref too, so the review callbacks stay stable and

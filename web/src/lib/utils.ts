@@ -134,3 +134,21 @@ export function shortDate(iso: string | null | undefined): string {
   if (Number.isNaN(d.getTime())) return iso;
   return d.toISOString().slice(0, 10);
 }
+
+/**
+ * Pair each item with a React key from `keyOf`, numbering repeats (`tag#2`) so
+ * every key is unique and stays with its item while the list is unchanged.
+ */
+export function withUniqueKeys<T>(
+  items: readonly T[],
+  keyOf: (item: T) => string
+): { key: string; item: T }[] {
+  const taken = new Set<string>();
+  return items.map((item) => {
+    const base = keyOf(item);
+    let key = base;
+    for (let n = 2; taken.has(key); n++) key = `${base}#${n}`;
+    taken.add(key);
+    return { key, item };
+  });
+}

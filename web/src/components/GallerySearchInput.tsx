@@ -2,6 +2,7 @@ import * as React from "react";
 import { ArrowRight, Search, X } from "lucide-react";
 import { api, type DoujinSource, type DoujinSuggestion } from "../lib/api";
 import { cn } from "../lib/utils";
+import { useDepsChanged } from "../lib/useDepsChanged";
 import { Input, Spinner } from "./ui";
 
 /** Whitespace inside quoted filters belongs to the same search term. */
@@ -81,22 +82,30 @@ export function GallerySearchInput({
       ? value
       : undefined;
 
+  const idle =
+    !focused ||
+    closed ||
+    disabled ||
+    (source === "hitomi" ? !lookup : seed.length < 2 && !lookup.includes(":"));
+  // Each new term drops the old list; a term worth looking up starts loading.
+  const termChanged = useDepsChanged([
+    source,
+    seed,
+    lookup,
+    context,
+    focused,
+    closed,
+    disabled,
+  ]);
+  if (termChanged) {
+    if (suggestions.length) setSuggestions([]);
+    if (highlight !== -1) setHighlight(-1);
+    if (loading === idle) setLoading(!idle);
+  }
   React.useEffect(() => {
-    // Keep the same empty array so a keystroke with no open list costs no extra render.
-    setSuggestions((current) => (current.length ? [] : current));
-    setHighlight(-1);
-    if (
-      !focused ||
-      closed ||
-      disabled ||
-      (source === "hitomi" ? !lookup : seed.length < 2 && !lookup.includes(":"))
-    ) {
-      setLoading(false);
-      return undefined;
-    }
+    if (idle) return undefined;
     let cancelled = false;
     const controller = new AbortController();
-    setLoading(true);
     const timer = window.setTimeout(async () => {
       try {
         const result = await api.doujinSuggestions(
@@ -117,7 +126,8 @@ export function GallerySearchInput({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [source, seed, lookup, context, focused, closed, disabled]);
+    // The same inputs as termChanged, so every reset above gets its lookup.
+  }, [source, seed, lookup, context, focused, closed, disabled, idle]);
 
   const showDropdown =
     focused && !closed && (loading || suggestions.length > 0);
