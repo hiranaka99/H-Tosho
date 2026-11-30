@@ -66,6 +66,7 @@ const AppUpdatesCard = React.lazy(() =>
 );
 import { cn, timeAgo } from "../lib/utils";
 import { toast } from "../lib/toast";
+import { useDepsChanged } from "../lib/useDepsChanged";
 import { useEhentaiAccount } from "../lib/useEhentaiAccount";
 import { useAuth } from "../lib/AuthContext";
 import { useTheme, type Theme } from "../lib/theme";
@@ -427,9 +428,9 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
   const isMac =
     typeof navigator !== "undefined" &&
     /Mac|iPhone|iPad/i.test(navigator.platform);
-  React.useEffect(() => {
-    if (drafts.dirty) setResult((current) => (current?.ok ? null : current));
-  }, [drafts.dirty]);
+  // A new edit clears the last "Saved" message.
+  const dirtyChanged = useDepsChanged([drafts.dirty]);
+  if (dirtyChanged && drafts.dirty && result?.ok) setResult(null);
   React.useEffect(() => {
     if (!result?.ok) return undefined;
     const timer = window.setTimeout(() => setResult(null), 3000);
@@ -636,9 +637,9 @@ function AccountSettingsCard() {
     account.value;
   const show = (key: string) => touched[key] || revealed;
   const [open, setOpen] = React.useState(false);
-  React.useEffect(() => {
-    if (revealed && !account.valid) setOpen(true);
-  }, [revealed, account.valid]);
+  // Invalid fields open the section once, then it can be closed again.
+  const accountCheckChanged = useDepsChanged([revealed, account.valid]);
+  if (accountCheckChanged && revealed && !account.valid && !open) setOpen(true);
   const setField =
     (key: keyof typeof account.value) =>
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -892,9 +893,12 @@ function KavitaConnectionCard() {
         cause: `${sentence(error instanceof Error ? error.message : String(error))} Try again.`,
       }),
   });
-  React.useEffect(() => {
-    if (connection.dirty) setNotice(null);
-  }, [conn.baseUrl, conn.apiKey, connection.dirty]);
+  const connectionChanged = useDepsChanged([
+    conn.baseUrl,
+    conn.apiKey,
+    connection.dirty,
+  ]);
+  if (connectionChanged && connection.dirty && notice !== null) setNotice(null);
 
   const state = !kavita.data
     ? kavita.isError
@@ -1607,9 +1611,10 @@ function ProviderRow({
   const creds = credentials.value;
   const needsSaved = provider.requiresCredentials && !provider.hasCredentials;
   const [open, setOpen] = React.useState(needsSaved && provider.enabled);
-  React.useEffect(() => {
-    if (revealed && !credentials.valid) setOpen(true);
-  }, [revealed, credentials.valid]);
+  // Invalid fields open the section once, then it can be closed again.
+  const credentialsCheckChanged = useDepsChanged([revealed, credentials.valid]);
+  if (credentialsCheckChanged && revealed && !credentials.valid && !open)
+    setOpen(true);
   const [testMsg, setTestMsg] = React.useState<{
     ok: boolean;
     error?: string;
@@ -1624,7 +1629,9 @@ function ProviderRow({
       }),
   });
   const credentialsKey = React.useMemo(() => JSON.stringify(creds), [creds]);
-  React.useEffect(() => setTestMsg(null), [credentialsKey, provider.enabled]);
+  // A test result describes the credentials it ran with.
+  const testInputsChanged = useDepsChanged([credentialsKey, provider.enabled]);
+  if (testInputsChanged && testMsg !== null) setTestMsg(null);
   const hasFields = provider.credentialFields.length > 0;
   const testBlocked = credentials.dirty
     ? "Save changes first to test the new credentials."
@@ -2081,10 +2088,19 @@ function DownloaderSettingsCard() {
   const advancedInvalid = Boolean(
     performanceErrors && Object.values(performanceErrors).some(Boolean)
   );
-  React.useEffect(() => {
-    if (advancedInvalid && (revealed || downloader.dirty))
-      setAdvancedOpen(true);
-  }, [advancedInvalid, revealed, downloader.dirty]);
+  // Invalid advanced fields open the section once, then it can be closed again.
+  const advancedCheckChanged = useDepsChanged([
+    advancedInvalid,
+    revealed,
+    downloader.dirty,
+  ]);
+  if (
+    advancedCheckChanged &&
+    advancedInvalid &&
+    (revealed || downloader.dirty) &&
+    !advancedOpen
+  )
+    setAdvancedOpen(true);
 
   if (dl.isError)
     return (
@@ -2497,9 +2513,19 @@ function EhentaiAccountCard() {
   const draftHash = draft.value.passHash.trim();
   const hasDraftSession = Boolean(draftMember || draftHash);
   const partialCookies = (draftMember === "") !== (draftHash === "");
-  React.useEffect(() => {
-    if (partialCookies && (draft.dirty || revealed)) setConnectOpen(true);
-  }, [partialCookies, draft.dirty, revealed]);
+  // Half a cookie pair opens the connect form once, then it can be closed again.
+  const cookiesCheckChanged = useDepsChanged([
+    partialCookies,
+    draft.dirty,
+    revealed,
+  ]);
+  if (
+    cookiesCheckChanged &&
+    partialCookies &&
+    (draft.dirty || revealed) &&
+    !connectOpen
+  )
+    setConnectOpen(true);
   const [testResult, setTestResult] = React.useState<Awaited<
     ReturnType<typeof api.testEhentaiAccount>
   > | null>(null);
@@ -2952,10 +2978,12 @@ function NotificationsCard({
         discord: `Could not send a test notification. ${sentence(error instanceof Error ? error.message : String(error))} Try again.`,
       }),
   });
-  React.useEffect(
-    () => setNotifMsg(null),
-    [notif.discord.enabled, notif.discord.webhookUrl]
-  );
+  // A test result describes the settings it ran with.
+  const notifInputsChanged = useDepsChanged([
+    notif.discord.enabled,
+    notif.discord.webhookUrl,
+  ]);
+  if (notifInputsChanged && notifMsg !== null) setNotifMsg(null);
   return (
     <Card id="notifications" className="animate-fade-up scroll-mt-16">
       <SectionHeader icon={<Bell className="h-4 w-4" />} title="Notifications">
@@ -3118,11 +3146,7 @@ export function Settings() {
   const [visitedTabs, setVisitedTabs] = React.useState<
     ReadonlySet<SettingsTab>
   >(() => new Set([tab]));
-  React.useEffect(() => {
-    setVisitedTabs((current) =>
-      current.has(tab) ? current : new Set([...current, tab])
-    );
-  }, [tab]);
+  if (!visitedTabs.has(tab)) setVisitedTabs(new Set([...visitedTabs, tab]));
   const mounted = (id: SettingsTab) => id === tab || visitedTabs.has(id);
   const setTab = React.useCallback(
     (next: SettingsTab) =>

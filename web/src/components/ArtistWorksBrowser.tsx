@@ -324,12 +324,11 @@ export function ArtistWorksBrowser({
   const [provider, setProvider] = React.useState<ArtistProviderId>("anilist");
   const panelId = React.useId(),
     inputId = React.useId();
-  React.useEffect(() => {
-    if (!draft && !query && artists[0]) {
-      setDraft(artists[0]);
-      setQuery(artists[0]);
-    }
-  }, [artists, draft, query]);
+  // An empty browser starts from the series' first artist once one is known.
+  if (!draft && !query && artists[0]) {
+    setDraft(artists[0]);
+    setQuery(artists[0]);
+  }
   return (
     <section aria-label="Browse artist works" className="space-y-4">
       <form

@@ -13,14 +13,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = React.useState<AuthStatus | null>(null);
   const [error, setError] = React.useState("");
 
-  const refresh = React.useCallback(async () => {
-    try {
-      setStatus(await api.authStatus());
-      setError("");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
-  }, []);
+  const refresh = React.useCallback(
+    () =>
+      api.authStatus().then(
+        (fresh) => {
+          setStatus(fresh);
+          setError("");
+          return undefined;
+        },
+        (cause: unknown) =>
+          setError(cause instanceof Error ? cause.message : String(cause))
+      ),
+    []
+  );
 
   React.useEffect(() => {
     const unauthorized = () => void refresh();

@@ -39,6 +39,8 @@ import {
   toIsoUtc,
 } from "../lib/utils";
 import { toast } from "../lib/toast";
+import { useNowUntil } from "../lib/useNow";
+import { useStableCallback } from "../lib/useStableCallback";
 import {
   useDownloadsSelector,
   useGalleryDownloadStatus,
@@ -615,10 +617,13 @@ export function Home() {
   const scanFinishedMs = scan?.finishedAt
     ? new Date(toIsoUtc(scan.finishedAt)).getTime()
     : null;
-  const scanStale =
-    scan?.status === "completed" &&
-    scanFinishedMs !== null &&
-    Date.now() - scanFinishedMs > STALE_SCAN_MS;
+  // An hourly clock is precise enough for a day-and-a-half threshold.
+  const staleAt =
+    scan?.status === "completed" && scanFinishedMs !== null
+      ? scanFinishedMs + STALE_SCAN_MS
+      : null;
+  const now = useNowUntil(3_600_000, staleAt);
+  const scanStale = staleAt !== null && now >= staleAt;
   const scanFailed = scan?.status === "failed";
   const scanPartial =
     scan?.status === "completed" &&
@@ -737,11 +742,9 @@ export function Home() {
       );
     }
   }
-  const dismissFindsRef = React.useRef(dismissFinds);
-  dismissFindsRef.current = dismissFinds;
-  const dismissSingle = React.useCallback((target: DoujinSearchResult) => {
-    void dismissFindsRef.current([target]);
-  }, []);
+  const dismissSingle = useStableCallback((target: DoujinSearchResult) => {
+    void dismissFinds([target]);
+  });
   const handleStartDownload = React.useCallback(
     (item: DoujinSearchResult) => {
       void doStartDownload(item);

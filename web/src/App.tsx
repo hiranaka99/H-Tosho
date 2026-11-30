@@ -52,6 +52,7 @@ import { cn } from "./lib/utils";
 import { useAuth } from "./lib/AuthContext";
 import { useTheme } from "./lib/theme";
 import { useMediaQuery } from "./lib/useMediaQuery";
+import { useDepsChanged } from "./lib/useDepsChanged";
 import { recommendationQuery } from "./lib/recommendationQuery";
 
 /** Owns the single startup recommendation fetch without re-rendering App on settle. */
@@ -294,10 +295,13 @@ export default function App() {
     isDesktop,
     measureNavIndicator,
   ]);
-  React.useEffect(
-    () => setNavOpen(false),
-    [location.pathname, location.search, isDesktop]
-  );
+  // Navigating, or crossing the desktop breakpoint, closes the drawer.
+  const navContextChanged = useDepsChanged([
+    location.pathname,
+    location.search,
+    isDesktop,
+  ]);
+  if (navContextChanged && navOpen) setNavOpen(false);
   React.useLayoutEffect(() => {
     if (sidebarRef.current) sidebarRef.current.inert = !isDesktop && !navOpen;
     if (mainRef.current) mainRef.current.inert = !isDesktop && navOpen;

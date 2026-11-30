@@ -2,6 +2,7 @@ import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, ApiError } from "../lib/api";
+import { withUniqueKeys } from "../lib/utils";
 import { Button, Spinner } from "./ui";
 import { LazyDetails } from "./LazyDetails";
 import type {
@@ -100,12 +101,14 @@ export function MetadataRestoreReview({
   >(null);
   const [error, setError] = React.useState<string | null>(null);
   const [taskId, setTaskId] = React.useState<number | null>(null);
-  const [now, setNow] = React.useState(Date.now());
+  // The preview whose approval window has run out.
+  const [expiredPreview, setExpiredPreview] =
+    React.useState<MetadataRestorePreview | null>(null);
   const generation = React.useRef(0);
   const approvalKey = React.useRef("");
   const previewHeading = React.useRef<HTMLHeadingElement>(null);
   const availability = detail.restoreAvailability?.[side] ?? [];
-  const expired = !!preview && now >= Date.parse(preview.expiresAt);
+  const expired = !!preview && expiredPreview === preview;
   const coverCheckpoints = React.useMemo<CoverCheckpoint[]>(
     () => [
       ...(detail.covers?.series ? [detail.covers.series] : []),
@@ -125,22 +128,26 @@ export function MetadataRestoreReview({
   React.useEffect(() => {
     if (!preview) return undefined;
     const remaining = Date.parse(preview.expiresAt) - Date.now();
-    if (remaining <= 0) {
-      setNow(Date.now());
-      return undefined;
-    }
-    const timer = window.setTimeout(() => setNow(Date.now()), remaining + 50);
+    const timer = window.setTimeout(
+      () => setExpiredPreview(preview),
+      remaining > 0 ? remaining + 50 : 0
+    );
     return () => window.clearTimeout(timer);
   }, [preview]);
   const policyRevision = policy.data?.revision;
-  React.useEffect(() => {
-    if (
-      preview &&
-      policyRevision !== undefined &&
-      preview.policyRevision !== policyRevision
-    )
-      invalidate();
-  }, [policyRevision, preview, invalidate]);
+  // A field-policy change makes the preview stale. Its load has finished (a
+  // load clears the preview first), so there is no request to cancel.
+  if (
+    preview &&
+    policyRevision !== undefined &&
+    preview.policyRevision !== policyRevision
+  ) {
+    setPreview(null);
+    setReviewed(false);
+    setCoverReviewed(false);
+    setError(null);
+    setTaskId(null);
+  }
   async function loadPreview() {
     const version = ++generation.current;
     setPending("preview");
@@ -158,8 +165,9 @@ export function MetadataRestoreReview({
       });
       if (generation.current !== version) return;
       approvalKey.current = crypto.randomUUID();
-      setNow(Date.now());
       setPreview(result);
+      // A preview that arrives already expired is never approvable.
+      if (Date.parse(result.expiresAt) <= Date.now()) setExpiredPreview(result);
       requestAnimationFrame(() => previewHeading.current?.focus());
     } catch (cause) {
       if (generation.current === version)
@@ -591,10 +599,15 @@ export function MetadataRestoreReview({
                     </Button>
                   )}
                 </dt>
-                {[row.current, row.restoreTo].map((cell, index) => (
-                  <dd key={index} className="min-w-0">
+                {(
+                  [
+                    ["Current", row.current],
+                    ["Restore to", row.restoreTo],
+                  ] as const
+                ).map(([label, cell]) => (
+                  <dd key={label} className="min-w-0">
                     <span className="mb-1 block text-xs font-medium text-muted">
-                      {index ? "Restore to" : "Current"}
+                      {label}
                     </span>
                     <p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">
                       {display(cell)}
@@ -617,9 +630,9 @@ export function MetadataRestoreReview({
           {!!preview.archives?.length && (
             <div className="min-w-0 space-y-3">
               <h5 className="text-sm font-semibold">Archive changes</h5>
-              {preview.archives.map((archive, index) => (
+              {preview.archives.map((archive) => (
                 <div
-                  key={`${archive.id}:${index}`}
+                  key={`${archive.id ?? "new"}:${archive.target}`}
                   className="min-w-0 border-t border-border pt-3"
                 >
                   <p className="break-words text-sm font-medium [overflow-wrap:anywhere]">
@@ -648,15 +661,20 @@ export function MetadataRestoreReview({
                         className="grid min-w-0 gap-2 py-3 sm:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)]"
                       >
                         <dt className="text-xs font-medium">{row.field}</dt>
-                        {[row.current, row.restoreTo].map((cell, cellIndex) => (
-                          <dd key={cellIndex} className="min-w-0">
+                        {(
+                          [
+                            ["Current", "Current", row.current],
+                            ["Restore to", "Saved", row.restoreTo],
+                          ] as const
+                        ).map(([label, xmlLabel, cell]) => (
+                          <dd key={label} className="min-w-0">
                             <span className="mb-1 block text-xs font-medium text-muted">
-                              {cellIndex ? "Restore to" : "Current"}
+                              {label}
                             </span>
                             {archive.mode === "document" ? (
                               <pre
                                 tabIndex={0}
-                                aria-label={`${cellIndex ? "Saved" : "Current"} complete XML for ${archive.target}`}
+                                aria-label={`${xmlLabel} complete XML for ${archive.target}`}
                                 className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs [overflow-wrap:anywhere]"
                               >
                                 {display(cell)}
@@ -705,11 +723,13 @@ export function MetadataRestoreReview({
             >
               <p className="font-medium">Review required</p>
               <ul className="list-inside list-disc">
-                {preview.conflicts.map((conflict, index) => (
-                  <li key={index} className="break-words">
-                    {conflict}
-                  </li>
-                ))}
+                {withUniqueKeys(preview.conflicts, (c) => c).map(
+                  ({ key, item: conflict }) => (
+                    <li key={key} className="break-words">
+                      {conflict}
+                    </li>
+                  )
+                )}
               </ul>
               <p>Resolve conflicts and refresh the preview before queueing.</p>
             </div>

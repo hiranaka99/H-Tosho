@@ -10,26 +10,49 @@ import {
   selectUncheckedGalleries,
   type LibraryMatchCacheEntry,
 } from "../../lib/libraryMatchBatcher";
+import { useStableValue } from "../../lib/useStableValue";
 
 const MAX_CACHE_ENTRIES = 1000;
-const matchCache = new Map<string, LibraryMatchCacheEntry>();
+/** Replaced, never mutated, once published, so a render can read it as a snapshot. */
+let matchCache: ReadonlyMap<string, LibraryMatchCacheEntry> = new Map();
 const inflight = new Set<string>();
 const listeners = new Set<() => void>();
 let lastResetKey: string | null = null;
 
-function notifyListeners() {
+function publish(next: ReadonlyMap<string, LibraryMatchCacheEntry>) {
+  matchCache = next;
   for (const listener of listeners) listener();
 }
 
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getMatchCache() {
+  return matchCache;
+}
+
 export function clearLibraryMatchCache(): void {
-  matchCache.clear();
   lastResetKey = null;
-  notifyListeners();
+  publish(new Map());
+}
+
+function sameReports(
+  a: ReadonlyMap<string, DuplicateReport>,
+  b: ReadonlyMap<string, DuplicateReport>
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const [key, report] of a) if (b.get(key) !== report) return false;
+  return true;
 }
 
 /**
  * Incrementally fetch `/api/downloads/library-matches` only for galleries not
  * yet cached within `ttlMs` (including 0-match results), shared across mounts.
+ * A cached report stays on screen until its refetch replaces it.
  */
 export function useLibraryMatchReports(
   items: readonly DoujinSearchResult[],
@@ -37,16 +60,7 @@ export function useLibraryMatchReports(
 ): ReadonlyMap<string, DuplicateReport> {
   const resetKey = options?.resetKey ?? null;
   const ttlMs = options?.ttlMs ?? 60_000;
-  const [, bump] = React.useReducer((tick: number) => tick + 1, 0);
-  const itemsRef = React.useRef(items);
-  itemsRef.current = items;
-
-  React.useEffect(() => {
-    listeners.add(bump);
-    return () => {
-      listeners.delete(bump);
-    };
-  }, []);
+  const cache = React.useSyncExternalStore(subscribe, getMatchCache);
 
   const itemsKey = React.useMemo(() => {
     const seen = new Set<string>();
@@ -60,17 +74,16 @@ export function useLibraryMatchReports(
     return keys.join(",");
   }, [items]);
 
-  React.useEffect(() => {
+  // Reads the latest items without refetching when only their identity changes.
+  const checkUnchecked = React.useEffectEvent(() => {
     if (resetKey !== null) {
-      if (lastResetKey !== null && lastResetKey !== resetKey) {
-        matchCache.clear();
-        notifyListeners();
-      }
+      if (lastResetKey !== null && lastResetKey !== resetKey)
+        publish(new Map());
       lastResetKey = resetKey;
     }
 
     const unchecked = selectUncheckedGalleries(
-      itemsRef.current,
+      items,
       matchCache,
       Date.now(),
       ttlMs
@@ -100,13 +113,14 @@ export function useLibraryMatchReports(
           for (const report of response.reports) {
             byKey.set(`${report.source}:${report.galleryId}`, report);
           }
+          const next = new Map(matchCache);
           for (const key of chunkKeys) {
             // Re-insert so recently checked entries stay at the tail of Map order.
-            matchCache.delete(key);
-            matchCache.set(key, { report: byKey.get(key) ?? null, fetchedAt });
+            next.delete(key);
+            next.set(key, { report: byKey.get(key) ?? null, fetchedAt });
           }
-          pruneLibraryMatchCache(matchCache, MAX_CACHE_ENTRIES);
-          notifyListeners();
+          pruneLibraryMatchCache(next, MAX_CACHE_ENTRIES);
+          publish(next);
         } catch {
           // Leave uncached so future renders/retries can re-check transient errors.
         } finally {
@@ -114,32 +128,21 @@ export function useLibraryMatchReports(
         }
       })();
     }
+  });
+  React.useEffect(() => {
+    checkUnchecked();
   }, [itemsKey, resetKey, ttlMs]);
 
-  const prevResultRef = React.useRef<ReadonlyMap<string, DuplicateReport>>(
-    new Map()
-  );
-  const nextResult = new Map<string, DuplicateReport>();
-  const now = Date.now();
-  for (const item of items) {
-    const key = `${item.source}:${item.galleryId}`;
-    if (nextResult.has(key)) continue;
-    const entry = matchCache.get(key);
-    if (entry && now - entry.fetchedAt < ttlMs && entry.report) {
-      nextResult.set(key, entry.report);
+  const nextResult = React.useMemo(() => {
+    const result = new Map<string, DuplicateReport>();
+    for (const item of items) {
+      const key = `${item.source}:${item.galleryId}`;
+      if (result.has(key)) continue;
+      const report = cache.get(key)?.report;
+      if (report) result.set(key, report);
     }
-  }
+    return result;
+  }, [items, cache]);
 
-  const prev = prevResultRef.current;
-  let same = prev.size === nextResult.size;
-  if (same) {
-    for (const [k, v] of nextResult) {
-      if (prev.get(k) !== v) {
-        same = false;
-        break;
-      }
-    }
-  }
-  if (!same) prevResultRef.current = nextResult;
-  return prevResultRef.current;
+  return useStableValue(nextResult, sameReports);
 }

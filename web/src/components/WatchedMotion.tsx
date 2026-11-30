@@ -18,11 +18,14 @@ export function WatchedReveal({
 }) {
   const [clipping, setClipping] = React.useState(true);
   const [mounted, setMounted] = React.useState(!lazy || open);
-  const mountedRef = React.useRef(mounted);
-  mountedRef.current = mounted;
-  React.useLayoutEffect(() => {
-    if (!open && !mountedRef.current) return undefined;
+  // Opening or closing clips the panel again; opening also mounts its content.
+  const [shownOpen, setShownOpen] = React.useState(open);
+  if (open !== shownOpen) {
+    setShownOpen(open);
     setClipping(true);
+    if (open) setMounted(true);
+  }
+  React.useLayoutEffect(() => {
     const reduced = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
     ).matches;
@@ -34,7 +37,6 @@ export function WatchedReveal({
       );
       return () => window.clearTimeout(timer);
     }
-    setMounted(true);
     // Release clipping after expansion so autocomplete can extend past the panel.
     const duration = reduced ? 0 : 260;
     const timer = window.setTimeout(() => setClipping(false), duration);
