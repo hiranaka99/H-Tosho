@@ -18,7 +18,7 @@ import {
   type PublicDoujinSearchResult,
   type UnifiedSearchEntry,
 } from "../../lib/api";
-import { writeDownloaderState } from "./state";
+import { readDownloaderState, writeDownloaderState } from "./state";
 
 /** Map the server's public DTO onto the web result type the cards consume. */
 export function toWebResult(pub: PublicDoujinSearchResult): DoujinSearchResult {
@@ -206,18 +206,7 @@ function classifyError(e: unknown): UnifiedSessionError | null {
 
 export function useUnifiedSearch(visible: boolean) {
   const [state, dispatch] = React.useReducer(reducer, undefined, () => {
-    const saved = ((): {
-      unifiedQuery?: string;
-      unifiedSearchKey?: string | null;
-    } => {
-      try {
-        return JSON.parse(
-          sessionStorage.getItem("h-tosho:downloader-state") ?? "{}"
-        ) as { unifiedQuery?: string; unifiedSearchKey?: string | null };
-      } catch {
-        return {};
-      }
-    })();
+    const saved = readDownloaderState();
     return {
       ...INITIAL,
       draft: saved.unifiedQuery ?? "",
@@ -260,14 +249,15 @@ export function useUnifiedSearch(visible: boolean) {
     const controller = new AbortController();
     abortRef.current = controller;
     const seq = ++seqRef.current;
-    if (busy === "start")
-      dispatch({ type: "start", query: body.query!.trim() });
-    else if (busy === "retry") dispatch({ type: "retry", source: body.retry! });
+    const query = (body.query ?? "").trim();
+    if (busy === "start") dispatch({ type: "start", query });
+    else if (busy === "retry")
+      dispatch({ type: "retry", source: body.retry ?? "" });
     else dispatch({ type: "busy-more" });
     const request =
       busy === "start"
         ? api.unifiedSearchStream(
-            body.query!.trim(),
+            query,
             (progress) => {
               if (seq === seqRef.current)
                 dispatch({ type: "progress", ...progress });

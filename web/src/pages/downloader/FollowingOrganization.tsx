@@ -15,8 +15,9 @@ import {
 } from "lucide-react";
 import {
   FOLLOWING_INTERVAL_MINUTES,
-  type FollowingInterval,
+  NOTIFICATION_MODES,
   type NotificationMode,
+  storedFollowingInterval,
   type WatchedSearch,
   type WatchedSearchFolder,
 } from "../../../../server/src/contracts/following";
@@ -24,6 +25,7 @@ import { api, ApiError } from "../../lib/api";
 import { Button, Input, Select } from "../../components/ui";
 import { ConfirmDialog } from "../../components/dialog";
 import { cn } from "../../lib/utils";
+import { isOneOf } from "../../../../server/src/contracts/guards";
 
 export const WATCH_DRAG_TYPE = "application/x-h-tosho-watch";
 
@@ -179,7 +181,7 @@ export function WatchEditor({
         displayName: name.trim() || null,
         folderId: folder ? Number(folder) : null,
         intervalMinutes: interval
-          ? (Number(interval) as FollowingInterval)
+          ? storedFollowingInterval(Number(interval))
           : null,
         notificationMode,
       });
@@ -279,9 +281,10 @@ export function WatchEditor({
           aria-label="Notification delivery"
           className="min-h-11 sm:max-w-xs"
           value={notificationMode}
-          onChange={(event) =>
-            setNotificationMode(event.target.value as NotificationMode)
-          }
+          onChange={(event) => {
+            const mode = event.target.value;
+            if (isOneOf(NOTIFICATION_MODES, mode)) setNotificationMode(mode);
+          }}
           disabled={pending}
         >
           <option value="in-app">In-app only</option>
@@ -428,9 +431,10 @@ export function FollowingFolders({
     const next = new Map<number | null, WatchedSearch[]>(
       folders.map((folder) => [folder.id, []])
     );
-    next.set(null, []);
+    const unfiled: WatchedSearch[] = [];
+    next.set(null, unfiled);
     for (const watch of watches)
-      (next.get(watch.folderId) ?? next.get(null)!).push(watch);
+      (next.get(watch.folderId) ?? unfiled).push(watch);
     return next;
   }, [folders, watches]);
   function renderContents(folderId: number | null) {
@@ -681,9 +685,9 @@ export function FollowingFolders({
                   {watchesReady && (
                     <span
                       className="shrink-0 text-xs tabular-nums text-muted"
-                      aria-label={`${groups.get(folder.id)!.length} watches`}
+                      aria-label={`${groups.get(folder.id)?.length ?? 0} watches`}
                     >
-                      {groups.get(folder.id)!.length}
+                      {groups.get(folder.id)?.length ?? 0}
                     </span>
                   )}
                 </div>
@@ -749,9 +753,9 @@ export function FollowingFolders({
             {watchesReady && (
               <span
                 className="text-xs tabular-nums text-muted"
-                aria-label={`${groups.get(null)!.length} watches`}
+                aria-label={`${groups.get(null)?.length ?? 0} watches`}
               >
-                {groups.get(null)!.length}
+                {groups.get(null)?.length ?? 0}
               </span>
             )}
           </div>

@@ -4,6 +4,8 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Context, MiddlewareHandler } from "hono";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { getDb, schema } from "../db/index.js";
+import { hasFields } from "../contracts/guards.js";
+import { readJsonObject } from "../lib/requestBody.js";
 
 const AUTH_KEY = "app-auth";
 const COOKIE_NAME = "htosho_session";
@@ -117,13 +119,19 @@ function credentials(): StoredCredentials | null {
     .get();
   if (!row) return null;
   try {
-    const parsed = JSON.parse(row.valueJson) as Partial<StoredCredentials>;
+    const parsed: unknown = JSON.parse(row.valueJson);
     if (
-      typeof parsed.username === "string" &&
-      typeof parsed.salt === "string" &&
-      typeof parsed.passwordHash === "string"
+      hasFields(parsed, {
+        username: "string",
+        salt: "string",
+        passwordHash: "string",
+      })
     ) {
-      cachedCredentials = parsed as StoredCredentials;
+      cachedCredentials = {
+        username: parsed.username,
+        salt: parsed.salt,
+        passwordHash: parsed.passwordHash,
+      };
     }
     return cachedCredentials ?? null;
   } catch {
@@ -220,18 +228,21 @@ function clearSession(c: Context): void {
   deleteCookie(c, COOKIE_NAME, { path: "/" });
 }
 
-function validateCredentialsInput(
+/** Check submitted credentials; the username comes back trimmed. */
+function parseCredentialsInput(
   username: unknown,
   password: unknown
-): string | null {
+): { username: string; password: string } | { error: string } {
   if (typeof username !== "string" || !username.trim())
-    return "Username is required";
+    return { error: "Username is required" };
   if (username.trim().length > 100)
-    return "Username must be 100 characters or fewer";
+    return { error: "Username must be 100 characters or fewer" };
   if (typeof password !== "string" || password.length < PASSWORD_MIN_LENGTH)
-    return `Password must be at least ${PASSWORD_MIN_LENGTH} characters`;
-  if (password.length > 1024) return "Password is too long";
-  return null;
+    return {
+      error: `Password must be at least ${PASSWORD_MIN_LENGTH} characters`,
+    };
+  if (password.length > 1024) return { error: "Password is too long" };
+  return { username: username.trim(), password };
 }
 
 export const requireAuth: MiddlewareHandler = async (c, next) => {
@@ -267,20 +278,17 @@ export function authStatus(c: Context) {
 }
 
 export async function setup(c: Context) {
-  const body = (await c.req.json().catch(() => null)) as {
-    username?: unknown;
-    password?: unknown;
-  } | null;
+  const body = await readJsonObject(c);
   if (credentials() || setupInProgress)
     return c.json({ error: "Setup has already been completed" }, 409);
-  const error = validateCredentialsInput(body?.username, body?.password);
-  if (error) return c.json({ error }, 400);
-  const username = (body!.username as string).trim();
+  const input = parseCredentialsInput(body?.username, body?.password);
+  if ("error" in input) return c.json({ error: input.error }, 400);
+  const { username } = input;
   // Claimed synchronously: a concurrent setup cannot pass the check above
   // while this one is hashing, so only one caller ever receives a session.
   setupInProgress = true;
   try {
-    await storeCredentials(username, body!.password as string);
+    await storeCredentials(username, input.password);
   } finally {
     setupInProgress = false;
   }
@@ -294,10 +302,7 @@ export async function login(c: Context) {
   const key = clientKey(c);
   const locked = lockoutRemaining(key);
   if (locked > 0) return tooManyAttempts(c, locked);
-  const body = (await c.req.json().catch(() => null)) as {
-    username?: unknown;
-    password?: unknown;
-  } | null;
+  const body = await readJsonObject(c);
   if (
     typeof body?.username !== "string" ||
     typeof body.password !== "string" ||
@@ -323,11 +328,7 @@ export async function changeCredentials(c: Context) {
   const key = clientKey(c);
   const locked = lockoutRemaining(key);
   if (locked > 0) return tooManyAttempts(c, locked);
-  const body = (await c.req.json().catch(() => null)) as {
-    currentPassword?: unknown;
-    username?: unknown;
-    password?: unknown;
-  } | null;
+  const body = await readJsonObject(c);
   if (
     typeof body?.currentPassword !== "string" ||
     !(await validPassword(body.currentPassword, stored))
@@ -338,11 +339,10 @@ export async function changeCredentials(c: Context) {
   failures.delete(key);
   const username =
     body.username === undefined ? stored.username : body.username;
-  const password = body.password;
-  const error = validateCredentialsInput(username, password);
-  if (error) return c.json({ error }, 400);
-  const nextUsername = (username as string).trim();
-  await storeCredentials(nextUsername, password as string);
+  const input = parseCredentialsInput(username, body.password);
+  if ("error" in input) return c.json({ error: input.error }, 400);
+  const nextUsername = input.username;
+  await storeCredentials(nextUsername, input.password);
   sessions.clear();
   setSession(c, nextUsername);
   return c.json({ authenticated: true, username: nextUsername });

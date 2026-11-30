@@ -52,6 +52,7 @@ import {
   type FeedbackAction,
   type RecommendationFeedback,
 } from "./recommendationFeedback.js";
+import { isOneOf } from "../contracts/guards.js";
 
 /**
  * Daily doujinshi recommendations based on the user's downloaded library.
@@ -163,6 +164,8 @@ export interface RecommendationSet {
   degradedReason: "same-day-pool-exhausted" | "insufficient-eligible" | null;
 }
 
+const RECOMMENDATION_MODES = ["library", "mixed", "popular"] as const;
+
 interface CachedRecommendationSet extends RecommendationSet {
   reserve: RecommendationItem[];
 }
@@ -204,26 +207,22 @@ function persistGalleryTags(
 ): void {
   const tags: GalleryTagEntry[] = (gallery.tags ?? [])
     .map((name, i) => ({
-      name: String(name ?? "").trim(),
+      name: name.trim(),
       ns: gallery.tagNamespaces?.[i] ?? null,
     }))
     .filter((t) => t.name);
-  const artists = (gallery.artists ?? [])
-    .map((a) => String(a ?? "").trim())
-    .filter(Boolean);
+  const artists = (gallery.artists ?? []).map((a) => a.trim()).filter(Boolean);
   const parodies = [
     ...new Set(
       [...(gallery.parodies ?? []), ...(gallery.series ? [gallery.series] : [])]
-        .map((p) => String(p ?? "").trim())
+        .map((p) => p.trim())
         .filter(Boolean)
     ),
   ];
   const characters = (gallery.characters ?? [])
-    .map((ch) => String(ch ?? "").trim())
+    .map((ch) => ch.trim())
     .filter(Boolean);
-  const groups = (gallery.groups ?? [])
-    .map((g) => String(g ?? "").trim())
-    .filter(Boolean);
+  const groups = (gallery.groups ?? []).map((g) => g.trim()).filter(Boolean);
   let tagged = false;
   try {
     getDb()
@@ -340,7 +339,8 @@ async function resolveProfileTags(
   provider: DoujinProvider | null | undefined
 ): Promise<Map<string, ResolvedTagInfo>> {
   const out = new Map<string, ResolvedTagInfo>();
-  if (!provider?.resolveTagInfo) return out;
+  const resolveTagInfo = provider?.resolveTagInfo?.bind(provider);
+  if (!resolveTagInfo) return out;
   const tagTerms = profile.terms
     .filter(
       (t) =>
@@ -351,7 +351,7 @@ async function resolveProfileTags(
     .slice(0, TAG_QUERY_POOL);
   const results = await mapLimit(tagTerms, 4, async (term) => {
     try {
-      const info = await provider.resolveTagInfo!(term.name);
+      const info = await resolveTagInfo(term.name);
       return info ? { key: term.name.toLowerCase(), info } : null;
     } catch {
       return null;
@@ -380,9 +380,8 @@ function sampleWeightedTerms<T extends { weight: number }>(
   if (pool.length <= count) return pool;
   const selected: T[] = [];
   const remaining = [...pool];
-  if (anchor && remaining.length > 0) {
-    selected.push(remaining.shift()!);
-  }
+  const first = anchor ? remaining.shift() : undefined;
+  if (first) selected.push(first);
   while (selected.length < count && remaining.length > 0) {
     const weights = remaining.map((item) =>
       Math.sqrt(Math.max(0.1, item.weight))
@@ -755,8 +754,10 @@ function isRecommendationItem(value: unknown): value is RecommendationItem {
 function parseHistoryEntry(value: unknown): HistoryEntry | null {
   if (!value || typeof value !== "object") return null;
   const entry = value as Partial<HistoryEntry>;
+  const { date } = entry;
   if (
-    !/^\d{4}-\d{2}-\d{2}$/.test(entry.date ?? "") ||
+    typeof date !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
     !isRecommendationItem(entry.item)
   )
     return null;
@@ -765,10 +766,8 @@ function parseHistoryEntry(value: unknown): HistoryEntry | null {
     typeof entry.servedAt === "string" &&
     !Number.isNaN(Date.parse(entry.servedAt))
       ? entry.servedAt
-      : `${entry.date}T00:00:00.000Z`;
-  return entry.key === key
-    ? { key, date: entry.date!, servedAt, item: entry.item }
-    : null;
+      : `${date}T00:00:00.000Z`;
+  return entry.key === key ? { key, date, servedAt, item: entry.item } : null;
 }
 
 function writeHistory(entries: HistoryEntry[]): void {
@@ -1292,6 +1291,13 @@ function parseCachedSet(valueJson: string): CachedRecommendationSet | null {
       return null;
     if (profile.language !== null && typeof profile.language !== "string")
       return null;
+    const { date, generatedAt, mode } = set;
+    if (
+      typeof date !== "string" ||
+      typeof generatedAt !== "string" ||
+      !isOneOf(RECOMMENDATION_MODES, mode)
+    )
+      return null;
     const repeatedCount =
       typeof set.repeatedCount === "number" ? set.repeatedCount : 0;
     const degradedReason =
@@ -1305,11 +1311,20 @@ function parseCachedSet(valueJson: string): CachedRecommendationSet | null {
     )
       return null;
     return {
-      ...set,
+      date,
+      generatedAt,
+      mode,
+      profile: {
+        artists: profile.artists,
+        tags: profile.tags,
+        series: profile.series,
+        language: profile.language,
+      },
+      items: set.items,
       reserve,
       repeatedCount,
       degradedReason,
-    } as CachedRecommendationSet;
+    };
   } catch {
     return null;
   }

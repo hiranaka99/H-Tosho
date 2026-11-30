@@ -25,7 +25,10 @@ let preferredFit: Fit = "page";
 function rememberPage(key: string, page: number) {
   pageMemory.delete(key);
   pageMemory.set(key, page);
-  if (pageMemory.size > 200) pageMemory.delete(pageMemory.keys().next().value!);
+  if (pageMemory.size > 200) {
+    const oldest = pageMemory.keys().next();
+    if (!oldest.done) pageMemory.delete(oldest.value);
+  }
 }
 
 function Key({ children }: { children: React.ReactNode }) {

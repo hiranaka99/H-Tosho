@@ -6,6 +6,7 @@ import type {
   ArtistWorksPage,
 } from "../contracts/artists.js";
 import { anilistClient, ANILIST_API_URL } from "./anilistClient.js";
+import { readField } from "../contracts/guards.js";
 
 interface AniListMedia {
   id: number;
@@ -105,9 +106,12 @@ export class AniListProvider extends BaseProvider {
     const result = response.data;
     // GraphQL can return validation/execution errors with HTTP 200 — surface them
     // instead of silently treating the response as an empty result.
-    const err = result.errors?.[0]?.message;
+    const firstError: unknown = result.errors?.[0];
+    const err = readField(firstError, "message");
     if (err)
-      throw new Error(`AniList GraphQL error: ${String(err).slice(0, 240)}`);
+      throw new Error(
+        `AniList GraphQL error: ${(typeof err === "string" ? err : (JSON.stringify(err) ?? "")).slice(0, 240)}`
+      );
     while (this.responseCache.size >= GQL_CACHE_MAX) {
       const oldest = this.responseCache.keys().next();
       if (oldest.done) break;

@@ -1,4 +1,6 @@
 import type Database from "better-sqlite3";
+import { isRecord, parseJson, rowOf, rowsOf } from "../contracts/guards.js";
+import { tableColumns } from "./tableInfo.js";
 
 /**
  * Add columns introduced after initial release to databases that already exist.
@@ -7,11 +9,7 @@ import type Database from "better-sqlite3";
  * column-existence check and runs inside the versioned migration transaction.
  */
 export function migrateDownloadQueueColumns(sqlite: Database.Database): void {
-  const existing = new Set(
-    (sqlite.prepare("PRAGMA table_info(download_queue)").all() ?? []).map(
-      (c) => (c as { name: string }).name
-    )
-  );
+  const existing = tableColumns(sqlite, "download_queue");
   if (existing.size === 0) return; // table created by the DDL above already has every column
   const additions: [string, string][] = [
     ["bytes_current", "INTEGER NOT NULL DEFAULT 0"],
@@ -29,11 +27,7 @@ export function migrateDownloadQueueColumns(sqlite: Database.Database): void {
 
 /** Add the watched-search last-results column to databases created before it existed. */
 export function migrateWatchedSearchColumns(sqlite: Database.Database): void {
-  const existing = new Set(
-    (sqlite.prepare("PRAGMA table_info(watched_searches)").all() ?? []).map(
-      (c) => (c as { name: string }).name
-    )
-  );
+  const existing = tableColumns(sqlite, "watched_searches");
   if (existing.size === 0) return; // table created by the DDL above already has every column
   for (const [column, type] of [
     ["last_results_json", "TEXT"],
@@ -51,11 +45,7 @@ export function migrateWatchedSearchColumns(sqlite: Database.Database): void {
 export function migrateWatchedSearchNewColumns(
   sqlite: Database.Database
 ): void {
-  const existing = new Set(
-    (sqlite.prepare("PRAGMA table_info(watched_search_new)").all() ?? []).map(
-      (c) => (c as { name: string }).name
-    )
-  );
+  const existing = tableColumns(sqlite, "watched_search_new");
   if (existing.size === 0) return;
   for (const [column, type] of [
     ["page_count", "INTEGER"],
@@ -72,11 +62,7 @@ export function migrateWatchedSearchNewColumns(
 
 /** Preserve explicit approvals and remove the retired alignment flag. */
 export function migrateSeriesMatchColumns(sqlite: Database.Database): void {
-  const existing = new Set(
-    (sqlite.prepare("PRAGMA table_info(series_matches)").all() ?? []).map(
-      (c) => (c as { name: string }).name
-    )
-  );
+  const existing = tableColumns(sqlite, "series_matches");
   if (existing.size === 0) return;
   if (existing.has("aligned"))
     sqlite.exec("ALTER TABLE series_matches DROP COLUMN aligned");
@@ -93,11 +79,7 @@ export function migrateSeriesMatchColumns(sqlite: Database.Database): void {
 export function migrateRecommendationHistoryColumns(
   sqlite: Database.Database
 ): void {
-  const existing = new Set(
-    (
-      sqlite.prepare("PRAGMA table_info(recommendation_history)").all() ?? []
-    ).map((c) => (c as { name: string }).name)
-  );
+  const existing = tableColumns(sqlite, "recommendation_history");
   if (existing.size === 0 || existing.has("served_at")) return;
   sqlite.exec(
     "ALTER TABLE recommendation_history ADD COLUMN served_at TEXT NOT NULL DEFAULT '1970-01-01T00:00:00.000Z'"
@@ -117,16 +99,19 @@ export function recoverLegacyConfirmations(sqlite: Database.Database): void {
     )
     .get();
   if (!hasJobs) return;
-  const jobs = sqlite
-    .prepare(
-      "SELECT payload_json, result_json, started_at, finished_at FROM jobs WHERE type = 'apply-series' AND status = 'completed'"
-    )
-    .all() as {
-    payload_json: string;
-    result_json: string | null;
-    started_at: string | null;
-    finished_at: string | null;
-  }[];
+  const jobs = rowsOf(
+    sqlite
+      .prepare(
+        "SELECT payload_json, result_json, started_at, finished_at FROM jobs WHERE type = 'apply-series' AND status = 'completed'"
+      )
+      .all(),
+    {
+      payload_json: "string",
+      result_json: "string | null",
+      started_at: "string | null",
+      finished_at: "string | null",
+    }
+  );
   const findMatch = sqlite.prepare(
     "SELECT provider_id, provider_series_id, last_synced_at FROM series_matches WHERE kavita_series_id = ? AND status = ?"
   );
@@ -136,21 +121,16 @@ export function recoverLegacyConfirmations(sqlite: Database.Database): void {
   sqlite.transaction(() => {
     for (const job of jobs) {
       try {
-        const payload = JSON.parse(job.payload_json) as Record<
-          string,
-          unknown
-        > | null;
-        const result = JSON.parse(job.result_json ?? "{}") as Record<
-          string,
-          unknown
-        > | null;
+        const payload = parseJson(job.payload_json);
+        const result = parseJson(job.result_json ?? "{}");
         if (
-          !payload ||
+          !isRecord(payload) ||
           typeof payload.providerId !== "string" ||
           !payload.providerId ||
           typeof payload.providerSeriesId !== "string" ||
           !payload.providerSeriesId ||
-          result?.matched !== 1 ||
+          !isRecord(result) ||
+          result.matched !== 1 ||
           result.failed !== 0
         )
           continue;
@@ -160,20 +140,18 @@ export function recoverLegacyConfirmations(sqlite: Database.Database): void {
             ? payload.seriesId
             : null;
         if (seriesId === null) continue;
-        const row = findMatch.get(seriesId, "matched") as
-          | {
-              provider_id: string;
-              provider_series_id: string;
-              last_synced_at: string;
-            }
-          | undefined;
+        const row = rowOf(findMatch.get(seriesId, "matched"), {
+          provider_id: "string",
+          provider_series_id: "string",
+          last_synced_at: "string | null",
+        });
         if (
           !row ||
           row.provider_id !== payload.providerId ||
           row.provider_series_id !== payload.providerSeriesId
         )
           continue;
-        const syncedAt = Date.parse(row.last_synced_at);
+        const syncedAt = Date.parse(row.last_synced_at ?? "");
         if (
           syncedAt >= Date.parse(job.started_at ?? "") &&
           syncedAt <= Date.parse(job.finished_at ?? "")

@@ -72,6 +72,29 @@ function adoptSource(entry: DraftEntry, source: unknown): boolean {
   return true;
 }
 
+/**
+ * A draft's value as its section's type. Each id belongs to one settings
+ * section, and only that section's `useSettingsDraft<T>` writes the entry;
+ * the section's validator names the type.
+ */
+function draftValue<T>(entry: DraftEntry, _valid: (value: T) => boolean): T {
+  return entry.value as T;
+}
+
+/** A state update given as a function of the previous value (settings drafts are never functions). */
+function isUpdater<T>(
+  next: React.SetStateAction<T>
+): next is (previous: T) => T {
+  return typeof next === "function";
+}
+
+/** The entry `useSettingsDraft` registered for `id` during this render. */
+function registeredEntry(store: DraftStore, id: string): DraftEntry {
+  const entry = store.entries.get(id);
+  if (!entry) throw new Error(`Settings draft "${id}" was not registered`);
+  return entry;
+}
+
 async function saveEntry<T>(
   store: DraftStore,
   id: string,
@@ -80,9 +103,9 @@ async function saveEntry<T>(
 ): Promise<void> {
   const entry = store.entries.get(id);
   if (!entry?.isDirty) return;
-  if (entry.pending || !valid(entry.value as T))
+  const submitted = draftValue(entry, valid);
+  if (entry.pending || !valid(submitted))
     throw new Error(`${entry.label} has invalid or pending changes.`);
-  const submitted = entry.value as T;
   const submittedJson = serialize(submitted);
   entry.pending = true;
   entry.error = "";
@@ -227,10 +250,10 @@ export function useSettingsDraft<T>({
     [store, id]
   );
   React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const entry = store.entries.get(id)!;
+  const entry = registeredEntry(store, id);
   const latestSave = useStableCallback(save);
   const latestValid = useStableCallback(valid);
-  const isValid = valid(entry.value as T);
+  const isValid = valid(draftValue(entry, valid));
   React.useLayoutEffect(() => {
     updateEntry(store, id, (current) => {
       if (current.valid === isValid) return false;
@@ -245,13 +268,12 @@ export function useSettingsDraft<T>({
   const setValue = React.useCallback(
     (next: React.SetStateAction<T>) =>
       updateEntry(store, id, (current) => {
-        current.value =
-          typeof next === "function"
-            ? (next as (previous: T) => T)(current.value as T)
-            : next;
+        current.value = isUpdater(next)
+          ? next(draftValue(current, latestValid))
+          : next;
         current.saved = false;
         current.error = "";
-        current.valid = latestValid(current.value as T);
+        current.valid = latestValid(draftValue(current, latestValid));
         updateDirty(current);
       }),
     [id, store, latestValid]
@@ -282,7 +304,7 @@ export function useSettingsDraft<T>({
           ? "saved"
           : "clean";
   return {
-    value: entry.value as T,
+    value: draftValue(entry, valid),
     setValue,
     save: saveDraft,
     submit: () => {

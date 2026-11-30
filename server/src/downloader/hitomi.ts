@@ -20,6 +20,8 @@ import type {
   DoujinSort,
 } from "./types.js";
 import { descriptorIdentity } from "./types.js";
+import { deleteOldest } from "../lib/collections.js";
+import { hasFields, isRecord, readField } from "../contracts/guards.js";
 
 /**
  * Hitomi.la provider.
@@ -117,14 +119,29 @@ async function loadFreshGG(): Promise<GG> {
   // isolated VM context with `gg` pre-defined so Node globals stay unreachable.
   const context = vm.createContext({ gg: {} as Partial<GG> });
   vm.runInContext(code, context, { timeout: 500 });
-  const gg = context.gg as GG;
+  const loaded: unknown = context.gg;
+  const m = readField(loaded, "m"),
+    s = readField(loaded, "s"),
+    b = readField(loaded, "b");
   if (
-    typeof gg.m !== "function" ||
-    typeof gg.s !== "function" ||
-    typeof gg.b !== "string"
+    typeof m !== "function" ||
+    typeof s !== "function" ||
+    typeof b !== "string"
   ) {
     throw new Error("Failed to parse Hitomi gg.js CDN routing table.");
   }
+  // The table's functions come from a fetched script, so their results are checked too.
+  const gg: GG = {
+    m: (g) => {
+      const server: unknown = Reflect.apply(m, loaded, [g]);
+      return typeof server === "number" ? server : 0;
+    },
+    s: (hash) => {
+      const path: unknown = Reflect.apply(s, loaded, [hash]);
+      return typeof path === "string" ? path : "";
+    },
+    b,
+  };
   ggCache = { value: gg, at: Date.now() };
   return gg;
 }
@@ -219,7 +236,7 @@ export async function refreshHitomiImageUrl(
   return buildHitomiPageUrl(
     {
       hash: match[1].toLowerCase(),
-      ext: match[2].toLowerCase() as "avif" | "webp",
+      ext: match[2].toLowerCase() === "avif" ? "avif" : "webp",
     },
     { forceGgRefresh: true }
   );
@@ -253,6 +270,75 @@ interface HitomiGalleryInfo {
   parody?: (HitomiTagEntry | string)[];
 }
 
+const optionalString = (value: unknown) =>
+  typeof value === "string" ? value : undefined;
+const optionalNumber = (value: unknown) =>
+  typeof value === "number" ? value : undefined;
+const flag = (value: unknown) =>
+  typeof value === "string" || typeof value === "number" ? value : undefined;
+
+function toFile(value: unknown): HitomiFile | null {
+  if (!hasFields(value, { name: "string", hash: "string" })) return null;
+  return {
+    name: value.name,
+    hash: value.hash,
+    haswebp: optionalNumber(readField(value, "haswebp")),
+    hasavif: optionalNumber(readField(value, "hasavif")),
+    width: optionalNumber(readField(value, "width")),
+    height: optionalNumber(readField(value, "height")),
+  };
+}
+
+/** Every file of a gallery; one without a name and hash would leave a page out, so it fails the parse. */
+function toFiles(values: unknown[]): HitomiFile[] {
+  return values.map((value) => {
+    const file = toFile(value);
+    if (!file) throw new Error("Could not parse galleryinfo files.");
+    return file;
+  });
+}
+
+function toTagEntry(value: unknown): HitomiTagEntry | string | null {
+  if (typeof value === "string") return value;
+  if (!isRecord(value)) return null;
+  return {
+    tag: optionalString(value.tag),
+    artist: optionalString(value.artist),
+    character: optionalString(value.character),
+    group: optionalString(value.group),
+    female: flag(value.female),
+    male: flag(value.male),
+  };
+}
+
+function toTagList(value: unknown): (HitomiTagEntry | string)[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return (value as unknown[])
+    .map(toTagEntry)
+    .filter((entry): entry is HitomiTagEntry | string => entry !== null);
+}
+
+/** galleryinfo is fetched from Hitomi, so each field is kept only with its documented type. */
+function toGalleryInfo(value: unknown): HitomiGalleryInfo {
+  if (!isRecord(value)) throw new Error("Could not parse galleryinfo object.");
+  const { language, date, files } = value;
+  return {
+    type: optionalString(value.type),
+    title: optionalString(value.title),
+    language: language === null ? null : optionalString(language),
+    date:
+      typeof date === "string" || typeof date === "number" ? date : undefined,
+    galleryurl: optionalString(value.galleryurl),
+    files: Array.isArray(files) ? toFiles(files) : undefined,
+    tags: toTagList(value.tags),
+    artists: toTagList(value.artists),
+    characters: toTagList(value.characters),
+    groups: toTagList(value.groups),
+    parodys: toTagList(value.parodys),
+    parody: toTagList(value.parody),
+  };
+}
+
 function parseGalleryInfo(text: string): HitomiGalleryInfo {
   const start = text.indexOf("{");
   if (start < 0) throw new Error("Could not locate galleryinfo object.");
@@ -273,7 +359,7 @@ function parseGalleryInfo(text: string): HitomiGalleryInfo {
     else if (ch === "}") {
       depth--;
       if (depth === 0)
-        return JSON.parse(text.slice(start, i + 1)) as HitomiGalleryInfo;
+        return toGalleryInfo(JSON.parse(text.slice(start, i + 1)));
     }
   }
   throw new Error("Could not parse galleryinfo object.");
@@ -292,7 +378,7 @@ interface HitomiTagEntry {
 
 function tagValue(t: HitomiTagEntry | string): string {
   if (typeof t === "string") return t;
-  return String(t.tag ?? t.artist ?? t.character ?? t.group ?? "");
+  return t.tag ?? t.artist ?? t.character ?? t.group ?? "";
 }
 
 /** The non-empty names of a galleryinfo artist, character, group or parody list. */
@@ -645,9 +731,11 @@ function cacheNozomi(url: string, ids: number[]): void {
     nozomiCache.size &&
     nozomiCacheIds + ids.length > NOZOMI_CACHE_MAX_IDS
   ) {
-    const [oldestKey, oldest] = nozomiCache.entries().next().value!;
+    const oldest = nozomiCache.entries().next();
+    if (oldest.done) break;
+    const [oldestKey, { ids: oldestIds }] = oldest.value;
     nozomiCache.delete(oldestKey);
-    nozomiCacheIds -= oldest.ids.length;
+    nozomiCacheIds -= oldestIds.length;
   }
   nozomiCache.set(url, { at: Date.now(), ids });
   nozomiCacheIds += ids.length;
@@ -1043,8 +1131,7 @@ async function bannedIdSet(
   }
   if (!banned.size) return null;
   if (complete) {
-    while (merged.size >= BANNED_MERGED_MAX)
-      merged.delete(merged.keys().next().value!);
+    while (merged.size >= BANNED_MERGED_MAX) deleteOldest(merged);
     merged.set(activeKey, banned);
   }
   return banned;
@@ -1114,12 +1201,13 @@ async function fetchTagSuggestions(
         const out: TagSuggestion[] = [];
         for (const item of data) {
           if (!Array.isArray(item) || item.length < 3) continue;
-          const [name, count, ns] = item as [string, number, string];
+          const entry: unknown[] = item;
+          const [name, count, ns] = entry;
           if (typeof name !== "string") continue;
           out.push({
             name,
             count: typeof count === "number" ? count : 0,
-            ns: String(ns),
+            ns: typeof ns === "string" ? ns : "",
           });
         }
         if (tagSuggestCache.size >= TAG_SUGGEST_CACHE_MAX) {
@@ -1364,7 +1452,7 @@ function rememberSearchDetail(id: string, info: HitomiGalleryInfo): void {
     detail: searchDetailFrom(id, info),
   });
   while (searchDetailCache.size > SEARCH_DETAIL_MAX)
-    searchDetailCache.delete(searchDetailCache.keys().next().value!);
+    deleteOldest(searchDetailCache);
 }
 
 /** A gallery's search details, from memory when seen within the TTL. */
@@ -1506,8 +1594,8 @@ export const hitomiProvider: DoujinProvider = {
       opts?.strictExclusions,
       opts?.language
     );
-    if (opts?.excludeIds?.size)
-      ids = ids.filter((id) => !opts.excludeIds!.has(id));
+    const excludeIds = opts?.excludeIds;
+    if (excludeIds?.size) ids = ids.filter((id) => !excludeIds.has(id));
     if (!ids.length) return [];
 
     return hydrateSearchIds(ids, limit, opts);

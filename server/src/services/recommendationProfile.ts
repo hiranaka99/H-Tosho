@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinGallery } from "../downloader/types.js";
-import type { DoujinSource } from "../contracts/doujin.js";
+import { type DoujinSource, parseDoujinSource } from "../contracts/doujin.js";
 import { galleryReferencesInText } from "../contracts/doujinProviders/index.js";
 import { mapKavitaPathToLocalPath } from "../lib/cbz.js";
 import type { GalleryTagEntry } from "./recommendations.js";
@@ -16,6 +16,7 @@ import {
   normalizeTag,
 } from "./recommendationFeedback.js";
 import { getDownloaderSettings } from "./settings.js";
+import { readField, textList } from "../contracts/guards.js";
 
 const BACKFILL_LIMIT = 25;
 /** Unreachable (deleted/404) galleries back off from one hour, doubling to a week. */
@@ -363,10 +364,8 @@ function buildDislikedTerms(): Record<string, number> {
   }
 
   // Only legacy dismissals without stored metadata need history; batch-load them per source.
-  const historicByKey = new Map<
-    string,
-    { artists?: string[]; tags?: string[] }
-  >();
+  /** Stored history items, read field by field below. */
+  const historicByKey = new Map<string, unknown>();
   for (const [source, idSet] of legacyBySource) {
     const ids = [...idSet];
     for (let i = 0; i < ids.length; i += 500) {
@@ -389,10 +388,8 @@ function buildDislikedTerms(): Record<string, number> {
         .all();
       for (const h of rows) {
         try {
-          historicByKey.set(
-            `${h.source}:${h.galleryId}`,
-            JSON.parse(h.itemJson) as { artists?: string[]; tags?: string[] }
-          );
+          const item: unknown = JSON.parse(h.itemJson);
+          historicByKey.set(`${h.source}:${h.galleryId}`, item);
         } catch {
           /* skip malformed */
         }
@@ -407,12 +404,8 @@ function buildDislikedTerms(): Record<string, number> {
     if (!artists.length && !tags.length) {
       const historic = historicByKey.get(`${row.source}:${row.galleryId}`);
       if (historic) {
-        artists = (historic.artists ?? [])
-          .map((a) => String(a ?? "").trim())
-          .filter(Boolean);
-        tags = (historic.tags ?? [])
-          .map((t) => String(t ?? "").trim())
-          .filter(Boolean);
+        artists = textList(readField(historic, "artists"));
+        tags = textList(readField(historic, "tags"));
       }
     }
     for (const a of new Set(artists.map((x) => x.toLowerCase()))) {
@@ -475,6 +468,7 @@ export function buildProfile(signals: KavitaSeriesSignal[]): TasteProfile {
     if (row.title) downloadedTitles.add(row.title.trim().toLowerCase());
     const w = recencyWeight(row.fetchedAt);
 
+    const source = parseDoujinSource(row.source);
     const tags = parseEntries(row.tagsJson);
     const artists = parseEntries(row.artistsJson);
     const parodies = parseEntries(row.parodiesJson);
@@ -488,23 +482,30 @@ export function buildProfile(signals: KavitaSeriesSignal[]): TasteProfile {
             : "";
       if (!name || seenArtists.has(name.toLowerCase())) continue;
       seenArtists.add(name.toLowerCase());
-      bumpTerm(terms, "artist", name, row.source as DoujinSource, null, w);
+      bumpTerm(terms, "artist", name, source, null, w);
     }
     const seenTags = new Set<string>();
     const distinctiveTagKeys: string[] = [];
     for (const raw of tags) {
+      const rawName = readField(raw, "name");
+      const rawNs = readField(raw, "ns");
       const entry: GalleryTagEntry =
         typeof raw === "string"
           ? { name: raw, ns: null }
           : {
-              name: String((raw as GalleryTagEntry)?.name ?? ""),
-              ns: (raw as GalleryTagEntry)?.ns ?? null,
+              name:
+                typeof rawName === "string"
+                  ? rawName
+                  : typeof rawName === "number"
+                    ? String(rawName)
+                    : "",
+              ns: typeof rawNs === "string" ? rawNs : null,
             };
       const name = entry.name.trim();
       const lower = name.toLowerCase();
       if (!name || seenTags.has(lower)) continue;
       seenTags.add(lower);
-      bumpTerm(terms, "tag", name, row.source as DoujinSource, entry.ns, w);
+      bumpTerm(terms, "tag", name, source, entry.ns, w);
       if (!isBoilerplateTag(name)) distinctiveTagKeys.push(`tag:${lower}`);
     }
     recordPairs(distinctiveTagKeys, w);
@@ -526,7 +527,7 @@ export function buildProfile(signals: KavitaSeriesSignal[]): TasteProfile {
       )
         continue;
       seenParodies.add(lower);
-      bumpTerm(terms, "series", name, row.source as DoujinSource, "series", w);
+      bumpTerm(terms, "series", name, source, "series", w);
     }
     const lang = row.language?.trim().toLowerCase();
     if (lang) {

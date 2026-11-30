@@ -7,6 +7,7 @@ import {
   type DoujinSortOption,
 } from "../contracts/doujinProviders/index.js";
 import {
+  isDoujinSource,
   isEhentaiSite,
   type DoujinSource,
   type EhentaiSite,
@@ -20,7 +21,7 @@ export const doujinProviders: Record<DoujinSource, DoujinProvider> = {
 };
 
 export function getDoujinProvider(source: string): DoujinProvider | null {
-  return doujinProviders[source as DoujinSource] ?? null;
+  return isDoujinSource(source) ? doujinProviders[source] : null;
 }
 
 /** List providers with their display metadata (for the UI source selector).

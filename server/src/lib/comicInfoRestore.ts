@@ -1,4 +1,6 @@
 import { isXmlCharCode } from "./xmlChar.js";
+import { deleteOldest } from "./collections.js";
+import { isOneOf } from "../contracts/guards.js";
 
 /** Lossless edits: keep the current document, replacing only selected top-level elements. */
 export const RESTORABLE_COMICINFO_FIELDS = [
@@ -81,16 +83,15 @@ function spans(xml: string): DocumentSpans {
   }
   const parsed = parseSpans(xml);
   spanCache.set(xml, parsed);
-  if (spanCache.size > SPAN_CACHE_ENTRIES)
-    spanCache.delete(spanCache.keys().next().value!);
+  if (spanCache.size > SPAN_CACHE_ENTRIES) deleteOldest(spanCache);
   return parsed;
 }
 
-const invalid = (): never => {
+function invalid(): never {
   throw new Error(
     "ComicInfo XML is malformed or ambiguous; exact selective restoration is unavailable"
   );
-};
+}
 
 function parseSpans(xml: string): DocumentSpans {
   const fields = new Map<string, ElementSpan>();
@@ -132,18 +133,18 @@ function parseSpans(xml: string): DocumentSpans {
     TAG_TOKEN_RE.lastIndex = start;
     const token = TAG_TOKEN_RE.exec(xml);
     if (!token) invalid();
-    const end = start + token![0].length,
-      name = token![2],
-      closing = !!token![1];
-    const selfClosing = token![3].endsWith("/");
+    const end = start + token[0].length,
+      name = token[2],
+      closing = !!token[1];
+    const selfClosing = token[3].endsWith("/");
     if (closing) {
       if (
-        token![3].trim() ||
+        token[3].trim() ||
         !stack.length ||
         stack[stack.length - 1].name !== name
       )
         invalid();
-      const open = stack.pop()!;
+      const open = stack.pop() ?? invalid();
       if (stack.length === 1) {
         if (fields.has(name)) invalid();
         fields.set(name, { start: open.start, end });
@@ -153,7 +154,7 @@ function parseSpans(xml: string): DocumentSpans {
         finished = true;
       }
     } else {
-      const attributes = selfClosing ? token![3].slice(0, -1) : token![3];
+      const attributes = selfClosing ? token[3].slice(0, -1) : token[3];
       const attributeNames = new Set<string>();
       let attrPos = 0;
       while (attrPos < attributes.length) {
@@ -161,8 +162,8 @@ function parseSpans(xml: string): DocumentSpans {
         ATTR_TOKEN_RE.lastIndex = attrPos;
         const attribute = ATTR_TOKEN_RE.exec(attributes);
         if (!attribute || attributeNames.has(attribute[1])) invalid();
-        attributeNames.add(attribute![1]);
-        decodeText(attribute![2].slice(1, -1));
+        attributeNames.add(attribute[1]);
+        decodeText(attribute[2].slice(1, -1));
         attrPos = ATTR_TOKEN_RE.lastIndex;
       }
       if (!stack.length) {
@@ -244,10 +245,7 @@ export function restoreComicInfoFields(
   if (
     !fields.length ||
     new Set(fields).size !== fields.length ||
-    fields.some(
-      (field) =>
-        !RESTORABLE_COMICINFO_FIELDS.includes(field as ComicInfoRestoreField)
-    )
+    fields.some((field) => !isOneOf(RESTORABLE_COMICINFO_FIELDS, field))
   ) {
     throw new Error("Unsupported ComicInfo restore fields");
   }
@@ -275,11 +273,14 @@ export function restoreComicInfoFields(
       fieldValueFromSpans(historical, source, field);
     const saved = source?.fields.get(field),
       existing = live.fields.get(field);
-    if (saved && source!.namespace !== live.namespace)
+    if (saved && source && source.namespace !== live.namespace)
       throw new Error(
         "ComicInfo default namespaces differ; use complete XML replacement"
       );
-    const text = saved ? historical!.slice(saved.start, saved.end) : "";
+    const text =
+      saved && historical !== null
+        ? historical.slice(saved.start, saved.end)
+        : "";
     if (/\s[\w.-]+:[\w.-]+\s*=/.test(text.slice(0, text.indexOf(">"))))
       throw new Error(
         "Selected XML uses namespace-prefixed attributes; use complete XML replacement"
@@ -309,9 +310,12 @@ export function restoreComicInfoSeries(
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
-  return restoreComicInfoFields(
+  const restored = restoreComicInfoFields(
     current,
     `<ComicInfo><Series>${escaped}</Series></ComicInfo>`,
     ["Series"]
-  )!;
+  );
+  // The source document always holds a Series element, so a document comes back.
+  if (restored === null) throw new Error("ComicInfo Series was not restored");
+  return restored;
 }

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, skipToken } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRight,
@@ -119,7 +119,10 @@ function ProviderResults({
   });
   const works = useQuery({
     queryKey: ["artist-works", provider, artist?.artistId, worksPage],
-    queryFn: () => api.artistWorks(provider, artist!.artistId, worksPage),
+    queryFn:
+      artist != null
+        ? () => api.artistWorks(provider, artist.artistId, worksPage)
+        : skipToken,
     enabled: active && !!artist,
     staleTime: 5 * 60_000,
   });

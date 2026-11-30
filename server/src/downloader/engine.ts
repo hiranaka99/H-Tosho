@@ -15,11 +15,13 @@ import {
   errorRetryAfterMs,
 } from "./requests.js";
 import {
+  DOWNLOAD_OUTPUT_FORMATS,
   downloadState,
   MAX_AUTO_RETRIES,
+  parseDownloadStatus,
+  storedDownloadErrorCode,
   type DownloadTask,
   type DownloadStatus,
-  type DownloadErrorCode,
 } from "../contracts/downloads.js";
 export type { DownloadTask, DownloadStatus } from "../contracts/downloads.js";
 import { queueDownloadedMatchDiscovery } from "../services/downloadDiscovery.js";
@@ -58,7 +60,8 @@ import {
 import { getDoujinProvider } from "./providers.js";
 import { saveDownloadThumbnail } from "./thumbnails.js";
 import type { DoujinGallery } from "./types.js";
-import type { DoujinSource } from "../contracts/doujin.js";
+import { parseDoujinSource, type DoujinSource } from "../contracts/doujin.js";
+import { errnoCode, isOneOf } from "../contracts/guards.js";
 import {
   getDownloaderSettings,
   type DownloaderSettings,
@@ -123,7 +126,7 @@ async function replacePublishedFile(
     );
     await fs.promises.rename(destination, backup);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (errnoCode(error) !== "ENOENT") throw error;
   }
   try {
     await fs.promises.rename(staged, destination);
@@ -172,20 +175,24 @@ interface DownloadRow {
 }
 
 function rowToTask(row: DownloadRow): DownloadTask {
+  const status = parseDownloadStatus(row.status);
+  const errorCode = storedDownloadErrorCode(row.errorCode);
   return {
     id: row.id,
-    source: row.source as DoujinSource,
+    source: parseDoujinSource(row.source),
     galleryId: row.galleryId,
     sourceUrl: row.sourceUrl ?? null,
     title: row.title,
-    status: row.status as DownloadStatus,
+    status,
     progressCurrent: row.progressCurrent,
     progressTotal: row.progressTotal,
     speed: row.speed,
     currentFile: row.currentFile,
     bytesCurrent: row.bytesCurrent ?? 0,
     bytesTotal: row.bytesTotal ?? 0,
-    outputFormat: (row.outputFormat as "cbz" | "folder") ?? "cbz",
+    outputFormat: isOneOf(DOWNLOAD_OUTPUT_FORMATS, row.outputFormat)
+      ? row.outputFormat
+      : "cbz",
     outputPath: row.outputPath,
     mergeFolder: row.mergeFolder ?? null,
     chapterNumber: row.chapterNumber ?? null,
@@ -198,14 +205,14 @@ function rowToTask(row: DownloadRow): DownloadTask {
         ? row.phase
         : null,
     errorMessage: row.errorMessage,
-    errorCode: row.errorCode as DownloadErrorCode | null,
+    errorCode,
     retryAt: row.retryAt,
     retryCount: row.retryCount,
     attempt: row.attempt,
     revision: row.revision,
     state: downloadState({
-      status: row.status as DownloadStatus,
-      errorCode: row.errorCode as DownloadErrorCode | null,
+      status,
+      errorCode,
       retryAt: row.retryAt,
       retryCount: row.retryCount,
       phase: row.phase,
@@ -1537,7 +1544,11 @@ export class DownloadQueue {
         const idOrUrl = row.sourceUrl ?? row.galleryId;
         const gallery = await retryTransient(
           () =>
-            resolveDuplicateGallery(row.source as DoujinSource, idOrUrl, true),
+            resolveDuplicateGallery(
+              parseDoujinSource(row.source),
+              idOrUrl,
+              true
+            ),
           4,
           [2000, 10000, 30000],
           ctx.controller.signal
@@ -1624,7 +1635,7 @@ export class DownloadQueue {
           this.syncLive(row.id, false, finalTask);
           // Only completed downloads are taste signals. Failed or cancelled work
           // must not permanently bias the recommendation profile.
-          recordGalleryTags(row.source as DoujinSource, gallery);
+          recordGalleryTags(parseDoujinSource(row.source), gallery);
           // Fetched after completion and never awaited: a thumbnail must not
           // delay or fail its download.
           if (completedRow)

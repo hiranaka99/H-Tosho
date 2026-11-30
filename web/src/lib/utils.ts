@@ -2,6 +2,17 @@ import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import type { DoujinSource } from "./api";
 import { doujinProviderDescriptors } from "../../../server/src/contracts/doujinProviders/index";
+import { isDoujinSource } from "../../../server/src/contracts/doujin";
+
+/** A caught value's message; anything thrown that is not an Error reads as its text. */
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** An event's target when it is an element (text nodes and windows are not). */
+export function eventElement(target: EventTarget | null): Element | null {
+  return target instanceof Element ? target : null;
+}
 
 /** Merge Tailwind classes. */
 export function cn(...inputs: ClassValue[]): string {
@@ -36,8 +47,8 @@ export function buildTagSearchFragment(
  *  (e.g. `library` in duplicate matches). Unknown values pass through. */
 export function sourceDisplayName(source: string): string {
   if (source === "library") return "Library";
-  return Object.prototype.hasOwnProperty.call(doujinProviderDescriptors, source)
-    ? doujinProviderDescriptors[source as DoujinSource].name
+  return isDoujinSource(source)
+    ? doujinProviderDescriptors[source].name
     : source;
 }
 

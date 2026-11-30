@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, skipToken } from "@tanstack/react-query";
 import { ImageOff } from "lucide-react";
 import { api } from "../lib/api";
 import { Select, Spinner, EmptyState, ErrorState } from "./ui";
@@ -31,7 +31,7 @@ export function SeriesPreviewModal({
   const chapterFile = files.data?.files[chapter] ?? null;
   const images = useQuery({
     queryKey: ["cbz-images", chapterFile],
-    queryFn: () => api.cbzImages(chapterFile!),
+    queryFn: chapterFile != null ? () => api.cbzImages(chapterFile) : skipToken,
     enabled: chapterFile !== null,
   });
 

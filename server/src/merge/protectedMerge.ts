@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { readField } from "../contracts/guards.js";
 import path from "node:path";
 import {
   parseJobCommand,
@@ -379,6 +380,12 @@ export function createProtectedMerge(
       });
     }
 
+    /** The current merge protection state; each recheck replaces it. */
+    const currentProtection = () => {
+      const state = job.payload.mergeProtection;
+      if (!state) throw new Error("Merge protection state is missing");
+      return state;
+    };
     const recheck = async (reuseChapters = false) => {
       checkCancelled(job.id, signal);
       if (!reuseChapters) chapterCache.clear();
@@ -415,7 +422,7 @@ export function createProtectedMerge(
     ]);
     checkCancelled(job.id, signal);
     const sourceSeriesIds = job.payload.mergeProtection.sourceSeriesIds.filter(
-      (id) => id !== job.payload.mergeProtection!.targetSeriesId
+      (id) => id !== currentProtection().targetSeriesId
     );
     checkCancelled(job.id, signal);
     log("info", `Merging ${sourceFiles.length} file(s) into ${targetDir}`);
@@ -430,13 +437,13 @@ export function createProtectedMerge(
         job.payload.sourceFiles = (job.payload.sourceFiles ?? []).map((file) =>
           file === source ? destination : file
         );
-        job.payload.mergeProtection!.archives =
-          job.payload.mergeProtection!.archives.map((archive) =>
+        currentProtection().archives = currentProtection().archives.map(
+          (archive) =>
             archive.path === source
               ? { ...archive, path: destination }
               : archive
-          );
-        const pending = job.payload.mergeProtection!.moves?.find(
+        );
+        const pending = currentProtection().moves?.find(
           (move) => move.source === source && move.destination === destination
         );
         if (pending) pending.status = "published";
@@ -462,16 +469,13 @@ export function createProtectedMerge(
         await loopRecheck();
         if (source === destination) return;
         const sha256 = await hashArchiveFile(source, signal);
-        if (
-          job.payload.mergeProtection!.connectionKey !==
-          deps.kavita.connectionKey()
-        ) {
+        if (currentProtection().connectionKey !== deps.kavita.connectionKey()) {
           throw new Error(
             "Kavita connection changed before archive publication"
           );
         }
-        job.payload.mergeProtection!.moves = [
-          ...(job.payload.mergeProtection!.moves ?? []).filter(
+        currentProtection().moves = [
+          ...(currentProtection().moves ?? []).filter(
             (move) => move.source !== source
           ),
           { source, destination, sha256, status: "pending" },
@@ -544,7 +548,7 @@ export function createProtectedMerge(
       targetDir,
       async (id) => {
         await recheck();
-        return job.payload.mergeProtection!.targetSeriesId !== id;
+        return currentProtection().targetSeriesId !== id;
       }
     );
     const verified = await rescanAndVerifyMerge(
@@ -563,7 +567,7 @@ export function createProtectedMerge(
         signal,
         beforeRename: async (id) => {
           await recheck();
-          if (job.payload.mergeProtection!.targetSeriesId !== id) {
+          if (currentProtection().targetSeriesId !== id) {
             throw new Error(
               "Indexed merge target identity changed before its Kavita title could be updated"
             );
@@ -667,14 +671,14 @@ export function createProtectedMerge(
           hydrateMergeState
         ),
       }))
-      .filter(
-        (item) =>
-          item.decoded.payload.mergeProtection?.connectionKey === key &&
-          item.decoded.payload.mergeProtection.completedTargetSeriesId !==
-            seriesId
-      )
-      .filter(({ decoded }) => {
-        const retainedState = decoded.payload.mergeProtection!;
+      .flatMap((item) => {
+        const state = item.decoded.payload.mergeProtection;
+        return state?.connectionKey === key &&
+          state.completedTargetSeriesId !== seriesId
+          ? [{ ...item, state }]
+          : [];
+      })
+      .filter(({ state: retainedState }) => {
         return (
           retainedState.archives.some(
             (archive) =>
@@ -704,8 +708,7 @@ export function createProtectedMerge(
         )
       )
     );
-    for (const { row, decoded } of intents) {
-      const state = decoded.payload.mergeProtection!;
+    for (const { row, decoded, state } of intents) {
       const published = state.archives.filter(
         (archive) =>
           pathContains(
@@ -935,12 +938,7 @@ export function createProtectedMerge(
       try {
         const result = steps.enqueue(prepared, attach);
         open = false;
-        if (
-          result !== null &&
-          typeof result === "object" &&
-          "then" in (result as object) &&
-          typeof (result as unknown as PromiseLike<unknown>).then === "function"
-        ) {
+        if (typeof readField(result, "then") === "function") {
           throw new ProtectedMergeError(
             "Merged download registration enqueue step must be synchronous",
             409
@@ -1018,7 +1016,8 @@ export function createProtectedMerge(
             ? reviewRequestForJob(mergeJob)
             : {
                 targetDir: target.targetDir,
-                seriesName: target.legacyMergeFolder!,
+                // The enclosing check means a request without a merge job has a legacy folder.
+                seriesName: target.legacyMergeFolder ?? "",
               };
           const checked = await resolveMergeAuthority(
             session,

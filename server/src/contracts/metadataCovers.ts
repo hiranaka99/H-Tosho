@@ -15,8 +15,13 @@ export interface RecordedCover {
 }
 export type CoverTarget =
   { kind: "series" } | { kind: "volume"; volumeId: number };
-export type CoverNativeLockChoice =
-  "preserve" | "saved" | "locked" | "unlocked";
+export const COVER_NATIVE_LOCK_CHOICES = [
+  "preserve",
+  "saved",
+  "locked",
+  "unlocked",
+] as const;
+export type CoverNativeLockChoice = (typeof COVER_NATIVE_LOCK_CHOICES)[number];
 export interface CoverRestoreSelection {
   kind: "series" | "volume";
   volumeId?: number;

@@ -12,9 +12,11 @@ import {
 } from "../../services/recommendations.js";
 import { isDoujinSource } from "../../contracts/doujin.js";
 import {
+  FEEDBACK_ACTIONS,
   getRecommendationFeedback,
-  type FeedbackAction,
 } from "../../services/recommendationFeedback.js";
+import { isOneOf } from "../../contracts/guards.js";
+import { readJsonObject } from "../../lib/requestBody.js";
 import { getRecommendationSettings } from "../../services/settings.js";
 
 import { connectedClient, errMsg } from "./helpers.js";
@@ -48,9 +50,7 @@ api.post("/recommendations/refresh", async (c) => {
  * Galleries never served in a recommendation set are refused.
  */
 api.post("/recommendations/dismiss", async (c) => {
-  const body = await c.req
-    .json<{ source?: unknown; galleryId?: unknown }>()
-    .catch(() => null);
+  const body = await readJsonObject(c);
   const source = body?.source;
   const galleryId =
     typeof body?.galleryId === "string" ? body.galleryId.trim() : "";
@@ -62,9 +62,7 @@ api.post("/recommendations/dismiss", async (c) => {
 
 /** Undo a dismissal; only a gallery the user dismissed is accepted. */
 api.post("/recommendations/undo-dismiss", async (c) => {
-  const body = await c.req
-    .json<{ source?: unknown; galleryId?: unknown }>()
-    .catch(() => null);
+  const body = await readJsonObject(c);
   const source = body?.source;
   const galleryId =
     typeof body?.galleryId === "string" ? body.galleryId.trim() : "";
@@ -83,24 +81,8 @@ api.get("/recommendations/feedback", (c) =>
   c.json(getRecommendationFeedback())
 );
 api.post("/recommendations/feedback", async (c) => {
-  const raw = await c.req.json<unknown>().catch(() => null);
-  const body =
-    raw && typeof raw === "object" && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : null;
-  const actions: FeedbackAction[] = [
-    "like",
-    "unlike",
-    "mute-artist",
-    "unmute-artist",
-    "mute-tag",
-    "unmute-tag",
-  ];
-  const action =
-    typeof body?.action === "string" &&
-    (actions as readonly string[]).includes(body.action)
-      ? (body.action as FeedbackAction)
-      : null;
+  const body = await readJsonObject(c);
+  const action = isOneOf(FEEDBACK_ACTIONS, body?.action) ? body.action : null;
   const artist = typeof body?.artist === "string" ? body.artist : undefined;
   const tag = typeof body?.tag === "string" ? body.tag : undefined;
   if (
@@ -137,20 +119,17 @@ api.post("/recommendations/feedback", async (c) => {
 
 /** Replace the excluded-library list — today's cached set is re-generated. */
 api.post("/recommendations/settings", async (c) => {
-  const body = await c.req
-    .json<{ excludedLibraryIds?: unknown }>()
-    .catch(() => null);
+  const excludedLibraryIds = (await readJsonObject(c))?.excludedLibraryIds;
   if (
-    !body ||
-    !Array.isArray(body.excludedLibraryIds) ||
-    body.excludedLibraryIds.some((x) => typeof x !== "number")
+    !Array.isArray(excludedLibraryIds) ||
+    !excludedLibraryIds.every((x): x is number => typeof x === "number")
   ) {
     return c.json(
       { error: "excludedLibraryIds must be an array of numbers" },
       400
     );
   }
-  setExcludedLibraries(body.excludedLibraryIds as number[]);
+  setExcludedLibraries(excludedLibraryIds);
   return c.json(getRecommendationSettings());
 });
 

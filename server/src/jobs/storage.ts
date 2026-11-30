@@ -4,7 +4,7 @@ import {
   type JobContext,
   type JobExecutionState,
 } from "../contracts/jobs.js";
-import { isPositiveId, isRecord } from "../lib/guards.js";
+import { isPositiveId, isRecord } from "../contracts/guards.js";
 
 export function readStateObject(json: string): Record<string, unknown> {
   try {

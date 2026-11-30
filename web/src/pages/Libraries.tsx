@@ -1,6 +1,11 @@
 import * as React from "react";
 import { Link, useParams, useNavigate, useSearchParams } from "react-router";
-import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import {
+  useQuery,
+  useQueryClient,
+  useMutation,
+  skipToken,
+} from "@tanstack/react-query";
 import {
   Search,
   RefreshCw,
@@ -52,15 +57,22 @@ import { useStableCallback } from "../lib/useStableCallback";
 import {
   DEFAULT_REVIEW_THRESHOLD,
   filterLibraryRows,
+  LIBRARY_SORTS,
+  type LibraryBucket,
   librarySearchTerm,
+  type LibrarySort,
+  type LibraryStatusFilter,
   normalizeSort,
   normalizeStatusFilter,
   prepareLibraryRows,
   rowBucket,
-  type LibraryBucket,
-  type LibrarySort,
-  type LibraryStatusFilter,
 } from "../lib/libraryShelf";
+import { DOUJIN_SOURCES } from "../../../server/src/contracts/doujin";
+import {
+  isOneOf,
+  isRecord,
+  parseJsonRecord,
+} from "../../../server/src/contracts/guards";
 const SERIES_PAGE_SIZE = 40;
 const EMPTY_SERIES: SeriesRow[] = [];
 const EMPTY_JOBS: Job[] = [];
@@ -117,9 +129,8 @@ function flushLibraryState() {
   pendingLibraryState = null;
   if (!update) return;
   try {
-    const current = JSON.parse(
-      sessionStorage.getItem(LIBRARY_STATE_KEY) ?? "{}"
-    ) as LibraryStateCache;
+    const current =
+      parseJsonRecord(sessionStorage.getItem(LIBRARY_STATE_KEY) ?? "{}") ?? {};
     sessionStorage.setItem(
       LIBRARY_STATE_KEY,
       JSON.stringify({ ...current, ...update })
@@ -129,12 +140,33 @@ function flushLibraryState() {
   }
 }
 
+/** The shelf's session state, keeping only fields that still have a usable value. */
+function parseLibraryState(json: string): LibraryStateCache {
+  const stored = parseJsonRecord(json) ?? {};
+  const { query, statusFilter, sortBy, lastLibraryId, pages } = stored;
+  return {
+    ...(typeof query === "string" ? { query } : {}),
+    ...(typeof statusFilter === "string" ? { statusFilter } : {}),
+    ...(isOneOf(LIBRARY_SORTS, sortBy) ? { sortBy } : {}),
+    ...(typeof lastLibraryId === "number" ? { lastLibraryId } : {}),
+    ...(isRecord(pages)
+      ? {
+          pages: Object.fromEntries(
+            Object.entries(pages).filter(
+              (entry): entry is [string, number] => typeof entry[1] === "number"
+            )
+          ),
+        }
+      : {}),
+  };
+}
+
 function readLibraryState(): LibraryStateCache {
   let stored: LibraryStateCache = {};
   try {
-    stored = JSON.parse(
+    stored = parseLibraryState(
       sessionStorage.getItem(LIBRARY_STATE_KEY) ?? "{}"
-    ) as LibraryStateCache;
+    );
   } catch {
     /* fall through with an empty cache */
   }
@@ -262,7 +294,9 @@ function CardActionMenu({
       root.current?.querySelectorAll<HTMLElement>('[role="menuitem"]');
     (focusLast.current ? items?.[items.length - 1] : items?.[0])?.focus();
     const close = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target;
+      if (!(target instanceof Node) || !root.current?.contains(target))
+        setOpen(false);
     };
     document.addEventListener("pointerdown", close);
     const resize = () => setOpen(false);
@@ -296,7 +330,8 @@ function CardActionMenu({
     const items = Array.from(
       event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')
     );
-    const index = items.indexOf(document.activeElement as HTMLElement);
+    const active = document.activeElement;
+    const index = active instanceof HTMLElement ? items.indexOf(active) : -1;
     let next = -1;
     if (event.key === "ArrowDown") next = (index + 1) % items.length;
     if (event.key === "ArrowUp")
@@ -383,30 +418,28 @@ function CardActionMenu({
               <p className="px-3 pb-1 pt-1.5 text-xs font-medium text-muted">
                 More by this artist
               </p>
-              {(Object.keys(ARTIST_SOURCE_ICONS) as DoujinSource[]).map(
-                (source) => (
-                  <button
-                    key={source}
-                    type="button"
-                    role="menuitem"
-                    tabIndex={-1}
-                    onClick={() => searchArtist(source)}
-                    className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
-                  >
-                    <img
-                      src={`/${ARTIST_SOURCE_ICONS[source]}`}
-                      alt=""
-                      width={20}
-                      height={20}
-                      loading="lazy"
-                      decoding="async"
-                      className="h-5 w-5 rounded object-contain"
-                      aria-hidden="true"
-                    />
-                    {sourceDisplayName(source)}
-                  </button>
-                )
-              )}
+              {DOUJIN_SOURCES.map((source) => (
+                <button
+                  key={source}
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  onClick={() => searchArtist(source)}
+                  className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
+                >
+                  <img
+                    src={`/${ARTIST_SOURCE_ICONS[source]}`}
+                    alt=""
+                    width={20}
+                    height={20}
+                    loading="lazy"
+                    decoding="async"
+                    className="h-5 w-5 rounded object-contain"
+                    aria-hidden="true"
+                  />
+                  {sourceDisplayName(source)}
+                </button>
+              ))}
             </>
           ) : null}
           {row.artists?.length ? (
@@ -473,7 +506,9 @@ function LibraryToolsMenu({
   React.useEffect(() => {
     if (!open) return undefined;
     const close = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target;
+      if (!(target instanceof Node) || !root.current?.contains(target))
+        setOpen(false);
     };
     document.addEventListener("pointerdown", close);
     return () => document.removeEventListener("pointerdown", close);
@@ -665,7 +700,7 @@ const SeriesCard = React.memo(function SeriesCard({
         <div className="flex min-h-6 flex-wrap items-center gap-1">
           {bucket === "review" ? (
             <Badge tone="warning">
-              Needs review · {Math.round(r.matchScore! * 100)}%
+              Needs review · {Math.round((r.matchScore ?? 0) * 100)}%
             </Badge>
           ) : (
             <StatusBadge status={r.status} />
@@ -776,11 +811,12 @@ function useLibraryMotion(state: string, filterKey: string) {
     const positions = new Map<string, { x: number; y: number }>();
     const animations: Animation[] = [];
     // Batch all DOM measurements before starting animations to avoid layout thrashing.
-    const measured = elements.map((element) => ({
-      element,
-      id: element.dataset.libraryMotionId!,
-      bounds: element.getBoundingClientRect(),
-    }));
+    const measured = elements.flatMap((element) => {
+      const id = element.dataset.libraryMotionId;
+      return id
+        ? [{ element, id, bounds: element.getBoundingClientRect() }]
+        : [];
+    });
     measured.forEach(({ element, id, bounds }) => {
       const position = {
         x: bounds.left - origin.left,
@@ -856,8 +892,9 @@ const gridKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
     ].includes(event.key)
   )
     return;
-  const target = event.target as HTMLElement;
+  const target = event.target;
   if (
+    !(target instanceof HTMLElement) ||
     !target.matches("[data-grid-cell]") ||
     event.altKey ||
     event.ctrlKey ||
@@ -987,7 +1024,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
   } | null>(null);
   const linkedSeries = useQuery({
     queryKey: ["series", linkedSeriesId],
-    queryFn: () => api.series(linkedSeriesId!),
+    queryFn:
+      linkedSeriesId != null ? () => api.series(linkedSeriesId) : skipToken,
     enabled: linkedSeriesId !== null,
   });
   // Apply each new link (?series, ?q, ?file) once, as soon as what it needs has loaded.
@@ -1072,8 +1110,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
         )
           return false;
         if (review) return true;
+        const payloadLibrary = j.payload.libraryId;
         const jobLibrary =
-          (j.payload.libraryId as number | undefined) ?? j.context?.libraryId;
+          typeof payloadLibrary === "number"
+            ? payloadLibrary
+            : j.context?.libraryId;
         return jobLibrary === undefined || jobLibrary === selected;
       }),
     [review, selected]
@@ -1086,18 +1127,22 @@ export function Libraries({ review = false }: { review?: boolean }) {
 
   const series = useQuery({
     queryKey: ["library-series", review ? "review" : selected],
-    queryFn: () => (review ? api.reviewSeries() : api.librarySeries(selected!)),
+    queryFn: review
+      ? () => api.reviewSeries()
+      : selected != null
+        ? () => api.librarySeries(selected)
+        : skipToken,
     enabled: !needsConnection && (review || selected !== null),
     refetchInterval: hasRelevantActiveJob && !identify ? 15_000 : false,
   });
   const currentMeta = useQuery({
     queryKey: ["series", identify?.id],
-    queryFn: () => api.series(identify!.id),
+    queryFn: identify != null ? () => api.series(identify.id) : skipToken,
     enabled: identify !== null,
   });
   const override = useQuery({
     queryKey: ["library-override", selected],
-    queryFn: () => api.libraryOverride(selected!),
+    queryFn: selected != null ? () => api.libraryOverride(selected) : skipToken,
     enabled: !review && selected !== null,
   });
 
@@ -1273,7 +1318,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
       libraryJobs: all.filter(
         (job) =>
           job.payload.libraryId === selected ||
-          shelf.ids.has(job.payload.seriesId as number)
+          (typeof job.payload.seriesId === "number" &&
+            shelf.ids.has(job.payload.seriesId))
       ),
       lastJob:
         lastQueuedJobId === null

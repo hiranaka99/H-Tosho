@@ -481,20 +481,17 @@ async function readBodyWithCap(
   res: Response,
   maxBytes: number
 ): Promise<Buffer> {
-  const body = res.body as unknown as {
-    getReader?: () => {
-      read(): Promise<{ done: boolean; value?: Uint8Array }>;
-      cancel?: () => Promise<unknown>;
-    };
-  } | null;
+  // Test doubles and some fetch polyfills hand back a body without a reader.
+  const body = res.body;
   if (body && typeof body.getReader === "function") {
     const reader = body.getReader();
     const chunks: Buffer[] = [];
     let received = 0;
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      const value: unknown = chunk.value;
+      if (value instanceof Uint8Array) {
         received += value.byteLength;
         if (received > maxBytes) {
           void reader.cancel?.().catch(() => undefined);

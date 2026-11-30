@@ -10,6 +10,7 @@ import { useGalleryDownload } from "./downloader/useGalleryDownload";
 import * as React from "react";
 import {
   keepPreviousData,
+  skipToken,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -44,7 +45,7 @@ import {
   useEhentaiAccount,
   useWatchAccountReason,
 } from "../lib/useEhentaiAccount";
-import { cn } from "../lib/utils";
+import { cn, eventElement } from "../lib/utils";
 import { downloadErrorHelp } from "../lib/downloadErrors";
 import { toast } from "../lib/toast";
 import { useStableCallback } from "../lib/useStableCallback";
@@ -90,15 +91,16 @@ import {
 } from "../lib/searchTranslation";
 
 import {
-  SOURCE_OPTIONS,
+  type DownloaderStateCache,
+  type DownloaderTab,
+  isDownloaderTab,
+  readDownloaderState,
+  type SearchScope,
+  sortsFor,
   SOURCE_COLORS,
   SOURCE_LABELS,
-  sortsFor,
-  readDownloaderState,
+  SOURCE_OPTIONS,
   writeDownloaderState,
-  type DownloaderTab,
-  type DownloaderStateCache,
-  type SearchScope,
 } from "./downloader/state";
 import { DownloadDestination } from "./downloader/DownloadSetup";
 import { GalleryCard, PRIORITY_COVERS } from "./downloader/GalleryCard";
@@ -156,8 +158,16 @@ import {
   canWatchDoujinSource,
   offeredSort,
 } from "../../../server/src/contracts/doujinProviders/index";
+import { isDoujinSource } from "../../../server/src/contracts/doujin";
 const RESULTS_PAGE_SIZE = 25;
 const EMPTY_GALLERIES: DoujinSearchResult[] = [];
+
+/** Inline style exposing the selection tray's height to the page's CSS. */
+function selectionTrayStyle(
+  height: number
+): React.CSSProperties & { "--selection-tray-height": string } {
+  return { "--selection-tray-height": `${height}px` };
+}
 
 /** A handler whose identity never changes but always runs the latest closure. */
 function useStableHandler<A extends unknown[], R>(
@@ -268,7 +278,12 @@ const NativeSearchCard = React.memo(function NativeSearchCard({
           {sortsFor(source).length > 1 && (
             <Select
               value={sort}
-              onChange={(e) => onSortChange(e.target.value as DoujinSort)}
+              onChange={(e) => {
+                const chosen = sortsFor(source).find(
+                  (option) => option.value === e.target.value
+                );
+                if (chosen) onSortChange(chosen.value);
+              }}
               aria-label="Sort results"
               className="h-11 min-w-0 w-full shrink-0 text-sm sm:w-44"
             >
@@ -328,8 +343,7 @@ export function Downloader() {
   const linkedQuery = searchParams.get("q");
   const [initialSource] = React.useState<DoujinSource>(() => {
     const requested = searchParams.get("source");
-    if (requested && SOURCE_COLORS[requested as DoujinSource])
-      return requested as DoujinSource;
+    if (isDoujinSource(requested)) return requested;
     return initialState.source && SOURCE_COLORS[initialState.source]
       ? initialState.source
       : "hitomi";
@@ -418,10 +432,7 @@ export function Downloader() {
     if (deepLink === previousDeepLink.current) return;
     previousDeepLink.current = deepLink;
     const linkedSource = searchParams.get("source");
-    const nextSource =
-      linkedSource && SOURCE_COLORS[linkedSource as DoujinSource]
-        ? (linkedSource as DoujinSource)
-        : source;
+    const nextSource = isDoujinSource(linkedSource) ? linkedSource : source;
     const nextQuery = searchParams.get("q");
     if (nextQuery === null) return;
     const trimmed = nextQuery.trim();
@@ -478,8 +489,8 @@ export function Downloader() {
   const downloadStatus = setup.status;
   // Top-of-page view tabs: search results vs. the download manager queue.
   const [rememberedTab, setRememberedTab] = React.useState<DownloaderTab>(() =>
-    ["recommend", "watched", "manager"].includes(initialState.tab ?? "")
-      ? (initialState.tab as DownloaderTab)
+    initialState.tab !== "search" && isDownloaderTab(initialState.tab)
+      ? initialState.tab
       : "search"
   );
   const requestedTab = searchParams.get("tab");
@@ -538,14 +549,17 @@ export function Downloader() {
     refetch: retrySearch,
   } = useQuery({
     queryKey: ["doujin-search", source, searchKey, sort, page],
-    queryFn: () =>
-      api.doujinSearchPage(
-        source,
-        searchKey!,
-        (page - 1) * RESULTS_PAGE_SIZE,
-        RESULTS_PAGE_SIZE,
-        sort
-      ),
+    queryFn:
+      searchKey !== null
+        ? () =>
+            api.doujinSearchPage(
+              source,
+              searchKey,
+              (page - 1) * RESULTS_PAGE_SIZE,
+              RESULTS_PAGE_SIZE,
+              sort
+            )
+        : skipToken,
     enabled: searchNative && searchKey !== null && searchKey.trim().length > 0,
     // Refocusing the window must not re-scrape Hitomi/nHentai, and while a new
     // search loads the grid keeps the previous results instead of blanking.
@@ -1264,11 +1278,9 @@ export function Downloader() {
   /** j/k move between finds, d dismisses, u restores: the inbox works without a pointer. */
   const onFeedKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || selectMode) return;
-    const card = (event.target as Element).closest<HTMLElement>(
-      "[data-feed-card]"
-    );
-    if (!card || (event.target as Element).closest("input, select, textarea"))
-      return;
+    const target = eventElement(event.target);
+    const card = target?.closest<HTMLElement>("[data-feed-card]");
+    if (!target || !card || target.closest("input, select, textarea")) return;
     const key = event.key.toLowerCase();
     if (key === "j" || key === "k") {
       const cards = [
@@ -1279,8 +1291,7 @@ export function Downloader() {
       const next = cards[cards.indexOf(card) + (key === "j" ? 1 : -1)];
       if (!next) return;
       event.preventDefault();
-      const onAction =
-        (event.target as Element).closest("[data-review-action]") !== null;
+      const onAction = target.closest("[data-review-action]") !== null;
       (onAction
         ? next.querySelector<HTMLElement>("[data-review-action]")
         : next.querySelector<HTMLElement>("article > button")
@@ -1371,11 +1382,7 @@ export function Downloader() {
         showSelection &&
           "pb-[calc(var(--selection-tray-height,0px)+1rem)] lg:pb-0"
       )}
-      style={
-        {
-          "--selection-tray-height": `${selectionHeight}px`,
-        } as React.CSSProperties
-      }
+      style={selectionTrayStyle(selectionHeight)}
     >
       <PageHeader
         icon={<Compass className="h-5 w-5" />}

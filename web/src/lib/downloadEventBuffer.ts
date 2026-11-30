@@ -1,5 +1,6 @@
 import type { DownloadTask } from "./api";
 import { mergeDownloadPoll, newerDownload } from "./downloadPoll";
+import { readField } from "../../../server/src/contracts/guards";
 
 /** Fields that move on every byte-level SSE tick; nothing else depends on them. */
 const PROGRESS_FIELDS: ReadonlySet<string> = new Set([
@@ -33,8 +34,12 @@ export function isProgressOnlyUpdate(
   next: DownloadTask
 ): boolean {
   if (!previous) return false;
-  for (const key of Object.keys(next) as (keyof DownloadTask)[]) {
-    if (PROGRESS_FIELDS.has(key) || previous[key] === next[key]) continue;
+  for (const key of Object.keys(next)) {
+    if (
+      PROGRESS_FIELDS.has(key) ||
+      readField(previous, key) === readField(next, key)
+    )
+      continue;
     if (key === "state" && sameState(previous.state, next.state)) continue;
     return false;
   }
@@ -50,13 +55,13 @@ export function applyTaskUpdates(
   list: readonly DownloadTask[] | undefined,
   updates: Iterable<DownloadTask>
 ): DownloadTask[] | undefined {
-  const base = Array.isArray(list) ? (list as DownloadTask[]) : [];
+  const base: readonly DownloadTask[] = Array.isArray(list) ? list : [];
   const indexById = new Map<number, number>();
   for (let i = 0; i < base.length; i++) {
     indexById.set(base[i].id, i);
   }
-  let current: DownloadTask[] = base;
-  let copied = false;
+  /** `base`, copied on the first replaced task. */
+  let copy: DownloadTask[] | null = null;
   let changed = false;
   const prepended: DownloadTask[] = [];
   const prependedIdx = new Map<number, number>();
@@ -64,13 +69,11 @@ export function applyTaskUpdates(
   for (const task of updates) {
     const idx = indexById.get(task.id);
     if (idx !== undefined) {
-      const merged = newerDownload(current[idx], task);
-      if (merged === current[idx]) continue;
-      if (!copied) {
-        current = [...base];
-        copied = true;
-      }
-      current[idx] = merged;
+      const existing = (copy ?? base)[idx];
+      const merged = newerDownload(existing, task);
+      if (merged === existing) continue;
+      copy ??= [...base];
+      copy[idx] = merged;
       changed = true;
       continue;
     }
@@ -89,6 +92,7 @@ export function applyTaskUpdates(
   }
 
   if (!changed) return undefined;
+  const current = copy ?? [...base];
   return prepended.length ? [...prepended.toReversed(), ...current] : current;
 }
 
@@ -101,10 +105,10 @@ function sameList(
 
 /** Merge a full snapshot (SSE or poll) into the cache; returns `previous` itself when nothing changed. */
 export function mergeDownloadSnapshot(
-  previous: readonly DownloadTask[] | undefined,
+  previous: DownloadTask[] | undefined,
   fresh: readonly DownloadTask[]
 ): DownloadTask[] {
   if (!previous) return [...fresh];
   const merged = mergeDownloadPoll(previous, fresh);
-  return sameList(previous, merged) ? (previous as DownloadTask[]) : merged;
+  return sameList(previous, merged) ? previous : merged;
 }

@@ -370,6 +370,7 @@ async function executeJob(
   signal?: AbortSignal
 ): Promise<JobResult> {
   const command = parseJobCommand(job.type, job.payload);
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- parseJobCommand validated `command`, and the execution state in `job.payload` was checked by readJobPayload when the row was read; TypeScript cannot relate `type` to `payload` across the union (TS#30581)
   const typed = {
     ...job,
     type: command.type,

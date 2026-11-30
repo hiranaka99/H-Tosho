@@ -1,3 +1,4 @@
+import { errorMessage } from "./utils";
 /** A form edit not yet written into `xml`; `recreate` means the element was removed first. */
 interface FieldEdit {
   value: string;
@@ -123,7 +124,7 @@ export function createComicInfoDraft(xml: string | null): ComicInfoDraft {
       scalarFields: [],
       mode: "raw",
       rawEdited: false,
-      error: (error as Error).message,
+      error: errorMessage(error),
       opaqueFields: [],
       fieldEdits: {},
     };
@@ -152,7 +153,7 @@ export function editComicInfoXml(
       xml,
       fieldEdits: {},
       rawEdited: true,
-      error: (error as Error).message,
+      error: errorMessage(error),
     };
   }
 }

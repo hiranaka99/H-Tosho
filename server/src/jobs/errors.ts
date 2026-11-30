@@ -1,13 +1,22 @@
-export type JobErrorCode =
-  | "review-required"
-  | "path-too-long"
-  | "conflicting-title"
-  | "missing-files"
-  | "permissions"
-  | "kavita-connection"
-  | "provider-configuration"
-  | "upstream-unavailable"
-  | "job-failed";
+import { isOneOf } from "../contracts/guards.js";
+export const JOB_ERROR_CODES = [
+  "review-required",
+  "path-too-long",
+  "conflicting-title",
+  "missing-files",
+  "permissions",
+  "kavita-connection",
+  "provider-configuration",
+  "upstream-unavailable",
+  "job-failed",
+] as const;
+export type JobErrorCode = (typeof JOB_ERROR_CODES)[number];
+
+/** A persisted error code; one this build does not know reads as a plain job failure. */
+export function storedJobErrorCode(code: string | null): JobErrorCode | null {
+  if (code === null) return null;
+  return isOneOf(JOB_ERROR_CODES, code) ? code : "job-failed";
+}
 /** Normalize errors at the external/filesystem boundary. Legacy rows use this same decoder. */
 export function classifyJobError(message: string): JobErrorCode {
   if (

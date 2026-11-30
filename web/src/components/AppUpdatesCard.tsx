@@ -27,6 +27,7 @@ import {
   ProgressBar,
 } from "./ui";
 import { ConfirmDialog } from "./dialog";
+import { readField } from "../../../server/src/contracts/guards";
 
 const ACTIVE_PHASES = new Set([
   "checking",
@@ -134,8 +135,8 @@ export function AppUpdatesCard() {
           credentials: "same-origin",
         });
         if (res.ok) {
-          const auth = (await res.json()) as { authenticated?: boolean };
-          if (sawDrop || auth.authenticated === false) {
+          const auth: unknown = await res.json();
+          if (sawDrop || readField(auth, "authenticated") === false) {
             window.location.reload();
             return;
           }

@@ -12,7 +12,7 @@ import {
 } from "../jobs/storage.js";
 import { archiveResource } from "../lib/mutations.js";
 import { pathContains } from "../lib/paths.js";
-import { isPositiveId, isRecord } from "../lib/guards.js";
+import { isPositiveId, isRecord, isStringRecord } from "../contracts/guards.js";
 
 const validFields = (value: unknown): boolean =>
   Array.isArray(value) &&
@@ -25,6 +25,66 @@ export type MergeStateUpdate = Pick<
   JobPayload,
   "mergeDownloadIds" | "sourceFiles" | "chapters" | "mergeProtection"
 >;
+
+/** Retained Protected Merge evidence, with every field the merge relies on checked. */
+function isMergeProtectionState(
+  protection: unknown
+): protection is MergeProtectionState {
+  return !(
+    !isRecord(protection) ||
+    typeof protection.connectionKey !== "string" ||
+    !protection.connectionKey ||
+    typeof protection.targetDir !== "string" ||
+    typeof protection.seriesName !== "string" ||
+    !Array.isArray(protection.sourceSeriesIds) ||
+    !protection.sourceSeriesIds.every(isPositiveId) ||
+    (protection.targetSeriesId !== undefined &&
+      !isPositiveId(protection.targetSeriesId)) ||
+    (protection.completedTargetSeriesId !== undefined &&
+      !isPositiveId(protection.completedTargetSeriesId)) ||
+    (protection.rootJobId !== undefined &&
+      !isPositiveId(protection.rootJobId)) ||
+    (protection.moves !== undefined &&
+      (!Array.isArray(protection.moves) ||
+        !protection.moves.every(
+          (move) =>
+            isRecord(move) &&
+            typeof move.source === "string" &&
+            typeof move.destination === "string" &&
+            typeof move.sha256 === "string" &&
+            /^[a-f0-9]{64}$/.test(move.sha256) &&
+            (move.status === "pending" || move.status === "published")
+        ))) ||
+    !validFields(protection.inheritedFields) ||
+    !Array.isArray(protection.policies) ||
+    !protection.policies.every(
+      (policy) =>
+        isRecord(policy) &&
+        isPositiveId(policy.seriesId) &&
+        Number.isSafeInteger(policy.revision) &&
+        Number(policy.revision) >= 0 &&
+        validFields(policy.lockedFields)
+    ) ||
+    !Array.isArray(protection.identities) ||
+    !protection.identities.every(
+      (identity) =>
+        isRecord(identity) &&
+        isPositiveId(identity.seriesId) &&
+        isPositiveId(identity.libraryId) &&
+        (identity.folderPath === undefined ||
+          typeof identity.folderPath === "string")
+    ) ||
+    !Array.isArray(protection.archives) ||
+    !protection.archives.every(
+      (archive) =>
+        isRecord(archive) &&
+        typeof archive.path === "string" &&
+        (archive.seriesId === undefined || isPositiveId(archive.seriesId))
+    ) ||
+    (protection.libraryId !== undefined &&
+      typeof protection.libraryId !== "number")
+  );
+}
 
 /** Hydrate merge-owned execution state from `jobs.state_json` (client payloads can never forge mergeProtection). */
 export function hydrateMergeState(
@@ -40,12 +100,7 @@ export function hydrateMergeState(
       )
     );
   }
-  if (
-    isRecord(combined.chapters) &&
-    Object.values(combined.chapters).every((value) => typeof value === "string")
-  ) {
-    state.chapters = combined.chapters as Record<string, string>;
-  }
+  if (isStringRecord(combined.chapters)) state.chapters = combined.chapters;
   if (
     Array.isArray(combined.sourceFiles) &&
     combined.sourceFiles.every((value) => typeof value === "string")
@@ -56,61 +111,10 @@ export function hydrateMergeState(
   // Only the server state column can authorize retained Protected Merge evidence.
   if (persistedState.mergeProtection !== undefined) {
     const protection = persistedState.mergeProtection;
-    if (
-      !isRecord(protection) ||
-      typeof protection.connectionKey !== "string" ||
-      !protection.connectionKey ||
-      typeof protection.targetDir !== "string" ||
-      typeof protection.seriesName !== "string" ||
-      !Array.isArray(protection.sourceSeriesIds) ||
-      !protection.sourceSeriesIds.every(isPositiveId) ||
-      (protection.targetSeriesId !== undefined &&
-        !isPositiveId(protection.targetSeriesId)) ||
-      (protection.completedTargetSeriesId !== undefined &&
-        !isPositiveId(protection.completedTargetSeriesId)) ||
-      (protection.rootJobId !== undefined &&
-        !isPositiveId(protection.rootJobId)) ||
-      (protection.moves !== undefined &&
-        (!Array.isArray(protection.moves) ||
-          !protection.moves.every(
-            (move) =>
-              isRecord(move) &&
-              typeof move.source === "string" &&
-              typeof move.destination === "string" &&
-              typeof move.sha256 === "string" &&
-              /^[a-f0-9]{64}$/.test(move.sha256) &&
-              (move.status === "pending" || move.status === "published")
-          ))) ||
-      !validFields(protection.inheritedFields) ||
-      !Array.isArray(protection.policies) ||
-      !protection.policies.every(
-        (policy) =>
-          isRecord(policy) &&
-          isPositiveId(policy.seriesId) &&
-          Number.isSafeInteger(policy.revision) &&
-          Number(policy.revision) >= 0 &&
-          validFields(policy.lockedFields)
-      ) ||
-      !Array.isArray(protection.identities) ||
-      !protection.identities.every(
-        (identity) =>
-          isRecord(identity) &&
-          isPositiveId(identity.seriesId) &&
-          isPositiveId(identity.libraryId) &&
-          (identity.folderPath === undefined ||
-            typeof identity.folderPath === "string")
-      ) ||
-      !Array.isArray(protection.archives) ||
-      !protection.archives.every(
-        (archive) =>
-          isRecord(archive) &&
-          typeof archive.path === "string" &&
-          (archive.seriesId === undefined || isPositiveId(archive.seriesId))
-      )
-    ) {
+    if (!isMergeProtectionState(protection)) {
       validationError = "Invalid retained merge protection evidence";
     } else {
-      state.mergeProtection = protection as unknown as MergeProtectionState;
+      state.mergeProtection = protection;
     }
   }
   return { state, validationError };

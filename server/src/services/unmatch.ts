@@ -1,7 +1,6 @@
 import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import type { KavitaClient } from "../kavita/client.js";
-import type { SeriesMetadata } from "../providers/types.js";
 import { buildSeriesPayload } from "./sync.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
 import { libraryMutations } from "../lib/mutations.js";
@@ -10,6 +9,8 @@ import { EXCLUDABLE_FIELDS } from "../contracts/metadata.js";
 import { withMetadataHistory } from "./metadataHistory.js";
 import { protectedMerge } from "../merge/index.js";
 import { mapLimit } from "../lib/http.js";
+import { parseStoredSeriesMetadata } from "../providers/storedMetadata.js";
+import { isRecord } from "../contracts/guards.js";
 export function removeSeriesMatch(
   client: KavitaClient,
   seriesId: number
@@ -67,9 +68,7 @@ export function removeSeriesMatch(
               )
             ),
           ].filter((field) => !protectedPayloadKeys.has(field));
-          const metadata = row.metadataJson
-            ? (JSON.parse(row.metadataJson) as SeriesMetadata)
-            : null;
+          const metadata = parseStoredSeriesMetadata(row.metadataJson);
           const coverUpdated =
             !protectedFields.includes("cover") &&
             details.some((entry) => entry?.coverUpdated === true);
@@ -168,8 +167,7 @@ export function parseHistoryDetails(
   if (!json) return null;
   try {
     const parsed: unknown = JSON.parse(json);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
-      return parsed as Record<string, unknown>;
+    if (isRecord(parsed)) return parsed;
   } catch {
     /* corrupt details — surface the action only */
   }

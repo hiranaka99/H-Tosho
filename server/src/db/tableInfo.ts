@@ -1,0 +1,48 @@
+import type Database from "better-sqlite3";
+import { getTableColumns, type Table } from "drizzle-orm";
+import { isRecord, rowsOf } from "../contracts/guards.js";
+
+const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
+
+/** The column names a table has right now; empty when the table does not exist. */
+export function tableColumns(
+  sqlite: Database.Database,
+  table: string
+): Set<string> {
+  return new Set(
+    rowsOf(sqlite.prepare(`PRAGMA table_info(${quote(table)})`).all(), {
+      name: "string",
+    }).map((column) => column.name)
+  );
+}
+
+/** Add a column introduced after a table was first created, unless it is already there. */
+export function addColumnIfMissing(
+  sqlite: Database.Database,
+  table: string,
+  column: string,
+  definition: string
+): void {
+  if (tableColumns(sqlite, table).has(column)) return;
+  sqlite.exec(
+    `ALTER TABLE ${quote(table)} ADD COLUMN ${quote(column)} ${definition}`
+  );
+}
+
+/**
+ * True when a stored copy of a row fits `table`'s columns, so it can be
+ * inserted again. A column the copy lacks (one added after it was stored)
+ * must be nullable or have a default.
+ */
+export function isTableRow<T extends Table>(
+  table: T,
+  value: unknown
+): value is T["$inferInsert"] {
+  if (!isRecord(value)) return false;
+  return Object.entries(getTableColumns(table)).every(([key, column]) => {
+    const field = value[key];
+    if (field === undefined) return !column.notNull || column.hasDefault;
+    if (field === null) return !column.notNull;
+    return typeof field === column.dataType;
+  });
+}

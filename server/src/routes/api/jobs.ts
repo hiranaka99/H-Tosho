@@ -16,13 +16,10 @@ import {
 } from "../../jobs/queue.js";
 
 import { resolveJobContext, errMsg, intParam } from "./helpers.js";
+import { readJsonObject } from "../../lib/requestBody.js";
 export const api = new Hono();
 api.post("/jobs", async (c) => {
-  const raw = await c.req.json<unknown>();
-  const body =
-    raw && typeof raw === "object" && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : null;
+  const body = await readJsonObject(c);
   if (!body) return c.json({ error: "Provide a job command object" }, 400);
   let command;
   try {
@@ -50,15 +47,16 @@ api.post("/jobs", async (c) => {
       409
     );
   const payload: JobPayload = command.payload;
-  if (command.type === "merge-series" && payload.downloads?.length) {
+  const downloads = payload.downloads;
+  if (command.type === "merge-series" && downloads?.length) {
     try {
-      const identities = await prepareDuplicateCheck(payload.downloads);
+      const identities = await prepareDuplicateCheck(downloads);
       const check = findDuplicateReports(identities, payload.sourceFiles);
       if (
         check.reports.some(
           (report) =>
             report.matches.length &&
-            !payload.downloads!.find(
+            !downloads.find(
               (plan) =>
                 plan.source === report.source &&
                 plan.galleryId === report.galleryId

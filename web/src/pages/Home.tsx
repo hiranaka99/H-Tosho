@@ -33,6 +33,7 @@ import {
 } from "../lib/api";
 import {
   cn,
+  errorMessage,
   PROVIDER_NAMES,
   sourceDisplayName,
   timeAgo,
@@ -77,6 +78,7 @@ const GalleryDetailModal = React.lazy(() =>
 import { useGalleryDownload } from "./downloader/useGalleryDownload";
 import { useRecommendations } from "./downloader/useRecommendations";
 import { useLibraryMatchReports } from "./downloader/useLibraryMatches";
+import { readField } from "../../../server/src/contracts/guards";
 
 type ActivityTone = "success" | "danger" | "muted";
 const activityMeta: Record<
@@ -472,8 +474,8 @@ const FollowingRow = React.memo(
     prev.onDismiss === next.onDismiss
 );
 
-const notifyError = (title: string) => (error: Error) =>
-  toast({ tone: "danger", title, description: error.message });
+const notifyError = (title: string) => (error: unknown) =>
+  toast({ tone: "danger", title, description: errorMessage(error) });
 
 export function Home() {
   const qc = useQueryClient(),
@@ -626,8 +628,7 @@ export function Home() {
   const scanStale = staleAt !== null && now >= staleAt;
   const scanFailed = scan?.status === "failed";
   const scanPartial =
-    scan?.status === "completed" &&
-    !!(scan.result as { failed?: number } | null)?.failed;
+    scan?.status === "completed" && !!readField(scan.result, "failed");
   const scanNow = useMutation({
     mutationFn: api.scanMatchable,
     onSuccess: () => {
@@ -667,7 +668,7 @@ export function Home() {
         },
       });
     } catch (error) {
-      notifyError("Could not save your decision")(error as Error);
+      notifyError("Could not save your decision")(error);
     } finally {
       setRejectedIds(
         (current) => new Set([...current].filter((id) => id !== item.seriesId))
@@ -694,7 +695,7 @@ export function Home() {
         },
       });
     } catch (error) {
-      notifyError("Could not dismiss the update")(error as Error);
+      notifyError("Could not dismiss the update")(error);
     } finally {
       setDismissingUpdates(
         (current) => new Set([...current].filter((id) => id !== item.seriesId))
@@ -734,7 +735,7 @@ export function Home() {
         },
       });
     } catch (error) {
-      notifyError("Could not dismiss")(error as Error);
+      notifyError("Could not dismiss")(error);
     } finally {
       setReviewingKeys(
         (current) =>
@@ -1558,7 +1559,7 @@ export function Home() {
                         href={`#${item.jump}`}
                         onClick={(event) => {
                           event.preventDefault();
-                          jumpTo(item.jump!);
+                          if (item.jump) jumpTo(item.jump);
                         }}
                         className={className}
                       >

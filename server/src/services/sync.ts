@@ -38,6 +38,7 @@ import { mapLimit } from "../lib/http.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
 import { getCredentialMap, getDownloaderSettings } from "./settings.js";
 import { JobCancelled } from "../jobs/queue.js";
+import { readField } from "../contracts/guards.js";
 
 /** Fields H-Tosho can push to a Kavita series. */
 export interface ApplyResult {
@@ -146,7 +147,7 @@ export async function applyToKavita(
     }
   }
   const fields = Object.keys(payload).filter(
-    (k) => (payload as Record<string, unknown>)[k] !== undefined
+    (k) => readField(payload, k) !== undefined
   );
   if (fields.length) {
     try {
@@ -183,9 +184,10 @@ export async function applyToKavita(
     }
   }
 
+  const coverImage = opts.cover;
   if (
     !protectedFields.includes("cover") &&
-    (opts.coverUrl || (opts.cover && opts.cover.length > 0))
+    (opts.coverUrl || coverImage?.length)
   ) {
     try {
       // Both URL-path writes re-capture immediately before uploading, so only
@@ -206,10 +208,10 @@ export async function applyToKavita(
           },
           opts.cover
         );
-      } else {
+      } else if (coverImage) {
         await opts.journal?.captureSeriesCover();
         opts.journal?.beginCoverWrite({ kind: "series" }, true);
-        await client.updateSeriesCover(seriesId, opts.cover!, true);
+        await client.updateSeriesCover(seriesId, coverImage, true);
       }
       opts.journal?.acknowledgeCoverWrite({ kind: "series" });
       coverUpdated = true;

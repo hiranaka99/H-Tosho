@@ -15,21 +15,20 @@ export interface AttentionJob {
 /** A recorded result that carries warnings, errors or unconfirmed work. */
 export function hasWarnings(result: unknown): boolean {
   if (!result || typeof result !== "object") return false;
-  return Object.entries(result as Record<string, unknown>).some(
-    ([key, value]) => {
-      if (
-        /^(warnings?|errors?|failed|notificationFailed|notificationUnknown|unknown)$/i.test(
-          key
-        )
-      ) {
-        if (Array.isArray(value)) return value.length > 0;
-        if (typeof value === "object" && value !== null)
-          return Object.keys(value).length > 0;
-        return typeof value === "number" ? value > 0 : Boolean(value);
-      }
-      return typeof value === "object" && hasWarnings(value);
+  const entries: [string, unknown][] = Object.entries(result);
+  return entries.some(([key, value]) => {
+    if (
+      /^(warnings?|errors?|failed|notificationFailed|notificationUnknown|unknown)$/i.test(
+        key
+      )
+    ) {
+      if (Array.isArray(value)) return value.length > 0;
+      if (typeof value === "object" && value !== null)
+        return Object.keys(value).length > 0;
+      return typeof value === "number" ? value > 0 : Boolean(value);
     }
-  );
+    return typeof value === "object" && hasWarnings(value);
+  });
 }
 
 /** The only statuses a task can have while it is eligible for Needs attention. */

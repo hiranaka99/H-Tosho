@@ -20,20 +20,21 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { doujinProviders, getDoujinProvider } from "../downloader/providers.js";
+import { doujinProviders } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import { EhentaiUpstreamError } from "../downloader/ehentaiClient.js";
 import { EHENTAI_LANGUAGES } from "../downloader/ehentai.js";
 import {
-  toPublicSearchResult,
   type CommonSearchQuery,
+  DOUJIN_SOURCES,
   type DoujinSource,
   type GalleryVariant,
-  type PublicDoujinSearchResult,
   type ProviderLaneStatus,
   type ProviderSearchStatus,
+  type PublicDoujinSearchResult,
   type SearchChunk,
   type SearchCursor,
+  toPublicSearchResult,
   type UnifiedSearchEntry,
   type UnifiedSearchPage,
   type UnifiedSearchProgress,
@@ -58,6 +59,7 @@ import {
   type CompiledLaneQuery,
 } from "./unifiedQuery.js";
 import { unifiedTitleKey } from "./unifiedTitle.js";
+import { isOneOf } from "../contracts/guards.js";
 
 // ---------------- limits ----------------
 
@@ -71,7 +73,8 @@ const MAX_SESSIONS = 50;
 const MAX_ENTRIES_PER_SESSION = 2000;
 const LANE_RETRY_LIMIT = 1;
 
-const SOURCE_ORDER = Object.keys(doujinProviders) as DoujinSource[];
+/** Lane order: the registered sources, in `doujinProviders` order. */
+const SOURCE_ORDER: readonly DoujinSource[] = DOUJIN_SOURCES;
 
 // ---------------- typed errors ----------------
 
@@ -521,8 +524,11 @@ function runWithDeadline<T>(
       if (settled) return;
       settled = true;
       cleanup();
+      const reason: unknown = ac.signal.reason;
       reject(
-        (ac.signal.reason as Error) ?? new DOMException("aborted", "AbortError")
+        reason instanceof Error
+          ? reason
+          : new DOMException("aborted", "AbortError")
       );
     };
     ac.signal.addEventListener("abort", onStop, { once: true });
@@ -596,7 +602,7 @@ async function fetchLane(
     lane.retryable = false;
     return;
   }
-  const provider = getDoujinProvider(lane.source)!;
+  const provider = doujinProviders[lane.source];
   const limit = Math.min(Math.max(1, pageLimit), MAX_LIMIT);
   const opts =
     lane.source === "ehentai" && compiled.language
@@ -618,7 +624,9 @@ async function fetchLane(
     // Offset-based sources (hitomi/nhentai): a bounded slice of the exact
     // page they already expose; the continuation is a server-held offset.
     const offset = lane.continuation.offset ?? 0;
-    const page = await provider.searchPage!(
+    if (!provider.searchPage)
+      throw new Error(`${lane.source} cannot page its search results`);
+    const page = await provider.searchPage(
       compiled.query,
       offset,
       limit,
@@ -703,6 +711,16 @@ function addVariant(
   if (session.delivered.has(entryId)) session.pendingUpdates.add(entryId);
 }
 
+/** An entry the session's identity or fingerprint index points at. */
+function sessionEntry(
+  session: UnifiedSession,
+  entryId: string
+): UnifiedSearchEntry {
+  const entry = session.entries.get(entryId);
+  if (!entry) throw new Error(`Search entry ${entryId} is not in its session`);
+  return entry;
+}
+
 /**
  * Place one candidate: exact identity coalesces first, then the strict
  * fingerprint. Returns the (possibly pre-existing) entry.
@@ -715,7 +733,7 @@ function placeCandidate(
   const existingId = session.identityToEntry.get(ident);
   if (existingId) {
     addVariant(session, existingId, cand);
-    return { entry: session.entries.get(existingId)!, fresh: false };
+    return { entry: sessionEntry(session, existingId), fresh: false };
   }
   const fp = fingerprint(cand.pub);
   if (fp) {
@@ -723,7 +741,7 @@ function placeCandidate(
     if (groupId) {
       session.identityToEntry.set(ident, groupId);
       addVariant(session, groupId, cand);
-      return { entry: session.entries.get(groupId)!, fresh: false };
+      return { entry: sessionEntry(session, groupId), fresh: false };
     }
   }
   if (session.entries.size >= MAX_ENTRIES_PER_SESSION) {
@@ -767,8 +785,10 @@ function takeFromLane(
   items: UnifiedSearchEntry[]
 ): UnifiedSearchEntry[] {
   const taken: UnifiedSearchEntry[] = [];
-  while (taken.length < quota && laneAvailable(lane) > 0) {
-    const { entry, fresh } = placeCandidate(session, shiftLane(lane)!);
+  while (taken.length < quota) {
+    const cand = shiftLane(lane);
+    if (!cand) break;
+    const { entry, fresh } = placeCandidate(session, cand);
     if (fresh && !session.delivered.has(entry.entryId)) {
       session.delivered.add(entry.entryId);
       taken.push(entry);
@@ -897,8 +917,9 @@ async function producePage(
     await fetchLane(session, retryLane, signal, limit);
     const items: UnifiedSearchEntry[] = [];
     let taken = 0;
-    while (laneAvailable(retryLane) > 0 && taken < limit) {
-      const cand = shiftLane(retryLane)!;
+    while (taken < limit) {
+      const cand = shiftLane(retryLane);
+      if (!cand) break;
       const { entry, fresh } = placeCandidate(session, cand);
       if (fresh && !session.delivered.has(entry.entryId)) {
         session.delivered.add(entry.entryId);
@@ -918,11 +939,11 @@ async function producePage(
     let consumed = 0;
     for (const lane of session.lanes) {
       if (items.length >= limit) break;
-      if (
-        (lane.phase === "success" || lane.phase === "exhausted") &&
-        laneAvailable(lane) > 0
-      ) {
-        const cand = shiftLane(lane)!;
+      const cand =
+        lane.phase === "success" || lane.phase === "exhausted"
+          ? shiftLane(lane)
+          : undefined;
+      if (cand) {
         const { entry, fresh } = placeCandidate(session, cand);
         if (fresh && !session.delivered.has(entry.entryId)) {
           session.delivered.add(entry.entryId);
@@ -1067,8 +1088,11 @@ async function produceUrlPage(
   url: string,
   signal: AbortSignal
 ): Promise<UnifiedSearchPage> {
-  const provider = getDoujinProvider(source)!;
-  const states: Record<DoujinSource, { phase: LanePhase; message?: string }> = {
+  const provider = doujinProviders[source];
+  const states: Record<
+    DoujinSource,
+    { phase: ProviderLaneStatus; message?: string }
+  > = {
     hitomi: {
       phase: "not-applicable",
       message:
@@ -1114,7 +1138,7 @@ async function produceUrlPage(
     loadedUniqueCount: 1,
     providers: SOURCE_ORDER.map((s): ProviderSearchStatus => ({
       source: s,
-      status: states[s].phase as ProviderLaneStatus,
+      status: states[s].phase,
       ...(states[s].message ? { message: states[s].message } : {}),
       retryable: false,
     })),
@@ -1191,10 +1215,7 @@ export async function runUnifiedSearch(
       "stale"
     );
   }
-  const retrySource =
-    req.retry && (SOURCE_ORDER as string[]).includes(req.retry)
-      ? (req.retry as DoujinSource)
-      : undefined;
+  const retrySource = isOneOf(SOURCE_ORDER, req.retry) ? req.retry : undefined;
   const work = producePage(
     session,
     req.limit ?? DEFAULT_LIMIT,

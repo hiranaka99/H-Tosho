@@ -19,7 +19,7 @@ import {
   getDownloadThumbnail,
   thumbnailMayStillArrive,
 } from "../../downloader/thumbnails.js";
-import { type DoujinSource } from "../../contracts/doujin.js";
+import { isDoujinSource, type DoujinSource } from "../../contracts/doujin.js";
 import { listCbzFilesAsync, readCoverImage } from "../../lib/cbz.js";
 import { galleryFolderCandidates } from "../../downloader/util.js";
 import { mapLimit } from "../../lib/http.js";
@@ -31,48 +31,49 @@ import {
 
 import { downloadLibraryStates } from "../../services/downloadLibraryState.js";
 import { errMsg, intParam } from "./helpers.js";
+import {
+  hasFields,
+  isRecord,
+  isStringArray,
+  readField,
+} from "../../contracts/guards.js";
+import { readJsonObject } from "../../lib/requestBody.js";
 export const api = new Hono();
 api.post("/downloads/library-matches", async (c) => {
-  const body = await c.req.json<{ items?: unknown[] } | null>();
-  if (
-    !body ||
-    !Array.isArray(body.items) ||
-    !body.items.length ||
-    body.items.length > 100
-  )
+  const body = await readJsonObject(c);
+  const rawItems: unknown = body?.items;
+  if (!Array.isArray(rawItems) || !rawItems.length || rawItems.length > 100)
     return c.json({ error: "Provide 1–100 galleries to check." }, 400);
   const items = [];
-  for (const raw of body.items) {
-    const item = raw as {
-      source: DoujinSource;
-      galleryId: string;
-      title: string;
-      artists: string[];
-      language?: string;
-      pageCount?: number;
-      tags?: unknown;
-    } | null;
+  for (const item of rawItems as unknown[]) {
+    const tags = readField(item, "tags");
     if (
       item &&
-      item.tags !== undefined &&
-      (!Array.isArray(item.tags) ||
-        item.tags.length > 500 ||
-        item.tags.some((tag) => typeof tag !== "string"))
+      tags !== undefined &&
+      (!isStringArray(tags) || tags.length > 500)
     )
       return c.json({ error: "Invalid gallery metadata." }, 400);
     if (
-      !item ||
+      !hasFields(item, {
+        source: "string",
+        galleryId: "string",
+        title: "string",
+      }) ||
+      !isDoujinSource(item.source) ||
       getDoujinProvider(item.source)?.id !== item.source ||
-      typeof item.galleryId !== "string" ||
-      !item.galleryId.trim() ||
-      typeof item.title !== "string" ||
-      !Array.isArray(item.artists) ||
-      item.artists.some((artist) => typeof artist !== "string") ||
-      (item.language !== undefined && typeof item.language !== "string") ||
-      (item.pageCount !== undefined &&
-        (typeof item.pageCount !== "number" ||
-          !Number.isFinite(item.pageCount) ||
-          item.pageCount < 0))
+      !item.galleryId.trim()
+    )
+      return c.json({ error: "Invalid gallery metadata." }, 400);
+    const artists = readField(item, "artists");
+    const language = readField(item, "language");
+    const pageCount = readField(item, "pageCount");
+    if (
+      !isStringArray(artists) ||
+      (language !== undefined && typeof language !== "string") ||
+      (pageCount !== undefined &&
+        (typeof pageCount !== "number" ||
+          !Number.isFinite(pageCount) ||
+          pageCount < 0))
     )
       return c.json({ error: "Invalid gallery metadata." }, 400);
     // Tags only inform the censorship edition (better-edition badges); they are never stored.
@@ -80,10 +81,10 @@ api.post("/downloads/library-matches", async (c) => {
       source: item.source,
       galleryId: item.galleryId,
       title: item.title,
-      artists: item.artists,
-      language: item.language,
-      pageCount: item.pageCount,
-      ...(Array.isArray(item.tags) ? { tags: item.tags as string[] } : {}),
+      artists,
+      language,
+      pageCount,
+      ...(isStringArray(tags) ? { tags } : {}),
     });
   }
   try {
@@ -96,31 +97,41 @@ api.post("/downloads/library-matches", async (c) => {
   }
 });
 
+/** One gallery of a duplicate check, or null when it is malformed or unsupported. */
+function duplicateCheckItem(
+  item: unknown
+): { source: DoujinSource; galleryId: string; url?: string } | null {
+  if (
+    !hasFields(item, { source: "string", galleryId: "string" }) ||
+    !isDoujinSource(item.source) ||
+    getDoujinProvider(item.source)?.id !== item.source ||
+    !item.galleryId.trim()
+  )
+    return null;
+  const url = readField(item, "url");
+  if (url !== undefined && typeof url !== "string") return null;
+  return { source: item.source, galleryId: item.galleryId, url };
+}
+
 api.post("/downloads/duplicates", async (c) => {
-  const body = await c.req.json<{
-    items?: { source: DoujinSource; galleryId: string; url?: string }[];
-    refreshLibrary?: boolean;
-  } | null>();
+  const body = await readJsonObject(c);
+  const rawItems: unknown = body?.items;
+  const requested = (
+    Array.isArray(rawItems) ? (rawItems as unknown[]) : []
+  ).map(duplicateCheckItem);
   if (
     !body ||
-    !Array.isArray(body.items) ||
-    !body.items.length ||
-    body.items.length > 100 ||
-    body.items.some(
-      (item) =>
-        !item ||
-        getDoujinProvider(item.source)?.id !== item.source ||
-        typeof item.galleryId !== "string" ||
-        !item.galleryId.trim() ||
-        (item.url !== undefined && typeof item.url !== "string")
-    )
+    !requested.length ||
+    requested.length > 100 ||
+    requested.some((item) => !item)
   )
     return c.json(
       { error: "Provide 1–100 supported galleries to check." },
       400
     );
   const items: { source: DoujinSource; galleryId: string; url?: string }[] = [];
-  for (const item of body.items) {
+  for (const item of requested) {
+    if (!item) continue;
     let validUrl: string | undefined;
     if (item.url !== undefined) {
       try {
@@ -152,24 +163,16 @@ api.post("/downloads/duplicates", async (c) => {
   }
 });
 
-type DownloadInput = {
-  source: string;
-  galleryId: string;
-  url?: string;
-  title?: string;
-  format?: "cbz" | "folder";
-  mergeFolder?: string;
-  chapter?: number;
-  priority?: number;
-  allowDuplicate?: boolean;
-};
+/** The JSON body of one of this module's own enqueue responses. */
+const readJsonResponse = (value: unknown): Record<string, unknown> =>
+  isRecord(value) ? value : {};
 
 const respond = (value: unknown, status: number) =>
   Response.json(value, { status });
 
 /** Resolve and validate before starting workers, so a batch is registered together. */
 async function prepareDownload(
-  body: DownloadInput,
+  body: Record<string, unknown>,
   managedByProtectedMerge = false
 ): Promise<
   | Response
@@ -178,27 +181,26 @@ async function prepareDownload(
       attach?: (entry: AttachedMergeDownload) => void
     ) => Response)
 > {
+  const { source: requestedSource, galleryId, url } = body;
   if (
-    !body ||
-    typeof body !== "object" ||
-    typeof body.source !== "string" ||
-    typeof body.galleryId !== "string" ||
-    !body.source ||
-    !body.galleryId.trim()
+    typeof requestedSource !== "string" ||
+    typeof galleryId !== "string" ||
+    !requestedSource ||
+    !galleryId.trim()
   )
     return respond({ error: "source and galleryId are required" }, 400);
-  const provider = getDoujinProvider(body.source);
-  if (provider?.id !== body.source)
-    return respond({ error: `Unknown source: ${body.source}` }, 400);
+  const provider = getDoujinProvider(requestedSource);
+  if (provider?.id !== requestedSource)
+    return respond({ error: `Unknown source: ${requestedSource}` }, 400);
   const source = provider.id;
   // The canonical gallery URL is frozen at enqueue time: the queued task keeps
   // resolving this origin even if the account/site changes later.
   let sourceUrl: string | undefined;
-  if (body.url !== undefined) {
-    if (typeof body.url !== "string")
+  if (url !== undefined) {
+    if (typeof url !== "string")
       return respond({ error: "url must be an absolute http(s) URL" }, 400);
     try {
-      const parsed = new URL(body.url);
+      const parsed = new URL(url);
       if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
         throw new Error("bad protocol");
       sourceUrl = parsed.toString();
@@ -208,27 +210,28 @@ async function prepareDownload(
   }
   // Merge options: all chapters of one series land in a shared folder so Kavita
   // groups them together. mergeFolder is a plain folder name, never a path.
-  if (body.mergeFolder !== undefined && typeof body.mergeFolder !== "string")
+  const requestedFolder = body.mergeFolder;
+  if (requestedFolder !== undefined && typeof requestedFolder !== "string")
     return respond({ error: "mergeFolder must be a plain folder name" }, 400);
-  const mergeFolder = body.mergeFolder?.trim() || undefined;
+  const mergeFolder = requestedFolder?.trim() || undefined;
   if (mergeFolder && /[\\/]/.test(mergeFolder))
     return respond({ error: "mergeFolder must be a plain folder name" }, 400);
+  const allowDuplicate = body.allowDuplicate;
   const downloaderSettings = getDownloaderSettings();
   const outputFormat = body.format ?? downloaderSettings.format;
   if (outputFormat !== "cbz" && outputFormat !== "folder")
     return respond({ error: "format must be cbz or folder" }, 400);
   if (mergeFolder && outputFormat === "folder")
     return respond({ error: "Merged downloads require CBZ output" }, 400);
+  const requestedChapter = body.chapter;
   const chapter =
-    typeof body.chapter === "number" && Number.isFinite(body.chapter)
-      ? body.chapter
+    typeof requestedChapter === "number" && Number.isFinite(requestedChapter)
+      ? requestedChapter
       : undefined;
   if (
     mergeFolder &&
-    body.chapter !== undefined &&
-    (typeof body.chapter !== "number" ||
-      !Number.isFinite(body.chapter) ||
-      body.chapter <= 0)
+    requestedChapter !== undefined &&
+    (chapter === undefined || chapter <= 0)
   )
     return respond(
       { error: "Merged chapter numbers must be positive numbers or blank" },
@@ -236,7 +239,7 @@ async function prepareDownload(
     );
   // Duplicate guard: a completed task for this gallery already exists. Re-downloading
   // is possible via the queue's Retry action, which re-runs the stored task.
-  const done = downloadQueue.findCompleted(source, body.galleryId);
+  const done = downloadQueue.findCompleted(source, galleryId);
   if (done)
     return respond(
       {
@@ -249,7 +252,7 @@ async function prepareDownload(
     );
   // Also block duplicates that are queued/downloading/paused (retrying one of
   // those goes through the task's own Retry action, not a new enqueue).
-  const active = downloadQueue.findActive(source, body.galleryId);
+  const active = downloadQueue.findActive(source, galleryId);
   if (active)
     return respond(
       {
@@ -265,7 +268,7 @@ async function prepareDownload(
     .where(
       and(
         eq(schema.ownedGalleries.source, source),
-        eq(schema.ownedGalleries.galleryId, body.galleryId)
+        eq(schema.ownedGalleries.galleryId, galleryId)
       )
     )
     .get();
@@ -287,15 +290,16 @@ async function prepareDownload(
       400
     );
   // Queue priority: higher runs first; ties keep FIFO order. Defaults to 0.
+  const requestedPriority = body.priority;
   const priority =
-    typeof body.priority === "number" && Number.isFinite(body.priority)
-      ? Math.trunc(body.priority)
+    typeof requestedPriority === "number" && Number.isFinite(requestedPriority)
+      ? Math.trunc(requestedPriority)
       : 0;
   try {
     const identities = await prepareDuplicateCheck([
       {
         source,
-        galleryId: body.galleryId,
+        galleryId: galleryId,
         ...(sourceUrl ? { url: sourceUrl } : {}),
       },
     ]);
@@ -306,32 +310,32 @@ async function prepareDownload(
     ) => {
       // Another request can finish its preflight while the batch is resolving.
       if (
-        downloadQueue.findCompleted(source, body.galleryId) ||
+        downloadQueue.findCompleted(source, galleryId) ||
         getDb()
           .select()
           .from(schema.ownedGalleries)
           .where(
             and(
               eq(schema.ownedGalleries.source, source),
-              eq(schema.ownedGalleries.galleryId, body.galleryId)
+              eq(schema.ownedGalleries.galleryId, galleryId)
             )
           )
           .get()
       )
         return respond({ error: "already-downloaded" }, 409);
-      if (downloadQueue.findActive(source, body.galleryId))
+      if (downloadQueue.findActive(source, galleryId))
         return respond({ error: "already-queued" }, 409);
       const check = checker
         ? checker.check(identities)
         : findDuplicateReports(identities);
       if (
-        body.allowDuplicate !== true &&
+        allowDuplicate !== true &&
         check.reports.some((report) => report.matches.length)
       )
         return respond({ error: "possible-duplicate", ...check }, 409);
       const id = downloadQueue.enqueue(
         source,
-        body.galleryId,
+        galleryId,
         identities[0].title,
         outputFormat,
         managedByProtectedMerge ? undefined : mergeFolder,
@@ -345,10 +349,10 @@ async function prepareDownload(
       attach?.({
         downloadId: id,
         source,
-        galleryId: body.galleryId,
+        galleryId: galleryId,
         title: identities[0].title,
         chapter: chapter === undefined ? "" : String(chapter),
-        allowDuplicate: body.allowDuplicate === true,
+        allowDuplicate: allowDuplicate === true,
         url: sourceUrl,
       });
       checker?.noteQueued(identities[0], id);
@@ -364,9 +368,8 @@ async function prepareDownload(
 
 /** Enqueue a gallery download. */
 api.post("/downloads", async (c) => {
-  const body = await c.req.json<DownloadInput | null>();
-  if (!body || typeof body !== "object")
-    return c.json({ error: "source and galleryId are required" }, 400);
+  const body = await readJsonObject(c);
+  if (!body) return c.json({ error: "source and galleryId are required" }, 400);
   if (
     body.mergeFolder &&
     (body.format ?? getDownloaderSettings().format) === "folder"
@@ -394,11 +397,7 @@ api.post("/downloads", async (c) => {
 
 /** Prepare the entire merged selection before any chapter can complete. */
 api.post("/downloads/merged", async (c) => {
-  const rawBody = await c.req.json<unknown>();
-  const body =
-    rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
-      ? (rawBody as { mergeFolder?: unknown; items?: unknown })
-      : null;
+  const body = await readJsonObject(c);
   if (
     !body ||
     typeof body.mergeFolder !== "string" ||
@@ -413,14 +412,17 @@ api.post("/downloads/merged", async (c) => {
     body.items.length > 100
   )
     return c.json({ error: "Provide 1–100 distinct galleries." }, 400);
-  const validItems: DownloadInput[] = [];
+  const validItems: (Record<string, unknown> & {
+    source: string;
+    galleryId: string;
+  })[] = [];
   for (const entry of body.items as unknown[]) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry))
+    if (
+      !isRecord(entry) ||
+      !hasFields(entry, { source: "string", galleryId: "string" })
+    )
       return c.json({ error: "Provide 1–100 distinct galleries." }, 400);
-    const item = entry as Partial<DownloadInput>;
-    if (typeof item.source !== "string" || typeof item.galleryId !== "string")
-      return c.json({ error: "Provide 1–100 distinct galleries." }, 400);
-    validItems.push(item as DownloadInput);
+    validItems.push(entry);
   }
   if (
     new Set(validItems.map((item) => `${item.source}:${item.galleryId}`))
@@ -449,7 +451,7 @@ api.post("/downloads/merged", async (c) => {
       responses.map(async (response, index) => ({
         source: validItems[index].source,
         galleryId: validItems[index].galleryId,
-        ...((await response.json()) as Record<string, unknown>),
+        ...readJsonResponse(await response.json()),
       }))
     );
     return c.json({ items }, 202);
@@ -503,7 +505,9 @@ api.get("/downloads/gallery-files", async (c) => {
   if (!source || !galleryId)
     return c.json({ error: "source and galleryId are required" }, 400);
   let files: string[] = [];
-  const done = downloadQueue.findCompleted(source as DoujinSource, galleryId);
+  const done = isDoujinSource(source)
+    ? downloadQueue.findCompleted(source, galleryId)
+    : null;
   const exists =
     done?.outputPath?.toLowerCase().endsWith(".cbz") &&
     (await fs.promises.access(done.outputPath).then(

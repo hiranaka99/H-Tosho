@@ -303,7 +303,10 @@ export async function buildZipFromFiles(
       signal?.throwIfAborted();
       const f = files[index];
       enqueueRead(index);
-      const data = await pendingReads.get(index)!;
+      const pending = pendingReads.get(index);
+      if (!pending)
+        throw new Error(`Page ${index + 1} was not queued for reading`);
+      const data = await pending;
       pendingReads.delete(index);
       enqueueRead(index + READ_AHEAD);
       const ext = f.name.slice(f.name.lastIndexOf(".") + 1).toLowerCase();

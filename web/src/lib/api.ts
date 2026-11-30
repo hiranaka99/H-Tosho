@@ -396,6 +396,7 @@ import type {
   DownloadLibraryState,
   DownloadHistoryPage,
 } from "../../../server/src/contracts/downloads";
+import { isRecord } from "../../../server/src/contracts/guards";
 
 /** A single frame pushed over the download SSE stream. */
 export type DownloadEvent =
@@ -427,6 +428,15 @@ export interface DuplicateReport {
 export interface DuplicateCheck {
   reports: DuplicateReport[];
   warnings: string[];
+}
+
+/**
+ * The duplicate report a `possible-duplicate` refusal carries. Like every
+ * `request<T>` response, it is this app's own server's JSON, trusted to match
+ * the shared contract.
+ */
+export function duplicateCheckOf(error: ApiError): DuplicateCheck {
+  return error.details as unknown as DuplicateCheck;
 }
 
 /** A gallery with a completed download task (duplicate-download guard). */
@@ -509,8 +519,8 @@ async function apiError(res: Response): Promise<ApiError> {
   let details: Record<string, unknown> = {};
   try {
     const body: unknown = await res.json();
-    if (body && typeof body === "object" && !Array.isArray(body)) {
-      details = body as Record<string, unknown>;
+    if (isRecord(body)) {
+      details = body;
       if (typeof details.error === "string" && details.error)
         message = details.error;
     }
@@ -546,7 +556,7 @@ async function unifiedSearchStream(
     const { done, value } = await reader.read();
     buffered += value ?? "";
     const lines = buffered.split("\n");
-    buffered = done ? "" : lines.pop()!;
+    buffered = done ? "" : (lines.pop() ?? "");
     for (const line of lines) {
       if (!line.trim()) continue;
       const event = JSON.parse(line) as UnifiedSearchStreamEvent;

@@ -6,6 +6,7 @@ import type {
   SeriesMetadata,
   SearchResult,
 } from "./types.js";
+import { isRecord, readField } from "../contracts/guards.js";
 
 /**
  * Base class offering shared HTTP helpers for providers. Concrete providers
@@ -35,17 +36,13 @@ export abstract class BaseProvider implements MetadataProvider {
   protected describeError(status: number, data: unknown): string {
     let detail = "";
     if (data && typeof data === "object") {
-      const o = data as Record<string, unknown>;
-      const firstError =
-        Array.isArray(o.errors) &&
-        o.errors.length > 0 &&
-        o.errors[0] &&
-        typeof o.errors[0] === "object"
-          ? (o.errors[0] as Record<string, unknown>)
-          : undefined;
+      const o: object = data;
+      const errors = readField(o, "errors");
+      const first: unknown = Array.isArray(errors) ? errors[0] : undefined;
+      const firstError = isRecord(first) ? first : undefined;
       const rawDetail =
-        o.message ??
-        o.detail ??
+        readField(o, "message") ??
+        readField(o, "detail") ??
         firstError?.message ??
         firstError?.detail ??
         "";

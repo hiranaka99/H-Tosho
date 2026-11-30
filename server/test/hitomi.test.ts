@@ -183,9 +183,7 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     return new Response(servedVersion);
   if (url.endsWith(".index")) return new Response(rootNodeBuffer);
   if (url.endsWith(".data")) {
-    const range = String(
-      (init?.headers as Record<string, string> | undefined)?.Range ?? ""
-    );
+    const range = new Headers(init?.headers).get("Range") ?? "";
     const offset = Number(range.replace(/^bytes=/, "").split("-")[0]);
     return new Response(DATA_BY_OFFSET[offset] ?? Buffer.alloc(4));
   }

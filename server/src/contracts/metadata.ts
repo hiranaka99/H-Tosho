@@ -1,4 +1,6 @@
 /** Pure metadata rules shared by preview and application. No I/O dependencies. */
+import { isOneOf } from "./guards.js";
+
 export const PUBLICATION_STATUS = {
   ONGOING: 0,
   HIATUS: 1,
@@ -6,6 +8,20 @@ export const PUBLICATION_STATUS = {
   CANCELLED: 3,
   UNKNOWN: undefined,
 } as const;
+export const SYNC_FIELDS = [
+  "title",
+  "summary",
+  "genres",
+  "tags",
+  "writers",
+  "artists",
+  "releaseDate",
+  "language",
+  "status",
+  "url",
+] as const;
+export type SyncField = (typeof SYNC_FIELDS)[number];
+/** The Kavita metadata key each sync field writes. */
 export const EXCLUDABLE_FIELDS = {
   title: "name",
   summary: "summary",
@@ -17,13 +33,9 @@ export const EXCLUDABLE_FIELDS = {
   language: "language",
   status: "publicationStatus",
   url: "webLinks",
-} as const;
-export type SyncField = keyof typeof EXCLUDABLE_FIELDS;
-export const PROTECTABLE_FIELDS = [
-  ...Object.keys(EXCLUDABLE_FIELDS),
-  "cover",
-] as (SyncField | "cover")[];
+} as const satisfies Record<SyncField, string>;
 export type ProtectedField = SyncField | "cover";
+export const PROTECTABLE_FIELDS: ProtectedField[] = [...SYNC_FIELDS, "cover"];
 /** Short labels for reporting Protected Fields a sync kept untouched. */
 export const PROTECTED_FIELD_LABELS: Record<ProtectedField, string> = {
   title: "Title",
@@ -48,10 +60,7 @@ export function describeKeptProtected(
     .join(", ")}`;
 }
 export function isProtectedField(value: unknown): value is ProtectedField {
-  return (
-    typeof value === "string" &&
-    (PROTECTABLE_FIELDS as readonly string[]).includes(value)
-  );
+  return isOneOf(PROTECTABLE_FIELDS, value);
 }
 export interface FieldPolicy {
   lockedFields: ProtectedField[];
@@ -87,8 +96,8 @@ export function selectMetadataFields<T extends object>(
 ): T {
   const selected = { ...payload };
   for (const field of excluded) {
-    if (field in EXCLUDABLE_FIELDS)
-      delete selected[EXCLUDABLE_FIELDS[field as SyncField] as keyof T];
+    if (isOneOf(SYNC_FIELDS, field))
+      Reflect.deleteProperty(selected, EXCLUDABLE_FIELDS[field]);
   }
   return selected;
 }

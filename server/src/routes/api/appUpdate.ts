@@ -4,6 +4,7 @@ import {
   appUpdateManager,
   type AppUpdateManager,
 } from "../../services/appUpdate.js";
+import { isRecord } from "../../contracts/guards.js";
 
 export function createAppUpdateRoutes(
   manager: AppUpdateManager = appUpdateManager
@@ -22,10 +23,8 @@ export function createAppUpdateRoutes(
   });
 
   router.post("/app-update/apply", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
-      targetVersion?: unknown;
-    } | null;
-    if (body !== null && (typeof body !== "object" || Array.isArray(body))) {
+    const body: unknown = await c.req.json().catch(() => ({}));
+    if (body !== null && !isRecord(body)) {
       return c.json({ error: "Invalid request body" }, 400);
     }
     const targetVersion = body?.targetVersion;

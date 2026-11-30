@@ -1,16 +1,30 @@
 import type { DoujinSource, DoujinSort } from "../../lib/api";
-import type { TranslationLink } from "../../lib/searchTranslation";
+import type {
+  ProviderSearch,
+  TranslationLink,
+} from "../../lib/searchTranslation";
 import {
   DOUJIN_PROVIDER_DESCRIPTORS,
+  DOUJIN_SORTS,
   doujinProviderDescriptors,
+  type DoujinProviderDescriptor,
 } from "../../../../server/src/contracts/doujinProviders/index";
+import { isDoujinSource } from "../../../../server/src/contracts/doujin";
+import {
+  isOneOf,
+  isRecord,
+  isStringArray,
+  parseJsonRecord,
+} from "../../../../server/src/contracts/guards";
 
+/** One fact per Doujin Provider; a new provider must be added here to type-check. */
 const descriptorFact = <T>(
-  fact: (descriptor: (typeof DOUJIN_PROVIDER_DESCRIPTORS)[number]) => T
-) =>
-  Object.fromEntries(
-    DOUJIN_PROVIDER_DESCRIPTORS.map((d) => [d.id, fact(d)])
-  ) as Record<DoujinSource, T>;
+  fact: (descriptor: DoujinProviderDescriptor) => T
+): Record<DoujinSource, T> => ({
+  hitomi: fact(doujinProviderDescriptors.hitomi),
+  nhentai: fact(doujinProviderDescriptors.nhentai),
+  ehentai: fact(doujinProviderDescriptors.ehentai),
+});
 
 /** Every Doujin Provider, in registry order, labelled by its descriptor. */
 export const SOURCE_OPTIONS: { id: DoujinSource; label: string }[] =
@@ -20,7 +34,7 @@ export const SOURCE_OPTIONS: { id: DoujinSource; label: string }[] =
 export const SOURCE_COLORS = descriptorFact((d) => d.color);
 
 const DOWNLOADER_STATE_KEY = "h-tosho:downloader-state";
-export type DownloaderTab = "search" | "recommend" | "watched" | "manager";
+export type DownloaderTab = (typeof DOWNLOADER_TABS)[number];
 /** Search scope: every source at once, or one provider with its own sort and Watch. */
 export type SearchScope = "all" | DoujinSource;
 
@@ -46,14 +60,79 @@ export interface DownloaderStateCache {
   unifiedSearchKey?: string | null;
 }
 
+const DOWNLOADER_TABS = ["search", "recommend", "watched", "manager"] as const;
+
+const textOrNull = (value: unknown): string | null | undefined =>
+  value === null || typeof value === "string" ? value : undefined;
+
+function parseProviderSearch(value: unknown): ProviderSearch | undefined {
+  if (!isRecord(value) || typeof value.query !== "string") return undefined;
+  const searchKey = textOrNull(value.searchKey);
+  return {
+    query: value.query,
+    searchKey: searchKey ?? null,
+    sort: isOneOf(DOUJIN_SORTS, value.sort) ? value.sort : "default",
+  };
+}
+
+function parseTranslation(value: unknown): TranslationLink | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value)) return undefined;
+  const input = parseProviderSearch(value.input);
+  const output = parseProviderSearch(value.output);
+  return isDoujinSource(value.from) &&
+    isDoujinSource(value.to) &&
+    input &&
+    output &&
+    isStringArray(value.issues)
+    ? { from: value.from, to: value.to, input, output, issues: value.issues }
+    : undefined;
+}
+
+/**
+ * The downloader's session state. Session storage outlives deploys, so each
+ * field is kept only when it still has a value this build understands.
+ */
 export function readDownloaderState(): DownloaderStateCache {
+  let stored: Record<string, unknown> | undefined;
   try {
-    return JSON.parse(
+    stored = parseJsonRecord(
       sessionStorage.getItem(DOWNLOADER_STATE_KEY) ?? "{}"
-    ) as DownloaderStateCache;
+    );
   } catch {
     return {};
   }
+  if (!stored) return {};
+  const { tab, scope, source, query, sort, page, searches } = stored;
+  const searchKey = textOrNull(stored.searchKey);
+  const translation = parseTranslation(stored.translation);
+  const unifiedSearchKey = textOrNull(stored.unifiedSearchKey);
+  const savedSearches: DownloaderStateCache["searches"] = {};
+  if (isRecord(searches))
+    for (const [key, value] of Object.entries(searches)) {
+      const search = parseProviderSearch(value);
+      if (isDoujinSource(key) && search) savedSearches[key] = search;
+    }
+  return {
+    ...(isOneOf(DOWNLOADER_TABS, tab) || tab === "unified" ? { tab } : {}),
+    ...(scope === "all" || isDoujinSource(scope) ? { scope } : {}),
+    ...(isDoujinSource(source) ? { source } : {}),
+    ...(typeof query === "string" ? { query } : {}),
+    ...(searchKey !== undefined ? { searchKey } : {}),
+    ...(isOneOf(DOUJIN_SORTS, sort) ? { sort } : {}),
+    ...(typeof page === "number" ? { page } : {}),
+    ...(isRecord(searches) ? { searches: savedSearches } : {}),
+    ...(translation !== undefined ? { translation } : {}),
+    ...(typeof stored.unifiedQuery === "string"
+      ? { unifiedQuery: stored.unifiedQuery }
+      : {}),
+    ...(unifiedSearchKey !== undefined ? { unifiedSearchKey } : {}),
+  };
+}
+
+/** A remembered tab, when it is one this build still has. */
+export function isDownloaderTab(value: unknown): value is DownloaderTab {
+  return isOneOf(DOWNLOADER_TABS, value);
 }
 
 export function writeDownloaderState(update: Partial<DownloaderStateCache>) {

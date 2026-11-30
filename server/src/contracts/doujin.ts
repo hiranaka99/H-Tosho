@@ -9,6 +9,7 @@
  * live page resolvers, provider closures) lives in the downloader
  * implementation, never here.
  */
+import { isOneOf, oneOf } from "./guards.js";
 
 // ---------------------------------------------------------------------------
 // Registered sources
@@ -22,10 +23,12 @@ export type DoujinSource = (typeof DOUJIN_SOURCES)[number];
 
 /** Runtime guard for untrusted input (client payloads, persisted rows). */
 export function isDoujinSource(value: unknown): value is DoujinSource {
-  return (
-    typeof value === "string" &&
-    (DOUJIN_SOURCES as readonly string[]).includes(value)
-  );
+  return isOneOf(DOUJIN_SOURCES, value);
+}
+
+/** A persisted source column; a value outside the registered sources is corrupt data and throws. */
+export function parseDoujinSource(value: unknown): DoujinSource {
+  return oneOf(DOUJIN_SOURCES, value, "doujin source");
 }
 
 // ---------------------------------------------------------------------------

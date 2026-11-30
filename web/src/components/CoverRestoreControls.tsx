@@ -2,11 +2,12 @@ import * as React from "react";
 import { Button, Pager, Select } from "./ui";
 import { RecordedCoverImage } from "./MetadataCoverHistory";
 import {
+  COVER_NATIVE_LOCK_CHOICES,
   type CoverCheckpoint,
-  type CoverRestoreSelection,
   type CoverRestorePreview,
-  type CoverNativeLockChoice,
+  type CoverRestoreSelection,
 } from "../../../server/src/contracts/metadataCovers";
+import { isOneOf } from "../../../server/src/contracts/guards";
 
 interface CoverSelectionProps {
   checkpoints: CoverCheckpoint[];
@@ -118,12 +119,11 @@ export function CoverRestoreSelectionControls({
                     className="min-h-11 w-full max-w-sm"
                     aria-label={`Kavita cover lock for ${label}`}
                     value={selected.nativeLock ?? "preserve"}
-                    onChange={(event) =>
-                      setSelection({
-                        ...selected,
-                        nativeLock: event.target.value as CoverNativeLockChoice,
-                      })
-                    }
+                    onChange={(event) => {
+                      const nativeLock = event.target.value;
+                      if (isOneOf(COVER_NATIVE_LOCK_CHOICES, nativeLock))
+                        setSelection({ ...selected, nativeLock });
+                    }}
                   >
                     <option value="preserve">
                       Preserve current lock (requires readback)

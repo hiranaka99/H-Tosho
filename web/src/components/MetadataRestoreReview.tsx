@@ -27,6 +27,7 @@ import {
   CoverRestoreSelectionControls,
   CoverRestorePreviewImages,
 } from "./CoverRestoreControls";
+import { readField } from "../../../server/src/contracts/guards";
 
 const labels: Record<string, string> = {
   summary: "Description",
@@ -60,10 +61,10 @@ function display(cell: RecordedValue): string {
     return cell.value.length
       ? (cell.value as unknown[])
           .map((item) => {
-            if (item && typeof item === "object") {
-              const rec = item as Record<string, unknown>;
-              return formatScalar(rec.name ?? rec.title ?? item);
-            }
+            if (item && typeof item === "object")
+              return formatScalar(
+                readField(item, "name") ?? readField(item, "title") ?? item
+              );
             return formatScalar(item);
           })
           .join(", ")

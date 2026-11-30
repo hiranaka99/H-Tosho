@@ -2,7 +2,11 @@ import { and, eq, inArray } from "drizzle-orm";
 import { mapLimit } from "../lib/http.js";
 import { getDb, schema } from "../db/index.js";
 import { KavitaClient } from "../kavita/client.js";
-import { autoMatch, type CandidateMatch } from "../match/autoMatcher.js";
+import {
+  autoMatch,
+  type CandidateMatch,
+  parseCandidateMatches,
+} from "../match/autoMatcher.js";
 import { AUTO_MATCH_THRESHOLD } from "../match/normalize.js";
 import {
   getCredentialMap,
@@ -99,7 +103,7 @@ export function pendingMatchSuggestionSeriesIds(
   const out = new Set<number>();
   for (const row of suggestionRows) {
     if (settledStatuses.has(row.seriesId)) continue;
-    const candidates = JSON.parse(row.candidatesJson) as CandidateMatch[];
+    const candidates = parseCandidateMatches(row.candidatesJson);
     if (
       candidates.some(
         (item) => !rejected.has(`${row.seriesId}:${candidateKey(item)}`)
@@ -140,7 +144,7 @@ export function listMatchSuggestions() {
     .flatMap((row) => {
       if (["matched", "syncing"].includes(statuses.get(row.seriesId) ?? ""))
         return [];
-      const candidates = JSON.parse(row.candidatesJson) as CandidateMatch[];
+      const candidates = parseCandidateMatches(row.candidatesJson);
       const candidate = candidates.find(
         (item) => !rejected.has(`${row.seriesId}:${candidateKey(item)}`)
       );
@@ -174,7 +178,7 @@ export function rejectMatchCandidate(
     .get();
   if (
     !row ||
-    !(JSON.parse(row.candidatesJson) as CandidateMatch[]).some(
+    !parseCandidateMatches(row.candidatesJson).some(
       (item) =>
         item.providerId === providerId &&
         item.providerSeriesId === providerSeriesId

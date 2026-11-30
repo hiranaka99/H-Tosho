@@ -97,10 +97,10 @@ function sortActive(tasks: DownloadTask[]): DownloadTask[] {
 }
 /** Newest finish first; parses each timestamp once instead of inside the comparator. */
 function sortByFinished(tasks: DownloadTask[]): DownloadTask[] {
-  const keys = new Map(tasks.map((task) => [task, time(task.finishedAt)]));
-  return [...tasks].toSorted(
-    (a, b) => keys.get(b)! - keys.get(a)! || b.id - a.id
-  );
+  return tasks
+    .map((task) => ({ task, finishedAt: time(task.finishedAt) }))
+    .toSorted((a, b) => b.finishedAt - a.finishedAt || b.task.id - a.task.id)
+    .map(({ task }) => task);
 }
 
 /** Keep the previous array when its members are the same objects, so SSE ticks
@@ -294,7 +294,8 @@ const DownloadRow = React.memo(function DownloadRow({
     task.bytesTotal > task.bytesCurrent
       ? formatEta(task.bytesTotal - task.bytesCurrent, task.speed)
       : "";
-  const completed = task.status === "completed" && !!task.outputPath;
+  const outputPath = task.status === "completed" ? task.outputPath : null;
+  const completed = !!outputPath;
   const cancelled = isCancelled(task);
   const retryWait = isRetryWait(task);
   const failed = needsAttention(task);
@@ -402,14 +403,14 @@ const DownloadRow = React.memo(function DownloadRow({
                 <RotateCcw className="h-4 w-4" /> Retry
               </Button>
             )}
-            {completed && task.outputFormat === "cbz" && (
+            {outputPath && task.outputFormat === "cbz" && (
               <Button
                 size="sm"
                 variant="ghost"
                 className={touch}
                 aria-label={`Edit ComicInfo for ${title}`}
                 title="Edit the ComicInfo.xml inside this archive"
-                onClick={() => onEditComicInfo(task.outputPath!)}
+                onClick={() => onEditComicInfo(outputPath)}
               >
                 <FileText className="h-4 w-4" /> ComicInfo
               </Button>
@@ -514,7 +515,7 @@ const DownloadRow = React.memo(function DownloadRow({
           </p>
         )}
 
-        {completed && (
+        {outputPath && (
           <div className="flex flex-col gap-1">
             {library && <LibraryLine state={library} />}
             <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
@@ -529,8 +530,8 @@ const DownloadRow = React.memo(function DownloadRow({
                   className="h-3.5 w-3.5 shrink-0"
                 />
               )}
-              <span className="min-w-0 truncate" title={task.outputPath!}>
-                {fileName(task.outputPath!)}
+              <span className="min-w-0 truncate" title={outputPath}>
+                {fileName(outputPath)}
               </span>
               {typeof navigator !== "undefined" && navigator.clipboard && (
                 <Button
@@ -539,7 +540,7 @@ const DownloadRow = React.memo(function DownloadRow({
                   className="shrink-0"
                   aria-label={`Copy the full path of ${title}`}
                   title="Copy full path"
-                  onClick={() => copyPath(task.outputPath!)}
+                  onClick={() => copyPath(outputPath)}
                 >
                   <Copy className="h-3.5 w-3.5" />
                 </Button>

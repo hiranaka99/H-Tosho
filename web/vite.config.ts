@@ -6,10 +6,14 @@ import { readFileSync } from "node:fs";
 /** Inlined into the bundle so the sidebar shows the version without a startup request. */
 const appVersion = (() => {
   try {
-    const pkg = JSON.parse(
+    const pkg: unknown = JSON.parse(
       readFileSync(new URL("../package.json", import.meta.url), "utf8")
-    ) as { version?: unknown };
-    return typeof pkg.version === "string" ? pkg.version : null;
+    );
+    const version =
+      pkg && typeof pkg === "object" && "version" in pkg
+        ? pkg.version
+        : undefined;
+    return typeof version === "string" ? version : null;
   } catch {
     return null;
   }

@@ -5,6 +5,7 @@ import { getDb, schema } from "../db/index.js";
 import { jobQueue } from "../jobs/queue.js";
 import { readJobPayload } from "../jobs/storage.js";
 import { pendingMatchSuggestionSeriesIds } from "./matchSuggestions.js";
+import { readField } from "../contracts/guards.js";
 
 /** Recent import jobs are enough: older downloads settled long ago and keep their newest job. */
 const JOB_SCAN_LIMIT = 2000;
@@ -63,9 +64,9 @@ function getScanDownloadedJobIndex(): Map<string, number> {
       for (let i = added.length - 1; i >= 0; i--) {
         const row = added[i];
         try {
-          const payload = JSON.parse(row.payloadJson) as { path?: unknown };
-          if (typeof payload.path === "string")
-            scanJobCache.byPath.set(pathKey(payload.path), row.id);
+          const scanned = readField(JSON.parse(row.payloadJson), "path");
+          if (typeof scanned === "string")
+            scanJobCache.byPath.set(pathKey(scanned), row.id);
         } catch {
           /* a malformed payload has no path to match */
         }
@@ -86,13 +87,10 @@ function getScanDownloadedJobIndex(): Map<string, number> {
     .all();
   for (const row of jobRows) {
     try {
-      const payload = JSON.parse(row.payloadJson) as { path?: unknown };
+      const scanned = readField(JSON.parse(row.payloadJson), "path");
       // Rows arrive newest first; the first job seen for a path wins.
-      if (
-        typeof payload.path === "string" &&
-        !byPath.has(pathKey(payload.path))
-      )
-        byPath.set(pathKey(payload.path), row.id);
+      if (typeof scanned === "string" && !byPath.has(pathKey(scanned)))
+        byPath.set(pathKey(scanned), row.id);
     } catch {
       /* a malformed payload has no path to match */
     }
@@ -126,7 +124,9 @@ export function downloadLibraryStates(
     .from(schema.downloadQueue)
     .where(inArray(schema.downloadQueue.id, ids))
     .all()
-    .filter((task) => task.status === "completed" && task.outputPath);
+    .flatMap(({ outputPath, ...task }) =>
+      task.status === "completed" && outputPath ? [{ ...task, outputPath }] : []
+    );
   if (!tasks.length) return {};
 
   // Newest import job per discovery path: a retry supersedes the older attempt.
@@ -142,7 +142,7 @@ export function downloadLibraryStates(
     const jobId =
       task.mergeJobId ??
       jobFor(
-        task.mergeFolder ? path.dirname(task.outputPath!) : task.outputPath!
+        task.mergeFolder ? path.dirname(task.outputPath) : task.outputPath
       );
     if (jobId !== undefined) jobIdByTask.set(task.id, jobId);
   }

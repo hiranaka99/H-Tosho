@@ -33,7 +33,8 @@ export interface MatchUpdate {
 
 const text = (value: string | undefined | null): string =>
   (value ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
-const key = (value: string): string => text(value).toLowerCase();
+const key = (value: string | undefined | null): string =>
+  text(value).toLowerCase();
 const STATUS_LABELS: Record<string, string> = {
   ONGOING: "Ongoing",
   COMPLETED: "Completed",
@@ -124,7 +125,7 @@ export function diffMatchedMetadata(
   if (
     allowed("language") &&
     text(latest.language) &&
-    key(latest.language!) !== key(applied.language ?? "")
+    key(latest.language) !== key(applied.language)
   )
     changes.push({
       field: "language",

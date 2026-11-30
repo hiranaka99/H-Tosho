@@ -30,7 +30,15 @@ function normLocalPath(targetPath: string): string {
   return process.platform === "win32" ? clean.toLowerCase() : clean;
 }
 
+/** A chapter's number as text. Kavita's DTOs are not validated, and older
+ *  servers have sent it as a JSON number, so either form is accepted. */
+function chapterNumberText(value: unknown): string {
+  if (typeof value === "string") return value;
+  return typeof value === "number" ? String(value) : "";
+}
+
 /** Best-effort Kavita refresh after a local ComicInfo edit. */
+
 export async function rescanLibraryContainingDir(
   dir: string,
   log: LogFn,
@@ -273,14 +281,16 @@ export async function rescanAndVerifyChapter(
             f.filePath && path.basename(f.filePath).toLowerCase() === fileName
         )
       );
-      const found = matches.length ? String(matches[0].number ?? "") : null;
+      const found = matches.length
+        ? chapterNumberText(matches[0].number)
+        : null;
       // Kavita can attach a renumbered file to its new chapter without removing
       // the old chapter's file entry. Check every match so response order cannot
       // turn that inconsistency into either endless retries or false success.
       if (
         found !== null &&
         matches.some(
-          (ch) => !chapterNumberMatches(String(ch.number ?? ""), found)
+          (ch) => !chapterNumberMatches(chapterNumberText(ch.number), found)
         )
       ) {
         const entries = matches

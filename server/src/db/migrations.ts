@@ -9,6 +9,16 @@ import {
   migrateSeriesMatchColumns,
   migrateRecommendationHistoryColumns,
 } from "./legacyColumns.js";
+import { addColumnIfMissing, tableColumns } from "./tableInfo.js";
+import {
+  isPositiveId,
+  isRecord,
+  parseJson,
+  parseJsonRecord,
+  rowOf,
+  rowsOf,
+  type Fields,
+} from "../contracts/guards.js";
 
 const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
 const dialect = new SQLiteSyncDialect();
@@ -75,21 +85,16 @@ function createIndexes(sqlite: Database.Database, following = false): void {
   // or column in `schema.ts`. Skip indexes whose target table/column does not
   // exist yet; the migration that introduces them calls `createIndexes` again.
   const existingTables = new Set(
-    (
+    rowsOf(
       sqlite
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-        .all() as { name: string }[]
+        .all(),
+      { name: "string" }
     ).map((row) => row.name)
   );
   for (const table of tables) {
     if (!existingTables.has(table.name)) continue;
-    const existingColumns = new Set(
-      (
-        sqlite.prepare(`PRAGMA table_info(${quote(table.name)})`).all() as {
-          name: string;
-        }[]
-      ).map((col) => col.name)
-    );
+    const existingColumns = tableColumns(sqlite, table.name);
     for (const index of table.indexes) {
       // Legacy watch rows must be reconciled and extended before F1 indexes exist.
       if (
@@ -141,15 +146,8 @@ export function migrateSchema(sqlite: Database.Database): void {
       sqlite.exec("DROP TABLE IF EXISTS mangadex_catalog");
     },
     () => {
-      const add = (table: string, column: string, definition: string) => {
-        const existing = sqlite
-          .prepare(`PRAGMA table_info(${quote(table)})`)
-          .all() as { name: string }[];
-        if (!existing.some((entry) => entry.name === column))
-          sqlite.exec(
-            `ALTER TABLE ${quote(table)} ADD COLUMN ${quote(column)} ${definition}`
-          );
-      };
+      const add = (table: string, column: string, definition: string) =>
+        addColumnIfMissing(sqlite, table, column, definition);
       add("jobs", "state_json", "TEXT NOT NULL DEFAULT '{}'");
       add("jobs", "error_code", "TEXT");
       for (const [column, definition] of [
@@ -179,11 +177,10 @@ export function migrateSchema(sqlite: Database.Database): void {
       createIndexes(sqlite);
     },
     () => {
-      const columns = sqlite
-        .prepare("PRAGMA table_info(metadata_operations)")
-        .all() as { name: string }[];
       if (
-        !columns.some((column) => column.name === "restored_from_operation_id")
+        !tableColumns(sqlite, "metadata_operations").has(
+          "restored_from_operation_id"
+        )
       )
         sqlite.exec(
           "ALTER TABLE metadata_operations ADD COLUMN restored_from_operation_id TEXT"
@@ -196,10 +193,7 @@ export function migrateSchema(sqlite: Database.Database): void {
         "metadata_restore_previews",
         "metadata_restore_plans",
       ]) {
-        const columns = sqlite
-          .prepare(`PRAGMA table_info(${quote(table)})`)
-          .all() as { name: string }[];
-        if (!columns.some((column) => column.name === "archives_json"))
+        if (!tableColumns(sqlite, table).has("archives_json"))
           sqlite.exec(
             `ALTER TABLE ${quote(table)} ADD COLUMN archives_json TEXT NOT NULL DEFAULT '[]'`
           );
@@ -229,10 +223,7 @@ export function migrateSchema(sqlite: Database.Database): void {
       `);
     },
     () => {
-      const columns = sqlite
-        .prepare("PRAGMA table_info(watched_searches)")
-        .all() as { name: string }[];
-      if (!columns.some((column) => column.name === "notification_mode"))
+      if (!tableColumns(sqlite, "watched_searches").has("notification_mode"))
         sqlite.exec(
           "ALTER TABLE watched_searches ADD COLUMN notification_mode TEXT NOT NULL DEFAULT 'immediate'"
         );
@@ -241,15 +232,8 @@ export function migrateSchema(sqlite: Database.Database): void {
       // Intentionally no historic discovery -> outbox replay.
     },
     () => {
-      const add = (table: string, column: string, definition: string) => {
-        const columns = sqlite
-          .prepare(`PRAGMA table_info(${quote(table)})`)
-          .all() as { name: string }[];
-        if (!columns.some((entry) => entry.name === column))
-          sqlite.exec(
-            `ALTER TABLE ${quote(table)} ADD COLUMN ${quote(column)} ${definition}`
-          );
-      };
+      const add = (table: string, column: string, definition: string) =>
+        addColumnIfMissing(sqlite, table, column, definition);
       for (const table of [
         "metadata_restore_previews",
         "metadata_restore_plans",
@@ -269,10 +253,7 @@ export function migrateSchema(sqlite: Database.Database): void {
     () => {
       // Freeze a queued gallery's canonical origin so a Settings/site change
       // never rewrites where an in-flight or resumed task resolves from.
-      const columns = sqlite
-        .prepare("PRAGMA table_info(download_queue)")
-        .all() as { name: string }[];
-      if (!columns.some((column) => column.name === "source_url")) {
+      if (!tableColumns(sqlite, "download_queue").has("source_url")) {
         sqlite.exec("ALTER TABLE download_queue ADD COLUMN source_url TEXT");
       }
       createSchemaTables(sqlite);
@@ -280,15 +261,8 @@ export function migrateSchema(sqlite: Database.Database): void {
     () => {
       // Persist parodies/characters/groups on gallery_tags and dismissed
       // gallery metadata so recommendations can learn from parodies and dismissals.
-      const add = (table: string, column: string, definition: string) => {
-        const columns = sqlite
-          .prepare(`PRAGMA table_info(${quote(table)})`)
-          .all() as { name: string }[];
-        if (!columns.some((entry) => entry.name === column))
-          sqlite.exec(
-            `ALTER TABLE ${quote(table)} ADD COLUMN ${quote(column)} ${definition}`
-          );
-      };
+      const add = (table: string, column: string, definition: string) =>
+        addColumnIfMissing(sqlite, table, column, definition);
       add("gallery_tags", "parodies_json", "TEXT NOT NULL DEFAULT '[]'");
       add("gallery_tags", "characters_json", "TEXT NOT NULL DEFAULT '[]'");
       add("gallery_tags", "groups_json", "TEXT NOT NULL DEFAULT '[]'");
@@ -310,10 +284,9 @@ export function migrateSchema(sqlite: Database.Database): void {
     },
     () => {
       // Scheduled refreshes of matched series, and better-edition context on Following finds.
-      const columns = sqlite
-        .prepare("PRAGMA table_info(watched_search_new)")
-        .all() as { name: string }[];
-      if (!columns.some((column) => column.name === "better_edition_json"))
+      if (
+        !tableColumns(sqlite, "watched_search_new").has("better_edition_json")
+      )
         sqlite.exec(
           "ALTER TABLE watched_search_new ADD COLUMN better_edition_json TEXT"
         );
@@ -343,10 +316,7 @@ export function migrateSchema(sqlite: Database.Database): void {
     () => {
       // 23: Tasks dismissed from Needs attention. Existing rows stay NULL, so
       // tasks already flagged keep needing attention until the user dismisses them.
-      const columns = sqlite.prepare("PRAGMA table_info(jobs)").all() as {
-        name: string;
-      }[];
-      if (!columns.some((column) => column.name === "dismissed_at"))
+      if (!tableColumns(sqlite, "jobs").has("dismissed_at"))
         sqlite.exec("ALTER TABLE jobs ADD COLUMN dismissed_at TEXT");
     },
   ];
@@ -367,23 +337,11 @@ export function migrateSchema(sqlite: Database.Database): void {
   }
 }
 
-const object = (json: string): Record<string, unknown> | undefined => {
-  try {
-    const value: unknown = JSON.parse(json);
-    if (value && typeof value === "object" && !Array.isArray(value))
-      return value as Record<string, unknown>;
-  } catch {
-    /* Keep malformed historical JSON verbatim. */
-  }
-  return undefined;
-};
-
 /** Remove the retired delivery queue without deleting discoveries, Tasks, logs or Discord credentials. */
 function retireFollowingDelivery(sqlite: Database.Database): void {
-  const columns = sqlite
-    .prepare("PRAGMA table_info(watched_search_new)")
-    .all() as { name: string }[];
-  if (!columns.some((column) => column.name === "notification_attempted_at")) {
+  if (
+    !tableColumns(sqlite, "watched_search_new").has("notification_attempted_at")
+  ) {
     sqlite.exec(
       "ALTER TABLE watched_search_new ADD COLUMN notification_attempted_at TEXT"
     );
@@ -395,12 +353,16 @@ function retireFollowingDelivery(sqlite: Database.Database): void {
   sqlite.exec(
     "UPDATE watched_searches SET notification_mode = 'immediate', revision = revision + 1 WHERE notification_mode = 'digest'"
   );
-  const stored = sqlite
-    .prepare(
-      "SELECT value_json FROM key_value_store WHERE key = 'notifications'"
-    )
-    .get() as { value_json: string } | undefined;
-  const settings = stored && object(stored.value_json);
+  const stored = rowOf(
+    sqlite
+      .prepare(
+        "SELECT value_json FROM key_value_store WHERE key = 'notifications'"
+      )
+      .get(),
+    { value_json: "string" }
+  );
+  // Malformed historical JSON is kept verbatim.
+  const settings = parseJsonRecord(stored?.value_json);
   if (settings) {
     delete settings.digest;
     sqlite
@@ -433,44 +395,49 @@ function retireFollowingDelivery(sqlite: Database.Database): void {
     summaries.set(jobId, summary);
   };
   if (exists("following_deliveries")) {
-    const deliveries = sqlite
-      .prepare("SELECT status, payload_json FROM following_deliveries")
-      .all() as { status: string; payload_json: string }[];
+    const deliveries = rowsOf(
+      sqlite
+        .prepare("SELECT status, payload_json FROM following_deliveries")
+        .all(),
+      { status: "string", payload_json: "string" }
+    );
     for (const delivery of deliveries) {
-      try {
-        const members = JSON.parse(delivery.payload_json) as {
-          originJobIds?: number[];
-        }[];
-        if (!Array.isArray(members)) continue;
-        const ids = new Set(
-          members.flatMap((member) =>
-            Array.isArray(member?.originJobIds) ? member.originJobIds : []
-          )
-        );
-        for (const id of ids)
-          if (Number.isSafeInteger(id) && id > 0) add(id, delivery.status);
-      } catch {
-        /* Invalid delivery payloads must not damage readable Task history. */
-      }
+      // Invalid delivery payloads must not damage readable Task history.
+      const members = parseJson(delivery.payload_json);
+      if (!Array.isArray(members)) continue;
+      const ids = new Set(
+        members.flatMap((member: unknown) =>
+          isRecord(member) && Array.isArray(member.originJobIds)
+            ? member.originJobIds.filter(isPositiveId)
+            : []
+        )
+      );
+      for (const id of ids) add(id, delivery.status);
     }
   }
   if (exists("following_events") && exists("following_contributions")) {
-    const waiting = sqlite
-      .prepare(
-        `SELECT DISTINCT e.id, c.origin_job_id FROM following_events e JOIN following_contributions c ON c.event_id = e.id
+    const waiting = rowsOf(
+      sqlite
+        .prepare(
+          `SELECT DISTINCT e.id, c.origin_job_id FROM following_events e JOIN following_contributions c ON c.event_id = e.id
       WHERE e.delivery_id IS NULL AND e.status = 'pending' AND c.origin_job_id IS NOT NULL`
-      )
-      .all() as { origin_job_id: number }[];
+        )
+        .all(),
+      { origin_job_id: "number" }
+    );
     for (const row of waiting) add(row.origin_job_id, "pending");
   }
   for (const [id, summary] of summaries) {
-    const job = sqlite
-      .prepare(
-        "SELECT result_json FROM jobs WHERE id = ? AND type = 'check-watched-searches'"
-      )
-      .get(id) as { result_json: string | null } | undefined;
+    const job = rowOf(
+      sqlite
+        .prepare(
+          "SELECT result_json FROM jobs WHERE id = ? AND type = 'check-watched-searches'"
+        )
+        .get(id),
+      { result_json: "string | null" }
+    );
     if (!job) continue;
-    const result = object(job.result_json ?? "{}");
+    const result = parseJsonRecord(job.result_json ?? "{}");
     if (result) {
       result.notificationDeliveryHistory = summary;
       sqlite
@@ -490,15 +457,8 @@ function retireFollowingDelivery(sqlite: Database.Database): void {
 
 /** Migration 10: retain history while consolidating old non-unique watch identities. */
 function migrateFollowing(sqlite: Database.Database): void {
-  const add = (table: string, column: string, definition: string) => {
-    const columns = sqlite
-      .prepare(`PRAGMA table_info(${quote(table)})`)
-      .all() as { name: string }[];
-    if (!columns.some((entry) => entry.name === column))
-      sqlite.exec(
-        `ALTER TABLE ${quote(table)} ADD COLUMN ${quote(column)} ${definition}`
-      );
-  };
+  const add = (table: string, column: string, definition: string) =>
+    addColumnIfMissing(sqlite, table, column, definition);
   for (const [column, definition] of [
     ["display_name", "TEXT"],
     ["folder_id", "INTEGER"],
@@ -515,23 +475,24 @@ function migrateFollowing(sqlite: Database.Database): void {
       (SELECT COALESCE(NULLIF(display_name, ''), query) FROM watched_searches WHERE id = search_id), query)
       WHERE watch_label = ''`);
 
-  type Watch = {
-    id: number;
-    source: string;
-    query: string;
-    display_name: string | null;
-    last_checked_at: string | null;
-    last_result_count: number | null;
-    last_results_json: string | null;
-    last_new_count: number | null;
-    last_finds_at: string | null;
-    last_attempted_at: string | null;
-    last_failed_at: string | null;
-    last_error: string | null;
-  };
-  const watches = sqlite
-    .prepare("SELECT * FROM watched_searches ORDER BY id")
-    .all() as Watch[];
+  const watches = rowsOf(
+    sqlite.prepare("SELECT * FROM watched_searches ORDER BY id").all(),
+    {
+      id: "number",
+      source: "string",
+      query: "string",
+      display_name: "string | null",
+      last_checked_at: "string | null",
+      last_result_count: "number | null",
+      last_results_json: "string | null",
+      last_new_count: "number | null",
+      last_finds_at: "string | null",
+      last_attempted_at: "string | null",
+      last_failed_at: "string | null",
+      last_error: "string | null",
+    }
+  );
+  type Watch = (typeof watches)[number];
   const groups = new Map<string, Watch[]>();
   for (const watch of watches) {
     const key = JSON.stringify([watch.source, watch.query]);
@@ -550,20 +511,21 @@ function migrateFollowing(sqlite: Database.Database): void {
     sqlite.prepare(`INSERT INTO watched_search_seen (search_id, source, gallery_id, first_seen_at)
     SELECT ?, source, gallery_id, first_seen_at FROM watched_search_seen WHERE search_id = ?
     ON CONFLICT(search_id, source, gallery_id) DO UPDATE SET first_seen_at = MIN(watched_search_seen.first_seen_at, excluded.first_seen_at)`);
-  type Find = {
-    id: number;
-    search_id: number;
-    source: string;
-    gallery_id: string;
-    title: string;
-    url: string | null;
-    cover_url: string | null;
-    page_count: number | null;
-    artists_json: string;
-    language: string | null;
-    reviewed_at: string | null;
-    found_at: string;
-  };
+  const FIND_ROW = {
+    id: "number",
+    search_id: "number",
+    source: "string",
+    gallery_id: "string",
+    title: "string",
+    url: "string | null",
+    cover_url: "string | null",
+    page_count: "number | null",
+    artists_json: "string",
+    language: "string | null",
+    reviewed_at: "string | null",
+    found_at: "string",
+  } as const;
+  type Find = Fields<typeof FIND_ROW>;
   const mergeFind =
     sqlite.prepare(`UPDATE watched_search_new SET search_id = ?, watch_label = ?, title = ?,
     url = ?, cover_url = ?, page_count = ?, artists_json = ?, language = ?, reviewed_at = ?, found_at = ? WHERE id = ?`);
@@ -581,8 +543,8 @@ function migrateFollowing(sqlite: Database.Database): void {
         const items: unknown = JSON.parse(watch.last_results_json ?? "[]");
         if (Array.isArray(items))
           for (const item of items) {
-            if (!item || typeof item !== "object") continue;
-            const r = item as Record<string, unknown>;
+            if (!isRecord(item)) continue;
+            const r = item;
             if (typeof r.galleryId !== "string" || typeof r.title !== "string")
               continue;
             replay.run(
@@ -610,11 +572,14 @@ function migrateFollowing(sqlite: Database.Database): void {
       if (watch.id !== canonical.id) unionSeen.run(canonical.id, watch.id);
     }
     const ids = group.map((watch) => watch.id);
-    const finds = sqlite
-      .prepare(
-        `SELECT * FROM watched_search_new WHERE search_id IN (${ids.map(() => "?").join(",")}) ORDER BY id`
-      )
-      .all(...ids) as Find[];
+    const finds = rowsOf(
+      sqlite
+        .prepare(
+          `SELECT * FROM watched_search_new WHERE search_id IN (${ids.map(() => "?").join(",")}) ORDER BY id`
+        )
+        .all(...ids),
+      FIND_ROW
+    );
     const galleries = new Map<string, Find[]>();
     for (const find of finds) {
       const key = JSON.stringify([find.source, find.gallery_id]);
@@ -709,27 +674,19 @@ function migrateFollowing(sqlite: Database.Database): void {
 }
 
 export function splitLegacyJobState(sqlite: Database.Database): void {
-  const rows = sqlite
-    .prepare("SELECT id, payload_json, state_json FROM jobs")
-    .all() as { id: number; payload_json: string; state_json: string }[];
+  const rows = rowsOf(
+    sqlite.prepare("SELECT id, payload_json, state_json FROM jobs").all(),
+    { id: "number", payload_json: "string", state_json: "string | null" }
+  );
   const update = sqlite.prepare(
     "UPDATE jobs SET payload_json = ?, state_json = ? WHERE id = ?"
   );
   for (const row of rows) {
     try {
-      const parsedCommand: unknown = JSON.parse(row.payload_json);
-      if (
-        !parsedCommand ||
-        typeof parsedCommand !== "object" ||
-        Array.isArray(parsedCommand)
-      )
-        continue;
-      const command = parsedCommand as Record<string, unknown>;
+      const command: unknown = JSON.parse(row.payload_json);
+      if (!isRecord(command)) continue;
       const stored: unknown = JSON.parse(row.state_json ?? "{}");
-      const state: Record<string, unknown> =
-        stored && typeof stored === "object" && !Array.isArray(stored)
-          ? (stored as Record<string, unknown>)
-          : {};
+      const state = isRecord(stored) ? stored : {};
       for (const key of [
         "context",
         "contextPendingSeriesIds",
