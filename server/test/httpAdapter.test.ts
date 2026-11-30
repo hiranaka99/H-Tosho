@@ -160,6 +160,7 @@ test("HTTP adapter preserves auth cookies, client errors and SSE disconnect clea
     assert.equal(subscriptions, 1);
     controller.abort();
     await reader.cancel().catch(() => {});
+    // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- the server's unsubscribe callback decrements subscriptions
     for (let attempt = 0; subscriptions > 0 && attempt < 100; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }

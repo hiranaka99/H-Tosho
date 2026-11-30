@@ -46,6 +46,17 @@
     "typescript/return-await": ["error", "in-try-catch"],
     "typescript/only-throw-error": "error",
     "typescript/prefer-promise-reject-errors": "error",
+    "promise/always-return": "error",
+    "preserve-caught-error": "error",
+
+    "no-shadow": "error",
+    "no-unexpected-multiline": "error",
+    "no-unmodified-loop-condition": "error",
+    "typescript/consistent-return": "error",
+    "typescript/no-unnecessary-type-arguments": "error",
+    "unicorn/consistent-function-scoping": "error",
+    "unicorn/no-array-reverse": "error",
+    "unicorn/no-array-sort": "error",
 
     "typescript/switch-exhaustiveness-check": "error",
     "eqeqeq": ["error", "always", { "null": "ignore" }],

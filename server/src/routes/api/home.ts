@@ -47,7 +47,7 @@ api.get("/home/matches", (c) => {
     jobQueue.latest("scan-downloaded"),
   ]
     .filter((job) => !!job)
-    .sort((a, b) => b.id - a.id)[0];
+    .toSorted((a, b) => b.id - a.id)[0];
   return c.json({
     items,
     configured: !!connectedClient(),
@@ -163,6 +163,9 @@ for (const [method, dismissed] of [
   });
 }
 
+const timestamp = (value: string) =>
+  Date.parse(value.includes("T") ? value : value.replace(" ", "T") + "Z");
+
 api.get("/home/activity", (c) => {
   const db = getDb();
   const history = db
@@ -208,11 +211,9 @@ api.get("/home/activity", (c) => {
       createdAt: row.finishedAt ?? row.createdAt,
       href: "/downloader?tab=downloads",
     }));
-  const timestamp = (value: string) =>
-    Date.parse(value.includes("T") ? value : value.replace(" ", "T") + "Z");
   return c.json(
     [...history, ...downloads]
-      .sort(
+      .toSorted(
         (a, b) =>
           timestamp(b.createdAt) - timestamp(a.createdAt) ||
           b.id.localeCompare(a.id)

@@ -61,17 +61,18 @@ function cmpBytes(a: Uint8Array, b: Uint8Array): number {
   return a.length - b.length;
 }
 
+const int32 = (v: number) => [
+  (v >>> 24) & 0xff,
+  (v >>> 16) & 0xff,
+  (v >>> 8) & 0xff,
+  v & 0xff,
+];
+
 /** B-tree node buffer: the given keys each with one data pointer. */
 function btreeNodeBuffer(
   keys: Uint8Array[],
   datas: [number, number][]
 ): Buffer {
-  const int32 = (v: number) => [
-    (v >>> 24) & 0xff,
-    (v >>> 16) & 0xff,
-    (v >>> 8) & 0xff,
-    v & 0xff,
-  ];
   const parts: number[] = [...int32(keys.length)];
   for (const key of keys) parts.push(...int32(4), ...key);
   parts.push(...int32(datas.length));
@@ -120,7 +121,7 @@ const rootEntries = [
   { key: hashTerm("moon"), offset: MOON_DATA_OFFSET, data: moonData },
   { key: hashTerm("blue sky"), offset: BLUE_DATA_OFFSET, data: blueData },
   { key: hashTerm("many"), offset: MANY_DATA_OFFSET, data: manyData },
-].sort((a, b) => cmpBytes(a.key, b.key));
+].toSorted((a, b) => cmpBytes(a.key, b.key));
 const rootNodeBuffer = btreeNodeBuffer(
   rootEntries.map((e) => e.key),
   rootEntries.map((e) => [e.offset, e.data.length])
@@ -229,7 +230,7 @@ function detailRequests(): number[] {
     .map((url) => /\/galleries\/(\d+)\.js$/.exec(url)?.[1])
     .filter((id): id is string => !!id)
     .map(Number)
-    .sort((a, b) => a - b);
+    .toSorted((a, b) => a - b);
 }
 
 // ---------------------------------------------------------------------------
@@ -453,7 +454,7 @@ for (const { query, sort, expected } of [
 test("random ordering preserves the filtered gallery set", async () => {
   const results = await hitomiProvider.search("cat -loli orderby:random", 24);
   assert.deepEqual(
-    results.map((result) => Number(result.galleryId)).sort((a, b) => a - b),
+    results.map((result) => Number(result.galleryId)).toSorted((a, b) => a - b),
     [101, 103, 104, 108]
   );
 });
@@ -555,7 +556,7 @@ test("random search pages share one ranking snapshot without duplicates or gaps"
   assert.deepEqual(
     [...first.items, ...second.items]
       .map((item) => Number(item.galleryId))
-      .sort((a, b) => a - b),
+      .toSorted((a, b) => a - b),
     [101, 103, 104, 105, 107, 108]
   );
 });
@@ -614,11 +615,11 @@ test("ranking indexes are cached briefly and reordering never mutates the cached
   );
   assert.deepEqual(
     ascending.map((r) => r.galleryId),
-    first.map((r) => r.galleryId).reverse()
+    first.map((r) => r.galleryId).toReversed()
   );
   assert.deepEqual(
-    shuffled.map((r) => r.galleryId).sort(),
-    first.map((r) => r.galleryId).sort()
+    shuffled.map((r) => r.galleryId).toSorted(),
+    first.map((r) => r.galleryId).toSorted()
   );
   assert.deepEqual(
     again.map((r) => r.galleryId),
@@ -700,10 +701,11 @@ test("a repeat or overlapping search fetches no gallery details already seen", a
   );
 });
 
+const cover = (base: string) =>
+  `https://w1.gold-usergeneratedcontent.net/${base}/p//${"ab".repeat(32)}.webp`;
+
 test("remembered galleries get cover URLs from the current image routing", async (t) => {
   const first = await hitomiProvider.search("cat", 3);
-  const cover = (base: string) =>
-    `https://w1.gold-usergeneratedcontent.net/${base}/p//${"ab".repeat(32)}.webp`;
   assert.ok(first.every((r) => r.coverUrl === cover("base/")));
 
   // gg.js rotates its base path; step past its short routing cache.

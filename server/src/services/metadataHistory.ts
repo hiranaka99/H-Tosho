@@ -137,16 +137,17 @@ export interface MetadataJournal {
   acknowledgeCoverWrite: (target: CoverTarget) => void;
 }
 
+const asText = (item: unknown) =>
+  item === null || item === undefined
+    ? ""
+    : typeof item === "string" ||
+        typeof item === "number" ||
+        typeof item === "boolean"
+      ? String(item)
+      : (JSON.stringify(item) ?? "");
+
 function comparable(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
-  const asText = (item: unknown) =>
-    item === null || item === undefined
-      ? ""
-      : typeof item === "string" ||
-          typeof item === "number" ||
-          typeof item === "boolean"
-        ? String(item)
-        : (JSON.stringify(item) ?? "");
   return (value as unknown[])
     .map((item): unknown => {
       if (typeof item === "object" && item !== null) {
@@ -158,7 +159,7 @@ function comparable(value: unknown): unknown {
     .map((item) =>
       typeof item === "string" ? item.trim().toLowerCase() : item
     )
-    .sort((a, b) => {
+    .toSorted((a, b) => {
       const sa = asText(a);
       const sb = asText(b);
       return sa < sb ? -1 : sa > sb ? 1 : 0;

@@ -137,10 +137,10 @@ export function MergeIntoSeriesDialog({
           (task) => `${task.source}:${task.galleryId}` === key
         );
         const task =
-          forGallery.find((task) =>
-            ["queued", "downloading", "paused"].includes(task.status)
+          forGallery.find((candidate) =>
+            ["queued", "downloading", "paused"].includes(candidate.status)
           ) ??
-          forGallery.find((task) => task.status === "completed") ??
+          forGallery.find((candidate) => candidate.status === "completed") ??
           forGallery[0];
         return task
           ? { status: task.status, outputPath: task.outputPath }
@@ -265,7 +265,7 @@ export function MergeIntoSeriesDialog({
       return {
         options: results
           .flatMap((result) => result.options)
-          .sort((a, b) => NAME_COLLATOR.compare(a.name, b.name)),
+          .toSorted((a, b) => NAME_COLLATOR.compare(a.name, b.name)),
         failedLibraries: results.flatMap((result) =>
           result.failed ? [result.failed] : []
         ),

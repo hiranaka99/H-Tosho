@@ -207,7 +207,7 @@ async function clock<T>(t: TestContext, run: () => Promise<T>): Promise<T> {
     if (done) return result;
     t.mock.timers.tick(5_000);
   }
-  assert.fail(
+  return assert.fail(
     `Discovery did not settle within its indexing deadline (last request: ${requests.at(-1) ?? "none"})`
   );
 }

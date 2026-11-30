@@ -248,7 +248,7 @@ function CardActionMenu({
   const focusLast = React.useRef(false);
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) return undefined;
     const menu = root.current?.querySelector<HTMLElement>('[role="menu"]');
     if (menu) {
       const bounds = menu.getBoundingClientRect();
@@ -471,7 +471,7 @@ function LibraryToolsMenu({
   const trigger = React.useRef<HTMLButtonElement>(null);
   const panelId = React.useId();
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) return undefined;
     const close = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
@@ -759,18 +759,18 @@ function useLibraryMotion(state: string, filterKey: string) {
     const filterChanged = previousFilter.current !== filterKey;
     previousFilter.current = filterKey;
     const container = ref.current;
-    if (!container) return;
+    if (!container) return undefined;
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
     if (filterChanged || preference.matches || document.hidden) {
       previous.current = null;
-      return;
+      return undefined;
     }
     const elements = Array.from(
       container.querySelectorAll<HTMLElement>("[data-library-motion-id]")
     );
     if (elements.length === 0 || elements.length > MOTION_MAX_ITEMS) {
       previous.current = null;
-      return;
+      return undefined;
     }
     const origin = container.getBoundingClientRect();
     const positions = new Map<string, { x: number; y: number }>();
@@ -842,6 +842,62 @@ function useLibraryMotion(state: string, filterKey: string) {
   }, [state, filterKey]);
   return ref;
 }
+
+/** Arrow keys move between books; Tab still walks the actions inside each card. */
+const gridKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
+  if (
+    ![
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+      "Home",
+      "End",
+    ].includes(event.key)
+  )
+    return;
+  const target = event.target as HTMLElement;
+  if (
+    !target.matches("[data-grid-cell]") ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey
+  )
+    return;
+  const cells = Array.from(
+    event.currentTarget.querySelectorAll<HTMLElement>("[data-grid-cell]")
+  );
+  const index = cells.indexOf(target);
+  const rect = target.getBoundingClientRect();
+  let next: HTMLElement | undefined;
+  if (event.key === "ArrowRight") next = cells[index + 1];
+  else if (event.key === "ArrowLeft") next = cells[index - 1];
+  else if (event.key === "Home") next = cells[0];
+  else if (event.key === "End") next = cells[cells.length - 1];
+  else {
+    const direction = event.key === "ArrowDown" ? 1 : -1;
+    // Measure every cell once, then compare plain numbers.
+    const beyond = cells
+      .map((cell) => ({ cell, bounds: cell.getBoundingClientRect() }))
+      .filter(({ bounds }) => direction * (bounds.top - rect.top) > 4);
+    if (beyond.length) {
+      const tops = beyond.map(({ bounds }) => bounds.top);
+      const rowTop = direction === 1 ? Math.min(...tops) : Math.max(...tops);
+      next = beyond
+        .filter(({ bounds }) => Math.abs(bounds.top - rowTop) < 4)
+        .toSorted(
+          (a, b) =>
+            Math.abs(a.bounds.left - rect.left) -
+            Math.abs(b.bounds.left - rect.left)
+        )[0]?.cell;
+    }
+  }
+  if (next) {
+    event.preventDefault();
+    next.focus();
+    next.scrollIntoView({ block: "nearest" });
+  }
+};
 
 export function Libraries({ review = false }: { review?: boolean }) {
   const { libraryId } = useParams();
@@ -1169,11 +1225,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const enqueue = useMutation({
     mutationFn: ({
       type,
-      libraryId,
+      libraryId: targetLibraryId,
     }: {
       type: "scan-new" | "match-unmatched";
       libraryId: number;
-    }) => api.enqueue(type, { libraryId }),
+    }) => api.enqueue(type, { libraryId: targetLibraryId }),
     onSuccess: (result, variables) => {
       setLastQueuedJob({ id: result.id, ...variables });
       if (variables.type === "match-unmatched") {
@@ -1257,7 +1313,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
       : null;
   // The shelf only polls while a job runs, so refresh once when it ends to capture the outcome.
   React.useEffect(() => {
-    if (finishedJobId === null) return;
+    if (finishedJobId === null) return undefined;
     let cancelled = false;
     void qc
       .invalidateQueries({
@@ -1265,6 +1321,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
       })
       .then(() => {
         if (!cancelled) setSettledJobId(finishedJobId);
+        return undefined;
       });
     return () => {
       cancelled = true;
@@ -1309,7 +1366,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     [flashChanged]
   );
   React.useEffect(() => {
-    if (flashJobId === null) return;
+    if (flashJobId === null) return undefined;
     const timer = window.setTimeout(() => setFlashDoneJob(flashJobId), 2600);
     return () => window.clearTimeout(timer);
   }, [flashJobId]);
@@ -1319,12 +1376,12 @@ export function Libraries({ review = false }: { review?: boolean }) {
   };
   const saveAutoMatch = useMutation({
     mutationFn: ({
-      libraryId,
+      libraryId: targetLibraryId,
       autoMatch,
     }: {
       libraryId: number;
       autoMatch: boolean;
-    }) => api.saveLibraryOverride(libraryId, { autoMatch }),
+    }) => api.saveLibraryOverride(targetLibraryId, { autoMatch }),
     onSuccess: (_result, variables) =>
       qc.invalidateQueries({
         queryKey: ["library-override", variables.libraryId],
@@ -1460,13 +1517,13 @@ export function Libraries({ review = false }: { review?: boolean }) {
 
   const hasSeries = series.data !== undefined;
   React.useEffect(() => {
-    if (!hasSeries) return;
+    if (!hasSeries) return undefined;
     // Respect Data Saver: the dialogs still load on first open.
     if (
       (navigator as Navigator & { connection?: { saveData?: boolean } })
         .connection?.saveData
     )
-      return;
+      return undefined;
     let idle: number | undefined;
     const timer = window.setTimeout(() => {
       if (typeof window.requestIdleCallback === "function")
@@ -1480,62 +1537,6 @@ export function Libraries({ review = false }: { review?: boolean }) {
       if (idle !== undefined) window.cancelIdleCallback(idle);
     };
   }, [hasSeries]);
-
-  /** Arrow keys move between books; Tab still walks the actions inside each card. */
-  const gridKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (
-      ![
-        "ArrowUp",
-        "ArrowDown",
-        "ArrowLeft",
-        "ArrowRight",
-        "Home",
-        "End",
-      ].includes(event.key)
-    )
-      return;
-    const target = event.target as HTMLElement;
-    if (
-      !target.matches("[data-grid-cell]") ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey
-    )
-      return;
-    const cells = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>("[data-grid-cell]")
-    );
-    const index = cells.indexOf(target);
-    const rect = target.getBoundingClientRect();
-    let next: HTMLElement | undefined;
-    if (event.key === "ArrowRight") next = cells[index + 1];
-    else if (event.key === "ArrowLeft") next = cells[index - 1];
-    else if (event.key === "Home") next = cells[0];
-    else if (event.key === "End") next = cells[cells.length - 1];
-    else {
-      const direction = event.key === "ArrowDown" ? 1 : -1;
-      // Measure every cell once, then compare plain numbers.
-      const beyond = cells
-        .map((cell) => ({ cell, bounds: cell.getBoundingClientRect() }))
-        .filter(({ bounds }) => direction * (bounds.top - rect.top) > 4);
-      if (beyond.length) {
-        const tops = beyond.map(({ bounds }) => bounds.top);
-        const rowTop = direction === 1 ? Math.min(...tops) : Math.max(...tops);
-        next = beyond
-          .filter(({ bounds }) => Math.abs(bounds.top - rowTop) < 4)
-          .sort(
-            (a, b) =>
-              Math.abs(a.bounds.left - rect.left) -
-              Math.abs(b.bounds.left - rect.left)
-          )[0]?.cell;
-      }
-    }
-    if (next) {
-      event.preventDefault();
-      next.focus();
-      next.scrollIntoView({ block: "nearest" });
-    }
-  };
 
   if (needsConnection) {
     return (

@@ -385,6 +385,7 @@ async function executeJob(
   }
 }
 
+// oxlint-disable-next-line typescript/consistent-return -- every case of the exhaustive switch returns
 async function executeTypedJob(
   typed: ExecutableJob,
   job: Job,

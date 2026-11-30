@@ -284,7 +284,7 @@ export default function App() {
   }, []);
   React.useLayoutEffect(() => {
     const nav = navigationRef.current;
-    if (!nav) return;
+    if (!nav) return undefined;
     const observer = new ResizeObserver(measureNavIndicator);
     observer.observe(nav);
     nav.querySelectorAll("a").forEach((link) => observer.observe(link));
@@ -305,7 +305,7 @@ export default function App() {
   React.useLayoutEffect(() => {
     if (sidebarRef.current) sidebarRef.current.inert = !isDesktop && !navOpen;
     if (mainRef.current) mainRef.current.inert = !isDesktop && navOpen;
-    if (!navOpen || isDesktop) return;
+    if (!navOpen || isDesktop) return undefined;
     // Focus after the drawer's visible styles have committed, including the
     // reduced-motion fade. Focusing a still-hidden link can silently fail.
     const trigger = navToggleRef.current;

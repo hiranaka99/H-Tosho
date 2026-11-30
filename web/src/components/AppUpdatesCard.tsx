@@ -117,7 +117,7 @@ export function AppUpdatesCard() {
   // A restart that finished, or never began, has not timed out.
   if (!isRestarting && restartingTimedOut) setRestartingTimedOut(false);
   React.useEffect(() => {
-    if (!isRestarting) return;
+    if (!isRestarting) return undefined;
     let cancelled = false;
     let sawDrop = false;
     const deadline = Date.now() + 90_000;

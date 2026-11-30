@@ -26,6 +26,15 @@ interface ConnectionState {
   logs: (typeof schema.jobLogs.$inferSelect)[];
 }
 
+const key = (url: string) => `kavita-state:${url}`;
+
+const insertChunks = <T extends Record<string, unknown>>(
+  rows: T[],
+  runBatch: (batch: T[]) => void
+) => {
+  for (let i = 0; i < rows.length; i += 200) runBatch(rows.slice(i, i + 200));
+};
+
 /** Preserve each server's local identities and history without mixing numeric IDs. */
 export function switchKavitaState(
   previousUrl: string,
@@ -35,7 +44,6 @@ export function switchKavitaState(
     next = kavitaConnectionKey(nextUrl);
   if (previous === next) return false;
   const db = getDb();
-  const key = (url: string) => `kavita-state:${url}`;
   const stored = db
     .select()
     .from(schema.keyValueStore)
@@ -91,13 +99,6 @@ export function switchKavitaState(
     .where(ne(schema.jobs.type, "check-watched-searches"))
     .run();
   if (restored) {
-    const insertChunks = <T extends Record<string, unknown>>(
-      rows: T[],
-      runBatch: (batch: T[]) => void
-    ) => {
-      for (let i = 0; i < rows.length; i += 200)
-        runBatch(rows.slice(i, i + 200));
-    };
     insertChunks(restored.matches, (batch) =>
       db.insert(schema.seriesMatches).values(batch).run()
     );

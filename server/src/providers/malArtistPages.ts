@@ -63,6 +63,7 @@ async function get<T>(
   // Cache hits never wait behind the rate-limit queue (or a 429 cooldown).
   const early = fromCache(path, kind, parse);
   if (early) return early.value;
+  // oxlint-disable-next-line promise/always-return -- the retry loop below only exits by returning or throwing
   const run = tail.then(async () => {
     // Another queued request may have fetched this page meanwhile.
     const queued = fromCache(path, kind, parse);
@@ -216,8 +217,8 @@ export function parseMalArtistWorks(html: string): SearchResult[] {
   const items = new Map<string, SearchResult>();
   for (const row of section.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
     const link = [...row[1].matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].find(
-      (link) =>
-        attribute(link[1], "class").split(/\s+/).includes("js-people-title")
+      (anchor) =>
+        attribute(anchor[1], "class").split(/\s+/).includes("js-people-title")
     );
     if (!link) continue;
     const id = attribute(link[1], "href").match(

@@ -67,7 +67,7 @@ export function getProviderPriorities(): string[] {
       const map = new Map(rows.map((r) => [r.providerId, r.position]));
       const known = allProviderIds()
         .filter((id) => map.has(id))
-        .sort((a, b) => (map.get(a) ?? 0) - (map.get(b) ?? 0));
+        .toSorted((a, b) => (map.get(a) ?? 0) - (map.get(b) ?? 0));
       // Providers added to the registry after priorities were last saved have no
       // stored position; append them in canonical order so they are still tried
       // (at the end) instead of being silently excluded from matching.
@@ -564,6 +564,16 @@ export const DEFAULT_DOWNLOADER: DownloaderSettings = {
   ehentaiBannedTags: [],
 };
 
+const rootKey = (p: string) => {
+  const normalized = p.replace(/\\/g, "/").replace(/\/+$/, "");
+  return /^[a-z]:\//i.test(normalized) || normalized.startsWith("//")
+    ? normalized.toLowerCase()
+    : normalized;
+};
+
+const isStringArray = (v: unknown): v is string[] =>
+  Array.isArray(v) && (v as unknown[]).every((tag) => typeof tag === "string");
+
 /** Validate the complete downloader configuration accepted from storage or HTTP. */
 export function parseDownloaderSettings(
   value: unknown
@@ -598,20 +608,11 @@ export function parseDownloaderSettings(
       localPath: localPath.trim(),
     });
   }
-  const rootKey = (p: string) => {
-    const normalized = p.replace(/\\/g, "/").replace(/\/+$/, "");
-    return /^[a-z]:\//i.test(normalized) || normalized.startsWith("//")
-      ? normalized.toLowerCase()
-      : normalized;
-  };
   if (
     new Set(libraryPathMappings.map((m) => rootKey(m.kavitaPath))).size !==
     libraryPathMappings.length
   )
     return null;
-  const isStringArray = (v: unknown): v is string[] =>
-    Array.isArray(v) &&
-    (v as unknown[]).every((tag) => typeof tag === "string");
   if (
     typeof s.downloadDirectory !== "string" ||
     (s.format !== "cbz" && s.format !== "folder") ||

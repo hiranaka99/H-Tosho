@@ -13,18 +13,18 @@ export function useDownloaderTransitions(
   );
   React.useLayoutEffect(() => {
     const container = ref.current;
-    if (!container) return;
+    if (!container) return undefined;
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
     if (preference.matches || document.hidden) {
       previous.current = null;
-      return;
+      return undefined;
     }
     const candidates = Array.from(
       container.querySelectorAll<HTMLElement>(selector)
     ).filter((row) => !row.closest("[inert]"));
     if (candidates.length > MAX_FLIP_ROWS) {
       previous.current = null;
-      return;
+      return undefined;
     }
     const origin = container.getBoundingClientRect();
     const positions = new Map<string, { x: number; y: number }>();
@@ -89,7 +89,7 @@ export function useDownloaderTransitions(
     });
     previous.current = positions;
     // Nothing moved: no listeners to attach or detach.
-    if (!animations.length) return;
+    if (!animations.length) return undefined;
     const cancel = () => animations.forEach((animation) => animation.cancel());
     const onPreferenceChange = () => {
       if (preference.matches) cancel();

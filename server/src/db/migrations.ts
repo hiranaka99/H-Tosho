@@ -367,6 +367,17 @@ export function migrateSchema(sqlite: Database.Database): void {
   }
 }
 
+const object = (json: string): Record<string, unknown> | undefined => {
+  try {
+    const value: unknown = JSON.parse(json);
+    if (value && typeof value === "object" && !Array.isArray(value))
+      return value as Record<string, unknown>;
+  } catch {
+    /* Keep malformed historical JSON verbatim. */
+  }
+  return undefined;
+};
+
 /** Remove the retired delivery queue without deleting discoveries, Tasks, logs or Discord credentials. */
 function retireFollowingDelivery(sqlite: Database.Database): void {
   const columns = sqlite
@@ -384,15 +395,6 @@ function retireFollowingDelivery(sqlite: Database.Database): void {
   sqlite.exec(
     "UPDATE watched_searches SET notification_mode = 'immediate', revision = revision + 1 WHERE notification_mode = 'digest'"
   );
-  const object = (json: string): Record<string, unknown> | undefined => {
-    try {
-      const value: unknown = JSON.parse(json);
-      if (value && typeof value === "object" && !Array.isArray(value))
-        return value as Record<string, unknown>;
-    } catch {
-      /* Keep malformed historical JSON verbatim. */
-    }
-  };
   const stored = sqlite
     .prepare(
       "SELECT value_json FROM key_value_store WHERE key = 'notifications'"
@@ -622,7 +624,7 @@ function migrateFollowing(sqlite: Database.Database): void {
     }
     for (const rows of galleries.values()) {
       const survivor = rows[0];
-      const newest = [...rows].sort(
+      const newest = [...rows].toSorted(
         (a, b) => b.found_at.localeCompare(a.found_at) || b.id - a.id
       );
       const known = <K extends keyof Find>(
@@ -667,7 +669,7 @@ function migrateFollowing(sqlite: Database.Database): void {
         | "last_attempted_at"
         | "last_failed_at"
     ) =>
-      [...group].sort(
+      [...group].toSorted(
         (a, b) => (b[key] ?? "").localeCompare(a[key] ?? "") || a.id - b.id
       )[0];
     const checked = latest("last_checked_at"),

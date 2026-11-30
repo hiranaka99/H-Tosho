@@ -30,7 +30,7 @@ export function WatchedReveal({
       "(prefers-reduced-motion: reduce)"
     ).matches;
     if (!open) {
-      if (!lazy) return;
+      if (!lazy) return undefined;
       const timer = window.setTimeout(
         () => setMounted(false),
         reduced ? 0 : 220

@@ -182,6 +182,13 @@ function DownloadTasksProvider({
   return <TasksCtx.Provider value={tasksValue}>{children}</TasksCtx.Provider>;
 }
 
+const mutationError = (title: string) => (error: unknown) =>
+  toast({
+    tone: "danger",
+    title,
+    description: error instanceof Error ? error.message : String(error),
+  });
+
 /**
  * App-wide download state. Lifts the downloads query + SSE subscription out of
  * the Downloader page so progress is live on every screen, and surfaces
@@ -266,12 +273,6 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
     [qc]
   );
 
-  const mutationError = (title: string) => (error: unknown) =>
-    toast({
-      tone: "danger",
-      title,
-      description: error instanceof Error ? error.message : String(error),
-    });
   const start = useMutation({
     mutationFn: (input: StartDownloadInput) => api.startDownload(input),
     onSuccess: invalidate,

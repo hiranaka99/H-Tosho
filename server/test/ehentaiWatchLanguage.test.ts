@@ -67,7 +67,7 @@ test("a check sends the saved language term to E-Hentai", async () => {
   addWatchedSearch("ehentai", 'artist:"mana$" language:"japanese$"');
   addWatchedSearch("ehentai", "artist:kirin");
   await checkWatchedSearches(() => {});
-  assert.deepEqual(searched.ehentai?.sort(), [
+  assert.deepEqual(searched.ehentai?.toSorted(), [
     'artist:"mana$" language:"japanese$"',
     'artist:kirin language:"english$"',
   ]);

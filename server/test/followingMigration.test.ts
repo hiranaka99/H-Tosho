@@ -125,7 +125,7 @@ for (const stamped of [false, true]) {
       assert.equal(shared.url, "https://gallery.test/shared");
       assert.equal(shared.cover_url, "https://image.test/shared.jpg");
       assert.equal(shared.page_count, 24);
-      assert.deepEqual(JSON.parse(String(shared.artists_json)).sort(), [
+      assert.deepEqual(JSON.parse(shared.artists_json).toSorted(), [
         "Artist A",
         "Artist B",
       ]);

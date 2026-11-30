@@ -531,6 +531,7 @@ function pinnedGet(
                   bytesWritten: written,
                 });
               }
+              return undefined;
             });
             return;
           }

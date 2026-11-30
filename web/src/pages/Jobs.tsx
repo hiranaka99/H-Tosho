@@ -1183,7 +1183,7 @@ const LogConsole = React.memo(function LogConsole({
         new Set(
           logs.map((log) => (log.level === "warning" ? "warn" : log.level))
         )
-      ).sort(),
+      ).toSorted(),
     [logs]
   );
   const latestId = logs[logs.length - 1]?.id;
@@ -1600,6 +1600,15 @@ function usePendingJobIds(mutationKey: readonly unknown[]): Set<number> {
   return new Set(variables.filter((id) => typeof id === "number"));
 }
 
+const priority = (job: Job) =>
+  job.status === "running"
+    ? 0
+    : job.status === "queued"
+      ? 1
+      : needsAttention(job)
+        ? 2
+        : 3;
+
 export function Jobs() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawFilter = searchParams.get("filter");
@@ -1758,8 +1767,8 @@ export function Jobs() {
     optimisticJobMutation(qc, {
       mutationKey: ["jobs", "dismiss-all"],
       mutationFn: api.dismissAllJobs,
-      targets: (_variables: void, jobs) =>
-        jobs.filter(needsAttention).map((job) => job.id),
+      targets: (_variables: void, cachedJobs) =>
+        cachedJobs.filter(needsAttention).map((job) => job.id),
       patch: () => ({ dismissedAt: new Date().toISOString() }),
       onSuccess: (result) =>
         toast({
@@ -1828,7 +1837,8 @@ export function Jobs() {
 
   // The open stop confirmation reverts on Escape and times out on its own (InlineConfirm).
   React.useEffect(() => {
-    if (!inspector || selectedId === null || clearTarget !== null) return;
+    if (!inspector || selectedId === null || clearTarget !== null)
+      return undefined;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (
@@ -1848,7 +1858,7 @@ export function Jobs() {
   }, [inspector, selectedId, clearTarget]);
 
   const types = React.useMemo(
-    () => Array.from(new Set(jobs.map((job) => job.type))).sort(),
+    () => Array.from(new Set(jobs.map((job) => job.type))).toSorted(),
     [jobs]
   );
   // Typing stays responsive: the list filters against the deferred value, and
@@ -1866,15 +1876,7 @@ export function Jobs() {
             (!query || getJobHaystack(job, buildJobHaystack).includes(query))
           );
         })
-        .sort((a, b) => {
-          const priority = (job: Job) =>
-            job.status === "running"
-              ? 0
-              : job.status === "queued"
-                ? 1
-                : needsAttention(job)
-                  ? 2
-                  : 3;
+        .toSorted((a, b) => {
           return priority(a) - priority(b) || b.id - a.id;
         }),
     [jobs, filter, type, query]
@@ -1883,7 +1885,7 @@ export function Jobs() {
   const visibleJobs = React.useMemo(() => {
     if (!frozen) return sorted;
     const position = new Map(frozen.map((id, index) => [id, index]));
-    return [...sorted].sort(
+    return [...sorted].toSorted(
       (a, b) =>
         (position.get(a.id) ?? Infinity) - (position.get(b.id) ?? Infinity) ||
         b.id - a.id

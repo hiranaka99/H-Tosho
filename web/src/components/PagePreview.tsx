@@ -148,7 +148,7 @@ export const PagePreview = React.memo(function PagePreview({
   const hasFailed = failed === token;
   React.useLayoutEffect(() => {
     const el = viewportRef.current;
-    if (!el) return;
+    if (!el) return undefined;
     const measure = () =>
       setViewport((v) =>
         v && v.w === el.clientWidth && v.h === el.clientHeight
@@ -206,7 +206,7 @@ export const PagePreview = React.memo(function PagePreview({
   }, [token, fit, sizeWidth]);
 
   React.useEffect(() => {
-    if (loaded !== token || failed === token) return;
+    if (loaded !== token || failed === token) return undefined;
     const connection = (
       navigator as Navigator & {
         connection?: { saveData?: boolean; effectiveType?: string };
@@ -217,9 +217,9 @@ export const PagePreview = React.memo(function PagePreview({
       connection?.effectiveType === "slow-2g" ||
       connection?.effectiveType === "2g"
     )
-      return;
+      return undefined;
     const next = pages[currentPage + 1];
-    if (!next) return;
+    if (!next) return undefined;
     const image = new Image();
     const fallback = fallbacks?.[currentPage + 1];
     image.onerror = () => {
@@ -236,7 +236,7 @@ export const PagePreview = React.memo(function PagePreview({
   // Page keys work anywhere in the surrounding dialog, not only on the stage.
   React.useEffect(() => {
     const root = rootRef.current;
-    if (!root || pages.length === 0) return;
+    if (!root || pages.length === 0) return undefined;
     const scope: HTMLElement = root.closest('[role="dialog"]') ?? root;
     const onKey = (event: KeyboardEvent) => {
       if (

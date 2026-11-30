@@ -26,26 +26,32 @@ export interface LibraryPathMapping {
   localPath: string;
 }
 
+const toPosixRoot = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+
+const toPosix = (p: string): string => p.replace(/\\/g, "/");
+
 /** Translate a Kavita path using the most specific configured root. */
 export function mapKavitaPathToLocalPath(
   kavitaPath: string,
   mappings: LibraryPathMapping[] = []
 ): string | null {
-  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
-  const remote = norm(kavitaPath);
+  const remote = toPosixRoot(kavitaPath);
   const matches = mappings
     .filter((mapping) => {
-      const root = norm(mapping.kavitaPath);
+      const root = toPosixRoot(mapping.kavitaPath);
       const windowsPath = /^[a-z]:\//i.test(root) || root.startsWith("//");
       const a = windowsPath ? remote.toLowerCase() : remote;
       const b = windowsPath ? root.toLowerCase() : root;
       return a === b || a.startsWith(b + "/");
     })
-    .sort((a, b) => norm(b.kavitaPath).length - norm(a.kavitaPath).length);
+    .toSorted(
+      (a, b) =>
+        toPosixRoot(b.kavitaPath).length - toPosixRoot(a.kavitaPath).length
+    );
   const mapping = matches[0];
   if (!mapping) return null;
   const relative = remote
-    .slice(norm(mapping.kavitaPath).length)
+    .slice(toPosixRoot(mapping.kavitaPath).length)
     .replace(/^\/+/, "");
   if (
     relative.split("/").some((segment) => segment === ".." || segment === ".")
@@ -83,9 +89,8 @@ export function resolveSeriesHostDir(opts: {
   }
   if (!libraryPath || !folderPath) return null;
   // Series subpath = folderPath with the library prefix stripped (Kavita-side paths).
-  const norm = (p: string): string => p.replace(/\\/g, "/");
-  const lib = norm(libraryPath).replace(/\/+$/, "");
-  let rel = norm(folderPath);
+  const lib = toPosix(libraryPath).replace(/\/+$/, "");
+  let rel = toPosix(folderPath);
   if (rel.startsWith(lib + "/")) rel = rel.slice(lib.length + 1);
   else if (rel === lib) rel = "";
 
@@ -151,9 +156,8 @@ export async function resolveSeriesHostDirAsync(opts: {
     }
   }
   if (!libraryPath || !folderPath) return null;
-  const norm = (p: string): string => p.replace(/\\/g, "/");
-  const lib = norm(libraryPath).replace(/\/+$/, "");
-  let rel = norm(folderPath);
+  const lib = toPosix(libraryPath).replace(/\/+$/, "");
+  let rel = toPosix(folderPath);
   if (rel.startsWith(lib + "/")) rel = rel.slice(lib.length + 1);
   else if (rel === lib) rel = "";
 
@@ -206,7 +210,7 @@ export function mapLocalPathToKavita(
       mapping,
       root: safeRealpath(path.resolve(mapping.localPath)),
     }))
-    .sort((a, b) => b.root.length - a.root.length);
+    .toSorted((a, b) => b.root.length - a.root.length);
   const matched = roots.find((entry) => pathContains(entry.root, target));
   if (!matched) return localPath;
   return (

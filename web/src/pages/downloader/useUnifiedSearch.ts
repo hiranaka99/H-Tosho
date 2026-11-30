@@ -138,6 +138,7 @@ function applyEntries(
   return entries;
 }
 
+// oxlint-disable-next-line typescript/consistent-return -- every case of the exhaustive switch returns
 export function reducer(state: UnifiedState, action: Action): UnifiedState {
   switch (action.type) {
     case "draft":
@@ -276,7 +277,7 @@ export function useUnifiedSearch(visible: boolean) {
         : api.unifiedSearch(body, controller.signal);
     void request
       .then((page) => {
-        if (seq !== seqRef.current) return;
+        if (seq !== seqRef.current) return undefined;
         dispatch({
           type: "page",
           items: page.items,
@@ -287,6 +288,7 @@ export function useUnifiedSearch(visible: boolean) {
           totalUnique: page.totalUnique ?? null,
           providers: page.providers,
         });
+        return undefined;
       })
       .catch((e) => {
         // A newer search or reset bumps the sequence first, so only an abort

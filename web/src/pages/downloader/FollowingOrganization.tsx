@@ -516,6 +516,7 @@ export function FollowingFolders({
                 void mutate(() => api.addWatchedSearchFolder(name.trim())).then(
                   (saved) => {
                     if (saved) closeCreate();
+                    return undefined;
                   }
                 );
             }}
@@ -635,6 +636,7 @@ export function FollowingFolders({
                       folder
                     ).then((saved) => {
                       if (saved) setEditing(null);
+                      return undefined;
                     });
                 }}
               >
@@ -783,6 +785,7 @@ export function FollowingFolders({
               target
             ).then((saved) => {
               if (saved) setRemoveTarget(null);
+              return undefined;
             });
           else if (!target) setRemoveTarget(null);
         }}

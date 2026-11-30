@@ -195,7 +195,7 @@ function evictExpired(): void {
   // back under the cap. Dead sessions only hold a replay error, so they go
   // first; dropping only alive ones let a burst of invalidated sessions keep
   // the map over the cap until the idle TTL.
-  const byAge = [...activeSessions].sort(
+  const byAge = [...activeSessions].toSorted(
     (a, b) => Number(!a.dead) - Number(!b.dead) || a.lastUsedAt - b.lastUsedAt
   );
   for (const session of byAge) {
@@ -512,11 +512,11 @@ function runWithDeadline<T>(
   );
   timer.unref?.();
   let settled = false;
+  const cleanup = () => {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
+  };
   return new Promise<T>((resolve, reject) => {
-    const cleanup = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-    };
     const onStop = () => {
       if (settled) return;
       settled = true;
@@ -530,11 +530,12 @@ function runWithDeadline<T>(
       .then(() => fn(ac.signal))
       .then(
         (value) => {
-          if (settled) return;
+          if (settled) return undefined;
           settled = true;
           cleanup();
           ac.signal.removeEventListener("abort", onStop);
           resolve(value);
+          return undefined;
         },
         (error) => {
           if (settled) return;

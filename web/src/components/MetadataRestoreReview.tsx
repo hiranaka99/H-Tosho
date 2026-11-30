@@ -126,7 +126,7 @@ export function MetadataRestoreReview({
     setTaskId(null);
   }, []);
   React.useEffect(() => {
-    if (!preview) return;
+    if (!preview) return undefined;
     const remaining = Date.parse(preview.expiresAt) - Date.now();
     const timer = window.setTimeout(
       () => setExpiredPreview(preview),

@@ -353,7 +353,7 @@ describe("recently added feed", () => {
       .where(eq(schema.watchedSearchNew.galleryId, "f-4"))
       .get();
     assert.ok(
-      Number(rawForF4?.n ?? 0) >= 2,
+      (rawForF4?.n ?? 0) >= 2,
       "expected one row per discovering watch"
     );
 
@@ -377,10 +377,7 @@ describe("recently added feed", () => {
       .from(schema.watchedSearchNew)
       .where(eq(schema.watchedSearchNew.searchId, watchB.id))
       .get();
-    assert.ok(
-      Number(rowsForB?.n ?? 0) > 0,
-      "Stopping a watch preserves history"
-    );
+    assert.ok((rowsForB?.n ?? 0) > 0, "Stopping a watch preserves history");
   });
 
   it("backfills lastResults written by older builds into the feed exactly once", async () => {
@@ -426,36 +423,36 @@ describe("recently added feed", () => {
       .from(schema.watchedSearchNew)
       .where(eq(schema.watchedSearchNew.galleryId, "legacy-7"))
       .get();
-    assert.equal(Number(count?.n ?? 0), 1);
+    assert.equal(count?.n ?? 0, 1);
   });
 });
+
+function captureDiscord(t: TestContext) {
+  const settings = getNotificationSettings();
+  t.after(() => setNotificationSettings(settings));
+  setNotificationSettings({
+    discord: {
+      enabled: true,
+      webhookUrl: "https://discord.com/api/webhooks/test",
+    },
+  });
+  const embeds: { description: string; thumbnail?: { url: string } }[] = [];
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_input: unknown, init?: RequestInit) => {
+      embeds.push(...JSON.parse(String(init?.body)).embeds);
+      return Response.json({ id: "fixture-receipt" });
+    }
+  );
+  return embeds;
+}
 
 describe("stale upload suppression (provider index hiccup)", () => {
   const STALE_QUERY = "artist:stalegate";
   const DAY_MS = 24 * 60 * 60 * 1000;
   const daysAgo = (n: number, now = Date.now()) =>
     new Date(now - n * DAY_MS).toISOString();
-
-  function captureDiscord(t: TestContext) {
-    const settings = getNotificationSettings();
-    t.after(() => setNotificationSettings(settings));
-    setNotificationSettings({
-      discord: {
-        enabled: true,
-        webhookUrl: "https://discord.com/api/webhooks/test",
-      },
-    });
-    const embeds: { description: string; thumbnail?: { url: string } }[] = [];
-    t.mock.method(
-      globalThis,
-      "fetch",
-      async (_input: unknown, init?: RequestInit) => {
-        embeds.push(...JSON.parse(String(init?.body)).embeds);
-        return Response.json({ id: "fixture-receipt" });
-      }
-    );
-    return embeds;
-  }
 
   it("classifies by upload age and fails open on unknown dates", () => {
     const now = Date.now();
@@ -586,7 +583,12 @@ describe("stale upload suppression (provider index hiccup)", () => {
       .where(eq(schema.watchedSearchSeen.searchId, watch.id))
       .all()
       .map((r) => r.galleryId);
-    assert.deepEqual(seen.sort(), ["s-fresh", "s-old-1", "s-old-2", "s-seed"]);
+    assert.deepEqual(seen.toSorted(), [
+      "s-fresh",
+      "s-old-1",
+      "s-old-2",
+      "s-seed",
+    ]);
 
     // The next check over the same window reports nothing new.
     const again = await checkWatchedSearches(log);
@@ -678,8 +680,8 @@ describe("stale upload suppression (provider index hiccup)", () => {
       listNewGalleries(500)
         .filter((g) => g.query === query)
         .map((g) => g.galleryId)
-        .sort(),
-      searchResults.map((r) => r.galleryId).sort()
+        .toSorted(),
+      searchResults.map((r) => r.galleryId).toSorted()
     );
     removeWatchedSearch(watch.id, watch.revision);
   });
@@ -718,10 +720,10 @@ describe("watched inbox and history", () => {
     assert.deepEqual(feed.items[0].artists, ["Akatsuki Myuuto"]);
     assert.equal(feed.items[0].language, "Japanese");
     await checkWatchedSearches(log);
-    const after = listWatchedSearches().find((item) => item.id === watch.id)!;
-    assert.equal(after.lastNewCount, 0);
-    assert.equal(after.lastFindsAt, before.lastFindsAt);
-    assert.equal(after.lastResults.length, 1);
+    const updated = listWatchedSearches().find((item) => item.id === watch.id)!;
+    assert.equal(updated.lastNewCount, 0);
+    assert.equal(updated.lastFindsAt, before.lastFindsAt);
+    assert.equal(updated.lastResults.length, 1);
   });
 
   it("filters before deduplicating and paging, and shares review state across watches", () => {
@@ -945,9 +947,9 @@ describe("watched inbox and history", () => {
   });
 
   it("migration 20 creates performance indexes used by feed dedupe, active job checks, and asset size sums", async () => {
-    const { default: Database } = await import("better-sqlite3");
+    const { default: FreshDatabase } = await import("better-sqlite3");
     const { migrateSchema } = await import("../src/db/migrations.js");
-    const sqlite = new Database(":memory:");
+    const sqlite = new FreshDatabase(":memory:");
     try {
       migrateSchema(sqlite);
       const indexNames = new Set(

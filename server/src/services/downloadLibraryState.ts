@@ -30,8 +30,8 @@ function getScanDownloadedJobIndex(): Map<string, number> {
     .from(schema.jobs)
     .where(eq(schema.jobs.type, "scan-downloaded"))
     .get();
-  const count = Number(stats?.count ?? 0);
-  const maxId = Number(stats?.maxId ?? 0);
+  const count = stats?.count ?? 0;
+  const maxId = stats?.maxId ?? 0;
 
   if (
     scanJobCache &&

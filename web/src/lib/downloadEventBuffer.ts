@@ -89,7 +89,7 @@ export function applyTaskUpdates(
   }
 
   if (!changed) return undefined;
-  return prepended.length ? [...prepended.reverse(), ...current] : current;
+  return prepended.length ? [...prepended.toReversed(), ...current] : current;
 }
 
 function sameList(

@@ -42,6 +42,20 @@ function cloneFeedback(value: RecommendationFeedback): RecommendationFeedback {
   };
 }
 
+const isLiked = (item: unknown): item is DoujinSearchResult => {
+  if (!item || typeof item !== "object") return false;
+  const r = item as Record<string, unknown>;
+  return (
+    isDoujinSource(r.source) &&
+    typeof r.galleryId === "string" &&
+    typeof r.title === "string" &&
+    Array.isArray(r.artists) &&
+    (r.artists as unknown[]).every((a) => typeof a === "string") &&
+    Array.isArray(r.tags) &&
+    (r.tags as unknown[]).every((t) => typeof t === "string")
+  );
+};
+
 export function getRecommendationFeedback(): RecommendationFeedback {
   try {
     const row = getDb()
@@ -57,19 +71,6 @@ export function getRecommendationFeedback(): RecommendationFeedback {
       parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)
         ? (parsedJson as Record<string, unknown>)
         : {};
-    const isLiked = (item: unknown): item is DoujinSearchResult => {
-      if (!item || typeof item !== "object") return false;
-      const r = item as Record<string, unknown>;
-      return (
-        isDoujinSource(r.source) &&
-        typeof r.galleryId === "string" &&
-        typeof r.title === "string" &&
-        Array.isArray(r.artists) &&
-        (r.artists as unknown[]).every((a) => typeof a === "string") &&
-        Array.isArray(r.tags) &&
-        (r.tags as unknown[]).every((t) => typeof t === "string")
-      );
-    };
     const parsed: RecommendationFeedback = {
       liked: Array.isArray(stored.liked)
         ? (stored.liked as unknown[]).filter(isLiked)

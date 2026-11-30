@@ -142,6 +142,7 @@ async function acquireSlot(
     const at = Date.now();
     lastAnyAt = at;
     lastByClass.set(cls, at);
+    return undefined;
   });
   throttleTails.set(
     cls,
@@ -363,6 +364,7 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
       (value) => {
         signal.removeEventListener("abort", onAbort);
         resolve(value);
+        return undefined;
       },
       (error) => {
         signal.removeEventListener("abort", onAbort);
@@ -608,11 +610,12 @@ function awaitInflightSuggest(
     signal?.addEventListener("abort", onAbort, { once: true });
     entry.promise.then(
       (value) => {
-        if (settled) return;
+        if (settled) return undefined;
         settled = true;
         signal?.removeEventListener("abort", onAbort);
         entry.waiters--;
         resolve(value);
+        return undefined;
       },
       (error) => {
         if (settled) return;
@@ -880,6 +883,7 @@ async function artistRows(
   }
   const current = entry;
   try {
+    // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- enough() re-reads current.rows, which each page fetch grows
     while (!current.done && !enough?.(current.rows)) {
       signal?.throwIfAborted();
       current.loading ??= fetchArtistListingPage(
@@ -1050,7 +1054,7 @@ async function mapSearchRows(
       const title =
         item.english_title || item.japanese_title || `Gallery ${id}`;
       const resolved = (item.tag_ids ?? [])
-        .map((id) => tagsById.get(id))
+        .map((tagId) => tagsById.get(tagId))
         .filter((tag): tag is ApiTag => !!tag);
       const split = splitTags(resolved);
       return {

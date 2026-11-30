@@ -380,6 +380,7 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
       (value) => {
         signal.removeEventListener("abort", onAbort);
         resolve(value);
+        return undefined;
       },
       (error) => {
         signal.removeEventListener("abort", onAbort);
@@ -751,7 +752,7 @@ function nozomiFilterFromTerm(term: string): NozomiFilter | null {
 /** AND-intersect a list of id sets (empty result if any set is empty). */
 function intersectIds(sets: number[][]): number[] {
   if (!sets.length) return [];
-  const ordered = [...sets].sort((a, b) => a.length - b.length);
+  const ordered = [...sets].toSorted((a, b) => a.length - b.length);
   if (!ordered[0].length) return [];
   let current = new Set(ordered[0]);
   for (let i = 1; i < ordered.length; i++) {
@@ -947,6 +948,9 @@ let bannedMerged: { version: string; sets: Map<string, Set<number>> } | null =
 const BANNED_MERGED_MAX = 2;
 const BANNED_RESOLVE_CONCURRENCY = 4;
 
+const termKey = (t: { ns?: string; val: string }) =>
+  t.ns ? `${t.ns.toLowerCase()}:${t.val}` : t.val.toLowerCase();
+
 async function bannedIdSet(
   query: string,
   version: string,
@@ -960,8 +964,6 @@ async function bannedIdSet(
   }
   if (!Array.isArray(rawTags) || !rawTags.length) return null;
 
-  const termKey = (t: { ns?: string; val: string }) =>
-    t.ns ? `${t.ns.toLowerCase()}:${t.val}` : t.val.toLowerCase();
   const queryTerms = new Set(tokenizeQuery(query).map(termKey));
 
   if (!bannedCache || bannedCache.version !== version) {
@@ -1006,6 +1008,7 @@ async function bannedIdSet(
     Array.from(
       { length: Math.min(BANNED_RESOLVE_CONCURRENCY, cold.length) },
       async () => {
+        // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- strict is a fixed mode flag; next and firstError change inside the loop
         while (next < cold.length && !(strict && firstError)) {
           const entry = cold[next++];
           try {
@@ -1315,6 +1318,9 @@ function normalizeGalleryType(type: string): string {
   return type.toLowerCase().replace(/[^a-z]/g, "");
 }
 
+const names = (list: (HitomiTagEntry | string)[] | undefined) =>
+  tagNames(list).slice(0, 8);
+
 function searchDetailFrom(
   id: string,
   info: HitomiGalleryInfo
@@ -1329,8 +1335,6 @@ function searchDetailFrom(
     tags.push(name);
     tagNamespaces.push(tagNamespace(t));
   }
-  const names = (list: (HitomiTagEntry | string)[] | undefined) =>
-    tagNames(list).slice(0, 8);
   const first = files[0];
   const ext = coverExt(first);
   return {

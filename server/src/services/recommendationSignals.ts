@@ -126,7 +126,7 @@ export async function buildKavitaSignals(): Promise<KavitaSeriesSignal[]> {
   const key = JSON.stringify([
     conn.baseUrl,
     conn.apiKey,
-    [...excluded].sort((a, b) => a - b),
+    [...excluded].toSorted((a, b) => a - b),
   ]);
   if (connectionKey !== key) {
     connectionKey = key;

@@ -81,7 +81,7 @@ function ToastCard({
   const paused = hovered || focused || hidden;
 
   React.useEffect(() => {
-    if (paused || closing) return;
+    if (paused || closing) return undefined;
     const started = performance.now();
     const timer = window.setTimeout(() => setClosing(true), remaining.current);
     return () => {
@@ -95,11 +95,11 @@ function ToastCard({
 
   React.useLayoutEffect(() => {
     const node = ref.current;
-    if (!closing || !node) return;
+    if (!closing || !node) return undefined;
     node.inert = true;
     if (typeof node.animate !== "function") {
       dismiss(t.id);
-      return;
+      return undefined;
     }
     const animation = node.animate(
       reducedMotion

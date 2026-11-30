@@ -184,7 +184,7 @@ export function diffMatchedMetadata(
 /** Stable projection of the fields a refresh compares, for fingerprinting one provider state. */
 export function matchedMetadataProjection(meta: SeriesMetadata): string {
   const list = (values: string[] | undefined) =>
-    [...new Set((values ?? []).map(key).filter(Boolean))].sort();
+    [...new Set((values ?? []).map(key).filter(Boolean))].toSorted();
   return JSON.stringify({
     title: key(meta.title),
     titleOptions: list(meta.titleOptions),
@@ -199,7 +199,7 @@ export function matchedMetadataProjection(meta: SeriesMetadata): string {
     url: text(meta.url),
     cover: text(meta.coverUrl),
     volumes: [...(meta.volumeCovers ?? [])]
-      .sort((a, b) => a.number - b.number)
+      .toSorted((a, b) => a.number - b.number)
       .map((cover) => [cover.number, cover.url]),
   });
 }

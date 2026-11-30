@@ -48,7 +48,7 @@ export function useDownloadEvents(
   );
 
   React.useEffect(() => {
-    if (typeof EventSource === "undefined") return;
+    if (typeof EventSource === "undefined") return undefined;
     let active = true;
     let es: EventSource | null = null;
     try {

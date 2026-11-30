@@ -1747,7 +1747,10 @@ test("metadata restore requires preview review, preserves locks by default and q
     const body = route.request().postDataJSON();
     expect(body.previewId).toBe("preview-3");
     expect(body.idempotencyKey).toBeTruthy();
-    expect(Object.keys(body).sort()).toEqual(["idempotencyKey", "previewId"]);
+    expect(Object.keys(body).toSorted()).toEqual([
+      "idempotencyKey",
+      "previewId",
+    ]);
     queued++;
     return route.fulfill({ json: { id: 91 } });
   });

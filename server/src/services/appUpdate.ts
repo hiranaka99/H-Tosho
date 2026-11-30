@@ -359,8 +359,8 @@ const defaultExec: ExecFn = async (command, args, options) => {
     windowsHide: true,
   });
   return {
-    stdout: String(result.stdout ?? ""),
-    stderr: String(result.stderr ?? ""),
+    stdout: result.stdout,
+    stderr: result.stderr,
   };
 };
 

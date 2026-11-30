@@ -575,9 +575,10 @@ test("artist searches with language:all use the artist listing unfiltered by lan
   );
   assert.ok(
     !requests.some((r) => {
-      const path = new URL(r.url).pathname;
+      const requestPath = new URL(r.url).pathname;
       return (
-        path === "/api/v2/search" || path.startsWith("/api/v2/tags/language")
+        requestPath === "/api/v2/search" ||
+        requestPath.startsWith("/api/v2/tags/language")
       );
     })
   );

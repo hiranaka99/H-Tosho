@@ -65,7 +65,7 @@ export function GallerySearchInput({
   const [highlight, setHighlight] = React.useState(-1);
   React.useEffect(() => {
     const input = inputRef.current;
-    if (!input) return;
+    if (!input) return undefined;
     const updateCaret = () =>
       setCaret(input.selectionStart ?? input.value.length);
     input.addEventListener("select", updateCaret);
@@ -103,7 +103,7 @@ export function GallerySearchInput({
     if (loading === idle) setLoading(!idle);
   }
   React.useEffect(() => {
-    if (idle) return;
+    if (idle) return undefined;
     let cancelled = false;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {

@@ -297,6 +297,15 @@ const NativeSearchCard = React.memo(function NativeSearchCard({
   );
 });
 
+// One request per source (at most a handful), so they run side by side;
+// every request settles before the lists refetch, and the first failure is reported.
+const settleAll = async (requests: Promise<unknown>[]) => {
+  const failed = (await Promise.allSettled(requests)).find(
+    (outcome): outcome is PromiseRejectedResult => outcome.status === "rejected"
+  );
+  if (failed) throw failed.reason;
+};
+
 export function Downloader() {
   const qc = useQueryClient();
   // Search cards consume live tasks so each doujin reflects queued, downloading,
@@ -607,15 +616,6 @@ export function Downloader() {
     const where = targets.map((t) => SOURCE_LABELS[t.source]).join(" and ");
     setWatchPending(true);
     try {
-      // One request per source (at most a handful), so they run side by side;
-      // every request settles before the lists refetch, and the first failure is reported.
-      const settleAll = async (requests: Promise<unknown>[]) => {
-        const failed = (await Promise.allSettled(requests)).find(
-          (outcome): outcome is PromiseRejectedResult =>
-            outcome.status === "rejected"
-        );
-        if (failed) throw failed.reason;
-      };
       if (watchingAll) {
         await settleAll(
           existing.flatMap((watch) =>
@@ -2149,8 +2149,8 @@ export function Downloader() {
                   <Pager
                     page={feedCurPage}
                     count={feedPageCount}
-                    onPageChange={(page) => {
-                      setFeedPage(page);
+                    onPageChange={(targetPage) => {
+                      setFeedPage(targetPage);
                       document.querySelector("main")?.scrollTo({ top: 0 });
                     }}
                   />

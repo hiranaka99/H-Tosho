@@ -195,7 +195,7 @@ const EDITION_QUALIFIER =
  * retain gallery identity; a generic title alone never establishes a work.
  */
 export function workKey(result: DoujinSearchResult): string {
-  const artists = artistKeys(result).sort();
+  const artists = artistKeys(result).toSorted();
   if (
     !artists.length ||
     !result.pageCount ||

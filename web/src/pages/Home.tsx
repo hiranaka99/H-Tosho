@@ -472,6 +472,9 @@ const FollowingRow = React.memo(
     prev.onDismiss === next.onDismiss
 );
 
+const notifyError = (title: string) => (error: Error) =>
+  toast({ tone: "danger", title, description: error.message });
+
 export function Home() {
   const qc = useQueryClient(),
     navigate = useNavigate();
@@ -625,8 +628,6 @@ export function Home() {
   const scanPartial =
     scan?.status === "completed" &&
     !!(scan.result as { failed?: number } | null)?.failed;
-  const notifyError = (title: string) => (error: Error) =>
-    toast({ tone: "danger", title, description: error.message });
   const scanNow = useMutation({
     mutationFn: api.scanMatchable,
     onSuccess: () => {

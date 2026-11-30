@@ -347,7 +347,7 @@ const UnifiedSearchCard = React.memo(function UnifiedSearchCard({
     }
   }, [draft]);
   React.useEffect(() => {
-    if (formDraft === syncedDraftRef.current) return;
+    if (formDraft === syncedDraftRef.current) return undefined;
     const timer = window.setTimeout(() => {
       syncedDraftRef.current = formDraft;
       onDraftChange(formDraft);
@@ -398,6 +398,8 @@ const UnifiedSearchCard = React.memo(function UnifiedSearchCard({
   );
 });
 
+const galleries = (n: number) => `${n} ${n === 1 ? "gallery" : "galleries"}`;
+
 export function UnifiedSearchTab({
   unified,
   scopeControl,
@@ -435,7 +437,6 @@ export function UnifiedSearchTab({
   const searchingProviders =
     status === "searching" ? providers.filter(isSearching) : [];
 
-  const galleries = (n: number) => `${n} ${n === 1 ? "gallery" : "galleries"}`;
   const resultStatus =
     status === "loading-more"
       ? "Loading more…"

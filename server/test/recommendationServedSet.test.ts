@@ -99,7 +99,7 @@ beforeEach(() => {
     .run();
   const older = card("nhentai", "9", "Older Artist");
   for (const [item, servedDate] of [
-    ...items.map((item) => [item, date] as const),
+    ...items.map((pick) => [pick, date] as const),
     [older, localDate(5)] as const,
   ])
     getDb()

@@ -432,7 +432,7 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
   const dirtyChanged = useDepsChanged([drafts.dirty]);
   if (dirtyChanged && drafts.dirty && result?.ok) setResult(null);
   React.useEffect(() => {
-    if (!result?.ok) return;
+    if (!result?.ok) return undefined;
     const timer = window.setTimeout(() => setResult(null), 3000);
     return () => window.clearTimeout(timer);
   }, [result]);
@@ -1069,6 +1069,13 @@ function KavitaConnectionCard() {
   );
 }
 
+const rootKey = (value: string) => {
+  const root = value.replace(/\\/g, "/").replace(/\/+$/, "");
+  return /^[a-z]:\//i.test(root) || root.startsWith("//")
+    ? root.toLowerCase()
+    : root;
+};
+
 /** Kavita reports its own mount paths; local folders are where H-Tosho can actually edit CBZs. */
 function KavitaLibraryFoldersCard({ connected }: { connected: boolean }) {
   const qc = useQueryClient();
@@ -1108,12 +1115,6 @@ function KavitaLibraryFoldersCard({ connected }: { connected: boolean }) {
   });
   const draft = folders.value;
   const setDraft = folders.setValue;
-  const rootKey = (value: string) => {
-    const root = value.replace(/\\/g, "/").replace(/\/+$/, "");
-    return /^[a-z]:\//i.test(root) || root.startsWith("//")
-      ? root.toLowerCase()
-      : root;
-  };
   const libraryPaths = (libs.data ?? []).flatMap((lib) =>
     (lib.paths ?? (lib.path ? [lib.path] : [])).map((remote) => ({
       id: lib.id,
@@ -1873,7 +1874,11 @@ function BannedTagsEditor({
     if (!parts.length) return;
     const next = [...value];
     for (const part of parts)
-      if (!next.some((value) => value.toLowerCase() === part.toLowerCase()))
+      if (
+        !next.some(
+          (existingTag) => existingTag.toLowerCase() === part.toLowerCase()
+        )
+      )
         next.push(part);
     onChange(next);
     setDraft("");
@@ -1897,7 +1902,9 @@ function BannedTagsEditor({
               {tag}
               <button
                 type="button"
-                onClick={() => onChange(value.filter((value) => value !== tag))}
+                onClick={() =>
+                  onChange(value.filter((listedTag) => listedTag !== tag))
+                }
                 className="ui-button-icon flex h-7 w-7 items-center justify-center rounded-full text-muted hover:bg-border/60 hover:text-foreground"
                 aria-label={`Remove ${tag}`}
               >
@@ -1960,40 +1967,52 @@ function saveDownloaderRecord(
   });
 }
 
+const appendTags = (tags: string[], input: string) => [
+  ...new Set([
+    ...tags,
+    ...input
+      .split(",")
+      .map((tag) => tag.trim().replace(/^"+|"+$/g, ""))
+      .filter(Boolean),
+  ]),
+];
+
+type SavedDownloaderSettings = Omit<
+  DownloaderSettings,
+  "libraryPathMappings" | "nhentaiApiKey"
+>;
+type DownloadDraft = Omit<
+  SavedDownloaderSettings,
+  "maxConcurrentDownloads" | "maxImageConcurrency" | "requestDelayMs"
+> & {
+  maxConcurrentDownloads: number | "";
+  maxImageConcurrency: number | "";
+  requestDelayMs: number | "";
+  nhentaiTagInput: string;
+  hitomiTagInput: string;
+  ehentaiTagInput: string;
+};
+
+const toDraft = (settings: DownloaderSettings): DownloadDraft => {
+  const {
+    libraryPathMappings: _mappings,
+    nhentaiApiKey: _key,
+    ...rest
+  } = settings;
+  return {
+    ...rest,
+    nhentaiTagInput: "",
+    hitomiTagInput: "",
+    ehentaiTagInput: "",
+  };
+};
+
 function DownloaderSettingsCard() {
   const qc = useQueryClient();
   const dl = useQuery({
     queryKey: ["downloader-settings"],
     queryFn: api.downloaderSettings,
   });
-  type Saved = Omit<
-    DownloaderSettings,
-    "libraryPathMappings" | "nhentaiApiKey"
-  >;
-  type DownloadDraft = Omit<
-    Saved,
-    "maxConcurrentDownloads" | "maxImageConcurrency" | "requestDelayMs"
-  > & {
-    maxConcurrentDownloads: number | "";
-    maxImageConcurrency: number | "";
-    requestDelayMs: number | "";
-    nhentaiTagInput: string;
-    hitomiTagInput: string;
-    ehentaiTagInput: string;
-  };
-  const toDraft = (settings: DownloaderSettings): DownloadDraft => {
-    const {
-      libraryPathMappings: _mappings,
-      nhentaiApiKey: _key,
-      ...rest
-    } = settings;
-    return {
-      ...rest,
-      nhentaiTagInput: "",
-      hitomiTagInput: "",
-      ehentaiTagInput: "",
-    };
-  };
   const source = React.useMemo(
     () => (dl.data ? toDraft(dl.data) : undefined),
     [dl.data]
@@ -2018,15 +2037,6 @@ function DownloaderSettingsCard() {
       if (!value) throw new Error("Downloader settings have not loaded.");
       const { nhentaiTagInput, hitomiTagInput, ehentaiTagInput, ...settings } =
         value;
-      const appendTags = (tags: string[], input: string) => [
-        ...new Set([
-          ...tags,
-          ...input
-            .split(",")
-            .map((tag) => tag.trim().replace(/^"+|"+$/g, ""))
-            .filter(Boolean),
-        ]),
-      ];
       const saved = await saveDownloaderRecord(qc, {
         ...settings,
         downloadDirectory: settings.downloadDirectory.trim(),
@@ -2487,9 +2497,9 @@ function EhentaiAccountCard() {
       } catch (error) {
         if (error instanceof ApiError && error.status === 409) {
           setConflict(true);
-          // oxlint-disable-next-line eslint/preserve-caught-error -- the web app's ES2020 lib has no Error cause option; the conflict is the whole story
           throw new Error(
-            "The account changed since you started editing. Your draft is kept. Reload the saved account and try again."
+            "The account changed since you started editing. Your draft is kept. Reload the saved account and try again.",
+            { cause: error }
           );
         }
         throw error;
@@ -3159,7 +3169,7 @@ export function Settings() {
       );
   }, [legacyTab, setSearchParams]);
   React.useEffect(() => {
-    if (!location.hash) return;
+    if (!location.hash) return undefined;
     const timer = window.setTimeout(() => {
       const section = document.getElementById(
         decodeURIComponent(location.hash.slice(1))

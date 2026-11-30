@@ -546,7 +546,7 @@ export class DownloadQueue {
       .limit(completedLimit)
       .all();
     return [...open, ...completed]
-      .sort((a, b) => b.id - a.id)
+      .toSorted((a, b) => b.id - a.id)
       .map((row) => this.overlayLive(rowToTask(row)));
   }
 
@@ -847,7 +847,7 @@ export class DownloadQueue {
       .from(schema.downloadQueue)
       .where(eq(schema.downloadQueue.status, "queued"))
       .all();
-    let count = 0;
+    let pausedCount = 0;
     if (queuedRows.length > 0) {
       const ids = queuedRows.map((row) => row.id);
       // RETURNING yields exactly the rows this sweep paused — no per-row re-read.
@@ -875,7 +875,7 @@ export class DownloadQueue {
       }
       for (const row of paused) {
         this.broadcast(rowToTask(row));
-        count++;
+        pausedCount++;
       }
     }
     const downloadingRows = db
@@ -884,9 +884,9 @@ export class DownloadQueue {
       .where(eq(schema.downloadQueue.status, "downloading"))
       .all();
     for (const { id } of downloadingRows) {
-      if (this.pause(id)) count++;
+      if (this.pause(id)) pausedCount++;
     }
-    return count;
+    return pausedCount;
   }
 
   /** Resume every paused download and pump once. */
@@ -1108,8 +1108,8 @@ export class DownloadQueue {
     retryAfterMs: number | null = null,
     extraSet: Partial<typeof schema.downloadQueue.$inferInsert> = {}
   ): DownloadTask | null {
-    const count = (this.get(id)?.retryCount ?? 0) + 1;
-    if (count > MAX_AUTO_RETRIES) {
+    const nextRetryCount = (this.get(id)?.retryCount ?? 0) + 1;
+    if (nextRetryCount > MAX_AUTO_RETRIES) {
       return this.setStatus(id, "failed", undefined, {
         errorMessage: message,
         retryAt: null,
@@ -1117,7 +1117,7 @@ export class DownloadQueue {
       });
     }
     const baseDelay =
-      AUTO_RETRY_DELAYS_MS[count - 1] ??
+      AUTO_RETRY_DELAYS_MS[nextRetryCount - 1] ??
       AUTO_RETRY_DELAYS_MS[AUTO_RETRY_DELAYS_MS.length - 1];
     const delayMs =
       retryAfterMs !== null
@@ -1131,7 +1131,7 @@ export class DownloadQueue {
         finishedAt: new Date().toISOString(),
         errorMessage: message,
         retryAt: new Date(Date.now() + delayMs).toISOString(),
-        retryCount: count,
+        retryCount: nextRetryCount,
         speed: 0,
         currentFile: null,
         phase: null,

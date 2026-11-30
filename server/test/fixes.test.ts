@@ -141,7 +141,7 @@ describe("provider priority updates", () => {
   it("rejects duplicate providers without losing the saved search order", async () => {
     const original = (await readJson(await api.request("/settings")))
       .priorities as string[];
-    const chosen = [...original].reverse();
+    const chosen = [...original].toReversed();
     const request = (priorities: string[]) =>
       api.request("/settings/priorities", {
         method: "PUT",
@@ -417,15 +417,15 @@ describe("dispatcher status handling", () => {
   });
 });
 
-describe("job queue fixes", () => {
-  function insertJob(status: string): number {
-    const res = getDb()
-      .insert(schema.jobs)
-      .values({ type: "scan-new", payloadJson: "{}", status })
-      .run();
-    return Number(res.lastInsertRowid);
-  }
+function insertJob(status: string): number {
+  const res = getDb()
+    .insert(schema.jobs)
+    .values({ type: "scan-new", payloadJson: "{}", status })
+    .run();
+  return Number(res.lastInsertRowid);
+}
 
+describe("job queue fixes", () => {
   it("active() includes queued and running jobs", () => {
     const q = insertJob("queued");
     const r = insertJob("running");
@@ -738,10 +738,11 @@ describe("AniList provider fixes", () => {
   });
 });
 
+const u = (url: string): string =>
+  Buffer.from(url, "utf8").toString("base64url");
+
 describe("media proxy allowlist", () => {
   const app = mediaRouter();
-  const u = (url: string): string =>
-    Buffer.from(url, "utf8").toString("base64url");
 
   it("rejects non-allowlisted hosts and IP literals", async () => {
     globalThis.fetch = (async () => new Response("x")) as typeof fetch;

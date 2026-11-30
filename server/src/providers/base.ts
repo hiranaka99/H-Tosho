@@ -58,7 +58,7 @@ export abstract class BaseProvider implements MetadataProvider {
     } else if (typeof data === "string") {
       detail = data;
     }
-    return `${this.name} request failed (HTTP ${status})${detail ? `: ${String(detail).slice(0, 240)}` : ""}`;
+    return `${this.name} request failed (HTTP ${status})${detail ? `: ${detail.slice(0, 240)}` : ""}`;
   }
 
   protected async get<T>(

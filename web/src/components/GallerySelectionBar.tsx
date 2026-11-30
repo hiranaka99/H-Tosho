@@ -75,7 +75,7 @@ export const GallerySelectionBar = React.memo(function GallerySelectionBar({
   const shown = mobile ? !desktop : desktop;
   React.useLayoutEffect(() => {
     const tray = ref.current;
-    if (!shown || !mobile || !tray || !onHeightChange) return;
+    if (!shown || !mobile || !tray || !onHeightChange) return undefined;
     const main = tray.closest("main");
     const previousPadding = main?.style.scrollPaddingBottom ?? "";
     const measure = () => {

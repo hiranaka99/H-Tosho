@@ -988,6 +988,12 @@ function readSeenItems(date: string): RecommendationItem[] {
   }
 }
 
+const top = (list: [string, number][]) =>
+  list
+    .toSorted((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([name]) => name);
+
 function termsFromPicks(items: RecommendationItem[]): {
   artists: string[];
   tags: string[];
@@ -1010,11 +1016,6 @@ function termsFromPicks(items: RecommendationItem[]): {
     if (kind === "artist" || kind === "tag" || kind === "series")
       byKind[kind].push([reason.slice(separator + 1), count]);
   }
-  const top = (list: [string, number][]) =>
-    list
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 8)
-      .map(([name]) => name);
   return {
     artists: top(byKind.artist),
     tags: top(byKind.tag),
@@ -1228,7 +1229,7 @@ async function doGenerate(
   const visibleKeys = new Set(items.map(keyOf));
   const leftovers = [...candidates.values()]
     .filter((candidate) => !visibleKeys.has(keyOf(candidate.result)))
-    .sort((a, b) => b.score - a.score);
+    .toSorted((a, b) => b.score - a.score);
   const reserve = selectRecommendations(leftovers, RESERVE_PICKS, () => 0);
   reserve.push(
     ...selectRecommendations(

@@ -5,6 +5,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { readJson } from "./helpers/json.js";
 
+/** Placeholder until subscribe() returns, since the listener can fire first. */
+const noop = (): void => {};
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-queue-hardening-")
 );
@@ -103,7 +105,7 @@ function waitForStatus(
   status: string
 ): Promise<void> {
   const { promise, resolve } = Promise.withResolvers<void>();
-  let unsubscribe = () => {};
+  let unsubscribe = noop;
   const finish = (): void => {
     unsubscribe();
     resolve();
@@ -120,7 +122,7 @@ function waitForTerminal(
   id: number
 ): Promise<void> {
   const { promise, resolve } = Promise.withResolvers<void>();
-  let unsubscribe = () => {};
+  let unsubscribe = noop;
   const finish = (): void => {
     unsubscribe();
     resolve();

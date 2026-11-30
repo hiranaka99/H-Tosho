@@ -191,7 +191,7 @@ export function getWatchedSearch(id: number): WatchedSearch | undefined {
     .get();
   return rowToWatch(
     row,
-    Number(count?.n ?? 0),
+    count?.n ?? 0,
     getWatchedSearchIntervalMinutes(),
     accountWaitCheck()(row.source as DoujinSource)
   );
@@ -207,7 +207,7 @@ export function watchedSearchesExist(ids: number[]): boolean {
     .from(table)
     .where(inArray(table.id, unique))
     .get();
-  return Number(row?.n ?? 0) === unique.length;
+  return (row?.n ?? 0) === unique.length;
 }
 
 export function listWatchedSearches(): WatchedSearch[] {
@@ -226,7 +226,7 @@ export function listWatchedSearches(): WatchedSearch[] {
       .from(schema.watchedSearchSeen)
       .groupBy(schema.watchedSearchSeen.searchId)
       .all()
-      .map((row) => [row.searchId, Number(row.n)] as const)
+      .map((row) => [row.searchId, row.n] as const)
   );
   const globalMinutes = getWatchedSearchIntervalMinutes();
   const isAwaitingAccount = accountWaitCheck();
@@ -481,7 +481,7 @@ export function addWatchedSearchFolder(name: string): WatchedSearchFolder {
       .get();
     return tx
       .insert(schema.watchedSearchFolders)
-      .values({ name: name.trim(), position: Number(max?.position ?? -1) + 1 })
+      .values({ name: name.trim(), position: (max?.position ?? -1) + 1 })
       .returning()
       .get();
   });
@@ -766,6 +766,9 @@ interface CheckResult {
   notificationUnknown: number;
   betterEditions: number;
 }
+
+const escape = (value: string, limit: number) =>
+  value.slice(0, limit).replace(/[\\`*_~[\]()<>]/g, "\\$&");
 
 /** Manual checks include explicit paused targets; scheduled work must still be due. */
 export async function checkWatchedSearches(
@@ -1235,8 +1238,6 @@ export async function checkWatchedSearches(
       const label = [
         ...new Set(current.map((watch) => watch.displayName ?? watch.query)),
       ].join(", ");
-      const escape = (value: string, limit: number) =>
-        value.slice(0, limit).replace(/[\\`*_~[\]()<>]/g, "\\$&");
       const title = escape(gallery.title, 100);
       const url =
         gallery.url && /^https?:\/\//i.test(gallery.url)
@@ -1341,7 +1342,7 @@ function pruneSeen(searchId: number, db: Db): void {
     .from(schema.watchedSearchSeen)
     .where(eq(schema.watchedSearchSeen.searchId, searchId))
     .get();
-  const count = Number(counted?.n ?? 0);
+  const count = counted?.n ?? 0;
   if (count <= SEEN_RETENTION) return;
   const excess = count - SEEN_PRUNE_TO;
   const oldest = db
@@ -1490,9 +1491,9 @@ function queryGalleryFeed(
     LEFT JOIN watched_search_new w ON w.id = page.id
     ORDER BY page.found_at DESC, page.id DESC`);
   const counts = {
-    total: Number(rows[0]?.total ?? 0),
-    inboxCount: Number(rows[0]?.inbox_count ?? 0),
-    betterEditionCount: Number(rows[0]?.better_count ?? 0),
+    total: rows[0]?.total ?? 0,
+    inboxCount: rows[0]?.inbox_count ?? 0,
+    betterEditionCount: rows[0]?.better_count ?? 0,
   };
   // Watch labels only; lastResultsJson blobs are not needed here.
   const current = new Map(
@@ -1568,9 +1569,9 @@ function queryGalleryFeed(
   }
   return {
     items,
-    total: Number(options.view === "inbox" ? counts.inboxCount : counts.total),
-    inboxCount: Number(counts.inboxCount),
-    historyCount: Number(counts.total),
+    total: options.view === "inbox" ? counts.inboxCount : counts.total,
+    inboxCount: counts.inboxCount,
+    historyCount: counts.total,
     betterEditionCount: counts.betterEditionCount,
     watches,
   };
@@ -1719,7 +1720,7 @@ function replayLegacyLastResults(db: Db): number {
       )
       .onConflictDoNothing()
       .run();
-    inserted += Number(res.changes ?? 0);
+    inserted += res.changes;
   }
   return inserted;
 }

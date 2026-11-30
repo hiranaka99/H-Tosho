@@ -17,7 +17,7 @@ export function chapterErrors(
   const errors: Record<string, string> = {};
   const numbered = new Map<number, { key: string; changed: boolean }[]>();
   for (const entry of new Map(
-    entries.map((entry) => [entry.key, entry])
+    entries.map((item) => [item.key, item])
   ).values()) {
     if (!entry.value.trim()) continue;
     const number = chapterNumber(entry.value);

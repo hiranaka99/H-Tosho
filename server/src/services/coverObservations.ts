@@ -143,6 +143,9 @@ export type CoverObservationClient = Pick<
   | "getVolumeForCoverHistory"
 >;
 
+const activeConnection = () =>
+  kavitaConnectionKey(getKavitaConnection().baseUrl);
+
 export async function observeCover(
   client: CoverObservationClient,
   seriesId: number,
@@ -150,8 +153,6 @@ export async function observeCover(
   expected: MetadataSnapshot,
   connectionKey: string
 ): Promise<CoverObservation> {
-  const activeConnection = () =>
-    kavitaConnectionKey(getKavitaConnection().baseUrl);
   if (activeConnection() !== connectionKey)
     throw new Error("Kavita connection changed during cover observation");
   const [series, info, volume] = await Promise.all([

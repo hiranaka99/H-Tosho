@@ -231,7 +231,7 @@ api.get("/series/low-confidence", (c) => {
     )
     .get();
   return c.json({
-    count: Number(row?.n ?? 0),
+    count: row?.n ?? 0,
     threshold: LOW_CONFIDENCE_THRESHOLD,
   });
 });
@@ -315,7 +315,7 @@ api.get("/series/needs-review", async (c) => {
     return c.json(
       results
         .flat()
-        .sort(
+        .toSorted(
           (a, b) =>
             a.matchScore! - b.matchScore! || a.name.localeCompare(b.name)
         )

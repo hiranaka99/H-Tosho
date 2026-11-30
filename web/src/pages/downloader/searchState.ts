@@ -11,6 +11,8 @@ export type GallerySearchAction =
   | { type: "commit"; query: string }
   | { type: "sort"; sort: DoujinSort }
   | { type: "replace"; state: GallerySearchState };
+
+// oxlint-disable-next-line typescript/consistent-return -- every case of the exhaustive switch returns
 export function gallerySearchReducer(
   state: GallerySearchState,
   action: GallerySearchAction

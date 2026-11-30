@@ -167,7 +167,7 @@ export async function applyToKavita(
   if (payload.name !== undefined) {
     try {
       const current = await client.getSeriesById(seriesId);
-      if ((current.name ?? "").trim() !== String(payload.name).trim()) {
+      if ((current.name ?? "").trim() !== payload.name.trim()) {
         const i = pushed.indexOf("name");
         if (i !== -1) pushed.splice(i, 1);
         warnings.push(
@@ -685,7 +685,7 @@ async function applyResolvedSeriesMatchRecorded(
       matchScore: sentScore ?? existing?.matchScore ?? null,
       confirmed:
         (opts.confirm !== false && result.errors.length === 0) ||
-        Boolean(sameCandidate && existing?.confirmed),
+        (sameCandidate && existing?.confirmed),
       metadataJson: JSON.stringify(meta),
       errorMessage: result.errors.length ? result.errors.join("; ") : null,
     });

@@ -600,7 +600,7 @@ class JobQueue {
         .set({ status: "cancelled", finishedAt: new Date().toISOString() })
         .where(and(eq(schema.jobs.id, id), eq(schema.jobs.status, "queued")))
         .run();
-      if (Number(res.changes ?? 0) > 0) {
+      if (res.changes > 0) {
         this.log(id, "info", "Job cancelled before start");
         const hook = getJobLifecycleHook(job.type);
         hook?.onSettled?.(id, "cancelled", "Cancelled before start");
@@ -844,7 +844,7 @@ class JobQueue {
       .orderBy(desc(schema.jobLogs.id))
       .limit(limit)
       .all()
-      .reverse();
+      .toReversed();
   }
 
   recentLogs(limit = 300): JobLog[] {
@@ -854,7 +854,7 @@ class JobQueue {
       .orderBy(desc(schema.jobLogs.id))
       .limit(limit)
       .all()
-      .reverse();
+      .toReversed();
   }
 
   log(jobId: number, level: string, message: string): void {

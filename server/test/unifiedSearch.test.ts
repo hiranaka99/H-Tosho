@@ -125,7 +125,7 @@ test("groups the same work across providers into one entry with both variants", 
     "hitomi",
     "primary is the first-arriving source"
   );
-  assert.deepEqual(grouped!.variants.map((v) => v.source).sort(), [
+  assert.deepEqual(grouped!.variants.map((v) => v.source).toSorted(), [
     "hitomi",
     "nhentai",
   ]);
@@ -822,6 +822,10 @@ function slowNhentai(): () => void {
   };
 }
 
+// Hitomi's cards are out while nHentai is still searching.
+const status = (p: UnifiedSearchProgress, source: string) =>
+  p.providers.find((x) => x.source === source)?.status;
+
 test("a streamed search reports each provider as it answers, without waiting for the slowest", async () => {
   if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
   hitomiItems = Array.from({ length: 30 }, (_, i) =>
@@ -849,9 +853,6 @@ test("a streamed search reports each provider as it answers, without waiting for
   );
 
   await hitomiArrived;
-  // Hitomi's cards are out while nHentai is still searching.
-  const status = (p: UnifiedSearchProgress, source: string) =>
-    p.providers.find((x) => x.source === source)?.status;
   assert.equal(
     status(progress[0], "hitomi"),
     "searching",

@@ -600,7 +600,7 @@ function inKeyOrder(
   index: StoredIndex,
   identities: Iterable<GalleryIdentity>
 ): GalleryIdentity[] {
-  return [...identities].sort((a, b) => {
+  return [...identities].toSorted((a, b) => {
     const ka = index.rowKeys.get(a) ?? "",
       kb = index.rowKeys.get(b) ?? "";
     return ka < kb ? -1 : ka > kb ? 1 : 0;
@@ -1396,7 +1396,7 @@ function buildChecker(
               : (task?.status ??
                 (owned.has(identityKey(candidate)) ? "Owned" : "In selection")),
             reasons,
-            confirmed: !!confirmed,
+            confirmed,
             ...(better.length ? { betterEdition: true } : {}),
           });
         }
