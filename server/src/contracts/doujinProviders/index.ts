@@ -24,6 +24,7 @@ export type {
   GalleryReferenceOptions,
 } from "./types.js";
 export { galleryKey } from "./reference.js";
+export { DOUJIN_SORTS } from "./types.js";
 
 export const doujinProviderDescriptors = {
   hitomi: hitomiDescriptor,

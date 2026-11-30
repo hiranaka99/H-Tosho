@@ -1,5 +1,10 @@
 import * as React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  skipToken,
+} from "@tanstack/react-query";
 import {
   FileText,
   FolderOpen,
@@ -109,7 +114,7 @@ export function ComicInfoEditor({
   });
   const dirData = useQuery({
     queryKey: ["cbz-browse", dir],
-    queryFn: () => api.cbzBrowse(dir!),
+    queryFn: dir != null ? () => api.cbzBrowse(dir) : skipToken,
     enabled: browseOpen && !!dir,
   });
   // Library roots can hold thousands of folders: past the limit, offer a filter
@@ -135,12 +140,12 @@ export function ComicInfoEditor({
   }, [dirData.data, browseFilter]);
   const doc = useQuery({
     queryKey: ["cbz-comicinfo", file],
-    queryFn: () => api.cbzComicInfo(file!),
+    queryFn: file != null ? () => api.cbzComicInfo(file) : skipToken,
     enabled: !!file,
   });
   const seriesFiles = useQuery({
     queryKey: ["cbz-series-files", seriesId],
-    queryFn: () => api.cbzSeriesFiles(seriesId!),
+    queryFn: seriesId != null ? () => api.cbzSeriesFiles(seriesId) : skipToken,
     enabled: !!seriesId,
   });
   const associatedSeriesId =
@@ -149,7 +154,10 @@ export function ComicInfoEditor({
       : undefined;
   const protection = useQuery({
     queryKey: ["field-policy", associatedSeriesId],
-    queryFn: () => api.fieldPolicy(associatedSeriesId!),
+    queryFn:
+      associatedSeriesId != null
+        ? () => api.fieldPolicy(associatedSeriesId)
+        : skipToken,
     enabled: associatedSeriesId !== undefined,
     retry: false,
   });

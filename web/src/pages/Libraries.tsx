@@ -1,6 +1,11 @@
 import * as React from "react";
 import { Link, useParams, useNavigate, useSearchParams } from "react-router";
-import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import {
+  useQuery,
+  useQueryClient,
+  useMutation,
+  skipToken,
+} from "@tanstack/react-query";
 import {
   Search,
   RefreshCw,
@@ -60,6 +65,7 @@ import {
   type LibrarySort,
   type LibraryStatusFilter,
 } from "../lib/libraryShelf";
+import { DOUJIN_SOURCES } from "../../../server/src/contracts/doujin";
 const SERIES_PAGE_SIZE = 40;
 const EMPTY_SERIES: SeriesRow[] = [];
 const EMPTY_JOBS: Job[] = [];
@@ -271,7 +277,9 @@ function CardActionMenu({
       root.current?.querySelectorAll<HTMLElement>('[role="menuitem"]');
     (focusLast.current ? items?.[items.length - 1] : items?.[0])?.focus();
     const close = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target;
+      if (!(target instanceof Node) || !root.current?.contains(target))
+        setOpen(false);
     };
     document.addEventListener("pointerdown", close);
     const resize = () => setOpen(false);
@@ -305,7 +313,8 @@ function CardActionMenu({
     const items = Array.from(
       event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')
     );
-    const index = items.indexOf(document.activeElement as HTMLElement);
+    const active = document.activeElement;
+    const index = active instanceof HTMLElement ? items.indexOf(active) : -1;
     let next = -1;
     if (event.key === "ArrowDown") next = (index + 1) % items.length;
     if (event.key === "ArrowUp")
@@ -392,30 +401,28 @@ function CardActionMenu({
               <p className="px-3 pb-1 pt-1.5 text-xs font-medium text-muted">
                 More by this artist
               </p>
-              {(Object.keys(ARTIST_SOURCE_ICONS) as DoujinSource[]).map(
-                (source) => (
-                  <button
-                    key={source}
-                    type="button"
-                    role="menuitem"
-                    tabIndex={-1}
-                    onClick={() => searchArtist(source)}
-                    className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
-                  >
-                    <img
-                      src={`/${ARTIST_SOURCE_ICONS[source]}`}
-                      alt=""
-                      width={20}
-                      height={20}
-                      loading="lazy"
-                      decoding="async"
-                      className="h-5 w-5 rounded object-contain"
-                      aria-hidden="true"
-                    />
-                    {sourceDisplayName(source)}
-                  </button>
-                )
-              )}
+              {DOUJIN_SOURCES.map((source) => (
+                <button
+                  key={source}
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  onClick={() => searchArtist(source)}
+                  className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
+                >
+                  <img
+                    src={`/${ARTIST_SOURCE_ICONS[source]}`}
+                    alt=""
+                    width={20}
+                    height={20}
+                    loading="lazy"
+                    decoding="async"
+                    className="h-5 w-5 rounded object-contain"
+                    aria-hidden="true"
+                  />
+                  {sourceDisplayName(source)}
+                </button>
+              ))}
             </>
           ) : null}
           {row.artists?.length ? (
@@ -482,7 +489,9 @@ function LibraryToolsMenu({
   React.useEffect(() => {
     if (!open) return undefined;
     const close = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target;
+      if (!(target instanceof Node) || !root.current?.contains(target))
+        setOpen(false);
     };
     document.addEventListener("pointerdown", close);
     return () => document.removeEventListener("pointerdown", close);
@@ -865,8 +874,9 @@ const gridKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
     ].includes(event.key)
   )
     return;
-  const target = event.target as HTMLElement;
+  const target = event.target;
   if (
+    !(target instanceof HTMLElement) ||
     !target.matches("[data-grid-cell]") ||
     event.altKey ||
     event.ctrlKey ||
@@ -1017,7 +1027,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
   React.useEffect(() => () => window.clearTimeout(flashTimer.current), []);
   const linkedSeries = useQuery({
     queryKey: ["series", linkedSeriesId],
-    queryFn: () => api.series(linkedSeriesId!),
+    queryFn:
+      linkedSeriesId != null ? () => api.series(linkedSeriesId) : skipToken,
     enabled: linkedSeriesId !== null,
   });
   const handledLink = React.useRef("");
@@ -1112,18 +1123,22 @@ export function Libraries({ review = false }: { review?: boolean }) {
 
   const series = useQuery({
     queryKey: ["library-series", review ? "review" : selected],
-    queryFn: () => (review ? api.reviewSeries() : api.librarySeries(selected!)),
+    queryFn: review
+      ? () => api.reviewSeries()
+      : selected != null
+        ? () => api.librarySeries(selected)
+        : skipToken,
     enabled: !needsConnection && (review || selected !== null),
     refetchInterval: hasRelevantActiveJob && !identify ? 15_000 : false,
   });
   const currentMeta = useQuery({
     queryKey: ["series", identify?.id],
-    queryFn: () => api.series(identify!.id),
+    queryFn: identify != null ? () => api.series(identify.id) : skipToken,
     enabled: identify !== null,
   });
   const override = useQuery({
     queryKey: ["library-override", selected],
-    queryFn: () => api.libraryOverride(selected!),
+    queryFn: selected != null ? () => api.libraryOverride(selected) : skipToken,
     enabled: !review && selected !== null,
   });
 

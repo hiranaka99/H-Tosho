@@ -4,6 +4,7 @@ import {
   useMutationState,
   useQuery,
   useQueryClient,
+  skipToken,
 } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
@@ -58,7 +59,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "../components/dialog";
-import { cn, timeAgo, toIsoUtc, jobLabel } from "../lib/utils";
+import { cn, eventElement, jobLabel, timeAgo, toIsoUtc } from "../lib/utils";
 import { isActive } from "../lib/jobStatus";
 import {
   hasWarnings,
@@ -1480,7 +1481,7 @@ const JobListRow = React.memo(function JobListRow({
       )}
       onClick={(event) => {
         if (
-          !(event.target as HTMLElement).closest(
+          !eventElement(event.target)?.closest(
             "button, a, input, select, summary"
           )
         )
@@ -1611,11 +1612,8 @@ const priority = (job: Job) =>
 export function Jobs() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawFilter = searchParams.get("filter");
-  const urlFilter: JobFilter | null = FILTERS.some(
-    (item) => item.id === rawFilter
-  )
-    ? (rawFilter as JobFilter)
-    : null;
+  const urlFilter: JobFilter | null =
+    FILTERS.find((item) => item.id === rawFilter)?.id ?? null;
   const rawId = searchParams.get("job");
   const selectedId =
     rawId &&
@@ -1676,7 +1674,7 @@ export function Jobs() {
   const selectedListJob = jobs.find((job) => job.id === selectedId);
   const detailQuery = useQuery<JobDetails>({
     queryKey: ["job", selectedId],
-    queryFn: () => api.job(selectedId!),
+    queryFn: selectedId != null ? () => api.job(selectedId) : skipToken,
     enabled: selectedId !== null,
     refetchInterval: (query) => {
       const job = query.state.data?.job ?? selectedListJob;
@@ -1839,7 +1837,7 @@ export function Jobs() {
     if (!inspector || selectedId === null || clearTarget !== null)
       return undefined;
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
+      const target = eventElement(event.target);
       if (
         event.key !== "Escape" ||
         event.defaultPrevented ||
@@ -1978,7 +1976,7 @@ export function Jobs() {
   );
   const onListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const current = (event.target as HTMLElement).closest<HTMLElement>(
+    const current = eventElement(event.target)?.closest<HTMLElement>(
       "[data-task-open]"
     );
     if (!current) return;

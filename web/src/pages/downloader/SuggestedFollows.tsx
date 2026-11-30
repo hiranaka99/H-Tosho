@@ -6,6 +6,7 @@ import { toast } from "../../lib/toast";
 import { Button, Spinner } from "../../components/ui";
 import { SourceBadge } from "./GalleryCard";
 import { useWatchAccountReason } from "../../lib/useEhentaiAccount";
+import { errorMessage } from "../../lib/utils";
 
 function evidence(item: SuggestedFollow): string {
   const parts = [
@@ -52,7 +53,7 @@ export function SuggestedFollows() {
       toast({
         tone: "danger",
         title: "Could not update suggestions",
-        description: (error as Error).message,
+        description: errorMessage(error),
       });
     } finally {
       setPending(

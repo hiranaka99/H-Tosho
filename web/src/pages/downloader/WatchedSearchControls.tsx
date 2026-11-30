@@ -16,7 +16,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { api, ApiError, type DoujinSource } from "../../lib/api";
-import { cn, timeAgo } from "../../lib/utils";
+import { cn, eventElement, timeAgo } from "../../lib/utils";
 import { toast } from "../../lib/toast";
 import {
   Button,
@@ -55,6 +55,7 @@ import { DATE_TIME_FMT, TIME_SHORT_FMT } from "./FollowingCheckStatus";
 import { SOURCE_LABELS } from "./state";
 import { WatchableSourceOptions } from "./WatchableSourceOptions";
 import { WATCHABLE_DOUJIN_SOURCES } from "../../../../server/src/contracts/doujinProviders/index";
+import { isDoujinSource } from "../../../../server/src/contracts/doujin";
 
 export {
   FollowingCheckStatus,
@@ -138,7 +139,10 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
           <Select
             aria-label="Watched search source"
             value={source}
-            onChange={(e) => switchWatchSource(e.target.value as DoujinSource)}
+            onChange={(e) => {
+              const chosen = e.target.value;
+              if (isDoujinSource(chosen)) switchWatchSource(chosen);
+            }}
             disabled={adding}
             className="h-11 sm:w-32 sm:shrink-0"
           >
@@ -918,7 +922,7 @@ export function WatchedManagerDrawer({
         }}
         onEscapeKeyDown={(event) => {
           if (
-            (event.target as Element | null)?.closest?.(
+            eventElement(event.target)?.closest(
               '[role="combobox"][aria-expanded="true"], [data-owns-escape]'
             )
           )

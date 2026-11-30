@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, skipToken } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { Link } from "react-router";
 import { MetadataRestoreReview } from "./MetadataRestoreReview";
@@ -85,7 +85,10 @@ export function MetadataHistory({
   });
   const detail = useQuery({
     queryKey: ["metadata-history-detail", seriesId, selected],
-    queryFn: () => api.metadataHistoryDetail(seriesId, selected!),
+    queryFn:
+      selected != null
+        ? () => api.metadataHistoryDetail(seriesId, selected)
+        : skipToken,
     enabled: open && !!selected,
   });
   return (

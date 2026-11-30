@@ -1,10 +1,11 @@
 import {
-  PROTECTABLE_FIELDS,
-  PUBLICATION_STATUS as CANDIDATE_STATUS,
-  mergeTagLists,
-  releaseYear,
   type FieldPolicy,
+  isProtectedField,
+  mergeTagLists,
+  PROTECTABLE_FIELDS,
   type ProtectedField,
+  PUBLICATION_STATUS as CANDIDATE_STATUS,
+  releaseYear,
 } from "../../../server/src/contracts/metadata";
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1969,9 +1970,10 @@ export function IdentifyModal({
                                   apply.isPending ||
                                   !protection.isSuccess
                                 }
-                                onUnlock={() =>
-                                  protect.mutate(row.field as ProtectedField)
-                                }
+                                onUnlock={() => {
+                                  if (isProtectedField(row.field))
+                                    protect.mutate(row.field);
+                                }}
                               />
                             ))}
                           </div>

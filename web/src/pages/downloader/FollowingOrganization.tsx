@@ -15,8 +15,9 @@ import {
 } from "lucide-react";
 import {
   FOLLOWING_INTERVAL_MINUTES,
-  type FollowingInterval,
+  NOTIFICATION_MODES,
   type NotificationMode,
+  storedFollowingInterval,
   type WatchedSearch,
   type WatchedSearchFolder,
 } from "../../../../server/src/contracts/following";
@@ -24,6 +25,7 @@ import { api, ApiError } from "../../lib/api";
 import { Button, Input, Select } from "../../components/ui";
 import { ConfirmDialog } from "../../components/dialog";
 import { cn } from "../../lib/utils";
+import { isOneOf } from "../../../../server/src/contracts/guards";
 
 export const WATCH_DRAG_TYPE = "application/x-h-tosho-watch";
 
@@ -180,7 +182,7 @@ export function WatchEditor({
         displayName: name.trim() || null,
         folderId: folder ? Number(folder) : null,
         intervalMinutes: interval
-          ? (Number(interval) as FollowingInterval)
+          ? storedFollowingInterval(Number(interval))
           : null,
         notificationMode,
       });
@@ -280,9 +282,10 @@ export function WatchEditor({
           aria-label="Notification delivery"
           className="min-h-11 sm:max-w-xs"
           value={notificationMode}
-          onChange={(event) =>
-            setNotificationMode(event.target.value as NotificationMode)
-          }
+          onChange={(event) => {
+            const mode = event.target.value;
+            if (isOneOf(NOTIFICATION_MODES, mode)) setNotificationMode(mode);
+          }}
           disabled={pending}
         >
           <option value="in-app">In-app only</option>

@@ -39,15 +39,17 @@ export interface GalleryReferenceOptions {
  * advertises its own subset in `sorts`; the sort field is sent separately from
  * the query.
  */
-export type DoujinSort =
-  | "default"
-  | "popular"
-  | "popular-week"
-  | "popular-today"
-  | "popular-month"
-  | "popular-year"
-  | "date-published"
-  | "random";
+export const DOUJIN_SORTS = [
+  "default",
+  "popular",
+  "popular-week",
+  "popular-today",
+  "popular-month",
+  "popular-year",
+  "date-published",
+  "random",
+] as const;
+export type DoujinSort = (typeof DOUJIN_SORTS)[number];
 
 /** One entry of a Doujin Provider's sort menu. */
 export interface DoujinSortOption {

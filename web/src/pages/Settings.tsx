@@ -74,6 +74,7 @@ import {
   useSettingsDraft,
   useSettingsNavigation,
 } from "../lib/SettingsDrafts";
+import { isEhentaiSite } from "../../../server/src/contracts/doujin";
 
 type Notif = SettingsType["notifications"];
 const DEFAULT_NOTIFICATION_DRAFT: Notif = {
@@ -2169,7 +2170,7 @@ function DownloaderSettingsCard() {
             onChange={(e) =>
               setDlSettings({
                 ...dlSettings,
-                format: e.target.value as "cbz" | "folder",
+                format: e.target.value === "folder" ? "folder" : "cbz",
               })
             }
           >
@@ -2614,12 +2615,11 @@ function EhentaiAccountCard() {
           id="ehentai-site"
           aria-describedby="ehentai-site-hint"
           value={draft.value.site}
-          onChange={(e) =>
-            setDraft((current) => ({
-              ...current,
-              site: e.target.value as EhentaiSite,
-            }))
-          }
+          onChange={(e) => {
+            const site = e.target.value;
+            if (isEhentaiSite(site))
+              setDraft((current) => ({ ...current, site }));
+          }}
           disabled={draft.pending}
         >
           <option value="e-hentai">E-Hentai (e-hentai.org)</option>
@@ -3110,9 +3110,8 @@ export function Settings() {
   const legacyTab = LEGACY_TABS[requestedTab];
   const tab: SettingsTab =
     legacyTab ??
-    (SETTINGS_TABS.some((item) => item.id === requestedTab)
-      ? (requestedTab as SettingsTab)
-      : "kavita");
+    SETTINGS_TABS.find((item) => item.id === requestedTab)?.id ??
+    "kavita";
   // Tabs mount on first visit and then stay mounted: a section's draft can only
   // be saved by the page save bar while that section is mounted.
   const [visitedTabs, setVisitedTabs] = React.useState<

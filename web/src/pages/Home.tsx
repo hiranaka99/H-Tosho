@@ -33,6 +33,7 @@ import {
 } from "../lib/api";
 import {
   cn,
+  errorMessage,
   PROVIDER_NAMES,
   sourceDisplayName,
   timeAgo,
@@ -470,8 +471,8 @@ const FollowingRow = React.memo(
     prev.onDismiss === next.onDismiss
 );
 
-const notifyError = (title: string) => (error: Error) =>
-  toast({ tone: "danger", title, description: error.message });
+const notifyError = (title: string) => (error: unknown) =>
+  toast({ tone: "danger", title, description: errorMessage(error) });
 
 export function Home() {
   const qc = useQueryClient(),
@@ -662,7 +663,7 @@ export function Home() {
         },
       });
     } catch (error) {
-      notifyError("Could not save your decision")(error as Error);
+      notifyError("Could not save your decision")(error);
     } finally {
       setRejectedIds(
         (current) => new Set([...current].filter((id) => id !== item.seriesId))
@@ -689,7 +690,7 @@ export function Home() {
         },
       });
     } catch (error) {
-      notifyError("Could not dismiss the update")(error as Error);
+      notifyError("Could not dismiss the update")(error);
     } finally {
       setDismissingUpdates(
         (current) => new Set([...current].filter((id) => id !== item.seriesId))
@@ -729,7 +730,7 @@ export function Home() {
         },
       });
     } catch (error) {
-      notifyError("Could not dismiss")(error as Error);
+      notifyError("Could not dismiss")(error);
     } finally {
       setReviewingKeys(
         (current) =>

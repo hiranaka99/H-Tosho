@@ -5,6 +5,7 @@ import {
   useQueries,
   useQuery,
   useQueryClient,
+  skipToken,
 } from "@tanstack/react-query";
 import { Check, ImageOff, Merge, RotateCcw, Search } from "lucide-react";
 import { Link } from "react-router";
@@ -283,7 +284,7 @@ export function MergeIntoSeriesDialog({
     rename && !!seriesName.trim() && seriesName.trim() !== target?.name;
   const targetFiles = useQuery({
     queryKey: ["cbz-series-files", targetId],
-    queryFn: () => api.cbzSeriesFiles(targetId!),
+    queryFn: targetId != null ? () => api.cbzSeriesFiles(targetId) : skipToken,
     enabled: targetId !== null,
     retry: false,
   });
