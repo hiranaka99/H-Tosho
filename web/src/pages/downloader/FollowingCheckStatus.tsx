@@ -7,6 +7,7 @@ import { cn, timeAgo } from "../../lib/utils";
 import { toast } from "../../lib/toast";
 import { Button } from "../../components/ui";
 import type { WatchedSearch } from "../../../../server/src/contracts/following";
+import { readField } from "../../../../server/src/contracts/guards";
 
 export const DATE_TIME_FMT = new Intl.DateTimeFormat(undefined, {
   dateStyle: "short",
@@ -117,8 +118,9 @@ export function FollowingCheckStatus({
   const activeWatches = watches.filter(
     (watch) => watch.pausedAt === null
   ).length;
-  const summary = checkJob?.result as
-    { newGalleries?: number; failed?: number } | undefined;
+  const newGalleries = readField(checkJob?.result, "newGalleries");
+  const summary =
+    typeof newGalleries === "number" ? { newGalleries } : undefined;
   const failedWatches = watches.filter((watch) => watch.lastError).length;
   const warn =
     !checkActive && (checkJob?.status === "failed" || failedWatches > 0);

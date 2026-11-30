@@ -56,16 +56,22 @@ import { toast } from "../lib/toast";
 import {
   DEFAULT_REVIEW_THRESHOLD,
   filterLibraryRows,
+  LIBRARY_SORTS,
+  type LibraryBucket,
   librarySearchTerm,
+  type LibrarySort,
+  type LibraryStatusFilter,
   normalizeSort,
   normalizeStatusFilter,
   prepareLibraryRows,
   rowBucket,
-  type LibraryBucket,
-  type LibrarySort,
-  type LibraryStatusFilter,
 } from "../lib/libraryShelf";
 import { DOUJIN_SOURCES } from "../../../server/src/contracts/doujin";
+import {
+  isOneOf,
+  isRecord,
+  parseJsonRecord,
+} from "../../../server/src/contracts/guards";
 const SERIES_PAGE_SIZE = 40;
 const EMPTY_SERIES: SeriesRow[] = [];
 const EMPTY_JOBS: Job[] = [];
@@ -133,9 +139,8 @@ function flushLibraryState() {
   pendingLibraryState = null;
   if (!update) return;
   try {
-    const current = JSON.parse(
-      sessionStorage.getItem(LIBRARY_STATE_KEY) ?? "{}"
-    ) as LibraryStateCache;
+    const current =
+      parseJsonRecord(sessionStorage.getItem(LIBRARY_STATE_KEY) ?? "{}") ?? {};
     sessionStorage.setItem(
       LIBRARY_STATE_KEY,
       JSON.stringify({ ...current, ...update })
@@ -145,12 +150,33 @@ function flushLibraryState() {
   }
 }
 
+/** The shelf's session state, keeping only fields that still have a usable value. */
+function parseLibraryState(json: string): LibraryStateCache {
+  const stored = parseJsonRecord(json) ?? {};
+  const { query, statusFilter, sortBy, lastLibraryId, pages } = stored;
+  return {
+    ...(typeof query === "string" ? { query } : {}),
+    ...(typeof statusFilter === "string" ? { statusFilter } : {}),
+    ...(isOneOf(LIBRARY_SORTS, sortBy) ? { sortBy } : {}),
+    ...(typeof lastLibraryId === "number" ? { lastLibraryId } : {}),
+    ...(isRecord(pages)
+      ? {
+          pages: Object.fromEntries(
+            Object.entries(pages).filter(
+              (entry): entry is [string, number] => typeof entry[1] === "number"
+            )
+          ),
+        }
+      : {}),
+  };
+}
+
 function readLibraryState(): LibraryStateCache {
   let stored: LibraryStateCache = {};
   try {
-    stored = JSON.parse(
+    stored = parseLibraryState(
       sessionStorage.getItem(LIBRARY_STATE_KEY) ?? "{}"
-    ) as LibraryStateCache;
+    );
   } catch {
     /* fall through with an empty cache */
   }
@@ -683,7 +709,7 @@ const SeriesCard = React.memo(function SeriesCard({
         <div className="flex min-h-6 flex-wrap items-center gap-1">
           {bucket === "review" ? (
             <Badge tone="warning">
-              Needs review · {Math.round(r.matchScore! * 100)}%
+              Needs review · {Math.round((r.matchScore ?? 0) * 100)}%
             </Badge>
           ) : (
             <StatusBadge status={r.status} />
@@ -794,11 +820,12 @@ function useLibraryMotion(state: string, filterKey: string) {
     const positions = new Map<string, { x: number; y: number }>();
     const animations: Animation[] = [];
     // Batch all DOM measurements before starting animations to avoid layout thrashing.
-    const measured = elements.map((element) => ({
-      element,
-      id: element.dataset.libraryMotionId!,
-      bounds: element.getBoundingClientRect(),
-    }));
+    const measured = elements.flatMap((element) => {
+      const id = element.dataset.libraryMotionId;
+      return id
+        ? [{ element, id, bounds: element.getBoundingClientRect() }]
+        : [];
+    });
     measured.forEach(({ element, id, bounds }) => {
       const position = {
         x: bounds.left - origin.left,
@@ -1109,8 +1136,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
         )
           return false;
         if (review) return true;
+        const payloadLibrary = j.payload.libraryId;
         const jobLibrary =
-          (j.payload.libraryId as number | undefined) ?? j.context?.libraryId;
+          typeof payloadLibrary === "number"
+            ? payloadLibrary
+            : j.context?.libraryId;
         return jobLibrary === undefined || jobLibrary === selected;
       }),
     [review, selected]
@@ -1295,7 +1325,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
       libraryJobs: all.filter(
         (job) =>
           job.payload.libraryId === selected ||
-          shelf.ids.has(job.payload.seriesId as number)
+          (typeof job.payload.seriesId === "number" &&
+            shelf.ids.has(job.payload.seriesId))
       ),
       lastJob:
         lastQueuedJobId === null

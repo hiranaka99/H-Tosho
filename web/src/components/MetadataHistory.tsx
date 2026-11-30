@@ -8,6 +8,7 @@ import { LazyDetails } from "./LazyDetails";
 import { api } from "../lib/api";
 import { Button, Spinner } from "./ui";
 import type { RecordedValue } from "../../../server/src/contracts/metadataHistory";
+import { readField } from "../../../server/src/contracts/guards";
 
 const names: Record<string, string> = {
   title: "Title",
@@ -43,9 +44,7 @@ function value(cell: RecordedValue | undefined): string {
           .map((item) => {
             const val =
               typeof item === "object" && item !== null
-                ? ((item as Record<string, unknown>).name ??
-                  (item as Record<string, unknown>).title ??
-                  item)
+                ? (readField(item, "name") ?? readField(item, "title") ?? item)
                 : item;
             return val === null || val === undefined
               ? ""

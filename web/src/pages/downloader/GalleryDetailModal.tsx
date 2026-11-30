@@ -30,6 +30,7 @@ import {
 
 import { SOURCE_LABELS, type DownloadSetup } from "./state";
 import { DownloadDestination, DownloadFailure } from "./DownloadSetup";
+import { readField } from "../../../../server/src/contracts/guards";
 
 const DOWNLOADS_URL = "/downloader?tab=downloads";
 /** Tags shown before "Show all": enough to judge a gallery, few enough to scan. */
@@ -329,12 +330,12 @@ export function GalleryDetailModal({
   const compact = !isPending && !hasPreview;
   const sourceLabel = SOURCE_LABELS[item.source];
   const title = g?.title ?? item.title;
-  const reasons =
-    "reasons" in item && Array.isArray((item as { reasons?: unknown }).reasons)
-      ? (item as { reasons: string[] }).reasons
-          .filter((r) => typeof r === "string" && r.trim())
-          .slice(0, 5)
-      : [];
+  const rawReasons = readField(item, "reasons");
+  const reasons = Array.isArray(rawReasons)
+    ? (rawReasons as unknown[])
+        .filter((r): r is string => typeof r === "string" && !!r.trim())
+        .slice(0, 5)
+    : [];
   const pageCount = g?.pageCount ?? item.pageCount;
   const language = g?.language ?? item.language;
   const uploaded = formatDate(g?.uploadedAt ?? item.uploadedAt);

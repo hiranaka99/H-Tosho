@@ -108,6 +108,13 @@ export function SettingsDraftsProvider({
   );
 }
 
+/** A state update given as a function of the previous value (settings drafts are never functions). */
+function isUpdater<T>(
+  next: React.SetStateAction<T>
+): next is (previous: T) => T {
+  return typeof next === "function";
+}
+
 function useDraftStore() {
   const store = React.useContext(DraftContext);
   if (!store) throw new Error("Settings drafts require SettingsDraftsProvider");
@@ -130,10 +137,11 @@ export function useSettingsDraft<T>({
   save: (value: T) => Promise<T | void>;
 }) {
   const store = useDraftStore();
-  if (!store.entries.has(id)) {
+  let entry = store.entries.get(id);
+  if (!entry) {
     const initialValue = source ?? initial;
     const json = serialize(initialValue);
-    store.entries.set(id, {
+    entry = {
       label,
       value: initialValue,
       baseline: initialValue,
@@ -146,7 +154,8 @@ export function useSettingsDraft<T>({
       saved: false,
       error: "",
       valid: true,
-    });
+    };
+    store.entries.set(id, entry);
   }
   const subscribe = React.useCallback(
     (listener: () => void) => store.subscribeEntry(id, listener),
@@ -157,10 +166,19 @@ export function useSettingsDraft<T>({
     [store, id]
   );
   React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const entry = store.entries.get(id)!;
+  const draft = entry;
+  /**
+   * The draft's value. Each id belongs to one settings section, and only that
+   * section's `useSettingsDraft<T>` writes the entry, so its value is a `T`.
+   */
+  const valueOf = React.useCallback(
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the store is keyed by section id, and each id's entry is written only with that section's T
+    (): T => draft.value as T,
+    [draft]
+  );
   const callbacks = React.useRef({ save, valid });
   callbacks.current = { save, valid };
-  const isValid = valid(entry.value as T);
+  const isValid = valid(valueOf());
   React.useLayoutEffect(() => {
     if (entry.valid !== isValid) {
       entry.valid = isValid;
@@ -189,23 +207,20 @@ export function useSettingsDraft<T>({
   }, [source, entry, id, store]);
   const setValue = React.useCallback(
     (next: React.SetStateAction<T>) => {
-      entry.value =
-        typeof next === "function"
-          ? (next as (previous: T) => T)(entry.value as T)
-          : next;
+      entry.value = isUpdater(next) ? next(valueOf()) : next;
       entry.saved = false;
       entry.error = "";
-      entry.valid = callbacks.current.valid(entry.value as T);
+      entry.valid = callbacks.current.valid(valueOf());
       updateDirty(entry);
       store.notifyEntry(id);
     },
-    [entry, id, store]
+    [entry, id, store, valueOf]
   );
   const saveDraft = React.useCallback(async () => {
     if (!entry.isDirty) return;
-    if (entry.pending || !callbacks.current.valid(entry.value as T))
+    if (entry.pending || !callbacks.current.valid(valueOf()))
       throw new Error(`${entry.label} has invalid or pending changes.`);
-    const submitted = entry.value as T;
+    const submitted = valueOf();
     const submittedJson = serialize(submitted);
     entry.pending = true;
     entry.error = "";
@@ -225,7 +240,7 @@ export function useSettingsDraft<T>({
       entry.pending = false;
       store.notifyEntry(id);
     }
-  }, [entry, id, store]);
+  }, [entry, id, store, valueOf]);
   React.useLayoutEffect(() => {
     entry.save = saveDraft;
     // `save` only matters to the page save bar for changed or saving sections;
@@ -245,7 +260,7 @@ export function useSettingsDraft<T>({
           ? "saved"
           : "clean";
   return {
-    value: entry.value as T,
+    value: valueOf(),
     setValue,
     save: saveDraft,
     submit: () => {

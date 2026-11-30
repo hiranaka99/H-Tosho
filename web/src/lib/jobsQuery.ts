@@ -35,14 +35,15 @@ export function patchJobCaches(
   ids: readonly number[],
   patch: Partial<Job>
 ): () => void {
-  const fields = Object.keys(patch) as (keyof Job)[];
+  const fields = Object.keys(patch);
   const previous = new Map<number, Partial<Job>>();
   const remember = (job: Job) => {
-    if (ids.includes(job.id) && !previous.has(job.id))
-      previous.set(
-        job.id,
-        Object.fromEntries(fields.map((field) => [field, job[field]]))
-      );
+    if (!ids.includes(job.id) || previous.has(job.id)) return;
+    // The patched fields' current values, copied key by key: `patch` names them.
+    const before: Partial<Job> = {};
+    for (const field of fields)
+      Reflect.set(before, field, Reflect.get(job, field));
+    previous.set(job.id, before);
   };
   qc.getQueryData<Job[]>(["jobs"])?.forEach(remember);
   for (const id of ids) {

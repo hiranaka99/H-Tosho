@@ -12,10 +12,10 @@ import { Link } from "react-router";
 import {
   api,
   ApiError,
-  type DuplicateCheck,
   type DoujinSearchResult,
   type DoujinSource,
   type DownloadTask,
+  duplicateCheckOf,
 } from "../lib/api";
 import { chapterErrors, chapterNumber } from "../lib/chapterNumbers";
 import { useDownloadsSelector } from "../lib/DownloadsContext";
@@ -407,9 +407,7 @@ export function MergeIntoSeriesDialog({
           error.message !== "possible-duplicate"
         )
           throw error;
-        const approval = await reviewCheck(
-          error.details as unknown as DuplicateCheck
-        );
+        const approval = await reviewCheck(duplicateCheckOf(error));
         if (approval === null) return null;
         return enqueue(new Set([...approved, ...approval]));
       }

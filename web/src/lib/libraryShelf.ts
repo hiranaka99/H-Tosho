@@ -3,7 +3,8 @@ import type { SeriesRow } from "./api";
 /** Fallback until the server reports its own threshold (`/series/low-confidence`). */
 export const DEFAULT_REVIEW_THRESHOLD = 0.8;
 
-export type LibrarySort = "name" | "date-added" | "confidence";
+export const LIBRARY_SORTS = ["name", "date-added", "confidence"] as const;
+export type LibrarySort = (typeof LIBRARY_SORTS)[number];
 /** Every row falls in exactly one bucket, so counts and filters always agree. */
 export type LibraryBucket =
   "matched" | "review" | "unmatched" | "failed" | "other";
@@ -72,7 +73,7 @@ export function prepareLibraryRows(
   const entries = rows.map((row) => {
     ids.add(row.id);
     const bucket = rowBucket(row, threshold);
-    if (bucket in counts) counts[bucket as keyof typeof counts]++;
+    if (bucket !== "other") counts[bucket]++;
     return {
       row,
       bucket,

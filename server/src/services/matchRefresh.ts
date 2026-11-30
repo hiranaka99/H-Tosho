@@ -32,7 +32,8 @@ type MatchRow = typeof schema.matchUpdates.$inferSelect;
 const fingerprint = (meta: SeriesMetadata) =>
   createHash("sha256").update(matchedMetadataProjection(meta)).digest("hex");
 
-const parseMetadata = parseStoredSeriesMetadata;
+const parseMetadata = (json: string | null | undefined) =>
+  parseStoredSeriesMetadata(json, { requireProvider: true });
 
 interface MatchedRow {
   seriesId: number;

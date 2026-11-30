@@ -76,6 +76,7 @@ const GalleryDetailModal = React.lazy(() =>
 import { useGalleryDownload } from "./downloader/useGalleryDownload";
 import { useRecommendations } from "./downloader/useRecommendations";
 import { useLibraryMatchReports } from "./downloader/useLibraryMatches";
+import { readField } from "../../../server/src/contracts/guards";
 
 type ActivityTone = "success" | "danger" | "muted";
 const activityMeta: Record<
@@ -622,8 +623,7 @@ export function Home() {
     Date.now() - scanFinishedMs > STALE_SCAN_MS;
   const scanFailed = scan?.status === "failed";
   const scanPartial =
-    scan?.status === "completed" &&
-    !!(scan.result as { failed?: number } | null)?.failed;
+    scan?.status === "completed" && !!readField(scan.result, "failed");
   const scanNow = useMutation({
     mutationFn: api.scanMatchable,
     onSuccess: () => {
@@ -1556,7 +1556,7 @@ export function Home() {
                         href={`#${item.jump}`}
                         onClick={(event) => {
                           event.preventDefault();
-                          jumpTo(item.jump!);
+                          if (item.jump) jumpTo(item.jump);
                         }}
                         className={className}
                       >

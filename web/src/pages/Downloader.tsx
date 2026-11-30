@@ -10,6 +10,7 @@ import { useGalleryDownload } from "./downloader/useGalleryDownload";
 import * as React from "react";
 import {
   keepPreviousData,
+  skipToken,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -542,14 +543,17 @@ export function Downloader() {
     refetch: retrySearch,
   } = useQuery({
     queryKey: ["doujin-search", source, searchKey, sort, page],
-    queryFn: () =>
-      api.doujinSearchPage(
-        source,
-        searchKey!,
-        (page - 1) * RESULTS_PAGE_SIZE,
-        RESULTS_PAGE_SIZE,
-        sort
-      ),
+    queryFn:
+      searchKey !== null
+        ? () =>
+            api.doujinSearchPage(
+              source,
+              searchKey,
+              (page - 1) * RESULTS_PAGE_SIZE,
+              RESULTS_PAGE_SIZE,
+              sort
+            )
+        : skipToken,
     enabled: searchNative && searchKey !== null && searchKey.trim().length > 0,
     // Refocusing the window must not re-scrape Hitomi/nHentai, and while a new
     // search loads the grid keeps the previous results instead of blanking.

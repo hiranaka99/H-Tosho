@@ -1,6 +1,7 @@
 import {
   hasFields,
   isOneOf,
+  isRecord,
   isStringArray,
   parseJson,
   readField,
@@ -38,14 +39,18 @@ function volumeCovers(value: unknown): VolumeCover[] | undefined {
 /**
  * Provider metadata stored with a series match. Older rows may hold a numeric
  * provider series id or leave list fields out, so both are normalised; any
- * other field without its documented type is dropped. Text that is not a
- * metadata record gives null.
+ * other field without its documented type is dropped. Text that is not an
+ * object gives null, and so does one without a provider id when
+ * `requireProvider` is set.
  */
 export function parseStoredSeriesMetadata(
-  json: string | null | undefined
+  json: string | null | undefined,
+  { requireProvider = false } = {}
 ): SeriesMetadata | null {
   const value = parseJson(json);
-  if (!hasFields(value, { providerId: "string" })) return null;
+  if (!isRecord(value)) return null;
+  const providerId = readField(value, "providerId");
+  if (requireProvider && typeof providerId !== "string") return null;
   const seriesId = readField(value, "providerSeriesId");
   const title = readField(value, "title");
   const titleOptions = readField(value, "titleOptions");
@@ -54,7 +59,7 @@ export function parseStoredSeriesMetadata(
   const status = readField(value, "status");
   const covers = volumeCovers(value);
   return {
-    providerId: value.providerId,
+    providerId: typeof providerId === "string" ? providerId : "",
     providerSeriesId:
       typeof seriesId === "string" || typeof seriesId === "number"
         ? String(seriesId)

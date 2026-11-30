@@ -75,6 +75,7 @@ import { useNow } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
 import { toast } from "../lib/toast";
 import { optimisticJobMutation, patchJobCaches } from "../lib/jobsQuery";
+import { isRecord } from "../../../server/src/contracts/guards";
 
 type JobFilter = "active" | "failed" | "done" | "all";
 type JobDetails = { job: Job; logs: JobLog[] };
@@ -397,7 +398,7 @@ function jobOutcome(job: Job): string {
     return job.status === "failed"
       ? "Stopped with an error. Check logs for any work performed before the failure."
       : "Finished. No outcome summary was recorded; check the logs.";
-  const result = job.result as Record<string, unknown>;
+  const result: Record<string, unknown> = { ...job.result };
   const parts: string[] = [];
   if (job.type === "restore-metadata") {
     if (Array.isArray(result.restored) && result.restored.length)
@@ -457,10 +458,13 @@ function jobOutcome(job: Job): string {
       if (typeof result[key] === "number")
         parts.push(`${result[key]} ${label}`);
     const archived = result.notificationDeliveryHistory;
-    if (archived && typeof archived === "object" && !Array.isArray(archived)) {
-      const history = archived as Record<string, number>;
+    if (isRecord(archived)) {
+      const count = (key: string) => {
+        const value = archived[key];
+        return typeof value === "number" ? value : 0;
+      };
       parts.push(
-        `Archived notification outcomes: ${history.delivered ?? 0} acknowledged · ${history.pending ?? 0} previously pending · ${(history.failed ?? 0) + (history.unknown ?? 0)} delivery issues`
+        `Archived notification outcomes: ${count("delivered")} acknowledged · ${count("pending")} previously pending · ${count("failed") + count("unknown")} delivery issues`
       );
     }
   } else if (
@@ -546,7 +550,7 @@ function jobSummary(job: Job): string | null {
     Array.isArray(job.result)
   )
     return null;
-  const result = job.result as Record<string, unknown>;
+  const result: Record<string, unknown> = { ...job.result };
   if (job.type === "restore-metadata") {
     const restored = Array.isArray(result.restored)
       ? result.restored.map((field) => fieldLabel(String(field)))
@@ -716,7 +720,7 @@ function StructuredValue({ value }: { value: unknown }) {
   if (typeof value === "object")
     return Object.keys(value).length ? (
       <dl className="space-y-3">
-        {Object.entries(value as Record<string, unknown>).map(([key, item]) => (
+        {Object.entries({ ...value }).map(([key, item]) => (
           <div
             key={key}
             className={cn(
@@ -2189,7 +2193,10 @@ export function Jobs() {
               summaryClassName="px-0"
             >
               <div className="pt-3">
-                <LogConsole jobId={selectedId!} logs={detailQuery.data.logs} />
+                <LogConsole
+                  jobId={detailQuery.data.job.id}
+                  logs={detailQuery.data.logs}
+                />
               </div>
             </Disclosure>
           )}

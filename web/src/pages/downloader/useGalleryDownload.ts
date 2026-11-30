@@ -5,7 +5,7 @@ import {
   api,
   ApiError,
   type DoujinSearchResult,
-  type DuplicateCheck,
+  duplicateCheckOf,
 } from "../../lib/api";
 import { useDownloadActions } from "../../lib/DownloadsContext";
 import { useDuplicateReview } from "../../components/DuplicateReview";
@@ -92,9 +92,7 @@ export function useGalleryDownload() {
             error.message !== "possible-duplicate"
           )
             throw error;
-          const approval = await reviewCheck(
-            error.details as unknown as DuplicateCheck
-          );
+          const approval = await reviewCheck(duplicateCheckOf(error));
           if (approval !== null)
             await startDownload({
               ...input,

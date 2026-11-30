@@ -191,16 +191,16 @@ export function translateSearch(
     const prefix = excluded ? "-" : "";
     if (
       from === "hitomi" &&
-      field &&
-      /^(?:sort|order)by(?:key|direction)?$/.test(namespace!)
+      namespace !== null &&
+      /^(?:sort|order)by(?:key|direction)?$/.test(namespace)
     ) {
       if (excluded) {
         addIssue(`The excluded sort directive ${raw} has no equivalent.`);
         continue;
       }
       const v = value.toLowerCase().replace(/[^0-9a-z]/g, "");
-      if (namespace!.endsWith("key")) orderKey = v;
-      else if (namespace!.endsWith("direction")) direction = v;
+      if (namespace.endsWith("key")) orderKey = v;
+      else if (namespace.endsWith("direction")) direction = v;
       else if (v === "popular" || v === "popularity") ordering = "popular";
       else if (v === "date") ordering = "date";
       else if (v === "datepublished") {

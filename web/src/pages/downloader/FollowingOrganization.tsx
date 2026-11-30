@@ -432,9 +432,10 @@ export function FollowingFolders({
     const next = new Map<number | null, WatchedSearch[]>(
       folders.map((folder) => [folder.id, []])
     );
-    next.set(null, []);
+    const unfiled: WatchedSearch[] = [];
+    next.set(null, unfiled);
     for (const watch of watches)
-      (next.get(watch.folderId) ?? next.get(null)!).push(watch);
+      (next.get(watch.folderId) ?? unfiled).push(watch);
     return next;
   }, [folders, watches]);
   function renderContents(folderId: number | null) {
@@ -685,9 +686,9 @@ export function FollowingFolders({
                   {watchesReady && (
                     <span
                       className="shrink-0 text-xs tabular-nums text-muted"
-                      aria-label={`${groups.get(folder.id)!.length} watches`}
+                      aria-label={`${groups.get(folder.id)?.length ?? 0} watches`}
                     >
-                      {groups.get(folder.id)!.length}
+                      {groups.get(folder.id)?.length ?? 0}
                     </span>
                   )}
                 </div>
@@ -753,9 +754,9 @@ export function FollowingFolders({
             {watchesReady && (
               <span
                 className="text-xs tabular-nums text-muted"
-                aria-label={`${groups.get(null)!.length} watches`}
+                aria-label={`${groups.get(null)?.length ?? 0} watches`}
               >
-                {groups.get(null)!.length}
+                {groups.get(null)?.length ?? 0}
               </span>
             )}
           </div>

@@ -8,7 +8,12 @@ import {
   releaseYear,
 } from "../../../server/src/contracts/metadata";
 import * as React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   Search,
   Sparkles,
@@ -645,13 +650,17 @@ export function IdentifyModal({
     [excluded, protectedKeys]
   );
   const protect = useMutation({
-    mutationFn: (field: ProtectedField) =>
-      api.saveFieldPolicy(seriesId, {
+    mutationFn: (field: ProtectedField) => {
+      const policy = protection.data;
+      if (!policy)
+        return Promise.reject(new Error("Field protection has not loaded yet"));
+      return api.saveFieldPolicy(seriesId, {
         lockedFields: protectedKeys.has(field)
-          ? (protection.data?.lockedFields ?? []).filter((key) => key !== field)
-          : [...(protection.data?.lockedFields ?? []), field],
-        expectedRevision: protection.data!.revision,
-      }),
+          ? policy.lockedFields.filter((key) => key !== field)
+          : [...policy.lockedFields, field],
+        expectedRevision: policy.revision,
+      });
+    },
     onSuccess: (policy: FieldPolicy) =>
       qc.setQueryData(["field-policy", seriesId], policy),
     onError: (error: Error) => {
@@ -971,8 +980,10 @@ export function IdentifyModal({
       selected?.providerId,
       selected?.providerSeriesId,
     ],
-    queryFn: () =>
-      api.providerMetadata(selected!.providerId, selected!.providerSeriesId),
+    queryFn: selected
+      ? () =>
+          api.providerMetadata(selected.providerId, selected.providerSeriesId)
+      : skipToken,
     enabled: !!selected,
   });
   // Covers from an earlier apply, read fresh for each review: a restore can replace them.
@@ -1151,10 +1162,12 @@ export function IdentifyModal({
     [currentMetadata]
   );
   const includedChanges = changedRows.filter(
-    ({ row, kind }) => kind === "change" && !excluded.has(row.field!)
+    ({ row, kind }) =>
+      kind === "change" && !(row.field && excluded.has(row.field))
   ).length;
   const skippedByUser = changedRows.filter(
-    ({ row, kind }) => kind === "change" && excluded.has(row.field!)
+    ({ row, kind }) =>
+      kind === "change" && !!row.field && excluded.has(row.field)
   ).length;
   const coverLocked = protectedKeys.has("cover");
   const coverIncluded = !!diff?.coverCandidate && coverEnabled && !coverLocked;
@@ -1202,6 +1215,9 @@ export function IdentifyModal({
       else next.add(field);
       return next;
     });
+  /** A row's include/exclude toggle; rows without a sync field have none. */
+  const fieldToggle = (field: string | undefined) =>
+    field ? () => toggleField(field) : undefined;
 
   return (
     <>
@@ -1396,15 +1412,15 @@ export function IdentifyModal({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {match.providerSeriesId && (
+                  {matchProviderId && matchProviderSeriesId && (
                     <Button
                       ref={existingReviewButton}
                       size="sm"
                       onClick={() =>
                         reviewCandidate(
                           {
-                            providerId: match.providerId!,
-                            providerSeriesId: match.providerSeriesId!,
+                            providerId: matchProviderId,
+                            providerSeriesId: matchProviderSeriesId,
                             title: current.name,
                             type: "unknown",
                             score: match.matchScore ?? 0,
@@ -1906,11 +1922,7 @@ export function IdentifyModal({
                                   key={row.label}
                                   row={row}
                                   checked={included}
-                                  onToggle={
-                                    row.field
-                                      ? () => toggleField(row.field!)
-                                      : undefined
-                                  }
+                                  onToggle={fieldToggle(row.field)}
                                   proposedControl={
                                     isTitle && hasTitleChoice ? (
                                       <>
