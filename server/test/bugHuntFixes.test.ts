@@ -12,6 +12,10 @@ const { parseCommonQuery } = await import("../src/services/unifiedQuery.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { listCbzImages, readComicInfoAndImageCount, readCoverImage } =
   await import("../src/lib/cbz.js");
+const { resolveSeriesArchives } =
+  await import("../src/services/seriesFiles.js");
+const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
+  await import("../src/services/settings.js");
 
 const parsed = (raw: string) => {
   const { query, error } = parseCommonQuery(raw);
@@ -89,5 +93,44 @@ describe("archives packed on macOS", () => {
     const cover = await readCoverImage(folder);
     assert.ok(cover);
     assert.deepEqual(cover.data, firstPage);
+  });
+});
+
+describe("a series in a library's second folder", () => {
+  const first = path.join(dataDir, "library", "first");
+  const second = path.join(dataDir, "library", "second");
+  const seriesDir = path.join(second, "Shared title");
+  fs.mkdirSync(first, { recursive: true });
+  fs.mkdirSync(seriesDir, { recursive: true });
+  fs.writeFileSync(path.join(seriesDir, "Chapter 1.cbz"), buildZip([]));
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: "" });
+  /** A fresh client each time: library folders are cached per client. */
+  const client = () => ({
+    getLibraries: async () => [
+      {
+        id: 7,
+        name: "Manga",
+        monitor: true,
+        mediaFormat: "manga" as const,
+        path: first,
+        paths: [first, second],
+      },
+    ],
+  });
+  const series = { libraryId: 7, folderPath: seriesDir };
+
+  it("is found where Kavita says it is", async () => {
+    const { dir, files } = await resolveSeriesArchives(client(), series);
+    assert.equal(dir, seriesDir);
+    assert.deepEqual(files, [path.join(seriesDir, "Chapter 1.cbz")]);
+  });
+
+  it("is not confused with a same-named series in the first folder", async () => {
+    const namesake = path.join(first, "Shared title");
+    fs.mkdirSync(namesake);
+    fs.writeFileSync(path.join(namesake, "Other series.cbz"), buildZip([]));
+    const { dir, files } = await resolveSeriesArchives(client(), series);
+    assert.equal(dir, seriesDir);
+    assert.deepEqual(files, [path.join(seriesDir, "Chapter 1.cbz")]);
   });
 });

@@ -2,6 +2,7 @@ import path from "node:path";
 import type { KavitaClient } from "../kavita/client.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { listCbzFilesAsync, resolveSeriesHostDirAsync } from "../lib/cbz.js";
+import { libraryRootFor } from "../kavita/libraryPaths.js";
 import { getDownloaderSettings } from "./settings.js";
 
 /**
@@ -46,7 +47,7 @@ export async function resolveSeriesArchives(
   const library = libraries.find((entry) => entry.id === series.libraryId);
   const dl = getDownloaderSettings();
   const dir = await resolveSeriesHostDirAsync({
-    libraryPath: library?.path,
+    libraryPath: libraryRootFor(library, series.folderPath),
     folderPath: series.folderPath,
     anchors: dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : [],
     mappings: dl.libraryPathMappings,

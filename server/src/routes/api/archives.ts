@@ -12,6 +12,7 @@ import {
   resolveExistingFileAsync,
   resolveSeriesHostDirAsync,
 } from "../../lib/cbz.js";
+import { libraryRootFor } from "../../kavita/libraryPaths.js";
 import { mapLimit } from "../../lib/http.js";
 import { parseComicInfo } from "../../downloader/comicinfo.js";
 
@@ -192,7 +193,7 @@ api.get("/cbz/series/:id", async (c) => {
   const lib = libraries.find((l) => l.id === s.libraryId);
   const dl = getDownloaderSettings();
   const dir = await resolveSeriesHostDirAsync({
-    libraryPath: lib?.path,
+    libraryPath: libraryRootFor(lib, s.folderPath),
     folderPath: s.folderPath,
     anchors: dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : [],
     mappings: dl.libraryPathMappings,
