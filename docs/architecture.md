@@ -286,6 +286,68 @@ behaviour is documented in the [README](../README.md) and the
   suite fails when a declared capability lacks the adapter methods it needs
   (`watch`: `search`; `recommend`: `search`, `filterRecommendations`,
   `resolveTagInfo`). Turning a capability on starts at the descriptor flag.
+- Filter terms and default language: each descriptor module exports how that
+  Doujin Provider writes a filter value (`hitomiFilterTerm`: lowercase with
+  underscores; `nhentaiQuoted`: quoted; `ehentaiExactTag`: quoted with the `$`
+  exact-match suffix), and each descriptor states its `defaultLanguage`, the
+  language a search uses when its query names none (English on all three). The
+  shared query compiler and the adapters read both from there.
+- Uncensored-marked galleries: a descriptor's
+  `uncensoredArtistQuery(artist, language?)` is the native query for one
+  artist's galleries marked uncensored or decensored, in one language
+  (`defaultLanguage` when none is given). A **Better Edition Search** sends it
+  to the adapter's paged search unchanged
+  ([ADR 0001](adr/0001-better-edition-search-queries-by-artist.md)). The query
+  names its language itself, because an adapter's paged search takes no
+  language option. The artist is written with that Doujin Provider's filter
+  term writer. The wording comes from a live probe of the public sites on
+  2026-12-02, without an account:
+
+  |                                | Hitomi                                                       | nHentai                                            | E-Hentai                                                          |
+  | ------------------------------ | ------------------------------------------------------------ | -------------------------------------------------- | ----------------------------------------------------------------- |
+  | A plain keyword reads          | titles and tags                                              | titles and tags                                    | titles and tags                                                   |
+  | Uncensored tag filter          | `tag:uncensored`                                             | `tag:"uncensored"`                                 | `other:"uncensored$"`                                             |
+  | A `decensored` tag             | none                                                         | none                                               | none; the keyword `decensored` also finds `other:uncensored`      |
+  | Either word in one query       | `uncensored or decensored`                                   | not possible                                       | `~uncensored ~decensored`                                         |
+  | Query for artist "Two Words"   | `artist:two_words uncensored or decensored language:english` | `artist:"Two Words" uncensored language:"english"` | `artist:"Two Words$" ~uncensored ~decensored language:"english$"` |
+  | A title-only marking is missed | no                                                           | when the title says only "decensored"              | no                                                                |
+
+  What the probe saw:
+  - Hitomi: the keyword index lists 79,098 galleries under `uncensored` and
+    the `uncensored` tag 78,405, all but 2 of them in the keyword list. The
+    695 others are marked only in the title. `decensored` lists 33,704, all
+    from titles. The site's own `results.js` reads `or` between two terms as
+    "either". Each keyword costs one uncached read of its whole id list (about
+    320 KB and 135 KB) per query, on top of the artist's and the language's
+    lists.
+  - nHentai (English galleries): `uncensored` returns 11,614, `tag:"uncensored"`
+    11,518, `uncensored -tag:"uncensored"` 96 (marked only in the title) and
+    `tag:"uncensored" -uncensored` none, so the keyword alone covers the tag.
+    `decensored -tag:"uncensored"` returns 294: those are the galleries the
+    query misses, about 2.5% of the marked English ones. A second query per
+    artist would find them and is not sent. The search has no "either"
+    operator: `|` is ignored and `OR` is searched as a word. Because the query
+    holds a keyword, the site's search engine answers it, not the exact artist
+    listing, which can't filter by marking.
+  - E-Hentai: result counts are estimates, so the rows were read instead.
+    `uncensored -other:uncensored$` and `decensored -other:uncensored$` return
+    galleries marked only in the title (their metadata holds no censorship
+    tag), and `other:uncensored$ -uncensored` returns none. The first page for
+    `decensored` held 21 galleries without the word in their title, all tagged
+    `other:uncensored`. `~uncensored ~decensored` is accepted, and the full
+    query for one artist returned only that artist's tagged or title-marked
+    English galleries. ExHentai needs an account and was not probed; it is
+    assumed to search like E-Hentai.
+
+  On every Doujin Provider, a spelling the Better Edition check accepts but
+  the query doesn't ask for, such as "un-censored", is missed, and so is a
+  gallery that is uncensored but marked nowhere. These gaps are accepted
+  (ADR 0001). Results marked only in the title are part of the adapters'
+  fixtures (`test/hitomi.test.ts`, `test/nhentai.test.ts`,
+  `test/ehentaiSearch.test.ts`); the contract suite checks the artist term and
+  the language of every descriptor's query, not its wording. When a site's
+  search changes, probe again, change the descriptor and update this record.
+
 - `downloader/hitomi.ts`, `nhentai.ts`, `ehentai.ts` (with `ehentaiClient.ts` and
   `ehentaiGdata.ts`) are the adapters. They take their identity from their
   descriptor and implement native search, metadata and lazy page resolution.
