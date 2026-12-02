@@ -2009,6 +2009,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     size="sm"
                     variant="outline"
                     className="max-lg:min-h-11 pointer-coarse:min-h-11"
+                    title="Searches your metadata providers for every unmatched series and applies each confident match to Kavita automatically, without asking. Series with no confident match stay unmatched for you to identify one by one."
                     onClick={() => queueLibraryJob("match-unmatched")}
                     disabled={selected === null || enqueue.isPending}
                   >
@@ -2019,7 +2020,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     ) : (
                       <Play className="h-3.5 w-3.5 shrink-0" />
                     )}{" "}
-                    Match {shelf.counts.unmatched} unmatched
+                    Auto-match {shelf.counts.unmatched} unmatched
                   </Button>
                 )}
                 {!review && statusFilter !== "all" && filtered.length > 0 && (
