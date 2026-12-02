@@ -69,12 +69,7 @@ export type CensorshipEdition =
 
 /** Source tags that state an edition: nHentai/Hitomi `uncensored`, E-Hentai `other:uncensored` / `other:mosaic censorship`. */
 function tagCensorship(tag: string): "uncensored" | "censored" | null {
-  const name = tag
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/^[a-z]+:/, "")
-    .replace(/_/g, " ")
-    .trim();
+  const name = tagName(tag);
   if (/^(?:un|de)[ -]?censored$/.test(name)) return "uncensored";
   if (
     name === "censored" ||
@@ -83,6 +78,15 @@ function tagCensorship(tag: string): "uncensored" | "censored" | null {
   )
     return "censored";
   return null;
+}
+
+function tagName(tag: string): string {
+  return tag
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/^[a-z]+:/, "")
+    .replace(/_/g, " ")
+    .trim();
 }
 
 /**
@@ -158,13 +162,27 @@ export type LabelledProviderTitle =
   | { kind: "unlabelled"; title: string; reason: EditionLabelSkip };
 
 /**
+ * The Edition Label the series' tags state when its title has none:
+ * "(Decensored)" or "(Uncensored)". Censored or conflicting tags add nothing.
+ */
+function tagEditionLabel(tags: readonly string[]): string | null {
+  if (censorshipEdition([], tags) !== "uncensored") return null;
+  return tags.some((tag) => /^de[ -]?censored$/.test(tagName(tag)))
+    ? "(Decensored)"
+    : "(Uncensored)";
+}
+
+/**
  * A provider title with the series' Edition Label appended: the label says
  * which release the user owns, which a Metadata Provider cannot know. The
- * label is taken verbatim from the current Kavita title.
+ * label is taken verbatim from the current Kavita title; a title without one
+ * gets one from the series' current Kavita tags (from the Doujin Provider,
+ * never the Metadata Provider's proposed tags).
  */
 export function labelProviderTitle(input: {
   currentTitle: string;
   providerTitle: string;
+  tags?: readonly string[];
 }): LabelledProviderTitle {
   const providerTitle = input.providerTitle.trim();
   if (editionLabels(providerTitle).length)
@@ -174,8 +192,12 @@ export function labelProviderTitle(input: {
       reason: "provider-labelled",
     };
   const labels = editionLabels(input.currentTitle);
-  if (!labels.length)
-    return { kind: "unlabelled", title: providerTitle, reason: "no-label" };
+  if (!labels.length) {
+    const label = tagEditionLabel(input.tags ?? []);
+    return label
+      ? { kind: "labelled", title: `${providerTitle} ${label}`, label }
+      : { kind: "unlabelled", title: providerTitle, reason: "no-label" };
+  }
   if (censorshipEdition(labels) === "mixed")
     return {
       kind: "unlabelled",

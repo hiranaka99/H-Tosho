@@ -6,6 +6,8 @@ const cases: Array<{
   name: string;
   currentTitle: string;
   providerTitle: string;
+  /** The series' current Kavita tags (from the Doujin Provider). */
+  tags?: string[];
   expected: ReturnType<typeof labelProviderTitle>;
 }> = [
   {
@@ -128,12 +130,114 @@ const cases: Array<{
     providerTitle: "New Name",
     expected: { kind: "unlabelled", title: "New Name", reason: "no-label" },
   },
+  {
+    name: "adds (Decensored) from a decensored tag when the title has no label",
+    currentTitle: "Old Name [English]",
+    providerTitle: "New Name",
+    tags: ["Big Breasts", "decensored"],
+    expected: {
+      kind: "labelled",
+      title: "New Name (Decensored)",
+      label: "(Decensored)",
+    },
+  },
+  {
+    name: "adds (Uncensored) from an uncensored tag",
+    currentTitle: "Old Name",
+    providerTitle: "New Name",
+    tags: ["Uncensored"],
+    expected: {
+      kind: "labelled",
+      title: "New Name (Uncensored)",
+      label: "(Uncensored)",
+    },
+  },
+  {
+    name: "reads the E-Hentai other: tag forms",
+    currentTitle: "Old Name",
+    providerTitle: "New Name",
+    tags: ["other:uncensored"],
+    expected: {
+      kind: "labelled",
+      title: "New Name (Uncensored)",
+      label: "(Uncensored)",
+    },
+  },
+  {
+    name: "prefers (Decensored) when tags say both decensored and uncensored",
+    currentTitle: "Old Name",
+    providerTitle: "New Name",
+    tags: ["other:uncensored", "other:decensored"],
+    expected: {
+      kind: "labelled",
+      title: "New Name (Decensored)",
+      label: "(Decensored)",
+    },
+  },
+  {
+    name: "adds nothing for censored tags",
+    currentTitle: "Old Name",
+    providerTitle: "New Name",
+    tags: ["censored", "other:mosaic censorship", "bar_censorship"],
+    expected: { kind: "unlabelled", title: "New Name", reason: "no-label" },
+  },
+  {
+    name: "adds nothing when the tags conflict",
+    currentTitle: "Old Name",
+    providerTitle: "New Name",
+    tags: ["decensored", "mosaic censorship"],
+    expected: { kind: "unlabelled", title: "New Name", reason: "no-label" },
+  },
+  {
+    name: "keeps the title's label over a tag-derived one",
+    currentTitle: "Old Name [Censored]",
+    providerTitle: "New Name",
+    tags: ["uncensored"],
+    expected: {
+      kind: "labelled",
+      title: "New Name [Censored]",
+      label: "[Censored]",
+    },
+  },
+  {
+    name: "adds no tag-derived label next to the title's own",
+    currentTitle: "Old Name (decensored)",
+    providerTitle: "New Name",
+    tags: ["decensored"],
+    expected: {
+      kind: "labelled",
+      title: "New Name (decensored)",
+      label: "(decensored)",
+    },
+  },
+  {
+    name: "adds no tag-derived label when the provider title has one",
+    currentTitle: "Old Name",
+    providerTitle: "New Name [Uncensored]",
+    tags: ["decensored"],
+    expected: {
+      kind: "unlabelled",
+      title: "New Name [Uncensored]",
+      reason: "provider-labelled",
+    },
+  },
+  {
+    name: "adds no tag-derived label when the title's labels conflict",
+    currentTitle: "Old Name [Censored] (Decensored)",
+    providerTitle: "New Name",
+    tags: ["decensored"],
+    expected: {
+      kind: "unlabelled",
+      title: "New Name",
+      reason: "conflicting-labels",
+    },
+  },
 ];
 
-for (const { name, currentTitle, providerTitle, expected } of cases) {
+for (const { name, currentTitle, providerTitle, tags, expected } of cases) {
   test(`Edition Label: ${name}`, () => {
     assert.deepEqual(
-      labelProviderTitle({ currentTitle, providerTitle }),
+      labelProviderTitle({ currentTitle, providerTitle, tags }),
       expected
     );
   });

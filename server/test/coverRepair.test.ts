@@ -1,0 +1,336 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, test } from "node:test";
+import { coverImage } from "./fixtures/coverImage.js";
+import { readJson } from "./helpers/json.js";
+
+// DATA_DIR is read when the db module loads, so set it before importing.
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-cover-repair-"));
+process.env.HTOSHO_DATA_DIR = dataDir;
+process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB = "256";
+
+const { initDb } = await import("../src/db/index.js");
+const { buildZip } = await import("../src/downloader/zip.js");
+const { setKavitaConnection, setDownloaderSettings, DEFAULT_DOWNLOADER } =
+  await import("../src/services/settings.js");
+const { coverRepairTiming, repairSeriesCover } =
+  await import("../src/services/coverRepair.js");
+const { KavitaClient } = await import("../src/kavita/client.js");
+const { api } = await import("../src/routes/api.js");
+
+initDb();
+setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
+setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: dataDir });
+Object.assign(coverRepairTiming, { pollMs: 5, timeoutMs: 60 });
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+const regenerated = coverImage(20, 200, 40);
+const firstPage = coverImage(200, 30, 30, 4, 6);
+const secondPage = coverImage(30, 30, 200);
+
+const EMPTY_METADATA = {
+  id: 1,
+  summary: "",
+  genres: [],
+  tags: [],
+  writers: [],
+  coverArtists: [],
+  publishers: [],
+  characters: [],
+  pencillers: [],
+  inkers: [],
+  imprints: [],
+  colorists: [],
+  letterers: [],
+  editors: [],
+  translators: [],
+  teams: [],
+  locations: [],
+  ageRating: 0,
+  releaseYear: 0,
+  language: "",
+  maxCount: 0,
+  totalCount: 0,
+  publicationStatus: 0,
+  webLinks: "",
+};
+
+let nextSeriesId = 300;
+
+/** A real series folder of CBZ chapters under the shared download directory. */
+function seriesFolder(name: string): string {
+  const dir = path.join(dataDir, name);
+  fs.mkdirSync(dir);
+  fs.writeFileSync(
+    path.join(dir, "Chapter 1.cbz"),
+    buildZip([
+      { name: "001.png", data: firstPage },
+      { name: "002.png", data: secondPage },
+    ])
+  );
+  fs.writeFileSync(
+    path.join(dir, "Chapter 2.cbz"),
+    buildZip([{ name: "001.png", data: secondPage }])
+  );
+  return dir;
+}
+
+interface FakeKavita {
+  seriesId: number;
+  requests: { method: string; url: string; body: unknown }[];
+  cover: { token: string | null; image: Buffer | null; locked: boolean };
+}
+
+/**
+ * Kavita for one coverless series. `regenerates` is what Kavita's forced
+ * metadata refresh produces: a generated cover, or still nothing.
+ */
+function fakeKavita(options: {
+  folderPath: string;
+  regenerates: boolean;
+  cover?: FakeKavita["cover"];
+}): FakeKavita {
+  const seriesId = nextSeriesId++;
+  const kavita: FakeKavita = {
+    seriesId,
+    requests: [],
+    cover: options.cover ?? { token: null, image: null, locked: false },
+  };
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const body: unknown =
+      typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    kavita.requests.push({ method, url, body });
+    if (url.includes("/api/Server/server-info-slim"))
+      return Response.json({ kavitaVersion: "0.9.1", installId: "install" });
+    if (url.endsWith(`/api/Series/${seriesId}`))
+      return Response.json({
+        id: seriesId,
+        libraryId: 7,
+        name: "Coverless",
+        sortName: "Coverless",
+        folderPath: options.folderPath,
+        coverImage: kavita.cover.token,
+        coverImageLocked: kavita.cover.locked,
+      });
+    if (url.includes("/api/Series/metadata?"))
+      return Response.json({ ...EMPTY_METADATA, seriesId });
+    if (url.includes("/api/Library/libraries"))
+      return Response.json([
+        { id: 7, name: "Doujins", type: 0, folders: [dataDir] },
+      ]);
+    if (url.includes("/api/Image/series-cover"))
+      // Kavita refuses to serve a cover it does not have.
+      return kavita.cover.image
+        ? new Response(kavita.cover.image, {
+            headers: { "content-type": "image/png" },
+          })
+        : Response.json("no-cover-image", { status: 400 });
+    if (url.endsWith("/api/Series/refresh-metadata") && method === "POST") {
+      if (options.regenerates)
+        kavita.cover = {
+          token: `v${seriesId}.png`,
+          image: regenerated,
+          locked: false,
+        };
+      return new Response(null, { status: 200 });
+    }
+    if (url.endsWith("/api/Upload/series") && method === "POST") {
+      const upload = body as { url: string; lockCover: boolean };
+      kavita.cover = {
+        token: `upload${seriesId}.png`,
+        image: Buffer.from(upload.url, "base64"),
+        locked: upload.lockCover,
+      };
+      return Response.json("");
+    }
+    throw new Error(`Unexpected Kavita request: ${method} ${url}`);
+  }) as typeof fetch;
+  return kavita;
+}
+
+const repair = (seriesId: number) =>
+  api.request(`/series/${seriesId}/cover-repair`, { method: "POST" });
+
+async function history(seriesId: number) {
+  const list: { items: { id: string; origin: string }[] } = await readJson(
+    await api.request(`/series/${seriesId}/metadata-history`)
+  );
+  return list.items;
+}
+
+async function historyCovers(seriesId: number, operationId: string) {
+  const detail: {
+    covers: {
+      series: {
+        before: { state: string };
+        after: { state: string; assetId: string | null };
+      };
+    };
+  } = await readJson(
+    await api.request(`/series/${seriesId}/metadata-history/${operationId}`)
+  );
+  return detail.covers.series;
+}
+
+const posts = (kavita: FakeKavita) =>
+  kavita.requests
+    .filter((request) => request.method === "POST")
+    .map((request) => new URL(request.url).pathname);
+
+test("a coverless series gets the cover Kavita regenerates on a forced refresh", async () => {
+  const kavita = fakeKavita({
+    folderPath: seriesFolder("Regenerated"),
+    regenerates: true,
+  });
+
+  const res = await repair(kavita.seriesId);
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(await readJson(res), {
+    status: "repaired",
+    path: "kavita-refresh",
+  });
+  assert.deepEqual(posts(kavita), ["/api/Series/refresh-metadata"]);
+  const refresh = kavita.requests.find((request) =>
+    request.url.endsWith("/api/Series/refresh-metadata")
+  );
+  assert.deepEqual(refresh?.body, {
+    libraryId: 7,
+    seriesId: kavita.seriesId,
+    forceUpdate: true,
+    forceColorscape: false,
+  });
+  const [entry] = await history(kavita.seriesId);
+  assert.equal(entry.origin, "cover-regenerated");
+  const covers = await historyCovers(kavita.seriesId, entry.id);
+  assert.equal(covers.before.state, "absent");
+  assert.equal(covers.after.state, "captured");
+});
+
+test("when the refresh leaves no cover, the first page of the first archive is uploaded unlocked", async () => {
+  const kavita = fakeKavita({
+    folderPath: seriesFolder("First page"),
+    regenerates: false,
+  });
+
+  const res = await repair(kavita.seriesId);
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(await readJson(res), {
+    status: "repaired",
+    path: "first-page",
+  });
+  assert.deepEqual(posts(kavita), [
+    "/api/Series/refresh-metadata",
+    "/api/Upload/series",
+  ]);
+  const upload = kavita.requests.find((request) =>
+    request.url.endsWith("/api/Upload/series")
+  );
+  assert.deepEqual(upload?.body, {
+    id: kavita.seriesId,
+    url: firstPage.toString("base64"),
+    lockCover: false,
+  });
+  const [entry] = await history(kavita.seriesId);
+  assert.equal(entry.origin, "cover-first-page");
+  const covers = await historyCovers(kavita.seriesId, entry.id);
+  assert.equal(covers.before.state, "absent");
+  assert.equal(covers.after.state, "captured");
+  assert.equal(
+    covers.after.assetId,
+    createHash("sha256").update(firstPage).digest("hex")
+  );
+  const served = await api.request(`/kavita/series/${kavita.seriesId}/cover`);
+  assert.equal(served.status, 200);
+  assert.deepEqual(Buffer.from(await served.arrayBuffer()), firstPage);
+});
+
+test("unreachable files and no regenerated cover fail with mount advice and change nothing", async () => {
+  const kavita = fakeKavita({
+    folderPath: "/kavita/Doujins/Not mounted here",
+    regenerates: false,
+  });
+
+  const res = await repair(kavita.seriesId);
+
+  assert.equal(res.status, 422);
+  const { error } = await readJson(res);
+  assert.match(error, /Kavita folder: \/kavita\/Doujins\/Not mounted here/);
+  assert.match(error, /H-Tosho download directory: /);
+  assert.match(error, /Mount the series' library folder into H-Tosho/);
+  assert.deepEqual(posts(kavita), ["/api/Series/refresh-metadata"]);
+  assert.deepEqual(kavita.cover, { token: null, image: null, locked: false });
+  assert.deepEqual(await history(kavita.seriesId), []);
+});
+
+test("a series that already has a cover is left alone", async () => {
+  const kavita = fakeKavita({
+    folderPath: seriesFolder("Has cover"),
+    regenerates: true,
+    cover: { token: "existing.png", image: secondPage, locked: true },
+  });
+
+  const res = await repair(kavita.seriesId);
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(await readJson(res), { status: "present" });
+  assert.deepEqual(posts(kavita), []);
+  assert.deepEqual(await history(kavita.seriesId), []);
+});
+
+async function protectCover(seriesId: number): Promise<void> {
+  const res = await api.request(`/series/${seriesId}/field-locks`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ lockedFields: ["cover"], expectedRevision: 0 }),
+  });
+  assert.equal(res.status, 200);
+}
+
+test("Use first page repairs a protected cover: the click is the approval", async () => {
+  const kavita = fakeKavita({
+    folderPath: seriesFolder("Protected manual"),
+    regenerates: false,
+  });
+  await protectCover(kavita.seriesId);
+
+  const res = await repair(kavita.seriesId);
+
+  assert.deepEqual(await readJson(res), {
+    status: "repaired",
+    path: "first-page",
+  });
+  assert.deepEqual(kavita.cover, {
+    token: `upload${kavita.seriesId}.png`,
+    image: firstPage,
+    locked: false,
+  });
+});
+
+test("automatic repair skips a protected cover and records nothing", async () => {
+  const kavita = fakeKavita({
+    folderPath: seriesFolder("Protected automatic"),
+    regenerates: true,
+  });
+  await protectCover(kavita.seriesId);
+
+  const outcome = await repairSeriesCover(
+    new KavitaClient("https://kavita.example", "secret"),
+    kavita.seriesId,
+    { respectFieldPolicy: true }
+  );
+
+  assert.deepEqual(outcome, { status: "protected" });
+  assert.deepEqual(posts(kavita), []);
+  assert.deepEqual(await history(kavita.seriesId), []);
+});

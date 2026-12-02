@@ -36,8 +36,15 @@ import { jobQueue, type JobPayload } from "../../jobs/queue.js";
 import { autoMatch, fetchProviderMetadata } from "../../match/autoMatcher.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
 import { appliedSeriesCovers } from "../../services/appliedCover.js";
+import {
+  CoverRepairError,
+  repairSeriesCover,
+} from "../../services/coverRepair.js";
 import { mapLimit } from "../../lib/http.js";
-import { seriesTitleChoices } from "../../services/titleChoices.js";
+import {
+  currentSeriesTags,
+  seriesTitleChoices,
+} from "../../services/titleChoices.js";
 import { plainTitleChosen } from "../../services/titlePreferences.js";
 import type { SeriesMetadata } from "../../providers/types.js";
 
@@ -523,6 +530,26 @@ api.delete("/series/:id/match", async (c) => {
   }
 });
 
+/**
+ * "Use first page": restore a missing series cover, first through Kavita's
+ * forced refresh, then from the first page of the series' files. The click is
+ * the explicit approval a protected cover needs.
+ */
+api.post("/series/:id/cover-repair", async (c) => {
+  const client = connectedClient();
+  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const seriesId = intParam(c.req.param("id"));
+  if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
+  try {
+    return c.json(
+      await repairSeriesCover(client, seriesId, { respectFieldPolicy: false })
+    );
+  } catch (e) {
+    if (e instanceof CoverRepairError) return c.json({ error: e.message }, 422);
+    return c.json({ error: errMsg(e) }, 502);
+  }
+});
+
 /** Recent sync/match history for one series (newest first, capped at 100). */
 api.get("/series/:id/history", (c) => {
   const seriesId = intParam(c.req.param("id"));
@@ -559,8 +586,9 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
   if (!provider) return c.json({ error: "Unknown provider" }, 404);
   try {
     const { credentials } = getCredentialMap();
-    const [series, meta] = await Promise.all([
+    const [series, currentTags, meta] = await Promise.all([
       client.getSeriesById(seriesId),
+      currentSeriesTags(client, seriesId),
       fetchProviderMetadata(
         provider.id,
         c.req.param("providerSeriesId"),
@@ -571,6 +599,7 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
       ...previewableMetadata(meta),
       titleChoices: seriesTitleChoices({
         currentTitle: series.name,
+        currentTags,
         meta,
         plainTitleChosen: plainTitleChosen(seriesId),
       }),
