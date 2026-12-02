@@ -372,9 +372,18 @@ const LANGUAGE_ALIASES: Record<string, string> = {
 };
 const IGNORED_LANGUAGES = new Set(["unknown", "und", "none"]);
 
-function languageKey(value?: string | null): string {
+/**
+ * A language as the checks compare it: its lowercase English name for the
+ * codes and names known here, and "" when the value names no language.
+ */
+export function languageKey(value?: string | null): string {
   const key = normalize(value ?? "");
   return IGNORED_LANGUAGES.has(key) ? "" : (LANGUAGE_ALIASES[key] ?? key);
+}
+
+/** An artist name as the checks compare it; "" when it holds no letter or digit. */
+export function artistKey(artist: string): string {
+  return normalize(artist);
 }
 
 /** Conservative metadata evidence, never a claim of byte-identical content. */
@@ -1183,6 +1192,32 @@ function ownedCopiesOf(matches: DuplicateMatch[]): OwnedCopyRef[] {
 export async function lookupLibraryMatches(items: GalleryIdentity[]) {
   await scanLibrary();
   return findDuplicateReports(items, [], true);
+}
+
+/** The library's archives as the duplicate-library scan last read them. */
+export interface LibraryArchives {
+  /** Archives with comparable metadata: the library's Owned Copies, each with its `path`. */
+  copies: GalleryIdentity[];
+  /** Paths of archives left out of every check for lack of title or artist metadata. */
+  missingMetadata: string[];
+}
+
+/**
+ * Run the duplicate-library scan (within its cache window) and report what it
+ * holds. Read-only: nothing is invalidated, and the identities are the stored
+ * ones, not copies.
+ */
+export async function scanLibraryArchives(): Promise<LibraryArchives> {
+  await scanLibrary();
+  const copies: GalleryIdentity[] = [];
+  for (const { identity } of getStoredIndex().entries.values())
+    if (
+      identity.source === "library" &&
+      identity.path &&
+      availableFiles.has(identity.path)
+    )
+      copies.push(identity);
+  return { copies, missingMetadata: [...untaggedStamps.keys()] };
 }
 
 /* ---------------------------------------------------------------------------
