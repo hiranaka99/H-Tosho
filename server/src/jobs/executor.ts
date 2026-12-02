@@ -57,7 +57,10 @@ import {
 } from "../services/sync.js";
 import { describeKeptProtected } from "../contracts/metadata.js";
 import { checkWatchedSearches } from "../services/watchedSearches.js";
-import { runBetterEditionSearch } from "../services/betterEditionSearch.js";
+import {
+  runBetterEditionSearch,
+  seriesScope,
+} from "../services/betterEditionSearch.js";
 import { scanMatchSuggestions } from "../services/matchSuggestions.js";
 import { refreshMatchedSeries } from "../services/matchRefresh.js";
 import { runDownloadedMatchDiscovery } from "../services/downloadDiscovery.js";
@@ -724,7 +727,7 @@ async function runBetterEditionSearchJob(
   signal?: AbortSignal
 ): Promise<JobResult> {
   const summary = await runBetterEditionSearch({
-    scope: { seriesId: job.payload.seriesId },
+    scope: seriesScope(job.payload.seriesId),
     log,
     checkCancelled: () => throwIfJobCancelled(job.id),
     signal,

@@ -49,9 +49,20 @@ import {
 } from "./seriesFiles.js";
 import { getKavitaConnection } from "./settings.js";
 
-/** The Owned Copies a Better Edition Search starts from: one series' archives. */
+/** Whether an archive path belongs to the Owned Copies being searched for. */
+type InScope = (archivePath: string) => boolean;
+
+/**
+ * The Owned Copies a Better Edition Search starts from. `seriesScope()` is the
+ * one scope today; a search over libraries supplies another.
+ */
 export interface BetterEditionSearchScope {
-  seriesId: number;
+  /**
+   * Find the scope's archives when the search starts, and make sure the
+   * duplicate-library scan covers their folders. Throws a plain reason when
+   * they cannot be found.
+   */
+  resolve(): Promise<InScope>;
 }
 
 export interface BetterEditionSearchOptions {
@@ -91,9 +102,6 @@ const LANES: readonly DoujinSource[] = ["hitomi", "nhentai"];
 const table = schema.betterEditionFinds;
 const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
 
-/** Whether an archive path belongs to the Owned Copies being searched for. */
-type InScope = (archivePath: string) => boolean;
-
 /** Archive paths compare case-insensitively on Windows, exactly elsewhere. */
 function pathKey(file: string): string {
   const resolved = path.resolve(file);
@@ -101,10 +109,14 @@ function pathKey(file: string): string {
 }
 
 /**
- * Resolve a scope to its archives. Also tells the duplicate-library scan about
- * Kavita's library folders, so the scan that follows covers them.
+ * One series' archives. Also tells the duplicate-library scan about Kavita's
+ * library folders, so the scan that follows covers them.
  */
-async function resolveScope(scope: BetterEditionSearchScope): Promise<InScope> {
+export function seriesScope(seriesId: number): BetterEditionSearchScope {
+  return { resolve: () => resolveSeries(seriesId) };
+}
+
+async function resolveSeries(seriesId: number): Promise<InScope> {
   const conn = getKavitaConnection();
   if (!conn.baseUrl || !conn.apiKey)
     throw new Error("Kavita is not configured");
@@ -113,7 +125,7 @@ async function resolveScope(scope: BetterEditionSearchScope): Promise<InScope> {
   let libraries: KavitaLibrary[];
   try {
     [series, libraries] = await Promise.all([
-      client.getSeriesById(scope.seriesId),
+      client.getSeriesById(seriesId),
       client.getLibraries(),
     ]);
   } catch (error) {
@@ -361,7 +373,7 @@ async function runLane(
 export async function runBetterEditionSearch(
   options: BetterEditionSearchOptions
 ): Promise<BetterEditionSearchSummary> {
-  const inScope = await resolveScope(options.scope);
+  const inScope = await options.scope.resolve();
   const { eligible, missingMetadata } = await ownedCopiesIn(inScope);
   options.log(
     "info",

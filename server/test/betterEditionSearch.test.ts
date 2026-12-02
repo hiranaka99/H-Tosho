@@ -11,7 +11,7 @@ const dataDir = fs.mkdtempSync(
 );
 process.env.HTOSHO_DATA_DIR = dataDir;
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
-const { listBetterEditionFinds, runBetterEditionSearch } =
+const { listBetterEditionFinds, runBetterEditionSearch, seriesScope } =
   await import("../src/services/betterEditionSearch.js");
 const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
@@ -110,7 +110,7 @@ function gallery(
 }
 
 const run = () =>
-  runBetterEditionSearch({ scope: { seriesId: SERIES_ID }, log: () => {} });
+  runBetterEditionSearch({ scope: seriesScope(SERIES_ID), log: () => {} });
 
 /** Start the Task the way the web does, through the Task route. */
 const startTask = (
