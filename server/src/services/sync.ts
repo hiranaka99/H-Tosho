@@ -37,7 +37,11 @@ import { invalidateSeriesArtists } from "./seriesArtists.js";
 import { getCredentialMap } from "./settings.js";
 import { JobCancelled } from "../jobs/queue.js";
 import { readField } from "../contracts/guards.js";
-import { resolveAppliedTitle, seriesTitleChoices } from "./titleChoices.js";
+import {
+  currentSeriesTags,
+  resolveAppliedTitle,
+  seriesTitleChoices,
+} from "./titleChoices.js";
 
 /** Fields H-Tosho can push to a Kavita series. */
 export interface ApplyResult {
@@ -506,7 +510,11 @@ export async function applyResolvedSeriesMatch(
   const appliedMeta: SeriesMetadata = {
     ...meta,
     title: resolveAppliedTitle(
-      seriesTitleChoices({ currentTitle: series.name, meta }),
+      seriesTitleChoices({
+        currentTitle: series.name,
+        currentTags: await currentSeriesTags(client, opts.seriesId),
+        meta,
+      }),
       opts.selectedTitle
     ),
   };
