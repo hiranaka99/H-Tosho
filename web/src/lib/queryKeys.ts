@@ -34,6 +34,9 @@ export const queryKeys = {
   /** Galleries found by watched searches, in one of its views. */
   watchedGalleryFeed: (...scope: unknown[]) =>
     ["watched-gallery-feed", ...scope] as const,
+  /** What a Better Edition Search stored: its finds, in any view, and their count. */
+  betterEditions: (...scope: unknown[]) =>
+    ["better-editions", ...scope] as const,
 };
 
 /** `[root]` without a scope (the prefix of every scope), else `[root, scope]`. */

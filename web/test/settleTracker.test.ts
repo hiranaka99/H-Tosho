@@ -48,6 +48,7 @@ const WATCHED: QueryKey[] = [
   queryKeys.series(7),
   queryKeys.watchedGalleryFeed("home"),
   queryKeys.watchedSearches(),
+  queryKeys.betterEditions("waiting"),
 ];
 
 interface Harness {
@@ -148,6 +149,7 @@ test("read-only Tasks refresh only what they write", async () => {
       "check-watched-searches",
       ['["watched-gallery-feed","home"]', '["watched-searches"]'],
     ],
+    ["find-better-editions", ['["better-editions","waiting"]']],
   ];
   for (const [type, expected] of cases) {
     const { poll, stale } = await harness([task(5, type, "running")]);
