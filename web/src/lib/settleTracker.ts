@@ -206,6 +206,8 @@ const DOWNLOAD_COMPLETED: readonly QueryKey[] = [
   queryKeys.homeMatches(),
   // Publishing queues a Task that imports the download into Kavita.
   queryKeys.jobs(),
+  // A find leaves the Better editions list once its gallery is downloaded.
+  queryKeys.betterEditions(),
 ];
 
 /**

@@ -1,0 +1,515 @@
+/**
+ * The Better editions routes: listing the stored finds a Better Edition Search
+ * left behind, and starting a search for one series. Also the daily
+ * maintenance of those finds, observed through the list.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, afterEach, beforeEach, test } from "node:test";
+import { eq } from "drizzle-orm";
+import type { DoujinSource } from "../src/contracts/doujin.js";
+import type { DoujinSearchResult } from "../src/downloader/types.js";
+import { readJson } from "./helpers/json.js";
+
+const dataDir = fs.mkdtempSync(
+  path.join(os.tmpdir(), "htosho-better-edition-routes-")
+);
+process.env.HTOSHO_DATA_DIR = dataDir;
+const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
+const {
+  listBetterEditionFinds,
+  pruneBetterEditionFinds,
+  runBetterEditionSearch,
+  seriesScope,
+} = await import("../src/services/betterEditionSearch.js");
+const { invalidateDuplicateLibrary } =
+  await import("../src/services/galleryDuplicates.js");
+const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
+  await import("../src/services/settings.js");
+const { doujinProviders } = await import("../src/downloader/providers.js");
+const { buildZip } = await import("../src/downloader/zip.js");
+const { api } = await import("../src/routes/api.js");
+initDb();
+
+const SERIES_ID = 42;
+const HITOMI_COVER =
+  "https://a1.gold-usergeneratedcontent.net/webpbigtn/1/23/abc.webp";
+const NHENTAI_COVER = "https://t3.nhentai.net/galleries/987654/cover.jpg";
+/** The public form of a proxied cover, written out independently. */
+const proxied = (url: string) =>
+  `/media?u=${Buffer.from(url, "utf8").toString("base64url")}`;
+
+const originalProviders = { ...doujinProviders };
+const originalFetch = globalThis.fetch;
+let seriesDir = "";
+/** What each stand-in Doujin Provider answers every query with. */
+let answers: Partial<Record<DoujinSource, DoujinSearchResult[]>>;
+
+/** A real archive of the searched series, with ComicInfo metadata. */
+function archive(name: string, title: string, artist = "Sample Artist") {
+  const file = path.join(seriesDir, name);
+  fs.writeFileSync(
+    file,
+    buildZip([
+      {
+        name: "ComicInfo.xml",
+        data: Buffer.from(
+          `<ComicInfo><Title>${title}</Title><Artist>${artist}</Artist><LanguageISO>en</LanguageISO></ComicInfo>`
+        ),
+      },
+      ...Array.from({ length: 20 }, (_, index) => ({
+        name: `${String(index + 1).padStart(3, "0")}.jpg`,
+        data: Buffer.from("image"),
+      })),
+    ])
+  );
+  return file;
+}
+
+/** A search result as a Doujin Provider's paged search returns it. */
+function gallery(
+  source: DoujinSource,
+  galleryId: string,
+  title: string,
+  patch: Partial<DoujinSearchResult> = {}
+): DoujinSearchResult {
+  return {
+    source,
+    galleryId,
+    title,
+    artists: ["Sample Artist"],
+    language: "english",
+    pageCount: 20,
+    tags: [],
+    coverUrl: `https://covers.example/${source}/${galleryId}.jpg`,
+    url: `https://${source}.example/g/${galleryId}`,
+    ...patch,
+  };
+}
+
+/** Run a Better Edition Search for the series, as its Task would. */
+const search = () =>
+  runBetterEditionSearch({ scope: seriesScope(SERIES_ID), log: () => {} });
+
+const list = (query = "") => api.request(`/doujin/better-editions${query}`);
+
+interface ListedFind {
+  source: string;
+  galleryId: string;
+  coverUrl: string | null;
+  foundAt: string;
+  ownedCopies: { source: string; galleryId: string; path?: string }[];
+}
+/** A page of the list, as the route replied. */
+async function listed(
+  query = ""
+): Promise<{ items: ListedFind[]; total: number }> {
+  const response = await list(query);
+  assert.equal(response.status, 200, query);
+  return readJson(response);
+}
+const inOrder = (values: string[]) =>
+  values.toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+/** The gallery IDs of a page of the list, in a fixed order. */
+const listedIds = async (query = "") =>
+  inOrder((await listed(query)).items.map((item) => item.galleryId));
+/** The archives of the Owned Copies a listed find improves on, in a fixed order. */
+const copiesOf = async (galleryId: string) =>
+  inOrder(
+    (await listed()).items
+      .find((item) => item.galleryId === galleryId)
+      ?.ownedCopies.map((copy) => copy.path ?? "") ?? []
+  );
+
+/** The Owned Copies a listed find improves on, as `<source>:<galleryId>`. */
+const copyKeys = (find: ListedFind) =>
+  find.ownedCopies.map((owned) => `${owned.source}:${owned.galleryId}`);
+
+const start = (body: unknown = { seriesId: SERIES_ID }) =>
+  api.request("/doujin/better-editions/search", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+const searchStatus = async () =>
+  readJson(await api.request("/doujin/better-editions/search"));
+
+beforeEach(() => {
+  for (const table of [
+    schema.downloadQueue,
+    schema.ownedGalleries,
+    schema.galleryTags,
+    schema.keyValueStore,
+    schema.betterEditionFinds,
+    schema.jobs,
+    schema.jobLogs,
+  ])
+    getDb().delete(table).run();
+  // Reopening drops in-memory duplicate state, as a restart would.
+  closeDb();
+  const libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));
+  seriesDir = path.join(libraryRoot, "Sample Series");
+  fs.mkdirSync(seriesDir);
+  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: fs.mkdtempSync(path.join(dataDir, "downloads-")),
+  });
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/api/Library/libraries"))
+      return Response.json([
+        { id: 1, name: "Doujinshi", type: 0, folders: [libraryRoot] },
+      ]);
+    if (url.endsWith(`/api/Series/${SERIES_ID}`))
+      return Response.json({
+        id: SERIES_ID,
+        libraryId: 1,
+        name: "Sample Series",
+        folderPath: seriesDir,
+      });
+    throw new Error(`Unexpected network request: ${url}`);
+  };
+  answers = {};
+  for (const source of ["hitomi", "nhentai", "ehentai"] as const)
+    doujinProviders[source] = {
+      ...originalProviders[source],
+      async getGallery() {
+        throw new Error("A Better Edition Search fetches no gallery page");
+      },
+      async search() {
+        throw new Error("A Better Edition Search uses the paged search");
+      },
+      async searchPage(_query, offset, limit) {
+        const all = answers[source] ?? [];
+        return { items: all.slice(offset, offset + limit), total: all.length };
+      },
+    };
+  invalidateDuplicateLibrary();
+});
+afterEach(() => {
+  Object.assign(doujinProviders, originalProviders);
+  globalThis.fetch = originalFetch;
+});
+after(() => {
+  closeDb();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test("the list returns each find with the Owned Copy it improves on and a public cover, while stored finds keep the raw one", async () => {
+  const lantern = archive("lantern.cbz", "The Lantern Keeper");
+  const harbour = archive("harbour.cbz", "Harbour Lights");
+  answers.hitomi = [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]", {
+      coverUrl: HITOMI_COVER,
+    }),
+  ];
+  answers.nhentai = [
+    gallery("nhentai", "601", "Harbour Lights [Uncensored]", {
+      coverUrl: NHENTAI_COVER,
+    }),
+  ];
+  await search();
+
+  const page = await listed();
+
+  assert.equal(page.total, 2);
+  const byKey = new Map(
+    page.items.map((item) => [`${item.source}:${item.galleryId}`, item])
+  );
+  const { foundAt, ...hitomiFind } = byKey.get("hitomi:501")!;
+  assert.deepEqual(hitomiFind, {
+    source: "hitomi",
+    galleryId: "501",
+    title: "The Lantern Keeper [Decensored]",
+    artists: ["Sample Artist"],
+    language: "english",
+    pageCount: 20,
+    coverUrl: proxied(HITOMI_COVER),
+    url: "https://hitomi.example/g/501",
+    ownedCopies: [
+      {
+        title: "The Lantern Keeper",
+        source: "library",
+        galleryId: lantern,
+        path: lantern,
+      },
+    ],
+  });
+  assert.ok(!Number.isNaN(Date.parse(foundAt)));
+  // nHentai covers load directly, so they are left as they are.
+  assert.equal(byKey.get("nhentai:601")!.coverUrl, NHENTAI_COVER);
+  assert.deepEqual(byKey.get("nhentai:601")!.ownedCopies, [
+    {
+      title: "Harbour Lights",
+      source: "library",
+      galleryId: harbour,
+      path: harbour,
+    },
+  ]);
+  // What the module keeps is raw: only the route's reply is made public.
+  assert.deepEqual(
+    new Set(listBetterEditionFinds().map((find) => find.coverUrl)),
+    new Set([HITOMI_COVER, NHENTAI_COVER])
+  );
+});
+
+test("the list pages its finds and refuses a page it cannot serve", async () => {
+  const titles = [
+    "Work One",
+    "Work Two",
+    "Work Three",
+    "Work Four",
+    "Work Five",
+  ];
+  titles.forEach((title, index) => archive(`${index}.cbz`, title));
+  answers.hitomi = titles.map((title, index) =>
+    gallery("hitomi", String(700 + index), `${title} [Uncensored]`)
+  );
+  await search();
+
+  const first = await listedIds("?limit=2");
+  const second = await listedIds("?offset=2&limit=2");
+  const last = await listedIds("?offset=4&limit=2");
+  assert.deepEqual(
+    [first.length, second.length, last.length],
+    [2, 2, 1],
+    "each page holds what was asked for, and the last one what is left"
+  );
+  assert.deepEqual(
+    inOrder([...first, ...second, ...last]),
+    ["700", "701", "702", "703", "704"],
+    "the pages together hold every find once"
+  );
+  assert.deepEqual(await listedIds("?offset=5&limit=2"), []);
+  assert.equal((await listedIds()).length, 5);
+  // Every page says how many finds there are in all.
+  assert.deepEqual(
+    [(await listed("?limit=2")).total, (await listed("?offset=5")).total],
+    [5, 5]
+  );
+
+  for (const query of [
+    "?offset=-1",
+    "?offset=1.5",
+    "?offset=abc",
+    "?limit=0",
+    "?limit=101",
+    "?limit=abc",
+  ]) {
+    const response = await list(query);
+    assert.equal(response.status, 400, query);
+    assert.deepEqual(await readJson(response), {
+      error: "Invalid page of finds.",
+    });
+  }
+});
+
+test("a find leaves the list once its gallery is downloaded or owned", async () => {
+  const titles = ["Work One", "Work Two", "Work Three", "Work Four"];
+  titles.forEach((title, index) => archive(`${index}.cbz`, title));
+  answers.hitomi = titles.map((title, index) =>
+    gallery("hitomi", String(800 + index), `${title} [Uncensored]`)
+  );
+  await search();
+  assert.deepEqual(await listedIds(), ["800", "801", "802", "803"]);
+
+  // 800 finished downloading, 801 is still in the download queue.
+  getDb()
+    .insert(schema.downloadQueue)
+    .values([
+      { source: "hitomi", galleryId: "800", status: "completed" },
+      { source: "hitomi", galleryId: "801", status: "queued" },
+    ])
+    .run();
+  // 802 is owned: what a completed download records, kept when its history is cleared.
+  const { recordGalleryTags } =
+    await import("../src/services/recommendations.js");
+  recordGalleryTags("hitomi", {
+    source: "hitomi",
+    galleryId: "802",
+    title: "Work Three [Uncensored]",
+    artists: ["Sample Artist"],
+    tags: ["uncensored"],
+    pages: [],
+  });
+
+  assert.deepEqual(await listedIds(), ["801", "803"]);
+  assert.equal((await listed()).total, 2);
+});
+
+test("a find leaves the list once none of the Owned Copies it improves on exist any more", async () => {
+  const first = archive("lantern.cbz", "The Lantern Keeper");
+  const second = archive("lantern (scan 2).cbz", "The Lantern Keeper");
+  const harbour = archive("harbour.cbz", "Harbour Lights");
+  answers.hitomi = [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+    gallery("hitomi", "502", "Harbour Lights [Uncensored]"),
+  ];
+  await search();
+  assert.deepEqual(await copiesOf("501"), inOrder([first, second]));
+
+  // One of two copies is deleted: the find stays, for the copy that is left.
+  fs.rmSync(first);
+  assert.deepEqual(await copiesOf("501"), [second]);
+  assert.deepEqual(await copiesOf("502"), [harbour]);
+
+  fs.rmSync(second);
+  assert.deepEqual(await listedIds(), ["502"]);
+  assert.equal((await listed()).total, 1);
+});
+
+test("a find stays listed for a downloaded gallery that has no archive to delete", async () => {
+  const copy = archive("harbour.cbz", "Quiet Harbour");
+  // The same work downloaded through H-Tosho earlier; its archive is not in the library.
+  const { recordGalleryTags } =
+    await import("../src/services/recommendations.js");
+  recordGalleryTags("nhentai", {
+    source: "nhentai",
+    galleryId: "900",
+    title: "Quiet Harbour",
+    artists: ["Sample Artist"],
+    language: "english",
+    tags: [],
+    pages: [],
+  });
+  answers.hitomi = [gallery("hitomi", "901", "Quiet Harbour [Uncensored]")];
+  await search();
+  assert.deepEqual(copyKeys((await listed()).items[0]), [
+    `library:${copy}`,
+    "nhentai:900",
+  ]);
+
+  fs.rmSync(copy);
+
+  assert.deepEqual(copyKeys((await listed()).items[0]), ["nhentai:900"]);
+});
+
+test("starting a search for a series queues its Task and returns the Task reference", async () => {
+  const response = await start();
+
+  assert.equal(response.status, 202);
+  const { id, ...rest } = await readJson(response);
+  assert.deepEqual(rest, {});
+  const { job } = await readJson(await api.request(`/jobs/${id}`));
+  assert.equal(job.type, "find-better-editions");
+  assert.equal(job.status, "queued");
+  assert.equal(job.payload.seriesId, SERIES_ID);
+  // The Tasks page names the series the search is for.
+  assert.deepEqual(job.context.series, [
+    { id: SERIES_ID, name: "Sample Series" },
+  ]);
+});
+
+test("a second search is refused with the Task's plain reason while one is queued or running", async () => {
+  const first = await readJson(await start());
+
+  const second = await start();
+
+  assert.equal(second.status, 409);
+  assert.deepEqual(await readJson(second), {
+    error:
+      "A Better Edition Search is already queued or running. Wait for it to finish, or cancel it, before starting another.",
+  });
+  // Once the first has settled, another may start.
+  await api.request(`/jobs/${first.id}/cancel`, { method: "POST" });
+  assert.equal((await start()).status, 202);
+});
+
+test("a search is not started for a malformed command or without Kavita", async () => {
+  for (const body of [{}, { seriesId: 0 }, { seriesId: "42" }, [SERIES_ID]]) {
+    const response = await start(body);
+    assert.equal(response.status, 400, JSON.stringify(body));
+    assert.equal(typeof (await readJson(response)).error, "string");
+  }
+  const unreadable = await api.request("/doujin/better-editions/search", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{",
+  });
+  assert.equal(unreadable.status, 400);
+
+  setKavitaConnection({ baseUrl: "", apiKey: "" });
+  const unconnected = await start();
+  assert.equal(unconnected.status, 503);
+  assert.deepEqual(await readJson(unconnected), {
+    error: "Connect Kavita before searching for better editions.",
+  });
+
+  assert.deepEqual(await readJson(await api.request("/jobs")), []);
+});
+
+test("the search status is the queued or running search, else the latest one, else nothing", async () => {
+  // Another kind of Task is not a Better Edition Search.
+  getDb().insert(schema.jobs).values({ type: "scan-matchable" }).run();
+  assert.equal(await searchStatus(), null);
+
+  const first = await readJson(await start());
+  const queued = await searchStatus();
+  assert.deepEqual(
+    [queued.id, queued.type, queued.status],
+    [first.id, "find-better-editions", "queued"]
+  );
+
+  await api.request(`/jobs/${first.id}/cancel`, { method: "POST" });
+  const settled = await searchStatus();
+  assert.deepEqual([settled.id, settled.status], [first.id, "cancelled"]);
+
+  const second = await readJson(await start());
+  assert.equal((await searchStatus()).id, second.id);
+});
+
+test("the daily maintenance deletes finds that can never be listed again, and no others", async () => {
+  // Another series keeps the library folder in use while this one changes.
+  fs.mkdirSync(path.join(seriesDir, "..", "Other Series"));
+  archive(path.join("..", "Other Series", "other.cbz"), "Another Work");
+  const lantern = archive("lantern.cbz", "The Lantern Keeper");
+  archive("harbour.cbz", "Harbour Lights");
+  archive("meadow.cbz", "Meadow Song");
+  answers.hitomi = [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+    gallery("hitomi", "502", "Harbour Lights [Uncensored]"),
+    gallery("hitomi", "503", "Meadow Song [Uncensored]"),
+  ];
+  await search();
+  assert.deepEqual(await listedIds(), ["501", "502", "503"]);
+  const download = getDb()
+    .insert(schema.downloadQueue)
+    .values({ source: "hitomi", galleryId: "502", status: "completed" })
+    .returning({ id: schema.downloadQueue.id })
+    .get();
+  fs.rmSync(lantern);
+  assert.deepEqual(await listedIds(), ["503"]);
+
+  pruneBetterEditionFinds();
+
+  // Neither comes back when what hid it is undone: their rows are gone.
+  archive("lantern.cbz", "The Lantern Keeper");
+  getDb()
+    .delete(schema.downloadQueue)
+    .where(eq(schema.downloadQueue.id, download.id))
+    .run();
+  assert.deepEqual(await listedIds(), ["503"]);
+  // A later search stores them again.
+  await search();
+  assert.deepEqual(await listedIds(), ["501", "502", "503"]);
+});
+
+test("the daily maintenance keeps a find whose library folder is not there at the moment", async () => {
+  const lantern = archive("lantern.cbz", "The Lantern Keeper");
+  answers.hitomi = [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+  ];
+  await search();
+  // The library's folder is empty, as an unmounted share's mount point is.
+  fs.rmSync(seriesDir, { recursive: true });
+  assert.deepEqual(await listedIds(), []);
+
+  pruneBetterEditionFinds();
+
+  fs.mkdirSync(seriesDir);
+  fs.renameSync(archive("restored.cbz", "The Lantern Keeper"), lantern);
+  assert.deepEqual(await listedIds(), ["501"]);
+});

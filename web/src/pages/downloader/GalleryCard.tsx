@@ -238,6 +238,8 @@ interface GalleryCardProps {
   /** The watched search that found this gallery (Following); selecting it filters by that watch. */
   origin?: WatchOrigin;
   onOriginSelect?: (searchId: number) => void;
+  /** Titles of the Owned Copies this gallery is a Better Edition of (Better editions). */
+  improvesOn?: readonly string[];
 }
 
 export interface WatchOrigin {
@@ -252,6 +254,15 @@ export interface WatchOrigin {
 export function readableWatchLabel(label: string): string {
   const match = /^[a-z]+:(?:"([^"]+)"|([^\s"]+))$/i.exec(label.trim());
   return match ? (match[1] ?? match[2]).replace(/_/g, " ") : label;
+}
+
+function sameTitles(
+  prev: readonly string[] | undefined,
+  next: readonly string[] | undefined
+): boolean {
+  if (prev === next) return true;
+  if (!prev || !next || prev.length !== next.length) return false;
+  return prev.every((title, i) => title === next[i]);
 }
 
 function sameGalleryCardProps(
@@ -285,6 +296,7 @@ function sameGalleryCardProps(
     prev.origin?.removed !== next.origin?.removed
   )
     return false;
+  if (!sameTitles(prev.improvesOn, next.improvesOn)) return false;
   const prevReasons = prev.reasons;
   const nextReasons = next.reasons;
   if (prevReasons !== nextReasons) {
@@ -376,6 +388,7 @@ export const GalleryCard = React.memo(function GalleryCard({
   priority = false,
   origin,
   onOriginSelect,
+  improvesOn,
 }: GalleryCardProps) {
   const selectMode = selection?.mode === "select",
     selected = selection?.selected ?? false;
@@ -584,6 +597,30 @@ export const GalleryCard = React.memo(function GalleryCard({
               <time dateTime={origin.foundAt}>{timeAgo(origin.foundAt)}</time>
             </span>
           </button>
+        )}
+        {improvesOn && improvesOn.length > 0 && (
+          <p
+            data-improves-on
+            className="min-w-0 text-xs text-muted"
+            title={
+              improvesOn.length > 1
+                ? `Improves on: ${improvesOn.join(" · ")}`
+                : undefined
+            }
+          >
+            <span className="line-clamp-2 break-words">
+              Improves on{" "}
+              <span className="font-medium text-foreground">
+                {improvesOn[0]}
+              </span>
+            </span>
+            {improvesOn.length > 1 && (
+              <span className="block">
+                and {improvesOn.length - 1} more{" "}
+                {improvesOn.length === 2 ? "copy" : "copies"}
+              </span>
+            )}
+          </p>
         )}
         <div className="flex min-w-0 items-stretch gap-2">
           {selectMode ? (

@@ -1,6 +1,7 @@
 /**
- * What a Better Edition Search reports when it completes: the result of its
- * Task, shared with the web's Tasks page. Pure module.
+ * What a Better Edition Search shares with the web: the finds it stored, as
+ * the Better editions tab lists them, and what it reports when it completes
+ * (the result of its Task, read by the Tasks page). Pure module.
  */
 
 import { isDoujinSource, type DoujinSource } from "./doujin.js";
@@ -8,12 +9,75 @@ import { doujinProviderDescriptors } from "./doujinProviders/index.js";
 import {
   arrayOf,
   isNonNegativeInteger,
+  isNumber,
   isString,
   isStringArray,
+  nullable,
   objectOf,
   optional,
   type Guard,
 } from "./guards.js";
+
+/** An Owned Copy a find improves on; `path` is its archive, when it has one. */
+export interface BetterEditionOwnedCopy {
+  title: string;
+  path?: string;
+  source: string;
+  galleryId: string;
+}
+
+/** A stored find: a gallery that is a Better Edition of Owned Copies. */
+export interface BetterEditionFind {
+  source: DoujinSource;
+  galleryId: string;
+  title: string;
+  artists: string[];
+  language: string | null;
+  pageCount: number | null;
+  /** Raw inside the server; a route makes it public on the way out. */
+  coverUrl: string | null;
+  /** The gallery's own link on its Doujin Provider. */
+  url: string | null;
+  /** ISO 8601 time of the search that first found the gallery. */
+  foundAt: string;
+  /** The Owned Copies the gallery improves on, as the Better Edition check reported them. */
+  ownedCopies: BetterEditionOwnedCopy[];
+}
+
+/** One page of the finds waiting to be reviewed, newest first. */
+export interface BetterEditionFindPage {
+  items: BetterEditionFind[];
+  /** How many finds are waiting in all, whatever the page. */
+  total: number;
+}
+
+export const isBetterEditionOwnedCopies: Guard<BetterEditionOwnedCopy[]> =
+  arrayOf(
+    objectOf({
+      title: isString,
+      source: isString,
+      galleryId: isString,
+      path: optional(isString),
+    })
+  );
+
+export const isBetterEditionFindPage: Guard<BetterEditionFindPage> = objectOf({
+  items: arrayOf(
+    objectOf({
+      source: isDoujinSource,
+      galleryId: isString,
+      title: isString,
+      artists: isStringArray,
+      language: nullable(isString),
+      pageCount: nullable(isNumber),
+      coverUrl: nullable(isString),
+      url: nullable(isString),
+      foundAt: isString,
+      ownedCopies: isBetterEditionOwnedCopies,
+    })
+  ),
+  total: isNonNegativeInteger,
+});
 
 /** How many results one query reads at most; an artist with more is named in the summary. */
 export const BETTER_EDITION_RESULT_LIMIT = 100;

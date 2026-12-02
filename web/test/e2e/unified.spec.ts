@@ -10,7 +10,7 @@ import { expect, test, type Page } from "@playwright/test";
 async function openUnifiedTab(page: Page) {
   await page.goto("/downloader?tab=unified");
   const tabs = page.getByRole("tab");
-  await expect(tabs).toHaveCount(4);
+  await expect(tabs).toHaveCount(5);
   await expect(tabs.nth(0)).toHaveText("Search");
   await expect(
     page.getByRole("tab", { name: "Search", exact: true })

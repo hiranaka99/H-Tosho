@@ -125,6 +125,7 @@ const ManagerTab = React.lazy(() =>
   }))
 );
 import { UnifiedSearchTab } from "./downloader/UnifiedSearchTab";
+import { BetterEditionsTab } from "./downloader/BetterEditionsTab";
 import {
   SearchResultsHeader,
   SelectModeButton,
@@ -539,7 +540,9 @@ export function Downloader() {
   const tab: DownloaderTab =
     requestedTab === "downloads"
       ? "manager"
-      : requestedTab === "recommend" || requestedTab === "watched"
+      : requestedTab === "recommend" ||
+          requestedTab === "watched" ||
+          requestedTab === "better-editions"
         ? requestedTab
         : requestedTab !== null || linkedQuery !== null
           ? "search"
@@ -1485,6 +1488,7 @@ export function Downloader() {
               ? `Following (${displayInboxCount})`
               : "Following",
           },
+          { id: "better-editions" as const, label: "Better editions" },
           {
             id: "manager" as const,
             label: "Downloads",
@@ -2479,6 +2483,15 @@ export function Downloader() {
                 />
               );
             })()}
+
+          {tab === "better-editions" && (
+            <BetterEditionsTab
+              onOpen={setSelected}
+              onDownload={handleStartDownload}
+              downloadSetup={downloadStatus}
+              pendingKeys={pendingKeys}
+            />
+          )}
 
           {/* Download manager — own component so live task ticks never re-render the page */}
           {tab === "manager" && <ManagerTab />}
