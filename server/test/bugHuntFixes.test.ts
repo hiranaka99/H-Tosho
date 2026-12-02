@@ -8,7 +8,8 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-bug-hunt-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
 const { initDb } = await import("../src/db/index.js");
 initDb();
-const { parseCommonQuery } = await import("../src/services/unifiedQuery.js");
+const { compileEhentai, compileHitomi, compileNhentai, parseCommonQuery } =
+  await import("../src/services/unifiedQuery.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { listCbzImages, readComicInfoAndImageCount, readCoverImage } =
   await import("../src/lib/cbz.js");
@@ -56,6 +57,56 @@ describe("unified search: a dash between words", () => {
 
   it("asks for a query when only dashes were entered", () => {
     assert.equal(parseCommonQuery(" - ").error, "Enter a search query.");
+  });
+});
+
+describe("unified search: a colon inside a title", () => {
+  it("searches the title as exact text instead of refusing a filter", () => {
+    const query = parsed("Re:Zero");
+    assert.deepEqual(query.phrases, ["Re:Zero"]);
+    assert.deepEqual(query.keywords, []);
+    assert.equal(compileNhentai(query).query, '"Re:Zero"');
+    assert.equal(compileEhentai(query).query, '"Re:Zero"');
+    // Hitomi reads `re:zero` as a filter and has no exact text search.
+    assert.match(compileHitomi(query).unsupported ?? "", /exact phrases/);
+  });
+
+  it("drops a colon that ends a word", () => {
+    const query = parsed("Fate: Stay Night");
+    assert.deepEqual(query.keywords, ["Fate", "Stay", "Night"]);
+    assert.deepEqual(query.phrases, []);
+    assert.equal(compileHitomi(query).query, "Fate Stay Night");
+    assert.equal(compileHitomi(query).unsupported, undefined);
+  });
+
+  it("keeps a colon inside a number as exact text", () => {
+    assert.deepEqual(parsed("Room 12:00").phrases, ["12:00"]);
+  });
+
+  it("excludes a title with a colon as exact text", () => {
+    const query = parsed("Subaru -Re:Zero");
+    assert.deepEqual(query.exclusions, [{ namespace: null, value: "Re:Zero" }]);
+    assert.equal(compileNhentai(query).query, '-"Re:Zero" Subaru');
+    assert.equal(compileEhentai(query).query, '-"Re:Zero" Subaru');
+    assert.match(compileHitomi(query).unsupported ?? "", /exact phrases/);
+  });
+
+  it("still refuses a filter that belongs to one Doujin Provider", () => {
+    for (const raw of [
+      "female:glasses",
+      "tag:glasses",
+      "f:glasses",
+      "pages:>20",
+      "type:manga",
+      'unknown:"two words"',
+    ])
+      assert.match(parseCommonQuery(raw).error ?? "", /not available/, raw);
+  });
+
+  it("still reads the shared filters", () => {
+    assert.deepEqual(parsed("artist:mana Re:Zero").filters, [
+      { namespace: "artist", value: "mana" },
+    ]);
   });
 });
 

@@ -292,6 +292,10 @@ syntax — `artist:`, `group:`, `parody:`, `character:`, `language:` filters,
 quoted phrases, `-` exclusions, and plain keywords — is compiled into each
 provider's native syntax; a filter a source does not support is reported on
 that source's status chip while the search still runs on the other sources.
+Punctuation in a pasted title is title text, not syntax: a dash between words
+(`Sword Art - Extra`) excludes nothing, and a colon inside a word (`Re:Zero`)
+is searched as an exact phrase. A filter that only one source offers, such as
+`female:` or `tag:`, is refused with a prompt to search that source on its own.
 Results load 25 unique entries at a time with **Load more**. When the same
 work (same title, first artist, language, and page count) appears on several
 sources it shows once, with an **Also on** badge on the card and an

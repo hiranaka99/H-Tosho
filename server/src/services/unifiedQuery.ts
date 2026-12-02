@@ -9,6 +9,8 @@
  *   yields a per-lane `unsupported` state — never a silent drop.
  * - Provider-native operators (tag namespaces, gender scopes, sort directives,
  *   gallery IDs/URLs) belong to native Search, not unified search.
+ * - A colon that is not part of a filter is title text ("Re:Zero"), searched
+ *   as an exact phrase so no provider reads it as a filter.
  */
 
 import type { CommonSearchQuery } from "../contracts/doujin.js";
@@ -33,6 +35,53 @@ const FILTER_ALIASES_TO_CANONICAL: Record<string, SharedFilter> = {
   characters: "character",
   languages: "language",
 };
+
+/**
+ * Filters only some Doujin Providers read (with E-Hentai's short forms). They
+ * are refused with guidance, so they are never mistaken for title text.
+ */
+const PROVIDER_FILTERS = new Set([
+  "tag",
+  "tags",
+  "female",
+  "male",
+  "mixed",
+  "other",
+  "misc",
+  "cosplayer",
+  "reclass",
+  "temp",
+  "location",
+  "uploader",
+  "title",
+  "jtitle",
+  "japanese_title",
+  "series",
+  "type",
+  "types",
+  "category",
+  "categories",
+  "pages",
+  "favorites",
+  "uploaded",
+  "weak",
+  "sortby",
+  "sortbykey",
+  "sortbydirection",
+  "orderby",
+  "orderbykey",
+  "orderbydirection",
+  "a",
+  "g",
+  "p",
+  "c",
+  "l",
+  "lang",
+  "f",
+  "m",
+  "x",
+  "o",
+]);
 
 /** Language names in the shared vocabulary (lowercase). Each lane validates
  *  against its own subset; unknown names surface as per-lane guidance. */
@@ -94,8 +143,48 @@ interface ParsedTerm {
   value: string;
 }
 
+/** What one token of the query is: a word, or a `name:"quoted value"`. */
+type Token =
+  /** Punctuation between words: not searched. */
+  | { kind: "separator" }
+  | { kind: "keyword" | "phrase"; value: string }
+  | { kind: "filter"; namespace: SharedFilter; value: string }
+  /** A filter unified search does not offer. */
+  | { kind: "provider-filter"; name: string };
+
+function readToken(raw: string, quotedValue: boolean): Token {
+  const value = raw.trim();
+  // Dashes standing alone ("Title - Subtitle", "Title -- Subtitle") separate
+  // words. They are not searched, and they exclude nothing.
+  if (/^[-–—]+$/.test(value)) return { kind: "separator" };
+  const field = /^([a-z_]+):(.*)$/is.exec(value);
+  if (field) {
+    const alias = field[1].toLowerCase();
+    const namespace =
+      alias in FILTER_ALIASES_TO_CANONICAL
+        ? FILTER_ALIASES_TO_CANONICAL[alias]
+        : isOneOf(SHARED_FILTERS, alias)
+          ? alias
+          : null;
+    if (namespace) return { kind: "filter", namespace, value: field[2].trim() };
+    // `name:"value"` is filter syntax whatever the name.
+    if (quotedValue || PROVIDER_FILTERS.has(alias))
+      return { kind: "provider-filter", name: alias };
+  }
+  if (!value.includes(":")) return { kind: "keyword", value };
+  // Any other colon is title text. One ending a word ("Fate: Stay Night") is
+  // punctuation; one inside it ("Re:Zero", "12:00") is searched as exact text,
+  // because a provider would read the bare word as a filter.
+  const word = value.replace(/:+$/, "");
+  if (!word) return { kind: "separator" };
+  return { kind: word.includes(":") ? "phrase" : "keyword", value: word };
+}
+
+/** Whether an excluded value is exact text rather than a single keyword. */
+const isExactText = (value: string): boolean => /[\s:]/.test(value);
+
 /** Tokenize raw input into plain terms, quoted phrases, and namespace filters.
- *  Rejects unmatched quotes, unknown namespace filters, and over-long input. */
+ *  Rejects unmatched quotes, provider-only filters, and over-long input. */
 export function parseCommonQuery(raw: string): ParsedCommonQuery {
   const input = raw.trim();
   if (!input) return { error: "Enter a search query." };
@@ -113,48 +202,26 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
   /** The first filter (or language value) unified search cannot represent. */
   const unsupported: { filter: string | null } = { filter: null };
 
-  const pushBuffer = () => {
+  const pushBuffer = (quotedValue = false) => {
     const value = buffer;
     buffer = "";
     if (!value.trim()) return;
-    // Dashes standing alone ("Title - Subtitle", "Title -- Subtitle") separate
-    // words. They are not searched, and they exclude nothing.
-    if (/^[-–—]+$/.test(value.trim())) {
-      pendingExclusion = false;
+    const token = readToken(value, quotedValue);
+    // An exclusion belongs to this token, even when the token is dropped
+    // ("-artist: word" does not exclude "word").
+    const excluded = pendingExclusion;
+    pendingExclusion = false;
+    if (token.kind === "separator") return;
+    if (token.kind === "provider-filter") {
+      unsupported.filter ??= token.name;
       return;
     }
-    const field = /^([a-z_]+):(.*)$/is.exec(value);
-    if (field) {
-      const alias = field[1].toLowerCase();
-      const canonical =
-        alias in FILTER_ALIASES_TO_CANONICAL
-          ? FILTER_ALIASES_TO_CANONICAL[alias]
-          : isOneOf(SHARED_FILTERS, alias)
-            ? alias
-            : null;
-      if (canonical) {
-        if (!canonicalFilterValue(canonical, field[2])) {
-          // "-artist: word": the exclusion belonged to the dropped filter.
-          pendingExclusion = false;
-          return;
-        }
-        terms.push({
-          excluded: pendingExclusion,
-          kind: "filter",
-          namespace: canonical,
-          value: field[2].trim(),
-        });
-      } else {
-        unsupported.filter ??= alias;
-      }
-    } else {
-      terms.push({
-        excluded: pendingExclusion,
-        kind: "keyword",
-        value: value.trim(),
-      });
-    }
-    pendingExclusion = false;
+    if (
+      token.kind === "filter" &&
+      !canonicalFilterValue(token.namespace, token.value)
+    )
+      return;
+    terms.push({ excluded, ...token });
   };
 
   const canonicalFilterValue = (
@@ -179,7 +246,7 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
         const value = buffer.trim();
         if (quotedFilter) {
           // Keep artist:"two words" as a filter, including its exclusion.
-          pushBuffer();
+          pushBuffer(true);
         } else {
           buffer = "";
           if (value)
@@ -203,8 +270,7 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
     if (ch === "-" && !quoted && !buffer && input[i + 1] !== "-") {
       // A dash excludes the term it is attached to; one followed by a space
       // (or ending the query) is a separator.
-      const next = input[i + 1];
-      if (next !== undefined && !/\s/.test(next)) pendingExclusion = true;
+      pendingExclusion = /\S/.test(input.charAt(i + 1));
       continue;
     }
     buffer += ch;
@@ -288,8 +354,7 @@ export function compileHitomi(q: CommonSearchQuery): CompiledLaneQuery {
   for (const ex of q.exclusions) {
     if (ex.namespace) {
       out.push(`-${hitomiTerm(ex.namespace, ex.value)}`);
-    } else if (/\s/.test(ex.value)) {
-      // Keywords never hold whitespace, so this is an excluded phrase.
+    } else if (isExactText(ex.value)) {
       unsupported ??=
         "Hitomi can't exclude exact phrases, so this search was not run there.";
     } else {
@@ -336,7 +401,7 @@ export function compileNhentai(q: CommonSearchQuery): CompiledLaneQuery {
     out.push(
       ex.namespace
         ? `-${ex.namespace}:${quote(ex.value)}`
-        : /\s/.test(ex.value)
+        : isExactText(ex.value)
           ? `-${quote(ex.value)}`
           : `-${ex.value}`
     );
@@ -374,7 +439,7 @@ export function compileEhentai(q: CommonSearchQuery): CompiledLaneQuery {
       out.push(`-${ex.namespace}:${exactTag(ex.value)}`);
     } else {
       out.push(
-        `-${ex.value.includes(" ") ? `"` + ex.value.replace(/"/g, "") + '"' : ex.value}`
+        `-${isExactText(ex.value) ? `"` + ex.value.replace(/"/g, "") + '"' : ex.value}`
       );
     }
   }
