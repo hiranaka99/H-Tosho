@@ -914,9 +914,11 @@ test("the Task takes no library ownership", async () => {
   }
 });
 
-test("a command that names no series is refused before it becomes a Task", async () => {
+test("a command that names no series and no libraries is refused before it becomes a Task", async () => {
   const response = await startTask({});
 
   assert.equal(response.status, 400);
-  assert.deepEqual(await response.json(), { error: "seriesId required" });
+  assert.deepEqual(await response.json(), {
+    error: "seriesId or libraryIds required",
+  });
 });

@@ -64,9 +64,9 @@ export interface BetterEditionSearchScope {
   /**
    * Find the scope's archives when the search starts, and make sure the
    * duplicate-library scan covers their folders. Throws a plain reason when
-   * they cannot be found.
+   * they cannot be found. `log` writes to the Task's log.
    */
-  resolve(): Promise<InScope>;
+  resolve(log: LogFn): Promise<InScope>;
   /**
    * Whether a search over this scope skips what the memory says was searched
    * recently. Either way the search records what it covered.
@@ -156,11 +156,15 @@ async function resolveSeries(seriesId: number): Promise<InScope> {
 export function libraryScope(
   libraryIds: readonly number[]
 ): BetterEditionSearchScope {
-  return { resolve: () => resolveLibraries(libraryIds), honoursMemory: true };
+  return {
+    resolve: (log) => resolveLibraries(libraryIds, log),
+    honoursMemory: true,
+  };
 }
 
 async function resolveLibraries(
-  libraryIds: readonly number[]
+  libraryIds: readonly number[],
+  log: LogFn
 ): Promise<InScope> {
   const client = kavitaClient();
   let libraries: KavitaLibrary[];
@@ -175,6 +179,16 @@ async function resolveLibraries(
   if (!ticked.length)
     throw new Error(
       "None of the ticked libraries exist in Kavita any more. Tick the libraries to search in Discover, under Better editions, then start the search again."
+    );
+  log(
+    "info",
+    `Searching ${countOf(ticked.length, "library", "libraries")}: ${ticked.map((library) => library.name).join(", ")}`
+  );
+  const gone = new Set(libraryIds).size - ticked.length;
+  if (gone > 0)
+    log(
+      "info",
+      `${countOf(gone, "ticked library is", "ticked libraries are")} no longer in Kavita and ${gone === 1 ? "was" : "were"} left out`
     );
   const containing = libraryPathMatcher(
     ticked,
@@ -626,7 +640,7 @@ async function runLane(
 export async function runBetterEditionSearch(
   options: BetterEditionSearchOptions
 ): Promise<BetterEditionSearchSummary> {
-  const inScope = await options.scope.resolve();
+  const inScope = await options.scope.resolve(options.log);
   const { eligible, missingMetadata } = await ownedCopiesIn(inScope);
   options.log(
     "info",

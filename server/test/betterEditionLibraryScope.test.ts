@@ -9,7 +9,9 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import type { DoujinSource } from "../src/contracts/doujin.js";
+import { parseJobCommand } from "../src/contracts/jobs.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
+import { readJson } from "./helpers/json.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-better-edition-library-scope-")
@@ -24,7 +26,11 @@ const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
   await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { buildZip } = await import("../src/downloader/zip.js");
+const { jobQueue } = await import("../src/jobs/queue.js");
+const { runJob } = await import("../src/jobs/executor.js");
+const { api } = await import("../src/routes/api.js");
 initDb();
+jobQueue.registerHandler(runJob);
 
 const DOUJINSHI = 1,
   MAGAZINES = 2,
@@ -112,6 +118,23 @@ const search = (
     ...options,
   });
 
+/** Start the Task through the Better editions route and wait for it to settle. */
+async function searchAsTask(command: Record<string, unknown>) {
+  const response = await api.request("/doujin/better-editions/search", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(command),
+  });
+  assert.equal(response.status, 202, await response.clone().text());
+  const { id } = await readJson(response);
+  const deadline = Date.now() + 5000;
+  while (["queued", "running"].includes(jobQueue.get(id)?.status ?? "")) {
+    if (Date.now() > deadline) throw new Error("The Task did not settle");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  return jobQueue.get(id)!;
+}
+
 /** The queries received since the last call, per Doujin Provider. */
 function sent(): Record<DoujinSource, string[]> {
   const queries = received;
@@ -143,6 +166,8 @@ beforeEach(() => {
     schema.keyValueStore,
     schema.betterEditionFinds,
     schema.betterEditionSearched,
+    schema.jobs,
+    schema.jobLogs,
   ])
     getDb().delete(table).run();
   // Reopening drops in-memory duplicate state, as a restart would.
@@ -402,13 +427,104 @@ test("a ticked library that Kavita no longer has is left out, and a search with 
     artist: "Sample Artist",
   });
 
-  await search([DOUJINSHI, 99]);
+  const log: string[] = [];
+  await search([DOUJINSHI, MAGAZINES, 99], {
+    log: (_level, message) => log.push(message),
+  });
 
   assert.deepEqual(sent().hitomi, [hitomi("sample_artist")]);
+  // The Task log says which libraries the search covers.
+  assert.deepEqual(log.slice(0, 2), [
+    "Searching 2 libraries: Doujinshi, Magazines",
+    "1 ticked library is no longer in Kavita and was left out",
+  ]);
 
   await assert.rejects(search([99]), {
     message:
       "None of the ticked libraries exist in Kavita any more. Tick the libraries to search in Discover, under Better editions, then start the search again.",
   });
   assert.deepEqual(sent(), { hitomi: [], nhentai: [], ehentai: [] });
+});
+
+test("one Task searches every ticked library, skips what it searched before, and searches everything again when told to", async () => {
+  archive(DOUJINSHI, "lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  archive(MAGAZINES, "harbour.cbz", {
+    title: "Harbour Lights",
+    artist: "Sample Artist",
+  });
+  archive(MANGA, "meadow.cbz", {
+    title: "Quiet Meadow",
+    artist: "Other Artist",
+  });
+  answers.nhentai = () => [
+    gallery("nhentai", "701", "The Lantern Keeper [Uncensored]"),
+    gallery("nhentai", "702", "Harbour Lights [Uncensored]"),
+  ];
+  const oneQueryEach = {
+    hitomi: [hitomi("sample_artist")],
+    nhentai: [nhentai("Sample Artist")],
+    ehentai: [],
+  };
+
+  const first = await searchAsTask({ libraryIds: [DOUJINSHI, MAGAZINES] });
+
+  assert.equal(first.status, "completed", first.errorMessage ?? "");
+  assert.deepEqual(first.result, {
+    providers: [
+      { source: "hitomi", artistsSearched: 1, limitReached: [] },
+      { source: "nhentai", artistsSearched: 1, limitReached: [] },
+    ],
+    newFinds: 2,
+    missingMetadata: 0,
+  });
+  assert.deepEqual(sent(), oneQueryEach);
+
+  const second = await searchAsTask({ libraryIds: [DOUJINSHI, MAGAZINES] });
+
+  assert.equal(second.status, "completed", second.errorMessage ?? "");
+  assert.deepEqual(sent(), { hitomi: [], nhentai: [], ehentai: [] });
+
+  await searchAsTask({
+    libraryIds: [DOUJINSHI, MAGAZINES],
+    searchEverythingAgain: true,
+  });
+
+  assert.deepEqual(sent(), oneQueryEach);
+});
+
+test("the Task command names libraries or one series, never both and never neither", () => {
+  assert.deepEqual(
+    parseJobCommand("find-better-editions", { libraryIds: [2, 1, 2] }),
+    { type: "find-better-editions", payload: { libraryIds: [2, 1] } }
+  );
+  assert.deepEqual(
+    parseJobCommand("find-better-editions", {
+      libraryIds: [1],
+      searchEverythingAgain: true,
+    }).payload,
+    { libraryIds: [1], searchEverythingAgain: true }
+  );
+  for (const [command, reason] of [
+    [{}, "seriesId or libraryIds required"],
+    [{ libraryIds: [] }, "libraryIds must contain 1–200 positive integers"],
+    [{ libraryIds: [0] }, "libraryIds must contain 1–200 positive integers"],
+    [{ libraryIds: ["1"] }, "libraryIds must contain 1–200 positive integers"],
+    [{ libraryIds: 1 }, "libraryIds must contain 1–200 positive integers"],
+    [
+      { libraryIds: Array.from({ length: 201 }, (_, index) => index + 1) },
+      "libraryIds must contain 1–200 positive integers",
+    ],
+    [
+      { libraryIds: [1], seriesId: 42 },
+      "Name one series or the libraries to search, not both",
+    ],
+  ] as const)
+    assert.throws(
+      () => parseJobCommand("find-better-editions", command),
+      { message: reason },
+      JSON.stringify(command)
+    );
 });
