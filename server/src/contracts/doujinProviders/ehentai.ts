@@ -95,6 +95,16 @@ export function ehentaiGalleryUrl(
   return `https://${ehentaiHost(site)}/g/${gid}/${token.toLowerCase()}/`;
 }
 
+/**
+ * A tag filter value in E-Hentai's exact form, e.g. `artist:"two words$"`.
+ * E-Hentai tag searches are partial by default: `artist:"mana"` also matches
+ * `soguni mana` or `manatsu`, so the value carries the `$` exact-match suffix
+ * inside the quotes.
+ */
+export function ehentaiExactTag(value: string): string {
+  return `"${value.replace(/["$]/g, "").trim()}$"`;
+}
+
 /** E-Hentai's search language when a query names none. */
 export const EHENTAI_DEFAULT_LANGUAGE = "english";
 

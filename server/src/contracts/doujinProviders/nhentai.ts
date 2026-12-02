@@ -13,6 +13,16 @@ const GALLERY_PATH = /^\/(?:g|gallery)\/(\d+)(?:\/(?:[^/]+\/?)?)?$/i;
 const BARE_ID = /^#?\s*(\d+)$/;
 const RELATIVE_PATH = /^\/(?:g|gallery)\/(\d+)\/?(?:[?#].*)?$/i;
 
+/** A filter value in nHentai's quoted form, e.g. `artist:"two words"`. */
+export function nhentaiQuoted(value: string): string {
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+/** A language as nHentai's language tags name it: lowercase, no spaces. */
+export function nhentaiLanguageName(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, "");
+}
+
 export const nhentaiDescriptor: DoujinProviderDescriptor = {
   id: "nhentai",
   name: "nHentai",

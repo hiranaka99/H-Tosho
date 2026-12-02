@@ -14,6 +14,12 @@
  */
 
 import type { CommonSearchQuery } from "../contracts/doujin.js";
+import { ehentaiExactTag as exactTag } from "../contracts/doujinProviders/ehentai.js";
+import { hitomiFilterTerm as hitomiTerm } from "../contracts/doujinProviders/hitomi.js";
+import {
+  nhentaiLanguageName,
+  nhentaiQuoted as quote,
+} from "../contracts/doujinProviders/nhentai.js";
 import { isOneOf } from "../contracts/guards.js";
 
 export const SHARED_FILTERS = [
@@ -331,20 +337,6 @@ export interface CompiledLaneQuery {
   unsupported?: string;
 }
 
-/** Quote a value for providers whose syntax needs it. */
-function quote(value: string): string {
-  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-}
-
-/** A Hitomi `namespace:value` term: the shared parody filter is Hitomi's
- *  `series` namespace, and values are lowercase with underscores for spaces
- *  (language names are lowercased as they are). */
-function hitomiTerm(namespace: string, value: string): string {
-  const ns = namespace === "parody" ? "series" : namespace;
-  const lower = value.toLowerCase();
-  return `${ns}:${namespace === "language" ? lower : lower.replace(/\s+/g, "_")}`;
-}
-
 /** Hitomi: namespace filters use underscored lowercase values; parody maps to
  *  `series`. It can neither search nor exclude exact phrases (lane-level gaps). */
 export function compileHitomi(q: CommonSearchQuery): CompiledLaneQuery {
@@ -367,10 +359,6 @@ export function compileHitomi(q: CommonSearchQuery): CompiledLaneQuery {
   }
   for (const kw of q.keywords) out.push(kw);
   return { query: out.join(" "), unsupported };
-}
-
-function nhentaiLanguageName(value: string): string {
-  return value.toLowerCase().replace(/\s+/g, "");
 }
 
 /** nHentai: namespaced filters are quoted; languages go by nHentai's language
@@ -413,15 +401,8 @@ export function compileNhentai(q: CommonSearchQuery): CompiledLaneQuery {
 
 /** E-Hentai: namespace:value pairs, quoted phrases, `-` exclusions.
  *  The language filter travels as a lane option, compiled by the provider.
- *
- *  E-Hentai tag searches are partial by default: `artist:"mana"` also matches
- *  `soguni mana` or `manatsu`. Shared filters mean the exact tag (as they do on
- *  nHentai and Hitomi), so each value carries E-Hentai's `$` exact-match
- *  suffix inside the quotes. */
-function exactTag(value: string): string {
-  return `"${value.replace(/["$]/g, "").trim()}$"`;
-}
-
+ *  Shared filters mean the exact tag (as they do on nHentai and Hitomi), so
+ *  each value is written in E-Hentai's exact form. */
 export function compileEhentai(q: CommonSearchQuery): CompiledLaneQuery {
   const out: string[] = [];
   let language: string | undefined;
