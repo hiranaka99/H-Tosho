@@ -703,6 +703,38 @@ export const betterEditionFinds = sqliteTable(
 );
 
 /**
+ * What a Better Edition Search has searched: when a Doujin Provider last
+ * completed the query for one artist of one Owned Copy. Scoped to the Kavita
+ * server address. A search skips a query while every copy it covers has a row
+ * from the last 30 days that still matches the copy's metadata.
+ */
+export const betterEditionSearched = sqliteTable(
+  "better_edition_searched",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    connectionKey: text("connection_key").notNull(),
+    /** The Doujin Provider. E-Hentai and ExHentai are one provider here. */
+    source: text("source").notNull(),
+    /** The Owned Copy's archive, as the duplicate-library scan stores its path. */
+    archivePath: text("archive_path").notNull(),
+    /** The artist the query was for, as the checks compare artist names. */
+    artist: text("artist").notNull(),
+    /** The copy's title, artists and language when it was searched (JSON array); a change makes the copy new. */
+    metadataJson: text("metadata_json").notNull(),
+    /** Epoch milliseconds at which the query completed. */
+    searchedAt: integer("searched_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_better_edition_searched_unique").on(
+      table.connectionKey,
+      table.source,
+      table.archivePath,
+      table.artist
+    ),
+  ]
+);
+
+/**
  * Tag/artist profile data for downloaded galleries, powering the daily
  * recommendations. Written when a download resolves its gallery metadata and
  * lazily backfilled for pre-existing downloads, so the recommendation engine

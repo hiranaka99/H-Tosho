@@ -4,15 +4,17 @@
  * uncensored-marked galleries, and stores the results the Better Edition
  * check accepts (docs/adr/0001-better-edition-search-queries-by-artist.md).
  *
- * The module owns candidate selection, grouping by artist, querying and the
- * stored finds. The job executor, the routes and the tests reach it only
- * through the functions exported here. It downloads, replaces and deletes
- * nothing, and holds no in-memory state between calls.
+ * The module owns candidate selection, grouping by artist, querying, the
+ * memory of what was searched and the stored finds. The job executor, the
+ * routes and the tests reach it only through the functions exported here. It
+ * downloads, replaces and deletes nothing, and holds no in-memory state
+ * between calls.
  */
 import path from "node:path";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, gte } from "drizzle-orm";
 import {
   BETTER_EDITION_FAILURES_TO_STOP,
+  BETTER_EDITION_MEMORY_DAYS,
   BETTER_EDITION_RESULT_LIMIT,
   describeLaneStop,
   type BetterEditionSearchLaneStop,
@@ -52,13 +54,31 @@ import {
 } from "./seriesFiles.js";
 import { getKavitaConnection } from "./settings.js";
 
-/** The Owned Copies a Better Edition Search starts from: one series' archives. */
+/** Whether an archive path belongs to the Owned Copies being searched for. */
+type InScope = (archivePath: string) => boolean;
+
+/**
+ * The Owned Copies a Better Edition Search starts from. `seriesScope()` is the
+ * one scope today; a search over libraries supplies another.
+ */
 export interface BetterEditionSearchScope {
-  seriesId: number;
+  /**
+   * Find the scope's archives when the search starts, and make sure the
+   * duplicate-library scan covers their folders. Throws a plain reason when
+   * they cannot be found.
+   */
+  resolve(): Promise<InScope>;
+  /**
+   * Whether a search over this scope skips what the memory says was searched
+   * recently. Either way the search records what it covered.
+   */
+  honoursMemory: boolean;
 }
 
 export interface BetterEditionSearchOptions {
   scope: BetterEditionSearchScope;
+  /** Ignore the memory of what was searched, whatever the scope; the search still records what it covers. */
+  searchEverythingAgain?: boolean;
   log: LogFn;
   /** Throws when the search was cancelled; called before every query. */
   checkCancelled?: () => void;
@@ -94,9 +114,6 @@ const LANES: readonly DoujinSource[] = ["hitomi", "nhentai"];
 const table = schema.betterEditionFinds;
 const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
 
-/** Whether an archive path belongs to the Owned Copies being searched for. */
-type InScope = (archivePath: string) => boolean;
-
 /** Archive paths compare case-insensitively on Windows, exactly elsewhere. */
 function pathKey(file: string): string {
   const resolved = path.resolve(file);
@@ -104,10 +121,15 @@ function pathKey(file: string): string {
 }
 
 /**
- * Resolve a scope to its archives. Also tells the duplicate-library scan about
- * Kavita's library folders, so the scan that follows covers them.
+ * One series' archives. Also tells the duplicate-library scan about Kavita's
+ * library folders, so the scan that follows covers them. Asking about one
+ * series always gives a fresh answer, so this scope ignores the memory.
  */
-async function resolveScope(scope: BetterEditionSearchScope): Promise<InScope> {
+export function seriesScope(seriesId: number): BetterEditionSearchScope {
+  return { resolve: () => resolveSeries(seriesId), honoursMemory: false };
+}
+
+async function resolveSeries(seriesId: number): Promise<InScope> {
   const conn = getKavitaConnection();
   if (!conn.baseUrl || !conn.apiKey)
     throw new Error("Kavita is not configured");
@@ -116,7 +138,7 @@ async function resolveScope(scope: BetterEditionSearchScope): Promise<InScope> {
   let libraries: KavitaLibrary[];
   try {
     [series, libraries] = await Promise.all([
-      client.getSeriesById(scope.seriesId),
+      client.getSeriesById(seriesId),
       client.getLibraries(),
     ]);
   } catch (error) {
@@ -172,6 +194,8 @@ interface ArtistQuery {
   artist: string;
   language: string;
   query: string;
+  /** The Owned Copies the query covers: this artist's eligible copies in this language. */
+  copies: GalleryIdentity[];
 }
 
 /**
@@ -190,20 +214,147 @@ function planQueries(
     const language = languageKey(copy.language) || descriptor.defaultLanguage;
     for (const name of copy.artists) {
       const key = artistKey(name);
+      if (!key) continue;
       const id = `${key} ${language}`;
-      if (!key || planned.has(id)) continue;
+      const known = planned.get(id);
+      if (known) {
+        if (!known.copies.includes(copy)) known.copies.push(copy);
+        continue;
+      }
       const artist = spellings.get(key) ?? name.trim();
       spellings.set(key, artist);
       planned.set(id, {
         artist,
         language,
         query: descriptor.uncensoredArtistQuery(artist, language),
+        copies: [copy],
       });
     }
   }
   return [...planned.entries()]
     .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([, query]) => query);
+}
+
+/*
+ * The memory of what was searched: per Owned Copy, Doujin Provider and artist,
+ * when a completed query last covered the copy. Keeping the artist apart lets
+ * a search that stopped between two artists of one copy continue with the
+ * second.
+ */
+
+const memoryTable = schema.betterEditionSearched;
+
+/**
+ * The copies the memory holds as searched: under `searchedKey()`, the
+ * metadata each was searched with.
+ */
+type Memory = ReadonlyMap<string, string>;
+
+const searchedKey = (source: string, archivePath: string, artist: string) =>
+  JSON.stringify([source, archivePath, artist]);
+
+/**
+ * The metadata of a copy that the search uses. Together with the archive's
+ * location it identifies the copy to the memory: editing any of it makes the
+ * copy new again.
+ */
+const searchedMetadata = (copy: GalleryIdentity) =>
+  JSON.stringify([copy.title, copy.artists, copy.language ?? ""]);
+
+/** What the memory holds for the current Kavita server; an older record no longer counts. */
+function readMemory(): Memory {
+  const oldest = Date.now() - BETTER_EDITION_MEMORY_DAYS * 86_400_000;
+  const rows = getDb()
+    .select()
+    .from(memoryTable)
+    .where(
+      and(
+        eq(memoryTable.connectionKey, connection()),
+        gte(memoryTable.searchedAt, oldest)
+      )
+    )
+    .all();
+  return new Map(
+    rows.map((row) => [
+      searchedKey(row.source, row.archivePath, row.artist),
+      row.metadataJson,
+    ])
+  );
+}
+
+/** Whether the memory covers every copy a query would cover, so the query can be skipped. */
+function recentlySearched(
+  memory: Memory,
+  source: DoujinSource,
+  planned: ArtistQuery
+): boolean {
+  const artist = artistKey(planned.artist);
+  return planned.copies.every(
+    (copy) =>
+      copy.path !== undefined &&
+      memory.get(searchedKey(source, copy.path, artist)) ===
+        searchedMetadata(copy)
+  );
+}
+
+/** Record that a completed query covered its copies. */
+function rememberSearched(source: DoujinSource, planned: ArtistQuery): void {
+  const artist = artistKey(planned.artist);
+  const searchedAt = Date.now();
+  getDb().transaction((tx) => {
+    for (const copy of planned.copies) {
+      if (copy.path === undefined) continue;
+      const metadataJson = searchedMetadata(copy);
+      tx.insert(memoryTable)
+        .values({
+          connectionKey: connection(),
+          source,
+          archivePath: copy.path,
+          artist,
+          metadataJson,
+          searchedAt,
+        })
+        .onConflictDoUpdate({
+          target: [
+            memoryTable.connectionKey,
+            memoryTable.source,
+            memoryTable.archivePath,
+            memoryTable.artist,
+          ],
+          set: { metadataJson, searchedAt },
+        })
+        .run();
+    }
+  });
+}
+
+/** A lane's queries, and what the memory spared it. */
+interface LanePlan {
+  queries: ArtistQuery[];
+  /** Artists with no query to send, because the memory covers all their copies. */
+  artistsRecentlySearched: number;
+}
+
+const artistCount = (queries: readonly ArtistQuery[]) =>
+  new Set(queries.map(({ artist }) => artistKey(artist))).size;
+
+/** A lane's plan: its queries without those the memory covers. No memory means every query. */
+function planLane(
+  source: DoujinSource,
+  copies: readonly GalleryIdentity[],
+  memory: Memory | null
+): LanePlan {
+  const all = planQueries(source, copies);
+  if (!memory) return { queries: all, artistsRecentlySearched: 0 };
+  const queries = all.filter(
+    (planned) => !recentlySearched(memory, source, planned)
+  );
+  return {
+    queries,
+    // An artist with a query left in one language is searched, not skipped.
+    artistsRecentlySearched: artistCount(all) - artistCount(queries),
+  };
 }
 
 /** A search result as the Better Edition check reads it; no gallery page is fetched. */
@@ -328,7 +479,7 @@ function stopReasonAfter(failedInARow: number): string | null {
  */
 async function runLane(
   source: DoujinSource,
-  queries: readonly ArtistQuery[],
+  { queries, artistsRecentlySearched }: LanePlan,
   run: Run
 ): Promise<BetterEditionSearchProviderSummary> {
   const provider = doujinProviders[source];
@@ -374,6 +525,7 @@ async function runLane(
     );
     // Added after the wait: the lanes share this count.
     run.newFinds += added;
+    rememberSearched(source, planned);
     const artist = artistKey(planned.artist);
     searched.add(artist);
     if (page.total > BETTER_EDITION_RESULT_LIMIT && !limitReached.has(artist)) {
@@ -386,7 +538,7 @@ async function runLane(
   }
   run.log(
     "info",
-    `${provider.name}: ${countOf(searched.size, "artist", "artists")} searched`
+    `${provider.name}: ${countOf(searched.size, "artist", "artists")} searched${artistsRecentlySearched ? `, ${artistsRecentlySearched} skipped as recently searched` : ""}`
   );
   const stopped: BetterEditionSearchLaneStop | null =
     stopReason === null
@@ -403,6 +555,7 @@ async function runLane(
   return {
     source,
     artistsSearched: searched.size,
+    ...(artistsRecentlySearched ? { artistsRecentlySearched } : {}),
     limitReached: [...limitReached.values()],
     ...(failed ? { failed } : {}),
     ...(stopped ? { stopped } : {}),
@@ -416,7 +569,7 @@ async function runLane(
 export async function runBetterEditionSearch(
   options: BetterEditionSearchOptions
 ): Promise<BetterEditionSearchSummary> {
-  const inScope = await resolveScope(options.scope);
+  const inScope = await options.scope.resolve();
   const { eligible, missingMetadata } = await ownedCopiesIn(inScope);
   options.log(
     "info",
@@ -430,11 +583,15 @@ export async function runBetterEditionSearch(
     newFinds: 0,
     stopped: false,
   };
+  const memory =
+    options.scope.honoursMemory && !options.searchEverythingAgain
+      ? readMemory()
+      : null;
   // Every lane is waited for, so nothing is still writing when the search ends.
   const lanes = await Promise.allSettled(
     LANES.map(async (source) => {
       try {
-        return await runLane(source, planQueries(source, eligible), run);
+        return await runLane(source, planLane(source, eligible, memory), run);
       } catch (error) {
         run.stopped = true;
         throw error;

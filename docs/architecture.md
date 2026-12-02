@@ -494,20 +494,28 @@ behaviour is documented in the [README](../README.md) and the
   and Discord. Nothing is replaced or deleted automatically.
 - `services/betterEditionSearch.ts` is the **Better Edition Search** module
   ([ADR 0001](adr/0001-better-edition-search-queries-by-artist.md)). It owns
-  candidate selection, grouping by artist, querying and the stored finds; the
-  job executor and the tests reach it only through its exported functions:
-  `runBetterEditionSearch({ scope, log, checkCancelled, signal })` and
-  `listBetterEditionFinds()`. It keeps no state in memory between calls.
+  candidate selection, grouping by artist, querying, the memory of what was
+  searched and the stored finds; the job executor and the tests reach it only
+  through its exported functions:
+  `runBetterEditionSearch({ scope, searchEverythingAgain, log, checkCancelled, signal })`,
+  `seriesScope()` and `listBetterEditionFinds()`. It keeps no state in memory
+  between calls.
   - Task: `find-better-editions` names one series (`{ seriesId }`), shown as
-    **Find better editions**. It is read-only and cancellable. `jobs/queue.ts`
-    refuses to enqueue one while another is queued or running, whichever way
-    it is started. A cancelled or failed Task records no result; its finds are
+    **Find better editions**, with an optional `searchEverythingAgain` flag.
+    It is read-only and cancellable. `jobs/queue.ts` refuses to enqueue one
+    while another is queued or running, whichever way it is started. A
+    cancelled or failed Task records no result; its finds and its memory are
     kept because they are written as each query completes. It sends no Discord
     message in any outcome: the module never calls `notify()`.
-  - Scope: the series' archives, from `resolveSeriesArchives()`. The module
-    reads the series and the libraries from Kavita itself and fails with a
-    plain reason when Kavita does not answer. It hands the library folders to
-    `rememberDuplicateLibraryRoots()` so the scan covers them.
+  - Scope: a `BetterEditionSearchScope` resolves its own archives when the
+    search starts (`resolve()`) and says whether a search over it honours the
+    memory (`honoursMemory`). `seriesScope(seriesId)` is the one scope today:
+    the series' archives, from `resolveSeriesArchives()`. It reads the series
+    and the libraries from Kavita itself and fails with a plain reason when
+    Kavita does not answer. It hands the library folders to
+    `rememberDuplicateLibraryRoots()` so the scan covers them. A search over
+    libraries supplies its own scope and leaves the rest of the module as it
+    is.
   - Owned Copies: `scanLibraryArchives()` in `services/galleryDuplicates.ts`
     runs the duplicate-library scan within its usual 5-minute cache (the Task
     does not force a rescan) and returns the stored copies that have an
@@ -541,6 +549,28 @@ behaviour is documented in the [README](../README.md) and the
     Task settles as cancelled. Only a fault that is not a Doujin Provider's
     (Kavita unreachable, a storage error) fails the Task; the other lanes then
     stop before their next query.
+  - Memory: `better_edition_searched` (migration 26) holds one row per Owned
+    Copy, Doujin Provider and artist, scoped to the Kavita server address
+    (`connection_key`): when a completed query last covered the copy
+    (`searched_at`, epoch milliseconds) and the metadata the copy had then.
+    A copy is its archive path together with the title, artists and language
+    the scan read; editing any of them makes it new again. A query for an
+    artist, language and provider is skipped when every in-scope eligible copy
+    it would cover has a matching row from the last 30 days
+    (`BETTER_EDITION_MEMORY_DAYS`), and sent otherwise. A completed query
+    records every in-scope copy it covered, in one transaction, as soon as its
+    finds are stored, also when it reached the 100-result limit; a query that
+    failed or was interrupted records nothing, so the next search sends it
+    again. The artist is part of the row so that a search that stopped between
+    two artists of one copy continues with the second. The memory is read
+    once, when the search starts. `searchEverythingAgain` ignores it, and so
+    does a scope with `honoursMemory: false` (a series search); both still
+    record what they cover. E-Hentai and ExHentai are one provider to the
+    memory. The daily database maintenance (`pruneOldData()` in
+    `db/index.ts`) deletes the rows of copies that no longer exist: archives
+    with no `duplicate-file:<path>` row left in `key_value_store`, which the
+    duplicate-library scan drops once an archive is gone from every folder it
+    could list.
   - Finds: every result goes through `findBetterEditions()` with the metadata
     the search returned. A result is a find when it is a Better Edition and at
     least one Owned Copy it improves on is an archive in scope. Finds live in
@@ -550,14 +580,16 @@ behaviour is documented in the [README](../README.md) and the
     dismissed, and every Owned Copy the check reported. Seeing a stored find
     again updates the row and keeps `found_at` and `dismissed_at`.
   - Summary: the Task's result is a `BetterEditionSearchSummary`
-    (`contracts/betterEditionSearch.ts`): per Doujin Provider, artists searched
-    and artists that reached the limit; new finds; copies not searched for
-    lack of metadata. The same module words it for the Tasks page. A lane with
-    failed queries also carries `failed`, their count, and a lane that stopped
-    carries `stopped`. `failed` is the only key that counts as a warning
-    (`contracts/jobAttention.ts`), so the Task completes with warnings, and
-    shows under Needs attention, exactly when a query failed; a stop always
-    follows a failed query. Both keys are absent from a clean run.
+    (`contracts/betterEditionSearch.ts`): per Doujin Provider, artists
+    searched, artists skipped as recently searched (`artistsRecentlySearched`,
+    left out when there are none; an artist with a query left in one language
+    counts as searched) and artists that reached the limit; new finds; copies
+    not searched for lack of metadata. The same module words it for the Tasks
+    page. A lane with failed queries also carries `failed`, their count, and a
+    lane that stopped carries `stopped`. `failed` is the only key that counts
+    as a warning (`contracts/jobAttention.ts`), so the Task completes with
+    warnings, and shows under Needs attention, exactly when a query failed; a
+    stop always follows a failed query. Both keys are absent from a clean run.
 
 ## Recommendations and Following
 

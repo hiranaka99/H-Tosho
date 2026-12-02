@@ -136,8 +136,11 @@ export interface JobPayloads {
   "edit-comicinfo": EditComicInfoCommand;
   "merge-series": MergeSeriesCommand;
   "delete-series": { seriesId: number };
-  /** A Better Edition Search for the Owned Copies of one series. */
-  "find-better-editions": { seriesId: number };
+  /**
+   * A Better Edition Search for the Owned Copies of one series.
+   * `searchEverythingAgain` ignores the memory of what was searched.
+   */
+  "find-better-editions": { seriesId: number; searchEverythingAgain?: boolean };
 }
 export type JobCommand = {
   [T in JobType]: { type: T; payload: JobPayloads[T] };
@@ -176,7 +179,7 @@ const fieldsByType: Record<JobType, readonly string[]> = {
     "seriesName",
   ],
   "delete-series": ["seriesId"],
-  "find-better-editions": ["seriesId"],
+  "find-better-editions": ["seriesId", "searchEverythingAgain"],
 };
 const id = isPositiveId;
 const strings = isStringArray;
@@ -329,6 +332,11 @@ function assertJobCommand(
       throw new Error(`${key} must contain string values`);
   if (payload.cover !== undefined && typeof payload.cover !== "boolean")
     throw new Error("cover must be a boolean");
+  if (
+    payload.searchEverythingAgain !== undefined &&
+    typeof payload.searchEverythingAgain !== "boolean"
+  )
+    throw new Error("searchEverythingAgain must be true or false");
   if (
     payload.score !== undefined &&
     (typeof payload.score !== "number" ||
