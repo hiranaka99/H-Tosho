@@ -88,6 +88,8 @@ const PROTECT_LABELS = {
 interface CurrentKavita {
   name: string;
   metadata: KavitaSeriesMetadata | null;
+  /** Whether Kavita reports a series cover; undefined while unknown. */
+  hasCover?: boolean;
 }
 
 interface IdentifyModalProps {
@@ -862,6 +864,38 @@ export function IdentifyModal({
         description: e instanceof Error ? e.message : String(e),
       }),
   });
+
+  // A cover URL Kavita has not served before, so the repaired cover is fetched afresh.
+  const [repairedCover, setRepairedCover] = React.useState<string | null>(null);
+  const repairCover = useMutation({
+    mutationFn: () => api.repairSeriesCover(seriesId),
+    onSuccess: (res) => {
+      if (res.status === "repaired")
+        setRepairedCover(
+          `/api/kavita/series/${seriesId}/cover?v=repair-${Date.now()}`
+        );
+      void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
+      void qc.invalidateQueries({ queryKey: ["metadata-history", seriesId] });
+      toast({
+        tone: "success",
+        title:
+          res.status === "repaired"
+            ? res.path === "kavita-refresh"
+              ? "Kavita regenerated the cover"
+              : "Cover generated from first page"
+            : "Series already has a cover",
+        description: current.name,
+      });
+    },
+    onError: (e) =>
+      toast({
+        tone: "danger",
+        title: "Could not restore the cover",
+        description: e instanceof Error ? e.message : String(e),
+      }),
+  });
+  const coverMissing = current.hasCover === false && !repairedCover;
 
   const unmatch = useMutation({
     mutationFn: () => api.unmatch(seriesId),
@@ -1761,6 +1795,7 @@ export function IdentifyModal({
                             <figure className="m-0 flex flex-col gap-1.5">
                               <CoverThumb
                                 src={
+                                  repairedCover ??
                                   currentCover ??
                                   `/api/kavita/series/${seriesId}/cover`
                                 }
@@ -1772,6 +1807,20 @@ export function IdentifyModal({
                               <figcaption className="text-xs text-muted">
                                 Current
                               </figcaption>
+                              {coverMissing && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={repairCover.isPending}
+                                  onClick={() => repairCover.mutate()}
+                                  title="Restore Kavita's cover from this series' files"
+                                >
+                                  {repairCover.isPending && (
+                                    <Spinner className="h-3.5 w-3.5" />
+                                  )}
+                                  Use first page
+                                </Button>
+                              )}
                             </figure>
                             <ArrowRight
                               aria-hidden="true"

@@ -36,6 +36,10 @@ import { jobQueue, type JobPayload } from "../../jobs/queue.js";
 import { autoMatch, fetchProviderMetadata } from "../../match/autoMatcher.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
 import { appliedSeriesCovers } from "../../services/appliedCover.js";
+import {
+  CoverRepairError,
+  repairSeriesCover,
+} from "../../services/coverRepair.js";
 import { mapLimit } from "../../lib/http.js";
 
 import {
@@ -516,6 +520,26 @@ api.delete("/series/:id/match", async (c) => {
     const result = await removeSeriesMatch(client, seriesId);
     return c.json({ ok: true, ...result });
   } catch (e) {
+    return c.json({ error: errMsg(e) }, 502);
+  }
+});
+
+/**
+ * "Use first page": restore a missing series cover, first through Kavita's
+ * forced refresh, then from the first page of the series' files. The click is
+ * the explicit approval a protected cover needs.
+ */
+api.post("/series/:id/cover-repair", async (c) => {
+  const client = connectedClient();
+  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const seriesId = intParam(c.req.param("id"));
+  if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
+  try {
+    return c.json(
+      await repairSeriesCover(client, seriesId, { respectFieldPolicy: false })
+    );
+  } catch (e) {
+    if (e instanceof CoverRepairError) return c.json({ error: e.message }, 422);
     return c.json({ error: errMsg(e) }, 502);
   }
 });

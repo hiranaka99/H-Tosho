@@ -144,6 +144,8 @@ export interface MetadataJournal {
     assetId?: string
   ) => void;
   acknowledgeCoverWrite: (target: CoverTarget) => void;
+  /** Name the operation's kind once it is known, e.g. which path a repair took. */
+  setOrigin: (origin: string) => void;
 }
 
 const asText = (item: unknown) =>
@@ -190,6 +192,32 @@ function unverifiedFields(
       return JSON.stringify(actual) !== JSON.stringify(requested);
     })
     .map(([field]) => field);
+}
+
+/**
+ * Thrown by an operation that stopped before changing anything. Its history
+ * entry is removed instead of being recorded as a partial change.
+ */
+export class UnchangedOperationError extends Error {
+  override name = "UnchangedOperationError";
+}
+
+function discardOperation(id: string): void {
+  const db = getDb();
+  db.transaction(() => {
+    db.delete(schema.metadataOperationSteps)
+      .where(eq(schema.metadataOperationSteps.operationId, id))
+      .run();
+    db.delete(schema.metadataSeriesCovers)
+      .where(eq(schema.metadataSeriesCovers.operationId, id))
+      .run();
+    db.delete(schema.metadataVolumeCovers)
+      .where(eq(schema.metadataVolumeCovers.operationId, id))
+      .run();
+    db.delete(schema.metadataOperations)
+      .where(eq(schema.metadataOperations.id, id))
+      .run();
+  });
 }
 
 /** The caller owns the series mutation boundary. Journal preparation fails closed. */
@@ -256,6 +284,12 @@ export async function withMetadataHistory<T>(
     beginCoverWrite: (target, lock, assetId) =>
       covers.beginWrite(target, lock, assetId),
     acknowledgeCoverWrite: (target) => covers.acknowledge(target),
+    setOrigin: (value) => {
+      db.update(schema.metadataOperations)
+        .set({ origin: value })
+        .where(eq(schema.metadataOperations.id, id))
+        .run();
+    },
     captureArchives: async (targets) => {
       for (const file of targets) {
         const target = path.resolve(file);
@@ -285,6 +319,10 @@ export async function withMetadataHistory<T>(
   try {
     outcome = { failed: false, result: await operation(journal) };
   } catch (error) {
+    if (error instanceof UnchangedOperationError) {
+      discardOperation(id);
+      throw error;
+    }
     outcome = { failed: true, error };
   }
   const { failed } = outcome;

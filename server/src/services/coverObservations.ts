@@ -197,9 +197,14 @@ export async function observeCover(
     locked === null
       ? "This Kavita release does not expose the current volume-cover lock. Its value was not inferred."
       : null;
-  const image = volume
-    ? await client.getVolumeCoverForHistory(volume.id)
-    : await client.getSeriesCoverForHistory(seriesId);
+  // Kavita answers an image request for a cover it has no file for with an
+  // error, not an empty image, so an empty cover identity is read as absent.
+  const image =
+    token === null || token === ""
+      ? null
+      : volume
+        ? await client.getVolumeCoverForHistory(volume.id)
+        : await client.getSeriesCoverForHistory(seriesId);
   if (!image && token !== null && token !== "")
     throw new Error(
       "Cover image is unreadable; a failed image read is not an absent cover"

@@ -4,6 +4,7 @@ import type {
   JobStatus,
 } from "../../../server/src/contracts/jobs";
 import type { ArtistProviderId } from "../../../server/src/contracts/artists";
+import { isCoverRepairOutcome } from "../../../server/src/contracts/coverRepair";
 import type { RestorePreviewRequest } from "../../../server/src/contracts/metadataRestore";
 import type {
   FollowingFeedOptions,
@@ -950,6 +951,11 @@ export const api = {
     request(objectOf({ id: isNumber }), `/series/${id}/apply`, {
       method: "POST",
       body: JSON.stringify({ providerId, providerSeriesId, ...opts }),
+    }),
+  /** "Use first page": restore a missing series cover in Kavita. */
+  repairSeriesCover: (id: number) =>
+    request(isCoverRepairOutcome, `/series/${id}/cover-repair`, {
+      method: "POST",
     }),
   /** Manually unmatch a series (drops the local match row). */
   unmatch: (id: number) =>
