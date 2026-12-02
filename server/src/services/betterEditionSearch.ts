@@ -328,11 +328,13 @@ async function runLane(
       undefined,
       { signal: run.signal }
     );
-    run.newFinds += await recordFinds(
+    const added = await recordFinds(
       page.items.slice(0, BETTER_EDITION_RESULT_LIMIT),
       run.inScope,
       run.log
     );
+    // Added after the wait: the lanes share this count.
+    run.newFinds += added;
     const artist = artistKey(planned.artist);
     searched.add(artist);
     if (page.total > BETTER_EDITION_RESULT_LIMIT && !limitReached.has(artist)) {
