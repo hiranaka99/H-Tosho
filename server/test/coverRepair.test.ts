@@ -273,6 +273,31 @@ test("unreachable files and no regenerated cover fail with mount advice and chan
   assert.deepEqual(await history(kavita.seriesId), []);
 });
 
+test("reachable archives without a readable first page fail with their own reason and change nothing", async () => {
+  const dir = path.join(dataDir, "No pages");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(
+    path.join(dir, "Chapter 1.cbz"),
+    buildZip([{ name: "ComicInfo.xml", data: Buffer.from("<ComicInfo/>") }])
+  );
+  fs.writeFileSync(path.join(dir, "Chapter 2.cbz"), "not a zip");
+  const kavita = fakeKavita({ folderPath: dir, regenerates: false });
+
+  const res = await repair(kavita.seriesId);
+
+  assert.equal(res.status, 422);
+  const { error } = await readJson(res);
+  assert.match(
+    error,
+    /none of the series' 2 CBZ files has a readable first page/
+  );
+  assert.ok(error.includes(dir), error);
+  assert.doesNotMatch(error, /cannot access|Mount/);
+  assert.deepEqual(posts(kavita), ["/api/Series/refresh-metadata"]);
+  assert.deepEqual(kavita.cover, { token: null, image: null, locked: false });
+  assert.deepEqual(await history(kavita.seriesId), []);
+});
+
 test("a series that already has a cover is left alone", async () => {
   const kavita = fakeKavita({
     folderPath: seriesFolder("Has cover"),

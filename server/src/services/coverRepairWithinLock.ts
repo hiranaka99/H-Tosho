@@ -88,14 +88,18 @@ export async function repairSeriesCoverWithinLock(
         return { status: "repaired", path: "kavita-refresh" };
       }
       const page = await firstPage(client, series);
-      if (!page)
+      if (page.kind === "no-archives")
         throw new CoverRepairError(
           `Kavita's refresh did not regenerate the cover and ${unreachableSeriesFiles(series)}, then retry.`
+        );
+      if (page.kind === "unreadable")
+        throw new CoverRepairError(
+          `Kavita's refresh did not regenerate the cover and none of the series' ${page.archives === 1 ? "1 CBZ file" : `${page.archives} CBZ files`} has a readable first page (folder: ${page.dir}). Check that the archives are valid CBZ files with image pages, then retry.`
         );
       journal.setOrigin("cover-first-page");
       journal.beginCoverWrite({ kind: "series" }, false);
       // Unlocked, so a provider cover or a later Kavita refresh can replace it.
-      await client.updateSeriesCover(seriesId, page, false);
+      await client.updateSeriesCover(seriesId, page.data, false);
       journal.acknowledgeCoverWrite({ kind: "series" });
       return { status: "repaired", path: "first-page" };
     },
@@ -161,15 +165,23 @@ async function refreshedCover(
   }
 }
 
+type FirstPage =
+  | { kind: "found"; data: Buffer }
+  /** H-Tosho reached no CBZ file of the series. */
+  | { kind: "no-archives" }
+  /** It reached the archives, but none has a readable image page. */
+  | { kind: "unreadable"; dir: string; archives: number };
+
 /** The first page of the series' first archive that has one. */
 async function firstPage(
   client: CoverRepairClient,
   series: { libraryId: number; folderPath?: string | null }
-): Promise<Buffer | null> {
-  const { files } = await resolveSeriesArchives(client, series);
+): Promise<FirstPage> {
+  const { dir, files } = await resolveSeriesArchives(client, series);
+  if (!dir || !files.length) return { kind: "no-archives" };
   for (const file of files) {
     const image = await readCoverImage(file);
-    if (image) return image.data;
+    if (image) return { kind: "found", data: image.data };
   }
-  return null;
+  return { kind: "unreadable", dir, archives: files.length };
 }
