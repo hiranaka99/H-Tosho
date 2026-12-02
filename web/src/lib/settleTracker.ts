@@ -4,13 +4,13 @@ import {
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
-import type { Job } from "./api";
+import type { DownloadTask, Job } from "./api";
 import { isJobType, type JobType } from "../../../server/src/contracts/jobs";
 import { queryKeys } from "./queryKeys";
 
 /**
- * The Settle tracker: the one module that notices when a Task settles (see
- * GLOSSARY.md) and refreshes the data that Settle made stale.
+ * The Settle tracker: the one module that notices when a Task or a download
+ * settles (see GLOSSARY.md) and refreshes the data that Settle made stale.
  *
  * It owns the Task list poll. Callers that queue a Task refresh only the Task
  * list; whatever the Task changes is refreshed here once it has settled, so
@@ -20,12 +20,27 @@ export interface SettleTracker {
   /** Start polling the Task list. Returns the function that stops it. */
   start: () => () => void;
   /**
+   * Report the latest download list (from the download stream or its polling
+   * fallback). Returns the downloads that settled since the previous report;
+   * the first report only sets the baseline.
+   */
+  observeDownloads: (tasks: readonly DownloadTask[]) => DownloadSettle[];
+  /**
    * Whether Task `id` has settled and every active query its Settle made stale
    * has been refetched, so what is on screen reflects the Task's outcome.
    */
   isFresh: (id: number) => boolean;
   /** Called whenever another Task becomes fresh. Returns the unsubscribe. */
   subscribe: (listener: () => void) => () => void;
+}
+
+/** How a download settled. */
+export type DownloadOutcome = "completed" | "failed" | "cancelled";
+
+/** A download that settled since the previous report. */
+export interface DownloadSettle {
+  task: DownloadTask;
+  outcome: DownloadOutcome;
 }
 
 /**
@@ -177,6 +192,29 @@ function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
   return [...keys.values()];
 }
 
+/** A completed download adds a gallery to the library and its history. */
+const DOWNLOAD_COMPLETED: readonly QueryKey[] = [
+  queryKeys.downloadsCompleted(),
+  queryKeys.downloadsHistory(),
+  queryKeys.downloadsLibrary(),
+  queryKeys.homeActivity(),
+  queryKeys.homeMatches(),
+  // Publishing queues a Task that imports the download into Kavita.
+  queryKeys.jobs(),
+];
+
+/**
+ * How a download has settled, or null while something more will happen to it
+ * without the user: it is queued, downloading, paused or waiting to retry. A
+ * cancel ends as a failure the user chose, so it settles as cancelled.
+ */
+function downloadOutcome(task: DownloadTask): DownloadOutcome | null {
+  if (task.status === "completed") return "completed";
+  if (task.status !== "failed") return null;
+  if (task.state.type === "cancelled") return "cancelled";
+  return task.state.type === "retry-wait" ? null : "failed";
+}
+
 /** How many recently settled Tasks the tracker remembers as fresh. */
 const FRESH_MEMORY = 50;
 
@@ -187,6 +225,8 @@ export function createSettleTracker(
   /** Null until the first observation: Tasks already settled then are old news. */
   let tasks: Map<number, TaskMemory> | null = null;
   let lastJobs: readonly Job[] | undefined;
+  /** Null until the first report: downloads settled then are old news. */
+  let downloads: Map<number, DownloadOutcome | null> | null = null;
   let fresh: number[] = [];
   const listeners = new Set<() => void>();
 
@@ -216,7 +256,25 @@ export function createSettleTracker(
     void refresh(staleKeys(settles)).finally(() => markFresh(ids));
   };
 
+  const observeDownloads = (list: readonly DownloadTask[]) => {
+    const previous = downloads;
+    downloads = new Map(list.map((task) => [task.id, downloadOutcome(task)]));
+    if (previous === null) return [];
+    const settles: DownloadSettle[] = [];
+    for (const task of list) {
+      const outcome = downloads.get(task.id) ?? null;
+      // A download first seen now was queued since the last report: only a
+      // change from one already known counts, as it did for the toasts.
+      if (outcome !== null && previous.get(task.id) === null)
+        settles.push({ task, outcome });
+    }
+    if (settles.some((settle) => settle.outcome === "completed"))
+      void refresh(DOWNLOAD_COMPLETED);
+    return settles;
+  };
+
   return {
+    observeDownloads,
     start: () => {
       const observer = new QueryObserver(qc, {
         queryKey: queryKeys.jobs(),

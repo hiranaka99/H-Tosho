@@ -11,6 +11,7 @@ import {
   type DownloadStreamState,
 } from "./useDownloadEvents";
 import { toast } from "./toast";
+import { useSettleTracker } from "./SettleTrackerContext";
 import { useStableCallback } from "./useStableCallback";
 import { downloadErrorHelp } from "./downloadErrors";
 import { mergeDownloadSnapshot } from "./downloadEventBuffer";
@@ -193,7 +194,7 @@ const mutationError = (title: string) => (error: unknown) =>
 /**
  * App-wide download state. Lifts the downloads query + SSE subscription out of
  * the Downloader page so progress is live on every screen, and surfaces
- * completion/failure toasts as tasks change status.
+ * completion/failure toasts as downloads settle.
  *
  * The context surfaces are split on update frequency: actions and coarse
  * per-gallery status only update on state changes, while live tasks live in
@@ -204,59 +205,33 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
   const [statusStore] = React.useState(createGalleryStatusStore);
 
-  // Toast on status transitions to completed/failed and keep coarse gallery status synced.
-  // A completion also makes Downloaded badges stale, so refresh directly without polling.
-  const prevStatuses = React.useRef<Map<number, string>>(new Map());
-  const hasPrev = React.useRef(false);
+  // Keep coarse gallery status synced, and toast the downloads that settled.
+  // The Settle tracker refreshes whatever a settled download made stale.
+  const settleTracker = useSettleTracker();
   const handleStateChange = React.useCallback(
     (tasks: DownloadTask[]) => {
       statusStore.sync(tasks);
-      if (!hasPrev.current) {
-        tasks.forEach((t) => prevStatuses.current.set(t.id, t.status));
-        hasPrev.current = true;
-        return;
-      }
-      let completed = false;
-      const currentIds = new Set<number>();
-      for (const t of tasks) {
-        currentIds.add(t.id);
-        const prev = prevStatuses.current.get(t.id);
-        prevStatuses.current.set(t.id, t.status);
-        if (prev === undefined || prev === t.status) continue;
-        if (t.status === "completed") completed = true;
-        const title = t.title ?? `Gallery ${t.galleryId}`;
-        if (t.status === "completed") {
+      for (const { task, outcome } of settleTracker.observeDownloads(tasks)) {
+        const title = task.title ?? `Gallery ${task.galleryId}`;
+        if (outcome === "completed") {
           toast({
             tone: "success",
             title: "Download complete",
             description: title,
           });
-        } else if (t.status === "failed" && t.state?.type !== "cancelled") {
-          // Surface genuine failures; a user cancel also lands as "failed" but carries a distinct message.
-          // A scheduled automatic retry is H-Tosho's job, not the user's: no failure toast.
-          if (t.state?.type !== "retry-wait")
-            toast({
-              tone: "danger",
-              title: "Download failed",
-              description: t.errorMessage
-                ? `${title}: ${downloadErrorHelp(t.errorMessage, t.errorCode, SOURCE_LABELS[t.source]).message}`
-                : title,
-            });
+        } else if (outcome === "failed") {
+          // A cancel is the user's own choice: no failure toast.
+          toast({
+            tone: "danger",
+            title: "Download failed",
+            description: task.errorMessage
+              ? `${title}: ${downloadErrorHelp(task.errorMessage, task.errorCode, SOURCE_LABELS[task.source]).message}`
+              : title,
+          });
         }
       }
-      for (const id of prevStatuses.current.keys()) {
-        if (!currentIds.has(id)) prevStatuses.current.delete(id);
-      }
-      if (completed) {
-        void qc.invalidateQueries({ queryKey: queryKeys.downloadsCompleted() });
-        void qc.invalidateQueries({ queryKey: queryKeys.homeActivity() });
-        void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
-        void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
-        void qc.invalidateQueries({ queryKey: queryKeys.downloadsLibrary() });
-        void qc.invalidateQueries({ queryKey: queryKeys.downloadsHistory() });
-      }
     },
-    [statusStore, qc]
+    [statusStore, settleTracker]
   );
 
   const stream = useDownloadEvents(handleStateChange);
