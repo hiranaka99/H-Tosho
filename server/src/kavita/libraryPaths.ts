@@ -199,20 +199,35 @@ export async function resolveSeriesHostDirAsync(opts: {
   return null;
 }
 
+/**
+ * The path-to-library resolution for many paths: each library folder is mapped
+ * to this machine and resolved once, and the returned function names the first
+ * library with a folder that contains the path it is given.
+ */
+export function libraryPathMatcher(
+  libraries: KavitaLibrary[],
+  mappings: LibraryPathMapping[] = []
+): (localPath: string) => KavitaLibrary | undefined {
+  const resolved = libraries.map((library) => ({
+    library,
+    roots: (library.paths ?? (library.path ? [library.path] : [])).map((root) =>
+      safeRealpath(mapKavitaPathToLocalPath(root, mappings) ?? root)
+    ),
+  }));
+  return (localPath) => {
+    const target = safeRealpath(localPath);
+    return resolved.find(({ roots }) =>
+      roots.some((root) => pathContains(root, target))
+    )?.library;
+  };
+}
+
 export function libraryContainingPath(
   libraries: KavitaLibrary[],
   localPath: string,
   mappings: LibraryPathMapping[] = []
 ): KavitaLibrary | undefined {
-  const target = safeRealpath(localPath);
-  return libraries.find((library) =>
-    (library.paths ?? (library.path ? [library.path] : [])).some((root) =>
-      pathContains(
-        safeRealpath(mapKavitaPathToLocalPath(root, mappings) ?? root),
-        target
-      )
-    )
-  );
+  return libraryPathMatcher(libraries, mappings)(localPath);
 }
 
 export function mapLocalPathToKavita(

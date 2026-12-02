@@ -34,6 +34,7 @@ import { doujinProviders } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import type { LogFn } from "../jobs/queue.js";
 import { KavitaClient } from "../kavita/client.js";
+import { libraryPathMatcher } from "../kavita/libraryPaths.js";
 import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
 import {
   artistKey,
@@ -50,14 +51,14 @@ import {
   resolveSeriesArchives,
   unreachableSeriesFiles,
 } from "./seriesFiles.js";
-import { getKavitaConnection } from "./settings.js";
+import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 
 /** Whether an archive path belongs to the Owned Copies being searched for. */
 type InScope = (archivePath: string) => boolean;
 
 /**
- * The Owned Copies a Better Edition Search starts from. `seriesScope()` is the
- * one scope today; a search over libraries supplies another.
+ * The Owned Copies a Better Edition Search starts from: one series
+ * (`seriesScope()`) or Kavita libraries (`libraryScope()`).
  */
 export interface BetterEditionSearchScope {
   /**
@@ -100,6 +101,21 @@ function pathKey(file: string): string {
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
+/** A Kavita client, or a plain reason when no Kavita server is saved. */
+function kavitaClient(): KavitaClient {
+  const conn = getKavitaConnection();
+  if (!conn.baseUrl || !conn.apiKey)
+    throw new Error("Kavita is not configured");
+  return new KavitaClient(conn.baseUrl, conn.apiKey);
+}
+
+/** Kavita's failure to answer, as the reason a search could not start. */
+const kavitaDidNotAnswer = (what: string, error: unknown) =>
+  new Error(
+    `Kavita did not answer, so ${what} could not be found. Check that Kavita is running, then start the search again. (${error instanceof Error ? error.message : String(error)})`,
+    { cause: error }
+  );
+
 /**
  * One series' archives. Also tells the duplicate-library scan about Kavita's
  * library folders, so the scan that follows covers them. Asking about one
@@ -110,10 +126,7 @@ export function seriesScope(seriesId: number): BetterEditionSearchScope {
 }
 
 async function resolveSeries(seriesId: number): Promise<InScope> {
-  const conn = getKavitaConnection();
-  if (!conn.baseUrl || !conn.apiKey)
-    throw new Error("Kavita is not configured");
-  const client = new KavitaClient(conn.baseUrl, conn.apiKey);
+  const client = kavitaClient();
   let series: KavitaSeries;
   let libraries: KavitaLibrary[];
   try {
@@ -122,10 +135,7 @@ async function resolveSeries(seriesId: number): Promise<InScope> {
       client.getLibraries(),
     ]);
   } catch (error) {
-    throw new Error(
-      `Kavita did not answer, so this series' archives could not be found. Check that Kavita is running, then start the search again. (${error instanceof Error ? error.message : String(error)})`,
-      { cause: error }
-    );
+    throw kavitaDidNotAnswer("this series' archives", error);
   }
   rememberDuplicateLibraryRoots(libraries);
   const { dir, files } = await resolveSeriesArchives(
@@ -135,6 +145,51 @@ async function resolveSeries(seriesId: number): Promise<InScope> {
   if (!dir) throw new Error(unreachableSeriesFiles(series));
   const keys = new Set(files.map(pathKey));
   return (archivePath) => keys.has(pathKey(archivePath));
+}
+
+/**
+ * Every archive inside a folder of the given Kavita libraries. The folders are
+ * read from Kavita when the search starts, and the duplicate-library scan is
+ * told about them. An archive outside every library folder is in no library,
+ * so it is never in scope. This scope honours the memory.
+ */
+export function libraryScope(
+  libraryIds: readonly number[]
+): BetterEditionSearchScope {
+  return { resolve: () => resolveLibraries(libraryIds), honoursMemory: true };
+}
+
+async function resolveLibraries(
+  libraryIds: readonly number[]
+): Promise<InScope> {
+  const client = kavitaClient();
+  let libraries: KavitaLibrary[];
+  try {
+    libraries = await client.getLibraries();
+  } catch (error) {
+    throw kavitaDidNotAnswer("the libraries' folders", error);
+  }
+  rememberDuplicateLibraryRoots(libraries);
+  // A library deleted from Kavita since it was ticked is left out.
+  const ticked = libraries.filter((library) => libraryIds.includes(library.id));
+  if (!ticked.length)
+    throw new Error(
+      "None of the ticked libraries exist in Kavita any more. Tick the libraries to search in Discover, under Better editions, then start the search again."
+    );
+  const containing = libraryPathMatcher(
+    ticked,
+    getDownloaderSettings().libraryPathMappings ?? []
+  );
+  // The scan names an archive the same way every time it is asked about.
+  const known = new Map<string, boolean>();
+  return (archivePath) => {
+    let inside = known.get(archivePath);
+    if (inside === undefined) {
+      inside = containing(archivePath) !== undefined;
+      known.set(archivePath, inside);
+    }
+    return inside;
+  };
 }
 
 interface OwnedCopies {
@@ -358,23 +413,26 @@ function pageCountOf(result: DoujinSearchResult): number | null {
     : null;
 }
 
-/** Store a find, or update the stored one. Returns whether the gallery is new. */
+const copyKey = (copy: { source: string; galleryId: string }) =>
+  `${copy.source}:${copy.galleryId}`;
+
+/**
+ * Store a find, or update the stored one. Returns whether the gallery is new.
+ *
+ * A find names the Owned Copies a search was asked about, never one it only
+ * came across: of the copies the gallery improves on, those in this search's
+ * scope, those an earlier search stored, and galleries on record with no
+ * archive, which lie in no library. A copy in a library left out of every
+ * search therefore never appears among the finds.
+ */
 function storeFind(
   result: DoujinSearchResult,
-  ownedCopies: readonly OwnedCopyRef[]
+  improvesOn: readonly OwnedCopyRef[],
+  inScope: InScope
 ): boolean {
   const db = getDb();
-  const seen = {
-    title: result.title,
-    artistsJson: JSON.stringify(result.artists ?? []),
-    language: result.language ?? null,
-    pageCount: pageCountOf(result),
-    coverUrl: result.coverUrl ?? null,
-    url: result.url ?? null,
-    ownedCopiesJson: JSON.stringify(ownedCopies),
-  };
   const stored = db
-    .select({ id: table.id })
+    .select({ id: table.id, ownedCopiesJson: table.ownedCopiesJson })
     .from(table)
     .where(
       and(
@@ -384,6 +442,23 @@ function storeFind(
       )
     )
     .get();
+  const before = stored ? parseJson(stored.ownedCopiesJson) : [];
+  const named = new Set(
+    (isBetterEditionOwnedCopies(before) ? before : []).map(copyKey)
+  );
+  const seen = {
+    title: result.title,
+    artistsJson: JSON.stringify(result.artists ?? []),
+    language: result.language ?? null,
+    pageCount: pageCountOf(result),
+    coverUrl: result.coverUrl ?? null,
+    url: result.url ?? null,
+    ownedCopiesJson: JSON.stringify(
+      improvesOn.filter(
+        (copy) => !copy.path || inScope(copy.path) || named.has(copyKey(copy))
+      )
+    ),
+  };
   if (stored) {
     db.update(table).set(seen).where(eq(table.id, stored.id)).run();
     return false;
@@ -415,13 +490,15 @@ async function recordFinds(
   let added = 0;
   for (const result of results) {
     const owned = better.get(`${result.source}:${result.galleryId}`);
-    if (!owned?.ownedCopies.some((copy) => copy.path && inScope(copy.path)))
-      continue;
-    if (!storeFind(result, owned.ownedCopies)) continue;
+    const searchedFor = owned?.ownedCopies.find(
+      (copy) => copy.path && inScope(copy.path)
+    );
+    if (!owned || !searchedFor) continue;
+    if (!storeFind(result, owned.ownedCopies, inScope)) continue;
     added++;
     log(
       "success",
-      `Better edition found: ${result.title} improves on “${owned.title}”`
+      `Better edition found: ${result.title} improves on “${searchedFor.title}”`
     );
   }
   return added;
