@@ -25,6 +25,7 @@ import {
   ChevronRight,
   Users,
   History,
+  Info,
   Lock,
   LockOpen,
 } from "lucide-react";
@@ -974,15 +975,21 @@ export function IdentifyModal({
 
   // Full aggregated metadata for the selected candidate — fetched through the
   // same path Apply & Sync uses, so the diff previews exactly what will push.
+  // Series-scoped: the title choices keep this series' Edition Label.
   const preview = useQuery({
     queryKey: [
       "identify-preview",
+      seriesId,
       selected?.providerId,
       selected?.providerSeriesId,
     ],
     queryFn: selected
       ? () =>
-          api.providerMetadata(selected.providerId, selected.providerSeriesId)
+          api.seriesCandidateMetadata(
+            seriesId,
+            selected.providerId,
+            selected.providerSeriesId
+          )
       : skipToken,
     enabled: !!selected,
   });
@@ -994,7 +1001,10 @@ export function IdentifyModal({
     staleTime: 0,
   });
   const resolvedTitle =
-    selectedTitle ?? preview.data?.title ?? selected?.title ?? "";
+    selectedTitle ??
+    preview.data?.titleChoices.defaultTitle ??
+    selected?.title ??
+    "";
 
   const k = current.metadata;
 
@@ -1119,7 +1129,8 @@ export function IdentifyModal({
   // ---- Guided review model --------------------------------------------------
   // Sort every field into what it will do. The dialog leads with the changes,
   // keeps protected fields visibly apart, and folds away what needs no decision.
-  const titleChoices = preview.data?.titleOptions ?? [];
+  const titleChoices = preview.data?.titleChoices.options ?? [];
+  const titleNotice = preview.data?.titleChoices.notice ?? null;
   const hasTitleChoice = titleChoices.length > 1;
   const { changedRows, lockedRows, unchangedRows } = React.useMemo(() => {
     const changed: RowEntry[] = [];
@@ -1959,18 +1970,33 @@ export function IdentifyModal({
                                     ) : undefined
                                   }
                                   note={
-                                    isTitle && included && kind === "change" ? (
-                                      <p className="mt-1.5 flex items-start gap-1.5 text-xs text-muted">
-                                        <AlertTriangle
-                                          aria-hidden="true"
-                                          className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                                        />
-                                        Also rewrites ComicInfo.xml in every
-                                        chapter file. This needs access to the
-                                        CBZ files; if H-Tosho can’t reach them,
-                                        the title is skipped and everything else
-                                        still syncs.
-                                      </p>
+                                    isTitle &&
+                                    (titleNotice ||
+                                      (included && kind === "change")) ? (
+                                      <>
+                                        {titleNotice && (
+                                          <p className="mt-1.5 flex items-start gap-1.5 text-xs text-muted">
+                                            <Info
+                                              aria-hidden="true"
+                                              className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                                            />
+                                            {titleNotice}
+                                          </p>
+                                        )}
+                                        {included && kind === "change" && (
+                                          <p className="mt-1.5 flex items-start gap-1.5 text-xs text-muted">
+                                            <AlertTriangle
+                                              aria-hidden="true"
+                                              className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                                            />
+                                            Also rewrites ComicInfo.xml in every
+                                            chapter file. This needs access to
+                                            the CBZ files; if H-Tosho can’t
+                                            reach them, the title is skipped and
+                                            everything else still syncs.
+                                          </p>
+                                        )}
+                                      </>
                                     ) : undefined
                                   }
                                 />

@@ -39,6 +39,7 @@ import { invalidateSeriesArtists } from "./seriesArtists.js";
 import { getCredentialMap, getDownloaderSettings } from "./settings.js";
 import { JobCancelled } from "../jobs/queue.js";
 import { readField } from "../contracts/guards.js";
+import { resolveAppliedTitle, seriesTitleChoices } from "./titleChoices.js";
 
 /** Fields H-Tosho can push to a Kavita series. */
 export interface ApplyResult {
@@ -422,7 +423,7 @@ export interface ApplySeriesOptions {
   jobId?: number;
   providerId: string;
   providerSeriesId: string;
-  /** ComicInfo.Series value chosen in the identify dialog; must be one of meta.titleOptions. */
+  /** ComicInfo.Series value chosen in the identify dialog; must be one of the series' title choices. */
   selectedTitle?: string;
   excludedFields?: string[];
   /** Push the series cover + volume covers (default true). */
@@ -521,21 +522,23 @@ export async function applyResolvedSeriesMatch(
   if (opts.signal?.aborted || opts.isCancelled?.())
     throw opts.signal?.reason ?? new JobCancelled();
   await protectedMerge.recoverSeriesWithinLock(opts.seriesId);
-  if (
-    opts.selectedTitle &&
-    !(meta.titleOptions ?? [meta.title]).includes(opts.selectedTitle.trim())
-  )
-    throw new Error("selectedTitle is not provided by this metadata source");
+  const series = resolvedSeries ?? (await client.getSeriesById(opts.seriesId));
+  // The one selected-title check: the title must be one of this series' title
+  // choices; without a selection the default (labelled) choice is written.
+  const appliedMeta: SeriesMetadata = {
+    ...meta,
+    title: resolveAppliedTitle(
+      seriesTitleChoices({ currentTitle: series.name, meta }),
+      opts.selectedTitle
+    ),
+  };
   // Read once: the caller's series mutation boundary also serializes policy saves.
   const policy = getFieldPolicy(opts.seriesId);
   const desired = describeMetadataPatch(
-    selectMetadataFields(
-      buildSeriesPayload({
-        ...meta,
-        title: opts.selectedTitle?.trim() || meta.title,
-      }),
-      [...(opts.excludedFields ?? []), ...policy.lockedFields]
-    )
+    selectMetadataFields(buildSeriesPayload(appliedMeta), [
+      ...(opts.excludedFields ?? []),
+      ...policy.lockedFields,
+    ])
   );
   return withMetadataHistory(
     client,
@@ -546,8 +549,8 @@ export async function applyResolvedSeriesMatch(
       applyResolvedSeriesMatchRecorded(
         client,
         opts,
-        meta,
-        resolvedSeries,
+        appliedMeta,
+        series,
         journal,
         policy.lockedFields
       ),
@@ -558,22 +561,15 @@ export async function applyResolvedSeriesMatch(
 async function applyResolvedSeriesMatchRecorded(
   client: KavitaClient,
   opts: ApplySeriesOptions,
+  /** Provider metadata whose title is the resolved title choice. */
   meta: SeriesMetadata,
-  resolvedSeries: KavitaSeries | undefined,
+  series: KavitaSeries,
   journal: MetadataJournal,
   protectedFields: readonly ProtectedField[]
 ): Promise<ApplySeriesResult> {
   const seriesId = opts.seriesId;
   if (opts.signal?.aborted || opts.isCancelled?.())
     throw opts.signal?.reason ?? new JobCancelled();
-  const series = resolvedSeries ?? (await client.getSeriesById(seriesId));
-  const selectedTitle = opts.selectedTitle?.trim();
-  if (selectedTitle) {
-    const allowedTitles = meta.titleOptions ?? [meta.title];
-    if (!allowedTitles.includes(selectedTitle))
-      throw new Error("selectedTitle is not provided by this metadata source");
-    meta.title = selectedTitle;
-  }
   let titleFilesUpdated = 0;
   let titleFilesVerified = 0;
   // A checked TITLE means "make the series title this". The two halves should

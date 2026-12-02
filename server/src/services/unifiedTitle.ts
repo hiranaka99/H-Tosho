@@ -110,20 +110,80 @@ export function censorshipEdition(
   return labels.size > 1 ? "mixed" : ([...labels].at(0) ?? "unmarked");
 }
 
+// The one definition of a censorship label in a title (an Edition Label): a
+// bracketed "(Decensored)", "[Uncensored Version]", "【Censored by X】", or a
+// separated " - Decensored Version" suffix. Bare words ("Uncensored Love") are not labels.
+const CENSORSHIP_LABEL = String.raw`(?:un[ -]?censored|de[ -]?censored|censored)(?:\s+(?:ver(?:sion)?\.?|edition|release))?`;
+const BRACKETED_LABEL = new RegExp(
+  String.raw`[[(【]\s*${CENSORSHIP_LABEL}(?:\s+by\s+[^\])】]+)?\s*[\])】]`,
+  "gi"
+);
+const SUFFIX_LABEL = new RegExp(
+  String.raw`\s+[-–—|]\s+${CENSORSHIP_LABEL}\s*$`,
+  "i"
+);
+
 /** Remove censorship release labels so two editions of one work share a title. */
 export function withoutCensorshipLabels(title: string): string {
   return title
     .normalize("NFKC")
-    .replace(
-      /\s*[[(【]\s*(?:un[ -]?censored|de[ -]?censored|censored)(?:\s+(?:ver(?:sion)?\.?|edition|release))?(?:\s+by\s+[^\])】]+)?\s*[\])】]/gi,
-      " "
-    )
-    .replace(
-      /\s+[-–—|]\s+(?:un[ -]?censored|de[ -]?censored|censored)(?:\s+(?:ver(?:sion)?\.?|edition|release))?\s*$/i,
-      ""
-    )
+    .replace(BRACKETED_LABEL, " ")
+    .replace(SUFFIX_LABEL, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** Edition Labels in a title, verbatim and in order of appearance. */
+export function editionLabels(title: string): string[] {
+  const labels = [...title.matchAll(BRACKETED_LABEL)].map((match) =>
+    match[0].trim()
+  );
+  // The suffix form ends the title and holds no brackets, so it comes last.
+  const suffix = SUFFIX_LABEL.exec(title);
+  if (suffix) labels.push(suffix[0].trim());
+  return labels;
+}
+
+/** Why a provider title was written without an Edition Label. */
+export type EditionLabelSkip =
+  /** The current title has no Edition Label. */
+  | "no-label"
+  /** The provider title already carries one; it is used as is. */
+  | "provider-labelled"
+  /** The current title's labels state different editions, so none is kept. */
+  | "conflicting-labels";
+
+export type LabelledProviderTitle =
+  | { kind: "labelled"; title: string; label: string }
+  | { kind: "unlabelled"; title: string; reason: EditionLabelSkip };
+
+/**
+ * A provider title with the series' Edition Label appended: the label says
+ * which release the user owns, which a Metadata Provider cannot know. The
+ * label is taken verbatim from the current Kavita title.
+ */
+export function labelProviderTitle(input: {
+  currentTitle: string;
+  providerTitle: string;
+}): LabelledProviderTitle {
+  const providerTitle = input.providerTitle.trim();
+  if (editionLabels(providerTitle).length)
+    return {
+      kind: "unlabelled",
+      title: providerTitle,
+      reason: "provider-labelled",
+    };
+  const labels = editionLabels(input.currentTitle);
+  if (!labels.length)
+    return { kind: "unlabelled", title: providerTitle, reason: "no-label" };
+  if (censorshipEdition(labels) === "mixed")
+    return {
+      kind: "unlabelled",
+      title: providerTitle,
+      reason: "conflicting-labels",
+    };
+  const label = labels.join(" ");
+  return { kind: "labelled", title: `${providerTitle} ${label}`, label };
 }
 
 export function unifiedTitleKey(

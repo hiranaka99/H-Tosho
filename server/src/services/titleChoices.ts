@@ -1,0 +1,55 @@
+/**
+ * The titles a Metadata Provider match can write to one series: every
+ * provider title option, plus its labelled version where the series' Edition
+ * Label applies. Every provider-title write (identify dialog, automatic sync,
+ * auto-match) resolves its title here, so they all keep the label.
+ */
+import type { SeriesTitleChoices } from "../contracts/providerResults.js";
+import type { SeriesMetadata } from "../providers/types.js";
+import { editionLabels, labelProviderTitle } from "./unifiedTitle.js";
+
+export type { SeriesTitleChoices };
+
+export function seriesTitleChoices(input: {
+  /** The series' current Kavita title. */
+  currentTitle: string;
+  meta: Pick<SeriesMetadata, "title" | "titleOptions">;
+}): SeriesTitleChoices {
+  const { currentTitle, meta } = input;
+  const label = (providerTitle: string) =>
+    labelProviderTitle({ currentTitle, providerTitle });
+  const options = new Set<string>();
+  for (const providerTitle of meta.titleOptions ?? [meta.title]) {
+    const plain = providerTitle.trim();
+    if (!plain) continue;
+    options.add(label(plain).title);
+    options.add(plain);
+  }
+  const preferred = label(meta.title);
+  if (preferred.title) options.add(preferred.title);
+  return {
+    options: [...options],
+    defaultTitle: preferred.title,
+    editionLabel: preferred.kind === "labelled" ? preferred.label : null,
+    notice:
+      preferred.kind === "unlabelled" &&
+      preferred.reason === "conflicting-labels"
+        ? `No Edition Label was kept: the current title has conflicting labels (${editionLabels(currentTitle).join(", ")}). Edit the title in Kavita to keep one.`
+        : null,
+  };
+}
+
+/**
+ * The title an apply writes: the selected one, which must be one of the
+ * series' title choices, or the default choice.
+ */
+export function resolveAppliedTitle(
+  choices: SeriesTitleChoices,
+  selectedTitle?: string
+): string {
+  const selected = selectedTitle?.trim();
+  if (!selected) return choices.defaultTitle;
+  if (!choices.options.includes(selected))
+    throw new Error("selectedTitle is not provided by this metadata source");
+  return selected;
+}
