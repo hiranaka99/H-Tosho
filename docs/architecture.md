@@ -495,9 +495,10 @@ behaviour is documented in the [README](../README.md) and the
 - `services/betterEditionSearch.ts` is the **Better Edition Search** module
   ([ADR 0001](adr/0001-better-edition-search-queries-by-artist.md)). It owns
   candidate selection, grouping by artist, querying and the stored finds; the
-  job executor and the tests reach it only through its exported functions:
-  `runBetterEditionSearch({ scope, log, checkCancelled, signal })` and
-  `listBetterEditionFinds()`. It keeps no state in memory between calls.
+  job executor, the routes and the tests reach it only through its exported
+  functions: `runBetterEditionSearch({ scope, log, checkCancelled, signal })`,
+  `listBetterEditionFinds()`, `listBetterEditionFindsPage({ offset, limit })`
+  and `pruneBetterEditionFinds()`. It keeps no state in memory between calls.
   - Task: `find-better-editions` names one series (`{ seriesId }`), shown as
     **Find better editions**. It is read-only and cancellable. `jobs/queue.ts`
     refuses to enqueue one while another is queued or running, whichever way
@@ -541,6 +542,34 @@ behaviour is documented in the [README](../README.md) and the
     and artists that reached the limit; new finds; copies not searched for
     lack of metadata. The same module words it for the Tasks page. None of its
     keys counts as a warning (`contracts/jobAttention.ts`).
+  - Listing rules: which finds are listed is decided when they are read, never
+    by changing a row. `listBetterEditionFinds()` returns the finds of the
+    current Kavita server address, newest first, and leaves a find out once
+    its gallery is owned (`owned_galleries`) or has a completed download, and
+    once none of the Owned Copies it improves on exist any more. An Owned Copy
+    with an archive exists while that file is on disk; one without an archive
+    is a gallery H-Tosho downloaded and keeps on record, so it always exists.
+    A listed find names only the Owned Copies that still exist.
+    `listBetterEditionFindsPage()` is one page of that list with the total.
+  - Maintenance: `pruneBetterEditionFinds()` deletes the finds that can never
+    be listed again, on any Kavita server address: those whose gallery is
+    owned or downloaded, and those whose Owned Copies were all deleted. An
+    archive counts as deleted only when it is missing and the nearest folder
+    that remains is readable and not empty, so the finds of a library on an
+    unmounted share are kept. `index.ts` runs it at start and once a day.
+  - Routes (`routes/api/betterEditions.ts`, with the shared types and guards
+    in `contracts/betterEditionSearch.ts`):
+    - `GET /doujin/better-editions?offset&limit` (limit 1 to 100, default 25)
+      answers `{ items, total }`. Covers are made public here with
+      `publicCover()`; stored rows keep the raw URL.
+    - `POST /doujin/better-editions/search` takes the Task's command
+      (`{ seriesId }`), resolves the series name for the Tasks page and
+      answers `202 { id }`. It answers 400 for a malformed command, 503 when
+      Kavita is not connected, and 409 with the queue's reason while another
+      search is queued or running.
+    - `GET /doujin/better-editions/search` answers the queued or running
+      search, else the latest one, else `null`: the whole Task, as
+      `GET /watched-searches/check-status` does for Following.
 
 ## Recommendations and Following
 
@@ -641,8 +670,9 @@ behaviour is documented in the [README](../README.md) and the
   Task's stale data has been refetched, which Libraries uses to show a match
   run's outcome. Keys of data a Settle can make stale are built only from
   `lib/queryKeys.ts`. A settled Better Edition Search refreshes
-  `queryKeys.betterEditions()`, the prefix for its finds list and the count of
-  waiting finds.
+  `queryKeys.betterEditions()`, the prefix for its finds list, its search
+  status and the count of waiting finds. A completed download refreshes the
+  same prefix, because a downloaded find leaves the list.
 - `web/src/pages/downloader/` owns search transitions, selection,
   recommendation and watched-feed models, and focused presentation. Gallery
   components observe only their own download task through a query selector.
@@ -651,6 +681,18 @@ behaviour is documented in the [README](../README.md) and the
   offers client-side; the detail modal's **Available from** group re-targets
   the resolved variant. `ownership.ts` turns library reports into one verdict
   per card (in library, downloaded, possible duplicate, better edition).
+- `downloader/BetterEditionsTab.tsx` is Discover's **Better editions** tab
+  (`?tab=better-editions`). It pages the finds
+  (`queryKeys.betterEditions("waiting", page)`) and reads the search status
+  (`queryKeys.betterEditions("search")`) to choose between its empty states:
+  no search yet, a search running, and nothing waiting. Each find is a
+  `GalleryCard` with the Better edition verdict and the card's `improvesOn`
+  line, which names the Owned Copies. Details, page preview and **Download**
+  are the page's own (`GalleryDetailModal`, `useGalleryDownload`), so a find
+  downloads by its own link through the **Download better edition** review.
+  The tab has no polling of its own: the Settle tracker refreshes it. On
+  Libraries, a series' ⋮ menu starts the search for that series
+  (`api.startBetterEditionSearch`) and its toast links to the tab.
 - Doujin Provider names, colours and sort menus come from the descriptors
   (`SOURCE_LABELS`, `SOURCE_COLORS`, `sortsFor` in `downloader/state.ts`, and
   `sourceDisplayName`). Do not add per-Doujin-Provider label or sort tables in
