@@ -37,6 +37,7 @@ import {
   buildEligibilityContext,
   eligibleRecommendations,
   type EligibilityContext,
+  type EligibilityOptions,
 } from "./recommendationEligibility.js";
 import {
   rankCandidates,
@@ -1426,14 +1427,19 @@ export interface RecommendationResponse extends RecommendationSet {
 
 async function withOwned(
   set: RecommendationSet,
-  context?: EligibilityContext
+  context?: EligibilityContext,
+  options?: EligibilityOptions
 ): Promise<RecommendationResponse> {
   // Ownership keys stay complete: the UI badges arbitrary search results with
   // them, not just these picks. Other exclusions are looked up per pick.
   const eligibility = context ?? buildEligibilityContext(set.items);
   const { date, generatedAt, mode, profile, repeatedCount, degradedReason } =
     set;
-  const eligible = await eligibleRecommendations(set.items, eligibility);
+  const eligible = await eligibleRecommendations(
+    set.items,
+    eligibility,
+    options
+  );
   // These picks were already ranked. Filtering ownership must preserve their order.
   const items = eligible.slice(0, TOTAL_PICKS);
   return {
@@ -1628,6 +1634,16 @@ export async function dismissAndReplace(
   });
 }
 
+/**
+ * Cards and spares passed the provider's banned-tag recheck when they were
+ * served, so feedback reuses those verdicts instead of waiting on the
+ * provider's network lookups. Page loads and rolls still recheck, and a
+ * changed banned-tag list discards the verdicts.
+ */
+const FEEDBACK_ELIGIBILITY: EligibilityOptions = {
+  reuseProviderVerdicts: true,
+};
+
 /** Reconcile the displayed set and answer from the same exclusion snapshot. */
 async function reconcileAndRespond(
   cached: CachedRecommendationSet,
@@ -1640,7 +1656,8 @@ async function reconcileAndRespond(
   ]);
   return withOwned(
     await reconcileDisplayedSet(cached, restore, eligibility),
-    eligibility
+    eligibility,
+    FEEDBACK_ELIGIBILITY
   );
 }
 
@@ -1652,7 +1669,8 @@ async function reconcileDisplayedSet(
 ): Promise<CachedRecommendationSet> {
   const eligible = await eligibleRecommendations(
     [...cached.items, ...cached.reserve, ...(restore ? [restore] : [])],
-    context
+    context,
+    FEEDBACK_ELIGIBILITY
   );
   const eligibleKeys = new Set(eligible.map(keyOf));
   let items = cached.items.filter((item) => eligibleKeys.has(keyOf(item)));
