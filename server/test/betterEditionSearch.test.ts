@@ -1,0 +1,598 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, afterEach, beforeEach, test } from "node:test";
+import type { DoujinSource } from "../src/contracts/doujin.js";
+import type { DoujinSearchResult } from "../src/downloader/types.js";
+
+const dataDir = fs.mkdtempSync(
+  path.join(os.tmpdir(), "htosho-better-edition-search-")
+);
+process.env.HTOSHO_DATA_DIR = dataDir;
+const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
+const { listBetterEditionFinds, runBetterEditionSearch } =
+  await import("../src/services/betterEditionSearch.js");
+const { invalidateDuplicateLibrary } =
+  await import("../src/services/galleryDuplicates.js");
+const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
+  await import("../src/services/settings.js");
+const { doujinProviders } = await import("../src/downloader/providers.js");
+const { buildZip } = await import("../src/downloader/zip.js");
+const { jobQueue } = await import("../src/jobs/queue.js");
+const { runJob } = await import("../src/jobs/executor.js");
+const { api } = await import("../src/routes/api.js");
+const { libraryMutations } = await import("../src/lib/mutations.js");
+initDb();
+jobQueue.registerHandler(runJob);
+
+const SERIES_ID = 42;
+const originalProviders = { ...doujinProviders };
+const originalFetch = globalThis.fetch;
+/** The Kavita library's folder, the searched series' folder and another series' folder. */
+let libraryRoot = "";
+let seriesDir = "";
+let otherSeriesDir = "";
+/** The queries each stand-in Doujin Provider received, in order. */
+let received: Record<DoujinSource, string[]>;
+/** What each stand-in answers a query with: its results, and the total when there are more. */
+let answers: Partial<
+  Record<
+    DoujinSource,
+    (
+      query: string,
+      signal?: AbortSignal
+    ) =>
+      | DoujinSearchResult[]
+      | { items: DoujinSearchResult[]; total: number }
+      | Promise<DoujinSearchResult[]>
+  >
+>;
+let kavitaReachable = true;
+
+interface ArchiveFields {
+  title?: string;
+  artist?: string;
+  language?: string;
+  tags?: string;
+  pages?: number;
+}
+
+/** A real archive with ComicInfo metadata, in the searched series unless a folder is given. */
+function archive(
+  name: string,
+  fields: ArchiveFields = {},
+  dir = seriesDir
+): string {
+  const { title, artist, language = "en", tags, pages = 20 } = fields;
+  const file = path.join(dir, name);
+  const xml = [
+    title ? `<Title>${title}</Title>` : "",
+    artist ? `<Artist>${artist}</Artist>` : "",
+    language ? `<LanguageISO>${language}</LanguageISO>` : "",
+    tags ? `<Tags>${tags}</Tags>` : "",
+  ].join("");
+  fs.writeFileSync(
+    file,
+    buildZip([
+      {
+        name: "ComicInfo.xml",
+        data: Buffer.from(`<ComicInfo>${xml}</ComicInfo>`),
+      },
+      ...Array.from({ length: pages }, (_, index) => ({
+        name: `${String(index + 1).padStart(3, "0")}.jpg`,
+        data: Buffer.from("image"),
+      })),
+    ])
+  );
+  return file;
+}
+
+/** A search result as a Doujin Provider's paged search returns it. */
+function gallery(
+  source: DoujinSource,
+  galleryId: string,
+  title: string,
+  patch: Partial<DoujinSearchResult> = {}
+): DoujinSearchResult {
+  return {
+    source,
+    galleryId,
+    title,
+    artists: ["Sample Artist"],
+    language: "english",
+    pageCount: 20,
+    tags: [],
+    coverUrl: `https://covers.example/${source}/${galleryId}.jpg`,
+    url: `https://${source}.example/g/${galleryId}`,
+    ...patch,
+  };
+}
+
+const run = () =>
+  runBetterEditionSearch({ scope: { seriesId: SERIES_ID }, log: () => {} });
+
+/** Start the Task the way the web does, through the Task route. */
+const startTask = (
+  command: Record<string, unknown> = { seriesId: SERIES_ID }
+) =>
+  api.request("/jobs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "find-better-editions", ...command }),
+  });
+
+async function startedTaskId(): Promise<number> {
+  const response = await startTask();
+  assert.equal(response.status, 202, await response.clone().text());
+  const body: unknown = await response.json();
+  assert.ok(body && typeof body === "object" && "id" in body);
+  assert.equal(typeof body.id, "number");
+  return body.id as number;
+}
+
+/** Wait until `done` holds; the queue and the lanes run on their own. */
+async function until(done: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+async function settled(id: number) {
+  await until(
+    () => !["queued", "running"].includes(jobQueue.get(id)?.status ?? ""),
+    `Task ${id} to settle`
+  );
+  return jobQueue.get(id)!;
+}
+
+beforeEach(() => {
+  for (const table of [
+    schema.downloadQueue,
+    schema.ownedGalleries,
+    schema.galleryTags,
+    schema.keyValueStore,
+    schema.betterEditionFinds,
+    schema.jobs,
+    schema.jobLogs,
+  ])
+    getDb().delete(table).run();
+  // Reopening drops in-memory duplicate state, as a restart would.
+  closeDb();
+  libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));
+  seriesDir = path.join(libraryRoot, "Sample Series");
+  otherSeriesDir = path.join(libraryRoot, "Other Series");
+  fs.mkdirSync(seriesDir);
+  fs.mkdirSync(otherSeriesDir);
+  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: fs.mkdtempSync(path.join(dataDir, "downloads-")),
+  });
+  kavitaReachable = true;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (!kavitaReachable) return new Response("down", { status: 500 });
+    if (url.endsWith("/api/Library/libraries"))
+      return Response.json([
+        { id: 1, name: "Doujinshi", type: 0, folders: [libraryRoot] },
+      ]);
+    if (url.endsWith(`/api/Series/${SERIES_ID}`))
+      return Response.json({
+        id: SERIES_ID,
+        libraryId: 1,
+        name: "Sample Series",
+        folderPath: seriesDir,
+      });
+    throw new Error(`Unexpected network request: ${url}`);
+  };
+  received = { hitomi: [], nhentai: [], ehentai: [] };
+  answers = {};
+  for (const source of ["hitomi", "nhentai", "ehentai"] as const)
+    doujinProviders[source] = {
+      ...originalProviders[source],
+      async getGallery() {
+        throw new Error("A Better Edition Search fetches no gallery page");
+      },
+      async search() {
+        throw new Error("A Better Edition Search uses the paged search");
+      },
+      async searchPage(query, offset, limit, _sort, opts) {
+        received[source].push(query);
+        const answer = (await answers[source]?.(query, opts?.signal)) ?? [];
+        const all = Array.isArray(answer) ? answer : answer.items;
+        return {
+          items: all.slice(offset, offset + limit),
+          total: Array.isArray(answer) ? all.length : answer.total,
+        };
+      },
+    };
+  invalidateDuplicateLibrary();
+});
+afterEach(() => {
+  Object.assign(doujinProviders, originalProviders);
+  globalThis.fetch = originalFetch;
+});
+after(() => {
+  closeDb();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test("a Better Edition of a copy in the series is stored with that copy", async () => {
+  const copy = archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+    gallery("hitomi", "502", "A Different Work [Uncensored]"),
+  ];
+
+  const summary = await run();
+
+  const finds = listBetterEditionFinds();
+  assert.deepEqual(
+    finds.map(({ foundAt: _foundAt, ...find }) => find),
+    [
+      {
+        source: "hitomi",
+        galleryId: "501",
+        title: "The Lantern Keeper [Decensored]",
+        artists: ["Sample Artist"],
+        language: "english",
+        pageCount: 20,
+        coverUrl: "https://covers.example/hitomi/501.jpg",
+        url: "https://hitomi.example/g/501",
+        ownedCopies: [
+          {
+            title: "The Lantern Keeper",
+            source: "library",
+            galleryId: copy,
+            path: copy,
+          },
+        ],
+      },
+    ]
+  );
+  assert.ok(!Number.isNaN(Date.parse(finds[0].foundAt)));
+  assert.equal(summary.newFinds, 1);
+});
+
+test("only censored and unmarked copies with title and artist are searched for, and the rest are counted", async () => {
+  archive("unmarked.cbz", { title: "Work One", artist: "Unmarked Artist" });
+  archive("censored.cbz", {
+    title: "Work Two",
+    artist: "Censored Artist",
+    tags: "mosaic censorship",
+  });
+  archive("uncensored.cbz", {
+    title: "Work Three [Uncensored]",
+    artist: "Uncensored Artist",
+  });
+  archive("contradictory.cbz", {
+    title: "Work Four [Censored]",
+    artist: "Contradictory Artist",
+    tags: "uncensored",
+  });
+  archive("no-artist.cbz", { title: "Work Five" });
+  archive("no-title.cbz", { artist: "Untitled Artist" });
+  // Named by H-Tosho, so the scan keeps it for its gallery ID, without an artist.
+  archive("Work Six [hitomi-600].cbz", { title: "Work Six" });
+  archive(
+    "elsewhere.cbz",
+    { title: "Work Seven", artist: "Other Series Artist" },
+    otherSeriesDir
+  );
+
+  const summary = await run();
+
+  assert.deepEqual(received.nhentai, [
+    'artist:"Censored Artist" uncensored language:"english"',
+    'artist:"Unmarked Artist" uncensored language:"english"',
+  ]);
+  assert.equal(received.hitomi.length, 2);
+  assert.equal(summary.missingMetadata, 3);
+  assert.deepEqual(summary.providers, [
+    { source: "hitomi", artistsSearched: 2, limitReached: [] },
+    { source: "nhentai", artistsSearched: 2, limitReached: [] },
+  ]);
+});
+
+test("an artist with several copies gets one query per language on each Doujin Provider, worded as that provider offers", async () => {
+  archive("one.cbz", { title: "Work One", artist: "Sample Artist" });
+  archive("two.cbz", { title: "Work Two", artist: "Sample Artist" });
+  archive("three.cbz", {
+    title: "Work Three",
+    artist: "Sample Artist",
+    language: "ja",
+  });
+  // No known language: searched in the Doujin Provider's default language.
+  archive("four.cbz", {
+    title: "Work Four",
+    artist: "Sample Artist",
+    language: "",
+  });
+  // The same artist spelled differently gets no query of its own.
+  archive("zeta.cbz", { title: "Work Five", artist: "sample-artist" });
+
+  const summary = await run();
+
+  assert.deepEqual(received.hitomi, [
+    "artist:sample_artist uncensored or decensored language:english",
+    "artist:sample_artist uncensored or decensored language:japanese",
+  ]);
+  assert.deepEqual(received.nhentai, [
+    'artist:"Sample Artist" uncensored language:"english"',
+    'artist:"Sample Artist" uncensored language:"japanese"',
+  ]);
+  assert.deepEqual(received.ehentai, []);
+  assert.deepEqual(summary.providers, [
+    { source: "hitomi", artistsSearched: 1, limitReached: [] },
+    { source: "nhentai", artistsSearched: 1, limitReached: [] },
+  ]);
+});
+
+test("a work already owned uncensored produces no find", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  archive(
+    "lantern-decensored.cbz",
+    { title: "The Lantern Keeper [Decensored]", artist: "Sample Artist" },
+    otherSeriesDir
+  );
+  answers.nhentai = () => [
+    gallery("nhentai", "701", "The Lantern Keeper [Uncensored]"),
+  ];
+
+  const summary = await run();
+
+  assert.equal(received.nhentai.length, 1);
+  assert.deepEqual(listBetterEditionFinds(), []);
+  assert.equal(summary.newFinds, 0);
+});
+
+test("a Better Edition of a copy outside the series is not a find", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  archive(
+    "harbour.cbz",
+    { title: "The Harbour Light", artist: "Sample Artist" },
+    otherSeriesDir
+  );
+  answers.hitomi = () => [
+    gallery("hitomi", "801", "The Harbour Light [Uncensored]"),
+  ];
+
+  await run();
+
+  assert.deepEqual(listBetterEditionFinds(), []);
+});
+
+test("an artist with more than 100 results is read up to 100 and named in the summary", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Prolific Artist",
+  });
+  archive("harbour.cbz", {
+    title: "The Harbour Light",
+    artist: "Prolific Artist",
+  });
+  archive("quiet.cbz", { title: "A Quiet Work", artist: "Quiet Artist" });
+  const prolific = Array.from({ length: 150 }, (_, index) =>
+    gallery("nhentai", String(1000 + index), `Unrelated Work ${index}`, {
+      artists: ["Prolific Artist"],
+    })
+  );
+  prolific[99] = gallery("nhentai", "1099", "The Lantern Keeper [Uncensored]", {
+    artists: ["Prolific Artist"],
+  });
+  prolific[100] = gallery("nhentai", "1100", "The Harbour Light [Uncensored]", {
+    artists: ["Prolific Artist"],
+  });
+  answers.nhentai = (query) => (query.includes("Prolific") ? prolific : []);
+  // Exactly at the limit is not cut short.
+  answers.hitomi = (query) =>
+    query.includes("prolific") ? prolific.slice(0, 100) : [];
+
+  const summary = await run();
+
+  assert.deepEqual(
+    listBetterEditionFinds().map((find) => find.galleryId),
+    ["1099"]
+  );
+  assert.deepEqual(summary.providers, [
+    { source: "hitomi", artistsSearched: 2, limitReached: [] },
+    {
+      source: "nhentai",
+      artistsSearched: 2,
+      limitReached: ["Prolific Artist"],
+    },
+  ]);
+});
+
+test("seeing a stored find again updates it and does not count it as new", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+  ];
+  assert.equal((await run()).newFinds, 1);
+  const [first] = listBetterEditionFinds();
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored] [Digital]", {
+      pageCount: 21,
+    }),
+  ];
+
+  const summary = await run();
+
+  const finds = listBetterEditionFinds();
+  assert.equal(summary.newFinds, 0);
+  assert.equal(finds.length, 1);
+  assert.equal(finds[0].title, "The Lantern Keeper [Decensored] [Digital]");
+  assert.equal(finds[0].pageCount, 21);
+  assert.equal(finds[0].foundAt, first.foundAt);
+});
+
+test("finds belong to the Kavita server they were found on", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+  ];
+  await run();
+  assert.equal(listBetterEditionFinds().length, 1);
+
+  setKavitaConnection({ baseUrl: "https://other.example", apiKey: "secret" });
+
+  assert.deepEqual(listBetterEditionFinds(), []);
+});
+
+test("the search fails with a plain reason when Kavita is unreachable", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  kavitaReachable = false;
+
+  await assert.rejects(
+    run(),
+    /^Error: Kavita did not answer, so this series' archives could not be found\./
+  );
+  assert.deepEqual(received, { hitomi: [], nhentai: [], ehentai: [] });
+});
+
+test("started through the Task route, the search settles as completed with its summary", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  archive("no-artist.cbz", { title: "Work Five" });
+  answers.nhentai = () => [
+    gallery("nhentai", "701", "The Lantern Keeper [Uncensored]"),
+  ];
+
+  const task = await settled(await startedTaskId());
+
+  assert.equal(task.status, "completed", task.errorMessage ?? "");
+  assert.deepEqual(task.result, {
+    providers: [
+      { source: "hitomi", artistsSearched: 1, limitReached: [] },
+      { source: "nhentai", artistsSearched: 1, limitReached: [] },
+    ],
+    newFinds: 1,
+    missingMetadata: 1,
+  });
+  assert.deepEqual(task.context?.series, [
+    { id: SERIES_ID, name: "Sample Series" },
+  ]);
+  assert.deepEqual(
+    listBetterEditionFinds().map((find) => find.galleryId),
+    ["701"]
+  );
+});
+
+test("a second search is refused with a plain reason while one is queued or running", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  const provider = Promise.withResolvers<DoujinSearchResult[]>();
+  answers.nhentai = () => provider.promise;
+  const first = await startedTaskId();
+  await until(() => received.nhentai.length === 1, "the first search to run");
+
+  const refused = await startTask();
+
+  assert.equal(refused.status, 409);
+  assert.deepEqual(await refused.json(), {
+    error:
+      "A Better Edition Search is already queued or running. Wait for it to finish, or cancel it, before starting another.",
+  });
+  provider.resolve([]);
+  assert.equal((await settled(first)).status, "completed");
+
+  // Once it has settled another may start; while that one is still queued, a third is refused.
+  const second = jobQueue.enqueue("find-better-editions", {
+    seriesId: SERIES_ID,
+  });
+  assert.equal(jobQueue.get(second)!.status, "queued");
+  assert.throws(
+    () => jobQueue.enqueue("find-better-editions", { seriesId: SERIES_ID }),
+    /already queued or running/
+  );
+  assert.equal((await settled(second)).status, "completed");
+});
+
+test("cancelling stops the Task and keeps what it has found", async () => {
+  archive("one.cbz", { title: "The Lantern Keeper", artist: "Artist One" });
+  archive("two.cbz", { title: "The Harbour Light", artist: "Artist Two" });
+  let taskId = 0;
+  answers.hitomi = async () => {
+    await until(() => taskId !== 0, "the Task reference");
+    const cancelled = await api.request(`/jobs/${taskId}/cancel`, {
+      method: "POST",
+    });
+    assert.equal(cancelled.status, 200);
+    return [
+      gallery("hitomi", "501", "The Lantern Keeper [Decensored]", {
+        artists: ["Artist One"],
+      }),
+    ];
+  };
+  // A Doujin Provider that is waiting on the network when the Task is cancelled.
+  answers.nhentai = (_query, signal) =>
+    new Promise((_resolve, reject) => {
+      const abort = () =>
+        reject(new DOMException("This operation was aborted", "AbortError"));
+      if (signal?.aborted) abort();
+      else signal?.addEventListener("abort", abort, { once: true });
+    });
+
+  taskId = await startedTaskId();
+  const task = await settled(taskId);
+
+  assert.equal(task.status, "cancelled", task.errorMessage ?? "");
+  assert.equal(received.hitomi.length, 1, "the second artist was not searched");
+  assert.equal(received.nhentai.length, 1);
+  assert.deepEqual(
+    listBetterEditionFinds().map((find) => find.galleryId),
+    ["501"]
+  );
+});
+
+test("the Task takes no library ownership", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  // A library-wide Task, such as a merge or a scan, holds every series.
+  const release = Promise.withResolvers<void>();
+  const owner = libraryMutations.run(["*"], () => release.promise);
+  try {
+    const task = await settled(await startedTaskId());
+
+    assert.equal(task.status, "completed", task.errorMessage ?? "");
+    assert.equal(received.hitomi.length, 1);
+  } finally {
+    release.resolve();
+    await owner;
+  }
+});
+
+test("a command that names no series is refused before it becomes a Task", async () => {
+  const response = await startTask({});
+
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: "seriesId required" });
+});

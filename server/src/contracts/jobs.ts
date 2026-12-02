@@ -28,6 +28,7 @@ export const JOB_TYPES = [
   "edit-comicinfo",
   "merge-series",
   "delete-series",
+  "find-better-editions",
 ] as const;
 
 export type JobType = (typeof JOB_TYPES)[number];
@@ -135,6 +136,8 @@ export interface JobPayloads {
   "edit-comicinfo": EditComicInfoCommand;
   "merge-series": MergeSeriesCommand;
   "delete-series": { seriesId: number };
+  /** A Better Edition Search for the Owned Copies of one series. */
+  "find-better-editions": { seriesId: number };
 }
 export type JobCommand = {
   [T in JobType]: { type: T; payload: JobPayloads[T] };
@@ -173,6 +176,7 @@ const fieldsByType: Record<JobType, readonly string[]> = {
     "seriesName",
   ],
   "delete-series": ["seriesId"],
+  "find-better-editions": ["seriesId"],
 };
 const id = isPositiveId;
 const strings = isStringArray;
@@ -338,7 +342,9 @@ function assertJobCommand(
   if (type === "match-library" && !id(payload.libraryId))
     throw new Error("libraryId required");
   if (
-    (type === "apply-series" || type === "delete-series") &&
+    (type === "apply-series" ||
+      type === "delete-series" ||
+      type === "find-better-editions") &&
     !id(payload.seriesId)
   )
     throw new Error("seriesId required");

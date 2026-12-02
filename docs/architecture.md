@@ -16,8 +16,8 @@ behaviour is documented in the [README](../README.md) and the
   commands inspectable and prevents execution.
 - `jobs/executor.ts` dispatches validated commands to focused handlers.
   Read-only jobs (`scan-matchable`, `refresh-matched`, `check-watched-searches`,
-  `clear-overrides`) take no library ownership and do not invalidate the
-  duplicate-library cache.
+  `clear-overrides`, `find-better-editions`) take no library ownership and do
+  not invalidate the duplicate-library cache.
 - `db/schema.ts` is the schema authoring source, including defaults and indexes.
   `db/migrations.ts` bootstraps from those declarations and runs numbered
   upgrades transactionally. Add an explicit new migration for changes to
@@ -492,6 +492,55 @@ behaviour is documented in the [README](../README.md) and the
   reported once, as the archive. Following checks record the first owned copy
   on new finds (`watched_search_new.better_edition_json`) for the feed, Home
   and Discord. Nothing is replaced or deleted automatically.
+- `services/betterEditionSearch.ts` is the **Better Edition Search** module
+  ([ADR 0001](adr/0001-better-edition-search-queries-by-artist.md)). It owns
+  candidate selection, grouping by artist, querying and the stored finds; the
+  job executor and the tests reach it only through its exported functions:
+  `runBetterEditionSearch({ scope, log, checkCancelled, signal })` and
+  `listBetterEditionFinds()`. It keeps no state in memory between calls.
+  - Task: `find-better-editions` names one series (`{ seriesId }`), shown as
+    **Find better editions**. It is read-only and cancellable. `jobs/queue.ts`
+    refuses to enqueue one while another is queued or running, whichever way
+    it is started. A cancelled or failed Task records no result; its finds are
+    kept because they are written as each query completes.
+  - Scope: the series' archives, from `resolveSeriesArchives()`. The module
+    reads the series and the libraries from Kavita itself and fails with a
+    plain reason when Kavita does not answer. It hands the library folders to
+    `rememberDuplicateLibraryRoots()` so the scan covers them.
+  - Owned Copies: `scanLibraryArchives()` in `services/galleryDuplicates.ts`
+    runs the duplicate-library scan within its usual 5-minute cache (the Task
+    does not force a rescan) and returns the stored copies that have an
+    archive, plus the archives the scan left out for lack of title or artist
+    metadata. A copy in scope is eligible when `galleryEdition()` reads it as
+    censored or unmarked and it has a title and an artist. Copies marked
+    uncensored or with contradictory labels are skipped silently; copies
+    without a title or an artist are counted.
+  - Queries: one per artist and language on each Doujin Provider, worded by
+    that descriptor's `uncensoredArtistQuery()`. Artists and languages are
+    grouped with the keys the Better Edition check compares (`artistKey()`,
+    `languageKey()`); a copy with no known language counts as the provider's
+    `defaultLanguage`. Each query is one call to the adapter's `searchPage`
+    for the first 100 results (`BETTER_EDITION_RESULT_LIMIT`), so the
+    adapter's banned tags and gallery-type exclusions apply. A `total` above
+    100 names the artist in the summary.
+  - Lanes: Hitomi and nHentai each have a lane. The lanes run side by side
+    and each sends its queries one after another, at the pace its adapter
+    keeps. Cancellation is checked before every query and the Task's abort
+    signal goes to `searchPage`. A query that throws fails the Task once every
+    lane has stopped.
+  - Finds: every result goes through `findBetterEditions()` with the metadata
+    the search returned. A result is a find when it is a Better Edition and at
+    least one Owned Copy it improves on is an archive in scope. Finds live in
+    `better_edition_finds` (migration 25), one row per gallery and Kavita
+    server address (`connection_key`): title, artists, language, page count,
+    raw cover URL, the gallery's own link, when it was found, when it was
+    dismissed, and every Owned Copy the check reported. Seeing a stored find
+    again updates the row and keeps `found_at` and `dismissed_at`.
+  - Summary: the Task's result is a `BetterEditionSearchSummary`
+    (`contracts/betterEditionSearch.ts`): per Doujin Provider, artists searched
+    and artists that reached the limit; new finds; copies not searched for
+    lack of metadata. The same module words it for the Tasks page. None of its
+    keys counts as a warning (`contracts/jobAttention.ts`).
 
 ## Recommendations and Following
 
@@ -591,7 +640,9 @@ behaviour is documented in the [README](../README.md) and the
   Task writes is refreshed once it settles. `useTaskFresh(id)` reports when a
   Task's stale data has been refetched, which Libraries uses to show a match
   run's outcome. Keys of data a Settle can make stale are built only from
-  `lib/queryKeys.ts`.
+  `lib/queryKeys.ts`. A settled Better Edition Search refreshes
+  `queryKeys.betterEditions()`, the prefix for its finds list and the count of
+  waiting finds.
 - `web/src/pages/downloader/` owns search transitions, selection,
   recommendation and watched-feed models, and focused presentation. Gallery
   components observe only their own download task through a query selector.

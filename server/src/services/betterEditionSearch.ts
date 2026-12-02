@@ -1,0 +1,438 @@
+/**
+ * Better Edition Search: starts from the Owned Copies in a scope, asks each
+ * Doujin Provider once per artist and language for that artist's
+ * uncensored-marked galleries, and stores the results the Better Edition
+ * check accepts (docs/adr/0001-better-edition-search-queries-by-artist.md).
+ *
+ * The module owns candidate selection, grouping by artist, querying and the
+ * stored finds. The job executor, the routes and the tests reach it only
+ * through the functions exported here. It downloads, replaces and deletes
+ * nothing, and holds no in-memory state between calls.
+ */
+import path from "node:path";
+import { and, desc, eq } from "drizzle-orm";
+import {
+  BETTER_EDITION_RESULT_LIMIT,
+  type BetterEditionSearchProviderSummary,
+  type BetterEditionSearchSummary,
+} from "../contracts/betterEditionSearch.js";
+import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
+import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
+import {
+  arrayOf,
+  isString,
+  isStringArray,
+  objectOf,
+  optional,
+  parseJson,
+} from "../contracts/guards.js";
+import { getDb, schema } from "../db/index.js";
+import { doujinProviders } from "../downloader/providers.js";
+import type { DoujinSearchResult } from "../downloader/types.js";
+import type { LogFn } from "../jobs/queue.js";
+import { KavitaClient } from "../kavita/client.js";
+import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
+import {
+  artistKey,
+  findBetterEditions,
+  galleryEdition,
+  languageKey,
+  rememberDuplicateLibraryRoots,
+  scanLibraryArchives,
+  type GalleryIdentity,
+  type OwnedCopyRef,
+} from "./galleryDuplicates.js";
+import { kavitaConnectionKey } from "./kavitaState.js";
+import {
+  resolveSeriesArchives,
+  unreachableSeriesFiles,
+} from "./seriesFiles.js";
+import { getKavitaConnection } from "./settings.js";
+
+/** The Owned Copies a Better Edition Search starts from: one series' archives. */
+export interface BetterEditionSearchScope {
+  seriesId: number;
+}
+
+export interface BetterEditionSearchOptions {
+  scope: BetterEditionSearchScope;
+  log: LogFn;
+  /** Throws when the search was cancelled; called before every query. */
+  checkCancelled?: () => void;
+  /** Aborted on cancellation; handed to each Doujin Provider's paged search. */
+  signal?: AbortSignal;
+}
+
+/** A stored find: a gallery that is a Better Edition of Owned Copies. */
+export interface BetterEditionFind {
+  source: DoujinSource;
+  galleryId: string;
+  title: string;
+  artists: string[];
+  language: string | null;
+  pageCount: number | null;
+  /** Raw cover URL; a route makes it public on the way out. */
+  coverUrl: string | null;
+  /** The gallery's own link on its Doujin Provider. */
+  url: string | null;
+  /** ISO 8601 time of the search that first found the gallery. */
+  foundAt: string;
+  /** The Owned Copies the gallery improves on, as the Better Edition check reported them. */
+  ownedCopies: OwnedCopyRef[];
+}
+
+/**
+ * The Doujin Providers searched, each in its own lane. The lanes run side by
+ * side; inside a lane the queries go out one after another, at whatever pace
+ * that Doujin Provider's adapter keeps.
+ */
+const LANES: readonly DoujinSource[] = ["hitomi", "nhentai"];
+
+const table = schema.betterEditionFinds;
+const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
+
+/** Whether an archive path belongs to the Owned Copies being searched for. */
+type InScope = (archivePath: string) => boolean;
+
+/** Archive paths compare case-insensitively on Windows, exactly elsewhere. */
+function pathKey(file: string): string {
+  const resolved = path.resolve(file);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * Resolve a scope to its archives. Also tells the duplicate-library scan about
+ * Kavita's library folders, so the scan that follows covers them.
+ */
+async function resolveScope(scope: BetterEditionSearchScope): Promise<InScope> {
+  const conn = getKavitaConnection();
+  if (!conn.baseUrl || !conn.apiKey)
+    throw new Error("Kavita is not configured");
+  const client = new KavitaClient(conn.baseUrl, conn.apiKey);
+  let series: KavitaSeries;
+  let libraries: KavitaLibrary[];
+  try {
+    [series, libraries] = await Promise.all([
+      client.getSeriesById(scope.seriesId),
+      client.getLibraries(),
+    ]);
+  } catch (error) {
+    throw new Error(
+      `Kavita did not answer, so this series' archives could not be found. Check that Kavita is running, then start the search again. (${error instanceof Error ? error.message : String(error)})`,
+      { cause: error }
+    );
+  }
+  rememberDuplicateLibraryRoots(libraries);
+  const { dir, files } = await resolveSeriesArchives(
+    { getLibraries: async () => libraries },
+    series
+  );
+  if (!dir) throw new Error(unreachableSeriesFiles(series));
+  const keys = new Set(files.map(pathKey));
+  return (archivePath) => keys.has(pathKey(archivePath));
+}
+
+interface OwnedCopies {
+  /** In-scope Owned Copies to search for: censored or unmarked, with a title and an artist. */
+  eligible: GalleryIdentity[];
+  /** In-scope Owned Copies left out for lack of title or artist metadata. */
+  missingMetadata: number;
+}
+
+/**
+ * The scope's Owned Copies, from the duplicate-library scan. Copies marked
+ * uncensored, or with contradictory labels, are left out without comment.
+ */
+async function ownedCopiesIn(inScope: InScope): Promise<OwnedCopies> {
+  const library = await scanLibraryArchives();
+  let missingMetadata = library.missingMetadata.filter(inScope).length;
+  const eligible: GalleryIdentity[] = [];
+  for (const copy of library.copies) {
+    if (!copy.path || !inScope(copy.path)) continue;
+    const edition = galleryEdition(copy);
+    if (edition !== "censored" && edition !== "unmarked") continue;
+    if (!copy.title.trim() || !copy.artists.some(artistKey)) missingMetadata++;
+    else eligible.push(copy);
+  }
+  // The scan stores archives in no fixed order; a run should not depend on it.
+  const inPathOrder = eligible.toSorted((a, b) => {
+    const ka = pathKey(a.path ?? ""),
+      kb = pathKey(b.path ?? "");
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+  return { eligible: inPathOrder, missingMetadata };
+}
+
+/** One query a lane sends: an artist's uncensored-marked galleries in one language. */
+interface ArtistQuery {
+  /** The artist as the first Owned Copy that names them, in path order, spells it. */
+  artist: string;
+  language: string;
+  query: string;
+}
+
+/**
+ * A lane's queries: one per artist and language, however many copies the
+ * artist has. A copy with no known language counts as being in the Doujin
+ * Provider's default language.
+ */
+function planQueries(
+  source: DoujinSource,
+  copies: readonly GalleryIdentity[]
+): ArtistQuery[] {
+  const descriptor = doujinProviderDescriptors[source];
+  const spellings = new Map<string, string>();
+  const planned = new Map<string, ArtistQuery>();
+  for (const copy of copies) {
+    const language = languageKey(copy.language) || descriptor.defaultLanguage;
+    for (const name of copy.artists) {
+      const key = artistKey(name);
+      const id = `${key} ${language}`;
+      if (!key || planned.has(id)) continue;
+      const artist = spellings.get(key) ?? name.trim();
+      spellings.set(key, artist);
+      planned.set(id, {
+        artist,
+        language,
+        query: descriptor.uncensoredArtistQuery(artist, language),
+      });
+    }
+  }
+  return [...planned.entries()]
+    .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, query]) => query);
+}
+
+/** A search result as the Better Edition check reads it; no gallery page is fetched. */
+function identityOf(result: DoujinSearchResult): GalleryIdentity {
+  return {
+    source: result.source,
+    galleryId: result.galleryId,
+    title: result.title,
+    artists: result.artists ?? [],
+    language: result.language,
+    ...(pageCountOf(result) === null ? {} : { pageCount: result.pageCount }),
+    tags: result.tags ?? [],
+  };
+}
+
+/** A result's page count, or null when the Doujin Provider gave none worth showing. */
+function pageCountOf(result: DoujinSearchResult): number | null {
+  const count = result.pageCount;
+  return typeof count === "number" && Number.isSafeInteger(count) && count > 0
+    ? count
+    : null;
+}
+
+/** Store a find, or update the stored one. Returns whether the gallery is new. */
+function storeFind(
+  result: DoujinSearchResult,
+  ownedCopies: readonly OwnedCopyRef[]
+): boolean {
+  const db = getDb();
+  const seen = {
+    title: result.title,
+    artistsJson: JSON.stringify(result.artists ?? []),
+    language: result.language ?? null,
+    pageCount: pageCountOf(result),
+    coverUrl: result.coverUrl ?? null,
+    url: result.url ?? null,
+    ownedCopiesJson: JSON.stringify(ownedCopies),
+  };
+  const stored = db
+    .select({ id: table.id })
+    .from(table)
+    .where(
+      and(
+        eq(table.connectionKey, connection()),
+        eq(table.source, result.source),
+        eq(table.galleryId, result.galleryId)
+      )
+    )
+    .get();
+  if (stored) {
+    db.update(table).set(seen).where(eq(table.id, stored.id)).run();
+    return false;
+  }
+  db.insert(table)
+    .values({
+      connectionKey: connection(),
+      source: result.source,
+      galleryId: result.galleryId,
+      foundAt: new Date().toISOString(),
+      ...seen,
+    })
+    .run();
+  return true;
+}
+
+/**
+ * Put one query's results through the Better Edition check and store the
+ * finds: Better Editions of at least one Owned Copy in scope. Returns how many
+ * were not stored before.
+ */
+async function recordFinds(
+  results: readonly DoujinSearchResult[],
+  inScope: InScope,
+  log: LogFn
+): Promise<number> {
+  if (!results.length) return 0;
+  const better = await findBetterEditions(results.map(identityOf));
+  let added = 0;
+  for (const result of results) {
+    const owned = better.get(`${result.source}:${result.galleryId}`);
+    if (!owned?.ownedCopies.some((copy) => copy.path && inScope(copy.path)))
+      continue;
+    if (!storeFind(result, owned.ownedCopies)) continue;
+    added++;
+    log(
+      "success",
+      `Better edition found: ${result.title} improves on “${owned.title}”`
+    );
+  }
+  return added;
+}
+
+const countOf = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
+
+/** What a run shares between its lanes. */
+interface Run {
+  inScope: InScope;
+  log: LogFn;
+  checkCancelled: () => void;
+  signal?: AbortSignal;
+  newFinds: number;
+  /** Set when a lane failed: the other lanes stop before their next query. */
+  stopped: boolean;
+}
+
+/** One Doujin Provider's lane: its queries, one after another. */
+async function runLane(
+  source: DoujinSource,
+  queries: readonly ArtistQuery[],
+  run: Run
+): Promise<BetterEditionSearchProviderSummary> {
+  const provider = doujinProviders[source];
+  const searched = new Set<string>();
+  const limitReached = new Map<string, string>();
+  for (const planned of queries) {
+    if (run.stopped) break;
+    run.checkCancelled();
+    if (!provider.searchPage)
+      throw new Error(`${provider.name} has no paged search`);
+    const page = await provider.searchPage(
+      planned.query,
+      0,
+      BETTER_EDITION_RESULT_LIMIT,
+      undefined,
+      { signal: run.signal }
+    );
+    run.newFinds += await recordFinds(
+      page.items.slice(0, BETTER_EDITION_RESULT_LIMIT),
+      run.inScope,
+      run.log
+    );
+    const artist = artistKey(planned.artist);
+    searched.add(artist);
+    if (page.total > BETTER_EDITION_RESULT_LIMIT && !limitReached.has(artist)) {
+      limitReached.set(artist, planned.artist);
+      run.log(
+        "info",
+        `${provider.name}: ${planned.artist} has more than ${BETTER_EDITION_RESULT_LIMIT} results; only the first ${BETTER_EDITION_RESULT_LIMIT} were read`
+      );
+    }
+  }
+  run.log(
+    "info",
+    `${provider.name}: ${countOf(searched.size, "artist", "artists")} searched`
+  );
+  return {
+    source,
+    artistsSearched: searched.size,
+    limitReached: [...limitReached.values()],
+  };
+}
+
+/**
+ * Run a Better Edition Search for a scope and store what it finds. Finds are
+ * written as each query completes, so a search that stops early keeps them.
+ */
+export async function runBetterEditionSearch(
+  options: BetterEditionSearchOptions
+): Promise<BetterEditionSearchSummary> {
+  const inScope = await resolveScope(options.scope);
+  const { eligible, missingMetadata } = await ownedCopiesIn(inScope);
+  options.log(
+    "info",
+    `${countOf(eligible.length, "copy", "copies")} to search for${missingMetadata ? `; ${countOf(missingMetadata, "copy", "copies")} left out for lack of title or artist metadata` : ""}`
+  );
+  const run: Run = {
+    inScope,
+    log: options.log,
+    checkCancelled: options.checkCancelled ?? (() => {}),
+    signal: options.signal,
+    newFinds: 0,
+    stopped: false,
+  };
+  // Every lane is waited for, so nothing is still writing when the search ends.
+  const lanes = await Promise.allSettled(
+    LANES.map(async (source) => {
+      try {
+        return await runLane(source, planQueries(source, eligible), run);
+      } catch (error) {
+        run.stopped = true;
+        throw error;
+      }
+    })
+  );
+  const providers: BetterEditionSearchProviderSummary[] = [];
+  for (const lane of lanes) {
+    if (lane.status === "fulfilled") {
+      providers.push(lane.value);
+      continue;
+    }
+    // A query interrupted by cancellation fails in the adapter's own way.
+    run.checkCancelled();
+    throw lane.reason;
+  }
+  return { providers, newFinds: run.newFinds, missingMetadata };
+}
+
+const isOwnedCopies = arrayOf(
+  objectOf({
+    title: isString,
+    source: isString,
+    galleryId: isString,
+    path: optional(isString),
+  })
+);
+
+/** The stored finds of the current Kavita server, newest first. */
+export function listBetterEditionFinds(): BetterEditionFind[] {
+  const rows = getDb()
+    .select()
+    .from(table)
+    .where(eq(table.connectionKey, connection()))
+    .orderBy(desc(table.foundAt), desc(table.id))
+    .all();
+  const finds: BetterEditionFind[] = [];
+  for (const row of rows) {
+    if (!isDoujinSource(row.source)) continue;
+    const artists = parseJson(row.artistsJson);
+    const ownedCopies = parseJson(row.ownedCopiesJson);
+    finds.push({
+      source: row.source,
+      galleryId: row.galleryId,
+      title: row.title,
+      artists: isStringArray(artists) ? artists : [],
+      language: row.language,
+      pageCount: row.pageCount,
+      coverUrl: row.coverUrl,
+      url: row.url,
+      foundAt: row.foundAt,
+      ownedCopies: isOwnedCopies(ownedCopies) ? ownedCopies : [],
+    });
+  }
+  return finds;
+}

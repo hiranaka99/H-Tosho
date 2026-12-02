@@ -70,6 +70,11 @@ import {
   describeKeptProtected,
   isProtectedField,
 } from "../../../server/src/contracts/metadata";
+import {
+  describeBetterEditionSearch,
+  newFindsLabel,
+  readBetterEditionSearchSummary,
+} from "../../../server/src/contracts/betterEditionSearch";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useNow, useNowUntil } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
@@ -133,6 +138,7 @@ const JOB_GLYPH: Record<string, LucideIcon> = {
   "edit-comicinfo": FilePen,
   "merge-series": Merge,
   "delete-series": Trash2,
+  "find-better-editions": Search,
 };
 
 function matchesFilter(job: Job, filter: JobFilter): boolean {
@@ -376,6 +382,8 @@ const JOB_PURPOSE: Record<string, string> = {
   "merge-series":
     "Move archives into one series folder and update chapter metadata",
   "delete-series": "Delete the series folder and request a Kavita rescan",
+  "find-better-editions":
+    "Search Hitomi and nHentai for uncensored editions of the galleries in this series. Nothing is downloaded",
 };
 
 function jobOutcome(job: Job): string {
@@ -468,6 +476,9 @@ function jobOutcome(job: Job): string {
         `Archived notification outcomes: ${count("delivered")} acknowledged · ${count("pending")} previously pending · ${count("failed") + count("unknown")} delivery issues`
       );
     }
+  } else if (job.type === "find-better-editions") {
+    const summary = readBetterEditionSearchSummary(result);
+    if (summary) parts.push(...describeBetterEditionSearch(summary));
   } else if (
     job.type === "delete-series" &&
     typeof result.deleted === "number"
@@ -585,6 +596,10 @@ function jobSummary(job: Job): string | null {
     return result.newGalleries
       ? `${result.newGalleries} new ${result.newGalleries === 1 ? "gallery" : "galleries"}`
       : "No new galleries";
+  }
+  if (job.type === "find-better-editions") {
+    const summary = readBetterEditionSearchSummary(result);
+    return summary ? newFindsLabel(summary.newFinds) : null;
   }
   if (job.type === "delete-series" && typeof result.deleted === "number")
     return `${result.deleted} ${result.deleted === 1 ? "archive" : "archives"} deleted`;

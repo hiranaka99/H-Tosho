@@ -418,6 +418,14 @@ class JobQueue {
       this.hasActiveSeriesJob(command.type, command.payload.seriesId)
     )
       throw new JobConflict();
+    // Two Better Edition Searches would compete for the same request limits.
+    if (
+      command.type === "find-better-editions" &&
+      this.hasActiveType(command.type)
+    )
+      throw new JobConflict(
+        "A Better Edition Search is already queued or running. Wait for it to finish, or cancel it, before starting another."
+      );
     const db = getDb();
     const context = this.contextForPayload(payload);
     if (context) {

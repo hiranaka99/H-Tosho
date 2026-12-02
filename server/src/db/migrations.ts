@@ -324,6 +324,11 @@ export function migrateSchema(sqlite: Database.Database): void {
       createSchemaTables(sqlite);
       createIndexes(sqlite, true);
     },
+    () => {
+      // 25: the Better Editions a Better Edition Search found, per Kavita server address.
+      createSchemaTables(sqlite);
+      createIndexes(sqlite, true);
+    },
   ];
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1;

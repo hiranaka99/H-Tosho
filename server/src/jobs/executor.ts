@@ -15,6 +15,7 @@ import {
   type JobExecutionState,
   type JobType,
 } from "../contracts/jobs.js";
+import type { BetterEditionSearchProviderSummary } from "../contracts/betterEditionSearch.js";
 import { upsertMatch } from "../services/matchRecords.js";
 import {
   rememberTargets,
@@ -56,6 +57,7 @@ import {
 } from "../services/sync.js";
 import { describeKeptProtected } from "../contracts/metadata.js";
 import { checkWatchedSearches } from "../services/watchedSearches.js";
+import { runBetterEditionSearch } from "../services/betterEditionSearch.js";
 import { scanMatchSuggestions } from "../services/matchSuggestions.js";
 import { refreshMatchedSeries } from "../services/matchRefresh.js";
 import { runDownloadedMatchDiscovery } from "../services/downloadDiscovery.js";
@@ -100,7 +102,13 @@ interface MatchResult {
 }
 
 export interface JobResult {
-  [key: string]: number | string | string[] | boolean | undefined;
+  [key: string]:
+    | number
+    | string
+    | string[]
+    | boolean
+    | undefined
+    | BetterEditionSearchProviderSummary[];
   pushed?: string[];
   coverUpdated?: boolean;
   volumeCoversUpdated?: number;
@@ -324,7 +332,8 @@ export function runJob(
     job.type === "check-watched-searches" ||
     job.type === "scan-matchable" ||
     job.type === "refresh-matched" ||
-    job.type === "clear-overrides"
+    job.type === "clear-overrides" ||
+    job.type === "find-better-editions"
   )
     return executeJob(job, log, signal);
   if (job.type === "merge-series")
@@ -362,6 +371,7 @@ const ARCHIVE_READ_ONLY_JOBS: ReadonlySet<JobType> = new Set<JobType>([
   "scan-matchable",
   "refresh-matched",
   "clear-overrides",
+  "find-better-editions",
 ]);
 
 async function executeJob(
@@ -414,6 +424,8 @@ async function executeTypedJob(
       });
     case "check-watched-searches":
       return runWatchedSearchJob(typed, log);
+    case "find-better-editions":
+      return runBetterEditionSearchJob(typed, log, signal);
     case "edit-comicinfo": {
       const client = connectedClientOrNull();
       return typed.payload.seriesId && client
@@ -704,6 +716,20 @@ async function runWatchedSearchJob(
     notificationFailed: r.notificationFailed,
     notificationUnknown: r.notificationUnknown,
   };
+}
+
+async function runBetterEditionSearchJob(
+  job: JobFor<"find-better-editions">,
+  log: LogFn,
+  signal?: AbortSignal
+): Promise<JobResult> {
+  const summary = await runBetterEditionSearch({
+    scope: { seriesId: job.payload.seriesId },
+    log,
+    checkCancelled: () => throwIfJobCancelled(job.id),
+    signal,
+  });
+  return { ...summary };
 }
 
 async function runEditComicInfoJob(

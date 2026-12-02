@@ -1108,7 +1108,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
       all.some((j) => {
         if (
           (j.status !== "queued" && j.status !== "running") ||
-          j.type === "check-watched-searches"
+          // Neither touches a shelf: they only read providers and the library.
+          j.type === "check-watched-searches" ||
+          j.type === "find-better-editions"
         )
           return false;
         if (review) return true;

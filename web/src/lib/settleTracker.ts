@@ -104,6 +104,11 @@ const TASK_STALENESS: Record<JobType, Staleness> = {
     keys: [queryKeys.watchedGalleryFeed(), queryKeys.watchedSearches()],
     series: "none",
   },
+  // Writes only its finds: the finds list and the count of waiting finds.
+  "find-better-editions": {
+    keys: [queryKeys.betterEditions()],
+    series: "none",
+  },
 };
 
 /** A Task type this build does not know (a newer server): assume the worst. */
