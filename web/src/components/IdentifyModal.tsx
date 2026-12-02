@@ -1164,7 +1164,12 @@ export function IdentifyModal({
   // Sort every field into what it will do. The dialog leads with the changes,
   // keeps protected fields visibly apart, and folds away what needs no decision.
   const titleChoices = preview.data?.titleChoices.options ?? [];
-  const titleNotice = preview.data?.titleChoices.notice ?? null;
+  const titleChoiceInfo = preview.data?.titleChoices;
+  const titleNotice =
+    titleChoiceInfo?.notice ??
+    (titleChoiceInfo?.plainTitleChosen && titleChoiceInfo.editionLabel
+      ? `You chose the plain title for this series, so syncs leave out ${titleChoiceInfo.editionLabel}. Choose the labelled title to add it back.`
+      : null);
   const hasTitleChoice = titleChoices.length > 1;
   const { changedRows, lockedRows, unchangedRows } = React.useMemo(() => {
     const changed: RowEntry[] = [];

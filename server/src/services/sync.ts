@@ -38,10 +38,15 @@ import { getCredentialMap } from "./settings.js";
 import { JobCancelled } from "../jobs/queue.js";
 import { readField } from "../contracts/guards.js";
 import {
+  choosesPlainTitle,
   currentSeriesTags,
   resolveAppliedTitle,
   seriesTitleChoices,
 } from "./titleChoices.js";
+import {
+  plainTitleChosen,
+  rememberPlainTitleChoice,
+} from "./titlePreferences.js";
 
 /** Fields H-Tosho can push to a Kavita series. */
 export interface ApplyResult {
@@ -506,17 +511,17 @@ export async function applyResolvedSeriesMatch(
   await protectedMerge.recoverSeriesWithinLock(opts.seriesId);
   const series = resolvedSeries ?? (await client.getSeriesById(opts.seriesId));
   // The one selected-title check: the title must be one of this series' title
-  // choices; without a selection the default (labelled) choice is written.
+  // choices; without a selection the default choice is written (labelled
+  // unless the curator last chose the plain title).
+  const titleChoices = seriesTitleChoices({
+    currentTitle: series.name,
+    currentTags: await currentSeriesTags(client, opts.seriesId),
+    meta,
+    plainTitleChosen: plainTitleChosen(opts.seriesId),
+  });
   const appliedMeta: SeriesMetadata = {
     ...meta,
-    title: resolveAppliedTitle(
-      seriesTitleChoices({
-        currentTitle: series.name,
-        currentTags: await currentSeriesTags(client, opts.seriesId),
-        meta,
-      }),
-      opts.selectedTitle
-    ),
+    title: resolveAppliedTitle(titleChoices, opts.selectedTitle),
   };
   // Read once: the caller's series mutation boundary also serializes policy saves.
   const policy = getFieldPolicy(opts.seriesId);
@@ -526,7 +531,7 @@ export async function applyResolvedSeriesMatch(
       ...policy.lockedFields,
     ])
   );
-  return withMetadataHistory(
+  const result = await withMetadataHistory(
     client,
     opts.seriesId,
     opts.confirm === false ? "automatic-sync" : "provider-apply",
@@ -542,6 +547,16 @@ export async function applyResolvedSeriesMatch(
       ),
     opts.jobId
   );
+  // A title the curator selected and applied sets or clears the plain-title choice.
+  const plain = choosesPlainTitle(titleChoices, appliedMeta.title);
+  if (
+    opts.selectedTitle?.trim() &&
+    plain !== undefined &&
+    !opts.excludedFields?.includes("title") &&
+    !policy.lockedFields.includes("title")
+  )
+    rememberPlainTitleChoice(opts.seriesId, plain);
+  return result;
 }
 
 async function applyResolvedSeriesMatchRecorded(

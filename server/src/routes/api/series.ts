@@ -45,6 +45,7 @@ import {
   currentSeriesTags,
   seriesTitleChoices,
 } from "../../services/titleChoices.js";
+import { plainTitleChosen } from "../../services/titlePreferences.js";
 import type { SeriesMetadata } from "../../providers/types.js";
 
 import {
@@ -600,6 +601,7 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
         currentTitle: series.name,
         currentTags,
         meta,
+        plainTitleChosen: plainTitleChosen(seriesId),
       }),
     });
   } catch (e) {

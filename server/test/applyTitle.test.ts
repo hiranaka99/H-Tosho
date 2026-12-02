@@ -36,6 +36,8 @@ const originalFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = originalFetch;
   setNotificationSettings(DEFAULT_NOTIFICATIONS);
+  // A plain-title choice applied by one test must not leak into the next.
+  getDb().delete(schema.seriesPlainTitleChoices).run();
 });
 
 interface RequestLog {
@@ -975,6 +977,7 @@ test("series title choices default to the labelled title and still offer the pla
       defaultTitle: LABELLED_NAME,
       editionLabel: "(decensored)",
       notice: null,
+      plainTitleChosen: false,
     });
   } finally {
     restore();
@@ -1079,6 +1082,139 @@ test("a Protected Title is not written, with or without its Edition Label", asyn
   );
 });
 
+/** Apply a title choice from the identify dialog to a fresh copy of the labelled series. */
+async function applyTitleChoice(
+  folder: string,
+  selectedTitle: string,
+  excludedFields?: string[]
+): Promise<string[]> {
+  const dir = path.join(dataDir, folder);
+  labelledSeriesFiles(folder);
+  const restore = await stubAnilist();
+  const state = { requests: [] as RequestLog[] };
+  globalThis.fetch = kavitaApplyMock(state, dir, DOWNLOADED_NAME);
+  try {
+    const summary = await runJob(
+      makeJob(913, {
+        seriesId: 42,
+        providerId: "anilist",
+        providerSeriesId: "777",
+        selectedTitle,
+        excludedFields,
+        cover: false,
+      }),
+      () => {}
+    );
+    assert.equal(summary.failed, 0);
+  } finally {
+    restore();
+  }
+  return state.requests
+    .filter((request) => request.url.endsWith("/api/Series/update"))
+    .map((request) => JSON.parse(String(request.init?.body)).name);
+}
+
+async function seriesTitleChoicesFor(name: string) {
+  const restore = await stubAnilist();
+  globalThis.fetch = kavitaApplyMock({ requests: [] }, seriesDir, name);
+  try {
+    return (
+      await readJson(await api.request("/series/42/candidates/anilist/777"))
+    ).titleChoices;
+  } finally {
+    restore();
+  }
+}
+
+test("applying the plain title is remembered: the series' title choices default to it", async () => {
+  await applyTitleChoice("Remembered plain", PROVIDER_NAME);
+  const choices = await seriesTitleChoicesFor(DOWNLOADED_NAME);
+  assert.deepEqual(choices, {
+    options: [LABELLED_NAME, PROVIDER_NAME],
+    defaultTitle: PROVIDER_NAME,
+    editionLabel: "(decensored)",
+    notice: null,
+    plainTitleChosen: true,
+  });
+});
+
+for (const type of ["match-series", "sync-series"] as const) {
+  test(`${type === "match-series" ? "auto-match" : "automatic sync"} keeps a remembered plain title even when a kept label applies`, async () => {
+    await applyTitleChoice(`Plain before ${type}`, PROVIDER_NAME);
+    // The Kavita title still carries its Edition Label (renamed back by hand).
+    const folder = `Plain ${type}`;
+    const dir = path.join(dataDir, folder);
+    const files = labelledSeriesFiles(folder);
+    const restore = await stubAnilist();
+    const state = { requests: [] as RequestLog[] };
+    globalThis.fetch = kavitaApplyMock(state, dir, DOWNLOADED_NAME);
+    try {
+      await runJob(
+        { ...makeJob(914, { seriesId: 42, seriesIds: [42] }), type },
+        () => {}
+      );
+    } finally {
+      restore();
+    }
+    for (const file of files)
+      assert.equal(
+        parseComicInfo((await readComicInfo(file))!).fields.Series,
+        PROVIDER_NAME
+      );
+    const renames = state.requests
+      .filter((request) => request.url.endsWith("/api/Series/update"))
+      .map((request) => JSON.parse(String(request.init?.body)).name);
+    assert.deepEqual(renames, [PROVIDER_NAME]);
+    assert.equal(
+      (await seriesTitleChoicesFor(DOWNLOADED_NAME)).plainTitleChosen,
+      true,
+      "the automatic write keeps the choice"
+    );
+  });
+}
+
+test("applying a labelled title clears the plain-title choice, so later syncs add the label again", async () => {
+  await applyTitleChoice("Plain then labelled 1", PROVIDER_NAME);
+  assert.deepEqual(
+    await applyTitleChoice("Plain then labelled 2", LABELLED_NAME),
+    [LABELLED_NAME]
+  );
+  const choices = await seriesTitleChoicesFor(DOWNLOADED_NAME);
+  assert.equal(choices.plainTitleChosen, false);
+  assert.equal(choices.defaultTitle, LABELLED_NAME);
+  const folder = "Labelled sync after clearing";
+  const dir = path.join(dataDir, folder);
+  labelledSeriesFiles(folder);
+  const restore = await stubAnilist();
+  const state = { requests: [] as RequestLog[] };
+  globalThis.fetch = kavitaApplyMock(state, dir, DOWNLOADED_NAME);
+  try {
+    await runJob(
+      {
+        ...makeJob(915, { seriesId: 42, seriesIds: [42] }),
+        type: "sync-series",
+      },
+      () => {}
+    );
+  } finally {
+    restore();
+  }
+  assert.deepEqual(
+    state.requests
+      .filter((request) => request.url.endsWith("/api/Series/update"))
+      .map((request) => JSON.parse(String(request.init?.body)).name),
+    [LABELLED_NAME]
+  );
+});
+
+test("an apply that leaves the title out does not change the plain-title choice", async () => {
+  await applyTitleChoice("Title left out", PROVIDER_NAME, ["title"]);
+  assert.equal(
+    (await seriesTitleChoicesFor(DOWNLOADED_NAME)).plainTitleChosen,
+    false
+  );
+});
+
 /** A downloaded series whose title states no edition. */
 const UNLABELLED_NAME =
   "[Shiina] Chijo Monogatari Henshitsusha (Onna) Shutsubotsu Chuu";
@@ -1144,8 +1280,56 @@ test("series title choices label from the series' Kavita tags, not the provider'
       defaultTitle: `${PROVIDER_NAME} (Uncensored)`,
       editionLabel: "(Uncensored)",
       notice: null,
+      plainTitleChosen: false,
     });
   } finally {
     restore();
   }
+});
+
+test("a remembered plain title also keeps automatic syncs from adding a tag-derived label", async () => {
+  const folder = "Plain tagged";
+  const dir = path.join(dataDir, folder);
+  const files = labelledSeriesFiles(folder);
+  const restore = await stubAnilist();
+  try {
+    globalThis.fetch = kavitaApplyMock({ requests: [] }, dir, UNLABELLED_NAME, [
+      "decensored",
+    ]);
+    const summary = await runJob(
+      makeJob(916, {
+        seriesId: 42,
+        providerId: "anilist",
+        providerSeriesId: "777",
+        selectedTitle: PROVIDER_NAME,
+        cover: false,
+      }),
+      () => {}
+    );
+    assert.equal(summary.failed, 0);
+    const state = { requests: [] as RequestLog[] };
+    globalThis.fetch = kavitaApplyMock(state, dir, UNLABELLED_NAME, [
+      "decensored",
+    ]);
+    await runJob(
+      {
+        ...makeJob(917, { seriesId: 42, seriesIds: [42] }),
+        type: "sync-series",
+      },
+      () => {}
+    );
+    assert.deepEqual(
+      state.requests
+        .filter((request) => request.url.endsWith("/api/Series/update"))
+        .map((request) => JSON.parse(String(request.init?.body)).name),
+      [PROVIDER_NAME]
+    );
+  } finally {
+    restore();
+  }
+  for (const file of files)
+    assert.equal(
+      parseComicInfo((await readComicInfo(file))!).fields.Series,
+      PROVIDER_NAME
+    );
 });

@@ -292,6 +292,7 @@ async function sampleLibrary(page: Page) {
             defaultTitle: "Moonlit Courier",
             editionLabel: null,
             notice: null,
+            plainTitleChosen: false,
           },
           year: 2021,
           summary: candidate.summary,
