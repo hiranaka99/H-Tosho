@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import type { DoujinSource } from "../src/contracts/doujin.js";
+import { parseJobCommand } from "../src/contracts/jobs.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 import type { BetterEditionSearchScope } from "../src/services/betterEditionSearch.js";
 
@@ -397,4 +398,25 @@ test("a cancelled search continues where it stopped, even between two artists of
     nhentai: [nhentai("Artist Two")],
     ehentai: [],
   });
+});
+
+test("the Task command takes a search-everything-again flag, and refuses one that is not true or false", () => {
+  assert.deepEqual(
+    parseJobCommand("find-better-editions", {
+      seriesId: SERIES_ID,
+      searchEverythingAgain: true,
+    }),
+    {
+      type: "find-better-editions",
+      payload: { seriesId: SERIES_ID, searchEverythingAgain: true },
+    }
+  );
+  assert.throws(
+    () =>
+      parseJobCommand("find-better-editions", {
+        seriesId: SERIES_ID,
+        searchEverythingAgain: "yes",
+      }),
+    /^Error: searchEverythingAgain must be true or false$/
+  );
 });

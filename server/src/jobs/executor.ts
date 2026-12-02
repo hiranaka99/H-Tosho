@@ -728,6 +728,7 @@ async function runBetterEditionSearchJob(
 ): Promise<JobResult> {
   const summary = await runBetterEditionSearch({
     scope: seriesScope(job.payload.seriesId),
+    searchEverythingAgain: job.payload.searchEverythingAgain,
     log,
     checkCancelled: () => throwIfJobCancelled(job.id),
     signal,
