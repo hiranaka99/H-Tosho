@@ -170,6 +170,7 @@ const productionJobs: MergeJobPort = {
     jobQueue.updateContext(jobId, context);
   },
   invalidateContextCache: (jobIds) => jobQueue.invalidateContextCache(jobIds),
+  log: (jobId, level, message) => jobQueue.log(jobId, level, message),
 };
 
 const productionLibraryIndex: MergeLibraryIndexPort = {

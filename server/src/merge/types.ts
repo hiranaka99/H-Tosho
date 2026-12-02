@@ -138,6 +138,8 @@ export interface MergeJobPort {
   isCancelRequested(jobId: number): boolean;
   updateContext(jobId: number, context: JobContext): void;
   invalidateContextCache(jobIds: number | readonly number[]): void;
+  /** Append a line to a job's log, also after the job has finished. */
+  log(jobId: number, level: "info" | "warn", message: string): void;
 }
 
 /** The local library index a merge keeps in step: duplicate detection and match discovery. */

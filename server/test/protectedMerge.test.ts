@@ -614,6 +614,7 @@ function makeFixture(
           jobQueue.updateContext(jobId, context);
         },
         invalidateContextCache: (ids) => jobQueue.invalidateContextCache(ids),
+        log: (id, level, message) => jobQueue.log(id, level, message),
       },
       libraryIndex: {
         checkDownloadDuplicates: async () => duplicateKeys,
@@ -2593,4 +2594,70 @@ test("a Retry Family repairs the merged cover once, however its attempts are ret
     historyOrigins(f.targetId).filter((origin) => origin.startsWith("cover")),
     ["cover-first-page"]
   );
+});
+
+test("a merge completed by late-index recovery gets its one cover check once the caller's lock is released", async () => {
+  const f = coverlessMerge("cover-repair-late-recovery");
+  f.kavita.onUpdateTitle = () => {
+    throw new Error("Kavita 503");
+  };
+  const run = (jobId: number) =>
+    f.merge.executeMergeJob(jobQueue.get(jobId)!, () => {});
+
+  // The attempt moves the archive, then fails before recording completion.
+  const id = jobQueue.enqueue("merge-series", {
+    seriesId: f.targetId,
+    sourceFiles: [f.source],
+    seriesName: "Renamed",
+  });
+  await assert.rejects(run(id), /503/);
+  markFailed(id);
+  f.kavita.onUpdateTitle = undefined;
+  // Kavita indexes the moved archive under the target series later.
+  const moved = path.join(f.targetDir, path.basename(f.source));
+  assert.equal(fs.existsSync(moved), true);
+  f.kavita.files.set(f.targetId, [f.targetFile, moved]);
+
+  // Recovery inside another operation's lock completes the Retry Family but
+  // repairs nothing while that lock is held.
+  await libraryMutations.run([`series:${f.targetId}`], async () => {
+    await f.merge.recoverSeriesWithinLock(f.targetId);
+    assert.equal(
+      jobQueue.get(id)!.payload.mergeProtection!.completedTargetSeriesId,
+      f.targetId
+    );
+    assert.deepEqual(f.kavita.coverRefreshes, []);
+  });
+  // The check is queued behind the caller's lock; wait for it.
+  await libraryMutations.run([`series:${f.targetId}`], async () => {});
+
+  assert.deepEqual(f.kavita.coverRefreshes, [f.targetId]);
+  assert.deepEqual(f.kavita.coverUploads, [
+    { seriesId: f.targetId, image: mergedFirstPage, locked: false },
+  ]);
+  assert.deepEqual(
+    historyOrigins(f.targetId).filter((origin) => origin.startsWith("cover")),
+    ["cover-first-page"]
+  );
+  assert.ok(
+    jobQueue
+      .logs(id)
+      .some((line) =>
+        line.message.includes(
+          'Generated the missing cover of "Renamed" from its first page'
+        )
+      )
+  );
+
+  // Once per Retry Family: later recovery calls and a retry of the family
+  // don't repeat it, even with the cover gone again.
+  removeCover(f);
+  await f.merge.recoverSeries(f.targetId);
+  await libraryMutations.run([`series:${f.targetId}`], () =>
+    f.merge.recoverSeriesWithinLock(f.targetId)
+  );
+  await libraryMutations.run([`series:${f.targetId}`], async () => {});
+  await run(jobQueue.retryJob(id)!);
+  assert.deepEqual(f.kavita.coverRefreshes, [f.targetId]);
+  assert.equal(f.kavita.coverUploads.length, 1);
 });
