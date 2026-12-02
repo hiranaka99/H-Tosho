@@ -1,7 +1,7 @@
 /**
  * The Better editions routes: listing the stored finds a Better Edition Search
- * left behind, and starting a search for one series. Also the daily
- * maintenance of those finds, observed through the list.
+ * left behind, dismissing and restoring them, and starting a search for one
+ * series. Also the daily maintenance of those finds, observed through the list.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -385,6 +385,168 @@ test("a find stays listed for a downloaded gallery that has no archive to delete
   fs.rmSync(copy);
 
   assert.deepEqual(copyKeys((await listed()).items[0]), ["nhentai:900"]);
+});
+
+/** Dismiss or restore finds through their routes. */
+const act = (action: "dismiss" | "restore", body: unknown) =>
+  api.request(`/doujin/better-editions/${action}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+const hitomiFinds = (...galleryIds: string[]) => ({
+  items: galleryIds.map((galleryId) => ({ source: "hitomi", galleryId })),
+});
+/** Three works in the series, each with a stored find: 700, 701 and 702. */
+async function threeFinds() {
+  const titles = ["Work One", "Work Two", "Work Three"];
+  const archives = titles.map((title, index) => archive(`${index}.cbz`, title));
+  answers.hitomi = titles.map((title, index) =>
+    gallery("hitomi", String(700 + index), `${title} [Uncensored]`, {
+      coverUrl: HITOMI_COVER,
+    })
+  );
+  await search();
+  return archives;
+}
+
+test("dismissing finds moves them from the waiting filter to the dismissed one, and restoring moves them back", async () => {
+  await threeFinds();
+  assert.deepEqual(await listedIds("?view=waiting"), ["700", "701", "702"]);
+  assert.deepEqual(await listedIds("?view=dismissed"), []);
+
+  const dismissed = await act("dismiss", hitomiFinds("700", "702"));
+
+  assert.equal(dismissed.status, 200);
+  assert.deepEqual(await readJson(dismissed), { ok: true });
+  assert.deepEqual(await listedIds("?view=waiting"), ["701"]);
+  assert.deepEqual(await listedIds("?view=dismissed"), ["700", "702"]);
+  // With no filter named, the list is the waiting one.
+  assert.deepEqual(await listedIds(), ["701"]);
+  assert.equal((await listed()).total, 1);
+
+  const restored = await act("restore", hitomiFinds("700"));
+
+  assert.equal(restored.status, 200);
+  assert.deepEqual(await readJson(restored), { ok: true });
+  assert.deepEqual(await listedIds("?view=waiting"), ["700", "701"]);
+  assert.deepEqual(await listedIds("?view=dismissed"), ["702"]);
+});
+
+test("the dismissed filter pages its finds with public covers, and leaves out a find that was downloaded or whose Owned Copy is gone", async () => {
+  const [, second] = await threeFinds();
+  await act("dismiss", hitomiFinds("700", "701", "702"));
+
+  const page = await listed("?view=dismissed&limit=2");
+  assert.equal(page.items.length, 2);
+  assert.equal(page.total, 3);
+  assert.deepEqual(
+    page.items.map((item) => item.coverUrl),
+    [proxied(HITOMI_COVER), proxied(HITOMI_COVER)]
+  );
+  assert.equal((await listedIds("?view=dismissed&offset=2&limit=2")).length, 1);
+
+  // 700 was downloaded after all, and the copy 701 improves on was deleted.
+  getDb()
+    .insert(schema.downloadQueue)
+    .values({ source: "hitomi", galleryId: "700", status: "completed" })
+    .run();
+  fs.rmSync(second);
+
+  assert.deepEqual(await listedIds("?view=dismissed"), ["702"]);
+  assert.equal((await listed("?view=dismissed")).total, 1);
+  assert.deepEqual(await listedIds("?view=waiting"), []);
+});
+
+test("a search that finds a dismissed find again leaves it under the dismissed filter", async () => {
+  await threeFinds();
+  await act("dismiss", hitomiFinds("701"));
+
+  await search();
+
+  assert.deepEqual(await listedIds("?view=waiting"), ["700", "702"]);
+  assert.deepEqual(await listedIds("?view=dismissed"), ["701"]);
+});
+
+test("the list refuses a filter it does not have", async () => {
+  await threeFinds();
+
+  for (const query of ["?view=all", "?view=", "?view=Dismissed"]) {
+    const response = await list(query);
+    assert.equal(response.status, 400, query);
+    assert.deepEqual(await readJson(response), {
+      error: "Unknown list of finds. Ask for waiting or dismissed.",
+    });
+  }
+});
+
+test("dismissing and restoring refuse a request that names its finds wrongly, and change nothing", async () => {
+  await threeFinds();
+  await act("dismiss", hitomiFinds("702"));
+  const tooMany = hitomiFinds(
+    ...Array.from({ length: 101 }, (_, index) => String(700 + index))
+  );
+
+  for (const action of ["dismiss", "restore"] as const) {
+    for (const body of [
+      {},
+      { items: [] },
+      { items: "700" },
+      { items: [{ source: "hitomi" }] },
+      { items: [{ source: "hitomi", galleryId: 700 }] },
+      { items: [{ source: "hitomi", galleryId: " " }] },
+      { items: [{ source: "elsewhere", galleryId: "700" }] },
+      // One wrong item refuses the whole request.
+      { items: [...hitomiFinds("700", "702").items, { source: "hitomi" }] },
+      { ...hitomiFinds("700", "702"), dismissed: true },
+      tooMany,
+      [hitomiFinds("700")],
+    ]) {
+      const response = await act(action, body);
+      assert.equal(response.status, 400, `${action} ${JSON.stringify(body)}`);
+      assert.deepEqual(await readJson(response), {
+        error: "Provide 1–100 finds, each with its provider and gallery ID.",
+      });
+    }
+    const unreadable = await api.request(`/doujin/better-editions/${action}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{",
+    });
+    assert.equal(unreadable.status, 400, action);
+  }
+
+  assert.deepEqual(await listedIds("?view=waiting"), ["700", "701"]);
+  assert.deepEqual(await listedIds("?view=dismissed"), ["702"]);
+});
+
+test("dismissing or restoring galleries that are not stored finds is answered as not found", async () => {
+  await threeFinds();
+
+  for (const action of ["dismiss", "restore"] as const) {
+    const response = await act(action, {
+      items: [
+        { source: "hitomi", galleryId: "999" },
+        // The same gallery ID on another Doujin Provider is another gallery.
+        { source: "nhentai", galleryId: "700" },
+      ],
+    });
+    assert.equal(response.status, 404, action);
+    assert.deepEqual(await readJson(response), {
+      error: "Find not found. Refresh the list and try again.",
+    });
+  }
+  assert.deepEqual(await listedIds("?view=waiting"), ["700", "701", "702"]);
+
+  // A request that names a stored find among unknown ones acts on the stored one.
+  const mixed = await act("dismiss", hitomiFinds("700", "999"));
+  assert.equal(mixed.status, 200);
+  assert.deepEqual(await listedIds("?view=dismissed"), ["700"]);
+  // Dismissing a dismissed find, or restoring a waiting one, is not an error.
+  assert.equal((await act("dismiss", hitomiFinds("700"))).status, 200);
+  assert.equal((await act("restore", hitomiFinds("701"))).status, 200);
+  assert.deepEqual(await listedIds("?view=waiting"), ["701", "702"]);
+  assert.deepEqual(await listedIds("?view=dismissed"), ["700"]);
 });
 
 test("starting a search for a series queues its Task and returns the Task reference", async () => {

@@ -12,7 +12,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { and, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
 import {
   BETTER_EDITION_FAILURES_TO_STOP,
   BETTER_EDITION_MEMORY_DAYS,
@@ -20,6 +20,7 @@ import {
   isBetterEditionOwnedCopies,
   type BetterEditionFind,
   type BetterEditionFindPage,
+  type BetterEditionFindView,
   type BetterEditionOwnedCopy,
   describeLaneStop,
   type BetterEditionSearchLaneStop,
@@ -636,17 +637,30 @@ function listingRules() {
 }
 
 /**
- * The finds waiting to be reviewed on the current Kavita server, newest
- * first, each with the Owned Copies it improves on that still exist. A find is
- * left out once its gallery is owned or downloaded, and once none of its
- * Owned Copies exist any more.
+ * The finds in a view on the current Kavita server, each with the Owned
+ * Copies it improves on that still exist: those waiting to be reviewed, newest
+ * first, or those the user dismissed, latest dismissal first. In either view a
+ * find is left out once its gallery is owned or downloaded, and once none of
+ * its Owned Copies exist any more.
  */
-export function listBetterEditionFinds(): BetterEditionFind[] {
+export function listBetterEditionFinds(
+  view: BetterEditionFindView = "waiting"
+): BetterEditionFind[] {
   const rows = getDb()
     .select()
     .from(table)
-    .where(eq(table.connectionKey, connection()))
-    .orderBy(desc(table.foundAt), desc(table.id))
+    .where(
+      and(
+        eq(table.connectionKey, connection()),
+        view === "dismissed"
+          ? isNotNull(table.dismissedAt)
+          : isNull(table.dismissedAt)
+      )
+    )
+    .orderBy(
+      desc(view === "dismissed" ? table.dismissedAt : table.foundAt),
+      desc(table.id)
+    )
     .all();
   const rules = listingRules();
   const finds: BetterEditionFind[] = [];
@@ -674,17 +688,24 @@ export function listBetterEditionFinds(): BetterEditionFind[] {
   return finds;
 }
 
-/** One page of the finds, with how many there are in all. */
+/** One page of the finds in a view, with how many the view holds in all. */
 export function listBetterEditionFindsPage(page: {
+  view?: BetterEditionFindView;
   offset: number;
   limit: number;
 }): BetterEditionFindPage {
-  const finds = listBetterEditionFinds();
+  const finds = listBetterEditionFinds(page.view);
   return {
     items: finds.slice(page.offset, page.offset + page.limit),
     total: finds.length,
   };
 }
+
+// Dismissing and restoring are part of this module's interface.
+export {
+  dismissBetterEditionFinds,
+  restoreBetterEditionFinds,
+} from "./betterEditionFindDismissal.js";
 
 /**
  * Whether an archive was deleted, as far as the disk can tell. A missing
