@@ -14,6 +14,14 @@ export function referenceText(input: unknown): string | null {
   return value || null;
 }
 
+/** A requested search language in lowercase, or the fallback when none is given. */
+export function searchLanguage(
+  language: string | null | undefined,
+  fallback: string
+): string {
+  return language?.trim().toLowerCase() || fallback;
+}
+
 /** Parse an absolute http(s) URL, or null. */
 export function webUrl(value: string): URL | null {
   let url: URL;

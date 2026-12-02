@@ -1,3 +1,5 @@
+import { NHENTAI_DEFAULT_LANGUAGE } from "../contracts/doujinProviders/nhentai.js";
+
 /** Namespace aliases used by the official nHentai search bar. */
 export const NHENTAI_TAG_NAMESPACES: Record<string, string> = {
   tag: "tag",
@@ -27,7 +29,7 @@ export function nhentaiArtistSearch(
   query: string
 ): { slug: string; language: string } | null {
   let artist: string | undefined;
-  let language = "english";
+  let language = NHENTAI_DEFAULT_LANGUAGE;
   let languageSpecified = false;
   try {
     const url = new URL(query.trim());
@@ -91,7 +93,11 @@ export function nhentaiSearchQuery(query: string, banned = ""): string {
   if (terms.some((term) => ALL_LANGUAGES.test(term)))
     q = terms.filter((term) => !ALL_LANGUAGES.test(term)).join(" ");
   if (!q) return "";
-  return [q, explicitLanguage ? "" : "language:english", banned]
+  return [
+    q,
+    explicitLanguage ? "" : `language:${NHENTAI_DEFAULT_LANGUAGE}`,
+    banned,
+  ]
     .filter(Boolean)
     .join(" ");
 }

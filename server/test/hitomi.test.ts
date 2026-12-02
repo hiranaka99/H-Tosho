@@ -12,6 +12,8 @@ process.env.HTOSHO_DATA_DIR = mkdtempSync(
 );
 
 const { hitomiProvider } = await import("../src/downloader/hitomi.js");
+const { hitomiDescriptor } =
+  await import("../src/contracts/doujinProviders/hitomi.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
 
@@ -37,7 +39,29 @@ const DOG_IDS = Array.from({ length: 30 }, (_, i) => 201 + i);
 const LOLI_IDS = [105, 107];
 const MOON_IDS = [101, 104, 108, 301];
 const MANY_IDS = Array.from({ length: 1301 }, (_, index) => 40_001 + index);
+/**
+ * One artist's galleries, marked the ways the live site marks an edition
+ * (probed 2026-12-02): by the `uncensored` tag, or only by a word in the
+ * title. Hitomi has no `decensored` tag, and its keyword index reads titles
+ * as well as tags.
+ */
+const EDITION_GALLERIES: Record<
+  number,
+  { title: string; language: string; tags: string[] }
+> = {
+  501: {
+    title: "The Lantern Keeper",
+    language: "korean",
+    tags: ["uncensored"],
+  },
+  502: { title: "Moth and Flame [Uncensored]", language: "korean", tags: [] },
+  503: { title: "Paper Boats (decensored)", language: "korean", tags: [] },
+  504: { title: "Quiet Harbour", language: "korean", tags: ["stockings"] },
+  505: { title: "Paper Boats (decensored)", language: "japanese", tags: [] },
+};
+const EDITION_IDS = Object.keys(EDITION_GALLERIES).map(Number);
 const TYPE_BY_ID: Record<number, string> = Object.fromEntries([
+  ...EDITION_IDS.map((id) => [id, "doujinshi"]),
   ...CAT_IDS.map((id) => [id, "doujinshi"]),
   [102, "imageset"],
   [103, "artistcg"],
@@ -105,6 +129,11 @@ const loliData = idsBuffer(LOLI_IDS);
 const moonData = idsBuffer(MOON_IDS);
 const blueData = idsBuffer([101, 103]);
 const manyData = idsBuffer(MANY_IDS);
+const UNCENSORED_DATA_OFFSET = 7_000_000;
+const DECENSORED_DATA_OFFSET = 8_000_000;
+// The keyword index lists a tagged gallery under its tag's name too.
+const uncensoredData = idsBuffer([501, 502]);
+const decensoredData = idsBuffer([503, 505]);
 // The `.data` file serves every term's id list; look it up by range offset.
 const DATA_BY_OFFSET: Record<number, Buffer> = {
   [CAT_DATA_OFFSET]: catData,
@@ -113,6 +142,8 @@ const DATA_BY_OFFSET: Record<number, Buffer> = {
   [MOON_DATA_OFFSET]: moonData,
   [BLUE_DATA_OFFSET]: blueData,
   [MANY_DATA_OFFSET]: manyData,
+  [UNCENSORED_DATA_OFFSET]: uncensoredData,
+  [DECENSORED_DATA_OFFSET]: decensoredData,
 };
 const rootEntries = [
   { key: hashTerm("cat"), offset: CAT_DATA_OFFSET, data: catData },
@@ -121,6 +152,16 @@ const rootEntries = [
   { key: hashTerm("moon"), offset: MOON_DATA_OFFSET, data: moonData },
   { key: hashTerm("blue sky"), offset: BLUE_DATA_OFFSET, data: blueData },
   { key: hashTerm("many"), offset: MANY_DATA_OFFSET, data: manyData },
+  {
+    key: hashTerm("uncensored"),
+    offset: UNCENSORED_DATA_OFFSET,
+    data: uncensoredData,
+  },
+  {
+    key: hashTerm("decensored"),
+    offset: DECENSORED_DATA_OFFSET,
+    data: decensoredData,
+  },
 ].toSorted((a, b) => cmpBytes(a.key, b.key));
 const rootNodeBuffer = btreeNodeBuffer(
   rootEntries.map((e) => e.key),
@@ -128,6 +169,18 @@ const rootNodeBuffer = btreeNodeBuffer(
 );
 
 function galleryInfo(id: number): string {
+  const edition = EDITION_GALLERIES[id];
+  if (edition)
+    return `var galleryinfo = ${JSON.stringify({
+      id,
+      title: edition.title,
+      language: edition.language,
+      type: TYPE_BY_ID[id],
+      date: "2026-08-01 00:00:00",
+      files: [{ name: "page1.jpg", hash: "ab".repeat(32), haswebp: 1 }],
+      tags: edition.tags.map((tag) => ({ tag, url: `/tag/${tag}-all.html` })),
+      artists: [{ artist: "lantern keeper" }],
+    })};`;
   return `var galleryinfo = ${JSON.stringify({
     id,
     title: titleOverrides.get(id) ?? `Cat Gallery ${id}`,
@@ -162,8 +215,10 @@ let fetchedUrls: string[] = [];
 let servedVersion = VERSION;
 const NOZOMI: Record<string, number[]> = {
   "/n/artist/evil-all.nozomi": [104],
+  "/n/artist/lantern keeper-all.nozomi": EDITION_IDS,
   "/n/index-english.nozomi": [...CAT_IDS, ...DOG_IDS],
-  "/n/index-japanese.nozomi": [301],
+  "/n/index-korean.nozomi": [501, 502, 503, 504],
+  "/n/index-japanese.nozomi": [301, 505],
   "/n/index-all.nozomi": [...CAT_IDS, ...DOG_IDS, 301, ...MANY_IDS],
   "/n/type/imageset-all.nozomi": [102, 106, ...DOG_IDS, 40_026],
   "/n/artist/sample group-all.nozomi": [104, 101, 108],
@@ -812,4 +867,43 @@ test("looking up a gallery for download always fetches fresh details", async () 
   fetchedUrls = [];
   await hitomiProvider.getGallery("104");
   assert.deepEqual(detailRequests(), [104], "every download lookup is fresh");
+});
+
+test("the query for an artist's uncensored-marked galleries finds those marked by tag or only in the title", async () => {
+  const query = hitomiDescriptor.uncensoredArtistQuery(
+    "Lantern Keeper",
+    "Korean"
+  );
+  const { items, total } = await hitomiProvider.searchPage!(query, 0, 100);
+
+  // 504 carries no marking; 505 is the artist's Japanese edition.
+  assert.equal(total, 3);
+  assert.deepEqual(
+    items.map(({ galleryId, title, tags, language }) => ({
+      galleryId,
+      title,
+      tags,
+      language,
+    })),
+    [
+      {
+        galleryId: "501",
+        title: "The Lantern Keeper",
+        tags: ["uncensored"],
+        language: "korean",
+      },
+      {
+        galleryId: "502",
+        title: "Moth and Flame [Uncensored]",
+        tags: [],
+        language: "korean",
+      },
+      {
+        galleryId: "503",
+        title: "Paper Boats (decensored)",
+        tags: [],
+        language: "korean",
+      },
+    ]
+  );
 });
