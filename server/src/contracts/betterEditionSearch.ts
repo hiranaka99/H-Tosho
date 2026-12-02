@@ -44,10 +44,23 @@ export interface BetterEditionFind {
   ownedCopies: BetterEditionOwnedCopy[];
 }
 
-/** One page of the finds waiting to be reviewed, newest first. */
+/**
+ * The two lists a stored find can be in: waiting to be reviewed, or dismissed
+ * by the user. A find is in exactly one of them while it is listed at all.
+ */
+export const BETTER_EDITION_FIND_VIEWS = ["waiting", "dismissed"] as const;
+export type BetterEditionFindView = (typeof BETTER_EDITION_FIND_VIEWS)[number];
+
+/** A find as dismissing and restoring name it: its Doujin Provider and gallery ID. */
+export interface BetterEditionFindRef {
+  source: DoujinSource;
+  galleryId: string;
+}
+
+/** One page of the finds in a view, newest first. */
 export interface BetterEditionFindPage {
   items: BetterEditionFind[];
-  /** How many finds are waiting in all, whatever the page. */
+  /** How many finds the view holds in all, whatever the page. */
   total: number;
 }
 
