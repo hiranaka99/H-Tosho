@@ -41,6 +41,8 @@ import {
   repairSeriesCover,
 } from "../../services/coverRepair.js";
 import { mapLimit } from "../../lib/http.js";
+import { seriesTitleChoices } from "../../services/titleChoices.js";
+import type { SeriesMetadata } from "../../providers/types.js";
 
 import {
   connectedClient,
@@ -566,31 +568,47 @@ api.get("/series/:id/history", (c) => {
 });
 
 /**
- * Fetch full metadata for a specific provider series — the same path Apply &
- * Sync uses, so the identify dialog can preview exactly what would be pushed
- * to Kavita.
+ * A candidate's metadata as the identify dialog previews it for one series:
+ * the same provider metadata Apply & Sync fetches, so the diff previews exactly
+ * what would be pushed, plus the series' title choices (provider titles with
+ * the series' Edition Label kept), which only a series-scoped request can know.
  */
-api.get("/providers/:id/series/:seriesId", async (c) => {
-  const provider = getProvider(c.req.param("id"));
+api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
+  const client = connectedClient();
+  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const seriesId = intParam(c.req.param("id"));
+  if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
+  const provider = getProvider(c.req.param("providerId"));
   if (!provider) return c.json({ error: "Unknown provider" }, 404);
   try {
     const { credentials } = getCredentialMap();
-    const meta = await fetchProviderMetadata(
-      provider.id,
-      c.req.param("seriesId"),
-      credentials
-    );
+    const [series, meta] = await Promise.all([
+      client.getSeriesById(seriesId),
+      fetchProviderMetadata(
+        provider.id,
+        c.req.param("providerSeriesId"),
+        credentials
+      ),
+    ]);
     return c.json({
-      ...meta,
-      coverUrl: rewriteMangaDexCoverUrl(meta.coverUrl),
-      volumeCovers: meta.volumeCovers?.map((v) => ({
-        ...v,
-        url: rewriteMangaDexCoverUrl(v.url) ?? v.url,
-      })),
+      ...previewableMetadata(meta),
+      titleChoices: seriesTitleChoices({ currentTitle: series.name, meta }),
     });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
 });
+
+/** MangaDex covers go through the same-origin media proxy (see /series/:id/identify). */
+function previewableMetadata(meta: SeriesMetadata): SeriesMetadata {
+  return {
+    ...meta,
+    coverUrl: rewriteMangaDexCoverUrl(meta.coverUrl),
+    volumeCovers: meta.volumeCovers?.map((v) => ({
+      ...v,
+      url: rewriteMangaDexCoverUrl(v.url) ?? v.url,
+    })),
+  };
+}
 
 // ---------------- Providers & settings ----------------

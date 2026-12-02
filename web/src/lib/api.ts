@@ -429,7 +429,10 @@ import {
 import { isMetadataRestorePreview } from "../../../server/src/contracts/metadataRestore";
 import { isMergeProtectionPreview } from "../../../server/src/contracts/mergeProtection";
 import { isNotificationSettings } from "../../../server/src/contracts/notifications";
-import { isSeriesMetadata } from "../../../server/src/contracts/providerResults";
+import {
+  isSeriesCandidateMetadata,
+  isSeriesMetadata,
+} from "../../../server/src/contracts/providerResults";
 import {
   isAuthStatus,
   isDoujinGallery,
@@ -1089,11 +1092,15 @@ export const api = {
       "/recommendations/libraries"
     ),
 
-  /** Aggregated metadata a candidate would sync — same path as apply. */
-  providerMetadata: (providerId: string, providerSeriesId: string) =>
+  /** A candidate's metadata for one series, with its title choices (Edition Label kept). */
+  seriesCandidateMetadata: (
+    seriesId: number,
+    providerId: string,
+    providerSeriesId: string
+  ) =>
     request(
-      isSeriesMetadata,
-      `/providers/${providerId}/series/${providerSeriesId}`
+      isSeriesCandidateMetadata,
+      `/series/${seriesId}/candidates/${encodeURIComponent(providerId)}/${encodeURIComponent(providerSeriesId)}`
     ),
 
   providers: () => request(arrayOf(isProviderInfo), "/providers"),
