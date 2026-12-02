@@ -41,7 +41,10 @@ import {
   repairSeriesCover,
 } from "../../services/coverRepair.js";
 import { mapLimit } from "../../lib/http.js";
-import { seriesTitleChoices } from "../../services/titleChoices.js";
+import {
+  currentSeriesTags,
+  seriesTitleChoices,
+} from "../../services/titleChoices.js";
 import type { SeriesMetadata } from "../../providers/types.js";
 
 import {
@@ -582,8 +585,9 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
   if (!provider) return c.json({ error: "Unknown provider" }, 404);
   try {
     const { credentials } = getCredentialMap();
-    const [series, meta] = await Promise.all([
+    const [series, currentTags, meta] = await Promise.all([
       client.getSeriesById(seriesId),
+      currentSeriesTags(client, seriesId),
       fetchProviderMetadata(
         provider.id,
         c.req.param("providerSeriesId"),
@@ -592,7 +596,11 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
     ]);
     return c.json({
       ...previewableMetadata(meta),
-      titleChoices: seriesTitleChoices({ currentTitle: series.name, meta }),
+      titleChoices: seriesTitleChoices({
+        currentTitle: series.name,
+        currentTags,
+        meta,
+      }),
     });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);

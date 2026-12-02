@@ -57,7 +57,7 @@ export interface SeriesTitleChoices {
   options: string[];
   /** Written when no title is selected, and preselected in the identify dialog. */
   defaultTitle: string;
-  /** The Edition Label the default title keeps, if any. */
+  /** The Edition Label the default title keeps or adds from the series' tags, if any. */
   editionLabel: string | null;
   /** Why the series' Edition Label could not be kept, for the identify preview. */
   notice: string | null;

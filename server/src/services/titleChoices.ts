@@ -6,6 +6,7 @@
  */
 import type { SeriesTitleChoices } from "../contracts/providerResults.js";
 import type { SeriesMetadata } from "../providers/types.js";
+import type { KavitaClient } from "../kavita/client.js";
 import { editionLabels, labelProviderTitle } from "./unifiedTitle.js";
 
 export type { SeriesTitleChoices };
@@ -13,11 +14,13 @@ export type { SeriesTitleChoices };
 export function seriesTitleChoices(input: {
   /** The series' current Kavita title. */
   currentTitle: string;
+  /** The series' current Kavita tags (from the Doujin Provider), never the provider's proposed tags. */
+  currentTags?: readonly string[];
   meta: Pick<SeriesMetadata, "title" | "titleOptions">;
 }): SeriesTitleChoices {
-  const { currentTitle, meta } = input;
+  const { currentTitle, currentTags: tags, meta } = input;
   const label = (providerTitle: string) =>
-    labelProviderTitle({ currentTitle, providerTitle });
+    labelProviderTitle({ currentTitle, providerTitle, tags });
   const options = new Set<string>();
   for (const providerTitle of meta.titleOptions ?? [meta.title]) {
     const plain = providerTitle.trim();
@@ -52,4 +55,13 @@ export function resolveAppliedTitle(
   if (!choices.options.includes(selected))
     throw new Error("selectedTitle is not provided by this metadata source");
   return selected;
+}
+
+/** The series' current Kavita tags: what its Doujin Provider says about the release the user owns. */
+export async function currentSeriesTags(
+  client: KavitaClient,
+  seriesId: number
+): Promise<string[]> {
+  const { tags } = await client.getSeriesMetadata(seriesId);
+  return (tags ?? []).flatMap((tag) => (tag.title ? [tag.title] : []));
 }
