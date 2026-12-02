@@ -5,11 +5,14 @@ async function navigate(page: Page, name: string, blocked = false) {
     name: "Open navigation",
     exact: true,
   });
-  const mobile = await toggle.isVisible();
-  if (mobile) await toggle.click();
   const link = page
     .getByRole("navigation", { name: "Primary navigation" })
     .getByRole("link", { name, exact: true });
+  // isVisible() does not wait: right after a reload the shell may not have
+  // rendered yet, which would read a mobile layout as desktop.
+  await expect(toggle.or(link).filter({ visible: true }).first()).toBeVisible();
+  const mobile = await toggle.isVisible();
+  if (mobile) await toggle.click();
   const target = await link.getAttribute("href");
   await link.click();
   if (!blocked)
