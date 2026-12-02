@@ -1,13 +1,18 @@
 /**
  * The Better editions routes of the Doujin API: the finds a Better Edition
- * Search stored, and starting a search.
+ * Search stored, the libraries ticked for a search, and starting a search.
  */
 import { Hono } from "hono";
+import { readTickedLibraries } from "../../contracts/betterEditionSearch.js";
 import { parseJobCommand } from "../../contracts/jobs.js";
 import { publicCover } from "../../downloader/publicCovers.js";
 import { jobQueue, type JobPayload } from "../../jobs/queue.js";
 import { errMsg } from "../../lib/errors.js";
 import { readJsonObject } from "../../lib/requestBody.js";
+import {
+  getTickedLibraries,
+  setTickedLibraries,
+} from "../../services/betterEditionLibraries.js";
 import { listBetterEditionFindsPage } from "../../services/betterEditionSearch.js";
 import { connectedClient, resolveJobContext } from "./helpers.js";
 
@@ -60,4 +65,20 @@ api.post("/doujin/better-editions/search", async (c) => {
     contextPendingSeriesIds: payload.contextPendingSeriesIds,
   });
   return c.json({ id }, 202);
+});
+
+/** The Kavita libraries ticked for a search, on the current Kavita server. */
+api.get("/doujin/better-editions/libraries", (c) =>
+  c.json(getTickedLibraries())
+);
+
+/** Replace the ticked libraries. The reply is what was saved. */
+api.put("/doujin/better-editions/libraries", async (c) => {
+  const ticked = readTickedLibraries(await readJsonObject(c));
+  if (!ticked)
+    return c.json(
+      { error: "libraryIds must be a list of up to 200 Kavita library IDs." },
+      400
+    );
+  return c.json(setTickedLibraries(ticked));
 });
