@@ -53,20 +53,24 @@ export function seriesTitleChoices(input: {
   };
 }
 
-/**
- * What applying `title` says about the series' plain-title choice: true when
- * it drops the Edition Label its labelled version would keep, false when it
- * keeps the label, undefined when no Edition Label applies.
- */
-export function choosesPlainTitle(
+/** What applying a title says about the series' plain-title choice. */
+export type PlainTitleChoice =
+  /** It drops the Edition Label its labelled version would keep. */
+  | "plain"
+  /** It keeps the Edition Label. */
+  | "labelled"
+  /** No Edition Label applies to it: the choice stays as it is. */
+  | "none";
+
+export function plainTitleChoiceOf(
   choices: SeriesTitleChoices,
   title: string
-): boolean | undefined {
+): PlainTitleChoice {
   const label = choices.editionLabel;
-  if (!label) return undefined;
-  if (choices.options.includes(`${title} ${label}`)) return true;
-  if (title.endsWith(` ${label}`)) return false;
-  return undefined;
+  if (!label) return "none";
+  if (choices.options.includes(`${title} ${label}`)) return "plain";
+  if (title.endsWith(` ${label}`)) return "labelled";
+  return "none";
 }
 
 /**

@@ -43,7 +43,7 @@ import {
   currentSeriesTags,
   seriesTitleChoices,
 } from "../../services/titleChoices.js";
-import { plainTitleChosen } from "../../services/titlePreferences.js";
+import { hasPlainTitleChoice } from "../../services/titlePreferences.js";
 import type { SeriesMetadata } from "../../providers/types.js";
 
 import { errMsg } from "../../lib/errors.js";
@@ -599,7 +599,7 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
         currentTitle: series.name,
         currentTags,
         meta,
-        plainTitleChosen: plainTitleChosen(seriesId),
+        plainTitleChosen: hasPlainTitleChoice(seriesId),
       }),
     });
   } catch (e) {

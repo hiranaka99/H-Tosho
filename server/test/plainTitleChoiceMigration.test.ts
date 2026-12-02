@@ -22,17 +22,17 @@ legacy.close();
 // Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
 const { initDb } = await import("../src/db/index.js");
 const { setKavitaConnection } = await import("../src/services/settings.js");
-const { plainTitleChosen, rememberPlainTitleChoice } =
+const { hasPlainTitleChoice, rememberPlainTitleChoice } =
   await import("../src/services/titlePreferences.js");
 initDb();
 setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
 
 test("upgrading starts every series without a plain-title choice, and choices can be remembered and cleared", () => {
-  assert.equal(plainTitleChosen(42), false);
+  assert.equal(hasPlainTitleChoice(42), false);
   rememberPlainTitleChoice(42, true);
   rememberPlainTitleChoice(42, true);
-  assert.equal(plainTitleChosen(42), true);
-  assert.equal(plainTitleChosen(43), false);
+  assert.equal(hasPlainTitleChoice(42), true);
+  assert.equal(hasPlainTitleChoice(43), false);
   rememberPlainTitleChoice(42, false);
-  assert.equal(plainTitleChosen(42), false);
+  assert.equal(hasPlainTitleChoice(42), false);
 });

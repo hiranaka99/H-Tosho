@@ -13,7 +13,8 @@ const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
 const forSeries = (seriesId: number) =>
   and(eq(table.connectionKey, connection()), eq(table.seriesId, seriesId));
 
-export function plainTitleChosen(seriesId: number): boolean {
+/** Whether the curator last applied a plain title to this series. */
+export function hasPlainTitleChoice(seriesId: number): boolean {
   return Boolean(getDb().select().from(table).where(forSeries(seriesId)).get());
 }
 
