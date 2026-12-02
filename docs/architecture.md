@@ -498,25 +498,39 @@ behaviour is documented in the [README](../README.md) and the
   searched and the stored finds; the job executor, the routes and the tests
   reach it only through its exported functions:
   `runBetterEditionSearch({ scope, searchEverythingAgain, log, checkCancelled, signal })`,
-  `seriesScope()`, `listBetterEditionFinds()`,
+  `seriesScope()`, `libraryScope()`, `listBetterEditionFinds()`,
   `listBetterEditionFindsPage({ offset, limit })` and
   `pruneBetterEditionFinds()`. It keeps no state in memory between calls.
-  - Task: `find-better-editions` names one series (`{ seriesId }`), shown as
-    **Find better editions**, with an optional `searchEverythingAgain` flag.
-    It is read-only and cancellable. `jobs/queue.ts` refuses to enqueue one
-    while another is queued or running, whichever way it is started. A
+  - Task: `find-better-editions` names one series (`{ seriesId }`) or 1 to 200
+    Kavita libraries (`{ libraryIds }`, `BETTER_EDITION_LIBRARY_LIMIT`), never
+    both, shown as **Find better editions**, with an optional
+    `searchEverythingAgain` flag. The executor picks `seriesScope()` or
+    `libraryScope()` from the command. One Task covers every library it
+    names. It is read-only and cancellable. `jobs/queue.ts` refuses to enqueue
+    one while another is queued or running, whichever way it is started. A
     cancelled or failed Task records no result; its finds and its memory are
     kept because they are written as each query completes. It sends no Discord
     message in any outcome: the module never calls `notify()`.
   - Scope: a `BetterEditionSearchScope` resolves its own archives when the
-    search starts (`resolve()`) and says whether a search over it honours the
-    memory (`honoursMemory`). `seriesScope(seriesId)` is the one scope today:
-    the series' archives, from `resolveSeriesArchives()`. It reads the series
-    and the libraries from Kavita itself and fails with a plain reason when
-    Kavita does not answer. It hands the library folders to
-    `rememberDuplicateLibraryRoots()` so the scan covers them. A search over
-    libraries supplies its own scope and leaves the rest of the module as it
-    is.
+    search starts (`resolve(log)`) and says whether a search over it honours
+    the memory (`honoursMemory`). Both scopes read from Kavita themselves,
+    fail with a plain reason when Kavita does not answer, and hand the library
+    folders to `rememberDuplicateLibraryRoots()` so the scan covers them.
+    - `seriesScope(seriesId)`: the series' archives, from
+      `resolveSeriesArchives()`. It ignores the memory.
+    - `libraryScope(libraryIds)`: every archive inside a folder of one of the
+      named libraries. It honours the memory. The folders are the ones Kavita
+      reports when the search starts, translated by the library path mappings;
+      `libraryPathMatcher()` in `kavita/libraryPaths.ts` is the path-to-library
+      resolution of `libraryContainingPath()` with each folder resolved once.
+      Only the named libraries are given to it, so an archive is in scope when
+      a folder of a named library contains it. An archive outside every
+      library folder (the download directory, for one) is in no library and is
+      never in scope. A named library that Kavita no longer has is left out
+      and the Task log says so; when none is left the search fails with a
+      plain reason. Because scope is decided per archive and the queries are
+      grouped by artist afterwards, an artist with copies in several libraries
+      is searched once.
   - Owned Copies: `scanLibraryArchives()` in `services/galleryDuplicates.ts`
     runs the duplicate-library scan within its usual 5-minute cache (the Task
     does not force a rescan) and returns the stored copies that have an
@@ -578,8 +592,14 @@ behaviour is documented in the [README](../README.md) and the
     `better_edition_finds` (migration 25), one row per gallery and Kavita
     server address (`connection_key`): title, artists, language, page count,
     raw cover URL, the gallery's own link, when it was found, when it was
-    dismissed, and every Owned Copy the check reported. Seeing a stored find
-    again updates the row and keeps `found_at` and `dismissed_at`.
+    dismissed, and the Owned Copies it improves on. Of the copies the check
+    reported, a row names those a search was asked about: the ones in this
+    search's scope, the ones an earlier search stored, and galleries on
+    record with no archive, which lie in no library. A copy in a library left
+    out of every search is therefore never named by a find (`storeFind()`).
+    Seeing a stored find again updates the row and keeps `found_at` and
+    `dismissed_at`; a later search whose scope holds another copy the gallery
+    improves on adds that copy.
   - Summary: the Task's result is a `BetterEditionSearchSummary`
     (`contracts/betterEditionSearch.ts`): per Doujin Provider, artists
     searched, artists skipped as recently searched (`artistsRecentlySearched`,
@@ -612,13 +632,24 @@ behaviour is documented in the [README](../README.md) and the
       answers `{ items, total }`. Covers are made public here with
       `publicCover()`; stored rows keep the raw URL.
     - `POST /doujin/better-editions/search` takes the Task's command
-      (`{ seriesId }`, with the optional `searchEverythingAgain`), resolves
-      the series name for the Tasks page and answers `202 { id }`. It answers 400 for a malformed command, 503 when
+      (`{ seriesId }` or `{ libraryIds }`, with the optional
+      `searchEverythingAgain`), resolves a series' name for the Tasks page and
+      answers `202 { id }`. It answers 400 for a malformed command, 503 when
       Kavita is not connected, and 409 with the queue's reason while another
-      search is queued or running.
+      search is queued or running. It does not ask Kavita whether the
+      libraries exist or answer; the Task finds that out and fails with the
+      reason.
     - `GET /doujin/better-editions/search` answers the queued or running
       search, else the latest one, else `null`: the whole Task, as
       `GET /watched-searches/check-status` does for Following.
+    - `GET` and `PUT /doujin/better-editions/libraries` read and replace the
+      ticked libraries, `{ libraryIds }`: the libraries the Better editions
+      tab searches. `services/betterEditionLibraries.ts` keeps them in
+      `key_value_store` under `better-edition-libraries:<connection key>`, so
+      they are scoped to the Kavita server address and nothing is ticked on a
+      server until the user ticks a library. `PUT` answers what was saved,
+      each ID once, and 400 for anything but up to 200 library IDs. A search
+      does not read them: the web sends the ticked IDs in the command.
 
 ## Recommendations and Following
 
@@ -734,7 +765,17 @@ behaviour is documented in the [README](../README.md) and the
   (`?tab=better-editions`). It pages the finds
   (`queryKeys.betterEditions("waiting", page)`) and reads the search status
   (`queryKeys.betterEditions("search")`) to choose between its empty states:
-  no search yet, a search running, and nothing waiting. Each find is a
+  no libraries ticked, no search yet, a search running, and nothing waiting.
+  `downloader/BetterEditionSearchControls.tsx` is the top of the tab: the
+  library picker (Kavita's libraries from `api.recommendationLibraries`, the
+  ticked ones from `queryKeys.betterEditionLibraries()`, saved on every
+  toggle), **Find better editions** and **Search everything again**. Both
+  buttons start one Task for the ticked libraries that Kavita still has. One
+  `disabledReason` disables both and is shown beside them and tied to them
+  with `aria-describedby`: Kavita unreachable or not connected (the library
+  list failed to load), a search queued or running, or nothing ticked. The
+  finds list does not depend on Kavita, so it stays usable while the buttons
+  are disabled. Each find is a
   `GalleryCard` with the Better edition verdict and the card's `improvesOn`
   line, which names the Owned Copies. Details, page preview and **Download**
   are the page's own (`GalleryDetailModal`, `useGalleryDownload`), so a find
