@@ -192,6 +192,10 @@ function jobTarget(job: Job): string {
   const payload = job.payload;
   if (job.type === "scan-downloaded" && typeof payload.seriesName === "string")
     return payload.seriesName;
+  if (job.type === "find-better-editions" && Array.isArray(payload.libraryIds))
+    return payload.libraryIds.length === 1
+      ? "1 library"
+      : `${payload.libraryIds.length} libraries`;
   const name =
     payload.title ??
     payload.name ??
@@ -383,7 +387,7 @@ const JOB_PURPOSE: Record<string, string> = {
     "Move archives into one series folder and update chapter metadata",
   "delete-series": "Delete the series folder and request a Kavita rescan",
   "find-better-editions":
-    "Search Hitomi and nHentai for uncensored editions of the galleries in this series. Nothing is downloaded",
+    "Search Hitomi and nHentai for uncensored editions of the galleries in this series, or in the libraries ticked for the search. Nothing is downloaded",
 };
 
 function jobOutcome(job: Job): string {
