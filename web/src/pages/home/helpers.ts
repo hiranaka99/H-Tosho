@@ -16,8 +16,13 @@ export function friendlyActivityError(detail?: string | null): string {
   const raw = detail?.trim();
   if (!raw) return "Metadata sync did not finish.";
   const lower = raw.toLowerCase();
+  // Server errors report a status as `HTTP <code>`. A bare number is not one:
+  // Kavita errors name the series or volume ("Update series 404 metadata").
+  const status = /\bhttp (\d{3})\b/.exec(lower)?.[1];
   if (
-    /\b(502|503|504)\b/.test(lower) ||
+    status === "502" ||
+    status === "503" ||
+    status === "504" ||
     /bad gateway|service unavailable|timed?\s*out|timeout|econnrefused|fetch failed|network/.test(
       lower
     )
@@ -25,12 +30,13 @@ export function friendlyActivityError(detail?: string | null): string {
     return "Kavita didn't respond while saving metadata.";
   }
   if (
-    /\b(401|403)\b/.test(lower) ||
+    status === "401" ||
+    status === "403" ||
     /unauthorized|forbidden|auth key|api key/.test(lower)
   ) {
     return "Kavita rejected the saved Auth Key.";
   }
-  if (/\b404\b/.test(lower) || /not found/.test(lower)) {
+  if (status === "404" || /not found/.test(lower)) {
     return "Kavita could not find this series.";
   }
   if (/comicinfo|enoent|eacces|eperm|permission|archive|\bcbz\b/.test(lower)) {
