@@ -293,6 +293,9 @@ async function recordFinds(
   return added;
 }
 
+const countOf = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
+
 /** What a run shares between its lanes. */
 interface Run {
   inScope: InScope;
@@ -340,6 +343,10 @@ async function runLane(
       );
     }
   }
+  run.log(
+    "info",
+    `${provider.name}: ${countOf(searched.size, "artist", "artists")} searched`
+  );
   return {
     source,
     artistsSearched: searched.size,
@@ -356,6 +363,10 @@ export async function runBetterEditionSearch(
 ): Promise<BetterEditionSearchSummary> {
   const inScope = await resolveScope(options.scope);
   const { eligible, missingMetadata } = await ownedCopiesIn(inScope);
+  options.log(
+    "info",
+    `${countOf(eligible.length, "copy", "copies")} to search for${missingMetadata ? `; ${countOf(missingMetadata, "copy", "copies")} left out for lack of title or artist metadata` : ""}`
+  );
   const run: Run = {
     inScope,
     log: options.log,
