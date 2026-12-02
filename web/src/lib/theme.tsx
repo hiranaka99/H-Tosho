@@ -14,11 +14,7 @@ function storedTheme(): Theme {
 }
 
 /** Toggle the `dark` class on <html>. Mirrors the pre-paint script in index.html. */
-function applyTheme(theme: Theme): void {
-  const dark =
-    theme === "dark" ||
-    (theme === "system" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches);
+function applyTheme(dark: boolean): void {
   document.documentElement.classList.toggle("dark", dark);
 }
 
@@ -49,13 +45,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   React.useEffect(() => {
-    applyTheme(theme);
     try {
       localStorage.setItem(STORAGE_KEY, theme);
     } catch {
       /* storage unavailable (private mode) — theme still applies for the session */
     }
   }, [theme]);
+
+  React.useEffect(() => {
+    applyTheme(theme === "dark" || (theme === "system" && systemDark));
+  }, [theme, systemDark]);
 
   const value = React.useMemo<ThemeContextValue>(
     () => ({

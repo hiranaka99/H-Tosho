@@ -54,7 +54,7 @@ export function useRecommendations(tab: DownloaderTab) {
   const feedbackQuery = useQuery({
     queryKey: ["recommendation-feedback"],
     queryFn: api.recommendationFeedback,
-    enabled: tab === "recommend",
+    enabled: tab === "recommend" || feedbackItem !== null,
   });
   const updateFeedback = React.useCallback(
     async (request: FeedbackRequest) => {

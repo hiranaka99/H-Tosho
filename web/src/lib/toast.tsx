@@ -61,6 +61,8 @@ const TONE_LIFETIME_MS: Record<ToastTone, number> = {
   info: 5000,
   danger: 10000,
 };
+/** Action-bearing toasts (such as Undo) stay visible longer so keyboard/AT users have time to reach them. */
+const ACTION_TOAST_LIFETIME_MS = 12_000;
 
 /** Keep dismissal and its countdown together so interruption never resets time. */
 function ToastCard({
@@ -73,7 +75,11 @@ function ToastCard({
   dismiss: (id: number) => void;
 }) {
   const ref = React.useRef<HTMLDivElement>(null);
-  const remaining = React.useRef(TONE_LIFETIME_MS[t.tone]);
+  const lifetimeMs = Math.max(
+    TONE_LIFETIME_MS[t.tone],
+    t.action ? ACTION_TOAST_LIFETIME_MS : 0
+  );
+  const remaining = React.useRef(lifetimeMs);
   const [hovered, setHovered] = React.useState(false);
   const [focused, setFocused] = React.useState(false);
   const [closing, setClosing] = React.useState(false);
@@ -183,7 +189,7 @@ function ToastCard({
               ? "bg-danger/50"
               : "bg-primary/40"
         )}
-        style={{ animationDuration: TONE_LIFETIME_MS[t.tone] + "ms" }}
+        style={{ animationDuration: `${lifetimeMs}ms` }}
       />
     </div>
   );

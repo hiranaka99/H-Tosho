@@ -207,9 +207,7 @@ function Brand() {
           H-Tosho
         </div>
         {APP_VERSION && (
-          <div className="text-[11px] leading-tight text-muted">
-            v{APP_VERSION}
-          </div>
+          <div className="text-xs leading-tight text-muted">v{APP_VERSION}</div>
         )}
       </div>
     </div>

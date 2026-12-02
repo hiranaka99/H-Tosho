@@ -4,8 +4,6 @@ import { Link, useNavigate } from "react-router";
 import {
   AlertTriangle,
   ArrowRight,
-  BellRing,
-  Check,
   CheckCircle2,
   Download,
   Eraser,
@@ -14,8 +12,10 @@ import {
   Image as ImageIcon,
   Inbox,
   Link2,
+  Loader2,
   PenLine,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldQuestion,
   Sparkles,
@@ -31,14 +31,7 @@ import {
   type MatchSuggestion,
   type MatchUpdate,
 } from "../lib/api";
-import {
-  cn,
-  errorMessage,
-  PROVIDER_NAMES,
-  sourceDisplayName,
-  timeAgo,
-  toIsoUtc,
-} from "../lib/utils";
+import { cn, errorMessage, timeAgo, toIsoUtc } from "../lib/utils";
 import { toast } from "../lib/toast";
 import { useNowUntil } from "../lib/useNow";
 import { useStableCallback } from "../lib/useStableCallback";
@@ -54,6 +47,7 @@ import {
   PageHeader,
   Pager,
   ProgressBar,
+  ProviderBadge,
   Skeleton,
   Spinner,
 } from "../components/ui";
@@ -62,6 +56,7 @@ import {
   GalleryCard,
   OwnershipChip,
   PRIORITY_COVERS,
+  SourceBadge,
 } from "./downloader/GalleryCard";
 import type { DownloadSetup } from "./downloader/state";
 import { libraryMatchFor, type GalleryOwnership } from "./downloader/ownership";
@@ -75,9 +70,20 @@ const GalleryDetailModal = React.lazy(() =>
     default: m.GalleryDetailModal,
   }))
 );
+const GalleryFeedbackDialog = React.lazy(() =>
+  import("../components/RecommendationFeedback").then((m) => ({
+    default: m.GalleryFeedbackDialog,
+  }))
+);
 import { useGalleryDownload } from "./downloader/useGalleryDownload";
 import { useRecommendations } from "./downloader/useRecommendations";
 import { useLibraryMatchReports } from "./downloader/useLibraryMatches";
+import {
+  activitySeriesId,
+  formatFollowingMeta,
+  friendlyActivityError,
+  isEditableTarget,
+} from "./home/helpers";
 import { readField } from "../../../server/src/contracts/guards";
 
 type ActivityTone = "success" | "danger" | "muted";
@@ -114,13 +120,6 @@ function matchBand(score: number): {
       : { label: "Unsure", tone: "warning" };
 }
 
-function jumpTo(id: string) {
-  const target = document.getElementById(id);
-  if (!target) return;
-  target.scrollIntoView({ block: "start" });
-  target.focus({ preventScroll: true });
-}
-
 function SectionHeading({
   id,
   title,
@@ -149,7 +148,7 @@ function SectionHeading({
         <h2
           id={id}
           tabIndex={-1}
-          className="flex scroll-mt-16 items-center gap-2 text-base font-semibold tracking-tight outline-none"
+          className="flex scroll-mt-16 items-center gap-2 rounded-md text-base font-semibold tracking-tight"
         >
           <span>
             {title}
@@ -202,9 +201,64 @@ type WaitingItem = {
   label: string;
   icon: LucideIcon;
   tone?: "warning" | "danger";
-  jump?: string;
-  to?: string;
+  to: string;
+  mobileOnly?: boolean;
+  spin?: boolean;
 };
+
+/** Persistent in-section recovery strip so Undo survives past the 12s toast. */
+function SessionUndoBar({
+  summary,
+  pending,
+  onUndo,
+  onUndoAll,
+  onDismiss,
+}: {
+  summary: string;
+  pending: boolean;
+  onUndo: () => void;
+  onUndoAll?: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-2/60 px-3 py-2 text-xs"
+    >
+      <span className="min-w-0 text-pretty text-muted">{summary}</span>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button size="sm" variant="outline" disabled={pending} onClick={onUndo}>
+          {pending ? (
+            <Spinner className="h-3.5 w-3.5" />
+          ) : (
+            <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
+          )}
+          Undo
+        </Button>
+        {onUndoAll && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={pending}
+            onClick={onUndoAll}
+          >
+            Restore all
+          </Button>
+        )}
+        <Button
+          size="icon"
+          variant="ghost"
+          className="h-8 w-8"
+          disabled={pending}
+          onClick={onDismiss}
+          aria-label="Hide undo notice"
+        >
+          <X aria-hidden="true" className="h-3.5 w-3.5" />
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 /** A cover with a caption, so the current → proposed direction never relies on the arrow alone. */
 function CoverWithLabel({
@@ -226,7 +280,22 @@ function CoverWithLabel({
         priority={priority}
         className="h-24 w-16 rounded-md sm:h-36 sm:w-24"
       />
-      <span className="text-[11px] leading-none text-muted">{label}</span>
+      <span className="text-xs leading-none text-muted">{label}</span>
+    </span>
+  );
+}
+
+/** Keeps the proposed-cover slot fixed when a provider candidate has no artwork. */
+function MissingProposedCover() {
+  return (
+    <span className="flex w-16 flex-col items-center gap-1 sm:w-24">
+      <span
+        aria-hidden="true"
+        className="flex h-24 w-16 items-center justify-center rounded-md border border-dashed border-border-2 bg-surface-2/60 px-1.5 text-center text-xs text-muted sm:h-36 sm:w-24"
+      >
+        No cover
+      </span>
+      <span className="text-xs leading-none text-muted">Proposed</span>
     </span>
   );
 }
@@ -390,72 +459,87 @@ const FollowingRow = React.memo(
                       : setupStatus === "missing"
                         ? "Set folder"
                         : "Download";
+    const metaText = formatFollowingMeta({
+      artists: item.artists,
+      pageCount: item.pageCount,
+      label,
+    });
     return (
-      <li className="flex min-w-0 gap-3 py-4">
-        <button
-          type="button"
-          onClick={() => onOpen(item)}
-          className="h-20 w-14 shrink-0 self-start overflow-hidden rounded-md"
-          tabIndex={-1}
-          aria-hidden="true"
-        >
-          <Cover
-            url={item.coverUrl}
-            title={item.title}
-            priority={priority}
-            className="h-full w-full"
-          />
-        </button>
-        <div className="min-w-0 flex-1">
-          <button
-            type="button"
-            onClick={() => onOpen(item)}
-            className="break-words text-left text-sm font-medium underline-offset-4 hover:text-primary hover:underline"
+      <li className="min-w-0 py-4">
+        <div className="relative flex min-w-0 items-start gap-3">
+          <div
+            aria-hidden="true"
+            className="h-20 w-14 shrink-0 overflow-hidden rounded-md"
           >
-            {item.title}
-          </button>
-          <p className="mt-1 break-words text-xs text-muted">
-            {item.artists.join(", ") || sourceDisplayName(item.source)}
-            {item.pageCount ? ` · ${item.pageCount} pages` : ""}
-            {label ? ` · From ${label}` : ""}
-          </p>
-          {ownership.type !== "available" && (
-            <OwnershipChip type={ownership.type} className="mt-2" />
-          )}
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            {/* Owned finds already carry their ownership chip; a faded disabled button would only repeat it. */}
-            {(!owned || active) && (
+            <Cover
+              url={item.coverUrl}
+              title={item.title}
+              priority={priority}
+              className="h-full w-full"
+            />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h3>
+              <button
+                type="button"
+                onClick={() => onOpen(item)}
+                className="ui-title-trigger break-words text-left text-sm font-medium underline-offset-4 hover:text-primary hover:underline"
+              >
+                {item.title}
+              </button>
+            </h3>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+              <SourceBadge source={item.source} />
+              {metaText && <span className="text-pretty">{metaText}</span>}
+            </div>
+            {ownership.type !== "available" && (
+              <div className="mt-2">
+                <OwnershipChip
+                  type={ownership.type}
+                  showHelp={
+                    ownership.type === "better-edition" ||
+                    ownership.type === "possible-duplicate"
+                  }
+                />
+              </div>
+            )}
+            <div className="relative z-10 mt-2.5 flex flex-wrap items-center gap-2">
+              {/* Owned finds already carry their ownership chip; a faded disabled button would only repeat it. */}
+              {(!owned || active) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={
+                    active ||
+                    setupStatus === "loading" ||
+                    setupStatus === "error"
+                  }
+                  onClick={() => onDownload(item)}
+                  aria-label={`${actionLabel}: ${item.title}`}
+                >
+                  {active ? (
+                    <Spinner />
+                  ) : (
+                    <Download aria-hidden="true" className="h-3.5 w-3.5" />
+                  )}
+                  {actionLabel}
+                </Button>
+              )}
               <Button
                 size="sm"
-                variant="outline"
-                disabled={
-                  active || setupStatus === "loading" || setupStatus === "error"
-                }
-                onClick={() => onDownload(item)}
-                aria-label={`${actionLabel}: ${item.title}`}
+                variant="ghost"
+                disabled={reviewing}
+                onClick={() => onDismiss(item)}
+                aria-label={`Dismiss ${item.title}`}
               >
-                {active ? (
+                {reviewing ? (
                   <Spinner />
                 ) : (
-                  <Download aria-hidden="true" className="h-3.5 w-3.5" />
+                  <X aria-hidden="true" className="h-3.5 w-3.5" />
                 )}
-                {actionLabel}
+                Dismiss
               </Button>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={reviewing}
-              onClick={() => onDismiss(item)}
-              aria-label={`Dismiss ${item.title}`}
-            >
-              {reviewing ? (
-                <Spinner />
-              ) : (
-                <Check aria-hidden="true" className="h-3.5 w-3.5" />
-              )}
-              Dismiss
-            </Button>
+            </div>
           </div>
         </div>
       </li>
@@ -490,6 +574,14 @@ export function Home() {
     doRefreshRecs,
     visibleRecs,
     ownedKeys,
+    dismissedGalleries,
+    feedbackPending,
+    feedbackItem,
+    setFeedbackItem,
+    feedbackQuery,
+    updateFeedback,
+    doDismissGallery,
+    undoDismissGallery,
   } = useRecommendations("search");
   const { setup, pendingKeys, doStartDownload, duplicateDialog } =
     useGalleryDownload();
@@ -506,9 +598,31 @@ export function Home() {
     new Set<number>()
   );
   const [openedIds, setOpenedIds] = React.useState(new Set<number>());
+  const [openedUpdateIds, setOpenedUpdateIds] = React.useState(
+    new Set<number>()
+  );
   const [matchPage, setMatchPage] = React.useState(1);
+  const [focusedSeriesId, setFocusedSeriesId] = React.useState<number | null>(
+    null
+  );
+  const matchRowRefs = React.useRef<Map<number, HTMLLIElement>>(new Map());
   const [reviewingKeys, setReviewingKeys] = React.useState(new Set<string>());
   const [rejectedIds, setRejectedIds] = React.useState(new Set<number>());
+  const [recentlyRejected, setRecentlyRejected] = React.useState<
+    MatchSuggestion[]
+  >([]);
+  const [restoringMatches, setRestoringMatches] = React.useState(false);
+  const [recentlyDismissedUpdates, setRecentlyDismissedUpdates] =
+    React.useState<MatchUpdate[]>([]);
+  const [restoringUpdates, setRestoringUpdates] = React.useState(false);
+  const [recentlyDismissedFinds, setRecentlyDismissedFinds] = React.useState<
+    DoujinSearchResult[]
+  >([]);
+  const [restoringFinds, setRestoringFinds] = React.useState(false);
+  const [recUndoHidden, setRecUndoHidden] = React.useState(false);
+  const [retryingSeriesIds, setRetryingSeriesIds] = React.useState(
+    new Set<number>()
+  );
   const matches = useQuery({
     queryKey: ["home-matches"],
     queryFn: api.homeMatches,
@@ -517,6 +631,7 @@ export function Home() {
         ? 3000
         : 60_000,
   });
+  const kavitaMissing = matches.data?.configured === false;
   const feed = useQuery({
     queryKey: ["watched-gallery-feed", "home"],
     queryFn: () =>
@@ -595,11 +710,13 @@ export function Home() {
       if (verdict === "possible") poss.add(key);
       else if (verdict === "better") bett.add(key);
     }
-    for (const item of feed.data?.items ?? []) {
-      if (item.betterEditionOf) bett.add(`${item.source}:${item.galleryId}`);
+    if (!kavitaMissing) {
+      for (const item of feed.data?.items ?? []) {
+        if (item.betterEditionOf) bett.add(`${item.source}:${item.galleryId}`);
+      }
     }
     return { inLibrary: inLib, possible: poss, better: bett };
-  }, [reportsByKey, feed.data]);
+  }, [reportsByKey, feed.data, kavitaMissing]);
   const ownershipFor = (key: string): GalleryOwnership => ({
     type: inLibrary.has(key)
       ? "in-library"
@@ -613,9 +730,22 @@ export function Home() {
   });
   const scan = matches.data?.scan;
   const scanning = ["queued", "running"].includes(scan?.status ?? "");
-  const matchItems = matches.data?.items ?? [];
+  const matchItems = React.useMemo(
+    () => matches.data?.items ?? [],
+    [matches.data?.items]
+  );
   const matchPageCount = Math.max(1, Math.ceil(matchItems.length / 4));
   const currentMatchPage = Math.min(matchPage, matchPageCount);
+  const visibleMatchItems = React.useMemo(
+    () => matchItems.slice((currentMatchPage - 1) * 4, currentMatchPage * 4),
+    [matchItems, currentMatchPage]
+  );
+  const focusedMatchIndex = React.useMemo(() => {
+    if (focusedSeriesId === null) return -1;
+    return visibleMatchItems.findIndex(
+      (item) => item.seriesId === focusedSeriesId
+    );
+  }, [visibleMatchItems, focusedSeriesId]);
   const scanFinishedMs = scan?.finishedAt
     ? new Date(toIsoUtc(scan.finishedAt)).getTime()
     : null;
@@ -637,21 +767,56 @@ export function Home() {
     },
     onError: notifyError("Could not start matching scan"),
   });
+  const cancelScan = useMutation({
+    mutationFn: (jobId: number) => api.cancelJob(jobId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["home-matches"] });
+      void qc.invalidateQueries({ queryKey: ["jobs"] });
+      toast({ tone: "info", title: "Matching scan cancelled" });
+    },
+    onError: notifyError("Could not cancel matching scan"),
+  });
   const scanBusy = scanning || scanNow.isPending;
-  function openReview(item: MatchSuggestion) {
+  const openReview = React.useCallback((item: MatchSuggestion) => {
     setOpenedIds((current) => new Set(current).add(item.seriesId));
     setReview(item);
-  }
+  }, []);
   /** Opens the first candidate not yet opened this visit, so repeated presses work through the queue. */
-  function reviewNext() {
+  const reviewNext = React.useCallback(() => {
     const next =
       matchItems.find((item) => !openedIds.has(item.seriesId)) ?? matchItems[0];
     if (next) openReview(next);
+  }, [matchItems, openedIds, openReview]);
+  const openUpdateReview = React.useCallback((item: MatchUpdate) => {
+    setOpenedUpdateIds((current) => new Set(current).add(item.seriesId));
+    setUpdateReview(item);
+  }, []);
+  async function restoreRejectedMatches(targets: MatchSuggestion[]) {
+    if (!targets.length) return;
+    setRestoringMatches(true);
+    try {
+      await Promise.all(
+        targets.map((target) => api.restoreMatchCandidate(target))
+      );
+      const restoredIds = new Set(targets.map((target) => target.seriesId));
+      setRecentlyRejected((current) =>
+        current.filter((entry) => !restoredIds.has(entry.seriesId))
+      );
+      await qc.invalidateQueries({ queryKey: ["home-matches"] });
+    } catch (error) {
+      notifyError("Could not undo")(error);
+    } finally {
+      setRestoringMatches(false);
+    }
   }
   async function reject(item: MatchSuggestion) {
     setRejectedIds((current) => new Set(current).add(item.seriesId));
     try {
       await api.rejectMatchCandidate(item);
+      setRecentlyRejected((current) => [
+        ...current.filter((entry) => entry.seriesId !== item.seriesId),
+        item,
+      ]);
       await qc.invalidateQueries({ queryKey: ["home-matches"] });
       toast({
         tone: "info",
@@ -660,10 +825,7 @@ export function Home() {
         action: {
           label: "Undo",
           onClick: () => {
-            void api
-              .restoreMatchCandidate(item)
-              .then(() => qc.invalidateQueries({ queryKey: ["home-matches"] }))
-              .catch(notifyError("Could not undo"));
+            void restoreRejectedMatches([item]);
           },
         },
       });
@@ -675,10 +837,32 @@ export function Home() {
       );
     }
   }
+  async function restoreDismissedUpdates(targets: MatchUpdate[]) {
+    if (!targets.length) return;
+    setRestoringUpdates(true);
+    try {
+      await Promise.all(
+        targets.map((target) => api.dismissMatchUpdate(target.seriesId, false))
+      );
+      const restoredIds = new Set(targets.map((target) => target.seriesId));
+      setRecentlyDismissedUpdates((current) =>
+        current.filter((entry) => !restoredIds.has(entry.seriesId))
+      );
+      await qc.invalidateQueries({ queryKey: ["home-updates"] });
+    } catch (error) {
+      notifyError("Could not undo")(error);
+    } finally {
+      setRestoringUpdates(false);
+    }
+  }
   async function dismissUpdate(item: MatchUpdate) {
     setDismissingUpdates((current) => new Set(current).add(item.seriesId));
     try {
       await api.dismissMatchUpdate(item.seriesId, true);
+      setRecentlyDismissedUpdates((current) => [
+        ...current.filter((entry) => entry.seriesId !== item.seriesId),
+        item,
+      ]);
       await qc.invalidateQueries({ queryKey: ["home-updates"] });
       toast({
         tone: "info",
@@ -687,10 +871,7 @@ export function Home() {
         action: {
           label: "Undo",
           onClick: () => {
-            void api
-              .dismissMatchUpdate(item.seriesId, false)
-              .then(() => qc.invalidateQueries({ queryKey: ["home-updates"] }))
-              .catch(notifyError("Could not undo"));
+            void restoreDismissedUpdates([item]);
           },
         },
       });
@@ -702,6 +883,28 @@ export function Home() {
       );
     }
   }
+  async function restoreDismissedFinds(targets: DoujinSearchResult[]) {
+    if (!targets.length) return;
+    const refs = targets.map((item) => ({
+      source: item.source,
+      galleryId: item.galleryId,
+    }));
+    const keys = new Set(refs.map((ref) => `${ref.source}:${ref.galleryId}`));
+    setRestoringFinds(true);
+    try {
+      await api.reviewWatchedGalleries(refs, false);
+      setRecentlyDismissedFinds((current) =>
+        current.filter(
+          (entry) => !keys.has(`${entry.source}:${entry.galleryId}`)
+        )
+      );
+      await qc.invalidateQueries({ queryKey: ["watched-gallery-feed"] });
+    } catch (error) {
+      notifyError("Could not undo")(error);
+    } finally {
+      setRestoringFinds(false);
+    }
+  }
   async function dismissFinds(targets: DoujinSearchResult[]) {
     const keys = targets.map((item) => `${item.source}:${item.galleryId}`),
       refs = targets.map((item) => ({
@@ -711,6 +914,12 @@ export function Home() {
     setReviewingKeys((current) => new Set([...current, ...keys]));
     try {
       await api.reviewWatchedGalleries(refs, true);
+      setRecentlyDismissedFinds((current) => [
+        ...current.filter(
+          (entry) => !keys.includes(`${entry.source}:${entry.galleryId}`)
+        ),
+        ...targets,
+      ]);
       await qc.invalidateQueries({ queryKey: ["watched-gallery-feed"] });
       toast({
         tone: "info",
@@ -725,12 +934,7 @@ export function Home() {
         action: {
           label: "Undo",
           onClick: () => {
-            void api
-              .reviewWatchedGalleries(refs, false)
-              .then(() =>
-                qc.invalidateQueries({ queryKey: ["watched-gallery-feed"] })
-              )
-              .catch(notifyError("Could not undo"));
+            void restoreDismissedFinds(targets);
           },
         },
       });
@@ -752,8 +956,33 @@ export function Home() {
     },
     [doStartDownload]
   );
+  const handleDismissRecommendation = React.useCallback(
+    async (item: DoujinSearchResult) => {
+      setRecUndoHidden(false);
+      await doDismissGallery(item);
+    },
+    [doDismissGallery]
+  );
+  async function retryActivitySync(seriesId: number, title: string) {
+    setRetryingSeriesIds((current) => new Set(current).add(seriesId));
+    try {
+      await api.enqueue("sync-series", { seriesIds: [seriesId] });
+      await qc.invalidateQueries({ queryKey: ["jobs"] });
+      await qc.invalidateQueries({ queryKey: ["home-activity"] });
+      toast({
+        tone: "info",
+        title: "Sync queued",
+        description: `${title}: queued to retry metadata sync.`,
+      });
+    } catch (error) {
+      notifyError("Could not retry sync")(error);
+    } finally {
+      setRetryingSeriesIds(
+        (current) => new Set([...current].filter((id) => id !== seriesId))
+      );
+    }
+  }
   const inboxCount = feed.data?.inboxCount ?? discoveryItems.length;
-  const kavitaMissing = matches.data?.configured === false;
   // Polled every minute by the sidebar's LowConfidenceBadge.
   const uncertain = useQuery({
     queryKey: ["low-confidence"],
@@ -763,9 +992,76 @@ export function Home() {
   const uncertainCount = matches.data?.configured
     ? (uncertain.data?.count ?? 0)
     : 0;
-  const updateItems = matches.data?.configured
-    ? (updates.data?.items ?? [])
-    : [];
+  const updateItems = React.useMemo(
+    () => (matches.data?.configured ? (updates.data?.items ?? []) : []),
+    [matches.data?.configured, updates.data?.items]
+  );
+  const reviewNextUpdate = React.useCallback(() => {
+    const next =
+      updateItems.find((item) => !openedUpdateIds.has(item.seriesId)) ??
+      updateItems[0];
+    if (next) openUpdateReview(next);
+  }, [updateItems, openedUpdateIds, openUpdateReview]);
+  const moveMatchFocus = React.useCallback(
+    (delta: 1 | -1) => {
+      if (!visibleMatchItems.length) return;
+      const next =
+        focusedMatchIndex < 0
+          ? delta > 0
+            ? 0
+            : visibleMatchItems.length - 1
+          : (focusedMatchIndex + delta + visibleMatchItems.length) %
+            visibleMatchItems.length;
+      setFocusedSeriesId(visibleMatchItems[next].seriesId);
+      matchRowRefs.current.get(next)?.scrollIntoView({ block: "nearest" });
+    },
+    [visibleMatchItems, focusedMatchIndex]
+  );
+  const hasActiveModal = Boolean(
+    review || updateReview || selected || feedbackItem
+  );
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || hasActiveModal)
+        return;
+      if (isEditableTarget(event.target)) return;
+      const key = event.key.toLowerCase();
+      if (key === "r" && (matchItems.length > 0 || updateItems.length > 0)) {
+        event.preventDefault();
+        if (matchItems.length > 0) reviewNext();
+        else reviewNextUpdate();
+      } else if (key === "j" && visibleMatchItems.length > 0) {
+        event.preventDefault();
+        moveMatchFocus(1);
+      } else if (key === "k" && visibleMatchItems.length > 0) {
+        event.preventDefault();
+        moveMatchFocus(-1);
+      } else if (event.key === "Enter" && focusedMatchIndex >= 0) {
+        if (
+          event.target !== document.body &&
+          event.target !== document.documentElement
+        )
+          return;
+        const target = visibleMatchItems[focusedMatchIndex];
+        if (target) {
+          event.preventDefault();
+          openReview(target);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    hasActiveModal,
+    matchItems.length,
+    updateItems.length,
+    visibleMatchItems,
+    focusedMatchIndex,
+    moveMatchFocus,
+    reviewNext,
+    reviewNextUpdate,
+    openReview,
+  ]);
   const refresh = updates.data?.refresh;
   const refreshing = ["queued", "running"].includes(refresh?.status ?? "");
   const refreshNow = useMutation({
@@ -776,14 +1072,14 @@ export function Home() {
     },
     onError: notifyError("Could not check for provider updates"),
   });
-  const betterCount = feed.data?.betterEditionCount ?? 0;
   const waiting: WaitingItem[] = [];
-  if (matches.data?.configured && matchItems.length > 0)
+  if (failedDownloads > 0)
     waiting.push({
-      key: "matches",
-      jump: "home-matches",
-      icon: Link2,
-      label: `${matchItems.length} ${matchItems.length === 1 ? "match" : "matches"} to review`,
+      key: "failed",
+      to: "/downloader?tab=downloads&status=failed",
+      icon: AlertTriangle,
+      tone: "danger",
+      label: `${failedDownloads} failed ${failedDownloads === 1 ? "download" : "downloads"}`,
     });
   if (uncertainCount > 0)
     waiting.push({
@@ -793,34 +1089,14 @@ export function Home() {
       tone: "warning",
       label: `${uncertainCount} uncertain ${uncertainCount === 1 ? "match" : "matches"} in Libraries`,
     });
-  if (updateItems.length > 0)
+  if (activeDownloads > 0)
     waiting.push({
-      key: "updates",
-      jump: "home-updates",
-      icon: BellRing,
-      label: `${updateItems.length} provider ${updateItems.length === 1 ? "update" : "updates"} to review`,
-    });
-  if (inboxCount > 0)
-    waiting.push({
-      key: "inbox",
-      jump: "home-inbox",
-      icon: Inbox,
-      label: `${inboxCount} new in Following`,
-    });
-  if (betterCount > 0)
-    waiting.push({
-      key: "better",
-      to: "/downloader?tab=watched",
-      icon: Sparkles,
-      label: `${betterCount} better ${betterCount === 1 ? "edition" : "editions"} in Following`,
-    });
-  if (failedDownloads > 0)
-    waiting.push({
-      key: "failed",
-      to: "/downloader?tab=downloads&status=failed",
-      icon: AlertTriangle,
-      tone: "danger",
-      label: `${failedDownloads} failed ${failedDownloads === 1 ? "download" : "downloads"}`,
+      key: "downloading",
+      to: "/downloader?tab=downloads",
+      icon: Loader2,
+      mobileOnly: true,
+      spin: true,
+      label: `${activeDownloads} downloading`,
     });
   const caughtUp =
     !!matches.data?.configured &&
@@ -837,7 +1113,7 @@ export function Home() {
     !scanStale &&
     !scanPartial;
   // Work comes first; recommendations lead only once nothing is waiting.
-  const recsFirst = caughtUp && waiting.length === 0;
+  const recsFirst = caughtUp && waiting.every((item) => item.mobileOnly);
   const chipClass =
     "inline-flex min-h-9 items-center gap-1.5 rounded-full border bg-surface px-3 text-sm font-medium transition-colors hover:bg-surface-2 max-lg:min-h-11 pointer-coarse:min-h-11";
   const scanNoun = scan?.type === "scan-downloaded" ? "galleries" : "series";
@@ -857,11 +1133,36 @@ export function Home() {
               ? "Matching scan finished."
               : "";
   const scanLine = !matches.data?.configured ? null : scanning ? (
-    <p className="mt-3 text-xs text-muted">
-      {scan?.progressTotal
-        ? `Checking ${scan.progressCurrent} of ${scan.progressTotal} ${scanNoun}`
-        : `Checking your unmatched ${scanNoun}…`}
-    </p>
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted">
+      <span>
+        {scan?.progressTotal
+          ? `Checking ${scan.progressCurrent} of ${scan.progressTotal} ${scanNoun}`
+          : `Checking your unmatched ${scanNoun}…`}
+      </span>
+      <div className="flex flex-wrap items-center gap-3">
+        {scan?.id && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={cancelScan.isPending}
+            onClick={() => cancelScan.mutate(scan.id)}
+          >
+            {cancelScan.isPending ? (
+              <Spinner className="h-3.5 w-3.5" />
+            ) : (
+              <X aria-hidden="true" className="h-3.5 w-3.5" />
+            )}
+            Cancel scan
+          </Button>
+        )}
+        <Link
+          to="/jobs"
+          className="font-medium text-primary underline-offset-4 hover:underline max-lg:inline-flex max-lg:min-h-11 max-lg:items-center pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+        >
+          View task
+        </Link>
+      </div>
+    </div>
   ) : scanFailed ? (
     <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-danger">
       <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
@@ -917,6 +1218,10 @@ export function Home() {
   const activityItems = (activity.data ?? []).filter(
     (item) => !kavitaMissing || item.action === "downloaded"
   );
+  const visibleActivityItems = activityItems.slice(0, 6);
+  const failedActivityCount = activityItems.filter(
+    (item) => item.action === "failed"
+  ).length;
 
   const recommendations = (
     <section
@@ -935,7 +1240,8 @@ export function Home() {
       >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <Button
-            variant="ghost"
+            variant="outline"
+            size="sm"
             disabled={recsRefreshing || recsLoading}
             onClick={() => void doRefreshRecs()}
           >
@@ -950,6 +1256,18 @@ export function Home() {
           </SectionLink>
         </div>
       </SectionHeading>
+      {dismissedGalleries.length > 0 && !recUndoHidden && (
+        <SessionUndoBar
+          summary={`Hidden from picks: ${dismissedGalleries[dismissedGalleries.length - 1].title}${dismissedGalleries.length > 1 ? ` (+${dismissedGalleries.length - 1} more)` : ""}`}
+          pending={feedbackPending !== null || recsRefreshing}
+          onUndo={() =>
+            void undoDismissGallery(
+              dismissedGalleries[dismissedGalleries.length - 1]
+            )
+          }
+          onDismiss={() => setRecUndoHidden(true)}
+        />
+      )}
       {recsLoading && !recs ? (
         <div
           role="status"
@@ -990,41 +1308,56 @@ export function Home() {
           />
         </div>
       ) : (
-        <ul
-          aria-label="Recommended galleries"
-          className="-m-1 flex snap-x snap-mandatory gap-3 overflow-x-auto p-1 xl:grid xl:grid-cols-6 xl:overflow-visible"
-        >
-          {recommendationItems.map((item, index) => {
-            const key = `${item.source}:${item.galleryId}`;
-            return (
-              <li
-                key={key}
-                className="w-40 shrink-0 snap-start xl:w-auto [&>article]:h-full"
-              >
-                <GalleryCard
-                  item={item}
-                  priority={recsFirst && index < PRIORITY_COVERS}
-                  onOpen={setSelected}
-                  onDownload={handleStartDownload}
-                  downloadSetup={setup.status}
-                  starting={pendingKeys.has(key)}
-                  display="recommendation"
-                  quietAction
-                  compact
-                  reasons={item.reasons}
-                  ownership={ownershipFor(key)}
-                />
-              </li>
-            );
-          })}
-        </ul>
+        <>
+          <ul
+            aria-label="Recommended galleries"
+            className="-m-1 flex snap-x snap-mandatory gap-3 overflow-x-auto p-1 xl:grid xl:grid-cols-6 xl:overflow-visible"
+          >
+            {recommendationItems.map((item, index) => {
+              const key = `${item.source}:${item.galleryId}`;
+              return (
+                <li
+                  key={key}
+                  className="w-40 shrink-0 snap-start xl:w-auto [&>article]:h-full"
+                >
+                  <GalleryCard
+                    item={item}
+                    priority={recsFirst && index < PRIORITY_COVERS}
+                    onOpen={setSelected}
+                    onDownload={handleStartDownload}
+                    downloadSetup={setup.status}
+                    starting={pendingKeys.has(key)}
+                    display="recommendation"
+                    quietAction
+                    compact
+                    reasons={item.reasons}
+                    ownership={ownershipFor(key)}
+                    feedback={{
+                      pending:
+                        feedbackPending !== null ||
+                        recsRefreshing ||
+                        recsLoading,
+                      onOpen: setFeedbackItem,
+                    }}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+          {recommendationItems.length > 2 && (
+            <p className="text-xs text-muted xl:hidden">
+              Swipe horizontally to browse picks →
+            </p>
+          )}
+        </>
       )}
     </section>
   );
 
   const updatesSection = (updateItems.length > 0 ||
     refreshing ||
-    refresh?.status === "failed") && (
+    refresh?.status === "failed" ||
+    recentlyDismissedUpdates.length > 0) && (
     <section
       aria-labelledby="home-updates"
       className="min-w-0 rounded-xl border border-border bg-surface p-4 sm:p-5"
@@ -1036,19 +1369,27 @@ export function Home() {
         countLabel="series"
         description="The sources your series are matched to changed since you last applied them. Only the exact match is checked; nothing changes until you apply."
       >
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={refreshing || refreshNow.isPending}
-          onClick={() => refreshNow.mutate()}
-        >
-          {refreshing || refreshNow.isPending ? (
-            <Spinner />
-          ) : (
-            <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
+        <div className="flex flex-wrap items-center gap-2">
+          {updateItems.length > 0 && (
+            <Button size="sm" onClick={reviewNextUpdate}>
+              Review next
+              <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+            </Button>
           )}
-          {refreshing ? "Checking…" : "Check now"}
-        </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={refreshing || refreshNow.isPending}
+            onClick={() => refreshNow.mutate()}
+          >
+            {refreshing || refreshNow.isPending ? (
+              <Spinner />
+            ) : (
+              <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
+            )}
+            {refreshing ? "Checking…" : "Check now"}
+          </Button>
+        </div>
       </SectionHeading>
       {refreshing ? (
         <>
@@ -1069,6 +1410,14 @@ export function Home() {
         <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-danger">
           <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
           <span>The last update check failed.</span>
+          <button
+            type="button"
+            onClick={() => refreshNow.mutate()}
+            disabled={refreshing || refreshNow.isPending}
+            className="font-medium underline underline-offset-4 disabled:opacity-50 max-lg:min-h-11 pointer-coarse:min-h-11"
+          >
+            Retry
+          </button>
           <Link to="/jobs" className="underline underline-offset-4">
             View task
           </Link>
@@ -1078,34 +1427,55 @@ export function Home() {
           Checked {timeAgo(refresh.finishedAt)}
         </p>
       ) : null}
+      {recentlyDismissedUpdates.length > 0 && (
+        <SessionUndoBar
+          summary={`Dismissed update: ${recentlyDismissedUpdates[recentlyDismissedUpdates.length - 1].name}${recentlyDismissedUpdates.length > 1 ? ` (+${recentlyDismissedUpdates.length - 1} more)` : ""}`}
+          pending={restoringUpdates}
+          onUndo={() =>
+            void restoreDismissedUpdates([
+              recentlyDismissedUpdates[recentlyDismissedUpdates.length - 1],
+            ])
+          }
+          onUndoAll={
+            recentlyDismissedUpdates.length > 1
+              ? () => void restoreDismissedUpdates(recentlyDismissedUpdates)
+              : undefined
+          }
+          onDismiss={() => setRecentlyDismissedUpdates([])}
+        />
+      )}
       {updateItems.length > 0 && (
-        <ul className="mt-4 divide-y divide-border lg:grid lg:grid-cols-2 lg:gap-x-8 lg:divide-y-0">
-          {updateItems.map((item, index) => {
-            const provider = PROVIDER_NAMES[item.providerId] ?? item.providerId;
-            return (
-              <li
-                key={item.seriesId}
-                className="flex min-w-0 gap-3 py-4 lg:border-b lg:border-border"
-              >
-                <button
-                  type="button"
-                  onClick={() => setUpdateReview(item)}
-                  className="shrink-0 self-start"
-                  tabIndex={-1}
-                  aria-hidden="true"
-                >
+        <ul className="mt-4 divide-y divide-border">
+          {updateItems.map((item, index) => (
+            <li key={item.seriesId} className="min-w-0 py-4">
+              <div className="relative flex min-w-0 items-start gap-3">
+                <div aria-hidden="true" className="shrink-0 self-start">
                   <Cover
                     url={item.cover ?? item.candidateCoverUrl}
                     title={item.name}
                     priority={index < 2}
                     className="h-[4.5rem] w-12 rounded-md"
                   />
-                </button>
+                </div>
                 <div className="min-w-0 flex-1">
-                  <p className="break-words text-sm font-medium">{item.name}</p>
-                  <p className="mt-0.5 break-words text-xs text-muted">
-                    {[item.libraryName, provider].filter(Boolean).join(" · ")}
-                  </p>
+                  <h3>
+                    <button
+                      type="button"
+                      onClick={() => openUpdateReview(item)}
+                      className="ui-title-trigger break-words text-left text-sm font-medium underline-offset-4 hover:text-primary hover:underline"
+                    >
+                      {item.name}
+                    </button>
+                  </h3>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                    {item.libraryName && (
+                      <span className="break-words">{item.libraryName}</span>
+                    )}
+                    <ProviderBadge id={item.providerId} />
+                    {openedUpdateIds.has(item.seriesId) && (
+                      <Badge tone="muted">Viewed</Badge>
+                    )}
+                  </div>
                   <ul
                     aria-label={`What changed for ${item.name}`}
                     className="mt-2 flex flex-wrap gap-1.5"
@@ -1121,11 +1491,11 @@ export function Home() {
                       </li>
                     ))}
                   </ul>
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <div className="relative z-10 mt-2.5 flex flex-wrap items-center gap-2">
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => setUpdateReview(item)}
+                      onClick={() => openUpdateReview(item)}
                       aria-label={`Review update: ${item.name}`}
                     >
                       Review update
@@ -1147,9 +1517,9 @@ export function Home() {
                     </Button>
                   </div>
                 </div>
-              </li>
-            );
-          })}
+              </div>
+            </li>
+          ))}
         </ul>
       )}
     </section>
@@ -1158,36 +1528,114 @@ export function Home() {
   const caughtUpCard = (
     <section
       aria-labelledby="home-caught-up"
-      className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border border-border bg-surface p-4 sm:p-5"
+      className="min-w-0 rounded-xl border border-border bg-surface p-4 sm:p-5"
     >
-      <div className="flex min-w-0 items-center gap-3">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-success/10 text-success">
-          <CheckCircle2 aria-hidden="true" className="h-5 w-5" />
-        </span>
-        <div className="min-w-0">
-          <h2
-            id="home-caught-up"
-            tabIndex={-1}
-            className="text-base font-semibold tracking-tight outline-none"
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-success/10 text-success">
+            <CheckCircle2 aria-hidden="true" className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <h2
+              id="home-caught-up"
+              tabIndex={-1}
+              className="rounded-md text-base font-semibold tracking-tight"
+            >
+              You’re all caught up
+            </h2>
+            <p className="mt-0.5 text-pretty text-sm text-muted">
+              No matches, provider updates, or Following finds waiting.
+              {scan?.finishedAt ? ` Checked ${timeAgo(scan.finishedAt)}.` : ""}
+            </p>
+            {failedActivityCount > 0 && (
+              <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-danger">
+                <AlertTriangle
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 shrink-0"
+                />
+                {failedActivityCount} recent sync{" "}
+                {failedActivityCount === 1 ? "error" : "errors"} to review
+                below.
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {scanButton}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={refreshing || refreshNow.isPending}
+            onClick={() => refreshNow.mutate()}
           >
-            You’re all caught up
-          </h2>
-          <p className="mt-0.5 text-pretty text-sm text-muted">
-            No matches to review in Home or Libraries, and nothing new in
-            Following.
-            {scan?.finishedAt ? ` Checked ${timeAgo(scan.finishedAt)}.` : ""}
-          </p>
+            {refreshing || refreshNow.isPending ? (
+              <Spinner />
+            ) : (
+              <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
+            )}
+            Check updates
+          </Button>
+          <SectionLink to="/downloader?tab=watched">Open Following</SectionLink>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        {scanButton}
-        <SectionLink to="/downloader?tab=watched">Open Following</SectionLink>
-      </div>
+      {recentlyRejected.length > 0 && (
+        <SessionUndoBar
+          summary={`Marked not a match: ${recentlyRejected[recentlyRejected.length - 1].name}${recentlyRejected.length > 1 ? ` (+${recentlyRejected.length - 1} more)` : ""}`}
+          pending={restoringMatches}
+          onUndo={() =>
+            void restoreRejectedMatches([
+              recentlyRejected[recentlyRejected.length - 1],
+            ])
+          }
+          onUndoAll={
+            recentlyRejected.length > 1
+              ? () => void restoreRejectedMatches(recentlyRejected)
+              : undefined
+          }
+          onDismiss={() => setRecentlyRejected([])}
+        />
+      )}
+      {recentlyDismissedUpdates.length > 0 && (
+        <SessionUndoBar
+          summary={`Dismissed update: ${recentlyDismissedUpdates[recentlyDismissedUpdates.length - 1].name}${recentlyDismissedUpdates.length > 1 ? ` (+${recentlyDismissedUpdates.length - 1} more)` : ""}`}
+          pending={restoringUpdates}
+          onUndo={() =>
+            void restoreDismissedUpdates([
+              recentlyDismissedUpdates[recentlyDismissedUpdates.length - 1],
+            ])
+          }
+          onUndoAll={
+            recentlyDismissedUpdates.length > 1
+              ? () => void restoreDismissedUpdates(recentlyDismissedUpdates)
+              : undefined
+          }
+          onDismiss={() => setRecentlyDismissedUpdates([])}
+        />
+      )}
+      {recentlyDismissedFinds.length > 0 && (
+        <SessionUndoBar
+          summary={
+            recentlyDismissedFinds.length === 1
+              ? `Dismissed: ${recentlyDismissedFinds[0].title}`
+              : `Dismissed ${recentlyDismissedFinds.length} finds`
+          }
+          pending={restoringFinds}
+          onUndo={() =>
+            void restoreDismissedFinds(recentlyDismissedFinds.slice(-1))
+          }
+          onUndoAll={
+            recentlyDismissedFinds.length > 1
+              ? () => void restoreDismissedFinds(recentlyDismissedFinds)
+              : undefined
+          }
+          onDismiss={() => setRecentlyDismissedFinds([])}
+        />
+      )}
     </section>
   );
 
   const queues = (
-    <div className={"grid min-w-0 gap-6 lg:grid-cols-2"}>
+    <div className="grid min-w-0 items-start gap-6 lg:grid-cols-2">
       {kavitaMissing ? (
         <section
           aria-labelledby="home-kavita-setup"
@@ -1199,7 +1647,7 @@ export function Home() {
           <h2
             id="home-kavita-setup"
             tabIndex={-1}
-            className="mt-4 text-base font-semibold tracking-tight outline-none"
+            className="mt-4 rounded-md text-base font-semibold tracking-tight"
           >
             Connect your Kavita library
           </h2>
@@ -1233,7 +1681,7 @@ export function Home() {
           >
             <div className="flex flex-wrap items-center gap-2">
               {matchItems.length > 0 && (
-                <Button size="sm" onClick={reviewNext}>
+                <Button size="sm" onClick={reviewNext} title="Review next (R)">
                   Review next
                   <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
                 </Button>
@@ -1263,6 +1711,23 @@ export function Home() {
               </Link>
             </p>
           )}
+          {recentlyRejected.length > 0 && (
+            <SessionUndoBar
+              summary={`Marked not a match: ${recentlyRejected[recentlyRejected.length - 1].name}${recentlyRejected.length > 1 ? ` (+${recentlyRejected.length - 1} more)` : ""}`}
+              pending={restoringMatches}
+              onUndo={() =>
+                void restoreRejectedMatches([
+                  recentlyRejected[recentlyRejected.length - 1],
+                ])
+              }
+              onUndoAll={
+                recentlyRejected.length > 1
+                  ? () => void restoreRejectedMatches(recentlyRejected)
+                  : undefined
+              }
+              onDismiss={() => setRecentlyRejected([])}
+            />
+          )}
           {matches.isPending ? (
             <LoadingRows />
           ) : matches.isError ? (
@@ -1281,41 +1746,38 @@ export function Home() {
           ) : (
             <>
               <ul className="mt-4 divide-y divide-border">
-                {matchItems
-                  .slice((currentMatchPage - 1) * 4, currentMatchPage * 4)
-                  .map((item, index) => {
-                    const band = matchBand(item.candidate.score),
-                      candidateCover = item.candidate.coverUrl;
-                    const sameTitle =
-                      item.candidate.title.trim().toLowerCase() ===
-                      item.name.trim().toLowerCase();
-                    const provider =
-                      PROVIDER_NAMES[item.candidate.providerId] ??
-                      item.candidate.providerId;
-                    const priority = index < 2;
-                    return (
-                      <li
-                        key={item.seriesId}
-                        className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 py-4"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => openReview(item)}
-                          className="flex shrink-0 items-start gap-1 self-start"
-                          tabIndex={-1}
+                {visibleMatchItems.map((item, index) => {
+                  const band = matchBand(item.candidate.score),
+                    candidateCover = item.candidate.coverUrl;
+                  const sameTitle =
+                    item.candidate.title.trim().toLowerCase() ===
+                    item.name.trim().toLowerCase();
+                  const priority = index < 2;
+                  return (
+                    <li
+                      key={item.seriesId}
+                      ref={(node) => {
+                        if (node) matchRowRefs.current.set(index, node);
+                        else matchRowRefs.current.delete(index);
+                      }}
+                      className={cn(
+                        "min-w-0 py-4 transition-colors",
+                        focusedMatchIndex === index &&
+                          "-mx-2 rounded-lg bg-primary/5 px-2"
+                      )}
+                    >
+                      <div className="relative grid min-w-0 grid-cols-[9.375rem_minmax(0,1fr)] gap-x-3 sm:grid-cols-[13.375rem_minmax(0,1fr)] sm:grid-rows-[auto_1fr]">
+                        <div
                           aria-hidden="true"
+                          className="flex shrink-0 items-start gap-1 self-start sm:row-span-2"
                         >
-                          {item.cover && (
-                            <CoverWithLabel
-                              url={item.cover}
-                              title={item.name}
-                              label="Current"
-                              priority={priority}
-                            />
-                          )}
-                          {item.cover && candidateCover && (
-                            <ArrowRight className="mt-11 h-3.5 w-3.5 shrink-0 text-muted sm:mt-16" />
-                          )}
+                          <CoverWithLabel
+                            url={item.cover ?? undefined}
+                            title={item.name}
+                            label="Current"
+                            priority={priority}
+                          />
+                          <ArrowRight className="mt-11 h-3.5 w-3.5 shrink-0 text-muted sm:mt-16" />
                           {candidateCover ? (
                             <CoverWithLabel
                               url={candidateCover}
@@ -1324,39 +1786,45 @@ export function Home() {
                               priority={priority}
                             />
                           ) : (
-                            !item.cover && (
-                              <CoverWithLabel
-                                url={undefined}
-                                title={item.name}
-                                label="Current"
-                                priority={priority}
-                              />
-                            )
+                            <MissingProposedCover />
                           )}
-                        </button>
+                        </div>
                         <div className="min-w-0">
-                          <p className="break-words text-sm font-medium">
-                            {item.name}
-                          </p>
-                          <p className="mt-0.5 break-words text-xs text-muted">
-                            {item.libraryName}
-                          </p>
-                          <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                          <h3>
+                            <button
+                              type="button"
+                              onClick={() => openReview(item)}
+                              className="ui-title-trigger break-words text-left text-sm font-medium underline-offset-4 hover:text-primary hover:underline"
+                            >
+                              {item.name}
+                            </button>
+                          </h3>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                            <span className="break-words">
+                              {item.libraryName}
+                            </span>
+                            {openedIds.has(item.seriesId) && (
+                              <Badge tone="muted">Viewed</Badge>
+                            )}
+                          </div>
+                          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                             <Badge tone={band.tone} className="tabular-nums">
                               <span className="sr-only">Confidence: </span>
                               {band.label} ·{" "}
                               {Math.round(item.candidate.score * 100)}%
                             </Badge>
-                            <span className="min-w-0 break-words">
-                              <span className="sr-only">
-                                Proposed match from{" "}
-                              </span>
-                              <span className="text-muted">{provider}</span>
-                              {!sameTitle && <> · {item.candidate.title}</>}
+                            <span className="sr-only">
+                              Proposed match from{" "}
                             </span>
-                          </p>
+                            <ProviderBadge id={item.candidate.providerId} />
+                            {!sameTitle && (
+                              <span className="min-w-0 break-words text-xs text-muted">
+                                {item.candidate.title}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <div className="col-span-2 mt-3 flex flex-wrap items-center gap-2 sm:col-span-1 sm:col-start-2">
+                        <div className="relative z-10 col-span-2 mt-3 flex flex-wrap items-center gap-2 sm:col-span-1 sm:col-start-2 sm:self-start">
                           <Button
                             size="sm"
                             variant="outline"
@@ -1384,16 +1852,20 @@ export function Home() {
                             Not a match
                           </Button>
                         </div>
-                      </li>
-                    );
-                  })}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
-              <div className="mt-3">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <Pager
                   page={currentMatchPage}
                   count={matchPageCount}
                   onPageChange={setMatchPage}
                 />
+                <span className="hidden text-xs text-muted lg:inline">
+                  Keys: R review next · J/K move · Enter open
+                </span>
               </div>
             </>
           )}
@@ -1410,7 +1882,7 @@ export function Home() {
               </span>
               <Link
                 to="/libraries/review"
-                className="font-medium text-primary underline-offset-4 hover:underline max-lg:min-h-11 max-lg:inline-flex max-lg:items-center pointer-coarse:min-h-11"
+                className="font-medium text-primary underline-offset-4 hover:underline max-lg:inline-flex max-lg:min-h-11 max-lg:items-center pointer-coarse:min-h-11"
               >
                 Open the review queue
               </Link>
@@ -1419,103 +1891,122 @@ export function Home() {
         </section>
       )}
 
-      <section
-        aria-labelledby="home-inbox"
-        className="min-w-0 rounded-xl border border-border bg-surface p-4 sm:p-5"
-      >
-        <SectionHeading
-          id="home-inbox"
-          title="New in Following"
-          count={feed.data?.inboxCount}
-          countLabel="unreviewed"
-          description="New finds from searches you follow. Dismissed finds stay in All finds."
+      <div className="flex min-w-0 flex-col gap-6">
+        <section
+          aria-labelledby="home-inbox"
+          className="min-w-0 rounded-xl border border-border bg-surface p-4 sm:p-5"
         >
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            {discoveryItems.length > 1 && (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={discoveryItems.every((item) =>
-                  reviewingKeys.has(`${item.source}:${item.galleryId}`)
-                )}
-                onClick={() => void dismissFinds(discoveryItems)}
-              >
-                <Check aria-hidden="true" className="h-3.5 w-3.5" />
-                {inboxCount > discoveryItems.length
-                  ? `Dismiss these ${discoveryItems.length}`
-                  : "Dismiss all"}
-              </Button>
-            )}
-            <SectionLink to="/downloader?tab=watched">
-              Open Following
-            </SectionLink>
-          </div>
-        </SectionHeading>
-        {feed.isPending ? (
-          <LoadingRows />
-        ) : feed.isError ? (
-          <ErrorState
-            title="Could not load new finds"
-            description={feed.error.message}
-            onRetry={() => void feed.refetch()}
-          />
-        ) : !discoveryItems.length ? (
-          <p className="mt-4 flex items-start gap-2 text-sm text-muted">
-            <Inbox aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
-            Nothing new from the searches you follow. Results appear here when
-            they turn up.
-          </p>
-        ) : (
-          <>
-            <ul className="mt-4 divide-y divide-border">
-              {discoveryItems.map((item, index) => {
-                const key = `${item.source}:${item.galleryId}`;
-                return (
-                  <FollowingRow
-                    key={key}
-                    item={item}
-                    label={feed.data?.items[index]?.watchLabel}
-                    ownership={ownershipFor(key)}
-                    starting={pendingKeys.has(key)}
-                    reviewing={reviewingKeys.has(key)}
-                    setupStatus={setup.status}
-                    priority={index < 2}
-                    onOpen={setSelected}
-                    onDownload={handleStartDownload}
-                    onDismiss={dismissSingle}
-                  />
-                );
-              })}
-            </ul>
-            {inboxCount > discoveryItems.length && (
-              <p className="mt-3 text-xs text-muted">
-                Showing {discoveryItems.length} of {inboxCount}. The rest are
-                waiting in Following.
-              </p>
-            )}
-          </>
-        )}
-      </section>
+          <SectionHeading
+            id="home-inbox"
+            title="New in Following"
+            count={feed.data?.inboxCount}
+            countLabel="unreviewed"
+            description="New finds from searches you follow. Dismissed finds stay in All finds."
+          >
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              {discoveryItems.length > 1 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="-ml-2.5 sm:ml-0"
+                  disabled={discoveryItems.every((item) =>
+                    reviewingKeys.has(`${item.source}:${item.galleryId}`)
+                  )}
+                  onClick={() => void dismissFinds(discoveryItems)}
+                >
+                  <X aria-hidden="true" className="h-3.5 w-3.5" />
+                  {inboxCount > discoveryItems.length
+                    ? `Dismiss these ${discoveryItems.length}`
+                    : "Dismiss all"}
+                </Button>
+              )}
+              <SectionLink to="/downloader?tab=watched">
+                Open Following
+              </SectionLink>
+            </div>
+          </SectionHeading>
+          {recentlyDismissedFinds.length > 0 && (
+            <SessionUndoBar
+              summary={
+                recentlyDismissedFinds.length === 1
+                  ? `Dismissed: ${recentlyDismissedFinds[0].title}`
+                  : `Dismissed ${recentlyDismissedFinds.length} finds`
+              }
+              pending={restoringFinds}
+              onUndo={() =>
+                void restoreDismissedFinds(recentlyDismissedFinds.slice(-1))
+              }
+              onUndoAll={
+                recentlyDismissedFinds.length > 1
+                  ? () => void restoreDismissedFinds(recentlyDismissedFinds)
+                  : undefined
+              }
+              onDismiss={() => setRecentlyDismissedFinds([])}
+            />
+          )}
+          {feed.isPending ? (
+            <LoadingRows />
+          ) : feed.isError ? (
+            <ErrorState
+              title="Could not load new finds"
+              description={feed.error.message}
+              onRetry={() => void feed.refetch()}
+            />
+          ) : !discoveryItems.length ? (
+            <p className="mt-4 flex items-start gap-2 text-sm text-muted">
+              <Inbox aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+              Nothing new from the searches you follow. Results appear here when
+              they turn up.
+            </p>
+          ) : (
+            <>
+              <ul className="mt-4 divide-y divide-border">
+                {discoveryItems.map((item, index) => {
+                  const key = `${item.source}:${item.galleryId}`;
+                  return (
+                    <FollowingRow
+                      key={key}
+                      item={item}
+                      label={feed.data?.items[index]?.watchLabel}
+                      ownership={ownershipFor(key)}
+                      starting={pendingKeys.has(key)}
+                      reviewing={reviewingKeys.has(key)}
+                      setupStatus={setup.status}
+                      priority={index < 2}
+                      onOpen={setSelected}
+                      onDownload={handleStartDownload}
+                      onDismiss={dismissSingle}
+                    />
+                  );
+                })}
+              </ul>
+              {inboxCount > discoveryItems.length && (
+                <p className="mt-3 text-xs text-muted">
+                  Showing {discoveryItems.length} of {inboxCount}. The rest are
+                  waiting in Following.
+                </p>
+              )}
+            </>
+          )}
+        </section>
+        {updatesSection}
+      </div>
     </div>
   );
 
+  const hasVisibleWaiting = waiting.length > 0;
+  const mobileOnlyWaiting =
+    hasVisibleWaiting && waiting.every((item) => item.mobileOnly);
+
   return (
-    <div className="flex min-w-0 flex-col gap-8">
-      <div className="flex min-w-0 flex-col gap-4">
-        <PageHeader icon={<House className="h-5 w-5" />} title="Home">
-          {/* The sidebar shows running downloads on desktop; the phone header has no sidebar. */}
-          {activeDownloads > 0 && (
-            <Link
-              to="/downloader?tab=downloads"
-              className={cn(chipClass, "border-border-2 lg:hidden")}
-            >
-              <Spinner />
-              {activeDownloads} downloading
-            </Link>
-          )}
-        </PageHeader>
-        {waiting.length > 0 && (
-          <nav aria-label="Waiting for you">
+    <div className="flex min-w-0 flex-col gap-6 sm:gap-8">
+      <div className="flex min-w-0 flex-col gap-3 sm:gap-4">
+        <PageHeader icon={<House className="h-5 w-5" />} title="Home" />
+        {hasVisibleWaiting && (
+          <nav
+            aria-label="Waiting for you"
+            className={mobileOnlyWaiting ? "lg:hidden" : undefined}
+          >
             <ul className="flex flex-wrap gap-2">
               {waiting.map((item) => {
                 const Icon = item.icon;
@@ -1523,49 +2014,35 @@ export function Home() {
                   chipClass,
                   "gap-2 pl-2.5",
                   item.tone === "danger"
-                    ? "border-danger/50 text-danger"
+                    ? "border-danger/40 bg-danger/10 text-danger hover:bg-danger/15"
                     : item.tone === "warning"
-                      ? "border-warning/50"
+                      ? "border-warning/40 bg-warning/10 text-foreground hover:bg-warning/15"
                       : "border-border-2"
                 );
-                const content = (
-                  <>
-                    <Icon
-                      aria-hidden="true"
-                      className={cn(
-                        "h-4 w-4 shrink-0",
-                        item.tone === "warning"
-                          ? "text-warning"
-                          : item.tone === "danger"
-                            ? ""
-                            : "text-primary"
-                      )}
-                    />
-                    {item.label}
-                    <ArrowRight
-                      aria-hidden="true"
-                      className="h-3.5 w-3.5 text-muted"
-                    />
-                  </>
-                );
                 return (
-                  <li key={item.key}>
-                    {item.to ? (
-                      <Link to={item.to} className={className}>
-                        {content}
-                      </Link>
-                    ) : (
-                      <a
-                        href={`#${item.jump}`}
-                        onClick={(event) => {
-                          event.preventDefault();
-                          if (item.jump) jumpTo(item.jump);
-                        }}
-                        className={className}
-                      >
-                        {content}
-                      </a>
-                    )}
+                  <li
+                    key={item.key}
+                    className={item.mobileOnly ? "lg:hidden" : undefined}
+                  >
+                    <Link to={item.to} className={className}>
+                      <Icon
+                        aria-hidden="true"
+                        className={cn(
+                          "h-4 w-4 shrink-0",
+                          item.spin && "animate-spin",
+                          item.tone === "warning"
+                            ? "text-warning"
+                            : item.tone === "danger"
+                              ? ""
+                              : "text-primary"
+                        )}
+                      />
+                      {item.label}
+                      <ArrowRight
+                        aria-hidden="true"
+                        className="h-3.5 w-3.5 text-muted"
+                      />
+                    </Link>
                   </li>
                 );
               })}
@@ -1581,14 +2058,7 @@ export function Home() {
         </>
       ) : (
         <>
-          {caughtUp ? (
-            caughtUpCard
-          ) : (
-            <>
-              {queues}
-              {updatesSection}
-            </>
-          )}
+          {caughtUp ? caughtUpCard : queues}
           {recommendations}
         </>
       )}
@@ -1616,7 +2086,7 @@ export function Home() {
             description={activity.error.message}
             onRetry={() => void activity.refetch()}
           />
-        ) : !activityItems.length ? (
+        ) : !visibleActivityItems.length ? (
           <EmptyState
             compact
             icon={<History className="h-5 w-5" />}
@@ -1628,8 +2098,8 @@ export function Home() {
             }
           />
         ) : (
-          <ul className="mt-4 lg:grid lg:grid-cols-2 lg:gap-x-8">
-            {activityItems.map((item) => {
+          <ul className="mt-4 divide-y divide-border">
+            {visibleActivityItems.map((item) => {
               const meta = activityMeta[item.action] ?? {
                   label: item.action,
                   icon: Link2,
@@ -1637,48 +2107,80 @@ export function Home() {
                 },
                 Icon = meta.icon;
               const failed = item.action === "failed";
+              const seriesId = failed ? activitySeriesId(item.href) : null;
               return (
-                <li
-                  key={item.id}
-                  className="flex min-w-0 items-start gap-3 border-b border-border py-3"
-                >
-                  <span
-                    className={cn(
-                      "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full",
-                      activityToneClass[meta.tone]
-                    )}
-                  >
-                    <Icon aria-hidden="true" className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <Link
-                      to={item.href}
-                      className="break-words text-sm font-medium underline-offset-4 hover:text-primary hover:underline max-lg:flex max-lg:min-h-11 max-lg:items-center pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+                <li key={item.id} className="min-w-0 py-3">
+                  <div className="relative flex min-h-11 min-w-0 items-start gap-3">
+                    <span
+                      className={cn(
+                        "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full",
+                        activityToneClass[meta.tone]
+                      )}
                     >
-                      {item.title}
-                    </Link>
-                    <div className="mt-1 flex flex-wrap gap-x-2 text-xs text-muted">
-                      <span className={cn(failed && "font-medium text-danger")}>
-                        {meta.label}
-                      </span>
-                      <time
-                        dateTime={toIsoUtc(item.createdAt)}
-                        title={new Date(
-                          toIsoUtc(item.createdAt)
-                        ).toLocaleString()}
-                      >
-                        {timeAgo(item.createdAt)}
-                      </time>
+                      <Icon aria-hidden="true" className="h-3.5 w-3.5" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <h3>
+                        <Link
+                          to={item.href}
+                          className="ui-title-trigger break-words text-sm font-medium underline-offset-4 hover:text-primary hover:underline"
+                        >
+                          {item.title}
+                        </Link>
+                      </h3>
+                      <div className="mt-1 flex flex-wrap gap-x-2 text-xs text-muted">
+                        <span
+                          className={cn(failed && "font-medium text-danger")}
+                        >
+                          {meta.label}
+                        </span>
+                        <time
+                          dateTime={toIsoUtc(item.createdAt)}
+                          title={new Date(
+                            toIsoUtc(item.createdAt)
+                          ).toLocaleString()}
+                        >
+                          {timeAgo(item.createdAt)}
+                        </time>
+                      </div>
                     </div>
-                    {failed && (
-                      <p className="mt-1 break-words text-xs text-muted">
-                        {item.detail
-                          ? `${item.detail.replace(/[.\s]+$/, "")}. `
-                          : ""}
-                        Open the series to sync it again.
-                      </p>
-                    )}
                   </div>
+                  {failed && (
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-11">
+                      <p
+                        className="w-full break-words text-pretty text-xs text-muted"
+                        title={item.detail ?? undefined}
+                      >
+                        {friendlyActivityError(item.detail)}
+                      </p>
+                      {seriesId !== null && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={retryingSeriesIds.has(seriesId)}
+                          onClick={() =>
+                            void retryActivitySync(seriesId, item.title)
+                          }
+                        >
+                          {retryingSeriesIds.has(seriesId) ? (
+                            <Spinner className="h-3.5 w-3.5" />
+                          ) : (
+                            <RotateCcw
+                              aria-hidden="true"
+                              className="h-3.5 w-3.5"
+                            />
+                          )}
+                          Retry sync
+                        </Button>
+                      )}
+                      <Link
+                        to={item.href}
+                        className="inline-flex min-h-9 items-center text-xs font-medium text-primary underline-offset-4 hover:underline max-lg:min-h-11 pointer-coarse:min-h-11"
+                      >
+                        Open series
+                      </Link>
+                    </div>
+                  )}
                 </li>
               );
             })}
@@ -1686,6 +2188,16 @@ export function Home() {
         )}
       </section>
       <React.Suspense fallback={null}>
+        {feedbackItem && (
+          <GalleryFeedbackDialog
+            item={feedbackItem}
+            feedback={feedbackQuery.data}
+            pending={feedbackPending !== null || recsRefreshing || recsLoading}
+            onClose={() => setFeedbackItem(null)}
+            onAction={(request) => void updateFeedback(request)}
+            onDismiss={() => void handleDismissRecommendation(feedbackItem)}
+          />
+        )}
         {review && (
           <CandidateReview
             key={review.seriesId}
