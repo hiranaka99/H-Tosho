@@ -9,23 +9,21 @@
  * through the functions exported here. It downloads, replaces and deletes
  * nothing, and holds no in-memory state between calls.
  */
+import fs from "node:fs";
 import path from "node:path";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import {
   BETTER_EDITION_RESULT_LIMIT,
+  isBetterEditionOwnedCopies,
+  type BetterEditionFind,
+  type BetterEditionFindPage,
+  type BetterEditionOwnedCopy,
   type BetterEditionSearchProviderSummary,
   type BetterEditionSearchSummary,
 } from "../contracts/betterEditionSearch.js";
 import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
 import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
-import {
-  arrayOf,
-  isString,
-  isStringArray,
-  objectOf,
-  optional,
-  parseJson,
-} from "../contracts/guards.js";
+import { isStringArray, parseJson } from "../contracts/guards.js";
 import { getDb, schema } from "../db/index.js";
 import { doujinProviders } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
@@ -61,24 +59,6 @@ export interface BetterEditionSearchOptions {
   checkCancelled?: () => void;
   /** Aborted on cancellation; handed to each Doujin Provider's paged search. */
   signal?: AbortSignal;
-}
-
-/** A stored find: a gallery that is a Better Edition of Owned Copies. */
-export interface BetterEditionFind {
-  source: DoujinSource;
-  galleryId: string;
-  title: string;
-  artists: string[];
-  language: string | null;
-  pageCount: number | null;
-  /** Raw cover URL; a route makes it public on the way out. */
-  coverUrl: string | null;
-  /** The gallery's own link on its Doujin Provider. */
-  url: string | null;
-  /** ISO 8601 time of the search that first found the gallery. */
-  foundAt: string;
-  /** The Owned Copies the gallery improves on, as the Better Edition check reported them. */
-  ownedCopies: OwnedCopyRef[];
 }
 
 /**
@@ -399,16 +379,56 @@ export async function runBetterEditionSearch(
   return { providers, newFinds: run.newFinds, missingMetadata };
 }
 
-const isOwnedCopies = arrayOf(
-  objectOf({
-    title: isString,
-    source: isString,
-    galleryId: isString,
-    path: optional(isString),
-  })
-);
+const galleryKey = (gallery: { source: string; galleryId: string }) =>
+  `${gallery.source}:${gallery.galleryId}`;
 
-/** The stored finds of the current Kavita server, newest first. */
+/**
+ * The listing rules, over one snapshot of what H-Tosho owns and has
+ * downloaded. They are applied when the finds are read, so a find stops being
+ * listed the moment a rule hides it, without its row being touched.
+ */
+function listingRules() {
+  const db = getDb();
+  const owned = new Set(
+    db
+      .select({
+        source: schema.ownedGalleries.source,
+        galleryId: schema.ownedGalleries.galleryId,
+      })
+      .from(schema.ownedGalleries)
+      .all()
+      .map(galleryKey)
+  );
+  const downloaded = new Set(
+    db
+      .select({
+        source: schema.downloadQueue.source,
+        galleryId: schema.downloadQueue.galleryId,
+      })
+      .from(schema.downloadQueue)
+      .where(eq(schema.downloadQueue.status, "completed"))
+      .all()
+      .map(galleryKey)
+  );
+  return {
+    /** The found gallery is owned or downloaded: nothing is left to review. */
+    acquired: (find: { source: string; galleryId: string }) =>
+      owned.has(galleryKey(find)) || downloaded.has(galleryKey(find)),
+    /**
+     * An Owned Copy exists while its archive is on disk. A copy without an
+     * archive is a gallery H-Tosho downloaded, which it keeps on record.
+     */
+    exists: (copy: BetterEditionOwnedCopy) =>
+      !copy.path || fs.existsSync(copy.path),
+  };
+}
+
+/**
+ * The finds waiting to be reviewed on the current Kavita server, newest
+ * first, each with the Owned Copies it improves on that still exist. A find is
+ * left out once its gallery is owned or downloaded, and once none of its
+ * Owned Copies exist any more.
+ */
 export function listBetterEditionFinds(): BetterEditionFind[] {
   const rows = getDb()
     .select()
@@ -416,11 +436,16 @@ export function listBetterEditionFinds(): BetterEditionFind[] {
     .where(eq(table.connectionKey, connection()))
     .orderBy(desc(table.foundAt), desc(table.id))
     .all();
+  const rules = listingRules();
   const finds: BetterEditionFind[] = [];
   for (const row of rows) {
-    if (!isDoujinSource(row.source)) continue;
+    if (!isDoujinSource(row.source) || rules.acquired(row)) continue;
     const artists = parseJson(row.artistsJson);
-    const ownedCopies = parseJson(row.ownedCopiesJson);
+    const stored = parseJson(row.ownedCopiesJson);
+    const ownedCopies = isBetterEditionOwnedCopies(stored)
+      ? stored.filter(rules.exists)
+      : [];
+    if (!ownedCopies.length) continue;
     finds.push({
       source: row.source,
       galleryId: row.galleryId,
@@ -431,8 +456,67 @@ export function listBetterEditionFinds(): BetterEditionFind[] {
       coverUrl: row.coverUrl,
       url: row.url,
       foundAt: row.foundAt,
-      ownedCopies: isOwnedCopies(ownedCopies) ? ownedCopies : [],
+      ownedCopies,
     });
   }
   return finds;
+}
+
+/** One page of the finds, with how many there are in all. */
+export function listBetterEditionFindsPage(page: {
+  offset: number;
+  limit: number;
+}): BetterEditionFindPage {
+  const finds = listBetterEditionFinds();
+  return {
+    items: finds.slice(page.offset, page.offset + page.limit),
+    total: finds.length,
+  };
+}
+
+/**
+ * Whether an archive was deleted, as far as the disk can tell. A missing
+ * archive whose nearest remaining folder is empty or unreadable is not counted:
+ * that is what a library on an unmounted share looks like, and its archives
+ * come back with it.
+ */
+function archiveDeleted(file: string): boolean {
+  if (fs.existsSync(file)) return false;
+  let dir = path.dirname(file);
+  while (!fs.existsSync(dir)) {
+    const parent = path.dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+  try {
+    return fs.readdirSync(dir).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Delete the stored finds that can never be listed again, on any Kavita
+ * server: those whose gallery is owned or downloaded, and those whose Owned
+ * Copies were all deleted. Run by the daily database maintenance. Returns how
+ * many were deleted.
+ */
+export function pruneBetterEditionFinds(): number {
+  const db = getDb();
+  const rules = listingRules();
+  const gone: number[] = [];
+  for (const row of db.select().from(table).all()) {
+    const stored = parseJson(row.ownedCopiesJson);
+    const ownedCopies = isBetterEditionOwnedCopies(stored) ? stored : [];
+    if (
+      rules.acquired(row) ||
+      ownedCopies.every((copy) => copy.path && archiveDeleted(copy.path))
+    )
+      gone.push(row.id);
+  }
+  for (let start = 0; start < gone.length; start += 400)
+    db.delete(table)
+      .where(inArray(table.id, gone.slice(start, start + 400)))
+      .run();
+  return gone.length;
 }
