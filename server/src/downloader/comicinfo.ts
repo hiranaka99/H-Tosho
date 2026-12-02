@@ -212,10 +212,14 @@ export function parseComicInfo(xml: string): ComicInfoDoc {
     close ? close.index : xml.length
   );
 
-  const tagRe = /<([A-Za-z][\w.-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g;
+  // Comments and CDATA between elements are skipped whole, so markup inside
+  // them (a commented-out <Series>) is never read as an element.
+  const tagRe =
+    /<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<([A-Za-z][\w.-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g;
   let m: RegExpExecArray | null;
   while ((m = tagRe.exec(body))) {
     const name = m[1];
+    if (!name) continue;
     const selfClose = m[3] === "/";
     const contentStart = m.index + m[0].length;
     let inner: string;
