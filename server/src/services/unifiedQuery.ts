@@ -117,6 +117,12 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
     const value = buffer;
     buffer = "";
     if (!value.trim()) return;
+    // Dashes standing alone ("Title - Subtitle", "Title -- Subtitle") separate
+    // words. They are not searched, and they exclude nothing.
+    if (/^[-–—]+$/.test(value.trim())) {
+      pendingExclusion = false;
+      return;
+    }
     const field = /^([a-z_]+):(.*)$/is.exec(value);
     if (field) {
       const alias = field[1].toLowerCase();
@@ -127,7 +133,11 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
             ? alias
             : null;
       if (canonical) {
-        if (!canonicalFilterValue(canonical, field[2])) return;
+        if (!canonicalFilterValue(canonical, field[2])) {
+          // "-artist: word": the exclusion belonged to the dropped filter.
+          pendingExclusion = false;
+          return;
+        }
         terms.push({
           excluded: pendingExclusion,
           kind: "filter",
@@ -191,7 +201,10 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
       continue;
     }
     if (ch === "-" && !quoted && !buffer && input[i + 1] !== "-") {
-      pendingExclusion = true;
+      // A dash excludes the term it is attached to; one followed by a space
+      // (or ending the query) is a separator.
+      const next = input[i + 1];
+      if (next !== undefined && !/\s/.test(next)) pendingExclusion = true;
       continue;
     }
     buffer += ch;
