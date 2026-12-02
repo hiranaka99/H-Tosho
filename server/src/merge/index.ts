@@ -5,7 +5,10 @@ import { registerDownloadPublicationGuard } from "../downloader/publishGuard.js"
 import { registerJobLifecycleHook } from "../jobs/lifecycle.js";
 import { jobQueue } from "../jobs/queue.js";
 import { KavitaClient } from "../kavita/client.js";
-import { repairMissingCoverWithinLock } from "../services/coverRepairWithinLock.js";
+import {
+  coverRepairFailed,
+  repairMissingCoverWithinLock,
+} from "../services/coverRepairWithinLock.js";
 import { queueDownloadedMatchDiscovery } from "../services/downloadDiscovery.js";
 import {
   findDuplicateReports,
@@ -71,13 +74,8 @@ function createHttpKavitaMergeAdapter(): KavitaMergePort {
 const productionCovers: MergeCoverPort = {
   repairMissingCoverWithinLock: async (series, options) => {
     const conn = getKavitaConnection();
-    if (!conn.baseUrl || !conn.apiKey) {
-      options.log(
-        "warn",
-        `Could not repair the missing cover of "${series.name}": Kavita is not configured`
-      );
-      return null;
-    }
+    if (!conn.baseUrl || !conn.apiKey)
+      return coverRepairFailed(series, "Kavita is not configured", options);
     return repairMissingCoverWithinLock(
       new KavitaClient(conn.baseUrl, conn.apiKey),
       series,

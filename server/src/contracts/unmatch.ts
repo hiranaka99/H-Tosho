@@ -1,38 +1,21 @@
+import { isBoolean, objectOf, optional, type Guard } from "./guards.js";
 import {
-  anyOf,
-  isBoolean,
-  isString,
-  literal,
-  objectOf,
-  optional,
-  type Guard,
-} from "./guards.js";
-import {
-  isCoverRepairOutcome,
-  type CoverRepairOutcome,
+  isAutomaticCoverRepair,
+  type AutomaticCoverRepair,
 } from "./coverRepair.js";
-
-/**
- * What happened to the series cover after an unmatch. A failed repair does not
- * fail the unmatch: the match is already gone, so the failure is reported.
- */
-export type UnmatchCoverRepair =
-  CoverRepairOutcome | { status: "failed"; error: string };
 
 export interface UnmatchResult {
   removed: boolean;
-  /** Present when a match was removed. */
-  coverRepair?: UnmatchCoverRepair;
+  /**
+   * Present when a match was removed: what happened to the series cover. The
+   * match is already gone, so a failed repair is reported, not thrown.
+   */
+  coverRepair?: AutomaticCoverRepair;
 }
-
-export const isUnmatchCoverRepair: Guard<UnmatchCoverRepair> = anyOf(
-  isCoverRepairOutcome,
-  objectOf({ status: literal("failed"), error: isString })
-);
 
 export const isUnmatchResponse: Guard<UnmatchResult & { ok: boolean }> =
   objectOf({
     ok: isBoolean,
     removed: isBoolean,
-    coverRepair: optional(isUnmatchCoverRepair),
+    coverRepair: optional(isAutomaticCoverRepair),
   });

@@ -5,7 +5,11 @@
  * downloader and the jobs that call back into repair.
  */
 import type { KavitaClient } from "../kavita/client.js";
-import type { CoverRepairOutcome } from "../contracts/coverRepair.js";
+import type {
+  AutomaticCoverRepair,
+  CoverRepairOutcome,
+} from "../contracts/coverRepair.js";
+import { errMsg } from "../lib/errors.js";
 import { sleep } from "../lib/http.js";
 import { readCoverImage } from "../lib/cbz.js";
 import {
@@ -109,22 +113,24 @@ export async function repairSeriesCoverWithinLock(
   return outcome;
 }
 
+export interface AutomaticCoverRepairOptions {
+  log: (level: "info" | "warn", message: string) => void;
+  signal?: AbortSignal;
+  jobId?: number;
+}
+
 /**
  * Automatic repair after one of H-Tosho's own operations, for a caller that
  * already holds `series:<id>` (or `*`). `cover` is the cover the caller last
  * read from Kavita: a series that has one costs no extra request. Respects the
- * Field Policy. A failed repair is logged and does not fail the operation;
- * cancellation still propagates.
+ * Field Policy. A failed repair is logged as a warning and returned, and does
+ * not fail the operation; cancellation still propagates.
  */
 export async function repairMissingCoverWithinLock(
   client: CoverRepairClient,
   series: { id: number; name: string; cover?: string | null },
-  options: {
-    log: (level: "info" | "warn", message: string) => void;
-    signal?: AbortSignal;
-    jobId?: number;
-  }
-): Promise<CoverRepairOutcome | null> {
+  options: AutomaticCoverRepairOptions
+): Promise<AutomaticCoverRepair> {
   if (series.cover) return { status: "present" };
   try {
     const outcome = await repairSeriesCoverWithinLock(client, series.id, {
@@ -142,12 +148,21 @@ export async function repairMissingCoverWithinLock(
     return outcome;
   } catch (error) {
     if (options.signal?.aborted) throw error;
-    options.log(
-      "warn",
-      `Could not repair the missing cover of "${series.name}": ${error instanceof Error ? error.message : String(error)}`
-    );
-    return null;
+    return coverRepairFailed(series, errMsg(error), options);
   }
+}
+
+/** Report an automatic repair that could not run or failed. */
+export function coverRepairFailed(
+  series: { name: string },
+  error: string,
+  options: Pick<AutomaticCoverRepairOptions, "log">
+): AutomaticCoverRepair {
+  options.log(
+    "warn",
+    `Could not repair the missing cover of "${series.name}": ${error}`
+  );
+  return { status: "failed", error };
 }
 
 /** Poll Kavita until the refreshed series reports a cover, or the wait runs out. */
