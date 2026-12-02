@@ -1,5 +1,6 @@
 import {
   arrayOf,
+  isBoolean,
   isNullableString,
   isNumber,
   isString,
@@ -57,10 +58,12 @@ export interface SeriesTitleChoices {
   options: string[];
   /** Written when no title is selected, and preselected in the identify dialog. */
   defaultTitle: string;
-  /** The Edition Label the default title keeps, if any. */
+  /** The Edition Label the series' labelled title choices keep, if any. */
   editionLabel: string | null;
   /** Why the series' Edition Label could not be kept, for the identify preview. */
   notice: string | null;
+  /** The curator last applied a plain title, so the default drops the Edition Label. */
+  plainTitleChosen: boolean;
 }
 
 export const isSeriesTitleChoices: Guard<SeriesTitleChoices> = objectOf({
@@ -68,6 +71,7 @@ export const isSeriesTitleChoices: Guard<SeriesTitleChoices> = objectOf({
   defaultTitle: isString,
   editionLabel: isNullableString,
   notice: isNullableString,
+  plainTitleChosen: isBoolean,
 });
 
 /** A candidate's metadata previewed for one series, with that series' title choices. */

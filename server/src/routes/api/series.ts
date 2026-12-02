@@ -38,6 +38,7 @@ import { rewriteMangaDexCoverUrl } from "../media.js";
 import { appliedSeriesCovers } from "../../services/appliedCover.js";
 import { mapLimit } from "../../lib/http.js";
 import { seriesTitleChoices } from "../../services/titleChoices.js";
+import { plainTitleChosen } from "../../services/titlePreferences.js";
 import type { SeriesMetadata } from "../../providers/types.js";
 
 import {
@@ -568,7 +569,11 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
     ]);
     return c.json({
       ...previewableMetadata(meta),
-      titleChoices: seriesTitleChoices({ currentTitle: series.name, meta }),
+      titleChoices: seriesTitleChoices({
+        currentTitle: series.name,
+        meta,
+        plainTitleChosen: plainTitleChosen(seriesId),
+      }),
     });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);

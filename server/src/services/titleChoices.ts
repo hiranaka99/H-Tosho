@@ -14,8 +14,10 @@ export function seriesTitleChoices(input: {
   /** The series' current Kavita title. */
   currentTitle: string;
   meta: Pick<SeriesMetadata, "title" | "titleOptions">;
+  /** The curator last applied a plain title to this series (services/titlePreferences). */
+  plainTitleChosen?: boolean;
 }): SeriesTitleChoices {
-  const { currentTitle, meta } = input;
+  const { currentTitle, meta, plainTitleChosen = false } = input;
   const label = (providerTitle: string) =>
     labelProviderTitle({ currentTitle, providerTitle });
   const options = new Set<string>();
@@ -29,14 +31,34 @@ export function seriesTitleChoices(input: {
   if (preferred.title) options.add(preferred.title);
   return {
     options: [...options],
-    defaultTitle: preferred.title,
+    defaultTitle:
+      plainTitleChosen && preferred.kind === "labelled"
+        ? meta.title.trim()
+        : preferred.title,
     editionLabel: preferred.kind === "labelled" ? preferred.label : null,
+    plainTitleChosen,
     notice:
       preferred.kind === "unlabelled" &&
       preferred.reason === "conflicting-labels"
         ? `No Edition Label was kept: the current title has conflicting labels (${editionLabels(currentTitle).join(", ")}). Edit the title in Kavita to keep one.`
         : null,
   };
+}
+
+/**
+ * What applying `title` says about the series' plain-title choice: true when
+ * it drops the Edition Label its labelled version would keep, false when it
+ * keeps the label, undefined when no Edition Label applies.
+ */
+export function choosesPlainTitle(
+  choices: SeriesTitleChoices,
+  title: string
+): boolean | undefined {
+  const label = choices.editionLabel;
+  if (!label) return undefined;
+  if (choices.options.includes(`${title} ${label}`)) return true;
+  if (title.endsWith(` ${label}`)) return false;
+  return undefined;
 }
 
 /**
