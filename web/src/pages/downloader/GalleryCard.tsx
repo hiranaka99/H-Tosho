@@ -44,13 +44,15 @@ const OWNERSHIP_STYLE = {
   "better-edition": "border-primary/50 bg-surface text-primary",
 } as const;
 
-/** Ownership as text plus icon, never colour alone; the title carries the full meaning. */
+/** Ownership as text plus icon, never colour alone; screen readers and optional inline help carry the full meaning. */
 export function OwnershipChip({
   type,
   className,
+  showHelp = false,
 }: {
   type: Exclude<GalleryOwnership["type"], "available">;
   className?: string;
+  showHelp?: boolean;
 }) {
   const { label, help } = OWNERSHIP_LABELS[type];
   const Icon =
@@ -61,18 +63,31 @@ export function OwnershipChip({
         : type === "better-edition"
           ? Sparkles
           : AlertTriangle;
-  return (
+  const chip = (
     <span
       title={help}
       className={cn(
-        "inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium",
+        "inline-flex w-fit max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium",
         OWNERSHIP_STYLE[type],
-        className
+        !showHelp && className
       )}
     >
       <Icon aria-hidden="true" className="h-3 w-3 shrink-0" />
       <span className="truncate">{label}</span>
+      {!showHelp && <span className="sr-only"> — {help}</span>}
     </span>
+  );
+  if (!showHelp) return chip;
+  return (
+    <div
+      className={cn(
+        "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1",
+        className
+      )}
+    >
+      {chip}
+      <span className="text-pretty text-xs text-muted">{help}</span>
+    </div>
   );
 }
 
@@ -471,7 +486,10 @@ export const GalleryCard = React.memo(function GalleryCard({
           )}
         >
           <p
-            className="min-h-10 overflow-hidden text-sm font-medium leading-5 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]"
+            className={cn(
+              "overflow-hidden text-sm font-medium leading-5 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]",
+              !compact && "min-h-10"
+            )}
             title={item.title}
           >
             {item.title}
@@ -580,6 +598,19 @@ export const GalleryCard = React.memo(function GalleryCard({
                 Details
               </Button>
             </>
+          ) : compact &&
+            display === "recommendation" &&
+            alreadyOwned &&
+            !active ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="max-lg:min-h-11 pointer-coarse:min-h-11 min-w-0 flex-1 px-2"
+              onClick={() => onOpen(item)}
+              aria-label={`Open details for ${item.title}`}
+            >
+              View details
+            </Button>
           ) : (
             <Button
               size="sm"

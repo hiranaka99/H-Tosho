@@ -61,7 +61,7 @@ const JobRow = React.memo(function JobRow({ job }: { job: Job }) {
                 )
             }
             aria-label={`Cancel ${jobLabel(job.type, job.payload)}`}
-            className="ui-button-icon flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-danger"
+            className="ui-button-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-danger"
           >
             <Ban className="h-3.5 w-3.5" />
           </button>
@@ -130,7 +130,7 @@ const DownloadRow = React.memo(function DownloadRow({
             type="button"
             onClick={() => onAction("pause", task.id)}
             aria-label={`Pause ${task.title ?? `Gallery ${task.galleryId}`}`}
-            className="ui-button-icon flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-foreground"
+            className="ui-button-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-foreground"
           >
             <Pause className="h-3.5 w-3.5" />
           </button>
@@ -140,7 +140,7 @@ const DownloadRow = React.memo(function DownloadRow({
             type="button"
             onClick={() => onAction("resume", task.id)}
             aria-label={`Resume ${task.title ?? `Gallery ${task.galleryId}`}`}
-            className="ui-button-icon flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-foreground"
+            className="ui-button-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-foreground"
           >
             <Play className="h-3.5 w-3.5" />
           </button>
@@ -150,7 +150,7 @@ const DownloadRow = React.memo(function DownloadRow({
             type="button"
             onClick={() => onAction("cancel", task.id)}
             aria-label={`Cancel ${task.title ?? `Gallery ${task.galleryId}`}`}
-            className="ui-button-icon flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-danger"
+            className="ui-button-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-danger"
           >
             <XCircle className="h-3.5 w-3.5" />
           </button>

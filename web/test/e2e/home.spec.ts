@@ -245,13 +245,29 @@ test("Home is first in navigation, shows four live sections, and shares recommen
       exact: true,
     })
   ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "2 matches to review", exact: true })
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "8 new in Following", exact: true })
+  ).toHaveCount(0);
+  await page.route("**/api/series/low-confidence", (route) =>
+    route.fulfill({ json: { count: 3, threshold: 0.8 } })
+  );
+  await page.reload();
   const waiting = page.getByRole("navigation", { name: "Waiting for you" });
   await expect(
-    waiting.getByRole("link", { name: "2 matches to review", exact: true })
+    waiting.getByRole("link", {
+      name: "3 uncertain matches in Libraries",
+      exact: true,
+    })
   ).toBeVisible();
   await expect(
+    waiting.getByRole("link", { name: "2 matches to review", exact: true })
+  ).toHaveCount(0);
+  await expect(
     waiting.getByRole("link", { name: "8 new in Following", exact: true })
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(
     page.getByText("Showing 4 of 8. The rest are waiting in Following.", {
       exact: true,
@@ -2660,4 +2676,200 @@ test("scan and download actions use the background queues; one section failure l
   await expect(
     page.getByRole("button", { name: "Scan now", exact: true })
   ).toBeEnabled();
+});
+
+test("Home supports persistent inline undo, scan cancel, failed update retry, clickable titles, recommendation tuning, and plain-language sync retry", async ({
+  page,
+}) => {
+  let rejected = false,
+    cancelled = false,
+    updateRetried = false,
+    retriedSync = false;
+  await page.route("**/api/home/matches", (route) =>
+    route.fulfill({
+      json: {
+        items: rejected ? [] : [match],
+        configured: true,
+        scan: cancelled
+          ? {
+              id: 88,
+              type: "scan-matchable",
+              payload: {},
+              status: "cancelled",
+              progressCurrent: 1,
+              progressTotal: 4,
+              result: null,
+              errorMessage: null,
+              createdAt: "2026-11-15T09:00:00Z",
+              startedAt: "2026-11-15T09:00:00Z",
+              finishedAt: "2026-11-15T09:00:10Z",
+              dismissedAt: null,
+            }
+          : {
+              id: 88,
+              type: "scan-matchable",
+              payload: {},
+              status: "running",
+              progressCurrent: 1,
+              progressTotal: 4,
+              result: null,
+              errorMessage: null,
+              createdAt: "2026-11-15T09:00:00Z",
+              startedAt: "2026-11-15T09:00:00Z",
+              finishedAt: null,
+              dismissedAt: null,
+            },
+      },
+    })
+  );
+  await page.route("**/api/jobs/88/cancel", async (route) => {
+    cancelled = true;
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.route("**/api/home/matches/11/reject", async (route) => {
+    rejected = route.request().method() === "POST";
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.route("**/api/home/updates", (route) =>
+    route.fulfill({
+      json: {
+        items: [],
+        configured: true,
+        refresh: updateRetried
+          ? null
+          : {
+              id: 89,
+              type: "refresh-matched",
+              payload: {},
+              status: "failed",
+              progressCurrent: 0,
+              progressTotal: 0,
+              result: null,
+              errorMessage: "Provider timeout",
+              createdAt: "2026-11-15T09:00:00Z",
+              startedAt: "2026-11-15T09:00:00Z",
+              finishedAt: "2026-11-15T09:00:10Z",
+              dismissedAt: null,
+            },
+      },
+    })
+  );
+  await page.route("**/api/home/updates/refresh", async (route) => {
+    updateRetried = true;
+    await route.fulfill({
+      status: 202,
+      json: { id: 90, alreadyRunning: false },
+    });
+  });
+  await page.route("**/api/home/activity", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "sync-fail-1",
+          title: "The Ninth Tide",
+          action: "failed",
+          createdAt: "2026-11-15T08:30:00Z",
+          href: "/libraries?series=103",
+          detail: "Kavita returned HTTP 502 while applying ComicInfo metadata",
+        },
+      ],
+    })
+  );
+  await page.route("**/api/jobs", async (route) => {
+    if (route.request().method() === "POST") {
+      expect(route.request().postDataJSON()).toEqual({
+        type: "sync-series",
+        seriesIds: [103],
+      });
+      retriedSync = true;
+      return route.fulfill({ json: { id: 95 } });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.route("**/api/series/11", (route) =>
+    route.fulfill({
+      json: seriesDetail({
+        series: { id: 11, libraryId: 7, name: "Summer anthology" },
+        kavita: { summary: "Current summary" },
+        match: null,
+      }),
+    })
+  );
+  await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
+    route.fulfill({
+      json: {
+        ...match.candidate,
+        titleOptions: ["Summer anthology"],
+        summary: "Proposed summary",
+        tags: [],
+        artists: [],
+        writers: [],
+        genres: [],
+      },
+    })
+  );
+  await page.route("**/api/recommendations/feedback", (route) =>
+    route.fulfill({ json: { liked: [], mutedArtists: [], mutedTags: [] } })
+  );
+
+  await page.reload();
+
+  // Plain-language sync error + inline Retry sync
+  await expect(
+    page.getByText("Kavita didn't respond while saving metadata.", {
+      exact: true,
+    })
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Retry sync", exact: true }).click();
+  await expect.poll(() => retriedSync).toBe(true);
+
+  // Cancel running scan inline
+  await page.getByRole("button", { name: "Cancel scan", exact: true }).click();
+  await expect(
+    page.getByText("Last scan cancelled. Scan again when you’re ready.", {
+      exact: true,
+    })
+  ).toBeVisible();
+
+  // Failed provider-update check offers inline Retry
+  const updatesCard = page.locator('section[aria-labelledby="home-updates"]');
+  await updatesCard.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect.poll(() => updateRetried).toBe(true);
+
+  // Clickable title opens candidate review
+  const matchesCard = page.locator('section[aria-labelledby="home-matches"]');
+  await matchesCard
+    .getByRole("button", { name: "Summer anthology", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // Rejecting exposes persistent in-card Undo (distinct from toast Undo)
+  await page
+    .getByRole("button", { name: "Not a match: Summer anthology", exact: true })
+    .click();
+  await expect(
+    matchesCard.getByText("Marked not a match: Summer anthology")
+  ).toBeVisible();
+  await matchesCard.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(
+    matchesCard.getByRole("button", {
+      name: "Not a match: Summer anthology",
+      exact: true,
+    })
+  ).toBeVisible();
+
+  // Recommendation tuning works on Home
+  await page
+    .getByRole("button", {
+      name: "Tune recommendations for After the rain",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page
+      .getByRole("dialog")
+      .getByRole("heading", { name: "Tune recommendations", exact: true })
+  ).toBeVisible();
 });

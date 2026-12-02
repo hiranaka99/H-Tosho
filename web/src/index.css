@@ -353,6 +353,17 @@ body {
     display: flex;
     align-items: center;
   }
+  .ui-title-trigger {
+    min-height: 0;
+  }
+}
+
+/* Lets an <h3><button> or <h3><Link> claim the full cover+metadata header
+   as its hit area (keeping >=44px touch targets without inflating title line height). */
+.ui-title-trigger::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
 
 ::selection {
