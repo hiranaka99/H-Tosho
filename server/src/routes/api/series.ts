@@ -36,22 +36,20 @@ import { jobQueue, type JobPayload } from "../../jobs/queue.js";
 import { autoMatch, fetchProviderMetadata } from "../../match/autoMatcher.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
 import { appliedSeriesCovers } from "../../services/appliedCover.js";
-import {
-  CoverRepairError,
-  repairSeriesCover,
-} from "../../services/coverRepair.js";
+import { repairSeriesCover } from "../../services/coverRepair.js";
+import { CoverRepairError } from "../../services/coverRepairWithinLock.js";
 import { mapLimit } from "../../lib/http.js";
 import {
   currentSeriesTags,
   seriesTitleChoices,
 } from "../../services/titleChoices.js";
-import { plainTitleChosen } from "../../services/titlePreferences.js";
+import { hasPlainTitleChoice } from "../../services/titlePreferences.js";
 import type { SeriesMetadata } from "../../providers/types.js";
 
+import { errMsg } from "../../lib/errors.js";
 import {
   connectedClient,
   resolveJobContext,
-  errMsg,
   intParam,
   kavitaCoverUrl,
 } from "./helpers.js";
@@ -601,7 +599,7 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
         currentTitle: series.name,
         currentTags,
         meta,
-        plainTitleChosen: plainTitleChosen(seriesId),
+        plainTitleChosen: hasPlainTitleChoice(seriesId),
       }),
     });
   } catch (e) {

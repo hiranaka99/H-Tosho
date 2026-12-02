@@ -745,6 +745,7 @@ test("merge execution rechecks duplicates discovered after queueing before start
         jobQueue.updateContext(id, ctx);
       },
       invalidateContextCache: (ids) => jobQueue.invalidateContextCache(ids),
+      log: (id, level, message) => jobQueue.log(id, level, message),
     },
     libraryIndex: {
       checkDownloadDuplicates: async (plans, sourceFiles) => {

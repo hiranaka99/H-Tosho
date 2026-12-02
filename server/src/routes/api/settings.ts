@@ -42,7 +42,8 @@ import {
 } from "../../downloader/ehentaiClient.js";
 import { RequestAbortedError } from "../../downloader/ehentaiGate.js";
 
-import { CREDENTIAL_FIELDS, errMsg } from "./helpers.js";
+import { errMsg } from "../../lib/errors.js";
+import { CREDENTIAL_FIELDS } from "./helpers.js";
 import {
   isNonNegativeInteger,
   isRecord,

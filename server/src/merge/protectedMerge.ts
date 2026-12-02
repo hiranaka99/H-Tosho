@@ -121,6 +121,36 @@ const reviewRequestForJob = (
   seriesName: job.payload.seriesName?.trim() || undefined,
 });
 
+/** Unfinished merge rows of a connection, with their decoded payload. */
+function incompleteMergeRows(key: string) {
+  return queryIncompleteMergeRows(key).map((row) => ({
+    row,
+    decoded: readJobPayload(
+      row.type,
+      row.payloadJson,
+      row.stateJson,
+      hydrateMergeState
+    ),
+  }));
+}
+
+/** Rows of a merge into `seriesId` that completed without its cover check. */
+function coverCheckDue(
+  rows: ReturnType<typeof incompleteMergeRows>,
+  key: string,
+  seriesId: number
+) {
+  return rows.flatMap(({ row, decoded }) => {
+    const state = decoded.payload.mergeProtection;
+    return !decoded.validationError &&
+      state?.connectionKey === key &&
+      state.completedTargetSeriesId === seriesId &&
+      state.coverCheckedSeriesId !== seriesId
+      ? [{ row, state }]
+      : [];
+  });
+}
+
 /** Construct a deepened Protected Merge module behind explicit remote/collaborator ports. */
 export function createProtectedMerge(
   deps: ProtectedMergeDeps,
@@ -695,23 +725,90 @@ export function createProtectedMerge(
     return warnings.length ? { ...result, warnings } : result;
   }
 
+  const queuedCoverChecks = new Set<number>();
+
+  /**
+   * Queue the cover check of a merge that late-index recovery completed.
+   * Recovery runs inside other operations' locks, and the repair writes
+   * Kavita and Metadata history, so the check waits for `series:<id>` behind
+   * the caller instead of running inside it. Not awaited: the caller still
+   * holds the lock.
+   */
+  function queueRecoveredCoverCheck(seriesId: number): void {
+    if (queuedCoverChecks.has(seriesId)) return;
+    queuedCoverChecks.add(seriesId);
+    void libraryMutations
+      .run([`series:${seriesId}`], () => {
+        queuedCoverChecks.delete(seriesId);
+        return checkRecoveredCover(seriesId);
+      })
+      .catch(() => {
+        // The rows stay due; the next recovery of the series queues it again.
+        queuedCoverChecks.delete(seriesId);
+      });
+  }
+
+  /**
+   * The one cover check of each Retry Family completed by recovery, under
+   * `series:<id>`. Recorded on the family like `repairMergedCover`, so a later
+   * retry or recovery does not repeat it. Never calls recovery itself.
+   */
+  async function checkRecoveredCover(seriesId: number): Promise<void> {
+    const session = deps.kavita.current();
+    if (!session) return;
+    const due = coverCheckDue(
+      incompleteMergeRows(session.connectionKey),
+      session.connectionKey,
+      seriesId
+    );
+    const latest = due.at(-1);
+    if (!latest) return;
+    await deps.covers.repairMissingCoverWithinLock(
+      { id: seriesId, name: latest.state.seriesName },
+      {
+        jobId: latest.row.id,
+        log: (level, message) => deps.jobs.log(latest.row.id, level, message),
+      }
+    );
+    for (const { row, state } of due)
+      persistMergeState(
+        row.id,
+        { mergeProtection: { ...state, coverCheckedSeriesId: seriesId } },
+        invalidateCache
+      );
+  }
+
   async function recoverSeriesWithinLock(seriesId: number): Promise<void> {
     const session = deps.kavita.current();
     if (!session) return;
     const key = session.connectionKey;
+    const rows = incompleteMergeRows(key);
+    let completed = false;
+    try {
+      await completeLateMerges(session, seriesId, rows, () => {
+        completed = true;
+      });
+    } finally {
+      // Also after a failure: a family completed before it still gets its check.
+      if (completed || coverCheckDue(rows, key, seriesId).length)
+        queueRecoveredCoverCheck(seriesId);
+    }
+  }
+
+  /**
+   * Late-index recovery: finish the Retry Families whose published archives
+   * Kavita now indexes under `seriesId`, reporting each one completed.
+   */
+  async function completeLateMerges(
+    session: KavitaMergeSession,
+    seriesId: number,
+    rows: ReturnType<typeof incompleteMergeRows>,
+    onCompleted: () => void
+  ): Promise<void> {
+    const key = session.connectionKey;
     const mappings =
       deps.settings.getDownloaderPaths().libraryPathMappings ?? [];
-    const rows = queryIncompleteMergeRows(key);
     const intents = rows
-      .map((row) => ({
-        row,
-        decoded: readJobPayload(
-          row.type,
-          row.payloadJson,
-          row.stateJson,
-          hydrateMergeState
-        ),
-      }))
       .flatMap((item) => {
         const state = item.decoded.payload.mergeProtection;
         return state?.connectionKey === key &&
@@ -876,6 +973,7 @@ export function createProtectedMerge(
         },
         invalidateCache
       );
+      onCompleted();
     }
   }
 

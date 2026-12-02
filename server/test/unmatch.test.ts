@@ -20,7 +20,8 @@ const { setKavitaConnection, setDownloaderSettings, DEFAULT_DOWNLOADER } =
   await import("../src/services/settings.js");
 const { api } = await import("../src/routes/api.js");
 const { buildZip } = await import("../src/downloader/zip.js");
-const { coverRepairTiming } = await import("../src/services/coverRepair.js");
+const { coverRepairTiming } =
+  await import("../src/services/coverRepairWithinLock.js");
 
 setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: dataDir });
 Object.assign(coverRepairTiming, { pollMs: 5, timeoutMs: 60 });

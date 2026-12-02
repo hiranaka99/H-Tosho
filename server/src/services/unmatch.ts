@@ -11,11 +11,8 @@ import { protectedMerge } from "../merge/index.js";
 import { mapLimit } from "../lib/http.js";
 import { parseStoredSeriesMetadata } from "../providers/storedMetadata.js";
 import { isRecord } from "../contracts/guards.js";
-import type {
-  UnmatchCoverRepair,
-  UnmatchResult,
-} from "../contracts/unmatch.js";
-import { repairSeriesCoverWithinLock } from "./coverRepair.js";
+import type { UnmatchResult } from "../contracts/unmatch.js";
+import { repairMissingCoverWithinLock } from "./coverRepairWithinLock.js";
 
 /**
  * Remove a series' match and what its syncs applied, then repair the series
@@ -35,7 +32,7 @@ export function removeSeriesMatch(
         .get()
     )
       return { removed: false };
-    const { removed } = await withMetadataHistory(
+    const { removed, name } = await withMetadataHistory(
       client,
       seriesId,
       "unmatch",
@@ -165,31 +162,22 @@ export function removeSeriesMatch(
           });
           invalidateSeriesArtists(seriesId);
         }
-        return { removed: !!row };
+        return { removed: !!row, name: series.name };
       }
     );
     if (!removed) return { removed };
     // The repair records its own history entry, so it runs after the unmatch's.
-    return { removed, coverRepair: await repairCover(client, seriesId) };
-  });
-}
-
-async function repairCover(
-  client: KavitaClient,
-  seriesId: number
-): Promise<UnmatchCoverRepair> {
-  try {
-    return await repairSeriesCoverWithinLock(client, seriesId, {
-      respectFieldPolicy: true,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.warn(
-      `[unmatch] cover repair failed for series ${seriesId}:`,
-      message
+    const coverRepair = await repairMissingCoverWithinLock(
+      client,
+      { id: seriesId, name },
+      {
+        log: (level, message) => {
+          if (level === "warn") console.warn(`[unmatch] ${message}`);
+        },
+      }
     );
-    return { status: "failed", error: message };
-  }
+    return { removed, coverRepair };
+  });
 }
 
 export function parseHistoryDetails(

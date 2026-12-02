@@ -1,4 +1,4 @@
-import type { CoverRepairOutcome } from "../contracts/coverRepair.js";
+import type { AutomaticCoverRepair } from "../contracts/coverRepair.js";
 import type { DoujinSource } from "../contracts/doujin.js";
 import type { DownloadTask } from "../contracts/downloads.js";
 import type { JobContext, MergeSeriesCommand } from "../contracts/jobs.js";
@@ -6,7 +6,6 @@ import type { MergeProtectionPreview } from "../contracts/mergeProtection.js";
 import type { DownloadPublicationTarget } from "../downloader/publishGuard.js";
 import type { JobTypeLifecycleHook } from "../jobs/lifecycle.js";
 import type { Job, LogFn } from "../jobs/queue.js";
-import type { repairMissingCoverWithinLock } from "../services/coverRepairWithinLock.js";
 import type { MetadataHistoryClient } from "../services/metadataHistory.js";
 import type {
   KavitaChapterDto,
@@ -138,6 +137,8 @@ export interface MergeJobPort {
   isCancelRequested(jobId: number): boolean;
   updateContext(jobId: number, context: JobContext): void;
   invalidateContextCache(jobIds: number | readonly number[]): void;
+  /** Append a line to a job's log, also after the job has finished. */
+  log(jobId: number, level: "info" | "warn", message: string): void;
 }
 
 /** The local library index a merge keeps in step: duplicate detection and match discovery. */
@@ -150,17 +151,25 @@ export interface MergeLibraryIndexPort {
   queueMatchDiscovery(targetDir: string, seriesName?: string): void;
 }
 
+export interface MergeCoverRepairOptions {
+  /** Receives the repair's outcome: `info` when repaired, `warn` when it failed. */
+  log: (level: "info" | "warn", message: string) => void;
+  signal?: AbortSignal;
+  /** The merge job the repair's Metadata history entry belongs to. */
+  jobId?: number;
+}
+
 /** Restores a merged series' missing Kavita cover (the shared automatic cover repair). */
 export interface MergeCoverPort {
   /**
    * For a caller that already holds the series' lock; the merge holds every
-   * series. Respects the Field Policy, and logs a failed repair as a warning
+   * series. Respects the Field Policy, and logs and returns a failed repair
    * instead of throwing.
    */
   repairMissingCoverWithinLock(
     series: { id: number; name: string },
-    options: Parameters<typeof repairMissingCoverWithinLock>[2]
-  ): Promise<CoverRepairOutcome | null>;
+    options: MergeCoverRepairOptions
+  ): Promise<AutomaticCoverRepair>;
 }
 
 export interface ProtectedMergeDeps {

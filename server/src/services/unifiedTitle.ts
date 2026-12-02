@@ -137,14 +137,45 @@ export function withoutCensorshipLabels(title: string): string {
     .trim();
 }
 
+/**
+ * The title in NFKC, with each normalised offset mapped back to the original
+ * text, so a label found the way {@link withoutCensorshipLabels} finds it
+ * ("（Decensored）" reads as "(Decensored)") can still be kept as written.
+ * Graphemes are normalised one at a time, which keeps the map exact.
+ */
+function normalisedView(title: string): {
+  text: string;
+  original: (start: number, end: number) => string;
+} {
+  let text = "";
+  const starts: number[] = [];
+  const ends: number[] = [];
+  for (const { segment, index } of new Intl.Segmenter(undefined, {
+    granularity: "grapheme",
+  }).segment(title)) {
+    const normalised = segment.normalize("NFKC");
+    for (let i = 0; i < normalised.length; i++) {
+      starts.push(index);
+      ends.push(index + segment.length);
+    }
+    text += normalised;
+  }
+  return {
+    text,
+    original: (start, end) =>
+      end > start ? title.slice(starts[start], ends[end - 1]) : "",
+  };
+}
+
 /** Edition Labels in a title, verbatim and in order of appearance. */
 export function editionLabels(title: string): string[] {
-  const labels = [...title.matchAll(BRACKETED_LABEL)].map((match) =>
-    match[0].trim()
-  );
+  const view = normalisedView(title);
+  const verbatim = (match: RegExpExecArray): string =>
+    view.original(match.index, match.index + match[0].length).trim();
+  const labels = [...view.text.matchAll(BRACKETED_LABEL)].map(verbatim);
   // The suffix form ends the title and holds no brackets, so it comes last.
-  const suffix = SUFFIX_LABEL.exec(title);
-  if (suffix) labels.push(suffix[0].trim());
+  const suffix = SUFFIX_LABEL.exec(view.text);
+  if (suffix) labels.push(verbatim(suffix));
   return labels;
 }
 

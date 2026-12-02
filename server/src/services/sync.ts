@@ -38,13 +38,13 @@ import { getCredentialMap } from "./settings.js";
 import { JobCancelled } from "../jobs/queue.js";
 import { readField } from "../contracts/guards.js";
 import {
-  choosesPlainTitle,
   currentSeriesTags,
+  plainTitleChoiceOf,
   resolveAppliedTitle,
   seriesTitleChoices,
 } from "./titleChoices.js";
 import {
-  plainTitleChosen,
+  hasPlainTitleChoice,
   rememberPlainTitleChoice,
 } from "./titlePreferences.js";
 
@@ -517,7 +517,7 @@ export async function applyResolvedSeriesMatch(
     currentTitle: series.name,
     currentTags: await currentSeriesTags(client, opts.seriesId),
     meta,
-    plainTitleChosen: plainTitleChosen(opts.seriesId),
+    plainTitleChosen: hasPlainTitleChoice(opts.seriesId),
   });
   const appliedMeta: SeriesMetadata = {
     ...meta,
@@ -548,14 +548,14 @@ export async function applyResolvedSeriesMatch(
     opts.jobId
   );
   // A title the curator selected and applied sets or clears the plain-title choice.
-  const plain = choosesPlainTitle(titleChoices, appliedMeta.title);
+  const choice = plainTitleChoiceOf(titleChoices, appliedMeta.title);
   if (
     opts.selectedTitle?.trim() &&
-    plain !== undefined &&
+    choice !== "none" &&
     !opts.excludedFields?.includes("title") &&
     !policy.lockedFields.includes("title")
   )
-    rememberPlainTitleChoice(opts.seriesId, plain);
+    rememberPlainTitleChoice(opts.seriesId, choice === "plain");
   return result;
 }
 

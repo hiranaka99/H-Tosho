@@ -7,15 +7,6 @@ import {
   type CoverRepairOptions,
 } from "./coverRepairWithinLock.js";
 
-export {
-  CoverRepairError,
-  coverRepairTiming,
-  repairMissingCoverWithinLock,
-  repairSeriesCoverWithinLock,
-  type CoverRepairClient,
-  type CoverRepairOptions,
-} from "./coverRepairWithinLock.js";
-
 /** Restore a missing series cover in Kavita. Takes the series mutation lock. */
 export function repairSeriesCover(
   client: CoverRepairClient,

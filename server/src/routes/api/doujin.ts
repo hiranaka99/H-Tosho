@@ -26,7 +26,7 @@ import {
   type UnifiedSearchStreamEvent,
 } from "../../contracts/doujin.js";
 
-import { errMsg } from "./helpers.js";
+import { errMsg } from "../../lib/errors.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 export const api = new Hono();
 api.get("/doujin/providers", (c) => {

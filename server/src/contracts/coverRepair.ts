@@ -1,4 +1,4 @@
-import { anyOf, literal, objectOf, type Guard } from "./guards.js";
+import { anyOf, isString, literal, objectOf, type Guard } from "./guards.js";
 
 /** Which step restored a missing series cover. */
 export type CoverRepairPath = "kavita-refresh" | "first-page";
@@ -16,4 +16,16 @@ export const isCoverRepairOutcome: Guard<CoverRepairOutcome> = anyOf(
     status: literal("repaired"),
     path: literal("kavita-refresh", "first-page"),
   })
+);
+
+/**
+ * An automatic repair after one of H-Tosho's own operations. A failed repair
+ * does not fail the operation, so the failure is reported instead.
+ */
+export type AutomaticCoverRepair =
+  CoverRepairOutcome | { status: "failed"; error: string };
+
+export const isAutomaticCoverRepair: Guard<AutomaticCoverRepair> = anyOf(
+  isCoverRepairOutcome,
+  objectOf({ status: literal("failed"), error: isString })
 );

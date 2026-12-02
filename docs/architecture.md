@@ -48,6 +48,18 @@ behaviour is documented in the [README](../README.md) and the
   preview and application rules. `services/unmatch.ts` uses the same mutation
   boundary. The applied provider metadata is stored on the match row
   (`series_matches.metadata_json`).
+- `services/titleChoices.ts` resolves every provider-title write (identify
+  dialog, automatic sync, auto-match): `seriesTitleChoices()` lists the
+  provider's title options with their Edition-Labelled versions and picks the
+  default, and `resolveAppliedTitle()` checks a selected title against them.
+  `services/titlePreferences.ts` owns the per-series plain-title choice in
+  `series_plain_title_choices` (connection-scoped; a row means the curator last
+  applied the title without its Edition Label). `applyResolvedSeriesMatch` sets
+  or clears it only for an explicitly selected title; automatic writes read it.
+- `services/seriesFiles.ts` resolves a Kavita series' CBZ files as H-Tosho
+  sees them (library path mappings, library root or the shared download
+  directory) for the ComicInfo title rewrite and cover repair, and words the
+  mount advice when they are out of reach.
 - `services/matchSuggestions.ts` discovers candidates for unmatched series
   without applying metadata. The `scan-matchable` job runs daily and on demand;
   suggestions and candidate rejections persist separately from accepted
@@ -183,6 +195,21 @@ behaviour is documented in the [README](../README.md) and the
   reads their XML.
 
 ## Cover history and restore
+
+- Cover repair restores a missing Kavita series cover: a forced Kavita
+  metadata refresh, then the first page of the series' first readable archive,
+  uploaded unlocked, with its own Metadata history entry.
+  `services/coverRepair.ts` (`repairSeriesCover`) takes `series:<id>` and runs
+  Protected Merge recovery first; it backs the manual "Use first page" action,
+  which overrides a protected cover. `services/coverRepairWithinLock.ts` holds
+  the lock-free steps for callers that already own the series
+  (`repairSeriesCoverWithinLock`) and `repairMissingCoverWithinLock`, the
+  automatic repair after unmatch, a finished download and a Protected Merge: it
+  skips protected covers and reports a failure instead of failing the
+  operation. Code reachable from `merge/` imports only the lock-free module;
+  `coverRepair.ts` imports the merge module. A merge checks its cover once per
+  Retry Family; one completed by late-index recovery queues that check behind
+  the caller's lock.
 
 - `services/metadataCovers.ts` and `coverObservations.ts` retain series/volume
   checkpoints and content-addressed raster BLOBs. Capture is opt-in: a
@@ -337,7 +364,11 @@ behaviour is documented in the [README](../README.md) and the
   censored and uncensored/decensored editions in separate groups, and
   contradictory labels never join either. Artist, language and page count must
   still match. Unknown annotations, chapter numbers, translator labels and
-  color editions remain significant.
+  color editions remain significant. It is also the one definition of an
+  **Edition Label** (`editionLabels()`, matched on the NFKC form but returned
+  as written) and builds the Edition-Labelled provider title written to Kavita
+  (`labelProviderTitle()`, from the current title's label or, without one, the
+  series' censorship tags).
 - `services/unifiedSuggestions.ts` merges provider autocomplete into
   deduplicated shared filters, with individual provider deadlines and
   partial-failure handling. Both search bars use `GallerySearchInput` for
