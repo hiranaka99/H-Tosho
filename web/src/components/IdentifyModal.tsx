@@ -829,9 +829,8 @@ export function IdentifyModal({
       });
     },
     onSuccess: () => {
-      // A queued job has not changed Kavita yet. Keep showing Kavita's cover;
-      // SidebarStatus refreshes the series list when the job settles.
-      void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
+      // A queued Task has not changed Kavita yet. Keep showing Kavita's cover;
+      // the Settle tracker refreshes the series once the Task settles.
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       toast({
         tone: "info",

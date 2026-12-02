@@ -633,6 +633,9 @@ export function Home() {
   const scanNow = useMutation({
     mutationFn: api.scanMatchable,
     onSuccess: () => {
+      // The card reads the scan Task's own status from its reply, and polls
+      // quickly only once it sees the Task queued. The Settle tracker
+      // refreshes the suggestions when the scan settles.
       void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
     },
@@ -778,6 +781,7 @@ export function Home() {
   const refreshNow = useMutation({
     mutationFn: api.refreshMatchedSeries,
     onSuccess: () => {
+      // As for the scan: the card shows the refresh Task's own status.
       void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
     },
