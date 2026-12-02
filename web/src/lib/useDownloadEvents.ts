@@ -9,6 +9,7 @@ import {
   mergeDownloadSnapshot,
 } from "./downloadEventBuffer";
 import { newerDownload } from "./downloadPoll";
+import { queryKeys } from "./queryKeys";
 
 /** Progress-only ticks (the server sends one per task at most every 200ms) are
  * folded into the cache at most this often. */
@@ -156,7 +157,9 @@ export function useDownloadEvents(
             syncKnown(nextTasks);
             if (active) notifyStateChange(nextTasks);
           }
-          void qc.invalidateQueries({ queryKey: ["downloads-completed"] });
+          void qc.invalidateQueries({
+            queryKey: queryKeys.downloadsCompleted(),
+          });
         }
       } catch {
         /* a frame that fails to apply is dropped like a malformed one */

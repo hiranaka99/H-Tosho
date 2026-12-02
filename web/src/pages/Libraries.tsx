@@ -43,6 +43,7 @@ import {
 } from "../components/ui";
 import { Switch } from "../components/switch";
 import { PageCountPill } from "../components/PageCountPill";
+import { queryKeys } from "../lib/queryKeys";
 const ConfirmDialog = React.lazy(() =>
   import("../components/dialog").then((m) => ({ default: m.ConfirmDialog }))
 );
@@ -53,6 +54,7 @@ import {
   sourceDisplayName,
 } from "../lib/utils";
 import { toast } from "../lib/toast";
+import { useTaskFresh } from "../lib/SettleTrackerContext";
 import { useStableCallback } from "../lib/useStableCallback";
 import {
   DEFAULT_REVIEW_THRESHOLD,
@@ -1007,7 +1009,6 @@ export function Libraries({ review = false }: { review?: boolean }) {
     libraryId: number;
   } | null>(null);
   const [dismissedJob, setDismissedJob] = React.useState<number | null>(null);
-  const [settledJobId, setSettledJobId] = React.useState<number | null>(null);
   const [flashDoneJob, setFlashDoneJob] = React.useState<number | null>(null);
   const [bulkUnmatchOpen, setBulkUnmatchOpen] = React.useState(false);
   // The confirm dialogs mount on first use and then stay, so they can animate out.
@@ -1023,7 +1024,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     ids: ReadonlySet<number>;
   } | null>(null);
   const linkedSeries = useQuery({
-    queryKey: ["series", linkedSeriesId],
+    queryKey: queryKeys.series(linkedSeriesId),
     queryFn:
       linkedSeriesId != null ? () => api.series(linkedSeriesId) : skipToken,
     enabled: linkedSeriesId !== null,
@@ -1085,14 +1086,14 @@ export function Libraries({ review = false }: { review?: boolean }) {
   });
   const needsConnection = connection.data?.configured === false;
   const libs = useQuery({
-    queryKey: ["libraries"],
+    queryKey: queryKeys.libraries(),
     queryFn: api.libraries,
     enabled: !needsConnection,
   });
   // The sidebar's LowConfidenceBadge already polls this key every minute; a
   // second interval here would only double the requests.
   const reviewCount = useQuery({
-    queryKey: ["low-confidence"],
+    queryKey: queryKeys.lowConfidence(),
     queryFn: api.lowConfidenceCount,
     enabled: !needsConnection,
   });
@@ -1120,13 +1121,13 @@ export function Libraries({ review = false }: { review?: boolean }) {
     [review, selected]
   );
   const { data: hasRelevantActiveJob = false } = useQuery({
-    queryKey: ["jobs"],
+    queryKey: queryKeys.jobs(),
     queryFn: api.jobs,
     select: selectHasRelevantActiveJob,
   });
 
   const series = useQuery({
-    queryKey: ["library-series", review ? "review" : selected],
+    queryKey: queryKeys.librarySeries(review ? "review" : selected),
     queryFn: review
       ? () => api.reviewSeries()
       : selected != null
@@ -1136,12 +1137,12 @@ export function Libraries({ review = false }: { review?: boolean }) {
     refetchInterval: hasRelevantActiveJob && !identify ? 15_000 : false,
   });
   const currentMeta = useQuery({
-    queryKey: ["series", identify?.id],
+    queryKey: queryKeys.series(identify?.id),
     queryFn: identify != null ? () => api.series(identify.id) : skipToken,
     enabled: identify !== null,
   });
   const override = useQuery({
-    queryKey: ["library-override", selected],
+    queryKey: queryKeys.libraryOverride(selected),
     queryFn: selected != null ? () => api.libraryOverride(selected) : skipToken,
     enabled: !review && selected !== null,
   });
@@ -1287,7 +1288,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           ),
         });
       }
-      void qc.invalidateQueries({ queryKey: ["jobs"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       const libraryName = libs.data?.find(
         (library) => library.id === variables.libraryId
       )?.name;
@@ -1329,7 +1330,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     [selected, shelf, lastQueuedJobId]
   );
   const shelfJobs = useQuery({
-    queryKey: ["jobs"],
+    queryKey: queryKeys.jobs(),
     queryFn: api.jobs,
     select: selectShelfJobs,
   }).data;
@@ -1353,32 +1354,15 @@ export function Libraries({ review = false }: { review?: boolean }) {
           progressTotal: 0,
         }
       : null);
-  const finishedJobId =
-    lastJob && lastJob.status !== "queued" && lastJob.status !== "running"
-      ? lastJob.id
-      : null;
-  // The shelf only polls while a job runs, so refresh once when it ends to capture the outcome.
-  React.useEffect(() => {
-    if (finishedJobId === null) return undefined;
-    let cancelled = false;
-    void qc
-      .invalidateQueries({
-        queryKey: ["library-series", review ? "review" : selected],
-      })
-      .then(() => {
-        if (!cancelled) setSettledJobId(finishedJobId);
-        return undefined;
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [finishedJobId, qc, review, selected]);
+  // The shelf only polls while a Task runs: the outcome is read once the
+  // Settle tracker has refetched the shelf after the Task settled.
+  const lastJobFresh = useTaskFresh(lastJob?.id);
   const outcome = React.useMemo(() => {
     const baseline = matchBaseline;
     if (
       !lastJob ||
       lastJob.status !== "completed" ||
-      settledJobId !== lastJob.id ||
+      !lastJobFresh ||
       baseline?.jobId !== lastJob.id
     )
       return null;
@@ -1400,7 +1384,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
       if (bucket !== "unmatched") changed.push(row.id);
     }
     return { ...tally, changed };
-  }, [lastJob, settledJobId, matchBaseline, rows, threshold]);
+  }, [lastJob, lastJobFresh, matchBaseline, rows, threshold]);
   // Books the finished match run changed flash once, for a moment.
   const flashJobId =
     outcome && outcome.changed.length > 0 && lastJob?.id !== flashDoneJob
@@ -1430,7 +1414,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     }) => api.saveLibraryOverride(targetLibraryId, { autoMatch }),
     onSuccess: (_result, variables) =>
       qc.invalidateQueries({
-        queryKey: ["library-override", variables.libraryId],
+        queryKey: queryKeys.libraryOverride(variables.libraryId),
       }),
     onError: (error) =>
       toast({
@@ -1443,9 +1427,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const unmatch = useMutation({
     mutationFn: (row: SeriesRow) => api.unmatch(row.id),
     onSuccess: (_res, row) => {
-      void qc.invalidateQueries({ queryKey: ["library-series"] });
-      void qc.invalidateQueries({ queryKey: ["libraries"] });
-      void qc.invalidateQueries({ queryKey: ["low-confidence"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
+      void qc.invalidateQueries({ queryKey: queryKeys.libraries() });
+      void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
       setUnmatchTarget(null);
       toast({ tone: "success", title: "Unmatched", description: row.name });
     },
@@ -1483,9 +1467,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
       return { ok, failed };
     },
     onSuccess: ({ ok, failed }) => {
-      void qc.invalidateQueries({ queryKey: ["library-series"] });
-      void qc.invalidateQueries({ queryKey: ["libraries"] });
-      void qc.invalidateQueries({ queryKey: ["low-confidence"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
+      void qc.invalidateQueries({ queryKey: queryKeys.libraries() });
+      void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
       setBulkUnmatchOpen(false);
       setChecked(new Set());
       toast(

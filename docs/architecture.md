@@ -483,6 +483,17 @@ behaviour is documented in the [README](../README.md) and the
 
 ## Frontend
 
+- `lib/settleTracker.ts` is the **Settle** tracker (see the
+  [glossary](../GLOSSARY.md)), mounted once at the app root by
+  `SettleTrackerProvider`. It runs the only Task list poll and receives every
+  download list from `DownloadsProvider`. It decides which data each settled
+  Task or download makes stale, keyed by Task type so that every type needs an
+  entry. Series Tasks refresh only the series their payload names. Callers
+  that queue a Task refresh only data that shows the Task itself; whatever the
+  Task writes is refreshed once it settles. `useTaskFresh(id)` reports when a
+  Task's stale data has been refetched, which Libraries uses to show a match
+  run's outcome. Keys of data a Settle can make stale are built only from
+  `lib/queryKeys.ts`.
 - `web/src/pages/downloader/` owns search transitions, selection,
   recommendation and watched-feed models, and focused presentation. Gallery
   components observe only their own download task through a query selector.

@@ -50,6 +50,7 @@ import { DownloadFailure } from "./DownloadSetup";
 import { DownloadStatusBadge, SourceBadge } from "./GalleryCard";
 import { SOURCE_LABELS } from "./state";
 import { useDownloaderTransitions } from "./motion";
+import { queryKeys } from "../../lib/queryKeys";
 
 const ComicInfoModal = React.lazy(() =>
   import("../../components/ComicInfoModal").then((module) => ({
@@ -762,7 +763,7 @@ export function ManagerTab() {
 
   // Every completed gallery (also powers Discover's Downloaded badges): its length is the true history size.
   const completedIndex = useQuery({
-    queryKey: ["downloads-completed"],
+    queryKey: queryKeys.downloadsCompleted(),
     queryFn: api.downloadsCompleted,
     staleTime: 30_000,
   });
@@ -771,7 +772,7 @@ export function ManagerTab() {
     liveCompleted.length
   );
   const older = useInfiniteQuery({
-    queryKey: ["downloads-history"],
+    queryKey: queryKeys.downloadsHistory(),
     queryFn: ({ pageParam }) => api.downloadHistory(pageParam, HISTORY_PAGE),
     initialPageParam: liveCompleted.length,
     getNextPageParam: (last, _pages, lastParam) =>
@@ -801,7 +802,7 @@ export function ManagerTab() {
     [shownCompleted]
   );
   const libraryQuery = useQuery({
-    queryKey: ["downloads-library", libraryIds.join(",")],
+    queryKey: queryKeys.downloadsLibrary(libraryIds.join(",")),
     queryFn: () => api.downloadLibrary(libraryIds),
     enabled: libraryIds.length > 0,
     placeholderData: keepPreviousData,
