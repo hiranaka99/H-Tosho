@@ -25,7 +25,8 @@ const {
 } = await import("../src/services/settings.js");
 const { queueDownloadedMatchDiscovery } =
   await import("../src/services/downloadDiscovery.js");
-const { coverRepairTiming } = await import("../src/services/coverRepair.js");
+const { coverRepairTiming } =
+  await import("../src/services/coverRepairWithinLock.js");
 const { runJob } = await import("../src/jobs/executor.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { getProvider } = await import("../src/providers/registry.js");

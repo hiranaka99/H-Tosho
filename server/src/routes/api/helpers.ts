@@ -60,9 +60,6 @@ export async function resolveJobContext(
   return context;
 }
 
-export function errMsg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 /**
  * Parse an integer route parameter. Returns null for non-integers so callers
  * can answer 400 — a NaN id would otherwise bind as NULL against NOT NULL

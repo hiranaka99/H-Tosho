@@ -26,12 +26,8 @@ import {
   type CachedSeriesCover,
 } from "../../services/seriesCoverCache.js";
 
-import {
-  connectedClient,
-  errMsg,
-  intParam,
-  kavitaCoverUrl,
-} from "./helpers.js";
+import { errMsg } from "../../lib/errors.js";
+import { connectedClient, intParam, kavitaCoverUrl } from "./helpers.js";
 export { invalidateSeriesCoverCache };
 export const api = new Hono();
 

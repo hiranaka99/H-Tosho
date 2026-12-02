@@ -15,7 +15,8 @@ import {
   type JobPayload,
 } from "../../jobs/queue.js";
 
-import { resolveJobContext, errMsg, intParam } from "./helpers.js";
+import { errMsg } from "../../lib/errors.js";
+import { resolveJobContext, intParam } from "./helpers.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 export const api = new Hono();
 api.post("/jobs", async (c) => {

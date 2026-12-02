@@ -3,7 +3,7 @@ import { getProvider } from "../../providers/registry.js";
 import { getCredentialMap } from "../../services/settings.js";
 import { parseProviderArtistUrl } from "../../contracts/artists.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
-import { errMsg } from "./helpers.js";
+import { errMsg } from "../../lib/errors.js";
 
 export const api = new Hono();
 const validPage = (value: string | undefined) => {

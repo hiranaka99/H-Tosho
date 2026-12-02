@@ -15,7 +15,7 @@ import type {
   UnmatchCoverRepair,
   UnmatchResult,
 } from "../contracts/unmatch.js";
-import { repairSeriesCoverWithinLock } from "./coverRepair.js";
+import { repairSeriesCoverWithinLock } from "./coverRepairWithinLock.js";
 
 /**
  * Remove a series' match and what its syncs applied, then repair the series

@@ -19,7 +19,8 @@ import { isOneOf } from "../../contracts/guards.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { getRecommendationSettings } from "../../services/settings.js";
 
-import { connectedClient, errMsg } from "./helpers.js";
+import { errMsg } from "../../lib/errors.js";
+import { connectedClient } from "./helpers.js";
 export const api = new Hono();
 api.onError((error, c) => {
   if (error instanceof RecommendationTargetError)

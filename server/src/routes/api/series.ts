@@ -36,10 +36,8 @@ import { jobQueue, type JobPayload } from "../../jobs/queue.js";
 import { autoMatch, fetchProviderMetadata } from "../../match/autoMatcher.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
 import { appliedSeriesCovers } from "../../services/appliedCover.js";
-import {
-  CoverRepairError,
-  repairSeriesCover,
-} from "../../services/coverRepair.js";
+import { repairSeriesCover } from "../../services/coverRepair.js";
+import { CoverRepairError } from "../../services/coverRepairWithinLock.js";
 import { mapLimit } from "../../lib/http.js";
 import {
   currentSeriesTags,
@@ -48,10 +46,10 @@ import {
 import { plainTitleChosen } from "../../services/titlePreferences.js";
 import type { SeriesMetadata } from "../../providers/types.js";
 
+import { errMsg } from "../../lib/errors.js";
 import {
   connectedClient,
   resolveJobContext,
-  errMsg,
   intParam,
   kavitaCoverUrl,
 } from "./helpers.js";

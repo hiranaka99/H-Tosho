@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { errMsg } from "./helpers.js";
+import { errMsg } from "../../lib/errors.js";
 import { protectedMerge, ProtectedMergeError } from "../../merge/index.js";
 
 export const api = new Hono();
