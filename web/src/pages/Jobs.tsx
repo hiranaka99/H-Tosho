@@ -1643,8 +1643,8 @@ export function Jobs() {
   const jobsQuery = useQuery({
     queryKey: queryKeys.jobs(),
     queryFn: api.jobs,
-    // Polled by the always-mounted SidebarStatus (jobsPollInterval); a second
-    // interval here would run its own timer and double the requests.
+    // Polled by the Settle tracker; a second interval here would run its own
+    // timer and double the requests.
   });
   const jobs = jobsQuery.data ?? EMPTY_JOBS;
   // Resolved once from the first load so tabs never jump while a task finishes.
