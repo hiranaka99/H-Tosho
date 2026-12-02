@@ -11,7 +11,8 @@ const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-better-edition-search-memory-")
 );
 process.env.HTOSHO_DATA_DIR = dataDir;
-const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
+const { closeDb, getDb, initDb, pruneDatabase, schema } =
+  await import("../src/db/index.js");
 const { runBetterEditionSearch, seriesScope } =
   await import("../src/services/betterEditionSearch.js");
 const { invalidateDuplicateLibrary } =
@@ -340,6 +341,32 @@ test("a query that failed leaves its copies unrecorded, so the next search sends
     !again.includes(hitomi("artist_one")),
     "the completed query is not"
   );
+});
+
+test("the daily maintenance forgets copies that no longer exist", async () => {
+  const one = { title: "Work One", artist: "Artist One" };
+  const file = archive("one.cbz", one);
+  archive("two.cbz", { title: "Work Two", artist: "Artist Two" });
+  await search();
+  sent();
+  /** Delete the copy and let a search notice it is gone. */
+  const deleteCopy = async () => {
+    fs.rmSync(file);
+    invalidateDuplicateLibrary();
+    await search();
+  };
+
+  // Without maintenance in between, the copy put back unchanged is still remembered.
+  await deleteCopy();
+  archive("one.cbz", one);
+  await search();
+  assert.deepEqual(sent().nhentai, []);
+
+  await deleteCopy();
+  pruneDatabase();
+  archive("one.cbz", one);
+  await search();
+  assert.deepEqual(sent().nhentai, [nhentai("Artist One")]);
 });
 
 test("a cancelled search continues where it stopped, even between two artists of one copy", async () => {
