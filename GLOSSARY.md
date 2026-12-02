@@ -23,6 +23,18 @@ _Avoid_: Merge protection, series merge job, merge group
 The part of a series title that states its censorship edition, such as "(decensored)", "[Uncensored]" or "[Censored]". It describes which release the user owns, not the work, so it stays in the title when a **Metadata Provider** title replaces the rest, and is added when the series' **Doujin Provider** tags say the release is uncensored.
 _Avoid_: Title suffix, release tag, censorship tag (tags are a separate field)
 
+**Owned Copy**:
+One gallery the user already has: a single archive in the library or output folders, or a gallery downloaded through H-Tosho. A Kavita series merged from several galleries holds several Owned Copies.
+_Avoid_: Owned gallery, owned series, library entry
+
+**Better Edition**:
+A gallery on a **Doujin Provider** that is marked uncensored or decensored and is the same work, by the same artist, in the same language, as an **Owned Copy** that is censored or not marked either way. It is judged from titles, tags and page counts, never from the images, and it never replaces the Owned Copy on its own.
+_Avoid_: Uncensored version, upgrade, duplicate (a Better Edition is not a duplicate)
+
+**Better Edition Search**:
+A search H-Tosho runs on the **Doujin Providers**, starting from the **Owned Copies** in a chosen series or library, to list their **Better Editions**. It only lists what it finds; the user decides what to download. It runs as a **Task**.
+_Avoid_: Uncensored search, edition sweep, upgrade scan
+
 **Field Policy**:
 The set of metadata fields a user has locked on a Kavita series so automatic syncs, restores, and **Protected Merges** cannot overwrite them without explicit approval.
 _Avoid_: Protection settings, field locks
