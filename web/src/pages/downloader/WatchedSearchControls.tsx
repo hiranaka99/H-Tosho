@@ -56,6 +56,7 @@ import { SOURCE_LABELS } from "./state";
 import { WatchableSourceOptions } from "./WatchableSourceOptions";
 import { WATCHABLE_DOUJIN_SOURCES } from "../../../../server/src/contracts/doujinProviders/index";
 import { isDoujinSource } from "../../../../server/src/contracts/doujin";
+import { queryKeys } from "../../lib/queryKeys";
 
 export {
   FollowingCheckStatus,
@@ -219,7 +220,7 @@ export function WatchedTab({
 }) {
   const qc = useQueryClient();
   const watchesQuery = useQuery({
-    queryKey: ["watched-searches"],
+    queryKey: queryKeys.watchedSearches(),
     queryFn: api.watchedSearches,
     staleTime: 30_000,
     refetchInterval: 30_000,
@@ -287,7 +288,7 @@ export function WatchedTab({
     });
   };
   const onWatchAdded = React.useCallback(() => {
-    void qc.invalidateQueries({ queryKey: ["watched-searches"] });
+    void qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() });
   }, [qc]);
 
   async function remove(target: WatchedSearch): Promise<boolean> {
@@ -295,8 +296,8 @@ export function WatchedTab({
     try {
       await api.removeWatchedSearch(target.id, target.revision);
       await Promise.all([
-        qc.invalidateQueries({ queryKey: ["watched-searches"] }),
-        qc.invalidateQueries({ queryKey: ["watched-gallery-feed"] }),
+        qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() }),
+        qc.invalidateQueries({ queryKey: queryKeys.watchedGalleryFeed() }),
       ]);
       toast({
         tone: "info",
@@ -373,12 +374,12 @@ export function WatchedTab({
         expectedRevision: watch.revision,
         folderId,
       });
-      qc.setQueryData<WatchedSearch[]>(["watched-searches"], (current) =>
+      qc.setQueryData<WatchedSearch[]>(queryKeys.watchedSearches(), (current) =>
         current?.map((item) => (item.id === saved.id ? saved : item))
       );
       await Promise.all([
-        qc.invalidateQueries({ queryKey: ["watched-searches"] }),
-        qc.invalidateQueries({ queryKey: ["watched-gallery-feed"] }),
+        qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() }),
+        qc.invalidateQueries({ queryKey: queryKeys.watchedGalleryFeed() }),
       ]);
       toast({
         tone: "success",
@@ -417,7 +418,7 @@ export function WatchedTab({
     try {
       await api.saveWatchedSearchInterval(minutes);
       void qc.invalidateQueries({ queryKey: ["settings"] });
-      void qc.invalidateQueries({ queryKey: ["watched-searches"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() });
       toast({
         tone: "success",
         title: "Default check interval updated",

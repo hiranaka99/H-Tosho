@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type DoujinSearchResult } from "../../lib/api";
 import { toast } from "../../lib/toast";
 import type { DownloaderTab } from "./state";
+import { queryKeys } from "../../lib/queryKeys";
 export function useWatchedFeed(
   tab: DownloaderTab,
   onReviewed: (keys: Set<string>) => void
@@ -38,14 +39,13 @@ export function useWatchedFeed(
     error: feedError,
     refetch: retryFeed,
   } = useQuery({
-    queryKey: [
-      "watched-gallery-feed",
+    queryKey: queryKeys.watchedGalleryFeed(
       feedView,
       feedSource,
       feedWatch,
       feedFolder,
-      feedPage,
-    ],
+      feedPage
+    ),
     queryFn: () =>
       api.watchedGalleryFeed({
         view: feedView,
@@ -160,7 +160,9 @@ export function useWatchedFeed(
         );
         const handled = new Set(keys);
         onReviewed(handled);
-        await qc.invalidateQueries({ queryKey: ["watched-gallery-feed"] });
+        await qc.invalidateQueries({
+          queryKey: queryKeys.watchedGalleryFeed(),
+        });
         // Dismiss is one keystroke away from a mistake; every dismissal can be taken back.
         if (reviewed)
           toast({

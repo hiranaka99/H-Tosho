@@ -29,6 +29,7 @@ import { formatBytes, formatSpeed } from "../lib/format";
 import { jobLabel } from "../lib/utils";
 import { needsAttention } from "../../../server/src/contracts/jobAttention";
 import { ProgressBar } from "./ui";
+import { queryKeys } from "../lib/queryKeys";
 
 const JobRow = React.memo(function JobRow({ job }: { job: Job }) {
   const qc = useQueryClient();
@@ -53,7 +54,9 @@ const JobRow = React.memo(function JobRow({ job }: { job: Job }) {
             onClick={() =>
               void api
                 .cancelJob(job.id)
-                .then(() => qc.invalidateQueries({ queryKey: ["jobs"] }))
+                .then(() =>
+                  qc.invalidateQueries({ queryKey: queryKeys.jobs() })
+                )
                 .catch((error) =>
                   toast({
                     tone: "danger",
@@ -242,7 +245,7 @@ export function SidebarStatus({ live = true }: { live?: boolean }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { data: jobs = [] } = useQuery({
-    queryKey: ["jobs"],
+    queryKey: queryKeys.jobs(),
     queryFn: api.jobs,
     // The app-wide ['jobs'] poller (always mounted). Other observers of this key
     // must not set their own interval: each observer runs its own timer.

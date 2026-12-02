@@ -20,6 +20,7 @@ import {
   DownloadTasksContext as TasksCtx,
   GalleryStatusContext as GalleryStatusCtx,
 } from "./appContexts";
+import { queryKeys } from "./queryKeys";
 
 export interface StartDownloadInput {
   source: DoujinSource;
@@ -247,12 +248,12 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
         if (!currentIds.has(id)) prevStatuses.current.delete(id);
       }
       if (completed) {
-        void qc.invalidateQueries({ queryKey: ["downloads-completed"] });
-        void qc.invalidateQueries({ queryKey: ["home-activity"] });
-        void qc.invalidateQueries({ queryKey: ["home-matches"] });
-        void qc.invalidateQueries({ queryKey: ["jobs"] });
-        void qc.invalidateQueries({ queryKey: ["downloads-library"] });
-        void qc.invalidateQueries({ queryKey: ["downloads-history"] });
+        void qc.invalidateQueries({ queryKey: queryKeys.downloadsCompleted() });
+        void qc.invalidateQueries({ queryKey: queryKeys.homeActivity() });
+        void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
+        void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
+        void qc.invalidateQueries({ queryKey: queryKeys.downloadsLibrary() });
+        void qc.invalidateQueries({ queryKey: queryKeys.downloadsHistory() });
       }
     },
     [statusStore, qc]
@@ -269,7 +270,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
       : qc.invalidateQueries({ queryKey: ["downloads"] })
   );
   const invalidateCompleted = React.useCallback(
-    () => qc.invalidateQueries({ queryKey: ["downloads-completed"] }),
+    () => qc.invalidateQueries({ queryKey: queryKeys.downloadsCompleted() }),
     [qc]
   );
 
@@ -315,7 +316,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
     onError: mutationError("Could not retry failed downloads"),
   });
   const invalidateHistory = React.useCallback(
-    () => qc.invalidateQueries({ queryKey: ["downloads-history"] }),
+    () => qc.invalidateQueries({ queryKey: queryKeys.downloadsHistory() }),
     [qc]
   );
   const remove = useMutation({

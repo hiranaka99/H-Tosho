@@ -7,6 +7,7 @@ import type {
 } from "@tanstack/react-query";
 import type { Job, JobLog } from "./api";
 import { toast } from "./toast";
+import { queryKeys } from "./queryKeys";
 
 /**
  * Poll cadence for ['jobs']: fast while anything is queued/running, slow when idle.
@@ -46,14 +47,14 @@ export function patchJobCaches(
       Reflect.set(before, field, Reflect.get(job, field));
     previous.set(job.id, before);
   };
-  qc.getQueryData<Job[]>(["jobs"])?.forEach(remember);
+  qc.getQueryData<Job[]>(queryKeys.jobs())?.forEach(remember);
   for (const id of ids) {
-    const details = qc.getQueryData<JobDetails>(["job", id]);
+    const details = qc.getQueryData<JobDetails>(queryKeys.job(id));
     if (details) remember(details.job);
   }
 
   const apply = (changes: (id: number) => Partial<Job> | undefined) => {
-    qc.setQueryData<Job[]>(["jobs"], (jobs) =>
+    qc.setQueryData<Job[]>(queryKeys.jobs(), (jobs) =>
       jobs?.map((job) => {
         const change = changes(job.id);
         return change ? { ...job, ...change } : job;
@@ -62,7 +63,7 @@ export function patchJobCaches(
     for (const id of ids) {
       const change = changes(id);
       if (!change) continue;
-      qc.setQueryData<JobDetails>(["job", id], (details) =>
+      qc.setQueryData<JobDetails>(queryKeys.job(id), (details) =>
         details ? { ...details, job: { ...details.job, ...change } } : details
       );
     }
@@ -105,10 +106,13 @@ export function optimisticJobMutation<TResult, TVariables>(
     mutationFn,
     onMutate: async (variables) => {
       await Promise.all([
-        qc.cancelQueries({ queryKey: ["jobs"] }),
-        qc.cancelQueries({ queryKey: ["job"] }),
+        qc.cancelQueries({ queryKey: queryKeys.jobs() }),
+        qc.cancelQueries({ queryKey: queryKeys.job() }),
       ]);
-      const ids = targets(variables, qc.getQueryData<Job[]>(["jobs"]) ?? []);
+      const ids = targets(
+        variables,
+        qc.getQueryData<Job[]>(queryKeys.jobs()) ?? []
+      );
       return { rollback: patchJobCaches(qc, ids, patch()) };
     },
     onSuccess: (result, variables) => onSuccess?.(result, variables),
@@ -118,8 +122,8 @@ export function optimisticJobMutation<TResult, TVariables>(
     },
     onSettled: () =>
       Promise.all([
-        qc.invalidateQueries({ queryKey: ["jobs"] }),
-        qc.invalidateQueries({ queryKey: ["job"] }),
+        qc.invalidateQueries({ queryKey: queryKeys.jobs() }),
+        qc.invalidateQueries({ queryKey: queryKeys.job() }),
       ]),
   };
 }
@@ -163,21 +167,21 @@ export function settledJobQueryKeys(
   if (settledTypes.size === 0) return [];
   const keys: QueryKey[] = [];
   if (settledTypes.has("check-watched-searches"))
-    keys.push(["watched-gallery-feed"], ["watched-searches"]);
+    keys.push(queryKeys.watchedGalleryFeed(), queryKeys.watchedSearches());
   const onlyWatched =
     settledTypes.size === 1 && settledTypes.has("check-watched-searches");
   // Applies and scans change Kavita metadata and the stored match, which the
   // provider-update card and every open series detail are computed from.
   if (!onlyWatched)
     keys.push(
-      ["library-series"],
-      ["libraries"],
-      ["low-confidence"],
-      ["home-matches"],
-      ["home-updates"],
-      ["home-activity"],
-      ["series"],
-      ["downloads-library"]
+      queryKeys.librarySeries(),
+      queryKeys.libraries(),
+      queryKeys.lowConfidence(),
+      queryKeys.homeMatches(),
+      queryKeys.homeUpdates(),
+      queryKeys.homeActivity(),
+      queryKeys.series(),
+      queryKeys.downloadsLibrary()
     );
   return keys;
 }

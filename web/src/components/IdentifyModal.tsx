@@ -51,6 +51,7 @@ import {
   ConfirmDialog,
 } from "./dialog";
 import { shouldEnableIdentify } from "../lib/identifyGating";
+import { queryKeys } from "../lib/queryKeys";
 
 const ArtistWorksBrowser = React.lazy(() =>
   import("./ArtistWorksBrowser").then((m) => ({
@@ -631,7 +632,7 @@ export function IdentifyModal({
   });
   // Shares the sidebar badge's query, so the review threshold costs no extra request.
   const threshold = useQuery({
-    queryKey: ["low-confidence"],
+    queryKey: queryKeys.lowConfidence(),
     queryFn: api.lowConfidenceCount,
     staleTime: 60_000,
   }).data?.threshold;
@@ -757,7 +758,7 @@ export function IdentifyModal({
       // Reuses the cached (or in-flight) series detail the caller already loads.
       const detail = await qc
         .ensureQueryData({
-          queryKey: ["series", seriesId],
+          queryKey: queryKeys.series(seriesId),
           queryFn: () => api.series(seriesId),
         })
         .catch(() => null);
@@ -777,14 +778,14 @@ export function IdentifyModal({
         return;
       const score = storedCandidate.score;
       qc.setQueryData<Awaited<ReturnType<typeof api.series>>>(
-        ["series", seriesId],
+        queryKeys.series(seriesId),
         (prev) =>
           prev?.match
             ? { ...prev, match: { ...prev.match, matchScore: score } }
             : prev
       );
       qc.setQueriesData<SeriesRow[]>(
-        { queryKey: ["library-series"] },
+        { queryKey: queryKeys.librarySeries() },
         (rows) =>
           rows?.some((row) => row.id === seriesId && row.matchScore !== score)
             ? rows.map((row) =>
@@ -793,8 +794,10 @@ export function IdentifyModal({
             : rows
       );
       // Membership of the review queue and its count depend on the score.
-      void qc.invalidateQueries({ queryKey: ["low-confidence"] });
-      void qc.invalidateQueries({ queryKey: ["library-series", "review"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
+      void qc.invalidateQueries({
+        queryKey: queryKeys.librarySeries("review"),
+      });
     })();
     return () => {
       cancelled = true;
@@ -828,8 +831,8 @@ export function IdentifyModal({
     onSuccess: () => {
       // A queued job has not changed Kavita yet. Keep showing Kavita's cover;
       // SidebarStatus refreshes the series list when the job settles.
-      void qc.invalidateQueries({ queryKey: ["series", seriesId] });
-      void qc.invalidateQueries({ queryKey: ["jobs"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       toast({
         tone: "info",
         title: "Sync queued",
@@ -864,11 +867,11 @@ export function IdentifyModal({
   const unmatch = useMutation({
     mutationFn: () => api.unmatch(seriesId),
     onSuccess: (res) => {
-      void qc.invalidateQueries({ queryKey: ["series", seriesId] });
+      void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
       void qc.invalidateQueries({ queryKey: ["applied-cover", seriesId] });
-      void qc.invalidateQueries({ queryKey: ["library-series"] });
-      void qc.invalidateQueries({ queryKey: ["libraries"] });
-      void qc.invalidateQueries({ queryKey: ["low-confidence"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
+      void qc.invalidateQueries({ queryKey: queryKeys.libraries() });
+      void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
       setConfirmUnmatch(false);
       toast({
         tone: "success",

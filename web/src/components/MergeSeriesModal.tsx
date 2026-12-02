@@ -17,6 +17,7 @@ import {
 import { toast } from "../lib/toast";
 import { folderNameFrom, mergeSeriesNameError } from "../lib/mergeNames";
 import { useMergeProtectionReview } from "./MergeProtectionReview";
+import { queryKeys } from "../lib/queryKeys";
 
 interface MergeSeriesModalProps {
   /** The selected Kavita series (two or more) whose files will be merged. */
@@ -152,7 +153,7 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
       });
     },
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["jobs"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       toast({
         tone: "success",
         title: "Merge queued",
