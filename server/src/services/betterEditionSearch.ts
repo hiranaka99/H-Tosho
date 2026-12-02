@@ -12,7 +12,10 @@
 import path from "node:path";
 import { and, desc, eq } from "drizzle-orm";
 import {
+  BETTER_EDITION_FAILURES_TO_STOP,
   BETTER_EDITION_RESULT_LIMIT,
+  describeLaneStop,
+  type BetterEditionSearchLaneStop,
   type BetterEditionSearchProviderSummary,
   type BetterEditionSearchSummary,
 } from "../contracts/betterEditionSearch.js";
@@ -303,11 +306,26 @@ interface Run {
   checkCancelled: () => void;
   signal?: AbortSignal;
   newFinds: number;
-  /** Set when a lane failed: the other lanes stop before their next query. */
+  /** Set when a lane threw, which fails the search: the other lanes stop before their next query. */
   stopped: boolean;
 }
 
-/** One Doujin Provider's lane: its queries, one after another. */
+/**
+ * Why a lane stops after a failed query, in plain words for the summary, or
+ * null when it goes on to its next artist.
+ */
+function stopReasonAfter(failedInARow: number): string | null {
+  return failedInARow >= BETTER_EDITION_FAILURES_TO_STOP
+    ? `${BETTER_EDITION_FAILURES_TO_STOP} queries in a row failed`
+    : null;
+}
+
+/**
+ * One Doujin Provider's lane: its queries, one after another. A failed query
+ * is a warning and the lane goes on; a lane that stops early says so in its
+ * summary and leaves the other lanes running. The lane throws only for
+ * cancellation and for faults that are not the Doujin Provider's.
+ */
 async function runLane(
   source: DoujinSource,
   queries: readonly ArtistQuery[],
@@ -316,18 +334,39 @@ async function runLane(
   const provider = doujinProviders[source];
   const searched = new Set<string>();
   const limitReached = new Map<string, string>();
+  let failed = 0;
+  let failedInARow = 0;
+  let stopReason: string | null = null;
   for (const planned of queries) {
     if (run.stopped) break;
     run.checkCancelled();
     if (!provider.searchPage)
       throw new Error(`${provider.name} has no paged search`);
-    const page = await provider.searchPage(
-      planned.query,
-      0,
-      BETTER_EDITION_RESULT_LIMIT,
-      undefined,
-      { signal: run.signal }
-    );
+    let page: { items: DoujinSearchResult[]; total: number };
+    try {
+      page = await provider.searchPage(
+        planned.query,
+        0,
+        BETTER_EDITION_RESULT_LIMIT,
+        undefined,
+        { signal: run.signal }
+      );
+    } catch (error) {
+      // A query interrupted by cancellation fails in the adapter's own way.
+      run.checkCancelled();
+      if (run.signal?.aborted) throw error;
+      // A failed query is this Doujin Provider's trouble, not the search's:
+      // nothing is stored or remembered for it, and the lane goes on.
+      failed++;
+      run.log(
+        "warn",
+        `${provider.name}: the search for ${planned.artist} (${planned.language}) failed: ${error instanceof Error ? error.message : String(error)}`
+      );
+      stopReason = stopReasonAfter(++failedInARow);
+      if (stopReason) break;
+      continue;
+    }
+    failedInARow = 0;
     const added = await recordFinds(
       page.items.slice(0, BETTER_EDITION_RESULT_LIMIT),
       run.inScope,
@@ -349,10 +388,24 @@ async function runLane(
     "info",
     `${provider.name}: ${countOf(searched.size, "artist", "artists")} searched`
   );
+  const stopped: BetterEditionSearchLaneStop | null =
+    stopReason === null
+      ? null
+      : {
+          reason: stopReason,
+          artistsLeft: new Set(
+            queries
+              .map((planned) => artistKey(planned.artist))
+              .filter((artist) => !searched.has(artist))
+          ).size,
+        };
+  if (stopped) run.log("warn", describeLaneStop(source, stopped));
   return {
     source,
     artistsSearched: searched.size,
     limitReached: [...limitReached.values()],
+    ...(failed ? { failed } : {}),
+    ...(stopped ? { stopped } : {}),
   };
 }
 
