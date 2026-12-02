@@ -54,6 +54,7 @@ import {
   sourceDisplayName,
 } from "../lib/utils";
 import { toast } from "../lib/toast";
+import { useTaskFresh } from "../lib/SettleTrackerContext";
 import { useStableCallback } from "../lib/useStableCallback";
 import {
   DEFAULT_REVIEW_THRESHOLD,
@@ -1008,7 +1009,6 @@ export function Libraries({ review = false }: { review?: boolean }) {
     libraryId: number;
   } | null>(null);
   const [dismissedJob, setDismissedJob] = React.useState<number | null>(null);
-  const [settledJobId, setSettledJobId] = React.useState<number | null>(null);
   const [flashDoneJob, setFlashDoneJob] = React.useState<number | null>(null);
   const [bulkUnmatchOpen, setBulkUnmatchOpen] = React.useState(false);
   // The confirm dialogs mount on first use and then stay, so they can animate out.
@@ -1354,32 +1354,15 @@ export function Libraries({ review = false }: { review?: boolean }) {
           progressTotal: 0,
         }
       : null);
-  const finishedJobId =
-    lastJob && lastJob.status !== "queued" && lastJob.status !== "running"
-      ? lastJob.id
-      : null;
-  // The shelf only polls while a job runs, so refresh once when it ends to capture the outcome.
-  React.useEffect(() => {
-    if (finishedJobId === null) return undefined;
-    let cancelled = false;
-    void qc
-      .invalidateQueries({
-        queryKey: queryKeys.librarySeries(review ? "review" : selected),
-      })
-      .then(() => {
-        if (!cancelled) setSettledJobId(finishedJobId);
-        return undefined;
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [finishedJobId, qc, review, selected]);
+  // The shelf only polls while a Task runs: the outcome is read once the
+  // Settle tracker has refetched the shelf after the Task settled.
+  const lastJobFresh = useTaskFresh(lastJob?.id);
   const outcome = React.useMemo(() => {
     const baseline = matchBaseline;
     if (
       !lastJob ||
       lastJob.status !== "completed" ||
-      settledJobId !== lastJob.id ||
+      !lastJobFresh ||
       baseline?.jobId !== lastJob.id
     )
       return null;
@@ -1401,7 +1384,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
       if (bucket !== "unmatched") changed.push(row.id);
     }
     return { ...tally, changed };
-  }, [lastJob, settledJobId, matchBaseline, rows, threshold]);
+  }, [lastJob, lastJobFresh, matchBaseline, rows, threshold]);
   // Books the finished match run changed flash once, for a moment.
   const flashJobId =
     outcome && outcome.changed.length > 0 && lastJob?.id !== flashDoneJob
