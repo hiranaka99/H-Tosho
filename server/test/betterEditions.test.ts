@@ -357,3 +357,49 @@ test("Following records better-edition finds for Home and the feed", async () =>
   ]);
   assert.equal(direct.get("nhentai:50")?.title, "The Lantern Keeper [English]");
 });
+
+const decensoredLantern = {
+  source: "nhentai",
+  galleryId: "60",
+  title: "The Lantern Keeper [English] [Decensored]",
+  artists: ["Sample Artist"],
+  language: "English",
+  pageCount: 2,
+};
+
+test("a Better Edition of two Owned Copies reports both, each with its archive location", async () => {
+  const unmarked = archive("Lantern.cbz", "The Lantern Keeper [English]");
+  const censored = archive(
+    "Lantern (censored).cbz",
+    "The Lantern Keeper [English] [Censored]"
+  );
+  const better = await findBetterEditions([decensoredLantern]);
+  assert.deepEqual(
+    better
+      .get("nhentai:60")
+      ?.ownedCopies.map(({ title, path: location }) => ({ title, location }))
+      .toSorted((a, b) => a.title.localeCompare(b.title)),
+    [
+      { title: "The Lantern Keeper [English]", location: unmarked },
+      { title: "The Lantern Keeper [English] [Censored]", location: censored },
+    ]
+  );
+});
+
+test("a gallery matching one earlier edition and one copy of its own edition is not a Better Edition", async () => {
+  archive("Lantern.cbz", "The Lantern Keeper [English]");
+  archive(
+    "Lantern (uncensored).cbz",
+    "The Lantern Keeper [English]",
+    "uncensored"
+  );
+  const better = await findBetterEditions([decensoredLantern]);
+  assert.equal(better.get("nhentai:60"), undefined);
+  const { reports } = await lookupLibraryMatches([decensoredLantern]);
+  assert.equal(reports[0].matches.length, 2, "Both copies still match");
+  assert.equal(
+    reports[0].matches.filter((match) => match.betterEdition).length,
+    1,
+    "Only the unmarked copy is an earlier edition"
+  );
+});

@@ -1110,12 +1110,22 @@ export async function prepareDuplicateCheck(
   return identities;
 }
 
-/** The owned copy each gallery improves on, when every library match is an earlier edition. */
-export interface BetterEditionOf {
+/** An Owned Copy a gallery improves on; `path` is its archive, when it has one. */
+export interface OwnedCopyRef {
   title: string;
   path?: string;
   source: string;
   galleryId: string;
+}
+
+/**
+ * What a Better Edition improves on, reported only when every library match is
+ * an earlier edition. The fields of the first Owned Copy are repeated at the
+ * top level.
+ */
+export interface BetterEditionOf extends OwnedCopyRef {
+  /** Every Owned Copy the gallery improves on, in the order matches are reported. Never empty. */
+  ownedCopies: OwnedCopyRef[];
 }
 
 /** Better-edition verdicts for galleries already described by search metadata (no provider fetches). */
@@ -1131,12 +1141,15 @@ export async function findBetterEditions(
       !report.matches.every((match) => match.betterEdition)
     )
       continue;
-    const owned = report.matches[0];
-    out.set(`${report.source}:${report.galleryId}`, {
+    const ownedCopies = report.matches.map((owned): OwnedCopyRef => ({
       title: owned.title,
       source: owned.source,
       galleryId: owned.galleryId,
       ...(owned.path ? { path: owned.path } : {}),
+    }));
+    out.set(`${report.source}:${report.galleryId}`, {
+      ...ownedCopies[0],
+      ownedCopies,
     });
   }
   return out;
