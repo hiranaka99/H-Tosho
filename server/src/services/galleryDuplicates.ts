@@ -1110,12 +1110,22 @@ export async function prepareDuplicateCheck(
   return identities;
 }
 
-/** The owned copy each gallery improves on, when every library match is an earlier edition. */
-export interface BetterEditionOf {
+/** An Owned Copy a gallery improves on; `path` is its archive, when it has one. */
+export interface OwnedCopyRef {
   title: string;
   path?: string;
   source: string;
   galleryId: string;
+}
+
+/**
+ * What a Better Edition improves on, reported only when every library match is
+ * an earlier edition. The fields of the first Owned Copy are repeated at the
+ * top level.
+ */
+export interface BetterEditionOf extends OwnedCopyRef {
+  /** Every Owned Copy the gallery improves on, in the order matches are reported. Never empty. */
+  ownedCopies: OwnedCopyRef[];
 }
 
 /** Better-edition verdicts for galleries already described by search metadata (no provider fetches). */
@@ -1131,15 +1141,42 @@ export async function findBetterEditions(
       !report.matches.every((match) => match.betterEdition)
     )
       continue;
-    const owned = report.matches[0];
+    const ownedCopies = ownedCopiesOf(report.matches);
     out.set(`${report.source}:${report.galleryId}`, {
+      ...ownedCopies[0],
+      ownedCopies,
+    });
+  }
+  return out;
+}
+
+/**
+ * A report's matches as Owned Copies. A gallery downloaded through H-Tosho
+ * matches twice, as its archive and as its gallery record; when both matched,
+ * the record is dropped so the copy is reported once, as the archive. Archives
+ * are reported before gallery records, so the first match is always kept.
+ */
+function ownedCopiesOf(matches: DuplicateMatch[]): OwnedCopyRef[] {
+  const archives = new Set(
+    matches.flatMap((match) =>
+      match.source === "library" ? [match.galleryId] : []
+    )
+  );
+  const archivesBySourceKey = getStoredIndex().bySourceKey;
+  const isMatchedArchive = (match: DuplicateMatch): boolean => {
+    if (match.path && archives.has(path.resolve(match.path))) return true;
+    for (const archive of archivesBySourceKey.get(identityKey(match)) ?? [])
+      if (archive.path && archives.has(archive.path)) return true;
+    return false;
+  };
+  return matches
+    .filter((match) => match.source === "library" || !isMatchedArchive(match))
+    .map((owned) => ({
       title: owned.title,
       source: owned.source,
       galleryId: owned.galleryId,
       ...(owned.path ? { path: owned.path } : {}),
-    });
-  }
-  return out;
+    }));
 }
 
 /** Search results already contain enough metadata; never fetch provider pages for a card badge. */
