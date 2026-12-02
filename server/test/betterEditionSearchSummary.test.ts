@@ -31,6 +31,42 @@ test("a Better Edition Search summary says what each Doujin Provider covered, wh
   ]);
 });
 
+test("artists skipped as recently searched are stated beside the artists searched, and are not a warning", () => {
+  const skipping = {
+    providers: [
+      {
+        source: "hitomi",
+        artistsSearched: 1,
+        artistsRecentlySearched: 40,
+        limitReached: [],
+      },
+      {
+        source: "nhentai",
+        artistsSearched: 0,
+        artistsRecentlySearched: 41,
+        limitReached: [],
+      },
+    ],
+    newFinds: 0,
+    missingMetadata: 0,
+  };
+  const read = readBetterEditionSearchSummary(skipping);
+  assert.ok(read);
+  assert.deepEqual(describeBetterEditionSearch(read), [
+    "Hitomi.la: 1 artist searched, 40 skipped as recently searched",
+    "nHentai: 0 artists searched, 41 skipped as recently searched",
+    "No new finds",
+  ]);
+  assert.equal(hasWarnings(skipping), false);
+  assert.equal(
+    readBetterEditionSearchSummary({
+      ...skipping,
+      providers: [{ ...skipping.providers[0], artistsRecentlySearched: "40" }],
+    }),
+    null
+  );
+});
+
 test("a search that found nothing and left nothing out says so briefly", () => {
   const read = readBetterEditionSearchSummary({
     providers: [{ source: "hitomi", artistsSearched: 0, limitReached: [] }],

@@ -22,6 +22,7 @@ const {
   listBetterEditionFinds,
   pruneBetterEditionFinds,
   runBetterEditionSearch,
+  seriesScope,
 } = await import("../src/services/betterEditionSearch.js");
 const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
@@ -90,7 +91,7 @@ function gallery(
 
 /** Run a Better Edition Search for the series, as its Task would. */
 const search = () =>
-  runBetterEditionSearch({ scope: { seriesId: SERIES_ID }, log: () => {} });
+  runBetterEditionSearch({ scope: seriesScope(SERIES_ID), log: () => {} });
 
 const list = (query = "") => api.request(`/doujin/better-editions${query}`);
 

@@ -82,11 +82,19 @@ export const isBetterEditionFindPage: Guard<BetterEditionFindPage> = objectOf({
 /** How many results one query reads at most; an artist with more is named in the summary. */
 export const BETTER_EDITION_RESULT_LIMIT = 100;
 
+/** How long a completed query spares an Owned Copy from being searched for again on that Doujin Provider. */
+export const BETTER_EDITION_MEMORY_DAYS = 30;
+
 /** What one Doujin Provider's lane covered. */
 export interface BetterEditionSearchProviderSummary {
   source: DoujinSource;
   /** Artists with at least one completed query on this Doujin Provider. */
   artistsSearched: number;
+  /**
+   * Artists skipped because every Owned Copy of theirs was searched on this
+   * Doujin Provider in the last 30 days. Left out when there are none.
+   */
+  artistsRecentlySearched?: number;
   /** Artists whose results were cut at the result limit, as the Owned Copies name them. */
   limitReached: string[];
 }
@@ -105,6 +113,7 @@ const isSummary: Guard<BetterEditionSearchSummary> = objectOf({
     objectOf({
       source: isDoujinSource,
       artistsSearched: isNonNegativeInteger,
+      artistsRecentlySearched: optional(isNonNegativeInteger),
       limitReached: isStringArray,
     })
   ),
@@ -132,8 +141,8 @@ export function describeBetterEditionSearch(
   summary: BetterEditionSearchSummary
 ): string[] {
   const lines = summary.providers.map(
-    ({ source, artistsSearched }) =>
-      `${name(source)}: ${artistsSearched} ${artistsSearched === 1 ? "artist" : "artists"} searched`
+    ({ source, artistsSearched, artistsRecentlySearched }) =>
+      `${name(source)}: ${artistsSearched} ${artistsSearched === 1 ? "artist" : "artists"} searched${artistsRecentlySearched ? `, ${artistsRecentlySearched} skipped as recently searched` : ""}`
   );
   lines.push(newFindsLabel(summary.newFinds));
   if (summary.missingMetadata > 0)
