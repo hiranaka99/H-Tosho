@@ -317,7 +317,10 @@ const { runJob } = await import("../../server/src/jobs/executor.js");
 jobQueue.registerHandler((job, log, signal) => {
   if (
     job.type === "find-better-editions" &&
-    betterEditionSeries.has(Number(job.payload.seriesId))
+    (betterEditionSeries.has(Number(job.payload.seriesId)) ||
+      // A search over libraries may cover the fixture library and no other.
+      (Array.isArray(job.payload.libraryIds) &&
+        job.payload.libraryIds.every((id) => id === BETTER_EDITIONS_LIBRARY)))
   )
     return runJob(job, log, signal);
   const ids = job.payload.watchIds;
@@ -553,7 +556,8 @@ app.delete("/api/__test/find-links/:project", (c) => {
 });
 // Better Edition Search fixture: per browser project, two Kavita series in a
 // real library folder with real archives. A search for the first finds one
-// Better Edition; a search for the second finds nothing. Kavita itself is a
+// Better Edition; a search for the second finds nothing; a search for the
+// library covers both. Kavita itself is a
 // stand-in served here, and the connection points at it only while the
 // fixture is set up.
 const { setKavitaConnection } =
@@ -561,7 +565,13 @@ const { setKavitaConnection } =
 const { invalidateDuplicateLibrary } =
   await import("../../server/src/services/galleryDuplicates.js");
 const { buildZip } = await import("../../server/src/downloader/zip.js");
+const { setTickedLibraries } =
+  await import("../../server/src/services/betterEditionLibraries.js");
 const BETTER_EDITIONS_LIBRARY = 91;
+const FIXTURE_KAVITA = {
+  baseUrl: "http://127.0.0.1:18787/__fixture/kavita",
+  apiKey: "fixture-key",
+};
 const betterEditionsRoot = path.join(
   process.env.HTOSHO_DATA_DIR,
   "better-editions-library"
@@ -632,6 +642,11 @@ const clearBetterEditions = (project: "desktop" | "mobile") => {
   }
   for (const series of [fixture.series, fixture.quietSeries])
     fs.rmSync(seriesFolder(series.name), { recursive: true, force: true });
+  // A search over libraries remembers what it searched, and the tab which
+  // libraries are ticked: the next scenario starts with neither.
+  db.delete(schema.betterEditionSearched).run();
+  setKavitaConnection(FIXTURE_KAVITA);
+  setTickedLibraries({ libraryIds: [] });
   setKavitaConnection({ baseUrl: "", apiKey: "" });
   invalidateDuplicateLibrary();
 };
@@ -660,10 +675,7 @@ app.post("/api/__test/better-editions/:project", (c) => {
     );
   }
   betterEditionGates.set(project, heldGate());
-  setKavitaConnection({
-    baseUrl: "http://127.0.0.1:18787/__fixture/kavita",
-    apiKey: "fixture-key",
-  });
+  setKavitaConnection(FIXTURE_KAVITA);
   invalidateDuplicateLibrary();
   return c.json({ ...fixture, libraryId: BETTER_EDITIONS_LIBRARY });
 });

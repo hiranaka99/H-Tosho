@@ -106,7 +106,9 @@ test("a series' menu starts a Better Edition Search, and its find is listed with
   await expect(
     page.getByRole("tab", { name: "Better editions", exact: true })
   ).toHaveAttribute("aria-selected", "true");
-  await expect(panel.getByText("No search yet", { exact: true })).toBeVisible();
+  await expect(
+    panel.getByText("No libraries ticked", { exact: true })
+  ).toBeVisible();
 
   // The series' ⋮ menu queues the Task and links to the tab.
   await page.goto(`/libraries/${fixture.libraryId}`);
@@ -234,4 +236,170 @@ test("after a search that found nothing, the tab says nothing is waiting", async
     panel.getByText("No better editions waiting", { exact: true })
   ).toBeVisible();
   await expect(panel.getByText("No search yet")).toHaveCount(0);
+});
+
+test("Find better editions is disabled until a library is ticked, then starts one search for the ticked libraries", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const project = testInfo.project.name;
+  await signIn(page);
+  const fixture = await setUp(page, project);
+  const panel = page.getByRole("tabpanel");
+  const picker = panel.getByRole("group", {
+    name: "Libraries to search for better editions",
+  });
+  const library = picker.getByRole("button", { name: "E2E Doujinshi" });
+  const find = panel.getByRole("button", {
+    name: "Find better editions",
+    exact: true,
+  });
+  const again = panel.getByRole("button", {
+    name: "Search everything again",
+    exact: true,
+  });
+  const searches = async () =>
+    (
+      (await (await page.request.get("/api/jobs")).json()) as {
+        id: number;
+        type: string;
+        status: string;
+        payload: { libraryIds?: number[]; searchEverythingAgain?: boolean };
+      }[]
+    ).filter((job) => job.type === "find-better-editions");
+
+  // Nothing is ticked at first: the button is disabled and says why.
+  await page.goto("/downloader?tab=better-editions");
+  await expect(library).toHaveAttribute("aria-pressed", "false");
+  await expect(find).toBeDisabled();
+  await expect(again).toBeDisabled();
+  await expect(find).toHaveAccessibleDescription(
+    /Tick at least one library to search\./
+  );
+  await expect(
+    panel.getByText("Tick at least one library to search.", { exact: true })
+  ).toBeVisible();
+  await expect(
+    panel.getByText("No libraries ticked", { exact: true })
+  ).toBeVisible();
+
+  // Ticking a library, from the keyboard, enables it.
+  await library.focus();
+  await page.keyboard.press("Enter");
+  await expect(library).toHaveAttribute("aria-pressed", "true");
+  await expect(find).toBeEnabled();
+  await expect(panel.getByText("No search yet", { exact: true })).toBeVisible();
+
+  // The ticked library is remembered.
+  await page.reload();
+  await expect(library).toHaveAttribute("aria-pressed", "true");
+  await expect(find).toBeEnabled();
+
+  // One Task starts for the ticked libraries.
+  await find.click();
+  await expect(
+    panel.getByText("A Better Edition Search is running.", { exact: false })
+  ).toBeVisible();
+  const [started, ...others] = await searches();
+  expect(others).toEqual([]);
+  expect(started.payload).toEqual({ libraryIds: [fixture.libraryId] });
+
+  // While it is queued or running, both buttons are disabled and say why.
+  await expect(find).toBeDisabled();
+  await expect(again).toBeDisabled();
+  await expect(find).toHaveAccessibleDescription(
+    /A Better Edition Search is already queued or running\./
+  );
+  // The controls fit a phone: nothing scrolls sideways.
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth
+    )
+  ).toBe(true);
+
+  // Once the Task settles its find is listed and a search can start again.
+  await page.request.post(`/api/__test/better-editions/${project}/release`);
+  await expect
+    .poll(() => taskStatus(page, started.id), { timeout: 15_000 })
+    .toBe("completed");
+  await expect(
+    panel.getByRole("article").filter({ hasText: fixture.find.title })
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(find).toBeEnabled();
+
+  // Search everything again starts a search that ignores what was searched.
+  await again.click();
+  await expect
+    .poll(async () => (await searches()).length, { timeout: 15_000 })
+    .toBe(2);
+  const repeated = (await searches()).find((job) => job.id !== started.id);
+  expect(repeated?.payload).toEqual({
+    libraryIds: [fixture.libraryId],
+    searchEverythingAgain: true,
+  });
+  await expect
+    .poll(() => taskStatus(page, repeated!.id), { timeout: 15_000 })
+    .toBe("completed");
+});
+
+test("while Kavita is unreachable the button says why, and stored finds are still listed and download", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const project = testInfo.project.name;
+  await signIn(page);
+  const fixture = await setUp(page, project);
+  // A find from an earlier search.
+  const earlier = await page.request.post(
+    "/api/doujin/better-editions/search",
+    { data: { seriesId: fixture.series.id } }
+  );
+  expect(earlier.status()).toBe(202);
+  await page.request.post(`/api/__test/better-editions/${project}/release`);
+  await expect
+    .poll(async () => taskStatus(page, (await earlier.json()).id), {
+      timeout: 15_000,
+    })
+    .toBe("completed");
+  // Kavita stops answering.
+  await page.route("**/api/recommendations/libraries", (route) =>
+    route.fulfill({
+      status: 502,
+      json: { error: "Kavita did not answer at http://kavita.example" },
+    })
+  );
+
+  await page.goto("/downloader?tab=better-editions");
+
+  const panel = page.getByRole("tabpanel");
+  const find = panel.getByRole("button", {
+    name: "Find better editions",
+    exact: true,
+  });
+  await expect(find).toBeDisabled();
+  await expect(find).toHaveAccessibleDescription(
+    /Kavita is unreachable, so a search cannot start\./
+  );
+  await expect(
+    panel.getByText("Kavita is unreachable, so a search cannot start.", {
+      exact: false,
+    })
+  ).toBeVisible();
+  const card = panel
+    .getByRole("article")
+    .filter({ hasText: fixture.find.title });
+  await expect(card).toBeVisible();
+  await expect(
+    card.getByText(`Improves on ${fixture.series.ownedTitle}`, { exact: true })
+  ).toBeVisible();
+  await card
+    .getByRole("button", { name: `Download ${fixture.find.title}` })
+    .click();
+  await expect(
+    page
+      .getByRole("dialog")
+      .getByRole("heading", { name: "Better edition available" })
+  ).toBeVisible();
 });
