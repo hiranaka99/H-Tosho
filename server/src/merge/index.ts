@@ -5,6 +5,10 @@ import { registerDownloadPublicationGuard } from "../downloader/publishGuard.js"
 import { registerJobLifecycleHook } from "../jobs/lifecycle.js";
 import { jobQueue } from "../jobs/queue.js";
 import { KavitaClient } from "../kavita/client.js";
+import {
+  coverRepairFailed,
+  repairMissingCoverWithinLock,
+} from "../services/coverRepairWithinLock.js";
 import { queueDownloadedMatchDiscovery } from "../services/downloadDiscovery.js";
 import {
   findDuplicateReports,
@@ -19,6 +23,7 @@ import {
 import {
   createProtectedMerge,
   type KavitaMergePort,
+  type MergeCoverPort,
   type KavitaMergeSession,
   type MergeLibraryIndexPort,
   type MergeDownloadPort,
@@ -64,6 +69,20 @@ function createHttpKavitaMergeAdapter(): KavitaMergePort {
     },
   };
 }
+
+/** Live-connection cover repair; the merge calls it while holding every series lock. */
+const productionCovers: MergeCoverPort = {
+  repairMissingCoverWithinLock: async (series, options) => {
+    const conn = getKavitaConnection();
+    if (!conn.baseUrl || !conn.apiKey)
+      return coverRepairFailed(series, "Kavita is not configured", options);
+    return repairMissingCoverWithinLock(
+      new KavitaClient(conn.baseUrl, conn.apiKey),
+      series,
+      options
+    );
+  },
+};
 
 const productionSettings: MergeSettingsPort = {
   getDownloaderPaths: () => {
@@ -149,6 +168,7 @@ const productionJobs: MergeJobPort = {
     jobQueue.updateContext(jobId, context);
   },
   invalidateContextCache: (jobIds) => jobQueue.invalidateContextCache(jobIds),
+  log: (jobId, level, message) => jobQueue.log(jobId, level, message),
 };
 
 const productionLibraryIndex: MergeLibraryIndexPort = {
@@ -171,6 +191,7 @@ export const protectedMerge = createProtectedMerge({
   settings: productionSettings,
   downloads: productionDownloads,
   jobs: productionJobs,
+  covers: productionCovers,
   libraryIndex: productionLibraryIndex,
 });
 

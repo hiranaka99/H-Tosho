@@ -374,20 +374,29 @@ test("review opens the discovered candidate directly, returns to provider matche
       }),
     })
   );
-  await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
-    route.fulfill({
-      json: {
-        providerId: "anilist",
-        providerSeriesId: "new-candidate",
-        title: "Summer anthology",
-        titleOptions: ["Summer anthology"],
-        summary: "Proposed summary",
-        tags: [],
-        artists: [],
-        writers: [],
-        genres: [],
-      },
-    })
+  await page.route(
+    "**/api/series/11/candidates/anilist/new-candidate",
+    (route) =>
+      route.fulfill({
+        json: {
+          providerId: "anilist",
+          providerSeriesId: "new-candidate",
+          title: "Summer anthology",
+          titleOptions: ["Summer anthology"],
+          titleChoices: {
+            options: ["Summer anthology"],
+            defaultTitle: "Summer anthology",
+            editionLabel: null,
+            notice: null,
+            plainTitleChosen: false,
+          },
+          summary: "Proposed summary",
+          tags: [],
+          artists: [],
+          writers: [],
+          genres: [],
+        },
+      })
   );
   let searches = 0;
   let finishSearch!: () => void;
@@ -485,18 +494,27 @@ test("Home match search shows a recoverable error after Back to matches and hand
       }),
     })
   );
-  await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
-    route.fulfill({
-      json: {
-        ...match.candidate,
-        titleOptions: [match.name],
-        summary: "Proposed summary",
-        tags: [],
-        artists: [],
-        writers: [],
-        genres: [],
-      },
-    })
+  await page.route(
+    "**/api/series/11/candidates/anilist/new-candidate",
+    (route) =>
+      route.fulfill({
+        json: {
+          ...match.candidate,
+          titleOptions: [match.name],
+          titleChoices: {
+            options: [match.name],
+            defaultTitle: match.name,
+            editionLabel: null,
+            notice: null,
+            plainTitleChosen: false,
+          },
+          summary: "Proposed summary",
+          tags: [],
+          artists: [],
+          writers: [],
+          genres: [],
+        },
+      })
   );
   await page.route("**/api/series/11/identify", (route) =>
     route.fulfill(
@@ -668,18 +686,27 @@ test("field protection persists across candidate review and prevents selecting p
       }),
     })
   );
-  await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
-    route.fulfill({
-      json: {
-        ...match.candidate,
-        titleOptions: [match.name],
-        summary: "Proposed summary",
-        tags: [],
-        artists: [],
-        writers: [],
-        genres: [],
-      },
-    })
+  await page.route(
+    "**/api/series/11/candidates/anilist/new-candidate",
+    (route) =>
+      route.fulfill({
+        json: {
+          ...match.candidate,
+          titleOptions: [match.name],
+          titleChoices: {
+            options: [match.name],
+            defaultTitle: match.name,
+            editionLabel: null,
+            notice: null,
+            plainTitleChosen: false,
+          },
+          summary: "Proposed summary",
+          tags: [],
+          artists: [],
+          writers: [],
+          genres: [],
+        },
+      })
   );
   await page
     .getByRole("button", { name: "Review match", exact: false })
@@ -774,18 +801,27 @@ test("metadata history browses observed values, archive changes and older pages"
       }),
     })
   );
-  await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
-    route.fulfill({
-      json: {
-        ...match.candidate,
-        titleOptions: [match.name],
-        summary: "Proposed summary",
-        tags: [],
-        artists: [],
-        writers: [],
-        genres: [],
-      },
-    })
+  await page.route(
+    "**/api/series/11/candidates/anilist/new-candidate",
+    (route) =>
+      route.fulfill({
+        json: {
+          ...match.candidate,
+          titleOptions: [match.name],
+          titleChoices: {
+            options: [match.name],
+            defaultTitle: match.name,
+            editionLabel: null,
+            notice: null,
+            plainTitleChosen: false,
+          },
+          summary: "Proposed summary",
+          tags: [],
+          artists: [],
+          writers: [],
+          genres: [],
+        },
+      })
   );
   await page.route("**/api/series/11/metadata-history?*", (route) =>
     route.fulfill({
@@ -982,18 +1018,27 @@ test("series-cover history shows retained images and locks, retries image loadin
       }),
     })
   );
-  await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
-    route.fulfill({
-      json: {
-        ...match.candidate,
-        titleOptions: [match.name],
-        summary: "Proposed",
-        tags: [],
-        artists: [],
-        writers: [],
-        genres: [],
-      },
-    })
+  await page.route(
+    "**/api/series/11/candidates/anilist/new-candidate",
+    (route) =>
+      route.fulfill({
+        json: {
+          ...match.candidate,
+          titleOptions: [match.name],
+          titleChoices: {
+            options: [match.name],
+            defaultTitle: match.name,
+            editionLabel: null,
+            notice: null,
+            plainTitleChosen: false,
+          },
+          summary: "Proposed",
+          tags: [],
+          artists: [],
+          writers: [],
+          genres: [],
+        },
+      })
   );
   await page.route("**/api/series/11/metadata-history", (route) =>
     route.fulfill({ json: { items: entries, nextCursor: null } })
@@ -1297,17 +1342,26 @@ test("cover restore requires refreshed protection, explicit unreadable native lo
       json: seriesDetail({ series: snapshot.series, kavita: {}, match: null }),
     })
   );
-  await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
-    route.fulfill({
-      json: {
-        ...match.candidate,
-        titleOptions: [match.name],
-        tags: [],
-        genres: [],
-        writers: [],
-        artists: [],
-      },
-    })
+  await page.route(
+    "**/api/series/11/candidates/anilist/new-candidate",
+    (route) =>
+      route.fulfill({
+        json: {
+          ...match.candidate,
+          titleOptions: [match.name],
+          titleChoices: {
+            options: [match.name],
+            defaultTitle: match.name,
+            editionLabel: null,
+            notice: null,
+            plainTitleChosen: false,
+          },
+          tags: [],
+          genres: [],
+          writers: [],
+          artists: [],
+        },
+      })
   );
   await page.route("**/api/series/11/metadata-history", (route) =>
     route.fulfill({ json: { items: [entry], nextCursor: null } })
@@ -1580,18 +1634,27 @@ test("metadata history retries failed loading and explains an empty history", as
       }),
     })
   );
-  await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
-    route.fulfill({
-      json: {
-        ...match.candidate,
-        titleOptions: [match.name],
-        summary: "Proposed summary",
-        tags: [],
-        artists: [],
-        writers: [],
-        genres: [],
-      },
-    })
+  await page.route(
+    "**/api/series/11/candidates/anilist/new-candidate",
+    (route) =>
+      route.fulfill({
+        json: {
+          ...match.candidate,
+          titleOptions: [match.name],
+          titleChoices: {
+            options: [match.name],
+            defaultTitle: match.name,
+            editionLabel: null,
+            notice: null,
+            plainTitleChosen: false,
+          },
+          summary: "Proposed summary",
+          tags: [],
+          artists: [],
+          writers: [],
+          genres: [],
+        },
+      })
   );
   await page.route("**/api/series/11/metadata-history", (route) =>
     route.fulfill(
@@ -1683,18 +1746,27 @@ test("metadata restore requires preview review, preserves locks by default and q
       }),
     })
   );
-  await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
-    route.fulfill({
-      json: {
-        ...match.candidate,
-        titleOptions: [match.name],
-        summary: "Proposed summary",
-        tags: [],
-        artists: [],
-        writers: [],
-        genres: [],
-      },
-    })
+  await page.route(
+    "**/api/series/11/candidates/anilist/new-candidate",
+    (route) =>
+      route.fulfill({
+        json: {
+          ...match.candidate,
+          titleOptions: [match.name],
+          titleChoices: {
+            options: [match.name],
+            defaultTitle: match.name,
+            editionLabel: null,
+            notice: null,
+            plainTitleChosen: false,
+          },
+          summary: "Proposed summary",
+          tags: [],
+          artists: [],
+          writers: [],
+          genres: [],
+        },
+      })
   );
   await page.route("**/api/series/11/metadata-history", (route) =>
     route.fulfill({ json: { items: [entry], nextCursor: null } })
@@ -1942,18 +2014,27 @@ test("title and archive restoration reviews paired files, explicit XML replaceme
       json: seriesDetail({ series: before.series, kavita: {}, match: null }),
     })
   );
-  await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
-    route.fulfill({
-      json: {
-        ...match.candidate,
-        titleOptions: [match.name],
-        summary: "Proposed",
-        tags: [],
-        artists: [],
-        writers: [],
-        genres: [],
-      },
-    })
+  await page.route(
+    "**/api/series/11/candidates/anilist/new-candidate",
+    (route) =>
+      route.fulfill({
+        json: {
+          ...match.candidate,
+          titleOptions: [match.name],
+          titleChoices: {
+            options: [match.name],
+            defaultTitle: match.name,
+            editionLabel: null,
+            notice: null,
+            plainTitleChosen: false,
+          },
+          summary: "Proposed",
+          tags: [],
+          artists: [],
+          writers: [],
+          genres: [],
+        },
+      })
   );
   await page.route("**/api/series/11/metadata-history", (route) =>
     route.fulfill({ json: { items: [entry], nextCursor: null } })
@@ -2241,18 +2322,27 @@ test("metadata restore conflicts require explicit protection unlock and a fresh 
       }),
     })
   );
-  await page.route("**/api/providers/anilist/series/new-candidate", (route) =>
-    route.fulfill({
-      json: {
-        ...match.candidate,
-        titleOptions: [match.name],
-        summary: "Proposed summary",
-        tags: [],
-        artists: [],
-        writers: [],
-        genres: [],
-      },
-    })
+  await page.route(
+    "**/api/series/11/candidates/anilist/new-candidate",
+    (route) =>
+      route.fulfill({
+        json: {
+          ...match.candidate,
+          titleOptions: [match.name],
+          titleChoices: {
+            options: [match.name],
+            defaultTitle: match.name,
+            editionLabel: null,
+            notice: null,
+            plainTitleChosen: false,
+          },
+          summary: "Proposed summary",
+          tags: [],
+          artists: [],
+          writers: [],
+          genres: [],
+        },
+      })
   );
   await page.route("**/api/series/11/metadata-history", (route) =>
     route.fulfill({ json: { items: [entry], nextCursor: null } })

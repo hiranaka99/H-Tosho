@@ -705,6 +705,7 @@ export async function resolveMergeAuthority(
     archives,
     identities: [...identities.values()],
     completedTargetSeriesId: previous?.completedTargetSeriesId,
+    coverCheckedSeriesId: previous?.coverCheckedSeriesId,
     rootJobId: previous?.rootJobId,
     moves: previous?.moves,
   };

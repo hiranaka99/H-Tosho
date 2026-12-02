@@ -279,7 +279,7 @@ async function sampleLibrary(page: Page) {
     route.fulfill({ json: { coverUrl: null, volumeCoverUrls: null } })
   );
   await page.route(
-    `**/api/providers/anilist/series/${candidate.providerSeriesId}`,
+    `**/api/series/${PREVIEW.id}/candidates/anilist/${candidate.providerSeriesId}`,
     (route) =>
       route.fulfill({
         json: {
@@ -287,6 +287,13 @@ async function sampleLibrary(page: Page) {
           providerSeriesId: candidate.providerSeriesId,
           title: "Moonlit Courier",
           titleOptions: ["Moonlit Courier", "Tsukiyo no Haitatsunin"],
+          titleChoices: {
+            options: ["Moonlit Courier", "Tsukiyo no Haitatsunin"],
+            defaultTitle: "Moonlit Courier",
+            editionLabel: null,
+            notice: null,
+            plainTitleChosen: false,
+          },
           year: 2021,
           summary: candidate.summary,
           coverUrl: candidate.coverUrl,

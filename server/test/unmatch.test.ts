@@ -1,22 +1,30 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import fs, { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { eq } from "drizzle-orm";
+import { coverImage as pngFixture } from "./fixtures/coverImage.js";
+import { readJson } from "./helpers/json.js";
 
 // Isolated DB before the db module loads (same module-boundary reason as
 // syncApply.test.ts): DATA_DIR is a module-level const in db/index.js.
-process.env.HTOSHO_DATA_DIR = mkdtempSync(
-  path.join(tmpdir(), "htosho-unmatch-")
-);
+const dataDir = mkdtempSync(path.join(tmpdir(), "htosho-unmatch-"));
+process.env.HTOSHO_DATA_DIR = dataDir;
 process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB = "256";
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
 
-const { setKavitaConnection } = await import("../src/services/settings.js");
+const { setKavitaConnection, setDownloaderSettings, DEFAULT_DOWNLOADER } =
+  await import("../src/services/settings.js");
 const { api } = await import("../src/routes/api.js");
+const { buildZip } = await import("../src/downloader/zip.js");
+const { coverRepairTiming } =
+  await import("../src/services/coverRepairWithinLock.js");
+
+setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: dataDir });
+Object.assign(coverRepairTiming, { pollMs: 5, timeoutMs: 60 });
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -63,6 +71,10 @@ function stubKavita(
       coverLocked = false;
       coverImage = null;
       return Response.json({ ok: true });
+    }
+    if (url.endsWith("/api/Series/refresh-metadata")) {
+      coverImage = "regenerated.png";
+      return new Response(null, { status: 200 });
     }
     if (url.endsWith("/api/Upload/volume")) {
       volumeLocked = false;
@@ -219,7 +231,11 @@ describe("DELETE /series/:id/match (manual unmatch)", () => {
 
     const res = await api.request("/series/7/match", { method: "DELETE" });
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { ok: true, removed: true });
+    assert.deepEqual(await res.json(), {
+      ok: true,
+      removed: true,
+      coverRepair: { status: "repaired", path: "kavita-refresh" },
+    });
     assert.equal(
       getDb()
         .select()
@@ -349,5 +365,291 @@ describe("DELETE /series/:id/match (manual unmatch)", () => {
     stubKavita();
     const res = await api.request("/series/abc/match", { method: "DELETE" });
     assert.equal(res.status, 400);
+  });
+});
+
+const providerCover = pngFixture(10, 10, 10);
+const regenerated = pngFixture(20, 200, 40);
+const firstPage = pngFixture(200, 30, 30, 4, 6);
+
+const EMPTY_METADATA = {
+  id: 1,
+  summary: "",
+  genres: [],
+  tags: [],
+  writers: [],
+  coverArtists: [],
+  publishers: [],
+  characters: [],
+  pencillers: [],
+  inkers: [],
+  imprints: [],
+  colorists: [],
+  letterers: [],
+  editors: [],
+  translators: [],
+  teams: [],
+  locations: [],
+  ageRating: 0,
+  releaseYear: 0,
+  language: "",
+  maxCount: 0,
+  totalCount: 0,
+  publicationStatus: 0,
+  webLinks: "",
+};
+
+let nextSeriesId = 500;
+
+/** A real series folder of CBZ chapters under the download directory. */
+function seriesFolder(name: string): string {
+  const dir = path.join(dataDir, name);
+  fs.mkdirSync(dir);
+  fs.writeFileSync(
+    path.join(dir, "Chapter 1.cbz"),
+    buildZip([{ name: "001.png", data: firstPage }])
+  );
+  return dir;
+}
+
+interface CoverKavita {
+  seriesId: number;
+  requests: { method: string; url: string; body: unknown }[];
+  cover: { token: string | null; image: Buffer | null; locked: boolean };
+}
+
+/**
+ * Kavita for one series whose cover H-Tosho applied from a provider.
+ * `regenerates` is what Kavita's forced metadata refresh produces after the
+ * unmatch reset the cover: a generated cover, or still nothing.
+ */
+function coverKavita(options: {
+  folderPath: string;
+  regenerates: boolean;
+}): CoverKavita {
+  setKavitaConnection({ baseUrl: "http://kavita.test", apiKey: "test-key" });
+  const seriesId = nextSeriesId++;
+  const kavita: CoverKavita = {
+    seriesId,
+    requests: [],
+    cover: { token: "provider.png", image: providerCover, locked: true },
+  };
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const body: unknown =
+      typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    kavita.requests.push({ method, url, body });
+    if (url.includes("/api/Server/server-info-slim"))
+      return Response.json({ kavitaVersion: "0.9.1", installId: "unmatch" });
+    if (url.endsWith(`/api/Series/${seriesId}`))
+      return Response.json({
+        id: seriesId,
+        libraryId: 7,
+        name: "Matched",
+        sortName: "Matched",
+        folderPath: options.folderPath,
+        coverImage: kavita.cover.token,
+        coverImageLocked: kavita.cover.locked,
+      });
+    if (url.includes("/api/Series/metadata?"))
+      return Response.json({ ...EMPTY_METADATA, seriesId });
+    if (url.includes("/api/Library/libraries"))
+      return Response.json([
+        { id: 7, name: "Doujins", type: 0, folders: [dataDir] },
+      ]);
+    if (url.includes("/api/Image/series-cover"))
+      return kavita.cover.image
+        ? new Response(kavita.cover.image, {
+            headers: { "content-type": "image/png" },
+          })
+        : Response.json("no-cover-image", { status: 400 });
+    if (url.endsWith("/api/Series/refresh-metadata") && method === "POST") {
+      if (options.regenerates)
+        kavita.cover = {
+          token: `v${seriesId}.png`,
+          image: regenerated,
+          locked: false,
+        };
+      return new Response(null, { status: 200 });
+    }
+    if (url.endsWith("/api/Upload/series") && method === "POST") {
+      const upload = body as { url: string; lockCover: boolean };
+      kavita.cover = upload.url
+        ? {
+            token: `upload${seriesId}.png`,
+            image: Buffer.from(upload.url, "base64"),
+            locked: upload.lockCover,
+          }
+        : { token: null, image: null, locked: upload.lockCover };
+      return Response.json("");
+    }
+    if (url.endsWith("/api/Series/scan") && method === "POST")
+      return new Response(null, { status: 200 });
+    throw new Error(`Unexpected Kavita request: ${method} ${url}`);
+  }) as typeof fetch;
+  return kavita;
+}
+
+/** A match whose last sync applied the provider cover. */
+function matchWithAppliedCover(seriesId: number): void {
+  getDb()
+    .insert(schema.seriesMatches)
+    .values({
+      kavitaSeriesId: seriesId,
+      status: "matched",
+      providerId: "mangadex",
+      providerSeriesId: `md-${seriesId}`,
+      matchScore: 0.9,
+      metadataJson: JSON.stringify({
+        providerId: "mangadex",
+        providerSeriesId: `md-${seriesId}`,
+        title: "Provider title",
+      }),
+    })
+    .run();
+  getDb()
+    .insert(schema.syncHistory)
+    .values({
+      kavitaSeriesId: seriesId,
+      seriesTitle: "Matched",
+      action: "matched",
+      detailsJson: JSON.stringify({ pushed: [], coverUpdated: true }),
+    })
+    .run();
+}
+
+const unmatchSeries = (seriesId: number) =>
+  api.request(`/series/${seriesId}/match`, { method: "DELETE" });
+
+async function historyOrigins(seriesId: number): Promise<string[]> {
+  const list: { items: { origin: string }[] } = await readJson(
+    await api.request(`/series/${seriesId}/metadata-history`)
+  );
+  return list.items.map((item) => item.origin);
+}
+
+const posts = (kavita: CoverKavita) =>
+  kavita.requests
+    .filter((request) => request.method === "POST")
+    .map((request) => new URL(request.url).pathname);
+
+describe("unmatch repairs the series cover it resets", () => {
+  it("leaves the series with the cover Kavita regenerates, recorded as its own history entry", async () => {
+    const kavita = coverKavita({
+      folderPath: seriesFolder("Regenerated after unmatch"),
+      regenerates: true,
+    });
+    matchWithAppliedCover(kavita.seriesId);
+
+    const res = await unmatchSeries(kavita.seriesId);
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(await readJson(res), {
+      ok: true,
+      removed: true,
+      coverRepair: { status: "repaired", path: "kavita-refresh" },
+    });
+    assert.deepEqual(posts(kavita), [
+      "/api/Upload/series",
+      "/api/Series/scan",
+      "/api/Series/refresh-metadata",
+    ]);
+    assert.deepEqual(kavita.cover.image, regenerated);
+    assert.deepEqual(await historyOrigins(kavita.seriesId), [
+      "cover-regenerated",
+      "unmatch",
+    ]);
+  });
+
+  it("uploads the first page unlocked when Kavita's refresh leaves no cover", async () => {
+    const kavita = coverKavita({
+      folderPath: seriesFolder("First page after unmatch"),
+      regenerates: false,
+    });
+    matchWithAppliedCover(kavita.seriesId);
+
+    const res = await unmatchSeries(kavita.seriesId);
+
+    assert.deepEqual(await readJson(res), {
+      ok: true,
+      removed: true,
+      coverRepair: { status: "repaired", path: "first-page" },
+    });
+    assert.deepEqual(posts(kavita), [
+      "/api/Upload/series",
+      "/api/Series/scan",
+      "/api/Series/refresh-metadata",
+      "/api/Upload/series",
+    ]);
+    assert.deepEqual(kavita.cover, {
+      token: `upload${kavita.seriesId}.png`,
+      image: firstPage,
+      locked: false,
+    });
+    assert.deepEqual(await historyOrigins(kavita.seriesId), [
+      "cover-first-page",
+      "unmatch",
+    ]);
+  });
+
+  it("leaves a protected cover neither reset nor repaired", async () => {
+    const kavita = coverKavita({
+      folderPath: seriesFolder("Protected unmatch"),
+      regenerates: true,
+    });
+    matchWithAppliedCover(kavita.seriesId);
+    const protect = await api.request(
+      `/series/${kavita.seriesId}/field-locks`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lockedFields: ["cover"], expectedRevision: 0 }),
+      }
+    );
+    assert.equal(protect.status, 200);
+
+    const res = await unmatchSeries(kavita.seriesId);
+
+    assert.deepEqual(await readJson(res), {
+      ok: true,
+      removed: true,
+      coverRepair: { status: "protected" },
+    });
+    assert.deepEqual(posts(kavita), ["/api/Series/scan"]);
+    assert.deepEqual(kavita.cover.image, providerCover);
+    assert.deepEqual(await historyOrigins(kavita.seriesId), ["unmatch"]);
+  });
+
+  it("reports a failed repair and still completes the unmatch", async () => {
+    const kavita = coverKavita({
+      folderPath: "/kavita/Doujins/Not mounted here",
+      regenerates: false,
+    });
+    matchWithAppliedCover(kavita.seriesId);
+
+    const res = await unmatchSeries(kavita.seriesId);
+
+    assert.equal(res.status, 200);
+    const body = await readJson(res);
+    assert.equal(body.removed, true);
+    assert.equal(body.coverRepair.status, "failed");
+    assert.match(
+      body.coverRepair.error,
+      /Kavita folder: \/kavita\/Doujins\/Not mounted here/
+    );
+    assert.match(
+      body.coverRepair.error,
+      /Mount the series' library folder into H-Tosho/
+    );
+    assert.equal(
+      getDb()
+        .select()
+        .from(schema.seriesMatches)
+        .where(eq(schema.seriesMatches.kavitaSeriesId, kavita.seriesId))
+        .get(),
+      undefined
+    );
+    assert.deepEqual(await historyOrigins(kavita.seriesId), ["unmatch"]);
   });
 });

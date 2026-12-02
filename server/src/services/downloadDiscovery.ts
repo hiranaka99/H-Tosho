@@ -16,6 +16,7 @@ import {
 import { waitForScan } from "../kavita/scans.js";
 import { pathContains } from "../lib/paths.js";
 import { sleep } from "../lib/http.js";
+import { repairMissingCoverWithinLock } from "./coverRepairWithinLock.js";
 import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 import {
   currentMatchConnection,
@@ -168,6 +169,15 @@ export async function runDownloadedMatchDiscovery(
     }
     if (targets.length) {
       rememberTargets(job, targets);
+      // Kavita's import has settled. The job already holds every series lock.
+      for (const target of targets) {
+        check();
+        await repairMissingCoverWithinLock(client, target, {
+          log,
+          signal,
+          jobId: job.id,
+        });
+      }
       return scanMatchSuggestions({
         targets,
         checkCancelled: check,

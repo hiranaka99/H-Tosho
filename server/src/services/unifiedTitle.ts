@@ -69,12 +69,7 @@ export type CensorshipEdition =
 
 /** Source tags that state an edition: nHentai/Hitomi `uncensored`, E-Hentai `other:uncensored` / `other:mosaic censorship`. */
 function tagCensorship(tag: string): "uncensored" | "censored" | null {
-  const name = tag
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/^[a-z]+:/, "")
-    .replace(/_/g, " ")
-    .trim();
+  const name = tagName(tag);
   if (/^(?:un|de)[ -]?censored$/.test(name)) return "uncensored";
   if (
     name === "censored" ||
@@ -83,6 +78,15 @@ function tagCensorship(tag: string): "uncensored" | "censored" | null {
   )
     return "censored";
   return null;
+}
+
+function tagName(tag: string): string {
+  return tag
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/^[a-z]+:/, "")
+    .replace(/_/g, " ")
+    .trim();
 }
 
 /**
@@ -110,20 +114,129 @@ export function censorshipEdition(
   return labels.size > 1 ? "mixed" : ([...labels].at(0) ?? "unmarked");
 }
 
+// The one definition of a censorship label in a title (an Edition Label): a
+// bracketed "(Decensored)", "[Uncensored Version]", "【Censored by X】", or a
+// separated " - Decensored Version" suffix. Bare words ("Uncensored Love") are not labels.
+const CENSORSHIP_LABEL = String.raw`(?:un[ -]?censored|de[ -]?censored|censored)(?:\s+(?:ver(?:sion)?\.?|edition|release))?`;
+const BRACKETED_LABEL = new RegExp(
+  String.raw`[[(【]\s*${CENSORSHIP_LABEL}(?:\s+by\s+[^\])】]+)?\s*[\])】]`,
+  "gi"
+);
+const SUFFIX_LABEL = new RegExp(
+  String.raw`\s+[-–—|]\s+${CENSORSHIP_LABEL}\s*$`,
+  "i"
+);
+
 /** Remove censorship release labels so two editions of one work share a title. */
 export function withoutCensorshipLabels(title: string): string {
   return title
     .normalize("NFKC")
-    .replace(
-      /\s*[[(【]\s*(?:un[ -]?censored|de[ -]?censored|censored)(?:\s+(?:ver(?:sion)?\.?|edition|release))?(?:\s+by\s+[^\])】]+)?\s*[\])】]/gi,
-      " "
-    )
-    .replace(
-      /\s+[-–—|]\s+(?:un[ -]?censored|de[ -]?censored|censored)(?:\s+(?:ver(?:sion)?\.?|edition|release))?\s*$/i,
-      ""
-    )
+    .replace(BRACKETED_LABEL, " ")
+    .replace(SUFFIX_LABEL, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * The title in NFKC, with each normalised offset mapped back to the original
+ * text, so a label found the way {@link withoutCensorshipLabels} finds it
+ * ("（Decensored）" reads as "(Decensored)") can still be kept as written.
+ * Graphemes are normalised one at a time, which keeps the map exact.
+ */
+function normalisedView(title: string): {
+  text: string;
+  original: (start: number, end: number) => string;
+} {
+  let text = "";
+  const starts: number[] = [];
+  const ends: number[] = [];
+  for (const { segment, index } of new Intl.Segmenter(undefined, {
+    granularity: "grapheme",
+  }).segment(title)) {
+    const normalised = segment.normalize("NFKC");
+    for (let i = 0; i < normalised.length; i++) {
+      starts.push(index);
+      ends.push(index + segment.length);
+    }
+    text += normalised;
+  }
+  return {
+    text,
+    original: (start, end) =>
+      end > start ? title.slice(starts[start], ends[end - 1]) : "",
+  };
+}
+
+/** Edition Labels in a title, verbatim and in order of appearance. */
+export function editionLabels(title: string): string[] {
+  const view = normalisedView(title);
+  const verbatim = (match: RegExpExecArray): string =>
+    view.original(match.index, match.index + match[0].length).trim();
+  const labels = [...view.text.matchAll(BRACKETED_LABEL)].map(verbatim);
+  // The suffix form ends the title and holds no brackets, so it comes last.
+  const suffix = SUFFIX_LABEL.exec(view.text);
+  if (suffix) labels.push(verbatim(suffix));
+  return labels;
+}
+
+/** Why a provider title was written without an Edition Label. */
+export type EditionLabelSkip =
+  /** The current title has no Edition Label. */
+  | "no-label"
+  /** The provider title already carries one; it is used as is. */
+  | "provider-labelled"
+  /** The current title's labels state different editions, so none is kept. */
+  | "conflicting-labels";
+
+export type LabelledProviderTitle =
+  | { kind: "labelled"; title: string; label: string }
+  | { kind: "unlabelled"; title: string; reason: EditionLabelSkip };
+
+/**
+ * The Edition Label the series' tags state when its title has none:
+ * "(Decensored)" or "(Uncensored)". Censored or conflicting tags add nothing.
+ */
+function tagEditionLabel(tags: readonly string[]): string | null {
+  if (censorshipEdition([], tags) !== "uncensored") return null;
+  return tags.some((tag) => /^de[ -]?censored$/.test(tagName(tag)))
+    ? "(Decensored)"
+    : "(Uncensored)";
+}
+
+/**
+ * A provider title with the series' Edition Label appended: the label says
+ * which release the user owns, which a Metadata Provider cannot know. The
+ * label is taken verbatim from the current Kavita title; a title without one
+ * gets one from the series' current Kavita tags (from the Doujin Provider,
+ * never the Metadata Provider's proposed tags).
+ */
+export function labelProviderTitle(input: {
+  currentTitle: string;
+  providerTitle: string;
+  tags?: readonly string[];
+}): LabelledProviderTitle {
+  const providerTitle = input.providerTitle.trim();
+  if (editionLabels(providerTitle).length)
+    return {
+      kind: "unlabelled",
+      title: providerTitle,
+      reason: "provider-labelled",
+    };
+  const labels = editionLabels(input.currentTitle);
+  if (!labels.length) {
+    const label = tagEditionLabel(input.tags ?? []);
+    return label
+      ? { kind: "labelled", title: `${providerTitle} ${label}`, label }
+      : { kind: "unlabelled", title: providerTitle, reason: "no-label" };
+  }
+  if (censorshipEdition(labels) === "mixed")
+    return {
+      kind: "unlabelled",
+      title: providerTitle,
+      reason: "conflicting-labels",
+    };
+  const label = labels.join(" ");
+  return { kind: "labelled", title: `${providerTitle} ${label}`, label };
 }
 
 export function unifiedTitleKey(

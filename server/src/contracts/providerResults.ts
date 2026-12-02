@@ -1,5 +1,7 @@
 import {
   arrayOf,
+  isBoolean,
+  isNullableString,
   isNumber,
   isString,
   isStringArray,
@@ -49,3 +51,38 @@ export const isSeriesMetadata: Guard<SeriesMetadata> = objectOf({
     arrayOf(objectOf({ number: isNumber, url: isString }))
   ),
 });
+
+/** The titles a provider match can write to one series (see services/titleChoices). */
+export interface SeriesTitleChoices {
+  /** Every title apply accepts, in display order: a labelled title precedes its plain provider title. */
+  options: string[];
+  /** Written when no title is selected, and preselected in the identify dialog. */
+  defaultTitle: string;
+  /** The Edition Label the series' labelled title choices keep or add from its tags, if any. */
+  editionLabel: string | null;
+  /** Why the series' Edition Label could not be kept, for the identify preview. */
+  notice: string | null;
+  /** The curator last applied a plain title, so the default drops the Edition Label. */
+  plainTitleChosen: boolean;
+}
+
+export const isSeriesTitleChoices: Guard<SeriesTitleChoices> = objectOf({
+  options: isStringArray,
+  defaultTitle: isString,
+  editionLabel: isNullableString,
+  notice: isNullableString,
+  plainTitleChosen: isBoolean,
+});
+
+/** A candidate's metadata previewed for one series, with that series' title choices. */
+export type SeriesCandidateMetadata = SeriesMetadata & {
+  titleChoices: SeriesTitleChoices;
+};
+
+const hasTitleChoices = objectOf({ titleChoices: isSeriesTitleChoices });
+
+export const isSeriesCandidateMetadata: Guard<SeriesCandidateMetadata> = (
+  value,
+  trail
+): value is SeriesCandidateMetadata =>
+  isSeriesMetadata(value, trail) && hasTitleChoices(value, trail);

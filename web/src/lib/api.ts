@@ -4,6 +4,8 @@ import type {
   JobStatus,
 } from "../../../server/src/contracts/jobs";
 import type { ArtistProviderId } from "../../../server/src/contracts/artists";
+import { isCoverRepairOutcome } from "../../../server/src/contracts/coverRepair";
+import { isUnmatchResponse } from "../../../server/src/contracts/unmatch";
 import type { RestorePreviewRequest } from "../../../server/src/contracts/metadataRestore";
 import type {
   FollowingFeedOptions,
@@ -428,7 +430,10 @@ import {
 import { isMetadataRestorePreview } from "../../../server/src/contracts/metadataRestore";
 import { isMergeProtectionPreview } from "../../../server/src/contracts/mergeProtection";
 import { isNotificationSettings } from "../../../server/src/contracts/notifications";
-import { isSeriesMetadata } from "../../../server/src/contracts/providerResults";
+import {
+  isSeriesCandidateMetadata,
+  isSeriesMetadata,
+} from "../../../server/src/contracts/providerResults";
 import {
   isAuthStatus,
   isDoujinGallery,
@@ -951,15 +956,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ providerId, providerSeriesId, ...opts }),
     }),
-  /** Manually unmatch a series (drops the local match row). */
+  /** "Use first page": restore a missing series cover in Kavita. */
+  repairSeriesCover: (id: number) =>
+    request(isCoverRepairOutcome, `/series/${id}/cover-repair`, {
+      method: "POST",
+    }),
+  /** Manually unmatch a series (drops the local match row, then repairs the cover). */
   unmatch: (id: number) =>
-    request(
-      objectOf({ ok: isBoolean, removed: isBoolean }),
-      `/series/${id}/match`,
-      {
-        method: "DELETE",
-      }
-    ),
+    request(isUnmatchResponse, `/series/${id}/match`, {
+      method: "DELETE",
+    }),
   /** Matched series whose confidence is below the review threshold (local DB only). */
   lowConfidenceCount: () =>
     request(
@@ -1083,11 +1089,15 @@ export const api = {
       "/recommendations/libraries"
     ),
 
-  /** Aggregated metadata a candidate would sync — same path as apply. */
-  providerMetadata: (providerId: string, providerSeriesId: string) =>
+  /** A candidate's metadata for one series, with its title choices (Edition Label kept). */
+  seriesCandidateMetadata: (
+    seriesId: number,
+    providerId: string,
+    providerSeriesId: string
+  ) =>
     request(
-      isSeriesMetadata,
-      `/providers/${providerId}/series/${providerSeriesId}`
+      isSeriesCandidateMetadata,
+      `/series/${seriesId}/candidates/${encodeURIComponent(providerId)}/${encodeURIComponent(providerSeriesId)}`
     ),
 
   providers: () => request(arrayOf(isProviderInfo), "/providers"),

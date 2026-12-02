@@ -15,7 +15,8 @@ import {
 import { mapLimit } from "../../lib/http.js";
 import { parseComicInfo } from "../../downloader/comicinfo.js";
 
-import { connectedClient, errMsg, intParam } from "./helpers.js";
+import { errMsg } from "../../lib/errors.js";
+import { connectedClient, intParam } from "./helpers.js";
 export const api = new Hono();
 api.get("/cbz/roots", async (c) => {
   const roots: string[] = [];

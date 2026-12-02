@@ -226,6 +226,22 @@ export const seriesFieldPolicies = sqliteTable(
   ]
 );
 
+/** Series whose curator applied a provider title without its Edition Label; later syncs keep it plain. */
+export const seriesPlainTitleChoices = sqliteTable(
+  "series_plain_title_choices",
+  {
+    connectionKey: text("connection_key").notNull(),
+    seriesId: integer("series_id").notNull(),
+    chosenAt: text("chosen_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_series_plain_title_choice").on(
+      table.connectionKey,
+      table.seriesId
+    ),
+  ]
+);
+
 export const providerPriorities = sqliteTable("provider_priorities", {
   providerId: text("provider_id").primaryKey(),
   position: integer("position").notNull(),

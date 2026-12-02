@@ -30,7 +30,8 @@ import {
 } from "../../merge/index.js";
 
 import { downloadLibraryStates } from "../../services/downloadLibraryState.js";
-import { errMsg, intParam } from "./helpers.js";
+import { errMsg } from "../../lib/errors.js";
+import { intParam } from "./helpers.js";
 import {
   hasFields,
   isRecord,

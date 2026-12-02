@@ -32,6 +32,9 @@ const origins: Record<string, string> = {
   "comicinfo-edit": "ComicInfo edit",
   "merge-metadata": "Merge metadata",
   "metadata-restore": "Metadata restore",
+  "cover-repair": "Cover repair",
+  "cover-regenerated": "Kavita regenerated cover",
+  "cover-first-page": "Cover generated from first page",
 };
 function value(cell: RecordedValue | undefined): string {
   if (!cell) return "Not captured";

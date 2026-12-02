@@ -36,12 +36,20 @@ import { jobQueue, type JobPayload } from "../../jobs/queue.js";
 import { autoMatch, fetchProviderMetadata } from "../../match/autoMatcher.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
 import { appliedSeriesCovers } from "../../services/appliedCover.js";
+import { repairSeriesCover } from "../../services/coverRepair.js";
+import { CoverRepairError } from "../../services/coverRepairWithinLock.js";
 import { mapLimit } from "../../lib/http.js";
+import {
+  currentSeriesTags,
+  seriesTitleChoices,
+} from "../../services/titleChoices.js";
+import { hasPlainTitleChoice } from "../../services/titlePreferences.js";
+import type { SeriesMetadata } from "../../providers/types.js";
 
+import { errMsg } from "../../lib/errors.js";
 import {
   connectedClient,
   resolveJobContext,
-  errMsg,
   intParam,
   kavitaCoverUrl,
 } from "./helpers.js";
@@ -520,6 +528,26 @@ api.delete("/series/:id/match", async (c) => {
   }
 });
 
+/**
+ * "Use first page": restore a missing series cover, first through Kavita's
+ * forced refresh, then from the first page of the series' files. The click is
+ * the explicit approval a protected cover needs.
+ */
+api.post("/series/:id/cover-repair", async (c) => {
+  const client = connectedClient();
+  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const seriesId = intParam(c.req.param("id"));
+  if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
+  try {
+    return c.json(
+      await repairSeriesCover(client, seriesId, { respectFieldPolicy: false })
+    );
+  } catch (e) {
+    if (e instanceof CoverRepairError) return c.json({ error: e.message }, 422);
+    return c.json({ error: errMsg(e) }, 502);
+  }
+});
+
 /** Recent sync/match history for one series (newest first, capped at 100). */
 api.get("/series/:id/history", (c) => {
   const seriesId = intParam(c.req.param("id"));
@@ -542,31 +570,53 @@ api.get("/series/:id/history", (c) => {
 });
 
 /**
- * Fetch full metadata for a specific provider series — the same path Apply &
- * Sync uses, so the identify dialog can preview exactly what would be pushed
- * to Kavita.
+ * A candidate's metadata as the identify dialog previews it for one series:
+ * the same provider metadata Apply & Sync fetches, so the diff previews exactly
+ * what would be pushed, plus the series' title choices (provider titles with
+ * the series' Edition Label kept), which only a series-scoped request can know.
  */
-api.get("/providers/:id/series/:seriesId", async (c) => {
-  const provider = getProvider(c.req.param("id"));
+api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
+  const client = connectedClient();
+  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const seriesId = intParam(c.req.param("id"));
+  if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
+  const provider = getProvider(c.req.param("providerId"));
   if (!provider) return c.json({ error: "Unknown provider" }, 404);
   try {
     const { credentials } = getCredentialMap();
-    const meta = await fetchProviderMetadata(
-      provider.id,
-      c.req.param("seriesId"),
-      credentials
-    );
+    const [series, currentTags, meta] = await Promise.all([
+      client.getSeriesById(seriesId),
+      currentSeriesTags(client, seriesId),
+      fetchProviderMetadata(
+        provider.id,
+        c.req.param("providerSeriesId"),
+        credentials
+      ),
+    ]);
     return c.json({
-      ...meta,
-      coverUrl: rewriteMangaDexCoverUrl(meta.coverUrl),
-      volumeCovers: meta.volumeCovers?.map((v) => ({
-        ...v,
-        url: rewriteMangaDexCoverUrl(v.url) ?? v.url,
-      })),
+      ...previewableMetadata(meta),
+      titleChoices: seriesTitleChoices({
+        currentTitle: series.name,
+        currentTags,
+        meta,
+        plainTitleChosen: hasPlainTitleChoice(seriesId),
+      }),
     });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
 });
+
+/** MangaDex covers go through the same-origin media proxy (see /series/:id/identify). */
+function previewableMetadata(meta: SeriesMetadata): SeriesMetadata {
+  return {
+    ...meta,
+    coverUrl: rewriteMangaDexCoverUrl(meta.coverUrl),
+    volumeCovers: meta.volumeCovers?.map((v) => ({
+      ...v,
+      url: rewriteMangaDexCoverUrl(v.url) ?? v.url,
+    })),
+  };
+}
 
 // ---------------- Providers & settings ----------------

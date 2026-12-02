@@ -44,6 +44,7 @@ import {
 import { Switch } from "../components/switch";
 import { PageCountPill } from "../components/PageCountPill";
 import { queryKeys } from "../lib/queryKeys";
+import { currentKavita } from "../lib/identifyCurrent";
 const ConfirmDialog = React.lazy(() =>
   import("../components/dialog").then((m) => ({ default: m.ConfirmDialog }))
 );
@@ -1426,12 +1427,20 @@ export function Libraries({ review = false }: { review?: boolean }) {
 
   const unmatch = useMutation({
     mutationFn: (row: SeriesRow) => api.unmatch(row.id),
-    onSuccess: (_res, row) => {
+    onSuccess: (res, row) => {
       void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
       void qc.invalidateQueries({ queryKey: queryKeys.libraries() });
       void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
       setUnmatchTarget(null);
-      toast({ tone: "success", title: "Unmatched", description: row.name });
+      toast(
+        res.coverRepair?.status === "failed"
+          ? {
+              tone: "danger",
+              title: `Unmatched ${row.name}, but the cover could not be restored`,
+              description: res.coverRepair.error,
+            }
+          : { tone: "success", title: "Unmatched", description: row.name }
+      );
     },
     onError: (e) =>
       toast({
@@ -1445,14 +1454,16 @@ export function Libraries({ review = false }: { review?: boolean }) {
     mutationFn: async (targets: SeriesRow[]) => {
       let ok = 0;
       let failed = 0;
+      let coverFailed = 0;
       let next = 0;
       // A few requests in flight at once instead of strictly one after another.
       const worker = async () => {
         while (next < targets.length) {
           const target = targets[next++];
           try {
-            await api.unmatch(target.id);
+            const res = await api.unmatch(target.id);
             ok++;
+            if (res.coverRepair?.status === "failed") coverFailed++;
           } catch {
             failed++;
           }
@@ -1464,9 +1475,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
           worker
         )
       );
-      return { ok, failed };
+      return { ok, failed, coverFailed };
     },
-    onSuccess: ({ ok, failed }) => {
+    onSuccess: ({ ok, failed, coverFailed }) => {
       void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
       void qc.invalidateQueries({ queryKey: queryKeys.libraries() });
       void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
@@ -1480,7 +1491,14 @@ export function Libraries({ review = false }: { review?: boolean }) {
               description:
                 "Check the Tasks page or try the failed series again.",
             }
-          : { tone: "success", title: `Unmatched ${ok} series` }
+          : coverFailed
+            ? {
+                tone: "danger",
+                title: `Unmatched ${ok} series, ${coverFailed} without a cover`,
+                description:
+                  "Their covers could not be restored. To retry, open each series' Identify dialog and click Use first page; if it fails again, its message says what to fix.",
+              }
+            : { tone: "success", title: `Unmatched ${ok} series` }
       );
     },
     onError: (e) =>
@@ -2353,10 +2371,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
             seriesId={identify.id}
             autoReview
             hasMatch={identify.hasMatch}
-            current={{
-              name: currentMeta.data?.series.name ?? identify.name,
-              metadata: currentMeta.data?.kavita ?? null,
-            }}
+            current={currentKavita(currentMeta.data, identify.name)}
             currentLoading={currentMeta.isPending || currentMeta.isFetching}
             currentError={
               currentMeta.isError

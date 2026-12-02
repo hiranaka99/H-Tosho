@@ -319,6 +319,11 @@ export function migrateSchema(sqlite: Database.Database): void {
       if (!tableColumns(sqlite, "jobs").has("dismissed_at"))
         sqlite.exec("ALTER TABLE jobs ADD COLUMN dismissed_at TEXT");
     },
+    () => {
+      // 24: per-series plain-title choice (a provider title applied without its Edition Label).
+      createSchemaTables(sqlite);
+      createIndexes(sqlite, true);
+    },
   ];
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1;

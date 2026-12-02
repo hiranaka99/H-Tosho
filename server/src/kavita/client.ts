@@ -1760,6 +1760,22 @@ export class KavitaClient {
     );
   }
 
+  /**
+   * POST /api/Series/refresh-metadata — force Kavita to regenerate this
+   * series' covers from its files. Kavita queues the work and answers at once,
+   * and an unlocked empty cover is regenerated under Kavita's own rules.
+   */
+  async refreshSeriesMetadata(
+    libraryId: number,
+    seriesId: number
+  ): Promise<void> {
+    await this.postJson(
+      "/Series/refresh-metadata",
+      { libraryId, seriesId, forceUpdate: true, forceColorscape: false },
+      `Refresh series ${seriesId} metadata`
+    );
+  }
+
   /** Clear a custom volume cover and unlock Kavita's generated cover. */
   async resetVolumeCover(volumeId: number): Promise<void> {
     await this.postJson(

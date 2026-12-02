@@ -17,28 +17,36 @@ import {
 } from "../contracts/metadata.js";
 export { mergeTagLists } from "../contracts/metadata.js";
 import { eq } from "drizzle-orm";
-import path from "node:path";
 import { getDb, schema } from "../db/index.js";
 import { KavitaClient } from "../kavita/client.js";
 import type { SeriesMetadata, VolumeCover } from "../providers/types.js";
 import type {
-  KavitaLibrary,
   KavitaVolume,
   KavitaSeries,
   KavitaSeriesMetadataDto,
   SeriesMetadataPayload,
 } from "../kavita/types.js";
 import { fetchProviderMetadata } from "../match/autoMatcher.js";
+import { setSeriesTitleInCbzFiles } from "../lib/cbz.js";
 import {
-  listCbzFilesAsync,
-  resolveSeriesHostDirAsync,
-  setSeriesTitleInCbzFiles,
-} from "../lib/cbz.js";
+  resolveSeriesArchives,
+  unreachableSeriesFiles,
+} from "./seriesFiles.js";
 import { mapLimit } from "../lib/http.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
-import { getCredentialMap, getDownloaderSettings } from "./settings.js";
+import { getCredentialMap } from "./settings.js";
 import { JobCancelled } from "../jobs/queue.js";
 import { readField } from "../contracts/guards.js";
+import {
+  currentSeriesTags,
+  plainTitleChoiceOf,
+  resolveAppliedTitle,
+  seriesTitleChoices,
+} from "./titleChoices.js";
+import {
+  hasPlainTitleChoice,
+  rememberPlainTitleChoice,
+} from "./titlePreferences.js";
 
 /** Fields H-Tosho can push to a Kavita series. */
 export interface ApplyResult {
@@ -397,32 +405,12 @@ export function matchVolumeCovers(
   return out;
 }
 
-/**
- * A sync job renames many series with one client; their library roots do not
- * change from series to series. Short-lived and per client, failures uncached.
- */
-const LIBRARY_CACHE_MS = 30_000;
-const libraryCache = new WeakMap<
-  KavitaClient,
-  { at: number; libraries: Promise<KavitaLibrary[]> }
->();
-function cachedLibraries(client: KavitaClient): Promise<KavitaLibrary[]> {
-  const hit = libraryCache.get(client);
-  if (hit && Date.now() - hit.at < LIBRARY_CACHE_MS) return hit.libraries;
-  const entry = { at: Date.now(), libraries: client.getLibraries() };
-  libraryCache.set(client, entry);
-  entry.libraries.catch(() => {
-    if (libraryCache.get(client) === entry) libraryCache.delete(client);
-  });
-  return entry.libraries;
-}
-
 export interface ApplySeriesOptions {
   seriesId: number;
   jobId?: number;
   providerId: string;
   providerSeriesId: string;
-  /** ComicInfo.Series value chosen in the identify dialog; must be one of meta.titleOptions. */
+  /** ComicInfo.Series value chosen in the identify dialog; must be one of the series' title choices. */
   selectedTitle?: string;
   excludedFields?: string[];
   /** Push the series cover + volume covers (default true). */
@@ -521,23 +509,29 @@ export async function applyResolvedSeriesMatch(
   if (opts.signal?.aborted || opts.isCancelled?.())
     throw opts.signal?.reason ?? new JobCancelled();
   await protectedMerge.recoverSeriesWithinLock(opts.seriesId);
-  if (
-    opts.selectedTitle &&
-    !(meta.titleOptions ?? [meta.title]).includes(opts.selectedTitle.trim())
-  )
-    throw new Error("selectedTitle is not provided by this metadata source");
+  const series = resolvedSeries ?? (await client.getSeriesById(opts.seriesId));
+  // The one selected-title check: the title must be one of this series' title
+  // choices; without a selection the default choice is written (labelled
+  // unless the curator last chose the plain title).
+  const titleChoices = seriesTitleChoices({
+    currentTitle: series.name,
+    currentTags: await currentSeriesTags(client, opts.seriesId),
+    meta,
+    plainTitleChosen: hasPlainTitleChoice(opts.seriesId),
+  });
+  const appliedMeta: SeriesMetadata = {
+    ...meta,
+    title: resolveAppliedTitle(titleChoices, opts.selectedTitle),
+  };
   // Read once: the caller's series mutation boundary also serializes policy saves.
   const policy = getFieldPolicy(opts.seriesId);
   const desired = describeMetadataPatch(
-    selectMetadataFields(
-      buildSeriesPayload({
-        ...meta,
-        title: opts.selectedTitle?.trim() || meta.title,
-      }),
-      [...(opts.excludedFields ?? []), ...policy.lockedFields]
-    )
+    selectMetadataFields(buildSeriesPayload(appliedMeta), [
+      ...(opts.excludedFields ?? []),
+      ...policy.lockedFields,
+    ])
   );
-  return withMetadataHistory(
+  const result = await withMetadataHistory(
     client,
     opts.seriesId,
     opts.confirm === false ? "automatic-sync" : "provider-apply",
@@ -546,34 +540,37 @@ export async function applyResolvedSeriesMatch(
       applyResolvedSeriesMatchRecorded(
         client,
         opts,
-        meta,
-        resolvedSeries,
+        appliedMeta,
+        series,
         journal,
         policy.lockedFields
       ),
     opts.jobId
   );
+  // A title the curator selected and applied sets or clears the plain-title choice.
+  const choice = plainTitleChoiceOf(titleChoices, appliedMeta.title);
+  if (
+    opts.selectedTitle?.trim() &&
+    choice !== "none" &&
+    !opts.excludedFields?.includes("title") &&
+    !policy.lockedFields.includes("title")
+  )
+    rememberPlainTitleChoice(opts.seriesId, choice === "plain");
+  return result;
 }
 
 async function applyResolvedSeriesMatchRecorded(
   client: KavitaClient,
   opts: ApplySeriesOptions,
+  /** Provider metadata whose title is the resolved title choice. */
   meta: SeriesMetadata,
-  resolvedSeries: KavitaSeries | undefined,
+  series: KavitaSeries,
   journal: MetadataJournal,
   protectedFields: readonly ProtectedField[]
 ): Promise<ApplySeriesResult> {
   const seriesId = opts.seriesId;
   if (opts.signal?.aborted || opts.isCancelled?.())
     throw opts.signal?.reason ?? new JobCancelled();
-  const series = resolvedSeries ?? (await client.getSeriesById(seriesId));
-  const selectedTitle = opts.selectedTitle?.trim();
-  if (selectedTitle) {
-    const allowedTitles = meta.titleOptions ?? [meta.title];
-    if (!allowedTitles.includes(selectedTitle))
-      throw new Error("selectedTitle is not provided by this metadata source");
-    meta.title = selectedTitle;
-  }
   let titleFilesUpdated = 0;
   let titleFilesVerified = 0;
   // A checked TITLE means "make the series title this". The two halves should
@@ -613,20 +610,11 @@ async function applyResolvedSeriesMatchRecorded(
     !excludedFields.includes("title") &&
     newTitle !== series.name.trim()
   ) {
-    const libraries = await cachedLibraries(client);
-    const library = libraries.find((entry) => entry.id === series.libraryId);
-    const dl = getDownloaderSettings();
-    const dir = await resolveSeriesHostDirAsync({
-      libraryPath: library?.path,
-      folderPath: series.folderPath,
-      anchors: dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : [],
-      mappings: dl.libraryPathMappings,
-    });
-    const files = dir ? await listCbzFilesAsync(dir) : [];
+    const { dir, files } = await resolveSeriesArchives(client, series);
     if (!dir || files.length === 0) {
       excludedFields.push("title");
       preflightWarnings.push(
-        `Title was not changed because H-Tosho cannot access this series' CBZ files. Kavita folder: ${series.folderPath ?? "(not reported)"}. H-Tosho download directory: ${dl.downloadDirectory || "(not configured)"}. Mount the series' library folder into H-Tosho (or configure the shared download directory), then retry Apply & Sync. Other selected metadata and covers were still synced.`
+        `Title was not changed because ${unreachableSeriesFiles(series)}, then retry Apply & Sync. Other selected metadata and covers were still synced.`
       );
     } else {
       if (opts.signal?.aborted || opts.isCancelled?.())

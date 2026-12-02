@@ -25,6 +25,7 @@ import {
   ChevronRight,
   Users,
   History,
+  Info,
   Lock,
   LockOpen,
 } from "lucide-react";
@@ -34,13 +35,12 @@ import {
   type MatchCandidate,
   type MatchOutcome,
   type SeriesMetadata,
-  type KavitaSeriesMetadata,
   type KavitaTag,
   type KavitaPerson,
   type SeriesMatch,
   type SeriesRow,
 } from "../lib/api";
-import { PROVIDER_NAMES, cn, withUniqueKeys } from "../lib/utils";
+import { PROVIDER_NAMES, cn, errorMessage, withUniqueKeys } from "../lib/utils";
 import { toast } from "../lib/toast";
 import { Button, Input, Label, ProviderBadge, Spinner } from "./ui";
 import {
@@ -51,6 +51,7 @@ import {
   ConfirmDialog,
 } from "./dialog";
 import { shouldEnableIdentify } from "../lib/identifyGating";
+import type { CurrentKavita } from "../lib/identifyCurrent";
 import { queryKeys } from "../lib/queryKeys";
 
 const ArtistWorksBrowser = React.lazy(() =>
@@ -84,11 +85,6 @@ const PROTECT_LABELS = {
   url: "Source URL",
   cover: "Series and volume covers",
 } as const;
-
-interface CurrentKavita {
-  name: string;
-  metadata: KavitaSeriesMetadata | null;
-}
 
 interface IdentifyModalProps {
   seriesId: number;
@@ -863,10 +859,45 @@ export function IdentifyModal({
       }),
   });
 
+  const [repairedCover, setRepairedCover] = React.useState<string | null>(null);
+  // A cover URL Kavita has not served before, so the repaired cover is fetched afresh.
+  const showRepairedCover = () =>
+    setRepairedCover(
+      `/api/kavita/series/${seriesId}/cover?v=repair-${Date.now()}`
+    );
+  const repairCover = useMutation({
+    mutationFn: () => api.repairSeriesCover(seriesId),
+    onSuccess: (res) => {
+      if (res.status === "repaired") showRepairedCover();
+      void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
+      void qc.invalidateQueries({ queryKey: ["metadata-history", seriesId] });
+      toast({
+        tone: "success",
+        title:
+          res.status === "repaired"
+            ? res.path === "kavita-refresh"
+              ? "Kavita regenerated the cover"
+              : "Cover generated from first page"
+            : "Series already has a cover",
+        description: current.name,
+      });
+    },
+    onError: (e) =>
+      toast({
+        tone: "danger",
+        title: "Could not restore the cover",
+        description: errorMessage(e),
+      }),
+  });
+  const coverMissing = current.hasCover === false && !repairedCover;
+
   const unmatch = useMutation({
     mutationFn: () => api.unmatch(seriesId),
     onSuccess: (res) => {
+      if (res.coverRepair?.status === "repaired") showRepairedCover();
       void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
+      void qc.invalidateQueries({ queryKey: ["metadata-history", seriesId] });
       void qc.invalidateQueries({ queryKey: ["applied-cover", seriesId] });
       void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
       void qc.invalidateQueries({ queryKey: queryKeys.libraries() });
@@ -877,6 +908,12 @@ export function IdentifyModal({
         title: res.removed ? "Unmatched" : "No match to remove",
         description: current.name,
       });
+      if (res.coverRepair?.status === "failed")
+        toast({
+          tone: "danger",
+          title: "Unmatched, but the cover could not be restored",
+          description: res.coverRepair.error,
+        });
     },
     onError: (e) =>
       toast({
@@ -974,15 +1011,21 @@ export function IdentifyModal({
 
   // Full aggregated metadata for the selected candidate — fetched through the
   // same path Apply & Sync uses, so the diff previews exactly what will push.
+  // Series-scoped: the title choices keep this series' Edition Label.
   const preview = useQuery({
     queryKey: [
       "identify-preview",
+      seriesId,
       selected?.providerId,
       selected?.providerSeriesId,
     ],
     queryFn: selected
       ? () =>
-          api.providerMetadata(selected.providerId, selected.providerSeriesId)
+          api.seriesCandidateMetadata(
+            seriesId,
+            selected.providerId,
+            selected.providerSeriesId
+          )
       : skipToken,
     enabled: !!selected,
   });
@@ -994,7 +1037,10 @@ export function IdentifyModal({
     staleTime: 0,
   });
   const resolvedTitle =
-    selectedTitle ?? preview.data?.title ?? selected?.title ?? "";
+    selectedTitle ??
+    preview.data?.titleChoices.defaultTitle ??
+    selected?.title ??
+    "";
 
   const k = current.metadata;
 
@@ -1119,7 +1165,13 @@ export function IdentifyModal({
   // ---- Guided review model --------------------------------------------------
   // Sort every field into what it will do. The dialog leads with the changes,
   // keeps protected fields visibly apart, and folds away what needs no decision.
-  const titleChoices = preview.data?.titleOptions ?? [];
+  const titleChoices = preview.data?.titleChoices.options ?? [];
+  const titleChoiceInfo = preview.data?.titleChoices;
+  const titleNotice =
+    titleChoiceInfo?.notice ??
+    (titleChoiceInfo?.plainTitleChosen && titleChoiceInfo.editionLabel
+      ? `You chose the plain title for this series, so syncs leave out ${titleChoiceInfo.editionLabel}. Choose the labelled title to add it back.`
+      : null);
   const hasTitleChoice = titleChoices.length > 1;
   const { changedRows, lockedRows, unchangedRows } = React.useMemo(() => {
     const changed: RowEntry[] = [];
@@ -1761,6 +1813,7 @@ export function IdentifyModal({
                             <figure className="m-0 flex flex-col gap-1.5">
                               <CoverThumb
                                 src={
+                                  repairedCover ??
                                   currentCover ??
                                   `/api/kavita/series/${seriesId}/cover`
                                 }
@@ -1772,6 +1825,20 @@ export function IdentifyModal({
                               <figcaption className="text-xs text-muted">
                                 Current
                               </figcaption>
+                              {coverMissing && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={repairCover.isPending}
+                                  onClick={() => repairCover.mutate()}
+                                  title="Restore Kavita's cover from this series' files"
+                                >
+                                  {repairCover.isPending && (
+                                    <Spinner className="h-3.5 w-3.5" />
+                                  )}
+                                  Use first page
+                                </Button>
+                              )}
                             </figure>
                             <ArrowRight
                               aria-hidden="true"
@@ -1959,18 +2026,33 @@ export function IdentifyModal({
                                     ) : undefined
                                   }
                                   note={
-                                    isTitle && included && kind === "change" ? (
-                                      <p className="mt-1.5 flex items-start gap-1.5 text-xs text-muted">
-                                        <AlertTriangle
-                                          aria-hidden="true"
-                                          className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                                        />
-                                        Also rewrites ComicInfo.xml in every
-                                        chapter file. This needs access to the
-                                        CBZ files; if H-Tosho can’t reach them,
-                                        the title is skipped and everything else
-                                        still syncs.
-                                      </p>
+                                    isTitle &&
+                                    (titleNotice ||
+                                      (included && kind === "change")) ? (
+                                      <>
+                                        {titleNotice && (
+                                          <p className="mt-1.5 flex items-start gap-1.5 text-xs text-muted">
+                                            <Info
+                                              aria-hidden="true"
+                                              className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                                            />
+                                            {titleNotice}
+                                          </p>
+                                        )}
+                                        {included && kind === "change" && (
+                                          <p className="mt-1.5 flex items-start gap-1.5 text-xs text-muted">
+                                            <AlertTriangle
+                                              aria-hidden="true"
+                                              className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                                            />
+                                            Also rewrites ComicInfo.xml in every
+                                            chapter file. This needs access to
+                                            the CBZ files; if H-Tosho can’t
+                                            reach them, the title is skipped and
+                                            everything else still syncs.
+                                          </p>
+                                        )}
+                                      </>
                                     ) : undefined
                                   }
                                 />
