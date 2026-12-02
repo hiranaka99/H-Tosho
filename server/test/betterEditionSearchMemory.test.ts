@@ -1,0 +1,373 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, afterEach, beforeEach, test } from "node:test";
+import type { DoujinSource } from "../src/contracts/doujin.js";
+import type { DoujinSearchResult } from "../src/downloader/types.js";
+import type { BetterEditionSearchScope } from "../src/services/betterEditionSearch.js";
+
+const dataDir = fs.mkdtempSync(
+  path.join(os.tmpdir(), "htosho-better-edition-search-memory-")
+);
+process.env.HTOSHO_DATA_DIR = dataDir;
+const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
+const { runBetterEditionSearch, seriesScope } =
+  await import("../src/services/betterEditionSearch.js");
+const { invalidateDuplicateLibrary } =
+  await import("../src/services/galleryDuplicates.js");
+const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
+  await import("../src/services/settings.js");
+const { doujinProviders } = await import("../src/downloader/providers.js");
+const { buildZip } = await import("../src/downloader/zip.js");
+initDb();
+
+const SERIES_ID = 42;
+const originalProviders = { ...doujinProviders };
+const originalFetch = globalThis.fetch;
+/** The Kavita library's folder and the searched series' folder inside it. */
+let libraryRoot = "";
+let seriesDir = "";
+/** The queries each stand-in Doujin Provider received since the last `sent()`, in order. */
+let received: Record<DoujinSource, string[]>;
+/** What each stand-in answers a query with; a stand-in that throws fails the query. */
+let answers: Partial<
+  Record<DoujinSource, (query: string) => DoujinSearchResult[]>
+>;
+
+interface ArchiveFields {
+  title: string;
+  artist: string;
+  language?: string;
+}
+
+/** A real archive with ComicInfo metadata, in the searched series. */
+function archive(name: string, fields: ArchiveFields): string {
+  const { title, artist, language = "en" } = fields;
+  const file = path.join(seriesDir, name);
+  fs.writeFileSync(
+    file,
+    buildZip([
+      {
+        name: "ComicInfo.xml",
+        data: Buffer.from(
+          `<ComicInfo><Title>${title}</Title><Artist>${artist}</Artist><LanguageISO>${language}</LanguageISO></ComicInfo>`
+        ),
+      },
+      { name: "001.jpg", data: Buffer.from("image") },
+    ])
+  );
+  // The library scan is cached; a changed archive is only seen by a fresh one.
+  invalidateDuplicateLibrary();
+  return file;
+}
+
+/**
+ * The series' archives as a scope that honours the memory, the way a search
+ * over libraries does. A search for one series never does.
+ */
+const remembering = (): BetterEditionSearchScope => ({
+  ...seriesScope(SERIES_ID),
+  honoursMemory: true,
+});
+
+const search = (
+  options: Partial<Parameters<typeof runBetterEditionSearch>[0]> = {}
+): ReturnType<typeof runBetterEditionSearch> =>
+  runBetterEditionSearch({
+    scope: remembering(),
+    log: () => {},
+    ...options,
+  });
+
+/** The queries received since the last call, per Doujin Provider. */
+function sent(): Record<DoujinSource, string[]> {
+  const queries = received;
+  received = { hitomi: [], nhentai: [], ehentai: [] };
+  return queries;
+}
+
+const nhentai = (artist: string, language = "english") =>
+  `artist:"${artist}" uncensored language:"${language}"`;
+const hitomi = (artist: string, language = "english") =>
+  `artist:${artist} uncensored or decensored language:${language}`;
+
+beforeEach(() => {
+  for (const table of [schema.keyValueStore, schema.betterEditionFinds])
+    getDb().delete(table).run();
+  // Reopening drops in-memory duplicate state, as a restart would.
+  closeDb();
+  // A fresh library folder per test: nothing an earlier test searched is in it.
+  libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));
+  seriesDir = path.join(libraryRoot, "Sample Series");
+  fs.mkdirSync(seriesDir);
+  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: fs.mkdtempSync(path.join(dataDir, "downloads-")),
+  });
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/api/Library/libraries"))
+      return Response.json([
+        { id: 1, name: "Doujinshi", type: 0, folders: [libraryRoot] },
+      ]);
+    if (url.endsWith(`/api/Series/${SERIES_ID}`))
+      return Response.json({
+        id: SERIES_ID,
+        libraryId: 1,
+        name: "Sample Series",
+        folderPath: seriesDir,
+      });
+    throw new Error(`Unexpected network request: ${url}`);
+  };
+  received = { hitomi: [], nhentai: [], ehentai: [] };
+  answers = {};
+  for (const source of ["hitomi", "nhentai", "ehentai"] as const)
+    doujinProviders[source] = {
+      ...originalProviders[source],
+      async getGallery() {
+        throw new Error("A Better Edition Search fetches no gallery page");
+      },
+      async search() {
+        throw new Error("A Better Edition Search uses the paged search");
+      },
+      async searchPage(query, offset, limit) {
+        received[source].push(query);
+        const all = answers[source]?.(query) ?? [];
+        return { items: all.slice(offset, offset + limit), total: all.length };
+      },
+    };
+  invalidateDuplicateLibrary();
+});
+afterEach(() => {
+  Object.assign(doujinProviders, originalProviders);
+  globalThis.fetch = originalFetch;
+});
+after(() => {
+  closeDb();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test("a second search over the same scope sends no query for copies searched recently, and counts their artists as skipped", async () => {
+  archive("one.cbz", { title: "Work One", artist: "Artist One" });
+  archive("two.cbz", { title: "Work Two", artist: "Artist Two" });
+
+  const first = await search();
+
+  assert.deepEqual(sent(), {
+    hitomi: [hitomi("artist_one"), hitomi("artist_two")],
+    nhentai: [nhentai("Artist One"), nhentai("Artist Two")],
+    ehentai: [],
+  });
+  assert.deepEqual(first.providers, [
+    { source: "hitomi", artistsSearched: 2, limitReached: [] },
+    { source: "nhentai", artistsSearched: 2, limitReached: [] },
+  ]);
+
+  const second = await search();
+
+  assert.deepEqual(sent(), { hitomi: [], nhentai: [], ehentai: [] });
+  assert.deepEqual(second.providers, [
+    {
+      source: "hitomi",
+      artistsSearched: 0,
+      artistsRecentlySearched: 2,
+      limitReached: [],
+    },
+    {
+      source: "nhentai",
+      artistsSearched: 0,
+      artistsRecentlySearched: 2,
+      limitReached: [],
+    },
+  ]);
+});
+
+test("a copy added since the last search gets its artist searched again, while other artists stay skipped", async () => {
+  archive("one.cbz", { title: "Work One", artist: "Artist One" });
+  archive("two.cbz", { title: "Work Two", artist: "Artist Two" });
+  await search();
+  sent();
+
+  archive("three.cbz", { title: "Work Three", artist: "Artist Two" });
+  const summary = await search();
+
+  assert.deepEqual(sent(), {
+    hitomi: [hitomi("artist_two")],
+    nhentai: [nhentai("Artist Two")],
+    ehentai: [],
+  });
+  assert.deepEqual(summary.providers, [
+    {
+      source: "hitomi",
+      artistsSearched: 1,
+      artistsRecentlySearched: 1,
+      limitReached: [],
+    },
+    {
+      source: "nhentai",
+      artistsSearched: 1,
+      artistsRecentlySearched: 1,
+      limitReached: [],
+    },
+  ]);
+
+  // That query covered the added copy too, so nothing is left to search.
+  await search();
+  assert.deepEqual(sent(), { hitomi: [], nhentai: [], ehentai: [] });
+});
+
+test("a copy whose title, artists or language changed is searched for again", async () => {
+  archive("one.cbz", { title: "Work One", artist: "Artist One" });
+  archive("two.cbz", { title: "Work Two", artist: "Artist Two" });
+  archive("three.cbz", { title: "Work Three", artist: "Artist Three" });
+  archive("four.cbz", { title: "Work Four", artist: "Artist Four" });
+  await search();
+  sent();
+
+  archive("one.cbz", { title: "Work One, Retitled", artist: "Artist One" });
+  archive("two.cbz", {
+    title: "Work Two",
+    artist: "Artist Two",
+    language: "ja",
+  });
+  archive("three.cbz", {
+    title: "Work Three",
+    artist: "Artist Three, Another Artist",
+  });
+  await search();
+
+  // Artist Four's copy was left as it was.
+  assert.deepEqual(sent().nhentai.toSorted(), [
+    nhentai("Another Artist"),
+    nhentai("Artist One"),
+    nhentai("Artist Three"),
+    nhentai("Artist Two", "japanese"),
+  ]);
+});
+
+test("a record older than 30 days no longer causes a skip", async (t) => {
+  archive("one.cbz", { title: "Work One", artist: "Artist One" });
+  const day = 86_400_000;
+  const searchedAt = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: searchedAt });
+  await search();
+  sent();
+
+  t.mock.timers.setTime(searchedAt + 29 * day);
+  await search();
+  assert.deepEqual(sent().nhentai, []);
+
+  t.mock.timers.setTime(searchedAt + 31 * day);
+  await search();
+  assert.deepEqual(sent().nhentai, [nhentai("Artist One")]);
+});
+
+test("search everything again sends every query", async () => {
+  archive("one.cbz", { title: "Work One", artist: "Artist One" });
+  archive("two.cbz", { title: "Work Two", artist: "Artist Two" });
+  await search();
+  sent();
+
+  const summary = await search({ searchEverythingAgain: true });
+
+  assert.deepEqual(sent(), {
+    hitomi: [hitomi("artist_one"), hitomi("artist_two")],
+    nhentai: [nhentai("Artist One"), nhentai("Artist Two")],
+    ehentai: [],
+  });
+  assert.deepEqual(summary.providers, [
+    { source: "hitomi", artistsSearched: 2, limitReached: [] },
+    { source: "nhentai", artistsSearched: 2, limitReached: [] },
+  ]);
+});
+
+test("a search for one series sends its queries even when its copies were searched recently", async () => {
+  archive("one.cbz", { title: "Work One", artist: "Artist One" });
+  await search();
+  sent();
+
+  const summary = await search({ scope: seriesScope(SERIES_ID) });
+
+  assert.deepEqual(sent(), {
+    hitomi: [hitomi("artist_one")],
+    nhentai: [nhentai("Artist One")],
+    ehentai: [],
+  });
+  assert.deepEqual(summary.providers, [
+    { source: "hitomi", artistsSearched: 1, limitReached: [] },
+    { source: "nhentai", artistsSearched: 1, limitReached: [] },
+  ]);
+});
+
+test("what a search for one series covered is skipped by a later search that honours the memory", async () => {
+  archive("one.cbz", { title: "Work One", artist: "Artist One" });
+  await search({ scope: seriesScope(SERIES_ID) });
+  sent();
+
+  await search();
+
+  assert.deepEqual(sent(), { hitomi: [], nhentai: [], ehentai: [] });
+});
+
+test("a query that failed leaves its copies unrecorded, so the next search sends it again", async () => {
+  archive("one.cbz", { title: "Work One", artist: "Artist One" });
+  archive("two.cbz", { title: "Work Two", artist: "Artist Two" });
+  archive("three.cbz", { title: "Work Three", artist: "Artist Three" });
+  answers.hitomi = (query) => {
+    if (query === hitomi("artist_three"))
+      throw new Error("Hitomi.la is unavailable");
+    return [];
+  };
+  // Whether the search as a whole fails or goes on is not this test's subject.
+  await search().catch(() => {});
+  // Hitomi's lane sends its queries one after another: Artist One's completed first.
+  assert.deepEqual(sent().hitomi.slice(0, 2), [
+    hitomi("artist_one"),
+    hitomi("artist_three"),
+  ]);
+
+  answers.hitomi = () => [];
+  await search();
+
+  const again = sent().hitomi;
+  assert.ok(
+    again.includes(hitomi("artist_three")),
+    "the failed query is sent again"
+  );
+  assert.ok(
+    !again.includes(hitomi("artist_one")),
+    "the completed query is not"
+  );
+});
+
+test("a cancelled search continues where it stopped, even between two artists of one copy", async () => {
+  archive("shared.cbz", {
+    title: "A Shared Work",
+    artist: "Artist One, Artist Two",
+  });
+  // Cancelled once each Doujin Provider has completed its first query.
+  const cancelled = new Error("Cancelled");
+  await assert.rejects(
+    search({
+      checkCancelled: () => {
+        if (received.hitomi.length && received.nhentai.length) throw cancelled;
+      },
+    }),
+    cancelled
+  );
+  assert.deepEqual(sent(), {
+    hitomi: [hitomi("artist_one")],
+    nhentai: [nhentai("Artist One")],
+    ehentai: [],
+  });
+
+  await search();
+
+  assert.deepEqual(sent(), {
+    hitomi: [hitomi("artist_two")],
+    nhentai: [nhentai("Artist Two")],
+    ehentai: [],
+  });
+});
