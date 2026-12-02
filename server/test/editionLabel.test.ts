@@ -73,6 +73,46 @@ const cases: Array<{
     },
   },
   {
+    name: "keeps a full-width parenthesised label exactly as written",
+    currentTitle: "Old Name （Decensored）",
+    providerTitle: "New Name",
+    expected: {
+      kind: "labelled",
+      title: "New Name （Decensored）",
+      label: "（Decensored）",
+    },
+  },
+  {
+    name: "keeps a label written in full-width letters exactly as written",
+    currentTitle: "Old Name ［Ｕｎｃｅｎｓｏｒｅｄ］ [English]",
+    providerTitle: "New Name",
+    expected: {
+      kind: "labelled",
+      title: "New Name ［Ｕｎｃｅｎｓｏｒｅｄ］",
+      label: "［Ｕｎｃｅｎｓｏｒｅｄ］",
+    },
+  },
+  {
+    name: "keeps a full-width separated suffix exactly as written",
+    currentTitle: "Old Name　－　Decensored Version",
+    providerTitle: "New Name",
+    expected: {
+      kind: "labelled",
+      title: "New Name －　Decensored Version",
+      label: "－　Decensored Version",
+    },
+  },
+  {
+    name: "sees a full-width label in the provider title",
+    currentTitle: "Old Name (Decensored)",
+    providerTitle: "New Name （Uncensored）",
+    expected: {
+      kind: "unlabelled",
+      title: "New Name （Uncensored）",
+      reason: "provider-labelled",
+    },
+  },
+  {
     name: "trims the provider title before appending",
     currentTitle: "Old Name (Uncensored)",
     providerTitle: "  New Name ",
