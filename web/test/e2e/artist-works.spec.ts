@@ -166,19 +166,26 @@ test.beforeEach(async ({ page }) => {
       },
     });
   });
-  await page.route("**/api/providers/*/series/*", (route) => {
+  await page.route("**/api/series/11/candidates/*/*", (route) => {
     const url = new URL(route.request().url()),
-      provider = url.pathname.split("/")[3];
+      provider = url.pathname.split("/")[5];
     return route.fulfill({
       json: {
         ...work(provider, 2),
-        providerSeriesId: url.pathname.split("/").pop(),
+        providerSeriesId: decodeURIComponent(url.pathname.split("/").pop()!),
         summary: "Artist-discovered metadata for review",
         genres: [],
         tags: [],
         artists: ["Yuu Ichinomiya"],
         writers: [],
         titleOptions: ["The work found on the second page"],
+        titleChoices: {
+          options: ["The work found on the second page"],
+          defaultTitle: "The work found on the second page",
+          editionLabel: null,
+          notice: null,
+          plainTitleChosen: false,
+        },
       },
     });
   });
