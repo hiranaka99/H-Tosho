@@ -654,6 +654,47 @@ export function createProtectedMerge(
     };
   }
 
+  /**
+   * A completed merge can leave its series without a Kavita cover. Restore it
+   * with the shared cover repair, which leaves a protected cover alone. Runs
+   * once per completed Retry Family: the check is recorded on every sibling.
+   */
+  async function repairMergedCover(
+    job: Job,
+    result: MergeJobResult,
+    log: LogFn,
+    signal: AbortSignal | undefined
+  ): Promise<MergeJobResult> {
+    const protection = job.payload.mergeProtection;
+    const seriesId = protection?.completedTargetSeriesId;
+    if (
+      !protection ||
+      !seriesId ||
+      result.verificationSkipped ||
+      protection.coverCheckedSeriesId === seriesId
+    )
+      return result;
+    const warnings: string[] = [];
+    await deps.covers.repairMissingCoverWithinLock(
+      { id: seriesId, name: protection.seriesName },
+      {
+        jobId: job.id,
+        signal,
+        log: (level, message) => {
+          log(level, message);
+          // The archives are merged and protected; a missing cover doesn't
+          // fail the merge, but the job reports it.
+          if (level === "warn") warnings.push(message);
+        },
+      }
+    );
+    // Recorded after the attempt: an interrupted repair is checked again,
+    // and a cover it already restored is then left alone.
+    protection.coverCheckedSeriesId = seriesId;
+    persistMergeState(job.id, { mergeProtection: protection }, invalidateCache);
+    return warnings.length ? { ...result, warnings } : result;
+  }
+
   async function recoverSeriesWithinLock(seriesId: number): Promise<void> {
     const session = deps.kavita.current();
     if (!session) return;
@@ -1097,34 +1138,37 @@ export function createProtectedMerge(
               invalidateCache
             );
             const targetId = current.state.targetSeriesId;
-            if (targetId) {
-              return await withMetadataHistory(
-                session,
-                targetId,
-                "merge-metadata",
-                job.payload.seriesName ? { title: job.payload.seriesName } : {},
-                (journal) =>
-                  runFinalMerge(
-                    session,
-                    job,
-                    log,
-                    signal,
-                    journal,
-                    current,
-                    chapterCache
-                  ),
-                job.id
-              );
-            }
-            return await runFinalMerge(
-              session,
-              job,
-              log,
-              signal,
-              undefined,
-              current,
-              chapterCache
-            );
+            const result = targetId
+              ? await withMetadataHistory(
+                  session,
+                  targetId,
+                  "merge-metadata",
+                  job.payload.seriesName
+                    ? { title: job.payload.seriesName }
+                    : {},
+                  (journal) =>
+                    runFinalMerge(
+                      session,
+                      job,
+                      log,
+                      signal,
+                      journal,
+                      current,
+                      chapterCache
+                    ),
+                  job.id
+                )
+              : await runFinalMerge(
+                  session,
+                  job,
+                  log,
+                  signal,
+                  undefined,
+                  current,
+                  chapterCache
+                );
+            // After the merge's own history entry: the repair records its own.
+            return await repairMergedCover(job, result, log, signal);
           } finally {
             libraryIndex.invalidateDuplicateLibrary();
           }

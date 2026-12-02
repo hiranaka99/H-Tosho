@@ -1,3 +1,4 @@
+import type { CoverRepairOutcome } from "../contracts/coverRepair.js";
 import type { DoujinSource } from "../contracts/doujin.js";
 import type { DownloadTask } from "../contracts/downloads.js";
 import type { JobContext, MergeSeriesCommand } from "../contracts/jobs.js";
@@ -5,6 +6,7 @@ import type { MergeProtectionPreview } from "../contracts/mergeProtection.js";
 import type { DownloadPublicationTarget } from "../downloader/publishGuard.js";
 import type { JobTypeLifecycleHook } from "../jobs/lifecycle.js";
 import type { Job, LogFn } from "../jobs/queue.js";
+import type { repairMissingCoverWithinLock } from "../services/coverRepairWithinLock.js";
 import type { MetadataHistoryClient } from "../services/metadataHistory.js";
 import type {
   KavitaChapterDto,
@@ -148,11 +150,25 @@ export interface MergeLibraryIndexPort {
   queueMatchDiscovery(targetDir: string, seriesName?: string): void;
 }
 
+/** Restores a merged series' missing Kavita cover (the shared automatic cover repair). */
+export interface MergeCoverPort {
+  /**
+   * For a caller that already holds the series' lock; the merge holds every
+   * series. Respects the Field Policy, and logs a failed repair as a warning
+   * instead of throwing.
+   */
+  repairMissingCoverWithinLock(
+    series: { id: number; name: string },
+    options: Parameters<typeof repairMissingCoverWithinLock>[2]
+  ): Promise<CoverRepairOutcome | null>;
+}
+
 export interface ProtectedMergeDeps {
   kavita: KavitaMergePort;
   settings: MergeSettingsPort;
   downloads: MergeDownloadPort;
   jobs: MergeJobPort;
+  covers: MergeCoverPort;
   libraryIndex?: Partial<MergeLibraryIndexPort>;
 }
 

@@ -697,6 +697,11 @@ test("merge execution rechecks duplicates discovered after queueing before start
         },
       }),
     },
+    covers: {
+      repairMissingCoverWithinLock: async () => {
+        throw new Error("Duplicate merges must not repair covers");
+      },
+    },
     settings: {
       getDownloaderPaths: () => ({
         downloadDirectory: dataDir,
