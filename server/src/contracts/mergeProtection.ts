@@ -55,6 +55,11 @@ export interface MergeProtectionState {
   libraryId?: number;
   archives: { path: string; seriesId?: number }[];
   completedTargetSeriesId?: number;
+  /**
+   * The completed target whose missing cover this Retry Family already
+   * checked, so no retry of the family checks or repairs it again.
+   */
+  coverCheckedSeriesId?: number;
   identities: { seriesId: number; libraryId: number; folderPath?: string }[];
   rootJobId?: number;
   moves?: {

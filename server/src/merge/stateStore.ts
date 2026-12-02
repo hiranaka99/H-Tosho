@@ -42,6 +42,8 @@ function isMergeProtectionState(
       !isPositiveId(protection.targetSeriesId)) ||
     (protection.completedTargetSeriesId !== undefined &&
       !isPositiveId(protection.completedTargetSeriesId)) ||
+    (protection.coverCheckedSeriesId !== undefined &&
+      !isPositiveId(protection.coverCheckedSeriesId)) ||
     (protection.rootJobId !== undefined &&
       !isPositiveId(protection.rootJobId)) ||
     (protection.moves !== undefined &&
@@ -213,6 +215,8 @@ export function persistMergeState(
         ...previous,
         targetSeriesId: protection.targetSeriesId,
         completedTargetSeriesId: protection.completedTargetSeriesId,
+        coverCheckedSeriesId:
+          protection.coverCheckedSeriesId ?? previous.coverCheckedSeriesId,
         policies: protection.policies,
         inheritedFields: protection.inheritedFields,
         identities: protection.identities,
