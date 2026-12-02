@@ -35,13 +35,12 @@ import {
   type MatchCandidate,
   type MatchOutcome,
   type SeriesMetadata,
-  type KavitaSeriesMetadata,
   type KavitaTag,
   type KavitaPerson,
   type SeriesMatch,
   type SeriesRow,
 } from "../lib/api";
-import { PROVIDER_NAMES, cn, withUniqueKeys } from "../lib/utils";
+import { PROVIDER_NAMES, cn, errorMessage, withUniqueKeys } from "../lib/utils";
 import { toast } from "../lib/toast";
 import { Button, Input, Label, ProviderBadge, Spinner } from "./ui";
 import {
@@ -52,6 +51,7 @@ import {
   ConfirmDialog,
 } from "./dialog";
 import { shouldEnableIdentify } from "../lib/identifyGating";
+import type { CurrentKavita } from "../lib/identifyCurrent";
 import { queryKeys } from "../lib/queryKeys";
 
 const ArtistWorksBrowser = React.lazy(() =>
@@ -85,13 +85,6 @@ const PROTECT_LABELS = {
   url: "Source URL",
   cover: "Series and volume covers",
 } as const;
-
-interface CurrentKavita {
-  name: string;
-  metadata: KavitaSeriesMetadata | null;
-  /** Whether Kavita reports a series cover; undefined while unknown. */
-  hasCover?: boolean;
-}
 
 interface IdentifyModalProps {
   seriesId: number;
@@ -866,15 +859,16 @@ export function IdentifyModal({
       }),
   });
 
-  // A cover URL Kavita has not served before, so the repaired cover is fetched afresh.
   const [repairedCover, setRepairedCover] = React.useState<string | null>(null);
+  // A cover URL Kavita has not served before, so the repaired cover is fetched afresh.
+  const showRepairedCover = () =>
+    setRepairedCover(
+      `/api/kavita/series/${seriesId}/cover?v=repair-${Date.now()}`
+    );
   const repairCover = useMutation({
     mutationFn: () => api.repairSeriesCover(seriesId),
     onSuccess: (res) => {
-      if (res.status === "repaired")
-        setRepairedCover(
-          `/api/kavita/series/${seriesId}/cover?v=repair-${Date.now()}`
-        );
+      if (res.status === "repaired") showRepairedCover();
       void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
       void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
       void qc.invalidateQueries({ queryKey: ["metadata-history", seriesId] });
@@ -893,7 +887,7 @@ export function IdentifyModal({
       toast({
         tone: "danger",
         title: "Could not restore the cover",
-        description: e instanceof Error ? e.message : String(e),
+        description: errorMessage(e),
       }),
   });
   const coverMissing = current.hasCover === false && !repairedCover;
@@ -901,10 +895,7 @@ export function IdentifyModal({
   const unmatch = useMutation({
     mutationFn: () => api.unmatch(seriesId),
     onSuccess: (res) => {
-      if (res.coverRepair?.status === "repaired")
-        setRepairedCover(
-          `/api/kavita/series/${seriesId}/cover?v=repair-${Date.now()}`
-        );
+      if (res.coverRepair?.status === "repaired") showRepairedCover();
       void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
       void qc.invalidateQueries({ queryKey: ["metadata-history", seriesId] });
       void qc.invalidateQueries({ queryKey: ["applied-cover", seriesId] });

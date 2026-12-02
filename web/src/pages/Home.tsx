@@ -66,6 +66,7 @@ import {
 import type { DownloadSetup } from "./downloader/state";
 import { libraryMatchFor, type GalleryOwnership } from "./downloader/ownership";
 import { queryKeys } from "../lib/queryKeys";
+import { currentKavita } from "../lib/identifyCurrent";
 const IdentifyModal = React.lazy(() =>
   import("../components/IdentifyModal").then((m) => ({
     default: m.IdentifyModal,
@@ -267,11 +268,7 @@ function CandidateReview({
     <IdentifyModal
       seriesId={item.seriesId}
       initialCandidate={item.candidate}
-      current={{
-        name: current.data?.series.name ?? item.name,
-        metadata: current.data?.kavita ?? null,
-        hasCover: current.data ? Boolean(current.data.series.cover) : undefined,
-      }}
+      current={currentKavita(current.data, item.name)}
       currentLoading={current.isPending}
       currentError={current.isError ? current.error.message : null}
       onRetryCurrent={() => {
@@ -323,11 +320,7 @@ function UpdateReview({
     <IdentifyModal
       seriesId={item.seriesId}
       initialCandidate={candidate}
-      current={{
-        name: current.data?.series.name ?? item.name,
-        metadata: current.data?.kavita ?? null,
-        hasCover: current.data ? Boolean(current.data.series.cover) : undefined,
-      }}
+      current={currentKavita(current.data, item.name)}
       currentLoading={current.isPending}
       currentError={current.isError ? current.error.message : null}
       onRetryCurrent={() => {

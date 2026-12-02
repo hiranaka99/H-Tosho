@@ -44,6 +44,7 @@ import {
 import { Switch } from "../components/switch";
 import { PageCountPill } from "../components/PageCountPill";
 import { queryKeys } from "../lib/queryKeys";
+import { currentKavita } from "../lib/identifyCurrent";
 const ConfirmDialog = React.lazy(() =>
   import("../components/dialog").then((m) => ({ default: m.ConfirmDialog }))
 );
@@ -2370,13 +2371,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
             seriesId={identify.id}
             autoReview
             hasMatch={identify.hasMatch}
-            current={{
-              name: currentMeta.data?.series.name ?? identify.name,
-              metadata: currentMeta.data?.kavita ?? null,
-              hasCover: currentMeta.data
-                ? Boolean(currentMeta.data.series.cover)
-                : undefined,
-            }}
+            current={currentKavita(currentMeta.data, identify.name)}
             currentLoading={currentMeta.isPending || currentMeta.isFetching}
             currentError={
               currentMeta.isError
