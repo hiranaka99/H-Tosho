@@ -1,3 +1,4 @@
+import { HITOMI_DEFAULT_LANGUAGE } from "../contracts/doujinProviders/hitomi.js";
 import type { DoujinSort } from "./types.js";
 
 export interface HitomiSearchState {
@@ -28,11 +29,11 @@ export function normalizeHitomiQuery(query: string): string {
 export function parseHitomiSearch(
   query: string,
   sort?: DoujinSort,
-  defaultLanguage = "english"
+  defaultLanguage = HITOMI_DEFAULT_LANGUAGE
 ) {
   const terms = normalizeHitomiQuery(query).split(/\s+/).filter(Boolean);
   // Equivalent to adding the user's default language to the website query.
-  const lang = defaultLanguage.trim().toLowerCase() || "english";
+  const lang = defaultLanguage.trim().toLowerCase() || HITOMI_DEFAULT_LANGUAGE;
   if (!terms.some((term) => term.startsWith("language:")))
     terms.push(`language:${lang}`);
   const state: HitomiSearchState = {

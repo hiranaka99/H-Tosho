@@ -1735,6 +1735,83 @@ test("bans and the language check apply to galleries from later site pages", asy
   setDownloaderSettings({ ...getDownloaderSettings(), ehentaiBannedTags: [] });
 });
 
+test("the query for an artist's uncensored-marked galleries names its own language and keeps a result marked only in its title", async () => {
+  const { ehentaiDescriptor, ehentaiLanguageTerms } =
+    await import("../src/contracts/doujinProviders/ehentai.js");
+  resetRequests();
+  setDownloaderSettings({ ...getDownloaderSettings(), ehentaiBannedTags: [] });
+  // As e-hentai.org answered on 2026-12-02: the search returns a gallery that
+  // carries `other:uncensored` and one marked only in its title.
+  const galleries: FixtureGallery[] = [
+    {
+      gid: "6600001",
+      token: "66aaaaaaaa",
+      title: "[Lantern Keeper] The Lantern Keeper [English]",
+      pages: 20,
+      language: "English",
+      date: "2026-11-01 00:00",
+    },
+    {
+      gid: "6600002",
+      token: "66bbbbbbbb",
+      title: "[Lantern Keeper] Moth and Flame [English] [Decensored]",
+      pages: 22,
+      language: "English",
+      date: "2026-11-01 00:00",
+    },
+  ];
+  routePagedSearch([galleries], {
+    "6600001": { tags: ["other:uncensored"] },
+  });
+  const sentLanguages = () =>
+    ehentaiLanguageTerms(
+      new URL(`https://exhentai.org${listRequests()[0].path}`).searchParams.get(
+        "f_search"
+      )!
+    );
+
+  const { items, total } = await searchPage(
+    ehentaiDescriptor.uncensoredArtistQuery("Lantern Keeper"),
+    0,
+    100
+  );
+
+  assert.equal(total, 2);
+  assert.deepEqual(
+    items.map(({ galleryId, title, tags, language }) => ({
+      galleryId,
+      title,
+      tags,
+      language,
+    })),
+    [
+      {
+        galleryId: "6600001-66aaaaaaaa",
+        title: "[Lantern Keeper] The Lantern Keeper [English]",
+        tags: ["uncensored", "English"],
+        language: "English",
+      },
+      {
+        galleryId: "6600002-66bbbbbbbb",
+        title: "[Lantern Keeper] Moth and Flame [English] [Decensored]",
+        tags: ["English"],
+        language: "English",
+      },
+    ]
+  );
+  // The query names the default language itself, so none is added to it.
+  assert.deepEqual(sentLanguages(), ['language:"english$"']);
+
+  resetRequests();
+  routePagedSearch([[]]);
+  await searchPage(
+    ehentaiDescriptor.uncensoredArtistQuery("Lantern Keeper", "Japanese"),
+    0,
+    100
+  );
+  assert.deepEqual(sentLanguages(), ['language:"japanese$"']);
+});
+
 /** Hosts of the list requests that started a walk (no continuation). */
 const firstPages = (): string[] =>
   requests

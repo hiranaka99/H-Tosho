@@ -9,7 +9,7 @@ import {
   ehentaiSiteForHost,
   type EhentaiSite,
 } from "../doujin.js";
-import { reference, referenceText } from "./reference.js";
+import { reference, referenceText, searchLanguage } from "./reference.js";
 import type { DoujinProviderDescriptor } from "./types.js";
 
 const GID_RE = /^[1-9]\d{0,9}$/;
@@ -160,6 +160,19 @@ export const ehentaiDescriptor: DoujinProviderDescriptor = {
   // E-Hentai supplies no recommendations.
   capabilities: { watch: true, recommend: false },
   proxiedCoverHosts: EHENTAI_COVER_HOSTS,
+  defaultLanguage: EHENTAI_DEFAULT_LANGUAGE,
+  // Probed 2026-12-02 on e-hentai.org (ExHentai is assumed to search the same
+  // way): a plain keyword reads titles as well as tags, `decensored` also
+  // finds the `other:uncensored` tag, and `~` asks for either word.
+  uncensoredArtistQuery(artist, language) {
+    return [
+      `artist:${ehentaiExactTag(artist)}`,
+      "~uncensored ~decensored",
+      `language:${ehentaiExactTag(
+        searchLanguage(language, EHENTAI_DEFAULT_LANGUAGE)
+      )}`,
+    ].join(" ");
+  },
   parseGalleryReference(input, options = {}) {
     const value = referenceText(input);
     if (!value) return null;
