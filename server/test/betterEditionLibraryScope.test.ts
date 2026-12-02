@@ -528,3 +528,33 @@ test("the Task command names libraries or one series, never both and never neith
       JSON.stringify(command)
     );
 });
+
+test("stored finds are still listed while Kavita is unreachable, and a search is still accepted as a Task that says why it failed", async () => {
+  archive(DOUJINSHI, "lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+  ];
+  await search([DOUJINSHI]);
+  kavitaReachable = false;
+
+  const list = await readJson(await api.request("/doujin/better-editions"));
+
+  assert.equal(list.total, 1);
+  assert.equal(list.items[0].galleryId, "501");
+  assert.equal(list.items[0].ownedCopies[0].title, "The Lantern Keeper");
+
+  const failed = await searchAsTask({ libraryIds: [DOUJINSHI] });
+
+  assert.equal(failed.status, "failed");
+  assert.match(
+    failed.errorMessage ?? "",
+    /^Kavita did not answer, so the libraries' folders could not be found\./
+  );
+  assert.equal(
+    (await readJson(await api.request("/doujin/better-editions"))).total,
+    1
+  );
+});
