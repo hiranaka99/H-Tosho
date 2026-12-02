@@ -61,6 +61,21 @@ export function mapKavitaPathToLocalPath(
   return pathContains(path.resolve(mapping.localPath), local) ? local : null;
 }
 
+/**
+ * The library folder a series lives in, as Kavita names it. A library can have
+ * several folders, and a series' subpath is relative to the one containing it;
+ * the first folder is the answer only when none contains the series.
+ */
+export function libraryRootFor(
+  library: Pick<KavitaLibrary, "path" | "paths"> | undefined,
+  folderPath: string | null | undefined
+): string | undefined {
+  const containing = (library?.paths ?? [])
+    .filter((root) => folderPath && pathContains(root, folderPath))
+    .toSorted((a, b) => b.length - a.length);
+  return containing[0] ?? library?.path;
+}
+
 export function resolveSeriesHostDir(opts: {
   libraryPath?: string | null;
   folderPath?: string | null;
