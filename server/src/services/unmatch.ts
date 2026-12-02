@@ -11,10 +11,20 @@ import { protectedMerge } from "../merge/index.js";
 import { mapLimit } from "../lib/http.js";
 import { parseStoredSeriesMetadata } from "../providers/storedMetadata.js";
 import { isRecord } from "../contracts/guards.js";
+import type {
+  UnmatchCoverRepair,
+  UnmatchResult,
+} from "../contracts/unmatch.js";
+import { repairSeriesCoverWithinLock } from "./coverRepair.js";
+
+/**
+ * Remove a series' match and what its syncs applied, then repair the series
+ * cover so the unmatch never leaves it coverless.
+ */
 export function removeSeriesMatch(
   client: KavitaClient,
   seriesId: number
-): Promise<{ removed: boolean }> {
+): Promise<UnmatchResult> {
   return libraryMutations.run([`series:${seriesId}`], async () => {
     await protectedMerge.recoverSeriesWithinLock(seriesId);
     if (
@@ -25,7 +35,7 @@ export function removeSeriesMatch(
         .get()
     )
       return { removed: false };
-    return withMetadataHistory(
+    const { removed } = await withMetadataHistory(
       client,
       seriesId,
       "unmatch",
@@ -158,7 +168,28 @@ export function removeSeriesMatch(
         return { removed: !!row };
       }
     );
+    if (!removed) return { removed };
+    // The repair records its own history entry, so it runs after the unmatch's.
+    return { removed, coverRepair: await repairCover(client, seriesId) };
   });
+}
+
+async function repairCover(
+  client: KavitaClient,
+  seriesId: number
+): Promise<UnmatchCoverRepair> {
+  try {
+    return await repairSeriesCoverWithinLock(client, seriesId, {
+      respectFieldPolicy: true,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(
+      `[unmatch] cover repair failed for series ${seriesId}:`,
+      message
+    );
+    return { status: "failed", error: message };
+  }
 }
 
 export function parseHistoryDetails(

@@ -901,7 +901,12 @@ export function IdentifyModal({
   const unmatch = useMutation({
     mutationFn: () => api.unmatch(seriesId),
     onSuccess: (res) => {
+      if (res.coverRepair?.status === "repaired")
+        setRepairedCover(
+          `/api/kavita/series/${seriesId}/cover?v=repair-${Date.now()}`
+        );
       void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
+      void qc.invalidateQueries({ queryKey: ["metadata-history", seriesId] });
       void qc.invalidateQueries({ queryKey: ["applied-cover", seriesId] });
       void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
       void qc.invalidateQueries({ queryKey: queryKeys.libraries() });
@@ -912,6 +917,12 @@ export function IdentifyModal({
         title: res.removed ? "Unmatched" : "No match to remove",
         description: current.name,
       });
+      if (res.coverRepair?.status === "failed")
+        toast({
+          tone: "danger",
+          title: "Unmatched, but the cover could not be restored",
+          description: res.coverRepair.error,
+        });
     },
     onError: (e) =>
       toast({
