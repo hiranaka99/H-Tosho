@@ -1496,7 +1496,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 tone: "danger",
                 title: `Unmatched ${ok} series, ${coverFailed} without a cover`,
                 description:
-                  "Their covers could not be restored. Use first page in each series' Identify dialog for details.",
+                  "Their covers could not be restored. To retry, open each series' Identify dialog and click Use first page; if it fails again, its message says what to fix.",
               }
             : { tone: "success", title: `Unmatched ${ok} series` }
       );
