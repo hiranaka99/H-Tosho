@@ -986,7 +986,7 @@ export async function readComicInfoAndImageCount(
     const entries = await readCachedZipEntriesFromDisk(p, fh, stat);
     const xml = await readComicInfoFromHandle(fh, entries);
     let imageCount = 0;
-    for (const e of entries) if (imageMime(e.name) !== null) imageCount++;
+    for (const e of entries) if (pageMime(e.name) !== null) imageCount++;
     return { xml, imageCount };
   } finally {
     await fh.close();
@@ -1022,6 +1022,19 @@ export function imageMime(name: string): string | null {
   }
 }
 
+/**
+ * MIME type of an archive or folder entry that is a page, or null. What macOS
+ * adds when it packs or copies a folder is not a page: `__MACOSX/` holds
+ * AppleDouble resource forks named after the pages (`._001.jpg`), and
+ * dot-files are hidden. Kavita skips the same entries.
+ */
+function pageMime(name: string): string | null {
+  const segments = name.split(/[\\/]+/);
+  if (segments.includes("__MACOSX") || segments.at(-1)?.startsWith("."))
+    return null;
+  return imageMime(name);
+}
+
 /** One collator for natural page order; localeCompare would rebuild it per comparison. */
 const PAGE_NAME_COLLATOR = new Intl.Collator(undefined, {
   numeric: true,
@@ -1044,7 +1057,7 @@ export async function listCbzImages(p: string): Promise<string[]> {
     const entries = await readCachedZipEntriesFromDisk(p, fh, stat);
     return entries
       .map((e) => e.name)
-      .filter((name) => imageMime(name) !== null)
+      .filter((name) => pageMime(name) !== null)
       .toSorted(comparePageNames);
   } finally {
     await fh.close();
@@ -1135,7 +1148,7 @@ export async function readCoverImage(
     }
     const image = [...names]
       .toSorted(comparePageNames)
-      .map((name) => ({ name, mime: imageMime(name) }))
+      .map((name) => ({ name, mime: pageMime(name) }))
       .find((page) => page.mime !== null);
     if (!image?.mime) return null;
     try {
@@ -1159,7 +1172,7 @@ export async function readCoverImage(
     const entries = await readZipEntriesFromDisk(fh, st.size);
     const imageEntries = entries
       .flatMap((e) => {
-        const mime = imageMime(e.name);
+        const mime = pageMime(e.name);
         return mime !== null &&
           (e.method === 0 || e.method === 8) &&
           e.uncompressedSize > 0 &&
