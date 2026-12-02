@@ -5,6 +5,7 @@ import type {
 } from "../../../server/src/contracts/jobs";
 import type { ArtistProviderId } from "../../../server/src/contracts/artists";
 import { isCoverRepairOutcome } from "../../../server/src/contracts/coverRepair";
+import { isUnmatchResponse } from "../../../server/src/contracts/unmatch";
 import type { RestorePreviewRequest } from "../../../server/src/contracts/metadataRestore";
 import type {
   FollowingFeedOptions,
@@ -960,15 +961,11 @@ export const api = {
     request(isCoverRepairOutcome, `/series/${id}/cover-repair`, {
       method: "POST",
     }),
-  /** Manually unmatch a series (drops the local match row). */
+  /** Manually unmatch a series (drops the local match row, then repairs the cover). */
   unmatch: (id: number) =>
-    request(
-      objectOf({ ok: isBoolean, removed: isBoolean }),
-      `/series/${id}/match`,
-      {
-        method: "DELETE",
-      }
-    ),
+    request(isUnmatchResponse, `/series/${id}/match`, {
+      method: "DELETE",
+    }),
   /** Matched series whose confidence is below the review threshold (local DB only). */
   lowConfidenceCount: () =>
     request(
