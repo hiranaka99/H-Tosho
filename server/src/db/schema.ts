@@ -667,6 +667,42 @@ export const watchedSearchNew = sqliteTable(
 );
 
 /**
+ * Better Editions a Better Edition Search found: one row per gallery on a
+ * Doujin Provider, with what a card needs and the Owned Copies it improves on.
+ * Scoped to the Kavita server address. Seeing a gallery again updates its row.
+ */
+export const betterEditionFinds = sqliteTable(
+  "better_edition_finds",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    connectionKey: text("connection_key").notNull(),
+    source: text("source").notNull(),
+    galleryId: text("gallery_id").notNull(),
+    title: text("title").notNull(),
+    artistsJson: text("artists_json").notNull().default("[]"),
+    language: text("language"),
+    pageCount: integer("page_count"),
+    /** Raw cover URL; routes make it public on the way out. */
+    coverUrl: text("cover_url"),
+    /** The gallery's own link, so an ExHentai find keeps pointing at ExHentai. */
+    url: text("url"),
+    /** ISO 8601 timestamp of the search that first found the gallery. */
+    foundAt: text("found_at").notNull(),
+    /** ISO 8601 timestamp of the user's dismissal; NULL while the find is waiting. */
+    dismissedAt: text("dismissed_at"),
+    /** The Owned Copies the gallery improves on, as the Better Edition check reported them (JSON array). */
+    ownedCopiesJson: text("owned_copies_json").notNull().default("[]"),
+  },
+  (table) => [
+    uniqueIndex("idx_better_edition_finds_unique").on(
+      table.connectionKey,
+      table.source,
+      table.galleryId
+    ),
+  ]
+);
+
+/**
  * Tag/artist profile data for downloaded galleries, powering the daily
  * recommendations. Written when a download resolves its gallery metadata and
  * lazily backfilled for pre-existing downloads, so the recommendation engine
