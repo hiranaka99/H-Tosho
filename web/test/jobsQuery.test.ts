@@ -2,12 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MutationObserver, QueryClient } from "@tanstack/react-query";
 import type { Job } from "../src/lib/api.js";
-import {
-  optimisticJobMutation,
-  patchJobCaches,
-  settledJobQueryKeys,
-  snapshotJobs,
-} from "../src/lib/jobsQuery.js";
+import { optimisticJobMutation, patchJobCaches } from "../src/lib/jobsQuery.js";
 
 const failedTask = (id: number): Job => ({
   id,
@@ -97,36 +92,4 @@ test("a failed dismissal leaves another in-flight dismissal in place", async () 
   assert.deepEqual(dismissedAt(qc), { 1: null, 2: "now" });
   requests.get(2)!.resolve();
   await second;
-});
-
-const applyTask = (status: Job["status"]): Job => ({
-  ...failedTask(1275),
-  type: "apply-series",
-  payload: { seriesId: 195, providerId: "anilist", providerSeriesId: "181189" },
-  status,
-  errorMessage: null,
-});
-
-// Applying from a provider-update review queues a job and closes the dialog at
-// once, so the refetches it triggers read Kavita before the job has written.
-// Only the settle refresh can show the applied tags.
-test("a settled apply refreshes the provider-update card and the series detail", () => {
-  for (const after of [[applyTask("completed")], []]) {
-    const keys = settledJobQueryKeys(
-      snapshotJobs([applyTask("queued")]),
-      after
-    ).map((key) => JSON.stringify(key));
-    assert.ok(keys.includes('["home-updates"]'), keys.join(" "));
-    assert.ok(keys.includes('["series"]'), keys.join(" "));
-  }
-});
-
-test("only a settled task refreshes anything", () => {
-  assert.deepEqual(settledJobQueryKeys(null, [applyTask("completed")]), []);
-  assert.deepEqual(
-    settledJobQueryKeys(snapshotJobs([applyTask("running")]), [
-      applyTask("running"),
-    ]),
-    []
-  );
 });

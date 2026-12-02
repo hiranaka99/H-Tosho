@@ -72,6 +72,7 @@ import {
   ErrorState,
   Pager,
 } from "../components/ui";
+import { queryKeys } from "../lib/queryKeys";
 const MergeIntoSeriesDialog = React.lazy(() =>
   import("../components/MergeIntoSeriesDialog").then((m) => ({
     default: m.MergeIntoSeriesDialog,
@@ -678,7 +679,7 @@ export function Downloader() {
   // Galleries with a completed download task — powers the duplicate badges.
   // The downloads context invalidates this key when a task completes.
   const { data: completed } = useQuery({
-    queryKey: ["downloads-completed"],
+    queryKey: queryKeys.downloadsCompleted(),
     queryFn: api.downloadsCompleted,
   });
   const downloadedAt = React.useMemo(
@@ -702,7 +703,7 @@ export function Downloader() {
   // Saved watches correspond to the committed search represented by the visible
   // results, never to edits that have not been submitted yet.
   const { data: watches, refetch: refetchWatches } = useQuery({
-    queryKey: ["watched-searches"],
+    queryKey: queryKeys.watchedSearches(),
     queryFn: api.watchedSearches,
     // toggleWatch refetches after add/remove and the cache survives tab
     // switches — no polling, and no fetch while neither view needs it.
@@ -765,14 +766,14 @@ export function Downloader() {
       });
     } finally {
       await refetchWatches().catch(() => undefined);
-      void qc.invalidateQueries({ queryKey: ["watched-gallery-feed"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.watchedGalleryFeed() });
       setWatchPending(false);
     }
   }
 
   // The Following tab label carries the unreviewed count while another tab is open.
   const { data: inboxCount } = useQuery({
-    queryKey: ["watched-gallery-feed", "inbox-count"],
+    queryKey: queryKeys.watchedGalleryFeed("inbox-count"),
     queryFn: () =>
       api.watchedGalleryFeed({ view: "inbox", offset: 0, limit: 1 }),
     select: (feed) => feed.inboxCount,

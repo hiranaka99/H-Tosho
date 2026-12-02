@@ -1,0 +1,299 @@
+import {
+  QueryObserver,
+  type Query,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
+import type { DownloadTask, Job } from "./api";
+import { isJobType, type JobType } from "../../../server/src/contracts/jobs";
+import { queryKeys } from "./queryKeys";
+
+/**
+ * The Settle tracker: the one module that notices when a Task or a download
+ * settles (see GLOSSARY.md) and refreshes the data that Settle made stale.
+ *
+ * It owns the Task list poll. Callers that queue a Task refresh only the Task
+ * list; whatever the Task changes is refreshed here once it has settled, so
+ * no caller refreshes data before the Task has written it.
+ */
+export interface SettleTracker {
+  /** Start polling the Task list. Returns the function that stops it. */
+  start: () => () => void;
+  /**
+   * Report the latest download list (from the download stream or its polling
+   * fallback). Returns the downloads that settled since the previous report;
+   * the first report only sets the baseline.
+   */
+  observeDownloads: (tasks: readonly DownloadTask[]) => DownloadSettle[];
+  /**
+   * Whether Task `id` has settled and every active query its Settle made stale
+   * has been refetched, so what is on screen reflects the Task's outcome.
+   */
+  isFresh: (id: number) => boolean;
+  /** Called whenever another Task becomes fresh. Returns the unsubscribe. */
+  subscribe: (listener: () => void) => () => void;
+}
+
+/** How a download settled. */
+export type DownloadOutcome = "completed" | "failed" | "cancelled";
+
+/** A download that settled since the previous report. */
+export interface DownloadSettle {
+  task: DownloadTask;
+  outcome: DownloadOutcome;
+}
+
+/**
+ * Poll cadence for the Task list: fast while anything is queued or running,
+ * slow when idle. Only the tracker polls: every observer with an interval runs
+ * its own timer, so other observers of the list read the cache without one.
+ */
+export function jobsPollInterval(query: Query<Job[], Error, Job[]>): number {
+  return query.state.data?.some(
+    (j) => j.status === "running" || j.status === "queued"
+  )
+    ? 2500
+    : 15_000;
+}
+
+/** What a settled Task makes stale: query keys, and which series' details. */
+interface Staleness {
+  keys: readonly QueryKey[];
+  /**
+   * `named`: the series the Task's payload names, or every series when it
+   * names none. `all`: every series. `none`: no series details.
+   */
+  series: "named" | "all" | "none";
+}
+
+/** Kavita metadata or stored matches changed somewhere in a library. */
+const LIBRARY_CHANGE: readonly QueryKey[] = [
+  queryKeys.librarySeries(),
+  queryKeys.libraries(),
+  queryKeys.lowConfidence(),
+  queryKeys.homeMatches(),
+  // Provider updates are diffed against the applied metadata on read.
+  queryKeys.homeUpdates(),
+  queryKeys.homeActivity(),
+  queryKeys.downloadsLibrary(),
+];
+
+const libraryWide: Staleness = { keys: LIBRARY_CHANGE, series: "all" };
+const seriesScoped: Staleness = { keys: LIBRARY_CHANGE, series: "named" };
+
+/** Every Task type must say what its Settle makes stale. */
+const TASK_STALENESS: Record<JobType, Staleness> = {
+  "scan-new": libraryWide,
+  "match-unmatched": libraryWide,
+  "match-library": libraryWide,
+  // Imports a download's folder through Kavita, which can add series.
+  "scan-downloaded": libraryWide,
+  "match-series": seriesScoped,
+  "sync-series": seriesScoped,
+  "apply-series": seriesScoped,
+  "restore-metadata": seriesScoped,
+  "edit-comicinfo": seriesScoped,
+  "merge-series": seriesScoped,
+  "delete-series": seriesScoped,
+  // Writes only match suggestions.
+  "scan-matchable": { keys: [queryKeys.homeMatches()], series: "none" },
+  // Writes only the latest provider state per matched series.
+  "refresh-matched": { keys: [queryKeys.homeUpdates()], series: "none" },
+  "clear-overrides": { keys: [queryKeys.libraryOverride()], series: "none" },
+  "check-watched-searches": {
+    keys: [queryKeys.watchedGalleryFeed(), queryKeys.watchedSearches()],
+    series: "none",
+  },
+};
+
+/** A Task type this build does not know (a newer server): assume the worst. */
+const UNKNOWN_TASK: Staleness = libraryWide;
+
+const SETTLED_STATUSES: ReadonlySet<string> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+]);
+
+/** What the tracker remembers about a Task between observations. */
+interface TaskMemory {
+  status: string;
+  type: string;
+  seriesIds: readonly number[];
+}
+
+/** A Task that settled since the previous observation. */
+interface TaskSettle {
+  id: number;
+  type: string;
+  seriesIds: readonly number[];
+}
+
+/** The series a Task's payload names: its target and any sources. */
+function namedSeries(job: Job): number[] {
+  const ids: number[] = [];
+  const add = (value: unknown) => {
+    if (typeof value === "number" && Number.isSafeInteger(value))
+      ids.push(value);
+  };
+  add(job.payload.seriesId);
+  for (const field of ["seriesIds", "sourceSeriesIds"]) {
+    const values = job.payload[field];
+    if (Array.isArray(values)) values.forEach(add);
+  }
+  return ids;
+}
+
+/**
+ * Tasks that settled between two observations of the Task list. A short Task
+ * can be queued and settle between two polls without ever being seen active,
+ * and a settled Task can drop out of the list, so both count as settling.
+ */
+function taskSettles(
+  previous: ReadonlyMap<number, TaskMemory>,
+  jobs: readonly Job[]
+): TaskSettle[] {
+  const settles: TaskSettle[] = [];
+  const present = new Set<number>();
+  for (const job of jobs) {
+    present.add(job.id);
+    if (
+      SETTLED_STATUSES.has(job.status) &&
+      previous.get(job.id)?.status !== job.status
+    )
+      settles.push({ id: job.id, type: job.type, seriesIds: namedSeries(job) });
+  }
+  for (const [id, memory] of previous) {
+    if (!present.has(id) && !SETTLED_STATUSES.has(memory.status))
+      settles.push({ id, type: memory.type, seriesIds: memory.seriesIds });
+  }
+  return settles;
+}
+
+/** The query keys a group of Task Settles makes stale, without duplicates. */
+function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
+  const keys = new Map<string, QueryKey>();
+  const add = (key: QueryKey) => keys.set(JSON.stringify(key), key);
+  let allSeries = false;
+  const seriesIds = new Set<number>();
+  for (const settle of settles) {
+    const staleness = isJobType(settle.type)
+      ? TASK_STALENESS[settle.type]
+      : UNKNOWN_TASK;
+    staleness.keys.forEach(add);
+    if (staleness.series === "all") allSeries = true;
+    else if (staleness.series === "named") {
+      if (settle.seriesIds.length === 0) allSeries = true;
+      settle.seriesIds.forEach((id) => seriesIds.add(id));
+    }
+  }
+  if (allSeries) add(queryKeys.series());
+  else seriesIds.forEach((id) => add(queryKeys.series(id)));
+  return [...keys.values()];
+}
+
+/** A completed download adds a gallery to the library and its history. */
+const DOWNLOAD_COMPLETED: readonly QueryKey[] = [
+  queryKeys.downloadsCompleted(),
+  queryKeys.downloadsHistory(),
+  queryKeys.downloadsLibrary(),
+  queryKeys.homeActivity(),
+  queryKeys.homeMatches(),
+  // Publishing queues a Task that imports the download into Kavita.
+  queryKeys.jobs(),
+];
+
+/**
+ * How a download has settled, or null while something more will happen to it
+ * without the user: it is queued, downloading, paused or waiting to retry. A
+ * cancel ends as a failure the user chose, so it settles as cancelled.
+ */
+function downloadOutcome(task: DownloadTask): DownloadOutcome | null {
+  if (task.status === "completed") return "completed";
+  if (task.status !== "failed") return null;
+  if (task.state.type === "cancelled") return "cancelled";
+  return task.state.type === "retry-wait" ? null : "failed";
+}
+
+/** How many recently settled Tasks the tracker remembers as fresh. */
+const FRESH_MEMORY = 50;
+
+export function createSettleTracker(
+  qc: QueryClient,
+  fetchJobs: () => Promise<Job[]>
+): SettleTracker {
+  /** Null until the first observation: Tasks already settled then are old news. */
+  let tasks: Map<number, TaskMemory> | null = null;
+  let lastJobs: readonly Job[] | undefined;
+  /** Null until the first report: downloads settled then are old news. */
+  let downloads: Map<number, DownloadOutcome | null> | null = null;
+  let fresh: number[] = [];
+  const listeners = new Set<() => void>();
+
+  const markFresh = (ids: readonly number[]) => {
+    fresh = [...ids, ...fresh.filter((id) => !ids.includes(id))].slice(
+      0,
+      FRESH_MEMORY
+    );
+    listeners.forEach((listener) => listener());
+  };
+
+  const refresh = (keys: readonly QueryKey[]) =>
+    Promise.all(keys.map((queryKey) => qc.invalidateQueries({ queryKey })));
+
+  const observeTasks = (jobs: readonly Job[]) => {
+    if (jobs === lastJobs) return;
+    lastJobs = jobs;
+    const settles = tasks === null ? [] : taskSettles(tasks, jobs);
+    tasks = new Map(
+      jobs.map((job) => [
+        job.id,
+        { status: job.status, type: job.type, seriesIds: namedSeries(job) },
+      ])
+    );
+    if (settles.length === 0) return;
+    const ids = settles.map((settle) => settle.id);
+    void refresh(staleKeys(settles)).finally(() => markFresh(ids));
+  };
+
+  const observeDownloads = (list: readonly DownloadTask[]) => {
+    const previous = downloads;
+    downloads = new Map(list.map((task) => [task.id, downloadOutcome(task)]));
+    if (previous === null) return [];
+    const settles: DownloadSettle[] = [];
+    for (const task of list) {
+      const outcome = downloads.get(task.id) ?? null;
+      // A download first seen now was queued since the last report: only a
+      // change from one already known counts, as it did for the toasts.
+      if (outcome !== null && previous.get(task.id) === null)
+        settles.push({ task, outcome });
+    }
+    if (settles.some((settle) => settle.outcome === "completed"))
+      void refresh(DOWNLOAD_COMPLETED);
+    return settles;
+  };
+
+  return {
+    observeDownloads,
+    start: () => {
+      const observer = new QueryObserver(qc, {
+        queryKey: queryKeys.jobs(),
+        queryFn: fetchJobs,
+        refetchInterval: jobsPollInterval,
+      });
+      const unsubscribe = observer.subscribe((result) => {
+        if (result.data) observeTasks(result.data);
+      });
+      const current = observer.getCurrentResult().data;
+      if (current) observeTasks(current);
+      return unsubscribe;
+    },
+    isFresh: (id) => fresh.includes(id),
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}

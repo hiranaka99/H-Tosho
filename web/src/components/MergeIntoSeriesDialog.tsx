@@ -28,6 +28,7 @@ import {
 import { Switch } from "./switch";
 import { toast } from "../lib/toast";
 import { useMergeProtectionReview } from "./MergeProtectionReview";
+import { queryKeys } from "../lib/queryKeys";
 
 interface TargetOption {
   id: number;
@@ -234,14 +235,14 @@ export function MergeIntoSeriesDialog({
     // come from the cache instead of a full Kavita fan-out on every open.
     queryFn: async () => {
       const libraries = await qc.fetchQuery({
-        queryKey: ["libraries"],
+        queryKey: queryKeys.libraries(),
         queryFn: api.libraries,
       });
       const results = await Promise.all(
         libraries.map(async (library) => {
           try {
             const rows = await qc.fetchQuery({
-              queryKey: ["library-series", library.id],
+              queryKey: queryKeys.librarySeries(library.id),
               queryFn: () => api.librarySeries(library.id),
             });
             return {
@@ -410,7 +411,7 @@ export function MergeIntoSeriesDialog({
     },
     onSuccess: (_result, submission) => {
       if (_result === null) return;
-      void qc.invalidateQueries({ queryKey: ["jobs"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       toast({
         tone: "success",
         title: "Merge queued",

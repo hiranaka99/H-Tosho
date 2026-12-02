@@ -76,6 +76,7 @@ import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
 import { toast } from "../lib/toast";
 import { optimisticJobMutation, patchJobCaches } from "../lib/jobsQuery";
 import { isRecord } from "../../../server/src/contracts/guards";
+import { queryKeys } from "../lib/queryKeys";
 
 type JobFilter = "active" | "failed" | "done" | "all";
 type JobDetails = { job: Job; logs: JobLog[] };
@@ -1640,10 +1641,10 @@ export function Jobs() {
   const inspector = useMediaQuery(INSPECTOR_QUERY);
   const qc = useQueryClient();
   const jobsQuery = useQuery({
-    queryKey: ["jobs"],
+    queryKey: queryKeys.jobs(),
     queryFn: api.jobs,
-    // Polled by the always-mounted SidebarStatus (jobsPollInterval); a second
-    // interval here would run its own timer and double the requests.
+    // Polled by the Settle tracker; a second interval here would run its own
+    // timer and double the requests.
   });
   const jobs = jobsQuery.data ?? EMPTY_JOBS;
   // Resolved once from the first load so tabs never jump while a task finishes.
@@ -1678,7 +1679,7 @@ export function Jobs() {
   }, [jobsQuery.data]);
   const selectedListJob = jobs.find((job) => job.id === selectedId);
   const detailQuery = useQuery<JobDetails>({
-    queryKey: ["job", selectedId],
+    queryKey: queryKeys.job(selectedId),
     queryFn: selectedId != null ? () => api.job(selectedId) : skipToken,
     enabled: selectedId !== null,
     refetchInterval: (query) => {
@@ -1715,8 +1716,8 @@ export function Jobs() {
     onSuccess: async (_, id) => {
       setStopConfirmId(null);
       await Promise.all([
-        qc.invalidateQueries({ queryKey: ["jobs"] }),
-        qc.invalidateQueries({ queryKey: ["job", id] }),
+        qc.invalidateQueries({ queryKey: queryKeys.jobs() }),
+        qc.invalidateQueries({ queryKey: queryKeys.job(id) }),
       ]);
       toast({ tone: "success", title: "Stop requested" });
     },
@@ -1734,9 +1735,9 @@ export function Jobs() {
       setType("all");
       updateUrl({ filter: "active", job: result.id });
       await Promise.all([
-        qc.invalidateQueries({ queryKey: ["jobs"] }),
-        qc.invalidateQueries({ queryKey: ["job", id] }),
-        qc.invalidateQueries({ queryKey: ["job", result.id] }),
+        qc.invalidateQueries({ queryKey: queryKeys.jobs() }),
+        qc.invalidateQueries({ queryKey: queryKeys.job(id) }),
+        qc.invalidateQueries({ queryKey: queryKeys.job(result.id) }),
       ]);
       toast({ tone: "success", title: `Retry queued as task #${result.id}` });
     },
@@ -1810,15 +1811,15 @@ export function Jobs() {
         (target === "all" && selectedJob?.status === "failed")
       )
         updateUrl({ job: null });
-      await qc.cancelQueries({ queryKey: ["jobs"] });
-      qc.setQueryData<Job[]>(["jobs"], (previous) =>
+      await qc.cancelQueries({ queryKey: queryKeys.jobs() });
+      qc.setQueryData<Job[]>(queryKeys.jobs(), (previous) =>
         previous?.filter((job) =>
           target === "all" ? job.status !== "failed" : job.id !== target
         )
       );
       await Promise.all([
-        qc.invalidateQueries({ queryKey: ["jobs"] }),
-        qc.invalidateQueries({ queryKey: ["job"] }),
+        qc.invalidateQueries({ queryKey: queryKeys.jobs() }),
+        qc.invalidateQueries({ queryKey: queryKeys.job() }),
         qc.invalidateQueries({ queryKey: ["logs"] }),
       ]);
       toast({

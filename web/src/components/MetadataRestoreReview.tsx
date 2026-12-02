@@ -28,6 +28,7 @@ import {
   CoverRestorePreviewImages,
 } from "./CoverRestoreControls";
 import { readField } from "../../../server/src/contracts/guards";
+import { queryKeys } from "../lib/queryKeys";
 
 const labels: Record<string, string> = {
   summary: "Description",
@@ -224,7 +225,7 @@ export function MetadataRestoreReview({
         ...(needsCoverReview ? { acceptCoverConversion: coverReviewed } : {}),
       });
       setTaskId(result.id);
-      void qc.invalidateQueries({ queryKey: ["jobs"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
     } catch (cause) {
       setError(
         cause instanceof Error

@@ -5,6 +5,7 @@ import { createBrowserRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import App from "./App";
 import { DownloadsProvider } from "./lib/DownloadsContext";
+import { SettleTrackerProvider } from "./lib/SettleTrackerContext";
 import { Toaster } from "./lib/toast";
 import { AuthProvider } from "./lib/AuthContext";
 import { ThemeProvider } from "./lib/theme";
@@ -34,11 +35,13 @@ const router = createBrowserRouter([
       <ThemeProvider>
         <AuthProvider>
           <SettingsDraftsProvider>
-            <DownloadsProvider>
-              <App />
-              <NavigationGuard />
-              <Toaster />
-            </DownloadsProvider>
+            <SettleTrackerProvider>
+              <DownloadsProvider>
+                <App />
+                <NavigationGuard />
+                <Toaster />
+              </DownloadsProvider>
+            </SettleTrackerProvider>
           </SettingsDraftsProvider>
         </AuthProvider>
       </ThemeProvider>

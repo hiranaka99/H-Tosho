@@ -26,6 +26,7 @@ import { Button, Input, Select } from "../../components/ui";
 import { ConfirmDialog } from "../../components/dialog";
 import { cn } from "../../lib/utils";
 import { isOneOf } from "../../../../server/src/contracts/guards";
+import { queryKeys } from "../../lib/queryKeys";
 
 export const WATCH_DRAG_TYPE = "application/x-h-tosho-watch";
 
@@ -187,7 +188,7 @@ export function WatchEditor({
       });
       await Promise.all([
         onRefresh(),
-        qc.invalidateQueries({ queryKey: ["watched-gallery-feed"] }),
+        qc.invalidateQueries({ queryKey: queryKeys.watchedGalleryFeed() }),
       ]);
       onSaved();
     } catch (failure) {
@@ -464,8 +465,8 @@ export function FollowingFolders({
       await action();
       await Promise.all([
         onRefresh(),
-        qc.invalidateQueries({ queryKey: ["watched-searches"] }),
-        qc.invalidateQueries({ queryKey: ["watched-gallery-feed"] }),
+        qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() }),
+        qc.invalidateQueries({ queryKey: queryKeys.watchedGalleryFeed() }),
       ]);
       setConflicted(null);
       return true;

@@ -31,6 +31,7 @@ import {
   editComicInfoField,
   type ComicInfoDraft,
 } from "../lib/comicInfoDraft";
+import { queryKeys } from "../lib/queryKeys";
 
 const FIELD_GROUPS = [
   {
@@ -229,7 +230,7 @@ export function ComicInfoEditor({
           : {}),
       }),
     onSuccess: (result, { path, snapshot }) => {
-      void qc.invalidateQueries({ queryKey: ["jobs"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       setQueuedFiles((previous) => ({ ...previous, [path]: result.id }));
       setDrafts((previous) =>
         previous[path]
