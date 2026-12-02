@@ -9,6 +9,7 @@ import { SourceBadge } from "./GalleryCard";
 import { useWatchAccountReason } from "../../lib/useEhentaiAccount";
 import { errorMessage } from "../../lib/utils";
 import type { SearchScope } from "./state";
+import { queryKeys } from "../../lib/queryKeys";
 
 function evidence(item: SuggestedFollow): string {
   const parts = [
@@ -63,7 +64,7 @@ export function SuggestedFollows({
   const refresh = () =>
     Promise.all([
       qc.invalidateQueries({ queryKey: ["suggested-follows"] }),
-      qc.invalidateQueries({ queryKey: ["watched-searches"] }),
+      qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() }),
     ]);
   const run = async (item: SuggestedFollow, action: () => Promise<void>) => {
     setPending((current) => new Set(current).add(item.artist));

@@ -32,6 +32,7 @@ import {
   loadSettings,
 } from "./lib/routeChunks";
 import { APP_VERSION } from "./lib/appVersion";
+import { queryKeys } from "./lib/queryKeys";
 // Route-level code splitting: each page (and the modals only it imports) loads
 // on first navigation instead of one upfront bundle.
 // main.tsx preloads the current route's chunk through the same loaders.
@@ -63,7 +64,7 @@ function RecommendationLoader() {
 
 function LowConfidenceBadge() {
   const { data } = useQuery({
-    queryKey: ["low-confidence"],
+    queryKey: queryKeys.lowConfidence(),
     queryFn: api.lowConfidenceCount,
     refetchInterval: 60_000,
   });

@@ -18,9 +18,9 @@ migrateSchema(legacy);
 legacy.exec(
   "ALTER TABLE jobs DROP COLUMN dismissed_at; DELETE FROM schema_migrations WHERE version >= 23"
 );
-// Finished an hour ago: initDb prunes finished jobs past the 30-day retention
-// window, so a fixed date would eventually delete these rows before the test runs.
-const finishedAt = new Date(Date.now() - 3_600_000).toISOString();
+// Finished yesterday: startup prunes finished Tasks older than 30 days, so a
+// fixed date would expire the fixture before the test reads it.
+const finishedAt = new Date(Date.now() - 86_400_000).toISOString();
 const insert = legacy.prepare(
   "INSERT INTO jobs (type, status, result_json, error_message, finished_at) VALUES ('scan-new', ?, ?, ?, ?)"
 );
