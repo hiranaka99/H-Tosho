@@ -60,6 +60,7 @@ import {
 } from "./downloader/GalleryCard";
 import type { DownloadSetup } from "./downloader/state";
 import { libraryMatchFor, type GalleryOwnership } from "./downloader/ownership";
+import { queryKeys } from "../lib/queryKeys";
 const IdentifyModal = React.lazy(() =>
   import("../components/IdentifyModal").then((m) => ({
     default: m.IdentifyModal,
@@ -328,7 +329,7 @@ function CandidateReview({
   onClose: () => void;
 }) {
   const current = useQuery({
-    queryKey: ["series", item.seriesId],
+    queryKey: queryKeys.series(item.seriesId),
     queryFn: () => api.series(item.seriesId),
   });
   return (
@@ -372,7 +373,7 @@ function UpdateReview({
   onClose: () => void;
 }) {
   const current = useQuery({
-    queryKey: ["series", item.seriesId],
+    queryKey: queryKeys.series(item.seriesId),
     queryFn: () => api.series(item.seriesId),
   });
   const candidate = React.useMemo(
@@ -624,7 +625,7 @@ export function Home() {
     new Set<number>()
   );
   const matches = useQuery({
-    queryKey: ["home-matches"],
+    queryKey: queryKeys.homeMatches(),
     queryFn: api.homeMatches,
     refetchInterval: (query) =>
       ["queued", "running"].includes(query.state.data?.scan?.status ?? "")
@@ -633,18 +634,18 @@ export function Home() {
   });
   const kavitaMissing = matches.data?.configured === false;
   const feed = useQuery({
-    queryKey: ["watched-gallery-feed", "home"],
+    queryKey: queryKeys.watchedGalleryFeed("home"),
     queryFn: () =>
       api.watchedGalleryFeed({ view: "inbox", offset: 0, limit: 4 }),
     refetchInterval: 60_000,
   });
   const activity = useQuery({
-    queryKey: ["home-activity"],
+    queryKey: queryKeys.homeActivity(),
     queryFn: api.homeActivity,
     refetchInterval: 120_000,
   });
   const updates = useQuery({
-    queryKey: ["home-updates"],
+    queryKey: queryKeys.homeUpdates(),
     queryFn: api.homeUpdates,
     refetchInterval: (query) =>
       ["queued", "running"].includes(query.state.data?.refresh?.status ?? "")
@@ -652,7 +653,7 @@ export function Home() {
         : 60_000,
   });
   const completed = useQuery({
-    queryKey: ["downloads-completed"],
+    queryKey: queryKeys.downloadsCompleted(),
     queryFn: api.downloadsCompleted,
   });
   const recommendationItems = React.useMemo(
@@ -762,16 +763,19 @@ export function Home() {
   const scanNow = useMutation({
     mutationFn: api.scanMatchable,
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["home-matches"] });
-      void qc.invalidateQueries({ queryKey: ["jobs"] });
+      // The card reads the scan Task's own status from its reply, and polls
+      // quickly only once it sees the Task queued. The Settle tracker
+      // refreshes the suggestions when the scan settles.
+      void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
     },
     onError: notifyError("Could not start matching scan"),
   });
   const cancelScan = useMutation({
     mutationFn: (jobId: number) => api.cancelJob(jobId),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["home-matches"] });
-      void qc.invalidateQueries({ queryKey: ["jobs"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       toast({ tone: "info", title: "Matching scan cancelled" });
     },
     onError: notifyError("Could not cancel matching scan"),
@@ -802,7 +806,7 @@ export function Home() {
       setRecentlyRejected((current) =>
         current.filter((entry) => !restoredIds.has(entry.seriesId))
       );
-      await qc.invalidateQueries({ queryKey: ["home-matches"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
     } catch (error) {
       notifyError("Could not undo")(error);
     } finally {
@@ -817,7 +821,7 @@ export function Home() {
         ...current.filter((entry) => entry.seriesId !== item.seriesId),
         item,
       ]);
-      await qc.invalidateQueries({ queryKey: ["home-matches"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
       toast({
         tone: "info",
         title: "Marked as not a match",
@@ -848,7 +852,7 @@ export function Home() {
       setRecentlyDismissedUpdates((current) =>
         current.filter((entry) => !restoredIds.has(entry.seriesId))
       );
-      await qc.invalidateQueries({ queryKey: ["home-updates"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
     } catch (error) {
       notifyError("Could not undo")(error);
     } finally {
@@ -863,7 +867,7 @@ export function Home() {
         ...current.filter((entry) => entry.seriesId !== item.seriesId),
         item,
       ]);
-      await qc.invalidateQueries({ queryKey: ["home-updates"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
       toast({
         tone: "info",
         title: "Update dismissed",
@@ -898,7 +902,7 @@ export function Home() {
           (entry) => !keys.has(`${entry.source}:${entry.galleryId}`)
         )
       );
-      await qc.invalidateQueries({ queryKey: ["watched-gallery-feed"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.watchedGalleryFeed() });
     } catch (error) {
       notifyError("Could not undo")(error);
     } finally {
@@ -920,7 +924,7 @@ export function Home() {
         ),
         ...targets,
       ]);
-      await qc.invalidateQueries({ queryKey: ["watched-gallery-feed"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.watchedGalleryFeed() });
       toast({
         tone: "info",
         title:
@@ -967,8 +971,8 @@ export function Home() {
     setRetryingSeriesIds((current) => new Set(current).add(seriesId));
     try {
       await api.enqueue("sync-series", { seriesIds: [seriesId] });
-      await qc.invalidateQueries({ queryKey: ["jobs"] });
-      await qc.invalidateQueries({ queryKey: ["home-activity"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.jobs() });
+      await qc.invalidateQueries({ queryKey: queryKeys.homeActivity() });
       toast({
         tone: "info",
         title: "Sync queued",
@@ -985,7 +989,7 @@ export function Home() {
   const inboxCount = feed.data?.inboxCount ?? discoveryItems.length;
   // Polled every minute by the sidebar's LowConfidenceBadge.
   const uncertain = useQuery({
-    queryKey: ["low-confidence"],
+    queryKey: queryKeys.lowConfidence(),
     queryFn: api.lowConfidenceCount,
     enabled: !!matches.data?.configured,
   });
@@ -1067,8 +1071,9 @@ export function Home() {
   const refreshNow = useMutation({
     mutationFn: api.refreshMatchedSeries,
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["home-updates"] });
-      void qc.invalidateQueries({ queryKey: ["jobs"] });
+      // As for the scan: the card shows the refresh Task's own status.
+      void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
     },
     onError: notifyError("Could not check for provider updates"),
   });
@@ -2204,7 +2209,7 @@ export function Home() {
             item={review}
             onClose={() => {
               setReview(null);
-              void qc.invalidateQueries({ queryKey: ["home-matches"] });
+              void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
             }}
           />
         )}
@@ -2214,7 +2219,7 @@ export function Home() {
             item={updateReview}
             onClose={() => {
               setUpdateReview(null);
-              void qc.invalidateQueries({ queryKey: ["home-updates"] });
+              void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
             }}
           />
         )}

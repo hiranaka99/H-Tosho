@@ -4,6 +4,7 @@ import {
   api,
   type DoujinSearchResult,
   type FeedbackRequest,
+  type RecommendationSet,
 } from "../../lib/api";
 import { recommendationQuery } from "../../lib/recommendationQuery";
 import { toast } from "../../lib/toast";
@@ -95,6 +96,23 @@ export function useRecommendations(tab: DownloaderTab) {
   const doDismissGallery = React.useCallback(
     async (item: DoujinSearchResult) => {
       const key = `${item.source}:${item.galleryId}`;
+      const withoutItem = <T extends DoujinSearchResult>(galleries: T[]) =>
+        galleries.filter(
+          (gallery) => `${gallery.source}:${gallery.galleryId}` !== key
+        );
+      // Hide the card and close the dialog now; the replacement pick arrives
+      // with the response. Other recommendation writes wait on feedbackPending.
+      const previous = qc.getQueryData<RecommendationSet>(["recommendations"]);
+      // Structural sharing stores a copy, so keep what the cache actually holds.
+      const optimistic =
+        previous &&
+        qc.setQueryData<RecommendationSet>(["recommendations"], {
+          ...previous,
+          items: withoutItem(previous.items),
+          dismissedKeys: [...new Set([...previous.dismissedKeys, key])],
+        });
+      setDismissedGalleries((current) => [...withoutItem(current), item]);
+      setFeedbackItem(null);
       setFeedbackPending(key);
       try {
         const replacement = await api.dismissGallery({
@@ -102,14 +120,10 @@ export function useRecommendations(tab: DownloaderTab) {
           galleryId: item.galleryId,
         });
         qc.setQueryData(["recommendations"], replacement);
-        setDismissedGalleries((current) => [
-          ...current.filter(
-            (gallery) => `${gallery.source}:${gallery.galleryId}` !== key
-          ),
-          item,
-        ]);
-        setFeedbackItem(null);
       } catch (e) {
+        if (optimistic && qc.getQueryData(["recommendations"]) === optimistic)
+          qc.setQueryData(["recommendations"], previous);
+        setDismissedGalleries(withoutItem);
         toast({
           tone: "danger",
           title: "Could not dismiss gallery",

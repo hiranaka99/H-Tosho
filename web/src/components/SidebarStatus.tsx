@@ -19,16 +19,11 @@ import {
   useDownloadsSelector,
   needsAttention as downloadNeedsAttention,
 } from "../lib/DownloadsContext";
-import {
-  jobsPollInterval,
-  settledJobQueryKeys,
-  snapshotJobs,
-  type JobSnapshot,
-} from "../lib/jobsQuery";
 import { formatBytes, formatSpeed } from "../lib/format";
 import { jobLabel } from "../lib/utils";
 import { needsAttention } from "../../../server/src/contracts/jobAttention";
 import { ProgressBar } from "./ui";
+import { queryKeys } from "../lib/queryKeys";
 
 const JobRow = React.memo(function JobRow({ job }: { job: Job }) {
   const qc = useQueryClient();
@@ -53,7 +48,9 @@ const JobRow = React.memo(function JobRow({ job }: { job: Job }) {
             onClick={() =>
               void api
                 .cancelJob(job.id)
-                .then(() => qc.invalidateQueries({ queryKey: ["jobs"] }))
+                .then(() =>
+                  qc.invalidateQueries({ queryKey: queryKeys.jobs() })
+                )
                 .catch((error) =>
                   toast({
                     tone: "danger",
@@ -233,20 +230,16 @@ function SidebarDownloadRows() {
 }
 
 /**
- * Sidebar footer tracker for active background jobs and download controls.
- * `live` is false while the mobile drawer is closed: the job poll and its
- * settle-time invalidations keep running, but live download progress rows are
- * not rendered while nobody can see them.
+ * Sidebar footer summary of active background Tasks and download controls.
+ * `live` is false while the mobile drawer is closed: live download progress
+ * rows are not rendered while nobody can see them.
  */
 export function SidebarStatus({ live = true }: { live?: boolean }) {
   const navigate = useNavigate();
-  const qc = useQueryClient();
   const { data: jobs = [] } = useQuery({
-    queryKey: ["jobs"],
+    queryKey: queryKeys.jobs(),
     queryFn: api.jobs,
-    // The app-wide ['jobs'] poller (always mounted). Other observers of this key
-    // must not set their own interval: each observer runs its own timer.
-    refetchInterval: jobsPollInterval,
+    // Polled by the Settle tracker: an interval here would add its own timer.
   });
   const downloads =
     useDownloadsSelector(selectDownloadCounts) ?? NO_DOWNLOAD_COUNTS;
@@ -254,13 +247,6 @@ export function SidebarStatus({ live = true }: { live?: boolean }) {
     () => jobs.filter((j) => j.status === "running" || j.status === "queued"),
     [jobs]
   );
-  const previousJobs = React.useRef<JobSnapshot | null>(null);
-  React.useEffect(() => {
-    // Refresh only the queries affected by the tasks that settled since the last poll.
-    for (const queryKey of settledJobQueryKeys(previousJobs.current, jobs))
-      void qc.invalidateQueries({ queryKey });
-    previousJobs.current = snapshotJobs(jobs);
-  }, [jobs, qc]);
   const attentionJobs = React.useMemo(
     () => jobs.filter(needsAttention),
     [jobs]

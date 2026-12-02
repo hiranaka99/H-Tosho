@@ -1253,6 +1253,65 @@ test("concurrent dismissals preserve both replacements when provider eligibility
   }
 });
 
+test("dismissals reuse provider verdicts until the banned-tag list changes", async () => {
+  const { getDownloaderSettings } = await import("../src/services/settings.js");
+  const previousSettings = getDownloaderSettings();
+  getDb().delete(schema.recommendationHistory).run();
+  let serial = 0;
+  const checked: string[][] = [];
+  doujinProviders.hitomi = {
+    ...stubProvider("hitomi", () => []),
+    async search(_query, limit = 30) {
+      return Array.from({ length: limit }, () => ({
+        source: "hitomi" as const,
+        galleryId: `verdict-${++serial}`,
+        title: `Verdict ${serial}`,
+        tags: [],
+        artists: [],
+      }));
+    },
+    async filterRecommendations(items) {
+      checked.push(items.map((item) => item.galleryId));
+      return items;
+    },
+  };
+  try {
+    setDownloaderSettings({
+      ...previousSettings,
+      hitomiBannedTags: ["blocked"],
+    });
+    const initial = await recs.refreshRecommendations();
+    assert.equal(initial.items.length, 12);
+
+    checked.length = 0;
+    const afterDismiss = await recs.dismissAndReplace(
+      initial.items[0].source,
+      initial.items[0].galleryId
+    );
+    assert.equal(afterDismiss.items.length, 12);
+    assert.deepEqual(checked, [], "dismissal waited on a provider recheck");
+
+    await recs.getRecommendations();
+    assert.ok(checked.length > 0, "page loads must still recheck");
+
+    setDownloaderSettings({
+      ...previousSettings,
+      hitomiBannedTags: ["blocked", "also blocked"],
+    });
+    checked.length = 0;
+    await recs.dismissAndReplace(
+      afterDismiss.items[0].source,
+      afterDismiss.items[0].galleryId
+    );
+    assert.ok(
+      checked.length > 0,
+      "a changed banned-tag list must recheck served cards"
+    );
+  } finally {
+    setDownloaderSettings(previousSettings);
+  }
+});
+
 const settle = async () => {
   for (let i = 0; i < 5; i++)
     await new Promise<void>((resolve) => setImmediate(resolve));

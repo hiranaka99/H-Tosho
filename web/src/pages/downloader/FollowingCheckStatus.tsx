@@ -8,6 +8,7 @@ import { toast } from "../../lib/toast";
 import { Button } from "../../components/ui";
 import type { WatchedSearch } from "../../../../server/src/contracts/following";
 import { readField } from "../../../../server/src/contracts/guards";
+import { queryKeys } from "../../lib/queryKeys";
 
 export const DATE_TIME_FMT = new Intl.DateTimeFormat(undefined, {
   dateStyle: "short",
@@ -82,8 +83,8 @@ export function FollowingCheckStatus({
     }
     if (!done || completionRef.current === stamp) return;
     completionRef.current = stamp;
-    void qc.invalidateQueries({ queryKey: ["watched-searches"] });
-    void qc.invalidateQueries({ queryKey: ["watched-gallery-feed"] });
+    void qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() });
+    void qc.invalidateQueries({ queryKey: queryKeys.watchedGalleryFeed() });
     setRequestedJob(null);
   }, [checkJob, qc]);
   async function checkNow() {

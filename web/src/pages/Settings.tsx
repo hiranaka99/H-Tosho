@@ -60,6 +60,7 @@ import {
 } from "../components/ui";
 import { Switch } from "../components/switch";
 import { ConfirmDialog } from "../components/dialog";
+import { queryKeys } from "../lib/queryKeys";
 const AppUpdatesCard = React.lazy(() =>
   import("../components/AppUpdatesCard").then((m) => ({
     default: m.AppUpdatesCard,
@@ -1114,7 +1115,7 @@ const rootKey = (value: string) => {
 function KavitaLibraryFoldersCard({ connected }: { connected: boolean }) {
   const qc = useQueryClient();
   const libs = useQuery({
-    queryKey: ["libraries"],
+    queryKey: queryKeys.libraries(),
     queryFn: api.libraries,
     enabled: connected,
   });
@@ -1364,7 +1365,7 @@ function AutoScanCard({
   const checkNow = useMutation({
     mutationFn: api.refreshMatchedSeries,
     onSuccess: (result) => {
-      void qc.invalidateQueries({ queryKey: ["home-updates"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
       toast({
         tone: "info",
         title: result.alreadyRunning
