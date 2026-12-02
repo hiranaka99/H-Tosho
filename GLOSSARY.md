@@ -19,6 +19,10 @@ _Avoid_: Provider (on its own), metadata source
 An operation that combines local archives and queued downloads into a single Kavita series folder while preserving every affected series' **Field Policy** and blocking unapproved title changes.
 _Avoid_: Merge protection, series merge job, merge group
 
+**Edition Label**:
+The part of a series title that states its censorship edition, such as "(decensored)", "[Uncensored]" or "[Censored]". It describes which release the user owns, not the work, so it stays in the title when a **Metadata Provider** title replaces the rest, and is added when the series' **Doujin Provider** tags say the release is uncensored.
+_Avoid_: Title suffix, release tag, censorship tag (tags are a separate field)
+
 **Field Policy**:
 The set of metadata fields a user has locked on a Kavita series so automatic syncs, restores, and **Protected Merges** cannot overwrite them without explicit approval.
 _Avoid_: Protection settings, field locks
