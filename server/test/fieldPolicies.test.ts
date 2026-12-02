@@ -196,7 +196,10 @@ test("unmatch retains protected metadata and covers while removing identificatio
       throw Error("Protected volume cover lookup");
     },
   } as unknown as KavitaClient;
-  assert.deepEqual(await removeSeriesMatch(client, 9), { removed: true });
+  assert.deepEqual(await removeSeriesMatch(client, 9), {
+    removed: true,
+    coverRepair: { status: "protected" },
+  });
   assert.deepEqual(removed, ["tags"]);
   assert.deepEqual(getFieldPolicy(9).lockedFields, ["summary", "cover"]);
 });

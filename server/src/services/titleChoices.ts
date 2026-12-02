@@ -6,6 +6,7 @@
  */
 import type { SeriesTitleChoices } from "../contracts/providerResults.js";
 import type { SeriesMetadata } from "../providers/types.js";
+import type { KavitaClient } from "../kavita/client.js";
 import { editionLabels, labelProviderTitle } from "./unifiedTitle.js";
 
 export type { SeriesTitleChoices };
@@ -13,11 +14,20 @@ export type { SeriesTitleChoices };
 export function seriesTitleChoices(input: {
   /** The series' current Kavita title. */
   currentTitle: string;
+  /** The series' current Kavita tags (from the Doujin Provider), never the provider's proposed tags. */
+  currentTags?: readonly string[];
   meta: Pick<SeriesMetadata, "title" | "titleOptions">;
+  /** The curator last applied a plain title to this series (services/titlePreferences). */
+  plainTitleChosen?: boolean;
 }): SeriesTitleChoices {
-  const { currentTitle, meta } = input;
+  const {
+    currentTitle,
+    currentTags: tags,
+    meta,
+    plainTitleChosen = false,
+  } = input;
   const label = (providerTitle: string) =>
-    labelProviderTitle({ currentTitle, providerTitle });
+    labelProviderTitle({ currentTitle, providerTitle, tags });
   const options = new Set<string>();
   for (const providerTitle of meta.titleOptions ?? [meta.title]) {
     const plain = providerTitle.trim();
@@ -29,14 +39,34 @@ export function seriesTitleChoices(input: {
   if (preferred.title) options.add(preferred.title);
   return {
     options: [...options],
-    defaultTitle: preferred.title,
+    defaultTitle:
+      plainTitleChosen && preferred.kind === "labelled"
+        ? meta.title.trim()
+        : preferred.title,
     editionLabel: preferred.kind === "labelled" ? preferred.label : null,
+    plainTitleChosen,
     notice:
       preferred.kind === "unlabelled" &&
       preferred.reason === "conflicting-labels"
         ? `No Edition Label was kept: the current title has conflicting labels (${editionLabels(currentTitle).join(", ")}). Edit the title in Kavita to keep one.`
         : null,
   };
+}
+
+/**
+ * What applying `title` says about the series' plain-title choice: true when
+ * it drops the Edition Label its labelled version would keep, false when it
+ * keeps the label, undefined when no Edition Label applies.
+ */
+export function choosesPlainTitle(
+  choices: SeriesTitleChoices,
+  title: string
+): boolean | undefined {
+  const label = choices.editionLabel;
+  if (!label) return undefined;
+  if (choices.options.includes(`${title} ${label}`)) return true;
+  if (title.endsWith(` ${label}`)) return false;
+  return undefined;
 }
 
 /**
@@ -52,4 +82,13 @@ export function resolveAppliedTitle(
   if (!choices.options.includes(selected))
     throw new Error("selectedTitle is not provided by this metadata source");
   return selected;
+}
+
+/** The series' current Kavita tags: what its Doujin Provider says about the release the user owns. */
+export async function currentSeriesTags(
+  client: KavitaClient,
+  seriesId: number
+): Promise<string[]> {
+  const { tags } = await client.getSeriesMetadata(seriesId);
+  return (tags ?? []).flatMap((tag) => (tag.title ? [tag.title] : []));
 }
