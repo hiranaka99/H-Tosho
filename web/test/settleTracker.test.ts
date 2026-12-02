@@ -324,5 +324,7 @@ test("only a completed download refreshes downloads and the library", async () =
     '["home-matches"]',
     '["home-activity"]',
     '["downloads-library","1,2"]',
+    // A downloaded find leaves the Better editions list.
+    '["better-editions","waiting"]',
   ]);
 });
