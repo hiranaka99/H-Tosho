@@ -2356,6 +2356,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
             current={{
               name: currentMeta.data?.series.name ?? identify.name,
               metadata: currentMeta.data?.kavita ?? null,
+              hasCover: currentMeta.data
+                ? Boolean(currentMeta.data.series.cover)
+                : undefined,
             }}
             currentLoading={currentMeta.isPending || currentMeta.isFetching}
             currentError={

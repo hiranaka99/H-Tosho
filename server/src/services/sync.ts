@@ -17,26 +17,24 @@ import {
 } from "../contracts/metadata.js";
 export { mergeTagLists } from "../contracts/metadata.js";
 import { eq } from "drizzle-orm";
-import path from "node:path";
 import { getDb, schema } from "../db/index.js";
 import { KavitaClient } from "../kavita/client.js";
 import type { SeriesMetadata, VolumeCover } from "../providers/types.js";
 import type {
-  KavitaLibrary,
   KavitaVolume,
   KavitaSeries,
   KavitaSeriesMetadataDto,
   SeriesMetadataPayload,
 } from "../kavita/types.js";
 import { fetchProviderMetadata } from "../match/autoMatcher.js";
+import { setSeriesTitleInCbzFiles } from "../lib/cbz.js";
 import {
-  listCbzFilesAsync,
-  resolveSeriesHostDirAsync,
-  setSeriesTitleInCbzFiles,
-} from "../lib/cbz.js";
+  resolveSeriesArchives,
+  unreachableSeriesFiles,
+} from "./seriesFiles.js";
 import { mapLimit } from "../lib/http.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
-import { getCredentialMap, getDownloaderSettings } from "./settings.js";
+import { getCredentialMap } from "./settings.js";
 import { JobCancelled } from "../jobs/queue.js";
 import { readField } from "../contracts/guards.js";
 import {
@@ -402,26 +400,6 @@ export function matchVolumeCovers(
   return out;
 }
 
-/**
- * A sync job renames many series with one client; their library roots do not
- * change from series to series. Short-lived and per client, failures uncached.
- */
-const LIBRARY_CACHE_MS = 30_000;
-const libraryCache = new WeakMap<
-  KavitaClient,
-  { at: number; libraries: Promise<KavitaLibrary[]> }
->();
-function cachedLibraries(client: KavitaClient): Promise<KavitaLibrary[]> {
-  const hit = libraryCache.get(client);
-  if (hit && Date.now() - hit.at < LIBRARY_CACHE_MS) return hit.libraries;
-  const entry = { at: Date.now(), libraries: client.getLibraries() };
-  libraryCache.set(client, entry);
-  entry.libraries.catch(() => {
-    if (libraryCache.get(client) === entry) libraryCache.delete(client);
-  });
-  return entry.libraries;
-}
-
 export interface ApplySeriesOptions {
   seriesId: number;
   jobId?: number;
@@ -617,20 +595,11 @@ async function applyResolvedSeriesMatchRecorded(
     !excludedFields.includes("title") &&
     newTitle !== series.name.trim()
   ) {
-    const libraries = await cachedLibraries(client);
-    const library = libraries.find((entry) => entry.id === series.libraryId);
-    const dl = getDownloaderSettings();
-    const dir = await resolveSeriesHostDirAsync({
-      libraryPath: library?.path,
-      folderPath: series.folderPath,
-      anchors: dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : [],
-      mappings: dl.libraryPathMappings,
-    });
-    const files = dir ? await listCbzFilesAsync(dir) : [];
+    const { dir, files } = await resolveSeriesArchives(client, series);
     if (!dir || files.length === 0) {
       excludedFields.push("title");
       preflightWarnings.push(
-        `Title was not changed because H-Tosho cannot access this series' CBZ files. Kavita folder: ${series.folderPath ?? "(not reported)"}. H-Tosho download directory: ${dl.downloadDirectory || "(not configured)"}. Mount the series' library folder into H-Tosho (or configure the shared download directory), then retry Apply & Sync. Other selected metadata and covers were still synced.`
+        `Title was not changed because ${unreachableSeriesFiles(series)}, then retry Apply & Sync. Other selected metadata and covers were still synced.`
       );
     } else {
       if (opts.signal?.aborted || opts.isCancelled?.())

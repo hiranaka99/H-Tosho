@@ -270,6 +270,7 @@ function CandidateReview({
       current={{
         name: current.data?.series.name ?? item.name,
         metadata: current.data?.kavita ?? null,
+        hasCover: current.data ? Boolean(current.data.series.cover) : undefined,
       }}
       currentLoading={current.isPending}
       currentError={current.isError ? current.error.message : null}
@@ -325,6 +326,7 @@ function UpdateReview({
       current={{
         name: current.data?.series.name ?? item.name,
         metadata: current.data?.kavita ?? null,
+        hasCover: current.data ? Boolean(current.data.series.cover) : undefined,
       }}
       currentLoading={current.isPending}
       currentError={current.isError ? current.error.message : null}
