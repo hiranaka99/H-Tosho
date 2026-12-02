@@ -422,9 +422,14 @@ behaviour is documented in the [README](../README.md) and the
   (decensored uploads are separate galleries there), does not count as a
   duplicate for recommendation filtering, and still asks for review before
   download. Library archives read the edition from ComicInfo `Tags` as well as
-  titles. Following checks record the owned copy on new finds
-  (`watched_search_new.better_edition_json`) for the feed, Home and Discord.
-  Nothing is replaced or deleted automatically.
+  titles. `findBetterEditions()` calls a gallery a Better Edition only when
+  every library match is an earlier edition, and reports every Owned Copy it
+  improves on (`ownedCopies`: title, plus the archive path when the copy has
+  one), with the first repeated at the top level. A gallery downloaded through
+  H-Tosho matches both as its archive and as its gallery record; it is
+  reported once, as the archive. Following checks record the first owned copy
+  on new finds (`watched_search_new.better_edition_json`) for the feed, Home
+  and Discord. Nothing is replaced or deleted automatically.
 
 ## Recommendations and Following
 
