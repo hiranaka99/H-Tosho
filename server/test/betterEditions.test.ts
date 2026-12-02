@@ -403,3 +403,32 @@ test("a gallery matching one earlier edition and one copy of its own edition is 
     "Only the unmarked copy is an earlier edition"
   );
 });
+
+test("a copy downloaded through H-Tosho is reported once, with its archive location", async () => {
+  const downloaded = archive(
+    "The Lantern Keeper [nhentai-1].cbz",
+    "The Lantern Keeper [English]"
+  );
+  recordGalleryIdentity({
+    source: "nhentai",
+    galleryId: "1",
+    title: "The Lantern Keeper [English]",
+    artists: ["Sample Artist"],
+    language: "English",
+    tags: [],
+    pages: ["a", "b"],
+    pageCount: 2,
+    previewPages: [],
+  } as unknown as DoujinGallery);
+  getDb()
+    .insert(schema.ownedGalleries)
+    .values({ source: "nhentai", galleryId: "1" })
+    .run();
+  const better = await findBetterEditions([decensoredLantern]);
+  assert.deepEqual(
+    better
+      .get("nhentai:60")
+      ?.ownedCopies.map(({ title, path: location }) => ({ title, location })),
+    [{ title: "The Lantern Keeper [English]", location: downloaded }]
+  );
+});

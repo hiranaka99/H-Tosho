@@ -1141,18 +1141,42 @@ export async function findBetterEditions(
       !report.matches.every((match) => match.betterEdition)
     )
       continue;
-    const ownedCopies = report.matches.map((owned): OwnedCopyRef => ({
-      title: owned.title,
-      source: owned.source,
-      galleryId: owned.galleryId,
-      ...(owned.path ? { path: owned.path } : {}),
-    }));
+    const ownedCopies = ownedCopiesOf(report.matches);
     out.set(`${report.source}:${report.galleryId}`, {
       ...ownedCopies[0],
       ownedCopies,
     });
   }
   return out;
+}
+
+/**
+ * A report's matches as Owned Copies. A gallery downloaded through H-Tosho
+ * matches twice, as its archive and as its gallery record; when both matched,
+ * the record is dropped so the copy is reported once, as the archive. Archives
+ * are reported before gallery records, so the first match is always kept.
+ */
+function ownedCopiesOf(matches: DuplicateMatch[]): OwnedCopyRef[] {
+  const archives = new Set(
+    matches.flatMap((match) =>
+      match.source === "library" ? [match.galleryId] : []
+    )
+  );
+  const archivesBySourceKey = getStoredIndex().bySourceKey;
+  const isMatchedArchive = (match: DuplicateMatch): boolean => {
+    if (match.path && archives.has(path.resolve(match.path))) return true;
+    for (const archive of archivesBySourceKey.get(identityKey(match)) ?? [])
+      if (archive.path && archives.has(archive.path)) return true;
+    return false;
+  };
+  return matches
+    .filter((match) => match.source === "library" || !isMatchedArchive(match))
+    .map((owned) => ({
+      title: owned.title,
+      source: owned.source,
+      galleryId: owned.galleryId,
+      ...(owned.path ? { path: owned.path } : {}),
+    }));
 }
 
 /** Search results already contain enough metadata; never fetch provider pages for a card badge. */
