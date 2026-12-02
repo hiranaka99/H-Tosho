@@ -93,3 +93,61 @@ test("a completed Better Edition Search is named and summarised on the Tasks pag
     )
   ).toBeVisible();
 });
+
+test("a Better Edition Search with failed queries and a stopped Doujin Provider needs attention; a clean one does not", async ({
+  page,
+}) => {
+  const troubled = {
+    ...search,
+    id: 411,
+    result: {
+      providers: [
+        { source: "hitomi", artistsSearched: 3, limitReached: [] },
+        {
+          source: "nhentai",
+          artistsSearched: 1,
+          limitReached: [],
+          failed: 3,
+          stopped: { reason: "3 queries in a row failed", artistsLeft: 2 },
+        },
+      ],
+      newFinds: 1,
+      missingMetadata: 0,
+    },
+    context: { series: [{ id: 43, name: "Winter anthology" }] },
+  };
+  await page.route("**/api/jobs", (route) =>
+    route.fulfill({ json: [troubled, search] })
+  );
+  await page.route("**/api/jobs/*", (route) =>
+    route.fulfill({
+      json: {
+        job: route.request().url().endsWith("/411") ? troubled : search,
+        logs: [],
+      },
+    })
+  );
+  await page.goto("/jobs");
+
+  // The Tasks page opens on what needs a decision: the search with warnings, not the clean one.
+  await expect(
+    page.getByRole("tab", { name: /^Needs attention/ })
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    row(page, 411).getByText("Completed with warnings")
+  ).toBeVisible();
+  await expect(row(page, 410)).toHaveCount(0);
+
+  await page
+    .getByRole("button", {
+      name: "View details for task #411: Winter anthology",
+      exact: true,
+    })
+    .click();
+  await expect(
+    taskPanel(page).getByText(
+      "Hitomi.la: 3 artists searched · nHentai: 1 artist searched · 1 new find · nHentai: 3 queries failed and are left for the next search · nHentai stopped: 3 queries in a row failed; 2 artists left for the next search.",
+      { exact: true }
+    )
+  ).toBeVisible();
+});

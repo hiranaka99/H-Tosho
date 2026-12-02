@@ -506,7 +506,8 @@ behaviour is documented in the [README](../README.md) and the
     It is read-only and cancellable. `jobs/queue.ts` refuses to enqueue one
     while another is queued or running, whichever way it is started. A
     cancelled or failed Task records no result; its finds and its memory are
-    kept because they are written as each query completes.
+    kept because they are written as each query completes. It sends no Discord
+    message in any outcome: the module never calls `notify()`.
   - Scope: a `BetterEditionSearchScope` resolves its own archives when the
     search starts (`resolve()`) and says whether a search over it honours the
     memory (`honoursMemory`). `seriesScope(seriesId)` is the one scope today:
@@ -535,8 +536,20 @@ behaviour is documented in the [README](../README.md) and the
   - Lanes: Hitomi and nHentai each have a lane. The lanes run side by side
     and each sends its queries one after another, at the pace its adapter
     keeps. Cancellation is checked before every query and the Task's abort
-    signal goes to `searchPage`. A query that throws fails the Task once every
-    lane has stopped.
+    signal goes to `searchPage`.
+  - Failures: one Doujin Provider's trouble does not lose the search. A query
+    that throws is a failed query: it is logged as a warning, nothing is
+    stored for it, and the lane goes on to its next query. After three failed
+    queries in a row (`BETTER_EDITION_FAILURES_TO_STOP`; a completed query
+    starts the count again) the lane stops, and the other lanes finish.
+    `stopReasonAfter()` is the one place that decides whether a failed query
+    stops its lane and gives the plain reason. A stopped lane reports
+    `stopped: { reason, artistsLeft }`, where `artistsLeft` counts its artists
+    with no completed query. The next search sends those queries again. A
+    query that fails because the Task was cancelled is not a failed query: the
+    Task settles as cancelled. Only a fault that is not a Doujin Provider's
+    (Kavita unreachable, a storage error) fails the Task; the other lanes then
+    stop before their next query.
   - Memory: `better_edition_searched` (migration 26) holds one row per Owned
     Copy, Doujin Provider and artist, scoped to the Kavita server address
     (`connection_key`): when a completed query last covered the copy
@@ -573,7 +586,11 @@ behaviour is documented in the [README](../README.md) and the
     left out when there are none; an artist with a query left in one language
     counts as searched) and artists that reached the limit; new finds; copies
     not searched for lack of metadata. The same module words it for the Tasks
-    page. None of its keys counts as a warning (`contracts/jobAttention.ts`).
+    page. A lane with failed queries also carries `failed`, their count, and a
+    lane that stopped carries `stopped`. `failed` is the only key that counts
+    as a warning (`contracts/jobAttention.ts`), so the Task completes with
+    warnings, and shows under Needs attention, exactly when a query failed; a
+    stop always follows a failed query. Both keys are absent from a clean run.
   - Listing rules: which finds are listed is decided when they are read, never
     by changing a row. `listBetterEditionFinds()` returns the finds of the
     current Kavita server address, newest first, and leaves a find out once

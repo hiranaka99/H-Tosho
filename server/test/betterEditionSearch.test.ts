@@ -23,6 +23,8 @@ const { jobQueue } = await import("../src/jobs/queue.js");
 const { runJob } = await import("../src/jobs/executor.js");
 const { api } = await import("../src/routes/api.js");
 const { libraryMutations } = await import("../src/lib/mutations.js");
+const { needsAttention } = await import("../src/contracts/jobAttention.js");
+const { setNotificationSettings } = await import("../src/services/settings.js");
 initDb();
 jobQueue.registerHandler(runJob);
 
@@ -416,6 +418,282 @@ test("an artist with more than 100 results is read up to 100 and named in the su
   ]);
 });
 
+/** Run the search and keep the warnings it logged. */
+async function runKeepingWarnings() {
+  const warnings: string[] = [];
+  const summary = await runBetterEditionSearch({
+    scope: seriesScope(SERIES_ID),
+    log: (level, message) => {
+      if (level === "warn") warnings.push(message);
+    },
+  });
+  return { summary, warnings };
+}
+
+/** One Owned Copy per artist, each with a Better Edition on nHentai: `Artist A`, `Artist B`, … */
+function copiesByArtists(count: number): string[] {
+  const artists = Array.from(
+    { length: count },
+    (_, index) => `Artist ${String.fromCodePoint(65 + index)}`
+  );
+  for (const artist of artists)
+    archive(`${artist}.cbz`, { title: `Work by ${artist}`, artist });
+  return artists;
+}
+
+/** A stand-in that fails for the named artists and has a Better Edition for every other. */
+function failingFor(source: DoujinSource, failing: readonly string[] = []) {
+  return (query: string) => {
+    // Hitomi writes the artist as `artist_a`, nHentai as "Artist A".
+    const letter = /artist:"?artist[ _](\w)/i.exec(query)?.[1].toUpperCase();
+    const artist = `Artist ${letter}`;
+    if (failing.includes(artist))
+      throw new Error("The search host did not answer");
+    return [
+      gallery(source, `${letter}`, `Work by ${artist} [Uncensored]`, {
+        artists: [artist],
+      }),
+    ];
+  };
+}
+
+/** The stored finds, as `provider:artist letter`. */
+const found = () =>
+  listBetterEditionFinds()
+    .map((find) => `${find.source}:${find.galleryId}`)
+    .toSorted();
+
+test("one failed query is a warning, and that Doujin Provider goes on to its next artists", async () => {
+  copiesByArtists(3);
+  answers.nhentai = failingFor("nhentai", ["Artist A"]);
+
+  const { summary, warnings } = await runKeepingWarnings();
+
+  assert.deepEqual(received.nhentai, [
+    'artist:"Artist A" uncensored language:"english"',
+    'artist:"Artist B" uncensored language:"english"',
+    'artist:"Artist C" uncensored language:"english"',
+  ]);
+  assert.deepEqual(found(), ["nhentai:B", "nhentai:C"]);
+  assert.deepEqual(warnings, [
+    "nHentai: the search for Artist A (english) failed: The search host did not answer",
+  ]);
+  assert.deepEqual(summary.providers, [
+    { source: "hitomi", artistsSearched: 3, limitReached: [] },
+    { source: "nhentai", artistsSearched: 2, limitReached: [], failed: 1 },
+  ]);
+  assert.equal(summary.newFinds, 2);
+});
+
+test("three failed queries in a row stop that Doujin Provider, and the other one searches every artist", async () => {
+  copiesByArtists(6);
+  answers.hitomi = failingFor("hitomi");
+  answers.nhentai = failingFor("nhentai", ["Artist B", "Artist C", "Artist D"]);
+
+  const { summary, warnings } = await runKeepingWarnings();
+
+  assert.deepEqual(received.nhentai, [
+    'artist:"Artist A" uncensored language:"english"',
+    'artist:"Artist B" uncensored language:"english"',
+    'artist:"Artist C" uncensored language:"english"',
+    'artist:"Artist D" uncensored language:"english"',
+  ]);
+  assert.equal(received.hitomi.length, 6);
+  assert.deepEqual(found(), [
+    "hitomi:A",
+    "hitomi:B",
+    "hitomi:C",
+    "hitomi:D",
+    "hitomi:E",
+    "hitomi:F",
+    "nhentai:A",
+  ]);
+  assert.deepEqual(summary.providers, [
+    { source: "hitomi", artistsSearched: 6, limitReached: [] },
+    {
+      source: "nhentai",
+      artistsSearched: 1,
+      limitReached: [],
+      failed: 3,
+      stopped: { reason: "3 queries in a row failed", artistsLeft: 5 },
+    },
+  ]);
+  assert.equal(
+    warnings.at(-1),
+    "nHentai stopped: 3 queries in a row failed; 5 artists left for the next search"
+  );
+});
+
+test("a query that succeeds after failures starts the count of failures in a row again", async () => {
+  copiesByArtists(6);
+  answers.nhentai = failingFor("nhentai", [
+    "Artist A",
+    "Artist B",
+    "Artist D",
+    "Artist E",
+  ]);
+
+  const { summary } = await runKeepingWarnings();
+
+  assert.equal(received.nhentai.length, 6, "every artist was searched");
+  assert.deepEqual(found(), ["nhentai:C", "nhentai:F"]);
+  assert.deepEqual(summary.providers[1], {
+    source: "nhentai",
+    artistsSearched: 2,
+    limitReached: [],
+    failed: 4,
+  });
+});
+
+test("the search after a Doujin Provider stopped searches the artists it left", async () => {
+  copiesByArtists(5);
+  answers.nhentai = failingFor("nhentai", ["Artist A", "Artist B", "Artist C"]);
+  const first = await run();
+  assert.deepEqual(first.providers[1].stopped, {
+    reason: "3 queries in a row failed",
+    artistsLeft: 5,
+  });
+  assert.deepEqual(found(), []);
+  received.nhentai = [];
+  answers.nhentai = failingFor("nhentai");
+
+  const second = await run();
+
+  assert.deepEqual(received.nhentai, [
+    'artist:"Artist A" uncensored language:"english"',
+    'artist:"Artist B" uncensored language:"english"',
+    'artist:"Artist C" uncensored language:"english"',
+    'artist:"Artist D" uncensored language:"english"',
+    'artist:"Artist E" uncensored language:"english"',
+  ]);
+  assert.deepEqual(found(), [
+    "nhentai:A",
+    "nhentai:B",
+    "nhentai:C",
+    "nhentai:D",
+    "nhentai:E",
+  ]);
+  assert.deepEqual(second.providers[1], {
+    source: "nhentai",
+    artistsSearched: 5,
+    limitReached: [],
+  });
+});
+
+const warningsOf = (taskId: number) =>
+  jobQueue
+    .logs(taskId)
+    .filter((line) => line.level === "warn")
+    .map((line) => line.message);
+
+test("a Task whose search had a failed query completes with warnings, and one without does not", async () => {
+  copiesByArtists(2);
+  answers.nhentai = failingFor("nhentai", ["Artist A"]);
+
+  const troubledId = await startedTaskId();
+  const troubled = await settled(troubledId);
+
+  assert.equal(troubled.status, "completed", troubled.errorMessage ?? "");
+  assert.deepEqual(troubled.result, {
+    providers: [
+      { source: "hitomi", artistsSearched: 2, limitReached: [] },
+      { source: "nhentai", artistsSearched: 1, limitReached: [], failed: 1 },
+    ],
+    newFinds: 1,
+    missingMetadata: 0,
+  });
+  assert.equal(needsAttention(troubled), true);
+  assert.deepEqual(warningsOf(troubledId), [
+    "nHentai: the search for Artist A (english) failed: The search host did not answer",
+  ]);
+
+  answers.nhentai = failingFor("nhentai");
+  const cleanId = await startedTaskId();
+  const clean = await settled(cleanId);
+
+  assert.equal(clean.status, "completed", clean.errorMessage ?? "");
+  assert.equal(needsAttention(clean), false);
+  assert.deepEqual(warningsOf(cleanId), []);
+  assert.deepEqual(found(), ["nhentai:A", "nhentai:B"]);
+});
+
+test("a Task whose search had a Doujin Provider stop completes with warnings and says what was left", async () => {
+  copiesByArtists(4);
+  answers.nhentai = failingFor("nhentai", ["Artist B", "Artist C", "Artist D"]);
+
+  const taskId = await startedTaskId();
+  const task = await settled(taskId);
+
+  assert.equal(task.status, "completed", task.errorMessage ?? "");
+  assert.equal(needsAttention(task), true);
+  assert.deepEqual(task.result, {
+    providers: [
+      { source: "hitomi", artistsSearched: 4, limitReached: [] },
+      {
+        source: "nhentai",
+        artistsSearched: 1,
+        limitReached: [],
+        failed: 3,
+        stopped: { reason: "3 queries in a row failed", artistsLeft: 3 },
+      },
+    ],
+    newFinds: 1,
+    missingMetadata: 0,
+  });
+  assert.equal(
+    warningsOf(taskId).at(-1),
+    "nHentai stopped: 3 queries in a row failed; 3 artists left for the next search"
+  );
+});
+
+test("no outcome of the Task sends a Discord message", async () => {
+  setNotificationSettings({
+    discord: {
+      enabled: true,
+      webhookUrl: "https://discord.test/webhook/fixture",
+    },
+  });
+  const kavita = globalThis.fetch;
+  const requested: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    requested.push(String(input));
+    return kavita(input, init);
+  };
+  try {
+    copiesByArtists(4);
+    answers.hitomi = failingFor("hitomi");
+    answers.nhentai = failingFor("nhentai", [
+      "Artist B",
+      "Artist C",
+      "Artist D",
+    ]);
+    const withFindsAndWarnings = await settled(await startedTaskId());
+    assert.equal(withFindsAndWarnings.status, "completed");
+    assert.equal(found().length, 5);
+
+    const release = Promise.withResolvers<DoujinSearchResult[]>();
+    answers.hitomi = () => release.promise;
+    const cancelledId = await startedTaskId();
+    await until(() => received.hitomi.length === 5, "the second search");
+    await api.request(`/jobs/${cancelledId}/cancel`, { method: "POST" });
+    release.resolve([]);
+    assert.equal((await settled(cancelledId)).status, "cancelled");
+
+    kavitaReachable = false;
+    assert.equal((await settled(await startedTaskId())).status, "failed");
+
+    // A message sent in the background would have started by now.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.ok(requested.length > 0);
+    assert.deepEqual(
+      requested.filter((url) => !url.startsWith("https://kavita.example/")),
+      []
+    );
+  } finally {
+    setNotificationSettings({ discord: { enabled: false, webhookUrl: "" } });
+  }
+});
+
 test("seeing a stored find again updates it and does not count it as new", async () => {
   archive("lantern.cbz", {
     title: "The Lantern Keeper",
@@ -569,6 +847,52 @@ test("cancelling stops the Task and keeps what it has found", async () => {
     listBetterEditionFinds().map((find) => find.galleryId),
     ["501"]
   );
+});
+
+/** A Doujin Provider that is waiting on the network until the Task is cancelled. */
+const waiting = (_query: string, signal?: AbortSignal) =>
+  new Promise<DoujinSearchResult[]>((_resolve, reject) => {
+    signal?.addEventListener(
+      "abort",
+      () =>
+        reject(new DOMException("This operation was aborted", "AbortError")),
+      { once: true }
+    );
+  });
+
+test("a query interrupted by cancelling is not a failed query", async () => {
+  archive("one.cbz", { title: "The Lantern Keeper", artist: "Artist One" });
+  // Both Doujin Providers are on their last query.
+  answers.hitomi = waiting;
+  answers.nhentai = waiting;
+
+  const taskId = await startedTaskId();
+  await until(
+    () => received.hitomi.length === 1 && received.nhentai.length === 1,
+    "both queries to be sent"
+  );
+  await api.request(`/jobs/${taskId}/cancel`, { method: "POST" });
+  const task = await settled(taskId);
+
+  assert.equal(task.status, "cancelled", task.errorMessage ?? "");
+  assert.deepEqual(
+    jobQueue.logs(taskId).filter((line) => line.level === "warn"),
+    []
+  );
+});
+
+test("a search that fails keeps the finds it has stored", async () => {
+  copiesByArtists(2);
+  answers.hitomi = failingFor("hitomi");
+  // Not a failed query: this stand-in cannot be searched at all.
+  doujinProviders.nhentai = {
+    ...doujinProviders.nhentai,
+    searchPage: undefined,
+  };
+
+  await assert.rejects(run(), /^Error: nHentai has no paged search$/);
+
+  assert.deepEqual(found(), ["hitomi:A"]);
 });
 
 test("the Task takes no library ownership", async () => {

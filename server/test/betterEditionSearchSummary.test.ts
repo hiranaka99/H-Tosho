@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   describeBetterEditionSearch,
+  describeLaneStop,
   readBetterEditionSearchSummary,
 } from "../src/contracts/betterEditionSearch.js";
 import { hasWarnings } from "../src/contracts/jobAttention.js";
@@ -102,4 +103,54 @@ test("a result that is not a Better Edition Search summary is not read as one", 
 
 test("a summary with copies left out or artists cut short is not a warning", () => {
   assert.equal(hasWarnings(summary), false);
+});
+
+test("a summary says which Doujin Provider had failed queries and which one stopped, and both are warnings", () => {
+  const read = readBetterEditionSearchSummary({
+    providers: [
+      { source: "hitomi", artistsSearched: 12, limitReached: [], failed: 1 },
+      {
+        source: "nhentai",
+        artistsSearched: 1,
+        limitReached: [],
+        failed: 5,
+        stopped: { reason: "3 queries in a row failed", artistsLeft: 4 },
+      },
+    ],
+    newFinds: 3,
+    missingMetadata: 0,
+  });
+  assert.ok(read);
+  assert.deepEqual(describeBetterEditionSearch(read), [
+    "Hitomi.la: 12 artists searched",
+    "nHentai: 1 artist searched",
+    "3 new finds",
+    "Hitomi.la: 1 query failed and is left for the next search",
+    "nHentai: 5 queries failed and are left for the next search",
+    "nHentai stopped: 3 queries in a row failed; 4 artists left for the next search",
+  ]);
+  assert.equal(hasWarnings(read), true);
+  assert.equal(
+    hasWarnings({
+      ...read,
+      providers: [read.providers[0]],
+    }),
+    true,
+    "one failed query is enough"
+  );
+});
+
+const stopped = (artistsLeft: number) =>
+  describeLaneStop("nhentai", {
+    reason: "3 queries in a row failed",
+    artistsLeft,
+  });
+
+test("a Doujin Provider that stopped with one artist left, or none, says so", () => {
+  assert.equal(
+    stopped(1),
+    "nHentai stopped: 3 queries in a row failed; 1 artist left for the next search"
+  );
+  // Every artist had a completed query in another language.
+  assert.equal(stopped(0), "nHentai stopped: 3 queries in a row failed");
 });

@@ -344,6 +344,58 @@ test("a query that failed leaves its copies unrecorded, so the next search sends
   );
 });
 
+test("the search after a Doujin Provider stopped sends only the queries that provider left", async () => {
+  for (const letter of ["A", "B", "C", "D", "E"])
+    archive(`${letter}.cbz`, {
+      title: `Work ${letter}`,
+      artist: `Artist ${letter}`,
+    });
+  // Three failed queries in a row stop nHentai's lane before Artist E.
+  answers.nhentai = (query) => {
+    if (/Artist [BCD]/.test(query)) throw new Error("nHentai is unavailable");
+    return [];
+  };
+  const first = await search();
+  assert.deepEqual(first.providers[1].stopped, {
+    reason: "3 queries in a row failed",
+    artistsLeft: 4,
+  });
+  assert.deepEqual(sent().nhentai, [
+    nhentai("Artist A"),
+    nhentai("Artist B"),
+    nhentai("Artist C"),
+    nhentai("Artist D"),
+  ]);
+
+  answers.nhentai = () => [];
+  const second = await search();
+
+  assert.deepEqual(sent(), {
+    hitomi: [],
+    nhentai: [
+      nhentai("Artist B"),
+      nhentai("Artist C"),
+      nhentai("Artist D"),
+      nhentai("Artist E"),
+    ],
+    ehentai: [],
+  });
+  assert.deepEqual(second.providers, [
+    {
+      source: "hitomi",
+      artistsSearched: 0,
+      artistsRecentlySearched: 5,
+      limitReached: [],
+    },
+    {
+      source: "nhentai",
+      artistsSearched: 4,
+      artistsRecentlySearched: 1,
+      limitReached: [],
+    },
+  ]);
+});
+
 test("the daily maintenance forgets copies that no longer exist", async () => {
   const one = { title: "Work One", artist: "Artist One" };
   const file = archive("one.cbz", one);
