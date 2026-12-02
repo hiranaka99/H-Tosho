@@ -1645,3 +1645,80 @@ test("a failed initial recommendation load retries only on an explicit Retry", a
   ).toBeVisible();
   expect(reads).toBe(2);
 });
+
+const pick = (galleryId: string) => ({
+  source: "hitomi",
+  galleryId,
+  title: `Pick ${galleryId}`,
+  artists: [],
+  tags: [],
+  reasons: [],
+  pageCount: 20,
+});
+const pickSet = (ids: string[]) => ({
+  date: "2026-10-12",
+  generatedAt: "2026-10-12T12:00:00Z",
+  mode: "popular",
+  profile: { artists: [], tags: [], series: [], language: null },
+  items: ids.map(pick),
+  repeatedCount: 0,
+  degradedReason: null,
+  ownedKeys: [],
+  dismissedKeys: [],
+});
+
+test("dismissing a recommendation hides it at once and restores it when the server refuses", async ({
+  page,
+}) => {
+  await page.route("**/api/recommendations", (route) =>
+    route.fulfill({ json: pickSet(["a", "b"]) })
+  );
+  await page.route("**/api/recommendations/feedback", (route) =>
+    route.fulfill({ json: { liked: [], mutedArtists: [], mutedTags: [] } })
+  );
+  await page.route("**/api/recommendations/libraries", (route) =>
+    route.fulfill({ json: [] })
+  );
+  await page.route("**/api/recommendations/settings", (route) =>
+    route.fulfill({ json: { excludedLibraryIds: [] } })
+  );
+  const accepted = Promise.withResolvers<void>();
+  await page.route("**/api/recommendations/dismiss", async (route) => {
+    await accepted.promise;
+    await route.fulfill({ json: pickSet(["b", "c"]) });
+  });
+  await page.reload();
+  await navigate(page, "Discover");
+  await page.getByRole("tab", { name: "For you", exact: true }).click();
+
+  const dismiss = async (title: string) => {
+    await page
+      .getByRole("button", { name: `Tune recommendations for ${title}` })
+      .click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Don’t recommend this gallery" })
+      .click();
+  };
+  await dismiss("Pick a");
+  // The server has not answered yet, but the card and dialog are already gone.
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByText("Pick a", { exact: true })).toBeHidden();
+  await expect(page.getByText("Pick b", { exact: true })).toBeVisible();
+  accepted.resolve();
+  await expect(page.getByText("Pick c", { exact: true })).toBeVisible();
+
+  const refused = Promise.withResolvers<void>();
+  await page.unroute("**/api/recommendations/dismiss");
+  await page.route("**/api/recommendations/dismiss", async (route) => {
+    await refused.promise;
+    await route.fulfill({ status: 400, json: { error: "Server refused" } });
+  });
+  await dismiss("Pick b");
+  await expect(page.getByText("Pick b", { exact: true })).toBeHidden();
+  refused.resolve();
+  await expect(
+    page.getByText("Could not dismiss gallery", { exact: true })
+  ).toBeVisible();
+  await expect(page.getByText("Pick b", { exact: true })).toBeVisible();
+});

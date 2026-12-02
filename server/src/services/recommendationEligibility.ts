@@ -202,13 +202,42 @@ const normalize = (value: string) =>
   value.trim().toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ");
 
 /**
+ * Galleries each Doujin Provider kept in its last banned-tag recheck, for one
+ * banned-tag list. Rolls and page loads always recheck and refresh these
+ * verdicts; feedback on served cards may reuse them instead of waiting on the
+ * provider's network lookups again.
+ */
+const providerVerdicts = new WeakMap<
+  object,
+  { banned: string; kept: Set<string> }
+>();
+const MAX_PROVIDER_VERDICTS = 5000;
+
+function verdictsFor(provider: object, banned: string): Set<string> {
+  const current = providerVerdicts.get(provider);
+  if (current?.banned === banned) return current.kept;
+  const kept = new Set<string>();
+  providerVerdicts.set(provider, { banned, kept });
+  return kept;
+}
+
+export interface EligibilityOptions {
+  /**
+   * Skip the provider recheck for galleries it already kept under the current
+   * banned-tag list. Only for feedback that reshuffles already-served cards.
+   */
+  reuseProviderVerdicts?: boolean;
+}
+
+/**
  * Every selection source passes this policy, including cached cards and history.
  * Pass the refresh's shared `context` to avoid re-reading exclusion state; without
  * one, a context scoped to `items` is built.
  */
 export async function eligibleRecommendations<T extends DoujinSearchResult>(
   items: T[],
-  context?: EligibilityContext
+  context?: EligibilityContext,
+  options: EligibilityOptions = {}
 ): Promise<T[]> {
   if (items.length === 0) return [];
   const ctx = context ?? buildEligibilityContext(items);
@@ -277,10 +306,20 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
   try {
     // Each recommending Doujin Provider rechecks its own items.
     const rejected = new Set<string>();
+    const banned = JSON.stringify(settings.hitomiBannedTags);
     for (const source of new Set(allowed.map((item) => item.source))) {
       const provider = getDoujinProvider(source);
       if (!provider?.filterRecommendations) continue;
-      const own = allowed.filter((item) => item.source === source);
+      const verdicts = verdictsFor(provider, banned);
+      const own = allowed.filter(
+        (item) =>
+          item.source === source &&
+          !(
+            options.reuseProviderVerdicts &&
+            verdicts.has(galleryKey(item.source, item.galleryId))
+          )
+      );
+      if (!own.length) continue;
       const kept = new Set(
         (await provider.filterRecommendations(own)).map((item) =>
           galleryKey(item.source, item.galleryId)
@@ -288,7 +327,14 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
       );
       for (const item of own) {
         const key = galleryKey(item.source, item.galleryId);
-        if (!kept.has(key)) rejected.add(key);
+        // Re-adding moves a fresh verdict to the end, so trimming drops the oldest.
+        verdicts.delete(key);
+        if (kept.has(key)) verdicts.add(key);
+        else rejected.add(key);
+      }
+      for (const key of verdicts) {
+        if (verdicts.size <= MAX_PROVIDER_VERDICTS) break;
+        verdicts.delete(key);
       }
     }
     return allowed.filter(
