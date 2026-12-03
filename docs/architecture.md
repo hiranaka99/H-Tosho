@@ -687,11 +687,14 @@ behaviour is documented in the [README](../README.md) and the
     current Kavita server address in one of two views: `waiting` (the
     default), newest first, or `dismissed`, latest dismissal first. In either
     view it leaves a find out once its gallery is owned (`owned_galleries`) or
-    has a completed download, and once none of the Owned Copies it improves on
-    exist any more. An Owned Copy with an archive exists while that file is on
-    disk; one without an archive is a gallery H-Tosho downloaded and keeps on
-    record, so it always exists. A listed find names only the Owned Copies
-    that still exist.
+    has a completed download, and once none of the archives it improves on
+    exist any more. Only an Owned Copy with an archive decides that: it exists
+    while that file is on disk. One without an archive is a gallery H-Tosho
+    downloaded and keeps on record; no search was asked about it and it cannot
+    be deleted from a library, so it is named on a find that is listed and
+    never keeps a find listed, counted or stored on its own
+    (`listedCopies()`). A listed find names the archives that still exist and
+    those gallery records.
     `listBetterEditionFindsPage()` is one page of a view with the view's total.
   - Dismissal: a find is dismissed while `dismissed_at` on its own row holds a
     time, and waiting while it is NULL. `dismissBetterEditionFinds()` and
@@ -703,11 +706,13 @@ behaviour is documented in the [README](../README.md) and the
     `found_at` and `dismissed_at`, so a dismissed find stays dismissed however
     often it is found again, and it is not counted as a new find. Nothing else
     records a dismissal: once maintenance deletes a dismissed find's row (its
-    gallery was downloaded, or its Owned Copies were all deleted), a later
-    search that finds the gallery again stores it as a new, waiting find.
+    gallery was downloaded, or the archives it improves on were all deleted),
+    a later search that finds the gallery again stores it as a new, waiting
+    find.
   - Maintenance: `pruneBetterEditionFinds()` deletes the finds that can never
     be listed again, on any Kavita server address: those whose gallery is
-    owned or downloaded, and those whose Owned Copies were all deleted. An
+    owned or downloaded, and those with no archive left to improve on, each
+    one deleted (an Owned Copy without an archive does not keep the row). An
     archive counts as deleted only when it is missing and the nearest folder
     that remains is readable and not empty, so the finds of a library on an
     unmounted share are kept. `index.ts` runs it at start and once a day.

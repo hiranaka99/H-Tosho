@@ -361,30 +361,52 @@ test("a find leaves the list once none of the Owned Copies it improves on exist 
   assert.equal((await listed()).total, 1);
 });
 
-test("a find stays listed for a downloaded gallery that has no archive to delete", async () => {
-  const copy = archive("harbour.cbz", "Quiet Harbour");
-  // The same work downloaded through H-Tosho earlier; its archive is not in the library.
+/** Record a gallery H-Tosho downloaded earlier: an Owned Copy with no archive in the library. */
+async function downloadedEarlier(galleryId: string, title: string) {
   const { recordGalleryTags } =
     await import("../src/services/recommendations.js");
   recordGalleryTags("nhentai", {
     source: "nhentai",
-    galleryId: "900",
-    title: "Quiet Harbour",
+    galleryId,
+    title,
     artists: ["Sample Artist"],
     language: "english",
     tags: [],
     pages: [],
   });
+}
+
+test("an Owned Copy with no archive is named on a listed find, and does not keep the find listed or counted once its archives are gone", async () => {
+  const copy = archive("harbour.cbz", "Quiet Harbour");
+  await downloadedEarlier("900", "Quiet Harbour");
   answers.hitomi = [gallery("hitomi", "901", "Quiet Harbour [Uncensored]")];
   await search();
   assert.deepEqual(copyKeys((await listed()).items[0]), [
     `library:${copy}`,
     "nhentai:900",
   ]);
+  assert.deepEqual(await waitingCount(), { count: 1 });
 
   fs.rmSync(copy);
 
-  assert.deepEqual(copyKeys((await listed()).items[0]), ["nhentai:900"]);
+  assert.deepEqual(await listed(), { items: [], total: 0 });
+  assert.deepEqual(await waitingCount(), { count: 0 });
+});
+
+test("the daily maintenance deletes a find whose only Owned Copy left has no archive", async () => {
+  // Another archive keeps the series folder in use, so the deletion is one.
+  archive("meadow.cbz", "Meadow Song");
+  const copy = archive("harbour.cbz", "Quiet Harbour");
+  await downloadedEarlier("900", "Quiet Harbour");
+  answers.hitomi = [gallery("hitomi", "901", "Quiet Harbour [Uncensored]")];
+  await search();
+  fs.rmSync(copy);
+
+  pruneBetterEditionFinds();
+
+  // The find does not come back with the archive: its row is gone.
+  archive("harbour.cbz", "Quiet Harbour");
+  assert.deepEqual(await listedIds(), []);
 });
 
 /** Dismiss or restore finds through their routes. */

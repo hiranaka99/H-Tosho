@@ -872,11 +872,18 @@ function listingRules() {
     acquired: (find: { source: string; galleryId: string }) =>
       owned.has(galleryKey(find)) || downloaded.has(galleryKey(find)),
     /**
-     * An Owned Copy exists while its archive is on disk. A copy without an
-     * archive is a gallery H-Tosho downloaded, which it keeps on record.
+     * The Owned Copies a find is listed with, or none when it is not listed.
+     * A find is listed while an archive it improves on is on disk. A copy
+     * without an archive (a gallery H-Tosho downloaded and keeps on record)
+     * is named beside those archives and never lists a find on its own: no
+     * search was asked about it, and it cannot be deleted from a library.
      */
-    exists: (copy: BetterEditionOwnedCopy) =>
-      !copy.path || fs.existsSync(copy.path),
+    listedCopies(stored: readonly BetterEditionOwnedCopy[]) {
+      const copies = stored.filter(
+        (copy) => !copy.path || fs.existsSync(copy.path)
+      );
+      return copies.some((copy) => copy.path) ? copies : [];
+    },
   };
 }
 
@@ -885,7 +892,7 @@ function listingRules() {
  * Copies it improves on that still exist: those waiting to be reviewed, newest
  * first, or those the user dismissed, latest dismissal first. In either view a
  * find is left out once its gallery is owned or downloaded, and once none of
- * its Owned Copies exist any more.
+ * the archives it improves on exist any more.
  */
 export function listBetterEditionFinds(
   view: BetterEditionFindView = "waiting"
@@ -913,7 +920,7 @@ export function listBetterEditionFinds(
     const artists = parseJson(row.artistsJson);
     const stored = parseJson(row.ownedCopiesJson);
     const ownedCopies = isBetterEditionOwnedCopies(stored)
-      ? stored.filter(rules.exists)
+      ? rules.listedCopies(stored)
       : [];
     if (!ownedCopies.length) continue;
     finds.push({
@@ -982,9 +989,9 @@ function archiveDeleted(file: string): boolean {
 
 /**
  * Delete the stored finds that can never be listed again, on any Kavita
- * server: those whose gallery is owned or downloaded, and those whose Owned
- * Copies were all deleted. Run by the daily database maintenance. Returns how
- * many were deleted.
+ * server: those whose gallery is owned or downloaded, and those with no
+ * archive left to improve on, each one deleted. Run by the daily database
+ * maintenance. Returns how many were deleted.
  */
 export function pruneBetterEditionFinds(): number {
   const db = getDb();
@@ -995,7 +1002,8 @@ export function pruneBetterEditionFinds(): number {
     const ownedCopies = isBetterEditionOwnedCopies(stored) ? stored : [];
     if (
       rules.acquired(row) ||
-      ownedCopies.every((copy) => copy.path && archiveDeleted(copy.path))
+      // A copy without an archive never lists a find (`listedCopies`).
+      ownedCopies.every((copy) => !copy.path || archiveDeleted(copy.path))
     )
       gone.push(row.id);
   }
