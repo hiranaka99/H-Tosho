@@ -136,6 +136,15 @@ async function searchReporting(
   return { reports, summary };
 }
 
+/** E-Hentai's lane in every search here: no E-Hentai account is saved, so it sends no query. */
+const EHENTAI_SKIPPED = {
+  source: "ehentai",
+  state: "skipped",
+  artistsDone: 0,
+  artistsTotal: 0,
+  reason: "no E-Hentai account is saved",
+};
+
 /** Wait until `done` holds; the lanes run on their own. */
 async function until(done: () => boolean, what: string): Promise<void> {
   const deadline = Date.now() + 5000;
@@ -264,6 +273,7 @@ test("each Doujin Provider reports its own progress, which advances as its artis
         artistsDone: 0,
         artistsTotal: 3,
       },
+      EHENTAI_SKIPPED,
     ],
     newFinds: 0,
   });
@@ -272,6 +282,7 @@ test("each Doujin Provider reports its own progress, which advances as its artis
     lanes: [
       { source: "hitomi", state: "searching", artistsDone: 0, artistsTotal: 3 },
       { source: "nhentai", state: "done", artistsDone: 3, artistsTotal: 3 },
+      EHENTAI_SKIPPED,
     ],
     newFinds: 3,
   });
@@ -287,6 +298,7 @@ test("each Doujin Provider reports its own progress, which advances as its artis
     lanes: [
       { source: "hitomi", state: "done", artistsDone: 3, artistsTotal: 3 },
       { source: "nhentai", state: "done", artistsDone: 3, artistsTotal: 3 },
+      EHENTAI_SKIPPED,
     ],
     newFinds: 6,
   });
@@ -331,6 +343,7 @@ test("an artist searched in two languages counts as one artist, done once both q
   assert.deepEqual(reports.at(-1)?.lanes, [
     { source: "hitomi", state: "done", artistsDone: 1, artistsTotal: 1 },
     { source: "nhentai", state: "done", artistsDone: 1, artistsTotal: 1 },
+    EHENTAI_SKIPPED,
   ]);
 });
 
@@ -351,6 +364,7 @@ test("a failed query still gets its artist done, and a Doujin Provider that stop
         artistsTotal: 6,
         reason: "3 queries in a row failed",
       },
+      EHENTAI_SKIPPED,
     ],
     newFinds: 6,
   });
@@ -374,10 +388,12 @@ test("a Doujin Provider with nothing to search is reported as skipped with the r
       reason: "every artist was searched in the last 30 days",
     },
     { source: "nhentai", state: "searching", artistsDone: 0, artistsTotal: 1 },
+    EHENTAI_SKIPPED,
   ]);
   assert.deepEqual(reports.at(-1)?.lanes, [
     reports[0].lanes[0],
     { source: "nhentai", state: "done", artistsDone: 1, artistsTotal: 1 },
+    EHENTAI_SKIPPED,
   ]);
   assert.deepEqual(received.hitomi.length, 2, "Hitomi got no query this time");
 });
@@ -393,13 +409,16 @@ test("with no copies to search for, every Doujin Provider is skipped and says so
 
   assert.deepEqual(reports, [
     {
-      lanes: (["hitomi", "nhentai"] as const).map((source) => ({
-        source,
-        state: "skipped",
-        artistsDone: 0,
-        artistsTotal: 0,
-        reason: "there are no copies to search for",
-      })),
+      lanes: [
+        ...(["hitomi", "nhentai"] as const).map((source) => ({
+          source,
+          state: "skipped",
+          artistsDone: 0,
+          artistsTotal: 0,
+          reason: "there are no copies to search for",
+        })),
+        EHENTAI_SKIPPED,
+      ],
       newFinds: 0,
     },
   ]);
@@ -434,6 +453,7 @@ test("the search's Task carries each Doujin Provider's progress while it runs, a
         artistsDone: 0,
         artistsTotal: 2,
       },
+      EHENTAI_SKIPPED,
     ],
     newFinds: 2,
   });
@@ -454,6 +474,7 @@ test("the search's Task carries each Doujin Provider's progress while it runs, a
     lanes: [
       { source: "hitomi", state: "done", artistsDone: 2, artistsTotal: 2 },
       { source: "nhentai", state: "done", artistsDone: 2, artistsTotal: 2 },
+      EHENTAI_SKIPPED,
     ],
     newFinds: 4,
   });
@@ -497,6 +518,7 @@ test("a cancelled search's Task keeps the progress it reached and its count of n
         artistsDone: 0,
         artistsTotal: 2,
       },
+      EHENTAI_SKIPPED,
     ],
     newFinds: 2,
   });
@@ -525,6 +547,7 @@ test("a failed search's Task keeps the progress it reached and its count of new 
         artistsDone: 0,
         artistsTotal: 2,
       },
+      EHENTAI_SKIPPED,
     ],
     newFinds: 1,
   });

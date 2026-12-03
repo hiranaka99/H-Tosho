@@ -22,9 +22,11 @@ import {
   type BetterEditionFindPage,
   type BetterEditionFindView,
   type BetterEditionOwnedCopy,
+  describeLaneSkip,
   describeLaneStop,
   type BetterEditionSearchLaneStop,
   type BetterEditionSearchProviderSummary,
+  type BetterEditionSearchSkip,
   type BetterEditionSearchSummary,
 } from "../contracts/betterEditionSearch.js";
 import type {
@@ -35,6 +37,10 @@ import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
 import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
 import { isStringArray, parseJson } from "../contracts/guards.js";
 import { getDb, schema } from "../db/index.js";
+import {
+  EhentaiUpstreamError,
+  type EhentaiFailureKind,
+} from "../downloader/ehentaiClient.js";
 import { doujinProviders } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import type { LogFn } from "../jobs/queue.js";
@@ -51,6 +57,7 @@ import {
   type GalleryIdentity,
   type OwnedCopyRef,
 } from "./galleryDuplicates.js";
+import { isAccountConfigured } from "./ehentaiAccount.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import {
   resolveSeriesArchives,
@@ -102,7 +109,19 @@ export interface BetterEditionSearchOptions {
  * side; inside a lane the queries go out one after another, at whatever pace
  * that Doujin Provider's adapter keeps.
  */
-const LANES: readonly DoujinSource[] = ["hitomi", "nhentai"];
+const LANES: readonly DoujinSource[] = ["hitomi", "nhentai", "ehentai"];
+
+/**
+ * Why a Doujin Provider cannot be searched at all, in plain words that
+ * complete "Skipped: …" and "<Doujin Provider> was skipped: …", or null when
+ * it can. E-Hentai answers a search only for a saved account, on the site
+ * that account selects.
+ */
+function skipReason(source: DoujinSource): string | null {
+  return source === "ehentai" && !isAccountConfigured()
+    ? "no E-Hentai account is saved"
+    : null;
+}
 
 const table = schema.betterEditionFinds;
 const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
@@ -584,10 +603,29 @@ interface Run {
 }
 
 /**
- * Why a lane stops after a failed query, in plain words for the summary, or
- * null when it goes on to its next artist.
+ * What E-Hentai can answer that makes the next query pointless, or harmful:
+ * each is a refusal that lasts, where an outage may be over by the next
+ * artist. The words complete "E-Hentai stopped: …".
  */
-function stopReasonAfter(failedInARow: number): string | null {
+const EHENTAI_REFUSALS: Partial<Record<EhentaiFailureKind, string>> = {
+  quota: "its quota for this account is exhausted",
+  banned: "it has temporarily banned this IP address",
+  "rate-limited": "it reported too many requests",
+  denied: "it refused the saved account",
+};
+
+/**
+ * Why a lane stops after a failed query, in plain words for the summary, or
+ * null when it goes on to its next artist. A lane stops at once when its
+ * Doujin Provider refused the query for a reason that lasts, and after
+ * several failed queries in a row whatever their reasons.
+ */
+function stopReasonAfter(failedInARow: number, error: unknown): string | null {
+  const refusal =
+    error instanceof EhentaiUpstreamError
+      ? EHENTAI_REFUSALS[error.kind]
+      : undefined;
+  if (refusal) return refusal;
   return failedInARow >= BETTER_EDITION_FAILURES_TO_STOP
     ? `${BETTER_EDITION_FAILURES_TO_STOP} queries in a row failed`
     : null;
@@ -661,7 +699,7 @@ async function runLane(
         `${provider.name}: the search for ${planned.artist} (${planned.language}) failed: ${error instanceof Error ? error.message : String(error)}`
       );
       through(index);
-      stopReason = stopReasonAfter(++failedInARow);
+      stopReason = stopReasonAfter(++failedInARow, error);
       if (stopReason) break;
       continue;
     }
@@ -731,8 +769,17 @@ export async function runBetterEditionSearch(
       : null;
   // Planned before any lane starts, so the first report covers every lane.
   const planned = LANES.map((source) => {
-    const plan = planLane(source, eligible, memory);
-    return { source, plan, progress: plannedProgress(source, plan) };
+    const unavailable = skipReason(source);
+    const plan: LanePlan =
+      unavailable === null
+        ? planLane(source, eligible, memory)
+        : { queries: [], artistsRecentlySearched: 0, skipped: unavailable };
+    return {
+      source,
+      plan,
+      progress: plannedProgress(source, plan),
+      unavailable,
+    };
   });
   const run: Run = {
     inScope,
@@ -748,16 +795,26 @@ export async function runBetterEditionSearch(
     stopped: false,
   };
   run.reportProgress();
+  // A Doujin Provider that cannot be searched has no lane to run: the summary
+  // lists it as skipped, and its progress already reads so.
+  const skipped: BetterEditionSearchSkip[] = [];
+  for (const { source, unavailable } of planned) {
+    if (unavailable === null) continue;
+    skipped.push({ source, reason: unavailable });
+    options.log("info", describeLaneSkip({ source, reason: unavailable }));
+  }
   // Every lane is waited for, so nothing is still writing when the search ends.
   const lanes = await Promise.allSettled(
-    planned.map(async ({ source, plan, progress }) => {
-      try {
-        return await runLane(source, plan, progress, run);
-      } catch (error) {
-        run.stopped = true;
-        throw error;
-      }
-    })
+    planned
+      .filter(({ unavailable }) => unavailable === null)
+      .map(async ({ source, plan, progress }) => {
+        try {
+          return await runLane(source, plan, progress, run);
+        } catch (error) {
+          run.stopped = true;
+          throw error;
+        }
+      })
   );
   const providers: BetterEditionSearchProviderSummary[] = [];
   for (const lane of lanes) {
@@ -769,7 +826,12 @@ export async function runBetterEditionSearch(
     run.checkCancelled();
     throw lane.reason;
   }
-  return { providers, newFinds: run.newFinds, missingMetadata };
+  return {
+    providers,
+    ...(skipped.length ? { skipped } : {}),
+    newFinds: run.newFinds,
+    missingMetadata,
+  };
 }
 
 const galleryKey = (gallery: { source: string; galleryId: string }) =>

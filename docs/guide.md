@@ -426,11 +426,12 @@ To search one series, open its **⋮** menu on **Libraries** and choose
 **Find better editions**. Each archive of a merged series is searched as its
 own gallery.
 
-The search asks Hitomi.la and nHentai for each artist's galleries marked
-uncensored, in the language of your copies, and keeps the ones that are better
-editions of a copy in the libraries you ticked. Follow it on **Tasks**, where
-it is called **Find better editions**; you can cancel it at any time and keep
-what it has found. What to expect:
+The search asks Hitomi.la, nHentai and E-Hentai/ExHentai for each artist's
+galleries marked uncensored, in the language of your copies, and keeps the
+ones that are better editions of a copy in the libraries you ticked. The three
+sources are searched side by side, so a slow one does not hold up the others.
+Follow it on **Tasks**, where it is called **Find better editions**; you can
+cancel it at any time and keep what it has found. What to expect:
 
 - Only copies with a title and at least one artist in their metadata can be
   searched for. The Task says how many were left out. Copies already marked
@@ -455,6 +456,28 @@ what it has found. What to expect:
   downloaded, dismissed and restored.
 - These are metadata matches, not image comparisons, and a source is only
   asked about galleries it marks as uncensored.
+
+E-Hentai/ExHentai has rules of its own:
+
+- It is searched only while an E-Hentai account is saved under
+  **Settings → Downloader → E-Hentai account**, on the site that account
+  selects. Without an account it is skipped, and the Task says so; that is
+  not a warning.
+- E-Hentai limits how fast H-Tosho can send requests. A Better Edition Search
+  shares that limit with downloads, searches and Following, so those are
+  slower while it runs; the tab says so while an account is saved. Expect
+  about six seconds per artist, so a first search of a large library can take
+  a long time. Cancel the search when you need E-Hentai for something else:
+  it stops at once, and the next search continues where it stopped.
+- If E-Hentai reports an exhausted quota, a temporary ban, too many requests
+  or a rejected account, the search stops asking E-Hentai at once. The other
+  sources finish, the Task completes with a warning that says why, and the
+  artists that were left are searched the next time.
+- An E-Hentai find keeps the link of the site it was found on. A find from
+  ExHentai still downloads from ExHentai after you switch the account to
+  E-Hentai, as long as the account can open it. A search does not tell the
+  two sites apart when it skips recently searched copies, so after switching
+  sites choose **Search everything again**.
 
 What a search finds is listed in the **Better editions** tab until you act on
 it. Each card names the gallery of yours it improves on (**Improves on**).

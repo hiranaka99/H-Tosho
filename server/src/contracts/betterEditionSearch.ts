@@ -132,6 +132,13 @@ export const BETTER_EDITION_RESULT_LIMIT = 100;
 /** How long a completed query spares an Owned Copy from being searched for again on that Doujin Provider. */
 export const BETTER_EDITION_MEMORY_DAYS = 30;
 
+/**
+ * Shown by **Find better editions** while an E-Hentai account is saved, which
+ * is when a search includes E-Hentai.
+ */
+export const BETTER_EDITION_EHENTAI_LIMIT_NOTE =
+  "E-Hentai limits how fast H-Tosho can send requests. A Better Edition Search shares that limit with downloads, searches and Following, so those are slower while it runs.";
+
 /** How many failed queries in a row stop a Doujin Provider's lane. */
 export const BETTER_EDITION_FAILURES_TO_STOP = 3;
 
@@ -164,9 +171,21 @@ export interface BetterEditionSearchProviderSummary {
   stopped?: BetterEditionSearchLaneStop;
 }
 
+/** A Doujin Provider a search left out. That is information, never a warning. */
+export interface BetterEditionSearchSkip {
+  source: DoujinSource;
+  /** Why, in plain words that complete "<Doujin Provider> was skipped: …". */
+  reason: string;
+}
+
 export interface BetterEditionSearchSummary {
   /** One entry per Doujin Provider searched, in a fixed order. */
   providers: BetterEditionSearchProviderSummary[];
+  /**
+   * The Doujin Providers left out of the search, when any were. The key is
+   * one the Tasks page does not read as Needs attention.
+   */
+  skipped?: BetterEditionSearchSkip[];
   /** Galleries stored as finds for the first time by this search. */
   newFinds: number;
   /** Owned Copies in scope that were not searched for lack of title or artist metadata. */
@@ -185,6 +204,9 @@ const isSummary: Guard<BetterEditionSearchSummary> = objectOf({
         objectOf({ reason: isString, artistsLeft: isNonNegativeInteger })
       ),
     })
+  ),
+  skipped: optional(
+    arrayOf(objectOf({ source: isDoujinSource, reason: isString }))
   ),
   newFinds: isNonNegativeInteger,
   missingMetadata: isNonNegativeInteger,
@@ -217,6 +239,14 @@ export function describeLaneStop(
   return `${name(source)} stopped: ${reason}${left}`;
 }
 
+/** "E-Hentai was skipped: no E-Hentai account is saved". */
+export function describeLaneSkip({
+  source,
+  reason,
+}: BetterEditionSearchSkip): string {
+  return `${name(source)} was skipped: ${reason}`;
+}
+
 /** The summary as the Tasks page states it, one statement per entry. */
 export function describeBetterEditionSearch(
   summary: BetterEditionSearchSummary
@@ -225,6 +255,7 @@ export function describeBetterEditionSearch(
     ({ source, artistsSearched, artistsRecentlySearched }) =>
       `${name(source)}: ${artistsSearched} ${artistsSearched === 1 ? "artist" : "artists"} searched${artistsRecentlySearched ? `, ${artistsRecentlySearched} skipped as recently searched` : ""}`
   );
+  lines.push(...(summary.skipped ?? []).map(describeLaneSkip));
   lines.push(newFindsLabel(summary.newFinds));
   if (summary.missingMetadata > 0)
     lines.push(

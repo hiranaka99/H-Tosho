@@ -456,6 +456,13 @@ function laneErrorInfo(error: unknown): {
           message: "The E-Hentai quota is exhausted for this account.",
           retryable: false,
         };
+      case "banned":
+        // The adapter's own words, which give the ban's duration when known.
+        return {
+          phase: "rate-limited",
+          message: error.message,
+          retryable: false,
+        };
       case "denied":
         return {
           phase: "failed",

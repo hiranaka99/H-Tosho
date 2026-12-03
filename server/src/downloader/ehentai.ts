@@ -826,6 +826,21 @@ async function fetchListPage(
   } catch (error) {
     if (error instanceof EhentaiUpstreamError) {
       if (error.kind === "denied") throw error;
+      // A limit E-Hentai reported stays what it is: a caller that sends many
+      // searches stops on it, where it would retry an outage.
+      if (error.kind === "rate-limited")
+        throw new EhentaiUpstreamError(
+          "E-Hentai is rate-limiting searches. Try again in a few minutes.",
+          "rate-limited",
+          error.status,
+          error.retryAfterMs
+        );
+      if (error.kind === "quota")
+        throw new EhentaiUpstreamError(
+          "The E-Hentai quota is exhausted for this account.",
+          "quota",
+          error.status
+        );
       throw new EhentaiUpstreamError(
         "The E-Hentai search host is unavailable right now.",
         error.kind === "timeout" ? "timeout" : "unavailable"
@@ -833,18 +848,6 @@ async function fetchListPage(
     }
     throw error;
   }
-  if (response.status === 429)
-    throw new EhentaiUpstreamError(
-      "E-Hentai is rate-limiting searches. Try again in a few minutes.",
-      "rate-limited",
-      429
-    );
-  if (response.status === 509)
-    throw new EhentaiUpstreamError(
-      "The E-Hentai quota is exhausted for this account.",
-      "quota",
-      509
-    );
   if (
     response.status === 401 ||
     response.status === 403 ||
@@ -862,7 +865,28 @@ async function fetchListPage(
       "unavailable",
       response.status
     );
+  const ban = temporaryBan(response.body);
+  if (ban) throw ban;
   return parseEhentaiListPage(response.body, url, compiled.language);
+}
+
+/**
+ * E-Hentai answers a banned address with a short plain notice in place of the
+ * page ("Your IP address has been temporarily banned for excessive pageloads…
+ * The ban expires in 59 minutes and 36 seconds"). Only the duration is taken
+ * from the notice, and only when it reads as one.
+ */
+function temporaryBan(body: string): EhentaiUpstreamError | null {
+  const notice = body.slice(0, 1000);
+  if (!/Your IP address has been temporarily banned/i.test(notice)) return null;
+  const lasts =
+    /The ban expires in (\d+ (?:day|hour|minute|second)s?(?:(?:,| and|, and) \d+ (?:day|hour|minute|second)s?)*)/i.exec(
+      notice
+    )?.[1];
+  return new EhentaiUpstreamError(
+    `E-Hentai has temporarily banned this IP address for sending too many requests.${lasts ? ` The ban ends in ${lasts}.` : ""}`,
+    "banned"
+  );
 }
 
 // ---------------- paged search ----------------
@@ -879,8 +903,11 @@ interface PagedWalk {
   seen: Set<string>;
   /** The next list page to read; null once the walk reached the end. */
   nextUrl: string | null;
-  /** The list page being read right now, shared by concurrent requests. */
-  loading: Promise<void> | null;
+  /**
+   * The list page being read right now, shared by concurrent requests, and
+   * the signal of the request that started the read.
+   */
+  loading: { read: Promise<void>; signal?: AbortSignal } | null;
 }
 
 // Short-lived and bounded like Hitomi's paged-search cache: a few searches,
@@ -922,22 +949,62 @@ function pagedWalk(
   return walk;
 }
 
-/** Extend the walk by its next list page, sharing one read between
- *  concurrent requests, then bound the rows the cache retains by dropping the
- *  least recently used other walks. */
-function advancePagedWalk(walk: PagedWalk): Promise<void> {
-  walk.loading ??= readNextListPage(walk)
-    .then(() => pagedWalks.trim(walk))
-    .finally(() => {
-      walk.loading = null;
-    });
-  return walk.loading;
+/**
+ * Extend the walk by its next list page, sharing one read between concurrent
+ * requests, then bound the rows the cache retains by dropping the least
+ * recently used other walks.
+ *
+ * The read carries the signal of the request that started it, so cancelling
+ * that request also ends its wait on the pacing gate. A request that joined
+ * the read stops waiting when its own signal aborts, and returns without a
+ * new page when the read ended because its starter was cancelled: its caller
+ * finds the walk where it was and reads again.
+ */
+async function advancePagedWalk(
+  walk: PagedWalk,
+  signal?: AbortSignal
+): Promise<void> {
+  const loading = (walk.loading ??= {
+    signal,
+    read: readNextListPage(walk, signal)
+      .then(() => pagedWalks.trim(walk))
+      .finally(() => {
+        walk.loading = null;
+      }),
+  });
+  try {
+    await (signal ? untilAborted(loading.read, signal) : loading.read);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (loading.signal?.aborted) return;
+    throw error;
+  }
+}
+
+/** `promise`, or a rejection with the signal's reason as soon as it aborts. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () =>
+      reject(
+        signal.reason instanceof Error
+          ? signal.reason
+          : new DOMException("This operation was aborted", "AbortError")
+      );
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    promise
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", onAbort));
+  });
 }
 
 /** Read the walk's next list page through the family pacing gate, applying
  *  the language check and bans to its rows. A failed read leaves the walk
  *  where it was, so the next request retries the same continuation. */
-async function readNextListPage(walk: PagedWalk): Promise<void> {
+async function readNextListPage(
+  walk: PagedWalk,
+  signal?: AbortSignal
+): Promise<void> {
   const url = walk.nextUrl;
   if (url === null) return;
   const { account, compiled } = walk;
@@ -945,14 +1012,16 @@ async function readNextListPage(walk: PagedWalk): Promise<void> {
     account.site,
     url,
     account.session,
-    compiled
+    compiled,
+    signal
   );
   const fresh = page.galleries.filter((g) => !walk.seen.has(g.gid));
   const rows = await buildSearchResults(
     { galleries: fresh, nextUrl: page.nextUrl },
     account.site,
     fresh.length,
-    compiled.language
+    compiled.language,
+    signal
   );
   for (const g of fresh) walk.seen.add(g.gid);
   walk.rows.push(...rows);
@@ -1352,7 +1421,7 @@ export const ehentaiProvider: DoujinProvider = {
     const end = offset + limit;
     while (walk.rows.length < end && walk.nextUrl !== null) {
       signal?.throwIfAborted();
-      await advancePagedWalk(walk);
+      await advancePagedWalk(walk, signal);
     }
     return {
       items: walk.rows.slice(offset, end),

@@ -15,7 +15,10 @@ import {
   type JobExecutionState,
   type JobType,
 } from "../contracts/jobs.js";
-import type { BetterEditionSearchProviderSummary } from "../contracts/betterEditionSearch.js";
+import type {
+  BetterEditionSearchProviderSummary,
+  BetterEditionSearchSkip,
+} from "../contracts/betterEditionSearch.js";
 import { totalBetterEditionProgress } from "../contracts/betterEditionSearchProgress.js";
 import { upsertMatch } from "../services/matchRecords.js";
 import {
@@ -113,7 +116,8 @@ export interface JobResult {
     | string[]
     | boolean
     | undefined
-    | BetterEditionSearchProviderSummary[];
+    | BetterEditionSearchProviderSummary[]
+    | BetterEditionSearchSkip[];
   pushed?: string[];
   coverUpdated?: boolean;
   volumeCoversUpdated?: number;

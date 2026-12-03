@@ -604,6 +604,7 @@ test("a Task whose search had a failed query completes with warnings, and one wi
       { source: "hitomi", artistsSearched: 2, limitReached: [] },
       { source: "nhentai", artistsSearched: 1, limitReached: [], failed: 1 },
     ],
+    skipped: [{ source: "ehentai", reason: "no E-Hentai account is saved" }],
     newFinds: 1,
     missingMetadata: 0,
   });
@@ -642,6 +643,7 @@ test("a Task whose search had a Doujin Provider stop completes with warnings and
         stopped: { reason: "3 queries in a row failed", artistsLeft: 3 },
       },
     ],
+    skipped: [{ source: "ehentai", reason: "no E-Hentai account is saved" }],
     newFinds: 1,
     missingMetadata: 0,
   });
@@ -938,6 +940,7 @@ test("started through the Task route, the search settles as completed with its s
       { source: "hitomi", artistsSearched: 1, limitReached: [] },
       { source: "nhentai", artistsSearched: 1, limitReached: [] },
     ],
+    skipped: [{ source: "ehentai", reason: "no E-Hentai account is saved" }],
     newFinds: 1,
     missingMetadata: 1,
   });

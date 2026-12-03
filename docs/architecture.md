@@ -378,7 +378,19 @@ behaviour is documented in the [README](../README.md) and the
   ids (Hitomi, 2,000,000) or rows (E-Hentai, 20,000). E-Hentai keys walks by
   site, account revision and compiled search (query, bans, language, sort), and
   a site or account change drops every walk. Concurrent requests share the list
-  page being read; a failed read leaves the walk where it was.
+  page being read; a failed read leaves the walk where it was. The read
+  carries the signal of the request that started it, so cancelling that
+  request ends its wait on the request gate; a request that shares the read is
+  not failed by that cancellation and reads the page itself.
+- E-Hentai search failures: every search entry point reads its list pages
+  through `fetchListPage()` in `downloader/ehentai.ts`, which keeps what
+  E-Hentai reported as the kind of the `EhentaiUpstreamError` it throws:
+  `quota` (HTTP 509), `rate-limited` (HTTP 429), `denied` (the session was
+  refused) and `banned` (the short "Your IP address has been temporarily
+  banned" notice sent in place of the page; the message gives the ban's
+  duration when the notice states one). Any other refusal is `unavailable` or
+  `timeout`. A caller that sends many searches, such as a Better Edition
+  Search, stops on the first four and retries the rest.
 - Public covers: gallery covers stay raw CDN URLs everywhere inside the server
   (adapter search results, the All sources page cache, watch finds,
   recommendation sets, stored rows). They are made public only on the way out:
@@ -547,15 +559,37 @@ behaviour is documented in the [README](../README.md) and the
     for the first 100 results (`BETTER_EDITION_RESULT_LIMIT`), so the
     adapter's banned tags and gallery-type exclusions apply. A `total` above
     100 names the artist in the summary.
-  - Lanes: Hitomi and nHentai each have a lane. The lanes run side by side
-    and each sends its queries one after another, at the pace its adapter
-    keeps. Cancellation is checked before every query and the Task's abort
-    signal goes to `searchPage`.
+  - Lanes: Hitomi, nHentai and E-Hentai each have a lane. The lanes run side
+    by side and each sends its queries one after another, at the pace its
+    adapter keeps. Cancellation is checked before every query and the Task's
+    abort signal goes to `searchPage`.
+  - E-Hentai: its lane is started only while an E-Hentai account is saved
+    (`isAccountConfigured()`, read once when the search starts), and searches
+    the site that account selects, E-Hentai or ExHentai. Without an account
+    its plan is skipped with that reason (`skipReason()`), so no query is
+    sent, its progress reads as `skipped`, and the summary lists it under
+    `skipped`; that is information, not a warning. Its queries
+    go through the shared request gate (`downloader/ehentaiGate.ts`) like
+    every other E-Hentai request, and the search adds no cap or pacing of its
+    own: a query costs one list request per 50 results and one metadata
+    request per 25, each at least 3 seconds after the previous one of its
+    kind, and downloads, searches and Following checks take their turns at
+    the same gate while it runs. A wait on the gate ends when the Task is
+    cancelled. A find keeps the gallery's own link (`url`), which names the
+    site it was found on; a download started from its card sends that link,
+    so an ExHentai find still resolves against ExHentai after the account
+    switches to E-Hentai. The gallery ID is the same on both sites, so the
+    memory and the stored finds treat them as one Doujin Provider.
   - Failures: one Doujin Provider's trouble does not lose the search. A query
     that throws is a failed query: it is logged as a warning, nothing is
     stored for it, and the lane goes on to its next query. After three failed
     queries in a row (`BETTER_EDITION_FAILURES_TO_STOP`; a completed query
     starts the count again) the lane stops, and the other lanes finish.
+    A refusal that lasts stops the lane on that query, without waiting for
+    three: E-Hentai reporting an exhausted quota, a temporary ban, too many
+    requests or a refused account (`EHENTAI_REFUSALS`, by the kind of the
+    adapter's `EhentaiUpstreamError`). An E-Hentai outage or unreadable page
+    is an ordinary failed query.
     `stopReasonAfter()` is the one place that decides whether a failed query
     stops its lane and gives the plain reason. A stopped lane reports
     `stopped: { reason, artistsLeft }`, where `artistsLeft` counts its artists
@@ -575,8 +609,9 @@ behaviour is documented in the [README](../README.md) and the
     (every query for that artist was sent, completed or failed), when it stops
     and when it finishes. A lane with no query to send is `skipped` with the
     reason from its `LanePlan.skipped` (no copies to search for, or every
-    artist searched in the last 30 days) and never appears as zero progress; a
-    lane that is left out for any other reason sets the same field. The
+    artist searched in the last 30 days) and never appears as zero progress.
+    E-Hentai without a saved account sets the same field, and a lane that
+    E-Hentai refuses is `stopped` with the reason its summary gives. The
     executor keeps each report on the Task: `jobQueue.setProgressDetail()`
     writes it to the Task's stored state (`jobs.state_json`, key
     `progressDetail`) and every read of the Task returns it as
@@ -628,7 +663,9 @@ behaviour is documented in the [README](../README.md) and the
     searched, artists skipped as recently searched (`artistsRecentlySearched`,
     left out when there are none; an artist with a query left in one language
     counts as searched) and artists that reached the limit; new finds; copies
-    not searched for lack of metadata. The same module words it for the Tasks
+    not searched for lack of metadata. A Doujin Provider that was left out
+    is not among the providers: it is listed under `skipped` with the reason,
+    a key that is not read as a warning. The same module words it for the Tasks
     page. A lane with failed queries also carries `failed`, their count, and a
     lane that stopped carries `stopped`. `failed` is the only key that counts
     as a warning (`contracts/jobAttention.ts`), so the Task completes with
@@ -836,7 +873,11 @@ behaviour is documented in the [README](../README.md) and the
   buttons start one Task for the ticked libraries that Kavita still has. One
   `disabledReason` disables both and is shown beside them and tied to them
   with `aria-describedby`: Kavita unreachable or not connected (the library
-  list failed to load), a search queued or running, or nothing ticked. The
+  list failed to load), a search queued or running, or nothing ticked. While
+  an E-Hentai account is saved (`useEhentaiAccount()`), a note under the
+  buttons says that the search shares E-Hentai's request limit
+  (`BETTER_EDITION_EHENTAI_LIMIT_NOTE` in `contracts/betterEditionSearch.ts`);
+  it is part of the buttons' description too. The
   finds lists do not depend on Kavita, so they stay usable while the buttons
   are disabled. Each find is a `GalleryCard` with the Better edition
   verdict and the card's `improvesOn` line, which names the Owned Copies.

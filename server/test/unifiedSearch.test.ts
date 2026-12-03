@@ -951,3 +951,32 @@ test("the unified route streams NDJSON events and keeps JSON errors for bad quer
     "without stream the route answers one JSON page"
   );
 });
+
+test("an E-Hentai lane that meets a temporary ban says so and offers no retry, while the other lanes deliver", async () => {
+  const { EhentaiUpstreamError } =
+    await import("../src/downloader/ehentaiClient.js");
+  const originalChunk = ehentai.searchChunk;
+  saveEhentaiAccount({
+    session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+    expectedRevision: getAccountRevision(),
+  });
+  hitomiItems = [item("hitomi", "ban-1")];
+  nhentaiItems = [];
+  const message =
+    "E-Hentai has temporarily banned this IP address for sending too many requests. The ban ends in 59 minutes and 36 seconds.";
+  ehentai.searchChunk = async () => {
+    throw new EhentaiUpstreamError(message, "banned");
+  };
+  try {
+    const page = await fresh("banned lane");
+
+    assert.equal(page.items.length, 1);
+    const lane = page.providers.find((p) => p.source === "ehentai");
+    assert.equal(lane?.status, "rate-limited");
+    assert.equal(lane?.message, message);
+    assert.equal(lane?.retryable, false);
+  } finally {
+    ehentai.searchChunk = originalChunk;
+    removeEhentaiAccount(getAccountRevision());
+  }
+});

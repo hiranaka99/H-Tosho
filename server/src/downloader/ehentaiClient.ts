@@ -70,6 +70,7 @@ export type EhentaiFailureKind =
   | "denied" // access denied (invalid session, no ExHentai right, denial page)
   | "unavailable" // upstream unreachable or unexpected response
   | "rate-limited" // 429 / paced out
+  | "banned" // the address is temporarily banned (a notice in place of the page)
   | "blocked" // SSRF/redirect policy rejected the target
   | "parse" // unexpected response shape
   | "timeout";
@@ -1470,6 +1471,7 @@ export async function testEhentaiAccess(
           denied: "denied",
           unavailable: "unavailable",
           "rate-limited": "rate-limited",
+          banned: "rate-limited",
           blocked: "unavailable",
           parse: "unavailable",
           timeout: "unavailable",
