@@ -6,6 +6,10 @@
 import { Hono, type Context } from "hono";
 import {
   BETTER_EDITION_FIND_VIEWS,
+  BETTER_EDITION_FINDS_BATCH_LIMIT,
+  BETTER_EDITION_FINDS_PAGE_DEFAULT,
+  BETTER_EDITION_FINDS_PAGE_LIMIT,
+  BETTER_EDITION_LIBRARY_LIMIT,
   readTickedLibraries,
   type BetterEditionFindRef,
 } from "../../contracts/betterEditionSearch.js";
@@ -32,13 +36,13 @@ export const api = new Hono();
 
 api.get("/doujin/better-editions", (c) => {
   const offset = Number(c.req.query("offset") ?? 0),
-    limit = Number(c.req.query("limit") ?? 25);
+    limit = Number(c.req.query("limit") ?? BETTER_EDITION_FINDS_PAGE_DEFAULT);
   if (
     !Number.isSafeInteger(offset) ||
     offset < 0 ||
     !Number.isSafeInteger(limit) ||
     limit < 1 ||
-    limit > 100
+    limit > BETTER_EDITION_FINDS_PAGE_LIMIT
   )
     return c.json({ error: "Invalid page of finds." }, 400);
   const view = c.req.query("view") ?? "waiting";
@@ -68,7 +72,7 @@ async function namedFinds(c: Context): Promise<BetterEditionFindRef[] | null> {
       !!item.galleryId.trim()
   );
   return items.length >= 1 &&
-    items.length <= 100 &&
+    items.length <= BETTER_EDITION_FINDS_BATCH_LIMIT &&
     finds.length === items.length
     ? finds
     : null;
@@ -77,8 +81,7 @@ async function namedFinds(c: Context): Promise<BetterEditionFindRef[] | null> {
 const badFinds = (c: Context) =>
   c.json(
     {
-      error:
-        "Provide 1–100 finds, each with its Doujin Provider and gallery ID.",
+      error: `Provide 1–${BETTER_EDITION_FINDS_BATCH_LIMIT} finds, each with its Doujin Provider and gallery ID.`,
     },
     400
   );
@@ -145,7 +148,9 @@ api.put("/doujin/better-editions/libraries", async (c) => {
   const ticked = readTickedLibraries(await readJsonObject(c));
   if (!ticked)
     return c.json(
-      { error: "libraryIds must be a list of up to 200 Kavita library IDs." },
+      {
+        error: `libraryIds must be a list of up to ${BETTER_EDITION_LIBRARY_LIMIT} Kavita library IDs.`,
+      },
       400
     );
   return c.json(setTickedLibraries(ticked));

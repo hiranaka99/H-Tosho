@@ -97,6 +97,13 @@ export const isBetterEditionFindPage: Guard<BetterEditionFindPage> = objectOf({
   total: isNonNegativeInteger,
 });
 
+/** How many finds one page of the list holds unless the request says, and at most. */
+export const BETTER_EDITION_FINDS_PAGE_DEFAULT = 25;
+export const BETTER_EDITION_FINDS_PAGE_LIMIT = 100;
+
+/** How many finds one dismiss or restore request may name. */
+export const BETTER_EDITION_FINDS_BATCH_LIMIT = 100;
+
 /** How many Kavita libraries one Better Edition Search may cover. */
 export const BETTER_EDITION_LIBRARY_LIMIT = 200;
 
