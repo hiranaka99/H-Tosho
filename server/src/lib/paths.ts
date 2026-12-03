@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 
 /** Last path segment, tolerant of both separator styles (works cross-platform). */
 export function lastSegment(p: string): string {
@@ -29,4 +30,37 @@ export function safeRealpath(value: string): string {
   } catch {
     return value;
   }
+}
+
+/**
+ * `safeRealpath()` for many paths that share folders, such as the archives
+ * of a library. Resolving a path asks the disk about every folder above it, so
+ * resolving each archive on its own repeats the same questions thousands of
+ * times. Here each path, and each folder above it, is looked at once: one that
+ * is not a symbolic link lies where its parent does, under its own name, so
+ * only links are resolved. The answers are remembered for as long as the
+ * returned function is kept; keep it no longer than they can be trusted.
+ */
+export function realpathMemo(): (value: string) => string {
+  const known = new Map<string, string>();
+  const resolve = (value: string): string => {
+    const seen = known.get(value);
+    if (seen !== undefined) return seen;
+    const parent = path.dirname(value);
+    // A filesystem root, and a path that cannot be examined, are resolved whole.
+    let link = true;
+    if (parent !== value) {
+      try {
+        link = fs.lstatSync(value).isSymbolicLink();
+      } catch {
+        /* missing or unreadable */
+      }
+    }
+    const real = link
+      ? safeRealpath(value)
+      : path.join(resolve(parent), path.basename(value));
+    known.set(value, real);
+    return real;
+  };
+  return (value) => resolve(path.resolve(value));
 }
