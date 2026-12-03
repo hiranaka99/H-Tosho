@@ -1,10 +1,14 @@
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Loader2, Search } from "lucide-react";
-import { BETTER_EDITION_MEMORY_DAYS } from "../../../../server/src/contracts/betterEditionSearch";
+import {
+  BETTER_EDITION_EHENTAI_LIMIT_NOTE,
+  BETTER_EDITION_MEMORY_DAYS,
+} from "../../../../server/src/contracts/betterEditionSearch";
 import { api, ApiError } from "../../lib/api";
 import { queryKeys } from "../../lib/queryKeys";
 import { toast } from "../../lib/toast";
+import { useEhentaiAccount } from "../../lib/useEhentaiAccount";
 import { cn } from "../../lib/utils";
 import { Button, Card } from "../../components/ui";
 
@@ -43,6 +47,9 @@ export function BetterEditionSearchControls({
   const qc = useQueryClient();
   const reasonId = React.useId();
   const hintId = React.useId();
+  const ehentaiNoteId = React.useId();
+  // E-Hentai is searched only while an account is saved.
+  const searchesEhentai = useEhentaiAccount().data?.configured === true;
   const libraries = useQuery({
     queryKey: queryKeys.recommendationLibraries(),
     queryFn: api.recommendationLibraries,
@@ -113,7 +120,11 @@ export function BetterEditionSearchControls({
             : !tickedHere.length
               ? "Tick at least one library to search."
               : null;
-  const describedBy = [disabledReason && reasonId, hintId]
+  const describedBy = [
+    disabledReason && reasonId,
+    hintId,
+    searchesEhentai && ehentaiNoteId,
+  ]
     .filter(Boolean)
     .join(" ");
 
@@ -224,6 +235,11 @@ export function BetterEditionSearchControls({
           the last {BETTER_EDITION_MEMORY_DAYS} days. Search everything again
           includes them.
         </p>
+        {searchesEhentai && (
+          <p id={ehentaiNoteId} className="text-xs text-muted">
+            {BETTER_EDITION_EHENTAI_LIMIT_NOTE}
+          </p>
+        )}
       </div>
     </Card>
   );

@@ -132,6 +132,13 @@ export const BETTER_EDITION_RESULT_LIMIT = 100;
 /** How long a completed query spares an Owned Copy from being searched for again on that Doujin Provider. */
 export const BETTER_EDITION_MEMORY_DAYS = 30;
 
+/**
+ * Shown by **Find better editions** while an E-Hentai account is saved, which
+ * is when a search includes E-Hentai.
+ */
+export const BETTER_EDITION_EHENTAI_LIMIT_NOTE =
+  "E-Hentai limits how fast H-Tosho can send requests. A Better Edition Search shares that limit with downloads, searches and Following, so those are slower while it runs.";
+
 /** How many failed queries in a row stop a Doujin Provider's lane. */
 export const BETTER_EDITION_FAILURES_TO_STOP = 3;
 

@@ -85,6 +85,21 @@ const betterEditionGallery = (project: string) => ({
   pageCount: 20,
   url: `https://hitomi.la/doujinshi/e2e-better-${project}.html`,
 });
+// E-Hentai is searched only while an account is saved. It then answers the
+// "better" artist with an uncensored edition that lives on ExHentai.
+const betterEditionEhentaiGallery = (project: string) => {
+  const gid = `${project === "desktop" ? 95 : 96}00001`;
+  return {
+    source: "ehentai" as const,
+    galleryId: `${gid}-abcdef0150`,
+    title: `Lantern Keeper ${project} [Uncensored]`,
+    language: "english",
+    tags: ["uncensored"],
+    artists: [`E2E Better Artist ${project}`],
+    pageCount: 20,
+    url: `https://exhentai.org/g/${gid}/abcdef0150/`,
+  };
+};
 doujinProviders.hitomi = {
   ...originalHitomi,
   async searchPage(query, offset, limit, _sort, opts) {
@@ -291,6 +306,15 @@ doujinProviders.ehentai = {
   // The Downloader pages E-Hentai searches; only the Downloader fixture query
   // pages, so watch checks keep counting attempts through `search`.
   async searchPage(query, offset, limit) {
+    // A Better Edition Search for the fixture artists.
+    const better = BETTER_ARTIST.exec(query)?.[1];
+    if (better || QUIET_ARTIST.test(query)) {
+      const found = better ? [betterEditionEhentaiGallery(better)] : [];
+      return {
+        items: found.slice(offset, offset + limit),
+        total: found.length,
+      };
+    }
     const project = EHENTAI_FIXTURE.exec(query)?.[1];
     if (!project)
       throw new Error("Live provider queries are disabled in browser tests");
@@ -300,7 +324,12 @@ doujinProviders.ehentai = {
   async searchChunk() {
     throw new Error("Live provider queries are disabled in browser tests");
   },
-  async getGallery() {
+  // A download resolves the Better Edition Search fixture's find by its link.
+  async getGallery(idOrUrl) {
+    const better = (["desktop", "mobile"] as const)
+      .map(betterEditionEhentaiGallery)
+      .find((gallery) => gallery.url === idOrUrl);
+    if (better) return { ...better, pages: [] };
     throw new Error("Live gallery requests are disabled in browser tests");
   },
 };
@@ -592,6 +621,7 @@ const betterEditionsFixture = (project: "desktop" | "mobile") => {
       artist: `E2E Quiet Artist ${project}`,
     },
     find: betterEditionGallery(project),
+    ehentaiFind: betterEditionEhentaiGallery(project),
   };
 };
 const betterEditionSeries = new Map(
@@ -627,9 +657,10 @@ const clearBetterEditions = (project: "desktop" | "mobile") => {
     if (job.type === "find-better-editions") jobQueue.cancel(job.id);
   betterEditionGates.get(project)?.release();
   betterEditionGates.delete(project);
-  db.delete(schema.betterEditionFinds)
-    .where(eq(schema.betterEditionFinds.galleryId, fixture.find.galleryId))
-    .run();
+  for (const find of [fixture.find, fixture.ehentaiFind])
+    db.delete(schema.betterEditionFinds)
+      .where(eq(schema.betterEditionFinds.galleryId, find.galleryId))
+      .run();
   // The tab reads the latest search to choose its empty state: leave none behind.
   const searches = db
     .select({ id: schema.jobs.id })
