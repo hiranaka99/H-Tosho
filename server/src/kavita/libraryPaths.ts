@@ -31,33 +31,39 @@ export interface LibraryPathMapping {
   localPath: string;
 }
 
-const toPosixRoot = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
-
 const toPosix = (p: string): string => p.replace(/\\/g, "/");
+const toPosixRoot = (p: string) => toPosix(p).replace(/\/+$/, "");
+
+/** Use the remote filesystem's case rules and preserve the reported subpath. */
+function kavitaRelativePath(root: string, folder: string): string | null {
+  const base = toPosixRoot(root);
+  const remote = toPosixRoot(folder);
+  const windowsPath = /^[a-z]:(?:\/|$)/i.test(base) || base.startsWith("//");
+  const parent = windowsPath ? base.toLowerCase() : base;
+  const child = windowsPath ? remote.toLowerCase() : remote;
+  if (child === parent) return "";
+  if (child.startsWith(parent + "/"))
+    return remote.slice(base.length + 1).replace(/^\/+/, "");
+  return null;
+}
 
 /** Translate a Kavita path using the most specific configured root. */
 export function mapKavitaPathToLocalPath(
   kavitaPath: string,
   mappings: LibraryPathMapping[] = []
 ): string | null {
-  const remote = toPosixRoot(kavitaPath);
-  const matches = mappings
-    .filter((mapping) => {
-      const root = toPosixRoot(mapping.kavitaPath);
-      const windowsPath = /^[a-z]:\//i.test(root) || root.startsWith("//");
-      const a = windowsPath ? remote.toLowerCase() : remote;
-      const b = windowsPath ? root.toLowerCase() : root;
-      return a === b || a.startsWith(b + "/");
+  const match = mappings
+    .flatMap((mapping) => {
+      const relative = kavitaRelativePath(mapping.kavitaPath, kavitaPath);
+      return relative === null ? [] : [{ mapping, relative }];
     })
     .toSorted(
       (a, b) =>
-        toPosixRoot(b.kavitaPath).length - toPosixRoot(a.kavitaPath).length
-    );
-  const mapping = matches[0];
-  if (!mapping) return null;
-  const relative = remote
-    .slice(toPosixRoot(mapping.kavitaPath).length)
-    .replace(/^\/+/, "");
+        toPosixRoot(b.mapping.kavitaPath).length -
+        toPosixRoot(a.mapping.kavitaPath).length
+    )[0];
+  if (!match) return null;
+  const { mapping, relative } = match;
   if (
     relative.split("/").some((segment) => segment === ".." || segment === ".")
   )
@@ -76,8 +82,10 @@ export function libraryRootFor(
   folderPath: string | null | undefined
 ): string | undefined {
   const containing = (library?.paths ?? [])
-    .filter((root) => folderPath && pathContains(root, folderPath))
-    .toSorted((a, b) => b.length - a.length);
+    .filter(
+      (root) => folderPath && kavitaRelativePath(root, folderPath) !== null
+    )
+    .toSorted((a, b) => toPosixRoot(b).length - toPosixRoot(a).length);
   return containing[0] ?? library?.path;
 }
 
@@ -109,10 +117,8 @@ export function resolveSeriesHostDir(opts: {
   }
   if (!libraryPath || !folderPath) return null;
   // Series subpath = folderPath with the library prefix stripped (Kavita-side paths).
-  const lib = toPosix(libraryPath).replace(/\/+$/, "");
-  let rel = toPosix(folderPath);
-  if (rel.startsWith(lib + "/")) rel = rel.slice(lib.length + 1);
-  else if (rel === lib) rel = "";
+  const rel =
+    kavitaRelativePath(libraryPath, folderPath) ?? toPosix(folderPath);
 
   // Candidate roots, most specific first: the library path itself when it exists
   // locally, then anchors whose folder name matches the library's.
@@ -162,7 +168,7 @@ export type SeriesDirectoryLookup = "exact" | "discovery";
 export async function locateSeriesHostDirectory(
   opts: SeriesHostDirOptions,
   mode: SeriesDirectoryLookup
-): Promise<{ dir: string | null; unavailableMapping?: string }> {
+): Promise<{ dir: string | null; mappedPath?: string }> {
   const { libraryPath, folderPath, anchors } = opts;
   if (
     !folderPath ||
@@ -174,9 +180,10 @@ export async function locateSeriesHostDirectory(
 
   const mapped = mapKavitaPathToLocalPath(folderPath, opts.mappings);
   if (mapped) {
-    return (await isDirAsync(mapped))
-      ? { dir: mapped }
-      : { dir: null, unavailableMapping: mapped };
+    return {
+      dir: (await isDirAsync(mapped)) ? mapped : null,
+      mappedPath: mapped,
+    };
   }
   // On Windows a single leading slash is relative to the current drive.
   if (
@@ -197,10 +204,8 @@ async function discoverSeriesHostDirectory(
   folderPath: string,
   anchors: string[]
 ): Promise<string | null> {
-  const lib = toPosix(libraryPath).replace(/\/+$/, "");
-  let rel = toPosix(folderPath);
-  if (rel.startsWith(lib + "/")) rel = rel.slice(lib.length + 1);
-  else if (rel === lib) rel = "";
+  const rel =
+    kavitaRelativePath(libraryPath, folderPath) ?? toPosix(folderPath);
 
   const roots: string[] = [];
   if (await isDirAsync(libraryPath)) roots.push(libraryPath);

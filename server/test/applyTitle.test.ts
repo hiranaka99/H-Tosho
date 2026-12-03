@@ -688,6 +688,135 @@ test("manual Apply & Sync skips both title writes when only a guessed folder exi
   assert.equal(row?.status, "matched");
 });
 
+for (const failure of ["open", "rename"]) {
+  test(
+    failure === "open"
+      ? "manual Apply & Sync applies other metadata when a mapped CBZ cannot be read"
+      : "manual Apply & Sync rolls back and reports a denied archive rewrite",
+    async (t) => {
+      const folder = "Mapped archive " + failure;
+      const kavitaRoot = path.join(dataDir, "Remote title library");
+      const localRoot = path.join(dataDir, "Mounted title library");
+      const files = labelledSeriesFiles(
+        path.join("Mounted title library", folder)
+      );
+      const dir = path.join(localRoot, folder);
+      setDownloaderSettings({
+        ...DEFAULT_DOWNLOADER,
+        libraryPathMappings: [{ kavitaPath: kavitaRoot, localPath: localRoot }],
+      });
+      const state = {
+        requests: [] as RequestLog[],
+        currentName: DOWNLOADED_NAME,
+      };
+      const serveKavita = kavitaApplyMock(
+        state,
+        path.join(kavitaRoot, folder),
+        DOWNLOADED_NAME
+      );
+      const mangaId = "00faf1ea-5086-4d75-9621-5a597e523e21";
+      let summary = "Old summary";
+      globalThis.fetch = async (input, init) => {
+        const url = String(input);
+        if (url.includes("api.mangadex.org/manga/" + mangaId + "?"))
+          return Response.json({
+            data: {
+              id: mangaId,
+              attributes: {
+                title: { en: "Lantern Keeper" },
+                description: { en: "Selected summary" },
+              },
+              relationships: [],
+            },
+          });
+        if (url.includes("api.mangadex.org/cover?"))
+          return Response.json({ response: "collection", data: [] });
+        if (url.endsWith("/api/Series/metadata"))
+          summary = JSON.parse(String(init?.body)).seriesMetadata.summary;
+        if (url.includes("/api/Series/metadata?"))
+          return Response.json({ ...EMPTY_METADATA, summary });
+        return serveKavita(input, init);
+      };
+      const denied = Object.assign(new Error("Permission denied"), {
+        code: "EACCES",
+        syscall: failure,
+        path: files[1],
+      });
+      const open = fs.promises.open;
+      const rename = fs.promises.rename;
+      const blocked =
+        failure === "open"
+          ? t.mock.method(
+              fs.promises,
+              "open",
+              async (...args: Parameters<typeof open>) => {
+                if (args[0] === files[1]) throw denied;
+                return open(...args);
+              }
+            )
+          : t.mock.method(
+              fs.promises,
+              "rename",
+              async (...args: Parameters<typeof rename>) => {
+                if (args[1] === files[1]) throw denied;
+                return rename(...args);
+              }
+            );
+
+      const warnings: string[] = [];
+      const apply = runJob(
+        makeJob(921, {
+          seriesId: 42,
+          providerId: "mangadex",
+          providerSeriesId: mangaId,
+          excludedFields: ["url"],
+          cover: false,
+        }),
+        (level, message) => {
+          if (level === "warn") warnings.push(message);
+        }
+      );
+      if (failure === "open") {
+        const result = await apply;
+        assert.equal(result.failed, 0);
+        assert.equal(result.warnings, 1);
+        assert.match(
+          warnings[0],
+          /Title was not changed.*CBZ.*mounted and accessible/i
+        );
+        assert.ok(warnings[0].includes(dir));
+        assert.equal(summary, "Selected summary");
+      } else {
+        await assert.rejects(apply, /Permission denied/);
+        assert.equal(summary, "Old summary");
+      }
+      blocked.mock.restore();
+      assert.equal(state.currentName, DOWNLOADED_NAME);
+      for (const file of files)
+        assert.equal(
+          parseComicInfo((await readComicInfo(file))!).fields.Series,
+          DOWNLOADED_NAME
+        );
+      const history = await readJson(
+        await api.request("/series/42/metadata-history")
+      );
+      const entry = history.items[0];
+      assert.equal(entry.status, failure === "open" ? "completed" : "partial");
+      assert.deepEqual(
+        entry.changedFields,
+        failure === "open" ? ["summary"] : []
+      );
+      const detail = await readJson(
+        await api.request("/series/42/metadata-history/" + entry.id)
+      );
+      assert.equal(
+        detail.archives.length,
+        failure === "open" ? 0 : files.length
+      );
+    }
+  );
+}
+
 test("a held-back Protected Field is reported as information, not a warning", async () => {
   const { saveFieldPolicy, getFieldPolicy } =
     await import("../src/services/fieldPolicies.js");

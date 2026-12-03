@@ -4,10 +4,10 @@ import { and, desc, eq, lt } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import type { KavitaClient } from "../kavita/client.js";
 import type { KavitaSeriesMetadataDto } from "../kavita/types.js";
-import { captureArchiveSnapshot } from "../lib/cbz.js";
+import { captureArchiveSnapshot, type ArchiveSnapshot } from "../lib/cbz.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
 import { archiveMutations, archiveResource } from "../lib/mutations.js";
-import { EXCLUDABLE_FIELDS } from "../contracts/metadata.js";
+import { EXCLUDABLE_FIELDS, type SyncField } from "../contracts/metadata.js";
 import {
   parseFieldList,
   parseMetadataSnapshot,
@@ -136,6 +136,7 @@ const archiveSnapshot = captureArchiveSnapshot;
 export interface MetadataJournal {
   beforeMetadata?: KavitaSeriesMetadataDto;
   captureArchives: (files: string[]) => Promise<void>;
+  skipFieldVerification: (field: SyncField) => void;
   captureSeriesCover: () => Promise<void>;
   captureVolumeCover: (volumeId: number) => Promise<void>;
   beginCoverWrite: (
@@ -252,6 +253,7 @@ export async function withMetadataHistory<T>(
     .run();
   const files = new Set<string>();
   const covers = coverJournal(client, id, seriesId, before, key);
+  const expected = { ...desired };
   let capturedBytes = 0;
   // Only this journal edits its operation's fieldsJson, so once 'cover' is recorded it stays recorded.
   let coverFieldRecorded = false;
@@ -290,19 +292,32 @@ export async function withMetadataHistory<T>(
         .where(eq(schema.metadataOperations.id, id))
         .run();
     },
+    skipFieldVerification: (field) => {
+      delete expected[field];
+    },
     captureArchives: async (targets) => {
+      // Only record this batch when every before snapshot is ready.
+      const snapshots = new Map<string, ArchiveSnapshot>();
+      let bytes = capturedBytes;
       for (const file of targets) {
         const target = path.resolve(file);
-        if (files.has(target)) continue;
-        if (files.size >= 2000)
+        if (files.has(target) || snapshots.has(target)) continue;
+        if (files.size + snapshots.size >= 2000)
           throw new Error("Too many archive snapshots in one operation");
-        await archiveMutations.run([archiveResource(target)], async () => {
-          const value = await archiveSnapshot(target);
-          capturedBytes += Buffer.byteLength(value.xml ?? "", "utf8");
-          if (capturedBytes > 16 * 1024 * 1024)
-            throw new Error(
-              "ComicInfo history snapshot exceeds 16 MiB; no further archive changes were started"
-            );
+        const value = await archiveMutations.run(
+          [archiveResource(target)],
+          () => archiveSnapshot(target)
+        );
+        bytes += Buffer.byteLength(value.xml ?? "", "utf8");
+        if (bytes > 16 * 1024 * 1024)
+          throw new Error(
+            "ComicInfo history snapshot exceeds 16 MiB; no further archive changes were started"
+          );
+        snapshots.set(target, value);
+      }
+      if (snapshots.size === 0) return;
+      db.transaction(() => {
+        for (const [target, value] of snapshots)
           db.insert(schema.metadataOperationSteps)
             .values({
               operationId: id,
@@ -310,9 +325,9 @@ export async function withMetadataHistory<T>(
               beforeJson: JSON.stringify(value),
             })
             .run();
-          files.add(target);
-        });
-      }
+      });
+      for (const target of snapshots.keys()) files.add(target);
+      capturedBytes = bytes;
     },
   };
   let outcome: { failed: false; result: T } | { failed: true; error: unknown };
@@ -382,7 +397,7 @@ export async function withMetadataHistory<T>(
   if (typeof failedSteps === "number" && failedSteps)
     problems.push(`${failedSteps} operation step(s) failed`);
   if (after && (origin === "provider-apply" || origin === "automatic-sync")) {
-    const fields = unverifiedFields(after, desired);
+    const fields = unverifiedFields(after, expected);
     if (fields.length)
       problems.push(
         `Requested values were not confirmed: ${fields.join(", ")}`

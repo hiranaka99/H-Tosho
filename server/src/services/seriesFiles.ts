@@ -2,6 +2,7 @@ import path from "node:path";
 import type { KavitaClient } from "../kavita/client.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { listCbzFilesAsync } from "../lib/cbz.js";
+import { isPathUnreachable } from "../lib/paths.js";
 import {
   libraryRootFor,
   locateSeriesHostDirectory,
@@ -32,13 +33,24 @@ function cachedLibraries(
 }
 
 type SeriesFolder = { folderPath?: string | null };
+type UnavailableSeriesDirectory = { dir: null; reason: string };
 type SeriesDirectory =
-  { dir: string; reason: null } | { dir: null; reason: string };
+  | { dir: string; reason: null; mappedPath?: string }
+  | UnavailableSeriesDirectory;
 
 export type SeriesArchives = SeriesDirectory & {
   /** Its CBZ files in name order; empty when the folder cannot be reached. */
   files: string[];
 };
+
+function unavailableDirectory(mappedPath?: string): UnavailableSeriesDirectory {
+  return {
+    dir: null,
+    reason: mappedPath
+      ? `The mapped folder "${mappedPath}" is unavailable. Check that the mapped library folder is mounted and accessible in H-Tosho.`
+      : "Mount Kavita's library folder at the same path or add a Library Path Mapping in Settings → Kavita → Kavita library folders.",
+  };
+}
 
 /**
  * Locate the series directory without reading its archives. Use exact lookup
@@ -50,7 +62,7 @@ export async function resolveSeriesDirectory(
   mode: SeriesDirectoryLookup
 ): Promise<SeriesDirectory> {
   const dl = getDownloaderSettings();
-  const { dir, unavailableMapping } = await locateSeriesHostDirectory(
+  const { dir, mappedPath } = await locateSeriesHostDirectory(
     {
       libraryPath: libraryRootFor(library, series.folderPath),
       folderPath: series.folderPath,
@@ -59,13 +71,9 @@ export async function resolveSeriesDirectory(
     },
     mode
   );
-  if (dir) return { dir, reason: null };
-  return {
-    dir: null,
-    reason: unavailableMapping
-      ? `The mapped folder "${unavailableMapping}" is unavailable. Check that the mapped library folder is mounted and accessible in H-Tosho.`
-      : "Mount Kavita's library folder at the same path or add a Library Path Mapping in Settings → Kavita → Kavita library folders.",
-  };
+  return dir === null
+    ? unavailableDirectory(mappedPath)
+    : { dir, reason: null, mappedPath };
 }
 
 /**
@@ -81,8 +89,14 @@ export async function resolveSeriesArchives(
   const libraries = await cachedLibraries(client);
   const library = libraries.find((entry) => entry.id === series.libraryId);
   const directory = await resolveSeriesDirectory(library, series, mode);
-  return {
-    ...directory,
-    files: directory.dir ? await listCbzFilesAsync(directory.dir) : [],
-  };
+  if (directory.dir === null) return { ...directory, files: [] };
+  try {
+    const files = await listCbzFilesAsync(directory.dir, undefined, {
+      requireReadableDirectories: true,
+    });
+    return { ...directory, files };
+  } catch (error) {
+    if (!isPathUnreachable(error)) throw error;
+    return { ...unavailableDirectory(directory.mappedPath), files: [] };
+  }
 }

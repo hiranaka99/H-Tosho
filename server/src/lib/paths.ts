@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { errnoCode } from "../contracts/guards.js";
 
 /** Last path segment, tolerant of both separator styles (works cross-platform). */
 export function lastSegment(p: string): string {
@@ -22,6 +23,23 @@ export function pathContains(root: string, candidate: string): boolean {
     normalizedCandidate === normalizedRoot ||
     normalizedCandidate.startsWith(`${normalizedRoot}/`)
   );
+}
+
+const unreachablePathCodes = new Set([
+  "EACCES",
+  "EPERM",
+  "ENOENT",
+  "ENOTDIR",
+  "ELOOP",
+  "EIO",
+  "ESTALE",
+  "ENODEV",
+  "ENOTCONN",
+]);
+
+export function isPathUnreachable(error: unknown): boolean {
+  const code = errnoCode(error);
+  return code !== undefined && unreachablePathCodes.has(code);
 }
 
 export function safeRealpath(value: string): string {

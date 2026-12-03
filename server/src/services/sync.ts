@@ -28,6 +28,7 @@ import type {
 } from "../kavita/types.js";
 import { fetchProviderMetadata } from "../match/autoMatcher.js";
 import { setSeriesTitleInCbzFiles } from "../lib/cbz.js";
+import { isPathUnreachable } from "../lib/paths.js";
 import { resolveSeriesArchives } from "./seriesFiles.js";
 import { mapLimit } from "../lib/http.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
@@ -556,6 +557,42 @@ export async function applyResolvedSeriesMatch(
   return result;
 }
 
+async function prepareTitleArchives(
+  client: KavitaClient,
+  series: KavitaSeries,
+  journal: MetadataJournal,
+  opts: Pick<ApplySeriesOptions, "signal" | "isCancelled">
+): Promise<{ files: string[] } | { reason: string }> {
+  const { dir, files, reason } = await resolveSeriesArchives(
+    client,
+    series,
+    "exact"
+  );
+  const checkCancelled = () => {
+    if (opts.signal?.aborted || opts.isCancelled?.())
+      throw opts.signal?.reason ?? new JobCancelled();
+  };
+  checkCancelled();
+  if (dir === null) return { reason };
+  if (files.length === 0)
+    return {
+      reason:
+        "Check that the series folder contains CBZ files and is readable by H-Tosho.",
+    };
+
+  try {
+    await journal.captureArchives(files);
+  } catch (error) {
+    if (!isPathUnreachable(error)) throw error;
+    checkCancelled();
+    return {
+      reason: `Check that H-Tosho can read every CBZ in "${dir}" and that the library folder is mounted and accessible.`,
+    };
+  }
+  checkCancelled();
+  return { files };
+}
+
 async function applyResolvedSeriesMatchRecorded(
   client: KavitaClient,
   opts: ApplySeriesOptions,
@@ -604,22 +641,14 @@ async function applyResolvedSeriesMatchRecorded(
     !excludedFields.includes("title") &&
     newTitle !== series.name.trim()
   ) {
-    const { files, reason } = await resolveSeriesArchives(
-      client,
-      series,
-      "exact"
-    );
-    if (files.length === 0) {
+    const preflight = await prepareTitleArchives(client, series, journal, opts);
+    if ("reason" in preflight) {
       excludedFields.push("title");
-      preflightWarnings.push(
-        `Title was not changed. ${reason ?? "Check that the series folder contains CBZ files and is readable by H-Tosho."}`
-      );
+      journal.skipFieldVerification("title");
+      preflightWarnings.push(`Title was not changed. ${preflight.reason}`);
     } else {
-      if (opts.signal?.aborted || opts.isCancelled?.())
-        throw opts.signal?.reason ?? new JobCancelled();
-      await journal.captureArchives(files);
       const rewrite = await setSeriesTitleInCbzFiles(
-        files,
+        preflight.files,
         newTitle,
         opts.signal
       );

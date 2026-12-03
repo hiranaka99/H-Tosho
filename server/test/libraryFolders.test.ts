@@ -171,33 +171,90 @@ test("archive listing discovers the secondary root's relative series path in the
   });
 });
 
-test("archive listing reports an unavailable mapping instead of listing a shared-directory namesake", async () => {
-  const remoteRoot = "/kavita/RemoteLibrary";
-  const missingRoot = path.join(dataDir, "unmounted");
-  const namesake = path.join(downloads, "Unavailable Series");
-  fs.mkdirSync(namesake, { recursive: true });
-  fs.writeFileSync(
-    path.join(namesake, "Other archive.cbz"),
-    buildZip([{ name: "page.jpg", data: Buffer.from("image") }])
-  );
-  setDownloaderSettings({
-    ...DEFAULT_DOWNLOADER,
-    downloadDirectory: downloads,
-    libraryPathMappings: [{ kavitaPath: remoteRoot, localPath: missingRoot }],
-  });
-  serveSeriesFolders([remoteRoot], `${remoteRoot}/Unavailable Series`);
+test("archive listing matches Windows roots regardless of case and keeps POSIX roots case-sensitive", async () => {
+  const shared = path.join(dataDir, "shared-case");
+  const relative = "Author/Case Series";
+  const target = path.join(shared, relative);
+  const namesake = path.join(shared, "secondary", relative);
+  for (const dir of [target, namesake]) fs.mkdirSync(dir, { recursive: true });
+  const chapter = path.join(target, "Chapter.cbz");
+  const other = path.join(namesake, "Other archive.cbz");
+  for (const file of [chapter, other])
+    fs.writeFileSync(
+      file,
+      buildZip([{ name: "page.jpg", data: Buffer.from("image") }])
+    );
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: shared });
 
-  const response = await api.request("/cbz/series/1");
-  assert.equal(response.status, 200);
-  const listing = await readJson(response);
-  assert.equal(listing.dir, null);
-  assert.deepEqual(listing.files, []);
-  assert.match(listing.reason, /mapped folder .* is unavailable/i);
-  assert.ok(
-    listing.reason.includes(path.join(missingRoot, "Unavailable Series"))
-  );
-  assert.match(listing.reason, /mounted and accessible/i);
+  const remoteName = path.basename(dataDir);
+  const drive = path.win32.parse(dataDir).root || "Z:/";
+  for (const { primary, expected } of [
+    { primary: path.win32.join(drive, remoteName), expected: chapter },
+    { primary: "/" + remoteName, expected: other },
+  ]) {
+    serveSeriesFolders(
+      [primary, `${primary}/Secondary/`],
+      `${primary}/secondary/${relative}`
+    );
+    const response = await api.request("/cbz/series/1");
+    assert.equal(response.status, 200);
+    assert.deepEqual((await readJson(response)).files, [expected]);
+  }
 });
+
+for (const state of ["missing", "unreadable"]) {
+  test(
+    "archive listing reports a mapped folder that is " +
+      state +
+      " even with a shared-directory namesake",
+    async (t) => {
+      const remoteRoot = "/kavita/RemoteLibrary";
+      const mappedRoot = path.join(dataDir, state);
+      const mappedFolder = path.join(mappedRoot, "Unavailable Series");
+      const namesake = path.join(downloads, "Unavailable Series");
+      fs.mkdirSync(namesake, { recursive: true });
+      fs.writeFileSync(
+        path.join(namesake, "Other archive.cbz"),
+        buildZip([{ name: "page.jpg", data: Buffer.from("image") }])
+      );
+      setDownloaderSettings({
+        ...DEFAULT_DOWNLOADER,
+        downloadDirectory: downloads,
+        libraryPathMappings: [
+          { kavitaPath: remoteRoot, localPath: mappedRoot },
+        ],
+      });
+      serveSeriesFolders([remoteRoot], `${remoteRoot}/Unavailable Series`);
+
+      if (state === "unreadable") {
+        fs.mkdirSync(mappedFolder, { recursive: true });
+        const readdir = fs.promises.readdir;
+        t.mock.method(
+          fs.promises,
+          "readdir",
+          async (...args: Parameters<typeof readdir>) => {
+            const [dir] = args;
+            if (dir === mappedFolder)
+              throw Object.assign(new Error("Permission denied"), {
+                code: "EACCES",
+                syscall: "scandir",
+                path: dir,
+              });
+            return readdir(...args);
+          }
+        );
+      }
+      const response = await api.request("/cbz/series/1");
+      assert.equal(response.status, 200);
+      const listing = await readJson(response);
+      assert.equal(listing.dir, null);
+      assert.deepEqual(listing.files, []);
+      assert.match(listing.reason, /mapped folder .* is unavailable/i);
+      assert.ok(listing.reason.includes(mappedFolder));
+      assert.match(listing.reason, /mounted and accessible/i);
+    }
+  );
+}
 
 function serveSeriesFolders(folders: string[], folderPath: string): void {
   setKavitaConnection({ baseUrl: "https://kavita.test", apiKey: "test-key" });
