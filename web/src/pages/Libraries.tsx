@@ -45,6 +45,7 @@ import {
 import { Switch } from "../components/switch";
 import { PageCountPill } from "../components/PageCountPill";
 import { queryKeys } from "../lib/queryKeys";
+import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
 const ConfirmDialog = React.lazy(() =>
   import("../components/dialog").then((m) => ({ default: m.ConfirmDialog }))
@@ -1597,7 +1598,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
         description: "Its finds are listed in Discover, under Better editions.",
         action: {
           label: "Open Better editions",
-          onClick: () => void navigate("/downloader?tab=better-editions"),
+          onClick: () => void navigate(BETTER_EDITIONS_TAB),
         },
       });
     },

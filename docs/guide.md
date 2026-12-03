@@ -431,7 +431,9 @@ galleries marked uncensored, in the language of your copies, and keeps the
 ones that are better editions of a copy in the libraries you ticked. The three
 sources are searched side by side, so a slow one does not hold up the others.
 Follow it on **Tasks**, where it is called **Find better editions**; you can
-cancel it at any time and keep what it has found. What to expect:
+cancel it at any time and keep what it has found. Once it has completed or
+been cancelled, its summary there has an **Open Better editions** link to the
+list of finds. What to expect:
 
 - Only copies with a title and at least one artist in their metadata can be
   searched for. The Task says how many were left out. Copies already marked

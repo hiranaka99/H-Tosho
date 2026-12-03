@@ -92,6 +92,21 @@ test("a completed Better Edition Search is named and summarised on the Tasks pag
       { exact: true }
     )
   ).toBeVisible();
+  // What the Task does names no Doujin Provider: the summary above does.
+  await expect(
+    taskPanel(page).getByText(
+      "Search each Doujin Provider for better editions of the galleries in this series, or in the libraries ticked for the search. Nothing is downloaded.",
+      { exact: true }
+    )
+  ).toBeVisible();
+  // The summary counts the new finds; its link opens the tab that lists them.
+  await taskPanel(page)
+    .getByRole("link", { name: "Open Better editions", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/downloader\?tab=better-editions$/);
+  await expect(
+    page.getByRole("tab", { name: "Better editions", exact: true })
+  ).toHaveAttribute("aria-selected", "true");
 });
 
 test("a Better Edition Search with failed queries and a stopped Doujin Provider needs attention; a clean one does not", async ({

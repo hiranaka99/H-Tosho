@@ -61,6 +61,7 @@ import {
 import type { DownloadSetup } from "./downloader/state";
 import { libraryMatchFor, type GalleryOwnership } from "./downloader/ownership";
 import { queryKeys } from "../lib/queryKeys";
+import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
 const IdentifyModal = React.lazy(() =>
   import("../components/IdentifyModal").then((m) => ({
@@ -1101,7 +1102,7 @@ export function Home() {
   if (waitingBetterEditions > 0)
     waiting.push({
       key: "better-editions",
-      to: "/downloader?tab=better-editions",
+      to: BETTER_EDITIONS_TAB,
       icon: Sparkles,
       label: `${waitingBetterEditions} better ${waitingBetterEditions === 1 ? "edition" : "editions"} waiting`,
     });

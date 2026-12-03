@@ -885,7 +885,10 @@ behaviour is documented in the [README](../README.md) and the
   `progressDetail`, so a reload shows the same; the tab polls the status every
   2.5 seconds while the Task is active. Progress and outcome are a status
   region (`role="status"`); while the search runs only the line that changed
-  is read out. The Task's details on the Tasks page show the same lines.
+  is read out. The Task's details on the Tasks page show the same lines, and
+  the summary of a completed or cancelled search there links to the tab
+  (`BETTER_EDITIONS_TAB` in `lib/betterEditions.ts`, the one place the web
+  spells the tab's address).
   `downloader/BetterEditionSearchControls.tsx` is the top of the tab: the
   library picker (Kavita's libraries from `api.recommendationLibraries`, the
   ticked ones from `queryKeys.betterEditionLibraries()`, saved on every
