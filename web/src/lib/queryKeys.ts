@@ -37,6 +37,10 @@ export const queryKeys = {
   /** What a Better Edition Search stored: its finds, in any view, and their count. */
   betterEditions: (...scope: unknown[]) =>
     ["better-editions", ...scope] as const,
+  /** The Kavita libraries ticked for a Better Edition Search. No Task changes them. */
+  betterEditionLibraries: () => ["better-edition-libraries"] as const,
+  /** Kavita's libraries by name, as the Discover library pickers list them. */
+  recommendationLibraries: () => ["recommendation-libraries"] as const,
 };
 
 /** `[root]` without a scope (the prefix of every scope), else `[root, scope]`. */

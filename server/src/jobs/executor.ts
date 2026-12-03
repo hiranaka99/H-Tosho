@@ -59,6 +59,7 @@ import { describeKeptProtected } from "../contracts/metadata.js";
 import { checkWatchedSearches } from "../services/watchedSearches.js";
 import {
   runBetterEditionSearch,
+  libraryScope,
   seriesScope,
 } from "../services/betterEditionSearch.js";
 import { scanMatchSuggestions } from "../services/matchSuggestions.js";
@@ -726,8 +727,9 @@ async function runBetterEditionSearchJob(
   log: LogFn,
   signal?: AbortSignal
 ): Promise<JobResult> {
+  const { libraryIds, seriesId } = job.payload;
   const summary = await runBetterEditionSearch({
-    scope: seriesScope(job.payload.seriesId),
+    scope: libraryIds ? libraryScope(libraryIds) : seriesScope(seriesId),
     searchEverythingAgain: job.payload.searchEverythingAgain,
     log,
     checkCancelled: () => throwIfJobCancelled(job.id),

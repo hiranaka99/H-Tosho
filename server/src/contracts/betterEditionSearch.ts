@@ -1,7 +1,8 @@
 /**
  * What a Better Edition Search shares with the web: the finds it stored, as
- * the Better editions tab lists them, and what it reports when it completes
- * (the result of its Task, read by the Tasks page). Pure module.
+ * the Better editions tab lists them, the libraries ticked there, and what it
+ * reports when it completes (the result of its Task, read by the Tasks page).
+ * Pure module.
  */
 
 import { isDoujinSource, type DoujinSource } from "./doujin.js";
@@ -10,6 +11,8 @@ import {
   arrayOf,
   isNonNegativeInteger,
   isNumber,
+  isPositiveId,
+  isRecord,
   isString,
   isStringArray,
   nullable,
@@ -91,6 +94,37 @@ export const isBetterEditionFindPage: Guard<BetterEditionFindPage> = objectOf({
   ),
   total: isNonNegativeInteger,
 });
+
+/** How many Kavita libraries one Better Edition Search may cover. */
+export const BETTER_EDITION_LIBRARY_LIMIT = 200;
+
+/** The Kavita libraries ticked in the Better editions tab, in the order they were saved. */
+export interface BetterEditionLibraries {
+  libraryIds: number[];
+}
+
+/**
+ * The ticked libraries in an untrusted value, each named once, or null when
+ * the value is anything but a list of library IDs under `libraryIds`.
+ */
+export function readTickedLibraries(
+  value: unknown
+): BetterEditionLibraries | null {
+  if (!isRecord(value) || Object.keys(value).some((k) => k !== "libraryIds"))
+    return null;
+  const { libraryIds } = value;
+  if (
+    !Array.isArray(libraryIds) ||
+    libraryIds.length > BETTER_EDITION_LIBRARY_LIMIT ||
+    !libraryIds.every(isPositiveId)
+  )
+    return null;
+  return { libraryIds: [...new Set(libraryIds)] };
+}
+
+export const isBetterEditionLibraries: Guard<BetterEditionLibraries> = (
+  value
+): value is BetterEditionLibraries => readTickedLibraries(value) !== null;
 
 /** How many results one query reads at most; an artist with more is named in the summary. */
 export const BETTER_EDITION_RESULT_LIMIT = 100;
