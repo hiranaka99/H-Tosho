@@ -11,8 +11,13 @@ const dataDir = fs.mkdtempSync(
 );
 process.env.HTOSHO_DATA_DIR = dataDir;
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
-const { listBetterEditionFinds, runBetterEditionSearch, seriesScope } =
-  await import("../src/services/betterEditionSearch.js");
+const {
+  dismissBetterEditionFinds,
+  listBetterEditionFinds,
+  restoreBetterEditionFinds,
+  runBetterEditionSearch,
+  seriesScope,
+} = await import("../src/services/betterEditionSearch.js");
 const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
 const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
@@ -718,6 +723,171 @@ test("seeing a stored find again updates it and does not count it as new", async
   assert.equal(finds[0].title, "The Lantern Keeper [Decensored] [Digital]");
   assert.equal(finds[0].pageCount, 21);
   assert.equal(finds[0].foundAt, first.foundAt);
+});
+
+/** The gallery IDs listed in a view, in a fixed order. */
+const idsIn = (view?: "waiting" | "dismissed") =>
+  listBetterEditionFinds(view)
+    .map((find) => find.galleryId)
+    .toSorted();
+
+/** Dismiss a Hitomi find at a time of its own: dismissals are told apart by their time. */
+async function dismissLater(galleryId: string): Promise<void> {
+  dismissBetterEditionFinds([{ source: "hitomi", galleryId }]);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
+test("a dismissed find leaves the waiting list and is listed as dismissed", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  archive("harbour.cbz", { title: "Harbour Lights", artist: "Sample Artist" });
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+    gallery("hitomi", "502", "Harbour Lights [Uncensored]"),
+  ];
+  await run();
+  assert.deepEqual(idsIn("waiting"), ["501", "502"]);
+  assert.deepEqual(idsIn("dismissed"), []);
+
+  const dismissed = dismissBetterEditionFinds([
+    { source: "hitomi", galleryId: "501" },
+  ]);
+
+  assert.equal(dismissed, 1);
+  assert.deepEqual(idsIn("waiting"), ["502"]);
+  assert.deepEqual(idsIn("dismissed"), ["501"]);
+  // The waiting list is what a caller gets when it names no view.
+  assert.deepEqual(idsIn(), ["502"]);
+});
+
+test("a dismissed find stays dismissed when a later search finds it again, and restoring it brings it back", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+  ];
+  await run();
+  dismissBetterEditionFinds([{ source: "hitomi", galleryId: "501" }]);
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored] [Digital]"),
+  ];
+
+  const again = await run();
+
+  assert.equal(again.newFinds, 0);
+  assert.deepEqual(idsIn("waiting"), []);
+  // The search still updates what it stored for the dismissed find.
+  assert.deepEqual(
+    listBetterEditionFinds("dismissed").map((find) => find.title),
+    ["The Lantern Keeper [Decensored] [Digital]"]
+  );
+
+  const restored = restoreBetterEditionFinds([
+    { source: "hitomi", galleryId: "501" },
+  ]);
+
+  assert.equal(restored, 1);
+  assert.deepEqual(idsIn("waiting"), ["501"]);
+  assert.deepEqual(idsIn("dismissed"), []);
+  // A restored find is an ordinary waiting find again: a search leaves it there.
+  await run();
+  assert.deepEqual(idsIn("waiting"), ["501"]);
+});
+
+test("the finds dismissed last are listed first, and dismissing one again does not move it", async () => {
+  const titles = ["Work One", "Work Two", "Work Three"];
+  titles.forEach((title, index) =>
+    archive(`${index}.cbz`, { title, artist: "Sample Artist" })
+  );
+  answers.hitomi = () =>
+    titles.map((title, index) =>
+      gallery("hitomi", String(700 + index), `${title} [Uncensored]`)
+    );
+  await run();
+  await dismissLater("701");
+  await dismissLater("700");
+  await dismissLater("702");
+
+  await dismissLater("701");
+
+  assert.deepEqual(
+    listBetterEditionFinds("dismissed").map((find) => find.galleryId),
+    ["702", "700", "701"]
+  );
+});
+
+test("dismissing or restoring a gallery that is not a stored find changes nothing", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+  ];
+  await run();
+
+  // The same gallery ID on another Doujin Provider is another gallery.
+  assert.equal(
+    dismissBetterEditionFinds([
+      { source: "nhentai", galleryId: "501" },
+      { source: "hitomi", galleryId: "999" },
+    ]),
+    0
+  );
+  assert.equal(
+    restoreBetterEditionFinds([{ source: "hitomi", galleryId: "999" }]),
+    0
+  );
+  assert.deepEqual(idsIn("waiting"), ["501"]);
+  assert.deepEqual(idsIn("dismissed"), []);
+
+  // A dismissal belongs to the Kavita server the find was found on.
+  setKavitaConnection({ baseUrl: "https://other.example", apiKey: "secret" });
+  assert.equal(
+    dismissBetterEditionFinds([{ source: "hitomi", galleryId: "501" }]),
+    0
+  );
+  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
+  assert.deepEqual(idsIn("waiting"), ["501"]);
+});
+
+test("a dismissed find is not listed once its gallery is downloaded or its Owned Copy is gone", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  const harbour = archive("harbour.cbz", {
+    title: "Harbour Lights",
+    artist: "Sample Artist",
+  });
+  archive("meadow.cbz", { title: "Quiet Meadow", artist: "Sample Artist" });
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+    gallery("hitomi", "502", "Harbour Lights [Uncensored]"),
+    gallery("hitomi", "503", "Quiet Meadow [Uncensored]"),
+  ];
+  await run();
+  dismissBetterEditionFinds(
+    ["501", "502", "503"].map((galleryId) => ({
+      source: "hitomi" as const,
+      galleryId,
+    }))
+  );
+  assert.deepEqual(idsIn("dismissed"), ["501", "502", "503"]);
+
+  // 501 was downloaded after all, and the copy 502 improves on was deleted.
+  getDb()
+    .insert(schema.downloadQueue)
+    .values({ source: "hitomi", galleryId: "501", status: "completed" })
+    .run();
+  fs.rmSync(harbour);
+
+  assert.deepEqual(idsIn("dismissed"), ["503"]);
+  assert.deepEqual(idsIn("waiting"), []);
 });
 
 test("finds belong to the Kavita server they were found on", async () => {

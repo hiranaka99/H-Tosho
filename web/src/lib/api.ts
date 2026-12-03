@@ -418,6 +418,8 @@ import {
 import {
   isBetterEditionFindPage,
   isBetterEditionLibraries,
+  type BetterEditionFindRef,
+  type BetterEditionFindView,
 } from "../../../server/src/contracts/betterEditionSearch";
 import {
   isSuggestedFollow,
@@ -1039,12 +1041,28 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ items, reviewed }),
     }),
-  /** One page of the Better Edition finds waiting to be reviewed. */
-  betterEditionFinds: (page: { offset: number; limit: number }) =>
+  /** One page of the Better Edition finds in a view: waiting to be reviewed, or dismissed. */
+  betterEditionFinds: (page: {
+    view: BetterEditionFindView;
+    offset: number;
+    limit: number;
+  }) =>
     request(
       isBetterEditionFindPage,
-      `/doujin/better-editions?offset=${page.offset}&limit=${page.limit}`
+      `/doujin/better-editions?offset=${page.offset}&limit=${page.limit}&view=${page.view}`
     ),
+  /** Dismiss finds: they leave the waiting list and are listed as dismissed. */
+  dismissBetterEditionFinds: (items: BetterEditionFindRef[]) =>
+    request(isOk, "/doujin/better-editions/dismiss", {
+      method: "POST",
+      body: JSON.stringify({ items }),
+    }),
+  /** Restore dismissed finds to the waiting list. */
+  restoreBetterEditionFinds: (items: BetterEditionFindRef[]) =>
+    request(isOk, "/doujin/better-editions/restore", {
+      method: "POST",
+      body: JSON.stringify({ items }),
+    }),
   /** The queued or running Better Edition Search, else the latest one, else null. */
   betterEditionSearchStatus: () =>
     request(nullable(isJob), "/doujin/better-editions/search"),

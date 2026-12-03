@@ -612,14 +612,28 @@ behaviour is documented in the [README](../README.md) and the
     warnings, and shows under Needs attention, exactly when a query failed; a
     stop always follows a failed query. Both keys are absent from a clean run.
   - Listing rules: which finds are listed is decided when they are read, never
-    by changing a row. `listBetterEditionFinds()` returns the finds of the
-    current Kavita server address, newest first, and leaves a find out once
-    its gallery is owned (`owned_galleries`) or has a completed download, and
-    once none of the Owned Copies it improves on exist any more. An Owned Copy
-    with an archive exists while that file is on disk; one without an archive
-    is a gallery H-Tosho downloaded and keeps on record, so it always exists.
-    A listed find names only the Owned Copies that still exist.
-    `listBetterEditionFindsPage()` is one page of that list with the total.
+    by changing a row. `listBetterEditionFinds(view)` returns the finds of the
+    current Kavita server address in one of two views: `waiting` (the
+    default), newest first, or `dismissed`, latest dismissal first. In either
+    view it leaves a find out once its gallery is owned (`owned_galleries`) or
+    has a completed download, and once none of the Owned Copies it improves on
+    exist any more. An Owned Copy with an archive exists while that file is on
+    disk; one without an archive is a gallery H-Tosho downloaded and keeps on
+    record, so it always exists. A listed find names only the Owned Copies
+    that still exist.
+    `listBetterEditionFindsPage()` is one page of a view with the view's total.
+  - Dismissal: a find is dismissed while `dismissed_at` on its own row holds a
+    time, and waiting while it is NULL. `dismissBetterEditionFinds()` and
+    `restoreBetterEditionFinds()` (`services/betterEditionFindDismissal.ts`,
+    exported through the module) set and clear it for finds named by Doujin
+    Provider and gallery ID on the current Kavita server address, and return
+    how many of them are stored finds. Dismissing a dismissed find keeps its
+    first time. A search writes every column of a stored find except
+    `found_at` and `dismissed_at`, so a dismissed find stays dismissed however
+    often it is found again, and it is not counted as a new find. Nothing else
+    records a dismissal: once maintenance deletes a dismissed find's row (its
+    gallery was downloaded, or its Owned Copies were all deleted), a later
+    search that finds the gallery again stores it as a new, waiting find.
   - Maintenance: `pruneBetterEditionFinds()` deletes the finds that can never
     be listed again, on any Kavita server address: those whose gallery is
     owned or downloaded, and those whose Owned Copies were all deleted. An
@@ -628,9 +642,17 @@ behaviour is documented in the [README](../README.md) and the
     unmounted share are kept. `index.ts` runs it at start and once a day.
   - Routes (`routes/api/betterEditions.ts`, with the shared types and guards
     in `contracts/betterEditionSearch.ts`):
-    - `GET /doujin/better-editions?offset&limit` (limit 1 to 100, default 25)
-      answers `{ items, total }`. Covers are made public here with
-      `publicCover()`; stored rows keep the raw URL.
+    - `GET /doujin/better-editions?view&offset&limit` (`view` is `waiting`,
+      the default, or `dismissed`; limit 1 to 100, default 25) answers
+      `{ items, total }`, the total being the view's. Covers are made public
+      here with `publicCover()`; stored rows keep the raw URL. It answers 400
+      for a view or page it does not have.
+    - `POST /doujin/better-editions/dismiss` and
+      `POST /doujin/better-editions/restore` take
+      `{ items: [{ source, galleryId }] }` with 1 to 100 finds and answer
+      `{ ok: true }`. They answer 400 when the body names its finds wrongly
+      (any other key included) and 404 when none of them is a stored find.
+      Naming a find that is already in the view asked for is not an error.
     - `POST /doujin/better-editions/search` takes the Task's command
       (`{ seriesId }` or `{ libraryIds }`, with the optional
       `searchEverythingAgain`), resolves a series' name for the Tasks page and
@@ -762,10 +784,11 @@ behaviour is documented in the [README](../README.md) and the
   the resolved variant. `ownership.ts` turns library reports into one verdict
   per card (in library, downloaded, possible duplicate, better edition).
 - `downloader/BetterEditionsTab.tsx` is Discover's **Better editions** tab
-  (`?tab=better-editions`). It pages the finds
-  (`queryKeys.betterEditions("waiting", page)`) and reads the search status
-  (`queryKeys.betterEditions("search")`) to choose between its empty states:
-  no libraries ticked, no search yet, a search running, and nothing waiting.
+  (`?tab=better-editions`). A **Waiting** / **Dismissed** filter chooses the
+  view; the tab pages its finds (`queryKeys.betterEditions(view, page)`) and
+  reads the search status (`queryKeys.betterEditions("search")`) to choose
+  between its empty states: no libraries ticked, no search yet, a search
+  running, nothing waiting, and no dismissed finds.
   `downloader/BetterEditionSearchControls.tsx` is the top of the tab: the
   library picker (Kavita's libraries from `api.recommendationLibraries`, the
   ticked ones from `queryKeys.betterEditionLibraries()`, saved on every
@@ -774,12 +797,19 @@ behaviour is documented in the [README](../README.md) and the
   `disabledReason` disables both and is shown beside them and tied to them
   with `aria-describedby`: Kavita unreachable or not connected (the library
   list failed to load), a search queued or running, or nothing ticked. The
-  finds list does not depend on Kavita, so it stays usable while the buttons
-  are disabled. Each find is a
-  `GalleryCard` with the Better edition verdict and the card's `improvesOn`
-  line, which names the Owned Copies. Details, page preview and **Download**
-  are the page's own (`GalleryDetailModal`, `useGalleryDownload`), so a find
-  downloads by its own link through the **Download better edition** review.
+  finds lists do not depend on Kavita, so they stay usable while the buttons
+  are disabled. Each find is a `GalleryCard` with the Better edition
+  verdict and the card's `improvesOn` line, which names the Owned Copies.
+  Details, page preview and **Download** are the page's own
+  (`GalleryDetailModal`, `useGalleryDownload`), so a find downloads by its own
+  link through the **Download better edition** review.
+  **Dismiss** and **Restore** are the card's `review` action, which Following
+  also uses; its `wording` gives the tooltips and the accessible name for the
+  list the card is in (Following's Inbox when left out). `useFindDismissal.ts`
+  calls the routes, then invalidates the whole `queryKeys.betterEditions()`
+  prefix, so both views and the count of waiting finds refresh. A dismissal
+  shows a notice with **Undo**, and focus moves from the card that left to the
+  next find, or to the filter when none is left.
   The tab has no polling of its own: the Settle tracker refreshes it. On
   Libraries, a series' ⋮ menu starts the search for that series
   (`api.startBetterEditionSearch`) and its toast links to the tab.

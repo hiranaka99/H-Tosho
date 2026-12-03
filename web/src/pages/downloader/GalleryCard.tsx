@@ -221,6 +221,8 @@ interface GalleryCardProps {
   review?: {
     state: "pending" | "reviewed" | "unreviewed";
     onChange: (item: DoujinSearchResult, reviewed: boolean) => void;
+    /** What Dismiss and Restore say about where the gallery goes; Following's Inbox when left out. */
+    wording?: ReviewWording;
   };
   feedback?: { pending: boolean; onOpen: (item: DoujinSearchResult) => void };
   display?: "full" | "recommendation" | "discovery";
@@ -241,6 +243,25 @@ interface GalleryCardProps {
   /** Titles of the Owned Copies this gallery is a Better Edition of (Better editions). */
   improvesOn?: readonly string[];
 }
+
+/**
+ * The words of a card's Dismiss and Restore for the list it sits in. Keep one
+ * object per list: the card re-renders when it is handed another.
+ */
+export interface ReviewWording {
+  /** Tooltip of Dismiss: where the gallery goes. */
+  dismissHint: string;
+  /** Tooltip of Restore: where the gallery returns to. */
+  restoreHint: string;
+  /** Accessible name of Restore for a gallery's title. */
+  restoreName: (title: string) => string;
+}
+
+const INBOX_WORDING: ReviewWording = {
+  dismissHint: "Remove from Inbox; it stays in All finds",
+  restoreHint: "Return to Inbox",
+  restoreName: (title) => `Return ${title} to inbox`,
+};
 
 export interface WatchOrigin {
   searchId: number;
@@ -288,6 +309,7 @@ function sameGalleryCardProps(
     prev.onDownload !== next.onDownload ||
     prev.selection?.onToggle !== next.selection?.onToggle ||
     prev.review?.onChange !== next.review?.onChange ||
+    prev.review?.wording !== next.review?.wording ||
     prev.feedback?.onOpen !== next.feedback?.onOpen ||
     prev.onOriginSelect !== next.onOriginSelect ||
     prev.origin?.searchId !== next.origin?.searchId ||
@@ -394,6 +416,7 @@ export const GalleryCard = React.memo(function GalleryCard({
     selected = selection?.selected ?? false;
   const onToggleSelect = selection?.onToggle,
     onReview = review?.onChange;
+  const reviewWording = review?.wording ?? INBOX_WORDING;
   const reviewed = review?.state === "reviewed",
     reviewPending = review?.state === "pending";
   const onFeedback = feedback?.onOpen,
@@ -730,13 +753,11 @@ export const GalleryCard = React.memo(function GalleryCard({
               onClick={() => onReview(item, !reviewed)}
               aria-label={
                 reviewed
-                  ? `Return ${item.title} to inbox`
+                  ? reviewWording.restoreName(item.title)
                   : `Dismiss ${item.title}`
               }
               title={
-                reviewed
-                  ? "Return to Inbox"
-                  : "Remove from Inbox; it stays in All finds"
+                reviewed ? reviewWording.restoreHint : reviewWording.dismissHint
               }
             >
               <span

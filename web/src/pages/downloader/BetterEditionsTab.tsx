@@ -1,23 +1,41 @@
 import * as React from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { Sparkles } from "lucide-react";
+import { EyeOff, Sparkles } from "lucide-react";
+import type { BetterEditionFindView } from "../../../../server/src/contracts/betterEditionSearch";
 import { api, type DoujinSearchResult } from "../../lib/api";
 import { queryKeys } from "../../lib/queryKeys";
-import { EmptyState, Pager } from "../../components/ui";
+import { EmptyState, Pager, SegmentedControl } from "../../components/ui";
 import {
   BetterEditionSearchControls,
   useBetterEditionLibraries,
 } from "./BetterEditionSearchControls";
-import { GalleryCard, PRIORITY_COVERS } from "./GalleryCard";
+import {
+  GalleryCard,
+  PRIORITY_COVERS,
+  type ReviewWording,
+} from "./GalleryCard";
 import { GallerySkeletonGrid } from "./GallerySkeletons";
 import { SearchFailure } from "./SearchFailure";
 import type { GalleryOwnership } from "./ownership";
 import type { DownloadSetup } from "./state";
+import { useFindDismissal } from "./useFindDismissal";
 
 const PAGE_SIZE = 12;
 /** Every find is a Better Edition by construction: the search stored nothing else. */
 const BETTER_EDITION: GalleryOwnership = { type: "better-edition" };
+
+/** The two lists of finds, as the filter names them. */
+const VIEWS = [
+  { id: "waiting", label: "Waiting" },
+  { id: "dismissed", label: "Dismissed" },
+] as const satisfies readonly { id: BetterEditionFindView; label: string }[];
+/** Dismiss and Restore on a find's card, in this tab's words. */
+const FIND_WORDING: ReviewWording = {
+  dismissHint: "Remove from the waiting list; it stays under Dismissed",
+  restoreHint: "Return to the waiting list",
+  restoreName: (title) => `Restore ${title}`,
+};
 
 const linkClass =
   "inline-flex min-h-8 items-center text-primary underline underline-offset-4 max-lg:min-h-11 pointer-coarse:min-h-11";
@@ -27,9 +45,10 @@ const inlineLinkClass = "text-primary underline underline-offset-4";
 /**
  * Discover's Better editions tab: the libraries to search and the buttons that
  * start a search, then the finds a Better Edition Search stored, each with the
- * Owned Copy it improves on. The list and the search status
- * share the `queryKeys.betterEditions()` prefix, which the Settle tracker
- * refreshes when a search settles and when a download completes.
+ * Owned Copy it improves on, waiting to be reviewed or dismissed. The lists
+ * and the search status share the `queryKeys.betterEditions()` prefix, which
+ * the Settle tracker refreshes when a search settles and when a download
+ * completes, and this tab when a find is dismissed or restored.
  */
 export function BetterEditionsTab({
   onOpen,
@@ -45,15 +64,19 @@ export function BetterEditionsTab({
   /** Galleries whose download is being checked for duplicates. */
   pendingKeys: ReadonlySet<string>;
 }) {
+  const [view, setView] = React.useState<BetterEditionFindView>("waiting");
   const [page, setPage] = React.useState(1);
   const finds = useQuery({
-    queryKey: queryKeys.betterEditions("waiting", page),
+    queryKey: queryKeys.betterEditions(view, page),
     queryFn: () =>
       api.betterEditionFinds({
+        view,
         offset: (page - 1) * PAGE_SIZE,
         limit: PAGE_SIZE,
       }),
-    placeholderData: keepPreviousData,
+    // Another page of the same list may stand in while this one loads; the other list may not.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === view ? previous : undefined,
   });
   const search = useQuery({
     queryKey: queryKeys.betterEditions("search"),
@@ -88,8 +111,10 @@ export function BetterEditionsTab({
   const searching = task?.status === "queued" || task?.status === "running";
   const { ticked } = useBetterEditionLibraries();
 
+  const { changing, setDismissed, rootRef } = useFindDismissal(cards);
+
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={rootRef} className="flex flex-col gap-4">
       <BetterEditionSearchControls searching={searching} />
       {searching && (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
@@ -102,6 +127,17 @@ export function BetterEditionsTab({
           </Link>
         </div>
       )}
+      <SegmentedControl
+        items={VIEWS}
+        value={view}
+        onChange={(next) => {
+          setView(next);
+          setPage(1);
+        }}
+        label="Finds shown"
+        className="self-start"
+        itemClassName="min-h-11"
+      />
       {finds.isError ? (
         <SearchFailure
           title="Could not load better editions"
@@ -114,7 +150,9 @@ export function BetterEditionsTab({
       ) : cards.length ? (
         <>
           <h2 className="text-sm font-medium">
-            {total} better {total === 1 ? "edition" : "editions"} waiting
+            {view === "dismissed"
+              ? `${total} dismissed`
+              : `${total} better ${total === 1 ? "edition" : "editions"} waiting`}
           </h2>
           <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
             {cards.map(({ key, item, improvesOn }, index) => (
@@ -133,6 +171,15 @@ export function BetterEditionsTab({
                   ownership={BETTER_EDITION}
                   display="discovery"
                   improvesOn={improvesOn}
+                  review={{
+                    state: changing.has(key)
+                      ? "pending"
+                      : view === "dismissed"
+                        ? "reviewed"
+                        : "unreviewed",
+                    onChange: setDismissed,
+                    wording: FIND_WORDING,
+                  }}
                 />
               </div>
             ))}
@@ -146,6 +193,12 @@ export function BetterEditionsTab({
             }}
           />
         </>
+      ) : view === "dismissed" ? (
+        <EmptyState
+          icon={<EyeOff className="h-8 w-8" />}
+          title="No dismissed finds"
+          description="A find you dismiss is listed here, where you can restore it."
+        />
       ) : searching ? (
         <EmptyState
           icon={<Sparkles className="h-8 w-8" />}

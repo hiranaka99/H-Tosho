@@ -238,6 +238,104 @@ test("after a search that found nothing, the tab says nothing is waiting", async
   await expect(panel.getByText("No search yet")).toHaveCount(0);
 });
 
+test("a find is dismissed from its card, stays under Dismissed when found again, and is restored to the waiting list", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const project = testInfo.project.name;
+  await signIn(page);
+  const fixture = await setUp(page, project);
+  /** Run the fixture series' search to its end. */
+  const search = async () => {
+    const started = await page.request.post(
+      "/api/doujin/better-editions/search",
+      { data: { seriesId: fixture.series.id } }
+    );
+    expect(started.status()).toBe(202);
+    const { id } = await started.json();
+    await page.request.post(`/api/__test/better-editions/${project}/release`);
+    await expect
+      .poll(() => taskStatus(page, id), { timeout: 15_000 })
+      .toBe("completed");
+  };
+  await search();
+
+  await page.goto("/downloader?tab=better-editions");
+  const panel = page.getByRole("tabpanel");
+  const card = panel
+    .getByRole("article")
+    .filter({ hasText: fixture.find.title });
+  const filter = panel.getByRole("radiogroup", { name: "Finds shown" });
+  const waiting = filter.getByRole("radio", { name: "Waiting", exact: true });
+  const dismissedFilter = filter.getByRole("radio", {
+    name: "Dismissed",
+    exact: true,
+  });
+  const dismiss = card.getByRole("button", {
+    name: `Dismiss ${fixture.find.title}`,
+  });
+  await expect(waiting).toBeChecked();
+  await expect(card).toBeVisible();
+  // A waiting find offers Dismiss next to Download.
+  await expect(
+    card.getByRole("button", { name: `Download ${fixture.find.title}` })
+  ).toBeVisible();
+
+  // Dismiss, from the keyboard: the find leaves the waiting list.
+  await dismiss.focus();
+  await page.keyboard.press("Enter");
+  await expect(card).toHaveCount(0);
+  await expect(
+    panel.getByText("No better editions waiting", { exact: true })
+  ).toBeVisible();
+  // Focus is not dropped with the card: it moves to the filter.
+  await expect(waiting).toBeFocused();
+
+  // A dismissal can be taken back where it was made.
+  const notice = page
+    .getByRole("status")
+    .filter({ hasText: "moved to Dismissed" });
+  await expect(notice).toContainText(fixture.find.title);
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(card).toBeVisible();
+  await dismiss.click();
+  await expect(card).toHaveCount(0);
+
+  // The Dismissed filter lists it, with the Owned Copy it improves on.
+  await dismissedFilter.click();
+  await expect(dismissedFilter).toBeChecked();
+  await expect(card).toBeVisible();
+  await expect(
+    card.getByText(`Improves on ${fixture.series.ownedTitle}`, { exact: true })
+  ).toBeVisible();
+  await expect(dismiss).toHaveCount(0);
+  const restore = card.getByRole("button", {
+    name: `Restore ${fixture.find.title}`,
+  });
+  await expect(restore).toBeVisible();
+
+  // A later search finds the gallery again and leaves it dismissed.
+  await search();
+  await page.reload();
+  await expect(waiting).toBeChecked();
+  await expect(
+    panel.getByText("No better editions waiting", { exact: true })
+  ).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await dismissedFilter.click();
+  await expect(card).toBeVisible();
+
+  // Restore returns it to the waiting list.
+  await restore.click();
+  await expect(card).toHaveCount(0);
+  await expect(
+    panel.getByText("No dismissed finds", { exact: true })
+  ).toBeVisible();
+  await waiting.click();
+  await expect(card).toBeVisible();
+  await expect(dismiss).toBeVisible();
+});
+
 test("Find better editions is disabled until a library is ticked, then starts one search for the ticked libraries", async ({
   page,
 }, testInfo) => {
