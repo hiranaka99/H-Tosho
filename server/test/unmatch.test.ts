@@ -640,7 +640,7 @@ describe("unmatch repairs the series cover it resets", () => {
     );
     assert.match(
       body.coverRepair.error,
-      /Mount the series' library folder into H-Tosho/
+      /add a Library Path Mapping in Settings/
     );
     assert.equal(
       getDb()
