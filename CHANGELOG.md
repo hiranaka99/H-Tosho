@@ -1,5 +1,35 @@
 # Changelog
 
+## v4.6.0
+
+H-Tosho can now look for uncensored or decensored editions of galleries you already own. Title syncs keep a series' edition label, series with no cover get one, and Home and Tasks are easier to work through.
+
+- **Find better editions.** Discover has a new **Better editions** tab. Tick the Kavita libraries to search and choose **Find better editions** to look on Hitomi, nHentai and E-Hentai for uncensored or decensored editions of galleries you own. One Task covers every ticked library and skips what it searched in the last 30 days; **Search everything again** ignores that. A series' ⋮ menu on Libraries runs the same search for one series. Each find shows the gallery it improves on, with **Download** and **Dismiss**, and Home shows how many are waiting. Nothing is downloaded, replaced or deleted automatically. Once one edition of a work is downloaded, finds of the same work on the other sites leave the list. nHentai can't search "uncensored" and "decensored" together, so a gallery marked only "decensored" in its title can be missed there.
+- **E-Hentai in Better Edition Search.** While an E-Hentai account is saved, the search also covers E-Hentai or ExHentai, whichever the account uses. It shares E-Hentai's request limit with downloads, searches and Following, so those are slower while it runs. Without an account E-Hentai is skipped. If E-Hentai reports an exhausted quota, a ban, too many requests or a rejected account, the search stops on E-Hentai at once and covers the remaining artists next time.
+- **Edition labels stay in titles.** When a Metadata Provider title is applied, from the Identify dialog, automatic sync or auto-match, a label such as "(decensored)" or "[Uncensored]" stays in the series title. It is added when the series' Doujin Provider tags say the release is uncensored. In the Identify dialog you can choose the plain title instead, and H-Tosho remembers that choice for the series.
+- **Missing covers are repaired.** A series with no cover in Kavita gets one: Kavita is asked to refresh the series, and if it still has no cover, H-Tosho uploads the first page of the first archive. This runs from **Use first page** in the Identify dialog, and automatically after an unmatch, a finished download and a Protected Merge. Each repair has its own Metadata history entry.
+- **Dismiss tasks from Needs attention.** Dismiss one task, or all of them with **Dismiss all**, without deleting it or its logs. Restore a dismissed task from its details. Protected Fields that Apply & Sync leaves unchanged are now listed as **Kept protected** instead of counting as a warning.
+- **Home.** The waiting strip shows only what needs you, such as failed downloads and uncertain matches. Provider updates sit beside New in Following, and row actions sit next to the covers. Rejecting a match, dismissing an update and similar actions can be undone from a bar on the card. Scans can be cancelled and failed update checks and syncs retried from Home. On desktop, **R** reviews the next match or update, **J** and **K** move between matches, and **Enter** opens the selected one. Recent activity explains failed syncs in plain words; a series or volume number such as 404 is no longer mistaken for an HTTP error.
+- **Search suggested artists.** An artist in Following's Suggested follows has a **Search** button that runs the artist search on Hitomi, nHentai, E-Hentai or All sources. **Back** returns to the same place in Following.
+- **Faster dismissals.** "Don't recommend this gallery" hides the card at once instead of after several seconds, and puts it back if the server refuses. Like, mute and undo are faster too.
+- **Clearer auto-match.** The library button now reads **Auto-match N unmatched**, and its tooltip says that it applies each confident match without asking.
+- **Fresher pages after Tasks.** When a Task or download finishes, every page showing data it changed refreshes, including Home's provider-update card and open series details.
+- **Series folders.** H-Tosho finds a series in any folder of a multi-folder Kavita library, using the most specific Library Path Mapping when one applies. Deleting a series, rewriting ComicInfo titles and uploading covers now happen only in the series' own folder. When its archives can't be reached, Apply & Sync applies the other metadata, leaves out the title rewrite, and says which folder to mount or map.
+- **Archive and ComicInfo fixes.**
+  - Titles with `&`, `<` or `>` are written to archives without a false "verification failed" error.
+  - A failed title rewrite now also removes the ComicInfo.xml it added, so a series can no longer split.
+  - Archives packed on macOS no longer use a hidden `__MACOSX` file as their first page or count its pages twice.
+  - A commented-out ComicInfo field is no longer read as a value.
+- **Download names.** Long Japanese, Chinese and Korean titles are shortened to fit the 255-byte filename limit, so their downloads no longer fail on Linux. Existing downloads keep their names.
+- **Scraped titles.** Invalid character codes in E-Hentai, Hitomi and MyAnimeList pages are kept as written instead of crashing the request or adding invisible characters, and E-Hentai titles are no longer decoded twice.
+- **All sources search.** Punctuation in a title, such as `Re:Zero`, `Fate: Stay Night` or `Sword Art - Extra`, is searched as text instead of being read as a filter or an exclusion.
+- **Theme.** With the theme set to System, H-Tosho follows a change of your system's light or dark mode right away.
+
+### Upgrade notes
+
+- **Series outside Kavita's folders:** if H-Tosho can't reach a series' archives at the path Kavita reports, title rewrites, deleting the series and cover uploads for that series are skipped. Mount the library at the path Kavita uses, or add a mapping under **Settings → Kavita → Kavita library folders**, to allow them.
+- The database is updated automatically on the first start. This release doesn't change the Docker image's `Dockerfile` or runtime dependencies, so Docker installs can update from **App updates**.
+
 ## v4.5.0
 
 H-Tosho can now watch E-Hentai searches on **Following**, and each site's search now does what the query says. Libraries, repeat searches, and download history are also faster.
