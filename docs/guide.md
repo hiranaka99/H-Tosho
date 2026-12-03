@@ -211,11 +211,6 @@ deleted. Following finds that are better editions are counted on Home and
 called out in Discord notifications. To look for better editions of what you
 already own, see [Find better editions](#find-better-editions).
 
-When a Better Edition Search has left finds for you to review, Home shows how
-many are waiting (for example **3 better editions waiting**). Choose it to open
-the **Better editions** tab in **Discover**. Nothing is shown while none are
-waiting.
-
 These are metadata matches, not image comparisons. Known differences in language
 or page count stay separate; missing metadata, unrelated source title variants,
 and archives without usable ComicInfo may prevent a match. Detection metadata
@@ -465,6 +460,11 @@ copy it improves on is deleted. **Dismiss** removes a wrong or unwanted find
 from the list, and it stays dismissed when a later search finds it again;
 choose **Dismissed** to see those finds and **Restore** one. Nothing is
 downloaded, replaced or deleted automatically.
+
+While finds are waiting, Home shows how many (for example
+**3 better editions waiting**). Choose it to open the **Better editions** tab.
+Dismissed and downloaded finds are not counted, and nothing is shown while none
+are waiting.
 
 ### Enable Discord notifications
 
