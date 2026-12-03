@@ -566,8 +566,9 @@ behaviour is documented in the [README](../README.md) and the
   - E-Hentai: its lane is started only while an E-Hentai account is saved
     (`isAccountConfigured()`, read once when the search starts), and searches
     the site that account selects, E-Hentai or ExHentai. Without an account
-    the lane is not started and the summary lists it under `skipped` with the
-    reason (`skipReason()`); that is information, not a warning. Its queries
+    its plan is skipped with that reason (`skipReason()`), so no query is
+    sent, its progress reads as `skipped`, and the summary lists it under
+    `skipped`; that is information, not a warning. Its queries
     go through the shared request gate (`downloader/ehentaiGate.ts`) like
     every other E-Hentai request, and the search adds no cap or pacing of its
     own: a query costs one list request per 50 results and one metadata
@@ -608,8 +609,9 @@ behaviour is documented in the [README](../README.md) and the
     (every query for that artist was sent, completed or failed), when it stops
     and when it finishes. A lane with no query to send is `skipped` with the
     reason from its `LanePlan.skipped` (no copies to search for, or every
-    artist searched in the last 30 days) and never appears as zero progress; a
-    lane that is left out for any other reason sets the same field. The
+    artist searched in the last 30 days) and never appears as zero progress.
+    E-Hentai without a saved account sets the same field, and a lane that
+    E-Hentai refuses is `stopped` with the reason its summary gives. The
     executor keeps each report on the Task: `jobQueue.setProgressDetail()`
     writes it to the Task's stored state (`jobs.state_json`, key
     `progressDetail`) and every read of the Task returns it as
