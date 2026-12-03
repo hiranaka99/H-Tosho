@@ -210,6 +210,11 @@ decensored upload on the same source. Downloading it still opens a review
 deleted. Following finds that are better editions are counted on Home and
 called out in Discord notifications.
 
+When a Better Edition Search has left finds for you to review, Home shows how
+many are waiting (for example **3 better editions waiting**). Choose it to open
+the **Better editions** tab in **Discover**. Nothing is shown while none are
+waiting.
+
 These are metadata matches, not image comparisons. Known differences in language
 or page count stay separate; missing metadata, unrelated source title variants,
 and archives without usable ComicInfo may prevent a match. Detection metadata
