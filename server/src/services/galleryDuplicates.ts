@@ -515,10 +515,32 @@ const identityKey = ({ source, galleryId }: GalleryKeyed) =>
   isDoujinSource(source)
     ? galleryKey(source, galleryId)
     : `${source}:${galleryId}`;
+/** Leads the key of every archive the duplicate-library scan stored. */
+const FILE_KEY_PREFIX = "duplicate-file:";
 const storeKey = (identity: GalleryIdentity) =>
   identity.path
-    ? `duplicate-file:${identity.path}`
+    ? `${FILE_KEY_PREFIX}${identity.path}`
     : `duplicate-gallery:${identityKey(identity)}`;
+
+/**
+ * The archives the duplicate-library scan holds, by path. The scan drops an
+ * archive once it is gone from every folder it could list, so one that is not
+ * among these no longer exists as far as the scan can tell.
+ */
+export function scannedArchivePaths(): Set<string> {
+  const rows = getDb()
+    .select({ key: schema.keyValueStore.key })
+    .from(schema.keyValueStore)
+    .where(
+      and(
+        gte(schema.keyValueStore.key, FILE_KEY_PREFIX),
+        // ";" is the character after ":": every key with the prefix sorts below it.
+        lt(schema.keyValueStore.key, "duplicate-file;")
+      )
+    )
+    .all();
+  return new Set(rows.map((row) => row.key.slice(FILE_KEY_PREFIX.length)));
+}
 const ACTIVE_TASK_STATUSES = ["completed", "queued", "downloading", "paused"];
 
 export function recordGalleryIdentity(gallery: DoujinGallery): GalleryIdentity {

@@ -12,9 +12,8 @@ const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-better-edition-search-memory-")
 );
 process.env.HTOSHO_DATA_DIR = dataDir;
-const { closeDb, getDb, initDb, pruneDatabase, schema } =
-  await import("../src/db/index.js");
-const { runBetterEditionSearch, seriesScope } =
+const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
+const { pruneBetterEditionSearch, runBetterEditionSearch, seriesScope } =
   await import("../src/services/betterEditionSearch.js");
 const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
@@ -462,7 +461,7 @@ test("the daily maintenance forgets copies that no longer exist", async () => {
   assert.deepEqual(sent().nhentai, []);
 
   await deleteCopy();
-  pruneDatabase();
+  pruneBetterEditionSearch();
   archive("one.cbz", one);
   await search();
   assert.deepEqual(sent().nhentai, [nhentai("Artist One")]);

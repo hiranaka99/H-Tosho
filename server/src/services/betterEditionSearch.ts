@@ -67,6 +67,7 @@ import {
   languageKey,
   rememberDuplicateLibraryRoots,
   scanLibraryArchives,
+  scannedArchivePaths,
   type GalleryIdentity,
 } from "./galleryDuplicates.js";
 import { isAccountConfigured } from "./ehentaiAccount.js";
@@ -995,13 +996,22 @@ function archiveDeleted(file: string): boolean {
   }
 }
 
+/** Rows deleted per statement, well under SQLite's limit on bound values. */
+const DELETE_BATCH = 400;
+
+function batches<T>(values: readonly T[]): T[][] {
+  const out: T[][] = [];
+  for (let start = 0; start < values.length; start += DELETE_BATCH)
+    out.push(values.slice(start, start + DELETE_BATCH));
+  return out;
+}
+
 /**
  * Delete the stored finds that can never be listed again, on any Kavita
  * server: those whose gallery is owned or downloaded, and those with no
- * archive left to improve on, each one deleted. Run by the daily database
- * maintenance. Returns how many were deleted.
+ * archive left to improve on, each one deleted.
  */
-export function pruneBetterEditionFinds(): number {
+function pruneFinds(): void {
   const db = getDb();
   const rules = listingRules();
   const gone: number[] = [];
@@ -1015,9 +1025,32 @@ export function pruneBetterEditionFinds(): number {
     )
       gone.push(row.id);
   }
-  for (let start = 0; start < gone.length; start += 400)
-    db.delete(findsTable)
-      .where(inArray(findsTable.id, gone.slice(start, start + 400)))
-      .run();
-  return gone.length;
+  for (const ids of batches(gone))
+    db.delete(findsTable).where(inArray(findsTable.id, ids)).run();
+}
+
+/**
+ * Forget the copies that no longer exist, on any Kavita server: the memory's
+ * records of archives the duplicate-library scan no longer holds.
+ */
+function forgetDeletedCopies(): void {
+  const db = getDb();
+  const scanned = scannedArchivePaths();
+  const gone = db
+    .selectDistinct({ archivePath: memoryTable.archivePath })
+    .from(memoryTable)
+    .all()
+    .map((row) => row.archivePath)
+    .filter((archivePath) => !scanned.has(archivePath));
+  for (const paths of batches(gone))
+    db.delete(memoryTable).where(inArray(memoryTable.archivePath, paths)).run();
+}
+
+/**
+ * The module's share of the daily database maintenance: delete the finds
+ * that can never be listed again, and forget the copies that no longer exist.
+ */
+export function pruneBetterEditionSearch(): void {
+  pruneFinds();
+  forgetDeletedCopies();
 }

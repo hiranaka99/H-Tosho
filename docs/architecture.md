@@ -512,7 +512,7 @@ behaviour is documented in the [README](../README.md) and the
   `runBetterEditionSearch({ scope, searchEverythingAgain, log, checkCancelled, signal, onProgress })`,
   `seriesScope()`, `libraryScope()`, `listBetterEditionFinds()`,
   `listBetterEditionFindsPage({ offset, limit })` and
-  `pruneBetterEditionFinds()`. It keeps no state in memory between calls.
+  `pruneBetterEditionSearch()`. It keeps no state in memory between calls.
   - Task: `find-better-editions` names one series (`{ seriesId }`) or 1 to 200
     Kavita libraries (`{ libraryIds }`, `BETTER_EDITION_LIBRARY_LIMIT`), never
     both, shown as **Find better editions**, with an optional
@@ -659,11 +659,10 @@ behaviour is documented in the [README](../README.md) and the
     once, when the search starts. `searchEverythingAgain` ignores it, and so
     does a scope with `honoursMemory: false` (a series search); both still
     record what they cover. E-Hentai and ExHentai are one provider to the
-    memory. The daily database maintenance (`pruneOldData()` in
-    `db/index.ts`) deletes the rows of copies that no longer exist: archives
-    with no `duplicate-file:<path>` row left in `key_value_store`, which the
-    duplicate-library scan drops once an archive is gone from every folder it
-    could list.
+    memory. `pruneBetterEditionSearch()` deletes the rows of copies that no
+    longer exist: archives the duplicate-library scan no longer holds
+    (`scannedArchivePaths()` in `services/galleryDuplicates.ts`; the scan
+    drops an archive once it is gone from every folder it could list).
   - Finds: every result goes through `findBetterEditions()` with the metadata
     the search returned. A result is a find when it is a Better Edition and at
     least one Owned Copy it improves on is an archive in scope. Finds live in
@@ -718,13 +717,17 @@ behaviour is documented in the [README](../README.md) and the
     gallery was downloaded, or the archives it improves on were all deleted),
     a later search that finds the gallery again stores it as a new, waiting
     find.
-  - Maintenance: `pruneBetterEditionFinds()` deletes the finds that can never
-    be listed again, on any Kavita server address: those whose gallery is
-    owned or downloaded, and those with no archive left to improve on, each
-    one deleted (an Owned Copy without an archive does not keep the row). An
+  - Maintenance: `pruneBetterEditionSearch()` is the module's share of the
+    daily database maintenance, for the memory (above) and the finds. It
+    deletes the finds that can never be listed again, on any Kavita server
+    address: those whose gallery is owned or downloaded, and those with no
+    archive left to improve on, each one deleted (an Owned Copy without an
+    archive does not keep the row). An
     archive counts as deleted only when it is missing and the nearest folder
     that remains is readable and not empty, so the finds of a library on an
-    unmounted share are kept. `index.ts` runs it at start and once a day.
+    unmounted share are kept. `index.ts` runs it at start and hands it to
+    `startDatabaseMaintenance()` (`db/index.ts`), whose one daily timer runs
+    it after the retention sweep; `db/index.ts` knows neither table.
   - Routes (`routes/api/betterEditions.ts`, with the shared types and guards
     in `contracts/betterEditionSearch.ts`):
     - `GET /doujin/better-editions?view&offset&limit` (`view` is `waiting`,

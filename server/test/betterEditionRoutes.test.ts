@@ -20,7 +20,7 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
 const {
   listBetterEditionFinds,
-  pruneBetterEditionFinds,
+  pruneBetterEditionSearch,
   runBetterEditionSearch,
   seriesScope,
 } = await import("../src/services/betterEditionSearch.js");
@@ -402,7 +402,7 @@ test("the daily maintenance deletes a find whose only Owned Copy left has no arc
   await search();
   fs.rmSync(copy);
 
-  pruneBetterEditionFinds();
+  pruneBetterEditionSearch();
 
   // The find does not come back with the archive: its row is gone.
   archive("harbour.cbz", "Quiet Harbour");
@@ -740,7 +740,7 @@ test("the daily maintenance deletes finds that can never be listed again, and no
   fs.rmSync(lantern);
   assert.deepEqual(await listedIds(), ["503"]);
 
-  pruneBetterEditionFinds();
+  pruneBetterEditionSearch();
 
   // Neither comes back when what hid it is undone: their rows are gone.
   archive("lantern.cbz", "The Lantern Keeper");
@@ -764,7 +764,7 @@ test("the daily maintenance keeps a find whose library folder is not there at th
   fs.rmSync(seriesDir, { recursive: true });
   assert.deepEqual(await listedIds(), []);
 
-  pruneBetterEditionFinds();
+  pruneBetterEditionSearch();
 
   fs.mkdirSync(seriesDir);
   fs.renameSync(archive("restored.cbz", "The Lantern Keeper"), lantern);

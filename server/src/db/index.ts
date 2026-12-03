@@ -94,13 +94,20 @@ export function pruneDatabase(): void {
 }
 
 const PRUNE_INTERVAL_MS = 86_400_000;
-/** Daily retention sweep for servers that stay up for weeks. Returns a stop function. */
+/**
+ * Daily maintenance for servers that stay up for weeks: the retention sweep,
+ * then `alsoDaily`, the pruning of modules that own their tables (this module
+ * cannot import them), then the space both freed is reclaimed. Returns a stop
+ * function.
+ */
 export function startDatabaseMaintenance(
+  alsoDaily: () => void = () => {},
   intervalMs = PRUNE_INTERVAL_MS
 ): () => void {
   const timer = setInterval(() => {
     try {
       pruneDatabase();
+      alsoDaily();
       if (sqliteHandle?.open) {
         sqliteHandle.pragma("incremental_vacuum(500)");
         sqliteHandle.pragma("wal_checkpoint(PASSIVE)");
@@ -142,9 +149,8 @@ const cutoff = (days: number): string =>
 
 /**
  * Delete finished jobs (and their logs) older than JOB_RETENTION_DAYS, sync
- * history older than HISTORY_RETENTION_DAYS, saved series search metadata
- * not read for SERIES_SEARCH_METADATA_RETENTION_DAYS, and what a Better
- * Edition Search remembers of deleted copies. Runs at process start and daily
+ * history older than HISTORY_RETENTION_DAYS, and saved series search metadata
+ * not read for SERIES_SEARCH_METADATA_RETENTION_DAYS. Runs at process start and daily
  * thereafter; the tables are small and indexed, so this is cheap. Cutoffs use SQLite's own
  * timestamp format ('YYYY-MM-DD HH:MM:SS') for consistent lexicographic
  * comparison against both default-generated and app-written timestamps.
@@ -178,17 +184,6 @@ function pruneOldData(sqlite: Database.Database): void {
     sqlite
       .prepare(`DELETE FROM series_search_metadata WHERE read_at < ?`)
       .run(Date.now() - SERIES_SEARCH_METADATA_RETENTION_DAYS * 86_400_000);
-    // What a Better Edition Search remembers of copies that no longer exist:
-    // archives the duplicate-library scan holds no `duplicate-file:<path>`
-    // row for (services/galleryDuplicates.ts drops a row once its archive is
-    // gone from every folder it could list).
-    sqlite
-      .prepare(
-        `DELETE FROM better_edition_searched WHERE NOT EXISTS (
-           SELECT 1 FROM key_value_store
-           WHERE key = 'duplicate-file:' || better_edition_searched.archive_path)`
-      )
-      .run();
   })();
   pruneMetadataHistory(sqlite);
 }
