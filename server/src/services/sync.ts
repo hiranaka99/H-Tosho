@@ -28,10 +28,8 @@ import type {
 } from "../kavita/types.js";
 import { fetchProviderMetadata } from "../match/autoMatcher.js";
 import { setSeriesTitleInCbzFiles } from "../lib/cbz.js";
-import {
-  resolveSeriesArchives,
-  unreachableSeriesFiles,
-} from "./seriesFiles.js";
+import { isPathUnreachable } from "../lib/paths.js";
+import { resolveSeriesArchives } from "./seriesFiles.js";
 import { mapLimit } from "../lib/http.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
 import { getCredentialMap } from "./settings.js";
@@ -559,6 +557,43 @@ export async function applyResolvedSeriesMatch(
   return result;
 }
 
+async function prepareTitleArchives(
+  client: KavitaClient,
+  series: KavitaSeries,
+  journal: MetadataJournal,
+  opts: Pick<ApplySeriesOptions, "signal" | "isCancelled">
+): Promise<{ files: string[] } | { reason: string }> {
+  const { dir, files, reason } = await resolveSeriesArchives(
+    client,
+    series,
+    "exact",
+    { requireAllDirectories: true }
+  );
+  const checkCancelled = () => {
+    if (opts.signal?.aborted || opts.isCancelled?.())
+      throw opts.signal?.reason ?? new JobCancelled();
+  };
+  checkCancelled();
+  if (dir === null) return { reason };
+  if (files.length === 0)
+    return {
+      reason:
+        "Check that the series folder contains CBZ files and is readable by H-Tosho.",
+    };
+
+  try {
+    await journal.captureArchives(files);
+  } catch (error) {
+    if (!isPathUnreachable(error)) throw error;
+    checkCancelled();
+    return {
+      reason: `Check that H-Tosho can read every CBZ in "${dir}" and that the library folder is mounted and accessible.`,
+    };
+  }
+  checkCancelled();
+  return { files };
+}
+
 async function applyResolvedSeriesMatchRecorded(
   client: KavitaClient,
   opts: ApplySeriesOptions,
@@ -573,11 +608,8 @@ async function applyResolvedSeriesMatchRecorded(
     throw opts.signal?.reason ?? new JobCancelled();
   let titleFilesUpdated = 0;
   let titleFilesVerified = 0;
-  // A checked TITLE means "make the series title this". The two halves should
-  // agree: rewrite ComicInfo.Series in every locally accessible chapter, then
-  // rename the Kavita record. If Kavita's files are not mounted into H-Tosho,
-  // skip only the rename rather than failing the entire metadata/cover match;
-  // renaming Kavita alone would let its next scan split the series.
+  // Rewrite ComicInfo.Series in the exact series folder before renaming the
+  // Kavita record so both titles agree on the next scan.
   const excludedFields = [
     ...new Set([...(opts.excludedFields ?? []), ...protectedFields]),
   ];
@@ -610,18 +642,14 @@ async function applyResolvedSeriesMatchRecorded(
     !excludedFields.includes("title") &&
     newTitle !== series.name.trim()
   ) {
-    const { dir, files } = await resolveSeriesArchives(client, series);
-    if (!dir || files.length === 0) {
+    const preflight = await prepareTitleArchives(client, series, journal, opts);
+    if ("reason" in preflight) {
       excludedFields.push("title");
-      preflightWarnings.push(
-        `Title was not changed because ${unreachableSeriesFiles(series)}, then retry Apply & Sync. Other selected metadata and covers were still synced.`
-      );
+      journal.skipFieldVerification("title");
+      preflightWarnings.push(`Title was not changed. ${preflight.reason}`);
     } else {
-      if (opts.signal?.aborted || opts.isCancelled?.())
-        throw opts.signal?.reason ?? new JobCancelled();
-      await journal.captureArchives(files);
       const rewrite = await setSeriesTitleInCbzFiles(
-        files,
+        preflight.files,
         newTitle,
         opts.signal
       );

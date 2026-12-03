@@ -35,6 +35,7 @@ const originalFetch = globalThis.fetch;
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: dataDir });
   setNotificationSettings(DEFAULT_NOTIFICATIONS);
   // A plain-title choice applied by one test must not leak into the next.
   getDb().delete(schema.seriesPlainTitleChoices).run();
@@ -581,7 +582,9 @@ test("alternate English title (not display or romanized) is accepted as selected
     );
 });
 
-test("inaccessible CBZ files skip only the rename and still apply the match", async () => {
+test("manual Apply & Sync skips both title writes when only a guessed folder exists", async () => {
+  const folder = "Title preflight";
+  const files = labelledSeriesFiles(folder);
   const logs: Array<{ level: string; message: string }> = [];
   const notifications: Array<{
     embeds: Array<{
@@ -592,7 +595,7 @@ test("inaccessible CBZ files skip only the rename and still apply the match", as
   setNotificationSettings({
     discord: { enabled: true, webhookUrl: "https://discord.test/webhook" },
   });
-  const state = { requests: [] as RequestLog[] };
+  const state = { requests: [] as RequestLog[], currentName: DOWNLOADED_NAME };
   globalThis.fetch = (async (
     input: string | URL | Request,
     init?: RequestInit
@@ -612,6 +615,7 @@ test("inaccessible CBZ files skip only the rename and still apply the match", as
           id: "00faf1ea-5086-4d75-9621-5a597e523e21",
           attributes: {
             title: { "ja-ro": "Live!: Soto de Koubi Shiyou!" },
+            description: { en: "Selected summary" },
             status: "completed",
             originalLanguage: "ja",
           },
@@ -623,8 +627,8 @@ test("inaccessible CBZ files skip only the rename and still apply the match", as
       return Response.json({ response: "collection", data: [] });
     return kavitaApplyMock(
       state,
-      path.join(dataDir, "not-mounted"),
-      "Old Name"
+      path.join(dataDir, "not-mounted", folder),
+      DOWNLOADED_NAME
     )(input, init);
   }) as typeof fetch;
 
@@ -642,7 +646,15 @@ test("inaccessible CBZ files skip only the rename and still apply the match", as
   assert.equal(result.matched, 1);
   assert.equal(result.failed, 0);
   assert.equal(result.warnings, 1);
+  assert.equal(result.titleFilesUpdated, undefined);
   assert.equal(result.pushed?.includes("name"), false);
+  assert.equal(state.currentName, DOWNLOADED_NAME);
+  assert.ok(result.pushed?.includes("summary"));
+  for (const file of files)
+    assert.equal(
+      parseComicInfo((await readComicInfo(file))!).fields.Series,
+      DOWNLOADED_NAME
+    );
   assert.ok(
     logs.some(
       (entry) =>
@@ -651,17 +663,22 @@ test("inaccessible CBZ files skip only the rename and still apply the match", as
     )
   );
   const history = await readJson(await api.request("/series/42/history"));
-  assert.match(history[0].details.warnings[0], /Mount.*retry Apply & Sync/);
+  assert.match(
+    history[0].details.warnings[0],
+    /Library Path Mapping in Settings → Kavita → Kavita library folders/
+  );
   assert.deepEqual(
     notifications,
     [],
     "manual matching stays silent even when it completes with warnings"
   );
-  assert.equal(
-    state.requests.some((request) =>
-      request.url.endsWith("/api/Series/update")
-    ),
-    false
+  assert.ok(
+    state.requests.some(
+      (request) =>
+        request.url.endsWith("/api/Series/metadata") &&
+        JSON.parse(String(request.init?.body)).seriesMetadata.summary ===
+          "Selected summary"
+    )
   );
   const row = getDb()
     .select()
@@ -670,6 +687,135 @@ test("inaccessible CBZ files skip only the rename and still apply the match", as
     .get();
   assert.equal(row?.status, "matched");
 });
+
+for (const failure of ["open", "rename"]) {
+  test(
+    failure === "open"
+      ? "manual Apply & Sync applies other metadata when a mapped CBZ cannot be read"
+      : "manual Apply & Sync rolls back and reports a denied archive rewrite",
+    async (t) => {
+      const folder = "Mapped archive " + failure;
+      const kavitaRoot = path.join(dataDir, "Remote title library");
+      const localRoot = path.join(dataDir, "Mounted title library");
+      const files = labelledSeriesFiles(
+        path.join("Mounted title library", folder)
+      );
+      const dir = path.join(localRoot, folder);
+      setDownloaderSettings({
+        ...DEFAULT_DOWNLOADER,
+        libraryPathMappings: [{ kavitaPath: kavitaRoot, localPath: localRoot }],
+      });
+      const state = {
+        requests: [] as RequestLog[],
+        currentName: DOWNLOADED_NAME,
+      };
+      const serveKavita = kavitaApplyMock(
+        state,
+        path.join(kavitaRoot, folder),
+        DOWNLOADED_NAME
+      );
+      const mangaId = "00faf1ea-5086-4d75-9621-5a597e523e21";
+      let summary = "Old summary";
+      globalThis.fetch = async (input, init) => {
+        const url = String(input);
+        if (url.includes("api.mangadex.org/manga/" + mangaId + "?"))
+          return Response.json({
+            data: {
+              id: mangaId,
+              attributes: {
+                title: { en: "Lantern Keeper" },
+                description: { en: "Selected summary" },
+              },
+              relationships: [],
+            },
+          });
+        if (url.includes("api.mangadex.org/cover?"))
+          return Response.json({ response: "collection", data: [] });
+        if (url.endsWith("/api/Series/metadata"))
+          summary = JSON.parse(String(init?.body)).seriesMetadata.summary;
+        if (url.includes("/api/Series/metadata?"))
+          return Response.json({ ...EMPTY_METADATA, summary });
+        return serveKavita(input, init);
+      };
+      const denied = Object.assign(new Error("Permission denied"), {
+        code: "EACCES",
+        syscall: failure,
+        path: files[1],
+      });
+      const open = fs.promises.open;
+      const rename = fs.promises.rename;
+      const blocked =
+        failure === "open"
+          ? t.mock.method(
+              fs.promises,
+              "open",
+              async (...args: Parameters<typeof open>) => {
+                if (args[0] === files[1]) throw denied;
+                return open(...args);
+              }
+            )
+          : t.mock.method(
+              fs.promises,
+              "rename",
+              async (...args: Parameters<typeof rename>) => {
+                if (args[1] === files[1]) throw denied;
+                return rename(...args);
+              }
+            );
+
+      const warnings: string[] = [];
+      const apply = runJob(
+        makeJob(921, {
+          seriesId: 42,
+          providerId: "mangadex",
+          providerSeriesId: mangaId,
+          excludedFields: ["url"],
+          cover: false,
+        }),
+        (level, message) => {
+          if (level === "warn") warnings.push(message);
+        }
+      );
+      if (failure === "open") {
+        const result = await apply;
+        assert.equal(result.failed, 0);
+        assert.equal(result.warnings, 1);
+        assert.match(
+          warnings[0],
+          /Title was not changed.*CBZ.*mounted and accessible/i
+        );
+        assert.ok(warnings[0].includes(dir));
+        assert.equal(summary, "Selected summary");
+      } else {
+        await assert.rejects(apply, /Permission denied/);
+        assert.equal(summary, "Old summary");
+      }
+      blocked.mock.restore();
+      assert.equal(state.currentName, DOWNLOADED_NAME);
+      for (const file of files)
+        assert.equal(
+          parseComicInfo((await readComicInfo(file))!).fields.Series,
+          DOWNLOADED_NAME
+        );
+      const history = await readJson(
+        await api.request("/series/42/metadata-history")
+      );
+      const entry = history.items[0];
+      assert.equal(entry.status, failure === "open" ? "completed" : "partial");
+      assert.deepEqual(
+        entry.changedFields,
+        failure === "open" ? ["summary"] : []
+      );
+      const detail = await readJson(
+        await api.request("/series/42/metadata-history/" + entry.id)
+      );
+      assert.equal(
+        detail.archives.length,
+        failure === "open" ? 0 : files.length
+      );
+    }
+  );
+}
 
 test("a held-back Protected Field is reported as information, not a warning", async () => {
   const { saveFieldPolicy, getFieldPolicy } =
@@ -925,7 +1071,145 @@ async function stubAnilist(
   };
 }
 
+test("manual Apply & Sync follows the Library Path Mapping for both title writes", async () => {
+  const folder = "Mapped title";
+  const kavitaRoot = path.join(dataDir, "Kavita root");
+  const localRoot = path.join(dataDir, "Local root");
+  const files = labelledSeriesFiles(path.join("Local root", folder));
+  const namesakes = labelledSeriesFiles(folder);
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: dataDir,
+    libraryPathMappings: [{ kavitaPath: kavitaRoot, localPath: localRoot }],
+  });
+  const restore = await stubAnilist();
+  const state = { requests: [] as RequestLog[], currentName: DOWNLOADED_NAME };
+  globalThis.fetch = kavitaApplyMock(
+    state,
+    path.join(kavitaRoot, folder),
+    DOWNLOADED_NAME
+  );
+  try {
+    const result = await runJob(
+      makeJob(918, {
+        seriesId: 42,
+        providerId: "anilist",
+        providerSeriesId: "777",
+        cover: false,
+      }),
+      () => {}
+    );
+    assert.equal(result.failed, 0);
+    assert.equal(result.warnings, undefined);
+    assert.equal(result.titleFilesVerified, 2);
+    assert.equal(state.currentName, LABELLED_NAME);
+    for (const file of files)
+      assert.equal(
+        parseComicInfo((await readComicInfo(file))!).fields.Series,
+        LABELLED_NAME
+      );
+    for (const file of namesakes)
+      assert.equal(
+        parseComicInfo((await readComicInfo(file))!).fields.Series,
+        DOWNLOADED_NAME
+      );
+  } finally {
+    restore();
+  }
+});
+
+test("manual Apply & Sync reports an unavailable mapped mount and preserves both titles", async () => {
+  const folder = "Unavailable mapped title";
+  const dir = path.join(dataDir, folder);
+  const files = labelledSeriesFiles(folder);
+  const localRoot = path.join(dataDir, "Unmounted title library");
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: dataDir,
+    libraryPathMappings: [{ kavitaPath: dataDir, localPath: localRoot }],
+  });
+  const restore = await stubAnilist();
+  const state = { requests: [] as RequestLog[], currentName: DOWNLOADED_NAME };
+  globalThis.fetch = kavitaApplyMock(state, dir, DOWNLOADED_NAME);
+  const warnings: string[] = [];
+  try {
+    const result = await runJob(
+      makeJob(919, {
+        seriesId: 42,
+        providerId: "anilist",
+        providerSeriesId: "777",
+        cover: false,
+      }),
+      (level, message) => {
+        if (level === "warn") warnings.push(message);
+      }
+    );
+    assert.equal(result.failed, 0);
+    assert.equal(result.warnings, 1);
+    assert.equal(result.titleFilesUpdated, undefined);
+    assert.equal(state.currentName, DOWNLOADED_NAME);
+    for (const file of files)
+      assert.equal(
+        parseComicInfo((await readComicInfo(file))!).fields.Series,
+        DOWNLOADED_NAME
+      );
+    const warning = warnings.find((message) =>
+      message.includes(path.join(localRoot, folder))
+    );
+    assert.match(warning ?? "", /mapped folder.*unavailable.*mounted/i);
+  } finally {
+    restore();
+  }
+});
+
 for (const type of ["match-series", "sync-series"] as const) {
+  test(`${type} skips both title writes when only a guessed folder exists`, async () => {
+    const folder = `Guessed ${type}`;
+    const files = labelledSeriesFiles(folder);
+    const restore = await stubAnilist([PROVIDER_NAME], ["Selected tag"]);
+    const state = {
+      requests: [] as RequestLog[],
+      currentName: DOWNLOADED_NAME,
+    };
+    globalThis.fetch = kavitaApplyMock(
+      state,
+      path.join(dataDir, "not-mounted", folder),
+      DOWNLOADED_NAME
+    );
+    const warnings: string[] = [];
+    try {
+      const result = await runJob(
+        { ...makeJob(920, { seriesId: 42, seriesIds: [42] }), type },
+        (level, message) => {
+          if (level === "warn") warnings.push(message);
+        }
+      );
+      assert.equal(result.matched, 1);
+      assert.equal(result.failed, 0);
+      assert.equal(state.currentName, DOWNLOADED_NAME);
+      for (const file of files)
+        assert.equal(
+          parseComicInfo((await readComicInfo(file))!).fields.Series,
+          DOWNLOADED_NAME
+        );
+      assert.match(
+        warnings.join("\n"),
+        /Library Path Mapping in Settings → Kavita → Kavita library folders/
+      );
+      assert.ok(
+        state.requests.some(
+          (request) =>
+            request.url.endsWith("/api/Series/metadata") &&
+            JSON.parse(String(request.init?.body)).seriesMetadata.tags.some(
+              (tag: { title: string }) => tag.title === "Selected tag"
+            )
+        )
+      );
+    } finally {
+      restore();
+    }
+  });
+
   test(`${type === "match-series" ? "auto-match" : "automatic sync"} keeps the Edition Label in Kavita and every chapter`, async () => {
     const dir = path.join(dataDir, `Labelled ${type}`);
     const files = labelledSeriesFiles(`Labelled ${type}`);

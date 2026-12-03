@@ -18,10 +18,7 @@ import {
 } from "./metadataHistory.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
 import { invalidateSeriesCoverCache } from "./seriesCoverCache.js";
-import {
-  resolveSeriesArchives,
-  unreachableSeriesFiles,
-} from "./seriesFiles.js";
+import { resolveSeriesArchives } from "./seriesFiles.js";
 
 /**
  * How long a repair waits for Kavita's forced refresh to produce a cover.
@@ -94,7 +91,7 @@ export async function repairSeriesCoverWithinLock(
       const page = await firstPage(client, series);
       if (page.kind === "no-archives")
         throw new CoverRepairError(
-          `Kavita's refresh did not regenerate the cover and ${unreachableSeriesFiles(series)}, then retry.`
+          `Kavita's refresh did not regenerate the cover. ${page.reason}`
         );
       if (page.kind === "unreadable")
         throw new CoverRepairError(
@@ -183,7 +180,7 @@ async function refreshedCover(
 type FirstPage =
   | { kind: "found"; data: Buffer }
   /** H-Tosho reached no CBZ file of the series. */
-  | { kind: "no-archives" }
+  | { kind: "no-archives"; reason: string }
   /** It reached the archives, but none has a readable image page. */
   | { kind: "unreadable"; dir: string; archives: number };
 
@@ -192,8 +189,21 @@ async function firstPage(
   client: CoverRepairClient,
   series: { libraryId: number; folderPath?: string | null }
 ): Promise<FirstPage> {
-  const { dir, files } = await resolveSeriesArchives(client, series);
-  if (!dir || !files.length) return { kind: "no-archives" };
+  const { dir, files, reason } = await resolveSeriesArchives(
+    client,
+    series,
+    "exact"
+  );
+  if (dir === null)
+    return {
+      kind: "no-archives",
+      reason: `H-Tosho cannot access this series' folder. Kavita folder: ${series.folderPath ?? "(not reported)"}. ${reason}`,
+    };
+  if (!files.length)
+    return {
+      kind: "no-archives",
+      reason: `No CBZ files were found in the series folder (${dir}). Check that the folder is mounted and contains CBZ archives, then retry.`,
+    };
   for (const file of files) {
     const image = await readCoverImage(file);
     if (image) return { kind: "found", data: image.data };

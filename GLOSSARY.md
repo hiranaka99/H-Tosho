@@ -4,6 +4,9 @@ H-Tosho manages Kavita manga and doujinshi libraries: matching series to metadat
 
 ## Language
 
+**Library Path Mapping**:
+The configured pair of paths that identify the same library folder as Kavita and H-Tosho each see it.
+
 **Doujin Provider**:
 A gallery site H-Tosho searches, watches and downloads doujinshi from: Hitomi, nHentai, or E-Hentai (including ExHentai).
 _Avoid_: Gallery source, provider (on its own)

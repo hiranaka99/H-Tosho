@@ -37,6 +37,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { getDb, schema } from "../db/index.js";
 import { KavitaClient } from "../kavita/client.js";
+import { resolveSeriesDirectory } from "../services/seriesFiles.js";
 import {
   getCredentialMap,
   getDownloaderSettings,
@@ -77,7 +78,6 @@ import {
   pathContains,
   editComicInfo,
   resolveExistingFile,
-  resolveSeriesHostDirAsync,
 } from "../lib/cbz.js";
 import { mapLimit } from "../lib/http.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
@@ -839,15 +839,10 @@ async function runDeleteSeriesJob(
   if (!lib) throw new Error(`Kavita library ${s.libraryId} not found`);
   const dl = getDownloaderSettings();
   const mappings = dl.libraryPathMappings ?? [];
-  const dir = await resolveSeriesHostDirAsync({
-    libraryPath: lib.path,
-    folderPath: s.folderPath,
-    anchors: dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : [],
-    mappings,
-  });
-  if (!dir || !fs.existsSync(dir)) {
+  const { dir, reason } = await resolveSeriesDirectory(lib, s, "exact");
+  if (dir === null) {
     throw new Error(
-      `Could not locate the series folder for "${s.name}" on this machine`
+      `Could not locate the series folder for "${s.name}" on this machine. ${reason}`
     );
   }
   // Never delete a root itself: a series whose folder is the library (or

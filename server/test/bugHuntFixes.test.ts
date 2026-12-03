@@ -210,7 +210,11 @@ describe("a series in a library's second folder", () => {
   const series = { libraryId: 7, folderPath: seriesDir };
 
   it("is found where Kavita says it is", async () => {
-    const { dir, files } = await resolveSeriesArchives(client(), series);
+    const { dir, files } = await resolveSeriesArchives(
+      client(),
+      series,
+      "discovery"
+    );
     assert.equal(dir, seriesDir);
     assert.deepEqual(files, [path.join(seriesDir, "Chapter 1.cbz")]);
   });
@@ -219,7 +223,11 @@ describe("a series in a library's second folder", () => {
     const namesake = path.join(first, "Shared title");
     fs.mkdirSync(namesake);
     fs.writeFileSync(path.join(namesake, "Other series.cbz"), buildZip([]));
-    const { dir, files } = await resolveSeriesArchives(client(), series);
+    const { dir, files } = await resolveSeriesArchives(
+      client(),
+      series,
+      "discovery"
+    );
     assert.equal(dir, seriesDir);
     assert.deepEqual(files, [path.join(seriesDir, "Chapter 1.cbz")]);
   });

@@ -12,7 +12,8 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 const { initDb } = await import("../src/db/index.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { runJob } = await import("../src/jobs/executor.js");
-const { setKavitaConnection } = await import("../src/services/settings.js");
+const { DEFAULT_DOWNLOADER, setDownloaderSettings, setKavitaConnection } =
+  await import("../src/services/settings.js");
 
 initDb();
 setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
@@ -20,12 +21,18 @@ const originalFetch = globalThis.fetch;
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  setDownloaderSettings(DEFAULT_DOWNLOADER);
 });
 
 const LIBRARY_ROOT = path.join(dataDir, "Library");
+const SECONDARY_ROOT = path.join(dataDir, "Secondary library");
 
-function makeSeriesFolder(name: string, archiveCount: number): string {
-  const dir = path.join(LIBRARY_ROOT, name);
+function makeSeriesFolder(
+  name: string,
+  archiveCount: number,
+  root = LIBRARY_ROOT
+): string {
+  const dir = path.join(root, name);
   fs.mkdirSync(dir, { recursive: true });
   for (let n = 1; n <= archiveCount; n++) {
     fs.writeFileSync(
@@ -53,12 +60,10 @@ function makeJob(seriesId: number): Job {
   };
 }
 
-function fakeKavita(series: {
-  id: number;
-  libraryId: number;
-  name: string;
-  folderPath: string;
-}) {
+function fakeKavita(
+  series: { id: number; libraryId: number; name: string; folderPath: string },
+  folders = [LIBRARY_ROOT]
+) {
   const requests: string[] = [];
   const fetchMock = (async (input: unknown) => {
     const url = String(input);
@@ -68,7 +73,7 @@ function fakeKavita(series: {
         {
           id: series.libraryId,
           name: "Library",
-          folders: [LIBRARY_ROOT],
+          folders,
           type: 0,
         },
       ]);
@@ -81,23 +86,114 @@ function fakeKavita(series: {
   return { requests, fetchMock };
 }
 
-test("delete-series removes the series folder and requests a library rescan", async () => {
-  const dir = makeSeriesFolder("Promeia", 3);
-  const { requests, fetchMock } = fakeKavita({
-    id: 5,
-    libraryId: 7,
-    name: "Promeia",
-    folderPath: dir,
-  });
+test("delete-series removes the selected series in the secondary root and rescans the library", async () => {
+  const namesake = makeSeriesFolder("Promeia", 1);
+  const dir = makeSeriesFolder("Promeia", 3, SECONDARY_ROOT);
+  const { requests, fetchMock } = fakeKavita(
+    { id: 5, libraryId: 7, name: "Promeia", folderPath: dir },
+    [LIBRARY_ROOT, SECONDARY_ROOT]
+  );
   globalThis.fetch = fetchMock;
 
   const result = await runJob(makeJob(5), () => {});
   assert.deepEqual(result, { deleted: 3 });
   assert.equal(fs.existsSync(dir), false, "the series folder is gone");
+  assert.ok(fs.existsSync(path.join(namesake, "Chapter 1.cbz")));
   assert.ok(
     requests.some((u) => u.includes("/api/Library/scan?libraryId=7")),
     "a library rescan is requested so Kavita drops the series"
   );
+});
+
+test("delete-series accepts an explicitly mapped directory with no CBZ archives", async () => {
+  const seriesName = "Mapped title";
+  const remoteRoot = path.join(dataDir, "Kavita mount");
+  const localRoot = path.join(dataDir, "H-Tosho mount");
+  const dir = makeSeriesFolder(seriesName, 0, localRoot);
+  const namesake = makeSeriesFolder(seriesName, 1);
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    libraryPathMappings: [{ kavitaPath: remoteRoot, localPath: localRoot }],
+  });
+  const { requests, fetchMock } = fakeKavita(
+    {
+      id: 10,
+      libraryId: 7,
+      name: seriesName,
+      folderPath: path.join(remoteRoot, seriesName),
+    },
+    [LIBRARY_ROOT, remoteRoot]
+  );
+  globalThis.fetch = fetchMock;
+
+  assert.deepEqual(await runJob(makeJob(10), () => {}), { deleted: 0 });
+  assert.ok(!fs.existsSync(dir));
+  assert.ok(fs.existsSync(path.join(namesake, "Chapter 1.cbz")));
+  assert.ok(requests.some((u) => u.includes("/api/Library/scan?libraryId=7")));
+});
+
+test("delete-series leaves guessed folders intact and directs the user to mappings", async () => {
+  const downloadRoot = path.join(dataDir, "Downloads");
+  const namesake = makeSeriesFolder("Guessed title", 1, SECONDARY_ROOT);
+  const download = makeSeriesFolder("Guessed title", 1, downloadRoot);
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: downloadRoot,
+  });
+  const { requests, fetchMock } = fakeKavita(
+    {
+      id: 8,
+      libraryId: 7,
+      name: "Guessed title",
+      folderPath: path.join(SECONDARY_ROOT, "Nested", "Guessed title"),
+    },
+    [LIBRARY_ROOT, SECONDARY_ROOT]
+  );
+  globalThis.fetch = fetchMock;
+
+  await assert.rejects(
+    runJob(makeJob(8), () => {}),
+    {
+      message:
+        /Library Path Mapping.*Settings → Kavita → Kavita library folders/,
+    }
+  );
+  assert.ok(fs.existsSync(path.join(namesake, "Chapter 1.cbz")));
+  assert.ok(fs.existsSync(path.join(download, "Chapter 1.cbz")));
+  assert.ok(!requests.some((u) => u.includes("/api/Library/scan")));
+});
+
+test("delete-series reports an unavailable specific mapping without trying other folders", async () => {
+  const seriesName = "Unavailable mapping";
+  const direct = makeSeriesFolder(seriesName, 1, SECONDARY_ROOT);
+  const localRoot = path.join(dataDir, "Mapped parent");
+  const broader = makeSeriesFolder(seriesName, 1, localRoot);
+  const missingMount = path.join(dataDir, "Missing mount");
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    libraryPathMappings: [
+      { kavitaPath: SECONDARY_ROOT, localPath: localRoot },
+      { kavitaPath: direct, localPath: missingMount },
+    ],
+  });
+  const { requests, fetchMock } = fakeKavita(
+    { id: 9, libraryId: 7, name: seriesName, folderPath: direct },
+    [LIBRARY_ROOT, SECONDARY_ROOT]
+  );
+  globalThis.fetch = fetchMock;
+
+  await assert.rejects(
+    runJob(makeJob(9), () => {}),
+    (error: Error) => {
+      assert.match(error.message, /mapped folder.*unavailable/i);
+      assert.ok(error.message.includes(missingMount));
+      assert.match(error.message, /check that.*mounted/i);
+      return true;
+    }
+  );
+  assert.ok(fs.existsSync(path.join(direct, "Chapter 1.cbz")));
+  assert.ok(fs.existsSync(path.join(broader, "Chapter 1.cbz")));
+  assert.ok(!requests.some((u) => u.includes("/api/Library/scan")));
 });
 
 test("delete-series refuses to delete a library root", async () => {

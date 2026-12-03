@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, test } from "node:test";
+import { afterEach, test, type TestContext } from "node:test";
 import type { Job } from "../src/jobs/queue.js";
 import { readJson } from "./helpers/json.js";
 
@@ -132,6 +132,148 @@ test("validates mapping paths and duplicate roots while accepting older configur
   }
 });
 
+test("archive listing discovers readable volumes under the secondary root's shared path", async (t) => {
+  const primary = path.join(dataDir, "kavita", "Primary");
+  const secondary = path.join(dataDir, "kavita", "Secondary");
+  const relative = path.join("Author", "Shared Series");
+  const target = path.join(downloads, relative);
+  const namesake = path.join(downloads, "Secondary", relative);
+  const unavailableVolume = path.join(target, "Unavailable volume");
+  for (const dir of [unavailableVolume, namesake])
+    fs.mkdirSync(dir, { recursive: true });
+  const chapter = path.join(target, "Chapter.cbz");
+  fs.writeFileSync(
+    chapter,
+    buildZip([
+      {
+        name: "ComicInfo.xml",
+        data: Buffer.from("<ComicInfo><Number>7</Number></ComicInfo>"),
+      },
+    ])
+  );
+  fs.writeFileSync(
+    path.join(namesake, "Other archive.cbz"),
+    buildZip([{ name: "page.jpg", data: Buffer.from("image") }])
+  );
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: downloads,
+  });
+  serveSeriesFolders([primary, secondary], path.join(secondary, relative));
+  denyDirectoryRead(t, unavailableVolume);
+
+  const response = await api.request("/cbz/series/1");
+  assert.equal(response.status, 200);
+  assert.deepEqual(await readJson(response), {
+    seriesId: 1,
+    name: "Series",
+    dir: target,
+    reason: null,
+    files: [chapter],
+    chapterNumbers: { [chapter]: "7" },
+  });
+});
+
+test("archive listing matches Windows roots regardless of case and keeps POSIX roots case-sensitive", async () => {
+  const shared = path.join(dataDir, "shared-case");
+  const relative = "Author/Case Series";
+  const target = path.join(shared, relative);
+  const namesake = path.join(shared, "secondary", relative);
+  for (const dir of [target, namesake]) fs.mkdirSync(dir, { recursive: true });
+  const chapter = path.join(target, "Chapter.cbz");
+  const other = path.join(namesake, "Other archive.cbz");
+  for (const file of [chapter, other])
+    fs.writeFileSync(
+      file,
+      buildZip([{ name: "page.jpg", data: Buffer.from("image") }])
+    );
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: shared });
+
+  const remoteName = path.basename(dataDir);
+  for (const { primary, expected } of [
+    { primary: path.win32.join("Z:\\", remoteName), expected: chapter },
+    { primary: "/" + remoteName, expected: other },
+  ]) {
+    serveSeriesFolders(
+      [primary, `${primary}/Secondary/`],
+      `${primary}/secondary/${relative}`
+    );
+    const response = await api.request("/cbz/series/1");
+    assert.equal(response.status, 200);
+    assert.deepEqual((await readJson(response)).files, [expected]);
+  }
+});
+
+for (const state of ["missing", "unreadable"]) {
+  test(
+    "archive listing reports a mapped folder that is " +
+      state +
+      " even with a shared-directory namesake",
+    async (t) => {
+      const remoteRoot = "/kavita/RemoteLibrary";
+      const mappedRoot = path.join(dataDir, state);
+      const mappedFolder = path.join(mappedRoot, "Unavailable Series");
+      const namesake = path.join(downloads, "Unavailable Series");
+      fs.mkdirSync(namesake, { recursive: true });
+      fs.writeFileSync(
+        path.join(namesake, "Other archive.cbz"),
+        buildZip([{ name: "page.jpg", data: Buffer.from("image") }])
+      );
+      setDownloaderSettings({
+        ...DEFAULT_DOWNLOADER,
+        downloadDirectory: downloads,
+        libraryPathMappings: [
+          { kavitaPath: remoteRoot, localPath: mappedRoot },
+        ],
+      });
+      serveSeriesFolders([remoteRoot], `${remoteRoot}/Unavailable Series`);
+
+      if (state === "unreadable") {
+        fs.mkdirSync(mappedFolder, { recursive: true });
+        denyDirectoryRead(t, mappedFolder);
+      }
+      const response = await api.request("/cbz/series/1");
+      assert.equal(response.status, 200);
+      const listing = await readJson(response);
+      assert.equal(listing.dir, null);
+      assert.deepEqual(listing.files, []);
+      assert.match(listing.reason, /mapped folder .* is unavailable/i);
+      assert.ok(listing.reason.includes(mappedFolder));
+      assert.match(listing.reason, /mounted and accessible/i);
+    }
+  );
+}
+
+function denyDirectoryRead(t: TestContext, deniedFolder: string): void {
+  const readdir = fs.promises.readdir;
+  t.mock.method(
+    fs.promises,
+    "readdir",
+    async (...args: Parameters<typeof readdir>) => {
+      const [dir] = args;
+      if (dir === deniedFolder)
+        throw Object.assign(new Error("Permission denied"), {
+          code: "EACCES",
+          syscall: "scandir",
+          path: dir,
+        });
+      return readdir(...args);
+    }
+  );
+}
+
+function serveSeriesFolders(folders: string[], folderPath: string): void {
+  setKavitaConnection({ baseUrl: "https://kavita.test", apiKey: "test-key" });
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/Library/libraries"))
+      return Response.json([{ id: 2, name: "Manga", type: 0, folders }]);
+    if (url.endsWith("/Series/1"))
+      return Response.json({ id: 1, libraryId: 2, name: "Series", folderPath });
+    throw new Error(`Unexpected request: ${url}`);
+  };
+}
+
 test("locates and renames mapped Manga archives without changing an identically named Doujin folder", async () => {
   const title = "Shared title";
   const mangaDir = path.join(manga, title);
@@ -203,6 +345,7 @@ test("locates and renames mapped Manga archives without changing an identically 
   assert.deepEqual(new Set(roots.roots), new Set([downloads, manga]));
   const files = await readJson(await api.request("/cbz/series/1"));
   assert.equal(files.dir, mangaDir);
+  assert.deepEqual(files.files, [path.join(mangaDir, "Chapter 1.cbz")]);
   const job: Job = {
     id: 999,
     type: "apply-series",

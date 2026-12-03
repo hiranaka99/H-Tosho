@@ -3,7 +3,6 @@ import { errnoCode } from "../contracts/guards.js";
 export {
   mapKavitaPathToLocalPath,
   resolveSeriesHostDir,
-  resolveSeriesHostDirAsync,
   type LibraryPathMapping,
 } from "../kavita/libraryPaths.js";
 import { randomUUID, createHash } from "node:crypto";
@@ -1235,14 +1234,20 @@ export async function resolveExistingFileAsync(
 /** Async listCbzFiles: same traversal, depth bound and ordering, without blocking readdir calls. */
 export async function listCbzFilesAsync(
   dir: string,
-  maxDepth = 3
+  maxDepth = 3,
+  directoryErrors: "ignore" | "root" | "all" = "ignore"
 ): Promise<string[]> {
   const out: string[] = [];
   const walk = async (d: string, depth: number): Promise<void> => {
     let entries;
     try {
       entries = await fs.promises.readdir(d, { withFileTypes: true });
-    } catch {
+    } catch (error) {
+      if (
+        directoryErrors === "all" ||
+        (depth === 0 && directoryErrors === "root")
+      )
+        throw error;
       return;
     }
     for (const e of entries) {

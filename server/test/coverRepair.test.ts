@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { coverImage } from "./fixtures/coverImage.js";
 import { readJson } from "./helpers/json.js";
 
@@ -24,10 +24,12 @@ const { api } = await import("../src/routes/api.js");
 
 initDb();
 setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
-setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: dataDir });
 Object.assign(coverRepairTiming, { pollMs: 5, timeoutMs: 60 });
 
 const realFetch = globalThis.fetch;
+beforeEach(() => {
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: dataDir });
+});
 afterEach(() => {
   globalThis.fetch = realFetch;
 });
@@ -126,7 +128,12 @@ function fakeKavita(options: {
       return Response.json({ ...EMPTY_METADATA, seriesId });
     if (url.includes("/api/Library/libraries"))
       return Response.json([
-        { id: 7, name: "Doujins", type: 0, folders: [dataDir] },
+        {
+          id: 7,
+          name: "Doujins",
+          type: 0,
+          folders: [dataDir, "/kavita/Doujins"],
+        },
       ]);
     if (url.includes("/api/Image/series-cover"))
       // Kavita refuses to serve a cover it does not have.
@@ -187,9 +194,9 @@ const posts = (kavita: FakeKavita) =>
     .filter((request) => request.method === "POST")
     .map((request) => new URL(request.url).pathname);
 
-test("a coverless series gets the cover Kavita regenerates on a forced refresh", async () => {
+test("Kavita regenerates a cover even when the series folder is unreachable", async () => {
   const kavita = fakeKavita({
-    folderPath: seriesFolder("Regenerated"),
+    folderPath: "/kavita/Doujins/Regenerated remotely",
     regenerates: true,
   });
 
@@ -217,9 +224,11 @@ test("a coverless series gets the cover Kavita regenerates on a forced refresh",
   assert.equal(covers.after.state, "captured");
 });
 
-test("when the refresh leaves no cover, the first page of the first archive is uploaded unlocked", async () => {
+test("when the refresh leaves no cover, the first readable page in the exact folder is uploaded unlocked", async () => {
+  const dir = seriesFolder("First page");
+  fs.writeFileSync(path.join(dir, "Chapter 0.cbz"), "not a zip");
   const kavita = fakeKavita({
-    folderPath: seriesFolder("First page"),
+    folderPath: dir,
     regenerates: false,
   });
 
@@ -256,9 +265,41 @@ test("when the refresh leaves no cover, the first page of the first archive is u
   assert.deepEqual(Buffer.from(await served.arrayBuffer()), firstPage);
 });
 
-test("unreachable files and no regenerated cover fail with mount advice and change nothing", async () => {
+test("the first page comes from the mapped folder when a guessed folder also exists", async () => {
+  seriesFolder("Mapped series");
+  const mappedRoot = path.join(dataDir, "Mounted library");
+  const mappedFolder = path.join(mappedRoot, "Mapped series");
+  fs.mkdirSync(mappedFolder, { recursive: true });
+  fs.writeFileSync(
+    path.join(mappedFolder, "Chapter 1.cbz"),
+    buildZip([{ name: "001.png", data: secondPage }])
+  );
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: dataDir,
+    libraryPathMappings: [
+      { kavitaPath: "/kavita/Doujins", localPath: mappedRoot },
+    ],
+  });
   const kavita = fakeKavita({
-    folderPath: "/kavita/Doujins/Not mounted here",
+    folderPath: "/kavita/Doujins/Mapped series",
+    regenerates: false,
+  });
+
+  const res = await repair(kavita.seriesId);
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(await readJson(res), {
+    status: "repaired",
+    path: "first-page",
+  });
+  assert.deepEqual(kavita.cover.image, secondPage);
+});
+
+test("a guessed folder fails with mount or mapping advice and leaves the cover absent", async () => {
+  seriesFolder("Only guessed");
+  const kavita = fakeKavita({
+    folderPath: "/kavita/Doujins/Only guessed",
     regenerates: false,
   });
 
@@ -266,11 +307,40 @@ test("unreachable files and no regenerated cover fail with mount advice and chan
 
   assert.equal(res.status, 422);
   const { error } = await readJson(res);
-  assert.match(error, /Kavita folder: \/kavita\/Doujins\/Not mounted here/);
-  assert.match(error, /H-Tosho download directory: /);
-  assert.match(error, /Mount the series' library folder into H-Tosho/);
+  assert.match(error, /Kavita folder: \/kavita\/Doujins\/Only guessed/);
+  assert.match(error, /Mount Kavita's library folder at the same path/);
+  assert.match(error, /add a Library Path Mapping in Settings/);
   assert.deepEqual(posts(kavita), ["/api/Series/refresh-metadata"]);
   assert.deepEqual(kavita.cover, { token: null, image: null, locked: false });
+  assert.deepEqual(await history(kavita.seriesId), []);
+});
+
+test("an unavailable Library Path Mapping reports its mount even with a guessed folder available", async () => {
+  seriesFolder("Unavailable mapping");
+  const mappedRoot = path.join(dataDir, "Missing mount");
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: dataDir,
+    libraryPathMappings: [
+      { kavitaPath: "/kavita/Doujins", localPath: mappedRoot },
+    ],
+  });
+  const kavita = fakeKavita({
+    folderPath: "/kavita/Doujins/Unavailable mapping",
+    regenerates: false,
+  });
+
+  const res = await repair(kavita.seriesId);
+
+  assert.equal(res.status, 422);
+  const { error } = await readJson(res);
+  assert.ok(
+    error.includes(path.join(mappedRoot, "Unavailable mapping")),
+    error
+  );
+  assert.match(error, /mapped library folder is mounted and accessible/);
+  assert.deepEqual(posts(kavita), ["/api/Series/refresh-metadata"]);
+  assert.equal(kavita.cover.token, null);
   assert.deepEqual(await history(kavita.seriesId), []);
 });
 

@@ -1,8 +1,13 @@
 import path from "node:path";
 import type { KavitaClient } from "../kavita/client.js";
 import type { KavitaLibrary } from "../kavita/types.js";
-import { listCbzFilesAsync, resolveSeriesHostDirAsync } from "../lib/cbz.js";
-import { libraryRootFor } from "../kavita/libraryPaths.js";
+import { listCbzFilesAsync } from "../lib/cbz.js";
+import { isPathUnreachable } from "../lib/paths.js";
+import {
+  libraryRootFor,
+  locateSeriesHostDirectory,
+  type SeriesDirectoryLookup,
+} from "../kavita/libraryPaths.js";
 import { getDownloaderSettings } from "./settings.js";
 
 /**
@@ -27,11 +32,48 @@ function cachedLibraries(
   return entry.libraries;
 }
 
-export interface SeriesArchives {
-  /** The series folder on this machine, or null when it cannot be reached. */
-  dir: string | null;
+type SeriesFolder = { folderPath?: string | null };
+type UnavailableSeriesDirectory = { dir: null; reason: string };
+type SeriesDirectory =
+  | { dir: string; reason: null; mappedPath?: string }
+  | UnavailableSeriesDirectory;
+
+export type SeriesArchives = SeriesDirectory & {
   /** Its CBZ files in name order; empty when the folder cannot be reached. */
   files: string[];
+};
+
+function unavailableDirectory(mappedPath?: string): UnavailableSeriesDirectory {
+  return {
+    dir: null,
+    reason: mappedPath
+      ? `The mapped folder "${mappedPath}" is unavailable. Check that the mapped library folder is mounted and accessible in H-Tosho.`
+      : "Mount Kavita's library folder at the same path or add a Library Path Mapping in Settings → Kavita → Kavita library folders.",
+  };
+}
+
+/**
+ * Locate the series directory without reading its archives. Use exact lookup
+ * for writes and discovery for callers that allow shared-directory guesses.
+ */
+export async function resolveSeriesDirectory(
+  library: Pick<KavitaLibrary, "path" | "paths"> | undefined,
+  series: SeriesFolder,
+  mode: SeriesDirectoryLookup
+): Promise<SeriesDirectory> {
+  const dl = getDownloaderSettings();
+  const { dir, mappedPath } = await locateSeriesHostDirectory(
+    {
+      libraryPath: libraryRootFor(library, series.folderPath),
+      folderPath: series.folderPath,
+      anchors: dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : [],
+      mappings: dl.libraryPathMappings,
+    },
+    mode
+  );
+  return dir === null
+    ? unavailableDirectory(mappedPath)
+    : { dir, reason: null, mappedPath };
 }
 
 /**
@@ -41,24 +83,23 @@ export interface SeriesArchives {
  */
 export async function resolveSeriesArchives(
   client: Pick<KavitaClient, "getLibraries">,
-  series: { libraryId: number; folderPath?: string | null }
+  series: SeriesFolder & { libraryId: number },
+  mode: SeriesDirectoryLookup,
+  { requireAllDirectories = false } = {}
 ): Promise<SeriesArchives> {
   const libraries = await cachedLibraries(client);
   const library = libraries.find((entry) => entry.id === series.libraryId);
-  const dl = getDownloaderSettings();
-  const dir = await resolveSeriesHostDirAsync({
-    libraryPath: libraryRootFor(library, series.folderPath),
-    folderPath: series.folderPath,
-    anchors: dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : [],
-    mappings: dl.libraryPathMappings,
-  });
-  return { dir, files: dir ? await listCbzFilesAsync(dir) : [] };
-}
-
-/** The actionable reason a series' files are out of reach, for user-facing messages. */
-export function unreachableSeriesFiles(series: {
-  folderPath?: string | null;
-}): string {
-  const dl = getDownloaderSettings();
-  return `H-Tosho cannot access this series' CBZ files. Kavita folder: ${series.folderPath ?? "(not reported)"}. H-Tosho download directory: ${dl.downloadDirectory || "(not configured)"}. Mount the series' library folder into H-Tosho (or configure the shared download directory)`;
+  const directory = await resolveSeriesDirectory(library, series, mode);
+  if (directory.dir === null) return { ...directory, files: [] };
+  try {
+    const files = await listCbzFilesAsync(
+      directory.dir,
+      undefined,
+      requireAllDirectories ? "all" : "root"
+    );
+    return { ...directory, files };
+  } catch (error) {
+    if (!isPathUnreachable(error)) throw error;
+    return { ...unavailableDirectory(directory.mappedPath), files: [] };
+  }
 }
