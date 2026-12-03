@@ -65,7 +65,7 @@ export async function resolveSeriesDirectory(
     dir: null,
     reason: unavailableMapping
       ? `The mapped folder "${unavailableMapping}" is unavailable. Check that the mapped library folder is mounted and accessible in H-Tosho.`
-      : "Mount Kavita's library folder at the same path or add a Library Path Mapping in Settings → General → Kavita library folders.",
+      : "Mount Kavita's library folder at the same path or add a Library Path Mapping in Settings → Kavita → Kavita library folders.",
   };
 }
 

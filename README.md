@@ -77,9 +77,8 @@ H-Tosho listens on `127.0.0.1:8787` and keeps its data in `server/data`. See
 
 ### Library folders
 
-Matching only needs the Kavita connection. To download into your library,
-edit CBZ files, or merge series, H-Tosho also needs write access to the folders
-Kavita uses. Mount them in `docker-compose.yml`:
+H-Tosho needs filesystem access to download into your library, edit CBZ files,
+or merge series. Mount the library folders in `docker-compose.yml`:
 
 ```yaml
 volumes:
@@ -88,10 +87,18 @@ volumes:
   - /srv/books/doujinshi:/mnt/downloads
 ```
 
-Then, under **Settings → General → Kavita library folders**, map each Kavita
-folder to where H-Tosho sees it (for example `/media/Manga` → `/mnt/manga`).
-For downloads, set **Settings → Downloader → Output folder** to a folder that a
-Kavita library watches, such as `/mnt/downloads` here.
+Deleting a series, applying a title that rewrites ComicInfo, and uploading a
+cover from an archive's first page require access to the exact series folder.
+When Kavita and H-Tosho use different paths, open **Settings → Kavita → Kavita
+library folders** and enter H-Tosho's path to the same folder (for example,
+`/mnt/manga` for Kavita's `/media/Manga`). Restore access to the mounted folder
+if a configured mapping is unavailable.
+
+Archive listing and Better Edition Search for a single series can also look in
+the shared download directory when no mapping applies and the series folder is
+unavailable at Kavita's path. Set that directory under **Settings → Downloads
+→ Output folder** to a folder that a Kavita library watches, such as
+`/mnt/downloads` here.
 
 If you'd rather keep app data and downloads in plain folders than in a Docker
 volume, use [`docker-compose.example.yml`](docker-compose.example.yml) instead.
