@@ -142,11 +142,6 @@ export function resolveSeriesHostDir(opts: {
   return null;
 }
 
-const existsAsync = (p: string) =>
-  fs.promises.access(p).then(
-    () => true,
-    () => false
-  );
 const isDirAsync = async (p: string) => {
   try {
     return (await fs.promises.stat(p)).isDirectory();
@@ -164,15 +159,9 @@ type SeriesHostDirOptions = {
 
 export type SeriesDirectoryLookup = "exact" | "discovery";
 
-export async function resolveSeriesHostDirAsync(
-  opts: SeriesHostDirOptions
-): Promise<string | null> {
-  return (await locateSeriesHostDirectory(opts)).dir;
-}
-
 export async function locateSeriesHostDirectory(
   opts: SeriesHostDirOptions,
-  mode?: SeriesDirectoryLookup
+  mode: SeriesDirectoryLookup
 ): Promise<{ dir: string | null; unavailableMapping?: string }> {
   const { libraryPath, folderPath, anchors } = opts;
   if (
@@ -191,7 +180,6 @@ export async function locateSeriesHostDirectory(
   }
   // On Windows a single leading slash is relative to the current drive.
   if (
-    mode &&
     path.isAbsolute(folderPath) &&
     !(process.platform === "win32" && /^[\\/](?![\\/])/.test(folderPath)) &&
     (await isDirAsync(folderPath))
@@ -200,20 +188,14 @@ export async function locateSeriesHostDirectory(
 
   if (mode === "exact" || !libraryPath) return { dir: null };
   return {
-    dir: await discoverSeriesHostDirectory(
-      libraryPath,
-      folderPath,
-      anchors,
-      mode === "discovery"
-    ),
+    dir: await discoverSeriesHostDirectory(libraryPath, folderPath, anchors),
   };
 }
 
 async function discoverSeriesHostDirectory(
   libraryPath: string,
   folderPath: string,
-  anchors: string[],
-  directoriesOnly: boolean
+  anchors: string[]
 ): Promise<string | null> {
   const lib = toPosix(libraryPath).replace(/\/+$/, "");
   let rel = toPosix(folderPath);
@@ -221,15 +203,13 @@ async function discoverSeriesHostDirectory(
   else if (rel === lib) rel = "";
 
   const roots: string[] = [];
-  const exists = directoriesOnly ? isDirAsync : existsAsync;
-  if (await exists(libraryPath)) roots.push(libraryPath);
+  if (await isDirAsync(libraryPath)) roots.push(libraryPath);
   const want = lastSegment(libraryPath);
   for (const a of anchors) if (lastSegment(a) === want) roots.push(a);
 
   for (const root of roots) {
     const candidate = rel ? path.join(root, ...rel.split("/")) : root;
-    if ((!rel && !directoriesOnly) || (await exists(candidate)))
-      return candidate;
+    if (await isDirAsync(candidate)) return candidate;
   }
 
   if (!rel) return null;
@@ -238,7 +218,7 @@ async function discoverSeriesHostDirectory(
   for (let depth = Math.min(3, tail.length); depth >= 1; depth--) {
     for (const a of fallbackAnchors) {
       const candidate = path.join(a, ...tail.slice(-depth));
-      if (await exists(candidate)) return candidate;
+      if (await isDirAsync(candidate)) return candidate;
     }
   }
   return null;

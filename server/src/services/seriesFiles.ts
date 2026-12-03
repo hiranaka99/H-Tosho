@@ -43,12 +43,11 @@ export type SeriesArchives = SeriesDirectory & {
 /**
  * Locate the series directory without reading its archives. Use exact lookup
  * for writes and discovery for callers that allow shared-directory guesses.
- * Omitted lookup retains the original discovery behavior for existing callers.
  */
 export async function resolveSeriesDirectory(
   library: Pick<KavitaLibrary, "path" | "paths"> | undefined,
   series: SeriesFolder,
-  mode?: SeriesDirectoryLookup
+  mode: SeriesDirectoryLookup
 ): Promise<SeriesDirectory> {
   const dl = getDownloaderSettings();
   const { dir, unavailableMapping } = await locateSeriesHostDirectory(
@@ -77,7 +76,7 @@ export async function resolveSeriesDirectory(
 export async function resolveSeriesArchives(
   client: Pick<KavitaClient, "getLibraries">,
   series: SeriesFolder & { libraryId: number },
-  mode?: SeriesDirectoryLookup
+  mode: SeriesDirectoryLookup
 ): Promise<SeriesArchives> {
   const libraries = await cachedLibraries(client);
   const library = libraries.find((entry) => entry.id === series.libraryId);
@@ -86,12 +85,4 @@ export async function resolveSeriesArchives(
     ...directory,
     files: directory.dir ? await listCbzFilesAsync(directory.dir) : [],
   };
-}
-
-/** The actionable reason a series' files are out of reach, for user-facing messages. */
-export function unreachableSeriesFiles(series: {
-  folderPath?: string | null;
-}): string {
-  const dl = getDownloaderSettings();
-  return `H-Tosho cannot access this series' CBZ files. Kavita folder: ${series.folderPath ?? "(not reported)"}. H-Tosho download directory: ${dl.downloadDirectory || "(not configured)"}. Mount the series' library folder into H-Tosho (or configure the shared download directory)`;
 }

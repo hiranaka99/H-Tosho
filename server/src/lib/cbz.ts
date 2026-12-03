@@ -3,7 +3,6 @@ import { errnoCode } from "../contracts/guards.js";
 export {
   mapKavitaPathToLocalPath,
   resolveSeriesHostDir,
-  resolveSeriesHostDirAsync,
   type LibraryPathMapping,
 } from "../kavita/libraryPaths.js";
 import { randomUUID, createHash } from "node:crypto";
