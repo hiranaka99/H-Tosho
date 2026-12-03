@@ -132,6 +132,85 @@ test("validates mapping paths and duplicate roots while accepting older configur
   }
 });
 
+test("archive listing discovers the secondary root's relative series path in the shared download directory", async () => {
+  const primary = path.join(dataDir, "kavita", "Primary");
+  const secondary = path.join(dataDir, "kavita", "Secondary");
+  const relative = path.join("Author", "Shared Series");
+  const target = path.join(downloads, relative);
+  const namesake = path.join(downloads, "Secondary", relative);
+  for (const dir of [target, namesake]) fs.mkdirSync(dir, { recursive: true });
+  const chapter = path.join(target, "Chapter.cbz");
+  fs.writeFileSync(
+    chapter,
+    buildZip([
+      {
+        name: "ComicInfo.xml",
+        data: Buffer.from("<ComicInfo><Number>7</Number></ComicInfo>"),
+      },
+    ])
+  );
+  fs.writeFileSync(
+    path.join(namesake, "Other archive.cbz"),
+    buildZip([{ name: "page.jpg", data: Buffer.from("image") }])
+  );
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: downloads,
+  });
+  serveSeriesFolders([primary, secondary], path.join(secondary, relative));
+
+  const response = await api.request("/cbz/series/1");
+  assert.equal(response.status, 200);
+  assert.deepEqual(await readJson(response), {
+    seriesId: 1,
+    name: "Series",
+    dir: target,
+    reason: null,
+    files: [chapter],
+    chapterNumbers: { [chapter]: "7" },
+  });
+});
+
+test("archive listing reports an unavailable mapping instead of listing a shared-directory namesake", async () => {
+  const remoteRoot = "/kavita/RemoteLibrary";
+  const missingRoot = path.join(dataDir, "unmounted");
+  const namesake = path.join(downloads, "Unavailable Series");
+  fs.mkdirSync(namesake, { recursive: true });
+  fs.writeFileSync(
+    path.join(namesake, "Other archive.cbz"),
+    buildZip([{ name: "page.jpg", data: Buffer.from("image") }])
+  );
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: downloads,
+    libraryPathMappings: [{ kavitaPath: remoteRoot, localPath: missingRoot }],
+  });
+  serveSeriesFolders([remoteRoot], `${remoteRoot}/Unavailable Series`);
+
+  const response = await api.request("/cbz/series/1");
+  assert.equal(response.status, 200);
+  const listing = await readJson(response);
+  assert.equal(listing.dir, null);
+  assert.deepEqual(listing.files, []);
+  assert.match(listing.reason, /mapped folder .* is unavailable/i);
+  assert.ok(
+    listing.reason.includes(path.join(missingRoot, "Unavailable Series"))
+  );
+  assert.match(listing.reason, /mounted and accessible/i);
+});
+
+function serveSeriesFolders(folders: string[], folderPath: string): void {
+  setKavitaConnection({ baseUrl: "https://kavita.test", apiKey: "test-key" });
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/Library/libraries"))
+      return Response.json([{ id: 2, name: "Manga", type: 0, folders }]);
+    if (url.endsWith("/Series/1"))
+      return Response.json({ id: 1, libraryId: 2, name: "Series", folderPath });
+    throw new Error(`Unexpected request: ${url}`);
+  };
+}
+
 test("locates and renames mapped Manga archives without changing an identically named Doujin folder", async () => {
   const title = "Shared title";
   const mangaDir = path.join(manga, title);
@@ -203,6 +282,7 @@ test("locates and renames mapped Manga archives without changing an identically 
   assert.deepEqual(new Set(roots.roots), new Set([downloads, manga]));
   const files = await readJson(await api.request("/cbz/series/1"));
   assert.equal(files.dir, mangaDir);
+  assert.deepEqual(files.files, [path.join(mangaDir, "Chapter 1.cbz")]);
   const job: Job = {
     id: 999,
     type: "apply-series",

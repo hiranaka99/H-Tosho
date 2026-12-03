@@ -3,16 +3,14 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { getDownloaderSettings } from "../../services/settings.js";
+import { resolveSeriesArchives } from "../../services/seriesFiles.js";
 import {
   imageMime,
-  listCbzFilesAsync,
   listCbzImages,
   readComicInfo,
   readZipEntryFromDisk,
   resolveExistingFileAsync,
-  resolveSeriesHostDirAsync,
 } from "../../lib/cbz.js";
-import { libraryRootFor } from "../../kavita/libraryPaths.js";
 import { mapLimit } from "../../lib/http.js";
 import { parseComicInfo } from "../../downloader/comicinfo.js";
 
@@ -188,34 +186,12 @@ api.get("/cbz/series/:id", async (c) => {
   ]);
   if (!seriesResult.ok)
     return c.json({ error: errMsg(seriesResult.error) }, 404);
-  const s = seriesResult.series;
-  const libraries = prefetchedLibs ?? (await client.getLibraries());
-  const lib = libraries.find((l) => l.id === s.libraryId);
-  const dl = getDownloaderSettings();
-  const dir = await resolveSeriesHostDirAsync({
-    libraryPath: libraryRootFor(lib, s.folderPath),
-    folderPath: s.folderPath,
-    anchors: dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : [],
-    mappings: dl.libraryPathMappings,
-  });
-  const dirExists = dir
-    ? await fs.promises.access(dir).then(
-        () => true,
-        () => false
-      )
-    : false;
-  if (!dir || !dirExists) {
-    return c.json({
-      seriesId: id,
-      name: s.name,
-      dir: null,
-      reason:
-        "Could not locate this series on this machine — type a path manually.",
-      files: [],
-      chapterNumbers: {},
-    });
-  }
-  const files = await listCbzFilesAsync(dir);
+  const { series } = seriesResult;
+  const { dir, reason, files } = await resolveSeriesArchives(
+    { getLibraries: async () => prefetchedLibs ?? client.getLibraries() },
+    series,
+    "discovery"
+  );
   // Prefill chapter numbers (merge dialog) from the archives' existing metadata.
   // Bounded: a large series must not open every archive at once.
   const chapterNumbers: Record<string, string> = {};
@@ -232,9 +208,9 @@ api.get("/cbz/series/:id", async (c) => {
   });
   return c.json({
     seriesId: id,
-    name: s.name,
+    name: series.name,
     dir,
-    reason: null,
+    reason,
     files,
     chapterNumbers,
   });
