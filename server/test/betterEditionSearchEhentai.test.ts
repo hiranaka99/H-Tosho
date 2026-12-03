@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
+import type { BetterEditionLaneProgress } from "../src/contracts/betterEditionSearchProgress.js";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 
@@ -437,6 +438,48 @@ test("a ban, too many requests and a refused account each stop E-Hentai at once,
   assert.deepEqual(await searchFailing("unavailable"), {
     queries: 3,
     stopped: undefined,
+  });
+});
+
+test("the progress shows E-Hentai as skipped while no account is saved, and as stopped with the reason when it is refused", async () => {
+  copiesByArtists(2);
+  let lanes: BetterEditionLaneProgress[] = [];
+  const search = () =>
+    runBetterEditionSearch({
+      scope: libraryScope([LIBRARY_ID]),
+      searchEverythingAgain: true,
+      log: () => {},
+      onProgress: (progress) => {
+        lanes = progress.lanes;
+      },
+    });
+
+  await search();
+
+  assert.deepEqual(lanes.at(-1), {
+    source: "ehentai",
+    state: "skipped",
+    artistsDone: 0,
+    artistsTotal: 0,
+    reason: "no E-Hentai account is saved",
+  });
+
+  saveAccount();
+  answers.ehentai = () => {
+    throw new EhentaiUpstreamError("Quota exhausted.", "quota", 509);
+  };
+  await search();
+
+  assert.deepEqual(
+    lanes.map((lane) => lane.state),
+    ["done", "done", "stopped"]
+  );
+  assert.deepEqual(lanes.at(-1), {
+    source: "ehentai",
+    state: "stopped",
+    artistsDone: 1,
+    artistsTotal: 2,
+    reason: "its quota for this account is exhausted",
   });
 });
 

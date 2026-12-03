@@ -113,9 +113,12 @@ test("with an E-Hentai account saved, the tab notes the shared request limit, an
 
   // The search now covers E-Hentai, whose find is listed beside Hitomi's.
   await find.click();
+  const status = panel.getByRole("status", { name: "Better Edition Search" });
+  await expect(status).toContainText("Better Edition Search running");
+  // Hitomi's answer is held back; E-Hentai has its own line and is not skipped.
   await expect(
-    panel.getByText("A Better Edition Search is running.", { exact: false })
-  ).toBeVisible();
+    status.getByRole("listitem").filter({ hasText: "E-Hentai" })
+  ).toContainText("2 of 2 artists, done");
   await page.request.post(`/api/__test/better-editions/${project}/release`);
   const card = panel
     .getByRole("article")

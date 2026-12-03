@@ -75,6 +75,8 @@ import {
   newFindsLabel,
   readBetterEditionSearchSummary,
 } from "../../../server/src/contracts/betterEditionSearch";
+import { readBetterEditionSearchProgress } from "../../../server/src/contracts/betterEditionSearchProgress";
+import { BetterEditionSearchLanes } from "../components/BetterEditionSearchLanes";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useNow, useNowUntil } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
@@ -401,8 +403,16 @@ function jobOutcome(job: Job): string {
     return job.progressTotal > 0
       ? `${job.progressCurrent} of ${job.progressTotal} items processed so far.`
       : "Work is in progress; no item count reported yet.";
-  if (job.status === "cancelled")
+  if (job.status === "cancelled") {
+    // A cancelled search has no summary; its last progress report says what it stored.
+    const search =
+      job.type === "find-better-editions"
+        ? readBetterEditionSearchProgress(job.progressDetail)
+        : null;
+    if (search?.newFinds)
+      return `Cancelled. ${newFindsLabel(search.newFinds)} ${search.newFinds === 1 ? "was" : "were"} stored before it stopped and ${search.newFinds === 1 ? "is" : "are"} kept.`;
     return "Cancelled. Work already performed is not undone.";
+  }
   if (
     !job.result ||
     typeof job.result !== "object" ||
@@ -1084,6 +1094,11 @@ function StopConfirm({
 
 function RunningFacts({ job }: { job: Job }) {
   const { progressCurrent: current, progressTotal: total } = job;
+  // The pair above counts every Doujin Provider's artists; these lines tell them apart.
+  const search =
+    job.type === "find-better-editions"
+      ? readBetterEditionSearchProgress(job.progressDetail)
+      : null;
   const needsEta =
     job.status === "running" &&
     total > 0 &&
@@ -1137,6 +1152,7 @@ function RunningFacts({ job }: { job: Job }) {
         </p>
       )}
       <ProgressBar value={current} max={total} active />
+      {search && <BetterEditionSearchLanes progress={search} active />}
     </section>
   );
 }

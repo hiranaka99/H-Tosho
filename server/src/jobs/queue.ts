@@ -47,6 +47,11 @@ export interface Job {
   status: JobStatus;
   progressCurrent: number;
   progressTotal: number;
+  /**
+   * Progress in more detail than the pair above, in a shape the job's type
+   * defines. Kept as last reported, whichever way the job settles.
+   */
+  progressDetail?: unknown;
   result: unknown;
   errorMessage: string | null;
   errorCode?: JobErrorCode | null;
@@ -328,8 +333,13 @@ class JobQueue {
         if (this.legacyContexts.size > 300) deleteOldest(this.legacyContexts);
       }
     }
+    // The key always appears literally in the JSON text of a state that has it.
+    const progressDetail = row.stateJson?.includes('"progressDetail"')
+      ? readStateObject(row.stateJson).progressDetail
+      : undefined;
     return {
       ...rowToJob(row, payload),
+      ...(progressDetail === undefined ? {} : { progressDetail }),
       validationError: decoded.validationError,
     };
   }
@@ -832,6 +842,28 @@ class JobQueue {
     getDb()
       .update(schema.jobs)
       .set({ progressCurrent: current, progressTotal: total })
+      .where(eq(schema.jobs.id, jobId))
+      .run();
+  }
+
+  /**
+   * Keep a job's detailed progress beside its progress pair. Unlike a result,
+   * it stays with the job when the job is cancelled or fails.
+   */
+  setProgressDetail(jobId: number, detail: unknown): void {
+    const db = getDb();
+    const row = db
+      .select({ stateJson: schema.jobs.stateJson })
+      .from(schema.jobs)
+      .where(eq(schema.jobs.id, jobId))
+      .get();
+    if (!row) return;
+    const state = {
+      ...readStateObject(row.stateJson ?? "{}"),
+      progressDetail: detail,
+    };
+    db.update(schema.jobs)
+      .set({ stateJson: JSON.stringify(state) })
       .where(eq(schema.jobs.id, jobId))
       .run();
   }

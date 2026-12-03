@@ -151,3 +151,71 @@ test("a Better Edition Search with failed queries and a stopped Doujin Provider 
     )
   ).toBeVisible();
 });
+
+test("a running Better Edition Search shows its progress per Doujin Provider on the Task, and a cancelled one says what it found", async ({
+  page,
+}) => {
+  const running = {
+    ...search,
+    id: 412,
+    status: "running",
+    result: null,
+    finishedAt: null,
+    progressCurrent: 3,
+    progressTotal: 12,
+    progressDetail: {
+      lanes: [
+        {
+          source: "hitomi",
+          state: "searching",
+          artistsDone: 3,
+          artistsTotal: 12,
+        },
+        {
+          source: "nhentai",
+          state: "skipped",
+          artistsDone: 0,
+          artistsTotal: 0,
+          reason: "every artist was searched in the last 30 days",
+        },
+      ],
+      newFinds: 2,
+    },
+  };
+  let task: Record<string, unknown> = running;
+  await page.route("**/api/jobs", (route) => route.fulfill({ json: [task] }));
+  await page.route("**/api/jobs/*", (route) =>
+    route.fulfill({ json: { job: task, logs: [] } })
+  );
+  await page.goto("/jobs?job=412");
+
+  const lanes = taskPanel(page)
+    .getByRole("list", { name: "Progress per provider" })
+    .getByRole("listitem");
+  await expect(lanes).toHaveCount(2);
+  await expect(lanes.nth(0)).toContainText("Hitomi.la");
+  await expect(lanes.nth(0)).toContainText("3 of 12 artists");
+  await expect(lanes.nth(0).getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    "3"
+  );
+  // Skipped is said in words and has no bar to read as zero progress.
+  await expect(lanes.nth(1)).toContainText(
+    "Skipped: every artist was searched in the last 30 days"
+  );
+  await expect(lanes.nth(1).getByRole("progressbar")).toHaveCount(0);
+
+  task = {
+    ...running,
+    status: "cancelled",
+    finishedAt: "2026-12-02T08:05:00Z",
+  };
+  await page.reload();
+
+  await expect(
+    taskPanel(page).getByText(
+      "Cancelled. 2 new finds were stored before it stopped and are kept.",
+      { exact: true }
+    )
+  ).toBeVisible();
+});
