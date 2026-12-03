@@ -1906,3 +1906,160 @@ test("the single-source search route pages past the first 50 E-Hentai results", 
   assert.equal(ids.size, 70);
   assert.equal(total, 70);
 });
+
+// ---------------- limits, bans and cancellation on the search path ----------------
+
+const { EhentaiUpstreamError } =
+  await import("../src/downloader/ehentaiClient.js");
+
+/** What a search rejects with: the failure's kind and its message for the user. */
+async function searchFailure(
+  search: Promise<unknown>
+): Promise<{ kind: string; message: string }> {
+  try {
+    await search;
+  } catch (error) {
+    assert.ok(error instanceof EhentaiUpstreamError, String(error));
+    return { kind: error.kind, message: error.message };
+  }
+  throw new Error("The search did not fail");
+}
+
+test("a search says so when E-Hentai reports an exhausted quota or too many requests", async () => {
+  route = () => ({ status: 509, body: "" });
+  assert.deepEqual(await searchFailure(searchPage("limit quota", 0, 25)), {
+    kind: "quota",
+    message: "The E-Hentai quota is exhausted for this account.",
+  });
+  assert.equal(
+    (await searchFailure(ehentaiProvider.search("limit quota", 25))).kind,
+    "quota"
+  );
+
+  route = () => ({ status: 429, body: "" });
+  assert.deepEqual(await searchFailure(searchPage("limit pace", 0, 25)), {
+    kind: "rate-limited",
+    message: "E-Hentai is rate-limiting searches. Try again in a few minutes.",
+  });
+
+  // Any other refusal is still the search host being unavailable.
+  route = () => ({ status: 503, body: "" });
+  assert.equal(
+    (await searchFailure(searchPage("limit outage", 0, 25))).kind,
+    "unavailable"
+  );
+});
+
+test("a search says so when E-Hentai has temporarily banned the address, with how long the ban lasts", async () => {
+  route = () => ({
+    status: 200,
+    body: "Your IP address has been temporarily banned for excessive pageloads which indicates that you are using automated mirroring/harvesting software. The ban expires in 59 minutes and 36 seconds",
+  });
+  assert.deepEqual(await searchFailure(searchPage("ban timed", 0, 25)), {
+    kind: "banned",
+    message:
+      "E-Hentai has temporarily banned this IP address for sending too many requests. The ban ends in 59 minutes and 36 seconds.",
+  });
+
+  // A ban notice with no readable duration is still reported as a ban.
+  route = () => ({
+    status: 200,
+    body: "Your IP address has been temporarily banned for excessive pageloads.",
+  });
+  assert.deepEqual(await searchFailure(searchPage("ban untimed", 0, 25)), {
+    kind: "banned",
+    message:
+      "E-Hentai has temporarily banned this IP address for sending too many requests.",
+  });
+});
+
+const FAST_GATE = { minGapMs: 5, maxConcurrent: 4 };
+const pause = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** How a search ended within a second: "answered", the error's name, or "still waiting". */
+const outcomeOf = (search: Promise<unknown>) =>
+  Promise.race([
+    search.then(
+      () => "answered",
+      (error: unknown) => (error instanceof Error ? error.name : String(error))
+    ),
+    pause(1000).then(() => "still waiting"),
+  ]);
+
+test("cancelling a paged search takes effect while it waits on the request gate", async () => {
+  resetRequests();
+  setDownloaderSettings({ ...getDownloaderSettings(), ehentaiBannedTags: [] });
+  routePagedSearch([pagedFixtures(6600001, 10)]);
+  // One list request a minute: the second search has to wait its turn.
+  resetEhentaiGate({
+    html: { minGapMs: 60_000, maxConcurrent: 1 },
+    api: FAST_GATE,
+    image: FAST_GATE,
+  });
+  try {
+    await searchPage("gate first", 0, 25);
+    const cancel = new AbortController();
+    const waiting = outcomeOf(
+      searchPage("gate second", 0, 25, undefined, { signal: cancel.signal })
+    );
+    await pause(30);
+
+    cancel.abort();
+
+    assert.equal(await waiting, "AbortError");
+    assert.equal(listRequests().length, 1, "the cancelled search sent nothing");
+  } finally {
+    resetEhentaiGate({ html: FAST_GATE, api: FAST_GATE, image: FAST_GATE });
+  }
+});
+
+test("a paged search that shares a read with a cancelled one is still answered", async () => {
+  resetRequests();
+  setDownloaderSettings({ ...getDownloaderSettings(), ehentaiBannedTags: [] });
+  routePagedSearch([pagedFixtures(6700001, 10)]);
+  resetEhentaiGate({
+    html: { minGapMs: 150, maxConcurrent: 1 },
+    api: FAST_GATE,
+    image: FAST_GATE,
+  });
+  try {
+    await searchPage("shared first", 0, 25);
+    const cancel = new AbortController();
+    const cancelled = outcomeOf(
+      searchPage("shared second", 0, 25, undefined, { signal: cancel.signal })
+    );
+    const other = searchPage("shared second", 0, 25);
+    await pause(20);
+
+    cancel.abort();
+
+    assert.equal(await cancelled, "AbortError");
+    assert.equal((await other).items.length, 10);
+  } finally {
+    resetEhentaiGate({ html: FAST_GATE, api: FAST_GATE, image: FAST_GATE });
+  }
+});
+
+test("the query for an artist's uncensored-marked galleries in a language E-Hentai has no tag for finds nothing, and is not refused", async () => {
+  const { ehentaiDescriptor } =
+    await import("../src/contracts/doujinProviders/ehentai.js");
+  resetRequests();
+  route = () => ({
+    status: 200,
+    body: '<html><body><form action="https://exhentai.org/" method="get"><input name="f_search"></form><p>No hits found</p></body></html>',
+  });
+
+  const page = await searchPage(
+    ehentaiDescriptor.uncensoredArtistQuery("Sample Artist", "klingon"),
+    0,
+    100
+  );
+
+  assert.deepEqual(page, { items: [], total: 0 });
+  assert.equal(
+    new URL(`https://exhentai.org${listRequests()[0].path}`).searchParams.get(
+      "f_search"
+    ),
+    'artist:"Sample Artist$" ~uncensored ~decensored language:"klingon$"'
+  );
+});
