@@ -45,7 +45,7 @@ import { doujinProviders } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import type { LogFn } from "../jobs/queue.js";
 import { KavitaClient } from "../kavita/client.js";
-import { libraryPathMatcher } from "../kavita/libraryPaths.js";
+import { owningLibraryMatcher } from "../kavita/libraryPaths.js";
 import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
 import {
   artistKey,
@@ -179,10 +179,13 @@ async function resolveSeries(seriesId: number): Promise<InScope> {
 }
 
 /**
- * Every archive inside a folder of the given Kavita libraries. The folders are
- * read from Kavita when the search starts, and the duplicate-library scan is
- * told about them. An archive outside every library folder is in no library,
- * so it is never in scope. This scope honours the memory.
+ * Every archive that belongs to one of the given Kavita libraries. The folders
+ * are read from Kavita when the search starts, and the duplicate-library scan
+ * is told about them. An archive belongs to the library with the innermost
+ * folder that contains it, so a library whose folder lies inside another's is
+ * in scope only when it is itself named. An archive outside every library
+ * folder is in no library, so it is never in scope. This scope honours the
+ * memory.
  */
 export function libraryScope(
   libraryIds: readonly number[]
@@ -221,8 +224,10 @@ async function resolveLibraries(
       "info",
       `${countOf(gone, "ticked library is", "ticked libraries are")} no longer in Kavita and ${gone === 1 ? "was" : "were"} left out`
     );
-  const containing = libraryPathMatcher(
-    ticked,
+  // Every library is matched, not only the ticked ones: an archive in an
+  // unticked library whose folder lies inside a ticked one's is out of scope.
+  const libraryOf = owningLibraryMatcher(
+    libraries,
     getDownloaderSettings().libraryPathMappings ?? []
   );
   // The scan names an archive the same way every time it is asked about.
@@ -230,7 +235,8 @@ async function resolveLibraries(
   return (archivePath) => {
     let inside = known.get(archivePath);
     if (inside === undefined) {
-      inside = containing(archivePath) !== undefined;
+      const library = libraryOf(archivePath);
+      inside = library !== undefined && ticked.includes(library);
       known.set(archivePath, inside);
     }
     return inside;

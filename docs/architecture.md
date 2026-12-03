@@ -530,13 +530,17 @@ behaviour is documented in the [README](../README.md) and the
     folders to `rememberDuplicateLibraryRoots()` so the scan covers them.
     - `seriesScope(seriesId)`: the series' archives, from
       `resolveSeriesArchives()`. It ignores the memory.
-    - `libraryScope(libraryIds)`: every archive inside a folder of one of the
+    - `libraryScope(libraryIds)`: every archive that belongs to one of the
       named libraries. It honours the memory. The folders are the ones Kavita
-      reports when the search starts, translated by the library path mappings;
-      `libraryPathMatcher()` in `kavita/libraryPaths.ts` is the path-to-library
-      resolution of `libraryContainingPath()` with each folder resolved once.
-      Only the named libraries are given to it, so an archive is in scope when
-      a folder of a named library contains it. An archive outside every
+      reports when the search starts, translated by the library path mappings.
+      `owningLibraryMatcher()` in `kavita/libraryPaths.ts` resolves each
+      folder once and names the library an archive belongs to: the one with
+      the innermost folder that contains it (`libraryPathMatcher()`, behind
+      `libraryContainingPath()`, names the first library that contains a path
+      and is what download discovery uses). Every library Kavita has is given
+      to it, and an archive is in scope when the library it belongs to is
+      named, so an unticked library whose folder lies inside a ticked
+      library's folder stays out of the search. An archive outside every
       library folder (the download directory, for one) is in no library and is
       never in scope. A named library that Kavita no longer has is left out
       and the Task log says so; when none is left the search fails with a
