@@ -56,10 +56,12 @@ behaviour is documented in the [README](../README.md) and the
   `series_plain_title_choices` (connection-scoped; a row means the curator last
   applied the title without its Edition Label). `applyResolvedSeriesMatch` sets
   or clears it only for an explicitly selected title; automatic writes read it.
-- `services/seriesFiles.ts` resolves a Kavita series' CBZ files as H-Tosho
-  sees them (library path mappings, library root or the shared download
-  directory) for the ComicInfo title rewrite and cover repair, and words the
-  mount advice when they are out of reach.
+- `services/seriesFiles.ts` resolves a Kavita series folder or lists its CBZ
+  files. Deletion, ComicInfo title rewrites, and first-page cover uploads
+  require the exact Kavita folder or an explicit Library Path Mapping. Archive
+  listing and series-scoped Better Edition Search can discover folders under
+  the shared download directory when no mapping applies. The module supplies
+  mount and mapping advice when a folder is unavailable.
 - `services/matchSuggestions.ts` discovers candidates for unmatched series
   without applying metadata. The `scan-matchable` job runs daily and on demand;
   suggestions and candidate rejections persist separately from accepted
