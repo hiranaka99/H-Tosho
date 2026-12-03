@@ -6,6 +6,7 @@
  */
 import type {
   DownloaderSettings,
+  DownloadTask,
   Job,
   KavitaSeriesMetadata,
   RecommendationSet,
@@ -63,6 +64,41 @@ export function jobFixture(
     startedAt: null,
     finishedAt: null,
     dismissedAt: null,
+    ...overrides,
+  };
+}
+
+/** One download of the live list (`GET /downloads`), downloading unless a test says otherwise. */
+export function downloadTask(
+  overrides: Partial<DownloadTask> & Pick<DownloadTask, "id" | "galleryId">
+): DownloadTask {
+  return {
+    source: "hitomi",
+    sourceUrl: null,
+    title: null,
+    status: "downloading",
+    progressCurrent: 0,
+    progressTotal: 20,
+    speed: null,
+    currentFile: null,
+    bytesCurrent: 0,
+    bytesTotal: 0,
+    outputFormat: "cbz",
+    outputPath: null,
+    mergeFolder: null,
+    chapterNumber: null,
+    priority: 0,
+    phase: null,
+    errorMessage: null,
+    errorCode: null,
+    retryAt: null,
+    retryCount: 0,
+    attempt: 1,
+    revision: 1,
+    state: { type: overrides.status ?? "downloading" },
+    createdAt: "2026-11-15T09:00:00Z",
+    startedAt: "2026-11-15T09:00:00Z",
+    finishedAt: null,
     ...overrides,
   };
 }

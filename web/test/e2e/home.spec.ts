@@ -12,7 +12,12 @@ import type {
   CoverRestorePreview,
 } from "../../../server/src/contracts/metadataCovers";
 import type { RestorePreviewRequest } from "../../../server/src/contracts/metadataRestore";
-import { downloaderSettings, jobFixture, seriesDetail } from "./fixtures";
+import {
+  downloadTask,
+  downloaderSettings,
+  jobFixture,
+  seriesDetail,
+} from "./fixtures";
 
 // At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
 const taskPanel = (page: Page) =>
@@ -2962,4 +2967,161 @@ test("Home supports persistent inline undo, scan cancel, failed update retry, cl
       .getByRole("dialog")
       .getByRole("heading", { name: "Tune recommendations", exact: true })
   ).toBeVisible();
+});
+
+/** Home's entry for the finds waiting in the Better editions tab. */
+const entry = (page: Page, label: string | RegExp) =>
+  page
+    .getByRole("navigation", { name: "Waiting for you" })
+    .getByRole("link", { name: label, exact: true });
+const anyEntry = /better editions? waiting/;
+
+test.describe("waiting Better Editions", () => {
+  test.afterEach(async ({ page }, testInfo) => {
+    const cleanup = await page.request.delete(
+      `/api/__test/better-editions/${testInfo.project.name}`
+    );
+    expect(cleanup.ok()).toBeTruthy();
+  });
+
+  test("Home shows how many Better Editions are waiting with a link to the Better editions tab, and the count follows a search, a dismissal and a restore", async ({
+    page,
+  }, testInfo) => {
+    test.setTimeout(90_000);
+    const project = testInfo.project.name;
+
+    // Nothing is waiting: Home has read the count and shows no entry.
+    const counted = page.waitForResponse("**/api/doujin/better-editions/count");
+    await page.reload();
+    expect(await (await counted).json()).toEqual({ count: 0 });
+    await expect(
+      page.getByRole("heading", { name: "Home", exact: true })
+    ).toBeVisible();
+    await expect(entry(page, anyEntry)).toHaveCount(0);
+
+    // A Better Edition Search stores one find while Home is open.
+    const setUp = await page.request.post(
+      `/api/__test/better-editions/${project}`
+    );
+    expect(setUp.ok()).toBeTruthy();
+    const fixture: {
+      series: { id: number };
+      find: { title: string };
+    } = await setUp.json();
+    const started = await page.request.post(
+      "/api/doujin/better-editions/search",
+      { data: { seriesId: fixture.series.id } }
+    );
+    expect(started.status()).toBe(202);
+    const { id } = await started.json();
+    await page.request.post(`/api/__test/better-editions/${project}/release`);
+    await expect
+      .poll(
+        async () =>
+          (await (await page.request.get(`/api/jobs/${id}`)).json()).job.status,
+        { timeout: 15_000 }
+      )
+      .toBe("completed");
+
+    // Once the search has settled the entry appears, without a reload.
+    const one = entry(page, "1 better edition waiting");
+    await expect(one).toBeVisible({ timeout: 30_000 });
+    // Following's own section and count are as they were.
+    await expect(
+      page.getByRole("heading", {
+        name: "New in Following 8 unreviewed",
+        exact: true,
+      })
+    ).toBeVisible();
+
+    // The entry opens Discover on the Better editions tab.
+    await one.click();
+    await expect(page).toHaveURL(/\/downloader\?tab=better-editions$/);
+    await expect(
+      page.getByRole("tab", { name: "Better editions", exact: true })
+    ).toHaveAttribute("aria-selected", "true");
+    const panel = page.getByRole("tabpanel");
+    const card = panel
+      .getByRole("article")
+      .filter({ hasText: fixture.find.title });
+    await expect(card).toBeVisible();
+
+    // Dismissing the find lowers the count: with none waiting the entry is gone.
+    await card
+      .getByRole("button", { name: `Dismiss ${fixture.find.title}` })
+      .click();
+    await expect(card).toHaveCount(0);
+    await navigate(page, "Home");
+    await expect(
+      page.getByRole("heading", { name: "Home", exact: true })
+    ).toBeVisible();
+    await expect(entry(page, anyEntry)).toHaveCount(0);
+
+    // Restoring it raises the count again.
+    await page.goBack();
+    await panel
+      .getByRole("radiogroup", { name: "Finds shown" })
+      .getByRole("radio", { name: "Dismissed", exact: true })
+      .click();
+    await card
+      .getByRole("button", { name: `Restore ${fixture.find.title}` })
+      .click();
+    await expect(card).toHaveCount(0);
+    await navigate(page, "Home");
+    await expect(one).toBeVisible();
+  });
+
+  test("the count of waiting Better Editions drops, without a reload, once a find's download completes", async ({
+    page,
+  }) => {
+    let count = 2,
+      completed = false;
+    await page.route("**/api/doujin/better-editions/count", (route) =>
+      route.fulfill({ json: { count } })
+    );
+    // Without its stream the app polls the download list, which the test serves.
+    await page.route("**/api/downloads/events", (route) => route.abort());
+    await page.route("**/api/downloads", (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({
+            json: [
+              downloadTask({
+                id: 31,
+                galleryId: "e2e-better",
+                title: "Lantern Keeper [Decensored]",
+                ...(completed
+                  ? {
+                      status: "completed",
+                      revision: 2,
+                      finishedAt: "2026-11-15T09:05:00Z",
+                    }
+                  : {}),
+              }),
+            ],
+          })
+        : route.fallback()
+    );
+    const seenDownloading = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/downloads" &&
+        response.request().method() === "GET"
+    );
+    await page.reload();
+    const two = entry(page, "2 better editions waiting");
+    await expect(two).toBeVisible();
+    await expect(two).toHaveAttribute(
+      "href",
+      "/downloader?tab=better-editions"
+    );
+    await seenDownloading;
+
+    // One of the two finds finishes downloading: the server now counts one.
+    completed = true;
+    count = 1;
+
+    await expect(entry(page, "1 better edition waiting")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(two).toHaveCount(0);
+  });
 });
