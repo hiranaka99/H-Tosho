@@ -702,8 +702,8 @@ test("merged ban sets are reused across searches without re-resolving entries", 
   );
   assert.equal(
     fetchedUrls.filter((url) => url.endsWith(".data")).length,
-    1,
-    "only the searched keyword reads the data file"
+    0,
+    "neither the bans nor the searched keyword read the data file again"
   );
 });
 
@@ -906,6 +906,48 @@ test("the query for an artist's uncensored-marked galleries finds those marked b
       },
     ]
   );
+});
+
+/** How many keyword id lists were read since the last reset. */
+const dataReads = () =>
+  fetchedUrls.filter((url) => url.endsWith(".data")).length;
+/** The search a Better Edition Search sends for one artist. */
+const askForUncensored = (artist: string) =>
+  hitomiProvider.searchPage!(
+    hitomiDescriptor.uncensoredArtistQuery(artist, "Korean"),
+    0,
+    100
+  );
+
+test("the uncensored and decensored keyword lists are read once for every artist asked about under one index version", async () => {
+  const first = await askForUncensored("Lantern Keeper");
+  assert.equal(dataReads(), 2, "one read per keyword");
+  await askForUncensored("Evil");
+  await askForUncensored("Sample Group");
+  assert.equal(dataReads(), 2, "the other artists reuse both lists");
+  // Once the search's own results are no longer remembered, it is run again
+  // from the lists it was first run from, which nothing has changed.
+  fetchedUrls = [];
+  mock.method(Date, "now", () => realNow() + clockOffset + 6 * 60_000);
+  const again = await askForUncensored("Lantern Keeper");
+  assert.deepEqual(
+    again.items.map((item) => item.galleryId),
+    first.items.map((item) => item.galleryId)
+  );
+  assert.equal(dataReads(), 0);
+
+  // A new index version has lists of its own.
+  servedVersion = "v-test-2";
+  try {
+    mock.method(Date, "now", () => realNow() + clockOffset + 12 * 60_000);
+    await askForUncensored("Lantern Keeper");
+    assert.equal(dataReads(), 2);
+    assert.ok(
+      fetchedUrls.some((url) => url.endsWith("galleries.v-test-2.data"))
+    );
+  } finally {
+    servedVersion = VERSION;
+  }
 });
 
 test("a paged search that requires metadata fails when a result's details cannot be loaded, and one that does not returns the rest", async () => {

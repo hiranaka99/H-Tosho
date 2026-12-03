@@ -568,7 +568,7 @@ async function getGalleriesIndexVersion(signal?: AbortSignal): Promise<string> {
  * immutable for a given galleriesindex version, so caching them removes the up
  * to 12 sequential range reads per term on repeat lookups; the version in the
  * key makes a version change miss every entry (implicit invalidation). The
- * final gallery-id data fetch stays uncached — it is one read per exact match.
+ * final gallery-id data read is kept separately (`keywordIdsCache`).
  */
 const btreeNodeCache = new Map<string, BTreeNode>();
 const btreeNodeInflight = new Map<string, Promise<BTreeNode>>();
@@ -612,8 +612,56 @@ async function loadBTreeNode(
   return raceAbort(pending, signal);
 }
 
-/** Resolve the gallery ids that exactly match a single keyword term. */
-async function getGalleryIdsForTerm(
+/**
+ * Keyword id lists already read from the galleries index, keyed
+ * `${indexVersion}:${term}`. A list never changes within an index version,
+ * and a run of searches can repeat a keyword many times: a Better Edition
+ * Search asks for the same two words with every artist, and each list is
+ * hundreds of kilobytes. A read is therefore kept for a while, and concurrent
+ * searches share the one in flight. A new index version misses every entry.
+ * Empty and failed reads are not kept, so a transient failure is retried. The
+ * lists are shared: callers must never change them.
+ */
+const keywordIdsCache = new BoundedTtlCache<{
+  ids: Promise<number[]>;
+  count: number;
+}>({
+  ttlMs: 15 * 60_000,
+  maxEntries: 16,
+  maxWeight: 2_000_000,
+  weight: (entry) => entry.count,
+});
+
+/**
+ * The gallery ids that exactly match a single keyword term (a shared list:
+ * never change it).
+ */
+function getGalleryIdsForTerm(
+  term: string,
+  version: string,
+  signal?: AbortSignal
+): Promise<number[]> {
+  const cacheKey = `${version}:${term}`;
+  const cached = keywordIdsCache.get(cacheKey);
+  if (cached) return raceAbort(cached.ids, signal);
+  // The read is shared, so it does not end with the request that started it.
+  const entry = { ids: readGalleryIdsForTerm(term, version), count: 0 };
+  keywordIdsCache.set(cacheKey, entry);
+  void entry.ids.then(
+    (ids) => {
+      if (ids.length) {
+        entry.count = ids.length;
+        keywordIdsCache.trim(entry);
+      } else keywordIdsCache.delete(cacheKey, entry);
+      return undefined;
+    },
+    () => keywordIdsCache.delete(cacheKey, entry)
+  );
+  return raceAbort(entry.ids, signal);
+}
+
+/** Read a keyword term's gallery ids from the galleries index. */
+async function readGalleryIdsForTerm(
   term: string,
   version: string,
   signal?: AbortSignal
@@ -839,6 +887,26 @@ function nozomiFilterFromTerm(term: string): NozomiFilter | null {
 }
 
 /** AND-intersect a list of id sets (empty result if any set is empty). */
+/**
+ * The ids of `lists` taken together, as far as they matter to a search over
+ * `within`. A keyword list can hold hundreds of thousands of ids where the
+ * search's own list holds a few dozen, so when `within` is the shorter read
+ * only its ids are collected.
+ */
+function unionWithin(lists: number[][], within: number[]): Set<number> {
+  let total = 0;
+  for (const list of lists) total += list.length;
+  const union = new Set<number>();
+  if (within.length < total) {
+    const wanted = new Set(within);
+    for (const list of lists)
+      for (const id of list) if (wanted.has(id)) union.add(id);
+  } else {
+    for (const list of lists) for (const id of list) union.add(id);
+  }
+  return union;
+}
+
 function intersectIds(sets: number[][]): number[] {
   if (!sets.length) return [];
   const ordered = [...sets].toSorted((a, b) => a.length - b.length);
@@ -933,27 +1001,20 @@ async function searchGalleryIds(
     ? fetchNozomiUrl(`${API_BASE}${hitomiNozomiPath(state)}`, false, signal)
     : resolveList(positive[0]);
   const remainingPositive = useIndexRanking ? positive : positive.slice(1);
-  const [ids, allowed, alternatives, excludedSets, banned] = await Promise.all([
-    basePromise,
-    Promise.all(remainingPositive.map(resolveSet)),
-    Promise.all(
-      groups.map(async (group) => {
-        const lists = await Promise.all(group.map(resolveList));
-        const union = new Set<number>();
-        for (const list of lists) {
-          for (const id of list) union.add(id);
-        }
-        return union;
-      })
-    ),
-    Promise.all(negative.map(resolveSet)),
-    raceAbort(
-      bannedIdSet(strictExclusions ? "" : query, version, strictExclusions),
-      signal
-    ),
-  ]);
+  const [ids, allowed, alternativeLists, excludedSets, banned] =
+    await Promise.all([
+      basePromise,
+      Promise.all(remainingPositive.map(resolveSet)),
+      Promise.all(groups.map((group) => Promise.all(group.map(resolveList)))),
+      Promise.all(negative.map(resolveSet)),
+      raceAbort(
+        bannedIdSet(strictExclusions ? "" : query, version, strictExclusions),
+        signal
+      ),
+    ]);
   if (!ids.length) return [];
   for (let i = 0; i < allowed.length; i++) if (!allowed[i].size) return [];
+  const alternatives = alternativeLists.map((lists) => unionWithin(lists, ids));
   for (let i = 0; i < alternatives.length; i++)
     if (!alternatives[i].size) return [];
 
