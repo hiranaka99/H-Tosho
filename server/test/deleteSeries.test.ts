@@ -155,7 +155,7 @@ test("delete-series leaves guessed folders intact and directs the user to mappin
     runJob(makeJob(8), () => {}),
     {
       message:
-        /Library Path Mapping.*Settings → General → Kavita library folders/,
+        /Library Path Mapping.*Settings → Kavita → Kavita library folders/,
     }
   );
   assert.ok(fs.existsSync(path.join(namesake, "Chapter 1.cbz")));
