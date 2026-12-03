@@ -21,6 +21,7 @@ import {
   setTickedLibraries,
 } from "../../services/betterEditionLibraries.js";
 import {
+  countWaitingBetterEditionFinds,
   dismissBetterEditionFinds,
   listBetterEditionFindsPage,
   restoreBetterEditionFinds,
@@ -49,6 +50,11 @@ api.get("/doujin/better-editions", (c) => {
   const page = listBetterEditionFindsPage({ view, offset, limit });
   return c.json({ ...page, items: page.items.map(publicCover) });
 });
+
+/** How many finds are waiting, for Home: the total of the waiting list. */
+api.get("/doujin/better-editions/count", (c) =>
+  c.json({ count: countWaitingBetterEditionFinds() })
+);
 
 /** The finds a dismiss or restore request names, or null when it names them wrongly. */
 async function namedFinds(c: Context): Promise<BetterEditionFindRef[] | null> {
