@@ -748,7 +748,14 @@ behaviour is documented in the [README](../README.md) and the
       search, else the latest one, else `null`: the whole Task, as
       `GET /watched-searches/check-status` does for Following. Its
       `progressDetail` is the search's last progress report
-      (`readBetterEditionSearchProgress()`), also after it settled.
+      (`readBetterEditionSearchProgress()`), also after it settled. Known
+      limit: this status is not scoped to the Kavita server address, unlike
+      the finds, the count and the ticked libraries. A Task does not record
+      the server it searched, so after the saved Kavita server changes, the
+      tab shows the outcome and the count of new finds of the last search on
+      the previous server until a search runs on the new one. Scoping it
+      needs the server address on the Task's command (stamped by both routes
+      that start one) and a queue lookup of the latest Task for an address.
     - `GET` and `PUT /doujin/better-editions/libraries` read and replace the
       ticked libraries, `{ libraryIds }`: the libraries the Better editions
       tab searches. `services/betterEditionLibraries.ts` keeps them in
