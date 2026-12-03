@@ -566,7 +566,8 @@ async function prepareTitleArchives(
   const { dir, files, reason } = await resolveSeriesArchives(
     client,
     series,
-    "exact"
+    "exact",
+    { requireAllDirectories: true }
   );
   const checkCancelled = () => {
     if (opts.signal?.aborted || opts.isCancelled?.())

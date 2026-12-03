@@ -84,16 +84,19 @@ export async function resolveSeriesDirectory(
 export async function resolveSeriesArchives(
   client: Pick<KavitaClient, "getLibraries">,
   series: SeriesFolder & { libraryId: number },
-  mode: SeriesDirectoryLookup
+  mode: SeriesDirectoryLookup,
+  { requireAllDirectories = false } = {}
 ): Promise<SeriesArchives> {
   const libraries = await cachedLibraries(client);
   const library = libraries.find((entry) => entry.id === series.libraryId);
   const directory = await resolveSeriesDirectory(library, series, mode);
   if (directory.dir === null) return { ...directory, files: [] };
   try {
-    const files = await listCbzFilesAsync(directory.dir, undefined, {
-      requireReadableDirectories: true,
-    });
+    const files = await listCbzFilesAsync(
+      directory.dir,
+      undefined,
+      requireAllDirectories ? "all" : "root"
+    );
     return { ...directory, files };
   } catch (error) {
     if (!isPathUnreachable(error)) throw error;

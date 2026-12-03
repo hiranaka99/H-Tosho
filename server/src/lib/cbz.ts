@@ -1235,7 +1235,7 @@ export async function resolveExistingFileAsync(
 export async function listCbzFilesAsync(
   dir: string,
   maxDepth = 3,
-  { requireReadableDirectories = false } = {}
+  directoryErrors: "ignore" | "root" | "all" = "ignore"
 ): Promise<string[]> {
   const out: string[] = [];
   const walk = async (d: string, depth: number): Promise<void> => {
@@ -1243,7 +1243,11 @@ export async function listCbzFilesAsync(
     try {
       entries = await fs.promises.readdir(d, { withFileTypes: true });
     } catch (error) {
-      if (requireReadableDirectories) throw error;
+      if (
+        directoryErrors === "all" ||
+        (depth === 0 && directoryErrors === "root")
+      )
+        throw error;
       return;
     }
     for (const e of entries) {

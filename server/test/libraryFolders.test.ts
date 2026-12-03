@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, test } from "node:test";
+import { afterEach, test, type TestContext } from "node:test";
 import type { Job } from "../src/jobs/queue.js";
 import { readJson } from "./helpers/json.js";
 
@@ -132,13 +132,15 @@ test("validates mapping paths and duplicate roots while accepting older configur
   }
 });
 
-test("archive listing discovers the secondary root's relative series path in the shared download directory", async () => {
+test("archive listing discovers readable volumes under the secondary root's shared path", async (t) => {
   const primary = path.join(dataDir, "kavita", "Primary");
   const secondary = path.join(dataDir, "kavita", "Secondary");
   const relative = path.join("Author", "Shared Series");
   const target = path.join(downloads, relative);
   const namesake = path.join(downloads, "Secondary", relative);
-  for (const dir of [target, namesake]) fs.mkdirSync(dir, { recursive: true });
+  const unavailableVolume = path.join(target, "Unavailable volume");
+  for (const dir of [unavailableVolume, namesake])
+    fs.mkdirSync(dir, { recursive: true });
   const chapter = path.join(target, "Chapter.cbz");
   fs.writeFileSync(
     chapter,
@@ -158,6 +160,7 @@ test("archive listing discovers the secondary root's relative series path in the
     downloadDirectory: downloads,
   });
   serveSeriesFolders([primary, secondary], path.join(secondary, relative));
+  denyDirectoryRead(t, unavailableVolume);
 
   const response = await api.request("/cbz/series/1");
   assert.equal(response.status, 200);
@@ -228,21 +231,7 @@ for (const state of ["missing", "unreadable"]) {
 
       if (state === "unreadable") {
         fs.mkdirSync(mappedFolder, { recursive: true });
-        const readdir = fs.promises.readdir;
-        t.mock.method(
-          fs.promises,
-          "readdir",
-          async (...args: Parameters<typeof readdir>) => {
-            const [dir] = args;
-            if (dir === mappedFolder)
-              throw Object.assign(new Error("Permission denied"), {
-                code: "EACCES",
-                syscall: "scandir",
-                path: dir,
-              });
-            return readdir(...args);
-          }
-        );
+        denyDirectoryRead(t, mappedFolder);
       }
       const response = await api.request("/cbz/series/1");
       assert.equal(response.status, 200);
@@ -252,6 +241,24 @@ for (const state of ["missing", "unreadable"]) {
       assert.match(listing.reason, /mapped folder .* is unavailable/i);
       assert.ok(listing.reason.includes(mappedFolder));
       assert.match(listing.reason, /mounted and accessible/i);
+    }
+  );
+}
+
+function denyDirectoryRead(t: TestContext, deniedFolder: string): void {
+  const readdir = fs.promises.readdir;
+  t.mock.method(
+    fs.promises,
+    "readdir",
+    async (...args: Parameters<typeof readdir>) => {
+      const [dir] = args;
+      if (dir === deniedFolder)
+        throw Object.assign(new Error("Permission denied"), {
+          code: "EACCES",
+          syscall: "scandir",
+          path: dir,
+        });
+      return readdir(...args);
     }
   );
 }
