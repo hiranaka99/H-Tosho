@@ -12,6 +12,7 @@ import { after, afterEach, beforeEach, test } from "node:test";
 import type { BetterEditionLaneProgress } from "../src/contracts/betterEditionSearchProgress.js";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
+import { settledTask, until } from "./helpers/waiting.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-better-edition-ehentai-")
@@ -149,22 +150,8 @@ async function startedTaskId(
   return body.id as number;
 }
 
-/** Wait until `done` holds; the queue and the lanes run on their own. */
-async function until(done: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 5000;
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
-
-async function settled(id: number) {
-  await until(
-    () => !["queued", "running"].includes(jobQueue.get(id)?.status ?? ""),
-    `Task ${id} to settle`
-  );
-  return jobQueue.get(id)!;
-}
+const settled = (id: number) =>
+  settledTask(() => jobQueue.get(id), `Task ${id}`);
 
 const logged = (taskId: number, level: string) =>
   jobQueue

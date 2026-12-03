@@ -25,6 +25,7 @@ const { jobQueue } = await import("../src/jobs/queue.js");
 const { runJob } = await import("../src/jobs/executor.js");
 const { api } = await import("../src/routes/api.js");
 const { readJson } = await import("./helpers/json.js");
+const { settledTask, until } = await import("./helpers/waiting.js");
 const {
   describeLaneProgress,
   readBetterEditionSearchProgress,
@@ -145,15 +146,6 @@ const EHENTAI_SKIPPED = {
   reason: "no E-Hentai account is saved",
 };
 
-/** Wait until `done` holds; the lanes run on their own. */
-async function until(done: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 5000;
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
-
 /** Start a search of the series the way the web does, and return its Task's ID. */
 async function startedTaskId(): Promise<number> {
   const response = await api.request("/doujin/better-editions/search", {
@@ -171,13 +163,8 @@ async function startedTaskId(): Promise<number> {
 const searchStatus = async () =>
   readJson(await api.request("/doujin/better-editions/search"));
 
-async function settled(id: number) {
-  await until(
-    () => !["queued", "running"].includes(jobQueue.get(id)?.status ?? ""),
-    `Task ${id} to settle`
-  );
-  return jobQueue.get(id)!;
-}
+const settled = (id: number) =>
+  settledTask(() => jobQueue.get(id), `Task ${id}`);
 
 beforeEach(() => {
   for (const table of [

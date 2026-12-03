@@ -12,6 +12,7 @@ import type { DoujinSource } from "../src/contracts/doujin.js";
 import { parseJobCommand } from "../src/contracts/jobs.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 import { readJson } from "./helpers/json.js";
+import { settledTask } from "./helpers/waiting.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-better-edition-library-scope-")
@@ -127,12 +128,7 @@ async function searchAsTask(command: Record<string, unknown>) {
   });
   assert.equal(response.status, 202, await response.clone().text());
   const { id } = await readJson(response);
-  const deadline = Date.now() + 5000;
-  while (["queued", "running"].includes(jobQueue.get(id)?.status ?? "")) {
-    if (Date.now() > deadline) throw new Error("The Task did not settle");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  return jobQueue.get(id)!;
+  return settledTask(() => jobQueue.get(id));
 }
 
 /** The queries received since the last call, per Doujin Provider. */

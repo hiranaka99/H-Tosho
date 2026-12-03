@@ -5,6 +5,7 @@ import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
+import { settledTask, until } from "./helpers/waiting.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-better-edition-search-")
@@ -30,6 +31,7 @@ const { api } = await import("../src/routes/api.js");
 const { libraryMutations } = await import("../src/lib/mutations.js");
 const { needsAttention } = await import("../src/contracts/jobAttention.js");
 const { setNotificationSettings } = await import("../src/services/settings.js");
+const { notifyInBackground } = await import("../src/notify/dispatcher.js");
 initDb();
 jobQueue.registerHandler(runJob);
 
@@ -138,22 +140,8 @@ async function startedTaskId(): Promise<number> {
   return body.id as number;
 }
 
-/** Wait until `done` holds; the queue and the lanes run on their own. */
-async function until(done: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 5000;
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
-
-async function settled(id: number) {
-  await until(
-    () => !["queued", "running"].includes(jobQueue.get(id)?.status ?? ""),
-    `Task ${id} to settle`
-  );
-  return jobQueue.get(id)!;
-}
+const settled = (id: number) =>
+  settledTask(() => jobQueue.get(id), `Task ${id}`);
 
 beforeEach(() => {
   for (const table of [
@@ -654,17 +642,15 @@ test("a Task whose search had a Doujin Provider stop completes with warnings and
 });
 
 test("no outcome of the Task sends a Discord message", async () => {
-  setNotificationSettings({
-    discord: {
-      enabled: true,
-      webhookUrl: "https://discord.test/webhook/fixture",
-    },
-  });
+  const webhookUrl = "https://discord.test/webhook/fixture";
+  setNotificationSettings({ discord: { enabled: true, webhookUrl } });
   const kavita = globalThis.fetch;
-  const requested: string[] = [];
+  /** The title of each message the webhook received, in order. */
+  const messages: unknown[] = [];
   globalThis.fetch = async (input, init) => {
-    requested.push(String(input));
-    return kavita(input, init);
+    if (String(input) !== webhookUrl) return kavita(input, init);
+    messages.push(JSON.parse(String(init?.body)).embeds[0].title);
+    return new Response(null, { status: 204 });
   };
   try {
     copiesByArtists(4);
@@ -689,13 +675,13 @@ test("no outcome of the Task sends a Discord message", async () => {
     kavitaReachable = false;
     assert.equal((await settled(await startedTaskId())).status, "failed");
 
-    // A message sent in the background would have started by now.
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.ok(requested.length > 0);
-    assert.deepEqual(
-      requested.filter((url) => !url.startsWith("https://kavita.example/")),
-      []
+    // Background messages are sent one at a time, in order: when this one
+    // arrives, any message a Task had sent would have arrived before it.
+    notifyInBackground({ title: "After the Tasks", success: true }, (error) =>
+      messages.push(error)
     );
+    await until(() => messages.length > 0, "the message sent after the Tasks");
+    assert.deepEqual(messages, ["After the Tasks"]);
   } finally {
     setNotificationSettings({ discord: { enabled: false, webhookUrl: "" } });
   }
