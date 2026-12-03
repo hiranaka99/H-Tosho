@@ -447,7 +447,7 @@ what it has found. What to expect:
 - Only one Better Edition Search runs at a time. While one is queued or
   running, or while Kavita cannot be reached, the buttons are disabled and
   say why. Better editions already found stay listed and can still be
-  downloaded.
+  downloaded, dismissed and restored.
 - These are metadata matches, not image comparisons, and a source is only
   asked about galleries it marks as uncensored.
 
@@ -456,8 +456,10 @@ it. Each card names the gallery of yours it improves on (**Improves on**).
 Open the card to preview its pages. **Download** opens the same
 **Download better edition** review as anywhere else in Discover; once the
 gallery is downloaded it leaves the list. A find also leaves the list when the
-copy it improves on is deleted. Nothing is downloaded, replaced or deleted
-automatically.
+copy it improves on is deleted. **Dismiss** removes a wrong or unwanted find
+from the list, and it stays dismissed when a later search finds it again;
+choose **Dismissed** to see those finds and **Restore** one. Nothing is
+downloaded, replaced or deleted automatically.
 
 ### Enable Discord notifications
 
