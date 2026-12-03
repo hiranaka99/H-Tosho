@@ -682,6 +682,9 @@ behaviour is documented in the [README](../README.md) and the
       `{ items, total }`, the total being the view's. Covers are made public
       here with `publicCover()`; stored rows keep the raw URL. It answers 400
       for a view or page it does not have.
+    - `GET /doujin/better-editions/count` answers `{ count }`, the total of
+      the waiting view (`countWaitingBetterEditionFinds()`, which is the
+      length of that list, so the two cannot disagree). Home reads it.
     - `POST /doujin/better-editions/dismiss` and
       `POST /doujin/better-editions/restore` take
       `{ items: [{ source, galleryId }] }` with 1 to 100 finds and answer
@@ -862,6 +865,14 @@ behaviour is documented in the [README](../README.md) and the
   workflow. It lists matching candidates, provider updates for matched series,
   and new or better-edition Following finds; reviewing an update opens the
   normal comparison on the already-matched candidate.
+- Home's **Waiting for you** chips include the count of waiting Better Edition
+  Search finds (`api.betterEditionWaitingCount`, key
+  `queryKeys.betterEditions("count")`), linking to
+  `/downloader?tab=better-editions` and left out at zero. The query has no
+  polling: it sits under the `queryKeys.betterEditions()` prefix, so the
+  refreshes above (a settled search, a dismissal or restore, a completed
+  download) cover it. It is a separate number from Following's
+  `betterEditionCount`, and it does not decide whether Home is caught up.
 
 ## Checks
 

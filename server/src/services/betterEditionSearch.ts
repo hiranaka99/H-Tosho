@@ -842,6 +842,14 @@ export function listBetterEditionFindsPage(page: {
   };
 }
 
+/**
+ * How many finds are waiting to be reviewed: the size of the waiting list, by
+ * the same rules, so the two never disagree.
+ */
+export function countWaitingBetterEditionFinds(): number {
+  return listBetterEditionFinds("waiting").length;
+}
+
 // Dismissing and restoring are part of this module's interface.
 export {
   dismissBetterEditionFinds,
