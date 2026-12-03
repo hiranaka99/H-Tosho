@@ -155,41 +155,81 @@ const isDirAsync = async (p: string) => {
   }
 };
 
-export async function resolveSeriesHostDirAsync(opts: {
+type SeriesHostDirOptions = {
   libraryPath?: string | null;
   folderPath?: string | null;
   anchors: string[];
   mappings?: LibraryPathMapping[];
-}): Promise<string | null> {
+};
+
+export type SeriesDirectoryLookup = "exact" | "discovery";
+
+export async function resolveSeriesHostDirAsync(
+  opts: SeriesHostDirOptions
+): Promise<string | null> {
+  return (await locateSeriesHostDirectory(opts)).dir;
+}
+
+export async function locateSeriesHostDirectory(
+  opts: SeriesHostDirOptions,
+  mode?: SeriesDirectoryLookup
+): Promise<{ dir: string | null; unavailableMapping?: string }> {
   const { libraryPath, folderPath, anchors } = opts;
-  if (folderPath) {
-    if (
-      folderPath
-        .replace(/\\/g, "/")
-        .split("/")
-        .some((segment) => segment === ".." || segment === ".")
-    )
-      return null;
-    const mapped = mapKavitaPathToLocalPath(folderPath, opts.mappings);
-    if (mapped) {
-      return (await isDirAsync(mapped)) ? mapped : null;
-    }
+  if (
+    !folderPath ||
+    toPosix(folderPath)
+      .split("/")
+      .some((segment) => segment === ".." || segment === ".")
+  )
+    return { dir: null };
+
+  const mapped = mapKavitaPathToLocalPath(folderPath, opts.mappings);
+  if (mapped) {
+    return (await isDirAsync(mapped))
+      ? { dir: mapped }
+      : { dir: null, unavailableMapping: mapped };
   }
-  if (!libraryPath || !folderPath) return null;
+  // On Windows a single leading slash is relative to the current drive.
+  if (
+    mode &&
+    path.isAbsolute(folderPath) &&
+    !(process.platform === "win32" && /^[\\/](?![\\/])/.test(folderPath)) &&
+    (await isDirAsync(folderPath))
+  )
+    return { dir: folderPath };
+
+  if (mode === "exact" || !libraryPath) return { dir: null };
+  return {
+    dir: await discoverSeriesHostDirectory(
+      libraryPath,
+      folderPath,
+      anchors,
+      mode === "discovery"
+    ),
+  };
+}
+
+async function discoverSeriesHostDirectory(
+  libraryPath: string,
+  folderPath: string,
+  anchors: string[],
+  directoriesOnly: boolean
+): Promise<string | null> {
   const lib = toPosix(libraryPath).replace(/\/+$/, "");
   let rel = toPosix(folderPath);
   if (rel.startsWith(lib + "/")) rel = rel.slice(lib.length + 1);
   else if (rel === lib) rel = "";
 
   const roots: string[] = [];
-  if (await existsAsync(libraryPath)) roots.push(libraryPath);
+  const exists = directoriesOnly ? isDirAsync : existsAsync;
+  if (await exists(libraryPath)) roots.push(libraryPath);
   const want = lastSegment(libraryPath);
   for (const a of anchors) if (lastSegment(a) === want) roots.push(a);
 
   for (const root of roots) {
-    if (!rel) return root;
-    const candidate = path.join(root, ...rel.split("/"));
-    if (await existsAsync(candidate)) return candidate;
+    const candidate = rel ? path.join(root, ...rel.split("/")) : root;
+    if ((!rel && !directoriesOnly) || (await exists(candidate)))
+      return candidate;
   }
 
   if (!rel) return null;
@@ -198,7 +238,7 @@ export async function resolveSeriesHostDirAsync(opts: {
   for (let depth = Math.min(3, tail.length); depth >= 1; depth--) {
     for (const a of fallbackAnchors) {
       const candidate = path.join(a, ...tail.slice(-depth));
-      if (await existsAsync(candidate)) return candidate;
+      if (await exists(candidate)) return candidate;
     }
   }
   return null;

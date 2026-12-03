@@ -1,8 +1,12 @@
 import path from "node:path";
 import type { KavitaClient } from "../kavita/client.js";
 import type { KavitaLibrary } from "../kavita/types.js";
-import { listCbzFilesAsync, resolveSeriesHostDirAsync } from "../lib/cbz.js";
-import { libraryRootFor } from "../kavita/libraryPaths.js";
+import { listCbzFilesAsync } from "../lib/cbz.js";
+import {
+  libraryRootFor,
+  locateSeriesHostDirectory,
+  type SeriesDirectoryLookup,
+} from "../kavita/libraryPaths.js";
 import { getDownloaderSettings } from "./settings.js";
 
 /**
@@ -27,11 +31,42 @@ function cachedLibraries(
   return entry.libraries;
 }
 
-export interface SeriesArchives {
-  /** The series folder on this machine, or null when it cannot be reached. */
-  dir: string | null;
+type SeriesFolder = { folderPath?: string | null };
+type SeriesDirectory =
+  { dir: string; reason: null } | { dir: null; reason: string };
+
+export type SeriesArchives = SeriesDirectory & {
   /** Its CBZ files in name order; empty when the folder cannot be reached. */
   files: string[];
+};
+
+/**
+ * Locate the series directory without reading its archives. Use exact lookup
+ * for writes and discovery for callers that allow shared-directory guesses.
+ * Omitted lookup retains the original discovery behavior for existing callers.
+ */
+export async function resolveSeriesDirectory(
+  library: Pick<KavitaLibrary, "path" | "paths"> | undefined,
+  series: SeriesFolder,
+  mode?: SeriesDirectoryLookup
+): Promise<SeriesDirectory> {
+  const dl = getDownloaderSettings();
+  const { dir, unavailableMapping } = await locateSeriesHostDirectory(
+    {
+      libraryPath: libraryRootFor(library, series.folderPath),
+      folderPath: series.folderPath,
+      anchors: dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : [],
+      mappings: dl.libraryPathMappings,
+    },
+    mode
+  );
+  if (dir) return { dir, reason: null };
+  return {
+    dir: null,
+    reason: unavailableMapping
+      ? `The mapped folder "${unavailableMapping}" is unavailable. Check that the mapped library folder is mounted and accessible in H-Tosho.`
+      : "Mount Kavita's library folder at the same path or add a Library Path Mapping in Settings → General → Kavita library folders.",
+  };
 }
 
 /**
@@ -41,18 +76,16 @@ export interface SeriesArchives {
  */
 export async function resolveSeriesArchives(
   client: Pick<KavitaClient, "getLibraries">,
-  series: { libraryId: number; folderPath?: string | null }
+  series: SeriesFolder & { libraryId: number },
+  mode?: SeriesDirectoryLookup
 ): Promise<SeriesArchives> {
   const libraries = await cachedLibraries(client);
   const library = libraries.find((entry) => entry.id === series.libraryId);
-  const dl = getDownloaderSettings();
-  const dir = await resolveSeriesHostDirAsync({
-    libraryPath: libraryRootFor(library, series.folderPath),
-    folderPath: series.folderPath,
-    anchors: dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : [],
-    mappings: dl.libraryPathMappings,
-  });
-  return { dir, files: dir ? await listCbzFilesAsync(dir) : [] };
+  const directory = await resolveSeriesDirectory(library, series, mode);
+  return {
+    ...directory,
+    files: directory.dir ? await listCbzFilesAsync(directory.dir) : [],
+  };
 }
 
 /** The actionable reason a series' files are out of reach, for user-facing messages. */
