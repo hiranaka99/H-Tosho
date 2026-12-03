@@ -593,6 +593,18 @@ function stopReasonAfter(failedInARow: number): string | null {
     : null;
 }
 
+/** Report how a lane that ran out of queries, or gave up, ended. A skipped lane stays skipped. */
+function endLane(
+  progress: BetterEditionLaneProgress,
+  stopped: BetterEditionSearchLaneStop | null,
+  run: Run
+): void {
+  if (progress.state !== "searching") return;
+  progress.state = stopped ? "stopped" : "done";
+  if (stopped) progress.reason = stopped.reason;
+  run.reportProgress();
+}
+
 /**
  * One Doujin Provider's lane: its queries, one after another. A failed query
  * is a warning and the lane goes on; a lane that stops early says so in its
@@ -620,6 +632,7 @@ async function runLane(
     progress.artistsDone++;
     run.reportProgress();
   };
+  // Set when another lane's fault ended this one before its last query.
   let interrupted = false;
   for (const [index, planned] of queries.entries()) {
     interrupted = run.stopped;
@@ -688,12 +701,7 @@ async function runLane(
           ).size,
         };
   if (stopped) run.log("warn", describeLaneStop(source, stopped));
-  // A skipped lane stays skipped; one interrupted by another's fault never finished.
-  if (progress.state === "searching" && (stopped || !interrupted)) {
-    progress.state = stopped ? "stopped" : "done";
-    if (stopped) progress.reason = stopped.reason;
-    run.reportProgress();
-  }
+  if (!interrupted) endLane(progress, stopped, run);
   return {
     source,
     artistsSearched: searched.size,
