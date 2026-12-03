@@ -27,6 +27,10 @@ import {
   type BetterEditionSearchProviderSummary,
   type BetterEditionSearchSummary,
 } from "../contracts/betterEditionSearch.js";
+import type {
+  BetterEditionLaneProgress,
+  BetterEditionSearchProgress,
+} from "../contracts/betterEditionSearchProgress.js";
 import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
 import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
 import { isStringArray, parseJson } from "../contracts/guards.js";
@@ -84,6 +88,13 @@ export interface BetterEditionSearchOptions {
   checkCancelled?: () => void;
   /** Aborted on cancellation; handed to each Doujin Provider's paged search. */
   signal?: AbortSignal;
+  /**
+   * Told how far every lane is: once when the lanes are planned, then whenever
+   * a lane gets through an artist, stops or finishes. Each report is the whole
+   * picture, with the new finds so far, and the last one stands when the
+   * search ends early.
+   */
+  onProgress?: (progress: BetterEditionSearchProgress) => void;
 }
 
 /**
@@ -384,6 +395,11 @@ interface LanePlan {
   queries: ArtistQuery[];
   /** Artists with no query to send, because the memory covers all their copies. */
   artistsRecentlySearched: number;
+  /**
+   * Set when the lane sends no query at all in this search: why, in plain
+   * words that complete "Skipped: …". Its progress then reads as skipped.
+   */
+  skipped?: string;
 }
 
 const artistCount = (queries: readonly ArtistQuery[]) =>
@@ -396,6 +412,12 @@ function planLane(
   memory: Memory | null
 ): LanePlan {
   const all = planQueries(source, copies);
+  if (!all.length)
+    return {
+      queries: all,
+      artistsRecentlySearched: 0,
+      skipped: "there are no copies to search for",
+    };
   if (!memory) return { queries: all, artistsRecentlySearched: 0 };
   const queries = all.filter(
     (planned) => !recentlySearched(memory, source, planned)
@@ -404,7 +426,33 @@ function planLane(
     queries,
     // An artist with a query left in one language is searched, not skipped.
     artistsRecentlySearched: artistCount(all) - artistCount(queries),
+    ...(queries.length
+      ? {}
+      : {
+          skipped: `every artist was searched in the last ${BETTER_EDITION_MEMORY_DAYS} days`,
+        }),
   };
+}
+
+/** Where a lane stands before its first query: all its artists ahead of it, or skipped. */
+function plannedProgress(
+  source: DoujinSource,
+  plan: LanePlan
+): BetterEditionLaneProgress {
+  return plan.skipped === undefined
+    ? {
+        source,
+        state: "searching",
+        artistsDone: 0,
+        artistsTotal: artistCount(plan.queries),
+      }
+    : {
+        source,
+        state: "skipped",
+        artistsDone: 0,
+        artistsTotal: 0,
+        reason: plan.skipped,
+      };
 }
 
 /** A search result as the Better Edition check reads it; no gallery page is fetched. */
@@ -529,6 +577,8 @@ interface Run {
   checkCancelled: () => void;
   signal?: AbortSignal;
   newFinds: number;
+  /** Report every lane's progress as it stands; a lane calls it after changing its own. */
+  reportProgress: () => void;
   /** Set when a lane threw, which fails the search: the other lanes stop before their next query. */
   stopped: boolean;
 }
@@ -543,6 +593,18 @@ function stopReasonAfter(failedInARow: number): string | null {
     : null;
 }
 
+/** Report how a lane that ran out of queries, or gave up, ended. A skipped lane stays skipped. */
+function endLane(
+  progress: BetterEditionLaneProgress,
+  stopped: BetterEditionSearchLaneStop | null,
+  run: Run
+): void {
+  if (progress.state !== "searching") return;
+  progress.state = stopped ? "stopped" : "done";
+  if (stopped) progress.reason = stopped.reason;
+  run.reportProgress();
+}
+
 /**
  * One Doujin Provider's lane: its queries, one after another. A failed query
  * is a warning and the lane goes on; a lane that stops early says so in its
@@ -552,6 +614,7 @@ function stopReasonAfter(failedInARow: number): string | null {
 async function runLane(
   source: DoujinSource,
   { queries, artistsRecentlySearched }: LanePlan,
+  progress: BetterEditionLaneProgress,
   run: Run
 ): Promise<BetterEditionSearchProviderSummary> {
   const provider = doujinProviders[source];
@@ -560,8 +623,20 @@ async function runLane(
   let failed = 0;
   let failedInARow = 0;
   let stopReason: string | null = null;
-  for (const planned of queries) {
-    if (run.stopped) break;
+  // An artist's queries follow one another: the lane is through with an
+  // artist once the next query is for another, however the queries ended.
+  const through = (index: number) => {
+    const next = queries.at(index + 1);
+    if (next && artistKey(next.artist) === artistKey(queries[index].artist))
+      return;
+    progress.artistsDone++;
+    run.reportProgress();
+  };
+  // Set when another lane's fault ended this one before its last query.
+  let interrupted = false;
+  for (const [index, planned] of queries.entries()) {
+    interrupted = run.stopped;
+    if (interrupted) break;
     run.checkCancelled();
     if (!provider.searchPage)
       throw new Error(`${provider.name} has no paged search`);
@@ -585,6 +660,7 @@ async function runLane(
         "warn",
         `${provider.name}: the search for ${planned.artist} (${planned.language}) failed: ${error instanceof Error ? error.message : String(error)}`
       );
+      through(index);
       stopReason = stopReasonAfter(++failedInARow);
       if (stopReason) break;
       continue;
@@ -600,6 +676,7 @@ async function runLane(
     rememberSearched(source, planned);
     const artist = artistKey(planned.artist);
     searched.add(artist);
+    through(index);
     if (page.total > BETTER_EDITION_RESULT_LIMIT && !limitReached.has(artist)) {
       limitReached.set(artist, planned.artist);
       run.log(
@@ -624,6 +701,7 @@ async function runLane(
           ).size,
         };
   if (stopped) run.log("warn", describeLaneStop(source, stopped));
+  if (!interrupted) endLane(progress, stopped, run);
   return {
     source,
     artistsSearched: searched.size,
@@ -647,23 +725,34 @@ export async function runBetterEditionSearch(
     "info",
     `${countOf(eligible.length, "copy", "copies")} to search for${missingMetadata ? `; ${countOf(missingMetadata, "copy", "copies")} left out for lack of title or artist metadata` : ""}`
   );
+  const memory =
+    options.scope.honoursMemory && !options.searchEverythingAgain
+      ? readMemory()
+      : null;
+  // Planned before any lane starts, so the first report covers every lane.
+  const planned = LANES.map((source) => {
+    const plan = planLane(source, eligible, memory);
+    return { source, plan, progress: plannedProgress(source, plan) };
+  });
   const run: Run = {
     inScope,
     log: options.log,
     checkCancelled: options.checkCancelled ?? (() => {}),
     signal: options.signal,
     newFinds: 0,
+    reportProgress: () =>
+      options.onProgress?.({
+        lanes: planned.map(({ progress }) => ({ ...progress })),
+        newFinds: run.newFinds,
+      }),
     stopped: false,
   };
-  const memory =
-    options.scope.honoursMemory && !options.searchEverythingAgain
-      ? readMemory()
-      : null;
+  run.reportProgress();
   // Every lane is waited for, so nothing is still writing when the search ends.
   const lanes = await Promise.allSettled(
-    LANES.map(async (source) => {
+    planned.map(async ({ source, plan, progress }) => {
       try {
-        return await runLane(source, planLane(source, eligible, memory), run);
+        return await runLane(source, plan, progress, run);
       } catch (error) {
         run.stopped = true;
         throw error;

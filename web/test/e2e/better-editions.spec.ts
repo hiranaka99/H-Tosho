@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { downloaderSettings, recommendationSet } from "./fixtures";
+import { downloaderSettings, jobFixture, recommendationSet } from "./fixtures";
 
 /** What the server's Better Edition Search fixture set up for this browser project. */
 interface Fixture {
@@ -75,6 +75,15 @@ async function findBetterEditions(page: Page, fixture: Fixture) {
   await page.getByRole("menuitem", { name: "Find better editions" }).click();
 }
 
+/** The tab's live line about the search: its progress while it runs, then its outcome. */
+const searchStatus = (page: Page) =>
+  page.getByRole("tabpanel").getByRole("status", {
+    name: "Better Edition Search",
+  });
+/** One Doujin Provider's progress line. */
+const lane = (page: Page, provider: string) =>
+  searchStatus(page).getByRole("listitem").filter({ hasText: provider });
+
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/recommendations", (route) =>
     route.fulfill({ json: recommendationSet() })
@@ -140,9 +149,9 @@ test("a series' menu starts a Better Edition Search, and its find is listed with
 
   await queued.getByRole("button", { name: "Open Better editions" }).click();
   await expect(page).toHaveURL(/\/downloader\?tab=better-editions$/);
-  await expect(
-    panel.getByText("A Better Edition Search is running.", { exact: false })
-  ).toBeVisible();
+  await expect(searchStatus(page)).toContainText(
+    "Better Edition Search running"
+  );
   await expect(panel.getByRole("link", { name: "View Task" })).toHaveAttribute(
     "href",
     `/jobs?job=${active!.id}`
@@ -236,6 +245,209 @@ test("after a search that found nothing, the tab says nothing is waiting", async
     panel.getByText("No better editions waiting", { exact: true })
   ).toBeVisible();
   await expect(panel.getByText("No search yet")).toHaveCount(0);
+});
+
+test("while a search runs the tab shows each Doujin Provider's progress, the same after a reload, then the outcome with its new finds", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const project = testInfo.project.name;
+  await signIn(page);
+  const fixture = await setUp(page, project);
+  const started = await page.request.post(
+    "/api/doujin/better-editions/search",
+    { data: { libraryIds: [fixture.libraryId] } }
+  );
+  expect(started.status()).toBe(202);
+  const { id } = await started.json();
+  const panel = page.getByRole("tabpanel");
+  const task = panel.getByRole("link", { name: "View Task" });
+
+  await page.goto("/downloader?tab=better-editions");
+
+  const whileRunning = async () => {
+    await expect(searchStatus(page)).toContainText(
+      "Better Edition Search running"
+    );
+    // Hitomi waits on its first artist; nHentai has searched both.
+    await expect(lane(page, "Hitomi.la")).toContainText("0 of 2 artists");
+    await expect(
+      lane(page, "Hitomi.la").getByRole("progressbar")
+    ).toHaveAttribute("aria-valuenow", "0");
+    await expect(lane(page, "nHentai")).toContainText("2 of 2 artists, done");
+    await expect(
+      lane(page, "nHentai").getByRole("progressbar")
+    ).toHaveAttribute("aria-valuenow", "2");
+    await expect(task).toHaveAttribute("href", `/jobs?job=${id}`);
+  };
+  await whileRunning();
+  // The progress is the Task's, not the page's: a reload shows it again.
+  await page.reload();
+  await whileRunning();
+  // The lines fit a phone: nothing scrolls sideways.
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth
+    )
+  ).toBe(true);
+
+  // Once the Task settles the tab says how it ended and what it found.
+  await page.request.post(`/api/__test/better-editions/${project}/release`);
+  await expect(searchStatus(page)).toContainText("Last search completed", {
+    timeout: 15_000,
+  });
+  await expect(searchStatus(page)).toContainText("1 new find");
+  await expect(searchStatus(page).getByRole("listitem")).toHaveCount(0);
+  await expect(task).toHaveAttribute("href", `/jobs?job=${id}`);
+  await expect(
+    panel.getByRole("article").filter({ hasText: fixture.find.title })
+  ).toBeVisible({ timeout: 15_000 });
+});
+
+/** A running search as the status route returns it: one provider at work, one skipped, one stopped. */
+const running = (hitomiDone: number) =>
+  jobFixture({
+    id: 77,
+    type: "find-better-editions",
+    payload: { libraryIds: [1] },
+    status: "running",
+    startedAt: "2026-12-03T08:00:00Z",
+    progressCurrent: hitomiDone,
+    progressTotal: 12,
+    progressDetail: {
+      lanes: [
+        {
+          source: "hitomi",
+          state: "searching",
+          artistsDone: hitomiDone,
+          artistsTotal: 12,
+        },
+        {
+          source: "nhentai",
+          state: "skipped",
+          artistsDone: 0,
+          artistsTotal: 0,
+          reason: "every artist was searched in the last 30 days",
+        },
+        {
+          source: "ehentai",
+          state: "stopped",
+          artistsDone: 4,
+          artistsTotal: 9,
+          reason: "3 queries in a row failed",
+        },
+      ],
+      newFinds: 2,
+    },
+  });
+
+test("a Doujin Provider that is not searched shows as skipped, progress advances without a reload, and each outcome is stated with its new finds", async ({
+  page,
+}) => {
+  const settled = (
+    status: "completed" | "cancelled" | "failed",
+    result: unknown = null
+  ) => ({
+    ...running(5),
+    status,
+    result,
+    errorMessage: status === "failed" ? "Kavita did not answer" : null,
+    finishedAt: "2026-12-03T08:10:00Z",
+  });
+  let reply = running(3);
+  await page.route("**/api/doujin/better-editions/search", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ json: reply })
+      : route.fallback()
+  );
+  await signIn(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const panel = page.getByRole("tabpanel");
+  const status = searchStatus(page);
+  const task = panel.getByRole("link", { name: "View Task" });
+
+  await page.goto("/downloader?tab=better-editions");
+
+  await expect(status).toContainText("2 new finds so far");
+  await expect(lane(page, "Hitomi.la")).toContainText("3 of 12 artists");
+  // Skipped is said in words and has no bar to read as zero progress.
+  await expect(lane(page, "nHentai")).toContainText(
+    "Skipped: every artist was searched in the last 30 days"
+  );
+  await expect(lane(page, "nHentai").getByRole("progressbar")).toHaveCount(0);
+  await expect(lane(page, "E-Hentai")).toContainText(
+    "Stopped at 4 of 9 artists: 3 queries in a row failed"
+  );
+  await expect(task).toHaveAttribute("href", "/jobs?job=77");
+  // Nothing keeps moving when reduced motion is requested.
+  await expect
+    .poll(() =>
+      status.evaluate(
+        (element) =>
+          element
+            .getAnimations({ subtree: true })
+            .filter((animation) => animation.playState === "running").length
+      )
+    )
+    .toBe(0);
+
+  // The lines follow the Task while it runs.
+  reply = running(4);
+  await expect(lane(page, "Hitomi.la")).toContainText("4 of 12 artists", {
+    timeout: 10_000,
+  });
+  await expect(
+    lane(page, "Hitomi.la").getByRole("progressbar")
+  ).toHaveAttribute("aria-valuenow", "4");
+
+  // Cancelled: what it stored before it stopped still counts.
+  reply = settled("cancelled");
+  await expect(status).toContainText("Last search was cancelled", {
+    timeout: 10_000,
+  });
+  await expect(status).toContainText("2 new finds");
+  await expect(status.getByRole("listitem")).toHaveCount(0);
+  await expect(task).toHaveAttribute("href", "/jobs?job=77");
+
+  reply = settled("failed");
+  await page.reload();
+  await expect(status).toContainText("Last search failed");
+  await expect(status).toContainText("2 new finds");
+  await expect(task).toHaveAttribute("href", "/jobs?job=77");
+
+  reply = settled("completed", {
+    providers: [
+      { source: "hitomi", artistsSearched: 12, limitReached: [] },
+      {
+        source: "ehentai",
+        artistsSearched: 1,
+        limitReached: [],
+        failed: 3,
+        stopped: { reason: "3 queries in a row failed", artistsLeft: 8 },
+      },
+    ],
+    newFinds: 2,
+    missingMetadata: 0,
+  });
+  await page.reload();
+  await expect(status).toContainText("Last search completed with warnings");
+  await expect(status).toContainText("2 new finds");
+
+  // A search from before progress was kept still states its outcome.
+  reply = {
+    ...settled("completed", {
+      providers: [{ source: "hitomi", artistsSearched: 1, limitReached: [] }],
+      newFinds: 0,
+      missingMetadata: 0,
+    }),
+    progressDetail: undefined,
+  };
+  await page.reload();
+  await expect(status).toContainText("Last search completed");
+  await expect(status).not.toContainText("with warnings");
+  await expect(status).toContainText("No new finds");
 });
 
 test("a find is dismissed from its card, stays under Dismissed when found again, and is restored to the waiting list", async ({
@@ -395,9 +607,9 @@ test("Find better editions is disabled until a library is ticked, then starts on
 
   // One Task starts for the ticked libraries.
   await find.click();
-  await expect(
-    panel.getByText("A Better Edition Search is running.", { exact: false })
-  ).toBeVisible();
+  await expect(searchStatus(page)).toContainText(
+    "Better Edition Search running"
+  );
   const [started, ...others] = await searches();
   expect(others).toEqual([]);
   expect(started.payload).toEqual({ libraryIds: [fixture.libraryId] });

@@ -497,7 +497,7 @@ behaviour is documented in the [README](../README.md) and the
   candidate selection, grouping by artist, querying, the memory of what was
   searched and the stored finds; the job executor, the routes and the tests
   reach it only through its exported functions:
-  `runBetterEditionSearch({ scope, searchEverythingAgain, log, checkCancelled, signal })`,
+  `runBetterEditionSearch({ scope, searchEverythingAgain, log, checkCancelled, signal, onProgress })`,
   `seriesScope()`, `libraryScope()`, `listBetterEditionFinds()`,
   `listBetterEditionFindsPage({ offset, limit })` and
   `pruneBetterEditionFinds()`. It keeps no state in memory between calls.
@@ -564,6 +564,29 @@ behaviour is documented in the [README](../README.md) and the
     Task settles as cancelled. Only a fault that is not a Doujin Provider's
     (Kavita unreachable, a storage error) fails the Task; the other lanes then
     stop before their next query.
+  - Progress: the search reports how far every lane is through `onProgress`,
+    as a `BetterEditionSearchProgress`
+    (`contracts/betterEditionSearchProgress.ts`): one entry per lane with its
+    state (`searching`, `done`, `stopped` or `skipped`), `artistsDone`,
+    `artistsTotal` and, for a stopped or skipped lane, the `reason`, plus the
+    count of new finds so far. Each report is the whole picture. The first is
+    made once the lanes are planned and before any query, so every lane has its
+    total from the start; a lane then reports when it is through an artist
+    (every query for that artist was sent, completed or failed), when it stops
+    and when it finishes. A lane with no query to send is `skipped` with the
+    reason from its `LanePlan.skipped` (no copies to search for, or every
+    artist searched in the last 30 days) and never appears as zero progress; a
+    lane that is left out for any other reason sets the same field. The
+    executor keeps each report on the Task: `jobQueue.setProgressDetail()`
+    writes it to the Task's stored state (`jobs.state_json`, key
+    `progressDetail`) and every read of the Task returns it as
+    `Job.progressDetail`, an opaque value to the queue. The Task's own
+    progress pair is the sum over the lanes (`totalBetterEditionProgress()`).
+    Unlike a result, the last report stays with a Task that is cancelled or
+    fails, which is where the count of new finds of such a search comes from.
+    The lanes of a search that ended early stay as last reported, so one that
+    was still `searching` did not finish. A search that fails before its lanes
+    are planned has no progress.
   - Memory: `better_edition_searched` (migration 26) holds one row per Owned
     Copy, Doujin Provider and artist, scoped to the Kavita server address
     (`connection_key`): when a completed query last covered the copy
@@ -666,7 +689,9 @@ behaviour is documented in the [README](../README.md) and the
       reason.
     - `GET /doujin/better-editions/search` answers the queued or running
       search, else the latest one, else `null`: the whole Task, as
-      `GET /watched-searches/check-status` does for Following.
+      `GET /watched-searches/check-status` does for Following. Its
+      `progressDetail` is the search's last progress report
+      (`readBetterEditionSearchProgress()`), also after it settled.
     - `GET` and `PUT /doujin/better-editions/libraries` read and replace the
       ticked libraries, `{ libraryIds }`: the libraries the Better editions
       tab searches. `services/betterEditionLibraries.ts` keeps them in
@@ -792,6 +817,18 @@ behaviour is documented in the [README](../README.md) and the
   reads the search status (`queryKeys.betterEditions("search")`) to choose
   between its empty states: no libraries ticked, no search yet, a search
   running, nothing waiting, and no dismissed finds.
+  `downloader/BetterEditionSearchStatus.tsx` sits under the controls and shows
+  the latest search from that same status, whichever way it was started: while
+  the Task is queued or running, one line per Doujin Provider
+  (`components/BetterEditionSearchLanes.tsx`, worded by
+  `describeLaneProgress()`: artists done out of artists to search with a bar,
+  or "Skipped: …" without one); once it has settled, how it ended (completed,
+  completed with warnings, failed or cancelled) and its count of new finds.
+  Both link to the Task. Everything shown comes from the Task and its
+  `progressDetail`, so a reload shows the same; the tab polls the status every
+  2.5 seconds while the Task is active. Progress and outcome are a status
+  region (`role="status"`); while the search runs only the line that changed
+  is read out. The Task's details on the Tasks page show the same lines.
   `downloader/BetterEditionSearchControls.tsx` is the top of the tab: the
   library picker (Kavita's libraries from `api.recommendationLibraries`, the
   ticked ones from `queryKeys.betterEditionLibraries()`, saved on every

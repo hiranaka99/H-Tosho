@@ -10,6 +10,7 @@ import {
   BetterEditionSearchControls,
   useBetterEditionLibraries,
 } from "./BetterEditionSearchControls";
+import { BetterEditionSearchStatus } from "./BetterEditionSearchStatus";
 import {
   GalleryCard,
   PRIORITY_COVERS,
@@ -37,18 +38,17 @@ const FIND_WORDING: ReviewWording = {
   restoreName: (title) => `Restore ${title}`,
 };
 
-const linkClass =
-  "inline-flex min-h-8 items-center text-primary underline underline-offset-4 max-lg:min-h-11 pointer-coarse:min-h-11";
 /** A link inside a sentence keeps the line's height. */
 const inlineLinkClass = "text-primary underline underline-offset-4";
 
 /**
  * Discover's Better editions tab: the libraries to search and the buttons that
- * start a search, then the finds a Better Edition Search stored, each with the
- * Owned Copy it improves on, waiting to be reviewed or dismissed. The lists
- * and the search status share the `queryKeys.betterEditions()` prefix, which
- * the Settle tracker refreshes when a search settles and when a download
- * completes, and this tab when a find is dismissed or restored.
+ * start a search, the search's progress or outcome, then the finds a Better
+ * Edition Search stored, each with the Owned Copy it improves on, waiting to
+ * be reviewed or dismissed. The lists and the search status share the
+ * `queryKeys.betterEditions()` prefix, which the Settle tracker refreshes when
+ * a search settles and when a download completes, and this tab when a find is
+ * dismissed or restored.
  */
 export function BetterEditionsTab({
   onOpen,
@@ -81,6 +81,11 @@ export function BetterEditionsTab({
   const search = useQuery({
     queryKey: queryKeys.betterEditions("search"),
     queryFn: api.betterEditionSearchStatus,
+    // Follows the Task while it runs; the Settle tracker refreshes it after.
+    refetchInterval: (query) =>
+      ["queued", "running"].includes(query.state.data?.status ?? "")
+        ? 2500
+        : false,
   });
   const total = finds.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -116,17 +121,7 @@ export function BetterEditionsTab({
   return (
     <div ref={rootRef} className="flex flex-col gap-4">
       <BetterEditionSearchControls searching={searching} />
-      {searching && (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
-          <p role="status" className="min-w-0">
-            A Better Edition Search is running. This list refreshes when it
-            finishes.
-          </p>
-          <Link className={linkClass} to={`/jobs?job=${task.id}`}>
-            View Task
-          </Link>
-        </div>
-      )}
+      {task && <BetterEditionSearchStatus task={task} />}
       <SegmentedControl
         items={VIEWS}
         value={view}
@@ -231,18 +226,9 @@ export function BetterEditionsTab({
           icon={<Sparkles className="h-8 w-8" />}
           title="No better editions waiting"
           description={
-            task.status === "completed" ? (
-              "The last search left nothing to review."
-            ) : (
-              <>
-                The last search{" "}
-                {task.status === "cancelled" ? "was cancelled" : "failed"}{" "}
-                before it finished.{" "}
-                <Link className={inlineLinkClass} to={`/jobs?job=${task.id}`}>
-                  View Task
-                </Link>
-              </>
-            )
+            task.status === "completed"
+              ? "The last search left nothing to review."
+              : `The last search ${task.status === "cancelled" ? "was cancelled" : "failed"} before it finished.`
           }
         />
       )}

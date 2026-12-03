@@ -16,6 +16,7 @@ import {
   type JobType,
 } from "../contracts/jobs.js";
 import type { BetterEditionSearchProviderSummary } from "../contracts/betterEditionSearch.js";
+import { totalBetterEditionProgress } from "../contracts/betterEditionSearchProgress.js";
 import { upsertMatch } from "../services/matchRecords.js";
 import {
   rememberTargets,
@@ -734,6 +735,13 @@ async function runBetterEditionSearchJob(
     log,
     checkCancelled: () => throwIfJobCancelled(job.id),
     signal,
+    // Kept on the Task: its one progress pair cannot tell the lanes apart, and
+    // a cancelled or failed Task has no result to say what it found.
+    onProgress: (progress) => {
+      const { current, total } = totalBetterEditionProgress(progress);
+      jobQueue.setProgress(job.id, current, total);
+      jobQueue.setProgressDetail(job.id, progress);
+    },
   });
   return { ...summary };
 }
