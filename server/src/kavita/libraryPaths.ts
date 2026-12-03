@@ -1,6 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { lastSegment, pathContains, safeRealpath } from "../lib/paths.js";
+import {
+  lastSegment,
+  pathContains,
+  realpathMemo,
+  safeRealpath,
+} from "../lib/paths.js";
 import type { KavitaLibrary } from "./types.js";
 
 /**
@@ -234,15 +239,18 @@ export function libraryPathMatcher(
  * Like `libraryPathMatcher()`, for the library a path belongs to when library
  * folders lie inside one another: the returned function names the library
  * with the innermost folder that contains the path, and the first of them
- * when two libraries share that folder.
+ * when two libraries share that folder. It is made for asking about every
+ * archive of a library: where a folder really lies is found out once and
+ * remembered for as long as the function is kept.
  */
 export function owningLibraryMatcher(
   libraries: KavitaLibrary[],
   mappings: LibraryPathMapping[] = []
 ): (localPath: string) => KavitaLibrary | undefined {
   const resolved = resolvedLibraryRoots(libraries, mappings);
+  const realpath = realpathMemo();
   return (localPath) => {
-    const target = safeRealpath(localPath);
+    const target = realpath(localPath);
     let owner: KavitaLibrary | undefined;
     // Folders that contain one path contain each other: the longest is innermost.
     let innermost = -1;

@@ -437,7 +437,8 @@ list of finds. What to expect:
 
 - Only copies with a title and at least one artist in their metadata can be
   searched for. The Task says how many were left out. Copies already marked
-  uncensored are skipped.
+  uncensored are skipped, and a work you also own uncensored produces no
+  find.
 - Copies outside every Kavita library folder, such as downloads not yet moved
   into a library, are not searched for.
 - A search reads up to 100 results per artist and source. The Task names the
@@ -485,8 +486,10 @@ What a search finds is listed in the **Better editions** tab until you act on
 it. Each card names the gallery of yours it improves on (**Improves on**).
 Open the card to preview its pages. **Download** opens the same
 **Download better edition** review as anywhere else in Discover; once the
-gallery is downloaded it leaves the list. A find also leaves the list when the
-copy it improves on is deleted. **Dismiss** removes a wrong or unwanted find
+gallery is downloaded it leaves the list. The same edition is often found on
+more than one source: when you queue or download one of them, the others leave
+the list too, because you already hold an uncensored edition of that work. A
+find also leaves the list when the copy it improves on is deleted. **Dismiss** removes a wrong or unwanted find
 from the list, and it stays dismissed when a later search finds it again;
 choose **Dismissed** to see those finds and **Restore** one. Nothing is
 downloaded, replaced or deleted automatically.

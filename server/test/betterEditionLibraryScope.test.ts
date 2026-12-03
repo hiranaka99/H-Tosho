@@ -611,3 +611,62 @@ test("stored finds are still listed while Kavita is unreachable, and a search is
     1
   );
 });
+
+test("finding which library each archive is in asks the disk about folders, not about every archive", async (t) => {
+  const ARCHIVES = 60;
+  for (let index = 0; index < ARCHIVES; index++)
+    archive(DOUJINSHI, `work-${index}.cbz`, {
+      title: `Work Number ${index}`,
+      artist: `Artist ${index % 4}`,
+    });
+  archive(MANGA, "elsewhere.cbz", {
+    title: "Work Elsewhere",
+    artist: "Unticked Artist",
+  });
+  const resolved = t.mock.method(fs, "realpathSync");
+  const examined = t.mock.method(fs, "lstatSync");
+
+  await search([DOUJINSHI]);
+
+  // Every archive was still placed in its library.
+  assert.deepEqual(
+    sent().nhentai,
+    [0, 1, 2, 3].map((n) => nhentai(`Artist ${n}`))
+  );
+  const lookups = resolved.mock.callCount() + examined.mock.callCount();
+  assert.ok(
+    lookups < ARCHIVES / 2,
+    `${lookups} disk lookups for ${ARCHIVES} archives in two folders`
+  );
+});
+
+test("an archive in a folder that is a link into a ticked library belongs to that library", async (t) => {
+  const target = path.join(folders[DOUJINSHI], "Linked Series");
+  fs.mkdirSync(path.join(target, "deeper"), { recursive: true });
+  fs.writeFileSync(path.join(target, "a.cbz"), "");
+  fs.writeFileSync(path.join(target, "deeper", "b.cbz"), "");
+  const outside = fs.mkdtempSync(path.join(dataDir, "outside-"));
+  fs.writeFileSync(path.join(outside, "c.cbz"), "");
+  fs.mkdirSync(path.join(folders[MANGA], "Sample Series"), { recursive: true });
+  fs.writeFileSync(path.join(folders[MANGA], "Sample Series", "d.cbz"), "");
+  const link = path.join(outside, "link");
+  try {
+    fs.symlinkSync(target, link, "junction");
+  } catch {
+    t.skip("this machine cannot create directory links");
+    return;
+  }
+  const { owningLibraryMatcher } =
+    await import("../src/kavita/libraryPaths.js");
+  const libraryOf = owningLibraryMatcher([
+    { id: DOUJINSHI, name: "Doujinshi", type: 0, paths: [folders[DOUJINSHI]] },
+    { id: MANGA, name: "Manga", type: 0, paths: [folders[MANGA]] },
+  ] as never);
+  assert.equal(libraryOf(path.join(link, "a.cbz"))?.id, DOUJINSHI);
+  assert.equal(libraryOf(path.join(link, "deeper", "b.cbz"))?.id, DOUJINSHI);
+  assert.equal(libraryOf(path.join(outside, "c.cbz")), undefined);
+  assert.equal(
+    libraryOf(path.join(folders[MANGA], "Sample Series", "d.cbz"))?.id,
+    MANGA
+  );
+});

@@ -19,6 +19,7 @@ const {
   findDuplicateReports,
   findKnownLibraryDuplicateKeys,
   invalidateDuplicateLibrary,
+  languageKey,
   lookupLibraryMatches,
   recordGalleryIdentity,
 } = await import("../src/services/galleryDuplicates.js");
@@ -431,4 +432,73 @@ test("a copy downloaded through H-Tosho is reported once, with its archive locat
       ?.ownedCopies.map(({ title, path: location }) => ({ title, location })),
     [{ title: "The Lantern Keeper [English]", location: downloaded }]
   );
+});
+
+/** Another uncensored upload of the same work, with its own page count. */
+const uncensored = (galleryId: string, pageCount: number) => ({
+  ...decensoredLantern,
+  galleryId,
+  title: "The Lantern Keeper [English] [Uncensored]",
+  pageCount,
+});
+
+test("a gallery is not a Better Edition while an uncensored copy of its work is owned, even when the two uncensored editions differ by a page or two", async () => {
+  archive("Lantern.cbz", "The Lantern Keeper [English]", "", 20);
+  archive(
+    "Lantern (decensored).cbz",
+    "The Lantern Keeper [English] [Decensored]",
+    "",
+    22
+  );
+  const better = await findBetterEditions([
+    uncensored("61", 20),
+    uncensored("62", 21),
+    uncensored("63", 22),
+  ]);
+  assert.deepEqual([...better.keys()], []);
+
+  // The duplicate check itself is unchanged: other page counts are no duplicate.
+  const { reports } = await lookupLibraryMatches([uncensored("61", 20)]);
+  assert.deepEqual(
+    reports[0].matches.map((match) => match.betterEdition),
+    [true]
+  );
+});
+
+test("an owned uncensored copy of another work, or with far more pages, does not stand in the way of a Better Edition", async () => {
+  archive("Lantern.cbz", "The Lantern Keeper [English]", "", 20);
+  archive("Moth.cbz", "Moth and Flame [English] [Decensored]", "", 20);
+  archive(
+    "Lantern (complete).cbz",
+    "The Lantern Keeper [English] [Decensored]",
+    "",
+    60
+  );
+  const better = await findBetterEditions([
+    { ...decensoredLantern, pageCount: 20 },
+  ]);
+  assert.deepEqual([...better.keys()], ["nhentai:60"]);
+});
+
+test("a language code with a region, and the codes of the languages the Doujin Providers name, compare as that language", () => {
+  for (const [code, name] of [
+    ["en-US", "english"],
+    ["en_GB", "english"],
+    ["ja-JP", "japanese"],
+    ["zh-CN", "chinese"],
+    ["zh_Hant", "chinese"],
+    ["pt-BR", "portuguese"],
+    ["ru", "russian"],
+    ["rus", "russian"],
+    ["it", "italian"],
+    ["vi", "vietnamese"],
+    ["th", "thai"],
+    ["id", "indonesian"],
+    ["pl", "polish"],
+    ["English", "english"],
+    ["xx-YY", "xxyy"],
+    ["und", ""],
+    ["", ""],
+  ])
+    assert.equal(languageKey(code), name, code);
 });

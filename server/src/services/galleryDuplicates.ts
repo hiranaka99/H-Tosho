@@ -370,16 +370,64 @@ const LANGUAGE_ALIASES: Record<string, string> = {
   fre: "french",
   es: "spanish",
   spa: "spanish",
+  ru: "russian",
+  rus: "russian",
+  pt: "portuguese",
+  por: "portuguese",
+  it: "italian",
+  ita: "italian",
+  vi: "vietnamese",
+  vie: "vietnamese",
+  th: "thai",
+  tha: "thai",
+  id: "indonesian",
+  ind: "indonesian",
+  pl: "polish",
+  pol: "polish",
+  uk: "ukrainian",
+  ukr: "ukrainian",
+  nl: "dutch",
+  nld: "dutch",
+  dut: "dutch",
+  tr: "turkish",
+  tur: "turkish",
+  ar: "arabic",
+  ara: "arabic",
+  hu: "hungarian",
+  hun: "hungarian",
+  cs: "czech",
+  ces: "czech",
+  cze: "czech",
+  fi: "finnish",
+  fin: "finnish",
+  sv: "swedish",
+  swe: "swedish",
+  da: "danish",
+  dan: "danish",
+  nb: "norwegian",
+  nob: "norwegian",
+  nor: "norwegian",
+  ca: "catalan",
+  cat: "catalan",
 };
 const IGNORED_LANGUAGES = new Set(["unknown", "und", "none"]);
+/** The language of a code that also names a region or script: "en-US", "zh_Hant". */
+const CODE_WITH_SUBTAG = /^\s*([a-z]{2,3})[-_][a-z0-9]/i;
 
 /**
  * A language as the checks compare it: its lowercase English name for the
- * codes and names known here, and "" when the value names no language.
+ * codes and names known here, and "" when the value names no language. A
+ * known code keeps its language when a region or script follows it, so
+ * "en-US" and "pt-BR" compare as English and Portuguese. Doujin Providers
+ * name languages this way, so the key is also what a search asks them for.
  */
 export function languageKey(value?: string | null): string {
   const key = normalize(value ?? "");
-  return IGNORED_LANGUAGES.has(key) ? "" : (LANGUAGE_ALIASES[key] ?? key);
+  if (IGNORED_LANGUAGES.has(key)) return "";
+  const known = LANGUAGE_ALIASES[key];
+  if (known) return known;
+  const code = CODE_WITH_SUBTAG.exec(value ?? "")?.[1].toLowerCase();
+  return (code && LANGUAGE_ALIASES[code]) || key;
 }
 
 /** An artist name as the checks compare it; "" when it holds no letter or digit. */
@@ -460,25 +508,23 @@ function withoutCensorship(identity: GalleryIdentity): GalleryIdentity {
 }
 
 /**
- * The checked gallery is an uncensored or decensored edition of an owned copy
- * that is censored or not marked either way. Same work, artist and language;
- * release labels are ignored for the title, and a decensored release may add
- * or drop a few credit pages. Never a claim about image content.
+ * Whether two galleries are the same work by the same artist in the same
+ * language, whatever edition each is: release labels are ignored for the
+ * title, and a decensored release may add or drop a few credit pages. Null
+ * when they are not; otherwise whether both state their language. Never a
+ * claim about image content.
  */
-export function betterEditionReasons(
+function sameWorkAcrossEditions(
   incoming: GalleryIdentity,
   owned: GalleryIdentity
-): string[] {
-  const incomingBase = keySets(incoming);
-  if (incomingBase.computedEdition !== "uncensored") return [];
-  const ownedBase = keySets(owned);
-  const ownedEdition = ownedBase.computedEdition;
-  if (ownedEdition !== "censored" && ownedEdition !== "unmarked") return [];
+): { bothStateLanguage: boolean } | null {
+  const incomingBase = keySets(incoming),
+    ownedBase = keySets(owned);
   if (!intersects(incomingBase.normalizedArtists, ownedBase.normalizedArtists))
-    return [];
+    return null;
   const languageA = incomingBase.langKey,
     languageB = ownedBase.langKey;
-  if (languageA && languageB && languageA !== languageB) return [];
+  if (languageA && languageB && languageA !== languageB) return null;
   const a = withoutCensorship(incoming),
     b = withoutCensorship(owned);
   const pagesA = a.pageCount ?? 0,
@@ -488,22 +534,56 @@ export function betterEditionReasons(
     pageGap !== null &&
     pageGap > Math.max(2, Math.round(Math.max(pagesA, pagesB) * 0.1))
   )
-    return [];
+    return null;
   const keysA = keySets(a),
     keysB = keySets(b);
   if (
     !intersects(keysA.exact, keysB.exact) &&
     !(pageGap === 0 && intersects(keysA.core, keysB.core))
   )
-    return [];
+    return null;
+  return { bothStateLanguage: Boolean(languageA && languageB) };
+}
+
+/**
+ * The checked gallery is an uncensored or decensored edition of an owned copy
+ * that is censored or not marked either way, and the same work as it
+ * (`sameWorkAcrossEditions()`).
+ */
+export function betterEditionReasons(
+  incoming: GalleryIdentity,
+  owned: GalleryIdentity
+): string[] {
+  if (keySets(incoming).computedEdition !== "uncensored") return [];
+  const ownedEdition = keySets(owned).computedEdition;
+  if (ownedEdition !== "censored" && ownedEdition !== "unmarked") return [];
+  const same = sameWorkAcrossEditions(incoming, owned);
+  if (!same) return [];
   return [
     "Same title",
     "Same artist",
-    ...(languageA && languageB ? ["Same language"] : []),
+    ...(same.bothStateLanguage ? ["Same language"] : []),
     ownedEdition === "censored"
       ? "Your copy is the censored edition"
       : "Your copy is not marked uncensored",
   ];
+}
+
+/**
+ * The owned copy is already an uncensored edition of the checked gallery's
+ * work. It need not be a duplicate: two uncensored releases of one work often
+ * differ by a credit page, which the duplicate check reads as different
+ * galleries. A gallery is no Better Edition while such a copy is owned.
+ */
+function isOwnedUncensoredEdition(
+  incoming: GalleryIdentity,
+  owned: GalleryIdentity
+): boolean {
+  return (
+    keySets(incoming).computedEdition === "uncensored" &&
+    keySets(owned).computedEdition === "uncensored" &&
+    sameWorkAcrossEditions(incoming, owned) !== null
+  );
 }
 
 /**
@@ -1144,8 +1224,8 @@ export async function prepareDuplicateCheck(
 
 /**
  * What a Better Edition improves on, reported only when every library match is
- * an earlier edition. The fields of the first Owned Copy are repeated at the
- * top level.
+ * an earlier edition and no owned copy is already an uncensored edition of the
+ * work. The fields of the first Owned Copy are repeated at the top level.
  */
 export interface BetterEditionOf extends OwnedCopyRef {
   /** Every Owned Copy the gallery improves on, in the order matches are reported. Never empty. */
@@ -1159,9 +1239,11 @@ export async function findBetterEditions(
   const out = new Map<string, BetterEditionOf>();
   if (!items.length) return out;
   await scanLibrary();
-  for (const report of findDuplicateReports(items, [], true).reports) {
+  const { reports, ownedUncensored } = inspectLibrary(items);
+  for (const report of reports) {
     if (
       !report.matches.length ||
+      ownedUncensored.has(identityKey(report)) ||
       !report.matches.every((match) => match.betterEdition)
     )
       continue;
@@ -1378,12 +1460,39 @@ export function createDuplicateChecker(
   return buildChecker(excludedPaths, false, [], new Set(ownedGalleryKeys()));
 }
 
+/** What one check found, beyond the matches a duplicate report lists. */
+interface LibraryInspection {
+  reports: DuplicateReport[];
+  warnings: string[];
+  /**
+   * Keys of the checked galleries the user already owns an uncensored edition
+   * of (`isOwnedUncensoredEdition()`), whether or not that copy is a match.
+   */
+  ownedUncensored: Set<string>;
+}
+
+/** Whether a file is on disk, each path asked about once. */
+export function diskLookup(): (filePath: string) => boolean {
+  const known = new Map<string, boolean>();
+  return (filePath) => {
+    let hit = known.get(filePath);
+    if (hit === undefined) {
+      hit = fs.existsSync(filePath);
+      known.set(filePath, hit);
+    }
+    return hit;
+  };
+}
+
 function buildChecker(
   excludedPaths: string[],
   includeOwned: boolean,
   ownedIncoming: GalleryIdentity[],
-  owned: ReadonlySet<string>
-): DuplicateChecker {
+  owned: ReadonlySet<string>,
+  pathExists = diskLookup()
+): DuplicateChecker & {
+  inspect(incoming: GalleryIdentity[]): LibraryInspection;
+} {
   const db = getDb();
   const tasksByGallery = new Map<string, TaskRef>(
     db
@@ -1439,18 +1548,10 @@ function buildChecker(
       push(localDirect, key, candidate);
     if (includeOwned) push(localDirect, identityKey(candidate), candidate);
   }
-  const existsCache = new Map<string, boolean>();
-  const pathExists = (filePath: string): boolean => {
-    let hit = existsCache.get(filePath);
-    if (hit === undefined) {
-      hit = fs.existsSync(filePath);
-      existsCache.set(filePath, hit);
-    }
-    return hit;
-  };
 
-  const check = (incoming: GalleryIdentity[]) => {
+  const inspect = (incoming: GalleryIdentity[]): LibraryInspection => {
     const incomingSet = new Set(incoming);
+    const ownedUncensored = new Set<string>();
     const incomingByTitle = new Map<string, GalleryIdentity[]>();
     if (!includeOwned)
       for (const item of incoming)
@@ -1506,6 +1607,16 @@ function buildChecker(
             confirmed || incomingSet.has(candidate)
               ? []
               : betterEditionReasons(item, candidate);
+          // Like an earlier edition, an owned uncensored edition is looked
+          // for even where same-source duplicates are not compared.
+          if (
+            !confirmed &&
+            !better.length &&
+            !incomingSet.has(candidate) &&
+            isOwnedUncensoredEdition(item, candidate) &&
+            (!candidate.path || pathExists(candidate.path))
+          )
+            ownedUncensored.add(itemKey);
           if (
             !confirmed &&
             !better.length &&
@@ -1552,11 +1663,16 @@ function buildChecker(
         };
       }),
       warnings: [...warnings],
+      ownedUncensored,
     };
   };
 
   return {
-    check,
+    check(incoming) {
+      const { reports, warnings: found } = inspect(incoming);
+      return { reports, warnings: found };
+    },
+    inspect,
     noteQueued(identity, taskId) {
       // The enqueued gallery's identity is already stored (prepareDuplicateCheck
       // recorded it); its task is what makes it a candidate. Enqueueing may
@@ -1574,6 +1690,49 @@ function buildChecker(
         tasksByGallery.set(identityKey(identity), task);
     },
   };
+}
+
+/**
+ * The check a Better Edition verdict rests on: the library's matches, owned
+ * galleries included, and which of the checked galleries are already owned
+ * uncensored. It scans nothing, so it knows what the last scan read and what
+ * was downloaded since.
+ */
+function inspectLibrary(
+  items: GalleryIdentity[],
+  pathExists?: (filePath: string) => boolean
+): LibraryInspection {
+  return buildChecker([], true, items, ownedGalleryKeys(), pathExists).inspect(
+    items
+  );
+}
+
+/**
+ * Of the given galleries, the keys of those H-Tosho already holds in the same
+ * or an uncensored edition: one with a match that is no earlier edition and is
+ * not the gallery itself, or with an owned uncensored edition of its work.
+ * These are the galleries `findBetterEditions()` would not report, though an
+ * earlier edition of them is owned too. No scan runs here, so a copy H-Tosho
+ * has not read yet is not counted: the answer errs towards "not held". A
+ * caller that looks archives up on disk itself passes its `diskLookup()`, so
+ * no archive is looked up twice.
+ */
+export function heldEditionKeys(
+  items: GalleryIdentity[],
+  pathExists?: (filePath: string) => boolean
+): Set<string> {
+  const held = new Set<string>();
+  if (!items.length) return held;
+  const { reports, ownedUncensored } = inspectLibrary(items, pathExists);
+  for (const report of reports) {
+    const key = identityKey(report);
+    if (
+      ownedUncensored.has(key) ||
+      report.matches.some((match) => !match.betterEdition && !match.confirmed)
+    )
+      held.add(key);
+  }
+  return held;
 }
 
 /** Synchronous check immediately before enqueue closes races with other requests. */

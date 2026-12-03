@@ -4,7 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import type { DoujinSource } from "../src/contracts/doujin.js";
-import type { DoujinSearchResult } from "../src/downloader/types.js";
+import type {
+  DoujinGallery,
+  DoujinSearchResult,
+} from "../src/downloader/types.js";
 import { settledTask, until } from "./helpers/waiting.js";
 
 const dataDir = fs.mkdtempSync(
@@ -19,8 +22,11 @@ const {
   runBetterEditionSearch,
   seriesScope,
 } = await import("../src/services/betterEditionSearch.js");
-const { invalidateDuplicateLibrary } =
-  await import("../src/services/galleryDuplicates.js");
+const {
+  invalidateDuplicateLibrary,
+  noteGalleryTagsRecorded,
+  recordGalleryIdentity,
+} = await import("../src/services/galleryDuplicates.js");
 const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
   await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
@@ -1080,4 +1086,212 @@ test("a command that names no series and no libraries is refused before it becom
   assert.deepEqual(await response.json(), {
     error: "seriesId or libraryIds required",
   });
+});
+
+test("a copy whose language is a regional code, or a code beyond the common few, is searched in that language", async () => {
+  archive("one.cbz", {
+    title: "Work One",
+    artist: "Artist A",
+    language: "en-US",
+  });
+  archive("two.cbz", { title: "Work Two", artist: "Artist B", language: "ru" });
+  archive("three.cbz", {
+    title: "Work Three",
+    artist: "Artist C",
+    language: "zh_CN",
+  });
+  archive("four.cbz", {
+    title: "Work Four",
+    artist: "Artist D",
+    language: "pt-BR",
+  });
+  answers.hitomi = (query) =>
+    query.includes("artist_a")
+      ? [
+          gallery("hitomi", "511", "Work One [Decensored]", {
+            artists: ["Artist A"],
+          }),
+        ]
+      : [];
+
+  await run();
+
+  assert.deepEqual(received.nhentai, [
+    'artist:"Artist A" uncensored language:"english"',
+    'artist:"Artist B" uncensored language:"russian"',
+    'artist:"Artist C" uncensored language:"chinese"',
+    'artist:"Artist D" uncensored language:"portuguese"',
+  ]);
+  assert.deepEqual(received.hitomi, [
+    "artist:artist_a uncensored or decensored language:english",
+    "artist:artist_b uncensored or decensored language:russian",
+    "artist:artist_c uncensored or decensored language:chinese",
+    "artist:artist_d uncensored or decensored language:portuguese",
+  ]);
+  assert.deepEqual(
+    listBetterEditionFinds().map((find) => find.galleryId),
+    ["511"],
+    "the English result is the same language as the en-US copy"
+  );
+});
+
+test("a work already owned uncensored produces no find when the uncensored editions differ by a page or two", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+    pages: 20,
+  });
+  archive(
+    "lantern-decensored.cbz",
+    {
+      title: "The Lantern Keeper [Decensored]",
+      artist: "Sample Artist",
+      pages: 22,
+    },
+    otherSeriesDir
+  );
+  answers.nhentai = () => [
+    gallery("nhentai", "701", "The Lantern Keeper [Uncensored]"),
+    gallery("nhentai", "702", "The Lantern Keeper [Uncensored]", {
+      pageCount: 21,
+    }),
+  ];
+
+  const summary = await run();
+
+  assert.deepEqual(listBetterEditionFinds(), []);
+  assert.equal(summary.newFinds, 0);
+});
+
+/** Both lists' gallery IDs. */
+const listed = () => ({ waiting: idsIn(), dismissed: idsIn("dismissed") });
+
+/** Record a gallery as downloaded through H-Tosho, the way a completed download leaves it. */
+function downloaded(result: DoujinSearchResult): void {
+  recordGalleryIdentity({
+    ...result,
+    tags: result.tags ?? [],
+    pages: Array.from({ length: result.pageCount ?? 0 }, () => "page"),
+    previewPages: [],
+  } as unknown as DoujinGallery);
+  getDb()
+    .insert(schema.ownedGalleries)
+    .values({ source: result.source, galleryId: result.galleryId })
+    .run();
+  noteGalleryTagsRecorded(result.source, result.galleryId, { owned: true });
+}
+
+test("once one uncensored edition of a work is downloaded, the finds for the same work on the other Doujin Providers leave both lists", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  archive("harbour.cbz", {
+    title: "The Harbour Light",
+    artist: "Sample Artist",
+  });
+  const onHitomi = gallery("hitomi", "501", "The Lantern Keeper [Decensored]");
+  answers.hitomi = () => [onHitomi];
+  answers.nhentai = () => [
+    gallery("nhentai", "901", "The Lantern Keeper [Uncensored]"),
+    // Another upload of the same edition, with a credits page.
+    gallery("nhentai", "902", "The Lantern Keeper [Decensored]", {
+      pageCount: 21,
+    }),
+    gallery("nhentai", "903", "The Harbour Light [Uncensored]"),
+  ];
+  await run();
+  dismissBetterEditionFinds([{ source: "nhentai", galleryId: "902" }]);
+  assert.deepEqual(listed(), {
+    waiting: ["501", "901", "903"],
+    dismissed: ["902"],
+  });
+
+  downloaded(onHitomi);
+
+  // The other work's find stays; the copy it improves on has no better edition yet.
+  assert.deepEqual(listed(), { waiting: ["903"], dismissed: [] });
+  const count = await api.request("/doujin/better-editions/count");
+  assert.deepEqual(await count.json(), { count: 1 });
+});
+
+test("a find comes back when the download that hid it is no longer owned", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  const onHitomi = gallery("hitomi", "501", "The Lantern Keeper [Decensored]");
+  answers.hitomi = () => [onHitomi];
+  answers.nhentai = () => [
+    gallery("nhentai", "901", "The Lantern Keeper [Uncensored]"),
+  ];
+  await run();
+  downloaded(onHitomi);
+  assert.deepEqual(listBetterEditionFinds(), []);
+
+  getDb().delete(schema.ownedGalleries).run();
+  // Reopening drops the ownership held in memory, as a restart would.
+  closeDb();
+
+  assert.deepEqual(
+    listBetterEditionFinds()
+      .map((find) => find.galleryId)
+      .toSorted(),
+    ["501", "901"]
+  );
+});
+
+test("listing looks for a copy on disk once, however many finds improve on it", async (t) => {
+  const copy = archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+    gallery("hitomi", "502", "The Lantern Keeper [Uncensored]"),
+  ];
+  answers.nhentai = () => [
+    gallery("nhentai", "901", "The Lantern Keeper [Uncensored]"),
+    gallery("nhentai", "902", "The Lantern Keeper [Decensored]"),
+  ];
+  await run();
+  const looked = t.mock.method(fs, "existsSync");
+
+  assert.equal(listBetterEditionFinds().length, 4);
+
+  assert.equal(
+    looked.mock.calls.filter((call) => call.arguments[0] === copy).length,
+    1
+  );
+});
+
+test("a queued download of one edition hides the same work's other finds, and they come back when it fails", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  const onHitomi = gallery("hitomi", "501", "The Lantern Keeper [Decensored]");
+  answers.hitomi = () => [onHitomi];
+  answers.nhentai = () => [
+    gallery("nhentai", "901", "The Lantern Keeper [Uncensored]"),
+  ];
+  await run();
+  // The download review records the gallery, then the download is queued.
+  recordGalleryIdentity({
+    ...onHitomi,
+    tags: [],
+    pages: Array.from({ length: 20 }, () => "page"),
+    previewPages: [],
+  } as unknown as DoujinGallery);
+  getDb()
+    .insert(schema.downloadQueue)
+    .values({ source: "hitomi", galleryId: "501", status: "queued" })
+    .run();
+
+  // The queued find itself stays until its download completes.
+  assert.deepEqual(idsIn(), ["501"]);
+
+  getDb().update(schema.downloadQueue).set({ status: "failed" }).run();
+
+  assert.deepEqual(idsIn(), ["501", "901"]);
 });

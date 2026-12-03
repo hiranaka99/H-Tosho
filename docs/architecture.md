@@ -317,9 +317,11 @@ behaviour is documented in the [README](../README.md) and the
     the `uncensored` tag 78,405, all but 2 of them in the keyword list. The
     695 others are marked only in the title. `decensored` lists 33,704, all
     from titles. The site's own `results.js` reads `or` between two terms as
-    "either". Each keyword costs one uncached read of its whole id list (about
-    320 KB and 135 KB) per query, on top of the artist's and the language's
-    lists.
+    "either". Each keyword's whole id list is one read (about 320 KB and
+    135 KB). A list never changes within a galleries index version, so the
+    adapter keeps a read for 15 minutes per version (`keywordIdsCache` in
+    `downloader/hitomi.ts`): a search reads the two lists once, not once per
+    artist, on top of each artist's and the language's lists.
   - nHentai (English galleries): `uncensored` returns 11,614, `tag:"uncensored"`
     11,518, `uncensored -tag:"uncensored"` 96 (marked only in the title) and
     `tag:"uncensored" -uncensored` none, so the keyword alone covers the tag.
@@ -497,7 +499,11 @@ behaviour is documented in the [README](../README.md) and the
   duplicate for recommendation filtering, and still asks for review before
   download. Library archives read the edition from ComicInfo `Tags` as well as
   titles. `findBetterEditions()` calls a gallery a Better Edition only when
-  every library match is an earlier edition, and reports every Owned Copy it
+  every library match is an earlier edition and no owned copy is already an
+  uncensored edition of the work. The second condition uses the Better
+  Edition's own comparison of the work, not the duplicate check's: two
+  uncensored releases often differ by a credit page, which the duplicate check
+  reads as different galleries. It reports every Owned Copy the gallery
   improves on (`ownedCopies`: title, plus the archive path when the copy has
   one), with the first repeated at the top level. A gallery downloaded through
   H-Tosho matches both as its archive and as its gallery record; it is
@@ -534,8 +540,12 @@ behaviour is documented in the [README](../README.md) and the
       named libraries. It honours the memory. The folders are the ones Kavita
       reports when the search starts, translated by the library path mappings.
       `owningLibraryMatcher()` in `kavita/libraryPaths.ts` resolves each
-      folder once and names the library an archive belongs to: the one with
-      the innermost folder that contains it (`libraryPathMatcher()`, behind
+      library folder once and names the library an archive belongs to: the one
+      with the innermost folder that contains it. Archives are placed folder by
+      folder, and where a folder really lies is found out once
+      (`realpathMemo()` in `lib/paths.ts`), so a search over thousands of
+      archives does not resolve each archive's path on its own.
+      (`libraryPathMatcher()`, behind
       `libraryContainingPath()`, names the first library that contains a path
       and is what download discovery uses). Every library Kavita has is given
       to it, and an archive is in scope when the library it belongs to is
@@ -559,7 +569,11 @@ behaviour is documented in the [README](../README.md) and the
     that descriptor's `uncensoredArtistQuery()`. Artists and languages are
     grouped with the keys the Better Edition check compares (`artistKey()`,
     `languageKey()`); a copy with no known language counts as the provider's
-    `defaultLanguage`. Each query is one call to the adapter's `searchPage`
+    `defaultLanguage`. The language key is the language's lowercase English
+    name, which is also what the query asks the provider for, so
+    `languageKey()` knows the ISO codes of the languages the providers name
+    and reads a code with a region or script ("en-US", "zh_Hant") as its
+    language. Each query is one call to the adapter's `searchPage`
     for the first 100 results (`BETTER_EDITION_RESULT_LIMIT`), so the
     adapter's banned tags and gallery-type exclusions apply. A `total` above
     100 names the artist in the summary. The search sets the paged search's
@@ -695,8 +709,18 @@ behaviour is documented in the [README](../README.md) and the
     current Kavita server address in one of two views: `waiting` (the
     default), newest first, or `dismissed`, latest dismissal first. In either
     view it leaves a find out once its gallery is owned (`owned_galleries`) or
-    has a completed download, and once none of the archives it improves on
-    exist any more. Only an Owned Copy with an archive decides that: it exists
+    has a completed download, once none of the archives it improves on exist
+    any more, and while another copy of its work is held in the same or an
+    uncensored edition (`heldEditionKeys()` in
+    `services/galleryDuplicates.ts`: the gallery has a library match that is
+    not an earlier edition and is not the gallery itself, or an owned
+    uncensored edition of its work). That last rule is what removes the same
+    work's finds on the other Doujin Providers once one of them is queued or
+    downloaded; they come back if that download fails or is cancelled. It
+    runs no scan, so it knows the archives of the last scan and every gallery
+    on record, and a copy H-Tosho has not read yet hides nothing. Of the
+    archives, only an Owned Copy with an archive decides whether any exist: it
+    exists
     while that file is on disk. One without an archive is a gallery H-Tosho
     downloaded and keeps on record; no search was asked about it and it cannot
     be deleted from a library, so it is named on a find that is listed and

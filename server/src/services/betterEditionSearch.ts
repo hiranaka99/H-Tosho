@@ -62,8 +62,10 @@ import { owningLibraryMatcher } from "../kavita/libraryPaths.js";
 import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
 import {
   artistKey,
+  diskLookup,
   findBetterEditions,
   galleryEdition,
+  heldEditionKeys,
   languageKey,
   rememberDuplicateLibraryRoots,
   scanLibraryArchives,
@@ -243,14 +245,17 @@ async function resolveLibraries(
     libraries,
     getDownloaderSettings().libraryPathMappings ?? []
   );
-  // The scan names an archive the same way every time it is asked about.
+  // The scan lists files, never links to them, so an archive lies where its
+  // folder does. Archives are placed folder by folder: a library of thousands
+  // costs one look at each folder instead of several at each archive.
   const known = new Map<string, boolean>();
   return (archivePath) => {
-    let inside = known.get(archivePath);
+    const folder = path.dirname(archivePath);
+    let inside = known.get(folder);
     if (inside === undefined) {
-      const library = libraryOf(archivePath);
+      const library = libraryOf(folder);
       inside = library !== undefined && ticked.includes(library);
-      known.set(archivePath, inside);
+      known.set(folder, inside);
     }
     return inside;
   };
@@ -850,11 +855,14 @@ export async function runBetterEditionSearch(
 
 /**
  * The listing rules, over one snapshot of what H-Tosho owns and has
- * downloaded. They are applied when the finds are read, so a find stops being
- * listed the moment a rule hides it, without its row being touched.
+ * downloaded and of which archives are on disk: several finds often improve
+ * on one copy, and each archive is looked up once. They are applied when the
+ * finds are read, so a find stops being listed the moment a rule hides it,
+ * without its row being touched.
  */
 function listingRules() {
   const db = getDb();
+  const onDisk = diskLookup();
   const owned = new Set(
     db
       .select({
@@ -888,11 +896,31 @@ function listingRules() {
      * search was asked about it, and it cannot be deleted from a library.
      */
     listedCopies(stored: readonly OwnedCopyRef[]) {
-      const copies = stored.filter(
-        (copy) => !copy.path || fs.existsSync(copy.path)
-      );
+      const copies = stored.filter((copy) => !copy.path || onDisk(copy.path));
       return copies.some((copy) => copy.path) ? copies : [];
     },
+    /**
+     * The finds, of those given, that another held copy has made pointless:
+     * the same or an uncensored edition of their work is already owned.
+     */
+    held: (finds: readonly BetterEditionFind[]) =>
+      heldEditionKeys(finds.map(findIdentity), onDisk),
+  };
+}
+
+/**
+ * A stored find as the Better Edition check reads it. Its tags were not kept;
+ * every find was marked uncensored when it was stored.
+ */
+function findIdentity(find: BetterEditionFind): GalleryIdentity {
+  return {
+    source: find.source,
+    galleryId: find.galleryId,
+    title: find.title,
+    artists: find.artists,
+    language: find.language,
+    ...(find.pageCount === null ? {} : { pageCount: find.pageCount }),
+    edition: "uncensored",
   };
 }
 
@@ -900,8 +928,11 @@ function listingRules() {
  * The finds in a view on the current Kavita server, each with the Owned
  * Copies it improves on that still exist: those waiting to be reviewed, newest
  * first, or those the user dismissed, latest dismissal first. In either view a
- * find is left out once its gallery is owned or downloaded, and once none of
- * the archives it improves on exist any more.
+ * find is left out once its gallery is owned or downloaded, once none of the
+ * archives it improves on exist any more, and while another copy of its work
+ * is held in the same or an uncensored edition (`heldEditionKeys()`): the
+ * same work found on a second Doujin Provider is no upgrade once the first
+ * one is downloaded.
  */
 export function listBetterEditionFinds(
   view: BetterEditionFindView = "waiting"
@@ -945,7 +976,8 @@ export function listBetterEditionFinds(
       ownedCopies,
     });
   }
-  return finds;
+  const held = rules.held(finds);
+  return held.size ? finds.filter((find) => !held.has(keyOf(find))) : finds;
 }
 
 /** One page of the finds in a view, with how many the view holds in all. */
