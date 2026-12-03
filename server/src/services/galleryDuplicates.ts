@@ -3,6 +3,7 @@ import path from "node:path";
 import { getDb, schema } from "../db/index.js";
 import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import type { OwnedCopyRef } from "../contracts/betterEditionSearch.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinGallery } from "../downloader/types.js";
@@ -1117,14 +1118,6 @@ export async function prepareDuplicateCheck(
   });
   await scanLibrary();
   return identities;
-}
-
-/** An Owned Copy a gallery improves on; `path` is its archive, when it has one. */
-export interface OwnedCopyRef {
-  title: string;
-  path?: string;
-  source: string;
-  galleryId: string;
 }
 
 /**

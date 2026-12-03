@@ -17,11 +17,11 @@ import {
   BETTER_EDITION_FAILURES_TO_STOP,
   BETTER_EDITION_MEMORY_DAYS,
   BETTER_EDITION_RESULT_LIMIT,
-  isBetterEditionOwnedCopies,
+  isOwnedCopyRefs,
   type BetterEditionFind,
   type BetterEditionFindPage,
   type BetterEditionFindView,
-  type BetterEditionOwnedCopy,
+  type OwnedCopyRef,
   describeLaneSkip,
   describeLaneStop,
   type BetterEditionSearchLaneStop,
@@ -34,7 +34,10 @@ import type {
   BetterEditionSearchProgress,
 } from "../contracts/betterEditionSearchProgress.js";
 import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
-import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
+import {
+  doujinProviderDescriptors,
+  galleryKey,
+} from "../contracts/doujinProviders/index.js";
 import { isStringArray, parseJson } from "../contracts/guards.js";
 import { getDb, schema } from "../db/index.js";
 import {
@@ -55,7 +58,6 @@ import {
   rememberDuplicateLibraryRoots,
   scanLibraryArchives,
   type GalleryIdentity,
-  type OwnedCopyRef,
 } from "./galleryDuplicates.js";
 import { isAccountConfigured } from "./ehentaiAccount.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
@@ -123,7 +125,7 @@ function skipReason(source: DoujinSource): string | null {
     : null;
 }
 
-const table = schema.betterEditionFinds;
+const findsTable = schema.betterEditionFinds;
 const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
 
 /** Archive paths compare case-insensitively on Windows, exactly elsewhere. */
@@ -501,8 +503,9 @@ function pageCountOf(result: DoujinSearchResult): number | null {
     : null;
 }
 
-const copyKey = (copy: { source: string; galleryId: string }) =>
-  `${copy.source}:${copy.galleryId}`;
+/** The canonical key of a gallery or an Owned Copy: `<source>:<galleryId>`. */
+const keyOf = ({ source, galleryId }: { source: string; galleryId: string }) =>
+  galleryKey(source, galleryId);
 
 /**
  * Store a find, or update the stored one. Returns whether the gallery is new.
@@ -520,20 +523,18 @@ function storeFind(
 ): boolean {
   const db = getDb();
   const stored = db
-    .select({ id: table.id, ownedCopiesJson: table.ownedCopiesJson })
-    .from(table)
+    .select({ id: findsTable.id, ownedCopiesJson: findsTable.ownedCopiesJson })
+    .from(findsTable)
     .where(
       and(
-        eq(table.connectionKey, connection()),
-        eq(table.source, result.source),
-        eq(table.galleryId, result.galleryId)
+        eq(findsTable.connectionKey, connection()),
+        eq(findsTable.source, result.source),
+        eq(findsTable.galleryId, result.galleryId)
       )
     )
     .get();
   const before = stored ? parseJson(stored.ownedCopiesJson) : [];
-  const named = new Set(
-    (isBetterEditionOwnedCopies(before) ? before : []).map(copyKey)
-  );
+  const named = new Set((isOwnedCopyRefs(before) ? before : []).map(keyOf));
   const seen = {
     title: result.title,
     artistsJson: JSON.stringify(result.artists ?? []),
@@ -543,15 +544,15 @@ function storeFind(
     url: result.url ?? null,
     ownedCopiesJson: JSON.stringify(
       improvesOn.filter(
-        (copy) => !copy.path || inScope(copy.path) || named.has(copyKey(copy))
+        (copy) => !copy.path || inScope(copy.path) || named.has(keyOf(copy))
       )
     ),
   };
   if (stored) {
-    db.update(table).set(seen).where(eq(table.id, stored.id)).run();
+    db.update(findsTable).set(seen).where(eq(findsTable.id, stored.id)).run();
     return false;
   }
-  db.insert(table)
+  db.insert(findsTable)
     .values({
       connectionKey: connection(),
       source: result.source,
@@ -577,7 +578,7 @@ async function recordFinds(
   const better = await findBetterEditions(results.map(identityOf));
   let added = 0;
   for (const result of results) {
-    const owned = better.get(`${result.source}:${result.galleryId}`);
+    const owned = better.get(keyOf(result));
     const searchedFor = owned?.ownedCopies.find(
       (copy) => copy.path && inScope(copy.path)
     );
@@ -595,8 +596,8 @@ async function recordFinds(
 const countOf = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
 
-/** What a run shares between its lanes. */
-interface Run {
+/** What one search shares between its lanes. */
+interface SharedSearch {
   inScope: InScope;
   log: LogFn;
   checkCancelled: () => void;
@@ -641,12 +642,12 @@ function stopReasonAfter(failedInARow: number, error: unknown): string | null {
 function endLane(
   progress: BetterEditionLaneProgress,
   stopped: BetterEditionSearchLaneStop | null,
-  run: Run
+  search: SharedSearch
 ): void {
   if (progress.state !== "searching") return;
   progress.state = stopped ? "stopped" : "done";
   if (stopped) progress.reason = stopped.reason;
-  run.reportProgress();
+  search.reportProgress();
 }
 
 /**
@@ -659,7 +660,7 @@ async function runLane(
   source: DoujinSource,
   { queries, artistsRecentlySearched }: LanePlan,
   progress: BetterEditionLaneProgress,
-  run: Run
+  search: SharedSearch
 ): Promise<BetterEditionSearchProviderSummary> {
   const provider = doujinProviders[source];
   const searched = new Set<string>();
@@ -667,21 +668,21 @@ async function runLane(
   let failed = 0;
   let failedInARow = 0;
   let stopReason: string | null = null;
-  // An artist's queries follow one another: the lane is through with an
-  // artist once the next query is for another, however the queries ended.
-  const through = (index: number) => {
+  // An artist's queries follow one another: the artist is done once the next
+  // query is for another artist, however the queries ended.
+  const markQuerySent = (index: number) => {
     const next = queries.at(index + 1);
     if (next && artistKey(next.artist) === artistKey(queries[index].artist))
       return;
     progress.artistsDone++;
-    run.reportProgress();
+    search.reportProgress();
   };
   // Set when another lane's fault ended this one before its last query.
   let interrupted = false;
   for (const [index, planned] of queries.entries()) {
-    interrupted = run.stopped;
+    interrupted = search.stopped;
     if (interrupted) break;
-    run.checkCancelled();
+    search.checkCancelled();
     if (!provider.searchPage)
       throw new Error(`${provider.name} has no paged search`);
     let page: { items: DoujinSearchResult[]; total: number };
@@ -693,20 +694,20 @@ async function runLane(
         undefined,
         // A result read without its artists can never be a find, so a query
         // that returned one has not covered its copies: it fails instead.
-        { signal: run.signal, requireMetadata: true }
+        { signal: search.signal, requireMetadata: true }
       );
     } catch (error) {
       // A query interrupted by cancellation fails in the adapter's own way.
-      run.checkCancelled();
-      if (run.signal?.aborted) throw error;
+      search.checkCancelled();
+      if (search.signal?.aborted) throw error;
       // A failed query is this Doujin Provider's trouble, not the search's:
       // nothing is stored or remembered for it, and the lane goes on.
       failed++;
-      run.log(
+      search.log(
         "warn",
         `${provider.name}: the search for ${planned.artist} (${planned.language}) failed: ${error instanceof Error ? error.message : String(error)}`
       );
-      through(index);
+      markQuerySent(index);
       stopReason = stopReasonAfter(++failedInARow, error);
       if (stopReason) break;
       continue;
@@ -714,24 +715,24 @@ async function runLane(
     failedInARow = 0;
     const added = await recordFinds(
       page.items.slice(0, BETTER_EDITION_RESULT_LIMIT),
-      run.inScope,
-      run.log
+      search.inScope,
+      search.log
     );
     // Added after the wait: the lanes share this count.
-    run.newFinds += added;
+    search.newFinds += added;
     rememberSearched(source, planned);
     const artist = artistKey(planned.artist);
     searched.add(artist);
-    through(index);
+    markQuerySent(index);
     if (page.total > BETTER_EDITION_RESULT_LIMIT && !limitReached.has(artist)) {
       limitReached.set(artist, planned.artist);
-      run.log(
+      search.log(
         "info",
         `${provider.name}: ${planned.artist} has more than ${BETTER_EDITION_RESULT_LIMIT} results; only the first ${BETTER_EDITION_RESULT_LIMIT} were read`
       );
     }
   }
-  run.log(
+  search.log(
     "info",
     `${provider.name}: ${countOf(searched.size, "artist", "artists")} searched${artistsRecentlySearched ? `, ${artistsRecentlySearched} skipped as recently searched` : ""}`
   );
@@ -746,8 +747,8 @@ async function runLane(
               .filter((artist) => !searched.has(artist))
           ).size,
         };
-  if (stopped) run.log("warn", describeLaneStop(source, stopped));
-  if (!interrupted) endLane(progress, stopped, run);
+  if (stopped) search.log("warn", describeLaneStop(source, stopped));
+  if (!interrupted) endLane(progress, stopped, search);
   return {
     source,
     artistsSearched: searched.size,
@@ -789,7 +790,7 @@ export async function runBetterEditionSearch(
       unavailable,
     };
   });
-  const run: Run = {
+  const search: SharedSearch = {
     inScope,
     log: options.log,
     checkCancelled: options.checkCancelled ?? (() => {}),
@@ -798,11 +799,11 @@ export async function runBetterEditionSearch(
     reportProgress: () =>
       options.onProgress?.({
         lanes: planned.map(({ progress }) => ({ ...progress })),
-        newFinds: run.newFinds,
+        newFinds: search.newFinds,
       }),
     stopped: false,
   };
-  run.reportProgress();
+  search.reportProgress();
   // A Doujin Provider that cannot be searched has no lane to run: the summary
   // lists it as skipped, and its progress already reads so.
   const skipped: BetterEditionSearchSkip[] = [];
@@ -817,9 +818,9 @@ export async function runBetterEditionSearch(
       .filter(({ unavailable }) => unavailable === null)
       .map(async ({ source, plan, progress }) => {
         try {
-          return await runLane(source, plan, progress, run);
+          return await runLane(source, plan, progress, search);
         } catch (error) {
-          run.stopped = true;
+          search.stopped = true;
           throw error;
         }
       })
@@ -831,19 +832,16 @@ export async function runBetterEditionSearch(
       continue;
     }
     // A query interrupted by cancellation fails in the adapter's own way.
-    run.checkCancelled();
+    search.checkCancelled();
     throw lane.reason;
   }
   return {
     providers,
     ...(skipped.length ? { skipped } : {}),
-    newFinds: run.newFinds,
+    newFinds: search.newFinds,
     missingMetadata,
   };
 }
-
-const galleryKey = (gallery: { source: string; galleryId: string }) =>
-  `${gallery.source}:${gallery.galleryId}`;
 
 /**
  * The listing rules, over one snapshot of what H-Tosho owns and has
@@ -860,7 +858,7 @@ function listingRules() {
       })
       .from(schema.ownedGalleries)
       .all()
-      .map(galleryKey)
+      .map(keyOf)
   );
   const downloaded = new Set(
     db
@@ -871,12 +869,12 @@ function listingRules() {
       .from(schema.downloadQueue)
       .where(eq(schema.downloadQueue.status, "completed"))
       .all()
-      .map(galleryKey)
+      .map(keyOf)
   );
   return {
     /** The found gallery is owned or downloaded: nothing is left to review. */
     acquired: (find: { source: string; galleryId: string }) =>
-      owned.has(galleryKey(find)) || downloaded.has(galleryKey(find)),
+      owned.has(keyOf(find)) || downloaded.has(keyOf(find)),
     /**
      * The Owned Copies a find is listed with, or none when it is not listed.
      * A find is listed while an archive it improves on is on disk. A copy
@@ -884,7 +882,7 @@ function listingRules() {
      * is named beside those archives and never lists a find on its own: no
      * search was asked about it, and it cannot be deleted from a library.
      */
-    listedCopies(stored: readonly BetterEditionOwnedCopy[]) {
+    listedCopies(stored: readonly OwnedCopyRef[]) {
       const copies = stored.filter(
         (copy) => !copy.path || fs.existsSync(copy.path)
       );
@@ -905,18 +903,18 @@ export function listBetterEditionFinds(
 ): BetterEditionFind[] {
   const rows = getDb()
     .select()
-    .from(table)
+    .from(findsTable)
     .where(
       and(
-        eq(table.connectionKey, connection()),
+        eq(findsTable.connectionKey, connection()),
         view === "dismissed"
-          ? isNotNull(table.dismissedAt)
-          : isNull(table.dismissedAt)
+          ? isNotNull(findsTable.dismissedAt)
+          : isNull(findsTable.dismissedAt)
       )
     )
     .orderBy(
-      desc(view === "dismissed" ? table.dismissedAt : table.foundAt),
-      desc(table.id)
+      desc(view === "dismissed" ? findsTable.dismissedAt : findsTable.foundAt),
+      desc(findsTable.id)
     )
     .all();
   const rules = listingRules();
@@ -925,7 +923,7 @@ export function listBetterEditionFinds(
     if (!isDoujinSource(row.source) || rules.acquired(row)) continue;
     const artists = parseJson(row.artistsJson);
     const stored = parseJson(row.ownedCopiesJson);
-    const ownedCopies = isBetterEditionOwnedCopies(stored)
+    const ownedCopies = isOwnedCopyRefs(stored)
       ? rules.listedCopies(stored)
       : [];
     if (!ownedCopies.length) continue;
@@ -1003,9 +1001,9 @@ export function pruneBetterEditionFinds(): number {
   const db = getDb();
   const rules = listingRules();
   const gone: number[] = [];
-  for (const row of db.select().from(table).all()) {
+  for (const row of db.select().from(findsTable).all()) {
     const stored = parseJson(row.ownedCopiesJson);
-    const ownedCopies = isBetterEditionOwnedCopies(stored) ? stored : [];
+    const ownedCopies = isOwnedCopyRefs(stored) ? stored : [];
     if (
       rules.acquired(row) ||
       // A copy without an archive never lists a find (`listedCopies`).
@@ -1014,8 +1012,8 @@ export function pruneBetterEditionFinds(): number {
       gone.push(row.id);
   }
   for (let start = 0; start < gone.length; start += 400)
-    db.delete(table)
-      .where(inArray(table.id, gone.slice(start, start + 400)))
+    db.delete(findsTable)
+      .where(inArray(findsTable.id, gone.slice(start, start + 400)))
       .run();
   return gone.length;
 }

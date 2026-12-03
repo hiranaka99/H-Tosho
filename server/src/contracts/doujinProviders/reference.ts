@@ -33,8 +33,12 @@ export function webUrl(value: string): URL | null {
   return url.protocol === "https:" || url.protocol === "http:" ? url : null;
 }
 
-/** The canonical key for a gallery: `<source>:<galleryId>`. */
-export function galleryKey(source: DoujinSource, galleryId: string): string {
+/**
+ * The canonical key for a gallery: `<source>:<galleryId>`. The source is a
+ * Doujin Provider's, or the name an Owned Copy is kept under when it is an
+ * archive (`library:<path>`).
+ */
+export function galleryKey(source: string, galleryId: string): string {
   return `${source}:${galleryId}`;
 }
 

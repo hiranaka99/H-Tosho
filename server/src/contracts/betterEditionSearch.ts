@@ -21,8 +21,11 @@ import {
   type Guard,
 } from "./guards.js";
 
-/** An Owned Copy a find improves on; `path` is its archive, when it has one. */
-export interface BetterEditionOwnedCopy {
+/**
+ * An Owned Copy a gallery improves on, as the Better Edition check reports it
+ * and a find stores it; `path` is its archive, when it has one.
+ */
+export interface OwnedCopyRef {
   title: string;
   path?: string;
   source: string;
@@ -44,7 +47,7 @@ export interface BetterEditionFind {
   /** ISO 8601 time of the search that first found the gallery. */
   foundAt: string;
   /** The Owned Copies the gallery improves on, as the Better Edition check reported them. */
-  ownedCopies: BetterEditionOwnedCopy[];
+  ownedCopies: OwnedCopyRef[];
 }
 
 /**
@@ -67,15 +70,14 @@ export interface BetterEditionFindPage {
   total: number;
 }
 
-export const isBetterEditionOwnedCopies: Guard<BetterEditionOwnedCopy[]> =
-  arrayOf(
-    objectOf({
-      title: isString,
-      source: isString,
-      galleryId: isString,
-      path: optional(isString),
-    })
-  );
+export const isOwnedCopyRefs: Guard<OwnedCopyRef[]> = arrayOf(
+  objectOf({
+    title: isString,
+    source: isString,
+    galleryId: isString,
+    path: optional(isString),
+  })
+);
 
 export const isBetterEditionFindPage: Guard<BetterEditionFindPage> = objectOf({
   items: arrayOf(
@@ -89,7 +91,7 @@ export const isBetterEditionFindPage: Guard<BetterEditionFindPage> = objectOf({
       coverUrl: nullable(isString),
       url: nullable(isString),
       foundAt: isString,
-      ownedCopies: isBetterEditionOwnedCopies,
+      ownedCopies: isOwnedCopyRefs,
     })
   ),
   total: isNonNegativeInteger,
