@@ -549,6 +549,78 @@ test("dismissing or restoring galleries that are not stored finds is answered as
   assert.deepEqual(await listedIds("?view=dismissed"), ["700"]);
 });
 
+/** How many finds are waiting, as the count route replied. */
+async function waitingCount(): Promise<unknown> {
+  const response = await api.request("/doujin/better-editions/count");
+  assert.equal(response.status, 200);
+  return readJson(response);
+}
+
+test("the count is how many finds are waiting, and zero while there are none", async () => {
+  assert.deepEqual(await waitingCount(), { count: 0 });
+
+  await threeFinds();
+
+  assert.deepEqual(await waitingCount(), { count: 3 });
+});
+
+/** The total the waiting list reports, read from a page smaller than the list. */
+const waitingTotal = async () => (await listed("?view=waiting&limit=1")).total;
+
+test("dismissing a find lowers the count and restoring it raises it again", async () => {
+  await threeFinds();
+
+  await act("dismiss", hitomiFinds("700", "702"));
+
+  assert.deepEqual(await waitingCount(), { count: 1 });
+  assert.equal(await waitingTotal(), 1);
+
+  await act("restore", hitomiFinds("700"));
+
+  assert.deepEqual(await waitingCount(), { count: 2 });
+  assert.equal(await waitingTotal(), 2);
+});
+
+test("the count leaves out what the waiting list leaves out: a downloaded or owned gallery, and a find whose Owned Copies are gone", async () => {
+  const titles = ["Work One", "Work Two", "Work Three", "Work Four"];
+  const archives = titles.map((title, index) => archive(`${index}.cbz`, title));
+  answers.hitomi = titles.map((title, index) =>
+    gallery("hitomi", String(800 + index), `${title} [Uncensored]`)
+  );
+  await search();
+  assert.deepEqual(await waitingCount(), { count: 4 });
+
+  // 800 is still downloading: it keeps waiting until its download completes.
+  getDb()
+    .insert(schema.downloadQueue)
+    .values({ source: "hitomi", galleryId: "800", status: "downloading" })
+    .run();
+  assert.deepEqual(await waitingCount(), { count: 4 });
+  getDb()
+    .update(schema.downloadQueue)
+    .set({ status: "completed" })
+    .where(eq(schema.downloadQueue.galleryId, "800"))
+    .run();
+  assert.deepEqual(await waitingCount(), { count: 3 });
+
+  // 801 is owned, and the only copy 802 improves on was deleted.
+  const { recordGalleryTags } =
+    await import("../src/services/recommendations.js");
+  recordGalleryTags("hitomi", {
+    source: "hitomi",
+    galleryId: "801",
+    title: "Work Two [Uncensored]",
+    artists: ["Sample Artist"],
+    tags: ["uncensored"],
+    pages: [],
+  });
+  fs.rmSync(archives[2]);
+
+  assert.deepEqual(await waitingCount(), { count: 1 });
+  assert.equal(await waitingTotal(), 1);
+  assert.deepEqual(await listedIds("?view=waiting"), ["803"]);
+});
+
 test("starting a search for a series queues its Task and returns the Task reference", async () => {
   const response = await start();
 
