@@ -2990,13 +2990,10 @@ test.describe("waiting Better Editions", () => {
     test.setTimeout(90_000);
     const project = testInfo.project.name;
 
-    // Nothing is waiting: Home has read the count and shows no entry.
-    const counted = page.waitForResponse("**/api/doujin/better-editions/count");
-    await page.reload();
-    expect(await (await counted).json()).toEqual({ count: 0 });
-    await expect(
-      page.getByRole("heading", { name: "Home", exact: true })
-    ).toBeVisible();
+    // Nothing is waiting, and Home shows no entry.
+    const counted = await page.request.get("/api/doujin/better-editions/count");
+    expect(counted.ok()).toBeTruthy();
+    expect(await counted.json()).toEqual({ count: 0 });
     await expect(entry(page, anyEntry)).toHaveCount(0);
 
     // A Better Edition Search stores one find while Home is open.

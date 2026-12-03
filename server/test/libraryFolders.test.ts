@@ -190,9 +190,8 @@ test("archive listing matches Windows roots regardless of case and keeps POSIX r
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: shared });
 
   const remoteName = path.basename(dataDir);
-  const drive = path.win32.parse(dataDir).root || "Z:/";
   for (const { primary, expected } of [
-    { primary: path.win32.join(drive, remoteName), expected: chapter },
+    { primary: path.win32.join("Z:\\", remoteName), expected: chapter },
     { primary: "/" + remoteName, expected: other },
   ]) {
     serveSeriesFolders(
