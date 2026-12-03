@@ -74,6 +74,7 @@ let nextSeriesId = 500;
 
 interface FakeKavita {
   seriesId: number;
+  name: string;
   downloadPath: string;
   requests: { method: string; url: string }[];
   cover: { token: string | null; image: Buffer | null; locked: boolean };
@@ -87,21 +88,19 @@ interface FakeKavita {
 function fakeKavita(options: {
   name: string;
   cover?: FakeKavita["cover"];
-  /** False when the download's files are gone from this host. */
-  filesOnDisk?: boolean;
+  folderPath?: string;
 }): FakeKavita {
   const seriesId = nextSeriesId++;
   const folder = path.join(output, options.name);
   const downloadPath = path.join(folder, `${options.name}.cbz`);
-  if (options.filesOnDisk !== false) {
-    fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(
-      downloadPath,
-      buildZip([{ name: "001.png", data: firstPage }])
-    );
-  }
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(
+    downloadPath,
+    buildZip([{ name: "001.png", data: firstPage }])
+  );
   const kavita: FakeKavita = {
     seriesId,
+    name: options.name,
     downloadPath,
     requests: [],
     cover: options.cover ?? { token: null, image: null, locked: false },
@@ -116,7 +115,7 @@ function fakeKavita(options: {
       libraryId: 1,
       name: options.name,
       sortName: options.name,
-      folderPath: folder,
+      folderPath: options.folderPath ?? folder,
       coverImage: kavita.cover.token,
       coverImageLocked: kavita.cover.locked,
     };
@@ -132,6 +131,8 @@ function fakeKavita(options: {
       return Response.json({ kavitaVersion: "0.9.1", installId: "install" });
     if (url.includes("/api/Series/all-v2")) return Response.json([series]);
     if (url.endsWith(`/api/Series/${seriesId}`)) return Response.json(series);
+    if (url.includes("/api/Search/chapters-by-series?"))
+      return Response.json([{ files: [{ filePath: downloadPath }] }]);
     if (url.includes("/api/Series/metadata?"))
       return Response.json({ ...EMPTY_METADATA, seriesId });
     if (url.includes("/api/Image/series-cover"))
@@ -188,7 +189,7 @@ type LogEntry = { level: string; message: string };
 
 /** Run the follow-up job a finished download queues, on a simulated clock. */
 async function runDownloadFollowUp(t: TestContext, kavita: FakeKavita) {
-  const id = queueDownloadedMatchDiscovery(kavita.downloadPath, "Unused")!;
+  const id = queueDownloadedMatchDiscovery(kavita.downloadPath, kavita.name)!;
   const logs: LogEntry[] = [];
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   let done = false;
@@ -281,10 +282,10 @@ test("a download into a series with a protected cover is skipped", async (t) => 
   assert.deepEqual(await history(kavita.seriesId), []);
 });
 
-test("a failed repair is logged on the download job, which still succeeds", async (t) => {
+test("the download follow-up succeeds with a repair warning when the series folder can only be guessed", async (t) => {
   const kavita = fakeKavita({
-    name: "Unreachable download",
-    filesOnDisk: false,
+    name: "Guessed download",
+    folderPath: "/kavita/Doujins/Guessed download",
   });
 
   const { result, logs } = await runDownloadFollowUp(t, kavita);
@@ -297,7 +298,7 @@ test("a failed repair is logged on the download job, which still succeeds", asyn
     (entry) => entry.level === "warn" && /cover/.test(entry.message)
   );
   assert.ok(warning, `No repair warning in ${JSON.stringify(logs)}`);
-  assert.match(warning.message, /Unreachable download/);
-  assert.match(warning.message, /Mount the series' library folder/);
+  assert.match(warning.message, /Guessed download/);
+  assert.match(warning.message, /add a Library Path Mapping in Settings/);
   assert.deepEqual(await history(kavita.seriesId), []);
 });
