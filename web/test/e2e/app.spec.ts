@@ -828,6 +828,14 @@ test("Hitomi search preserves exclusions, scoped autocomplete and website sort c
     name: "Search galleries",
     exact: true,
   });
+  // Enter submits the form only while its Search button is enabled, which it
+  // is not while the search before it is still being answered.
+  const submitSearch = async () => {
+    await expect(
+      page.getByRole("button", { name: "Search", exact: true })
+    ).toBeEnabled();
+    await search.press("Enter");
+  };
   const draft = "language:english -artist:mi type:doujinshi";
   await search.fill(draft);
   await search.evaluate(
@@ -845,7 +853,7 @@ test("Hitomi search preserves exclusions, scoped autocomplete and website sort c
   await expect(search).toHaveValue(
     "language:english -artist:mizu_artist type:doujinshi"
   );
-  await search.press("Enter");
+  await submitSearch();
   await expect
     .poll(() => searches.at(-1)?.query)
     .toBe("language:english -artist:mizu_artist type:doujinshi");
@@ -889,13 +897,13 @@ test("Hitomi search preserves exclusions, scoped autocomplete and website sort c
   await search.press("ArrowDown");
   await search.press("Enter");
   await expect(search).toHaveValue("cat orderby:popular orderbykey:month ");
-  await search.press("Enter");
+  await submitSearch();
   await expect
     .poll(() => searches.at(-1)?.query)
     .toBe("cat orderby:popular orderbykey:month");
   await search.fill("cat OR moon -artist:evil orderbydirection:asc");
   await search.press("Escape");
-  await search.press("Enter");
+  await submitSearch();
   await expect
     .poll(() => searches.at(-1)?.query)
     .toBe("cat OR moon -artist:evil orderbydirection:asc");
