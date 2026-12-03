@@ -7,6 +7,10 @@ import { api, type DoujinSearchResult } from "../../lib/api";
 import { queryKeys } from "../../lib/queryKeys";
 import { EmptyState, Pager, SegmentedControl } from "../../components/ui";
 import {
+  BetterEditionSearchControls,
+  useBetterEditionLibraries,
+} from "./BetterEditionSearchControls";
+import {
   GalleryCard,
   PRIORITY_COVERS,
   type ReviewWording,
@@ -39,12 +43,12 @@ const linkClass =
 const inlineLinkClass = "text-primary underline underline-offset-4";
 
 /**
- * Discover's Better editions tab: the finds a Better Edition Search stored,
- * each with the Owned Copy it improves on, waiting to be reviewed or
- * dismissed. The lists and the search status share the
- * `queryKeys.betterEditions()` prefix, which the Settle tracker refreshes when
- * a search settles and when a download completes, and this tab when a find is
- * dismissed or restored.
+ * Discover's Better editions tab: the libraries to search and the buttons that
+ * start a search, then the finds a Better Edition Search stored, each with the
+ * Owned Copy it improves on, waiting to be reviewed or dismissed. The lists
+ * and the search status share the `queryKeys.betterEditions()` prefix, which
+ * the Settle tracker refreshes when a search settles and when a download
+ * completes, and this tab when a find is dismissed or restored.
  */
 export function BetterEditionsTab({
   onOpen,
@@ -105,11 +109,13 @@ export function BetterEditionsTab({
   );
   const task = search.data ?? null;
   const searching = task?.status === "queued" || task?.status === "running";
+  const { ticked } = useBetterEditionLibraries();
 
   const { changing, setDismissed, rootRef } = useFindDismissal(cards);
 
   return (
     <div ref={rootRef} className="flex flex-col gap-4">
+      <BetterEditionSearchControls searching={searching} />
       {searching && (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
           <p role="status" className="min-w-0">
@@ -199,20 +205,26 @@ export function BetterEditionsTab({
           title="Nothing listed yet"
           description="What the search finds is listed here when it finishes."
         />
+      ) : !task && ticked?.length === 0 ? (
+        <EmptyState
+          icon={<Sparkles className="h-8 w-8" />}
+          title="No libraries ticked"
+          description={
+            <>
+              Tick the libraries to search, then choose Find better editions. To
+              search one series, open its ⋮ menu on{" "}
+              <Link className={inlineLinkClass} to="/libraries">
+                Libraries
+              </Link>
+              .
+            </>
+          }
+        />
       ) : !task ? (
         <EmptyState
           icon={<Sparkles className="h-8 w-8" />}
           title="No search yet"
-          description={
-            <>
-              Open a series’ ⋮ menu on{" "}
-              <Link className={inlineLinkClass} to="/libraries">
-                Libraries
-              </Link>{" "}
-              and choose Find better editions. Uncensored or decensored editions
-              of that series’ galleries are listed here.
-            </>
-          }
+          description="Choose Find better editions. Uncensored or decensored editions of the galleries in the ticked libraries are listed here."
         />
       ) : (
         <EmptyState

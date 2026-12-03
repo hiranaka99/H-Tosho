@@ -417,6 +417,7 @@ import {
 } from "../../../server/src/contracts/ehentai";
 import {
   isBetterEditionFindPage,
+  isBetterEditionLibraries,
   type BetterEditionFindRef,
   type BetterEditionFindView,
 } from "../../../server/src/contracts/betterEditionSearch";
@@ -1073,6 +1074,15 @@ export const api = {
     request(objectOf({ id: isNumber }), "/doujin/better-editions/search", {
       method: "POST",
       body: JSON.stringify(command),
+    }),
+  /** The Kavita libraries ticked for a Better Edition Search, on this Kavita server. */
+  betterEditionLibraries: () =>
+    request(isBetterEditionLibraries, "/doujin/better-editions/libraries"),
+  /** Replace the ticked libraries; the reply is what was saved. */
+  saveBetterEditionLibraries: (libraryIds: number[]) =>
+    request(isBetterEditionLibraries, "/doujin/better-editions/libraries", {
+      method: "PUT",
+      body: JSON.stringify({ libraryIds }),
     }),
   watchedSearchNew: (limit?: number) =>
     request(
