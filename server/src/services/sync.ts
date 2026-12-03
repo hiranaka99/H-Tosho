@@ -28,10 +28,7 @@ import type {
 } from "../kavita/types.js";
 import { fetchProviderMetadata } from "../match/autoMatcher.js";
 import { setSeriesTitleInCbzFiles } from "../lib/cbz.js";
-import {
-  resolveSeriesArchives,
-  unreachableSeriesFiles,
-} from "./seriesFiles.js";
+import { resolveSeriesArchives } from "./seriesFiles.js";
 import { mapLimit } from "../lib/http.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
 import { getCredentialMap } from "./settings.js";
@@ -573,11 +570,8 @@ async function applyResolvedSeriesMatchRecorded(
     throw opts.signal?.reason ?? new JobCancelled();
   let titleFilesUpdated = 0;
   let titleFilesVerified = 0;
-  // A checked TITLE means "make the series title this". The two halves should
-  // agree: rewrite ComicInfo.Series in every locally accessible chapter, then
-  // rename the Kavita record. If Kavita's files are not mounted into H-Tosho,
-  // skip only the rename rather than failing the entire metadata/cover match;
-  // renaming Kavita alone would let its next scan split the series.
+  // Rewrite ComicInfo.Series in the exact series folder before renaming the
+  // Kavita record so both titles agree on the next scan.
   const excludedFields = [
     ...new Set([...(opts.excludedFields ?? []), ...protectedFields]),
   ];
@@ -610,11 +604,15 @@ async function applyResolvedSeriesMatchRecorded(
     !excludedFields.includes("title") &&
     newTitle !== series.name.trim()
   ) {
-    const { dir, files } = await resolveSeriesArchives(client, series);
-    if (!dir || files.length === 0) {
+    const { files, reason } = await resolveSeriesArchives(
+      client,
+      series,
+      "exact"
+    );
+    if (files.length === 0) {
       excludedFields.push("title");
       preflightWarnings.push(
-        `Title was not changed because ${unreachableSeriesFiles(series)}, then retry Apply & Sync. Other selected metadata and covers were still synced.`
+        `Title was not changed. ${reason ?? "Check that the series folder contains CBZ files and is readable by H-Tosho."}`
       );
     } else {
       if (opts.signal?.aborted || opts.isCancelled?.())
