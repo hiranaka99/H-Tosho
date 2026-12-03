@@ -36,6 +36,11 @@ let received: Record<DoujinSource, string[]>;
 let answers: Partial<
   Record<DoujinSource, (query: string) => DoujinSearchResult[]>
 >;
+/**
+ * The stand-ins whose metadata step is down, as a Doujin Provider's adapter
+ * meets it: it has a result for every query but cannot read its artists.
+ */
+let metadataDown: Set<DoujinSource>;
 
 interface ArchiveFields {
   title: string;
@@ -125,6 +130,7 @@ beforeEach(() => {
   };
   received = { hitomi: [], nhentai: [], ehentai: [] };
   answers = {};
+  metadataDown = new Set();
   for (const source of ["hitomi", "nhentai", "ehentai"] as const)
     doujinProviders[source] = {
       ...originalProviders[source],
@@ -134,8 +140,26 @@ beforeEach(() => {
       async search() {
         throw new Error("A Better Edition Search uses the paged search");
       },
-      async searchPage(query, offset, limit) {
+      async searchPage(query, offset, limit, _sort, opts) {
         received[source].push(query);
+        if (metadataDown.has(source)) {
+          // An adapter returns such a result without its metadata, unless the
+          // caller asked for every result to be read with it.
+          if (opts?.requireMetadata)
+            throw new Error(`${source} could not read a result's metadata`);
+          return {
+            items: [
+              {
+                source,
+                galleryId: "unread",
+                title: "Unread [Uncensored]",
+                artists: [],
+                tags: [],
+              },
+            ],
+            total: 1,
+          };
+        }
         const all = answers[source]?.(query) ?? [];
         return { items: all.slice(offset, offset + limit), total: all.length };
       },
@@ -342,6 +366,28 @@ test("a query that failed leaves its copies unrecorded, so the next search sends
     !again.includes(hitomi("artist_one")),
     "the completed query is not"
   );
+});
+
+test("a query whose results could not all be read with their metadata is a failed query, so the next search sends it again", async () => {
+  archive("one.cbz", { title: "Work One", artist: "Artist One" });
+  metadataDown.add("hitomi");
+
+  const first = await search();
+
+  assert.deepEqual(first.providers, [
+    { source: "hitomi", artistsSearched: 0, limitReached: [], failed: 1 },
+    { source: "nhentai", artistsSearched: 1, limitReached: [] },
+  ]);
+  sent();
+  metadataDown.clear();
+
+  await search();
+
+  assert.deepEqual(sent(), {
+    hitomi: [hitomi("artist_one")],
+    nhentai: [],
+    ehentai: [],
+  });
 });
 
 test("the search after a Doujin Provider stopped sends only the queries that provider left", async () => {

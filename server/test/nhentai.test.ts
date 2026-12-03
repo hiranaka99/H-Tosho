@@ -1393,3 +1393,34 @@ test("the query for an artist's uncensored-marked galleries is answered by the s
     'language:"japanese"',
   ]);
 });
+
+test("a paged search that requires metadata fails when the tags of its results cannot be looked up, and one that does not returns the results without them", async () => {
+  handler = (url) => {
+    if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
+    if (url.includes("/api/v2/search"))
+      return jsonResponse({
+        result: [searchRow(601, "Quiet Harbour [Uncensored]", [9101, 9102])],
+        num_pages: 1,
+        per_page: 25,
+        total: 1,
+      });
+    // The tag lookup is refused: these tags were never looked up before.
+    return jsonResponse({}, 404);
+  };
+
+  await assert.rejects(
+    nhentaiProvider.searchPage!("harbour required", 0, 100, undefined, {
+      requireMetadata: true,
+    })
+  );
+
+  const page = await nhentaiProvider.searchPage!("harbour", 0, 100);
+  assert.deepEqual(
+    page.items.map(({ galleryId, artists, tags }) => ({
+      galleryId,
+      artists,
+      tags,
+    })),
+    [{ galleryId: "601", artists: [], tags: [] }]
+  );
+});

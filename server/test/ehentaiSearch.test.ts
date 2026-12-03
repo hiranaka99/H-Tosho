@@ -2063,3 +2063,69 @@ test("the query for an artist's uncensored-marked galleries in a language E-Hent
     'artist:"Sample Artist$" ~uncensored ~decensored language:"klingon$"'
   );
 });
+
+// ---------------- a paged search that requires metadata ----------------
+
+/** One list page of `galleries`; the metadata host answers as `metadata` says. */
+function routeOneListPage(
+  galleries: FixtureGallery[],
+  metadata: "answers" | 429 | 503
+): void {
+  route = (hostname) => {
+    if (hostname !== "api.e-hentai.org")
+      return { status: 200, body: listPageHtml(galleries, null) };
+    if (metadata !== "answers") return { status: metadata, body: "" };
+    return {
+      status: 200,
+      contentType: "application/json",
+      body: gdataJson(
+        galleries.map((g) => ({
+          gid: g.gid,
+          token: g.token,
+          language: "English",
+          pages: g.pages,
+          uploadedTs: "1763278440",
+          artist: "sample artist",
+        }))
+      ),
+    };
+  };
+}
+
+test("a paged search that requires metadata fails when the metadata request is refused or unanswered, and one that does not keeps the list results", async () => {
+  const galleries = pagedFixtures(6900001, 3);
+  for (const [status, kind] of [
+    [429, "rate-limited"],
+    [503, "unavailable"],
+  ] as const) {
+    routeOneListPage(galleries, status);
+
+    const required = searchPage(`required ${status}`, 0, 25, undefined, {
+      requireMetadata: true,
+    });
+    assert.equal((await searchFailure(required)).kind, kind);
+
+    const lenient = await searchPage(`lenient ${status}`, 0, 25);
+    assert.deepEqual(
+      lenient.items.map((item) => [item.title, item.artists]),
+      galleries.map((g) => [g.title, []])
+    );
+  }
+});
+
+test("a paged search that requires metadata reads results again that an earlier search returned without it", async () => {
+  const galleries = pagedFixtures(6910001, 3);
+  routeOneListPage(galleries, 503);
+  const without = await searchPage("gaps", 0, 25);
+  assert.deepEqual(without.items[0].artists, []);
+
+  routeOneListPage(galleries, "answers");
+  const required = await searchPage("gaps", 0, 25, undefined, {
+    requireMetadata: true,
+  });
+
+  assert.deepEqual(
+    required.items.map((item) => item.artists),
+    galleries.map(() => ["sample artist"])
+  );
+});

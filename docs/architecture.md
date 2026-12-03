@@ -558,7 +558,15 @@ behaviour is documented in the [README](../README.md) and the
     `defaultLanguage`. Each query is one call to the adapter's `searchPage`
     for the first 100 results (`BETTER_EDITION_RESULT_LIMIT`), so the
     adapter's banned tags and gallery-type exclusions apply. A `total` above
-    100 names the artist in the summary.
+    100 names the artist in the summary. The search sets the paged search's
+    `requireMetadata` option (`DoujinSearchPageOptions` in
+    `downloader/types.ts`): the adapter then fails the search when it could
+    not ask the Doujin Provider for a result's metadata, where it otherwise
+    returns the result without its artists and tags (E-Hentai, nHentai) or
+    leaves it out (Hitomi). A result read that way could never be a find, so
+    its query has not covered its copies. No other caller sets the option;
+    E-Hentai keeps the walks of searches that set it apart from the others
+    in its paged-search cache.
   - Lanes: Hitomi, nHentai and E-Hentai each have a lane. The lanes run side
     by side and each sends its queries one after another, at the pace its
     adapter keeps. Cancellation is checked before every query and the Task's
@@ -585,11 +593,14 @@ behaviour is documented in the [README](../README.md) and the
     stored for it, and the lane goes on to its next query. After three failed
     queries in a row (`BETTER_EDITION_FAILURES_TO_STOP`; a completed query
     starts the count again) the lane stops, and the other lanes finish.
+    A query whose results could not all be read with their metadata throws
+    too (`requireMetadata`, above), so it is a failed query like any other.
     A refusal that lasts stops the lane on that query, without waiting for
     three: E-Hentai reporting an exhausted quota, a temporary ban, too many
     requests or a refused account (`EHENTAI_REFUSALS`, by the kind of the
-    adapter's `EhentaiUpstreamError`). An E-Hentai outage or unreadable page
-    is an ordinary failed query.
+    adapter's `EhentaiUpstreamError`), on the list request or on the metadata
+    request. An E-Hentai outage or unreadable page is an ordinary failed
+    query.
     `stopReasonAfter()` is the one place that decides whether a failed query
     stops its lane and gives the plain reason. A stopped lane reports
     `stopped: { reason, artistsLeft }`, where `artistsLeft` counts its artists
