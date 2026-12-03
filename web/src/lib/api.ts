@@ -6,6 +6,7 @@ import type {
 import type { ArtistProviderId } from "../../../server/src/contracts/artists";
 import { isCoverRepairOutcome } from "../../../server/src/contracts/coverRepair";
 import { isUnmatchResponse } from "../../../server/src/contracts/unmatch";
+import { isSeriesVolumeCovers } from "../../../server/src/contracts/volumeCovers";
 import type { RestorePreviewRequest } from "../../../server/src/contracts/metadataRestore";
 import type {
   FollowingFeedOptions,
@@ -934,6 +935,12 @@ export const api = {
         volumeCoverUrls: nullable(isStringArray),
       }),
       `/series/${id}/applied-cover`
+    ),
+  /** Kavita's volumes, and the volume covers last applied from this candidate (null when it never was). */
+  volumeCovers: (id: number, providerId: string, providerSeriesId: string) =>
+    request(
+      isSeriesVolumeCovers,
+      `/series/${id}/volume-covers?${new URLSearchParams({ providerId, providerSeriesId })}`
     ),
   identify: (id: number) => request(isMatchOutcome, `/series/${id}/identify`),
   providerArtists: (provider: ArtistProviderId, query: string, page: number) =>

@@ -45,6 +45,7 @@ import {
 } from "../../services/titleChoices.js";
 import { hasPlainTitleChoice } from "../../services/titlePreferences.js";
 import type { SeriesMetadata } from "../../providers/types.js";
+import type { SeriesVolumeCovers } from "../../contracts/volumeCovers.js";
 
 import { errMsg } from "../../lib/errors.js";
 import {
@@ -368,6 +369,53 @@ api.get("/series/:id/applied-cover", (c) => {
         (url) => rewriteMangaDexCoverUrl(url) ?? url
       ) ?? null,
   });
+});
+
+/**
+ * Kavita's volumes, and the volume covers last applied when the series is
+ * matched to this exact candidate, so the review dialog can show which volume
+ * covers a provider update changes.
+ */
+api.get("/series/:id/volume-covers", async (c) => {
+  const client = connectedClient();
+  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const seriesId = intParam(c.req.param("id"));
+  if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
+  try {
+    const volumes = await client.getVolumes(seriesId);
+    const row = getDb()
+      .select({
+        status: schema.seriesMatches.status,
+        providerId: schema.seriesMatches.providerId,
+        providerSeriesId: schema.seriesMatches.providerSeriesId,
+        metadataJson: schema.seriesMatches.metadataJson,
+      })
+      .from(schema.seriesMatches)
+      .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
+      .get();
+    const sameCandidate =
+      row?.status === "matched" &&
+      row.providerId === c.req.query("providerId") &&
+      row.providerSeriesId === c.req.query("providerSeriesId");
+    const applied = sameCandidate
+      ? (parseStoredSeriesMetadata(row.metadataJson)?.volumeCovers ?? [])
+      : null;
+    const body: SeriesVolumeCovers = {
+      volumes: volumes.map((v) => ({
+        id: v.id,
+        number:
+          v.number !== undefined && Number.isFinite(v.number) ? v.number : null,
+      })),
+      applied:
+        applied?.map((cover) => ({
+          number: cover.number,
+          url: rewriteMangaDexCoverUrl(cover.url) ?? cover.url,
+        })) ?? null,
+    };
+    return c.json(body);
+  } catch (e) {
+    return c.json({ error: errMsg(e) }, 502);
+  }
 });
 
 api.get("/series/:id/identify", async (c) => {
