@@ -3,6 +3,7 @@ import path from "node:path";
 import { getDb, schema } from "../db/index.js";
 import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import type { OwnedCopyRef } from "../contracts/betterEditionSearch.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinGallery } from "../downloader/types.js";
@@ -372,9 +373,18 @@ const LANGUAGE_ALIASES: Record<string, string> = {
 };
 const IGNORED_LANGUAGES = new Set(["unknown", "und", "none"]);
 
-function languageKey(value?: string | null): string {
+/**
+ * A language as the checks compare it: its lowercase English name for the
+ * codes and names known here, and "" when the value names no language.
+ */
+export function languageKey(value?: string | null): string {
   const key = normalize(value ?? "");
   return IGNORED_LANGUAGES.has(key) ? "" : (LANGUAGE_ALIASES[key] ?? key);
+}
+
+/** An artist name as the checks compare it; "" when it holds no letter or digit. */
+export function artistKey(artist: string): string {
+  return normalize(artist);
 }
 
 /** Conservative metadata evidence, never a claim of byte-identical content. */
@@ -505,10 +515,32 @@ const identityKey = ({ source, galleryId }: GalleryKeyed) =>
   isDoujinSource(source)
     ? galleryKey(source, galleryId)
     : `${source}:${galleryId}`;
+/** Leads the key of every archive the duplicate-library scan stored. */
+const FILE_KEY_PREFIX = "duplicate-file:";
 const storeKey = (identity: GalleryIdentity) =>
   identity.path
-    ? `duplicate-file:${identity.path}`
+    ? `${FILE_KEY_PREFIX}${identity.path}`
     : `duplicate-gallery:${identityKey(identity)}`;
+
+/**
+ * The archives the duplicate-library scan holds, by path. The scan drops an
+ * archive once it is gone from every folder it could list, so one that is not
+ * among these no longer exists as far as the scan can tell.
+ */
+export function scannedArchivePaths(): Set<string> {
+  const rows = getDb()
+    .select({ key: schema.keyValueStore.key })
+    .from(schema.keyValueStore)
+    .where(
+      and(
+        gte(schema.keyValueStore.key, FILE_KEY_PREFIX),
+        // ";" is the character after ":": every key with the prefix sorts below it.
+        lt(schema.keyValueStore.key, "duplicate-file;")
+      )
+    )
+    .all();
+  return new Set(rows.map((row) => row.key.slice(FILE_KEY_PREFIX.length)));
+}
 const ACTIVE_TASK_STATUSES = ["completed", "queued", "downloading", "paused"];
 
 export function recordGalleryIdentity(gallery: DoujinGallery): GalleryIdentity {
@@ -1110,12 +1142,14 @@ export async function prepareDuplicateCheck(
   return identities;
 }
 
-/** The owned copy each gallery improves on, when every library match is an earlier edition. */
-export interface BetterEditionOf {
-  title: string;
-  path?: string;
-  source: string;
-  galleryId: string;
+/**
+ * What a Better Edition improves on, reported only when every library match is
+ * an earlier edition. The fields of the first Owned Copy are repeated at the
+ * top level.
+ */
+export interface BetterEditionOf extends OwnedCopyRef {
+  /** Every Owned Copy the gallery improves on, in the order matches are reported. Never empty. */
+  ownedCopies: OwnedCopyRef[];
 }
 
 /** Better-edition verdicts for galleries already described by search metadata (no provider fetches). */
@@ -1131,21 +1165,74 @@ export async function findBetterEditions(
       !report.matches.every((match) => match.betterEdition)
     )
       continue;
-    const owned = report.matches[0];
+    const ownedCopies = ownedCopiesOf(report.matches);
     out.set(`${report.source}:${report.galleryId}`, {
+      ...ownedCopies[0],
+      ownedCopies,
+    });
+  }
+  return out;
+}
+
+/**
+ * A report's matches as Owned Copies. A gallery downloaded through H-Tosho
+ * matches twice, as its archive and as its gallery record; when both matched,
+ * the record is dropped so the copy is reported once, as the archive. Archives
+ * are reported before gallery records, so the first match is always kept.
+ */
+function ownedCopiesOf(matches: DuplicateMatch[]): OwnedCopyRef[] {
+  const archives = new Set(
+    matches.flatMap((match) =>
+      match.source === "library" ? [match.galleryId] : []
+    )
+  );
+  const archivesBySourceKey = getStoredIndex().bySourceKey;
+  const isMatchedArchive = (match: DuplicateMatch): boolean => {
+    if (match.path && archives.has(path.resolve(match.path))) return true;
+    for (const archive of archivesBySourceKey.get(identityKey(match)) ?? [])
+      if (archive.path && archives.has(archive.path)) return true;
+    return false;
+  };
+  return matches
+    .filter((match) => match.source === "library" || !isMatchedArchive(match))
+    .map((owned) => ({
       title: owned.title,
       source: owned.source,
       galleryId: owned.galleryId,
       ...(owned.path ? { path: owned.path } : {}),
-    });
-  }
-  return out;
+    }));
 }
 
 /** Search results already contain enough metadata; never fetch provider pages for a card badge. */
 export async function lookupLibraryMatches(items: GalleryIdentity[]) {
   await scanLibrary();
   return findDuplicateReports(items, [], true);
+}
+
+/** The library's archives as the duplicate-library scan last read them. */
+export interface LibraryArchives {
+  /** Archives with comparable metadata: the library's Owned Copies, each with its `path`. */
+  copies: GalleryIdentity[];
+  /** Paths of archives left out of every check for lack of title or artist metadata. */
+  missingMetadata: string[];
+}
+
+/**
+ * Run the duplicate-library scan (within its cache window) and report what it
+ * holds. Read-only: nothing is invalidated, and the identities are the stored
+ * ones, not copies.
+ */
+export async function scanLibraryArchives(): Promise<LibraryArchives> {
+  await scanLibrary();
+  const copies: GalleryIdentity[] = [];
+  for (const { identity } of getStoredIndex().entries.values())
+    if (
+      identity.source === "library" &&
+      identity.path &&
+      availableFiles.has(identity.path)
+    )
+      copies.push(identity);
+  return { copies, missingMetadata: [...untaggedStamps.keys()] };
 }
 
 /* ---------------------------------------------------------------------------

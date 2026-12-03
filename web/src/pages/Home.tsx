@@ -61,6 +61,7 @@ import {
 import type { DownloadSetup } from "./downloader/state";
 import { libraryMatchFor, type GalleryOwnership } from "./downloader/ownership";
 import { queryKeys } from "../lib/queryKeys";
+import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
 const IdentifyModal = React.lazy(() =>
   import("../components/IdentifyModal").then((m) => ({
@@ -991,6 +992,15 @@ export function Home() {
   const uncertainCount = matches.data?.configured
     ? (uncertain.data?.count ?? 0)
     : 0;
+  // The finds waiting in Discover's Better editions tab. Its key sits under
+  // queryKeys.betterEditions(), so it is refreshed with the lists: when a
+  // Better Edition Search settles, when a find is dismissed or restored, and
+  // when a download completes. Following's own finds are a separate count.
+  const betterEditions = useQuery({
+    queryKey: queryKeys.betterEditions("count"),
+    queryFn: api.betterEditionWaitingCount,
+  });
+  const waitingBetterEditions = betterEditions.data?.count ?? 0;
   const updateItems = React.useMemo(
     () => (matches.data?.configured ? (updates.data?.items ?? []) : []),
     [matches.data?.configured, updates.data?.items]
@@ -1088,6 +1098,13 @@ export function Home() {
       icon: ShieldQuestion,
       tone: "warning",
       label: `${uncertainCount} uncertain ${uncertainCount === 1 ? "match" : "matches"} in Libraries`,
+    });
+  if (waitingBetterEditions > 0)
+    waiting.push({
+      key: "better-editions",
+      to: BETTER_EDITIONS_TAB,
+      icon: Sparkles,
+      label: `${waitingBetterEditions} better ${waitingBetterEditions === 1 ? "edition" : "editions"} waiting`,
     });
   if (activeDownloads > 0)
     waiting.push({

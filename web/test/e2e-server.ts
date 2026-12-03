@@ -8,7 +8,8 @@ import { eq, like } from "drizzle-orm";
 import type { DoujinSearchResult } from "../../server/src/downloader/types.js";
 
 // A fresh DB, no download workers or schedulers. Only explicitly targeted F1
-// fixture checks may execute through the real Task handler; all other jobs fail closed.
+// fixture checks and fixture Better Edition Searches may execute through the
+// real Task handler; all other jobs fail closed.
 process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-e2e-")
 );
@@ -57,8 +58,68 @@ const unifiedChunk = (items: DoujinSearchResult[]) => ({
   exhausted: true,
   total: items.length,
 });
+// Better Edition Search fixture: for the fixture artists only, Hitomi answers
+// the paged search with one decensored edition and nHentai with nothing. The
+// "better" artist's answer waits until the scenario releases it, so a search
+// can be observed while it runs.
+const BETTER_ARTIST = /e2e[_ ]better[_ ]artist[_ ](desktop|mobile)/i;
+const QUIET_ARTIST = /e2e[_ ]quiet[_ ]artist[_ ](desktop|mobile)/i;
+const betterEditionGates = new Map<
+  string,
+  { held: Promise<void>; release: () => void }
+>();
+function heldGate(): { held: Promise<void>; release: () => void } {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { held, release };
+}
+const betterEditionGallery = (project: string) => ({
+  source: "hitomi" as const,
+  galleryId: `e2e-better-${project}`,
+  title: `Lantern Keeper ${project} [Decensored]`,
+  language: "english",
+  tags: ["uncensored"],
+  artists: [`E2E Better Artist ${project}`],
+  pageCount: 20,
+  url: `https://hitomi.la/doujinshi/e2e-better-${project}.html`,
+});
+// E-Hentai is searched only while an account is saved. It then answers the
+// "better" artist with an uncensored edition that lives on ExHentai.
+const betterEditionEhentaiGallery = (project: string) => {
+  const gid = `${project === "desktop" ? 95 : 96}00001`;
+  return {
+    source: "ehentai" as const,
+    galleryId: `${gid}-abcdef0150`,
+    title: `Lantern Keeper ${project} [Uncensored]`,
+    language: "english",
+    tags: ["uncensored"],
+    artists: [`E2E Better Artist ${project}`],
+    pageCount: 20,
+    url: `https://exhentai.org/g/${gid}/abcdef0150/`,
+  };
+};
 doujinProviders.hitomi = {
   ...originalHitomi,
+  async searchPage(query, offset, limit, _sort, opts) {
+    const project = BETTER_ARTIST.exec(query)?.[1];
+    if (!project && !QUIET_ARTIST.test(query))
+      throw new Error("Live provider queries are disabled in browser tests");
+    if (!project) return { items: [], total: 0 };
+    const gate = betterEditionGates.get(project);
+    if (gate)
+      await Promise.race([
+        gate.held,
+        new Promise((_resolve, reject) =>
+          opts?.signal?.addEventListener("abort", () =>
+            reject(new Error("Fixture search cancelled"))
+          )
+        ),
+      ]);
+    const items = [betterEditionGallery(project)];
+    return { items: items.slice(offset, offset + limit), total: items.length };
+  },
   async search(query) {
     if (!/^artist:e2e-(following|discord)-(desktop|mobile)$/.test(query))
       throw new Error("Live provider queries are disabled in browser tests");
@@ -143,6 +204,8 @@ doujinProviders.hitomi = {
         pageCount: 9,
       },
     };
+    const better = /e2e-better-(desktop|mobile)/.exec(idOrUrl)?.[1];
+    if (better) return { ...betterEditionGallery(better), pages: [] };
     const hit = Object.entries(fixture).find(([id]) => idOrUrl.includes(id));
     if (hit) {
       const [galleryId, meta] = hit;
@@ -163,6 +226,11 @@ doujinProviders.nhentai = {
   ...doujinProviders.nhentai,
   async search() {
     throw new Error("Live provider queries are disabled in browser tests");
+  },
+  async searchPage(query) {
+    if (!BETTER_ARTIST.test(query) && !QUIET_ARTIST.test(query))
+      throw new Error("Live provider queries are disabled in browser tests");
+    return { items: [], total: 0 };
   },
   async searchChunk(query, _cursor, _limit, _sort, _opts, _signal) {
     if (query === `artist:"e2e-unified"`) {
@@ -238,6 +306,15 @@ doujinProviders.ehentai = {
   // The Downloader pages E-Hentai searches; only the Downloader fixture query
   // pages, so watch checks keep counting attempts through `search`.
   async searchPage(query, offset, limit) {
+    // A Better Edition Search for the fixture artists.
+    const better = BETTER_ARTIST.exec(query)?.[1];
+    if (better || QUIET_ARTIST.test(query)) {
+      const found = better ? [betterEditionEhentaiGallery(better)] : [];
+      return {
+        items: found.slice(offset, offset + limit),
+        total: found.length,
+      };
+    }
     const project = EHENTAI_FIXTURE.exec(query)?.[1];
     if (!project)
       throw new Error("Live provider queries are disabled in browser tests");
@@ -247,7 +324,12 @@ doujinProviders.ehentai = {
   async searchChunk() {
     throw new Error("Live provider queries are disabled in browser tests");
   },
-  async getGallery() {
+  // A download resolves the Better Edition Search fixture's find by its link.
+  async getGallery(idOrUrl) {
+    const better = (["desktop", "mobile"] as const)
+      .map(betterEditionEhentaiGallery)
+      .find((gallery) => gallery.url === idOrUrl);
+    if (better) return { ...better, pages: [] };
     throw new Error("Live gallery requests are disabled in browser tests");
   },
 };
@@ -262,6 +344,14 @@ app.use("/api/__test/*", requireAuth);
 const { jobQueue } = await import("../../server/src/jobs/queue.js");
 const { runJob } = await import("../../server/src/jobs/executor.js");
 jobQueue.registerHandler((job, log, signal) => {
+  if (
+    job.type === "find-better-editions" &&
+    (betterEditionSeries.has(Number(job.payload.seriesId)) ||
+      // A search over libraries may cover the fixture library and no other.
+      (Array.isArray(job.payload.libraryIds) &&
+        job.payload.libraryIds.every((id) => id === BETTER_EDITIONS_LIBRARY)))
+  )
+    return runJob(job, log, signal);
   const ids = job.payload.watchIds;
   if (
     job.type !== "check-watched-searches" ||
@@ -491,6 +581,145 @@ app.delete("/api/__test/find-links/:project", (c) => {
   if (project !== "desktop" && project !== "mobile")
     return c.json({ error: "Unknown fixture" }, 400);
   clearFindLinks(project);
+  return c.json({ ok: true });
+});
+// Better Edition Search fixture: per browser project, two Kavita series in a
+// real library folder with real archives. A search for the first finds one
+// Better Edition; a search for the second finds nothing; a search for the
+// library covers both. Kavita itself is a
+// stand-in served here, and the connection points at it only while the
+// fixture is set up.
+const { setKavitaConnection } =
+  await import("../../server/src/services/settings.js");
+const { invalidateDuplicateLibrary } =
+  await import("../../server/src/services/galleryDuplicates.js");
+const { buildZip } = await import("../../server/src/downloader/zip.js");
+const { setTickedLibraries } =
+  await import("../../server/src/services/betterEditionLibraries.js");
+const BETTER_EDITIONS_LIBRARY = 91;
+const FIXTURE_KAVITA = {
+  baseUrl: "http://127.0.0.1:18787/__fixture/kavita",
+  apiKey: "fixture-key",
+};
+const betterEditionsRoot = path.join(
+  process.env.HTOSHO_DATA_DIR,
+  "better-editions-library"
+);
+const betterEditionsFixture = (project: "desktop" | "mobile") => {
+  const n = project === "desktop" ? 1 : 2;
+  return {
+    series: {
+      id: 9100 + n,
+      name: `Better editions ${project}`,
+      ownedTitle: `Lantern Keeper ${project}`,
+      artist: `E2E Better Artist ${project}`,
+    },
+    quietSeries: {
+      id: 9110 + n,
+      name: `Quiet shelf ${project}`,
+      ownedTitle: `Quiet Meadow ${project}`,
+      artist: `E2E Quiet Artist ${project}`,
+    },
+    find: betterEditionGallery(project),
+    ehentaiFind: betterEditionEhentaiGallery(project),
+  };
+};
+const betterEditionSeries = new Map(
+  (["desktop", "mobile"] as const).flatMap((project) => {
+    const { series, quietSeries } = betterEditionsFixture(project);
+    return [series, quietSeries].map((entry) => [entry.id, entry] as const);
+  })
+);
+const seriesFolder = (name: string) => path.join(betterEditionsRoot, name);
+app.get("/__fixture/kavita/api/Library/libraries", (c) =>
+  c.json([
+    {
+      id: BETTER_EDITIONS_LIBRARY,
+      name: "E2E Doujinshi",
+      type: 0,
+      folders: [betterEditionsRoot],
+    },
+  ])
+);
+app.get("/__fixture/kavita/api/Series/:id", (c) => {
+  const series = betterEditionSeries.get(Number(c.req.param("id")));
+  if (!series) return c.json({ error: "Unknown fixture series" }, 404);
+  return c.json({
+    id: series.id,
+    libraryId: BETTER_EDITIONS_LIBRARY,
+    name: series.name,
+    folderPath: seriesFolder(series.name),
+  });
+});
+const clearBetterEditions = (project: "desktop" | "mobile") => {
+  const fixture = betterEditionsFixture(project);
+  for (const job of jobQueue.active())
+    if (job.type === "find-better-editions") jobQueue.cancel(job.id);
+  betterEditionGates.get(project)?.release();
+  betterEditionGates.delete(project);
+  for (const find of [fixture.find, fixture.ehentaiFind])
+    db.delete(schema.betterEditionFinds)
+      .where(eq(schema.betterEditionFinds.galleryId, find.galleryId))
+      .run();
+  // The tab reads the latest search to choose its empty state: leave none behind.
+  const searches = db
+    .select({ id: schema.jobs.id })
+    .from(schema.jobs)
+    .where(eq(schema.jobs.type, "find-better-editions"))
+    .all();
+  for (const { id } of searches) {
+    db.delete(schema.jobLogs).where(eq(schema.jobLogs.jobId, id)).run();
+    db.delete(schema.jobs).where(eq(schema.jobs.id, id)).run();
+  }
+  for (const series of [fixture.series, fixture.quietSeries])
+    fs.rmSync(seriesFolder(series.name), { recursive: true, force: true });
+  // A search over libraries remembers what it searched, and the tab which
+  // libraries are ticked: the next scenario starts with neither.
+  db.delete(schema.betterEditionSearched).run();
+  setKavitaConnection(FIXTURE_KAVITA);
+  setTickedLibraries({ libraryIds: [] });
+  setKavitaConnection({ baseUrl: "", apiKey: "" });
+  invalidateDuplicateLibrary();
+};
+app.post("/api/__test/better-editions/:project", (c) => {
+  const project = c.req.param("project");
+  if (project !== "desktop" && project !== "mobile")
+    return c.json({ error: "Unknown fixture" }, 400);
+  clearBetterEditions(project);
+  const fixture = betterEditionsFixture(project);
+  for (const series of [fixture.series, fixture.quietSeries]) {
+    fs.mkdirSync(seriesFolder(series.name), { recursive: true });
+    fs.writeFileSync(
+      path.join(seriesFolder(series.name), "volume.cbz"),
+      buildZip([
+        {
+          name: "ComicInfo.xml",
+          data: Buffer.from(
+            `<ComicInfo><Title>${series.ownedTitle}</Title><Artist>${series.artist}</Artist><LanguageISO>en</LanguageISO></ComicInfo>`
+          ),
+        },
+        ...Array.from({ length: 20 }, (_, index) => ({
+          name: `${String(index + 1).padStart(3, "0")}.jpg`,
+          data: Buffer.from("image"),
+        })),
+      ])
+    );
+  }
+  betterEditionGates.set(project, heldGate());
+  setKavitaConnection(FIXTURE_KAVITA);
+  invalidateDuplicateLibrary();
+  return c.json({ ...fixture, libraryId: BETTER_EDITIONS_LIBRARY });
+});
+// Let the fixture's held Hitomi answer through, so its search can finish.
+app.post("/api/__test/better-editions/:project/release", (c) => {
+  betterEditionGates.get(c.req.param("project"))?.release();
+  return c.json({ ok: true });
+});
+app.delete("/api/__test/better-editions/:project", (c) => {
+  const project = c.req.param("project");
+  if (project !== "desktop" && project !== "mobile")
+    return c.json({ error: "Unknown fixture" }, 400);
+  clearBetterEditions(project);
   return c.json({ ok: true });
 });
 // Fixture GET routes must precede the application's terminal SPA fallback.

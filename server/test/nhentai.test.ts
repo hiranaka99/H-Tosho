@@ -1288,3 +1288,139 @@ test("autocomplete results are cached briefly and honor cancellation", async () 
   );
   assert.equal(posts, 1, "an aborted lookup sends nothing");
 });
+
+/** One search row as the API lists it. */
+function searchRow(id: number, title: string, tagIds: number[]) {
+  return {
+    id,
+    media_id: `m${id}`,
+    english_title: title,
+    japanese_title: "",
+    thumbnail: `galleries/m${id}/thumb.webp`,
+    num_pages: 20,
+    tag_ids: tagIds,
+  };
+}
+
+test("the query for an artist's uncensored-marked galleries is answered by the search engine, in the requested language only", async () => {
+  const { nhentaiDescriptor } =
+    await import("../src/contracts/doujinProviders/nhentai.js");
+  // As the live site answered on 2026-12-02: the `uncensored` keyword returns
+  // a gallery carrying the tag and one marked only in its title.
+  const knownTags: typeof TAGS_BY_ID = {
+    ...TAGS_BY_ID,
+    80: {
+      id: 80,
+      type: "tag",
+      name: "uncensored",
+      slug: "uncensored",
+      url: "/tag/uncensored/",
+      count: 12,
+    },
+  };
+  handler = (url) => {
+    if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
+    if (url.includes("/api/v2/search"))
+      return jsonResponse({
+        result: [
+          searchRow(501, "The Lantern Keeper [English]", [10, 60, 80]),
+          searchRow(502, "Moth and Flame [English] [Uncensored]", [10, 60]),
+        ],
+        num_pages: 1,
+        per_page: 25,
+        total: 2,
+      });
+    if (url.includes("/api/v2/tags/ids")) {
+      const ids = new URL(url).searchParams.get("ids")!.split(",").map(Number);
+      return jsonResponse(ids.map((id) => knownTags[id]).filter(Boolean));
+    }
+    return jsonResponse({}, 404);
+  };
+  const sentQueries = () =>
+    requests
+      .filter(({ url }) => url.includes("/api/v2/search"))
+      .map(({ url }) => new URL(url).searchParams.get("query") ?? "");
+
+  const { items, total } = await nhentaiProvider.searchPage!(
+    nhentaiDescriptor.uncensoredArtistQuery("Artist A"),
+    0,
+    100
+  );
+
+  assert.equal(total, 2);
+  assert.deepEqual(
+    items.map(({ galleryId, title, tags, artists, language }) => ({
+      galleryId,
+      title,
+      tags,
+      artists,
+      language,
+    })),
+    [
+      {
+        galleryId: "501",
+        title: "The Lantern Keeper [English]",
+        tags: ["artist a", "english", "uncensored"],
+        artists: ["artist a"],
+        language: "English",
+      },
+      {
+        galleryId: "502",
+        title: "Moth and Flame [English] [Uncensored]",
+        tags: ["artist a", "english"],
+        artists: ["artist a"],
+        language: "English",
+      },
+    ]
+  );
+  // The exact artist listing can't filter by marking, so it must not answer.
+  assert.deepEqual(
+    requests
+      .map(({ url }) => new URL(url).pathname)
+      .filter((pathname) => !/\/(?:search|cdn|tags\/ids)$/.test(pathname)),
+    []
+  );
+  const [defaultQuery] = sentQueries();
+  assert.deepEqual(defaultQuery.match(/language:\S+/g), ['language:"english"']);
+
+  requests = [];
+  await nhentaiProvider.searchPage!(
+    nhentaiDescriptor.uncensoredArtistQuery("Artist A", "Japanese"),
+    0,
+    100
+  );
+  assert.deepEqual(sentQueries()[0].match(/language:\S+/g), [
+    'language:"japanese"',
+  ]);
+});
+
+test("a paged search that requires metadata fails when the tags of its results cannot be looked up, and one that does not returns the results without them", async () => {
+  handler = (url) => {
+    if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
+    if (url.includes("/api/v2/search"))
+      return jsonResponse({
+        result: [searchRow(601, "Quiet Harbour [Uncensored]", [9101, 9102])],
+        num_pages: 1,
+        per_page: 25,
+        total: 1,
+      });
+    // The tag lookup is refused: these tags were never looked up before.
+    return jsonResponse({}, 404);
+  };
+
+  await assert.rejects(
+    nhentaiProvider.searchPage!("harbour required", 0, 100, undefined, {
+      requireMetadata: true,
+    })
+  );
+
+  const page = await nhentaiProvider.searchPage!("harbour", 0, 100);
+  assert.deepEqual(
+    page.items.map(({ galleryId, artists, tags }) => ({
+      galleryId,
+      artists,
+      tags,
+    })),
+    [{ galleryId: "601", artists: [], tags: [] }]
+  );
+});

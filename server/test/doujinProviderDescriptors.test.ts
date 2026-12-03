@@ -19,11 +19,19 @@ import {
   type DoujinSort,
   type DoujinProviderCapabilities,
 } from "../src/contracts/doujinProviders/index.js";
-import type { DoujinSource } from "../src/contracts/doujin.js";
+import type {
+  CommonSearchQuery,
+  DoujinSource,
+} from "../src/contracts/doujin.js";
 import {
   hitomiNozomiPath,
   parseHitomiSearch,
 } from "../src/downloader/hitomiSearch.js";
+import {
+  compileEhentai,
+  compileHitomi,
+  compileNhentai,
+} from "../src/services/unifiedQuery.js";
 
 // The capability checks look at the registered server providers. Importing
 // them opens no database or network, but keep any stray write out of the repo.
@@ -306,6 +314,52 @@ test("an E-Hentai gallery link keeps its site and canonical URL", () => {
   const bare = parseGalleryReference("1234567-0123456789", "ehentai");
   assert.equal(bare?.site, undefined, "a bare ID names no site");
 });
+
+/** The shared artist filter, compiled the way each Doujin Provider's searches and watches write it. */
+const ARTIST_FILTER: Record<
+  DoujinSource,
+  (query: CommonSearchQuery) => { query: string }
+> = {
+  hitomi: compileHitomi,
+  nhentai: compileNhentai,
+  ehentai: compileEhentai,
+};
+
+function artistFilter(source: DoujinSource, artist: string): string {
+  return ARTIST_FILTER[source]({
+    raw: artist,
+    keywords: [],
+    phrases: [],
+    filters: [{ namespace: "artist", value: artist }],
+    exclusions: [],
+  }).query;
+}
+
+for (const descriptor of DOUJIN_PROVIDER_DESCRIPTORS) {
+  const query = descriptor.uncensoredArtistQuery.bind(descriptor);
+
+  test(`${descriptor.id}: the query for an artist's uncensored-marked galleries writes the artist as its artist filter does`, () => {
+    for (const artist of ["konboi", "Two Words", 'Quo"ted $ Name'])
+      assert.ok(
+        query(artist).includes(artistFilter(descriptor.id, artist)),
+        `${query(artist)} names ${artist}`
+      );
+  });
+
+  test(`${descriptor.id}: the query for an artist's uncensored-marked galleries is in the default language unless one is given`, () => {
+    const inDefault = query("Two Words", descriptor.defaultLanguage);
+    assert.equal(query("Two Words"), inDefault);
+    assert.equal(query("Two Words", null), inDefault);
+    assert.equal(query("Two Words", " "), inDefault);
+    assert.match(inDefault, new RegExp(descriptor.defaultLanguage));
+
+    const inJapanese = query("Two Words", "Japanese");
+    assert.notEqual(inJapanese, inDefault);
+    assert.equal(query("Two Words", " japanese "), inJapanese);
+    assert.match(inJapanese, /japanese/);
+    assert.doesNotMatch(inJapanese, new RegExp(descriptor.defaultLanguage));
+  });
+}
 
 test("every Doujin Provider has a descriptor and contract fixtures", () => {
   assert.deepEqual(

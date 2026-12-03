@@ -61,7 +61,13 @@ export interface DownloaderStateCache {
   unifiedSearchKey?: string | null;
 }
 
-const DOWNLOADER_TABS = ["search", "recommend", "watched", "manager"] as const;
+const DOWNLOADER_TABS = [
+  "search",
+  "recommend",
+  "watched",
+  "better-editions",
+  "manager",
+] as const;
 
 const textOrNull = (value: unknown): string | null | undefined =>
   value === null || typeof value === "string" ? value : undefined;

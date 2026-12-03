@@ -15,6 +15,7 @@ import type {
   DoujinGallery,
   DoujinProvider,
   DoujinSearchOptions,
+  DoujinSearchPageOptions,
   DoujinSearchResult,
   DoujinSuggestion,
   DoujinSort,
@@ -1499,11 +1500,17 @@ function searchResultFrom(
   };
 }
 
+/**
+ * The search results for gallery ids, in their order. A gallery whose details
+ * cannot be loaded is left out, so one failed lookup does not lose the rest;
+ * with `requireMetadata` it fails the whole read instead.
+ */
 async function hydrateSearchIds(
   ids: number[],
   limit: number,
   opts?: DoujinSearchOptions,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  requireMetadata = false
 ): Promise<DoujinSearchResult[]> {
   const target = Math.max(limit, 1);
   const rawSkip = Math.max(opts?.skip ?? 0, 0);
@@ -1535,7 +1542,7 @@ async function hydrateSearchIds(
         if (excludedTypes.has(detail.type)) return;
         out.push(searchResultFrom(id, detail, await getGG()));
       } catch (error) {
-        if (signal?.aborted) throw error;
+        if (signal?.aborted || requireMetadata) throw error;
         /* Preserve partial results when an individual metadata lookup fails. */
       }
     });
@@ -1606,7 +1613,7 @@ export const hitomiProvider: DoujinProvider = {
     offset: number,
     limit: number,
     sort?: DoujinSort,
-    opts?: { exactTotal?: boolean; signal?: AbortSignal }
+    opts?: DoujinSearchPageOptions
   ) {
     if (galleryIdFromInput(query)) {
       const items = await this.search(query, 1, sort);
@@ -1617,7 +1624,8 @@ export const hitomiProvider: DoujinProvider = {
       ids.slice(offset, offset + limit),
       limit,
       undefined,
-      opts?.signal
+      opts?.signal,
+      opts?.requireMetadata
     );
     if (offset < ids.length && !items.length)
       throw new Error("Could not load this Hitomi results page. Please retry.");

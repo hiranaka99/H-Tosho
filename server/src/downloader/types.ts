@@ -181,6 +181,20 @@ export interface DoujinSearchOptions {
   strictExclusions?: boolean;
 }
 
+/** Modifiers of a paged search. */
+export interface DoujinSearchPageOptions {
+  exactTotal?: boolean;
+  signal?: AbortSignal;
+  /**
+   * Fail the search when the Doujin Provider could not be asked for a
+   * result's metadata (its artists, tags and language). Without it, such a
+   * result is returned with what the listing gave, or left out, so a search
+   * someone is looking at keeps its results through an outage. A caller that
+   * records a query as having covered its results sets it.
+   */
+  requireMetadata?: boolean;
+}
+
 /**
  * The provider contract each doujin source implements. Analogous to the
  * metadata `MetadataProvider`, but focused on gallery fetch + image list
@@ -231,7 +245,7 @@ export interface DoujinProvider {
     offset: number,
     limit: number,
     sort?: DoujinSort,
-    opts?: { exactTotal?: boolean; signal?: AbortSignal }
+    opts?: DoujinSearchPageOptions
   ): Promise<{ items: DoujinSearchResult[]; total: number }>;
   /** Optional tag/artist autocomplete suggestions for a query prefix. */
   suggest?(

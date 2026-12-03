@@ -1,3 +1,4 @@
+import { BETTER_EDITION_LIBRARY_LIMIT } from "./betterEditionSearch.js";
 import { isDoujinSource, type DoujinSource } from "./doujin.js";
 import {
   isPositiveId,
@@ -28,6 +29,7 @@ export const JOB_TYPES = [
   "edit-comicinfo",
   "merge-series",
   "delete-series",
+  "find-better-editions",
 ] as const;
 
 export type JobType = (typeof JOB_TYPES)[number];
@@ -111,7 +113,10 @@ export type JobPayload = Partial<
     MergeSeriesCommand &
     DownloadDiscoveryCommand &
     RestoreMetadataCommand &
-    CheckWatchedSearchesCommand
+    CheckWatchedSearchesCommand & {
+      /** The Kavita libraries a Better Edition Search covers. */
+      libraryIds: number[];
+    }
 > &
   JobExecutionState;
 export interface JobPayloads {
@@ -135,6 +140,15 @@ export interface JobPayloads {
   "edit-comicinfo": EditComicInfoCommand;
   "merge-series": MergeSeriesCommand;
   "delete-series": { seriesId: number };
+  /**
+   * A Better Edition Search for the Owned Copies of one series, or of the
+   * Kavita libraries named. `searchEverythingAgain` ignores the memory of what
+   * was searched.
+   */
+  "find-better-editions": (
+    | { seriesId: number; libraryIds?: undefined }
+    | { libraryIds: number[]; seriesId?: undefined }
+  ) & { searchEverythingAgain?: boolean };
 }
 export type JobCommand = {
   [T in JobType]: { type: T; payload: JobPayloads[T] };
@@ -173,6 +187,7 @@ const fieldsByType: Record<JobType, readonly string[]> = {
     "seriesName",
   ],
   "delete-series": ["seriesId"],
+  "find-better-editions": ["seriesId", "libraryIds", "searchEverythingAgain"],
 };
 const id = isPositiveId;
 const strings = isStringArray;
@@ -326,6 +341,11 @@ function assertJobCommand(
   if (payload.cover !== undefined && typeof payload.cover !== "boolean")
     throw new Error("cover must be a boolean");
   if (
+    payload.searchEverythingAgain !== undefined &&
+    typeof payload.searchEverythingAgain !== "boolean"
+  )
+    throw new Error("searchEverythingAgain must be true or false");
+  if (
     payload.score !== undefined &&
     (typeof payload.score !== "number" ||
       !Number.isFinite(payload.score) ||
@@ -342,6 +362,25 @@ function assertJobCommand(
     !id(payload.seriesId)
   )
     throw new Error("seriesId required");
+  if (type === "find-better-editions") {
+    const { libraryIds } = payload;
+    if (
+      libraryIds !== undefined &&
+      (!Array.isArray(libraryIds) ||
+        !libraryIds.length ||
+        libraryIds.length > BETTER_EDITION_LIBRARY_LIMIT ||
+        !libraryIds.every(id))
+    )
+      throw new Error(
+        `libraryIds must contain 1–${BETTER_EDITION_LIBRARY_LIMIT} positive integers`
+      );
+    if (Array.isArray(libraryIds))
+      payload.libraryIds = [...new Set(libraryIds)];
+    if (libraryIds !== undefined && payload.seriesId !== undefined)
+      throw new Error("Name one series or the libraries to search, not both");
+    if (libraryIds === undefined && !id(payload.seriesId))
+      throw new Error("seriesId or libraryIds required");
+  }
   if (
     type === "apply-series" &&
     (!payload.providerId || !payload.providerSeriesId)

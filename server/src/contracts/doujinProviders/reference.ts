@@ -14,6 +14,14 @@ export function referenceText(input: unknown): string | null {
   return value || null;
 }
 
+/** A requested search language in lowercase, or the fallback when none is given. */
+export function searchLanguage(
+  language: string | null | undefined,
+  fallback: string
+): string {
+  return language?.trim().toLowerCase() || fallback;
+}
+
 /** Parse an absolute http(s) URL, or null. */
 export function webUrl(value: string): URL | null {
   let url: URL;
@@ -25,8 +33,12 @@ export function webUrl(value: string): URL | null {
   return url.protocol === "https:" || url.protocol === "http:" ? url : null;
 }
 
-/** The canonical key for a gallery: `<source>:<galleryId>`. */
-export function galleryKey(source: DoujinSource, galleryId: string): string {
+/**
+ * The canonical key for a gallery: `<source>:<galleryId>`. The source is a
+ * Doujin Provider's, or the name an Owned Copy is kept under when it is an
+ * archive (`library:<path>`).
+ */
+export function galleryKey(source: string, galleryId: string): string {
   return `${source}:${galleryId}`;
 }
 

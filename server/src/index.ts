@@ -29,6 +29,7 @@ import { startRecommendationPreloading } from "./services/recommendations.js";
 import { prefetchMedia } from "./downloader/coverFetch.js";
 import { interruptMetadataHistory } from "./services/metadataHistory.js";
 import { interruptMetadataRestore } from "./services/metadataRestore.js";
+import { pruneBetterEditionSearch } from "./services/betterEditionSearch.js";
 import { closeDownloadEventStreams } from "./routes/api/downloads.js";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -83,10 +84,21 @@ const refreshMatchedIfDue = () => {
     jobQueue.enqueue("refresh-matched", {});
 };
 
+const pruneStoredSearch = () => {
+  try {
+    pruneBetterEditionSearch();
+  } catch (error) {
+    console.warn("[h-tosho] Better Edition Search sweep failed:", error);
+  }
+};
+
 function main(): void {
   initDb();
   // initDb applied the retention windows once; keep applying them daily.
-  const stopDatabaseMaintenance = startDatabaseMaintenance();
+  // What a Better Edition Search stored is pruned by its own module on the
+  // same cadence: now, and with the daily maintenance.
+  const stopDatabaseMaintenance = startDatabaseMaintenance(pruneStoredSearch);
+  pruneStoredSearch();
   interruptMetadataHistory();
   // Replay "new since last check" finds that older builds never persisted to the
   // "recently added" feed (no-op on databases already up to date).

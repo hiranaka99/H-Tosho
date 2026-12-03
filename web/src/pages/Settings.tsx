@@ -847,7 +847,7 @@ function KavitaConnectionCard() {
         "metadata-history-detail",
         "cbz-roots",
         "cbz-series-files",
-        "recommendation-libraries",
+        queryKeys.recommendationLibraries()[0],
         "home-matches",
         "home-activity",
       ]);

@@ -16,6 +16,7 @@ import {
   descriptorIdentity,
   type DoujinGallery,
   type DoujinProvider,
+  type DoujinSearchPageOptions,
   type DoujinSearchResult,
   type DoujinSort,
   type DoujinSuggestion,
@@ -389,9 +390,14 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   });
 }
 
+/**
+ * The tags behind tag ids. A lookup nHentai refuses or answers unreadably
+ * leaves its ids out, unless the tags are required: then it fails the read.
+ */
 async function resolveTags(
   ids: number[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  required = false
 ): Promise<Map<number, ApiTag>> {
   const out = new Map<number, ApiTag>();
   const missing: number[] = [];
@@ -414,6 +420,8 @@ async function resolveTags(
       { headers: headers(), ...(signal ? { signal } : {}) }
     );
     const listed = res.status === 200 ? parseTagList(res.data) : null;
+    if (!listed && required)
+      throw new Error(`nHentai tag lookup failed (HTTP ${res.status})`);
     for (const t of listed ?? []) {
       if (t.id === undefined || !t.name) continue;
       rememberTag(t.id, t);
@@ -1204,7 +1212,8 @@ function searchCoverPath(thumbnail: string): string {
 
 async function mapSearchRows(
   items: ApiGalleryListItem[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  requireMetadata = false
 ): Promise<NhentaiSearchRow[]> {
   if (!items.length) return [];
   const tagIds = items.flatMap((item) =>
@@ -1212,7 +1221,7 @@ async function mapSearchRows(
   );
   const [cdn, tagsById] = await Promise.all([
     raceAbort(getCdn(), signal),
-    resolveTags(tagIds, signal),
+    resolveTags(tagIds, signal, requireMetadata),
   ]);
   return items
     .filter((item) => item && typeof item.id === "number")
@@ -1318,11 +1327,12 @@ export const nhentaiProvider: DoujinProvider = {
     offset: number,
     limit: number,
     sort?: DoujinSort,
-    opts?: { exactTotal?: boolean; signal?: AbortSignal }
+    opts?: DoujinSearchPageOptions
   ) {
     const q = query.trim();
     if (!q) return { items: [], total: 0 };
     const signal = opts?.signal;
+    const requireMetadata = opts?.requireMetadata === true;
     const id = directGalleryId(q);
     if (id) {
       const gallery = await this.getGallery(id);
@@ -1343,7 +1353,10 @@ export const nhentaiProvider: DoujinProvider = {
       const total = !done
         ? Math.max(rows.length, offset + slice.length + 1)
         : rows.length;
-      return { items: await mapSearchRows(slice, signal), total };
+      return {
+        items: await mapSearchRows(slice, signal, requireMetadata),
+        total,
+      };
     }
     const searchQuery = nhentaiSearchQuery(q, buildBannedExclusions());
     if (!searchQuery) return { items: [], total: 0 };
@@ -1405,7 +1418,10 @@ export const nhentaiProvider: DoujinProvider = {
       if (!next.length) break;
       rows.push(...next.slice(0, limit - rows.length));
     }
-    return { items: await mapSearchRows(rows, signal), total };
+    return {
+      items: await mapSearchRows(rows, signal, requireMetadata),
+      total,
+    };
   },
 
   /**

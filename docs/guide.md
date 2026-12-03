@@ -208,7 +208,8 @@ a gallery you own whose copy is censored or not marked either way, shows
 decensored upload on the same source. Downloading it still opens a review
 (**Download better edition**); your existing copy is never replaced or
 deleted. Following finds that are better editions are counted on Home and
-called out in Discord notifications.
+called out in Discord notifications. To look for better editions of what you
+already own, see [Find better editions](#find-better-editions).
 
 These are metadata matches, not image comparisons. Known differences in language
 or page count stay separate; missing metadata, unrelated source title variants,
@@ -242,13 +243,13 @@ and use the merge action. On phones, sorting and selection are under
 
 Open **Discover** to access five tabs:
 
-| Tab                | What to do here                                                                                                                                                                                             |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Search**         | Search Hitomi.la or nHentai by keyword, tag, artist, or gallery ID. Preview a result, then download it or select several.                                                                                   |
-| **Unified search** | Run one query across Hitomi.la, nHentai, and E-Hentai/ExHentai at once. Repeated editions appear once with every real source listed; a failed source leaves the others visible and offers a one-time retry. |
-| **For you**        | Browse up to twelve picks, select the Kavita libraries that inform your preferences, and use **Refresh picks** for another set.                                                                             |
-| **Following**      | Manage saved searches and browse new finds in **Recently added**.                                                                                                                                           |
-| **Downloads**      | Track progress, pause or resume downloads, retry failures, and view completed downloads.                                                                                                                    |
+| Tab                 | What to do here                                                                                                                                                                                                      |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Search**          | Search one source by keyword, tag, artist, or gallery ID, or choose **All sources** to run one query across Hitomi.la, nHentai, and E-Hentai/ExHentai at once. Preview a result, then download it or select several. |
+| **For you**         | Browse up to twelve picks, select the Kavita libraries that inform your preferences, and use **Refresh picks** for another set.                                                                                      |
+| **Following**       | Manage saved searches and browse new finds in **Recently added**.                                                                                                                                                    |
+| **Better editions** | Tick the Kavita libraries to search, choose **Find better editions**, and review the uncensored or decensored editions found for galleries you already own.                                                          |
+| **Downloads**       | Track progress, pause or resume downloads, retry failures, and view completed downloads.                                                                                                                             |
 
 Before downloading, open **Settings → Downloader** and choose your output
 folder and format. **CBZ** puts each gallery in an archive; **Folder** saves its
@@ -403,6 +404,97 @@ watch keeps its discoveries in Inbox and History.
 Artist and language are saved from search results when available. Older finds
 gain that context when later checks return metadata for them. **Select galleries**
 supports downloading together, merging, and dismissing selected finds.
+
+### Find better editions
+
+A **Better Edition Search** starts from the galleries you own and looks for
+their better editions, so you do not have to search for each work by hand. A
+better edition is an uncensored or decensored edition of a gallery whose copy
+is censored or not marked either way; it follows the same rule as the
+**Better edition** verdict described under
+[Check for duplicate galleries](#check-for-duplicate-galleries).
+
+To search whole libraries, open **Discover → Better editions**:
+
+1. Under **Search libraries**, tick the Kavita libraries to search. Nothing is
+   ticked at first, and a library you leave out is not searched. Your choice
+   is saved for the Kavita server you are connected to.
+2. Choose **Find better editions**. One Task covers every ticked library, so
+   an artist with galleries in several of them is searched once.
+
+To search one series, open its **⋮** menu on **Libraries** and choose
+**Find better editions**. Each archive of a merged series is searched as its
+own gallery.
+
+The search asks Hitomi.la, nHentai and E-Hentai/ExHentai for each artist's
+galleries marked uncensored, in the language of your copies, and keeps the
+ones that are better editions of a copy in the libraries you ticked. The three
+sources are searched side by side, so a slow one does not hold up the others.
+Follow it on **Tasks**, where it is called **Find better editions**; you can
+cancel it at any time and keep what it has found. Once it has completed or
+been cancelled, its summary there has an **Open Better editions** link to the
+list of finds. What to expect:
+
+- Only copies with a title and at least one artist in their metadata can be
+  searched for. The Task says how many were left out. Copies already marked
+  uncensored are skipped.
+- Copies outside every Kavita library folder, such as downloads not yet moved
+  into a library, are not searched for.
+- A search reads up to 100 results per artist and source. The Task names the
+  artists that have more, so you can search those by hand.
+- A search skips copies it searched in the last 30 days, so running it again
+  is quick, and a search that was cancelled or failed continues where it
+  stopped. A copy you added or whose title, artist or language you edited is
+  searched again. Choose **Search everything again** to ignore this and send
+  every query. A search for one series always searches everything.
+- While a search runs, the tab shows how many artists each source has
+  searched out of how many it has to search. A source with nothing to search
+  says it was skipped and why. When the search ends, the tab says how it ended
+  and how many new finds it made. Both link to the Task, which shows the same
+  progress.
+- Only one Better Edition Search runs at a time. While one is queued or
+  running, or while Kavita cannot be reached, the buttons are disabled and
+  say why. Better editions already found stay listed and can still be
+  downloaded, dismissed and restored.
+- These are metadata matches, not image comparisons, and a source is only
+  asked about galleries it marks as uncensored.
+
+E-Hentai/ExHentai has rules of its own:
+
+- It is searched only while an E-Hentai account is saved under
+  **Settings → Downloader → E-Hentai account**, on the site that account
+  selects. Without an account it is skipped, and the Task says so; that is
+  not a warning.
+- E-Hentai limits how fast H-Tosho can send requests. A Better Edition Search
+  shares that limit with downloads, searches and Following, so those are
+  slower while it runs; the tab says so while an account is saved. Expect
+  about six seconds per artist, so a first search of a large library can take
+  a long time. Cancel the search when you need E-Hentai for something else:
+  it stops at once, and the next search continues where it stopped.
+- If E-Hentai reports an exhausted quota, a temporary ban, too many requests
+  or a rejected account, the search stops asking E-Hentai at once. The other
+  sources finish, the Task completes with a warning that says why, and the
+  artists that were left are searched the next time.
+- An E-Hentai find keeps the link of the site it was found on. A find from
+  ExHentai still downloads from ExHentai after you switch the account to
+  E-Hentai, as long as the account can open it. A search does not tell the
+  two sites apart when it skips recently searched copies, so after switching
+  sites choose **Search everything again**.
+
+What a search finds is listed in the **Better editions** tab until you act on
+it. Each card names the gallery of yours it improves on (**Improves on**).
+Open the card to preview its pages. **Download** opens the same
+**Download better edition** review as anywhere else in Discover; once the
+gallery is downloaded it leaves the list. A find also leaves the list when the
+copy it improves on is deleted. **Dismiss** removes a wrong or unwanted find
+from the list, and it stays dismissed when a later search finds it again;
+choose **Dismissed** to see those finds and **Restore** one. Nothing is
+downloaded, replaced or deleted automatically.
+
+While finds are waiting, Home shows how many (for example
+**3 better editions waiting**). Choose it to open the **Better editions** tab.
+Dismissed and downloaded finds are not counted, and nothing is shown while none
+are waiting.
 
 ### Enable Discord notifications
 

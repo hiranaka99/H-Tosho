@@ -190,6 +190,11 @@ export interface Job {
   status: JobStatus;
   progressCurrent: number;
   progressTotal: number;
+  /**
+   * Progress in more detail than the pair above, in a shape the Task's type
+   * defines; kept as last reported, whichever way the Task settles.
+   */
+  progressDetail?: unknown;
   /** Arbitrary JSON summary stored by the job executor (often an object). */
   result: unknown;
   errorMessage: string | null;
@@ -415,6 +420,12 @@ import {
   isEhentaiAccountView,
   isEhentaiSiteAccess,
 } from "../../../server/src/contracts/ehentai";
+import {
+  isBetterEditionFindPage,
+  isBetterEditionLibraries,
+  type BetterEditionFindRef,
+  type BetterEditionFindView,
+} from "../../../server/src/contracts/betterEditionSearch";
 import {
   isSuggestedFollow,
   isWatchedGalleryFeed,
@@ -1034,6 +1045,49 @@ export const api = {
     request(isOk, "/watched-searches/review", {
       method: "POST",
       body: JSON.stringify({ items, reviewed }),
+    }),
+  /** One page of the Better Edition finds in a view: waiting to be reviewed, or dismissed. */
+  betterEditionFinds: (page: {
+    view: BetterEditionFindView;
+    offset: number;
+    limit: number;
+  }) =>
+    request(
+      isBetterEditionFindPage,
+      `/doujin/better-editions?offset=${page.offset}&limit=${page.limit}&view=${page.view}`
+    ),
+  /** How many Better Edition finds are waiting to be reviewed: the total of the waiting list. */
+  betterEditionWaitingCount: () =>
+    request(objectOf({ count: isNumber }), "/doujin/better-editions/count"),
+  /** Dismiss finds: they leave the waiting list and are listed as dismissed. */
+  dismissBetterEditionFinds: (items: BetterEditionFindRef[]) =>
+    request(isOk, "/doujin/better-editions/dismiss", {
+      method: "POST",
+      body: JSON.stringify({ items }),
+    }),
+  /** Restore dismissed finds to the waiting list. */
+  restoreBetterEditionFinds: (items: BetterEditionFindRef[]) =>
+    request(isOk, "/doujin/better-editions/restore", {
+      method: "POST",
+      body: JSON.stringify({ items }),
+    }),
+  /** The queued or running Better Edition Search, else the latest one, else null. */
+  betterEditionSearchStatus: () =>
+    request(nullable(isJob), "/doujin/better-editions/search"),
+  /** Queue a Better Edition Search; refused (409) while one is queued or running. */
+  startBetterEditionSearch: (command: JobPayloads["find-better-editions"]) =>
+    request(objectOf({ id: isNumber }), "/doujin/better-editions/search", {
+      method: "POST",
+      body: JSON.stringify(command),
+    }),
+  /** The Kavita libraries ticked for a Better Edition Search, on this Kavita server. */
+  betterEditionLibraries: () =>
+    request(isBetterEditionLibraries, "/doujin/better-editions/libraries"),
+  /** Replace the ticked libraries; the reply is what was saved. */
+  saveBetterEditionLibraries: (libraryIds: number[]) =>
+    request(isBetterEditionLibraries, "/doujin/better-editions/libraries", {
+      method: "PUT",
+      body: JSON.stringify({ libraryIds }),
     }),
   watchedSearchNew: (limit?: number) =>
     request(

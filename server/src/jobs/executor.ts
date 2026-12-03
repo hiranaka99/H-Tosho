@@ -15,6 +15,7 @@ import {
   type JobExecutionState,
   type JobType,
 } from "../contracts/jobs.js";
+import { totalBetterEditionProgress } from "../contracts/betterEditionSearchProgress.js";
 import { upsertMatch } from "../services/matchRecords.js";
 import {
   rememberTargets,
@@ -56,6 +57,11 @@ import {
 } from "../services/sync.js";
 import { describeKeptProtected } from "../contracts/metadata.js";
 import { checkWatchedSearches } from "../services/watchedSearches.js";
+import {
+  runBetterEditionSearch,
+  libraryScope,
+  seriesScope,
+} from "../services/betterEditionSearch.js";
 import { scanMatchSuggestions } from "../services/matchSuggestions.js";
 import { refreshMatchedSeries } from "../services/matchRefresh.js";
 import { runDownloadedMatchDiscovery } from "../services/downloadDiscovery.js";
@@ -100,7 +106,14 @@ interface MatchResult {
 }
 
 export interface JobResult {
-  [key: string]: number | string | string[] | boolean | undefined;
+  [key: string]:
+    | number
+    | string
+    | string[]
+    | boolean
+    | undefined
+    // A Task's own per-item entries, read back through that Task's guard.
+    | readonly object[];
   pushed?: string[];
   coverUpdated?: boolean;
   volumeCoversUpdated?: number;
@@ -324,7 +337,8 @@ export function runJob(
     job.type === "check-watched-searches" ||
     job.type === "scan-matchable" ||
     job.type === "refresh-matched" ||
-    job.type === "clear-overrides"
+    job.type === "clear-overrides" ||
+    job.type === "find-better-editions"
   )
     return executeJob(job, log, signal);
   if (job.type === "merge-series")
@@ -362,6 +376,7 @@ const ARCHIVE_READ_ONLY_JOBS: ReadonlySet<JobType> = new Set<JobType>([
   "scan-matchable",
   "refresh-matched",
   "clear-overrides",
+  "find-better-editions",
 ]);
 
 async function executeJob(
@@ -414,6 +429,8 @@ async function executeTypedJob(
       });
     case "check-watched-searches":
       return runWatchedSearchJob(typed, log);
+    case "find-better-editions":
+      return runBetterEditionSearchJob(typed, log, signal);
     case "edit-comicinfo": {
       const client = connectedClientOrNull();
       return typed.payload.seriesId && client
@@ -704,6 +721,29 @@ async function runWatchedSearchJob(
     notificationFailed: r.notificationFailed,
     notificationUnknown: r.notificationUnknown,
   };
+}
+
+async function runBetterEditionSearchJob(
+  job: JobFor<"find-better-editions">,
+  log: LogFn,
+  signal?: AbortSignal
+): Promise<JobResult> {
+  const { libraryIds, seriesId } = job.payload;
+  const summary = await runBetterEditionSearch({
+    scope: libraryIds ? libraryScope(libraryIds) : seriesScope(seriesId),
+    searchEverythingAgain: job.payload.searchEverythingAgain,
+    log,
+    checkCancelled: () => throwIfJobCancelled(job.id),
+    signal,
+    // Kept on the Task: its one progress pair cannot tell the lanes apart, and
+    // a cancelled or failed Task has no result to say what it found.
+    onProgress: (progress) => {
+      const { current, total } = totalBetterEditionProgress(progress);
+      jobQueue.setProgress(job.id, current, total);
+      jobQueue.setProgressDetail(job.id, progress);
+    },
+  });
+  return { ...summary };
 }
 
 async function runEditComicInfoJob(

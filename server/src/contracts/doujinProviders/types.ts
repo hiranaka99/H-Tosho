@@ -90,6 +90,20 @@ export interface DoujinProviderDescriptor {
    */
   readonly proxiedCoverHosts: "all" | readonly string[];
   /**
+   * The language this Doujin Provider's search uses when a query names none,
+   * in its own vocabulary (lowercase).
+   */
+  readonly defaultLanguage: string;
+  /**
+   * The native query for one artist's galleries marked uncensored or
+   * decensored, in one language (`defaultLanguage` when none is given). The
+   * query names its language itself, so it can go to the adapter's search or
+   * paged search as it is. The artist is written the way this Doujin
+   * Provider's artist filters are; how the marking is asked for follows the
+   * live probe recorded in docs/architecture.md.
+   */
+  uncensoredArtistQuery(artist: string, language?: string | null): string;
+  /**
    * Recognise a reference to one of this Doujin Provider's galleries.
    * Returns null for non-gallery URLs, other sites' links, and (unless
    * `bareId` is set) bare IDs.

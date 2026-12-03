@@ -1,6 +1,11 @@
 /** nHentai descriptor. */
 
-import { reference, referenceText, webUrl } from "./reference.js";
+import {
+  reference,
+  referenceText,
+  searchLanguage,
+  webUrl,
+} from "./reference.js";
 import type { DoujinProviderDescriptor } from "./types.js";
 
 const HOSTS = new Set(["nhentai.net", "www.nhentai.net"]);
@@ -12,6 +17,19 @@ const GALLERY_PATH = /^\/(?:g|gallery)\/(\d+)(?:\/(?:[^/]+\/?)?)?$/i;
  *  gallery path. Like any bare ID they need the Doujin Provider to be known. */
 const BARE_ID = /^#?\s*(\d+)$/;
 const RELATIVE_PATH = /^\/(?:g|gallery)\/(\d+)\/?(?:[?#].*)?$/i;
+
+/** nHentai's search language when a query names none. */
+export const NHENTAI_DEFAULT_LANGUAGE = "english";
+
+/** A filter value in nHentai's quoted form, e.g. `artist:"two words"`. */
+export function nhentaiQuoted(value: string): string {
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+/** A language as nHentai's language tags name it: lowercase, no spaces. */
+export function nhentaiLanguageName(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, "");
+}
 
 export const nhentaiDescriptor: DoujinProviderDescriptor = {
   id: "nhentai",
@@ -29,6 +47,20 @@ export const nhentaiDescriptor: DoujinProviderDescriptor = {
   // refresh take 30+ seconds.
   capabilities: { watch: true, recommend: false },
   proxiedCoverHosts: [],
+  defaultLanguage: NHENTAI_DEFAULT_LANGUAGE,
+  // Probed 2026-12-02: a plain keyword reads titles as well as tags, there is
+  // no `decensored` tag, and a query can't ask for either of two words. The
+  // `uncensored` keyword returns every gallery carrying the tag, so it stands
+  // alone; a gallery marked only "decensored" in its title is missed.
+  uncensoredArtistQuery(artist, language) {
+    return [
+      `artist:${nhentaiQuoted(artist.trim())}`,
+      "uncensored",
+      `language:${nhentaiQuoted(
+        nhentaiLanguageName(searchLanguage(language, NHENTAI_DEFAULT_LANGUAGE))
+      )}`,
+    ].join(" ");
+  },
   parseGalleryReference(input, options = {}) {
     const value = referenceText(input);
     if (!value) return null;

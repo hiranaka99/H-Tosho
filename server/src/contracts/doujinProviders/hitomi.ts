@@ -1,6 +1,11 @@
 /** Hitomi.la descriptor. */
 
-import { reference, referenceText, webUrl } from "./reference.js";
+import {
+  reference,
+  referenceText,
+  searchLanguage,
+  webUrl,
+} from "./reference.js";
 import type { DoujinProviderDescriptor } from "./types.js";
 
 const HOSTS = new Set(["hitomi.la", "www.hitomi.la"]);
@@ -17,6 +22,20 @@ const GALLERY_PATHS = [
   /^\/(?:g|doujinshi|manga|cg)\/(\d+)\/?$/i,
   /^\/(\d+)\/?$/,
 ];
+
+/** Hitomi's search language when a query names none. */
+export const HITOMI_DEFAULT_LANGUAGE = "english";
+
+/**
+ * A Hitomi `namespace:value` filter term. The shared parody filter is
+ * Hitomi's `series` namespace, and values are lowercase with underscores for
+ * spaces (language names are lowercased as they are).
+ */
+export function hitomiFilterTerm(namespace: string, value: string): string {
+  const ns = namespace === "parody" ? "series" : namespace;
+  const lower = value.toLowerCase();
+  return `${ns}:${namespace === "language" ? lower : lower.replace(/\s+/g, "_")}`;
+}
 
 export const hitomiDescriptor: DoujinProviderDescriptor = {
   id: "hitomi",
@@ -35,6 +54,19 @@ export const hitomiDescriptor: DoujinProviderDescriptor = {
   ],
   capabilities: { watch: true, recommend: true },
   proxiedCoverHosts: "all",
+  defaultLanguage: HITOMI_DEFAULT_LANGUAGE,
+  // Probed 2026-12-02: a plain keyword reads titles as well as tags, there is
+  // no `decensored` tag, and `or` asks for either word.
+  uncensoredArtistQuery(artist, language) {
+    return [
+      hitomiFilterTerm("artist", artist.trim()),
+      "uncensored or decensored",
+      hitomiFilterTerm(
+        "language",
+        searchLanguage(language, HITOMI_DEFAULT_LANGUAGE)
+      ),
+    ].join(" ");
+  },
   parseGalleryReference(input, options = {}) {
     const value = referenceText(input);
     if (!value) return null;

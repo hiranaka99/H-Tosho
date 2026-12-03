@@ -104,6 +104,11 @@ const TASK_STALENESS: Record<JobType, Staleness> = {
     keys: [queryKeys.watchedGalleryFeed(), queryKeys.watchedSearches()],
     series: "none",
   },
+  // Writes only its finds: the finds list and the count of waiting finds.
+  "find-better-editions": {
+    keys: [queryKeys.betterEditions()],
+    series: "none",
+  },
 };
 
 /** A Task type this build does not know (a newer server): assume the worst. */
@@ -201,6 +206,8 @@ const DOWNLOAD_COMPLETED: readonly QueryKey[] = [
   queryKeys.homeMatches(),
   // Publishing queues a Task that imports the download into Kavita.
   queryKeys.jobs(),
+  // A find leaves the Better editions list once its gallery is downloaded.
+  queryKeys.betterEditions(),
 ];
 
 /**

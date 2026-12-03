@@ -22,6 +22,7 @@ import {
   X,
   Settings2,
   ListChecks,
+  Sparkles,
 } from "lucide-react";
 import { api, type SeriesRow, type DoujinSource, type Job } from "../lib/api";
 import {
@@ -44,6 +45,10 @@ import {
 import { Switch } from "../components/switch";
 import { PageCountPill } from "../components/PageCountPill";
 import { queryKeys } from "../lib/queryKeys";
+import {
+  BETTER_EDITIONS_TAB,
+  useStartBetterEditionSearch,
+} from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
 const ConfirmDialog = React.lazy(() =>
   import("../components/dialog").then((m) => ({ default: m.ConfirmDialog }))
@@ -268,12 +273,14 @@ function CardActionMenu({
   onEdit,
   onUnmatch,
   onDelete,
+  onFindBetterEditions,
 }: {
   row: SeriesRow;
   onPreview: () => void;
   onEdit: () => void;
   onUnmatch: () => void;
   onDelete: () => void;
+  onFindBetterEditions: () => void;
 }) {
   const navigate = useNavigate();
   const [open, setOpen] = React.useState(false);
@@ -445,9 +452,21 @@ function CardActionMenu({
               ))}
             </>
           ) : null}
-          {row.artists?.length ? (
-            <div role="separator" className="mx-1 my-1 h-px bg-border" />
-          ) : null}
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            onClick={() => {
+              setOpen(false);
+              trigger.current?.focus();
+              onFindBetterEditions();
+            }}
+            className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
+          >
+            <Sparkles aria-hidden="true" className="h-4 w-4" /> Find better
+            editions
+          </button>
+          <div role="separator" className="mx-1 my-1 h-px bg-border" />
           <button
             type="button"
             role="menuitem"
@@ -605,6 +624,7 @@ interface SeriesCardProps {
   onEdit: (row: SeriesRow) => void;
   onUnmatch: (row: SeriesRow) => void;
   onDelete: (row: SeriesRow) => void;
+  onFindBetterEditions: (row: SeriesRow) => void;
 }
 
 /** Memoized: polls keep unchanged rows referentially equal, and checking one card re-renders only that card. */
@@ -623,6 +643,7 @@ const SeriesCard = React.memo(function SeriesCard({
   onEdit,
   onUnmatch,
   onDelete,
+  onFindBetterEditions,
 }: SeriesCardProps) {
   const action = cardAction(r, bucket);
   return (
@@ -767,6 +788,7 @@ const SeriesCard = React.memo(function SeriesCard({
           onEdit={() => onEdit(r)}
           onUnmatch={() => onUnmatch(r)}
           onDelete={() => onDelete(r)}
+          onFindBetterEditions={() => onFindBetterEditions(r)}
         />
       )}
     </Card>
@@ -1108,7 +1130,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
       all.some((j) => {
         if (
           (j.status !== "queued" && j.status !== "running") ||
-          j.type === "check-watched-searches"
+          // Neither touches a shelf: they only read providers and the library.
+          j.type === "check-watched-searches" ||
+          j.type === "find-better-editions"
         )
           return false;
         if (review) return true;
@@ -1561,6 +1585,23 @@ export function Libraries({ review = false }: { review?: boolean }) {
   );
   const deleteCard = useStableCallback((row: SeriesRow) =>
     prepareDelete.mutate(row)
+  );
+  // A Better Edition Search for one series. It only lists what it finds, in
+  // Discover; a second search is refused while one is queued or running, and
+  // the server's reason is shown as it is.
+  const findBetterEditions = useStartBetterEditionSearch(() =>
+    toast({
+      tone: "success",
+      title: "Better Edition Search queued",
+      description: "Its finds are listed in Discover, under Better editions.",
+      action: {
+        label: "Open Better editions",
+        onClick: () => void navigate(BETTER_EDITIONS_TAB),
+      },
+    })
+  );
+  const findBetterEditionsCard = useStableCallback((row: SeriesRow) =>
+    findBetterEditions.mutate({ seriesId: row.id })
   );
 
   const hasSeries = series.data !== undefined;
@@ -2266,6 +2307,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     onEdit={editCard}
                     onUnmatch={setUnmatchTarget}
                     onDelete={deleteCard}
+                    onFindBetterEditions={findBetterEditionsCard}
                   />
                 ))}
               </div>

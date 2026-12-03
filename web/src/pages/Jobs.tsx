@@ -70,6 +70,14 @@ import {
   describeKeptProtected,
   isProtectedField,
 } from "../../../server/src/contracts/metadata";
+import {
+  describeBetterEditionSearch,
+  newFindsLabel,
+  readBetterEditionSearchSummary,
+} from "../../../server/src/contracts/betterEditionSearch";
+import { readBetterEditionSearchProgress } from "../../../server/src/contracts/betterEditionSearchProgress";
+import { BetterEditionSearchLanes } from "../components/BetterEditionSearchLanes";
+import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useNow, useNowUntil } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
@@ -133,6 +141,7 @@ const JOB_GLYPH: Record<string, LucideIcon> = {
   "edit-comicinfo": FilePen,
   "merge-series": Merge,
   "delete-series": Trash2,
+  "find-better-editions": Search,
 };
 
 function matchesFilter(job: Job, filter: JobFilter): boolean {
@@ -186,6 +195,10 @@ function jobTarget(job: Job): string {
   const payload = job.payload;
   if (job.type === "scan-downloaded" && typeof payload.seriesName === "string")
     return payload.seriesName;
+  if (job.type === "find-better-editions" && Array.isArray(payload.libraryIds))
+    return payload.libraryIds.length === 1
+      ? "1 library"
+      : `${payload.libraryIds.length} libraries`;
   const name =
     payload.title ??
     payload.name ??
@@ -376,6 +389,8 @@ const JOB_PURPOSE: Record<string, string> = {
   "merge-series":
     "Move archives into one series folder and update chapter metadata",
   "delete-series": "Delete the series folder and request a Kavita rescan",
+  "find-better-editions":
+    "Search each Doujin Provider for better editions of the galleries in this series, or in the libraries ticked for the search. Nothing is downloaded",
 };
 
 function jobOutcome(job: Job): string {
@@ -389,8 +404,16 @@ function jobOutcome(job: Job): string {
     return job.progressTotal > 0
       ? `${job.progressCurrent} of ${job.progressTotal} items processed so far.`
       : "Work is in progress; no item count reported yet.";
-  if (job.status === "cancelled")
+  if (job.status === "cancelled") {
+    // A cancelled search has no summary; its last progress report says what it stored.
+    const search =
+      job.type === "find-better-editions"
+        ? readBetterEditionSearchProgress(job.progressDetail)
+        : null;
+    if (search?.newFinds)
+      return `Cancelled. ${newFindsLabel(search.newFinds)} ${search.newFinds === 1 ? "was" : "were"} stored before it stopped and ${search.newFinds === 1 ? "is" : "are"} kept.`;
     return "Cancelled. Work already performed is not undone.";
+  }
   if (
     !job.result ||
     typeof job.result !== "object" ||
@@ -468,6 +491,9 @@ function jobOutcome(job: Job): string {
         `Archived notification outcomes: ${count("delivered")} acknowledged · ${count("pending")} previously pending · ${count("failed") + count("unknown")} delivery issues`
       );
     }
+  } else if (job.type === "find-better-editions") {
+    const summary = readBetterEditionSearchSummary(result);
+    if (summary) parts.push(...describeBetterEditionSearch(summary));
   } else if (
     job.type === "delete-series" &&
     typeof result.deleted === "number"
@@ -585,6 +611,10 @@ function jobSummary(job: Job): string | null {
     return result.newGalleries
       ? `${result.newGalleries} new ${result.newGalleries === 1 ? "gallery" : "galleries"}`
       : "No new galleries";
+  }
+  if (job.type === "find-better-editions") {
+    const summary = readBetterEditionSearchSummary(result);
+    return summary ? newFindsLabel(summary.newFinds) : null;
   }
   if (job.type === "delete-series" && typeof result.deleted === "number")
     return `${result.deleted} ${result.deleted === 1 ? "archive" : "archives"} deleted`;
@@ -1065,6 +1095,11 @@ function StopConfirm({
 
 function RunningFacts({ job }: { job: Job }) {
   const { progressCurrent: current, progressTotal: total } = job;
+  // The pair above counts every Doujin Provider's artists; these lines tell them apart.
+  const search =
+    job.type === "find-better-editions"
+      ? readBetterEditionSearchProgress(job.progressDetail)
+      : null;
   const needsEta =
     job.status === "running" &&
     total > 0 &&
@@ -1118,6 +1153,7 @@ function RunningFacts({ job }: { job: Job }) {
         </p>
       )}
       <ProgressBar value={current} max={total} active />
+      {search && <BetterEditionSearchLanes progress={search} active />}
     </section>
   );
 }
@@ -2128,6 +2164,16 @@ export function Jobs() {
                         </Button>
                       </div>
                     )}
+                  {/* The summary counts the finds; the tab lists them. */}
+                  {job.type === "find-better-editions" && (
+                    <div className="pt-2">
+                      <Button asChild variant="outline" className="min-h-11">
+                        <Link to={BETTER_EDITIONS_TAB}>
+                          Open Better editions
+                        </Link>
+                      </Button>
+                    </div>
+                  )}
                 </section>
               )}
               {(job.context?.libraryName ||

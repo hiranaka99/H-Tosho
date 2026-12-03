@@ -200,6 +200,7 @@ export const isJob: Guard<Job> = objectOf({
   status: literal(...JOB_STATUSES),
   progressCurrent: isNumber,
   progressTotal: isNumber,
+  progressDetail: optional(isUnknown),
   result: isUnknown,
   errorMessage: nullable(isString),
   createdAt: isString,

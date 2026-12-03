@@ -6,6 +6,7 @@ import {
   type FeedbackRequest,
   type RecommendationSet,
 } from "../../lib/api";
+import { queryKeys } from "../../lib/queryKeys";
 import { recommendationQuery } from "../../lib/recommendationQuery";
 import { toast } from "../../lib/toast";
 import type { DownloaderTab } from "./state";
@@ -167,7 +168,7 @@ export function useRecommendations(tab: DownloaderTab) {
 
   // Which Kavita libraries feed the recommendation profile (per-library opt-out).
   const { data: recLibs } = useQuery({
-    queryKey: ["recommendation-libraries"],
+    queryKey: queryKeys.recommendationLibraries(),
     queryFn: api.recommendationLibraries,
     enabled: tab === "recommend",
   });
