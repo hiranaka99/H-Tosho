@@ -45,7 +45,10 @@ import {
 import { Switch } from "../components/switch";
 import { PageCountPill } from "../components/PageCountPill";
 import { queryKeys } from "../lib/queryKeys";
-import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
+import {
+  BETTER_EDITIONS_TAB,
+  useStartBetterEditionSearch,
+} from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
 const ConfirmDialog = React.lazy(() =>
   import("../components/dialog").then((m) => ({ default: m.ConfirmDialog }))
@@ -1586,31 +1589,19 @@ export function Libraries({ review = false }: { review?: boolean }) {
   // A Better Edition Search for one series. It only lists what it finds, in
   // Discover; a second search is refused while one is queued or running, and
   // the server's reason is shown as it is.
-  const findBetterEditions = useMutation({
-    mutationFn: (seriesId: number) =>
-      api.startBetterEditionSearch({ seriesId }),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
-      void qc.invalidateQueries({ queryKey: queryKeys.betterEditions() });
-      toast({
-        tone: "success",
-        title: "Better Edition Search queued",
-        description: "Its finds are listed in Discover, under Better editions.",
-        action: {
-          label: "Open Better editions",
-          onClick: () => void navigate(BETTER_EDITIONS_TAB),
-        },
-      });
-    },
-    onError: (e) =>
-      toast({
-        tone: "danger",
-        title: "Could not start the Better Edition Search",
-        description: e instanceof Error ? e.message : String(e),
-      }),
-  });
+  const findBetterEditions = useStartBetterEditionSearch(() =>
+    toast({
+      tone: "success",
+      title: "Better Edition Search queued",
+      description: "Its finds are listed in Discover, under Better editions.",
+      action: {
+        label: "Open Better editions",
+        onClick: () => void navigate(BETTER_EDITIONS_TAB),
+      },
+    })
+  );
   const findBetterEditionsCard = useStableCallback((row: SeriesRow) =>
-    findBetterEditions.mutate(row.id)
+    findBetterEditions.mutate({ seriesId: row.id })
   );
 
   const hasSeries = series.data !== undefined;

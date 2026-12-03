@@ -3,6 +3,7 @@ import { newFindsLabel } from "../../../../server/src/contracts/betterEditionSea
 import { readBetterEditionSearchProgress } from "../../../../server/src/contracts/betterEditionSearchProgress";
 import { hasWarnings } from "../../../../server/src/contracts/jobAttention";
 import type { Job } from "../../lib/api";
+import { isActive } from "../../lib/jobStatus";
 import { cn, timeAgo, toIsoUtc } from "../../lib/utils";
 import { BetterEditionSearchLanes } from "../../components/BetterEditionSearchLanes";
 import { DATE_TIME_FMT } from "./FollowingCheckStatus";
@@ -31,7 +32,7 @@ function outcomeOf(task: Job): string {
  * while the search runs only the line that changed is.
  */
 export function BetterEditionSearchStatus({ task }: { task: Job }) {
-  const active = task.status === "queued" || task.status === "running";
+  const active = isActive(task);
   const progress = readBetterEditionSearchProgress(task.progressDetail);
   // A search that never reached its lanes stored nothing.
   const newFinds = progress?.newFinds ?? 0;

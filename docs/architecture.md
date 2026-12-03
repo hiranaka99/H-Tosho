@@ -931,8 +931,10 @@ behaviour is documented in the [README](../README.md) and the
   next find, or to the filter when none is left.
   The finds lists have no polling of their own: the Settle tracker refreshes
   them. Only the search status polls, and only while its Task is active. On
-  Libraries, a series' ⋮ menu starts the search for that series
-  (`api.startBetterEditionSearch`) and its toast links to the tab.
+  Libraries, a series' ⋮ menu starts the search for that series and its toast
+  links to the tab. Both places start a search through
+  `useStartBetterEditionSearch()` (`lib/betterEditions.ts`), which refreshes
+  the Task list and the tab's status and shows a refusal.
 - Doujin Provider names, colours and sort menus come from the descriptors
   (`SOURCE_LABELS`, `SOURCE_COLORS`, `sortsFor` in `downloader/state.ts`, and
   `sourceDisplayName`). Do not add per-Doujin-Provider label or sort tables in
