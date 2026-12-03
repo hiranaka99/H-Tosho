@@ -914,7 +914,8 @@ behaviour is documented in the [README](../README.md) and the
   prefix, so both views and the count of waiting finds refresh. A dismissal
   shows a notice with **Undo**, and focus moves from the card that left to the
   next find, or to the filter when none is left.
-  The tab has no polling of its own: the Settle tracker refreshes it. On
+  The finds lists have no polling of their own: the Settle tracker refreshes
+  them. Only the search status polls, and only while its Task is active. On
   Libraries, a series' ⋮ menu starts the search for that series
   (`api.startBetterEditionSearch`) and its toast links to the tab.
 - Doujin Provider names, colours and sort menus come from the descriptors
