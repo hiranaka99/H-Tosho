@@ -1471,6 +1471,7 @@ export async function testEhentaiAccess(
           denied: "denied",
           unavailable: "unavailable",
           "rate-limited": "rate-limited",
+          banned: "rate-limited",
           blocked: "unavailable",
           parse: "unavailable",
           timeout: "unavailable",

@@ -22,15 +22,21 @@ import {
   type BetterEditionFindPage,
   type BetterEditionFindView,
   type BetterEditionOwnedCopy,
+  describeLaneSkip,
   describeLaneStop,
   type BetterEditionSearchLaneStop,
   type BetterEditionSearchProviderSummary,
+  type BetterEditionSearchSkip,
   type BetterEditionSearchSummary,
 } from "../contracts/betterEditionSearch.js";
 import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
 import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
 import { isStringArray, parseJson } from "../contracts/guards.js";
 import { getDb, schema } from "../db/index.js";
+import {
+  EhentaiUpstreamError,
+  type EhentaiFailureKind,
+} from "../downloader/ehentaiClient.js";
 import { doujinProviders } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import type { LogFn } from "../jobs/queue.js";
@@ -47,6 +53,7 @@ import {
   type GalleryIdentity,
   type OwnedCopyRef,
 } from "./galleryDuplicates.js";
+import { isAccountConfigured } from "./ehentaiAccount.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import {
   resolveSeriesArchives,
@@ -91,7 +98,18 @@ export interface BetterEditionSearchOptions {
  * side; inside a lane the queries go out one after another, at whatever pace
  * that Doujin Provider's adapter keeps.
  */
-const LANES: readonly DoujinSource[] = ["hitomi", "nhentai"];
+const LANES: readonly DoujinSource[] = ["hitomi", "nhentai", "ehentai"];
+
+/**
+ * Why a Doujin Provider is left out of a search, in plain words for the
+ * summary, or null when it is searched. E-Hentai answers a search only for a
+ * saved account, on the site that account selects.
+ */
+function skipReason(source: DoujinSource): string | null {
+  return source === "ehentai" && !isAccountConfigured()
+    ? "no E-Hentai account is saved"
+    : null;
+}
 
 const table = schema.betterEditionFinds;
 const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
@@ -534,10 +552,29 @@ interface Run {
 }
 
 /**
- * Why a lane stops after a failed query, in plain words for the summary, or
- * null when it goes on to its next artist.
+ * What E-Hentai can answer that makes the next query pointless, or harmful:
+ * each is a refusal that lasts, where an outage may be over by the next
+ * artist. The words complete "E-Hentai stopped: …".
  */
-function stopReasonAfter(failedInARow: number): string | null {
+const EHENTAI_REFUSALS: Partial<Record<EhentaiFailureKind, string>> = {
+  quota: "its quota for this account is exhausted",
+  banned: "it has temporarily banned this IP address",
+  "rate-limited": "it reported too many requests",
+  denied: "it refused the saved account",
+};
+
+/**
+ * Why a lane stops after a failed query, in plain words for the summary, or
+ * null when it goes on to its next artist. A lane stops at once when its
+ * Doujin Provider refused the query for a reason that lasts, and after
+ * several failed queries in a row whatever their reasons.
+ */
+function stopReasonAfter(failedInARow: number, error: unknown): string | null {
+  const refusal =
+    error instanceof EhentaiUpstreamError
+      ? EHENTAI_REFUSALS[error.kind]
+      : undefined;
+  if (refusal) return refusal;
   return failedInARow >= BETTER_EDITION_FAILURES_TO_STOP
     ? `${BETTER_EDITION_FAILURES_TO_STOP} queries in a row failed`
     : null;
@@ -585,7 +622,7 @@ async function runLane(
         "warn",
         `${provider.name}: the search for ${planned.artist} (${planned.language}) failed: ${error instanceof Error ? error.message : String(error)}`
       );
-      stopReason = stopReasonAfter(++failedInARow);
+      stopReason = stopReasonAfter(++failedInARow, error);
       if (stopReason) break;
       continue;
     }
@@ -659,9 +696,17 @@ export async function runBetterEditionSearch(
     options.scope.honoursMemory && !options.searchEverythingAgain
       ? readMemory()
       : null;
+  const skipped: BetterEditionSearchSkip[] = [];
+  const searched = LANES.filter((source) => {
+    const reason = skipReason(source);
+    if (reason === null) return true;
+    skipped.push({ source, reason });
+    options.log("info", describeLaneSkip({ source, reason }));
+    return false;
+  });
   // Every lane is waited for, so nothing is still writing when the search ends.
   const lanes = await Promise.allSettled(
-    LANES.map(async (source) => {
+    searched.map(async (source) => {
       try {
         return await runLane(source, planLane(source, eligible, memory), run);
       } catch (error) {
@@ -680,7 +725,12 @@ export async function runBetterEditionSearch(
     run.checkCancelled();
     throw lane.reason;
   }
-  return { providers, newFinds: run.newFinds, missingMetadata };
+  return {
+    providers,
+    ...(skipped.length ? { skipped } : {}),
+    newFinds: run.newFinds,
+    missingMetadata,
+  };
 }
 
 const galleryKey = (gallery: { source: string; galleryId: string }) =>

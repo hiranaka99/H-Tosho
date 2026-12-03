@@ -164,9 +164,21 @@ export interface BetterEditionSearchProviderSummary {
   stopped?: BetterEditionSearchLaneStop;
 }
 
+/** A Doujin Provider a search left out. That is information, never a warning. */
+export interface BetterEditionSearchSkip {
+  source: DoujinSource;
+  /** Why, in plain words that complete "<Doujin Provider> was skipped: …". */
+  reason: string;
+}
+
 export interface BetterEditionSearchSummary {
   /** One entry per Doujin Provider searched, in a fixed order. */
   providers: BetterEditionSearchProviderSummary[];
+  /**
+   * The Doujin Providers left out of the search, when any were. The key is
+   * one the Tasks page does not read as Needs attention.
+   */
+  skipped?: BetterEditionSearchSkip[];
   /** Galleries stored as finds for the first time by this search. */
   newFinds: number;
   /** Owned Copies in scope that were not searched for lack of title or artist metadata. */
@@ -185,6 +197,9 @@ const isSummary: Guard<BetterEditionSearchSummary> = objectOf({
         objectOf({ reason: isString, artistsLeft: isNonNegativeInteger })
       ),
     })
+  ),
+  skipped: optional(
+    arrayOf(objectOf({ source: isDoujinSource, reason: isString }))
   ),
   newFinds: isNonNegativeInteger,
   missingMetadata: isNonNegativeInteger,
@@ -217,6 +232,14 @@ export function describeLaneStop(
   return `${name(source)} stopped: ${reason}${left}`;
 }
 
+/** "E-Hentai was skipped: no E-Hentai account is saved". */
+export function describeLaneSkip({
+  source,
+  reason,
+}: BetterEditionSearchSkip): string {
+  return `${name(source)} was skipped: ${reason}`;
+}
+
 /** The summary as the Tasks page states it, one statement per entry. */
 export function describeBetterEditionSearch(
   summary: BetterEditionSearchSummary
@@ -225,6 +248,7 @@ export function describeBetterEditionSearch(
     ({ source, artistsSearched, artistsRecentlySearched }) =>
       `${name(source)}: ${artistsSearched} ${artistsSearched === 1 ? "artist" : "artists"} searched${artistsRecentlySearched ? `, ${artistsRecentlySearched} skipped as recently searched` : ""}`
   );
+  lines.push(...(summary.skipped ?? []).map(describeLaneSkip));
   lines.push(newFindsLabel(summary.newFinds));
   if (summary.missingMetadata > 0)
     lines.push(

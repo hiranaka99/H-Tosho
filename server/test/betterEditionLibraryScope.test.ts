@@ -477,6 +477,7 @@ test("one Task searches every ticked library, skips what it searched before, and
       { source: "hitomi", artistsSearched: 1, limitReached: [] },
       { source: "nhentai", artistsSearched: 1, limitReached: [] },
     ],
+    skipped: [{ source: "ehentai", reason: "no E-Hentai account is saved" }],
     newFinds: 2,
     missingMetadata: 0,
   });
