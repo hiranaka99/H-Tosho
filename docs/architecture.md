@@ -571,12 +571,14 @@ behaviour is documented in the [README](../README.md) and the
     its query has not covered its copies. No other caller sets the option;
     E-Hentai keeps the walks of searches that set it apart from the others
     in its paged-search cache.
-  - Lanes: Hitomi, nHentai and E-Hentai each have a lane. The lanes run side
-    by side and each sends its queries one after another, at the pace its
+  - Lanes: every Doujin Provider (`DOUJIN_SOURCES`) has a lane. The lanes
+    run side by side and each sends its queries one after another, at the pace its
     adapter keeps. Cancellation is checked before every query and the Task's
     abort signal goes to `searchPage`.
   - E-Hentai: its lane is started only while an E-Hentai account is saved
-    (`isAccountConfigured()`, read once when the search starts), and searches
+    (`isAccountConfigured()`, read once when the search starts; which Doujin
+    Providers need the account is `watchNeedsAccount()` in
+    `contracts/watchRules.ts`, the rule watches go by), and searches
     the site that account selects, E-Hentai or ExHentai. Without an account
     its plan is skipped with that reason (`skipReason()`), so no query is
     sent, its progress reads as `skipped`, and the summary lists it under
@@ -606,7 +608,10 @@ behaviour is documented in the [README](../README.md) and the
     request. An E-Hentai outage or unreadable page is an ordinary failed
     query.
     `stopReasonAfter()` is the one place that decides whether a failed query
-    stops its lane and gives the plain reason. A stopped lane reports
+    stops its lane and gives the plain reason. Every reason a lane stops or
+    is skipped for is worded in `contracts/betterEditionSearch.ts`
+    (`LANE_STOP_REASONS`, `LANE_SKIP_REASONS`), beside the sentences of the
+    summary; the Task's result and progress keep the words themselves. A stopped lane reports
     `stopped: { reason, artistsLeft }`, where `artistsLeft` counts its artists
     with no completed query. The next search sends those queries again. A
     query that fails because the Task was cancelled is not a failed query: the

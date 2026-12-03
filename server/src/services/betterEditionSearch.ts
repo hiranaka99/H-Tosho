@@ -17,13 +17,18 @@ import {
   BETTER_EDITION_FAILURES_TO_STOP,
   BETTER_EDITION_MEMORY_DAYS,
   BETTER_EDITION_RESULT_LIMIT,
+  countOf,
+  describeArtistsSearched,
+  describeLaneSkip,
+  describeLaneStop,
+  describeLimitReached,
   isOwnedCopyRefs,
+  LANE_SKIP_REASONS,
+  LANE_STOP_REASONS,
   type BetterEditionFind,
   type BetterEditionFindPage,
   type BetterEditionFindView,
   type OwnedCopyRef,
-  describeLaneSkip,
-  describeLaneStop,
   type BetterEditionSearchLaneStop,
   type BetterEditionSearchProviderSummary,
   type BetterEditionSearchSkip,
@@ -33,12 +38,17 @@ import type {
   BetterEditionLaneProgress,
   BetterEditionSearchProgress,
 } from "../contracts/betterEditionSearchProgress.js";
-import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
+import {
+  DOUJIN_SOURCES,
+  isDoujinSource,
+  type DoujinSource,
+} from "../contracts/doujin.js";
 import {
   doujinProviderDescriptors,
   galleryKey,
 } from "../contracts/doujinProviders/index.js";
 import { isStringArray, parseJson } from "../contracts/guards.js";
+import { watchNeedsAccount } from "../contracts/watchRules.js";
 import { getDb, schema } from "../db/index.js";
 import {
   EhentaiUpstreamError,
@@ -107,21 +117,21 @@ export interface BetterEditionSearchOptions {
 }
 
 /**
- * The Doujin Providers searched, each in its own lane. The lanes run side by
- * side; inside a lane the queries go out one after another, at whatever pace
- * that Doujin Provider's adapter keeps.
+ * The Doujin Providers searched: every one, each in its own lane. The lanes
+ * run side by side; inside a lane the queries go out one after another, at
+ * whatever pace that Doujin Provider's adapter keeps.
  */
-const LANES: readonly DoujinSource[] = ["hitomi", "nhentai", "ehentai"];
+const LANES: readonly DoujinSource[] = DOUJIN_SOURCES;
 
 /**
- * Why a Doujin Provider cannot be searched at all, in plain words that
- * complete "Skipped: …" and "<Doujin Provider> was skipped: …", or null when
- * it can. E-Hentai answers a search only for a saved account, on the site
- * that account selects.
+ * Why a Doujin Provider cannot be searched at all (one of
+ * `LANE_SKIP_REASONS`), or null when it can. A Doujin Provider that needs the
+ * E-Hentai account answers a search only while one is saved, on the site that
+ * account selects; which ones need it is the rule watches go by.
  */
 function skipReason(source: DoujinSource): string | null {
-  return source === "ehentai" && !isAccountConfigured()
-    ? "no E-Hentai account is saved"
+  return watchNeedsAccount(source) && !isAccountConfigured()
+    ? LANE_SKIP_REASONS.noAccount
     : null;
 }
 
@@ -443,7 +453,7 @@ function planLane(
     return {
       queries: all,
       artistsRecentlySearched: 0,
-      skipped: "there are no copies to search for",
+      skipped: LANE_SKIP_REASONS.noCopies,
     };
   if (!memory) return { queries: all, artistsRecentlySearched: 0 };
   const queries = all.filter(
@@ -453,11 +463,7 @@ function planLane(
     queries,
     // An artist with a query left in one language is searched, not skipped.
     artistsRecentlySearched: artistCount(all) - artistCount(queries),
-    ...(queries.length
-      ? {}
-      : {
-          skipped: `every artist was searched in the last ${BETTER_EDITION_MEMORY_DAYS} days`,
-        }),
+    ...(queries.length ? {} : { skipped: LANE_SKIP_REASONS.recentlySearched }),
   };
 }
 
@@ -593,9 +599,6 @@ async function recordFinds(
   return added;
 }
 
-const countOf = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`;
-
 /** What one search shares between its lanes. */
 interface SharedSearch {
   inScope: InScope;
@@ -612,17 +615,17 @@ interface SharedSearch {
 /**
  * What E-Hentai can answer that makes the next query pointless, or harmful:
  * each is a refusal that lasts, where an outage may be over by the next
- * artist. The words complete "E-Hentai stopped: …".
+ * artist.
  */
 const EHENTAI_REFUSALS: Partial<Record<EhentaiFailureKind, string>> = {
-  quota: "its quota for this account is exhausted",
-  banned: "it has temporarily banned this IP address",
-  "rate-limited": "it reported too many requests",
-  denied: "it refused the saved account",
+  quota: LANE_STOP_REASONS.quota,
+  banned: LANE_STOP_REASONS.banned,
+  "rate-limited": LANE_STOP_REASONS.rateLimited,
+  denied: LANE_STOP_REASONS.denied,
 };
 
 /**
- * Why a lane stops after a failed query, in plain words for the summary, or
+ * Why a lane stops after a failed query (one of `LANE_STOP_REASONS`), or
  * null when it goes on to its next artist. A lane stops at once when its
  * Doujin Provider refused the query for a reason that lasts, and after
  * several failed queries in a row whatever their reasons.
@@ -634,7 +637,7 @@ function stopReasonAfter(failedInARow: number, error: unknown): string | null {
       : undefined;
   if (refusal) return refusal;
   return failedInARow >= BETTER_EDITION_FAILURES_TO_STOP
-    ? `${BETTER_EDITION_FAILURES_TO_STOP} queries in a row failed`
+    ? LANE_STOP_REASONS.failedInARow
     : null;
 }
 
@@ -726,15 +729,16 @@ async function runLane(
     markQuerySent(index);
     if (page.total > BETTER_EDITION_RESULT_LIMIT && !limitReached.has(artist)) {
       limitReached.set(artist, planned.artist);
-      search.log(
-        "info",
-        `${provider.name}: ${planned.artist} has more than ${BETTER_EDITION_RESULT_LIMIT} results; only the first ${BETTER_EDITION_RESULT_LIMIT} were read`
-      );
+      search.log("info", describeLimitReached(source, [planned.artist]));
     }
   }
   search.log(
     "info",
-    `${provider.name}: ${countOf(searched.size, "artist", "artists")} searched${artistsRecentlySearched ? `, ${artistsRecentlySearched} skipped as recently searched` : ""}`
+    describeArtistsSearched({
+      source,
+      artistsSearched: searched.size,
+      artistsRecentlySearched,
+    })
   );
   const stopped: BetterEditionSearchLaneStop | null =
     stopReason === null

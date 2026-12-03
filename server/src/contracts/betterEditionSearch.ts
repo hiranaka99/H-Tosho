@@ -144,9 +144,33 @@ export const BETTER_EDITION_EHENTAI_LIMIT_NOTE =
 /** How many failed queries in a row stop a Doujin Provider's lane. */
 export const BETTER_EDITION_FAILURES_TO_STOP = 3;
 
+/**
+ * Why a lane sends no query at all in a search, in plain words that complete
+ * "Skipped: …" and "<Doujin Provider> was skipped: …". Every reason a search
+ * gives is one of these.
+ */
+export const LANE_SKIP_REASONS = {
+  noAccount: "no E-Hentai account is saved",
+  noCopies: "there are no copies to search for",
+  recentlySearched: `every artist was searched in the last ${BETTER_EDITION_MEMORY_DAYS} days`,
+} as const;
+
+/**
+ * Why a lane stopped before it had sent all its queries, in plain words that
+ * complete "<Doujin Provider> stopped: …" and "Stopped at …: …". Every reason
+ * a search gives is one of these.
+ */
+export const LANE_STOP_REASONS = {
+  quota: "its quota for this account is exhausted",
+  banned: "it has temporarily banned this IP address",
+  rateLimited: "it reported too many requests",
+  denied: "it refused the saved account",
+  failedInARow: `${BETTER_EDITION_FAILURES_TO_STOP} queries in a row failed`,
+} as const;
+
 /** A lane that stopped before it had sent all its queries. */
 export interface BetterEditionSearchLaneStop {
-  /** Why, in plain words that complete "<Doujin Provider> stopped: …". */
+  /** Why: one of `LANE_STOP_REASONS`. */
   reason: string;
   /** Artists with no completed query on this Doujin Provider when it stopped; the next search picks them up. */
   artistsLeft: number;
@@ -176,7 +200,7 @@ export interface BetterEditionSearchProviderSummary {
 /** A Doujin Provider a search left out. That is information, never a warning. */
 export interface BetterEditionSearchSkip {
   source: DoujinSource;
-  /** Why, in plain words that complete "<Doujin Provider> was skipped: …". */
+  /** Why: one of `LANE_SKIP_REASONS`. */
   reason: string;
 }
 
@@ -221,10 +245,15 @@ export function readBetterEditionSearchSummary(
   return isSummary(result) ? result : null;
 }
 
+/** A count with its noun: "1 artist", "3 artists". */
+export const countOf = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
+
 /** "1 new find", "3 new finds" or "No new finds". */
 export function newFindsLabel(newFinds: number): string {
-  if (newFinds === 0) return "No new finds";
-  return `${newFinds} new ${newFinds === 1 ? "find" : "finds"}`;
+  return newFinds === 0
+    ? "No new finds"
+    : countOf(newFinds, "new find", "new finds");
 }
 
 const name = (source: DoujinSource) => doujinProviderDescriptors[source].name;
@@ -236,7 +265,7 @@ export function describeLaneStop(
 ): string {
   const left =
     artistsLeft > 0
-      ? `; ${artistsLeft} ${artistsLeft === 1 ? "artist" : "artists"} left for the next search`
+      ? `; ${countOf(artistsLeft, "artist", "artists")} left for the next search`
       : "";
   return `${name(source)} stopped: ${reason}${left}`;
 }
@@ -249,29 +278,47 @@ export function describeLaneSkip({
   return `${name(source)} was skipped: ${reason}`;
 }
 
+/** "Hitomi.la: 3 artists searched, 2 skipped as recently searched". */
+export function describeArtistsSearched({
+  source,
+  artistsSearched,
+  artistsRecentlySearched,
+}: Pick<
+  BetterEditionSearchProviderSummary,
+  "source" | "artistsSearched" | "artistsRecentlySearched"
+>): string {
+  const skipped = artistsRecentlySearched
+    ? `, ${artistsRecentlySearched} skipped as recently searched`
+    : "";
+  return `${name(source)}: ${countOf(artistsSearched, "artist", "artists")} searched${skipped}`;
+}
+
+/** "nHentai has more than 100 results for Artist A, Artist B; only the first 100 were read". */
+export function describeLimitReached(
+  source: DoujinSource,
+  artists: readonly string[]
+): string {
+  return `${name(source)} has more than ${BETTER_EDITION_RESULT_LIMIT} results for ${artists.join(", ")}; only the first ${BETTER_EDITION_RESULT_LIMIT} were read`;
+}
+
 /** The summary as the Tasks page states it, one statement per entry. */
 export function describeBetterEditionSearch(
   summary: BetterEditionSearchSummary
 ): string[] {
-  const lines = summary.providers.map(
-    ({ source, artistsSearched, artistsRecentlySearched }) =>
-      `${name(source)}: ${artistsSearched} ${artistsSearched === 1 ? "artist" : "artists"} searched${artistsRecentlySearched ? `, ${artistsRecentlySearched} skipped as recently searched` : ""}`
-  );
+  const lines = summary.providers.map(describeArtistsSearched);
   lines.push(...(summary.skipped ?? []).map(describeLaneSkip));
   lines.push(newFindsLabel(summary.newFinds));
   if (summary.missingMetadata > 0)
     lines.push(
-      `${summary.missingMetadata} ${summary.missingMetadata === 1 ? "copy" : "copies"} not searched for lack of title or artist metadata`
+      `${countOf(summary.missingMetadata, "copy", "copies")} not searched for lack of title or artist metadata`
     );
   for (const { source, limitReached } of summary.providers)
     if (limitReached.length)
-      lines.push(
-        `${name(source)} has more than ${BETTER_EDITION_RESULT_LIMIT} results for ${limitReached.join(", ")}; only the first ${BETTER_EDITION_RESULT_LIMIT} were read`
-      );
+      lines.push(describeLimitReached(source, limitReached));
   for (const { source, failed = 0 } of summary.providers)
     if (failed > 0)
       lines.push(
-        `${name(source)}: ${failed} ${failed === 1 ? "query failed and is" : "queries failed and are"} left for the next search`
+        `${name(source)}: ${countOf(failed, "query failed and is", "queries failed and are")} left for the next search`
       );
   for (const { source, stopped } of summary.providers)
     if (stopped) lines.push(describeLaneStop(source, stopped));
