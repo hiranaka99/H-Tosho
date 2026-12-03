@@ -90,9 +90,9 @@ export interface BetterEditionSearchOptions {
   signal?: AbortSignal;
   /**
    * Told how far every lane is: once when the lanes are planned, then whenever
-   * a lane gets through an artist, stores a new find, stops or finishes. Each
-   * report is the whole picture, and the last one stands when the search ends
-   * early.
+   * a lane gets through an artist, stops or finishes. Each report is the whole
+   * picture, with the new finds so far, and the last one stands when the
+   * search ends early.
    */
   onProgress?: (progress: BetterEditionSearchProgress) => void;
 }
