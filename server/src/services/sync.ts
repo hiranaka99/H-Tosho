@@ -31,6 +31,7 @@ import { setSeriesTitleInCbzFiles } from "../lib/cbz.js";
 import { isPathUnreachable } from "../lib/paths.js";
 import { resolveSeriesArchives } from "./seriesFiles.js";
 import { mapLimit } from "../lib/http.js";
+import { matchVolumeCovers } from "../contracts/volumeCovers.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
 import { getCredentialMap } from "./settings.js";
 import { JobCancelled } from "../jobs/queue.js";
@@ -57,16 +58,6 @@ export interface ApplyResult {
   errors: string[];
   /** Non-fatal notes, e.g. fields the server accepted but did not apply. */
   warnings: string[];
-}
-
-/** A provider volume cover paired with the Kavita volume it maps onto. */
-export interface VolumeCoverAssignment {
-  /** Kavita volume id to upload to. */
-  volumeId: number;
-  /** Matched volume number. */
-  number: number;
-  /** Provider CDN URL to download from. */
-  url: string;
 }
 
 /** Map a unified SeriesMetadata onto a Kavita series metadata payload. */
@@ -375,32 +366,6 @@ export async function applyVolumeCovers(
     errors,
     volumeIds: results.filter((id): id is number => typeof id === "number"),
   };
-}
-
-/**
- * Pair provider volume covers with Kavita volumes by volume number. Kavita's
- * `minNumber` is the volume number; entries without a usable number are
- * skipped. Each Kavita volume and each provider cover is used at most once.
- */
-export function matchVolumeCovers(
-  volumes: KavitaVolume[],
-  covers: VolumeCover[]
-): VolumeCoverAssignment[] {
-  const out: VolumeCoverAssignment[] = [];
-  const used = new Set<number>();
-  for (const cover of covers) {
-    const vol = volumes.find(
-      (v) =>
-        !used.has(v.id) &&
-        v.number !== undefined &&
-        Number.isFinite(v.number) &&
-        v.number === cover.number
-    );
-    if (!vol) continue;
-    used.add(vol.id);
-    out.push({ volumeId: vol.id, number: cover.number, url: cover.url });
-  }
-  return out;
 }
 
 export interface ApplySeriesOptions {

@@ -51,6 +51,7 @@ import {
   ConfirmDialog,
 } from "./dialog";
 import { shouldEnableIdentify } from "../lib/identifyGating";
+import { VolumeCoverChanges } from "./VolumeCoverChanges";
 import type { CurrentKavita } from "../lib/identifyCurrent";
 import { queryKeys } from "../lib/queryKeys";
 
@@ -1956,6 +1957,23 @@ export function IdentifyModal({
                             )}
                           </div>
                         </div>
+
+                        {!!preview.data?.volumeCovers?.length && (
+                          <VolumeCoverChanges
+                            seriesId={seriesId}
+                            providerId={selected.providerId}
+                            providerSeriesId={selected.providerSeriesId}
+                            proposed={preview.data.volumeCovers}
+                            skipReason={
+                              coverLocked
+                                ? "covers are protected."
+                                : !coverEnabled
+                                  ? "the cover checkbox is off."
+                                  : null
+                            }
+                            onZoom={(s, a) => setZoomCover({ src: s, alt: a })}
+                          />
+                        )}
 
                         <section
                           aria-label="Field changes"

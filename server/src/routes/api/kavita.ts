@@ -512,6 +512,32 @@ api.get("/kavita/series/:id/cover", async (c) => {
   }
 });
 
+/** One Kavita volume's current cover, for the review dialog's volume-cover comparison. */
+api.get("/kavita/volumes/:id/cover", async (c) => {
+  const client = connectedClient();
+  if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  const volumeId = intParam(c.req.param("id"));
+  if (volumeId === null) return c.json({ error: "Invalid volume id" }, 400);
+  try {
+    const cover = await client.getVolumeCoverForHistory(volumeId);
+    if (!cover) return c.json({ error: "Volume has no cover" }, 404);
+    const buffer = cover.data.buffer;
+    const bytes =
+      buffer instanceof ArrayBuffer
+        ? new Uint8Array(buffer, cover.data.byteOffset, cover.data.byteLength)
+        : Uint8Array.from(cover.data);
+    // Never cached: an apply replaces the cover behind the same URL.
+    return c.body(bytes, 200, {
+      "Content-Type": cover.contentType,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    });
+  } catch (e) {
+    return c.json({ error: errMsg(e) }, 502);
+  }
+});
+
 // ---------------- Series detail / identify / apply ----------------
 
 /** Matched series whose confidence is below the review threshold (local DB only). */
