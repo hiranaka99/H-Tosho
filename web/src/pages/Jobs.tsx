@@ -77,6 +77,7 @@ import {
 } from "../../../server/src/contracts/betterEditionSearch";
 import { readBetterEditionSearchProgress } from "../../../server/src/contracts/betterEditionSearchProgress";
 import { BetterEditionSearchLanes } from "../components/BetterEditionSearchLanes";
+import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useNow, useNowUntil } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
@@ -389,7 +390,7 @@ const JOB_PURPOSE: Record<string, string> = {
     "Move archives into one series folder and update chapter metadata",
   "delete-series": "Delete the series folder and request a Kavita rescan",
   "find-better-editions":
-    "Search Hitomi and nHentai for uncensored editions of the galleries in this series, or in the libraries ticked for the search. Nothing is downloaded",
+    "Search each Doujin Provider for better editions of the galleries in this series, or in the libraries ticked for the search. Nothing is downloaded",
 };
 
 function jobOutcome(job: Job): string {
@@ -2163,6 +2164,16 @@ export function Jobs() {
                         </Button>
                       </div>
                     )}
+                  {/* The summary counts the finds; the tab lists them. */}
+                  {job.type === "find-better-editions" && (
+                    <div className="pt-2">
+                      <Button asChild variant="outline" className="min-h-11">
+                        <Link to={BETTER_EDITIONS_TAB}>
+                          Open Better editions
+                        </Link>
+                      </Button>
+                    </div>
+                  )}
                 </section>
               )}
               {(job.context?.libraryName ||

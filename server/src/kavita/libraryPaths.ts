@@ -199,6 +199,19 @@ export async function resolveSeriesHostDirAsync(opts: {
   return null;
 }
 
+/** Each library with its folders mapped to this machine and resolved once. */
+function resolvedLibraryRoots(
+  libraries: KavitaLibrary[],
+  mappings: LibraryPathMapping[]
+): { library: KavitaLibrary; roots: string[] }[] {
+  return libraries.map((library) => ({
+    library,
+    roots: (library.paths ?? (library.path ? [library.path] : [])).map((root) =>
+      safeRealpath(mapKavitaPathToLocalPath(root, mappings) ?? root)
+    ),
+  }));
+}
+
 /**
  * The path-to-library resolution for many paths: each library folder is mapped
  * to this machine and resolved once, and the returned function names the first
@@ -208,17 +221,40 @@ export function libraryPathMatcher(
   libraries: KavitaLibrary[],
   mappings: LibraryPathMapping[] = []
 ): (localPath: string) => KavitaLibrary | undefined {
-  const resolved = libraries.map((library) => ({
-    library,
-    roots: (library.paths ?? (library.path ? [library.path] : [])).map((root) =>
-      safeRealpath(mapKavitaPathToLocalPath(root, mappings) ?? root)
-    ),
-  }));
+  const resolved = resolvedLibraryRoots(libraries, mappings);
   return (localPath) => {
     const target = safeRealpath(localPath);
     return resolved.find(({ roots }) =>
       roots.some((root) => pathContains(root, target))
     )?.library;
+  };
+}
+
+/**
+ * Like `libraryPathMatcher()`, for the library a path belongs to when library
+ * folders lie inside one another: the returned function names the library
+ * with the innermost folder that contains the path, and the first of them
+ * when two libraries share that folder.
+ */
+export function owningLibraryMatcher(
+  libraries: KavitaLibrary[],
+  mappings: LibraryPathMapping[] = []
+): (localPath: string) => KavitaLibrary | undefined {
+  const resolved = resolvedLibraryRoots(libraries, mappings);
+  return (localPath) => {
+    const target = safeRealpath(localPath);
+    let owner: KavitaLibrary | undefined;
+    // Folders that contain one path contain each other: the longest is innermost.
+    let innermost = -1;
+    for (const { library, roots } of resolved)
+      for (const root of roots) {
+        const depth = root.replace(/[\\/]+$/, "").length;
+        if (depth > innermost && pathContains(root, target)) {
+          owner = library;
+          innermost = depth;
+        }
+      }
+    return owner;
   };
 }
 

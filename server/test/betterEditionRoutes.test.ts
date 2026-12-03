@@ -20,7 +20,7 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
 const {
   listBetterEditionFinds,
-  pruneBetterEditionFinds,
+  pruneBetterEditionSearch,
   runBetterEditionSearch,
   seriesScope,
 } = await import("../src/services/betterEditionSearch.js");
@@ -361,30 +361,52 @@ test("a find leaves the list once none of the Owned Copies it improves on exist 
   assert.equal((await listed()).total, 1);
 });
 
-test("a find stays listed for a downloaded gallery that has no archive to delete", async () => {
-  const copy = archive("harbour.cbz", "Quiet Harbour");
-  // The same work downloaded through H-Tosho earlier; its archive is not in the library.
+/** Record a gallery H-Tosho downloaded earlier: an Owned Copy with no archive in the library. */
+async function downloadedEarlier(galleryId: string, title: string) {
   const { recordGalleryTags } =
     await import("../src/services/recommendations.js");
   recordGalleryTags("nhentai", {
     source: "nhentai",
-    galleryId: "900",
-    title: "Quiet Harbour",
+    galleryId,
+    title,
     artists: ["Sample Artist"],
     language: "english",
     tags: [],
     pages: [],
   });
+}
+
+test("an Owned Copy with no archive is named on a listed find, and does not keep the find listed or counted once its archives are gone", async () => {
+  const copy = archive("harbour.cbz", "Quiet Harbour");
+  await downloadedEarlier("900", "Quiet Harbour");
   answers.hitomi = [gallery("hitomi", "901", "Quiet Harbour [Uncensored]")];
   await search();
   assert.deepEqual(copyKeys((await listed()).items[0]), [
     `library:${copy}`,
     "nhentai:900",
   ]);
+  assert.deepEqual(await waitingCount(), { count: 1 });
 
   fs.rmSync(copy);
 
-  assert.deepEqual(copyKeys((await listed()).items[0]), ["nhentai:900"]);
+  assert.deepEqual(await listed(), { items: [], total: 0 });
+  assert.deepEqual(await waitingCount(), { count: 0 });
+});
+
+test("the daily maintenance deletes a find whose only Owned Copy left has no archive", async () => {
+  // Another archive keeps the series folder in use, so the deletion is one.
+  archive("meadow.cbz", "Meadow Song");
+  const copy = archive("harbour.cbz", "Quiet Harbour");
+  await downloadedEarlier("900", "Quiet Harbour");
+  answers.hitomi = [gallery("hitomi", "901", "Quiet Harbour [Uncensored]")];
+  await search();
+  fs.rmSync(copy);
+
+  pruneBetterEditionSearch();
+
+  // The find does not come back with the archive: its row is gone.
+  archive("harbour.cbz", "Quiet Harbour");
+  assert.deepEqual(await listedIds(), []);
 });
 
 /** Dismiss or restore finds through their routes. */
@@ -505,7 +527,8 @@ test("dismissing and restoring refuse a request that names its finds wrongly, an
       const response = await act(action, body);
       assert.equal(response.status, 400, `${action} ${JSON.stringify(body)}`);
       assert.deepEqual(await readJson(response), {
-        error: "Provide 1–100 finds, each with its provider and gallery ID.",
+        error:
+          "Provide 1–100 finds, each with its Doujin Provider and gallery ID.",
       });
     }
     const unreadable = await api.request(`/doujin/better-editions/${action}`, {
@@ -645,7 +668,7 @@ test("a second search is refused with the Task's plain reason while one is queue
   assert.equal(second.status, 409);
   assert.deepEqual(await readJson(second), {
     error:
-      "A Better Edition Search is already queued or running. Wait for it to finish, or cancel it, before starting another.",
+      "A Better Edition Search is already queued or running. Start another once it has settled, or cancel it first.",
   });
   // Once the first has settled, another may start.
   await api.request(`/jobs/${first.id}/cancel`, { method: "POST" });
@@ -717,7 +740,7 @@ test("the daily maintenance deletes finds that can never be listed again, and no
   fs.rmSync(lantern);
   assert.deepEqual(await listedIds(), ["503"]);
 
-  pruneBetterEditionFinds();
+  pruneBetterEditionSearch();
 
   // Neither comes back when what hid it is undone: their rows are gone.
   archive("lantern.cbz", "The Lantern Keeper");
@@ -741,7 +764,7 @@ test("the daily maintenance keeps a find whose library folder is not there at th
   fs.rmSync(seriesDir, { recursive: true });
   assert.deepEqual(await listedIds(), []);
 
-  pruneBetterEditionFinds();
+  pruneBetterEditionSearch();
 
   fs.mkdirSync(seriesDir);
   fs.renameSync(archive("restored.cbz", "The Lantern Keeper"), lantern);

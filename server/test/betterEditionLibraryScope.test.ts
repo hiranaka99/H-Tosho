@@ -12,6 +12,7 @@ import type { DoujinSource } from "../src/contracts/doujin.js";
 import { parseJobCommand } from "../src/contracts/jobs.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 import { readJson } from "./helpers/json.js";
+import { settledTask } from "./helpers/waiting.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-better-edition-library-scope-")
@@ -127,12 +128,7 @@ async function searchAsTask(command: Record<string, unknown>) {
   });
   assert.equal(response.status, 202, await response.clone().text());
   const { id } = await readJson(response);
-  const deadline = Date.now() + 5000;
-  while (["queued", "running"].includes(jobQueue.get(id)?.status ?? "")) {
-    if (Date.now() > deadline) throw new Error("The Task did not settle");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  return jobQueue.get(id)!;
+  return settledTask(() => jobQueue.get(id));
 }
 
 /** The queries received since the last call, per Doujin Provider. */
@@ -318,6 +314,62 @@ test("a find names only the Owned Copies in the ticked libraries, until a later 
 
   assert.deepEqual(findsWithCopies(), { 501: inOrder([ticked, leftOut]) });
   assert.equal(second.newFinds, 0);
+});
+
+/** Put one library's folder inside another's, as Kavita reports them from now on. */
+function nest(inner: number, outer: number): void {
+  folders[inner] = path.join(folders[outer], "Nested");
+  kavitaFolders[inner] = folders[inner];
+}
+
+test("a copy in an unticked library whose folder lies inside a ticked library's folder is not searched for, and no find is stored for it", async () => {
+  nest(MANGA, DOUJINSHI);
+  archive(DOUJINSHI, "lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  archive(MANGA, "meadow.cbz", {
+    title: "Quiet Meadow",
+    artist: "Other Artist",
+  });
+  answers.hitomi = () => [
+    gallery("hitomi", "503", "Quiet Meadow [Uncensored]", "Other Artist"),
+  ];
+
+  const summary = await search([DOUJINSHI]);
+
+  assert.deepEqual(sent(), {
+    hitomi: [hitomi("sample_artist")],
+    nhentai: [nhentai("Sample Artist")],
+    ehentai: [],
+  });
+  assert.deepEqual(findsWithCopies(), {});
+  assert.equal(summary.newFinds, 0);
+});
+
+test("a copy in a ticked library whose folder lies inside an unticked library's folder is searched for, and the unticked library's own copies are not", async () => {
+  nest(MANGA, DOUJINSHI);
+  archive(DOUJINSHI, "lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Sample Artist",
+  });
+  const meadow = archive(MANGA, "meadow.cbz", {
+    title: "Quiet Meadow",
+    artist: "Other Artist",
+  });
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+    gallery("hitomi", "503", "Quiet Meadow [Uncensored]", "Other Artist"),
+  ];
+
+  await search([MANGA]);
+
+  assert.deepEqual(sent(), {
+    hitomi: [hitomi("other_artist")],
+    nhentai: [nhentai("Other Artist")],
+    ehentai: [],
+  });
+  assert.deepEqual(findsWithCopies(), { 503: [meadow] });
 });
 
 test("a copy outside every library folder is not searched for", async () => {

@@ -29,7 +29,7 @@ import { startRecommendationPreloading } from "./services/recommendations.js";
 import { prefetchMedia } from "./downloader/coverFetch.js";
 import { interruptMetadataHistory } from "./services/metadataHistory.js";
 import { interruptMetadataRestore } from "./services/metadataRestore.js";
-import { pruneBetterEditionFinds } from "./services/betterEditionSearch.js";
+import { pruneBetterEditionSearch } from "./services/betterEditionSearch.js";
 import { closeDownloadEventStreams } from "./routes/api/downloads.js";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -84,23 +84,21 @@ const refreshMatchedIfDue = () => {
     jobQueue.enqueue("refresh-matched", {});
 };
 
-const pruneFinds = () => {
+const pruneStoredSearch = () => {
   try {
-    pruneBetterEditionFinds();
+    pruneBetterEditionSearch();
   } catch (error) {
-    console.warn("[h-tosho] better edition finds sweep failed:", error);
+    console.warn("[h-tosho] Better Edition Search sweep failed:", error);
   }
 };
 
 function main(): void {
   initDb();
   // initDb applied the retention windows once; keep applying them daily.
-  const stopDatabaseMaintenance = startDatabaseMaintenance();
-  // Better Edition finds that can never be listed again go on the same
-  // cadence: now, and daily while the server stays up.
-  pruneFinds();
-  const findsTimer = setInterval(pruneFinds, 86_400_000);
-  findsTimer.unref();
+  // What a Better Edition Search stored is pruned by its own module on the
+  // same cadence: now, and with the daily maintenance.
+  const stopDatabaseMaintenance = startDatabaseMaintenance(pruneStoredSearch);
+  pruneStoredSearch();
   interruptMetadataHistory();
   // Replay "new since last check" finds that older builds never persisted to the
   // "recently added" feed (no-op on databases already up to date).
@@ -217,7 +215,6 @@ function main(): void {
     clearInterval(matchableTimer);
     stopRecommendationPreloading();
     stopDatabaseMaintenance();
-    clearInterval(findsTimer);
     let exited = false;
     const exit = (): void => {
       if (exited) return;

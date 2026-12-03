@@ -434,7 +434,7 @@ class JobQueue {
       this.hasActiveType(command.type)
     )
       throw new JobConflict(
-        "A Better Edition Search is already queued or running. Wait for it to finish, or cancel it, before starting another."
+        "A Better Edition Search is already queued or running. Start another once it has settled, or cancel it first."
       );
     const db = getDb();
     const context = this.contextForPayload(payload);

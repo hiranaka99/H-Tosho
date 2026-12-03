@@ -152,7 +152,7 @@ test("a second search over libraries is refused with a plain reason while one is
     assert.equal(second.status, 409, JSON.stringify(body));
     assert.deepEqual(await readJson(second), {
       error:
-        "A Better Edition Search is already queued or running. Wait for it to finish, or cancel it, before starting another.",
+        "A Better Edition Search is already queued or running. Start another once it has settled, or cancel it first.",
     });
   }
   assert.equal((await readJson(await api.request("/jobs"))).length, 1);

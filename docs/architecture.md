@@ -512,7 +512,7 @@ behaviour is documented in the [README](../README.md) and the
   `runBetterEditionSearch({ scope, searchEverythingAgain, log, checkCancelled, signal, onProgress })`,
   `seriesScope()`, `libraryScope()`, `listBetterEditionFinds()`,
   `listBetterEditionFindsPage({ offset, limit })` and
-  `pruneBetterEditionFinds()`. It keeps no state in memory between calls.
+  `pruneBetterEditionSearch()`. It keeps no state in memory between calls.
   - Task: `find-better-editions` names one series (`{ seriesId }`) or 1 to 200
     Kavita libraries (`{ libraryIds }`, `BETTER_EDITION_LIBRARY_LIMIT`), never
     both, shown as **Find better editions**, with an optional
@@ -530,13 +530,17 @@ behaviour is documented in the [README](../README.md) and the
     folders to `rememberDuplicateLibraryRoots()` so the scan covers them.
     - `seriesScope(seriesId)`: the series' archives, from
       `resolveSeriesArchives()`. It ignores the memory.
-    - `libraryScope(libraryIds)`: every archive inside a folder of one of the
+    - `libraryScope(libraryIds)`: every archive that belongs to one of the
       named libraries. It honours the memory. The folders are the ones Kavita
-      reports when the search starts, translated by the library path mappings;
-      `libraryPathMatcher()` in `kavita/libraryPaths.ts` is the path-to-library
-      resolution of `libraryContainingPath()` with each folder resolved once.
-      Only the named libraries are given to it, so an archive is in scope when
-      a folder of a named library contains it. An archive outside every
+      reports when the search starts, translated by the library path mappings.
+      `owningLibraryMatcher()` in `kavita/libraryPaths.ts` resolves each
+      folder once and names the library an archive belongs to: the one with
+      the innermost folder that contains it (`libraryPathMatcher()`, behind
+      `libraryContainingPath()`, names the first library that contains a path
+      and is what download discovery uses). Every library Kavita has is given
+      to it, and an archive is in scope when the library it belongs to is
+      named, so an unticked library whose folder lies inside a ticked
+      library's folder stays out of the search. An archive outside every
       library folder (the download directory, for one) is in no library and is
       never in scope. A named library that Kavita no longer has is left out
       and the Task log says so; when none is left the search fails with a
@@ -558,13 +562,23 @@ behaviour is documented in the [README](../README.md) and the
     `defaultLanguage`. Each query is one call to the adapter's `searchPage`
     for the first 100 results (`BETTER_EDITION_RESULT_LIMIT`), so the
     adapter's banned tags and gallery-type exclusions apply. A `total` above
-    100 names the artist in the summary.
-  - Lanes: Hitomi, nHentai and E-Hentai each have a lane. The lanes run side
-    by side and each sends its queries one after another, at the pace its
+    100 names the artist in the summary. The search sets the paged search's
+    `requireMetadata` option (`DoujinSearchPageOptions` in
+    `downloader/types.ts`): the adapter then fails the search when it could
+    not ask the Doujin Provider for a result's metadata, where it otherwise
+    returns the result without its artists and tags (E-Hentai, nHentai) or
+    leaves it out (Hitomi). A result read that way could never be a find, so
+    its query has not covered its copies. No other caller sets the option;
+    E-Hentai keeps the walks of searches that set it apart from the others
+    in its paged-search cache.
+  - Lanes: every Doujin Provider (`DOUJIN_SOURCES`) has a lane. The lanes
+    run side by side and each sends its queries one after another, at the pace its
     adapter keeps. Cancellation is checked before every query and the Task's
     abort signal goes to `searchPage`.
   - E-Hentai: its lane is started only while an E-Hentai account is saved
-    (`isAccountConfigured()`, read once when the search starts), and searches
+    (`isAccountConfigured()`, read once when the search starts; which Doujin
+    Providers need the account is `watchNeedsAccount()` in
+    `contracts/watchRules.ts`, the rule watches go by), and searches
     the site that account selects, E-Hentai or ExHentai. Without an account
     its plan is skipped with that reason (`skipReason()`), so no query is
     sent, its progress reads as `skipped`, and the summary lists it under
@@ -585,13 +599,19 @@ behaviour is documented in the [README](../README.md) and the
     stored for it, and the lane goes on to its next query. After three failed
     queries in a row (`BETTER_EDITION_FAILURES_TO_STOP`; a completed query
     starts the count again) the lane stops, and the other lanes finish.
+    A query whose results could not all be read with their metadata throws
+    too (`requireMetadata`, above), so it is a failed query like any other.
     A refusal that lasts stops the lane on that query, without waiting for
     three: E-Hentai reporting an exhausted quota, a temporary ban, too many
     requests or a refused account (`EHENTAI_REFUSALS`, by the kind of the
-    adapter's `EhentaiUpstreamError`). An E-Hentai outage or unreadable page
-    is an ordinary failed query.
+    adapter's `EhentaiUpstreamError`), on the list request or on the metadata
+    request. An E-Hentai outage or unreadable page is an ordinary failed
+    query.
     `stopReasonAfter()` is the one place that decides whether a failed query
-    stops its lane and gives the plain reason. A stopped lane reports
+    stops its lane and gives the plain reason. Every reason a lane stops or
+    is skipped for is worded in `contracts/betterEditionSearch.ts`
+    (`LANE_STOP_REASONS`, `LANE_SKIP_REASONS`), beside the sentences of the
+    summary; the Task's result and progress keep the words themselves. A stopped lane reports
     `stopped: { reason, artistsLeft }`, where `artistsLeft` counts its artists
     with no completed query. The next search sends those queries again. A
     query that fails because the Task was cancelled is not a failed query: the
@@ -639,11 +659,10 @@ behaviour is documented in the [README](../README.md) and the
     once, when the search starts. `searchEverythingAgain` ignores it, and so
     does a scope with `honoursMemory: false` (a series search); both still
     record what they cover. E-Hentai and ExHentai are one provider to the
-    memory. The daily database maintenance (`pruneOldData()` in
-    `db/index.ts`) deletes the rows of copies that no longer exist: archives
-    with no `duplicate-file:<path>` row left in `key_value_store`, which the
-    duplicate-library scan drops once an archive is gone from every folder it
-    could list.
+    memory. `pruneBetterEditionSearch()` deletes the rows of copies that no
+    longer exist: archives the duplicate-library scan no longer holds
+    (`scannedArchivePaths()` in `services/galleryDuplicates.ts`; the scan
+    drops an archive once it is gone from every folder it could list).
   - Finds: every result goes through `findBetterEditions()` with the metadata
     the search returned. A result is a find when it is a Better Edition and at
     least one Owned Copy it improves on is an archive in scope. Finds live in
@@ -676,11 +695,14 @@ behaviour is documented in the [README](../README.md) and the
     current Kavita server address in one of two views: `waiting` (the
     default), newest first, or `dismissed`, latest dismissal first. In either
     view it leaves a find out once its gallery is owned (`owned_galleries`) or
-    has a completed download, and once none of the Owned Copies it improves on
-    exist any more. An Owned Copy with an archive exists while that file is on
-    disk; one without an archive is a gallery H-Tosho downloaded and keeps on
-    record, so it always exists. A listed find names only the Owned Copies
-    that still exist.
+    has a completed download, and once none of the archives it improves on
+    exist any more. Only an Owned Copy with an archive decides that: it exists
+    while that file is on disk. One without an archive is a gallery H-Tosho
+    downloaded and keeps on record; no search was asked about it and it cannot
+    be deleted from a library, so it is named on a find that is listed and
+    never keeps a find listed, counted or stored on its own
+    (`listedCopies()`). A listed find names the archives that still exist and
+    those gallery records.
     `listBetterEditionFindsPage()` is one page of a view with the view's total.
   - Dismissal: a find is dismissed while `dismissed_at` on its own row holds a
     time, and waiting while it is NULL. `dismissBetterEditionFinds()` and
@@ -692,14 +714,20 @@ behaviour is documented in the [README](../README.md) and the
     `found_at` and `dismissed_at`, so a dismissed find stays dismissed however
     often it is found again, and it is not counted as a new find. Nothing else
     records a dismissal: once maintenance deletes a dismissed find's row (its
-    gallery was downloaded, or its Owned Copies were all deleted), a later
-    search that finds the gallery again stores it as a new, waiting find.
-  - Maintenance: `pruneBetterEditionFinds()` deletes the finds that can never
-    be listed again, on any Kavita server address: those whose gallery is
-    owned or downloaded, and those whose Owned Copies were all deleted. An
+    gallery was downloaded, or the archives it improves on were all deleted),
+    a later search that finds the gallery again stores it as a new, waiting
+    find.
+  - Maintenance: `pruneBetterEditionSearch()` is the module's share of the
+    daily database maintenance, for the memory (above) and the finds. It
+    deletes the finds that can never be listed again, on any Kavita server
+    address: those whose gallery is owned or downloaded, and those with no
+    archive left to improve on, each one deleted (an Owned Copy without an
+    archive does not keep the row). An
     archive counts as deleted only when it is missing and the nearest folder
     that remains is readable and not empty, so the finds of a library on an
-    unmounted share are kept. `index.ts` runs it at start and once a day.
+    unmounted share are kept. `index.ts` runs it at start and hands it to
+    `startDatabaseMaintenance()` (`db/index.ts`), whose one daily timer runs
+    it after the retention sweep; `db/index.ts` knows neither table.
   - Routes (`routes/api/betterEditions.ts`, with the shared types and guards
     in `contracts/betterEditionSearch.ts`):
     - `GET /doujin/better-editions?view&offset&limit` (`view` is `waiting`,
@@ -728,7 +756,14 @@ behaviour is documented in the [README](../README.md) and the
       search, else the latest one, else `null`: the whole Task, as
       `GET /watched-searches/check-status` does for Following. Its
       `progressDetail` is the search's last progress report
-      (`readBetterEditionSearchProgress()`), also after it settled.
+      (`readBetterEditionSearchProgress()`), also after it settled. Known
+      limit: this status is not scoped to the Kavita server address, unlike
+      the finds, the count and the ticked libraries. A Task does not record
+      the server it searched, so after the saved Kavita server changes, the
+      tab shows the outcome and the count of new finds of the last search on
+      the previous server until a search runs on the new one. Scoping it
+      needs the server address on the Task's command (stamped by both routes
+      that start one) and a queue lookup of the latest Task for an address.
     - `GET` and `PUT /doujin/better-editions/libraries` read and replace the
       ticked libraries, `{ libraryIds }`: the libraries the Better editions
       tab searches. `services/betterEditionLibraries.ts` keeps them in
@@ -865,7 +900,10 @@ behaviour is documented in the [README](../README.md) and the
   `progressDetail`, so a reload shows the same; the tab polls the status every
   2.5 seconds while the Task is active. Progress and outcome are a status
   region (`role="status"`); while the search runs only the line that changed
-  is read out. The Task's details on the Tasks page show the same lines.
+  is read out. The Task's details on the Tasks page show the same lines, and
+  the summary of a completed or cancelled search there links to the tab
+  (`BETTER_EDITIONS_TAB` in `lib/betterEditions.ts`, the one place the web
+  spells the tab's address).
   `downloader/BetterEditionSearchControls.tsx` is the top of the tab: the
   library picker (Kavita's libraries from `api.recommendationLibraries`, the
   ticked ones from `queryKeys.betterEditionLibraries()`, saved on every
@@ -891,9 +929,12 @@ behaviour is documented in the [README](../README.md) and the
   prefix, so both views and the count of waiting finds refresh. A dismissal
   shows a notice with **Undo**, and focus moves from the card that left to the
   next find, or to the filter when none is left.
-  The tab has no polling of its own: the Settle tracker refreshes it. On
-  Libraries, a series' ⋮ menu starts the search for that series
-  (`api.startBetterEditionSearch`) and its toast links to the tab.
+  The finds lists have no polling of their own: the Settle tracker refreshes
+  them. Only the search status polls, and only while its Task is active. On
+  Libraries, a series' ⋮ menu starts the search for that series and its toast
+  links to the tab. Both places start a search through
+  `useStartBetterEditionSearch()` (`lib/betterEditions.ts`), which refreshes
+  the Task list and the tab's status and shows a refusal.
 - Doujin Provider names, colours and sort menus come from the descriptors
   (`SOURCE_LABELS`, `SOURCE_COLORS`, `sortsFor` in `downloader/state.ts`, and
   `sourceDisplayName`). Do not add per-Doujin-Provider label or sort tables in

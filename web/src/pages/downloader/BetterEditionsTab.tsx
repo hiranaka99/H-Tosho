@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { EyeOff, Sparkles } from "lucide-react";
 import type { BetterEditionFindView } from "../../../../server/src/contracts/betterEditionSearch";
 import { api, type DoujinSearchResult } from "../../lib/api";
+import { isActive } from "../../lib/jobStatus";
 import { queryKeys } from "../../lib/queryKeys";
 import { EmptyState, Pager, SegmentedControl } from "../../components/ui";
 import {
@@ -23,6 +24,8 @@ import type { DownloadSetup } from "./state";
 import { useFindDismissal } from "./useFindDismissal";
 
 const PAGE_SIZE = 12;
+/** How often the tab reads its search's status while the Task is queued or running. */
+const SEARCH_STATUS_POLL_MS = 2500;
 /** Every find is a Better Edition by construction: the search stored nothing else. */
 const BETTER_EDITION: GalleryOwnership = { type: "better-edition" };
 
@@ -83,8 +86,8 @@ export function BetterEditionsTab({
     queryFn: api.betterEditionSearchStatus,
     // Follows the Task while it runs; the Settle tracker refreshes it after.
     refetchInterval: (query) =>
-      ["queued", "running"].includes(query.state.data?.status ?? "")
-        ? 2500
+      query.state.data && isActive(query.state.data)
+        ? SEARCH_STATUS_POLL_MS
         : false,
   });
   const total = finds.data?.total ?? 0;
@@ -113,7 +116,7 @@ export function BetterEditionsTab({
     [finds.data]
   );
   const task = search.data ?? null;
-  const searching = task?.status === "queued" || task?.status === "running";
+  const searching = task !== null && isActive(task);
   const { ticked } = useBetterEditionLibraries();
 
   const { changing, setDismissed, rootRef } = useFindDismissal(cards);
@@ -198,7 +201,7 @@ export function BetterEditionsTab({
         <EmptyState
           icon={<Sparkles className="h-8 w-8" />}
           title="Nothing listed yet"
-          description="What the search finds is listed here when it finishes."
+          description="What the search finds is listed here once it settles."
         />
       ) : !task && ticked?.length === 0 ? (
         <EmptyState
@@ -228,7 +231,7 @@ export function BetterEditionsTab({
           description={
             task.status === "completed"
               ? "The last search left nothing to review."
-              : `The last search ${task.status === "cancelled" ? "was cancelled" : "failed"} before it finished.`
+              : `The last search ${task.status === "cancelled" ? "was cancelled" : "failed"} before it had searched everything.`
           }
         />
       )}

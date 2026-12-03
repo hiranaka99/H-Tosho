@@ -528,17 +528,24 @@ function hydrateFromGdata(
   };
 }
 
-/** Bounded gdata batches (namespace=1 = namespaced tags). Missing or failed
- *  entries fall back to list-page metadata without dropping galleries. */
+/**
+ * Bounded gdata batches (namespace=1 = namespaced tags). Missing or failed
+ * entries fall back to list-page metadata without dropping galleries, unless
+ * the metadata is required: then a batch the metadata host refused, did not
+ * answer or answered unreadably fails the read. An entry the host answered
+ * with its own error is an answer either way.
+ */
 async function fetchGdataBatch(
   items: Array<{ gid: string; token: string }>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  required = false
 ): Promise<EhentaiGdataEntry[] | null> {
   if (!items.length) return null;
   const entries: EhentaiGdataEntry[] = [];
   for (let start = 0; start < items.length; start += 25) {
+    let response: EhentaiTextResponse;
     try {
-      const response = await ehentaiApiPost(
+      response = await ehentaiApiPost(
         {
           method: "gdata",
           gidlist: items
@@ -548,16 +555,27 @@ async function fetchGdataBatch(
         },
         { signal }
       );
-      if (response.status === 200)
-        entries.push(...(parseEhentaiGdata(response.body) ?? []));
     } catch (error) {
       if (
+        !required &&
         error instanceof EhentaiUpstreamError &&
         ["timeout", "unavailable", "rate-limited"].includes(error.kind)
       )
         continue;
       throw error;
     }
+    const batch =
+      response.status === 200 ? parseEhentaiGdata(response.body) : null;
+    if (batch) entries.push(...batch);
+    else if (required)
+      throw (
+        temporaryBan(response.body) ??
+        new EhentaiUpstreamError(
+          "The E-Hentai gallery metadata host returned an unexpected response.",
+          "unavailable",
+          response.status
+        )
+      );
   }
   return entries;
 }
@@ -593,13 +611,15 @@ async function buildSearchResults(
   site: EhentaiSite,
   limit: number,
   language: string | null,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  requireMetadata = false
 ): Promise<DoujinSearchResult[]> {
   const chunk = page.galleries.slice(0, limit);
   if (!chunk.length) return [];
   const hydration = await fetchGdataBatch(
     chunk.map((g) => ({ gid: g.gid, token: g.token })),
-    signal
+    signal,
+    requireMetadata
   );
   const results: DoujinSearchResult[] = chunk.map((g) => {
     const hydrated = hydrateFromGdata(hydration, g.gid, g.token, language);
@@ -897,6 +917,12 @@ interface PagedWalk {
   /** The account (site and session) and compiled search the walk reads. */
   account: ResolvedSession;
   compiled: CompiledSearch;
+  /**
+   * Whether a read fails when a row's metadata could not be asked for. Such a
+   * walk holds no row without it, so it is kept apart from the walks that
+   * keep those rows.
+   */
+  requireMetadata: boolean;
   rows: DoujinSearchResult[];
   /** Gallery ids already read, so a list that shifts between site pages
    *  never repeats a row. */
@@ -925,7 +951,8 @@ let pagedWalksSiteRevision: string | null = null;
  *  An account or site change drops every cached walk. */
 function pagedWalk(
   account: ResolvedSession,
-  compiled: CompiledSearch
+  compiled: CompiledSearch,
+  requireMetadata: boolean
 ): PagedWalk {
   const { site, revision } = account;
   const siteRevision = JSON.stringify([site, revision]);
@@ -934,12 +961,18 @@ function pagedWalk(
     pagedWalksSiteRevision = siteRevision;
   }
   // The fingerprint covers the query text (bans included), language and sort.
-  const key = JSON.stringify([site, revision, compiled.fingerprint]);
+  const key = JSON.stringify([
+    site,
+    revision,
+    compiled.fingerprint,
+    requireMetadata,
+  ]);
   const cached = pagedWalks.get(key);
   if (cached) return cached;
   const walk: PagedWalk = {
     account,
     compiled,
+    requireMetadata,
     rows: [],
     seen: new Set(),
     nextUrl: buildListUrl(site, compiled).toString(),
@@ -1021,7 +1054,8 @@ async function readNextListPage(
     account.site,
     fresh.length,
     compiled.language,
-    signal
+    signal,
+    walk.requireMetadata
   );
   for (const g of fresh) walk.seen.add(g.gid);
   walk.rows.push(...rows);
@@ -1417,7 +1451,11 @@ export const ehentaiProvider: DoujinProvider = {
     const signal = opts?.signal;
     const direct = await directGalleryLookup(query, account.site, signal);
     if (direct) return { items: offset ? [] : direct, total: direct.length };
-    const walk = pagedWalk(account, compileSearch(query, sort, undefined));
+    const walk = pagedWalk(
+      account,
+      compileSearch(query, sort, undefined),
+      opts?.requireMetadata === true
+    );
     const end = offset + limit;
     while (walk.rows.length < end && walk.nextUrl !== null) {
       signal?.throwIfAborted();

@@ -907,3 +907,23 @@ test("the query for an artist's uncensored-marked galleries finds those marked b
     ]
   );
 });
+
+test("a paged search that requires metadata fails when a result's details cannot be loaded, and one that does not returns the rest", async () => {
+  const query = hitomiDescriptor.uncensoredArtistQuery(
+    "Lantern Keeper",
+    "Korean"
+  );
+  failingGalleries.add(502);
+
+  await assert.rejects(
+    hitomiProvider.searchPage!(query, 0, 100, undefined, {
+      requireMetadata: true,
+    })
+  );
+
+  const page = await hitomiProvider.searchPage!(query, 0, 100);
+  assert.deepEqual(
+    page.items.map((item) => item.galleryId),
+    ["501", "503"]
+  );
+});

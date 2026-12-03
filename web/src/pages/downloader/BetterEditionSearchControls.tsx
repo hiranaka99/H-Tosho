@@ -6,6 +6,7 @@ import {
   BETTER_EDITION_MEMORY_DAYS,
 } from "../../../../server/src/contracts/betterEditionSearch";
 import { api, ApiError } from "../../lib/api";
+import { useStartBetterEditionSearch } from "../../lib/betterEditions";
 import { queryKeys } from "../../lib/queryKeys";
 import { toast } from "../../lib/toast";
 import { useEhentaiAccount } from "../../lib/useEhentaiAccount";
@@ -82,28 +83,13 @@ export function BetterEditionSearchControls({
       }),
   });
 
-  const start = useMutation({
-    mutationFn: (searchEverythingAgain: boolean) =>
-      api.startBetterEditionSearch({
-        libraryIds: tickedHere,
-        ...(searchEverythingAgain ? { searchEverythingAgain } : {}),
-      }),
-    // Waited for, so the buttons stay disabled until the tab shows the search.
-    onSuccess: () =>
-      Promise.all([
-        qc.invalidateQueries({ queryKey: queryKeys.jobs() }),
-        qc.invalidateQueries({ queryKey: queryKeys.betterEditions() }),
-      ]),
-    onError: (e) => {
-      // A refusal means a search is active after all: show it.
-      void qc.invalidateQueries({ queryKey: queryKeys.betterEditions() });
-      toast({
-        tone: "danger",
-        title: "Could not start the Better Edition Search",
-        description: e instanceof Error ? e.message : String(e),
-      });
-    },
-  });
+  // Pending until the tab shows the search, so the buttons stay disabled.
+  const start = useStartBetterEditionSearch();
+  const search = (searchEverythingAgain: boolean) =>
+    start.mutate({
+      libraryIds: tickedHere,
+      ...(searchEverythingAgain ? { searchEverythingAgain } : {}),
+    });
 
   const unreachable = libraries.isError;
   const loading = libraries.isPending || (saved.isPending && !saved.isError);
@@ -191,7 +177,7 @@ export function BetterEditionSearchControls({
           className="max-lg:min-h-11 pointer-coarse:min-h-11"
           aria-describedby={describedBy}
           disabled={disabledReason !== null}
-          onClick={() => start.mutate(false)}
+          onClick={() => search(false)}
         >
           <Search className="h-4 w-4" aria-hidden="true" /> Find better editions
         </Button>
@@ -201,7 +187,7 @@ export function BetterEditionSearchControls({
           className="max-lg:min-h-11 pointer-coarse:min-h-11"
           aria-describedby={describedBy}
           disabled={disabledReason !== null}
-          onClick={() => start.mutate(true)}
+          onClick={() => search(true)}
         >
           Search everything again
         </Button>

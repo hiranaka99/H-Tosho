@@ -8,7 +8,7 @@ import { ProgressBar } from "./ui";
 
 /**
  * A Better Edition Search's progress, one line per Doujin Provider: artists
- * done out of artists to search, in words and as a bar. A provider that is
+ * done out of artists to search, in words and as a bar. One that is
  * skipped says so and has no bar, so it never reads as zero progress. The
  * Better editions tab and the Task's details show the same lines.
  */
@@ -18,13 +18,13 @@ export function BetterEditionSearchLanes({
   className,
 }: {
   progress: BetterEditionSearchProgress;
-  /** The search is still running, so a provider with artists left is at work. */
+  /** The search is still running, so a Doujin Provider with artists left is at work. */
   active: boolean;
   className?: string;
 }) {
   return (
     <ul
-      aria-label="Progress per provider"
+      aria-label="Progress per Doujin Provider"
       className={cn("flex min-w-0 flex-col gap-2", className)}
     >
       {progress.lanes.map((lane) => {

@@ -5,6 +5,7 @@
  * and a settled search's count of new finds. Pure module.
  */
 
+import { countOf } from "./betterEditionSearch.js";
 import { isDoujinSource, type DoujinSource } from "./doujin.js";
 import {
   arrayOf,
@@ -41,7 +42,7 @@ export interface BetterEditionLaneProgress {
   artistsDone: number;
   /** Artists the lane set out to search in this search. Zero for a skipped lane. */
   artistsTotal: number;
-  /** Why the lane stopped or was skipped, in plain words that complete "Stopped: …" or "Skipped: …". */
+  /** Why the lane stopped or was skipped: one of `LANE_STOP_REASONS` or `LANE_SKIP_REASONS`. */
   reason?: string;
 }
 
@@ -94,7 +95,7 @@ export function totalBetterEditionProgress(
 export function describeLaneProgress(lane: BetterEditionLaneProgress): string {
   if (lane.state === "skipped")
     return lane.reason ? `Skipped: ${lane.reason}` : "Skipped";
-  const reached = `${lane.artistsDone} of ${lane.artistsTotal} ${lane.artistsTotal === 1 ? "artist" : "artists"}`;
+  const reached = `${lane.artistsDone} of ${countOf(lane.artistsTotal, "artist", "artists")}`;
   if (lane.state === "stopped")
     return `Stopped at ${reached}${lane.reason ? `: ${lane.reason}` : ""}`;
   return lane.state === "done" ? `${reached}, done` : reached;
