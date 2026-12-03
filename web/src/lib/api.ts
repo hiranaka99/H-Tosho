@@ -190,6 +190,11 @@ export interface Job {
   status: JobStatus;
   progressCurrent: number;
   progressTotal: number;
+  /**
+   * Progress in more detail than the pair above, in a shape the Task's type
+   * defines; kept as last reported, whichever way the Task settles.
+   */
+  progressDetail?: unknown;
   /** Arbitrary JSON summary stored by the job executor (often an object). */
   result: unknown;
   errorMessage: string | null;
