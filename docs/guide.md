@@ -444,6 +444,11 @@ what it has found. What to expect:
   stopped. A copy you added or whose title, artist or language you edited is
   searched again. Choose **Search everything again** to ignore this and send
   every query. A search for one series always searches everything.
+- While a search runs, the tab shows how many artists each source has
+  searched out of how many it has to search. A source with nothing to search
+  says it was skipped and why. When the search ends, the tab says how it ended
+  and how many new finds it made. Both link to the Task, which shows the same
+  progress.
 - Only one Better Edition Search runs at a time. While one is queued or
   running, or while Kavita cannot be reached, the buttons are disabled and
   say why. Better editions already found stay listed and can still be
