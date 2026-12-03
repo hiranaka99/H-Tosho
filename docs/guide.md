@@ -466,6 +466,11 @@ from the list, and it stays dismissed when a later search finds it again;
 choose **Dismissed** to see those finds and **Restore** one. Nothing is
 downloaded, replaced or deleted automatically.
 
+While finds are waiting, Home shows how many (for example
+**3 better editions waiting**). Choose it to open the **Better editions** tab.
+Dismissed and downloaded finds are not counted, and nothing is shown while none
+are waiting.
+
 ### Enable Discord notifications
 
 Open **Settings → Notifications**, enable Discord, paste your channel's webhook

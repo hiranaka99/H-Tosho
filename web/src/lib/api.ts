@@ -1056,6 +1056,9 @@ export const api = {
       isBetterEditionFindPage,
       `/doujin/better-editions?offset=${page.offset}&limit=${page.limit}&view=${page.view}`
     ),
+  /** How many Better Edition finds are waiting to be reviewed: the total of the waiting list. */
+  betterEditionWaitingCount: () =>
+    request(objectOf({ count: isNumber }), "/doujin/better-editions/count"),
   /** Dismiss finds: they leave the waiting list and are listed as dismissed. */
   dismissBetterEditionFinds: (items: BetterEditionFindRef[]) =>
     request(isOk, "/doujin/better-editions/dismiss", {
