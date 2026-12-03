@@ -15,10 +15,6 @@ import {
   type JobExecutionState,
   type JobType,
 } from "../contracts/jobs.js";
-import type {
-  BetterEditionSearchProviderSummary,
-  BetterEditionSearchSkip,
-} from "../contracts/betterEditionSearch.js";
 import { totalBetterEditionProgress } from "../contracts/betterEditionSearchProgress.js";
 import { upsertMatch } from "../services/matchRecords.js";
 import {
@@ -116,8 +112,8 @@ export interface JobResult {
     | string[]
     | boolean
     | undefined
-    | BetterEditionSearchProviderSummary[]
-    | BetterEditionSearchSkip[];
+    // A Task's own per-item entries, read back through that Task's guard.
+    | readonly object[];
   pushed?: string[];
   coverUpdated?: boolean;
   volumeCoversUpdated?: number;
