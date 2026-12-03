@@ -968,7 +968,7 @@ test("a second search is refused with a plain reason while one is queued or runn
   assert.equal(refused.status, 409);
   assert.deepEqual(await refused.json(), {
     error:
-      "A Better Edition Search is already queued or running. Wait for it to finish, or cancel it, before starting another.",
+      "A Better Edition Search is already queued or running. Start another once it has settled, or cancel it first.",
   });
   provider.resolve([]);
   assert.equal((await settled(first)).status, "completed");

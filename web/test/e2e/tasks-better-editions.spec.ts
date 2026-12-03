@@ -190,7 +190,7 @@ test("a running Better Edition Search shows its progress per Doujin Provider on 
   await page.goto("/jobs?job=412");
 
   const lanes = taskPanel(page)
-    .getByRole("list", { name: "Progress per provider" })
+    .getByRole("list", { name: "Progress per Doujin Provider" })
     .getByRole("listitem");
   await expect(lanes).toHaveCount(2);
   await expect(lanes.nth(0)).toContainText("Hitomi.la");

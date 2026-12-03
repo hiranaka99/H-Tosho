@@ -198,7 +198,7 @@ export function BetterEditionsTab({
         <EmptyState
           icon={<Sparkles className="h-8 w-8" />}
           title="Nothing listed yet"
-          description="What the search finds is listed here when it finishes."
+          description="What the search finds is listed here once it settles."
         />
       ) : !task && ticked?.length === 0 ? (
         <EmptyState
@@ -228,7 +228,7 @@ export function BetterEditionsTab({
           description={
             task.status === "completed"
               ? "The last search left nothing to review."
-              : `The last search ${task.status === "cancelled" ? "was cancelled" : "failed"} before it finished.`
+              : `The last search ${task.status === "cancelled" ? "was cancelled" : "failed"} before it had searched everything.`
           }
         />
       )}

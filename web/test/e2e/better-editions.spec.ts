@@ -142,7 +142,7 @@ test("a series' menu starts a Better Edition Search, and its find is listed with
   await findBetterEditions(page, fixture);
   await expect(
     page.getByText(
-      "A Better Edition Search is already queued or running. Wait for it to finish, or cancel it, before starting another.",
+      "A Better Edition Search is already queued or running. Start another once it has settled, or cancel it first.",
       { exact: true }
     )
   ).toBeVisible();

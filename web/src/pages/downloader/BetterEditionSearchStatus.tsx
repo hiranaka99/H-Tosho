@@ -90,7 +90,7 @@ export function BetterEditionSearchStatus({ task }: { task: Job }) {
       </div>
       {active && (
         <p className="min-w-0 text-xs">
-          This list refreshes when the search finishes.
+          This list refreshes when the search settles.
         </p>
       )}
       <Link className={linkClass} to={`/jobs?job=${task.id}`}>

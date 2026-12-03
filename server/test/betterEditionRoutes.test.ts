@@ -527,7 +527,8 @@ test("dismissing and restoring refuse a request that names its finds wrongly, an
       const response = await act(action, body);
       assert.equal(response.status, 400, `${action} ${JSON.stringify(body)}`);
       assert.deepEqual(await readJson(response), {
-        error: "Provide 1–100 finds, each with its provider and gallery ID.",
+        error:
+          "Provide 1–100 finds, each with its Doujin Provider and gallery ID.",
       });
     }
     const unreadable = await api.request(`/doujin/better-editions/${action}`, {
@@ -667,7 +668,7 @@ test("a second search is refused with the Task's plain reason while one is queue
   assert.equal(second.status, 409);
   assert.deepEqual(await readJson(second), {
     error:
-      "A Better Edition Search is already queued or running. Wait for it to finish, or cancel it, before starting another.",
+      "A Better Edition Search is already queued or running. Start another once it has settled, or cancel it first.",
   });
   // Once the first has settled, another may start.
   await api.request(`/jobs/${first.id}/cancel`, { method: "POST" });

@@ -77,7 +77,8 @@ async function namedFinds(c: Context): Promise<BetterEditionFindRef[] | null> {
 const badFinds = (c: Context) =>
   c.json(
     {
-      error: "Provide 1–100 finds, each with its provider and gallery ID.",
+      error:
+        "Provide 1–100 finds, each with its Doujin Provider and gallery ID.",
     },
     400
   );
