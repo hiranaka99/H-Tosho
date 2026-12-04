@@ -495,7 +495,15 @@ behaviour is documented in the [README](../README.md) and the
 - `downloader/engine.ts` owns queue transitions and durable retry deadlines.
   Request retries and image transfer live in `requests.ts` and `transfer.ts`.
   The coarse `status` remains compatible with older clients; `state`,
-  `errorCode`, `retryAt` and `phase` expose the precise lifecycle. `attempt` and
+  `errorCode`, `retryAt` and `phase` expose the precise lifecycle. `state.type`
+  is the **Download Phase**: `contracts/downloads.ts` derives it once
+  (`downloadState`) and owns the rules every reader shares: the actions allowed
+  in each phase (`downloadActions`, which the per-download action routes
+  enforce; the engine's own pause and cancel stay broader so merges, pause-all
+  and shutdown can stop a packing download), Settle (`isSettled`,
+  `movesOnItsOwn`) and real failures (`downloadNeedsAttention`). The web shows
+  each phase with one label, icon and colour from `web/src/lib/downloadPhase.tsx`
+  and never reads `status` or `phase` itself. `attempt` and
   `revision` order polling and SSE snapshots. Download origin is frozen at
   enqueue time.
 - Download thumbnails: once a task is marked completed, the engine fetches the

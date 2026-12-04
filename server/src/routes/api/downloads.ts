@@ -14,6 +14,11 @@ import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
 import { getDownloaderSettings } from "../../services/settings.js";
 import { downloadQueue } from "../../downloader/engine.js";
+import {
+  DOWNLOAD_ACTIONS,
+  downloadActions,
+  isSettled,
+} from "../../contracts/downloads.js";
 import { getDoujinProvider } from "../../downloader/providers.js";
 import {
   getDownloadThumbnail,
@@ -721,17 +726,16 @@ function ifNoneMatch(header: string | undefined, etag: string): boolean {
   });
 }
 
-const DOWNLOAD_ACTIONS = [
-  "pause",
-  "resume",
-  "cancel",
-  "retry",
-  "prioritize",
-] as const;
-for (const action of DOWNLOAD_ACTIONS) {
+// The user's actions on one download. The engine's own pause and cancel stay
+// broader: merges, pause-all and shutdown can still stop a packing download.
+for (const action of [...DOWNLOAD_ACTIONS, "prioritize"] as const) {
   api.post(`/downloads/:id/${action}`, (c) => {
     const id = intParam(c.req.param("id"));
     if (id === null) return c.json({ error: "Invalid download id" }, 400);
+    const task = downloadQueue.get(id);
+    if (!task) return c.json({ error: "Download not found" }, 404);
+    if (action !== "prioritize" && !downloadActions(task.state.type)[action])
+      return c.json({ error: `This download cannot ${action} right now` }, 409);
     const ok = downloadQueue[action](id);
     if (!ok) return c.json({ error: `Could not ${action} download` }, 400);
     return c.json({ ok: true });
@@ -743,17 +747,15 @@ api.delete("/downloads/:id", (c) => {
   if (id === null) return c.json({ error: "Invalid download id" }, 400);
   const task = downloadQueue.get(id);
   if (!task) return c.json({ error: "Download not found" }, 404);
-  if (
-    downloadQueue.isRunning(id) ||
-    task.status === "queued" ||
-    task.status === "downloading" ||
-    task.status === "paused"
-  ) {
+  // Only a download that has Settled leaves the list.
+  if (!isSettled(task.state.type))
+    return c.json({ error: "Cancel this download before removing it" }, 409);
+  // A cancelled run may still be unwinding its files.
+  if (downloadQueue.isRunning(id))
     return c.json(
-      { error: "Active downloads must be cancelled before removal" },
+      { error: "This download is still stopping. Try again in a moment." },
       409
     );
-  }
   downloadQueue.remove(id);
   return c.json({ ok: true });
 });

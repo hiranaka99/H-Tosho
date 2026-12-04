@@ -24,10 +24,10 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
+import { PhaseIcon } from "../lib/downloadPhase";
 import {
   api,
   type DoujinSearchResult,
-  type DownloadTask,
   type MatchSuggestion,
   type MatchUpdate,
 } from "../lib/api";
@@ -36,8 +36,8 @@ import { toast } from "../lib/toast";
 import { useNowUntil } from "../lib/useNow";
 import { useStableCallback } from "../lib/useStableCallback";
 import {
-  useDownloadsSelector,
-  useGalleryDownloadStatus,
+  useDownloadSummary,
+  useGalleryDownloadPhase,
 } from "../lib/DownloadsContext";
 import {
   Badge,
@@ -59,7 +59,11 @@ import {
   SourceBadge,
 } from "./downloader/GalleryCard";
 import type { DownloadSetup } from "./downloader/state";
-import { libraryMatchFor, type GalleryOwnership } from "./downloader/ownership";
+import {
+  galleryActionLabel,
+  libraryMatchFor,
+  type GalleryOwnership,
+} from "./downloader/ownership";
 import { queryKeys } from "../lib/queryKeys";
 import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
@@ -351,18 +355,6 @@ function CandidateReview({
   );
 }
 
-const NO_DOWNLOAD_COUNTS = { active: 0, failed: 0 };
-/** Header chip counts; numbers are structurally shared, so progress ticks never re-render Home. */
-function selectHomeDownloadCounts(tasks: DownloadTask[]) {
-  return {
-    active: tasks.filter(
-      (task) => task.status === "downloading" || task.status === "queued"
-    ).length,
-    failed: tasks.filter((task) => task.status === "failed" && !task.retryAt)
-      .length,
-  };
-}
-
 /** Opens the comparison on the exact candidate the series is already matched to. */
 function UpdateReview({
   item,
@@ -430,32 +422,20 @@ const FollowingRow = React.memo(
     onDownload,
     onDismiss,
   }: FollowingRowProps) {
-    // Coarse status only, so the row never re-renders on byte/speed ticks.
-    const taskStatus = useGalleryDownloadStatus(item.source, item.galleryId);
-    const active = starting || !!taskStatus;
+    // The Download Phase only, so the row never re-renders on byte/speed ticks.
+    const taskPhase = useGalleryDownloadPhase(item.source, item.galleryId);
+    const underway = starting || !!taskPhase;
     const inLibrary = ownership.type === "in-library",
       owned = inLibrary || ownership.type === "downloaded",
       possible = ownership.type === "possible-duplicate";
-    const actionLabel =
-      taskStatus === "retry-wait"
-        ? "Retry scheduled"
-        : taskStatus === "queued"
-          ? "Queued"
-          : taskStatus === "paused"
-            ? "Paused"
-            : starting && !taskStatus
-              ? "Checking…"
-              : active
-                ? "Downloading"
-                : inLibrary
-                  ? "In library"
-                  : owned
-                    ? "Downloaded"
-                    : possible
-                      ? "Review duplicate"
-                      : setupStatus === "missing"
-                        ? "Set folder"
-                        : "Download";
+    const actionLabel = galleryActionLabel({
+      phase: taskPhase,
+      starting,
+      inLibrary,
+      owned,
+      possibleDuplicate: possible,
+      needsFolder: setupStatus === "missing",
+    });
     const metaText = formatFollowingMeta({
       artists: item.artists,
       pageCount: item.pageCount,
@@ -502,19 +482,25 @@ const FollowingRow = React.memo(
             )}
             <div className="relative z-10 mt-2.5 flex flex-wrap items-center gap-2">
               {/* Owned finds already carry their ownership chip; a faded disabled button would only repeat it. */}
-              {(!owned || active) && (
+              {(!owned || underway) && (
                 <Button
                   size="sm"
                   variant="outline"
                   disabled={
-                    active ||
+                    underway ||
                     setupStatus === "loading" ||
                     setupStatus === "error"
                   }
                   onClick={() => onDownload(item)}
                   aria-label={`${actionLabel}: ${item.title}`}
                 >
-                  {active ? (
+                  {taskPhase ? (
+                    <PhaseIcon
+                      phase={taskPhase}
+                      toned={false}
+                      className="h-3.5 w-3.5"
+                    />
+                  ) : underway ? (
                     <Spinner />
                   ) : (
                     <Download aria-hidden="true" className="h-3.5 w-3.5" />
@@ -582,8 +568,8 @@ export function Home() {
   } = useRecommendations("search");
   const { setup, pendingKeys, doStartDownload, duplicateDialog } =
     useGalleryDownload();
-  const { active: activeDownloads, failed: failedDownloads } =
-    useDownloadsSelector(selectHomeDownloadCounts) ?? NO_DOWNLOAD_COUNTS;
+  const { inProgress: downloadsInProgress, failed: failedDownloads } =
+    useDownloadSummary();
   const [selected, setSelected] = React.useState<DoujinSearchResult | null>(
     null
   );
@@ -1106,14 +1092,14 @@ export function Home() {
       icon: Sparkles,
       label: `${waitingBetterEditions} better ${waitingBetterEditions === 1 ? "edition" : "editions"} waiting`,
     });
-  if (activeDownloads > 0)
+  if (downloadsInProgress > 0)
     waiting.push({
       key: "downloading",
       to: "/downloader?tab=downloads",
       icon: Loader2,
       mobileOnly: true,
       spin: true,
-      label: `${activeDownloads} downloading`,
+      label: `${downloadsInProgress} downloading`,
     });
   const caughtUp =
     !!matches.data?.configured &&

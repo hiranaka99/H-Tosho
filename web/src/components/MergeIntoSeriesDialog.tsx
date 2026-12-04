@@ -8,6 +8,11 @@ import {
   skipToken,
 } from "@tanstack/react-query";
 import { Check, ImageOff, Merge, RotateCcw, Search } from "lucide-react";
+import {
+  isSettled,
+  type DownloadPhase,
+} from "../../../server/src/contracts/downloads";
+import { DOWNLOAD_PHASE_LOOK } from "../lib/downloadPhase";
 import { Link } from "react-router";
 import {
   api,
@@ -71,8 +76,12 @@ interface MergeSubmission {
 const galleryKey = (item: DoujinSearchResult) =>
   `${item.source}:${item.galleryId}`;
 const NO_GALLERY_TASKS: readonly (
-  { status: DownloadTask["status"]; outputPath: string | null } | undefined
+  { phase: DownloadPhase; outputPath: string | null } | undefined
 )[] = [];
+/** The gallery has a download that has not Settled yet. */
+function unsettled(task: (typeof NO_GALLERY_TASKS)[number]): boolean {
+  return task !== undefined && !isSettled(task.phase);
+}
 /** Targets rendered per "Show more" step; the grid is not virtualized. */
 const TARGET_PAGE_SIZE = 60;
 /** Same ordering as `localeCompare()` with no arguments, built once. */
@@ -128,7 +137,7 @@ export function MergeIntoSeriesDialog({
   setup,
 }: MergeIntoSeriesDialogProps) {
   const qc = useQueryClient();
-  // Only status/outputPath of these galleries' tasks: structurally shared, so
+  // Only the phase and outputPath of these galleries' tasks: structurally shared, so
   // byte-level progress ticks don't re-render the dialog.
   const itemsKey = items.map(galleryKey).join("\0");
   const selectGalleryTasks = React.useCallback(
@@ -138,13 +147,13 @@ export function MergeIntoSeriesDialog({
           (task) => `${task.source}:${task.galleryId}` === key
         );
         const task =
-          forGallery.find((candidate) =>
-            ["queued", "downloading", "paused"].includes(candidate.status)
+          forGallery.find((candidate) => !isSettled(candidate.state.type)) ??
+          forGallery.find(
+            (candidate) => candidate.state.type === "completed"
           ) ??
-          forGallery.find((candidate) => candidate.status === "completed") ??
           forGallery[0];
         return task
-          ? { status: task.status, outputPath: task.outputPath }
+          ? { phase: task.state.type, outputPath: task.outputPath }
           : undefined;
       }),
     [itemsKey]
@@ -168,14 +177,12 @@ export function MergeIntoSeriesDialog({
         item.source,
         item.galleryId,
         item.title,
-        galleryTasks[index]?.status === "completed"
+        galleryTasks[index]?.phase === "completed"
           ? galleryTasks[index]?.outputPath
           : null,
       ],
       queryFn: () => api.galleryFiles(item.source, item.galleryId, item.title),
-      enabled: !["queued", "downloading", "paused"].includes(
-        galleryTasks[index]?.status ?? ""
-      ),
+      enabled: !unsettled(galleryTasks[index]),
       retry: false,
       staleTime: Infinity,
     })),
@@ -185,33 +192,28 @@ export function MergeIntoSeriesDialog({
     const key = galleryKey(item);
     const task = galleryTasks[index];
     const query = fileQueries[index];
-    const downloading =
-      task?.status === "queued" ||
-      task?.status === "downloading" ||
-      task?.status === "paused";
+    const underway = unsettled(task);
     const files =
-      !downloading && query.isSuccess && !query.isFetching
-        ? query.data.files
-        : [];
-    const resolving = !downloading && query.isFetching;
+      !underway && query.isSuccess && !query.isFetching ? query.data.files : [];
+    const checkingFiles = !underway && query.isFetching;
     const folder =
-      task?.status === "completed" &&
+      task?.phase === "completed" &&
       task.outputPath &&
       !task.outputPath.toLowerCase().endsWith(".cbz");
-    const lookupError = !downloading && query.isError;
+    const lookupError = !underway && query.isError;
     let note = files.length
       ? `Downloaded${files.length > 1 ? ` · ${files.length} archives` : ""}`
       : "To download";
-    if (downloading)
+    if (underway && task)
       note =
-        task?.status === "paused"
-          ? "Paused · resume in Downloads"
-          : "Downloading · merge will wait";
-    else if (resolving) note = "Checking files…";
+        task.phase === "paused"
+          ? `${DOWNLOAD_PHASE_LOOK.paused.label} · resume in Downloads`
+          : `${DOWNLOAD_PHASE_LOOK[task.phase].label} · merge will wait`;
+    else if (checkingFiles) note = "Checking files…";
     else if (lookupError) note = "File lookup failed.";
     else if (!files.length && folder)
       note = "Folder found · CBZ download needed";
-    else if (!files.length && task?.status === "completed")
+    else if (!files.length && task?.phase === "completed")
       note = "Missing CBZ · will download";
     return {
       item,
@@ -219,8 +221,8 @@ export function MergeIntoSeriesDialog({
       chapterKey: `gallery:${key}`,
       files,
       note,
-      downloading,
-      resolving,
+      underway,
+      checkingFiles,
       lookupError,
       task,
       query,
@@ -353,13 +355,13 @@ export function MergeIntoSeriesDialog({
     })),
   ]);
   const hasErrors = Object.keys(errors).length > 0;
-  const resolving = entries.some((entry) => entry.resolving);
+  const checkingFiles = entries.some((entry) => entry.checkingFiles);
   const downloadReady =
     !downloadEntries.length || (setup.status === "ready" && !!setup.directory);
   const canQueue =
     targetReady &&
     items.length > 0 &&
-    !resolving &&
+    !checkingFiles &&
     !entries.some((entry) => entry.lookupError) &&
     downloadReady &&
     !hasErrors &&
@@ -857,13 +859,13 @@ export function MergeIntoSeriesDialog({
                     </p>
                     <p
                       role={
-                        entry.downloading || entry.resolving
+                        entry.underway || entry.checkingFiles
                           ? "status"
                           : undefined
                       }
                       className={`flex items-start gap-2 text-xs ${entry.lookupError ? "text-danger" : entry.files.length ? "text-success" : "text-muted"}`}
                     >
-                      {(entry.resolving || entry.downloading) && (
+                      {(entry.checkingFiles || entry.underway) && (
                         <Spinner className="h-3.5 w-3.5 shrink-0" />
                       )}
                       {entry.note}
@@ -886,7 +888,9 @@ export function MergeIntoSeriesDialog({
                             }
                             placeholder={targetReady ? "—" : "Ch #"}
                             inputMode="decimal"
-                            disabled={busy || !targetReady || entry.resolving}
+                            disabled={
+                              busy || !targetReady || entry.checkingFiles
+                            }
                             className="w-full px-2 text-base sm:text-base lg:text-xs pointer-coarse:text-base"
                             aria-label={`Chapter number for ${entry.files.length <= 1 ? entry.item.title : `${filename(file)} in ${entry.item.title}`}`}
                             aria-invalid={!!errors[file]}
@@ -917,7 +921,7 @@ export function MergeIntoSeriesDialog({
                         <RotateCcw className="h-3.5 w-3.5" /> Retry lookup
                       </Button>
                     )}
-                    {entry.downloading && (
+                    {entry.underway && (
                       <Link
                         to="/downloader?tab=downloads"
                         className="inline-block text-xs text-primary underline underline-offset-4"

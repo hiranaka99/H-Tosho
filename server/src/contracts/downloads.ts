@@ -112,21 +112,46 @@ export function storedDownloadErrorCode(
   if (code === null) return null;
   return isOneOf(DOWNLOAD_ERROR_CODES, code) ? code : "download-failed";
 }
+/**
+ * The Download Phase (see GLOSSARY.md): where a download stands. Every reader
+ * uses this and never combines the coarse status, error code and engine phase
+ * itself.
+ */
+export const DOWNLOAD_PHASES = [
+  "queued",
+  "resolving",
+  "downloading",
+  "packing",
+  "paused",
+  "retry-wait",
+  "failed",
+  "cancelled",
+  "completed",
+] as const;
+export type DownloadPhase = (typeof DOWNLOAD_PHASES)[number];
+
 export type DownloadState =
   | { type: "retry-wait"; retryAt: string; retryCount: number }
-  | { type: "cancelled" }
-  | { type: "packing" }
-  | { type: DownloadStatus };
+  | { type: Exclude<DownloadPhase, "retry-wait"> };
 
+/** A download's Download Phase, derived from its stored fields. */
 export function downloadState(task: {
   status: DownloadStatus;
   errorCode: DownloadErrorCode | null;
   retryAt: string | null;
   retryCount: number;
   phase?: string | null;
+  /** 0 while the page count is not known yet. */
+  progressTotal: number;
 }): DownloadState {
-  if (task.status === "downloading" && task.phase === "packing")
-    return { type: "packing" };
+  if (task.status === "downloading") {
+    if (task.phase === "packing") return { type: "packing" };
+    // Until the page count is known no page can be counted, so the gallery
+    // is still being resolved whatever phase the engine last reported.
+    if (task.phase === "resolving" || task.progressTotal <= 0)
+      return { type: "resolving" };
+    return { type: "downloading" };
+  }
   if (task.status === "failed" && task.errorCode === "cancelled")
     return { type: "cancelled" };
   if (task.status === "failed" && task.retryAt)
@@ -138,13 +163,85 @@ export function downloadState(task: {
   return { type: task.status };
 }
 
+/** The phases in which a download has Settled (see GLOSSARY.md). */
+export type SettledPhase = "failed" | "cancelled" | "completed";
+
+/**
+ * Whether nothing more will happen to the download without the user. A
+ * paused download has not Settled; neither has one waiting to retry.
+ */
+export function isSettled(phase: DownloadPhase): phase is SettledPhase {
+  return phase === "failed" || phase === "cancelled" || phase === "completed";
+}
+
+/** How a download Settled, or null while it has not. */
+export function settleOutcome(phase: DownloadPhase): SettledPhase | null {
+  return isSettled(phase) ? phase : null;
+}
+
+/** Unsettled, and will move on without the user: everything but paused. */
+export function movesOnItsOwn(phase: DownloadPhase): boolean {
+  return !isSettled(phase) && phase !== "paused";
+}
+
+/** The engine is working on the download right now. */
+export function isWorking(phase: DownloadPhase): boolean {
+  return (
+    phase === "resolving" || phase === "downloading" || phase === "packing"
+  );
+}
+
+/** A real failure: never a cancel the user chose, nor a scheduled retry. */
+export function downloadNeedsAttention(phase: DownloadPhase): boolean {
+  return phase === "failed";
+}
+
+/**
+ * What the user may ask of one download. `retry` is "retry now" while a retry
+ * is scheduled, "retry" after a failure, and "download again" once cancelled
+ * or completed.
+ */
+export const DOWNLOAD_ACTIONS = ["pause", "resume", "cancel", "retry"] as const;
+export type DownloadAction = (typeof DOWNLOAD_ACTIONS)[number];
+
+const ALLOWED_ACTIONS: Record<DownloadPhase, readonly DownloadAction[]> = {
+  queued: ["pause", "cancel"],
+  resolving: ["pause", "cancel"],
+  downloading: ["pause", "cancel"],
+  // The archive is being written: stopping now would leave half a file.
+  packing: [],
+  paused: ["resume", "cancel"],
+  "retry-wait": ["cancel", "retry"],
+  failed: ["retry"],
+  cancelled: ["retry"],
+  completed: ["retry"],
+};
+
+/**
+ * The actions the user may take in a phase. Screens offer exactly these and
+ * the server refuses anything else.
+ */
+export function downloadActions(
+  phase: DownloadPhase
+): Readonly<Record<DownloadAction, boolean>> {
+  const allowed = ALLOWED_ACTIONS[phase];
+  return {
+    pause: allowed.includes("pause"),
+    resume: allowed.includes("resume"),
+    cancel: allowed.includes("cancel"),
+    retry: allowed.includes("retry"),
+  };
+}
+
 const isDownloadState: Guard<DownloadState> = anyOf(
   objectOf({
     type: literal("retry-wait"),
     retryAt: isString,
     retryCount: isNumber,
   }),
-  objectOf({ type: literal("cancelled", "packing", ...DOWNLOAD_STATUSES) })
+  objectOf({
+    type: literal(...DOWNLOAD_PHASES.filter((phase) => phase !== "retry-wait")),
+  })
 );
 
 export const isDownloadTask: Guard<DownloadTask> = objectOf({

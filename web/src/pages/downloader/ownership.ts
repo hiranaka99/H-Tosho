@@ -1,4 +1,6 @@
 import type { DoujinSearchResult, DuplicateReport } from "../../lib/api";
+import type { DownloadPhase } from "../../../../server/src/contracts/downloads";
+import { DOWNLOAD_PHASE_LOOK } from "../../lib/downloadPhase";
 
 /** What the app knows about a gallery relative to the user's library. */
 export type GalleryOwnership = {
@@ -94,3 +96,24 @@ export const OWNERSHIP_LABELS: Record<
     help: "An uncensored or decensored edition of a gallery you already own. Your copy is censored or not marked uncensored.",
   },
 };
+
+/**
+ * A gallery's download button label: its download's phase while one is
+ * underway, otherwise what the user already owns or must do first.
+ */
+export function galleryActionLabel(gallery: {
+  phase: DownloadPhase | undefined;
+  /** The download was asked for and no task exists yet. */
+  starting: boolean;
+  inLibrary: boolean;
+  owned: boolean;
+  possibleDuplicate: boolean;
+  needsFolder: boolean;
+}): string {
+  if (gallery.phase) return DOWNLOAD_PHASE_LOOK[gallery.phase].label;
+  if (gallery.starting) return "Checking…";
+  if (gallery.inLibrary) return "In library";
+  if (gallery.owned) return "Downloaded";
+  if (gallery.possibleDuplicate) return "Review duplicate";
+  return gallery.needsFolder ? "Set folder" : "Download";
+}

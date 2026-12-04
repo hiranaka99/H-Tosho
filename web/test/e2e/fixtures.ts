@@ -13,6 +13,7 @@ import type {
   SeriesMatch,
   SeriesMetadata,
 } from "../../src/lib/api";
+import { downloadState } from "../../../server/src/contracts/downloads";
 
 export function downloaderSettings(
   overrides: Partial<DownloaderSettings> = {}
@@ -72,7 +73,7 @@ export function jobFixture(
 export function downloadTask(
   overrides: Partial<DownloadTask> & Pick<DownloadTask, "id" | "galleryId">
 ): DownloadTask {
-  return {
+  const task: Omit<DownloadTask, "state"> = {
     source: "hitomi",
     sourceUrl: null,
     title: null,
@@ -95,12 +96,13 @@ export function downloadTask(
     retryCount: 0,
     attempt: 1,
     revision: 1,
-    state: { type: overrides.status ?? "downloading" },
     createdAt: "2026-11-15T09:00:00Z",
     startedAt: "2026-11-15T09:00:00Z",
     finishedAt: null,
     ...overrides,
   };
+  // The phase the server would send for these fields, unless a test sets one.
+  return { ...task, state: overrides.state ?? downloadState(task) };
 }
 
 /** `GET /series/:id`: a series view plus whatever match and metadata a test needs. */

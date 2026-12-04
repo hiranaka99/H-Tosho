@@ -56,8 +56,12 @@ A unit of background work H-Tosho runs on the user's behalf, such as a library s
 _Avoid_: Job (the code's name for a Task; keep it out of user-facing language)
 
 **Settle**:
-A **Task** or download settles when nothing more will happen to it without the user. A Task settles when it completes, fails or is cancelled. A download settles when it completes or fails with no automatic retry pending; a cancelled download has settled, while a paused one or one waiting to retry has not. A Task retry is a new Task that settles on its own, and a download the user retries can settle again.
+A **Task** or download settles when nothing more will happen to it without the user. A Task settles when it completes, fails or is cancelled. A download settles when it completes or fails with no automatic retry pending; a cancelled download has settled, while a paused one or one with a retry scheduled has not. A Task retry is a new Task that settles on its own, and a download the user retries can settle again.
 _Avoid_: Finish, done (they blur whether an automatic retry is still coming)
+
+**Download Phase**:
+Where a gallery download stands: queued, resolving, downloading, packing, paused, retry scheduled, failed, cancelled or completed. Failed, cancelled and completed downloads have **Settled**; a paused one has not, but unlike the others it moves on only when the user resumes it. Every screen names a phase the same way.
+_Avoid_: Download status, active download (it blurred whether paused downloads or scheduled retries count), retrying or waiting to retry (nothing is being retried until the retry starts)
 
 **Retry Family**:
 A **Protected Merge** and all of its subsequent retries, linked together so completing or recovering any attempt updates the retained evidence across every sibling attempt.

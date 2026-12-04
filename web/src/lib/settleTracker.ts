@@ -7,6 +7,10 @@ import {
 import type { DownloadTask, Job } from "./api";
 import { isJobType, type JobType } from "../../../server/src/contracts/jobs";
 import { queryKeys } from "./queryKeys";
+import {
+  settleOutcome,
+  type SettledPhase,
+} from "../../../server/src/contracts/downloads";
 
 /**
  * The Settle tracker: the one module that notices when a Task or a download
@@ -35,7 +39,7 @@ export interface SettleTracker {
 }
 
 /** How a download settled. */
-export type DownloadOutcome = "completed" | "failed" | "cancelled";
+export type DownloadOutcome = SettledPhase;
 
 /** A download that settled since the previous report. */
 export interface DownloadSettle {
@@ -210,17 +214,8 @@ const DOWNLOAD_COMPLETED: readonly QueryKey[] = [
   queryKeys.betterEditions(),
 ];
 
-/**
- * How a download has settled, or null while something more will happen to it
- * without the user: it is queued, downloading, paused or waiting to retry. A
- * cancel ends as a failure the user chose, so it settles as cancelled.
- */
-function downloadOutcome(task: DownloadTask): DownloadOutcome | null {
-  if (task.status === "completed") return "completed";
-  if (task.status !== "failed") return null;
-  if (task.state.type === "cancelled") return "cancelled";
-  return task.state.type === "retry-wait" ? null : "failed";
-}
+/** How a download has Settled, or null while it is Unsettled. */
+const downloadOutcome = (task: DownloadTask) => settleOutcome(task.state.type);
 
 /** How many recently settled Tasks the tracker remembers as fresh. */
 const FRESH_MEMORY = 50;
