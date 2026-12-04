@@ -15,7 +15,7 @@ import { mergeFolderPath } from "../downloader/util.js";
 import { JobCancelled, type JobTypeLifecycleHook } from "../jobs/lifecycle.js";
 import type { Job, LogFn } from "../jobs/queue.js";
 import { readJobPayload } from "../jobs/storage.js";
-import { mapKavitaPathToLocalPath } from "../kavita/libraryPaths.js";
+import { createPathTranslator } from "../kavita/libraryPaths.js";
 import {
   hashArchiveFile,
   listCbzFiles,
@@ -806,8 +806,9 @@ export function createProtectedMerge(
     onCompleted: () => void
   ): Promise<void> {
     const key = session.connectionKey;
-    const mappings =
-      deps.settings.getDownloaderPaths().libraryPathMappings ?? [];
+    const paths = createPathTranslator(
+      () => deps.settings.getDownloaderPaths().libraryPathMappings
+    );
     const intents = rows
       .flatMap((item) => {
         const state = item.decoded.payload.mergeProtection;
@@ -835,14 +836,7 @@ export function createProtectedMerge(
     const indexed = new Set(
       chapters.flatMap((chapter) =>
         (chapter.files ?? []).flatMap((file) =>
-          file.filePath
-            ? [
-                archiveResource(
-                  mapKavitaPathToLocalPath(file.filePath, mappings) ??
-                    file.filePath
-                ),
-              ]
-            : []
+          file.filePath ? [archiveResource(paths.toHost(file.filePath))] : []
         )
       )
     );

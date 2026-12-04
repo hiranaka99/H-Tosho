@@ -4,12 +4,9 @@ import fs from "node:fs";
 import { promisify } from "node:util";
 import { KavitaClient } from "./client.js";
 import type { KavitaChapterDto } from "./types.js";
-import {
-  getDownloaderSettings,
-  getKavitaConnection,
-} from "../services/settings.js";
+import { getKavitaConnection } from "../services/settings.js";
 import { lastSegment, pathContains } from "../lib/paths.js";
-import { mapKavitaPathToLocalPath } from "./libraryPaths.js";
+import { createPathTranslator } from "./libraryPaths.js";
 import { sleep } from "../lib/http.js";
 import { type LogFn } from "../jobs/queue.js";
 import { throwIfJobCancelled } from "../jobs/context.js";
@@ -64,9 +61,9 @@ export async function rescanLibraryContainingDir(
         d = parent;
       }
     }
-    const mappings = getDownloaderSettings().libraryPathMappings ?? [];
+    const paths = createPathTranslator();
     const mappedLocalRoots = await Promise.all(
-      mappings.map((m) => safeRealpathAsync(m.localPath))
+      paths.hostRoots().map(safeRealpathAsync)
     );
     const inMappedRoot = mappedLocalRoots.some((root) =>
       pathContains(root, realDir)
@@ -76,7 +73,7 @@ export async function rescanLibraryContainingDir(
       libraries.map(async (lib) => {
         const rootPaths = await Promise.all(
           (lib.paths ?? (lib.path ? [lib.path] : [])).map((root) =>
-            safeRealpathAsync(mapKavitaPathToLocalPath(root, mappings) ?? root)
+            safeRealpathAsync(paths.toHost(root))
           )
         );
         const directLibrary = rootPaths.some((root) =>
@@ -106,7 +103,7 @@ export async function rescanLibraryContainingDir(
       let hit: (typeof series)[number] | undefined;
       for (const s of series) {
         if (!s.folderPath) continue;
-        const mapped = mapKavitaPathToLocalPath(s.folderPath, mappings);
+        const mapped = paths.toHostOrNull(s.folderPath);
         if (!mapped) {
           if (
             !inMappedRoot &&

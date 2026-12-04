@@ -15,6 +15,7 @@ import {
   resolveExistingFileAsync,
 } from "../../lib/cbz.js";
 import { mapLimit } from "../../lib/http.js";
+import { createPathTranslator } from "../../kavita/libraryPaths.js";
 import { parseComicInfo } from "../../downloader/comicinfo.js";
 
 import { errMsg } from "../../lib/errors.js";
@@ -24,8 +25,8 @@ api.get("/cbz/roots", async (c) => {
   const roots: string[] = [];
   const dl = getDownloaderSettings();
   if (dl.downloadDirectory) roots.push(path.resolve(dl.downloadDirectory));
-  for (const mapping of dl.libraryPathMappings ?? [])
-    roots.push(path.resolve(mapping.localPath));
+  for (const root of createPathTranslator().hostRoots())
+    roots.push(path.resolve(root));
   const client = connectedClient();
   if (client) {
     try {

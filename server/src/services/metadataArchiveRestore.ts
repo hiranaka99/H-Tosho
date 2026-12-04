@@ -15,7 +15,7 @@ import { PROTECTABLE_FIELDS } from "../contracts/metadata.js";
 import { archiveResourceAsync } from "../lib/mutations.js";
 import { mapLimit } from "../lib/http.js";
 import { pathContains } from "../lib/paths.js";
-import { mapKavitaPathToLocalPath } from "../kavita/libraryPaths.js";
+import { createPathTranslator } from "../kavita/libraryPaths.js";
 import {
   captureArchiveSnapshot,
   verifyArchiveSnapshot,
@@ -29,7 +29,6 @@ import {
   validateRestoreXml,
 } from "../lib/comicInfoRestore.js";
 
-import { getDownloaderSettings } from "./settings.js";
 import {
   hasFields,
   isOneOf,
@@ -152,10 +151,7 @@ export async function resolveRestoreArchiveTargets(
   const library = libraries.find(
     (item) => item.id === snapshot.series.libraryId
   );
-  const settings = getDownloaderSettings(),
-    mappings = settings.libraryPathMappings;
-  const local = (remote: string) =>
-    mapKavitaPathToLocalPath(remote, mappings) ?? remote;
+  const paths = createPathTranslator();
   if (
     !library ||
     !snapshot.series.folderPath ||
@@ -164,9 +160,9 @@ export async function resolveRestoreArchiveTargets(
   )
     throw new Error("Complete indexed archive membership is unavailable");
   const roots = (library.paths ?? (library.path ? [library.path] : []))
-    .map(local)
+    .map(paths.toHost)
     .filter((root) => path.isAbsolute(root));
-  const directory = path.resolve(local(snapshot.series.folderPath));
+  const directory = path.resolve(paths.toHost(snapshot.series.folderPath));
   const realDirectory = await fs.realpath(directory);
   const realRoots = await Promise.all(roots.map((root) => fs.realpath(root)));
   if (!realRoots.some((root) => pathContains(root, realDirectory)))
@@ -202,12 +198,12 @@ export async function resolveRestoreArchiveTargets(
       if (
         !file.filePath ||
         !/\.cbz$/i.test(file.filePath) ||
-        !path.isAbsolute(local(file.filePath))
+        !path.isAbsolute(paths.toHost(file.filePath))
       )
         throw new Error(
           "Only fully indexed CBZ series support archive restoration"
         );
-      const target = await fs.realpath(local(file.filePath));
+      const target = await fs.realpath(paths.toHost(file.filePath));
       if (!pathContains(realDirectory, target))
         throw new Error(
           "Indexed archive lies outside the current series folder"

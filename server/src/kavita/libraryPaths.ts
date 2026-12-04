@@ -6,24 +6,17 @@ import {
   realpathMemo,
   safeRealpath,
 } from "../lib/paths.js";
+import { getDownloaderSettings } from "../services/settings.js";
+import {
+  hasDotSegment,
+  remoteIgnoresCase,
+  remoteRootKey,
+  toPosix,
+  toPosixRoot,
+} from "./remoteRoots.js";
 import type { KavitaLibrary } from "./types.js";
 
-/**
- * Resolve the on-disk folder for a Kavita series. Kavita reports paths from its
- * own filesystem view — under Docker that is container paths (/media/Doujins)
- * while this host sees drive letters (Z:\Doujins) or another mount point
- * (/mnt/downloads). Strategy:
- *  1. Use the library path directly when it exists locally (native installs, or
- *     identical mount points in both containers).
- *  2. Otherwise match a known local anchor (e.g. the download directory) by
- *     folder name.
- *  3. When the mount point names differ entirely, match by content: the series'
- *     own subpath — or its trailing segments — under each anchor. The same
- *     physical folder is bind-mounted under different names per container, so
- *     the series folder exists verbatim below the local anchor.
- * Every candidate is verified to exist before being returned; null means no
- * host-side location could be determined.
- */
+/** One Library Path Mapping: a library folder as Kavita and H-Tosho each see it. */
 export interface LibraryPathMapping {
   /** Absolute folder path as seen by Kavita. */
   kavitaPath: string;
@@ -31,16 +24,64 @@ export interface LibraryPathMapping {
   localPath: string;
 }
 
-const toPosix = (p: string): string => p.replace(/\\/g, "/");
-const toPosixRoot = (p: string) => toPosix(p).replace(/\/+$/, "");
+/** Where a translator reads its Library Path Mappings from, once. */
+export type LibraryPathMappingSource = () =>
+  readonly LibraryPathMapping[] | undefined;
+
+/**
+ * The Library Path Mapping module's translator, answering from the mappings
+ * its source held when it was created. The two directions differ on purpose:
+ * - Kavita→host follows the remote filesystem's case rules (Windows drive and
+ *   UNC `//server/share` roots case-insensitive, POSIX roots case-sensitive),
+ *   takes the most specific matching root, refuses `..` and `.` segments and
+ *   any result outside the mapped host folder, and does not resolve symlinks.
+ * - Host→Kavita resolves symlinks on both sides, compares by plain host path
+ *   containment with no remote case rule, and joins with `/`, so a Windows
+ *   Kavita root yields mixed separators (`Z:\Manga/sub`). The mapped folder
+ *   itself gives its Kavita root without a trailing separator. When two
+ *   mappings share a host folder, the first in mapping order answers.
+ */
+export interface PathTranslator {
+  /** The mapped host path, or the Kavita-reported path when none applies. */
+  toHost: (kavitaPath: string) => string;
+  /** The mapped host path, or null when no mapping applies. */
+  toHostOrNull: (kavitaPath: string) => string | null;
+  /** The path as Kavita sees it, or the host path when no mapping applies. */
+  toKavita: (localPath: string) => string;
+  /** Each mapping's host folder exactly as configured, in mapping order. */
+  hostRoots: () => string[];
+}
+
+const downloaderMappings: LibraryPathMappingSource = () =>
+  getDownloaderSettings().libraryPathMappings;
+
+/**
+ * A translator over a snapshot of the source's mappings (by default the
+ * downloader settings). An operation creates one at its start and routes every
+ * translation through it, so a settings save mid-operation cannot mix two
+ * versions of the mappings in one decision.
+ */
+export function createPathTranslator(
+  source: LibraryPathMappingSource = downloaderMappings
+): PathTranslator {
+  const mappings = (source() ?? []).map(({ kavitaPath, localPath }) => ({
+    kavitaPath,
+    localPath,
+  }));
+  return {
+    toHost: (kavitaPath) => kavitaToHost(kavitaPath, mappings) ?? kavitaPath,
+    toHostOrNull: (kavitaPath) => kavitaToHost(kavitaPath, mappings),
+    toKavita: (localPath) => hostToKavita(localPath, mappings),
+    hostRoots: () => mappings.map((mapping) => mapping.localPath),
+  };
+}
 
 /** Use the remote filesystem's case rules and preserve the reported subpath. */
 function kavitaRelativePath(root: string, folder: string): string | null {
   const base = toPosixRoot(root);
   const remote = toPosixRoot(folder);
-  const windowsPath = /^[a-z]:(?:\/|$)/i.test(base) || base.startsWith("//");
-  const parent = windowsPath ? base.toLowerCase() : base;
-  const child = windowsPath ? remote.toLowerCase() : remote;
+  const parent = remoteRootKey(base);
+  const child = remoteIgnoresCase(base) ? remote.toLowerCase() : remote;
   if (child === parent) return "";
   if (child.startsWith(parent + "/"))
     return remote.slice(base.length + 1).replace(/^\/+/, "");
@@ -48,9 +89,9 @@ function kavitaRelativePath(root: string, folder: string): string | null {
 }
 
 /** Translate a Kavita path using the most specific configured root. */
-export function mapKavitaPathToLocalPath(
+function kavitaToHost(
   kavitaPath: string,
-  mappings: LibraryPathMapping[] = []
+  mappings: readonly LibraryPathMapping[]
 ): string | null {
   const match = mappings
     .flatMap((mapping) => {
@@ -64,12 +105,31 @@ export function mapKavitaPathToLocalPath(
     )[0];
   if (!match) return null;
   const { mapping, relative } = match;
-  if (
-    relative.split("/").some((segment) => segment === ".." || segment === ".")
-  )
-    return null;
+  if (hasDotSegment(relative)) return null;
   const local = path.resolve(mapping.localPath, ...relative.split("/"));
   return pathContains(path.resolve(mapping.localPath), local) ? local : null;
+}
+
+/** Translate a host path back through the most specific mapped host folder. */
+function hostToKavita(
+  localPath: string,
+  mappings: readonly LibraryPathMapping[]
+): string {
+  const target = safeRealpath(path.resolve(localPath));
+  const roots = mappings
+    .map((mapping) => ({
+      mapping,
+      root: safeRealpath(path.resolve(mapping.localPath)),
+    }))
+    .toSorted((a, b) => b.root.length - a.root.length);
+  const matched = roots.find((entry) => pathContains(entry.root, target));
+  if (!matched) return localPath;
+  const base = matched.mapping.kavitaPath.replace(/[\\/]+$/, "");
+  const relative = path.relative(matched.root, target).replace(/\\/g, "/");
+  if (relative) return `${base}/${relative}`;
+  // The mapped folder itself: its Kavita root, keeping the separator only
+  // where it is the root of a filesystem (`/`, `Z:/`).
+  return base === "" || /^[a-z]:$/i.test(base) ? `${base}/` : base;
 }
 
 /**
@@ -97,11 +157,6 @@ const isDirAsync = async (p: string) => {
   }
 };
 
-const hasDotSegment = (p: string) =>
-  toPosix(p)
-    .split("/")
-    .some((segment) => segment === ".." || segment === ".");
-
 /**
  * Where Kavita's own path or an explicit Library Path Mapping puts a series
  * folder. Every outcome but `not-applicable` is final: nothing may be guessed
@@ -127,7 +182,7 @@ export async function exactSeriesHostDirectory(
 ): Promise<ExactSeriesFolder> {
   if (!folderPath || hasDotSegment(folderPath)) return { kind: "refused" };
 
-  const mapped = mapKavitaPathToLocalPath(folderPath, mappings);
+  const mapped = kavitaToHost(folderPath, mappings);
   if (mapped) {
     return (await isDirAsync(mapped))
       ? { kind: "mapped", dir: mapped }
@@ -189,7 +244,7 @@ function resolvedLibraryRoots(
   return libraries.map((library) => ({
     library,
     roots: (library.paths ?? (library.path ? [library.path] : [])).map((root) =>
-      safeRealpath(mapKavitaPathToLocalPath(root, mappings) ?? root)
+      safeRealpath(kavitaToHost(root, mappings) ?? root)
     ),
   }));
 }
@@ -249,24 +304,4 @@ export function libraryContainingPath(
   mappings: LibraryPathMapping[] = []
 ): KavitaLibrary | undefined {
   return libraryPathMatcher(libraries, mappings)(localPath);
-}
-
-export function mapLocalPathToKavita(
-  localPath: string,
-  mappings: LibraryPathMapping[] = []
-): string {
-  const target = safeRealpath(path.resolve(localPath));
-  const roots = mappings
-    .map((mapping) => ({
-      mapping,
-      root: safeRealpath(path.resolve(mapping.localPath)),
-    }))
-    .toSorted((a, b) => b.root.length - a.root.length);
-  const matched = roots.find((entry) => pathContains(entry.root, target));
-  if (!matched) return localPath;
-  return (
-    matched.mapping.kavitaPath.replace(/[\\/]+$/, "") +
-    "/" +
-    path.relative(matched.root, target).replace(/\\/g, "/")
-  );
 }

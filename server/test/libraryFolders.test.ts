@@ -132,6 +132,77 @@ test("validates mapping paths and duplicate roots while accepting older configur
   }
 });
 
+test("refuses to save two mappings for the same drive root in different letter case", async () => {
+  const pair = [
+    { kavitaPath: "Z:\\", localPath: downloads },
+    { kavitaPath: "z:\\", localPath: manga },
+  ];
+  assert.equal(
+    parseDownloaderSettings({
+      ...DEFAULT_DOWNLOADER,
+      libraryPathMappings: pair,
+    }),
+    null
+  );
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: downloads,
+  });
+  const response = await api.request("/settings/library-path-mappings", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ libraryPathMappings: pair }),
+  });
+  assert.equal(response.status, 400);
+  assert.deepEqual(
+    (await readJson(await api.request("/settings/downloader")))
+      .libraryPathMappings,
+    []
+  );
+});
+
+test("refuses a Kavita root whose `..` or `.` segment hides behind surrounding whitespace", () => {
+  for (const kavitaPath of [" /kavita/Manga/.. ", "/kavita/. ", " ./kavita"])
+    assert.equal(
+      parseDownloaderSettings({
+        ...DEFAULT_DOWNLOADER,
+        libraryPathMappings: [{ kavitaPath, localPath: manga }],
+      }),
+      null,
+      kavitaPath
+    );
+});
+
+test("loads stored settings holding a same-drive-root pair with only the first mapping and every other setting intact", async (t) => {
+  const warn = t.mock.method(console, "warn", () => undefined);
+  const stored = {
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: downloads,
+    format: "folder" as const,
+    maxConcurrentDownloads: 3,
+    nhentaiBannedTags: ["kept"],
+    libraryPathMappings: [
+      { kavitaPath: "Z:\\", localPath: downloads },
+      { kavitaPath: "/kavita/Manga", localPath: manga },
+      { kavitaPath: "z:\\", localPath: path.join(dataDir, "ignored") },
+    ],
+  };
+  // The store holds what an earlier release accepted; loading re-validates it.
+  setDownloaderSettings(stored);
+  assert.deepEqual(await readJson(await api.request("/settings/downloader")), {
+    ...stored,
+    libraryPathMappings: [
+      { kavitaPath: "Z:\\", localPath: downloads },
+      { kavitaPath: "/kavita/Manga", localPath: manga },
+    ],
+  });
+  // The dropped mapping is named, so its disappearance can be explained.
+  const warnings = warn.mock.calls.map((call) => call.arguments.join(" "));
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0]?.includes("z:\\"));
+  assert.ok(warnings[0]?.includes(path.join(dataDir, "ignored")));
+});
+
 test("archive listing discovers readable volumes under the secondary root's shared path", async (t) => {
   const primary = path.join(dataDir, "kavita", "Primary");
   const secondary = path.join(dataDir, "kavita", "Secondary");
