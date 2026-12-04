@@ -3,12 +3,9 @@ import {
   Search,
   Loader2,
   Download as DownloadIcon,
-  Pause,
-  XCircle,
   CheckCircle2,
   RotateCcw,
   Check,
-  Circle,
   Bookmark,
   AlertTriangle,
   EllipsisVertical,
@@ -16,7 +13,9 @@ import {
   Sparkles,
 } from "lucide-react";
 import { type DoujinSource, type DoujinSearchResult } from "../../lib/api";
-import { useGalleryDownloadStatus } from "../../lib/DownloadsContext";
+import { useGalleryDownloadPhase } from "../../lib/DownloadsContext";
+import { DOWNLOAD_PHASE_LOOK, PhaseIcon } from "../../lib/downloadPhase";
+import type { DownloadPhase } from "../../../../server/src/contracts/downloads";
 import { cn, timeAgo, toIsoUtc, withUniqueKeys } from "../../lib/utils";
 import { Button, Badge } from "../../components/ui";
 import { PageCountPill } from "../../components/PageCountPill";
@@ -144,58 +143,15 @@ export function formatDate(iso?: string | null): string | undefined {
   return d.toISOString().slice(0, 10);
 }
 
-export function DownloadStatusBadge({ status }: { status: string }) {
-  const map: Record<string, React.ReactNode> = {
-    queued: (
-      <Badge tone="muted">
-        <Circle className="h-3 w-3" /> Queued
-      </Badge>
-    ),
-    downloading: (
-      <Badge tone="info">
-        <Loader2 className="h-3 w-3 animate-spin" /> Downloading
-      </Badge>
-    ),
-    completed: (
-      <Badge tone="success">
-        <CheckCircle2 className="h-3 w-3" /> Completed
-      </Badge>
-    ),
-    failed: (
-      <Badge tone="danger">
-        <XCircle className="h-3 w-3" /> Failed
-      </Badge>
-    ),
-    "retry-wait": (
-      <Badge tone="warning">
-        <RotateCcw className="h-3 w-3" /> Retry scheduled
-      </Badge>
-    ),
-    cancelled: (
-      <Badge tone="muted">
-        <XCircle className="h-3 w-3" /> Cancelled
-      </Badge>
-    ),
-    resolving: (
-      <Badge tone="info">
-        <Loader2 className="h-3 w-3 animate-spin" /> Resolving
-      </Badge>
-    ),
-    packing: (
-      <Badge tone="info">
-        <Loader2 className="h-3 w-3 animate-spin" /> Packing archive
-      </Badge>
-    ),
-    // Paused is the user's choice, not a warning: neutral, so amber stays with retries.
-    paused: (
-      <Badge tone="default">
-        <Pause className="h-3 w-3" /> Paused
-      </Badge>
-    ),
-  };
+/** A download's phase as a Badge: its one name, icon and colour. */
+export function DownloadPhaseBadge({ phase }: { phase: DownloadPhase }) {
+  const look = DOWNLOAD_PHASE_LOOK[phase];
   return (
-    <span key={status} className="downloader-task-status inline-flex">
-      {map[status] ?? <Badge>{status}</Badge>}
+    <span key={phase} className="downloader-task-status inline-flex">
+      <Badge tone={look.tone}>
+        <PhaseIcon phase={phase} toned={false} className="h-3 w-3" />{" "}
+        {look.label}
+      </Badge>
     </span>
   );
 }
@@ -437,8 +393,9 @@ export const GalleryCard = React.memo(function GalleryCard({
   const tags = item.tags.slice(0, 4);
   const inLibrary = libraryMatch === "owned";
   const alreadyOwned = ownership.type === "downloaded" || inLibrary;
-  const taskStatus = useGalleryDownloadStatus(item.source, item.galleryId);
-  const active = starting || taskStatus !== undefined;
+  const taskPhase = useGalleryDownloadPhase(item.source, item.galleryId);
+  const active = starting || taskPhase !== undefined;
+  const taskLabel = taskPhase && DOWNLOAD_PHASE_LOOK[taskPhase].label;
   // In an inbox, Download and Dismiss are the two triage verbs and carry equal weight.
   const triage = Boolean(onReview);
   const originText = origin
@@ -694,10 +651,10 @@ export const GalleryCard = React.memo(function GalleryCard({
                 downloadSetup === "error"
               }
               aria-label={
-                starting && !taskStatus
+                starting && !taskPhase
                   ? `Checking duplicates for ${item.title}`
-                  : active
-                    ? `${item.title} is ${taskStatus ?? "starting"}`
+                  : taskLabel
+                    ? `${item.title}: ${taskLabel}`
                     : alreadyOwned
                       ? `${item.title} already in library`
                       : libraryMatch === "possible"
@@ -708,10 +665,12 @@ export const GalleryCard = React.memo(function GalleryCard({
               }
             >
               {!onReview &&
-                (taskStatus === "paused" ? (
-                  <Pause className="h-3.5 w-3.5 shrink-0" />
-                ) : taskStatus === "queued" ? (
-                  <Circle className="h-3.5 w-3.5 shrink-0" />
+                (taskPhase ? (
+                  <PhaseIcon
+                    phase={taskPhase}
+                    toned={false}
+                    className="h-3.5 w-3.5 shrink-0"
+                  />
                 ) : active ? (
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                 ) : alreadyOwned ? (
@@ -720,25 +679,19 @@ export const GalleryCard = React.memo(function GalleryCard({
                   <DownloadIcon className="h-3.5 w-3.5 shrink-0" />
                 ))}
               <span>
-                {taskStatus === "retry-wait"
-                  ? "Retry scheduled"
-                  : taskStatus === "queued"
-                    ? "Queued"
-                    : taskStatus === "paused"
-                      ? "Paused"
-                      : starting && !taskStatus
-                        ? "Checking…"
-                        : active
-                          ? "Downloading"
-                          : inLibrary
-                            ? "In library"
-                            : alreadyOwned
-                              ? "Downloaded"
-                              : libraryMatch === "possible"
-                                ? "Review duplicate"
-                                : downloadSetup === "missing" && !triage
-                                  ? "Set folder"
-                                  : "Download"}
+                {taskLabel
+                  ? taskLabel
+                  : starting
+                    ? "Checking…"
+                    : inLibrary
+                      ? "In library"
+                      : alreadyOwned
+                        ? "Downloaded"
+                        : libraryMatch === "possible"
+                          ? "Review duplicate"
+                          : downloadSetup === "missing" && !triage
+                            ? "Set folder"
+                            : "Download"}
               </span>
             </Button>
           )}

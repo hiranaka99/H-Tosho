@@ -22,13 +22,20 @@ import {
   ImageOff,
   ArrowUpToLine,
 } from "lucide-react";
-import { MAX_AUTO_RETRIES } from "../../../../server/src/contracts/downloads";
+import {
+  MAX_AUTO_RETRIES,
+  downloadActions,
+  downloadNeedsAttention,
+  isSettled,
+  isWorking,
+} from "../../../../server/src/contracts/downloads";
+import { DOWNLOAD_PHASE_LOOK, downloadProgress } from "../../lib/downloadPhase";
 import {
   api,
   type DownloadTask,
   type DownloadLibraryState,
 } from "../../lib/api";
-import { useDownloads, needsAttention } from "../../lib/DownloadsContext";
+import { useDownloads } from "../../lib/DownloadsContext";
 import { useNowUntil } from "../../lib/useNow";
 import { useStableValue } from "../../lib/useStableValue";
 import { retryWaitReason } from "../../lib/downloadErrors";
@@ -47,7 +54,7 @@ import {
   InlineConfirm,
 } from "../../components/ui";
 import { DownloadFailure } from "./DownloadSetup";
-import { DownloadStatusBadge, SourceBadge } from "./GalleryCard";
+import { DownloadPhaseBadge, SourceBadge } from "./GalleryCard";
 import { SOURCE_LABELS } from "./state";
 import { useDownloaderTransitions } from "./motion";
 import { queryKeys } from "../../lib/queryKeys";
@@ -71,26 +78,23 @@ const titleOf = (task: DownloadTask) =>
   task.title ?? `Gallery ${task.galleryId}`;
 const time = (iso: string | null | undefined) =>
   iso ? new Date(toIsoUtc(iso)).getTime() || 0 : 0;
-const isCancelled = (task: DownloadTask) =>
-  task.status === "failed" && task.state?.type === "cancelled";
-const isRetryWait = (task: DownloadTask) => task.state?.type === "retry-wait";
-const isRunning = (task: DownloadTask) => task.status === "downloading";
+const isCancelled = (task: DownloadTask) => task.state.type === "cancelled";
+const isRetryWait = (task: DownloadTask) => task.state.type === "retry-wait";
+const isRunning = (task: DownloadTask) => isWorking(task.state.type);
+const isQueued = (task: DownloadTask) => task.state.type === "queued";
+const isPaused = (task: DownloadTask) => task.state.type === "paused";
+const needsAttention = (task: DownloadTask) =>
+  downloadNeedsAttention(task.state.type);
 
 /** The order work actually happens in: moving now, retrying, the queue as the worker claims it, then paused. */
 function activeRank(task: DownloadTask): number {
-  return isRunning(task)
-    ? 0
-    : isRetryWait(task)
-      ? 1
-      : task.status === "queued"
-        ? 2
-        : 3;
+  return isRunning(task) ? 0 : isRetryWait(task) ? 1 : isQueued(task) ? 2 : 3;
 }
 function sortActive(tasks: DownloadTask[]): DownloadTask[] {
   return [...tasks].toSorted(
     (a, b) =>
       activeRank(a) - activeRank(b) ||
-      (a.status === "queued" && b.status === "queued"
+      (isQueued(a) && isQueued(b)
         ? (b.priority ?? 0) - (a.priority ?? 0)
         : 0) ||
       a.id - b.id
@@ -281,13 +285,10 @@ const DownloadRow = React.memo(function DownloadRow({
 }: RowProps) {
   const title = titleOf(task);
   const source = SOURCE_LABELS[task.source] ?? task.source;
-  const state = task.state?.type ?? task.status;
-  const resolving = isRunning(task) && task.phase === "resolving";
-  const packing = state === "packing";
-  const pct =
-    task.progressTotal > 0
-      ? Math.round((task.progressCurrent / task.progressTotal) * 100)
-      : 0;
+  const phase = task.state.type;
+  const actions = downloadActions(phase);
+  const packing = phase === "packing";
+  const progress = downloadProgress(task);
   const eta =
     isRunning(task) &&
     typeof task.bytesCurrent === "number" &&
@@ -295,7 +296,7 @@ const DownloadRow = React.memo(function DownloadRow({
     task.bytesTotal > task.bytesCurrent
       ? formatEta(task.bytesTotal - task.bytesCurrent, task.speed)
       : "";
-  const outputPath = task.status === "completed" ? task.outputPath : null;
+  const outputPath = task.state.type === "completed" ? task.outputPath : null;
   const completed = !!outputPath;
   const cancelled = isCancelled(task);
   const retryWait = isRetryWait(task);
@@ -348,9 +349,7 @@ const DownloadRow = React.memo(function DownloadRow({
             </span>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
               {/* The Completed heading and the Kavita line already say it finished. */}
-              {!completed && (
-                <DownloadStatusBadge status={resolving ? "resolving" : state} />
-              )}
+              {!completed && <DownloadPhaseBadge phase={phase} />}
               <SourceBadge source={task.source} />
               {queueLabel && (
                 <span className="font-medium text-foreground">
@@ -364,27 +363,26 @@ const DownloadRow = React.memo(function DownloadRow({
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-1">
-            {task.status === "queued" &&
+            {phase === "queued" &&
               canPrioritize &&
               icon(
                 "Move to top of queue",
                 () => onAction(task.id, "prioritize"),
                 <ArrowUpToLine className="h-4 w-4" />
               )}
-            {(isRunning(task) || task.status === "queued") &&
-              !packing &&
+            {actions.pause &&
               icon(
                 "Pause",
                 () => onAction(task.id, "pause"),
                 <Pause className="h-4 w-4" />
               )}
-            {task.status === "paused" &&
+            {actions.resume &&
               icon(
                 "Resume",
                 () => onAction(task.id, "resume"),
                 <Play className="h-4 w-4" />
               )}
-            {retryWait && (
+            {retryWait && actions.retry && (
               <Button
                 size="sm"
                 variant="outline"
@@ -394,7 +392,7 @@ const DownloadRow = React.memo(function DownloadRow({
                 <RotateCcw className="h-4 w-4" /> Retry now
               </Button>
             )}
-            {failed && (
+            {failed && actions.retry && (
               <Button
                 size="sm"
                 className={touch}
@@ -417,16 +415,13 @@ const DownloadRow = React.memo(function DownloadRow({
               </Button>
             )}
             {(completed || cancelled) &&
+              actions.retry &&
               icon(
                 "Download again",
                 () => onAction(task.id, "retry"),
                 <DownloadIcon className="h-4 w-4" />
               )}
-            {(isRunning(task) ||
-              task.status === "queued" ||
-              task.status === "paused" ||
-              retryWait) &&
-              !packing &&
+            {actions.cancel &&
               icon(
                 "Cancel download",
                 () => onRequest(task.id, "cancel"),
@@ -435,7 +430,7 @@ const DownloadRow = React.memo(function DownloadRow({
             {(completed ||
               cancelled ||
               failed ||
-              (task.status === "completed" && !task.outputPath)) &&
+              (task.state.type === "completed" && !task.outputPath)) &&
               icon(
                 "Remove from history",
                 () => onRequest(task.id, "remove"),
@@ -447,14 +442,14 @@ const DownloadRow = React.memo(function DownloadRow({
         {isRunning(task) && (
           <>
             <ProgressBar
-              active={!resolving && !packing}
+              active={phase === "downloading"}
               value={packing ? 1 : task.progressCurrent}
               max={packing ? 1 : task.progressTotal}
               label={`Download progress for ${title}`}
             />
-            {resolving || packing || task.progressTotal === 0 ? (
+            {phase !== "downloading" || !progress ? (
               <p className="text-xs text-muted">
-                {packing ? "Packing archive…" : "Resolving gallery…"}
+                {DOWNLOAD_PHASE_LOOK[phase].label}
               </p>
             ) : (
               <div className="flex flex-col gap-1 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
@@ -464,7 +459,7 @@ const DownloadRow = React.memo(function DownloadRow({
                     : "Starting…"}
                 </span>
                 <span className="min-w-0 break-words tabular-nums sm:text-right">
-                  {`${task.progressCurrent} of ${task.progressTotal} pages (${pct}%)`}
+                  {`${progress.current} of ${progress.total} pages (${progress.percent}%)`}
                   {typeof task.bytesCurrent === "number" &&
                     (task.bytesCurrent > 0 || (task.bytesTotal ?? 0) > 0) &&
                     ` · ${formatBytes(task.bytesCurrent)}${(task.bytesTotal ?? 0) > 0 ? ` of ${formatBytes(task.bytesTotal)}` : ""}`}
@@ -476,21 +471,21 @@ const DownloadRow = React.memo(function DownloadRow({
           </>
         )}
 
-        {task.status === "paused" && task.progressTotal > 0 && (
+        {phase === "paused" && progress && (
           <>
             <ProgressBar
-              value={task.progressCurrent}
-              max={task.progressTotal}
+              value={progress.current}
+              max={progress.total}
               label={`Download progress for ${title}`}
             />
             <p className="text-xs tabular-nums text-muted">
-              Paused at {task.progressCurrent} of {task.progressTotal} pages (
-              {pct}%)
+              {DOWNLOAD_PHASE_LOOK.paused.label} at {progress.current} of{" "}
+              {progress.total} pages ({progress.percent}%)
             </p>
           </>
         )}
 
-        {retryWait && task.state?.type === "retry-wait" && (
+        {task.state.type === "retry-wait" && (
           <p className="text-pretty text-sm">
             {retryWaitReason(task.errorMessage, task.errorCode, source)}{" "}
             <span className="text-muted">
@@ -577,10 +572,10 @@ function RowConfirm({
   if (action === "cancel") {
     const kept = task.progressCurrent > 0;
     const keepLabel = isRetryWait(task)
-      ? "Keep retrying"
-      : task.status === "queued"
+      ? "Keep the retry"
+      : isQueued(task)
         ? "Keep in queue"
-        : task.status === "paused"
+        : isPaused(task)
           ? "Keep paused"
           : "Keep downloading";
     return (
@@ -600,7 +595,7 @@ function RowConfirm({
       </InlineConfirm>
     );
   }
-  const completed = task.status === "completed";
+  const completed = task.state.type === "completed";
   return (
     <InlineConfirm
       label="Confirm removing this download from history"
@@ -741,16 +736,7 @@ export function ManagerTab() {
     [tasks]
   );
   const active = React.useMemo(
-    () =>
-      sortActive(
-        tasks.filter(
-          (t) =>
-            t.status === "downloading" ||
-            t.status === "queued" ||
-            t.status === "paused" ||
-            isRetryWait(t)
-        )
-      ),
+    () => sortActive(tasks.filter((t) => !isSettled(t.state.type))),
     [tasks]
   );
   const cancelledTasks = React.useMemo(
@@ -758,7 +744,10 @@ export function ManagerTab() {
     [tasks]
   );
   const liveCompleted = useStableList(
-    React.useMemo(() => tasks.filter((t) => t.status === "completed"), [tasks])
+    React.useMemo(
+      () => tasks.filter((t) => t.state.type === "completed"),
+      [tasks]
+    )
   );
 
   // Every completed gallery (also powers Discover's Downloaded badges): its length is the true history size.
@@ -785,7 +774,7 @@ export function ManagerTab() {
     const byId = new Map(liveCompleted.map((task) => [task.id, task]));
     for (const page of older.data?.pages ?? [])
       for (const task of page.items)
-        if (!byId.has(task.id) && task.status === "completed")
+        if (!byId.has(task.id) && task.state.type === "completed")
           byId.set(task.id, task);
     return sortByFinished([...byId.values()]);
   }, [liveCompleted, older.data]);
@@ -819,7 +808,7 @@ export function ManagerTab() {
     const labels = new Map<number, string>();
     const prioritizable = new Set<number>();
     active
-      .filter((task) => task.status === "queued")
+      .filter((task) => task.state.type === "queued")
       .forEach((task, index) => {
         labels.set(
           task.id,
@@ -831,7 +820,7 @@ export function ManagerTab() {
   }, [active]);
 
   const queueMotionRef = useDownloaderTransitions(
-    `${filter}:${fullHistory}:${completed.length}:${tasks.map((task) => `${task.id}:${task.status}:${task.state?.type}`).join(",")}`
+    `${filter}:${fullHistory}:${completed.length}:${tasks.map((task) => `${task.id}:${task.state.type}`).join(",")}`
   );
 
   const act = React.useCallback(
@@ -864,10 +853,8 @@ export function ManagerTab() {
   );
 
   const downloadingTasks = active.filter(isRunning);
-  const running = active.filter(
-    (task) => isRunning(task) || task.status === "queued"
-  );
-  const paused = active.filter((task) => task.status === "paused");
+  const running = active.filter((task) => isRunning(task) || isQueued(task));
+  const paused = active.filter(isPaused);
   const retrying = active.filter(isRetryWait);
   const totalSpeed = downloadingTasks.reduce(
     (sum, task) => sum + (task.speed && task.speed > 0 ? task.speed : 0),
@@ -876,9 +863,10 @@ export function ManagerTab() {
   const activeSummary = [
     downloadingTasks.length &&
       `${downloadingTasks.length} downloading${totalSpeed > 0 ? ` (${formatSpeed(totalSpeed)})` : ""}`,
-    retrying.length && `${retrying.length} retrying`,
-    active.filter((task) => task.status === "queued").length &&
-      `${active.filter((task) => task.status === "queued").length} queued`,
+    retrying.length &&
+      `${retrying.length} ${retrying.length === 1 ? "retry" : "retries"} scheduled`,
+    active.filter(isQueued).length &&
+      `${active.filter(isQueued).length} queued`,
     paused.length && `${paused.length} paused`,
   ]
     .filter(Boolean)

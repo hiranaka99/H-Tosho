@@ -24,10 +24,10 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
+import { DOWNLOAD_PHASE_LOOK, PhaseIcon } from "../lib/downloadPhase";
 import {
   api,
   type DoujinSearchResult,
-  type DownloadTask,
   type MatchSuggestion,
   type MatchUpdate,
 } from "../lib/api";
@@ -36,8 +36,8 @@ import { toast } from "../lib/toast";
 import { useNowUntil } from "../lib/useNow";
 import { useStableCallback } from "../lib/useStableCallback";
 import {
-  useDownloadsSelector,
-  useGalleryDownloadStatus,
+  useDownloadSummary,
+  useGalleryDownloadPhase,
 } from "../lib/DownloadsContext";
 import {
   Badge,
@@ -351,18 +351,6 @@ function CandidateReview({
   );
 }
 
-const NO_DOWNLOAD_COUNTS = { active: 0, failed: 0 };
-/** Header chip counts; numbers are structurally shared, so progress ticks never re-render Home. */
-function selectHomeDownloadCounts(tasks: DownloadTask[]) {
-  return {
-    active: tasks.filter(
-      (task) => task.status === "downloading" || task.status === "queued"
-    ).length,
-    failed: tasks.filter((task) => task.status === "failed" && !task.retryAt)
-      .length,
-  };
-}
-
 /** Opens the comparison on the exact candidate the series is already matched to. */
 function UpdateReview({
   item,
@@ -430,32 +418,25 @@ const FollowingRow = React.memo(
     onDownload,
     onDismiss,
   }: FollowingRowProps) {
-    // Coarse status only, so the row never re-renders on byte/speed ticks.
-    const taskStatus = useGalleryDownloadStatus(item.source, item.galleryId);
-    const active = starting || !!taskStatus;
+    // The Download Phase only, so the row never re-renders on byte/speed ticks.
+    const taskPhase = useGalleryDownloadPhase(item.source, item.galleryId);
+    const active = starting || !!taskPhase;
     const inLibrary = ownership.type === "in-library",
       owned = inLibrary || ownership.type === "downloaded",
       possible = ownership.type === "possible-duplicate";
-    const actionLabel =
-      taskStatus === "retry-wait"
-        ? "Retry scheduled"
-        : taskStatus === "queued"
-          ? "Queued"
-          : taskStatus === "paused"
-            ? "Paused"
-            : starting && !taskStatus
-              ? "Checking…"
-              : active
-                ? "Downloading"
-                : inLibrary
-                  ? "In library"
-                  : owned
-                    ? "Downloaded"
-                    : possible
-                      ? "Review duplicate"
-                      : setupStatus === "missing"
-                        ? "Set folder"
-                        : "Download";
+    const actionLabel = taskPhase
+      ? DOWNLOAD_PHASE_LOOK[taskPhase].label
+      : starting
+        ? "Checking…"
+        : inLibrary
+          ? "In library"
+          : owned
+            ? "Downloaded"
+            : possible
+              ? "Review duplicate"
+              : setupStatus === "missing"
+                ? "Set folder"
+                : "Download";
     const metaText = formatFollowingMeta({
       artists: item.artists,
       pageCount: item.pageCount,
@@ -514,7 +495,13 @@ const FollowingRow = React.memo(
                   onClick={() => onDownload(item)}
                   aria-label={`${actionLabel}: ${item.title}`}
                 >
-                  {active ? (
+                  {taskPhase ? (
+                    <PhaseIcon
+                      phase={taskPhase}
+                      toned={false}
+                      className="h-3.5 w-3.5"
+                    />
+                  ) : active ? (
                     <Spinner />
                   ) : (
                     <Download aria-hidden="true" className="h-3.5 w-3.5" />
@@ -582,8 +569,8 @@ export function Home() {
   } = useRecommendations("search");
   const { setup, pendingKeys, doStartDownload, duplicateDialog } =
     useGalleryDownload();
-  const { active: activeDownloads, failed: failedDownloads } =
-    useDownloadsSelector(selectHomeDownloadCounts) ?? NO_DOWNLOAD_COUNTS;
+  const { inProgress: activeDownloads, failed: failedDownloads } =
+    useDownloadSummary();
   const [selected, setSelected] = React.useState<DoujinSearchResult | null>(
     null
   );

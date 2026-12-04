@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-dl-actions-"));
+process.env.HTOSHO_DATA_DIR = dataDir;
+
+// Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
+const { closeDb, initDb, getDb, schema } = await import("../src/db/index.js");
+const { downloadQueue } = await import("../src/downloader/engine.js");
+const { api } = await import("../src/routes/api.js");
+
+initDb();
+
+// No test here may reach a Doujin Provider: resume and retry pump the queue.
+const originalFetch = globalThis.fetch;
+globalThis.fetch = (() => {
+  throw new Error("Unexpected network call");
+}) as typeof fetch;
+after(() => {
+  globalThis.fetch = originalFetch;
+  closeDb();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+let nextGallery = 0;
+function insert(
+  values: Partial<typeof schema.downloadQueue.$inferInsert>
+): number {
+  const row = getDb()
+    .insert(schema.downloadQueue)
+    .values({
+      source: "hitomi",
+      galleryId: `route-${++nextGallery}`,
+      status: "queued",
+      outputFormat: "cbz",
+      ...values,
+    })
+    .run();
+  return Number(row.lastInsertRowid);
+}
+
+const post = (id: number, action: string) =>
+  api.request(`/downloads/${id}/${action}`, { method: "POST" });
+
+test("a packing download can be neither paused nor cancelled by the user", async () => {
+  const id = insert({
+    status: "downloading",
+    phase: "packing",
+    progressCurrent: 24,
+    progressTotal: 24,
+  });
+  assert.equal((await post(id, "pause")).status, 409);
+  assert.equal((await post(id, "cancel")).status, 409);
+  assert.equal(downloadQueue.get(id)!.state.type, "packing");
+});
+
+test("a queued download can be paused, and a paused one cancelled", async () => {
+  const id = insert({ status: "queued" });
+  assert.equal((await post(id, "pause")).status, 200);
+  assert.equal(downloadQueue.get(id)!.state.type, "paused");
+  assert.equal((await post(id, "cancel")).status, 200);
+  assert.equal(downloadQueue.get(id)!.state.type, "cancelled");
+});
+
+test("a failed download is retried, not resumed", async () => {
+  const id = insert({ status: "failed", errorCode: "network" });
+  assert.equal((await post(id, "resume")).status, 409);
+  assert.equal(downloadQueue.get(id)!.state.type, "failed");
+});
+
+test("a scheduled retry can be cancelled", async () => {
+  const id = insert({
+    status: "failed",
+    errorCode: "network",
+    retryCount: 1,
+    retryAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  assert.equal(downloadQueue.get(id)!.state.type, "retry-wait");
+  assert.equal((await post(id, "cancel")).status, 200);
+  assert.equal(downloadQueue.get(id)!.state.type, "cancelled");
+});
+
+test("an unknown download is not found", async () => {
+  assert.equal((await post(999_999, "pause")).status, 404);
+});

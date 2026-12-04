@@ -1493,7 +1493,7 @@ export function Downloader() {
             id: "manager" as const,
             label: "Downloads",
             count:
-              downloadSummary.failed || downloadSummary.active || undefined,
+              downloadSummary.failed || downloadSummary.inProgress || undefined,
             alert: downloadSummary.failed > 0,
           },
         ]}

@@ -2,6 +2,8 @@ import { formatDate, Cover, SourceBadge } from "./GalleryCard";
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
+import { DOWNLOAD_PHASE_LOOK, downloadProgress } from "../../lib/downloadPhase";
+import { isWorking } from "../../../../server/src/contracts/downloads";
 import {
   Loader2,
   Download as DownloadIcon,
@@ -17,7 +19,7 @@ import {
 } from "lucide-react";
 import { api, type DoujinSource, type DoujinSearchResult } from "../../lib/api";
 import {
-  useGalleryDownloadStatus,
+  useGalleryDownloadPhase,
   useGalleryDownloadTask,
 } from "../../lib/DownloadsContext";
 import { buildTagSearchFragment, cn, withUniqueKeys } from "../../lib/utils";
@@ -230,28 +232,20 @@ function DownloadProgressNotice({
 }) {
   const task = useGalleryDownloadTask(source, galleryId);
   if (!task) return null;
-  const packing = task.state?.type === "packing";
-  const retrying = task.state?.type === "retry-wait";
-  const resolving = task.status === "downloading" && task.phase === "resolving";
-  const counted = task.progressTotal > 0;
-  const pct = counted
-    ? Math.round((task.progressCurrent / task.progressTotal) * 100)
+  const phase = task.state.type;
+  const packing = phase === "packing";
+  const progress = downloadProgress(task);
+  const pages = progress
+    ? `${progress.current} of ${progress.total} pages`
     : null;
-  const pages = counted
-    ? `${task.progressCurrent} of ${task.progressTotal} pages`
-    : null;
-  const label = packing
-    ? "Packing the file…"
-    : retrying
-      ? "Waiting to retry"
-      : task.status === "queued"
-        ? "Queued"
-        : task.status === "paused"
-          ? `Paused${pages ? ` at ${pages}` : ""}`
-          : resolving || pct === null
-            ? "Starting download…"
-            : `Downloading · ${pct}% · ${pages}`;
-  const showBar = task.status === "downloading" || task.status === "paused";
+  const name = DOWNLOAD_PHASE_LOOK[phase].label;
+  const label =
+    phase === "paused" && pages
+      ? `${name} at ${pages}`
+      : phase === "downloading" && progress
+        ? `${name} · ${progress.percent}% · ${pages}`
+        : name;
+  const showBar = isWorking(phase) || phase === "paused";
   return (
     <div
       className="flex flex-col gap-2 rounded-md border border-border bg-surface-2/50 px-3 py-2"
@@ -271,7 +265,7 @@ function DownloadProgressNotice({
         <ProgressBar
           value={packing ? 1 : task.progressCurrent}
           max={packing ? 1 : task.progressTotal}
-          active={task.status === "downloading"}
+          active={phase === "downloading"}
           label={`Download progress for ${task.title ?? "this gallery"}`}
           className="h-1.5"
         />
@@ -312,7 +306,7 @@ export function GalleryDetailModal({
   selectedVariantKey?: string;
   onSelectVariant?: (item: DoujinSearchResult) => void;
 }) {
-  const downloading = !!useGalleryDownloadStatus(item.source, item.galleryId);
+  const downloading = !!useGalleryDownloadPhase(item.source, item.galleryId);
   const {
     data: gallery,
     isPending,

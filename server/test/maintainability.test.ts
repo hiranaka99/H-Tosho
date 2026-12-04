@@ -7,7 +7,6 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { MutationCoordinator } from "../src/lib/mutations.js";
 import { parseJobCommand } from "../src/contracts/jobs.js";
-import { downloadState } from "../src/contracts/downloads.js";
 import { migrateSchema, splitLegacyJobState } from "../src/db/migrations.js";
 import { buildZip } from "../src/downloader/zip.js";
 import { readComicInfo, setComicInfoFields } from "../src/lib/cbz.js";
@@ -202,36 +201,6 @@ test("failed schema migration rolls back changes and does not stamp its version"
   } finally {
     db.close();
   }
-});
-
-test("download lifecycle distinguishes cancellation and a scheduled retry from permanent failure", () => {
-  assert.deepEqual(
-    downloadState({
-      status: "failed",
-      errorCode: "cancelled",
-      retryAt: null,
-      retryCount: 0,
-    }),
-    { type: "cancelled" }
-  );
-  assert.deepEqual(
-    downloadState({
-      status: "failed",
-      errorCode: "network",
-      retryAt: "later",
-      retryCount: 1,
-    }),
-    { type: "retry-wait", retryAt: "later", retryCount: 1 }
-  );
-  assert.deepEqual(
-    downloadState({
-      status: "failed",
-      errorCode: "download-failed",
-      retryAt: null,
-      retryCount: 0,
-    }),
-    { type: "failed" }
-  );
 });
 
 test("scan waiting distinguishes unavailable status, deadline, and completed scans", async () => {
