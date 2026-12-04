@@ -37,7 +37,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { getDb, schema } from "../db/index.js";
 import { KavitaClient } from "../kavita/client.js";
-import { resolveSeriesDirectory } from "../services/seriesFiles.js";
+import { resolveSeriesArchives } from "../services/seriesFiles.js";
 import {
   getCredentialMap,
   getDownloaderSettings,
@@ -839,7 +839,7 @@ async function runDeleteSeriesJob(
   if (!lib) throw new Error(`Kavita library ${s.libraryId} not found`);
   const dl = getDownloaderSettings();
   const mappings = dl.libraryPathMappings ?? [];
-  const { dir, reason } = await resolveSeriesDirectory(libraries, s, "exact");
+  const { dir, reason } = await resolveSeriesArchives(libraries, s, "root");
   if (dir === null) {
     throw new Error(
       `Could not locate the series folder for "${s.name}" on this machine. ${reason}`

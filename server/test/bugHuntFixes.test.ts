@@ -15,7 +15,7 @@ const { parseComicInfo, renderComicInfoXml } =
 const { buildZip } = await import("../src/downloader/zip.js");
 const { listCbzImages, readComicInfoAndImageCount, readCoverImage } =
   await import("../src/lib/cbz.js");
-const { resolveSeriesArchives, seriesLibraries } =
+const { listSeriesArchives, seriesLibraries } =
   await import("../src/services/seriesFiles.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
@@ -208,11 +208,7 @@ describe("a series in a library's second folder", () => {
   const series = { libraryId: 7, folderPath: seriesDir };
 
   it("is found where Kavita says it is", async () => {
-    const { dir, files } = await resolveSeriesArchives(
-      libraries,
-      series,
-      "discovery"
-    );
+    const { dir, files } = await listSeriesArchives(libraries, series, "root");
     assert.equal(dir, seriesDir);
     assert.deepEqual(files, [path.join(seriesDir, "Chapter 1.cbz")]);
   });
@@ -221,11 +217,7 @@ describe("a series in a library's second folder", () => {
     const namesake = path.join(first, "Shared title");
     fs.mkdirSync(namesake);
     fs.writeFileSync(path.join(namesake, "Other series.cbz"), buildZip([]));
-    const { dir, files } = await resolveSeriesArchives(
-      libraries,
-      series,
-      "discovery"
-    );
+    const { dir, files } = await listSeriesArchives(libraries, series, "root");
     assert.equal(dir, seriesDir);
     assert.deepEqual(files, [path.join(seriesDir, "Chapter 1.cbz")]);
   });

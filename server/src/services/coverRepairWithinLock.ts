@@ -192,7 +192,7 @@ async function firstPage(
   const { dir, files, reason } = await resolveSeriesArchives(
     await seriesLibraries(client),
     series,
-    "exact"
+    "root"
   );
   if (dir === null)
     return {

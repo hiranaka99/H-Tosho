@@ -56,12 +56,18 @@ behaviour is documented in the [README](../README.md) and the
   `series_plain_title_choices` (connection-scoped; a row means the curator last
   applied the title without its Edition Label). `applyResolvedSeriesMatch` sets
   or clears it only for an explicitly selected title; automatic writes read it.
-- `services/seriesFiles.ts` resolves a Kavita series folder or lists its CBZ
-  files. Deletion, ComicInfo title rewrites, and first-page cover uploads
-  require the exact Kavita folder or an explicit Library Path Mapping. Archive
-  listing and series-scoped Better Edition Search can discover folders under
-  the shared download directory when no mapping applies. The module supplies
-  mount and mapping advice when a folder is unavailable.
+- `services/seriesFiles.ts` finds a Kavita series folder with its CBZ files.
+  Callers declare intent and the module picks the lookup. Writes (deletion,
+  ComicInfo title rewrites, first-page cover uploads) use
+  `resolveSeriesArchives()`, which requires the exact Kavita folder or an
+  explicit Library Path Mapping. Read-only listings (the archive-listing route,
+  series-scoped Better Edition Search) use `listSeriesArchives()`, which may
+  also discover the folder under the library root or the shared download
+  directory when no mapping applies. Both take the Kavita libraries the caller
+  holds (`seriesLibraries(client)` for a caller holding a client) and an
+  explicit depth: `root` needs only the folder to be readable, `recursive`
+  (series sync) every subfolder. The module supplies the mount and mapping
+  advice when a folder is unavailable.
 - `services/matchSuggestions.ts` discovers candidates for unmatched series
   without applying metadata. The `scan-matchable` job runs daily and on demand;
   suggestions and candidate rejections persist separately from accepted
@@ -537,7 +543,7 @@ behaviour is documented in the [README](../README.md) and the
     fail with a plain reason when Kavita does not answer, and hand the library
     folders to `rememberDuplicateLibraryRoots()` so the scan covers them.
     - `seriesScope(seriesId)`: the series' archives, from
-      `resolveSeriesArchives()`. It ignores the memory.
+      `listSeriesArchives()`. It ignores the memory.
     - `libraryScope(libraryIds)`: every archive that belongs to one of the
       named libraries. It honours the memory. The folders are the ones Kavita
       reports when the search starts, translated by the library path mappings.
