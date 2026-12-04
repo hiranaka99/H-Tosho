@@ -47,17 +47,23 @@ behaviour is documented in the [README](../README.md) and the
   operation creates one translator at its start, so a settings save during it
   cannot mix two versions of the mappings. The directions are deliberately
   asymmetric. Kavita→host follows the remote filesystem's case rules (Windows
-  drive and UNC roots case-insensitive, POSIX case-sensitive), takes the most
-  specific root, refuses `..` and `.` segments and results outside the mapped
-  folder, and resolves no symlinks. Host→Kavita resolves symlinks on both
-  sides, compares by plain host containment and joins with `/`, so a Windows
-  Kavita root yields mixed separators (`Z:\Manga/sub`). The remote-root
+  drive and UNC `//server/share` roots case-insensitive, POSIX case-sensitive;
+  a POSIX root shaped `//host/share` is indistinguishable and reads as UNC),
+  takes the most specific root, refuses `..` and `.` segments and results
+  outside the mapped folder, and resolves no symlinks. Host→Kavita resolves
+  symlinks on both sides, compares by plain host containment and joins with
+  `/`, so a Windows Kavita root yields mixed separators (`Z:\Manga/sub`).
+  Two mappings may share a host folder; host→Kavita then answers with the
+  first in mapping order. The remote-root
   identity and dot-segment rules live in the leaf `kavita/remoteRoots.ts`,
   shared with settings validation: saving a mapping whose Kavita root
   duplicates an earlier one is refused, while loading stored settings drops
   that later mapping (translation never used it) instead of resetting the
   downloader settings. The series-folder resolver and ownership matcher
-  entries in the same file still take the mappings as a parameter.
+  entries in the same file still take the mappings as a parameter, and
+  `services/seriesFiles.ts` reads them for itself; the series delete job keeps
+  its translator and that read in one synchronous step, so the folder and its
+  trusted roots come from one version.
 - `kavita/scans.ts` distinguishes completed, unavailable and timed-out waits;
   callers retain operation-specific verification in `libraryOperations.ts`.
 

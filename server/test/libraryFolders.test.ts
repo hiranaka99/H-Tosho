@@ -161,7 +161,20 @@ test("refuses to save two mappings for the same drive root in different letter c
   );
 });
 
-test("loads stored settings holding a same-drive-root pair with only the first mapping and every other setting intact", async () => {
+test("refuses a Kavita root whose `..` or `.` segment hides behind surrounding whitespace", () => {
+  for (const kavitaPath of [" /kavita/Manga/.. ", "/kavita/. ", " ./kavita"])
+    assert.equal(
+      parseDownloaderSettings({
+        ...DEFAULT_DOWNLOADER,
+        libraryPathMappings: [{ kavitaPath, localPath: manga }],
+      }),
+      null,
+      kavitaPath
+    );
+});
+
+test("loads stored settings holding a same-drive-root pair with only the first mapping and every other setting intact", async (t) => {
+  const warn = t.mock.method(console, "warn", () => undefined);
   const stored = {
     ...DEFAULT_DOWNLOADER,
     downloadDirectory: downloads,
@@ -183,6 +196,11 @@ test("loads stored settings holding a same-drive-root pair with only the first m
       { kavitaPath: "/kavita/Manga", localPath: manga },
     ],
   });
+  // The dropped mapping is named, so its disappearance can be explained.
+  const warnings = warn.mock.calls.map((call) => call.arguments.join(" "));
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0]?.includes("z:\\"));
+  assert.ok(warnings[0]?.includes(path.join(dataDir, "ignored")));
 });
 
 test("archive listing discovers readable volumes under the secondary root's shared path", async (t) => {

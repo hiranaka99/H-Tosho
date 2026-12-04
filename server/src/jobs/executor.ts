@@ -838,6 +838,9 @@ async function runDeleteSeriesJob(
   const lib = libraries.find((l) => l.id === s.libraryId);
   rememberLibraries(job, libraries);
   if (!lib) throw new Error(`Kavita library ${s.libraryId} not found`);
+  // The folder and its trusted roots must come from one version of the
+  // mappings. The resolver reads the settings itself, before its first await,
+  // so no await may separate this read from the call below.
   const dl = getDownloaderSettings();
   const paths = createPathTranslator(() => dl.libraryPathMappings);
   const { dir, reason, files } = await resolveSeriesArchives(

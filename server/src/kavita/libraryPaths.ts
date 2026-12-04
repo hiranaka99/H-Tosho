@@ -32,12 +32,14 @@ export type LibraryPathMappingSource = () =>
  * The Library Path Mapping module's translator, answering from the mappings
  * its source held when it was created. The two directions differ on purpose:
  * - Kavita→host follows the remote filesystem's case rules (Windows drive and
- *   UNC roots case-insensitive, POSIX roots case-sensitive), takes the most
- *   specific matching root, refuses `..` and `.` segments and any result
- *   outside the mapped host folder, and does not resolve symlinks.
+ *   UNC `//server/share` roots case-insensitive, POSIX roots case-sensitive),
+ *   takes the most specific matching root, refuses `..` and `.` segments and
+ *   any result outside the mapped host folder, and does not resolve symlinks.
  * - Host→Kavita resolves symlinks on both sides, compares by plain host path
  *   containment with no remote case rule, and joins with `/`, so a Windows
- *   Kavita root yields mixed separators (`Z:\Manga/sub`).
+ *   Kavita root yields mixed separators (`Z:\Manga/sub`). The mapped folder
+ *   itself gives its Kavita root without a trailing separator. When two
+ *   mappings share a host folder, the first in mapping order answers.
  */
 export interface PathTranslator {
   /** The mapped host path, or the Kavita-reported path when none applies. */
@@ -122,11 +124,12 @@ function hostToKavita(
     .toSorted((a, b) => b.root.length - a.root.length);
   const matched = roots.find((entry) => pathContains(entry.root, target));
   if (!matched) return localPath;
-  return (
-    matched.mapping.kavitaPath.replace(/[\\/]+$/, "") +
-    "/" +
-    path.relative(matched.root, target).replace(/\\/g, "/")
-  );
+  const base = matched.mapping.kavitaPath.replace(/[\\/]+$/, "");
+  const relative = path.relative(matched.root, target).replace(/\\/g, "/");
+  if (relative) return `${base}/${relative}`;
+  // The mapped folder itself: its Kavita root, keeping the separator only
+  // where it is the root of a filesystem (`/`, `Z:/`).
+  return base === "" || /^[a-z]:$/i.test(base) ? `${base}/` : base;
 }
 
 /**

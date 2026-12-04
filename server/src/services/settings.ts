@@ -643,12 +643,15 @@ export function parseDownloaderSettings(
       !path.isAbsolute(localPath.trim()) ||
       kavitaPath.includes("\0") ||
       localPath.includes("\0") ||
-      hasDotSegment(kavitaPath)
+      hasDotSegment(kavitaPath.trim())
     )
       return null;
     const root = remoteRootKey(kavitaPath.trim());
     if (roots.has(root)) {
       if (mode === "save") return null;
+      console.warn(
+        `[settings] Ignoring the stored Library Path Mapping ${kavitaPath.trim()} → ${localPath.trim()}: its Kavita root is already mapped by an earlier one. Saving the library folders removes it.`
+      );
       continue;
     }
     roots.add(root);

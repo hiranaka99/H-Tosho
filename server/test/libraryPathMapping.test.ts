@@ -59,6 +59,14 @@ describe("Kavita→host translation", () => {
     assert.equal(paths.toHost("//NAS/share/Series"), host("share", "Series"));
   });
 
+  it("reads a root starting with `//` as UNC only when it names a server and a share", () => {
+    const paths = createPathTranslator(() => [
+      { kavitaPath: "//data", localPath: host("data") },
+    ]);
+    assert.equal(paths.toHostOrNull("//DATA/Series"), null);
+    assert.equal(paths.toHost("//data/Series"), host("data", "Series"));
+  });
+
   it("matches POSIX roots only in their own letter case", () => {
     const paths = createPathTranslator(() => [
       { kavitaPath: "/kavita/Manga", localPath: host("manga") },
@@ -120,6 +128,35 @@ describe("host→Kavita translation", () => {
     );
     const elsewhere = host("inverse", "elsewhere");
     assert.equal(paths.toKavita(elsewhere), elsewhere);
+  });
+
+  it("gives the Kavita root with no trailing separator for the mapped host folder itself", () => {
+    const paths = createPathTranslator(() => [
+      { kavitaPath: "/kavita/Manga/", localPath: manga },
+    ]);
+    assert.equal(paths.toKavita(manga), "/kavita/Manga");
+    for (const [kavitaPath, expected] of [
+      ["/", "/"],
+      ["Z:\\", "Z:/"],
+    ])
+      assert.equal(
+        createPathTranslator(() => [{ kavitaPath, localPath: manga }]).toKavita(
+          manga
+        ),
+        expected
+      );
+  });
+
+  it("answers with the first mapping in list order when two share a host folder", () => {
+    const paths = createPathTranslator(() => [
+      { kavitaPath: "/kavita/A", localPath: manga },
+      { kavitaPath: "/kavita/B", localPath: manga },
+    ]);
+    assert.equal(
+      paths.toKavita(path.join(manga, "Series")),
+      "/kavita/A/Series"
+    );
+    assert.equal(paths.toHost("/kavita/B/Series"), path.join(manga, "Series"));
   });
 
   it("resolves symlinks on both sides", () => {

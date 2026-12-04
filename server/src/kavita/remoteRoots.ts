@@ -14,11 +14,14 @@ export const toPosixRoot = (p: string): string =>
 
 /**
  * Whether Kavita's filesystem compares this path case-insensitively: Windows
- * drive paths (a bare drive included) and UNC paths do, POSIX paths do not.
+ * drive paths (a bare drive included) and UNC paths (`//server/share`, either
+ * slash) do, POSIX paths do not. A leading `//` without a server and a share
+ * is read as POSIX; a POSIX path shaped `//host/share` cannot be told from UNC
+ * and is read as UNC.
  */
 export function remoteIgnoresCase(p: string): boolean {
   const base = toPosixRoot(p);
-  return /^[a-z]:(?:\/|$)/i.test(base) || base.startsWith("//");
+  return /^[a-z]:(?:\/|$)/i.test(base) || /^\/\/[^/]+\/[^/]+/.test(base);
 }
 
 /** Two Kavita roots are the same root exactly when their keys are equal. */
