@@ -1,0 +1,428 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it, type TestContext } from "node:test";
+
+const dataDir = fs.mkdtempSync(
+  path.join(os.tmpdir(), "htosho-series-folders-")
+);
+process.env.HTOSHO_DATA_DIR = dataDir;
+const { initDb } = await import("../src/db/index.js");
+initDb();
+const { buildZip } = await import("../src/downloader/zip.js");
+const { listSeriesArchives, resolveSeriesArchives } =
+  await import("../src/services/seriesFiles.js");
+const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
+  await import("../src/services/settings.js");
+
+/** The one unavailability message every caller reports. */
+const unreachable = (folderPath: string | null) =>
+  `H-Tosho cannot access this series' folder. Kavita folder: ${folderPath ?? "(not reported)"}.`;
+const mountAdvice = (folderPath: string | null) =>
+  `${unreachable(folderPath)} Mount Kavita's library folder at the same path or add a Library Path Mapping in Settings → Kavita → Kavita library folders.`;
+const mappedUnavailable = (folderPath: string, mapped: string) =>
+  `${unreachable(folderPath)} The mapped folder "${mapped}" is unavailable. Check that the mapped library folder is mounted and accessible in H-Tosho.`;
+
+function cbz(file: string): string {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, buildZip([]));
+  return file;
+}
+
+describe("a series folder only the shared download directory holds", () => {
+  // Kavita sees the library at a path this machine does not have, and no
+  // Library Path Mapping applies; the series was downloaded into the shared
+  // download directory under its own folder names.
+  const downloads = path.join(dataDir, "only-discovery", "downloads");
+  const discovered = path.join(downloads, "Artist", "Work");
+  const chapter = cbz(path.join(discovered, "Chapter 1.cbz"));
+  const libraries = [
+    { id: 3, path: "/kavita/Doujins", paths: ["/kavita/Doujins"] },
+  ];
+  const series = { libraryId: 3, folderPath: "/kavita/Doujins/Artist/Work" };
+  const settings = { ...DEFAULT_DOWNLOADER, downloadDirectory: downloads };
+
+  it("is refused to a change, with the mount advice", async () => {
+    setDownloaderSettings(settings);
+    const archives = await resolveSeriesArchives(libraries, series, "root");
+    assert.deepEqual(archives, {
+      dir: null,
+      reason: mountAdvice(series.folderPath),
+      files: [],
+    });
+  });
+
+  it("is discovered for a listing, with its archives", async () => {
+    setDownloaderSettings(settings);
+    const archives = await listSeriesArchives(libraries, series, "root");
+    assert.equal(archives.dir, discovered);
+    assert.equal(archives.reason, null);
+    assert.deepEqual(archives.files, [chapter]);
+  });
+});
+
+describe("a series folder under a Library Path Mapping", () => {
+  const local = path.join(dataDir, "mapped", "Manga");
+  const seriesDir = path.join(local, "Series");
+  const chapter = cbz(path.join(seriesDir, "Chapter 1.cbz"));
+  const volume = cbz(path.join(seriesDir, "Volume 2", "Chapter 2.cbz"));
+  const libraries = [
+    { id: 4, path: "/kavita/Manga", paths: ["/kavita/Manga"] },
+  ];
+  const series = { libraryId: 4, folderPath: "/kavita/Manga/Series" };
+  const settings = {
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: "",
+    libraryPathMappings: [{ kavitaPath: "/kavita/Manga", localPath: local }],
+  };
+
+  it("is changed in the mapped folder, with every archive in it", async () => {
+    setDownloaderSettings(settings);
+    const archives = await resolveSeriesArchives(
+      libraries,
+      series,
+      "recursive"
+    );
+    assert.equal(archives.dir, seriesDir);
+    assert.deepEqual(archives.files, [chapter, volume]);
+  });
+
+  it("is listed at the top level without a volume H-Tosho cannot read", async (t) => {
+    setDownloaderSettings(settings);
+    denyDirectoryRead(t, path.dirname(volume));
+    const archives = await resolveSeriesArchives(libraries, series, "root");
+    assert.equal(archives.dir, seriesDir);
+    assert.deepEqual(archives.files, [chapter]);
+  });
+
+  it("is unavailable recursively while a volume cannot be read", async (t) => {
+    setDownloaderSettings(settings);
+    denyDirectoryRead(t, path.dirname(volume));
+    const archives = await resolveSeriesArchives(
+      libraries,
+      series,
+      "recursive"
+    );
+    assert.deepEqual(archives, {
+      dir: null,
+      reason: mappedUnavailable(series.folderPath, seriesDir),
+      files: [],
+    });
+  });
+});
+
+/** One Kavita library, id 1, with a single folder. */
+const library = (root: string) => [{ id: 1, path: root, paths: [root] }];
+
+/** The shared download directory and Library Path Mappings in effect. */
+function use(
+  downloadDirectory: string,
+  libraryPathMappings: { kavitaPath: string; localPath: string }[] = []
+) {
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory,
+    libraryPathMappings,
+  });
+}
+
+describe("resolving a series folder through both entries", () => {
+  const base = path.join(dataDir, "resolve");
+  // The shared download directory, standing in for the container mount
+  // (/mnt/downloads) that Kavita sees under another name.
+  const downloads = path.join(base, "downloads");
+  const downloadsA = cbz(path.join(downloads, "Series A", "1.cbz"));
+  // A bare name match that a deeper trailing match must win over.
+  cbz(path.join(downloads, "Series B", "1.cbz"));
+  const genreB = cbz(path.join(downloads, "Genre", "Series B", "1.cbz"));
+  // A library folder this machine sees at Kavita's own path.
+  const nativeLib = path.join(base, "media", "Doujins");
+  const seriesC = cbz(path.join(nativeLib, "Series C", "1.cbz"));
+  const solo = cbz(path.join(nativeLib, "Solo", "1.cbz"));
+  // A download directory named like a library Kavita sees elsewhere.
+  const zMount = path.join(base, "Z", "Doujins");
+  const zMountA = cbz(path.join(zMount, "Series A", "1.cbz"));
+
+  const entries = [
+    ["a change", resolveSeriesArchives],
+    ["a listing", listSeriesArchives],
+  ] as const;
+  for (const [intent, entry] of entries) {
+    it(`finds Kavita's own folder when this machine has it, for ${intent}`, async () => {
+      use(downloads);
+      const archives = await entry(
+        library(nativeLib),
+        { libraryId: 1, folderPath: path.join(nativeLib, "Series C") },
+        "root"
+      );
+      assert.equal(archives.dir, path.join(nativeLib, "Series C"));
+      assert.deepEqual(archives.files, [seriesC]);
+    });
+
+    it(`finds a series stored at the library root, for ${intent}`, async () => {
+      use(downloads);
+      const archives = await entry(
+        library(nativeLib),
+        { libraryId: 1, folderPath: nativeLib },
+        "recursive"
+      );
+      assert.equal(archives.dir, nativeLib);
+      assert.deepEqual(archives.files, [seriesC, solo]);
+    });
+
+    it(`uses an explicit mapping over a download folder holding the same series, for ${intent}`, async () => {
+      use(zMount, [{ kavitaPath: "/kavita/Manga", localPath: downloads }]);
+      const archives = await entry(
+        library("/kavita/Manga"),
+        { libraryId: 1, folderPath: "/kavita/Manga/Series A" },
+        "root"
+      );
+      assert.equal(archives.dir, path.join(downloads, "Series A"));
+      assert.deepEqual(archives.files, [downloadsA]);
+    });
+
+    it(`bridges the case Kavita reports on a Windows path to a mapping, for ${intent}`, async () => {
+      use("", [{ kavitaPath: "Z:\\Manga", localPath: downloads }]);
+      const archives = await entry(
+        library("Z:\\Manga"),
+        { libraryId: 1, folderPath: "z:\\MANGA\\Genre\\Series B" },
+        "root"
+      );
+      assert.equal(archives.dir, path.join(downloads, "Genre", "Series B"));
+      assert.deepEqual(archives.files, [genreB]);
+    });
+
+    it(
+      `bridges the case Kavita reports to the case on a Windows disk, for ${intent}`,
+      { skip: process.platform !== "win32" && "case-insensitive disks only" },
+      async () => {
+        use("");
+        const reported = path.join(nativeLib, "Series C").toLowerCase();
+        const archives = await entry(
+          library(nativeLib.toUpperCase()),
+          { libraryId: 1, folderPath: reported },
+          "root"
+        );
+        assert.ok(archives.dir);
+        assert.equal(path.relative(path.dirname(seriesC), archives.dir), "");
+        assert.deepEqual(
+          archives.files.map((file) => path.relative(seriesC, file)),
+          [""]
+        );
+      }
+    );
+
+    it(`lets the most specific mapping win, for ${intent}`, async () => {
+      use("", [
+        { kavitaPath: "Z:\\Manga", localPath: zMount },
+        {
+          kavitaPath: "Z:\\Manga\\Genre",
+          localPath: path.join(downloads, "Genre"),
+        },
+      ]);
+      const archives = await entry(
+        library("Z:\\Manga"),
+        { libraryId: 1, folderPath: "Z:\\Manga\\Genre\\Series B" },
+        "root"
+      );
+      assert.equal(archives.dir, path.join(downloads, "Genre", "Series B"));
+      assert.deepEqual(archives.files, [genreB]);
+    });
+
+    it(`lets the most specific mapping win whatever their order, for ${intent}`, async () => {
+      use("", [
+        {
+          kavitaPath: "/kavita/Manga/Genre",
+          localPath: path.join(downloads, "Genre"),
+        },
+        { kavitaPath: "/kavita/Manga", localPath: zMount },
+      ]);
+      const archives = await entry(
+        library("/kavita/Manga"),
+        { libraryId: 1, folderPath: "/kavita/Manga/Genre/Series B" },
+        "root"
+      );
+      assert.equal(archives.dir, path.join(downloads, "Genre", "Series B"));
+    });
+
+    it(`maps a series at a mapped library root, for ${intent}`, async () => {
+      use("", [{ kavitaPath: "/kavita/Manga", localPath: downloads }]);
+      const archives = await entry(
+        library("/kavita/Manga"),
+        { libraryId: 1, folderPath: "/kavita/Manga" },
+        "root"
+      );
+      assert.equal(archives.dir, downloads);
+    });
+
+    it(`does not fall back to a download folder when a mapped mount is missing, for ${intent}`, async () => {
+      const missing = path.join(base, "missing-mount");
+      use(downloads, [{ kavitaPath: "/kavita/Manga", localPath: missing }]);
+      const archives = await entry(
+        library("/kavita/Manga"),
+        { libraryId: 1, folderPath: "/kavita/Manga/Series A" },
+        "root"
+      );
+      const mapped = path.join(missing, "Series A");
+      assert.deepEqual(archives, {
+        dir: null,
+        reason: mappedUnavailable("/kavita/Manga/Series A", mapped),
+        files: [],
+      });
+    });
+
+    // Each folder a traversal aims at exists, through Kavita's own path, a
+    // mapping or the download directory, so only the rejection stops it.
+    const local = path.join(base, "local");
+    fs.mkdirSync(local, { recursive: true });
+    for (const [libraryPath, folderPath] of [
+      [local, `${local}/../media/Doujins/Series C`],
+      ["/kavita/Manga", "/kavita/Manga/../../media/Doujins/Series C"],
+      ["/kavita/Manga", "/kavita/Manga/./Series A"],
+      ["Z:\\Manga", "Z:\\Manga\\..\\media\\Doujins\\Series C"],
+    ])
+      it(`rejects the traversal in ${folderPath.replace(base, "<fixture>")}, for ${intent}`, async () => {
+        use(downloads, [
+          { kavitaPath: "/kavita/Manga", localPath: path.join(local, "x") },
+          { kavitaPath: "Z:\\Manga", localPath: local },
+        ]);
+        const archives = await entry(
+          library(libraryPath),
+          { libraryId: 1, folderPath },
+          "root"
+        );
+        assert.deepEqual(archives, {
+          dir: null,
+          reason: mountAdvice(folderPath),
+          files: [],
+        });
+      });
+
+    it(`does not map a folder that only shares a mapping's name prefix, for ${intent}`, async () => {
+      use("", [{ kavitaPath: "/kavita/Manga", localPath: downloads }]);
+      const archives = await entry(
+        library("/kavita/Manga-extra"),
+        { libraryId: 1, folderPath: "/kavita/Manga-extra/Series A" },
+        "root"
+      );
+      assert.deepEqual(archives, {
+        dir: null,
+        reason: mountAdvice("/kavita/Manga-extra/Series A"),
+        files: [],
+      });
+    });
+
+    it(`reports a series without a folder as unavailable, for ${intent}`, async () => {
+      use(downloads);
+      const archives = await entry(
+        library(nativeLib),
+        { libraryId: 1, folderPath: null },
+        "root"
+      );
+      assert.deepEqual(archives, {
+        dir: null,
+        reason: mountAdvice(null),
+        files: [],
+      });
+    });
+  }
+
+  // Discovery: Kavita's folder is not on this machine and no mapping applies.
+  const discoveries: {
+    name: string;
+    downloadDirectory: string;
+    libraryPath: string;
+    folderPath: string;
+    found: string | null;
+    files?: string[];
+  }[] = [
+    {
+      name: "matches a download directory named like the library",
+      downloadDirectory: zMount,
+      libraryPath: path.join(base, "remote", "Doujins"),
+      folderPath: `${base}/remote/Doujins/Series A`,
+      found: path.join(zMount, "Series A"),
+      files: [zMountA],
+    },
+    {
+      name: "finds the series folder under a differently named mount",
+      downloadDirectory: downloads,
+      libraryPath: "/kavita/Doujins",
+      folderPath: "/kavita/Doujins/Series A",
+      found: path.join(downloads, "Series A"),
+      files: [downloadsA],
+    },
+    {
+      name: "prefers deeper trailing segments over a bare name match",
+      downloadDirectory: downloads,
+      libraryPath: "/kavita/Doujins",
+      folderPath: "/kavita/Doujins/Genre/Series B",
+      found: path.join(downloads, "Genre", "Series B"),
+      files: [genreB],
+    },
+    {
+      name: "recovers a stale Kavita subpath from the segments that remain",
+      downloadDirectory: "",
+      libraryPath: nativeLib,
+      folderPath: `${nativeLib}/Old/Solo`,
+      found: path.join(nativeLib, "Solo"),
+      files: [solo],
+    },
+    {
+      name: "finds nothing when no folder holds the series",
+      downloadDirectory: downloads,
+      libraryPath: "/kavita/Doujins",
+      folderPath: "/kavita/Doujins/Ghost Series",
+      found: null,
+    },
+  ];
+  for (const d of discoveries) {
+    it(`${d.name}, for a listing only`, async () => {
+      use(d.downloadDirectory);
+      const libraries = library(d.libraryPath);
+      const series = { libraryId: 1, folderPath: d.folderPath };
+      const listed = await listSeriesArchives(libraries, series, "root");
+      assert.equal(listed.dir, d.found);
+      if (d.files) assert.deepEqual(listed.files, d.files);
+      const changed = await resolveSeriesArchives(libraries, series, "root");
+      assert.deepEqual(changed, {
+        dir: null,
+        reason: mountAdvice(d.folderPath),
+        files: [],
+      });
+    });
+  }
+
+  it("finds nothing for a listing when Kavita names no library for the series", async () => {
+    use(downloads);
+    const archives = await listSeriesArchives(
+      library("/kavita/Doujins"),
+      { libraryId: 2, folderPath: "/kavita/Doujins/Series A" },
+      "root"
+    );
+    assert.deepEqual(archives, {
+      dir: null,
+      reason: mountAdvice("/kavita/Doujins/Series A"),
+      files: [],
+    });
+  });
+});
+
+function denyDirectoryRead(t: TestContext, deniedFolder: string): void {
+  const readdir = fs.promises.readdir;
+  t.mock.method(
+    fs.promises,
+    "readdir",
+    async (...args: Parameters<typeof readdir>) => {
+      const [dir] = args;
+      if (dir === deniedFolder)
+        throw Object.assign(new Error("Permission denied"), {
+          code: "EACCES",
+          syscall: "scandir",
+          path: dir,
+        });
+      return readdir(...args);
+    }
+  );
+}

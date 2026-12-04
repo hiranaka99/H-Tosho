@@ -51,6 +51,20 @@ export function safeRealpath(value: string): string {
 }
 
 /**
+ * The path as the filesystem spells it: links resolved and, on Windows, letter
+ * case and short names replaced by the folder names on disk. Two spellings of
+ * one folder compare equal, so a containment check is not fooled by Kavita
+ * reporting `Z:MANGA` for `Z:Manga`. Falls back to the path as given.
+ */
+export function canonicalPath(value: string): string {
+  try {
+    return fs.realpathSync.native(value);
+  } catch {
+    return safeRealpath(value);
+  }
+}
+
+/**
  * `safeRealpath()` for many paths that share folders, such as the archives
  * of a library. Resolving a path asks the disk about every folder above it, so
  * resolving each archive on its own repeats the same questions thousands of

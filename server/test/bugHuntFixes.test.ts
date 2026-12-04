@@ -15,7 +15,7 @@ const { parseComicInfo, renderComicInfoXml } =
 const { buildZip } = await import("../src/downloader/zip.js");
 const { listCbzImages, readComicInfoAndImageCount, readCoverImage } =
   await import("../src/lib/cbz.js");
-const { resolveSeriesArchives } =
+const { listSeriesArchives, cachedKavitaLibraries } =
   await import("../src/services/seriesFiles.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
@@ -194,27 +194,21 @@ describe("a series in a library's second folder", () => {
   fs.mkdirSync(seriesDir, { recursive: true });
   fs.writeFileSync(path.join(seriesDir, "Chapter 1.cbz"), buildZip([]));
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: "" });
-  /** A fresh client each time: library folders are cached per client. */
-  const client = () => ({
-    getLibraries: async () => [
-      {
-        id: 7,
-        name: "Manga",
-        monitor: true,
-        mediaFormat: "manga" as const,
-        path: first,
-        paths: [first, second],
-      },
-    ],
-  });
+  /** The Kavita libraries the caller already holds. */
+  const libraries = [
+    {
+      id: 7,
+      name: "Manga",
+      monitor: true,
+      mediaFormat: "manga" as const,
+      path: first,
+      paths: [first, second],
+    },
+  ];
   const series = { libraryId: 7, folderPath: seriesDir };
 
   it("is found where Kavita says it is", async () => {
-    const { dir, files } = await resolveSeriesArchives(
-      client(),
-      series,
-      "discovery"
-    );
+    const { dir, files } = await listSeriesArchives(libraries, series, "root");
     assert.equal(dir, seriesDir);
     assert.deepEqual(files, [path.join(seriesDir, "Chapter 1.cbz")]);
   });
@@ -223,12 +217,46 @@ describe("a series in a library's second folder", () => {
     const namesake = path.join(first, "Shared title");
     fs.mkdirSync(namesake);
     fs.writeFileSync(path.join(namesake, "Other series.cbz"), buildZip([]));
-    const { dir, files } = await resolveSeriesArchives(
-      client(),
-      series,
-      "discovery"
-    );
+    const { dir, files } = await listSeriesArchives(libraries, series, "root");
     assert.equal(dir, seriesDir);
     assert.deepEqual(files, [path.join(seriesDir, "Chapter 1.cbz")]);
+  });
+});
+
+describe("the libraries a client-holding caller resolves against", () => {
+  const library = {
+    id: 1,
+    name: "Manga",
+    monitor: true,
+    mediaFormat: "manga" as const,
+    path: "/kavita/manga",
+    paths: ["/kavita/manga"],
+  };
+
+  it("are asked of Kavita once for a run of series", async () => {
+    let asked = 0;
+    const client = {
+      getLibraries: async () => {
+        asked += 1;
+        return [library];
+      },
+    };
+    assert.deepEqual(await cachedKavitaLibraries(client), [library]);
+    assert.deepEqual(await cachedKavitaLibraries(client), [library]);
+    assert.equal(asked, 1);
+  });
+
+  it("are asked again after Kavita failed to answer", async () => {
+    let asked = 0;
+    const client = {
+      getLibraries: async () => {
+        asked += 1;
+        if (asked === 1) throw new Error("Kavita is down");
+        return [library];
+      },
+    };
+    await assert.rejects(cachedKavitaLibraries(client), /Kavita is down/);
+    assert.deepEqual(await cachedKavitaLibraries(client), [library]);
+    assert.equal(asked, 2);
   });
 });

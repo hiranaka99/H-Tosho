@@ -29,7 +29,7 @@ import type {
 import { fetchProviderMetadata } from "../match/autoMatcher.js";
 import { setSeriesTitleInCbzFiles } from "../lib/cbz.js";
 import { isPathUnreachable } from "../lib/paths.js";
-import { resolveSeriesArchives } from "./seriesFiles.js";
+import { resolveSeriesArchives, cachedKavitaLibraries } from "./seriesFiles.js";
 import { mapLimit } from "../lib/http.js";
 import { matchVolumeCovers } from "../contracts/volumeCovers.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
@@ -529,10 +529,9 @@ async function prepareTitleArchives(
   opts: Pick<ApplySeriesOptions, "signal" | "isCancelled">
 ): Promise<{ files: string[] } | { reason: string }> {
   const { dir, files, reason } = await resolveSeriesArchives(
-    client,
+    await cachedKavitaLibraries(client),
     series,
-    "exact",
-    { requireAllDirectories: true }
+    "recursive"
   );
   const checkCancelled = () => {
     if (opts.signal?.aborted || opts.isCancelled?.())

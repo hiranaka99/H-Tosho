@@ -3,7 +3,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { getDownloaderSettings } from "../../services/settings.js";
-import { resolveSeriesArchives } from "../../services/seriesFiles.js";
+import {
+  cachedKavitaLibraries,
+  listSeriesArchives,
+} from "../../services/seriesFiles.js";
 import {
   imageMime,
   listCbzImages,
@@ -187,10 +190,10 @@ api.get("/cbz/series/:id", async (c) => {
   if (!seriesResult.ok)
     return c.json({ error: errMsg(seriesResult.error) }, 404);
   const { series } = seriesResult;
-  const { dir, reason, files } = await resolveSeriesArchives(
-    { getLibraries: async () => prefetchedLibs ?? client.getLibraries() },
+  const { dir, reason, files } = await listSeriesArchives(
+    prefetchedLibs ?? (await cachedKavitaLibraries(client)),
     series,
-    "discovery"
+    "root"
   );
   // Prefill chapter numbers (merge dialog) from the archives' existing metadata.
   // Bounded: a large series must not open every archive at once.

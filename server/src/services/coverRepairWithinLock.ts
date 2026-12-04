@@ -18,7 +18,7 @@ import {
 } from "./metadataHistory.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
 import { invalidateSeriesCoverCache } from "./seriesCoverCache.js";
-import { resolveSeriesArchives } from "./seriesFiles.js";
+import { resolveSeriesArchives, cachedKavitaLibraries } from "./seriesFiles.js";
 
 /**
  * How long a repair waits for Kavita's forced refresh to produce a cover.
@@ -190,14 +190,14 @@ async function firstPage(
   series: { libraryId: number; folderPath?: string | null }
 ): Promise<FirstPage> {
   const { dir, files, reason } = await resolveSeriesArchives(
-    client,
+    await cachedKavitaLibraries(client),
     series,
-    "exact"
+    "root"
   );
   if (dir === null)
     return {
       kind: "no-archives",
-      reason: `H-Tosho cannot access this series' folder. Kavita folder: ${series.folderPath ?? "(not reported)"}. ${reason}`,
+      reason,
     };
   if (!files.length)
     return {

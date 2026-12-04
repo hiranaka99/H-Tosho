@@ -89,65 +89,6 @@ export function libraryRootFor(
   return containing[0] ?? library?.path;
 }
 
-export function resolveSeriesHostDir(opts: {
-  libraryPath?: string | null;
-  folderPath?: string | null;
-  anchors: string[];
-  mappings?: LibraryPathMapping[];
-}): string | null {
-  const { libraryPath, folderPath, anchors } = opts;
-  if (folderPath) {
-    if (
-      folderPath
-        .replace(/\\/g, "/")
-        .split("/")
-        .some((segment) => segment === ".." || segment === ".")
-    )
-      return null;
-    const mapped = mapKavitaPathToLocalPath(folderPath, opts.mappings);
-    if (mapped) {
-      // An explicit mapping takes precedence over guessed download folders.
-      // A missing mount must not redirect a rename to another library.
-      try {
-        return fs.statSync(mapped).isDirectory() ? mapped : null;
-      } catch {
-        return null;
-      }
-    }
-  }
-  if (!libraryPath || !folderPath) return null;
-  // Series subpath = folderPath with the library prefix stripped (Kavita-side paths).
-  const rel =
-    kavitaRelativePath(libraryPath, folderPath) ?? toPosix(folderPath);
-
-  // Candidate roots, most specific first: the library path itself when it exists
-  // locally, then anchors whose folder name matches the library's.
-  const roots: string[] = [];
-  if (fs.existsSync(libraryPath)) roots.push(libraryPath);
-  const want = lastSegment(libraryPath);
-  for (const a of anchors) if (lastSegment(a) === want) roots.push(a);
-
-  for (const root of roots) {
-    if (!rel) return root;
-    const candidate = path.join(root, ...rel.split("/"));
-    if (fs.existsSync(candidate)) return candidate;
-  }
-
-  // Mount point names differ (e.g. /media/Doujins vs /mnt/downloads): fall back
-  // to the series folder's own trailing segments under every anchor. Deeper
-  // matches are tried first so a nested layout wins over a bare name collision.
-  if (!rel) return null;
-  const tail = rel.split("/");
-  const fallbackAnchors = [libraryPath, ...anchors];
-  for (let depth = Math.min(3, tail.length); depth >= 1; depth--) {
-    for (const a of fallbackAnchors) {
-      const candidate = path.join(a, ...tail.slice(-depth));
-      if (fs.existsSync(candidate)) return candidate;
-    }
-  }
-  return null;
-}
-
 const isDirAsync = async (p: string) => {
   try {
     return (await fs.promises.stat(p)).isDirectory();
@@ -156,34 +97,41 @@ const isDirAsync = async (p: string) => {
   }
 };
 
-type SeriesHostDirOptions = {
-  libraryPath?: string | null;
-  folderPath?: string | null;
-  anchors: string[];
-  mappings?: LibraryPathMapping[];
-};
+const hasDotSegment = (p: string) =>
+  toPosix(p)
+    .split("/")
+    .some((segment) => segment === ".." || segment === ".");
 
-export type SeriesDirectoryLookup = "exact" | "discovery";
+/**
+ * Where Kavita's own path or an explicit Library Path Mapping puts a series
+ * folder. Every outcome but `not-applicable` is final: nothing may be guessed
+ * in its place.
+ * - `mapped`: a Library Path Mapping names the folder and it exists here.
+ * - `mapped-unavailable`: a mapping names the folder but it is missing here.
+ * - `kavita-path`: Kavita's own path exists on this machine.
+ * - `refused`: Kavita reports no folder, or a path with a `..` or `.` segment.
+ * - `not-applicable`: no mapping applies and Kavita's path is not here, so a
+ *   read-only caller may still use {@link discoverSeriesHostDirectory}.
+ */
+export type ExactSeriesFolder =
+  | { kind: "mapped"; dir: string }
+  | { kind: "mapped-unavailable"; mappedPath: string }
+  | { kind: "kavita-path"; dir: string }
+  | { kind: "refused" }
+  | { kind: "not-applicable" };
 
-export async function locateSeriesHostDirectory(
-  opts: SeriesHostDirOptions,
-  mode: SeriesDirectoryLookup
-): Promise<{ dir: string | null; mappedPath?: string }> {
-  const { libraryPath, folderPath, anchors } = opts;
-  if (
-    !folderPath ||
-    toPosix(folderPath)
-      .split("/")
-      .some((segment) => segment === ".." || segment === ".")
-  )
-    return { dir: null };
+/** The exact folder for a series; see {@link ExactSeriesFolder}. */
+export async function exactSeriesHostDirectory(
+  folderPath: string | null | undefined,
+  mappings: LibraryPathMapping[] = []
+): Promise<ExactSeriesFolder> {
+  if (!folderPath || hasDotSegment(folderPath)) return { kind: "refused" };
 
-  const mapped = mapKavitaPathToLocalPath(folderPath, opts.mappings);
+  const mapped = mapKavitaPathToLocalPath(folderPath, mappings);
   if (mapped) {
-    return {
-      dir: (await isDirAsync(mapped)) ? mapped : null,
-      mappedPath: mapped,
-    };
+    return (await isDirAsync(mapped))
+      ? { kind: "mapped", dir: mapped }
+      : { kind: "mapped-unavailable", mappedPath: mapped };
   }
   // On Windows a single leading slash is relative to the current drive.
   if (
@@ -191,19 +139,23 @@ export async function locateSeriesHostDirectory(
     !(process.platform === "win32" && /^[\\/](?![\\/])/.test(folderPath)) &&
     (await isDirAsync(folderPath))
   )
-    return { dir: folderPath };
-
-  if (mode === "exact" || !libraryPath) return { dir: null };
-  return {
-    dir: await discoverSeriesHostDirectory(libraryPath, folderPath, anchors),
-  };
+    return { kind: "kavita-path", dir: folderPath };
+  return { kind: "not-applicable" };
 }
 
-async function discoverSeriesHostDirectory(
+/**
+ * Guess a series folder Kavita sees at another path: its subpath under the
+ * library root when that exists here or a local anchor (the download
+ * directory) carries the library's folder name, then its trailing segments
+ * under any of them, deepest first. Only for read-only callers; a write must
+ * use {@link exactSeriesHostDirectory}.
+ */
+export async function discoverSeriesHostDirectory(
   libraryPath: string,
   folderPath: string,
   anchors: string[]
 ): Promise<string | null> {
+  if (hasDotSegment(folderPath)) return null;
   const rel =
     kavitaRelativePath(libraryPath, folderPath) ?? toPosix(folderPath);
 

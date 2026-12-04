@@ -223,18 +223,45 @@ test("delete-series refuses to delete a library root", async () => {
   );
 });
 
-test("delete-series fails clearly when the folder cannot be located", async () => {
+test("delete-series reports an unreachable folder with the shared unavailability message", async () => {
   fs.mkdirSync(LIBRARY_ROOT, { recursive: true });
+  const folderPath = path.join(LIBRARY_ROOT, "Does-Not-Exist");
   const { fetchMock } = fakeKavita({
     id: 7,
     libraryId: 7,
     name: "Ghost",
-    folderPath: path.join(LIBRARY_ROOT, "Does-Not-Exist"),
+    folderPath,
   });
   globalThis.fetch = fetchMock;
 
   await assert.rejects(
     runJob(makeJob(7), () => {}),
-    /Could not locate the series folder/
+    {
+      message: `H-Tosho cannot access this series' folder. Kavita folder: ${folderPath}. Mount Kavita's library folder at the same path or add a Library Path Mapping in Settings → Kavita → Kavita library folders.`,
+    }
   );
 });
+
+test(
+  "delete-series deletes a series whose Kavita folder differs from the disk only in letter case",
+  {
+    skip: process.platform !== "win32" && "Windows paths are case-insensitive",
+  },
+  async () => {
+    const dir = makeSeriesFolder("Case Series", 2);
+    const { requests, fetchMock } = fakeKavita({
+      id: 11,
+      libraryId: 7,
+      name: "Case Series",
+      folderPath: path.join(LIBRARY_ROOT.toUpperCase(), "CASE SERIES"),
+    });
+    globalThis.fetch = fetchMock;
+
+    assert.deepEqual(await runJob(makeJob(11), () => {}), { deleted: 2 });
+    assert.equal(fs.existsSync(dir), false, "the series folder is gone");
+    assert.ok(fs.existsSync(LIBRARY_ROOT), "the library root survives");
+    assert.ok(
+      requests.some((u) => u.includes("/api/Library/scan?libraryId=7"))
+    );
+  }
+);

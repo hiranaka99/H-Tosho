@@ -74,7 +74,7 @@ import {
 } from "./galleryDuplicates.js";
 import { isAccountConfigured } from "./ehentaiAccount.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
-import { resolveSeriesArchives } from "./seriesFiles.js";
+import { listSeriesArchives } from "./seriesFiles.js";
 import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 
 /** Whether an archive path belongs to the Owned Copies being searched for. */
@@ -181,14 +181,9 @@ async function resolveSeries(seriesId: number): Promise<InScope> {
     throw kavitaDidNotAnswer("this series' archives", error);
   }
   rememberDuplicateLibraryRoots(libraries);
-  const { dir, reason, files } = await resolveSeriesArchives(
-    { getLibraries: async () => libraries },
-    series,
-    "discovery"
-  );
-  if (!dir)
-    throw new Error(`H-Tosho cannot access this series' CBZ files. ${reason}`);
-  const keys = new Set(files.map(pathKey));
+  const archives = await listSeriesArchives(libraries, series, "root");
+  if (archives.dir === null) throw new Error(archives.reason);
+  const keys = new Set(archives.files.map(pathKey));
   return (archivePath) => keys.has(pathKey(archivePath));
 }
 
