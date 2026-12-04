@@ -4,7 +4,8 @@ import { getDb, schema } from "../db/index.js";
 import { allProviderIds, getProvider } from "../providers/registry.js";
 import type { ProviderCredentials } from "../providers/types.js";
 import path from "node:path";
-import type { LibraryPathMapping } from "../lib/cbz.js";
+import type { LibraryPathMapping } from "../kavita/libraryPaths.js";
+import { hasDotSegment, remoteRootKey } from "../kavita/remoteRoots.js";
 import { createHash } from "node:crypto";
 import type { NotificationSettings } from "../contracts/notifications.js";
 import {
@@ -611,16 +612,15 @@ export const DEFAULT_DOWNLOADER: DownloaderSettings = {
   ehentaiBannedTags: [],
 };
 
-const rootKey = (p: string) => {
-  const normalized = p.replace(/\\/g, "/").replace(/\/+$/, "");
-  return /^[a-z]:\//i.test(normalized) || normalized.startsWith("//")
-    ? normalized.toLowerCase()
-    : normalized;
-};
-
-/** Validate the complete downloader configuration accepted from storage or HTTP. */
+/**
+ * Validate the complete downloader configuration. A `save` (settings screen or
+ * API) refuses a mapping whose Kavita root duplicates an earlier one. A `load`
+ * of stored settings drops that later mapping instead, as translation never
+ * uses it, so an older stored configuration never falls back to the defaults.
+ */
 export function parseDownloaderSettings(
-  value: unknown
+  value: unknown,
+  mode: "save" | "load" = "save"
 ): DownloaderSettings | null {
   if (!isRecord(value)) return null;
   const s = value;
@@ -628,6 +628,7 @@ export function parseDownloaderSettings(
     s.libraryPathMappings === undefined ? [] : s.libraryPathMappings;
   if (!Array.isArray(rawMappings)) return null;
   const libraryPathMappings: LibraryPathMapping[] = [];
+  const roots = new Set<string>();
   for (const m of rawMappings as unknown[]) {
     if (!m || typeof m !== "object") return null;
     const kavitaPath = readField(m, "kavitaPath");
@@ -642,22 +643,20 @@ export function parseDownloaderSettings(
       !path.isAbsolute(localPath.trim()) ||
       kavitaPath.includes("\0") ||
       localPath.includes("\0") ||
-      kavitaPath
-        .replace(/\\/g, "/")
-        .split("/")
-        .some((segment) => segment === ".." || segment === ".")
+      hasDotSegment(kavitaPath)
     )
       return null;
+    const root = remoteRootKey(kavitaPath.trim());
+    if (roots.has(root)) {
+      if (mode === "save") return null;
+      continue;
+    }
+    roots.add(root);
     libraryPathMappings.push({
       kavitaPath: kavitaPath.trim(),
       localPath: localPath.trim(),
     });
   }
-  if (
-    new Set(libraryPathMappings.map((m) => rootKey(m.kavitaPath))).size !==
-    libraryPathMappings.length
-  )
-    return null;
   if (
     typeof s.downloadDirectory !== "string" ||
     (s.format !== "cbz" && s.format !== "folder") ||
@@ -704,7 +703,7 @@ const downloaderSetting = settingCache<DownloaderSettings>(
     if (!row) return { ...DEFAULT_DOWNLOADER };
     const stored = parseJsonRecord(row.valueJson);
     return (
-      parseDownloaderSettings({ ...DEFAULT_DOWNLOADER, ...stored }) ?? {
+      parseDownloaderSettings({ ...DEFAULT_DOWNLOADER, ...stored }, "load") ?? {
         ...DEFAULT_DOWNLOADER,
       }
     );

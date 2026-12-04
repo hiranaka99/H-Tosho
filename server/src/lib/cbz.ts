@@ -1,9 +1,5 @@
 export { lastSegment, pathContains } from "./paths.js";
 import { errnoCode } from "../contracts/guards.js";
-export {
-  mapKavitaPathToLocalPath,
-  type LibraryPathMapping,
-} from "../kavita/libraryPaths.js";
 import { randomUUID, createHash } from "node:crypto";
 import {
   archiveMutations,

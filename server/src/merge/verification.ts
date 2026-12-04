@@ -6,7 +6,7 @@ import { getDb, schema } from "../db/index.js";
 import { JobCancelled } from "../jobs/lifecycle.js";
 import type { LogFn } from "../jobs/queue.js";
 import { kavitaNormalizeName } from "../kavita/client.js";
-import { mapKavitaPathToLocalPath } from "../kavita/libraryPaths.js";
+import { createPathTranslator } from "../kavita/libraryPaths.js";
 import { waitForScan } from "../kavita/scans.js";
 import type { KavitaChapterDto } from "../kavita/types.js";
 import { mapLimit } from "../lib/http.js";
@@ -39,7 +39,9 @@ export async function removeVacantSourceSeries(
 ): Promise<void> {
   if (seriesIds.length === 0) return;
   const deleted: number[] = [];
-  const mappings = settings.getDownloaderPaths().libraryPathMappings ?? [];
+  const paths = createPathTranslator(
+    () => settings.getDownloaderPaths().libraryPathMappings
+  );
   const targetKey = await archiveResourceAsync(targetDir);
   for (const id of seriesIds) {
     if (!(await beforeDelete(id))) continue;
@@ -49,8 +51,7 @@ export async function removeVacantSourceSeries(
       for (const chapter of chapters) {
         for (const file of chapter.files ?? []) {
           if (!file.filePath) continue;
-          const local =
-            mapKavitaPathToLocalPath(file.filePath, mappings) ?? file.filePath;
+          const local = paths.toHost(file.filePath);
           const exists = await fs.promises.access(local).then(
             () => true,
             () => false
@@ -126,7 +127,9 @@ export async function rescanAndVerifyMerge(
   };
   try {
     const libraries = await client.getLibraries();
-    const mappings = settings.getDownloaderPaths().libraryPathMappings ?? [];
+    const paths = createPathTranslator(
+      () => settings.getDownloaderPaths().libraryPathMappings
+    );
     let lib =
       opts.libraryId != null
         ? libraries.find((l) => l.id === opts.libraryId)
@@ -136,10 +139,7 @@ export async function rescanAndVerifyMerge(
       for (const candidate of libraries) {
         const rootPaths = await Promise.all(
           (candidate.paths ?? (candidate.path ? [candidate.path] : [])).map(
-            (root) =>
-              safeRealpathAsync(
-                mapKavitaPathToLocalPath(root, mappings) ?? root
-              )
+            (root) => safeRealpathAsync(paths.toHost(root))
           )
         );
         if (rootPaths.some((root) => pathContains(root, realTarget))) {
@@ -206,13 +206,13 @@ export async function rescanAndVerifyMerge(
     const toIndexedSet = async (
       chapters: KavitaChapterDto[]
     ): Promise<Set<string>> => {
-      const paths = chapters.flatMap((chapter) =>
+      const filePaths = chapters.flatMap((chapter) =>
         (chapter.files ?? [])
           .map((f) => f.filePath)
           .filter((fp): fp is string => !!fp)
       );
-      const keys = await mapLimit(paths, 16, (fp) =>
-        archiveResourceAsync(mapKavitaPathToLocalPath(fp, mappings) ?? fp)
+      const keys = await mapLimit(filePaths, 16, (fp) =>
+        archiveResourceAsync(paths.toHost(fp))
       );
       return new Set(keys);
     };
@@ -243,7 +243,7 @@ export async function rescanAndVerifyMerge(
       await Promise.all(
         series.map(async (item) => {
           const mapped = item.folderPath
-            ? mapKavitaPathToLocalPath(item.folderPath, mappings)
+            ? paths.toHostOrNull(item.folderPath)
             : null;
           if (!mapped) {
             likely.push(item);

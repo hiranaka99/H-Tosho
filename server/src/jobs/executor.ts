@@ -37,6 +37,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { getDb, schema } from "../db/index.js";
 import { KavitaClient } from "../kavita/client.js";
+import { createPathTranslator } from "../kavita/libraryPaths.js";
 import { resolveSeriesArchives } from "../services/seriesFiles.js";
 import {
   getCredentialMap,
@@ -73,7 +74,6 @@ import {
 } from "../notify/dispatcher.js";
 import { jobQueue, JobCancelled, type Job, type LogFn } from "./queue.js";
 import {
-  mapKavitaPathToLocalPath,
   pathContains,
   editComicInfo,
   resolveExistingFile,
@@ -839,7 +839,7 @@ async function runDeleteSeriesJob(
   rememberLibraries(job, libraries);
   if (!lib) throw new Error(`Kavita library ${s.libraryId} not found`);
   const dl = getDownloaderSettings();
-  const mappings = dl.libraryPathMappings ?? [];
+  const paths = createPathTranslator(() => dl.libraryPathMappings);
   const { dir, reason, files } = await resolveSeriesArchives(
     libraries,
     s,
@@ -852,10 +852,8 @@ async function runDeleteSeriesJob(
   // reports in other letter case is still found inside its root on Windows.
   const realDir = canonicalPath(dir);
   const trustedRoots = [
-    ...(lib.paths ?? (lib.path ? [lib.path] : [])).map(
-      (r) => mapKavitaPathToLocalPath(r, mappings) ?? r
-    ),
-    ...mappings.map((m) => m.localPath),
+    ...(lib.paths ?? (lib.path ? [lib.path] : [])).map(paths.toHost),
+    ...paths.hostRoots(),
     ...(dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : []),
   ].map((r) => canonicalPath(r));
   if (

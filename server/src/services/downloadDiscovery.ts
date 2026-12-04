@@ -9,9 +9,8 @@ import {
 } from "../jobs/context.js";
 import { KavitaClient } from "../kavita/client.js";
 import {
+  createPathTranslator,
   libraryContainingPath,
-  mapKavitaPathToLocalPath,
-  mapLocalPathToKavita,
 } from "../kavita/libraryPaths.js";
 import { waitForScan } from "../kavita/scans.js";
 import { pathContains } from "../lib/paths.js";
@@ -72,10 +71,15 @@ export async function runDownloadedMatchDiscovery(
   if (!connection.baseUrl || !connection.apiKey)
     throw new Error("Kavita is not configured");
   const client = new KavitaClient(connection.baseUrl, connection.apiKey);
-  const mappings = getDownloaderSettings().libraryPathMappings ?? [];
+  const dl = getDownloaderSettings();
+  const paths = createPathTranslator(() => dl.libraryPathMappings);
   const libraries = await client.getLibraries();
   check();
-  const library = libraryContainingPath(libraries, job.payload.path, mappings);
+  const library = libraryContainingPath(
+    libraries,
+    job.payload.path,
+    dl.libraryPathMappings
+  );
   if (!library)
     throw new Error(
       "Could not locate the Kavita library folder for this download. Check the shared mount and library folder mappings, then retry."
@@ -100,21 +104,16 @@ export async function runDownloadedMatchDiscovery(
     realpathCache.set(resolved, real);
     return real;
   };
-  await Promise.all(
-    mappings.map((mapping) => realpathAsync(mapping.localPath))
-  );
+  await Promise.all(paths.hostRoots().map(realpathAsync));
   const targetDir = stripTrailing(await realpathAsync(outputDir));
   const targetFile = stripTrailing(await realpathAsync(job.payload.path));
   const normalize = async (value: string): Promise<string> => {
-    const mapped = mapKavitaPathToLocalPath(value, mappings) ?? value;
+    const mapped = paths.toHost(value);
     const pure = stripTrailing(path.resolve(mapped));
     if (pure === targetDir || pure === targetFile) return pure;
     return stripTrailing(await realpathAsync(mapped));
   };
-  await client.scanFolder(
-    library.id,
-    mapLocalPathToKavita(outputDir, mappings)
-  );
+  await client.scanFolder(library.id, paths.toKavita(outputDir));
   check();
   log("info", `Requested Kavita import of ${outputDir}`);
   // Kavita can defer a scan while another is running. Keep the job visible and

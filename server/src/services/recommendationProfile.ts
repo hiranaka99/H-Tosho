@@ -4,7 +4,10 @@ import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinGallery } from "../downloader/types.js";
 import { type DoujinSource, parseDoujinSource } from "../contracts/doujin.js";
 import { galleryReferencesInText } from "../contracts/doujinProviders/index.js";
-import { mapKavitaPathToLocalPath } from "../lib/cbz.js";
+import {
+  createPathTranslator,
+  type PathTranslator,
+} from "../kavita/libraryPaths.js";
 import type { GalleryTagEntry } from "./recommendations.js";
 import {
   getExcludedKavitaLibraryPaths,
@@ -15,7 +18,6 @@ import {
   normalizeArtist,
   normalizeTag,
 } from "./recommendationFeedback.js";
-import { getDownloaderSettings } from "./settings.js";
 import { readField, textList } from "../contracts/guards.js";
 
 const BACKFILL_LIMIT = 25;
@@ -229,15 +231,15 @@ function normalizePathPrefix(p: string): string {
 function excludedDownloadKeys(): Set<string> {
   const excludedKavitaPaths = getExcludedKavitaLibraryPaths();
   if (!excludedKavitaPaths.length) return new Set();
-  let mappings = [] as { kavitaPath: string; localPath: string }[];
+  let paths: PathTranslator;
   try {
-    mappings = getDownloaderSettings().libraryPathMappings ?? [];
+    paths = createPathTranslator();
   } catch {
-    /* ignore */
+    paths = createPathTranslator(() => []);
   }
   const roots = excludedKavitaPaths
     .flatMap((p) => {
-      const mapped = mapKavitaPathToLocalPath(p, mappings);
+      const mapped = paths.toHostOrNull(p);
       return mapped && mapped !== p ? [p, mapped] : [p];
     })
     .map(normalizePathPrefix)

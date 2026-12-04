@@ -8,7 +8,7 @@ import type {
 } from "../contracts/mergeProtection.js";
 import { PROTECTABLE_FIELDS } from "../contracts/metadata.js";
 import { kavitaNormalizeName } from "../kavita/client.js";
-import { mapKavitaPathToLocalPath } from "../kavita/libraryPaths.js";
+import { createPathTranslator } from "../kavita/libraryPaths.js";
 import type { KavitaChapterDto } from "../kavita/types.js";
 import {
   listCbzFilesAsync,
@@ -177,7 +177,7 @@ export async function resolveMergeAuthority(
     );
   }
   const dl = settings.getDownloaderPaths();
-  const mappings = dl.libraryPathMappings ?? [];
+  const paths = createPathTranslator(() => dl.libraryPathMappings);
   const libraries = await session.getLibraries();
   const nativeRoots = libraries
     .flatMap((library) => library.paths ?? (library.path ? [library.path] : []))
@@ -191,7 +191,7 @@ export async function resolveMergeAuthority(
     )
     .map(canonicalMergePath);
   const map = (file: string) =>
-    mapKavitaPathToLocalPath(file, mappings) ??
+    paths.toHostOrNull(file) ??
     (path.isAbsolute(file) &&
     (fs.existsSync(file) ||
       nativeRoots.some((root) => pathContains(root, canonicalMergePath(file))))
@@ -204,7 +204,7 @@ export async function resolveMergeAuthority(
   );
   const roots = [
     ...libraryRoots,
-    ...mappings.map((mapping) => mapping.localPath),
+    ...paths.hostRoots(),
     ...(dl.downloadDirectory ? [dl.downloadDirectory] : []),
   ].map(canonicalMergePath);
   const allowed = (file: string) =>

@@ -132,6 +132,59 @@ test("validates mapping paths and duplicate roots while accepting older configur
   }
 });
 
+test("refuses to save two mappings for the same drive root in different letter case", async () => {
+  const pair = [
+    { kavitaPath: "Z:\\", localPath: downloads },
+    { kavitaPath: "z:\\", localPath: manga },
+  ];
+  assert.equal(
+    parseDownloaderSettings({
+      ...DEFAULT_DOWNLOADER,
+      libraryPathMappings: pair,
+    }),
+    null
+  );
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: downloads,
+  });
+  const response = await api.request("/settings/library-path-mappings", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ libraryPathMappings: pair }),
+  });
+  assert.equal(response.status, 400);
+  assert.deepEqual(
+    (await readJson(await api.request("/settings/downloader")))
+      .libraryPathMappings,
+    []
+  );
+});
+
+test("loads stored settings holding a same-drive-root pair with only the first mapping and every other setting intact", async () => {
+  const stored = {
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: downloads,
+    format: "folder" as const,
+    maxConcurrentDownloads: 3,
+    nhentaiBannedTags: ["kept"],
+    libraryPathMappings: [
+      { kavitaPath: "Z:\\", localPath: downloads },
+      { kavitaPath: "/kavita/Manga", localPath: manga },
+      { kavitaPath: "z:\\", localPath: path.join(dataDir, "ignored") },
+    ],
+  };
+  // The store holds what an earlier release accepted; loading re-validates it.
+  setDownloaderSettings(stored);
+  assert.deepEqual(await readJson(await api.request("/settings/downloader")), {
+    ...stored,
+    libraryPathMappings: [
+      { kavitaPath: "Z:\\", localPath: downloads },
+      { kavitaPath: "/kavita/Manga", localPath: manga },
+    ],
+  });
+});
+
 test("archive listing discovers readable volumes under the secondary root's shared path", async (t) => {
   const primary = path.join(dataDir, "kavita", "Primary");
   const secondary = path.join(dataDir, "kavita", "Secondary");

@@ -17,10 +17,8 @@ import {
   galleryReferencesInText,
   parseGalleryReference,
 } from "../contracts/doujinProviders/index.js";
-import {
-  readComicInfoAndImageCount,
-  mapKavitaPathToLocalPath,
-} from "../lib/cbz.js";
+import { readComicInfoAndImageCount } from "../lib/cbz.js";
+import { createPathTranslator } from "../kavita/libraryPaths.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
 import { mapLimit } from "../lib/http.js";
 import {
@@ -927,7 +925,9 @@ export function rememberDuplicateLibraryRoots(
 
 async function scanLibrary(): Promise<void> {
   const settings = getDownloaderSettings();
+  const paths = createPathTranslator(() => settings.libraryPathMappings);
   const conn = getKavitaConnection();
+  // The stored mappings only detect a settings change here; they translate nothing.
   const key = JSON.stringify([
     settings.downloadDirectory,
     settings.libraryPathMappings,
@@ -942,12 +942,9 @@ async function scanLibrary(): Promise<void> {
   scan = (async () => {
     const problems: string[] = [];
     let missingMetadata = 0;
-    const roots = [
-      settings.downloadDirectory,
-      ...(settings.libraryPathMappings ?? []).map(
-        (mapping) => mapping.localPath
-      ),
-    ].filter(Boolean);
+    const roots = [settings.downloadDirectory, ...paths.hostRoots()].filter(
+      Boolean
+    );
     const storedRoots = getDb()
       .select()
       .from(schema.keyValueStore)
@@ -965,13 +962,7 @@ async function scanLibrary(): Promise<void> {
           throw new Error("Saved library folders are malformed");
         if (known.baseUrl === conn.baseUrl) {
           rootsKnown = true;
-          roots.push(
-            ...knownPaths.map(
-              (root) =>
-                mapKavitaPathToLocalPath(root, settings.libraryPathMappings) ??
-                root
-            )
-          );
+          roots.push(...knownPaths.map(paths.toHost));
         }
       } catch {
         problems.push(
@@ -979,12 +970,7 @@ async function scanLibrary(): Promise<void> {
         );
       }
     }
-    if (
-      conn.baseUrl &&
-      conn.apiKey &&
-      !rootsKnown &&
-      !settings.libraryPathMappings?.length
-    )
+    if (conn.baseUrl && conn.apiKey && !rootsKnown && !paths.hostRoots().length)
       problems.push(
         "Library folders are not indexed yet. Open Libraries or configure folder mappings."
       );
