@@ -4,9 +4,10 @@ import type { KavitaLibrary } from "../kavita/types.js";
 import { listCbzFilesAsync } from "../lib/cbz.js";
 import { isPathUnreachable } from "../lib/paths.js";
 import {
+  discoverSeriesHostDirectory,
+  exactSeriesHostDirectory,
   libraryRootFor,
-  locateSeriesHostDirectory,
-  type SeriesDirectoryLookup,
+  type LibraryPathMapping,
 } from "../kavita/libraryPaths.js";
 import { getDownloaderSettings } from "./settings.js";
 
@@ -86,7 +87,7 @@ export function resolveSeriesArchives(
   series: SeriesToLocate,
   depth: SeriesArchiveDepth
 ): Promise<SeriesArchives> {
-  return seriesArchives(libraries, series, "exact", depth);
+  return seriesArchives(libraries, series, depth, exactFolder);
 }
 
 /**
@@ -100,26 +101,63 @@ export function listSeriesArchives(
   series: SeriesToLocate,
   depth: SeriesArchiveDepth
 ): Promise<SeriesArchives> {
-  return seriesArchives(libraries, series, "discovery", depth);
+  return seriesArchives(libraries, series, depth, discoveredFolder);
+}
+
+/** What a series folder is looked up from: Kavita's paths and local settings. */
+type SeriesLookupTarget = {
+  libraryPath: string | undefined;
+  folderPath: string | null | undefined;
+  anchors: string[];
+  mappings: LibraryPathMapping[] | undefined;
+};
+type FoundFolder = { dir: string | null; mappedPath?: string };
+
+/** The lookup for a change: Kavita's own folder or a mapped one, never a guess. */
+async function exactFolder(target: SeriesLookupTarget): Promise<FoundFolder> {
+  return (
+    (await exactSeriesHostDirectory(target.folderPath, target.mappings)) ?? {
+      dir: null,
+    }
+  );
+}
+
+/**
+ * The lookup for a listing: as for a change, and failing that a folder
+ * discovered under the library root or the shared download directory.
+ */
+async function discoveredFolder(
+  target: SeriesLookupTarget
+): Promise<FoundFolder> {
+  const exact = await exactSeriesHostDirectory(
+    target.folderPath,
+    target.mappings
+  );
+  if (exact) return exact;
+  if (!target.libraryPath || !target.folderPath) return { dir: null };
+  return {
+    dir: await discoverSeriesHostDirectory(
+      target.libraryPath,
+      target.folderPath,
+      target.anchors
+    ),
+  };
 }
 
 async function seriesArchives(
   libraries: SeriesLibraries,
   series: SeriesToLocate,
-  lookup: SeriesDirectoryLookup,
-  depth: SeriesArchiveDepth
+  depth: SeriesArchiveDepth,
+  lookup: (target: SeriesLookupTarget) => Promise<FoundFolder>
 ): Promise<SeriesArchives> {
   const library = libraries.find((entry) => entry.id === series.libraryId);
   const dl = getDownloaderSettings();
-  const { dir, mappedPath } = await locateSeriesHostDirectory(
-    {
-      libraryPath: libraryRootFor(library, series.folderPath),
-      folderPath: series.folderPath,
-      anchors: dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : [],
-      mappings: dl.libraryPathMappings,
-    },
-    lookup
-  );
+  const { dir, mappedPath } = await lookup({
+    libraryPath: libraryRootFor(library, series.folderPath),
+    folderPath: series.folderPath,
+    anchors: dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : [],
+    mappings: dl.libraryPathMappings,
+  });
   if (dir === null) return { ...unavailableDirectory(mappedPath), files: [] };
   try {
     const files = await listCbzFilesAsync(
