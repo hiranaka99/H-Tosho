@@ -1230,11 +1230,16 @@ export async function resolveExistingFileAsync(
   }
 }
 
-/** Async listCbzFiles: same traversal, depth bound and ordering, without blocking readdir calls. */
+/**
+ * Async listCbzFiles: same traversal, depth bound and ordering, without
+ * blocking readdir calls. `directoryErrors` names which unreadable folders
+ * throw: none (`ignore`), only `dir` itself (`root`), or any folder walked
+ * (`recursive`); the others are skipped.
+ */
 export async function listCbzFilesAsync(
   dir: string,
   maxDepth = 3,
-  directoryErrors: "ignore" | "root" | "all" = "ignore"
+  directoryErrors: "ignore" | "root" | "recursive" = "ignore"
 ): Promise<string[]> {
   const out: string[] = [];
   const walk = async (d: string, depth: number): Promise<void> => {
@@ -1243,7 +1248,7 @@ export async function listCbzFilesAsync(
       entries = await fs.promises.readdir(d, { withFileTypes: true });
     } catch (error) {
       if (
-        directoryErrors === "all" ||
+        directoryErrors === "recursive" ||
         (depth === 0 && directoryErrors === "root")
       )
         throw error;

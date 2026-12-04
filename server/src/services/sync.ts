@@ -29,7 +29,7 @@ import type {
 import { fetchProviderMetadata } from "../match/autoMatcher.js";
 import { setSeriesTitleInCbzFiles } from "../lib/cbz.js";
 import { isPathUnreachable } from "../lib/paths.js";
-import { resolveSeriesArchives, seriesLibraries } from "./seriesFiles.js";
+import { resolveSeriesArchives, cachedKavitaLibraries } from "./seriesFiles.js";
 import { mapLimit } from "../lib/http.js";
 import { matchVolumeCovers } from "../contracts/volumeCovers.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
@@ -529,7 +529,7 @@ async function prepareTitleArchives(
   opts: Pick<ApplySeriesOptions, "signal" | "isCancelled">
 ): Promise<{ files: string[] } | { reason: string }> {
   const { dir, files, reason } = await resolveSeriesArchives(
-    await seriesLibraries(client),
+    await cachedKavitaLibraries(client),
     series,
     "recursive"
   );

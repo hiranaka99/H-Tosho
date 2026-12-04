@@ -7,7 +7,6 @@ import {
   discoverSeriesHostDirectory,
   exactSeriesHostDirectory,
   libraryRootFor,
-  type LibraryPathMapping,
 } from "../kavita/libraryPaths.js";
 import { getDownloaderSettings } from "./settings.js";
 
@@ -31,7 +30,7 @@ const libraryCache = new WeakMap<
  * The libraries to resolve a series against, for a caller that holds a Kavita
  * client rather than its libraries. This module's one library cache.
  */
-export function seriesLibraries(
+export function cachedKavitaLibraries(
   client: Pick<KavitaClient, "getLibraries">
 ): Promise<KavitaLibrary[]> {
   const hit = libraryCache.get(client);
@@ -65,10 +64,12 @@ function unavailableDirectory(mappedPath?: string): UnavailableSeriesDirectory {
 }
 
 /**
- * How deep H-Tosho must be able to read the series folder. `root` needs only
- * the folder itself and leaves out archives in unreadable subfolders, so the
- * readable ones stay visible. `recursive` needs every subfolder, so a partly
- * readable series is reported unavailable rather than half listed.
+ * Which unreadable folders make a series unavailable. The scan reads the series
+ * folder and up to 3 levels of subfolders either way. `root` requires only the
+ * series folder to be readable and leaves out archives in unreadable
+ * subfolders, so the readable ones stay visible. `recursive` requires every
+ * subfolder to be readable, so a partly readable series is reported
+ * unavailable rather than half listed.
  */
 export type SeriesArchiveDepth = "root" | "recursive";
 
@@ -80,14 +81,14 @@ type SeriesToLocate = SeriesFolder & { libraryId: number };
  * names. It never guesses a folder under the library root or the shared
  * download directory, so a write cannot land on another series' folder.
  * `libraries` are the Kavita libraries the caller holds; a caller holding only
- * a client gets them from {@link seriesLibraries}.
+ * a client gets them from {@link cachedKavitaLibraries}.
  */
 export function resolveSeriesArchives(
   libraries: SeriesLibraries,
   series: SeriesToLocate,
   depth: SeriesArchiveDepth
 ): Promise<SeriesArchives> {
-  return seriesArchives(libraries, series, depth, exactFolder);
+  return seriesArchives(libraries, series, depth, { discover: false });
 }
 
 /**
@@ -101,45 +102,47 @@ export function listSeriesArchives(
   series: SeriesToLocate,
   depth: SeriesArchiveDepth
 ): Promise<SeriesArchives> {
-  return seriesArchives(libraries, series, depth, discoveredFolder);
+  return seriesArchives(libraries, series, depth, { discover: true });
 }
 
-/** What a series folder is looked up from: Kavita's paths and local settings. */
-type SeriesLookupTarget = {
-  libraryPath: string | undefined;
-  folderPath: string | null | undefined;
-  anchors: string[];
-  mappings: LibraryPathMapping[] | undefined;
-};
 type FoundFolder = { dir: string | null; mappedPath?: string };
 
-/** The lookup for a change: Kavita's own folder or a mapped one, never a guess. */
-async function exactFolder(target: SeriesLookupTarget): Promise<FoundFolder> {
-  return (
-    (await exactSeriesHostDirectory(target.folderPath, target.mappings)) ?? {
-      dir: null,
-    }
-  );
-}
-
 /**
- * The lookup for a listing: as for a change, and failing that a folder
- * discovered under the library root or the shared download directory.
+ * The one lookup policy: Kavita's own folder or a mapped one, final whenever
+ * either applies. Only when neither does may a listing (`discover`) fall back
+ * to a folder discovered under the library root or the shared download
+ * directory; a change gets no folder.
  */
-async function discoveredFolder(
-  target: SeriesLookupTarget
+async function seriesFolder(
+  libraries: SeriesLibraries,
+  series: SeriesToLocate,
+  { discover }: { discover: boolean }
 ): Promise<FoundFolder> {
+  const dl = getDownloaderSettings();
   const exact = await exactSeriesHostDirectory(
-    target.folderPath,
-    target.mappings
+    series.folderPath,
+    dl.libraryPathMappings
   );
-  if (exact) return exact;
-  if (!target.libraryPath || !target.folderPath) return { dir: null };
+  switch (exact.kind) {
+    case "mapped":
+      return { dir: exact.dir, mappedPath: exact.dir };
+    case "mapped-unavailable":
+      return { dir: null, mappedPath: exact.mappedPath };
+    case "kavita-path":
+      return { dir: exact.dir };
+    case "refused":
+      return { dir: null };
+    case "not-applicable":
+      break;
+  }
+  const library = libraries.find((entry) => entry.id === series.libraryId);
+  const libraryPath = libraryRootFor(library, series.folderPath);
+  if (!discover || !libraryPath || !series.folderPath) return { dir: null };
   return {
     dir: await discoverSeriesHostDirectory(
-      target.libraryPath,
-      target.folderPath,
-      target.anchors
+      libraryPath,
+      series.folderPath,
+      dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : []
     ),
   };
 }
@@ -148,23 +151,12 @@ async function seriesArchives(
   libraries: SeriesLibraries,
   series: SeriesToLocate,
   depth: SeriesArchiveDepth,
-  lookup: (target: SeriesLookupTarget) => Promise<FoundFolder>
+  options: { discover: boolean }
 ): Promise<SeriesArchives> {
-  const library = libraries.find((entry) => entry.id === series.libraryId);
-  const dl = getDownloaderSettings();
-  const { dir, mappedPath } = await lookup({
-    libraryPath: libraryRootFor(library, series.folderPath),
-    folderPath: series.folderPath,
-    anchors: dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : [],
-    mappings: dl.libraryPathMappings,
-  });
+  const { dir, mappedPath } = await seriesFolder(libraries, series, options);
   if (dir === null) return { ...unavailableDirectory(mappedPath), files: [] };
   try {
-    const files = await listCbzFilesAsync(
-      dir,
-      undefined,
-      depth === "recursive" ? "all" : "root"
-    );
+    const files = await listCbzFilesAsync(dir, undefined, depth);
     return { dir, reason: null, mappedPath, files };
   } catch (error) {
     if (!isPathUnreachable(error)) throw error;

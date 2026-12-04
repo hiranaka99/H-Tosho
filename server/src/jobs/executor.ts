@@ -834,6 +834,8 @@ async function runDeleteSeriesJob(
   }
   rememberTargets(job, [s]);
   const libraries = await client.getLibraries();
+  // The delete needs the library itself, not only its folder: its roots are
+  // the trusted roots below, and its id and name drive the rescan.
   const lib = libraries.find((l) => l.id === s.libraryId);
   rememberLibraries(job, libraries);
   if (!lib) throw new Error(`Kavita library ${s.libraryId} not found`);
@@ -867,6 +869,9 @@ async function runDeleteSeriesJob(
     [archiveResource(dir)],
     async () => {
       throwIfJobCancelled(job.id);
+      // Counted again under the lock on purpose: the files listed when the
+      // folder was resolved may have changed while waiting for it, and this is
+      // the count of what the delete actually removes.
       const count = listCbzFiles(dir).length;
       log("info", `Deleting ${dir} (${count} archive(s))`);
       await fs.promises.rm(dir, { recursive: true });

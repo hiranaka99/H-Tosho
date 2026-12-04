@@ -3,7 +3,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { getDownloaderSettings } from "../../services/settings.js";
-import { listSeriesArchives } from "../../services/seriesFiles.js";
+import {
+  cachedKavitaLibraries,
+  listSeriesArchives,
+} from "../../services/seriesFiles.js";
 import {
   imageMime,
   listCbzImages,
@@ -188,7 +191,7 @@ api.get("/cbz/series/:id", async (c) => {
     return c.json({ error: errMsg(seriesResult.error) }, 404);
   const { series } = seriesResult;
   const { dir, reason, files } = await listSeriesArchives(
-    prefetchedLibs ?? (await client.getLibraries()),
+    prefetchedLibs ?? (await cachedKavitaLibraries(client)),
     series,
     "root"
   );

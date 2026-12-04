@@ -64,10 +64,12 @@ behaviour is documented in the [README](../README.md) and the
   series-scoped Better Edition Search) use `listSeriesArchives()`, which may
   also discover the folder under the library root or the shared download
   directory when no mapping applies. Both take the Kavita libraries the caller
-  holds (`seriesLibraries(client)` for a caller holding a client) and an
-  explicit depth: `root` needs only the folder to be readable, `recursive`
-  (series sync) every subfolder. The module supplies the mount and mapping
-  advice when a folder is unavailable.
+  holds (`cachedKavitaLibraries(client)`, the 30-second cached fetch, for a
+  caller holding only a client) and an explicit depth. The scan reads up to 3
+  levels of subfolders either way; depth decides which unreadable folders make
+  the series unavailable: `root` only the series folder, skipping unreadable
+  subfolders, `recursive` (series sync) any of them. The module supplies the
+  mount and mapping advice when a folder is unavailable.
 - `services/matchSuggestions.ts` discovers candidates for unmatched series
   without applying metadata. The `scan-matchable` job runs daily and on demand;
   suggestions and candidate rejections persist separately from accepted

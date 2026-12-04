@@ -15,7 +15,7 @@ const { parseComicInfo, renderComicInfoXml } =
 const { buildZip } = await import("../src/downloader/zip.js");
 const { listCbzImages, readComicInfoAndImageCount, readCoverImage } =
   await import("../src/lib/cbz.js");
-const { listSeriesArchives, seriesLibraries } =
+const { listSeriesArchives, cachedKavitaLibraries } =
   await import("../src/services/seriesFiles.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
@@ -241,8 +241,8 @@ describe("the libraries a client-holding caller resolves against", () => {
         return [library];
       },
     };
-    assert.deepEqual(await seriesLibraries(client), [library]);
-    assert.deepEqual(await seriesLibraries(client), [library]);
+    assert.deepEqual(await cachedKavitaLibraries(client), [library]);
+    assert.deepEqual(await cachedKavitaLibraries(client), [library]);
     assert.equal(asked, 1);
   });
 
@@ -255,8 +255,8 @@ describe("the libraries a client-holding caller resolves against", () => {
         return [library];
       },
     };
-    await assert.rejects(seriesLibraries(client), /Kavita is down/);
-    assert.deepEqual(await seriesLibraries(client), [library]);
+    await assert.rejects(cachedKavitaLibraries(client), /Kavita is down/);
+    assert.deepEqual(await cachedKavitaLibraries(client), [library]);
     assert.equal(asked, 2);
   });
 });

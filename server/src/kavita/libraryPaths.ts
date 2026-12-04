@@ -104,23 +104,34 @@ const hasDotSegment = (p: string) =>
 
 /**
  * Where Kavita's own path or an explicit Library Path Mapping puts a series
- * folder. `dir` is null when the path is refused (a `..` or `.` segment) or the
- * mapped folder is missing, and the answer is final: nothing may be guessed in
- * its place. `undefined` when neither applies, so a read-only caller may still
- * discover the folder with {@link discoverSeriesHostDirectory}.
+ * folder. Every outcome but `not-applicable` is final: nothing may be guessed
+ * in its place.
+ * - `mapped`: a Library Path Mapping names the folder and it exists here.
+ * - `mapped-unavailable`: a mapping names the folder but it is missing here.
+ * - `kavita-path`: Kavita's own path exists on this machine.
+ * - `refused`: Kavita reports no folder, or a path with a `..` or `.` segment.
+ * - `not-applicable`: no mapping applies and Kavita's path is not here, so a
+ *   read-only caller may still use {@link discoverSeriesHostDirectory}.
  */
+export type ExactSeriesFolder =
+  | { kind: "mapped"; dir: string }
+  | { kind: "mapped-unavailable"; mappedPath: string }
+  | { kind: "kavita-path"; dir: string }
+  | { kind: "refused" }
+  | { kind: "not-applicable" };
+
+/** The exact folder for a series; see {@link ExactSeriesFolder}. */
 export async function exactSeriesHostDirectory(
   folderPath: string | null | undefined,
   mappings: LibraryPathMapping[] = []
-): Promise<{ dir: string | null; mappedPath?: string } | undefined> {
-  if (!folderPath || hasDotSegment(folderPath)) return { dir: null };
+): Promise<ExactSeriesFolder> {
+  if (!folderPath || hasDotSegment(folderPath)) return { kind: "refused" };
 
   const mapped = mapKavitaPathToLocalPath(folderPath, mappings);
   if (mapped) {
-    return {
-      dir: (await isDirAsync(mapped)) ? mapped : null,
-      mappedPath: mapped,
-    };
+    return (await isDirAsync(mapped))
+      ? { kind: "mapped", dir: mapped }
+      : { kind: "mapped-unavailable", mappedPath: mapped };
   }
   // On Windows a single leading slash is relative to the current drive.
   if (
@@ -128,8 +139,8 @@ export async function exactSeriesHostDirectory(
     !(process.platform === "win32" && /^[\\/](?![\\/])/.test(folderPath)) &&
     (await isDirAsync(folderPath))
   )
-    return { dir: folderPath };
-  return undefined;
+    return { kind: "kavita-path", dir: folderPath };
+  return { kind: "not-applicable" };
 }
 
 /**
