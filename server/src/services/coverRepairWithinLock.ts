@@ -197,7 +197,7 @@ async function firstPage(
   if (dir === null)
     return {
       kind: "no-archives",
-      reason: `H-Tosho cannot access this series' folder. Kavita folder: ${series.folderPath ?? "(not reported)"}. ${reason}`,
+      reason,
     };
   if (!files.length)
     return {

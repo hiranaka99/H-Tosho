@@ -68,8 +68,12 @@ behaviour is documented in the [README](../README.md) and the
   caller holding only a client) and an explicit depth. The scan reads up to 3
   levels of subfolders either way; depth decides which unreadable folders make
   the series unavailable: `root` only the series folder, skipping unreadable
-  subfolders, `recursive` (series sync) any of them. The module supplies the
-  mount and mapping advice when a folder is unavailable.
+  subfolders, `recursive` (series sync) any of them. When a folder is
+  unavailable the module writes the whole message (the Kavita folder, then the
+  mount or mapping advice) and every caller reports it as given. Deletion
+  counts the archives it reports from the resolved list and checks the folder
+  against its trusted roots by canonical path (`canonicalPath()`), so a folder
+  Kavita reports in other letter case still passes on Windows.
 - `services/matchSuggestions.ts` discovers candidates for unmatched series
   without applying metadata. The `scan-matchable` job runs daily and on demand;
   suggestions and candidate rejections persist separately from accepted

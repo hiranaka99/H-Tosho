@@ -16,8 +16,13 @@ const { listSeriesArchives, resolveSeriesArchives } =
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
 
-const MOUNT_ADVICE =
-  "Mount Kavita's library folder at the same path or add a Library Path Mapping in Settings → Kavita → Kavita library folders.";
+/** The one unavailability message every caller reports. */
+const unreachable = (folderPath: string | null) =>
+  `H-Tosho cannot access this series' folder. Kavita folder: ${folderPath ?? "(not reported)"}.`;
+const mountAdvice = (folderPath: string | null) =>
+  `${unreachable(folderPath)} Mount Kavita's library folder at the same path or add a Library Path Mapping in Settings → Kavita → Kavita library folders.`;
+const mappedUnavailable = (folderPath: string, mapped: string) =>
+  `${unreachable(folderPath)} The mapped folder "${mapped}" is unavailable. Check that the mapped library folder is mounted and accessible in H-Tosho.`;
 
 function cbz(file: string): string {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -41,7 +46,11 @@ describe("a series folder only the shared download directory holds", () => {
   it("is refused to a change, with the mount advice", async () => {
     setDownloaderSettings(settings);
     const archives = await resolveSeriesArchives(libraries, series, "root");
-    assert.deepEqual(archives, { dir: null, reason: MOUNT_ADVICE, files: [] });
+    assert.deepEqual(archives, {
+      dir: null,
+      reason: mountAdvice(series.folderPath),
+      files: [],
+    });
   });
 
   it("is discovered for a listing, with its archives", async () => {
@@ -97,7 +106,7 @@ describe("a series folder under a Library Path Mapping", () => {
     );
     assert.deepEqual(archives, {
       dir: null,
-      reason: `The mapped folder "${seriesDir}" is unavailable. Check that the mapped library folder is mounted and accessible in H-Tosho.`,
+      reason: mappedUnavailable(series.folderPath, seriesDir),
       files: [],
     });
   });
@@ -258,7 +267,7 @@ describe("resolving a series folder through both entries", () => {
       const mapped = path.join(missing, "Series A");
       assert.deepEqual(archives, {
         dir: null,
-        reason: `The mapped folder "${mapped}" is unavailable. Check that the mapped library folder is mounted and accessible in H-Tosho.`,
+        reason: mappedUnavailable("/kavita/Manga/Series A", mapped),
         files: [],
       });
     });
@@ -285,7 +294,7 @@ describe("resolving a series folder through both entries", () => {
         );
         assert.deepEqual(archives, {
           dir: null,
-          reason: MOUNT_ADVICE,
+          reason: mountAdvice(folderPath),
           files: [],
         });
       });
@@ -299,7 +308,7 @@ describe("resolving a series folder through both entries", () => {
       );
       assert.deepEqual(archives, {
         dir: null,
-        reason: MOUNT_ADVICE,
+        reason: mountAdvice("/kavita/Manga-extra/Series A"),
         files: [],
       });
     });
@@ -313,7 +322,7 @@ describe("resolving a series folder through both entries", () => {
       );
       assert.deepEqual(archives, {
         dir: null,
-        reason: MOUNT_ADVICE,
+        reason: mountAdvice(null),
         files: [],
       });
     });
@@ -377,7 +386,11 @@ describe("resolving a series folder through both entries", () => {
       assert.equal(listed.dir, d.found);
       if (d.files) assert.deepEqual(listed.files, d.files);
       const changed = await resolveSeriesArchives(libraries, series, "root");
-      assert.deepEqual(changed, { dir: null, reason: MOUNT_ADVICE, files: [] });
+      assert.deepEqual(changed, {
+        dir: null,
+        reason: mountAdvice(d.folderPath),
+        files: [],
+      });
     });
   }
 
@@ -388,7 +401,11 @@ describe("resolving a series folder through both entries", () => {
       { libraryId: 2, folderPath: "/kavita/Doujins/Series A" },
       "root"
     );
-    assert.deepEqual(archives, { dir: null, reason: MOUNT_ADVICE, files: [] });
+    assert.deepEqual(archives, {
+      dir: null,
+      reason: mountAdvice("/kavita/Doujins/Series A"),
+      files: [],
+    });
   });
 });
 

@@ -54,12 +54,21 @@ export type SeriesArchives = SeriesDirectory & {
   files: string[];
 };
 
-function unavailableDirectory(mappedPath?: string): UnavailableSeriesDirectory {
+/**
+ * The one message every caller reports for a series folder H-Tosho cannot
+ * reach: the folder Kavita names, then what to fix (the mapped mount, or a
+ * missing mount or Library Path Mapping).
+ */
+function unavailableDirectory(
+  series: SeriesFolder,
+  mappedPath?: string
+): UnavailableSeriesDirectory {
+  const unreachable = `H-Tosho cannot access this series' folder. Kavita folder: ${series.folderPath ?? "(not reported)"}.`;
   return {
     dir: null,
     reason: mappedPath
-      ? `The mapped folder "${mappedPath}" is unavailable. Check that the mapped library folder is mounted and accessible in H-Tosho.`
-      : "Mount Kavita's library folder at the same path or add a Library Path Mapping in Settings → Kavita → Kavita library folders.",
+      ? `${unreachable} The mapped folder "${mappedPath}" is unavailable. Check that the mapped library folder is mounted and accessible in H-Tosho.`
+      : `${unreachable} Mount Kavita's library folder at the same path or add a Library Path Mapping in Settings → Kavita → Kavita library folders.`,
   };
 }
 
@@ -154,12 +163,13 @@ async function seriesArchives(
   options: { discover: boolean }
 ): Promise<SeriesArchives> {
   const { dir, mappedPath } = await seriesFolder(libraries, series, options);
-  if (dir === null) return { ...unavailableDirectory(mappedPath), files: [] };
+  if (dir === null)
+    return { ...unavailableDirectory(series, mappedPath), files: [] };
   try {
     const files = await listCbzFilesAsync(dir, undefined, depth);
     return { dir, reason: null, mappedPath, files };
   } catch (error) {
     if (!isPathUnreachable(error)) throw error;
-    return { ...unavailableDirectory(mappedPath), files: [] };
+    return { ...unavailableDirectory(series, mappedPath), files: [] };
   }
 }

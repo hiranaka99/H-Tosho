@@ -30,7 +30,7 @@ import {
   rescanAndVerifyChapter,
   runKavitaLibraryScan,
 } from "../kavita/libraryOperations.js";
-import { safeRealpath } from "../lib/paths.js";
+import { canonicalPath } from "../lib/paths.js";
 import { invalidateDuplicateLibrary } from "../services/galleryDuplicates.js";
 import { eq, inArray } from "drizzle-orm";
 import path from "node:path";
@@ -73,7 +73,6 @@ import {
 } from "../notify/dispatcher.js";
 import { jobQueue, JobCancelled, type Job, type LogFn } from "./queue.js";
 import {
-  listCbzFiles,
   mapKavitaPathToLocalPath,
   pathContains,
   editComicInfo,
@@ -841,22 +840,24 @@ async function runDeleteSeriesJob(
   if (!lib) throw new Error(`Kavita library ${s.libraryId} not found`);
   const dl = getDownloaderSettings();
   const mappings = dl.libraryPathMappings ?? [];
-  const { dir, reason } = await resolveSeriesArchives(libraries, s, "root");
-  if (dir === null) {
-    throw new Error(
-      `Could not locate the series folder for "${s.name}" on this machine. ${reason}`
-    );
-  }
+  const { dir, reason, files } = await resolveSeriesArchives(
+    libraries,
+    s,
+    "root"
+  );
+  if (dir === null) throw new Error(reason);
   // Never delete a root itself: a series whose folder is the library (or
-  // download) root would wipe the whole tree, not just its own files.
-  const realDir = safeRealpath(dir);
+  // download) root would wipe the whole tree, not just its own files. Both
+  // sides are compared as the filesystem spells them, so a folder Kavita
+  // reports in other letter case is still found inside its root on Windows.
+  const realDir = canonicalPath(dir);
   const trustedRoots = [
     ...(lib.paths ?? (lib.path ? [lib.path] : [])).map(
       (r) => mapKavitaPathToLocalPath(r, mappings) ?? r
     ),
     ...mappings.map((m) => m.localPath),
     ...(dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : []),
-  ].map((r) => safeRealpath(r));
+  ].map((r) => canonicalPath(r));
   if (
     trustedRoots.includes(realDir) ||
     !trustedRoots.some((r) => pathContains(r, realDir))
@@ -869,14 +870,12 @@ async function runDeleteSeriesJob(
     [archiveResource(dir)],
     async () => {
       throwIfJobCancelled(job.id);
-      // Counted again under the lock on purpose: the files listed when the
-      // folder was resolved may have changed while waiting for it, and this is
-      // the count of what the delete actually removes.
-      const count = listCbzFiles(dir).length;
-      log("info", `Deleting ${dir} (${count} archive(s))`);
+      // The archives the folder held when it was resolved; the whole folder
+      // goes, so this count is only what the delete reports.
+      log("info", `Deleting ${dir} (${files.length} archive(s))`);
       await fs.promises.rm(dir, { recursive: true });
       log("success", `Deleted ${dir}`);
-      return count;
+      return files.length;
     },
     signal
   );
