@@ -10,6 +10,12 @@ import {
 } from "../kavita/libraryPaths.js";
 import { getDownloaderSettings } from "./settings.js";
 
+/** The Kavita libraries a series is looked up in, as the caller holds them. */
+export type SeriesLibraries = readonly Pick<
+  KavitaLibrary,
+  "id" | "path" | "paths"
+>[];
+
 /**
  * A sync job renames many series with one client; their library roots do not
  * change from series to series. Short-lived and per client, failures uncached.
@@ -19,7 +25,12 @@ const libraryCache = new WeakMap<
   Pick<KavitaClient, "getLibraries">,
   { at: number; libraries: Promise<KavitaLibrary[]> }
 >();
-function cachedLibraries(
+
+/**
+ * The libraries to resolve a series against, for a caller that holds a Kavita
+ * client rather than its libraries. This module's one library cache.
+ */
+export function seriesLibraries(
   client: Pick<KavitaClient, "getLibraries">
 ): Promise<KavitaLibrary[]> {
   const hit = libraryCache.get(client);
@@ -57,10 +68,11 @@ function unavailableDirectory(mappedPath?: string): UnavailableSeriesDirectory {
  * for writes and discovery for callers that allow shared-directory guesses.
  */
 export async function resolveSeriesDirectory(
-  library: Pick<KavitaLibrary, "path" | "paths"> | undefined,
-  series: SeriesFolder,
+  libraries: SeriesLibraries,
+  series: SeriesFolder & { libraryId: number },
   mode: SeriesDirectoryLookup
 ): Promise<SeriesDirectory> {
+  const library = libraries.find((entry) => entry.id === series.libraryId);
   const dl = getDownloaderSettings();
   const { dir, mappedPath } = await locateSeriesHostDirectory(
     {
@@ -79,17 +91,16 @@ export async function resolveSeriesDirectory(
 /**
  * The CBZ files of a Kavita series as H-Tosho sees them: Kavita's folder
  * mapped through the library path mappings, the library root or the shared
- * download directory.
+ * download directory. `libraries` are the Kavita libraries the caller holds;
+ * a caller holding only a client gets them from {@link seriesLibraries}.
  */
 export async function resolveSeriesArchives(
-  client: Pick<KavitaClient, "getLibraries">,
+  libraries: SeriesLibraries,
   series: SeriesFolder & { libraryId: number },
   mode: SeriesDirectoryLookup,
   { requireAllDirectories = false } = {}
 ): Promise<SeriesArchives> {
-  const libraries = await cachedLibraries(client);
-  const library = libraries.find((entry) => entry.id === series.libraryId);
-  const directory = await resolveSeriesDirectory(library, series, mode);
+  const directory = await resolveSeriesDirectory(libraries, series, mode);
   if (directory.dir === null) return { ...directory, files: [] };
   try {
     const files = await listCbzFilesAsync(

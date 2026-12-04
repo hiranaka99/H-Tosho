@@ -839,7 +839,7 @@ async function runDeleteSeriesJob(
   if (!lib) throw new Error(`Kavita library ${s.libraryId} not found`);
   const dl = getDownloaderSettings();
   const mappings = dl.libraryPathMappings ?? [];
-  const { dir, reason } = await resolveSeriesDirectory(lib, s, "exact");
+  const { dir, reason } = await resolveSeriesDirectory(libraries, s, "exact");
   if (dir === null) {
     throw new Error(
       `Could not locate the series folder for "${s.name}" on this machine. ${reason}`

@@ -188,7 +188,7 @@ api.get("/cbz/series/:id", async (c) => {
     return c.json({ error: errMsg(seriesResult.error) }, 404);
   const { series } = seriesResult;
   const { dir, reason, files } = await resolveSeriesArchives(
-    { getLibraries: async () => prefetchedLibs ?? client.getLibraries() },
+    prefetchedLibs ?? (await client.getLibraries()),
     series,
     "discovery"
   );

@@ -182,7 +182,7 @@ async function resolveSeries(seriesId: number): Promise<InScope> {
   }
   rememberDuplicateLibraryRoots(libraries);
   const { dir, reason, files } = await resolveSeriesArchives(
-    { getLibraries: async () => libraries },
+    libraries,
     series,
     "discovery"
   );
