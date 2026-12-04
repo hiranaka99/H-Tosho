@@ -17,6 +17,7 @@ import { downloadQueue } from "../../downloader/engine.js";
 import {
   DOWNLOAD_ACTIONS,
   downloadActions,
+  isSettled,
 } from "../../contracts/downloads.js";
 import { getDoujinProvider } from "../../downloader/providers.js";
 import {
@@ -746,16 +747,10 @@ api.delete("/downloads/:id", (c) => {
   if (id === null) return c.json({ error: "Invalid download id" }, 400);
   const task = downloadQueue.get(id);
   if (!task) return c.json({ error: "Download not found" }, 404);
-  if (
-    downloadQueue.isRunning(id) ||
-    task.status === "queued" ||
-    task.status === "downloading" ||
-    task.status === "paused"
-  ) {
-    return c.json(
-      { error: "Active downloads must be cancelled before removal" },
-      409
-    );
+  // Only a download that has Settled leaves the list; a cancelled run may
+  // still be unwinding, so it waits for that too.
+  if (!isSettled(task.state.type) || downloadQueue.isRunning(id)) {
+    return c.json({ error: "Cancel this download before removing it" }, 409);
   }
   downloadQueue.remove(id);
   return c.json({ ok: true });

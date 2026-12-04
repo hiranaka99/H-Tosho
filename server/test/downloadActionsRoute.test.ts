@@ -42,6 +42,8 @@ function insert(
   return Number(row.lastInsertRowid);
 }
 
+const remove = (id: number) =>
+  api.request(`/downloads/${id}`, { method: "DELETE" });
 const post = (id: number, action: string) =>
   api.request(`/downloads/${id}/${action}`, { method: "POST" });
 
@@ -85,4 +87,18 @@ test("a scheduled retry can be cancelled", async () => {
 
 test("an unknown download is not found", async () => {
   assert.equal((await post(999_999, "pause")).status, 404);
+});
+
+test("only a download that has Settled can be removed", async () => {
+  const waiting = insert({
+    status: "failed",
+    errorCode: "network",
+    retryCount: 1,
+    retryAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  assert.equal((await remove(waiting)).status, 409);
+  assert.equal(downloadQueue.get(waiting)!.state.type, "retry-wait");
+  const failed = insert({ status: "failed", errorCode: "network" });
+  assert.equal((await remove(failed)).status, 200);
+  assert.equal(downloadQueue.get(failed), null);
 });
