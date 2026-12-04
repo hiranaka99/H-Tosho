@@ -747,11 +747,15 @@ api.delete("/downloads/:id", (c) => {
   if (id === null) return c.json({ error: "Invalid download id" }, 400);
   const task = downloadQueue.get(id);
   if (!task) return c.json({ error: "Download not found" }, 404);
-  // Only a download that has Settled leaves the list; a cancelled run may
-  // still be unwinding, so it waits for that too.
-  if (!isSettled(task.state.type) || downloadQueue.isRunning(id)) {
+  // Only a download that has Settled leaves the list.
+  if (!isSettled(task.state.type))
     return c.json({ error: "Cancel this download before removing it" }, 409);
-  }
+  // A cancelled run may still be unwinding its files.
+  if (downloadQueue.isRunning(id))
+    return c.json(
+      { error: "This download is still stopping. Try again in a moment." },
+      409
+    );
   downloadQueue.remove(id);
   return c.json({ ok: true });
 });

@@ -19,7 +19,7 @@ import { SOURCE_LABELS } from "../pages/downloader/state";
 import {
   DownloadActionsContext as ActionsCtx,
   DownloadTasksContext as TasksCtx,
-  GalleryStatusContext as GalleryStatusCtx,
+  GalleryPhaseContext as GalleryPhaseCtx,
 } from "./appContexts";
 import { queryKeys } from "./queryKeys";
 import {
@@ -90,14 +90,14 @@ function downloadsQueryFn(qc: QueryClient) {
 /** The Download Phase of a gallery's Unsettled download. */
 export type GalleryDownloadPhase = Exclude<DownloadPhase, SettledPhase>;
 
-export interface GalleryStatusStore {
+export interface GalleryPhaseStore {
   subscribe: (key: string, listener: () => void) => () => void;
   get: (key: string) => GalleryDownloadPhase | undefined;
   sync: (tasks: DownloadTask[]) => void;
 }
 
-function createGalleryStatusStore(): GalleryStatusStore {
-  let statuses = new Map<string, GalleryDownloadPhase>();
+function createGalleryPhaseStore(): GalleryPhaseStore {
+  let phases = new Map<string, GalleryDownloadPhase>();
   const listeners = new Map<string, Set<() => void>>();
   return {
     subscribe: (key, listener) => {
@@ -113,7 +113,7 @@ function createGalleryStatusStore(): GalleryStatusStore {
         if (entrySet.size === 0) listeners.delete(key);
       };
     },
-    get: (key) => statuses.get(key),
+    get: (key) => phases.get(key),
     sync: (tasks) => {
       const next = new Map<string, GalleryDownloadPhase>();
       for (const task of tasks) {
@@ -124,9 +124,9 @@ function createGalleryStatusStore(): GalleryStatusStore {
       }
       const changed = new Set<string>();
       for (const [key, val] of next)
-        if (statuses.get(key) !== val) changed.add(key);
-      for (const key of statuses.keys()) if (!next.has(key)) changed.add(key);
-      statuses = next;
+        if (phases.get(key) !== val) changed.add(key);
+      for (const key of phases.keys()) if (!next.has(key)) changed.add(key);
+      phases = next;
       for (const key of changed)
         listeners.get(key)?.forEach((listener) => listener());
     },
@@ -190,21 +190,21 @@ const mutationError = (title: string) => (error: unknown) =>
  * the Downloader page so progress is live on every screen, and surfaces
  * completion/failure toasts as downloads settle.
  *
- * The context surfaces are split on update frequency: actions and coarse
- * per-gallery status only update on state changes, while live tasks live in
+ * The context surfaces are split on update frequency: actions and each
+ * gallery's Download Phase only update on phase changes, while live tasks live in
  * `DownloadTasksProvider` so progress ticks never re-render `DownloadsProvider`
  * or unrelated gallery grids.
  */
 export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
-  const [statusStore] = React.useState(createGalleryStatusStore);
+  const [phaseStore] = React.useState(createGalleryPhaseStore);
 
-  // Keep coarse gallery status synced, and toast the downloads that settled.
+  // Keep each gallery's Download Phase synced, and toast the downloads that settled.
   // The Settle tracker refreshes whatever a settled download made stale.
   const settleTracker = useSettleTracker();
   const handleStateChange = React.useCallback(
     (tasks: DownloadTask[]) => {
-      statusStore.sync(tasks);
+      phaseStore.sync(tasks);
       for (const { task, outcome } of settleTracker.observeDownloads(tasks)) {
         const title = task.title ?? `Gallery ${task.galleryId}`;
         if (outcome === "completed") {
@@ -225,7 +225,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [statusStore, settleTracker]
+    [phaseStore, settleTracker]
   );
 
   const stream = useDownloadEvents(handleStateChange);
@@ -374,13 +374,13 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <GalleryStatusCtx.Provider value={statusStore}>
+    <GalleryPhaseCtx.Provider value={phaseStore}>
       <ActionsCtx.Provider value={actionsValue}>
         <DownloadTasksProvider stream={stream} onPollSync={handleStateChange}>
           {children}
         </DownloadTasksProvider>
       </ActionsCtx.Provider>
-    </GalleryStatusCtx.Provider>
+    </GalleryPhaseCtx.Provider>
   );
 }
 
@@ -415,7 +415,7 @@ export function useGalleryDownloadPhase(
   source: DoujinSource,
   galleryId: string
 ): GalleryDownloadPhase | undefined {
-  const store = React.useContext(GalleryStatusCtx);
+  const store = React.useContext(GalleryPhaseCtx);
   const key = `${source}:${galleryId}`;
   const subscribe = React.useCallback(
     (listener: () => void) =>

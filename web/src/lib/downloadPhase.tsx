@@ -7,21 +7,19 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
-import type {
-  DownloadPhase,
-  DownloadTask,
+import {
+  isWorking,
+  type DownloadPhase,
+  type DownloadTask,
 } from "../../../server/src/contracts/downloads";
 import { cn } from "./utils";
-
-/** A Badge tone; a phase's icon takes the same colour as text. */
-export type PhaseTone =
-  "default" | "success" | "warning" | "danger" | "info" | "muted";
+import type { BadgeTone } from "../components/ui";
 
 export interface PhaseLook {
   /** The phase's one name on every screen. Screens may add detail after it, never rename it. */
   label: string;
   icon: LucideIcon;
-  tone: PhaseTone;
+  tone: BadgeTone;
   /** The icon spins while the download is working. */
   spin: boolean;
 }
@@ -55,8 +53,8 @@ export const DOWNLOAD_PHASE_LOOK: Readonly<Record<DownloadPhase, PhaseLook>> = {
   },
 };
 
-/** The text colour of a tone, for an icon or label shown outside a Badge. */
-export const TONE_TEXT: Readonly<Record<PhaseTone, string>> = {
+/** The text colour of a Badge tone, for an icon or label shown outside a Badge. */
+export const TONE_TEXT: Readonly<Record<BadgeTone, string>> = {
   default: "text-foreground",
   success: "text-success",
   warning: "text-warning",
@@ -103,3 +101,33 @@ export function downloadProgress(
     percent: Math.round((task.progressCurrent / task.progressTotal) * 100),
   };
 }
+
+/** The progress bar of a working download: full while packing, else the pages counted. */
+export function downloadBar(
+  task: Pick<DownloadTask, "state" | "progressCurrent" | "progressTotal">
+): { value: number; max: number } {
+  return task.state.type === "packing"
+    ? { value: 1, max: 1 }
+    : { value: task.progressCurrent, max: task.progressTotal };
+}
+
+/** Pages counted while the download is in its downloading phase; null in every other phase. */
+export function pagesDownloaded(
+  task: Pick<DownloadTask, "state" | "progressCurrent" | "progressTotal">
+): ReturnType<typeof downloadProgress> {
+  return task.state.type === "downloading" ? downloadProgress(task) : null;
+}
+
+/** A filter for downloads in one of these phases. */
+export function inPhase(...phases: readonly DownloadPhase[]) {
+  return (task: Pick<DownloadTask, "state">): boolean =>
+    phases.includes(task.state.type);
+}
+
+/** A filter for downloads whose phase meets a shared rule, such as `isSettled`. */
+export function whosePhase(rule: (phase: DownloadPhase) => boolean) {
+  return (task: Pick<DownloadTask, "state">): boolean => rule(task.state.type);
+}
+
+/** The engine is working on the download right now. */
+export const working = whosePhase(isWorking);

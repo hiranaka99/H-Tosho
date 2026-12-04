@@ -3,10 +3,14 @@ import { test } from "node:test";
 import {
   DOWNLOAD_ACTIONS,
   downloadActions,
+  DOWNLOAD_PHASES,
+  DOWNLOAD_STATUSES,
   downloadNeedsAttention,
   downloadState,
   isSettled,
+  isWorking,
   movesOnItsOwn,
+  settleOutcome,
   type DownloadAction,
   type DownloadErrorCode,
   type DownloadPhase,
@@ -122,7 +126,7 @@ const PHASES: [string, ReturnType<typeof stored>, string][] = [
   ],
 ];
 
-test("every stored combination has exactly one Download Phase", () => {
+test("each example stored download has the Download Phase the glossary gives it", () => {
   for (const [name, task, phase] of PHASES)
     assert.equal(downloadState(task).type, phase, name);
 });
@@ -134,52 +138,141 @@ test("a scheduled retry keeps its deadline and attempt count", () => {
   );
 });
 
-/** What the user may do in each phase, written out from the agreed rule. */
-const ACTIONS: Record<DownloadPhase, DownloadAction[]> = {
-  queued: ["pause", "cancel"],
-  resolving: ["pause", "cancel"],
-  downloading: ["pause", "cancel"],
-  packing: [],
-  paused: ["resume", "cancel"],
-  "retry-wait": ["cancel", "retry"],
-  failed: ["retry"],
-  cancelled: ["retry"],
-  completed: ["retry"],
+interface PhaseRules {
+  actions: DownloadAction[];
+  settled: boolean;
+  movesOnItsOwn: boolean;
+  working: boolean;
+  needsAttention: boolean;
+  outcome: string | null;
+}
+
+/** Everything each phase means, written out from the glossary and the agreed action rule. */
+const RULES: Record<DownloadPhase, PhaseRules> = {
+  queued: {
+    actions: ["pause", "cancel"],
+    settled: false,
+    movesOnItsOwn: true,
+    working: false,
+    needsAttention: false,
+    outcome: null,
+  },
+  resolving: {
+    actions: ["pause", "cancel"],
+    settled: false,
+    movesOnItsOwn: true,
+    working: true,
+    needsAttention: false,
+    outcome: null,
+  },
+  downloading: {
+    actions: ["pause", "cancel"],
+    settled: false,
+    movesOnItsOwn: true,
+    working: true,
+    needsAttention: false,
+    outcome: null,
+  },
+  packing: {
+    actions: [],
+    settled: false,
+    movesOnItsOwn: true,
+    working: true,
+    needsAttention: false,
+    outcome: null,
+  },
+  paused: {
+    actions: ["resume", "cancel"],
+    settled: false,
+    movesOnItsOwn: false,
+    working: false,
+    needsAttention: false,
+    outcome: null,
+  },
+  "retry-wait": {
+    actions: ["cancel", "retry"],
+    settled: false,
+    movesOnItsOwn: true,
+    working: false,
+    needsAttention: false,
+    outcome: null,
+  },
+  failed: {
+    actions: ["retry"],
+    settled: true,
+    movesOnItsOwn: false,
+    working: false,
+    needsAttention: true,
+    outcome: "failed",
+  },
+  cancelled: {
+    actions: ["retry"],
+    settled: true,
+    movesOnItsOwn: false,
+    working: false,
+    needsAttention: false,
+    outcome: "cancelled",
+  },
+  completed: {
+    actions: ["retry"],
+    settled: true,
+    movesOnItsOwn: false,
+    working: false,
+    needsAttention: false,
+    outcome: "completed",
+  },
 };
 
-test("each phase allows exactly the actions the server accepts", () => {
-  for (const [phase, allowed] of Object.entries(ACTIONS)) {
-    const actions = downloadActions(phase as DownloadPhase);
-    assert.deepEqual(
-      DOWNLOAD_ACTIONS.filter((action) => actions[action]),
-      allowed,
-      phase
-    );
-  }
+function rulesOf(phase: DownloadPhase): PhaseRules {
+  const actions = downloadActions(phase);
+  return {
+    actions: DOWNLOAD_ACTIONS.filter((action) => actions[action]),
+    settled: isSettled(phase),
+    movesOnItsOwn: movesOnItsOwn(phase),
+    working: isWorking(phase),
+    needsAttention: downloadNeedsAttention(phase),
+    outcome: settleOutcome(phase),
+  };
+}
+
+test("each phase allows exactly the actions the server accepts and Settles as the glossary says", () => {
+  for (const phase of DOWNLOAD_PHASES)
+    assert.deepEqual(rulesOf(phase), RULES[phase], phase);
 });
 
-test("failed, cancelled and completed downloads have Settled; every other phase has not", () => {
-  const settled = (Object.keys(ACTIONS) as DownloadPhase[]).filter(isSettled);
-  assert.deepEqual(settled, ["failed", "cancelled", "completed"]);
-});
+/** The phases a stored status can lead to; the other fields only choose among them. */
+const PHASES_OF_STATUS: Record<DownloadStatus, DownloadPhase[]> = {
+  queued: ["queued"],
+  paused: ["paused"],
+  completed: ["completed"],
+  downloading: ["resolving", "downloading", "packing"],
+  failed: ["failed", "cancelled", "retry-wait"],
+};
 
-test("only a paused download among the Unsettled ones waits for the user", () => {
-  const unsettled = (Object.keys(ACTIONS) as DownloadPhase[]).filter(
-    (phase) => !isSettled(phase)
-  );
-  assert.deepEqual(unsettled.filter(movesOnItsOwn), [
-    "queued",
-    "resolving",
-    "downloading",
-    "packing",
-    "retry-wait",
-  ]);
-  assert.equal(movesOnItsOwn("completed"), false);
-});
-
-test("only a real failure needs the user's attention, never a cancel or a scheduled retry", () => {
-  const attention = (Object.keys(ACTIONS) as DownloadPhase[]).filter(
-    downloadNeedsAttention
-  );
-  assert.deepEqual(attention, ["failed"]);
+test("every stored combination has one Download Phase, and its rules follow from that phase alone", () => {
+  let combinations = 0;
+  for (const status of DOWNLOAD_STATUSES)
+    for (const errorCode of [null, "network", "cancelled"] as const)
+      for (const retryAt of [null, LATER])
+        for (const phase of [
+          null,
+          "resolving",
+          "downloading",
+          "packing",
+        ] as const)
+          for (const progressTotal of [0, 24]) {
+            combinations++;
+            const fields = { status, errorCode, retryAt, phase, progressTotal };
+            const name = JSON.stringify(fields);
+            const derived = downloadState(stored(status, fields)).type;
+            assert.ok(PHASES_OF_STATUS[status].includes(derived), name);
+            // A cancel the user chose always wins over a leftover deadline.
+            if (status === "failed" && errorCode === "cancelled")
+              assert.equal(derived, "cancelled", name);
+            // Packing is only ever what the engine says it is doing.
+            if (status === "downloading")
+              assert.equal(derived === "packing", phase === "packing", name);
+            assert.deepEqual(rulesOf(derived), RULES[derived], name);
+          }
+  assert.equal(combinations, 5 * 3 * 2 * 4 * 2);
 });

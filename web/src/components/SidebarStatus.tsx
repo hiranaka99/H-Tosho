@@ -22,11 +22,15 @@ import {
   downloadNeedsAttention,
   isSettled,
   isWorking,
+  type DownloadAction,
 } from "../../../server/src/contracts/downloads";
 import {
   DOWNLOAD_PHASE_LOOK,
   PhaseIcon,
-  downloadProgress,
+  downloadBar,
+  pagesDownloaded,
+  whosePhase,
+  working,
 } from "../lib/downloadPhase";
 import { formatBytes, formatSpeed } from "../lib/format";
 import { jobLabel } from "../lib/utils";
@@ -102,11 +106,11 @@ const DownloadRow = React.memo(function DownloadRow({
   onAction,
 }: {
   task: DownloadTask;
-  onAction: (op: "pause" | "resume" | "cancel", id: number) => void;
+  onAction: (op: Exclude<DownloadAction, "retry">, id: number) => void;
 }) {
   const phase = task.state.type;
   const actions = downloadActions(phase);
-  const progress = downloadProgress(task);
+  const counted = pagesDownloaded(task);
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-1.5">
@@ -150,17 +154,13 @@ const DownloadRow = React.memo(function DownloadRow({
       </div>
       {isWorking(phase) && (
         <>
-          <ProgressBar
-            value={phase === "packing" ? 1 : task.progressCurrent}
-            max={phase === "packing" ? 1 : task.progressTotal}
-            className="h-1.5"
-          />
+          <ProgressBar {...downloadBar(task)} className="h-1.5" />
           <span className="text-xs leading-none text-muted">
-            {phase !== "downloading" || !progress ? (
+            {!counted ? (
               DOWNLOAD_PHASE_LOOK[phase].label
             ) : (
               <>
-                {`${progress.percent}%`}
+                {`${counted.percent}%`}
                 {typeof task.bytesCurrent === "number" &&
                   (task.bytesCurrent > 0 || (task.bytesTotal ?? 0) > 0) &&
                   ` · ${formatBytes(task.bytesCurrent)}`}
@@ -179,15 +179,15 @@ const DownloadRow = React.memo(function DownloadRow({
   );
 });
 
-const isShownTask = (t: DownloadTask) => !isSettled(t.state.type);
+const isShownTask = whosePhase((phase) => !isSettled(phase));
 
 /** Counts only: structurally shared, so progress ticks never re-render the sidebar shell. */
 const selectDownloadCounts = (tasks: DownloadTask[]) => {
   const shown = tasks.filter(isShownTask);
   return {
     shown: shown.length,
-    downloading: shown.some((t) => isWorking(t.state.type)),
-    failed: tasks.filter((t) => downloadNeedsAttention(t.state.type)).length,
+    downloading: shown.some(working),
+    failed: tasks.filter(whosePhase(downloadNeedsAttention)).length,
   };
 };
 const NO_DOWNLOAD_COUNTS = { shown: 0, downloading: false, failed: 0 };
@@ -201,7 +201,7 @@ function SidebarDownloadRows() {
     [tasks]
   );
   const onTaskAction = React.useCallback(
-    (op: "pause" | "resume" | "cancel", id: number) => {
+    (op: Exclude<DownloadAction, "retry">, id: number) => {
       if (op === "pause") pause(id);
       else if (op === "resume") resume(id);
       else cancel(id);

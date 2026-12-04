@@ -174,6 +174,11 @@ export function isSettled(phase: DownloadPhase): phase is SettledPhase {
   return phase === "failed" || phase === "cancelled" || phase === "completed";
 }
 
+/** How a download Settled, or null while it has not. */
+export function settleOutcome(phase: DownloadPhase): SettledPhase | null {
+  return isSettled(phase) ? phase : null;
+}
+
 /** Unsettled, and will move on without the user: everything but paused. */
 export function movesOnItsOwn(phase: DownloadPhase): boolean {
   return !isSettled(phase) && phase !== "paused";

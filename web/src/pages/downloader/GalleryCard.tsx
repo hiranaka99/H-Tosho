@@ -21,7 +21,11 @@ import { Button, Badge } from "../../components/ui";
 import { PageCountPill } from "../../components/PageCountPill";
 
 import { SOURCE_COLORS, SOURCE_LABELS, type DownloadSetup } from "./state";
-import { OWNERSHIP_LABELS, type GalleryOwnership } from "./ownership";
+import {
+  OWNERSHIP_LABELS,
+  galleryActionLabel,
+  type GalleryOwnership,
+} from "./ownership";
 /** Source is named in text; the dot is the only colour so the label never fights the brand rose. */
 export function SourceBadge({ source }: { source: DoujinSource }) {
   return (
@@ -394,7 +398,7 @@ export const GalleryCard = React.memo(function GalleryCard({
   const inLibrary = libraryMatch === "owned";
   const alreadyOwned = ownership.type === "downloaded" || inLibrary;
   const taskPhase = useGalleryDownloadPhase(item.source, item.galleryId);
-  const active = starting || taskPhase !== undefined;
+  const underway = starting || taskPhase !== undefined;
   const taskLabel = taskPhase && DOWNLOAD_PHASE_LOOK[taskPhase].label;
   // In an inbox, Download and Dismiss are the two triage verbs and carry equal weight.
   const triage = Boolean(onReview);
@@ -618,7 +622,7 @@ export const GalleryCard = React.memo(function GalleryCard({
           ) : compact &&
             display === "recommendation" &&
             alreadyOwned &&
-            !active ? (
+            !underway ? (
             <Button
               size="sm"
               variant="outline"
@@ -645,7 +649,7 @@ export const GalleryCard = React.memo(function GalleryCard({
               )}
               onClick={() => onDownload(item)}
               disabled={
-                active ||
+                underway ||
                 alreadyOwned ||
                 downloadSetup === "loading" ||
                 downloadSetup === "error"
@@ -671,7 +675,7 @@ export const GalleryCard = React.memo(function GalleryCard({
                     toned={false}
                     className="h-3.5 w-3.5 shrink-0"
                   />
-                ) : active ? (
+                ) : underway ? (
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                 ) : alreadyOwned ? (
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
@@ -679,19 +683,14 @@ export const GalleryCard = React.memo(function GalleryCard({
                   <DownloadIcon className="h-3.5 w-3.5 shrink-0" />
                 ))}
               <span>
-                {taskLabel
-                  ? taskLabel
-                  : starting
-                    ? "Checking…"
-                    : inLibrary
-                      ? "In library"
-                      : alreadyOwned
-                        ? "Downloaded"
-                        : libraryMatch === "possible"
-                          ? "Review duplicate"
-                          : downloadSetup === "missing" && !triage
-                            ? "Set folder"
-                            : "Download"}
+                {galleryActionLabel({
+                  phase: taskPhase,
+                  starting,
+                  inLibrary,
+                  owned: alreadyOwned,
+                  possibleDuplicate: libraryMatch === "possible",
+                  needsFolder: downloadSetup === "missing" && !triage,
+                })}
               </span>
             </Button>
           )}

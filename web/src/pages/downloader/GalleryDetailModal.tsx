@@ -2,7 +2,13 @@ import { formatDate, Cover, SourceBadge } from "./GalleryCard";
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { DOWNLOAD_PHASE_LOOK, downloadProgress } from "../../lib/downloadPhase";
+import {
+  DOWNLOAD_PHASE_LOOK,
+  PhaseIcon,
+  downloadBar,
+  downloadProgress,
+} from "../../lib/downloadPhase";
+import { galleryActionLabel } from "./ownership";
 import { isWorking } from "../../../../server/src/contracts/downloads";
 import {
   Loader2,
@@ -233,7 +239,6 @@ function DownloadProgressNotice({
   const task = useGalleryDownloadTask(source, galleryId);
   if (!task) return null;
   const phase = task.state.type;
-  const packing = phase === "packing";
   const progress = downloadProgress(task);
   const pages = progress
     ? `${progress.current} of ${progress.total} pages`
@@ -263,8 +268,7 @@ function DownloadProgressNotice({
       </div>
       {showBar && (
         <ProgressBar
-          value={packing ? 1 : task.progressCurrent}
-          max={packing ? 1 : task.progressTotal}
+          {...downloadBar(task)}
           active={phase === "downloading"}
           label={`Download progress for ${task.title ?? "this gallery"}`}
           className="h-1.5"
@@ -306,7 +310,8 @@ export function GalleryDetailModal({
   selectedVariantKey?: string;
   onSelectVariant?: (item: DoujinSearchResult) => void;
 }) {
-  const downloading = !!useGalleryDownloadPhase(item.source, item.galleryId);
+  const downloadPhase = useGalleryDownloadPhase(item.source, item.galleryId);
+  const downloading = !!downloadPhase;
   const {
     data: gallery,
     isPending,
@@ -740,22 +745,27 @@ export function GalleryDetailModal({
                     setup.status !== "ready"
                   }
                 >
-                  {downloaded ? (
+                  {downloadPhase ? (
+                    <PhaseIcon
+                      phase={downloadPhase}
+                      toned={false}
+                      className="h-4 w-4"
+                    />
+                  ) : downloaded ? (
                     <CheckCircle2 className="h-4 w-4" />
-                  ) : downloading || checking ? (
+                  ) : checking ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <DownloadIcon className="h-4 w-4" />
                   )}
-                  {inLibrary
-                    ? "In library"
-                    : downloaded
-                      ? "Downloaded"
-                      : checking
-                        ? "Checking…"
-                        : downloading
-                          ? "In Downloads"
-                          : "Download"}
+                  {galleryActionLabel({
+                    phase: downloadPhase,
+                    starting: checking,
+                    inLibrary,
+                    owned: downloaded,
+                    possibleDuplicate: false,
+                    needsFolder: false,
+                  })}
                 </Button>
               )}
             </div>

@@ -8,7 +8,7 @@ import type { DownloadTask, Job } from "./api";
 import { isJobType, type JobType } from "../../../server/src/contracts/jobs";
 import { queryKeys } from "./queryKeys";
 import {
-  isSettled,
+  settleOutcome,
   type SettledPhase,
 } from "../../../server/src/contracts/downloads";
 
@@ -215,10 +215,7 @@ const DOWNLOAD_COMPLETED: readonly QueryKey[] = [
 ];
 
 /** How a download has Settled, or null while it is Unsettled. */
-function downloadOutcome(task: DownloadTask): DownloadOutcome | null {
-  const phase = task.state.type;
-  return isSettled(phase) ? phase : null;
-}
+const downloadOutcome = (task: DownloadTask) => settleOutcome(task.state.type);
 
 /** How many recently settled Tasks the tracker remembers as fresh. */
 const FRESH_MEMORY = 50;

@@ -24,7 +24,7 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
-import { DOWNLOAD_PHASE_LOOK, PhaseIcon } from "../lib/downloadPhase";
+import { PhaseIcon } from "../lib/downloadPhase";
 import {
   api,
   type DoujinSearchResult,
@@ -59,7 +59,11 @@ import {
   SourceBadge,
 } from "./downloader/GalleryCard";
 import type { DownloadSetup } from "./downloader/state";
-import { libraryMatchFor, type GalleryOwnership } from "./downloader/ownership";
+import {
+  galleryActionLabel,
+  libraryMatchFor,
+  type GalleryOwnership,
+} from "./downloader/ownership";
 import { queryKeys } from "../lib/queryKeys";
 import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
@@ -420,23 +424,18 @@ const FollowingRow = React.memo(
   }: FollowingRowProps) {
     // The Download Phase only, so the row never re-renders on byte/speed ticks.
     const taskPhase = useGalleryDownloadPhase(item.source, item.galleryId);
-    const active = starting || !!taskPhase;
+    const underway = starting || !!taskPhase;
     const inLibrary = ownership.type === "in-library",
       owned = inLibrary || ownership.type === "downloaded",
       possible = ownership.type === "possible-duplicate";
-    const actionLabel = taskPhase
-      ? DOWNLOAD_PHASE_LOOK[taskPhase].label
-      : starting
-        ? "Checking…"
-        : inLibrary
-          ? "In library"
-          : owned
-            ? "Downloaded"
-            : possible
-              ? "Review duplicate"
-              : setupStatus === "missing"
-                ? "Set folder"
-                : "Download";
+    const actionLabel = galleryActionLabel({
+      phase: taskPhase,
+      starting,
+      inLibrary,
+      owned,
+      possibleDuplicate: possible,
+      needsFolder: setupStatus === "missing",
+    });
     const metaText = formatFollowingMeta({
       artists: item.artists,
       pageCount: item.pageCount,
@@ -483,12 +482,12 @@ const FollowingRow = React.memo(
             )}
             <div className="relative z-10 mt-2.5 flex flex-wrap items-center gap-2">
               {/* Owned finds already carry their ownership chip; a faded disabled button would only repeat it. */}
-              {(!owned || active) && (
+              {(!owned || underway) && (
                 <Button
                   size="sm"
                   variant="outline"
                   disabled={
-                    active ||
+                    underway ||
                     setupStatus === "loading" ||
                     setupStatus === "error"
                   }
@@ -501,7 +500,7 @@ const FollowingRow = React.memo(
                       toned={false}
                       className="h-3.5 w-3.5"
                     />
-                  ) : active ? (
+                  ) : underway ? (
                     <Spinner />
                   ) : (
                     <Download aria-hidden="true" className="h-3.5 w-3.5" />
@@ -569,7 +568,7 @@ export function Home() {
   } = useRecommendations("search");
   const { setup, pendingKeys, doStartDownload, duplicateDialog } =
     useGalleryDownload();
-  const { inProgress: activeDownloads, failed: failedDownloads } =
+  const { inProgress: downloadsInProgress, failed: failedDownloads } =
     useDownloadSummary();
   const [selected, setSelected] = React.useState<DoujinSearchResult | null>(
     null
@@ -1093,14 +1092,14 @@ export function Home() {
       icon: Sparkles,
       label: `${waitingBetterEditions} better ${waitingBetterEditions === 1 ? "edition" : "editions"} waiting`,
     });
-  if (activeDownloads > 0)
+  if (downloadsInProgress > 0)
     waiting.push({
       key: "downloading",
       to: "/downloader?tab=downloads",
       icon: Loader2,
       mobileOnly: true,
       spin: true,
-      label: `${activeDownloads} downloading`,
+      label: `${downloadsInProgress} downloading`,
     });
   const caughtUp =
     !!matches.data?.configured &&

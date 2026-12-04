@@ -736,8 +736,10 @@ export class DownloadQueue {
     this.live.set(id, merged);
 
     const now = Date.now();
-    // Phase changes (and with them state changes) go out at once; progress-only
-    // updates at most once per interval, the latest held back until it ends.
+    // Phase or Download Phase changes go out at once (a page count becoming
+    // known turns resolving into downloading without an engine phase change);
+    // progress-only updates at most once per interval, the latest held back
+    // until it ends.
     if (merged.phase !== snap.phase || merged.state.type !== snap.state.type) {
       this.broadcastProgress(id, merged, now);
     } else {

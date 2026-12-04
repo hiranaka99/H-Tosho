@@ -27,9 +27,16 @@ import {
   downloadActions,
   downloadNeedsAttention,
   isSettled,
-  isWorking,
 } from "../../../../server/src/contracts/downloads";
-import { DOWNLOAD_PHASE_LOOK, downloadProgress } from "../../lib/downloadPhase";
+import {
+  DOWNLOAD_PHASE_LOOK,
+  downloadBar,
+  downloadProgress,
+  inPhase,
+  pagesDownloaded,
+  whosePhase,
+  working,
+} from "../../lib/downloadPhase";
 import {
   api,
   type DownloadTask,
@@ -78,22 +85,20 @@ const titleOf = (task: DownloadTask) =>
   task.title ?? `Gallery ${task.galleryId}`;
 const time = (iso: string | null | undefined) =>
   iso ? new Date(toIsoUtc(iso)).getTime() || 0 : 0;
-const isCancelled = (task: DownloadTask) => task.state.type === "cancelled";
-const isRetryWait = (task: DownloadTask) => task.state.type === "retry-wait";
-const isRunning = (task: DownloadTask) => isWorking(task.state.type);
-const isQueued = (task: DownloadTask) => task.state.type === "queued";
-const isPaused = (task: DownloadTask) => task.state.type === "paused";
-const needsAttention = (task: DownloadTask) =>
-  downloadNeedsAttention(task.state.type);
+const isCancelled = inPhase("cancelled");
+const isRetryWait = inPhase("retry-wait");
+const isQueued = inPhase("queued");
+const isPaused = inPhase("paused");
+const isRealFailure = whosePhase(downloadNeedsAttention);
 
 /** The order work actually happens in: moving now, retrying, the queue as the worker claims it, then paused. */
-function activeRank(task: DownloadTask): number {
-  return isRunning(task) ? 0 : isRetryWait(task) ? 1 : isQueued(task) ? 2 : 3;
+function workOrder(task: DownloadTask): number {
+  return working(task) ? 0 : isRetryWait(task) ? 1 : isQueued(task) ? 2 : 3;
 }
-function sortActive(tasks: DownloadTask[]): DownloadTask[] {
+function sortUnsettled(tasks: DownloadTask[]): DownloadTask[] {
   return [...tasks].toSorted(
     (a, b) =>
-      activeRank(a) - activeRank(b) ||
+      workOrder(a) - workOrder(b) ||
       (isQueued(a) && isQueued(b)
         ? (b.priority ?? 0) - (a.priority ?? 0)
         : 0) ||
@@ -287,10 +292,10 @@ const DownloadRow = React.memo(function DownloadRow({
   const source = SOURCE_LABELS[task.source] ?? task.source;
   const phase = task.state.type;
   const actions = downloadActions(phase);
-  const packing = phase === "packing";
+  const counted = pagesDownloaded(task);
   const progress = downloadProgress(task);
   const eta =
-    isRunning(task) &&
+    working(task) &&
     typeof task.bytesCurrent === "number" &&
     typeof task.bytesTotal === "number" &&
     task.bytesTotal > task.bytesCurrent
@@ -300,14 +305,14 @@ const DownloadRow = React.memo(function DownloadRow({
   const completed = !!outputPath;
   const cancelled = isCancelled(task);
   const retryWait = isRetryWait(task);
-  const failed = needsAttention(task);
+  const failed = isRealFailure(task);
   const when = completed
     ? `Finished ${timeAgo(task.finishedAt ?? task.createdAt)}`
     : cancelled
       ? `Cancelled ${timeAgo(task.finishedAt ?? task.createdAt)}`
       : failed
         ? `Failed ${timeAgo(task.finishedAt ?? task.createdAt)}`
-        : isRunning(task) && task.startedAt
+        : working(task) && task.startedAt
           ? `Started ${timeAgo(task.startedAt)}`
           : `Added ${timeAgo(task.createdAt)}`;
   const icon = (label: string, action: () => void, glyph: React.ReactNode) => (
@@ -439,15 +444,14 @@ const DownloadRow = React.memo(function DownloadRow({
           </div>
         </div>
 
-        {isRunning(task) && (
+        {working(task) && (
           <>
             <ProgressBar
               active={phase === "downloading"}
-              value={packing ? 1 : task.progressCurrent}
-              max={packing ? 1 : task.progressTotal}
+              {...downloadBar(task)}
               label={`Download progress for ${title}`}
             />
-            {phase !== "downloading" || !progress ? (
+            {!counted ? (
               <p className="text-xs text-muted">
                 {DOWNLOAD_PHASE_LOOK[phase].label}
               </p>
@@ -459,7 +463,7 @@ const DownloadRow = React.memo(function DownloadRow({
                     : "Starting…"}
                 </span>
                 <span className="min-w-0 break-words tabular-nums sm:text-right">
-                  {`${progress.current} of ${progress.total} pages (${progress.percent}%)`}
+                  {`${counted.current} of ${counted.total} pages (${counted.percent}%)`}
                   {typeof task.bytesCurrent === "number" &&
                     (task.bytesCurrent > 0 || (task.bytesTotal ?? 0) > 0) &&
                     ` · ${formatBytes(task.bytesCurrent)}${(task.bytesTotal ?? 0) > 0 ? ` of ${formatBytes(task.bytesTotal)}` : ""}`}
@@ -732,11 +736,11 @@ export function ManagerTab() {
   );
 
   const attention = React.useMemo(
-    () => tasks.filter(needsAttention).toSorted((a, b) => b.id - a.id),
+    () => tasks.filter(isRealFailure).toSorted((a, b) => b.id - a.id),
     [tasks]
   );
-  const active = React.useMemo(
-    () => sortActive(tasks.filter((t) => !isSettled(t.state.type))),
+  const unsettled = React.useMemo(
+    () => sortUnsettled(tasks.filter(whosePhase((phase) => !isSettled(phase)))),
     [tasks]
   );
   const cancelledTasks = React.useMemo(
@@ -807,7 +811,7 @@ export function ManagerTab() {
   const { queueLabels, prioritizableIds } = React.useMemo(() => {
     const labels = new Map<number, string>();
     const prioritizable = new Set<number>();
-    active
+    unsettled
       .filter((task) => task.state.type === "queued")
       .forEach((task, index) => {
         labels.set(
@@ -817,7 +821,7 @@ export function ManagerTab() {
         if (index > 0) prioritizable.add(task.id);
       });
     return { queueLabels: labels, prioritizableIds: prioritizable };
-  }, [active]);
+  }, [unsettled]);
 
   const queueMotionRef = useDownloaderTransitions(
     `${filter}:${fullHistory}:${completed.length}:${tasks.map((task) => `${task.id}:${task.state.type}`).join(",")}`
@@ -852,10 +856,10 @@ export function ManagerTab() {
     []
   );
 
-  const downloadingTasks = active.filter(isRunning);
-  const running = active.filter((task) => isRunning(task) || isQueued(task));
-  const paused = active.filter(isPaused);
-  const retrying = active.filter(isRetryWait);
+  const downloadingTasks = unsettled.filter(working);
+  const running = unsettled.filter((task) => working(task) || isQueued(task));
+  const paused = unsettled.filter(isPaused);
+  const retrying = unsettled.filter(isRetryWait);
   const totalSpeed = downloadingTasks.reduce(
     (sum, task) => sum + (task.speed && task.speed > 0 ? task.speed : 0),
     0
@@ -865,8 +869,8 @@ export function ManagerTab() {
       `${downloadingTasks.length} downloading${totalSpeed > 0 ? ` (${formatSpeed(totalSpeed)})` : ""}`,
     retrying.length &&
       `${retrying.length} ${retrying.length === 1 ? "retry" : "retries"} scheduled`,
-    active.filter(isQueued).length &&
-      `${active.filter(isQueued).length} queued`,
+    unsettled.filter(isQueued).length &&
+      `${unsettled.filter(isQueued).length} queued`,
     paused.length && `${paused.length} paused`,
   ]
     .filter(Boolean)
@@ -894,7 +898,7 @@ export function ManagerTab() {
       label: "All",
       count: tasks.length - liveCompleted.length + completedTotal,
     },
-    { id: "active" as const, label: "Active", count: active.length },
+    { id: "active" as const, label: "Active", count: unsettled.length },
     {
       id: "failed" as const,
       label: "Failed",
@@ -903,10 +907,10 @@ export function ManagerTab() {
     },
     { id: "completed" as const, label: "Completed", count: completedTotal },
   ];
-  const statusText = `${active.length} active, ${attention.length} failed, ${completedTotal} completed`;
+  const statusText = `${unsettled.length} active, ${attention.length} failed, ${completedTotal} completed`;
   const filterEmpty =
     (filter === "failed" && attention.length === 0) ||
-    (filter === "active" && active.length === 0) ||
+    (filter === "active" && unsettled.length === 0) ||
     (filter === "completed" && completedTotal === 0);
 
   return (
@@ -1004,39 +1008,40 @@ export function ManagerTab() {
                 </Section>
               )}
 
-            {(filter === "all" || filter === "active") && active.length > 0 && (
-              <Section
-                id="downloads-active"
-                title="Active"
-                count={active.length}
-                description={activeSummary}
-                actions={
-                  running.length > 0 ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className={touch}
-                      onClick={() => pauseAll()}
-                    >
-                      <Pause className="h-4 w-4" /> Pause all
-                    </Button>
-                  ) : (
-                    paused.length > 0 && (
+            {(filter === "all" || filter === "active") &&
+              unsettled.length > 0 && (
+                <Section
+                  id="downloads-active"
+                  title="Active"
+                  count={unsettled.length}
+                  description={activeSummary}
+                  actions={
+                    running.length > 0 ? (
                       <Button
                         size="sm"
                         variant="outline"
                         className={touch}
-                        onClick={() => resumeAll()}
+                        onClick={() => pauseAll()}
                       >
-                        <Play className="h-4 w-4" /> Resume all
+                        <Pause className="h-4 w-4" /> Pause all
                       </Button>
+                    ) : (
+                      paused.length > 0 && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className={touch}
+                          onClick={() => resumeAll()}
+                        >
+                          <Play className="h-4 w-4" /> Resume all
+                        </Button>
+                      )
                     )
-                  )
-                }
-              >
-                <RowList>{active.map(renderRow)}</RowList>
-              </Section>
-            )}
+                  }
+                >
+                  <RowList>{unsettled.map(renderRow)}</RowList>
+                </Section>
+              )}
 
             {(filter === "all" || filter === "completed") &&
               completedTotal > 0 && (

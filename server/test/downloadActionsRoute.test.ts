@@ -13,6 +13,8 @@ const { downloadQueue } = await import("../src/downloader/engine.js");
 const { api } = await import("../src/routes/api.js");
 
 initDb();
+// Accepted actions only change the queue here: nothing starts downloading.
+await downloadQueue.shutdown();
 
 // No test here may reach a Doujin Provider: resume and retry pump the queue.
 const originalFetch = globalThis.fetch;
@@ -101,4 +103,31 @@ test("only a download that has Settled can be removed", async () => {
   const failed = insert({ status: "failed", errorCode: "network" });
   assert.equal((await remove(failed)).status, 200);
   assert.equal(downloadQueue.get(failed), null);
+});
+
+test("a paused download resumes into the queue", async () => {
+  const id = insert({
+    status: "paused",
+    progressCurrent: 4,
+    progressTotal: 24,
+  });
+  assert.equal((await post(id, "resume")).status, 200);
+  assert.equal(downloadQueue.get(id)!.state.type, "queued");
+});
+
+test("a scheduled retry can be retried now", async () => {
+  const id = insert({
+    status: "failed",
+    errorCode: "network",
+    retryCount: 1,
+    retryAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  assert.equal((await post(id, "retry")).status, 200);
+  assert.equal(downloadQueue.get(id)!.state.type, "queued");
+});
+
+test("a queued download cannot be retried or resumed", async () => {
+  const id = insert({ status: "queued" });
+  assert.equal((await post(id, "retry")).status, 409);
+  assert.equal((await post(id, "resume")).status, 409);
 });

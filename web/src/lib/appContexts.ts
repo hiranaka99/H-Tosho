@@ -2,7 +2,7 @@ import * as React from "react";
 import type {
   DownloadActionsApi,
   DownloadTasksApi,
-  GalleryStatusStore,
+  GalleryPhaseStore,
 } from "./DownloadsContext";
 import type { AuthContextValue } from "./AuthContext";
 
@@ -21,6 +21,6 @@ export const DownloadActionsContext =
   React.createContext<DownloadActionsApi | null>(null);
 export const DownloadTasksContext =
   React.createContext<DownloadTasksApi | null>(null);
-export const GalleryStatusContext =
-  React.createContext<GalleryStatusStore | null>(null);
+export const GalleryPhaseContext =
+  React.createContext<GalleryPhaseStore | null>(null);
 export const AuthContext = React.createContext<AuthContextValue | null>(null);
