@@ -978,8 +978,10 @@ export function Downloader() {
   );
   // Stable handlers + a memoized actions object keep the (memoized) selection
   // bars from re-rendering their shortlist on every keystroke or poll.
-  const downloadSelected = useStableHandler(async () => {
-    if (await downloadEach(selectedItems)) cancelSelection();
+  const downloadSelected = useStableHandler(() => {
+    void (async () => {
+      if (await downloadEach(selectedItems)) cancelSelection();
+    })();
   });
   const selectAllOnPage = useStableHandler(() =>
     selection.addMany(pageSelectable)

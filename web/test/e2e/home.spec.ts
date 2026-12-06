@@ -2748,7 +2748,10 @@ test("Download posts straight to enqueue and reviews a duplicate refusal", async
     expect(body).toMatchObject({ source, galleryId });
     if (body.allowDuplicate === true) {
       requests.push("approved enqueue");
-      return route.fulfill({ status: 202, json: { id: 501, status: "queued" } });
+      return route.fulfill({
+        status: 202,
+        json: { id: 501, status: "queued" },
+      });
     }
     requests.push("enqueue");
     return route.fulfill({
@@ -2787,7 +2790,9 @@ test("Download posts straight to enqueue and reviews a duplicate refusal", async
 
   await download.click();
   await review.getByRole("button", { name: "Download anyway" }).click();
-  await expect.poll(() => requests).toEqual(["enqueue", "enqueue", "approved enqueue"]);
+  await expect
+    .poll(() => requests)
+    .toEqual(["enqueue", "enqueue", "approved enqueue"]);
 });
 
 test("Gallery Detail shows Queued on acceptance before a download event arrives", async ({
@@ -2807,22 +2812,34 @@ test("Gallery Detail shows Queued on acceptance before a download event arrives"
   await page.route("**/api/downloads", (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     return reject
-      ? route.fulfill({ status: 502, json: { error: "Could not check for duplicates" } })
+      ? route.fulfill({
+          status: 502,
+          json: { error: "Could not check for duplicates" },
+        })
       : route.fulfill({ status: 202, json: { id: 502, status: "queued" } });
   });
 
   await page.getByRole("button", { name: `View details for ${title}` }).click();
   const detail = page.getByRole("dialog", { name: title });
-  const download = detail.getByRole("button", { name: "Download", exact: true });
+  const download = detail.getByRole("button", {
+    name: "Download",
+    exact: true,
+  });
   await download.click();
-  await expect(page.getByText("Could not start download", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Could not start download", { exact: true })
+  ).toBeVisible();
   await expect(download).toBeEnabled();
 
   reject = false;
   await download.click();
-  await expect(detail.getByRole("button", { name: "Queued", exact: true })).toBeDisabled();
+  await expect(
+    detail.getByRole("button", { name: "Queued", exact: true })
+  ).toBeDisabled();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: `${title}: Queued`, exact: true })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: `${title}: Queued`, exact: true })
+  ).toBeDisabled();
 });
 
 test("Download each reviews one batch and enqueues the selection with bounded concurrency", async ({
@@ -2856,7 +2873,7 @@ test("Download each reviews one batch and enqueues the selection with bounded co
     });
   });
   const enqueues: { galleryId: string; allowDuplicate?: boolean }[] = [];
-  const gate = Promise.withResolvers<void>();
+  const enqueueGate = Promise.withResolvers<void>();
   let pending = 0;
   let peak = 0;
   await page.route("**/api/downloads", async (route) => {
@@ -2865,7 +2882,7 @@ test("Download each reviews one batch and enqueues the selection with bounded co
     const id = 520 + enqueues.length;
     peak = Math.max(peak, ++pending);
     try {
-      await gate.promise;
+      await enqueueGate.promise;
       await route.fulfill({ status: 202, json: { id, status: "queued" } });
     } finally {
       pending--;
@@ -2873,20 +2890,28 @@ test("Download each reviews one batch and enqueues the selection with bounded co
   });
 
   await page.goto("/downloader?tab=recommend");
-  await page.getByRole("button", { name: "Select galleries", exact: true }).click();
-  await page.getByRole("button", { name: "Select all shown", exact: true }).click();
-  await page.getByRole("button", { name: `Download each (${items.length})` }).click();
+  await page
+    .getByRole("button", { name: "Select galleries", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Select all shown", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: `Download each (${items.length})` })
+    .click();
   const review = page.getByRole("dialog", { name: "Possible duplicates" });
   try {
-    await expect(review.getByText("Owned copy of After the rain")).toBeVisible();
-    expect(checks.map((check) => check.map(({ galleryId }) => galleryId))).toEqual([
-      items.map(({ galleryId }) => galleryId),
-    ]);
+    await expect(
+      review.getByText("Owned copy of After the rain")
+    ).toBeVisible();
+    expect(
+      checks.map((check) => check.map(({ galleryId }) => galleryId))
+    ).toEqual([items.map(({ galleryId }) => galleryId)]);
     expect(enqueues).toEqual([]);
     await review.getByRole("button", { name: "Download anyway" }).click();
     await expect.poll(() => peak).toBeGreaterThanOrEqual(3);
   } finally {
-    gate.resolve();
+    enqueueGate.resolve();
   }
   await expect.poll(() => enqueues.length).toBe(items.length);
   expect(peak).toBeLessThanOrEqual(4);
@@ -2894,9 +2919,9 @@ test("Download each reviews one batch and enqueues the selection with bounded co
   expect(enqueues.map(({ galleryId }) => galleryId).toSorted()).toEqual(
     items.map(({ galleryId }) => galleryId).toSorted()
   );
-  expect(enqueues.filter(({ allowDuplicate }) => allowDuplicate)).toMatchObject([
-    { galleryId: duplicate.galleryId },
-  ]);
+  expect(enqueues.filter(({ allowDuplicate }) => allowDuplicate)).toMatchObject(
+    [{ galleryId: duplicate.galleryId }]
+  );
 });
 
 test("scan and download actions use the background queues; one section failure leaves others usable", async ({
