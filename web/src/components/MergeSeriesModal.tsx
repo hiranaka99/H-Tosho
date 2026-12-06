@@ -47,22 +47,23 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
   const qc = useQueryClient();
   const [seriesName, setSeriesName] = React.useState(selected[0]?.name ?? "");
   const [targetOverride, setTargetOverride] = React.useState("");
-  const [files, setFiles] = React.useState<MergeFile[] | null>(null);
+  const [chapterOverrides, setChapterOverrides] = React.useState<
+    Record<string, string>
+  >({});
 
   const roots = useQuery({ queryKey: ["cbz-roots"], queryFn: api.cbzRoots });
-  // One canonical cache entry per source series (same ['cbz-series-files', id]
-  // shape ComicInfoModal uses) so chapter edits elsewhere invalidate these too.
+  // Share chapter metadata with the ComicInfo editor.
   const perSeries = useQueries({
     queries: selected.map((s) => ({
-      queryKey: ["cbz-series-files", s.id],
+      queryKey: queryKeys.cbzSeriesFiles(s.id),
       queryFn: ({ signal }) => api.cbzSeriesFiles(s.id, { signal }),
       retry: false,
     })),
     combine: (results) => ({
-      isLoading: results.some((r) => r.isPending),
+      isReading: results.some((r) => r.isPending || r.fetchStatus !== "idle"),
       data: results.map((r, i): SeriesFiles => {
         const s = selected[i];
-        if (r.data)
+        if (r.isSuccess)
           return {
             series: s,
             files: r.data.files,
@@ -73,39 +74,44 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
           series: s,
           files: [],
           chapterNumbers: {},
-          reason: r.error instanceof Error ? r.error.message : String(r.error),
+          reason:
+            r.error &&
+            (r.error instanceof Error ? r.error.message : String(r.error)),
         };
       }),
     }),
   });
 
-  // Build the draft list once when the files first arrive, then merge later
-  // refetches: chapter numbers the user typed (keyed by file path) survive
-  // window-focus refetches, while files added or removed server-side still sync.
+  // Cached results can still be refetching. Publish sources together, with
+  // chapter defaults from the latest listing and edits keyed by archive path.
   const [mergedData, setMergedData] = React.useState<typeof perSeries.data>();
-  if (perSeries.data && perSeries.data !== mergedData) {
-    const data = perSeries.data;
-    setMergedData(data);
-    setFiles((prev) => {
-      const prevChapter: Record<string, string> = {};
-      for (const f of prev ?? []) prevChapter[f.path] = f.chapter;
-      const seen = new Set<string>();
-      const list: MergeFile[] = [];
-      for (const entry of data) {
-        for (const f of entry.files) {
-          if (seen.has(f)) continue;
-          seen.add(f);
-          list.push({
-            path: f,
-            name: f.split(/[\\/]/).pop() ?? f,
-            fromSeries: entry.series.name,
-            chapter: prevChapter[f] ?? entry.chapterNumbers[f] ?? "",
-          });
-        }
+  if (!perSeries.isReading && perSeries.data !== mergedData)
+    setMergedData(perSeries.data);
+  const defaultFiles = React.useMemo(() => {
+    const seen = new Set<string>();
+    const list: MergeFile[] = [];
+    for (const entry of mergedData ?? []) {
+      for (const f of entry.files) {
+        if (seen.has(f)) continue;
+        seen.add(f);
+        list.push({
+          path: f,
+          name: f.split(/[\\/]/).pop() ?? f,
+          fromSeries: entry.series.name,
+          chapter: entry.chapterNumbers[f] ?? "",
+        });
       }
-      return list;
-    });
-  }
+    }
+    return list;
+  }, [mergedData]);
+  const files = React.useMemo(
+    () =>
+      defaultFiles.map((file) => {
+        const chapter = chapterOverrides[file.path];
+        return chapter === undefined ? file : { ...file, chapter };
+      }),
+    [defaultFiles, chapterOverrides]
+  );
 
   // Default target = the download directory (first root) + the merged series name.
   const defaultTarget = React.useMemo(() => {
@@ -118,34 +124,28 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
 
   const targetDir = targetOverride.trim() || defaultTarget;
 
-  const setChapter = (path: string, chapter: string) => {
-    setFiles(
-      (prev) =>
-        prev?.map((f) => (f.path === path ? { ...f, chapter } : f)) ?? null
-    );
-  };
-
   const nameError = mergeSeriesNameError(seriesName);
-  const canSave = !nameError && !!targetDir && (files?.length ?? 0) > 0;
+  const canReview = !nameError && !!targetDir && files.length > 0;
+  const draftKey = React.useMemo(() => JSON.stringify(files), [files]);
   const protection = useMergeProtectionReview(
     {
       sourceSeriesIds: selected.map((series) => series.id),
-      sourceFiles: (files ?? []).map((file) => file.path),
+      sourceFiles: files.map((file) => file.path),
       targetDir,
       seriesName: seriesName.trim(),
     },
-    canSave,
-    JSON.stringify(files)
+    canReview,
+    draftKey
   );
 
   const save = useMutation({
     mutationFn: async () => {
       await protection.ensureCurrent();
       const chapters: Record<string, string> = {};
-      for (const f of files ?? [])
+      for (const f of files)
         if (f.chapter.trim()) chapters[f.path] = f.chapter.trim();
       return api.enqueue("merge-series", {
-        sourceFiles: (files ?? []).map((f) => f.path),
+        sourceFiles: files.map((f) => f.path),
         sourceSeriesIds: selected.map((series) => series.id),
         targetDir,
         seriesName: seriesName.trim(),
@@ -157,7 +157,7 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
       toast({
         tone: "success",
         title: "Merge queued",
-        description: `${files?.length ?? 0} file(s) → ${targetDir}`,
+        description: `${files.length} file(s) → ${targetDir}`,
       });
       onClose();
     },
@@ -245,18 +245,18 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
               <span className="text-xs font-semibold uppercase tracking-wide text-muted">
                 Files to merge
               </span>
-              {files && (
+              {mergedData && (
                 <span className="text-xs text-muted">
                   {files.length} file{files.length === 1 ? "" : "s"}
                 </span>
               )}
             </div>
 
-            {perSeries.isLoading ? (
+            {!mergedData ? (
               <div className="flex items-center gap-2 py-4 text-sm text-muted">
                 <Spinner /> Collecting files…
               </div>
-            ) : !files || files.length === 0 ? (
+            ) : files.length === 0 ? (
               <EmptyState
                 icon={<FolderInput className="h-8 w-8" />}
                 title="No .cbz files found"
@@ -286,7 +286,13 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
                     </span>
                     <Input
                       value={f.chapter}
-                      onChange={(e) => setChapter(f.path, e.target.value)}
+                      onChange={(e) => {
+                        const chapter = e.target.value;
+                        setChapterOverrides((previous) => ({
+                          ...previous,
+                          [f.path]: chapter,
+                        }));
+                      }}
                       placeholder="Ch #"
                       inputMode="decimal"
                       disabled={save.isPending}
@@ -334,10 +340,7 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
                 size="sm"
                 onClick={() => save.mutate()}
                 disabled={
-                  !canSave ||
-                  !protection.ready ||
-                  save.isPending ||
-                  perSeries.isLoading
+                  perSeries.isReading || !protection.ready || save.isPending
                 }
               >
                 {save.isPending ? (

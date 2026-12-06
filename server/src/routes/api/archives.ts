@@ -9,7 +9,7 @@ import {
   listCbzImages,
   readComicInfo,
   readZipEntryFromDisk,
-  resolveExistingFileAsync,
+  type OpenZipFile,
 } from "../../lib/cbz.js";
 import { mapLimit } from "../../lib/http.js";
 import { createPathTranslator } from "../../kavita/libraryPaths.js";
@@ -82,20 +82,22 @@ api.get("/cbz/browse", async (c) => {
 
 /** Read and parse the ComicInfo.xml embedded in a .cbz (null entry when absent). */
 api.get("/cbz/comicinfo", async (c) => {
-  const file = c.req.query("path");
-  const full = file ? await resolveExistingFileAsync(file) : null;
-  if (!full || !full.toLowerCase().endsWith(".cbz")) {
-    return c.json({ error: "Path must point to an existing .cbz file" }, 400);
-  }
+  let archive: RequestedCbz | null = null;
   let xml: string | null;
   try {
-    xml = await readComicInfo(full);
+    archive = await openRequestedCbz(c.req.query("path"));
+    if (!archive)
+      return c.json({ error: "Path must point to an existing .cbz file" }, 400);
+    if (!archive.handle) throw archive.error;
+    xml = await readComicInfo(archive);
   } catch (e) {
     return c.json({ error: errMsg(e) }, 500);
+  } finally {
+    await archive?.handle?.close();
   }
   if (!xml)
     return c.json({
-      path: full,
+      path: archive.path,
       hasEntry: false,
       fields: {},
       order: [],
@@ -103,7 +105,7 @@ api.get("/cbz/comicinfo", async (c) => {
     });
   const doc = parseComicInfo(xml);
   return c.json({
-    path: full,
+    path: archive.path,
     hasEntry: true,
     fields: doc.fields,
     order: doc.order,
@@ -113,31 +115,35 @@ api.get("/cbz/comicinfo", async (c) => {
 
 /** List the image entries (pages) of a .cbz in reading order. */
 api.get("/cbz/images", async (c) => {
-  const file = c.req.query("path");
-  const full = file ? await resolveExistingFileAsync(file) : null;
-  if (!full || !full.toLowerCase().endsWith(".cbz")) {
-    return c.json({ error: "Path must point to an existing .cbz file" }, 400);
-  }
+  let archive: RequestedCbz | null = null;
   try {
-    const images = await listCbzImages(full);
-    return c.json({ path: full, images });
+    archive = await openRequestedCbz(c.req.query("path"));
+    if (!archive)
+      return c.json({ error: "Path must point to an existing .cbz file" }, 400);
+    if (!archive.handle) throw archive.error;
+    const images = await listCbzImages(archive);
+    return c.json({ path: archive.path, images });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 500);
+  } finally {
+    await archive?.handle?.close();
   }
 });
 
 /** Serve one page image from a .cbz (positional read of a single entry). */
 api.get("/cbz/page", async (c) => {
-  const file = c.req.query("path");
   const name = c.req.query("name");
-  const full = file ? await resolveExistingFileAsync(file) : null;
-  if (!full || !full.toLowerCase().endsWith(".cbz") || !name) {
+  if (!name) {
     return c.json({ error: "Path and entry name are required" }, 400);
   }
-  const mime = imageMime(name);
-  if (!mime) return c.json({ error: "Entry is not a recognized image" }, 400);
+  let archive: RequestedCbz | null = null;
   try {
-    const stat = await fs.promises.stat(full);
+    archive = await openRequestedCbz(c.req.query("path"));
+    if (!archive)
+      return c.json({ error: "Path and entry name are required" }, 400);
+    const mime = imageMime(name);
+    if (!mime) return c.json({ error: "Entry is not a recognized image" }, 400);
+    const { path: full, stat } = archive;
     const etag = `W/"${createHash("sha1").update(`${full}|${stat.mtimeMs}|${stat.size}|${name}`).digest("base64url").slice(0, 22)}"`;
     const ifNoneMatch = c.req.header("If-None-Match");
     const bare = etag.replace(/^W\//, "");
@@ -157,7 +163,8 @@ api.get("/cbz/page", async (c) => {
         },
       });
     }
-    const buf = await readZipEntryFromDisk(full, name);
+    if (!archive.handle) throw archive.error;
+    const buf = await readZipEntryFromDisk(archive, name);
     return new Response(buf, {
       status: 200,
       headers: {
@@ -169,8 +176,46 @@ api.get("/cbz/page", async (c) => {
     });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 404);
+  } finally {
+    await archive?.handle?.close();
   }
 });
+
+type RequestedCbz =
+  | OpenZipFile
+  | {
+      path: string;
+      stat: fs.Stats;
+      handle?: undefined;
+      error: unknown;
+    };
+
+/** Validate the same open file whose metadata and ZIP contents the route uses. */
+async function openRequestedCbz(
+  p: string | undefined
+): Promise<RequestedCbz | null> {
+  if (!p || !path.isAbsolute(p)) return null;
+  const full = path.resolve(p);
+  if (!full.toLowerCase().endsWith(".cbz")) return null;
+
+  let handle: fs.promises.FileHandle;
+  try {
+    // A special file such as a FIFO must not block opening for validation.
+    handle = await fs.promises.open(
+      full,
+      fs.constants.O_RDONLY | fs.constants.O_NONBLOCK
+    );
+  } catch (error) {
+    // Stat alone can still validate a page ETag for an unreadable file.
+    const stat = await fs.promises.stat(full).catch(() => null);
+    return stat?.isFile() ? { path: full, stat, error } : null;
+  }
+
+  const stat = await handle.stat().catch(() => null);
+  if (stat?.isFile()) return { path: full, handle, stat };
+  await handle.close();
+  return null;
+}
 
 /** List the .cbz archives on disk for a Kavita series (host-side path resolution). */
 api.get("/cbz/series/:id", async (c) => {
@@ -196,17 +241,26 @@ api.get("/cbz/series/:id", async (c) => {
   // Prefill chapter numbers (merge dialog) from the archives' existing metadata.
   // Bounded: a large series must not open every archive at once.
   const chapterNumbers: Record<string, string> = {};
-  await mapLimit(files, 8, async (f) => {
-    try {
-      const xml = await readComicInfo(f);
-      if (xml) {
-        const n = parseComicInfo(xml).fields.Number;
-        if (n && n.trim()) chapterNumbers[f] = n.trim();
+  if (c.req.query("chapters") !== "false") {
+    await mapLimit(files, 8, async (f) => {
+      try {
+        const xml = await readComicInfo(f);
+        if (xml) {
+          const n = parseComicInfo(xml).fields.Number;
+          if (n && n.trim()) chapterNumbers[f] = n.trim();
+        }
+      } catch {
+        // unreadable archive — leave the prefill empty
       }
-    } catch {
-      // unreadable archive — leave the prefill empty
-    }
-  });
+    });
+  }
+  const includeFirstImages = c.req.query("includeFirstImages") === "true";
+  const firstFile = files[0];
+  // Keep the chapter picker usable when the first archive cannot be read.
+  const firstImages =
+    includeFirstImages && firstFile
+      ? await listCbzImages(firstFile).catch(() => null)
+      : null;
   return c.json({
     seriesId: id,
     name: series.name,
@@ -214,6 +268,7 @@ api.get("/cbz/series/:id", async (c) => {
     reason,
     files,
     chapterNumbers,
+    ...(includeFirstImages ? { firstImages } : {}),
   });
 });
 // ---------------- Jobs ----------------

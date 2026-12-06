@@ -10,24 +10,32 @@ import {
 } from "lucide-react";
 import { Button, Select, Spinner } from "./ui";
 import { cn } from "../lib/utils";
+import { usePagePreviewFrame, type DecodedPage } from "./usePagePreviewFrame";
 
 type Fit = "page" | "width";
+type MemoryScope = "gallery" | "series";
 const ZOOM_STEPS = [1, 1.5, 2, 3, 4] as const;
 /** Keys the reader never steals from fields, radios, or modified shortcuts. */
 const KEY_EXEMPT =
   'input, select, textarea, [contenteditable], [role="radio"], [role="slider"], [role="listbox"]';
 
 /** Last page viewed per gallery for this session, so closing and reopening resumes. */
-const pageMemory = new Map<string, number>();
+const galleryPageMemory = new Map<string, number>();
+/** Local chapter positions last until the app reloads. */
+const seriesPageMemory = new Map<string, number>();
 /** Last fit mode, so a reader who prefers fit-width keeps it from gallery to gallery. */
 let preferredFit: Fit = "page";
 
-function rememberPage(key: string, page: number) {
-  pageMemory.delete(key);
-  pageMemory.set(key, page);
-  if (pageMemory.size > 200) {
-    const oldest = pageMemory.keys().next();
-    if (!oldest.done) pageMemory.delete(oldest.value);
+function rememberPage(scope: MemoryScope, key: string, page: number) {
+  if (scope === "series") {
+    seriesPageMemory.set(key, page);
+    return;
+  }
+  galleryPageMemory.delete(key);
+  galleryPageMemory.set(key, page);
+  if (galleryPageMemory.size > 200) {
+    const oldest = galleryPageMemory.keys().next();
+    if (!oldest.done) galleryPageMemory.delete(oldest.value);
   }
 }
 
@@ -55,6 +63,7 @@ export const PagePreview = React.memo(function PagePreview({
   fallbacks,
   name,
   memoryKey,
+  memoryScope = "gallery",
   sourceLabel,
   failureNote,
   ref,
@@ -64,6 +73,7 @@ export const PagePreview = React.memo(function PagePreview({
   name: string;
   /** Remember the current page under this key for the session. */
   memoryKey?: string;
+  memoryScope?: MemoryScope;
   /** Where pages come from, named in the failed-page message. */
   sourceLabel?: string;
   /** Extra reassurance under a failed page. */
@@ -71,19 +81,16 @@ export const PagePreview = React.memo(function PagePreview({
   ref?: React.Ref<PagePreviewHandle>;
 }) {
   const lastPage = Math.max(0, pages.length - 1);
-  const [page, setPage] = React.useState(() =>
-    memoryKey ? (pageMemory.get(memoryKey) ?? 0) : 0
-  );
-  const [attempt, setAttempt] = React.useState(0);
-  const [loaded, setLoaded] = React.useState<string | null>(null);
-  const [failed, setFailed] = React.useState<string | null>(null);
+  const [page, setPage] = React.useState(() => {
+    const memory =
+      memoryScope === "series" ? seriesPageMemory : galleryPageMemory;
+    return memoryKey ? (memory.get(memoryKey) ?? 0) : 0;
+  });
+  const currentPage = Math.min(page, lastPage);
+  const { frame, displayedPage, failed, pending, showLoading, retry } =
+    usePagePreviewFrame(pages, fallbacks, currentPage);
   const [fit, setFitState] = React.useState<Fit>(preferredFit);
   const [zoomIndex, setZoomIndex] = React.useState(0);
-  const [natural, setNatural] = React.useState<{
-    token: string;
-    w: number;
-    h: number;
-  } | null>(null);
   const [viewport, setViewport] = React.useState<{
     w: number;
     h: number;
@@ -99,9 +106,7 @@ export const PagePreview = React.memo(function PagePreview({
   } | null>(null);
   const [dragging, setDragging] = React.useState(false);
 
-  const currentPage = Math.min(page, lastPage);
-  const src = pages[currentPage];
-  const token = `${src}:${attempt}`;
+  const hasSource = Boolean(pages[currentPage]);
   const zoom = ZOOM_STEPS[zoomIndex];
   const scrollable = fit === "width" || zoom > 1;
   const options = React.useMemo(
@@ -116,6 +121,13 @@ export const PagePreview = React.memo(function PagePreview({
 
   const showPage = React.useCallback(
     (index: number) => setPage(Math.max(0, Math.min(index, lastPage))),
+    [lastPage]
+  );
+  const turnPage = React.useCallback(
+    (delta: number) =>
+      setPage((index) =>
+        Math.max(0, Math.min(Math.min(index, lastPage) + delta, lastPage))
+      ),
     [lastPage]
   );
   const setFit = (next: Fit) => {
@@ -144,11 +156,10 @@ export const PagePreview = React.memo(function PagePreview({
   );
 
   React.useEffect(() => {
-    if (memoryKey) rememberPage(memoryKey, currentPage);
-  }, [memoryKey, currentPage]);
+    if (memoryKey) rememberPage(memoryScope, memoryKey, currentPage);
+  }, [memoryScope, memoryKey, currentPage]);
 
   // Measure the visible stage so fit-width and zoom can size the image in pixels.
-  const hasFailed = failed === token;
   React.useLayoutEffect(() => {
     const el = viewportRef.current;
     if (!el) return undefined;
@@ -162,18 +173,18 @@ export const PagePreview = React.memo(function PagePreview({
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [src, hasFailed]);
+  }, [hasSource, failed]);
 
   const size =
-    natural?.token === token && viewport && viewport.w > 0 && viewport.h > 0
+    frame && viewport && viewport.w > 0 && viewport.h > 0
       ? (() => {
           const base =
             fit === "width"
-              ? viewport.w / natural.w
-              : Math.min(viewport.w / natural.w, viewport.h / natural.h);
+              ? viewport.w / frame.w
+              : Math.min(viewport.w / frame.w, viewport.h / frame.h);
           return {
-            width: Math.round(natural.w * base * zoom),
-            height: Math.round(natural.h * base * zoom),
+            width: Math.round(frame.w * base * zoom),
+            height: Math.round(frame.h * base * zoom),
           };
         })()
       : null;
@@ -181,11 +192,11 @@ export const PagePreview = React.memo(function PagePreview({
   // A new page starts at its top-left corner.
   React.useLayoutEffect(() => {
     viewportRef.current?.scrollTo({ top: 0, left: 0 });
-  }, [token]);
+  }, [frame]);
 
   // Zooming keeps the point at the centre of the stage where it was; changing the fit starts at the top.
   const lastSize = React.useRef<{
-    token: string;
+    frame: DecodedPage;
     fit: Fit;
     width: number;
   } | null>(null);
@@ -194,8 +205,10 @@ export const PagePreview = React.memo(function PagePreview({
     const el = viewportRef.current;
     const prev = lastSize.current;
     lastSize.current =
-      sizeWidth !== undefined ? { token, fit, width: sizeWidth } : null;
-    if (!el || sizeWidth === undefined || !prev || prev.token !== token) return;
+      frame && sizeWidth !== undefined
+        ? { frame, fit, width: sizeWidth }
+        : null;
+    if (!el || sizeWidth === undefined || !prev || prev.frame !== frame) return;
     if (prev.fit !== fit) {
       el.scrollTo({ top: 0, left: 0 });
       return;
@@ -206,35 +219,7 @@ export const PagePreview = React.memo(function PagePreview({
       (el.scrollLeft + el.clientWidth / 2) * ratio - el.clientWidth / 2;
     el.scrollTop =
       (el.scrollTop + el.clientHeight / 2) * ratio - el.clientHeight / 2;
-  }, [token, fit, sizeWidth]);
-
-  React.useEffect(() => {
-    if (loaded !== token || failed === token) return undefined;
-    const connection = (
-      navigator as Navigator & {
-        connection?: { saveData?: boolean; effectiveType?: string };
-      }
-    ).connection;
-    if (
-      connection?.saveData ||
-      connection?.effectiveType === "slow-2g" ||
-      connection?.effectiveType === "2g"
-    )
-      return undefined;
-    const next = pages[currentPage + 1];
-    if (!next) return undefined;
-    const image = new Image();
-    const fallback = fallbacks?.[currentPage + 1];
-    image.onerror = () => {
-      image.onerror = null;
-      if (fallback) image.src = fallback;
-    };
-    image.src = next;
-    return () => {
-      image.onerror = null;
-      image.removeAttribute("src");
-    };
-  }, [loaded, failed, token, pages, fallbacks, currentPage]);
+  }, [frame, fit, sizeWidth]);
 
   // Page keys work anywhere in the surrounding dialog, not only on the stage.
   React.useEffect(() => {
@@ -252,8 +237,8 @@ export const PagePreview = React.memo(function PagePreview({
       if (event.target instanceof Element && event.target.closest(KEY_EXEMPT))
         return;
       const actions: Record<string, () => void> = {
-        ArrowLeft: () => showPage(currentPage - 1),
-        ArrowRight: () => showPage(currentPage + 1),
+        ArrowLeft: () => turnPage(-1),
+        ArrowRight: () => turnPage(1),
         Home: () => showPage(0),
         End: () => showPage(lastPage),
         "+": () => stepZoom(1),
@@ -268,7 +253,7 @@ export const PagePreview = React.memo(function PagePreview({
     };
     scope.addEventListener("keydown", onKey);
     return () => scope.removeEventListener("keydown", onKey);
-  }, [pages.length, currentPage, lastPage, showPage, stepZoom]);
+  }, [pages.length, lastPage, showPage, turnPage, stepZoom]);
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     const el = viewportRef.current;
@@ -314,14 +299,14 @@ export const PagePreview = React.memo(function PagePreview({
     >
       <div
         className="relative h-[min(46dvh,30rem)] shrink-0 overflow-hidden rounded-lg border border-border bg-reader-stage text-reader-ink sm:h-[min(72dvh,54rem)] lg:h-[min(calc(100dvh-17rem),72rem)]"
-        aria-busy={!!src && loaded !== token && failed !== token}
+        aria-busy={pending}
       >
-        {!src ? (
+        {!hasSource ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-reader-ink-muted">
             <ImageOff className="h-8 w-8" />
             No image pages found.
           </div>
-        ) : failed === token ? (
+        ) : failed ? (
           <div
             role="alert"
             className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center"
@@ -336,11 +321,7 @@ export const PagePreview = React.memo(function PagePreview({
                 <p className="text-xs text-reader-ink-muted">{failureNote}</p>
               )}
             </div>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setAttempt((n) => n + 1)}
-            >
+            <Button size="sm" variant="outline" onClick={retry}>
               <RotateCcw className="h-3.5 w-3.5" />
               Retry page
             </Button>
@@ -362,43 +343,26 @@ export const PagePreview = React.memo(function PagePreview({
               onPointerUp={endDrag}
               onPointerCancel={endDrag}
             >
-              <img
-                key={token}
-                src={src}
-                alt={`Page ${currentPage + 1} of ${pages.length} from ${name}`}
-                draggable={false}
-                decoding="async"
-                className={cn(
-                  scrollable && size
-                    ? "m-auto block max-w-none shrink-0"
-                    : "h-full w-full object-contain"
-                )}
-                style={
-                  scrollable && size
-                    ? { width: size.width, height: size.height }
-                    : undefined
-                }
-                onLoad={(event) => {
-                  setNatural({
-                    token,
-                    w: event.currentTarget.naturalWidth || 1,
-                    h: event.currentTarget.naturalHeight || 1,
-                  });
-                  setLoaded(token);
-                }}
-                onError={(event) => {
-                  const fallback = fallbacks?.[currentPage];
-                  if (
-                    fallback &&
-                    event.currentTarget.src !==
-                      new URL(fallback, window.location.href).href
-                  )
-                    event.currentTarget.src = fallback;
-                  else setFailed(token);
-                }}
-              />
+              {frame && (
+                <img
+                  src={frame.src}
+                  alt={`Page ${displayedPage + 1} of ${pages.length} from ${name}`}
+                  draggable={false}
+                  fetchPriority="high"
+                  className={cn(
+                    scrollable && size
+                      ? "m-auto block max-w-none shrink-0"
+                      : "h-full w-full object-contain"
+                  )}
+                  style={
+                    scrollable && size
+                      ? { width: size.width, height: size.height }
+                      : undefined
+                  }
+                />
+              )}
             </div>
-            {loaded !== token && (
+            {showLoading && (
               <div
                 role="status"
                 aria-label={`Loading page ${currentPage + 1}`}
@@ -415,7 +379,7 @@ export const PagePreview = React.memo(function PagePreview({
                   aria-label="Previous page — left half of preview"
                   title="Previous page"
                   disabled={currentPage === 0}
-                  onClick={() => showPage(currentPage - 1)}
+                  onClick={() => turnPage(-1)}
                   className="group/turn absolute inset-y-0 left-0 flex w-1/2 cursor-pointer items-center justify-start pl-3 disabled:cursor-default"
                 >
                   <span
@@ -431,7 +395,7 @@ export const PagePreview = React.memo(function PagePreview({
                   aria-label="Next page — right half of preview"
                   title="Next page"
                   disabled={currentPage === lastPage}
-                  onClick={() => showPage(currentPage + 1)}
+                  onClick={() => turnPage(1)}
                   className="group/turn absolute inset-y-0 right-0 flex w-1/2 cursor-pointer items-center justify-end pr-3 disabled:cursor-default"
                 >
                   <span
@@ -454,7 +418,7 @@ export const PagePreview = React.memo(function PagePreview({
               variant="outline"
               className="min-w-11"
               disabled={currentPage === 0}
-              onClick={() => showPage(currentPage - 1)}
+              onClick={() => turnPage(-1)}
               aria-label="Previous page"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -479,7 +443,7 @@ export const PagePreview = React.memo(function PagePreview({
               variant="outline"
               className="min-w-11"
               disabled={currentPage === lastPage}
-              onClick={() => showPage(currentPage + 1)}
+              onClick={() => turnPage(1)}
               aria-label="Next page"
             >
               <span className="hidden sm:inline">Next</span>

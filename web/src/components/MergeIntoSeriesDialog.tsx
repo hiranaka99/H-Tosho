@@ -6,6 +6,7 @@ import {
   useQuery,
   useQueryClient,
   skipToken,
+  type UseQueryResult,
 } from "@tanstack/react-query";
 import { Check, ImageOff, Merge, RotateCcw, Search } from "lucide-react";
 import {
@@ -34,6 +35,7 @@ import { Switch } from "./switch";
 import { toast } from "../lib/toast";
 import { useMergeProtectionReview } from "./MergeProtectionReview";
 import { queryKeys } from "../lib/queryKeys";
+import { LIBRARY_STALE_TIME, librarySeriesQuery } from "../lib/libraryPrefetch";
 
 interface TargetOption {
   id: number;
@@ -78,12 +80,14 @@ const galleryKey = (item: DoujinSearchResult) =>
 const NO_GALLERY_TASKS: readonly (
   { phase: DownloadPhase; outputPath: string | null } | undefined
 )[] = [];
+const NO_FILES: readonly string[] = [];
 /** The gallery has a download that has not Settled yet. */
 function unsettled(task: (typeof NO_GALLERY_TASKS)[number]): boolean {
   return task !== undefined && !isSettled(task.phase);
 }
 /** Targets rendered per "Show more" step; the grid is not virtualized. */
 const TARGET_PAGE_SIZE = 60;
+const EAGER_TARGET_COVERS = 8;
 /** Same ordering as `localeCompare()` with no arguments, built once. */
 const NAME_COLLATOR = new Intl.Collator();
 const filename = (file: string) => file.split(/[\\/]/).pop() ?? file;
@@ -98,9 +102,11 @@ const normalizeArtist = (name: string) =>
 function TargetCover({
   option,
   className = "",
+  priority = false,
 }: {
   option: TargetOption;
   className?: string;
+  priority?: boolean;
 }) {
   return (
     <div
@@ -117,7 +123,8 @@ function TargetCover({
           key={option.cover}
           src={option.cover}
           alt=""
-          loading="lazy"
+          loading={priority ? "eager" : "lazy"}
+          fetchPriority={priority ? "high" : undefined}
           decoding="async"
           onError={(event) => {
             event.currentTarget.hidden = true;
@@ -128,6 +135,85 @@ function TargetCover({
     </div>
   );
 }
+
+const TargetGrid = React.memo(function TargetGrid({
+  options,
+  search,
+  targetId,
+  busy,
+  onSelect,
+}: {
+  options: TargetOption[];
+  search: string;
+  targetId: number | null;
+  busy: boolean;
+  onSelect: (option: TargetOption) => void;
+}) {
+  const [visibleLimit, setVisibleLimit] = React.useState(TARGET_PAGE_SIZE);
+  const [limitedSearch, setLimitedSearch] = React.useState(search);
+  if (search !== limitedSearch) {
+    setLimitedSearch(search);
+    setVisibleLimit(TARGET_PAGE_SIZE);
+  }
+  const shownTargets = options.slice(0, visibleLimit);
+
+  return (
+    <div
+      className="grid max-h-[min(26rem,45dvh)] min-w-0 grid-cols-2 gap-3 overflow-y-auto p-1 sm:grid-cols-4"
+      aria-label="Choose a merge target"
+    >
+      {shownTargets.map((option, index) => {
+        const selected = targetId === option.id;
+        return (
+          <button
+            key={option.id}
+            type="button"
+            disabled={busy}
+            onClick={() => onSelect(option)}
+            aria-pressed={selected}
+            aria-label={`Select ${option.name} as merge target`}
+            className={`flex min-w-0 flex-col gap-2 rounded-lg border p-2 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${selected ? "border-primary bg-primary/10" : "border-border hover:border-border-2 hover:bg-surface-2"}`}
+          >
+            <div className="relative w-full">
+              <TargetCover
+                option={option}
+                priority={index < EAGER_TARGET_COVERS}
+              />
+              {selected && (
+                <span className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 rounded-b-md bg-primary-button px-1 py-1.5 font-medium text-white">
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" /> Selected
+                </span>
+              )}
+            </div>
+            <span className="w-full break-words font-medium">
+              {option.name}
+            </span>
+            {!!option.artists.length && (
+              <span className="w-full break-words text-muted">
+                {option.artists.join(", ")}
+              </span>
+            )}
+            <span className="w-full break-words text-muted">
+              {option.library}
+            </span>
+          </button>
+        );
+      })}
+      {options.length > shownTargets.length && (
+        <div className="col-span-full flex justify-center pt-1">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => setVisibleLimit((limit) => limit + TARGET_PAGE_SIZE)}
+          >
+            Show more ({options.length - shownTargets.length} more)
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+});
 
 /** All chapter edits are drafts. One merge job commits incoming and existing changes. */
 export function MergeIntoSeriesDialog({
@@ -169,8 +255,53 @@ export function MergeIntoSeriesDialog({
   const [drafts, setDrafts] = React.useState<Record<string, string>>({});
   const submitting = React.useRef(false);
 
-  // Query observers survive StrictMode effect replay and support per-gallery retries.
-  const fileQueries = useQueries({
+  // The combined result is structurally shared across renders when gallery files and phases are unchanged.
+  const combineEntries = React.useCallback(
+    (queries: UseQueryResult<{ files: string[] }>[]) =>
+      items.map((item, index) => {
+        const key = galleryKey(item);
+        const task = galleryTasks[index];
+        const query = queries[index];
+        const underway = unsettled(task);
+        const files =
+          !underway && query.isSuccess && !query.isFetching
+            ? query.data.files
+            : NO_FILES;
+        const checkingFiles = !underway && query.isFetching;
+        const folder =
+          task?.phase === "completed" &&
+          task.outputPath &&
+          !task.outputPath.toLowerCase().endsWith(".cbz");
+        const lookupError = !underway && query.isError;
+        let note = files.length
+          ? `Downloaded${files.length > 1 ? ` · ${files.length} archives` : ""}`
+          : "To download";
+        if (underway && task)
+          note =
+            task.phase === "paused"
+              ? `${DOWNLOAD_PHASE_LOOK.paused.label} · resume in Downloads`
+              : `${DOWNLOAD_PHASE_LOOK[task.phase].label} · merge will wait`;
+        else if (checkingFiles) note = "Checking files…";
+        else if (lookupError) note = "File lookup failed.";
+        else if (!files.length && folder)
+          note = "Folder found · CBZ download needed";
+        else if (!files.length && task?.phase === "completed")
+          note = "Missing CBZ · will download";
+        return {
+          item,
+          key,
+          chapterKey: `gallery:${key}`,
+          files,
+          note,
+          underway,
+          checkingFiles,
+          lookupError,
+          retry: query.refetch,
+        };
+      }),
+    [items, galleryTasks]
+  );
+  const entries = useQueries({
     queries: items.map((item, index) => ({
       queryKey: [
         "gallery-files",
@@ -187,67 +318,26 @@ export function MergeIntoSeriesDialog({
       retry: false,
       staleTime: Infinity,
     })),
-  });
-
-  const entries = items.map((item, index) => {
-    const key = galleryKey(item);
-    const task = galleryTasks[index];
-    const query = fileQueries[index];
-    const underway = unsettled(task);
-    const files =
-      !underway && query.isSuccess && !query.isFetching ? query.data.files : [];
-    const checkingFiles = !underway && query.isFetching;
-    const folder =
-      task?.phase === "completed" &&
-      task.outputPath &&
-      !task.outputPath.toLowerCase().endsWith(".cbz");
-    const lookupError = !underway && query.isError;
-    let note = files.length
-      ? `Downloaded${files.length > 1 ? ` · ${files.length} archives` : ""}`
-      : "To download";
-    if (underway && task)
-      note =
-        task.phase === "paused"
-          ? `${DOWNLOAD_PHASE_LOOK.paused.label} · resume in Downloads`
-          : `${DOWNLOAD_PHASE_LOOK[task.phase].label} · merge will wait`;
-    else if (checkingFiles) note = "Checking files…";
-    else if (lookupError) note = "File lookup failed.";
-    else if (!files.length && folder)
-      note = "Folder found · CBZ download needed";
-    else if (!files.length && task?.phase === "completed")
-      note = "Missing CBZ · will download";
-    return {
-      item,
-      key,
-      chapterKey: `gallery:${key}`,
-      files,
-      note,
-      underway,
-      checkingFiles,
-      lookupError,
-      task,
-      query,
-    };
+    combine: combineEntries,
   });
 
   const options = useQuery({
     queryKey: ["merge-into-series-options", "artist-covers"],
-    staleTime: 5 * 60_000,
+    // Recheck each shelf's own freshness when the picker opens.
+    staleTime: 0,
     retry: false,
     // Same keys and fetchers as the Libraries page, so recently loaded shelves
     // come from the cache instead of a full Kavita fan-out on every open.
-    queryFn: async ({ signal }) => {
+    queryFn: async () => {
       const libraries = await qc.fetchQuery({
         queryKey: queryKeys.libraries(),
-        queryFn: () => api.libraries({ signal }),
+        queryFn: ({ signal }) => api.libraries({ signal }),
+        staleTime: LIBRARY_STALE_TIME,
       });
       const results = await Promise.all(
         libraries.map(async (library) => {
           try {
-            const rows = await qc.fetchQuery({
-              queryKey: queryKeys.librarySeries(library.id),
-              queryFn: () => api.librarySeries(library.id, { signal }),
-            });
+            const rows = await qc.fetchQuery(librarySeriesQuery(library.id));
             return {
               options: rows.map(
                 (row) =>
@@ -276,7 +366,10 @@ export function MergeIntoSeriesDialog({
       };
     },
   });
-  const target = options.data?.options.find((option) => option.id === targetId);
+  const target = React.useMemo(
+    () => options.data?.options.find((option) => option.id === targetId),
+    [options.data, targetId]
+  );
   const nameError =
     rename && !seriesName.trim()
       ? "Enter a series name, or turn off Rename series."
@@ -286,7 +379,7 @@ export function MergeIntoSeriesDialog({
   const renamed =
     rename && !!seriesName.trim() && seriesName.trim() !== target?.name;
   const targetFiles = useQuery({
-    queryKey: ["cbz-series-files", targetId],
+    queryKey: queryKeys.cbzSeriesFiles(targetId),
     queryFn:
       targetId != null
         ? ({ signal }) => api.cbzSeriesFiles(targetId, { signal })
@@ -300,73 +393,110 @@ export function MergeIntoSeriesDialog({
     !targetFiles.isFetching &&
     !!targetFiles.data?.dir &&
     !targetFiles.data.reason;
-  const existingFiles = targetFiles.data?.files ?? [];
-  const sourceFiles = [...new Set(entries.flatMap((entry) => entry.files))];
-  const downloadEntries = entries.filter((entry) => !entry.files.length);
-  const incomingKeys = [
-    ...new Set(
-      entries.flatMap((entry) =>
-        entry.files.length ? entry.files : [entry.chapterKey]
-      )
-    ),
-  ];
-  const galleryDrafts = new Map(
-    entries
-      .filter((entry) => entry.files.length === 1)
-      .map((entry) => [entry.files[0], entry.chapterKey])
-  );
-  const draftValue = (key: string) =>
-    drafts[key] ?? drafts[galleryDrafts.get(key) ?? ""];
-  const existingValue = (file: string) =>
-    drafts[file] ?? targetFiles.data?.chapterNumbers[file] ?? "";
-  const editedExisting = existingFiles.filter(
-    (file) =>
-      drafts[file] !== undefined &&
-      drafts[file].trim() !==
-        (targetFiles.data?.chapterNumbers[file] ?? "").trim()
-  );
+  const existingFiles = targetFiles.data?.files ?? NO_FILES;
+  const chapterNumbers = targetFiles.data?.chapterNumbers;
+  const {
+    sourceFiles,
+    sourceFileSet,
+    downloadEntries,
+    incomingKeys,
+    galleryDrafts,
+    checkingFiles,
+    lookupError,
+  } = React.useMemo(() => {
+    const files = new Set(entries.flatMap((entry) => entry.files));
+    return {
+      sourceFiles: [...files],
+      sourceFileSet: files,
+      downloadEntries: entries.filter((entry) => !entry.files.length),
+      incomingKeys: [
+        ...new Set(
+          entries.flatMap((entry) =>
+            entry.files.length ? entry.files : [entry.chapterKey]
+          )
+        ),
+      ],
+      galleryDrafts: new Map(
+        entries
+          .filter((entry) => entry.files.length === 1)
+          .map((entry) => [entry.files[0], entry.chapterKey])
+      ),
+      checkingFiles: entries.some((entry) => entry.checkingFiles),
+      lookupError: entries.some((entry) => entry.lookupError),
+    };
+  }, [entries]);
 
-  // Generated defaults may adapt to staged edits; typed values (including blanks) never change.
-  const defaults: Record<string, string> = {};
-  if (targetReady) {
-    const taken = [
-      ...existingFiles.map(existingValue),
-      ...incomingKeys.map(draftValue),
-    ]
-      .filter((value): value is string => value !== undefined)
-      .map(chapterNumber)
-      .filter((number): number is number => number !== null);
-    let next = Math.floor(Math.max(0, ...taken));
-    for (const file of incomingKeys) {
-      if (existingFiles.includes(file)) defaults[file] = existingValue(file);
-      else if (draftValue(file) === undefined) defaults[file] = String(++next);
-    }
-  }
-  const incomingValue = (file: string) =>
-    draftValue(file) ?? defaults[file] ?? "";
-  const errors = chapterErrors([
-    ...existingFiles
-      .filter((file) => !sourceFiles.includes(file))
-      .map((file) => ({
-        key: file,
-        value: existingValue(file),
-        changed: editedExisting.includes(file),
-      })),
-    ...incomingKeys.map((file) => ({
-      key: file,
-      value: incomingValue(file),
-      changed: true,
-    })),
-  ]);
-  const hasErrors = Object.keys(errors).length > 0;
-  const checkingFiles = entries.some((entry) => entry.checkingFiles);
+  const { existingValue, editedExisting, incomingValue, errors, hasErrors } =
+    React.useMemo(() => {
+      const draftValue = (key: string) =>
+        drafts[key] ?? drafts[galleryDrafts.get(key) ?? ""];
+      const readExisting = (file: string) =>
+        drafts[file] ?? chapterNumbers?.[file] ?? "";
+      const changedExisting = existingFiles.filter(
+        (file) =>
+          drafts[file] !== undefined &&
+          drafts[file].trim() !== (chapterNumbers?.[file] ?? "").trim()
+      );
+
+      // Generated defaults adapt to staged edits and preserve typed values, including blanks.
+      const defaults: Record<string, string> = {};
+      if (targetReady) {
+        const existingFileSet = new Set(existingFiles);
+        const taken = [
+          ...existingFiles.map(readExisting),
+          ...incomingKeys.map(draftValue),
+        ];
+        let next = 0;
+        for (const value of taken)
+          next = Math.max(next, chapterNumber(value ?? "") ?? 0);
+        next = Math.floor(next);
+        for (const file of incomingKeys) {
+          if (existingFileSet.has(file)) defaults[file] = readExisting(file);
+          else if (draftValue(file) === undefined)
+            defaults[file] = String(++next);
+        }
+      }
+      const readIncoming = (file: string) =>
+        draftValue(file) ?? defaults[file] ?? "";
+      const editedExistingSet = new Set(changedExisting);
+      const validationErrors = chapterErrors([
+        ...existingFiles
+          .filter((file) => !sourceFileSet.has(file))
+          .map((file) => ({
+            key: file,
+            value: readExisting(file),
+            changed: editedExistingSet.has(file),
+          })),
+        ...incomingKeys.map((file) => ({
+          key: file,
+          value: readIncoming(file),
+          changed: true,
+        })),
+      ]);
+      return {
+        existingValue: readExisting,
+        editedExisting: changedExisting,
+        incomingValue: readIncoming,
+        errors: validationErrors,
+        hasErrors: Object.keys(validationErrors).length > 0,
+      };
+    }, [
+      drafts,
+      galleryDrafts,
+      existingFiles,
+      chapterNumbers,
+      targetReady,
+      incomingKeys,
+      sourceFileSet,
+    ]);
+  const draftKey = React.useMemo(() => JSON.stringify(drafts), [drafts]);
   const downloadReady =
     !downloadEntries.length || (setup.status === "ready" && !!setup.directory);
   const canQueue =
     targetReady &&
     items.length > 0 &&
     !checkingFiles &&
-    !entries.some((entry) => entry.lookupError) &&
+    !lookupError &&
     downloadReady &&
     !hasErrors &&
     !nameError;
@@ -377,7 +507,7 @@ export function MergeIntoSeriesDialog({
       ...(rename && seriesName.trim() ? { seriesName: seriesName.trim() } : {}),
     },
     canQueue,
-    JSON.stringify(drafts)
+    draftKey
   );
 
   const {
@@ -430,6 +560,18 @@ export function MergeIntoSeriesDialog({
       submitting.current = false;
     },
   });
+  const { reset: resetSave } = save;
+  const selectTarget = React.useCallback(
+    (option: TargetOption) => {
+      if (targetId === option.id) return;
+      setTargetId(option.id);
+      setRename(false);
+      setSeriesName(option.name);
+      setDrafts({});
+      resetSave();
+    },
+    [targetId, resetSave]
+  );
 
   const submit = () => {
     if (!canQueue || submitting.current || targetId === null || !target) return;
@@ -444,7 +586,7 @@ export function MergeIntoSeriesDialog({
       ),
       existingChapters: Object.fromEntries(
         editedExisting
-          .filter((file) => !sourceFiles.includes(file))
+          .filter((file) => !sourceFileSet.has(file))
           .map((file) => [file, existingValue(file).trim()])
       ),
       downloads: downloadEntries.map((entry) => ({
@@ -502,15 +644,6 @@ export function MergeIntoSeriesDialog({
         .map((entry) => entry.option),
     [searchIndex, search, artistNames]
   );
-  // The grid is not virtualized: render a page of targets at a time.
-  const [visibleLimit, setVisibleLimit] = React.useState(TARGET_PAGE_SIZE);
-  const [limitedSearch, setLimitedSearch] = React.useState(search);
-  if (search !== limitedSearch) {
-    setLimitedSearch(search);
-    setVisibleLimit(TARGET_PAGE_SIZE);
-  }
-  const shownTargets =
-    visible.length > visibleLimit ? visible.slice(0, visibleLimit) : visible;
   const busy = save.isPending;
   const dismiss = () => {
     if (!submitting.current) onClose();
@@ -619,69 +752,13 @@ export function MergeIntoSeriesDialog({
                           : "No series available. Check your Kavita libraries."}
                     </p>
                   )}
-                  <div
-                    className="grid max-h-[min(26rem,45dvh)] min-w-0 grid-cols-2 gap-3 overflow-y-auto p-1 sm:grid-cols-4"
-                    aria-label="Choose a merge target"
-                  >
-                    {shownTargets.map((option) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        disabled={busy}
-                        onClick={() => {
-                          if (targetId !== option.id) {
-                            setTargetId(option.id);
-                            setRename(false);
-                            setSeriesName(option.name);
-                            setDrafts({});
-                            save.reset();
-                          }
-                        }}
-                        aria-pressed={targetId === option.id}
-                        aria-label={`Select ${option.name} as merge target`}
-                        className={`flex min-w-0 flex-col gap-2 rounded-lg border p-2 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${targetId === option.id ? "border-primary bg-primary/10" : "border-border hover:border-border-2 hover:bg-surface-2"}`}
-                      >
-                        <div className="relative w-full">
-                          <TargetCover option={option} />
-                          {targetId === option.id && (
-                            <span className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 rounded-b-md bg-primary-button px-1 py-1.5 font-medium text-white">
-                              <Check
-                                className="h-3.5 w-3.5"
-                                aria-hidden="true"
-                              />{" "}
-                              Selected
-                            </span>
-                          )}
-                        </div>
-                        <span className="w-full break-words font-medium">
-                          {option.name}
-                        </span>
-                        {!!option.artists.length && (
-                          <span className="w-full break-words text-muted">
-                            {option.artists.join(", ")}
-                          </span>
-                        )}
-                        <span className="w-full break-words text-muted">
-                          {option.library}
-                        </span>
-                      </button>
-                    ))}
-                    {visible.length > shownTargets.length && (
-                      <div className="col-span-full flex justify-center pt-1">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() =>
-                            setVisibleLimit((limit) => limit + TARGET_PAGE_SIZE)
-                          }
-                        >
-                          Show more ({visible.length - shownTargets.length}{" "}
-                          more)
-                        </Button>
-                      </div>
-                    )}
-                  </div>
+                  <TargetGrid
+                    options={visible}
+                    search={search}
+                    targetId={targetId}
+                    busy={busy}
+                    onSelect={selectTarget}
+                  />
                 </>
               )}
             </section>
@@ -919,8 +996,8 @@ export function MergeIntoSeriesDialog({
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={busy || entry.query.isFetching}
-                        onClick={() => void entry.query.refetch()}
+                        disabled={busy || entry.checkingFiles}
+                        onClick={() => void entry.retry()}
                       >
                         <RotateCcw className="h-3.5 w-3.5" /> Retry lookup
                       </Button>

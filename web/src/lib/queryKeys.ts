@@ -33,6 +33,14 @@ export const queryKeys = {
   series: (id?: number | null) => scoped("series", id),
   /** One series' Field Policy (Protected Fields and revision). */
   fieldPolicy: (seriesId?: number | null) => scoped("field-policy", seriesId),
+  /** The series archive listing, with any variants under the same prefix. */
+  cbzSeriesFiles: (seriesId?: number | null) =>
+    scoped("cbz-series-files", seriesId),
+  /** Lightweight series listing with the first archive's pages. */
+  cbzSeriesPreview: (seriesId: number) =>
+    [...queryKeys.cbzSeriesFiles(seriesId), "preview"] as const,
+  /** The editable ComicInfo.xml document in an archive. */
+  cbzComicInfo: (file?: string | null) => scoped("cbz-comicinfo", file),
   /** Candidate search results for a series in the Identify dialog. */
   identify: (seriesId?: number | null) => scoped("identify", seriesId),
   /** Series-scoped candidate preview metadata. */

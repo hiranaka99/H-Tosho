@@ -178,15 +178,15 @@ async function readZipEntriesFromDisk(
     .entries;
 }
 
-async function readCachedZipEntriesFromDisk(
-  p: string,
-  fh: fs.promises.FileHandle,
-  stat: fs.Stats
-): Promise<ZipEntryInfo[]> {
-  const key = `${path.resolve(p)}|${stat.mtimeMs}|${stat.size}`;
+async function readCachedZipEntriesFromDisk({
+  path: archivePath,
+  handle,
+  stat,
+}: OpenZipFile): Promise<ZipEntryInfo[]> {
+  const key = `${path.resolve(archivePath)}|${stat.dev}|${stat.ino}|${stat.ctimeMs}|${stat.mtimeMs}|${stat.size}`;
   const cached = getCachedCd(key);
   if (cached) return cached;
-  const entries = await readZipEntriesFromDisk(fh, stat.size, false);
+  const entries = await readZipEntriesFromDisk(handle, stat.size, false);
   setCachedCd(key, entries);
   return entries;
 }
@@ -959,15 +959,13 @@ export async function restoreComicInfoArchive(
  * reads: only the central directory and this one entry's payload are touched,
  * never the whole archive.
  */
-export async function readComicInfo(p: string): Promise<string | null> {
-  const fh = await fs.promises.open(p, "r");
-  try {
-    const stat = await fh.stat();
-    const entries = await readCachedZipEntriesFromDisk(p, fh, stat);
-    return await readComicInfoFromHandle(fh, entries);
-  } finally {
-    await fh.close();
-  }
+export async function readComicInfo(
+  source: string | OpenZipFile
+): Promise<string | null> {
+  return withOpenZip(source, async (file) => {
+    const entries = await readCachedZipEntriesFromDisk(file);
+    return readComicInfoFromHandle(file.handle, entries);
+  });
 }
 
 /** Single-open helper for duplicate scanning: reads ComicInfo.xml and counts image entries in one central-directory parse. */
@@ -977,7 +975,11 @@ export async function readComicInfoAndImageCount(
   const fh = await fs.promises.open(p, "r");
   try {
     const stat = await fh.stat();
-    const entries = await readCachedZipEntriesFromDisk(p, fh, stat);
+    const entries = await readCachedZipEntriesFromDisk({
+      path: p,
+      handle: fh,
+      stat,
+    });
     const xml = await readComicInfoFromHandle(fh, entries);
     let imageCount = 0;
     for (const e of entries) if (pageMime(e.name) !== null) imageCount++;
@@ -1044,24 +1046,29 @@ function comparePageNames(a: string, b: string): number {
  * Image entries of a CBZ in reading order. Positional read: only the central
  * directory is touched, never the payloads.
  */
-export async function listCbzImages(p: string): Promise<string[]> {
-  const fh = await fs.promises.open(p, "r");
-  try {
-    const stat = await fh.stat();
-    const entries = await readCachedZipEntriesFromDisk(p, fh, stat);
+export async function listCbzImages(
+  source: string | OpenZipFile
+): Promise<string[]> {
+  return withOpenZip(source, async (file) => {
+    const entries = await readCachedZipEntriesFromDisk(file);
     return entries
       .map((e) => e.name)
       .filter((name) => pageMime(name) !== null)
       .toSorted(comparePageNames);
-  } finally {
-    await fh.close();
-  }
+  });
 }
 
 /** Hard cap on a cover payload (a single page image, never the whole archive). */
 const COVER_MAX_BYTES = 32 * 1024 * 1024;
 /** Hard cap on any single entry read for serving (one page image). */
 const ENTRY_MAX_BYTES = 64 * 1024 * 1024;
+
+/** An open ZIP and the metadata of that same file handle. */
+export interface OpenZipFile {
+  path: string;
+  handle: fs.promises.FileHandle;
+  stat: fs.Stats;
+}
 
 /**
  * Reject an entry whose declared payload exceeds the cap or runs past the end
@@ -1087,14 +1094,13 @@ function checkPayloadBounds(
  * and this entry's payload are touched, never the whole archive.
  */
 export async function readZipEntryFromDisk(
-  p: string,
+  source: string | OpenZipFile,
   entryName: string,
   maxBytes = ENTRY_MAX_BYTES
 ): Promise<Buffer> {
-  const fh = await fs.promises.open(p, "r");
-  try {
-    const stat = await fh.stat();
-    const entries = await readCachedZipEntriesFromDisk(p, fh, stat);
+  return withOpenZip(source, async (file) => {
+    const { handle: fh, stat } = file;
+    const entries = await readCachedZipEntriesFromDisk(file);
     const e = entries.find((x) => x.name === entryName);
     if (!e) throw new Error(`Entry "${entryName}" not found`);
     const start = await payloadStartFromDisk(fh, e);
@@ -1106,14 +1112,26 @@ export async function readZipEntryFromDisk(
       case 0:
         return raw;
       case 8:
-        return await inflateRawAsync(raw, { maxOutputLength: maxBytes });
+        return inflateRawAsync(raw, { maxOutputLength: maxBytes });
       default:
         throw new Error(
           `Unsupported compression method ${e.method} for entry "${entryName}"`
         );
     }
+  });
+}
+
+/** Read from a caller-owned file handle, or open and stat one for path callers. */
+async function withOpenZip<T>(
+  source: string | OpenZipFile,
+  read: (file: OpenZipFile) => Promise<T>
+): Promise<T> {
+  if (typeof source !== "string") return read(source);
+  const handle = await fs.promises.open(source, "r");
+  try {
+    return await read({ path: source, handle, stat: await handle.stat() });
   } finally {
-    await fh.close();
+    await handle.close();
   }
 }
 
@@ -1127,43 +1145,25 @@ export async function readZipEntryFromDisk(
 export async function readCoverImage(
   outputPath: string
 ): Promise<{ data: Buffer; mime: string } | null> {
-  let st: fs.Stats;
-  try {
-    st = await fs.promises.stat(outputPath);
-  } catch {
-    return null;
-  }
-  if (st.isDirectory()) {
-    let names: string[];
-    try {
-      names = await fs.promises.readdir(outputPath);
-    } catch {
-      return null;
-    }
-    const image = [...names]
-      .toSorted(comparePageNames)
-      .map((name) => ({ name, mime: pageMime(name) }))
-      .find((page) => page.mime !== null);
-    if (!image?.mime) return null;
-    try {
-      const data = await fs.promises.readFile(
-        path.join(outputPath, image.name)
-      );
-      if (data.length === 0 || data.length > COVER_MAX_BYTES) return null;
-      return { data, mime: image.mime };
-    } catch {
-      return null;
-    }
-  }
-
   let fh: fs.promises.FileHandle;
   try {
-    fh = await fs.promises.open(outputPath, "r");
-  } catch {
+    fh = await fs.promises.open(
+      outputPath,
+      fs.constants.O_RDONLY | fs.constants.O_NONBLOCK
+    );
+  } catch (error) {
+    if (errnoCode(error) === "EISDIR") return readFolderCover(outputPath);
     return null;
   }
   try {
-    const entries = await readZipEntriesFromDisk(fh, st.size);
+    const st = await fh.stat();
+    if (st.isDirectory()) return await readFolderCover(outputPath);
+    if (!st.isFile()) return null;
+    const entries = await readCachedZipEntriesFromDisk({
+      path: outputPath,
+      handle: fh,
+      stat: st,
+    });
     const imageEntries = entries
       .flatMap((e) => {
         const mime = pageMime(e.name);
@@ -1202,6 +1202,24 @@ export async function readCoverImage(
   }
 }
 
+async function readFolderCover(
+  dir: string
+): Promise<{ data: Buffer; mime: string } | null> {
+  try {
+    const names = await fs.promises.readdir(dir);
+    const image = names
+      .toSorted(comparePageNames)
+      .map((name) => ({ name, mime: pageMime(name) }))
+      .find((page) => page.mime !== null);
+    if (!image?.mime) return null;
+    const data = await fs.promises.readFile(path.join(dir, image.name));
+    if (data.length === 0 || data.length > COVER_MAX_BYTES) return null;
+    return { data, mime: image.mime };
+  } catch {
+    return null;
+  }
+}
+
 /** Resolve a user-supplied path to an existing absolute file (rejects dirs/missing). */
 export function resolveExistingFile(p: string): string | null {
   if (!p || !path.isAbsolute(p)) return null;
@@ -1227,10 +1245,10 @@ export async function resolveExistingFileAsync(
 }
 
 /**
- * Async listCbzFiles: same traversal, depth bound and ordering, without
- * blocking readdir calls. `directoryErrors` names which unreadable folders
- * throw: none (`ignore`), only `dir` itself (`root`), or any folder walked
- * (`recursive`); the others are skipped.
+ * Async listCbzFiles: same traversal, depth bound and ordering, with up to
+ * four directory reads in flight. `directoryErrors` names which unreadable
+ * folders throw: none (`ignore`), only `dir` itself (`root`), or any folder
+ * walked (`recursive`); the others are skipped.
  */
 export async function listCbzFilesAsync(
   dir: string,
@@ -1238,27 +1256,39 @@ export async function listCbzFilesAsync(
   directoryErrors: "ignore" | "root" | "recursive" = "ignore"
 ): Promise<string[]> {
   const out: string[] = [];
-  const walk = async (d: string, depth: number): Promise<void> => {
-    let entries;
-    try {
-      entries = await fs.promises.readdir(d, { withFileTypes: true });
-    } catch (error) {
-      if (
-        directoryErrors === "recursive" ||
-        (depth === 0 && directoryErrors === "root")
-      )
-        throw error;
-      return;
-    }
-    for (const e of entries) {
-      if (e.isDirectory()) {
-        if (depth < maxDepth) await walk(path.join(d, e.name), depth + 1);
-      } else if (e.isFile() && e.name.toLowerCase().endsWith(".cbz")) {
-        out.push(path.join(d, e.name));
+  let directories = [dir];
+  for (let depth = 0; directories.length > 0; depth++) {
+    const contents = await mapLimit(directories, 4, async (directory) => {
+      try {
+        const entries = await fs.promises.readdir(directory, {
+          withFileTypes: true,
+        });
+        return { directory, entries };
+      } catch (error) {
+        if (
+          directoryErrors === "recursive" ||
+          (depth === 0 && directoryErrors === "root")
+        )
+          throw error;
+        return { directory, entries: [] };
+      }
+    });
+    const nextDirectories: string[] = [];
+    const descend = depth < maxDepth;
+    for (const { directory, entries } of contents) {
+      for (const entry of entries) {
+        if (descend && entry.isDirectory()) {
+          nextDirectories.push(path.join(directory, entry.name));
+        } else if (
+          entry.isFile() &&
+          entry.name.toLowerCase().endsWith(".cbz")
+        ) {
+          out.push(path.join(directory, entry.name));
+        }
       }
     }
-  };
-  await walk(dir, 0);
+    directories = nextDirectories;
+  }
   return out.toSorted((a, b) => a.localeCompare(b));
 }
 
