@@ -37,6 +37,8 @@ const task = (
 /** Every query a test watches, cached and not yet stale. */
 const WATCHED: QueryKey[] = [
   queryKeys.librarySeries(4),
+  queryKeys.librarySeries(9),
+  queryKeys.librarySeries("review"),
   queryKeys.libraries(),
   queryKeys.lowConfidence(),
   queryKeys.homeMatches(),
@@ -138,6 +140,65 @@ test("a series Task that names no series refreshes every series", async () => {
   await poll([task(4, "sync-series", "cancelled", { libraryId: 4 })]);
   assert.ok(stale().includes('["series",195]'));
   assert.ok(stale().includes('["series",7]'));
+});
+
+/** The series-scoped Task types: each touches series in one library. */
+const SERIES_SCOPED = [
+  "apply-series",
+  "sync-series",
+  "match-series",
+  "edit-comicinfo",
+  "restore-metadata",
+  "delete-series",
+];
+
+test("a series Task that knows its library refreshes only that shelf and the Review Queue", async () => {
+  for (const type of SERIES_SCOPED) {
+    const running = task(10, type, "running", { seriesId: 195 });
+    running.context = { series: [{ id: 195, name: "A" }], libraryId: 4 };
+    const { poll, stale } = await harness([running]);
+    await poll([{ ...running, status: "completed" }]);
+    assert.ok(stale().includes('["library-series",4]'), type);
+    assert.ok(stale().includes('["library-series","review"]'), type);
+    assert.ok(stale().includes('["low-confidence"]'), type);
+    assert.ok(!stale().includes('["library-series",9]'), type);
+  }
+});
+
+// Kavita's library list holds names and folders; no series Task changes them.
+test("a series Task does not refresh the Kavita library list", async () => {
+  for (const type of SERIES_SCOPED) {
+    const { poll, stale } = await harness([
+      task(11, type, "running", { seriesId: 195 }),
+    ]);
+    await poll([task(11, type, "completed", { seriesId: 195 })]);
+    assert.ok(stale().includes('["series",195]'), type);
+    assert.ok(!stale().includes('["libraries"]'), type);
+  }
+});
+
+test("a series Task's payload can name its library", async () => {
+  const { poll, stale } = await harness([
+    task(12, "sync-series", "running", { libraryId: 9 }),
+  ]);
+  await poll([task(12, "sync-series", "completed", { libraryId: 9 })]);
+  assert.ok(stale().includes('["library-series",9]'));
+  assert.ok(!stale().includes('["library-series",4]'));
+});
+
+test("a series Task with no known library refreshes every shelf", async () => {
+  for (const type of SERIES_SCOPED) {
+    const { poll, stale } = await harness([
+      task(13, type, "running", { seriesId: 195 }),
+    ]);
+    // Dropping out of the list settles it from what the tracker remembered.
+    await poll([]);
+    for (const shelf of [4, 9, "review"] as const)
+      assert.ok(
+        stale().includes(JSON.stringify(queryKeys.librarySeries(shelf))),
+        `${type} ${shelf}`
+      );
+  }
 });
 
 test("read-only Tasks refresh only what they write", async () => {
