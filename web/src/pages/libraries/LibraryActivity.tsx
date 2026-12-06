@@ -33,7 +33,7 @@ export interface LibraryActivityProps {
   lastQueuedJob: QueuedLibraryJob | null;
   matchBaseline: MatchBaseline | null;
   onShowFilter: (status: LibraryStatusFilter) => void;
-  /** The books a finished match run changed, while they flash; empty after. */
+  /** The books a settled match run changed, while they flash; empty after. */
   onFlash: (ids: ReadonlySet<number>) => void;
 }
 
@@ -174,7 +174,7 @@ function useMatchOutcome(
   );
 }
 
-/** Books the finished match run changed flash once, for a moment. */
+/** Books the settled match run changed flash once, for a moment. */
 function useChangedFlash(
   jobId: number | undefined,
   outcome: MatchOutcome | null,
