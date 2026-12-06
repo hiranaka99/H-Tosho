@@ -350,3 +350,89 @@ test("the upgrade migration adds match updates and better-edition context withou
   );
   sqlite.close();
 });
+
+/** `GET /home/updates`, conditionally when an ETag is given. */
+async function readUpdates(etag?: string) {
+  const response = await api.request(
+    "/home/updates",
+    etag ? { headers: { "If-None-Match": etag } } : {}
+  );
+  return {
+    status: response.status,
+    etag: response.headers.get("etag") ?? "",
+    cacheControl: response.headers.get("cache-control"),
+    body:
+      response.status === 200
+        ? ((await response.json()) as {
+            items: { changes: { field: string }[] }[];
+          })
+        : null,
+  };
+}
+const changedFields = (reply: Awaited<ReturnType<typeof readUpdates>>) =>
+  reply.body?.items.map((item) => item.changes.map((change) => change.field));
+
+test("unchanged provider updates revalidate as 304, and every dismissal, protection or applied change shows on the next read", async () => {
+  match(1, base());
+  latest = {
+    100: base({ summary: "A rewritten summary.", status: "COMPLETED" }),
+  };
+  await refresh();
+  let reply = await readUpdates();
+  assert.equal(reply.cacheControl, "no-cache");
+  assert.match(reply.etag, /^W\//);
+  assert.deepEqual(changedFields(reply), [["summary", "status"]]);
+  assert.equal((await readUpdates(reply.etag)).status, 304);
+  assert.equal((await readUpdates(reply.etag)).status, 304, "stays unchanged");
+
+  assert.equal(dismissMatchUpdate(1, true), true);
+  reply = await readUpdates(reply.etag);
+  assert.equal(reply.status, 200);
+  assert.deepEqual(changedFields(reply), []);
+  assert.equal(dismissMatchUpdate(1, false), true);
+  reply = await readUpdates(reply.etag);
+  assert.deepEqual(changedFields(reply), [["summary", "status"]]);
+
+  await saveFieldPolicy(1, ["summary"], getFieldPolicy(1).revision);
+  reply = await readUpdates(reply.etag);
+  assert.equal(reply.status, 200);
+  assert.deepEqual(changedFields(reply), [["status"]]);
+
+  // Apply & Sync stores the provider's metadata on the match; no other column changes.
+  match(1, latest[100]);
+  reply = await readUpdates(reply.etag);
+  assert.equal(reply.status, 200);
+  assert.deepEqual(changedFields(reply), []);
+  assert.equal((await readUpdates(reply.etag)).status, 304);
+});
+
+test("a new refresh Task changes the provider updates reply", async () => {
+  const etag = (await api.request("/home/updates")).headers.get("etag") ?? "";
+  const job = (await (
+    await api.request("/home/updates/refresh", { method: "POST" })
+  ).json()) as { id: number };
+  const response = await api.request("/home/updates", {
+    headers: { "If-None-Match": etag },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(
+    ((await response.json()) as { refresh: { id: number } }).refresh.id,
+    job.id
+  );
+});
+
+test("a provider title change that keeps the same fingerprint still shows the new title", async () => {
+  match(1, base());
+  latest = { 100: base({ status: "COMPLETED" }) };
+  await refresh();
+  assert.equal(listMatchUpdates()[0].candidateTitle, "Sample Series");
+  const hash = getDb().select().from(schema.matchUpdates).get()?.latestHash;
+  latest = { 100: base({ status: "COMPLETED", title: "SAMPLE SERIES" }) };
+  await refresh();
+  assert.equal(
+    getDb().select().from(schema.matchUpdates).get()?.latestHash,
+    hash,
+    "the fingerprint ignores letter case"
+  );
+  assert.equal(listMatchUpdates()[0].candidateTitle, "SAMPLE SERIES");
+});

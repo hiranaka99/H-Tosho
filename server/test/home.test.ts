@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { eq } from "drizzle-orm";
 import type { SearchResult } from "../src/providers/types.js";
 import { readJson } from "./helpers/json.js";
 
@@ -310,4 +311,122 @@ test("scan requests deduplicate active jobs and reject invalid or stale dismissa
     (await api.request("/home/matches/scan", { method: "POST" })).status,
     503
   );
+});
+
+/** The ETag of an unconditional read, after checking how it may be cached. */
+async function etagOf(url: string): Promise<string> {
+  const response = await api.request(url);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-cache");
+  const etag = response.headers.get("etag");
+  assert.match(etag ?? "", /^W\/".+"$/, `${url} sends a weak ETag`);
+  return etag ?? "";
+}
+const revalidate = async (url: string, etag: string) =>
+  (await api.request(url, { headers: { "If-None-Match": etag } })).status;
+
+test("Home matches with no suggestions stay empty however many matches and rejections exist", async () => {
+  const db = getDb();
+  db.insert(schema.rejectedMatchCandidates)
+    .values({
+      connectionKey: "https://kavita.test",
+      seriesId: 9,
+      providerId: "anilist",
+      providerSeriesId: "old",
+      rejectedAt: "2026-11-15T09:00:00Z",
+    })
+    .run();
+  const body = await readJson(await api.request("/home/matches"));
+  assert.deepEqual(body.items, []);
+  await scan();
+  getDb()
+    .insert(schema.seriesMatches)
+    .values({ kavitaSeriesId: 1, status: "syncing" })
+    .run();
+  assert.deepEqual(
+    (await readJson(await api.request("/home/matches"))).items,
+    [],
+    "a series being synced is no longer suggested"
+  );
+});
+
+test("unchanged Home matches revalidate as 304 until a suggestion, rejection, match or scan changes", async () => {
+  await scan();
+  let etag = await etagOf("/home/matches");
+  assert.equal(await revalidate("/home/matches", etag), 304);
+  assert.equal(
+    await revalidate("/home/matches", `"other", ${etag}`),
+    304,
+    "any listed tag matches"
+  );
+
+  rejectMatchCandidate(1, "anilist", "first");
+  assert.equal(await revalidate("/home/matches", etag), 200);
+  etag = await etagOf("/home/matches");
+  assert.equal(await revalidate("/home/matches", etag), 304);
+  restoreMatchCandidate(1, "anilist", "first");
+  assert.equal(await revalidate("/home/matches", etag), 200);
+
+  etag = await etagOf("/home/matches");
+  getDb()
+    .update(schema.seriesMatches)
+    .set({ status: "unmatched" })
+    .where(eq(schema.seriesMatches.kavitaSeriesId, 2))
+    .run();
+  assert.equal(
+    await revalidate("/home/matches", etag),
+    200,
+    "a match change makes the reply stale"
+  );
+
+  etag = await etagOf("/home/matches");
+  const job = await readJson(
+    await api.request("/home/matches/scan", { method: "POST" })
+  );
+  const reply = await api.request("/home/matches", {
+    headers: { "If-None-Match": etag },
+  });
+  assert.equal(reply.status, 200, "a new scan Task changes the reply");
+  assert.equal((await readJson(reply)).scan.id, job.id);
+
+  etag = await etagOf("/home/matches");
+  setKavitaConnection({ baseUrl: "https://other-kavita.test", apiKey: "x" });
+  assert.equal(await revalidate("/home/matches", etag), 200);
+});
+
+test("unchanged recent activity revalidates as 304 until a sync is recorded or a download completes", async () => {
+  const db = getDb();
+  let etag = await etagOf("/home/activity");
+  assert.equal(await revalidate("/home/activity", etag), 304);
+  db.insert(schema.syncHistory)
+    .values({ kavitaSeriesId: 1, seriesTitle: "Synced", action: "updated" })
+    .run();
+  assert.equal(await revalidate("/home/activity", etag), 200);
+
+  etag = await etagOf("/home/activity");
+  const id = Number(
+    db
+      .insert(schema.downloadQueue)
+      .values({ source: "hitomi", galleryId: "9", title: "Pending" })
+      .run().lastInsertRowid
+  );
+  db.update(schema.downloadQueue)
+    .set({ progressCurrent: 3, progressTotal: 10 })
+    .where(eq(schema.downloadQueue.id, id))
+    .run();
+  assert.equal(
+    await revalidate("/home/activity", etag),
+    304,
+    "an unfinished download is not activity"
+  );
+  db.update(schema.downloadQueue)
+    .set({
+      status: "completed",
+      finishedAt: new Date(Date.now() + 1000).toISOString(),
+    })
+    .where(eq(schema.downloadQueue.id, id))
+    .run();
+  assert.equal(await revalidate("/home/activity", etag), 200);
+  const rows = await readJson(await api.request("/home/activity"));
+  assert.equal(rows[0].title, "Pending");
 });

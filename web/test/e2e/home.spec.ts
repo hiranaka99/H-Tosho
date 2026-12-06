@@ -3122,3 +3122,390 @@ test.describe("waiting Better Editions", () => {
     await expect(two).toHaveCount(0);
   });
 });
+
+/** A request held open until the test lets it through. */
+function gate() {
+  const held: { release?: () => void } = {};
+  const opened = new Promise<void>((resolve) => {
+    held.release = resolve;
+  });
+  return { opened, open: () => held.release?.() };
+}
+
+/** Home's matching scan, as the Task list and Home's reply report it. */
+const scanJob = (status: "running" | "completed", current: number) =>
+  jobFixture({
+    id: 88,
+    type: "scan-matchable",
+    status,
+    progressCurrent: current,
+    progressTotal: 4,
+    startedAt: "2026-11-15T09:00:00Z",
+    finishedAt: status === "completed" ? "2026-11-15T09:05:00Z" : null,
+    result:
+      status === "completed" ? { processed: 4, matchable: 1, failed: 0 } : null,
+  });
+
+const providerUpdate = {
+  seriesId: 31,
+  name: "Autumn letters",
+  libraryId: 7,
+  libraryName: "Doujinshi",
+  cover: "/test-cover/3",
+  providerId: "anilist",
+  providerSeriesId: "autumn",
+  candidateTitle: "Autumn letters",
+  candidateCoverUrl: null,
+  score: 0.97,
+  changes: [{ field: "status", summary: "Status: Ongoing → Completed" }],
+  detectedAt: "2026-11-15T09:00:00Z",
+  checkedAt: "2026-11-15T09:00:00Z",
+};
+
+test.describe("Home answers before the server does", () => {
+  test("Not a match, Dismiss and Undo change the lists at once, and a refused request puts back exactly what it changed", async ({
+    page,
+  }) => {
+    const second = {
+      ...match,
+      seriesId: 12,
+      name: "Evening collection",
+      candidate: { ...match.candidate, title: "Evening collection" },
+    };
+    const rejected = new Set<number>();
+    let dismissed = false,
+      reviewed = false;
+    const failures = { reject: false, restoreUpdate: false, review: false };
+    let held = gate();
+    await page.route("**/api/home/matches", (route) =>
+      route.fulfill({
+        json: {
+          items: [match, second].filter((item) => !rejected.has(item.seriesId)),
+          configured: true,
+          scan: null,
+        },
+      })
+    );
+    await page.route("**/api/home/matches/*/reject", async (route) => {
+      const id = Number(route.request().url().split("/").at(-2));
+      await held.opened;
+      if (route.request().method() === "DELETE") rejected.delete(id);
+      else if (failures.reject)
+        return route.fulfill({
+          status: 409,
+          json: { error: "This candidate changed. Refresh and try again." },
+        });
+      else rejected.add(id);
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.route("**/api/home/updates", (route) =>
+      route.fulfill({
+        json: {
+          items: dismissed ? [] : [providerUpdate],
+          configured: true,
+          refresh: null,
+        },
+      })
+    );
+    await page.route("**/api/home/updates/31/dismiss", async (route) => {
+      await held.opened;
+      if (route.request().method() === "DELETE") {
+        if (failures.restoreUpdate)
+          return route.fulfill({ status: 500, json: { error: "Disk full" } });
+        dismissed = false;
+      } else dismissed = true;
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.route("**/api/watched-searches/feed?*", (route) =>
+      route.fulfill({
+        json: {
+          items: reviewed ? [] : [discoveries[0]],
+          total: reviewed ? 0 : 1,
+          inboxCount: reviewed ? 0 : 1,
+          historyCount: 1,
+          betterEditionCount: 0,
+          watches: [],
+        },
+      })
+    );
+    await page.route("**/api/watched-searches/review", async (route) => {
+      if (failures.review)
+        return route.fulfill({
+          status: 503,
+          json: { error: "Following is busy" },
+        });
+      reviewed = route.request().postDataJSON().reviewed;
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.reload();
+    const matchesCard = page.locator('section[aria-labelledby="home-matches"]');
+    const updatesCard = page.locator('section[aria-labelledby="home-updates"]');
+    const notAMatch = (name: string) =>
+      matchesCard.getByRole("button", { name: `Not a match: ${name}` });
+
+    // The card leaves while the server has not answered yet.
+    await notAMatch("Summer anthology").click();
+    await expect(notAMatch("Summer anthology")).toHaveCount(0);
+    await expect(
+      matchesCard.getByText("Marked not a match: Summer anthology", {
+        exact: true,
+      })
+    ).toBeVisible();
+    held.open();
+    await expect(notAMatch("Evening collection")).toBeVisible();
+    await expect(notAMatch("Summer anthology")).toHaveCount(0);
+
+    // A stale candidate is refused: the card comes back and says why.
+    failures.reject = true;
+    await notAMatch("Evening collection").click();
+    await expect(
+      page.getByText("Could not save your decision", { exact: true })
+    ).toBeVisible();
+    await expect(
+      page.getByText("This candidate changed. Refresh and try again.")
+    ).toBeVisible();
+    await expect(notAMatch("Evening collection")).toBeVisible();
+    await expect(
+      matchesCard.getByText("Marked not a match: Summer anthology", {
+        exact: true,
+      }),
+      "only the decision that went through stays undoable"
+    ).toBeVisible();
+
+    // Undo brings the card back before the server confirms.
+    held = gate();
+    await matchesCard
+      .getByRole("button", { name: "Undo", exact: true })
+      .click();
+    await expect(notAMatch("Summer anthology")).toBeVisible();
+    await expect(
+      matchesCard.getByText("Marked not a match", { exact: false })
+    ).toHaveCount(0);
+    held.open();
+
+    // Dismissing a provider update: gone at once; a failed Undo hides it again.
+    held = gate();
+    await updatesCard
+      .getByRole("button", { name: "Dismiss update: Autumn letters" })
+      .click();
+    await expect(
+      updatesCard.getByRole("button", { name: "Review update: Autumn letters" })
+    ).toHaveCount(0);
+    held.open();
+    failures.restoreUpdate = true;
+    await updatesCard
+      .getByRole("button", { name: "Undo", exact: true })
+      .click();
+    await expect(
+      page.getByText("Could not undo", { exact: true })
+    ).toBeVisible();
+    await expect(
+      updatesCard.getByText("Dismissed update: Autumn letters", { exact: true })
+    ).toBeVisible();
+    await expect(
+      updatesCard.getByRole("button", { name: "Review update: Autumn letters" })
+    ).toHaveCount(0);
+
+    // A Following find comes back when the server refuses its dismissal.
+    // The toasts so far sit over the Following column; clear them first.
+    for (const title of [
+      "Marked as not a match",
+      "Could not save your decision",
+      "Update dismissed",
+      "Could not undo",
+    ])
+      for (const close of await page
+        .getByRole("button", { name: `Dismiss ${title}`, exact: true })
+        .all())
+        await close.click();
+    failures.review = true;
+    await page
+      .getByRole("button", { name: "Dismiss A new chapter", exact: true })
+      .click();
+    await expect(
+      page.getByText("Could not dismiss", { exact: true })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Dismiss A new chapter", exact: true })
+    ).toBeVisible();
+  });
+
+  test("closing a candidate or update review without changes refetches nothing on Home", async ({
+    page,
+  }) => {
+    const reads = { matches: 0, updates: 0 };
+    await page.route("**/api/home/matches", (route) => {
+      reads.matches++;
+      return route.fulfill({
+        json: { items: [match], configured: true, scan: null },
+      });
+    });
+    await page.route("**/api/home/updates", (route) => {
+      reads.updates++;
+      return route.fulfill({
+        json: { items: [providerUpdate], configured: true, refresh: null },
+      });
+    });
+    for (const id of [11, 31])
+      await page.route(`**/api/series/${id}`, (route) =>
+        route.fulfill({
+          json: seriesDetail({
+            series: { id, libraryId: 7, name: "Series" },
+            match: null,
+          }),
+        })
+      );
+    await page.reload();
+    const updatesCard = page.locator('section[aria-labelledby="home-updates"]');
+    await expect(
+      updatesCard.getByRole("button", { name: "Review update: Autumn letters" })
+    ).toBeVisible();
+    const before = { ...reads };
+
+    await page
+      .getByRole("button", { name: "Review match: Summer anthology" })
+      .click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    await updatesCard
+      .getByRole("button", { name: "Review update: Autumn letters" })
+      .click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+
+    await page.waitForTimeout(500);
+    expect(reads).toEqual(before);
+  });
+
+  test("scan progress follows the Task list without polling Home's lists, and the Settle refreshes them once", async ({
+    page,
+  }) => {
+    let matchReads = 0,
+      progress = 1,
+      settled = false;
+    await page.route("**/api/home/matches", (route) => {
+      matchReads++;
+      return route.fulfill({
+        json: {
+          items: settled ? [match] : [],
+          configured: true,
+          scan: scanJob(settled ? "completed" : "running", 1),
+        },
+      });
+    });
+    await page.route("**/api/jobs", (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      progress = Math.min(progress + 1, 4);
+      return route.fulfill({
+        json: [scanJob(settled ? "completed" : "running", progress)],
+      });
+    });
+    await page.reload();
+    const matchesCard = page.locator('section[aria-labelledby="home-matches"]');
+    await expect(
+      matchesCard.getByText(/Checking [34] of 4 series/),
+      "progress moves with each Task list poll"
+    ).toBeVisible({ timeout: 10_000 });
+    expect(matchReads, "no fast poll of Home's suggestions").toBe(1);
+
+    settled = true;
+    await expect(
+      matchesCard.getByRole("button", { name: "Not a match: Summer anthology" })
+    ).toBeVisible({ timeout: 10_000 });
+    expect(matchReads, "the Settle refreshes the suggestions once").toBe(2);
+  });
+
+  test("Scan now and Check for updates show their queued Task from the enqueue reply", async ({
+    page,
+  }) => {
+    let matchReads = 0,
+      updateReads = 0;
+    await page.route("**/api/home/matches", (route) => {
+      matchReads++;
+      return route.fulfill({
+        json: { items: [match], configured: true, scan: null },
+      });
+    });
+    await page.route("**/api/home/updates", (route) => {
+      updateReads++;
+      return route.fulfill({
+        json: { items: [providerUpdate], configured: true, refresh: null },
+      });
+    });
+    await page.route("**/api/home/matches/scan", (route) =>
+      route.fulfill({ status: 202, json: { id: 21, alreadyRunning: false } })
+    );
+    await page.route("**/api/home/updates/refresh", (route) =>
+      route.fulfill({ status: 202, json: { id: 22, alreadyRunning: false } })
+    );
+    await page.route("**/api/jobs", (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ json: [] })
+        : route.fallback()
+    );
+    await page.reload();
+    const matchesCard = page.locator('section[aria-labelledby="home-matches"]');
+    const updatesCard = page.locator('section[aria-labelledby="home-updates"]');
+    await matchesCard.getByRole("button", { name: "Scan now" }).click();
+    await expect(
+      matchesCard.getByText("Checking your unmatched series…", { exact: true })
+    ).toBeVisible();
+    await expect(
+      matchesCard.getByRole("button", { name: "Scanning…" })
+    ).toBeDisabled();
+    await updatesCard.getByRole("button", { name: "Check now" }).click();
+    await expect(
+      updatesCard.getByText("Checking your matched series…", { exact: true })
+    ).toBeVisible();
+    expect([matchReads, updateReads]).toEqual([1, 1]);
+  });
+
+  test("Following finds and recommendations that load moments apart are checked against the library in one request", async ({
+    page,
+  }) => {
+    // Leave the Home page opened before the test, so none of its checks are counted.
+    await page.goto("about:blank");
+    const checks: number[] = [];
+    await page.route("**/api/downloads/library-matches", (route) => {
+      checks.push(route.request().postDataJSON().items.length);
+      return route.fulfill({ json: { reports: [], warnings: [] } });
+    });
+    // Both sections answer when the test says, 20ms apart, however late each was asked for.
+    const recommendationsAsked = gate();
+    const feedAsked = gate();
+    const answer = gate();
+    await page.route("**/api/recommendations", async (route) => {
+      recommendationsAsked.open();
+      await answer.opened;
+      await route.fulfill({ json: recommendationSet });
+    });
+    await page.route("**/api/watched-searches/feed?*", async (route) => {
+      feedAsked.open();
+      await answer.opened;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await route.fulfill({
+        json: {
+          items: discoveries,
+          total: 4,
+          inboxCount: 4,
+          historyCount: 4,
+          betterEditionCount: 0,
+          watches: [],
+        },
+      });
+    });
+    await page.goto("/");
+    await Promise.all([recommendationsAsked.opened, feedAsked.opened]);
+    answer.open();
+    await expect(
+      page.getByRole("button", { name: "Dismiss A new chapter", exact: true })
+    ).toBeVisible();
+    await expect.poll(() => checks.length).toBeGreaterThan(0);
+    await page.waitForTimeout(300);
+    expect(checks).toEqual([titles.length + discoveries.length]);
+  });
+});

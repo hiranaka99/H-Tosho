@@ -1,4 +1,6 @@
 import { readableWatchLabel } from "../downloader/GalleryCard";
+import type { Job } from "../../lib/api";
+import { isJobType, type JobType } from "../../../../server/src/contracts/jobs";
 
 const normalize = (value: string) =>
   value
@@ -89,4 +91,62 @@ export function isEditableTarget(target: EventTarget | null): boolean {
     return true;
   if (target instanceof HTMLElement && target.isContentEditable) return true;
   return Boolean(document.querySelector('[role="dialog"]'));
+}
+
+const SETTLED_TASK = new Set(["completed", "failed", "cancelled"]);
+/** Whether a Task is still queued or running. */
+export const isActive = (job: Job | null | undefined) =>
+  job?.status === "queued" || job?.status === "running";
+
+/**
+ * The Task of these types Home should show, read from the polled Task list
+ * so progress updates without refetching Home's own lists. `known` is the
+ * Task Home's reply (or an enqueue reply) named; a newer active Task of the
+ * same types, started elsewhere, takes its place. Settling is final: when
+ * either source says the Task settled, that wins over one that has not caught up.
+ */
+export function liveTask(
+  jobs: readonly Job[] | undefined,
+  types: readonly JobType[],
+  known: Job | null | undefined
+): Job | null {
+  const listed = known ? jobs?.find((job) => job.id === known.id) : undefined;
+  const newer = jobs
+    ?.filter(
+      (job) =>
+        isJobType(job.type) &&
+        types.includes(job.type) &&
+        isActive(job) &&
+        job.id > (known?.id ?? 0)
+    )
+    .toSorted((a, b) => b.id - a.id)[0];
+  if (newer) return newer;
+  if (!known) return null;
+  if (!listed) return known;
+  return SETTLED_TASK.has(known.status) && !SETTLED_TASK.has(listed.status)
+    ? known
+    : listed;
+}
+
+/** A Task just queued, from the `{ id }` its enqueue replied with, until the Task list has it. */
+export function queuedTask(
+  id: number,
+  type: JobType,
+  known: Job | null | undefined
+): Job {
+  if (known?.id === id) return known;
+  return {
+    id,
+    type,
+    payload: {},
+    status: "queued",
+    progressCurrent: 0,
+    progressTotal: 0,
+    result: null,
+    errorMessage: null,
+    createdAt: new Date().toISOString(),
+    startedAt: null,
+    finishedAt: null,
+    dismissedAt: null,
+  };
 }
