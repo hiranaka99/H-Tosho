@@ -11,6 +11,7 @@ const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-download-discovery-")
 );
 const output = path.join(dataDir, "downloads");
+const unrelatedFolder = path.join(output, "other");
 process.env.HTOSHO_DATA_DIR = dataDir;
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const {
@@ -155,7 +156,7 @@ beforeEach(() => {
           id: 99,
           libraryId: 1,
           name: "Other unmatched title",
-          folderPath: path.join(output, "other"),
+          folderPath: unrelatedFolder,
         },
         ...(++seriesReads > indexDelay ? [target] : []),
         ...(grouped
@@ -611,6 +612,18 @@ test("Docker folder mappings identify the output and translate only its scan fol
   assert.equal(scanBodies[0].folderPath, reportedFolder);
 });
 
+test("discovery finds the imported series without resolving unrelated folder names", async (t) => {
+  const resolved = t.mock.method(fs.promises, "realpath");
+
+  const result = await clock(t, () => runJob(queued(), () => {}));
+
+  assert.equal(result.matchable, 1);
+  assert.ok(
+    resolved.mock.calls.every((call) => call.arguments[0] !== unrelatedFolder),
+    `Discovery resolved ${unrelatedFolder}`
+  );
+});
+
 test("grouped ComicInfo series are verified by files rather than a shared title", async (t) => {
   reportedFolder = path.join(output, "earlier-volume");
   grouped = true;
@@ -855,4 +868,29 @@ test("the registered background worker completes discovery and records its resul
   assert.equal(home.scan.id, job.id);
   assert.equal(home.scan.status, "completed");
   assert.equal(home.items[0].candidate.providerSeriesId, "candidate");
+});
+
+test("cancelling discovery during an indexing retry settles before the next timer tick", async (t) => {
+  indexDelay = Infinity;
+  const job = queued();
+  await clock(t, async () => {
+    jobQueue.registerHandler(runJob);
+    while (jobQueue.get(job.id)?.status === "running") {
+      if (seriesReads > 0) break;
+      await setImmediate();
+    }
+  });
+  assert.equal(seriesReads, 1);
+
+  assert.equal(jobQueue.cancel(job.id), true);
+  try {
+    await setImmediate();
+    assert.equal(jobQueue.get(job.id)?.status, "cancelled");
+    assert.equal(seriesReads, 1);
+    assert.deepEqual(searches, []);
+  } finally {
+    // Let a still-pending retry finish even when the cancellation assertion fails.
+    t.mock.timers.tick(5_000);
+    await setImmediate();
+  }
 });
