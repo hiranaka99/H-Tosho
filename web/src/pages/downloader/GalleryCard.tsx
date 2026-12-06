@@ -20,6 +20,7 @@ import { cn, timeAgo, toIsoUtc, withUniqueKeys } from "../../lib/utils";
 import { Button, Badge } from "../../components/ui";
 import { PageCountPill } from "../../components/PageCountPill";
 
+import { preloadGalleryDetailModal } from "./chunks";
 import { SOURCE_COLORS, SOURCE_LABELS, type DownloadSetup } from "./state";
 import {
   OWNERSHIP_LABELS,
@@ -414,6 +415,9 @@ export const GalleryCard = React.memo(function GalleryCard({
   return (
     <article
       data-gallery-motion-id={`${item.source}:${item.galleryId}`}
+      // Pointing at a card warms Gallery Detail, so opening it rarely waits on its chunk.
+      onPointerEnter={preloadGalleryDetailModal}
+      onFocus={preloadGalleryDetailModal}
       className={cn(
         "ui-card ui-card-interactive @container group flex min-w-0 flex-col overflow-hidden rounded-xl border transition-colors duration-200",
         selected
