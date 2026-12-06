@@ -434,6 +434,57 @@ test("Apply & Sync downloads the original series cover once inside its series lo
   assert.equal(history.covers!.series!.after.assetId, hash(afterImage));
 });
 
+test("the after cover readback and the after metadata snapshot are read at the same time", async () => {
+  const f = fixture();
+  // After the operation, each read waits for the other to start; read one
+  // after the other, the first one times out and the history is unverified.
+  let finishing = false;
+  const signals: Record<string, () => void> = {};
+  const started = Object.fromEntries(
+    ["cover", "metadata"].map((name) => [
+      name,
+      new Promise<void>((resolve) => (signals[name] = resolve)),
+    ])
+  );
+  const overlap = async (self: string, other: string) => {
+    if (!finishing) return;
+    signals[self]();
+    await Promise.race([
+      started[other],
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`${other} read never started`)), 200)
+      ),
+    ]);
+  };
+  const readCover = f.client.getSeriesCoverForHistory.bind(f.client);
+  f.client.getSeriesCoverForHistory = async (id) => {
+    await overlap("cover", "metadata");
+    return readCover(id);
+  };
+  const readMetadata = f.client.getSeriesMetadata.bind(f.client);
+  f.client.getSeriesMetadata = async (id) => {
+    await overlap("metadata", "cover");
+    return readMetadata(id);
+  };
+  await withMetadataHistory(
+    f.client,
+    f.id,
+    "provider-apply",
+    {},
+    async (journal) => {
+      await journal.captureSeriesCover();
+      journal.beginCoverWrite({ kind: "series" }, true);
+      await f.client.updateSeriesCover(f.id, afterImage, true);
+      journal.acknowledgeCoverWrite({ kind: "series" });
+      finishing = true;
+    }
+  );
+  assert.equal(entry(f.id).status, "completed");
+  const history = detail(f.id);
+  assert.equal(history.covers!.series!.after.assetId, hash(afterImage));
+  assert.equal(history.after!.series.id, f.id);
+});
+
 test("protected covers trigger neither image reads nor cover writes and create no misleading image history", async () => {
   const f = fixture();
   await saveFieldPolicy(f.id, ["cover"], 0);
