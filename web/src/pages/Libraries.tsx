@@ -26,6 +26,11 @@ import {
 } from "lucide-react";
 import { api, type SeriesRow, type DoujinSource, type Job } from "../lib/api";
 import {
+  LibraryActivity,
+  type MatchBaseline,
+  type QueuedLibraryJob,
+} from "./libraries/LibraryActivity";
+import {
   Button,
   Card,
   Input,
@@ -39,7 +44,6 @@ import {
   SegmentedControl,
   TabPanel,
   Spinner,
-  ProgressBar,
   Pager,
 } from "../components/ui";
 import { Switch } from "../components/switch";
@@ -59,14 +63,8 @@ import {
 const ConfirmDialog = React.lazy(() =>
   import("../components/dialog").then((m) => ({ default: m.ConfirmDialog }))
 );
-import {
-  buildTagSearchFragment,
-  cn,
-  jobLabel,
-  sourceDisplayName,
-} from "../lib/utils";
+import { buildTagSearchFragment, cn, sourceDisplayName } from "../lib/utils";
 import { toast } from "../lib/toast";
-import { useTaskFresh } from "../lib/SettleTrackerContext";
 import { useStableCallback } from "../lib/useStableCallback";
 import {
   DEFAULT_REVIEW_THRESHOLD,
@@ -78,7 +76,6 @@ import {
   type LibraryStatusFilter,
   normalizeSort,
   normalizeStatusFilter,
-  rowBucket,
   sortLibraryRows,
 } from "../lib/libraryShelf";
 import { DOUJIN_SOURCES } from "../../../server/src/contracts/doujin";
@@ -91,7 +88,7 @@ const SERIES_PAGE_SIZE = 40;
 /** Cards from this index on start below the fold at every grid width, so they render lazily. */
 const SERIES_CONTAINED_FROM = 12;
 const EMPTY_SERIES: SeriesRow[] = [];
-const EMPTY_JOBS: Job[] = [];
+const NO_IDS: ReadonlySet<number> = new Set();
 const BULK_UNMATCH_CONCURRENCY = 4;
 
 // Dialogs open on demand, so they stay out of the shelf's first paint and are
@@ -100,17 +97,23 @@ const loadIdentifyModal = () => import("../components/IdentifyModal");
 const loadComicInfoModal = () => import("../components/ComicInfoModal");
 const loadSeriesPreviewModal = () => import("../components/SeriesPreviewModal");
 const loadMergeSeriesModal = () => import("../components/MergeSeriesModal");
+// Memoized, with stable props from the page: an open dialog re-renders only
+// when what it shows changes, never on the page's unrelated updates.
 const IdentifyModal = React.lazy(() =>
-  loadIdentifyModal().then((m) => ({ default: m.IdentifyModal }))
+  loadIdentifyModal().then((m) => ({ default: React.memo(m.IdentifyModal) }))
 );
 const ComicInfoModal = React.lazy(() =>
-  loadComicInfoModal().then((m) => ({ default: m.ComicInfoModal }))
+  loadComicInfoModal().then((m) => ({ default: React.memo(m.ComicInfoModal) }))
 );
 const SeriesPreviewModal = React.lazy(() =>
-  loadSeriesPreviewModal().then((m) => ({ default: m.SeriesPreviewModal }))
+  loadSeriesPreviewModal().then((m) => ({
+    default: React.memo(m.SeriesPreviewModal),
+  }))
 );
 const MergeSeriesModal = React.lazy(() =>
-  loadMergeSeriesModal().then((m) => ({ default: m.MergeSeriesModal }))
+  loadMergeSeriesModal().then((m) => ({
+    default: React.memo(m.MergeSeriesModal),
+  }))
 );
 const DIALOG_PREFETCH_DELAY_MS = 1500;
 function prefetchLibraryDialogs() {
@@ -1046,13 +1049,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
     dir: string;
   } | null>(null);
   const [recoveryFile, setRecoveryFile] = React.useState<string | null>(null);
-  const [lastQueuedJob, setLastQueuedJob] = React.useState<{
-    id: number;
-    type: string;
-    libraryId: number;
-  } | null>(null);
-  const [dismissedJob, setDismissedJob] = React.useState<number | null>(null);
-  const [flashDoneJob, setFlashDoneJob] = React.useState<number | null>(null);
+  const [lastQueuedJob, setLastQueuedJob] =
+    React.useState<QueuedLibraryJob | null>(null);
+  /** Books a finished match run changed, highlighted for a moment by the activity banner. */
+  const [flashIds, setFlashIds] = React.useState<ReadonlySet<number>>(NO_IDS);
   const [bulkUnmatchOpen, setBulkUnmatchOpen] = React.useState(false);
   // The confirm dialogs mount on first use and then stay, so they can animate out.
   const [confirmMounted, setConfirmMounted] = React.useState(false);
@@ -1061,11 +1061,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
     (unmatchTarget !== null || bulkUnmatchOpen || deleteTarget !== null)
   )
     setConfirmMounted(true);
-  /** Which books were waiting when a match run was queued, so its result can be summarised. */
-  const [matchBaseline, setMatchBaseline] = React.useState<{
-    jobId: number;
-    ids: ReadonlySet<number>;
-  } | null>(null);
+  const [matchBaseline, setMatchBaseline] =
+    React.useState<MatchBaseline | null>(null);
   const linkedSeries = useQuery({
     queryKey: queryKeys.series(linkedSeriesId),
     queryFn:
@@ -1277,12 +1274,37 @@ export function Libraries({ review = false }: { review?: boolean }) {
       hasMatch: Boolean(row.providerId),
     });
   };
-  const closeIdentify = () => {
+  const closeIdentify = React.useCallback(() => {
     setIdentify(null);
     requestAnimationFrame(() =>
       document.querySelector("main")?.scrollTo({ top: browseScroll.current })
     );
-  };
+  }, []);
+  const identifyNext = React.useMemo(
+    () =>
+      nextReview
+        ? () =>
+            setIdentify({
+              id: nextReview.id,
+              name: nextReview.name,
+              cover: nextReview.cover,
+              hasMatch: Boolean(nextReview.providerId),
+            })
+        : undefined,
+    [nextReview]
+  );
+  const identifyName = identify?.name;
+  const identifyCurrent = React.useMemo(
+    () => currentKavita(currentMeta.data, identifyName ?? ""),
+    [currentMeta.data, identifyName]
+  );
+  const retryIdentifyCurrent = useStableCallback(
+    () => void currentMeta.refetch()
+  );
+  const closeComicInfo = React.useCallback(() => setComicInfo(null), []);
+  const closePreview = React.useCallback(() => setPreview(null), []);
+  const closeRecovery = React.useCallback(() => setRecoveryFile(null), []);
+  const closeMerge = React.useCallback(() => setMergeOpen(false), []);
   const selectedRows = React.useMemo(
     () => rows.filter((row) => checked.has(row.id)),
     [rows, checked]
@@ -1377,100 +1399,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
     if (selected !== null && !enqueue.isPending)
       enqueue.mutate({ type, libraryId: selected });
   };
-  // Only this shelf's jobs: react-query structurally shares the selection, so
-  // polls that change nothing here (other libraries' progress) don't re-render.
-  const lastQueuedJobId =
-    lastQueuedJob?.libraryId === selected ? lastQueuedJob.id : null;
-  const selectShelfJobs = React.useCallback(
-    (all: Job[]) => ({
-      libraryJobs: all.filter(
-        (job) =>
-          job.payload.libraryId === selected ||
-          (typeof job.payload.seriesId === "number" &&
-            shelfIndex.byId.has(job.payload.seriesId))
-      ),
-      lastJob:
-        lastQueuedJobId === null
-          ? undefined
-          : all.find((job) => job.id === lastQueuedJobId),
-    }),
-    [selected, shelfIndex, lastQueuedJobId]
-  );
-  const shelfJobs = useQuery({
-    queryKey: queryKeys.jobs(),
-    queryFn: api.jobs,
-    select: selectShelfJobs,
-  }).data;
-  const libraryJobs = shelfJobs?.libraryJobs ?? EMPTY_JOBS;
-  const runningLibraryJobs = libraryJobs.filter(
-    (job) => job.status === "queued" || job.status === "running"
-  );
-  const lastJob = shelfJobs?.lastJob;
-  const libraryActivity: Pick<
-    Job,
-    "id" | "type" | "payload" | "status" | "progressCurrent" | "progressTotal"
-  > | null =
-    runningLibraryJobs[0] ??
-    lastJob ??
-    (lastQueuedJob?.libraryId === selected
-      ? {
-          ...lastQueuedJob,
-          payload: { libraryId: selected },
-          status: "queued",
-          progressCurrent: 0,
-          progressTotal: 0,
-        }
-      : null);
-  // The shelf only polls while a Task runs: the outcome is read once the
-  // Settle tracker has refetched the shelf after the Task settled.
-  const lastJobFresh = useTaskFresh(lastJob?.id);
-  const outcome = React.useMemo(() => {
-    const baseline = matchBaseline;
-    if (
-      !lastJob ||
-      lastJob.status !== "completed" ||
-      !lastJobFresh ||
-      baseline?.jobId !== lastJob.id
-    )
-      return null;
-    const tally = {
-      total: baseline.ids.size,
-      matched: 0,
-      review: 0,
-      failed: 0,
-      unmatched: 0,
-    };
-    const changed: number[] = [];
-    for (const row of rows) {
-      if (!baseline.ids.has(row.id)) continue;
-      const bucket = rowBucket(row, threshold);
-      if (bucket === "matched") tally.matched++;
-      else if (bucket === "review") tally.review++;
-      else if (bucket === "failed") tally.failed++;
-      else tally.unmatched++;
-      if (bucket !== "unmatched") changed.push(row.id);
-    }
-    return { ...tally, changed };
-  }, [lastJob, lastJobFresh, matchBaseline, rows, threshold]);
-  // Books the finished match run changed flash once, for a moment.
-  const flashJobId =
-    outcome && outcome.changed.length > 0 && lastJob?.id !== flashDoneJob
-      ? (lastJob?.id ?? null)
-      : null;
-  const flashChanged = flashJobId === null ? null : outcome?.changed;
-  const flashIds = React.useMemo<ReadonlySet<number>>(
-    () => new Set(flashChanged),
-    [flashChanged]
-  );
-  React.useEffect(() => {
-    if (flashJobId === null) return undefined;
-    const timer = window.setTimeout(() => setFlashDoneJob(flashJobId), 2600);
-    return () => window.clearTimeout(timer);
-  }, [flashJobId]);
-  const showFilter = (status: LibraryStatusFilter) => {
+  const showFilter = React.useCallback((status: LibraryStatusFilter) => {
     setStatusFilter(status);
     setPage(1);
-  };
+  }, []);
   const saveAutoMatch = useMutation({
     mutationFn: ({
       libraryId: targetLibraryId,
@@ -1872,113 +1804,18 @@ export function Libraries({ review = false }: { review?: boolean }) {
           )}
         </div>
 
-        {!review &&
-          libraryActivity &&
-          (libraryActivity.status === "queued" ||
-            libraryActivity.status === "running" ||
-            libraryActivity.id !== dismissedJob) && (
-            <div
-              aria-label="Library activity"
-              role="region"
-              className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface-2/50 px-3 py-3 sm:px-4"
-            >
-              <div className="min-w-0 flex-1 basis-60">
-                <p
-                  role="status"
-                  className={cn(
-                    "flex items-center gap-2 text-sm font-medium",
-                    libraryActivity.status === "failed"
-                      ? "text-danger"
-                      : libraryActivity.status === "completed"
-                        ? "text-success"
-                        : "text-foreground"
-                  )}
-                >
-                  {libraryActivity.status === "running" && <Spinner />}
-                  <span>
-                    {jobLabel(libraryActivity.type, libraryActivity.payload)} ·{" "}
-                    {libraryActivity.status === "running"
-                      ? "In progress"
-                      : libraryActivity.status.charAt(0).toUpperCase() +
-                        libraryActivity.status.slice(1)}
-                    {outcome &&
-                      (outcome.total === 0
-                        ? " · nothing was waiting to match"
-                        : ` · ${[outcome.matched && `${outcome.matched} matched`, outcome.review && `${outcome.review} need review`, outcome.failed && `${outcome.failed} failed`, outcome.unmatched && `${outcome.unmatched} still unmatched`].filter(Boolean).join(", ")}`)}
-                  </span>
-                </p>
-                {libraryActivity.status === "running" &&
-                  libraryActivity.progressTotal > 0 && (
-                    <div className="mt-2 flex items-center gap-2">
-                      <ProgressBar
-                        label="Library task progress"
-                        value={libraryActivity.progressCurrent}
-                        max={libraryActivity.progressTotal}
-                        className="max-w-xs"
-                      />
-                      <span className="shrink-0 text-xs tabular-nums text-muted">
-                        {libraryActivity.progressCurrent}/
-                        {libraryActivity.progressTotal}
-                      </span>
-                    </div>
-                  )}
-                {runningLibraryJobs.length > 1 && (
-                  <p className="mt-1 text-xs text-muted">
-                    {runningLibraryJobs.length} active tasks for this library
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {outcome && outcome.review > 0 && (
-                  <Button
-                    size="sm"
-                    className="max-lg:min-h-11 pointer-coarse:min-h-11"
-                    onClick={() => showFilter("review")}
-                  >
-                    Review {outcome.review}
-                  </Button>
-                )}
-                {outcome && outcome.failed > 0 && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="max-lg:min-h-11 pointer-coarse:min-h-11"
-                    onClick={() => showFilter("failed")}
-                  >
-                    Show {outcome.failed} failed
-                  </Button>
-                )}
-                <Button
-                  asChild
-                  size="sm"
-                  variant="outline"
-                  className="max-lg:min-h-11 pointer-coarse:min-h-11"
-                >
-                  <Link
-                    to={
-                      runningLibraryJobs.length > 1
-                        ? "/jobs?filter=active"
-                        : `/jobs?job=${libraryActivity.id}`
-                    }
-                  >
-                    {runningLibraryJobs.length > 1 ? "View tasks" : "View task"}
-                  </Link>
-                </Button>
-                {libraryActivity.status !== "queued" &&
-                  libraryActivity.status !== "running" && (
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="max-lg:h-11 max-lg:w-11 pointer-coarse:h-11 pointer-coarse:w-11"
-                      aria-label="Dismiss task result"
-                      onClick={() => setDismissedJob(libraryActivity.id)}
-                    >
-                      <X className="h-4 w-4" />
-                    </Button>
-                  )}
-              </div>
-            </div>
-          )}
+        {!review && (
+          <LibraryActivity
+            libraryId={selected}
+            shelfIds={shelfIndex.byId}
+            rows={rows}
+            threshold={threshold}
+            lastQueuedJob={lastQueuedJob}
+            matchBaseline={matchBaseline}
+            onShowFilter={showFilter}
+            onFlash={setFlashIds}
+          />
+        )}
 
         {(review || selected !== null) && (
           <div className="flex flex-col gap-3 p-3 sm:p-4">
@@ -2470,21 +2307,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 ? `${reviewIndex + 1} of ${reviewQueue.length}`
                 : undefined
             }
-            onNext={
-              nextReview
-                ? () =>
-                    setIdentify({
-                      id: nextReview.id,
-                      name: nextReview.name,
-                      cover: nextReview.cover,
-                      hasMatch: Boolean(nextReview.providerId),
-                    })
-                : undefined
-            }
+            onNext={identifyNext}
             seriesId={identify.id}
             autoReview
             hasMatch={identify.hasMatch}
-            current={currentKavita(currentMeta.data, identify.name)}
+            current={identifyCurrent}
             currentLoading={currentMeta.isPending || currentMeta.isFetching}
             currentError={
               currentMeta.isError
@@ -2493,7 +2320,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   : String(currentMeta.error)
                 : null
             }
-            onRetryCurrent={() => void currentMeta.refetch()}
+            onRetryCurrent={retryIdentifyCurrent}
             match={currentMeta.data?.match ?? null}
             currentCover={identify.cover}
             onClose={closeIdentify}
@@ -2501,30 +2328,21 @@ export function Libraries({ review = false }: { review?: boolean }) {
         )}
 
         {comicInfo && (
-          <ComicInfoModal
-            seriesId={comicInfo.id}
-            onClose={() => setComicInfo(null)}
-          />
+          <ComicInfoModal seriesId={comicInfo.id} onClose={closeComicInfo} />
         )}
         {preview && (
           <SeriesPreviewModal
             seriesId={preview.id}
             name={preview.name}
-            onClose={() => setPreview(null)}
+            onClose={closePreview}
           />
         )}
         {recoveryFile && (
-          <ComicInfoModal
-            initialPath={recoveryFile}
-            onClose={() => setRecoveryFile(null)}
-          />
+          <ComicInfoModal initialPath={recoveryFile} onClose={closeRecovery} />
         )}
 
         {mergeOpen && (
-          <MergeSeriesModal
-            selected={selectedRows}
-            onClose={() => setMergeOpen(false)}
-          />
+          <MergeSeriesModal selected={selectedRows} onClose={closeMerge} />
         )}
       </React.Suspense>
     </div>
