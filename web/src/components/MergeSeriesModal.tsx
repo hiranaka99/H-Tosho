@@ -50,11 +50,10 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
   const [files, setFiles] = React.useState<MergeFile[] | null>(null);
 
   const roots = useQuery({ queryKey: ["cbz-roots"], queryFn: api.cbzRoots });
-  // One canonical cache entry per source series (same ['cbz-series-files', id]
-  // shape ComicInfoModal uses) so chapter edits elsewhere invalidate these too.
+  // Share chapter metadata with the ComicInfo editor.
   const perSeries = useQueries({
     queries: selected.map((s) => ({
-      queryKey: ["cbz-series-files", s.id],
+      queryKey: queryKeys.cbzSeriesFiles(s.id),
       queryFn: ({ signal }) => api.cbzSeriesFiles(s.id, { signal }),
       retry: false,
     })),

@@ -202,6 +202,40 @@ test("a series Task's payload can name its library", async () => {
   assert.ok(!stale().includes('["library-series",4]'));
 });
 
+test("a path-only ComicInfo save refreshes XML and both series listing variants on Settle", async () => {
+  const file = "/library/195/chapter.cbz";
+  const edit = (status: Job["status"]) =>
+    task(14, "edit-comicinfo", status, { path: file });
+  const { qc, poll } = await harness([edit("running")]);
+  const readers = [
+    { queryKey: ["cbz-comicinfo", file], current: "new XML" },
+    { queryKey: ["cbz-series-files", 195], current: "new chapter number" },
+    { queryKey: ["cbz-series-files", 195, "preview"], current: "new preview" },
+  ];
+  for (const { queryKey, current } of readers) {
+    qc.setQueryData(queryKey, "cached");
+    assert.equal(
+      await qc.fetchQuery({
+        queryKey,
+        queryFn: () => current,
+        staleTime: Infinity,
+      }),
+      "cached"
+    );
+  }
+  await poll([edit("completed")]);
+  for (const { queryKey, current } of readers) {
+    assert.equal(
+      await qc.fetchQuery({
+        queryKey,
+        queryFn: () => current,
+        staleTime: Infinity,
+      }),
+      current
+    );
+  }
+});
+
 test("a series Task with no known library refreshes every shelf", async () => {
   for (const type of SERIES_SCOPED) {
     const { poll, stale } = await harness([
