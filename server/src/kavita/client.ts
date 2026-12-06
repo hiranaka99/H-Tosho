@@ -155,6 +155,8 @@ const SCAN_TASK_METHODS = [
   "ScanLibraries",
   "ScanSeries",
 ] as const;
+/** The task Kavita's POST /Series/refresh-metadata enqueues (MetadataService, via TaskScheduler.RefreshSeriesMetadata). */
+export const COVER_REFRESH_TASK_METHODS = ["GenerateCoversForSeries"] as const;
 /** Hangfire queues that can hold scan jobs — 0.9.1 runs scans on a dedicated "scan" queue. */
 const SCAN_TASK_QUEUES = ["default", "scan"] as const;
 
@@ -461,8 +463,13 @@ export class KavitaClient {
    * observed as a quoted string, so both shapes map to a real boolean. When no
    * scoped call is answered (pre-0.9.1 builds expose the endpoint without the
    * parameter) the legacy bare call is used instead.
+   *
+   * `methods` asks about other task methods instead, such as
+   * `COVER_REFRESH_TASK_METHODS`. The legacy bare call only knows scan tasks.
    */
-  async isTaskRunning(): Promise<boolean> {
+  async isTaskRunning(
+    methods: readonly string[] = SCAN_TASK_METHODS
+  ): Promise<boolean> {
     const legacy = async () =>
       parse(
         await this.getJson(
@@ -482,7 +489,7 @@ export class KavitaClient {
       }
     }
     const controller = new AbortController();
-    const scoped = SCAN_TASK_METHODS.flatMap((method) =>
+    const scoped = methods.flatMap((method) =>
       SCAN_TASK_QUEUES.map((queue) =>
         this.getJson(
           `/Server/is-task-running?methodName=${encodeURIComponent(method)}&queue=${queue}`,
