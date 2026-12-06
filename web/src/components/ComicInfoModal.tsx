@@ -58,6 +58,7 @@ const joinPath = (dir: string, name: string): string =>
   `${dir}${dir.includes("\\") ? "\\" : "/"}${name}`;
 /** Folder listings longer than this render a filter and only the first matches. */
 const BROWSE_RENDER_LIMIT = 200;
+const archiveOrder = new Intl.Collator();
 
 interface ComicInfoModalProps {
   /** Absolute path to open immediately (e.g. from a completed download row). */
@@ -124,17 +125,31 @@ export function ComicInfoEditor({
       dir != null ? ({ signal }) => api.cbzBrowse(dir, { signal }) : skipToken,
     enabled: browseOpen && !!dir,
   });
+  const deferredBrowseFilter = React.useDeferredValue(browseFilter);
+  const browseNeedle = browseFilter
+    ? deferredBrowseFilter.trim().toLowerCase()
+    : "";
+  const browseEntries = React.useMemo(() => {
+    if (!dirData.data) return null;
+    const normalize = (name: string) => ({ name, folded: name.toLowerCase() });
+    return {
+      dirs: dirData.data.dirs.map(normalize),
+      files: dirData.data.files.map(normalize),
+    };
+  }, [dirData.data]);
   // Library roots can hold thousands of folders: past the limit, offer a filter
   // and render only the first matches instead of every button at once.
   const browseListing = React.useMemo(() => {
-    const data = dirData.data;
-    if (!data) return null;
-    const total = data.dirs.length + data.files.length;
-    const needle = browseFilter.trim().toLowerCase();
-    const match = (name: string) =>
-      !needle || name.toLowerCase().includes(needle);
-    const matchedDirs = needle ? data.dirs.filter(match) : data.dirs;
-    const matchedFiles = needle ? data.files.filter(match) : data.files;
+    if (!browseEntries) return null;
+    const total = browseEntries.dirs.length + browseEntries.files.length;
+    const match = ({ folded }: { folded: string }) =>
+      folded.includes(browseNeedle);
+    const matchedDirs = browseNeedle
+      ? browseEntries.dirs.filter(match)
+      : browseEntries.dirs;
+    const matchedFiles = browseNeedle
+      ? browseEntries.files.filter(match)
+      : browseEntries.files;
     const dirs = matchedDirs.slice(0, BROWSE_RENDER_LIMIT);
     const files = matchedFiles.slice(0, BROWSE_RENDER_LIMIT - dirs.length);
     return {
@@ -144,36 +159,43 @@ export function ComicInfoEditor({
       matched: matchedDirs.length + matchedFiles.length,
       large: total > BROWSE_RENDER_LIMIT,
     };
-  }, [dirData.data, browseFilter]);
+  }, [browseEntries, browseNeedle]);
+  const seriesFiles = useQuery({
+    queryKey: queryKeys.cbzSeriesFiles(seriesId),
+    queryFn:
+      seriesId != null
+        ? ({ signal }) => api.cbzSeriesFiles(seriesId, { signal })
+        : skipToken,
+    enabled: seriesId !== undefined,
+  });
+  const protection = useQuery({
+    queryKey: queryKeys.fieldPolicy(seriesId),
+    queryFn:
+      seriesId !== undefined
+        ? ({ signal }) => api.fieldPolicy(seriesId, { signal })
+        : skipToken,
+    retry: false,
+  });
+  const onlyFile =
+    seriesFiles.isSuccess &&
+    seriesFiles.fetchStatus === "idle" &&
+    seriesFiles.data.files.length === 1
+      ? seriesFiles.data.files[0]
+      : undefined;
+  if (onlyFile && !file && !browseOpen && !pathInput) openFile(onlyFile);
+
   const doc = useQuery({
-    queryKey: ["cbz-comicinfo", file],
+    queryKey: queryKeys.cbzComicInfo(file),
     queryFn:
       file != null
         ? ({ signal }) => api.cbzComicInfo(file, { signal })
         : skipToken,
     enabled: !!file,
   });
-  const seriesFiles = useQuery({
-    queryKey: ["cbz-series-files", seriesId],
-    queryFn:
-      seriesId != null
-        ? ({ signal }) => api.cbzSeriesFiles(seriesId, { signal })
-        : skipToken,
-    enabled: !!seriesId,
-  });
   const associatedSeriesId =
     seriesId !== undefined && !!file && seriesFiles.data?.files.includes(file)
       ? seriesId
       : undefined;
-  const protection = useQuery({
-    queryKey: ["field-policy", associatedSeriesId],
-    queryFn:
-      associatedSeriesId != null
-        ? ({ signal }) => api.fieldPolicy(associatedSeriesId, { signal })
-        : skipToken,
-    enabled: associatedSeriesId !== undefined,
-    retry: false,
-  });
   // Natural reading order: numeric ComicInfo Number first, then plain filename order.
   const sortedFiles = React.useMemo(() => {
     const files = seriesFiles.data?.files ?? [];
@@ -187,26 +209,27 @@ export function ComicInfoEditor({
     return [...files].toSorted((a, b) => {
       const na = numOf(a);
       const nb = numOf(b);
-      if (na !== null && nb !== null) return na - nb || a.localeCompare(b);
+      if (na !== null && nb !== null)
+        return na - nb || archiveOrder.compare(a, b);
       if (na !== null) return -1;
       if (nb !== null) return 1;
-      return a.localeCompare(b);
+      return archiveOrder.compare(a, b);
     });
   }, [seriesFiles.data]);
 
-  // Initialize the file's draft when its parsed document arrives. An existing
-  // draft is kept so pending edits survive refetches and file switches.
-  if (doc.data && file && !drafts[file])
+  // An invalidated document can still have cached XML during its refetch.
+  // Wait for that read before creating a draft, and preserve drafts already open.
+  if (doc.isSuccess && doc.fetchStatus === "idle" && file && !drafts[file])
     setDrafts({ ...drafts, [file]: createComicInfoDraft(doc.data.raw) });
 
-  const openFile = (p: string) => {
+  function openFile(p: string) {
     const trimmed = p.trim();
     if (!trimmed) return;
     setPathInput(trimmed);
     setFile(trimmed);
     setBrowseOpen(false);
     setPickerOpen(false);
-  };
+  }
 
   const changedFields = React.useMemo(
     () => (draft ? changedComicInfoFields(draft) : []),
@@ -264,7 +287,15 @@ export function ComicInfoEditor({
         description: error instanceof Error ? error.message : String(error),
       }),
   });
-  const dirty = Object.values(drafts).some(comicInfoHasChanges);
+  const dirtyFiles = React.useMemo(
+    () =>
+      new Set(
+        Object.keys(drafts).filter((path) => comicInfoHasChanges(drafts[path]))
+      ),
+    [drafts]
+  );
+  const dirty = dirtyFiles.size > 0;
+  const currentDirty = file !== null && dirtyFiles.has(file);
   React.useEffect(() => {
     onStateChange?.({ dirty, pending: save.isPending, file });
   }, [dirty, save.isPending, file, onStateChange]);
@@ -284,7 +315,7 @@ export function ComicInfoEditor({
     (seriesId === undefined ||
       (!seriesFiles.isPending && !seriesFiles.isFetching)) &&
     !draft.error &&
-    comicInfoHasChanges(draft);
+    currentDirty;
   const extraTags =
     draft?.scalarFields.filter((tag) => !EDITOR_FIELDS.includes(tag)) ?? [];
 
@@ -459,9 +490,7 @@ export function ComicInfoEditor({
                     <div className="flex max-h-56 flex-col gap-1 overflow-y-auto pr-1">
                       {sortedFiles.map((f) => {
                         const num = seriesFiles.data?.chapterNumbers[f];
-                        const pending = drafts[f]
-                          ? comicInfoHasChanges(drafts[f])
-                          : false;
+                        const pending = dirtyFiles.has(f);
                         return (
                           <button
                             key={f}
@@ -586,32 +615,32 @@ export function ComicInfoEditor({
                     (browseListing.dirs.length > 0 ||
                       browseListing.files.length > 0) ? (
                       <div className="grid max-h-48 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2">
-                        {browseListing.dirs.map((d) => (
+                        {browseListing.dirs.map(({ name }) => (
                           <button
-                            key={d}
+                            key={name}
                             type="button"
                             onClick={() =>
-                              setDir(joinPath(dirData.data.path, d))
+                              setDir(joinPath(dirData.data.path, name))
                             }
-                            aria-label={`Open folder ${d}`}
+                            aria-label={`Open folder ${name}`}
                             className="flex min-h-9 min-w-0 items-center gap-1.5 rounded-md border border-border-2 px-2 py-1 text-left text-xs transition-colors hover:border-primary/50"
                           >
                             <FolderOpen className="h-3.5 w-3.5 shrink-0 text-muted" />{" "}
-                            <span className="break-all">{d}</span>
+                            <span className="break-all">{name}</span>
                           </button>
                         ))}
-                        {browseListing.files.map((f) => (
+                        {browseListing.files.map(({ name }) => (
                           <button
-                            key={f}
+                            key={name}
                             type="button"
                             onClick={() =>
-                              openFile(joinPath(dirData.data.path, f))
+                              openFile(joinPath(dirData.data.path, name))
                             }
-                            aria-label={`Open file ${f}`}
+                            aria-label={`Open file ${name}`}
                             className="flex min-h-9 min-w-0 items-center gap-1.5 rounded-md border border-border-2 px-2 py-1 text-left text-xs transition-colors hover:border-primary/50"
                           >
                             <FileArchive className="h-3.5 w-3.5 shrink-0 text-success" />{" "}
-                            <span className="break-all">{f}</span>
+                            <span className="break-all">{name}</span>
                           </button>
                         ))}
                       </div>
@@ -630,7 +659,7 @@ export function ComicInfoEditor({
         )}
 
         {/* Document editor */}
-        {doc.isLoading && file && (
+        {doc.isFetching && file && !draft && (
           <div className="flex items-center gap-2 py-6 text-sm text-muted">
             <Spinner /> Reading ComicInfo.xml…
           </div>
@@ -640,7 +669,7 @@ export function ComicInfoEditor({
             {doc.error instanceof Error ? doc.error.message : String(doc.error)}
           </div>
         )}
-        {doc.data && (
+        {doc.data && draft && (
           <>
             {!doc.data.hasEntry && (
               <p className="text-xs text-muted">
@@ -691,7 +720,7 @@ export function ComicInfoEditor({
           <p>
             {draft?.error
               ? "Cannot save unreadable metadata."
-              : draft && comicInfoHasChanges(draft)
+              : currentDirty
                 ? `${changedFields.length} changed field${changedFields.length === 1 ? "" : "s"}`
                 : "No unsaved changes in this archive."}
           </p>

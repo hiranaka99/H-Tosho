@@ -3,20 +3,7 @@
  * that `React.lazy` and a preload can both call, and an idle-time pump.
  */
 
-/**
- * Memoize a dynamic import so every caller shares one request. A failed load is
- * forgotten, so a later render or preload can retry.
- */
-export function memoImport<T>(load: () => Promise<T>): () => Promise<T> {
-  let pending: Promise<T> | null = null;
-  return () => {
-    pending ??= load().catch((error: unknown) => {
-      pending = null;
-      throw error;
-    });
-    return pending;
-  };
-}
+export { memoImport } from "./memoImport";
 
 /** Start a chunk download without waiting; `React.lazy` surfaces any failure on render. */
 export function preloadChunk(load: () => Promise<unknown>): void {

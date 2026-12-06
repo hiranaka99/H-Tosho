@@ -16,11 +16,25 @@ export const LIBRARY_STALE_TIME = QUERY_STALE_TIME.CONFIG;
 /** How many covers of the next shelf page hovering Next warms: its first row. */
 export const NEXT_PAGE_WARM_COVERS = 6;
 
+/** The preview listing includes the first archive's pages. */
+export function seriesPreviewQuery(seriesId: number) {
+  return queryOptions({
+    queryKey: queryKeys.cbzSeriesPreview(seriesId),
+    queryFn: ({ signal }) =>
+      api.cbzSeriesFiles(seriesId, {
+        chapters: false,
+        includeFirstImages: true,
+        signal,
+      }),
+    staleTime: QUERY_STALE_TIME.SHORT,
+  });
+}
+
 type LibraryLoaders = Pick<typeof api, "librarySeries" | "libraryOverride">;
 
 /**
- * One library's shelf, shared by the shelf itself and its tab prefetch. With
- * no library picked yet, there is nothing to load.
+ * One library's shelf, shared by Libraries, its tab prefetch, and the merge
+ * picker. With no library picked yet, there is nothing to load.
  */
 export function librarySeriesQuery(
   libraryId: number | null,

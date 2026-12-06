@@ -1,11 +1,13 @@
 import * as React from "react";
 import { api, type DuplicateCheck, type DoujinSource } from "../lib/api";
+import { memoImport } from "../lib/memoImport";
 
-const DuplicateReviewDialog = React.lazy(() =>
+const loadDuplicateReviewDialog = memoImport(() =>
   import("./DuplicateReviewDialog").then((m) => ({
     default: m.DuplicateReviewDialog,
   }))
 );
+const DuplicateReviewDialog = React.lazy(loadDuplicateReviewDialog);
 
 export function useDuplicateReview() {
   const [review, setReview] = React.useState<DuplicateCheck | null>(null);
@@ -51,15 +53,17 @@ export function useDuplicateReview() {
       items: { source: DoujinSource; galleryId: string; url?: string }[]
     ) => {
       if (!items.length) return new Set<string>();
-      return reviewCheck(
-        await api.checkDuplicates(
-          items.map(({ source, galleryId, url }) => ({
-            source,
-            galleryId,
-            ...(url ? { url } : {}),
-          }))
-        )
+      const check = api.checkDuplicates(
+        items.map(({ source, galleryId, url }) => ({
+          source,
+          galleryId,
+          ...(url ? { url } : {}),
+        }))
       );
+      void loadDuplicateReviewDialog().catch(() => {
+        /* React.lazy handles load failures if review is needed. */
+      });
+      return reviewCheck(await check);
     },
     [reviewCheck]
   );

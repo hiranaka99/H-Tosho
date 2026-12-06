@@ -1,13 +1,28 @@
 import * as React from "react";
-import { useQuery, skipToken } from "@tanstack/react-query";
+import {
+  queryOptions,
+  skipToken,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { ImageOff } from "lucide-react";
 import { api } from "../lib/api";
+import { seriesPreviewQuery } from "../lib/libraryPrefetch";
+import { QUERY_STALE_TIME } from "../lib/queryKeys";
 import { Select, Spinner, EmptyState, ErrorState } from "./ui";
 import { Dialog, DialogContent, DialogTitle } from "./dialog";
 
 import { PagePreview } from "./PagePreview";
 
-const EMPTY_IMAGES: string[] = [];
+const EMPTY_PAGES: string[] = [];
+
+function chapterImagesQuery(file: string | undefined) {
+  return queryOptions({
+    queryKey: ["cbz-images", file] as const,
+    queryFn: file ? ({ signal }) => api.cbzImages(file, { signal }) : skipToken,
+    staleTime: QUERY_STALE_TIME.SHORT,
+  });
+}
 
 /**
  * Page preview for a Kavita series: lists the series' .cbz archives as
@@ -23,27 +38,30 @@ export function SeriesPreviewModal({
   name: string;
   onClose: () => void;
 }) {
-  const files = useQuery({
-    queryKey: ["cbz-series-files", seriesId],
-    queryFn: ({ signal }) => api.cbzSeriesFiles(seriesId, { signal }),
-  });
-  const [chapter, setChapter] = React.useState(0);
-  const chapterFile = files.data?.files[chapter] ?? null;
-  const images = useQuery({
-    queryKey: ["cbz-images", chapterFile],
-    queryFn:
-      chapterFile != null
-        ? ({ signal }) => api.cbzImages(chapterFile, { signal })
-        : skipToken,
-    enabled: chapterFile !== null,
-  });
+  const queryClient = useQueryClient();
+  const files = useQuery(seriesPreviewQuery(seriesId));
+  const [selectedChapter, setChapter] = React.useState(0);
+  const chapter = files.data?.files[selectedChapter] ? selectedChapter : 0;
+  const chapterFile = files.data?.files[chapter];
+  const isFirstChapter = chapter === 0;
+  const images = useQuery(
+    chapterImagesQuery(isFirstChapter ? undefined : chapterFile)
+  );
+  const nextChapterFile = files.data?.files[chapter + 1];
+  React.useEffect(() => {
+    if (nextChapterFile)
+      void queryClient.prefetchQuery(chapterImagesQuery(nextChapterFile));
+  }, [nextChapterFile, queryClient]);
 
-  const imagesList = images.data?.images ?? EMPTY_IMAGES;
+  const imagesList = isFirstChapter
+    ? files.data?.firstImages
+    : images.data?.images;
+  const imagesFailed = isFirstChapter ? imagesList == null : images.isError;
   const pages = React.useMemo(
     () =>
-      chapterFile
+      chapterFile && imagesList
         ? imagesList.map((image) => api.cbzPageUrl(chapterFile, image))
-        : EMPTY_IMAGES,
+        : EMPTY_PAGES,
     [chapterFile, imagesList]
   );
 
@@ -87,12 +105,14 @@ export function SeriesPreviewModal({
           </Select>
         </label>
       )}
-      {images.isError ? (
+      {imagesFailed ? (
         <ErrorState
           title="Could not load archive pages"
-          onRetry={() => void images.refetch()}
+          onRetry={() =>
+            void (isFirstChapter ? files.refetch() : images.refetch())
+          }
         />
-      ) : images.isPending ? (
+      ) : !isFirstChapter && images.isPending ? (
         <div
           role="status"
           aria-label="Loading archive pages"
@@ -101,7 +121,13 @@ export function SeriesPreviewModal({
           <Spinner className="h-6 w-6" />
         </div>
       ) : (
-        <PagePreview key={chapterFile} pages={pages} name={name} />
+        <PagePreview
+          key={chapterFile}
+          pages={pages}
+          name={name}
+          memoryScope="series"
+          memoryKey={`series:${seriesId}:${chapterFile}`}
+        />
       )}
     </div>
   );
