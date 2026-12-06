@@ -252,21 +252,22 @@ describe("KavitaClient", () => {
     });
 
     // No /api/Person/update call: unknown people ride along as id-0 entries and
-    // are created by the metadata write itself.
+    // are created by the metadata write itself. Person lookups start alongside
+    // the series read and title update.
     assert.deepEqual(
       requests.map((request) => new URL(request.url).pathname),
       [
+        "/api/Person",
+        "/api/Person",
         "/api/Series/42",
         "/api/Series/update",
         "/api/Series/metadata",
-        "/api/Person",
-        "/api/Person",
         "/api/Series/metadata",
         "/api/Series/metadata",
       ]
     );
 
-    const identity = JSON.parse(String(requests[1]?.init?.body));
+    const identity = JSON.parse(String(requests[3]?.init?.body));
     assert.equal(identity.name, "New title");
     assert.equal(identity.localizedName, "Localized title");
     assert.equal(identity.aniListId, 123);

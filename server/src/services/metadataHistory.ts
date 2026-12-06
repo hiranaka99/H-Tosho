@@ -3,7 +3,10 @@ import path from "node:path";
 import { and, desc, eq, lt } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import type { KavitaClient } from "../kavita/client.js";
-import type { KavitaSeriesMetadataDto } from "../kavita/types.js";
+import type {
+  KavitaSeriesDto,
+  KavitaSeriesMetadataDto,
+} from "../kavita/types.js";
 import { captureArchiveSnapshot, type ArchiveSnapshot } from "../lib/cbz.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
 import { archiveMutations, archiveResource } from "../lib/mutations.js";
@@ -74,7 +77,11 @@ export async function captureMetadataSnapshotWithRaw(
   client: MetadataSnapshotClient,
   seriesId: number,
   verifyMetadataIdentity = false
-): Promise<{ snapshot: MetadataSnapshot; metadata: KavitaSeriesMetadataDto }> {
+): Promise<{
+  snapshot: MetadataSnapshot;
+  series: KavitaSeriesDto;
+  metadata: KavitaSeriesMetadataDto;
+}> {
   const [series, metadata] = await Promise.all([
     client.getSeriesDto(seriesId),
     client.getSeriesMetadata(seriesId),
@@ -116,8 +123,29 @@ export async function captureMetadataSnapshotWithRaw(
       },
       fields,
     },
+    series,
     metadata,
   };
+}
+/**
+ * The live Kavita series and metadata an operation's history starts from,
+ * read once and reused by the operation itself instead of fetched again.
+ */
+export interface MetadataHistoryBefore {
+  connectionKey: string;
+  snapshot: MetadataSnapshot;
+  series: KavitaSeriesDto;
+  metadata: KavitaSeriesMetadataDto;
+}
+export async function captureMetadataHistoryBefore(
+  client: MetadataSnapshotClient,
+  seriesId: number
+): Promise<MetadataHistoryBefore> {
+  const connectionKey = connection();
+  const captured = await captureMetadataSnapshotWithRaw(client, seriesId);
+  if (connection() !== connectionKey)
+    throw new Error("Kavita connection changed before history capture");
+  return { connectionKey, ...captured };
 }
 export async function captureMetadataSnapshot(
   client: MetadataSnapshotClient,
@@ -228,11 +256,17 @@ export async function withMetadataHistory<T>(
   origin: string,
   desired: Record<string, unknown>,
   operation: (journal: MetadataJournal) => Promise<T>,
-  jobId?: number
+  jobId?: number,
+  /** The series as the caller already captured it for this operation. */
+  captured?: MetadataHistoryBefore
 ): Promise<T> {
-  const key = connection();
-  const { snapshot: before, metadata: beforeMetadata } =
-    await captureMetadataSnapshotWithRaw(client, seriesId);
+  const {
+    connectionKey: key,
+    snapshot: before,
+    metadata: beforeMetadata,
+  } = captured && captured.snapshot.series.id === seriesId
+    ? captured
+    : await captureMetadataHistoryBefore(client, seriesId);
   if (connection() !== key)
     throw new Error("Kavita connection changed before history capture");
   const id = randomUUID(),
