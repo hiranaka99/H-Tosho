@@ -529,8 +529,9 @@ test("a cancelled search continues where it stopped, even between two artists of
     }),
     cancelled
   );
+  // Hitomi asks about both artists at once, and both queries complete.
   assert.deepEqual(sent(), {
-    hitomi: [hitomi("artist_one")],
+    hitomi: [hitomi("artist_one"), hitomi("artist_two")],
     nhentai: [nhentai("Artist One")],
     ehentai: [],
   });
@@ -538,7 +539,7 @@ test("a cancelled search continues where it stopped, even between two artists of
   await search();
 
   assert.deepEqual(sent(), {
-    hitomi: [hitomi("artist_two")],
+    hitomi: [],
     nhentai: [nhentai("Artist Two")],
     ehentai: [],
   });
@@ -635,8 +636,9 @@ test("a cancelled search keeps the finds of its completed queries, and the next 
 
   const resumed = await search();
 
+  // Hitomi had asked about both artists at once, and both queries completed.
   assert.deepEqual(sent(), {
-    hitomi: [hitomi("artist_two")],
+    hitomi: [],
     nhentai: [nhentai("Artist Two")],
     ehentai: [],
   });
