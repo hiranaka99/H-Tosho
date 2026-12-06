@@ -1,12 +1,18 @@
 import * as React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { CheckCircle2, Loader2, Search } from "lucide-react";
 import {
   BETTER_EDITION_EHENTAI_LIMIT_NOTE,
   BETTER_EDITION_MEMORY_DAYS,
+  type BetterEditionLibraries,
 } from "../../../../server/src/contracts/betterEditionSearch";
 import { api, ApiError } from "../../lib/api";
 import { useStartBetterEditionSearch } from "../../lib/betterEditions";
+import { createLibrarySelectionQueue } from "../../lib/librarySelectionQueue";
 import { queryKeys } from "../../lib/queryKeys";
 import { toast } from "../../lib/toast";
 import { useEhentaiAccount } from "../../lib/useEhentaiAccount";
@@ -24,6 +30,25 @@ export function useBetterEditionLibraries() {
     queryFn: api.betterEditionLibraries,
   });
   return { ticked: saved.data?.libraryIds, saved };
+}
+
+/**
+ * Saves the ticked libraries Kavita still has: a library deleted from Kavita
+ * since it was ticked is not saved again. Resolves with what was saved.
+ */
+async function saveKnownLibraries(
+  qc: QueryClient,
+  libraryIds: number[]
+): Promise<number[]> {
+  const known = qc.getQueryData<{ id: number }[]>(
+    queryKeys.recommendationLibraries()
+  );
+  const reply = await api.saveBetterEditionLibraries(
+    known
+      ? libraryIds.filter((id) => known.some((library) => library.id === id))
+      : libraryIds
+  );
+  return reply.libraryIds;
 }
 
 /** Why Kavita's libraries could not be listed, in the words the button shows. */
@@ -66,22 +91,32 @@ export function BetterEditionSearchControls({
     [libraries.data, ticked]
   );
 
-  const tick = useMutation({
-    mutationFn: (library: { id: number; name: string }) =>
-      api.saveBetterEditionLibraries(
-        tickedHere.includes(library.id)
-          ? tickedHere.filter((id) => id !== library.id)
-          : [...tickedHere, library.id]
-      ),
-    onSuccess: (data) =>
-      qc.setQueryData(queryKeys.betterEditionLibraries(), data),
-    onError: (e) =>
-      toast({
-        tone: "danger",
-        title: "Could not save the libraries to search",
-        description: e instanceof Error ? e.message : String(e),
-      }),
-  });
+  // Each tick shows at once; saves go one at a time, carrying the latest
+  // ticks, and a failed save undoes only the ticks it carried.
+  const [unsaved, setUnsaved] = React.useState<ReadonlySet<number>>(
+    () => new Set()
+  );
+  const [selection] = React.useState(() =>
+    createLibrarySelectionQueue({
+      getCurrent: () =>
+        qc.getQueryData<BetterEditionLibraries>(
+          queryKeys.betterEditionLibraries()
+        )?.libraryIds,
+      setSelection: (libraryIds) =>
+        qc.setQueryData<BetterEditionLibraries>(
+          queryKeys.betterEditionLibraries(),
+          { libraryIds }
+        ),
+      save: (libraryIds) => saveKnownLibraries(qc, libraryIds),
+      onError: (e) =>
+        toast({
+          tone: "danger",
+          title: "Could not save the libraries to search",
+          description: e.message,
+        }),
+      onPending: setUnsaved,
+    })
+  );
 
   // Pending until the tab shows the search, so the buttons stay disabled.
   const start = useStartBetterEditionSearch();
@@ -127,15 +162,15 @@ export function BetterEditionSearchControls({
           </span>
           {libraries.data.map((library) => {
             const included = tickedHere.includes(library.id);
-            const saving = tick.isPending && tick.variables.id === library.id;
+            const saving = unsaved.has(library.id);
             return (
               <Button
                 key={library.id}
                 size="sm"
                 variant="outline"
                 aria-pressed={included}
-                disabled={ticked === undefined || tick.isPending}
-                onClick={() => tick.mutate(library)}
+                disabled={ticked === undefined}
+                onClick={() => selection.toggle(library.id)}
                 title={
                   included
                     ? `Leave ${library.name} out of the search`
