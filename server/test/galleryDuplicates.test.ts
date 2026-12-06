@@ -458,10 +458,10 @@ test("a renamed library archive is a possible duplicate and keeps the gallery ou
   assert.equal(check.reports[2].matches.length, 0);
   assert.deepEqual(
     [
-      ...findKnownLibraryDuplicateKeys([
+      ...(await findKnownLibraryDuplicateKeys([
         item,
         { ...item, galleryId: "2002", pageCount: 3 },
-      ]),
+      ])),
     ],
     ["hitomi:2001"]
   );

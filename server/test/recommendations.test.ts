@@ -1293,7 +1293,7 @@ test("dismissals reuse provider verdicts until the banned-tag list changes", asy
     assert.deepEqual(checked, [], "dismissal waited on a provider recheck");
 
     await recs.getRecommendations();
-    assert.ok(checked.length > 0, "page loads must still recheck");
+    assert.deepEqual(checked, [], "a cached page load waited on a recheck");
 
     setDownloaderSettings({
       ...previousSettings,
@@ -1311,6 +1311,191 @@ test("dismissals reuse provider verdicts until the banned-tag list changes", asy
   } finally {
     setDownloaderSettings(previousSettings);
   }
+});
+
+/** Today's set, rolled with a stub whose banned-tag recheck keeps everything. */
+async function rollWithBannedTags(
+  t: import("node:test").TestContext,
+  prefix: string
+) {
+  const { getDownloaderSettings } = await import("../src/services/settings.js");
+  const previousSettings = getDownloaderSettings();
+  getDb().delete(schema.recommendationHistory).run();
+  let serial = 0;
+  const checked: string[][] = [];
+  const provider: DoujinProvider = {
+    ...stubProvider("hitomi", () => []),
+    async search(_query, limit = 30) {
+      return Array.from({ length: limit }, () => ({
+        source: "hitomi" as const,
+        galleryId: `${prefix}-${++serial}`,
+        title: `${prefix} ${serial}`,
+        tags: [],
+        artists: [`${prefix} artist ${serial}`],
+      }));
+    },
+    async filterRecommendations(items) {
+      checked.push(items.map((item) => item.galleryId));
+      return items;
+    },
+  };
+  doujinProviders.hitomi = provider;
+  setDownloaderSettings({ ...previousSettings, hitomiBannedTags: ["blocked"] });
+  t.after(() => setDownloaderSettings(previousSettings));
+  const rolled = await recs.refreshRecommendations();
+  assert.equal(rolled.items.length, 12);
+  return { rolled, provider, checked, previousSettings };
+}
+
+test("a cached daily read makes no Hitomi network calls", async (t) => {
+  const { rolled, provider } = await rollWithBannedTags(t, "cached-read");
+  // From here on the recheck goes through Hitomi itself.
+  provider.filterRecommendations = originals.hitomi.filterRecommendations;
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: unknown) => {
+    requests.push(String(input));
+    throw new Error("offline");
+  });
+  const cached = await recs.getRecommendations();
+  assert.deepEqual(requests, []);
+  assert.deepEqual(cached.items, rolled.items);
+});
+
+test("a cached daily read checks library archives without blocking on the disk", async (t) => {
+  const { rolled } = await rollWithBannedTags(t, "disk-read");
+  const [held] = rolled.items;
+  const file = path.join(dataDir, "disk-read-held.cbz");
+  fs.writeFileSync(file, "archive");
+  getDb()
+    .insert(schema.keyValueStore)
+    .values({
+      key: `duplicate-file:${file}`,
+      valueJson: JSON.stringify({
+        source: "library",
+        galleryId: file,
+        path: file,
+        title: held.title,
+        artists: held.artists,
+      }),
+    })
+    .run();
+  t.after(() => {
+    getDb()
+      .delete(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, `duplicate-file:${file}`))
+      .run();
+  });
+  const syncCalls: string[] = [];
+  for (const name of [
+    "existsSync",
+    "statSync",
+    "lstatSync",
+    "accessSync",
+  ] as const) {
+    const original = fs[name] as (...args: unknown[]) => unknown;
+    t.mock.method(fs, name, (...args: unknown[]) => {
+      syncCalls.push(`${name}(${String(args[0])})`);
+      return original(...args);
+    });
+  }
+  const cached = await recs.getRecommendations();
+  t.mock.restoreAll();
+  assert.deepEqual(syncCalls, []);
+  assert.deepEqual(cached.items, rolled.items.slice(1));
+});
+
+const key = (item: { source: string; galleryId: string }) =>
+  `${item.source}:${item.galleryId}`;
+
+test("cached daily reads reflect dismissals, undo and completed downloads at once", async (t) => {
+  const { rolled } = await rollWithBannedTags(t, "reflect-read");
+  const [dismissed, downloaded] = rolled.items;
+  const ownedBefore = (await recs.getRecommendations()).ownedKeys;
+  assert.ok(ownedBefore.includes("hitomi:dl0"), "owned keys are incomplete");
+
+  await recs.dismissAndReplace(dismissed.source, dismissed.galleryId);
+  const afterDismiss = await recs.getRecommendations();
+  assert.ok(!keySet(afterDismiss.items).has(key(dismissed)));
+  assert.ok(afterDismiss.dismissedKeys.includes(key(dismissed)));
+
+  await recs.undoDismiss(dismissed.source, dismissed.galleryId);
+  const afterUndo = await recs.getRecommendations();
+  assert.ok(keySet(afterUndo.items).has(key(dismissed)));
+  assert.ok(!afterUndo.dismissedKeys.includes(key(dismissed)));
+
+  recs.recordGalleryTags(downloaded.source, { ...downloaded, pages: [] });
+  const afterDownload = await recs.getRecommendations();
+  assert.ok(!keySet(afterDownload.items).has(key(downloaded)));
+  assert.deepEqual(
+    afterDownload.ownedKeys.toSorted(),
+    [...ownedBefore, key(downloaded)].toSorted()
+  );
+});
+
+test("startup preloading judges today's cached cards so the first page load needn't", async (t) => {
+  const { provider, checked } = await rollWithBannedTags(t, "restart-read");
+  // A restarted server holds no verdicts: a fresh provider object has none.
+  const restarted: DoujinProvider = { ...provider };
+  doujinProviders.hitomi = restarted;
+  checked.length = 0;
+  const stop = recs.startRecommendationPreloading();
+  t.after(stop);
+  await settle();
+  assert.ok(checked.length > 0, "preloading left the cached cards unjudged");
+  checked.length = 0;
+  await recs.getRecommendations();
+  assert.deepEqual(checked, [], "the first page load waited on a recheck");
+});
+
+test("reading today's cached set does not wait behind a running refresh", async (t) => {
+  const { rolled, provider } = await rollWithBannedTags(t, "locked-read");
+  const rechecking = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  // Rolls always recheck, so the refresh parks inside its recheck.
+  provider.filterRecommendations = async (items) => {
+    rechecking.resolve();
+    await release.promise;
+    return items;
+  };
+  const refresh = recs.refreshRecommendations();
+  t.after(async () => {
+    release.resolve();
+    await refresh.catch(() => {});
+  });
+  await rechecking.promise;
+  const read = await Promise.race([
+    recs.getRecommendations(),
+    new Promise<"blocked">((resolve) =>
+      setTimeout(() => resolve("blocked"), 500)
+    ),
+  ]);
+  assert.notEqual(read, "blocked", "the cached read waited for the refresh");
+  assert.deepEqual(read !== "blocked" && read.items, rolled.items);
+  release.resolve();
+  const refreshed = await refresh;
+  assert.equal(overlap(keySet(rolled.items), keySet(refreshed.items)), 0);
+});
+
+test("a changed banned-tag list rechecks the cached daily set", async (t) => {
+  const { rolled, provider, checked, previousSettings } =
+    await rollWithBannedTags(t, "cached-ban");
+  const newlyBanned = rolled.items[2].galleryId;
+  provider.filterRecommendations = async (items) => {
+    checked.push(items.map((item) => item.galleryId));
+    return items.filter((item) => item.galleryId !== newlyBanned);
+  };
+  setDownloaderSettings({
+    ...previousSettings,
+    hitomiBannedTags: ["blocked", "newly blocked"],
+  });
+  checked.length = 0;
+  const first = await recs.getRecommendations();
+  assert.ok(checked.length > 0, "the new banned-tag list reused old verdicts");
+  assert.ok(!first.items.some((item) => item.galleryId === newlyBanned));
+  checked.length = 0;
+  const second = await recs.getRecommendations();
+  assert.deepEqual(checked, [], "fresh verdicts were not reused");
+  assert.ok(!second.items.some((item) => item.galleryId === newlyBanned));
 });
 
 const settle = async () => {
@@ -1610,6 +1795,10 @@ test("active downloads, unreviewed Following finds, and known library duplicates
     .values({ source: "nhentai", galleryId: "nh-owned-1" })
     .onConflictDoNothing()
     .run();
+  // Ownership writers keep the held owned keys current, as downloads do.
+  const { noteGalleryTagsRecorded } =
+    await import("../src/services/galleryDuplicates.js");
+  noteGalleryTagsRecorded("nhentai", "nh-owned-1", { owned: true });
   db.insert(schema.keyValueStore)
     .values({
       key: "duplicate-gallery:nhentai:nh-owned-1",

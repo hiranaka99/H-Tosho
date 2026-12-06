@@ -1348,6 +1348,13 @@ function ownedGalleryKeys(): Set<string> {
   );
   return ownedKeys;
 }
+/**
+ * Every owned gallery's key, from the held copy that recorded downloads keep
+ * current. Read-only: callers share it instead of re-reading the table.
+ */
+export function ownedGalleryKeySet(): ReadonlySet<string> {
+  return ownedGalleryKeys();
+}
 const TAG_ROW = {
   source: schema.galleryTags.source,
   galleryId: schema.galleryTags.galleryId,
@@ -1762,13 +1769,14 @@ export function createKnownLibraryDuplicateState(): KnownLibraryDuplicateState |
 }
 
 /**
- * Fast synchronous check against already-indexed local library archives and
- * cross-source download identities — never scans directories or contacts Kavita.
+ * Fast check against already-indexed local library archives and cross-source
+ * download identities — never scans directories or contacts Kavita, and checks
+ * archive paths with asynchronous filesystem calls.
  */
-export function findKnownLibraryDuplicateKeys(
+export async function findKnownLibraryDuplicateKeys(
   incoming: GalleryIdentity[],
   preloadedState?: KnownLibraryDuplicateState | null
-): Set<string> {
+): Promise<Set<string>> {
   if (!incoming.length) return new Set();
   const state =
     preloadedState !== undefined
@@ -1780,30 +1788,24 @@ export function findKnownLibraryDuplicateKeys(
     candidate.path
       ? true
       : owned.has(identityKey(candidate)) || tasks.has(identityKey(candidate));
-  const existsCache = new Map<string, boolean>();
-  const pathExists = (filePath: string): boolean => {
+  const existsCache = new Map<string, Promise<boolean>>();
+  const pathExists = (filePath: string): Promise<boolean> => {
     let hit = existsCache.get(filePath);
-    if (hit === undefined) {
-      hit = fs.existsSync(filePath);
+    if (!hit) {
+      hit = fs.promises.access(filePath).then(
+        () => true,
+        () => false
+      );
       existsCache.set(filePath, hit);
     }
     return hit;
   };
-  const duplicates = new Set<string>();
-  for (const item of incoming) {
+  const held = async (candidate: GalleryIdentity) =>
+    !candidate.path || (await pathExists(candidate.path));
+  const isDuplicate = async (item: GalleryIdentity): Promise<boolean> => {
     const key = identityKey(item);
-    let directMatched = false;
-    for (const candidate of index.bySourceKey.get(key) ?? []) {
-      if (
-        eligible(candidate) &&
-        (!candidate.path || pathExists(candidate.path))
-      ) {
-        duplicates.add(key);
-        directMatched = true;
-        break;
-      }
-    }
-    if (directMatched) continue;
+    for (const candidate of index.bySourceKey.get(key) ?? [])
+      if (eligible(candidate) && (await held(candidate))) return true;
     const titleCandidates = new Set<GalleryIdentity>();
     for (const title of indexTitleKeys(item))
       for (const candidate of index.byTitle.get(title) ?? [])
@@ -1820,12 +1822,14 @@ export function findKnownLibraryDuplicateKeys(
       if (
         duplicateReasons(item, candidate).length > 0 &&
         !betterEditionReasons(item, candidate).length &&
-        (!candidate.path || pathExists(candidate.path))
-      ) {
-        duplicates.add(key);
-        break;
-      }
+        (await held(candidate))
+      )
+        return true;
     }
-  }
-  return duplicates;
+    return false;
+  };
+  const verdicts = await Promise.all(incoming.map(isDuplicate));
+  return new Set(
+    incoming.filter((_, i) => verdicts[i]).map((item) => identityKey(item))
+  );
 }
