@@ -27,7 +27,10 @@ import {
 } from "./services/watchedSearches.js";
 import { downloadQueue } from "./downloader/engine.js";
 import { startRecommendationPreloading } from "./services/recommendations.js";
-import { prefetchMedia } from "./downloader/coverFetch.js";
+import {
+  prefetchMedia,
+  scheduleCoverCacheSweep,
+} from "./downloader/coverFetch.js";
 import { interruptMetadataHistory } from "./services/metadataHistory.js";
 import { interruptMetadataRestore } from "./services/metadataRestore.js";
 import { pruneBetterEditionSearch } from "./services/betterEditionSearch.js";
@@ -198,6 +201,8 @@ function main(): void {
   console.log(`[h-tosho] listening on http://${HOST}:${PORT} (api at /api)`);
   const stopRecommendationPreloading =
     startRecommendationPreloading(prefetchMedia);
+  // The cover cache's first disk sweep waits until the first grids are served.
+  const cancelCoverCacheSweep = scheduleCoverCacheSweep();
 
   const shutdown = (mode: "stop" | "restart" = "stop"): void => {
     if (shuttingDown) return;
@@ -216,6 +221,7 @@ function main(): void {
     clearTimeout(watchedTimer);
     clearInterval(matchableTimer);
     stopRecommendationPreloading();
+    cancelCoverCacheSweep();
     stopDatabaseMaintenance();
     let exited = false;
     const exit = (): void => {
