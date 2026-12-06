@@ -764,6 +764,8 @@ function localDate(d = new Date()): string {
 const HISTORY_KEY = "recommendations-history";
 const HISTORY_DAYS = 30;
 const MAX_HISTORY = 1200;
+/** Rows past `MAX_HISTORY` that feedback writes tolerate before pruning; rolls always prune. */
+const HISTORY_PRUNE_BUFFER = 50;
 
 interface HistoryEntry {
   key: string;
@@ -959,6 +961,14 @@ function pruneHistoryRows(): void {
   );
 }
 
+function historyPastBuffer(): boolean {
+  const row = getDb()
+    .select({ rows: sql<number>`count(*)` })
+    .from(schema.recommendationHistory)
+    .get();
+  return (row?.rows ?? 0) > MAX_HISTORY + HISTORY_PRUNE_BUFFER;
+}
+
 function pruneHistory(): HistoryEntry[] {
   pruneHistoryRows();
   return readHistory().slice(-MAX_HISTORY);
@@ -997,7 +1007,9 @@ function addHistory(date: string, items: RecommendationItem[]): void {
       })
       .run();
   }
-  pruneHistoryRows();
+  // Each roll prunes before it reads the history; between rolls the table
+  // may run a little past its cap instead of pruning on every promotion.
+  if (historyPastBuffer()) pruneHistoryRows();
   db.delete(schema.keyValueStore)
     .where(eq(schema.keyValueStore.key, seenKey(date)))
     .run();
@@ -1501,13 +1513,22 @@ async function withOwned(
   // Ownership keys stay complete: the UI badges arbitrary search results with
   // them, not just these picks. Other exclusions are looked up per pick.
   const eligibility = context ?? buildEligibilityContext(set.items);
-  const { date, generatedAt, mode, profile, repeatedCount, degradedReason } =
-    set;
   const eligible = await eligibleRecommendations(
     set.items,
     eligibility,
     options
   );
+  return respondWith(set, eligible, eligibility);
+}
+
+/** The response for `set`, showing `eligible`: its picks that passed eligibility under `eligibility`. */
+function respondWith(
+  set: RecommendationSet,
+  eligible: RecommendationItem[],
+  eligibility: EligibilityContext
+): RecommendationResponse {
+  const { date, generatedAt, mode, profile, repeatedCount, degradedReason } =
+    set;
   // These picks were already ranked. Filtering ownership must preserve their order.
   const items = eligible.slice(0, TOTAL_PICKS);
   return {
@@ -1524,9 +1545,11 @@ async function withOwned(
   };
 }
 
-function displayedRecommendations(): Promise<RecommendationResponse> {
+function displayedRecommendations(
+  displayed: CachedRecommendationSet | null = readDisplayedSet()
+): Promise<RecommendationResponse> {
   return withOwned(
-    readDisplayedSet() ?? {
+    displayed ?? {
       date: localDate(),
       generatedAt: new Date().toISOString(),
       mode: "popular",
@@ -1709,12 +1732,16 @@ export async function dismissAndReplace(
       .run();
     invalidateDismissedGalleries();
     profileRevision += 1;
-    if (!cached) return displayedRecommendations();
+    if (!cached) return displayedRecommendations(cached);
     return reconcileAndRespond(cached);
   });
 }
 
-/** Reconcile the displayed set and answer from the same exclusion snapshot. */
+/**
+ * Reconcile the displayed set and answer from the same exclusion snapshot.
+ * Every reconciled pick passed that one eligibility pass, so the response
+ * shows them without judging them again.
+ */
 async function reconcileAndRespond(
   cached: CachedRecommendationSet,
   restore?: RecommendationItem
@@ -1724,19 +1751,23 @@ async function reconcileAndRespond(
     ...cached.reserve,
     ...(restore ? [restore] : []),
   ]);
-  return withOwned(
-    await reconcileDisplayedSet(cached, restore, eligibility),
-    eligibility,
-    SERVED_ELIGIBILITY
-  );
+  const reconciled = await reconcileDisplayedSet(cached, restore, eligibility);
+  return respondWith(reconciled.set, reconciled.eligible, eligibility);
 }
 
-/** Revalidate visible cards and promote spares using one policy for every feedback action. */
+const sameKeys = (a: RecommendationItem[], b: RecommendationItem[]) =>
+  a.length === b.length && a.every((item, i) => keyOf(item) === keyOf(b[i]));
+
+/**
+ * Revalidate visible cards and promote spares using one policy for every
+ * feedback action. Returns the displayed set and its eligible picks; a set
+ * whose picks and spares are unchanged (a like, say) is left as stored.
+ */
 async function reconcileDisplayedSet(
   cached: CachedRecommendationSet,
-  restore?: RecommendationItem,
-  context?: EligibilityContext
-): Promise<CachedRecommendationSet> {
+  restore: RecommendationItem | undefined,
+  context: EligibilityContext
+): Promise<{ set: CachedRecommendationSet; eligible: RecommendationItem[] }> {
   const eligible = await eligibleRecommendations(
     [...cached.items, ...cached.reserve, ...(restore ? [restore] : [])],
     context,
@@ -1778,10 +1809,13 @@ async function reconcileDisplayedSet(
   );
   items.push(...promoted);
   const used = new Set(items.map(keyOf));
+  const spares = reserve.filter((item) => !used.has(keyOf(item)));
+  if (sameKeys(items, cached.items) && sameKeys(spares, cached.reserve))
+    return { set: cached, eligible: items };
   const updated: CachedRecommendationSet = {
     ...cached,
     items,
-    reserve: reserve.filter((item) => !used.has(keyOf(item))),
+    reserve: spares,
     profile: { ...termsFromPicks(items), language: cached.profile.language },
     degradedReason:
       items.length < TOTAL_PICKS
@@ -1791,7 +1825,7 @@ async function reconcileDisplayedSet(
           : null,
   };
   commitDisplayedSet(updated, promoted);
-  return updated;
+  return { set: updated, eligible: items };
 }
 
 /** Commit the displayed snapshot and its serve history as one local transaction. */
@@ -1840,7 +1874,7 @@ async function restoreHistoryItem(
   const cached = readDisplayedSet();
   const original = readHistoryItem(source, galleryId);
   if (cached && original) return reconcileAndRespond(cached, original);
-  return displayedRecommendations();
+  return displayedRecommendations(cached);
 }
 
 /**
@@ -1889,9 +1923,10 @@ export async function applyRecommendationFeedback(
   recommendations: RecommendationResponse;
 }> {
   return recommendationMutations.run(["displayed-set"], async () => {
+    const cached = readDisplayedSet();
     let item: DoujinSearchResult | undefined;
     if (action === "like" || action === "mute-artist" || action === "mute-tag")
-      item = servedItem(readDisplayedSet(), target.source, target.galleryId);
+      item = servedItem(cached, target.source, target.galleryId);
     else if (!hasFeedbackToRemove(action, target))
       throw new RecommendationTargetError(
         "There is no such preference to remove."
@@ -1899,10 +1934,9 @@ export async function applyRecommendationFeedback(
     const feedback = saveRecommendationFeedback(action, target, item);
     profileRevision++;
     candidatePool = null;
-    const cached = readDisplayedSet();
     const recommendations = cached
       ? await reconcileAndRespond(cached)
-      : await displayedRecommendations();
+      : await displayedRecommendations(cached);
     return { feedback, recommendations };
   });
 }
