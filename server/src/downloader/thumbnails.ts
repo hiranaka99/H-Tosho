@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
+import { topicRevision, trackTopic } from "../db/revisions.js";
 import { fetchCover, safeMediaType } from "./coverFetch.js";
 
 /**
@@ -12,6 +14,35 @@ import { fetchCover, safeMediaType } from "./coverFetch.js";
 /** Larger images are not kept: a thumbnail that big saves nothing over the first page. */
 export const MAX_THUMBNAIL_BYTES = 1024 * 1024;
 const THUMBNAIL_TIMEOUT_MS = 30_000;
+
+const THUMBNAILS = "module:download_thumbnails";
+trackTopic(
+  THUMBNAILS,
+  (["INSERT", "UPDATE", "DELETE"] as const).map((event) => ({
+    table: "download_thumbnails",
+    event,
+  }))
+);
+
+const THUMBNAIL_ETAG_CACHE_MAX = 4096;
+const thumbnailEtags = new Map<number, string>();
+let thumbnailEtagsRevision = 0;
+
+export const coverTag = (input: string | Buffer) =>
+  `"${createHash("sha1").update(input).digest("base64url")}"`;
+
+/** A warm validator needs neither the image bytes nor a new hash. */
+export function getDownloadThumbnailEtag(
+  downloadId: number
+): string | undefined {
+  const revision = topicRevision(THUMBNAILS);
+  if (revision !== thumbnailEtagsRevision) {
+    // This also observes cascaded deletes and database reopens.
+    thumbnailEtags.clear();
+    thumbnailEtagsRevision = revision;
+  }
+  return thumbnailEtags.get(downloadId);
+}
 
 /**
  * Whether a completed download without a stored thumbnail may still get one:
@@ -69,7 +100,7 @@ export async function saveDownloadThumbnail(
 /** The stored thumbnail of a download, if one was saved. */
 export function getDownloadThumbnail(
   downloadId: number
-): { contentType: string; data: Buffer } | null {
+): { contentType: string; data: Buffer; etag: string } | null {
   const row = getDb()
     .select({
       contentType: schema.downloadThumbnails.contentType,
@@ -78,5 +109,15 @@ export function getDownloadThumbnail(
     .from(schema.downloadThumbnails)
     .where(eq(schema.downloadThumbnails.downloadId, downloadId))
     .get();
-  return row ?? null;
+  if (!row) return null;
+  const cachedTag = getDownloadThumbnailEtag(downloadId);
+  if (cachedTag) return { ...row, etag: cachedTag };
+
+  const etag = coverTag(row.data);
+  thumbnailEtags.set(downloadId, etag);
+  if (thumbnailEtags.size > THUMBNAIL_ETAG_CACHE_MAX) {
+    const oldest = thumbnailEtags.keys().next();
+    if (!oldest.done) thumbnailEtags.delete(oldest.value);
+  }
+  return { ...row, etag };
 }

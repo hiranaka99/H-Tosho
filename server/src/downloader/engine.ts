@@ -1,5 +1,5 @@
 import { pathContains } from "../lib/paths.js";
-import { archiveMutations, archiveResource } from "../lib/mutations.js";
+import { archiveMutations, archiveResourceAsync } from "../lib/mutations.js";
 import { downloadPages } from "./transfer.js";
 import {
   DownloadPausedError,
@@ -135,6 +135,22 @@ async function replacePublishedFile(
     throw error;
   }
   if (backup) await fs.promises.rm(backup, { force: true }).catch(() => {});
+}
+
+/** Keep the scratch page available for retries until the folder is published. */
+async function stageFolderPage(source: string, staged: string): Promise<void> {
+  try {
+    await fs.promises.link(source, staged);
+  } catch (error) {
+    if (
+      !isOneOf(
+        ["EXDEV", "ENOTSUP", "EOPNOTSUPP", "EPERM", "ENOSYS"],
+        errnoCode(error)
+      )
+    )
+      throw error;
+    await fs.promises.copyFile(source, staged);
+  }
 }
 
 /** Live task subscriber; `serialized()` is the shared, memoized JSON of `task`. */
@@ -633,7 +649,7 @@ export class DownloadQueue {
 
   private setStatus(
     id: number,
-    status: DownloadStatus,
+    status: Exclude<DownloadStatus, "completed">,
     knownAttempt?: number,
     extraSet: Partial<typeof schema.downloadQueue.$inferInsert> = {}
   ): DownloadTask | null {
@@ -658,7 +674,7 @@ export class DownloadQueue {
         .where(eq(schema.downloadQueue.id, id))
         .returning()
         .get();
-    } else if (status === "completed" || status === "failed") {
+    } else if (status === "failed") {
       updatedRow = db
         .update(schema.downloadQueue)
         .set({
@@ -691,7 +707,8 @@ export class DownloadQueue {
         .get();
     }
     const task = updatedRow ? rowToTask(updatedRow) : null;
-    this.syncLive(id, status === "downloading", task);
+    // The worker publishes failures after releasing its active-run state.
+    if (status !== "failed") this.syncLive(id, status === "downloading", task);
     return task;
   }
 
@@ -848,7 +865,7 @@ export class DownloadQueue {
   }
 
   /** Resume a paused task (re-queues it for the next available slot), or retry a settled failed task. */
-  resume(id: number): boolean {
+  async resume(id: number): Promise<boolean> {
     const task = this.get(id);
     if (!task) return false;
     if (task.status === "paused") {
@@ -860,15 +877,18 @@ export class DownloadQueue {
     return false;
   }
 
-  /** Pause all queued and non-committing active downloads atomically (queued first so no slot refills mid-sweep). */
-  pauseAll(): number {
+  /**
+   * Pause all queued and non-committing active downloads atomically (queued
+   * first so no slot refills mid-sweep). Returns the ids it paused.
+   */
+  pauseAll(): number[] {
     const db = getDb();
     const queuedRows = db
       .select({ id: schema.downloadQueue.id })
       .from(schema.downloadQueue)
       .where(eq(schema.downloadQueue.status, "queued"))
       .all();
-    let pausedCount = 0;
+    const pausedIds: number[] = [];
     if (queuedRows.length > 0) {
       const ids = queuedRows.map((row) => row.id);
       // RETURNING yields exactly the rows this sweep paused — no per-row re-read.
@@ -896,7 +916,7 @@ export class DownloadQueue {
       }
       for (const row of paused) {
         this.broadcast(rowToTask(row));
-        pausedCount++;
+        pausedIds.push(row.id);
       }
     }
     const downloadingRows = db
@@ -905,20 +925,20 @@ export class DownloadQueue {
       .where(eq(schema.downloadQueue.status, "downloading"))
       .all();
     for (const { id } of downloadingRows) {
-      if (this.pause(id)) pausedCount++;
+      if (this.pause(id)) pausedIds.push(id);
     }
-    return pausedCount;
+    return pausedIds;
   }
 
-  /** Resume every paused download and pump once. */
-  resumeAll(): number {
+  /** Resume every paused download and pump once. Returns the ids it resumed. */
+  resumeAll(): number[] {
     const db = getDb();
     const pausedRows = db
       .select({ id: schema.downloadQueue.id })
       .from(schema.downloadQueue)
       .where(eq(schema.downloadQueue.status, "paused"))
       .all();
-    if (!pausedRows.length) return 0;
+    if (!pausedRows.length) return [];
     const ids = pausedRows.map((row) => row.id);
     const queued = runIdChunks(ids, (chunk) =>
       db
@@ -942,16 +962,22 @@ export class DownloadQueue {
     for (const id of ids) this.live.delete(id);
     for (const row of queued) this.broadcast(rowToTask(row));
     if (queued.length > 0) void this.pump();
-    return queued.length;
+    return queued.map((row) => row.id);
   }
 
-  /** Retry all permanently failed (non-cancelled, non-retry-wait) downloads and pump once. */
-  retryFailed(): number {
+  /**
+   * Retry all permanently failed (non-cancelled, non-retry-wait) downloads and
+   * pump once. Downloads still stopping, with a busy archive or changed while
+   * their paths resolved are skipped. Returns the ids it re-queued.
+   */
+  async retryFailed(): Promise<number[]> {
     const db = getDb();
-    const rows = db
+    const failures = db
       .select({
         id: schema.downloadQueue.id,
         outputPath: schema.downloadQueue.outputPath,
+        mergeJobId: schema.downloadQueue.mergeJobId,
+        revision: schema.downloadQueue.revision,
       })
       .from(schema.downloadQueue)
       .where(
@@ -963,18 +989,30 @@ export class DownloadQueue {
             ne(schema.downloadQueue.errorCode, "cancelled")
           )
         )
-      )
-      .all();
-    const eligible = rows.filter(
-      (row) =>
-        !this.activeRuns.has(row.id) &&
-        !(
-          row.outputPath &&
-          archiveMutations.isBusy(archiveResource(row.outputPath))
-        )
+      );
+    const rows = failures.all().filter((row) => !this.activeRuns.has(row.id));
+    if (!rows.length) return [];
+    const resources = await mapLimit(rows, 16, async ({ outputPath }) =>
+      outputPath ? archiveResourceAsync(outputPath) : null
     );
-    if (!eligible.length) return 0;
-    const ids = eligible.map((row) => row.id);
+    // Validate the entire batch after path resolution, so a lock acquired or
+    // a task changed while another path was resolving is visible here.
+    const current = new Map(failures.all().map((row) => [row.id, row]));
+    const ids = rows
+      .filter((row, index) => {
+        const fresh = current.get(row.id);
+        const resource = resources[index];
+        return (
+          fresh &&
+          fresh.revision === row.revision &&
+          fresh.outputPath === row.outputPath &&
+          fresh.mergeJobId === row.mergeJobId &&
+          !this.activeRuns.has(row.id) &&
+          !(resource && archiveMutations.isBusy(resource))
+        );
+      })
+      .map((row) => row.id);
+    if (!ids.length) return [];
     for (const id of ids) {
       const pending = this.retryTimers.get(id);
       if (pending) {
@@ -1005,7 +1043,7 @@ export class DownloadQueue {
     );
     for (const row of requeued) this.broadcast(rowToTask(row));
     void this.pump();
-    return ids.length;
+    return requeued.map((row) => row.id);
   }
 
   /** Move a queued task ahead of every other queued download. */
@@ -1110,8 +1148,12 @@ export class DownloadQueue {
         .returning()
         .get();
       const updatedTask = updated ? rowToTask(updated) : null;
-      this.syncLive(id, false, updatedTask);
-      if (!run) this.discoverCompletedDownload(id, undefined, updatedTask);
+      if (run) {
+        this.forgetTask(id);
+      } else {
+        this.syncLive(id, false, updatedTask);
+        this.discoverCompletedDownload(id, undefined, updatedTask);
+      }
       return true;
     }
     return false;
@@ -1164,7 +1206,6 @@ export class DownloadQueue {
       .returning()
       .get();
     const updatedTask = updated ? rowToTask(updated) : null;
-    this.syncLive(id, false, updatedTask);
     this.armRetry(id, delayMs);
     return updatedTask;
   }
@@ -1202,18 +1243,29 @@ export class DownloadQueue {
   }
 
   /** Re-queue a settled failed/completed task, resuming from partial page files. */
-  retry(id: number): boolean {
-    const task = this.get(id);
+  async retry(id: number, signal?: AbortSignal): Promise<boolean> {
+    const task = this.readRow(id);
     if (!task) return false;
     if (task.status !== "failed" && task.status !== "completed") return false;
     // A cancelled run can remain in-flight until its current request unwinds.
     // Starting another writer against the same scratch directory would race it.
-    if (
-      this.activeRuns.has(id) ||
-      (task.outputPath &&
-        archiveMutations.isBusy(archiveResource(task.outputPath)))
-    )
-      return false;
+    if (this.activeRuns.has(id) || signal?.aborted) return false;
+    if (task.outputPath) {
+      const resource = await archiveResourceAsync(task.outputPath);
+      // Another action, a retry timer, or a merge can change this row during I/O.
+      const current = this.readRow(id);
+      if (
+        !current ||
+        current.status !== task.status ||
+        current.revision !== task.revision ||
+        current.outputPath !== task.outputPath ||
+        current.mergeJobId !== task.mergeJobId ||
+        this.activeRuns.has(id) ||
+        signal?.aborted ||
+        archiveMutations.isBusy(resource)
+      )
+        return false;
+    }
     const pending = this.retryTimers.get(id);
     if (pending) {
       clearTimeout(pending);
@@ -1526,239 +1578,242 @@ export class DownloadQueue {
       if (ctx.paused) throw new DownloadPausedError();
       if (ctx.shuttingDown) throw new DownloadShutdownError();
     };
-    const perform = async () => {
-      try {
-        checkRunStop();
-        const settings = this.settingsProvider();
-        if (!settings.downloadDirectory) {
-          throw new Error(
-            "No download directory configured. Set an output folder in Settings first."
-          );
-        }
-        const provider = getDoujinProvider(row.source);
-        if (!provider) throw new Error(`Unknown source: ${row.source}`);
+    const perform = async (previous: string | null) => {
+      checkRunStop();
+      const settings = this.settingsProvider();
+      if (!settings.downloadDirectory) {
+        throw new Error(
+          "No download directory configured. Set an output folder in Settings first."
+        );
+      }
+      const provider = getDoujinProvider(row.source);
+      if (!provider) throw new Error(`Unknown source: ${row.source}`);
 
-        // Resolve the full gallery (metadata + image list).
+      // Resolve the full gallery (metadata + image list).
+      this.updateProgress(
+        row.id,
+        {
+          phase: "resolving",
+          progressCurrent: 0,
+          progressTotal: 0,
+          speed: 0,
+          currentFile: "Resolving gallery…",
+          bytesCurrent: 0,
+          bytesTotal: 0,
+        },
+        { persist: true }
+      );
+      // The frozen canonical URL (sourceUrl) wins over re-derivation from
+      // the current account/site settings: a site cutover must not rewrite
+      // queued work.
+      const idOrUrl = row.sourceUrl ?? row.galleryId;
+      const gallery = await retryTransient(
+        () =>
+          resolveDuplicateGallery(parseDoujinSource(row.source), idOrUrl, true),
+        4,
+        [2000, 10000, 30000],
+        ctx.controller.signal
+      );
+      discoverySeriesName = gallery.series ?? gallery.title;
+      checkRunStop();
+      recordGalleryIdentity(gallery);
+      const total = gallery.pages.length;
+      if (!total) throw new Error("Gallery has no downloadable pages.");
+      this.updateProgress(
+        row.id,
+        {
+          phase: "downloading",
+          progressCurrent: 0,
+          progressTotal: total,
+          speed: 0,
+          currentFile: null,
+          bytesCurrent: 0,
+          bytesTotal: 0,
+        },
+        { persist: true }
+      );
+
+      const base = path.resolve(settings.downloadDirectory);
+      const destination = await this.outputDestination(row, gallery, base);
+      const publish = async () => {
+        checkRunStop();
+        // Download all pages with bounded concurrency + rate limiting (streamed for live progress).
+        const images = await downloadPages(
+          gallery,
+          row.id,
+          settings,
+          ctx,
+          tmpDir,
+          (id, patch, options) => this.updateProgress(id, patch, options)
+        );
+        checkRunStop();
+
+        // Write to disk (cbz or folder) and record the output path.
         this.updateProgress(
           row.id,
-          {
-            phase: "resolving",
-            progressCurrent: 0,
-            progressTotal: 0,
-            speed: 0,
-            currentFile: "Resolving gallery…",
-            bytesCurrent: 0,
-            bytesTotal: 0,
-          },
+          { phase: "packing", currentFile: "Packing archive…" },
           { persist: true }
         );
-        // The frozen canonical URL (sourceUrl) wins over re-derivation from
-        // the current account/site settings: a site cutover must not rewrite
-        // queued work.
-        const idOrUrl = row.sourceUrl ?? row.galleryId;
-        const gallery = await retryTransient(
-          () =>
-            resolveDuplicateGallery(
-              parseDoujinSource(row.source),
-              idOrUrl,
-              true
-            ),
-          4,
-          [2000, 10000, 30000],
-          ctx.controller.signal
+        const outputPath = await this.writeOutput(
+          row,
+          gallery,
+          images,
+          base,
+          destination,
+          ctx
         );
-        discoverySeriesName = gallery.series ?? gallery.title;
-        checkRunStop();
-        recordGalleryIdentity(gallery);
-        const total = gallery.pages.length;
-        if (!total) throw new Error("Gallery has no downloadable pages.");
-        this.updateProgress(
-          row.id,
-          {
-            phase: "downloading",
-            progressCurrent: 0,
+
+        // The output is final: the scratch pages are no longer needed. On failure
+        // or pause the tmpDir is deliberately kept so a retry/resume continues from partial data.
+        // Cleanup completes before the 'completed' status is published so nothing
+        // observes a completed task whose scratch dir is still on disk.
+        await fs.promises.rm(tmpDir, { recursive: true, force: true });
+
+        if (row.outputFormat !== "folder")
+          await noteDownloadedArchive(outputPath, gallery);
+        else invalidateDuplicateLibrary();
+        const finalBytes = this.live.get(row.id)?.bytesCurrent ?? 0;
+        const completedRow = getDb()
+          .update(schema.downloadQueue)
+          .set({
+            outputPath,
+            status: "completed",
+            finishedAt: new Date().toISOString(),
+            progressCurrent: total,
             progressTotal: total,
+            bytesCurrent: finalBytes,
+            bytesTotal: finalBytes,
             speed: 0,
             currentFile: null,
-            bytesCurrent: 0,
-            bytesTotal: 0,
-          },
-          { persist: true }
-        );
-
-        const destination = this.outputDestination(row, gallery, settings);
-        const publish = async () => {
-          checkRunStop();
-          // Download all pages with bounded concurrency + rate limiting (streamed for live progress).
-          const images = await downloadPages(
-            gallery,
-            row.id,
-            settings,
-            ctx,
-            tmpDir,
-            (id, patch, options) => this.updateProgress(id, patch, options)
-          );
-          checkRunStop();
-
-          // Write to disk (cbz or folder) and record the output path.
-          this.updateProgress(
-            row.id,
-            { phase: "packing", currentFile: "Packing archive…" },
-            { persist: true }
-          );
-          const outputPath = await this.writeOutput(
-            row,
-            gallery,
-            images,
-            settings,
-            ctx
-          );
-
-          // The output is final: the scratch pages are no longer needed. On failure
-          // or pause the tmpDir is deliberately kept so a retry/resume continues from partial data.
-          // Cleanup completes before the 'completed' status is published so nothing
-          // observes a completed task whose scratch dir is still on disk.
-          await fs.promises.rm(tmpDir, { recursive: true, force: true });
-
-          if (row.outputFormat !== "folder")
-            await noteDownloadedArchive(outputPath, gallery);
-          else invalidateDuplicateLibrary();
-          const finalBytes = this.live.get(row.id)?.bytesCurrent ?? 0;
-          const completedRow = getDb()
-            .update(schema.downloadQueue)
-            .set({
-              outputPath,
-              status: "completed",
-              finishedAt: new Date().toISOString(),
-              progressCurrent: total,
-              progressTotal: total,
-              bytesCurrent: finalBytes,
-              bytesTotal: finalBytes,
-              speed: 0,
-              currentFile: null,
-              phase: null,
-              errorMessage: null,
-              errorCode: null,
-              retryAt: null,
-              revision: this.revisionExpr(row.id),
-            })
-            .where(eq(schema.downloadQueue.id, row.id))
-            .returning()
-            .get();
-          finalTask = completedRow ? rowToTask(completedRow) : null;
-          this.syncLive(row.id, false, finalTask);
-          // Only completed downloads are taste signals. Failed or cancelled work
-          // must not permanently bias the recommendation profile.
-          recordGalleryTags(parseDoujinSource(row.source), gallery);
-          // Fetched after completion and never awaited: a thumbnail must not
-          // delay or fail its download.
-          if (completedRow)
-            void saveDownloadThumbnail(row.id, gallery.coverUrl);
-        };
-        const old = row.outputPath ? archiveResource(row.outputPath) : null;
-        const next = archiveResource(destination);
-        // Existing folder reservations already conflict with overlapping folder operations.
+            phase: null,
+            errorMessage: null,
+            errorCode: null,
+            retryAt: null,
+            revision: this.revisionExpr(row.id),
+          })
+          .where(eq(schema.downloadQueue.id, row.id))
+          .returning()
+          .get();
+        finalTask = completedRow ? rowToTask(completedRow) : null;
+        // Only completed downloads are taste signals. Failed or cancelled work
+        // must not permanently bias the recommendation profile.
+        recordGalleryTags(parseDoujinSource(row.source), gallery);
+        // Fetched after completion and never awaited: a thumbnail must not
+        // delay or fail its download.
+        if (completedRow) void saveDownloadThumbnail(row.id, gallery.coverUrl);
+      };
+      // Legacy merges take the library and archive locks in the publication guard.
+      if (row.mergeFolder || (previous && row.outputPath === destination)) {
+        await publish();
+      } else {
+        const next = await archiveResourceAsync(destination);
+        // An overlapping reservation already covers this destination.
         if (
-          row.mergeFolder ||
-          (old && (pathContains(old, next) || pathContains(next, old)))
+          previous &&
+          (pathContains(previous, next) || pathContains(next, previous))
         )
           await publish();
         else await archiveMutations.run([next], publish, ctx.controller.signal);
-      } catch (e) {
-        ctx.stopped = true;
-        wakePaused(ctx);
-        if (ctx.paused || e instanceof DownloadPausedError) {
-          // Pause already set DB status to 'paused' (or a rapid resume flipped it to 'queued').
-          // Persist any final progress counts while preserving partial files for resume.
-          const progress = this.snapshotProgress(row.id);
-          if (progress) {
-            const pausedRow = getDb()
-              .update(schema.downloadQueue)
-              .set({
-                ...progress,
-                speed: 0,
-                currentFile: null,
-                phase: null,
-                revision: this.revisionExpr(row.id),
-              })
-              .where(eq(schema.downloadQueue.id, row.id))
-              .returning()
-              .get();
-            finalTask = pausedRow ? rowToTask(pausedRow) : null;
-          }
-        } else if (ctx.shuttingDown || e instanceof DownloadShutdownError) {
-          // Server shutdown: return to 'queued' so the next startup resumes from saved pages.
-          const progress = this.snapshotProgress(row.id);
-          const shutdownRow = getDb()
+      }
+    };
+    try {
+      while (row.outputPath && !row.mergeFolder) {
+        const previous = await archiveResourceAsync(row.outputPath);
+        const ran = await archiveMutations.run(
+          [previous],
+          async () => {
+            // A Protected Merge may move the previous output while we wait
+            // for its identity or reservation. Reacquire for the moved path.
+            const current = this.readRow(row.id);
+            const outputPath = current?.outputPath ?? null;
+            if (outputPath !== row.outputPath) {
+              row.outputPath = outputPath;
+              row.mergeJobId = current?.mergeJobId ?? null;
+              return false;
+            }
+            await perform(previous);
+            return true;
+          },
+          ctx.controller.signal
+        );
+        if (ran) return;
+      }
+      await perform(null);
+    } catch (e) {
+      ctx.stopped = true;
+      wakePaused(ctx);
+      if (ctx.paused || e instanceof DownloadPausedError) {
+        // Pause already set DB status to 'paused' (or a rapid resume flipped it to 'queued').
+        // Persist any final progress counts while preserving partial files for resume.
+        const progress = this.snapshotProgress(row.id);
+        if (progress) {
+          const pausedRow = getDb()
             .update(schema.downloadQueue)
             .set({
-              status: "queued",
-              speed: null,
+              ...progress,
+              speed: 0,
               currentFile: null,
               phase: null,
-              startedAt: null,
-              ...progress,
               revision: this.revisionExpr(row.id),
             })
             .where(eq(schema.downloadQueue.id, row.id))
             .returning()
             .get();
-          finalTask = shutdownRow ? rowToTask(shutdownRow) : null;
-        } else if (!ctx.cancelled) {
-          const message = e instanceof Error ? e.message : String(e);
-          const errorCode = classifyDownloadError(e, false);
-          const progress = this.snapshotProgress(row.id);
-          if (isTransientError(e)) {
-            finalTask = this.scheduleAutoRetry(
-              row.id,
-              message,
-              errorRetryAfterMs(e),
-              {
-                errorCode,
-                ...progress,
-              }
-            );
-          } else {
-            finalTask = this.setStatus(row.id, "failed", undefined, {
-              errorMessage: message,
-              errorCode,
-              retryAt: null,
-              ...progress,
-            });
-          }
+          finalTask = pausedRow ? rowToTask(pausedRow) : null;
         }
-      } finally {
-        // NOTE: the tmpDir intentionally survives a failed/paused run (resume-from-partial);
-        // it is removed here only implicitly by success above or by an explicit remove().
-        // Drop the in-memory snapshot so subsequent reads reflect the authoritative DB state.
-        this.forgetTask(row.id);
-        // Defensive: no worker may stay parked on the pause gate after the run ends.
-        wakePaused(ctx);
-        this.activeRuns.delete(row.id);
-        if (!ctx.paused && !ctx.shuttingDown)
-          this.discoverCompletedDownload(
+      } else if (ctx.shuttingDown || e instanceof DownloadShutdownError) {
+        // Server shutdown: return to 'queued' so the next startup resumes from saved pages.
+        const progress = this.snapshotProgress(row.id);
+        const shutdownRow = getDb()
+          .update(schema.downloadQueue)
+          .set({
+            status: "queued",
+            speed: null,
+            currentFile: null,
+            phase: null,
+            startedAt: null,
+            ...progress,
+            revision: this.revisionExpr(row.id),
+          })
+          .where(eq(schema.downloadQueue.id, row.id))
+          .returning()
+          .get();
+        finalTask = shutdownRow ? rowToTask(shutdownRow) : null;
+      } else if (!ctx.cancelled) {
+        const message = e instanceof Error ? e.message : String(e);
+        const errorCode = classifyDownloadError(e, false);
+        const progress = this.snapshotProgress(row.id);
+        if (isTransientError(e)) {
+          finalTask = this.scheduleAutoRetry(
             row.id,
-            discoverySeriesName,
-            finalTask
+            message,
+            errorRetryAfterMs(e),
+            {
+              errorCode,
+              ...progress,
+            }
           );
-        const final =
-          finalTask !== undefined ? finalTask : this.readRow(row.id);
-        if (final) this.broadcast(final);
+        } else {
+          finalTask = this.setStatus(row.id, "failed", undefined, {
+            errorMessage: message,
+            errorCode,
+            retryAt: null,
+            ...progress,
+          });
+        }
       }
-    };
-    const previous = row.outputPath ? archiveResource(row.outputPath) : null;
-    try {
-      if (previous && !row.mergeFolder)
-        await archiveMutations.run([previous], perform, ctx.controller.signal);
-      else await perform();
-    } catch (error) {
-      // Cancellation/pause/shutdown can reject a reservation before perform() enters its cleanup block.
+    } finally {
+      // NOTE: the tmpDir intentionally survives a failed/paused run (resume-from-partial);
+      // it is removed here only implicitly by success above or by an explicit remove().
+      // Drop the in-memory snapshot so subsequent reads reflect the authoritative DB state.
       this.forgetTask(row.id);
+      // Defensive: no worker may stay parked on the pause gate after the run ends.
       wakePaused(ctx);
       this.activeRuns.delete(row.id);
-      const final = this.readRow(row.id);
+      if (!ctx.paused && !ctx.shuttingDown)
+        this.discoverCompletedDownload(row.id, discoverySeriesName, finalTask);
+      const final = finalTask !== undefined ? finalTask : this.readRow(row.id);
       if (final) this.broadcast(final);
-      if (!ctx.cancelled && !ctx.paused && !ctx.shuttingDown) throw error;
     }
   }
 
@@ -1770,17 +1825,21 @@ export class DownloadQueue {
    *   <downloadLocation>/<Merged Series>/ch01 <Chapter>.cbz  (merged cbz)
    *   <downloadLocation>/<Doujin Name>/001.jpg, …           (folder)
    */
-  private outputDestination(
+  private async outputDestination(
     row: DownloadRow,
     gallery: DoujinGallery,
-    settings: DownloaderSettings
-  ): string {
+    base: string
+  ): Promise<string> {
     if (row.mergeFolder && row.outputFormat === "folder")
       throw new Error("Merged downloads require CBZ output");
-    const base = path.resolve(settings.downloadDirectory);
     const dir = row.mergeFolder
-      ? mergeFolderPath(base, row.mergeFolder)
-      : galleryFolderPath(base, gallery.title, row.source, gallery.galleryId);
+      ? await mergeFolderPath(base, row.mergeFolder)
+      : await galleryFolderPath(
+          base,
+          gallery.title,
+          row.source,
+          gallery.galleryId
+        );
     if (row.outputFormat === "folder") return dir;
     return galleryArchivePath(
       dir,
@@ -1795,14 +1854,10 @@ export class DownloadQueue {
     row: DownloadRow,
     gallery: DoujinGallery,
     images: { name: string; path: string }[],
-    settings: DownloaderSettings,
+    base: string,
+    destination: string,
     ctx: RunContext
   ): Promise<string> {
-    if (row.mergeFolder && row.outputFormat === "folder") {
-      throw new Error("Merged downloads require CBZ output");
-    }
-    const base = path.resolve(settings.downloadDirectory);
-    const destination = this.outputDestination(row, gallery, settings);
     const dir =
       row.outputFormat === "folder" ? destination : path.dirname(destination);
     if (ctx.cancelled) throw new Error("Cancelled by user");
@@ -1829,30 +1884,37 @@ export class DownloadQueue {
           if (ctx.paused) throw new DownloadPausedError();
           if (ctx.shuttingDown) throw new DownloadShutdownError();
           ctx.committing = true;
-          await fs.promises.mkdir(dir, { recursive: true });
           return commit();
         },
         ctx.controller.signal
       );
     try {
       if (row.outputFormat === "folder") {
+        // The published folder needs ordinary directory permissions even
+        // though mkdtemp restricts access to the staging directory itself.
+        const stagedFolder = path.join(stagingDir, "folder");
+        await fs.promises.mkdir(stagedFolder);
         await mapLimit(images, 4, (img) => {
           if (ctx.cancelled) throw new Error("Cancelled by user");
           if (ctx.paused) throw new DownloadPausedError();
           if (ctx.shuttingDown) throw new DownloadShutdownError();
-          return fs.promises.copyFile(
-            img.path,
-            path.join(stagingDir, img.name)
-          );
+          return stageFolderPage(img.path, path.join(stagedFolder, img.name));
         });
         await fs.promises.writeFile(
-          path.join(stagingDir, "ComicInfo.xml"),
+          path.join(stagedFolder, "ComicInfo.xml"),
           comicInfo
         );
         if (ctx.cancelled) throw new Error("Cancelled by user");
         if (ctx.paused) throw new DownloadPausedError();
         if (ctx.shuttingDown) throw new DownloadShutdownError();
         return await publish(async () => {
+          try {
+            await fs.promises.lstat(dir);
+          } catch (error) {
+            if (errnoCode(error) !== "ENOENT") throw error;
+            await fs.promises.rename(stagedFolder, dir);
+            return dir;
+          }
           // Preserve unrelated files in an existing gallery folder. Each name is
           // distinct, so replacements are independent; a little parallelism
           // keeps large galleries from paying hundreds of serial rename trips.
@@ -1861,7 +1923,7 @@ export class DownloadQueue {
             4,
             (name) =>
               replacePublishedFile(
-                path.join(stagingDir, name),
+                path.join(stagedFolder, name),
                 path.join(dir, name)
               )
           );
@@ -1881,6 +1943,7 @@ export class DownloadQueue {
       if (ctx.paused) throw new DownloadPausedError();
       if (ctx.shuttingDown) throw new DownloadShutdownError();
       return await publish(async () => {
+        await fs.promises.mkdir(dir, { recursive: true });
         await replacePublishedFile(stagedFile, file);
         return file;
       });

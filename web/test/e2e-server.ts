@@ -325,15 +325,22 @@ doujinProviders.ehentai = {
   async searchChunk() {
     throw new Error("Live provider queries are disabled in browser tests");
   },
-  // A download resolves the Better Edition Search fixture's find by its link.
+  // Duplicate review resolves the Better Edition Search fixture's find by its
+  // link from metadata alone; a download resolves its pages.
+  async getGalleryMetadata(idOrUrl) {
+    return betterEditionEhentaiByLink(idOrUrl);
+  },
   async getGallery(idOrUrl) {
-    const better = (["desktop", "mobile"] as const)
-      .map(betterEditionEhentaiGallery)
-      .find((gallery) => gallery.url === idOrUrl);
-    if (better) return { ...better, pages: [] };
-    throw new Error("Live gallery requests are disabled in browser tests");
+    return { ...betterEditionEhentaiByLink(idOrUrl), pages: [] };
   },
 };
+function betterEditionEhentaiByLink(idOrUrl: string) {
+  const better = (["desktop", "mobile"] as const)
+    .map(betterEditionEhentaiGallery)
+    .find((gallery) => gallery.url === idOrUrl);
+  if (better) return better;
+  throw new Error("Live gallery requests are disabled in browser tests");
+}
 const webDist = fileURLToPath(new URL("../dist/", import.meta.url));
 if (!fs.existsSync(path.join(webDist, "index.html")))
   throw new Error("Run npm run build before the browser tests.");

@@ -106,8 +106,8 @@ export const queryKeys = {
   /** Completed galleries, for Downloaded badges. */
   downloadsCompleted: () => ["downloads-completed"] as const,
   downloadsHistory: () => ["downloads-history"] as const,
-  /** Kavita import state for the given completed downloads. */
-  downloadsLibrary: (ids?: string) => scoped("downloads-library", ids),
+  /** Kavita import state for one completed download. */
+  downloadsLibrary: (id?: number) => scoped("downloads-library", id),
   /** Every watch listing; invalidate this to refresh both of them. */
   watchedSearches: () => ["watched-searches"] as const,
   /** Watches without their latest finds: for screens that never show those finds. */

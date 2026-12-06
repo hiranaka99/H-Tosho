@@ -14,10 +14,8 @@ import {
   normalizeTag,
 } from "./recommendationFeedback.js";
 import {
-  createKnownLibraryDuplicateState,
   findKnownLibraryDuplicateKeys,
   ownedGalleryKeys,
-  type KnownLibraryDuplicateState,
 } from "./galleryDuplicates.js";
 
 type GalleryKey = { source: string; galleryId: string };
@@ -40,8 +38,6 @@ export interface EligibilityContext {
   settings: DownloaderSettings;
   mutedArtists: Set<string>;
   mutedTags: Set<string>;
-  /** Lazy snapshot of known library duplicate indexes, reused across passes in one roll. */
-  duplicateState?: KnownLibraryDuplicateState | null;
 }
 
 const keyOf = (row: GalleryKey) => `${row.source}:${row.galleryId}`;
@@ -347,14 +343,8 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
   });
   // The duplicate index is the costliest check, so it only sees items that survived the cheap ones.
   let libraryDuplicates = new Set<string>();
-  if (passesLocalPolicy.length > 0) {
-    if (ctx.duplicateState === undefined)
-      ctx.duplicateState = createKnownLibraryDuplicateState();
-    libraryDuplicates = await findKnownLibraryDuplicateKeys(
-      passesLocalPolicy,
-      ctx.duplicateState
-    );
-  }
+  if (passesLocalPolicy.length > 0)
+    libraryDuplicates = await findKnownLibraryDuplicateKeys(passesLocalPolicy);
   const allowed = libraryDuplicates.size
     ? passesLocalPolicy.filter(
         (item) =>

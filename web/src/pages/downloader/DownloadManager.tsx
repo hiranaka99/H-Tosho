@@ -1,10 +1,6 @@
 import * as React from "react";
 import { Link, useSearchParams } from "react-router";
-import {
-  useInfiniteQuery,
-  useQuery,
-  keepPreviousData,
-} from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
   Download as DownloadIcon,
   Pause,
@@ -42,9 +38,13 @@ import {
   type DownloadTask,
   type DownloadLibraryState,
 } from "../../lib/api";
-import { useDownloads } from "../../lib/DownloadsContext";
+import {
+  useDownloadActions,
+  useDownloadControlPending,
+  useDownloadsQuery,
+  useDownloadsSelector,
+} from "../../lib/DownloadsContext";
 import { useNowUntil } from "../../lib/useNow";
-import { useStableValue } from "../../lib/useStableValue";
 import { retryWaitReason } from "../../lib/downloadErrors";
 import { toast } from "../../lib/toast";
 import { cn, timeAgo, toIsoUtc } from "../../lib/utils";
@@ -65,6 +65,7 @@ import { DownloadPhaseBadge, SourceBadge } from "./GalleryCard";
 import { SOURCE_LABELS } from "./state";
 import { useDownloaderTransitions } from "./motion";
 import { QUERY_STALE_TIME, queryKeys } from "../../lib/queryKeys";
+import { useDownloadLibrary } from "./useDownloadLibrary";
 
 const ComicInfoModal = React.lazy(() =>
   import("../../components/ComicInfoModal").then((module) => ({
@@ -80,6 +81,7 @@ const touch = "max-lg:min-h-11 pointer-coarse:min-h-11";
 type Filter = "all" | "active" | "failed" | "completed";
 type RowAction = "pause" | "resume" | "cancel" | "retry" | "prioritize";
 type Confirmable = "cancel" | "remove";
+type Confirmation = { id: number; action: Confirmable };
 
 const titleOf = (task: DownloadTask) =>
   task.title ?? `Gallery ${task.galleryId}`;
@@ -113,14 +115,51 @@ function sortByFinished(tasks: DownloadTask[]): DownloadTask[] {
     .map(({ task }) => task);
 }
 
-/** Keep the previous array when its members are the same objects, so SSE ticks
- * on active rows don't rebuild memos that only depend on finished ones. */
-function sameMembers<T>(a: readonly T[], b: readonly T[]): boolean {
-  return a.length === b.length && a.every((item, index) => item === b[index]);
+const selectUnsettled = (tasks: DownloadTask[]) =>
+  sortUnsettled(tasks.filter(whosePhase((phase) => !isSettled(phase))));
+
+// React Query retains the selected arrays and counts through progress ticks.
+// The Manager can render its filters and history without observing live rows.
+function selectManagerTasks(tasks: DownloadTask[]) {
+  const failed: DownloadTask[] = [];
+  const cancelled: DownloadTask[] = [];
+  const liveCompleted: DownloadTask[] = [];
+  let unsettledCount = 0;
+  let retryingCount = 0;
+  for (const task of tasks) {
+    switch (task.state.type) {
+      case "failed":
+        failed.push(task);
+        break;
+      case "cancelled":
+        cancelled.push(task);
+        break;
+      case "completed":
+        liveCompleted.push(task);
+        break;
+      case "resolving":
+      case "queued":
+      case "downloading":
+      case "packing":
+      case "paused":
+      case "retry-wait":
+        unsettledCount++;
+        if (isRetryWait(task)) retryingCount++;
+    }
+  }
+  return {
+    failed,
+    cancelled,
+    liveCompleted,
+    unsettledCount,
+    retryingCount,
+    count: tasks.length,
+    motionKey: tasks.map((task) => `${task.id}:${task.state.type}`).join(","),
+  };
 }
-function useStableList<T>(next: T[]): T[] {
-  return useStableValue(next, sameMembers);
-}
+
+const EMPTY_MANAGER_TASKS = selectManagerTasks([]);
+const EMPTY_UNSETTLED: DownloadTask[] = [];
 
 function fileName(outputPath: string): string {
   return outputPath.split(/[\\/]/).filter(Boolean).pop() ?? outputPath;
@@ -289,6 +328,8 @@ const DownloadRow = React.memo(function DownloadRow({
   onEditComicInfo,
 }: RowProps) {
   const title = titleOf(task);
+  // A control in flight: the row takes no other until the server answers.
+  const busy = useDownloadControlPending(task.id);
   const source = SOURCE_LABELS[task.source] ?? task.source;
   const phase = task.state.type;
   const actions = downloadActions(phase);
@@ -321,6 +362,7 @@ const DownloadRow = React.memo(function DownloadRow({
       variant="ghost"
       aria-label={`${label}: ${title}`}
       title={label}
+      disabled={busy}
       onClick={action}
     >
       {glyph}
@@ -330,6 +372,7 @@ const DownloadRow = React.memo(function DownloadRow({
   return (
     <li
       data-download-id={completed || cancelled ? undefined : task.id}
+      aria-busy={busy || undefined}
       className={cn(
         "flex min-w-0 gap-3 p-3 sm:p-4",
         cancelled && "bg-surface-2/40",
@@ -392,6 +435,7 @@ const DownloadRow = React.memo(function DownloadRow({
                 size="sm"
                 variant="outline"
                 className={touch}
+                disabled={busy}
                 onClick={() => onAction(task.id, "retry")}
               >
                 <RotateCcw className="h-4 w-4" /> Retry now
@@ -402,6 +446,7 @@ const DownloadRow = React.memo(function DownloadRow({
                 size="sm"
                 className={touch}
                 aria-label={`Retry ${title}`}
+                disabled={busy}
                 onClick={() => onAction(task.id, "retry")}
               >
                 <RotateCcw className="h-4 w-4" /> Retry
@@ -666,11 +711,253 @@ function Section({
   );
 }
 
-function RowList({ children }: { children: React.ReactNode }) {
+function RowList({
+  children,
+  listRef,
+  windowed = false,
+  onFocus,
+  onBlur,
+}: {
+  children: React.ReactNode;
+  listRef?: React.Ref<HTMLUListElement>;
+  windowed?: boolean;
+  onFocus?: React.FocusEventHandler<HTMLUListElement>;
+  onBlur?: React.FocusEventHandler<HTMLUListElement>;
+}) {
   return (
-    <ul className="min-w-0 divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
+    <ul
+      ref={listRef}
+      data-windowed={windowed ? "" : undefined}
+      onFocus={onFocus}
+      onBlur={onBlur}
+      className="min-w-0 divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface"
+    >
       {children}
     </ul>
+  );
+}
+
+/** Settled lists longer than this render only the rows near the viewport. */
+const WINDOW_AFTER = 100;
+const WINDOW_OVERSCAN = 8;
+const ROW_ESTIMATE = 96;
+
+function scrollParent(element: HTMLElement): HTMLElement | null {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      node.scrollHeight > node.clientHeight
+    )
+      return node;
+  }
+  return null;
+}
+
+/** The mounted rows of a windowed list, in order, without its gaps. */
+function rowElements(list: Element): HTMLElement[] {
+  return [...list.children].filter(
+    (child): child is HTMLElement =>
+      child instanceof HTMLElement && !("windowGap" in child.dataset)
+  );
+}
+
+/** Spacer standing in for rows outside the window, so the scroll height stays true. */
+function WindowGap({ height }: { height: number }) {
+  if (height <= 0) return null;
+  return (
+    <li
+      role="presentation"
+      aria-hidden="true"
+      data-window-gap=""
+      // A gap resizes as rows are measured, so it must never anchor scrolling.
+      style={{ height, overflowAnchor: "none" }}
+    />
+  );
+}
+
+/**
+ * A settled list that mounts only the rows near the viewport once it grows past
+ * WINDOW_AFTER rows. The focused row and the row being confirmed stay mounted
+ * so keyboard focus and inline confirmations survive scrolling.
+ */
+function HistoryRows({
+  tasks,
+  pinnedId,
+  renderRow,
+}: {
+  tasks: DownloadTask[];
+  pinnedId: number | null;
+  renderRow: (task: DownloadTask) => React.ReactNode;
+}) {
+  const windowed = tasks.length > WINDOW_AFTER;
+  const listRef = React.useRef<HTMLUListElement>(null);
+  const [heights, setHeights] = React.useState<ReadonlyMap<number, number>>(
+    () => new Map()
+  );
+  const [range, setRange] = React.useState({ start: 0, end: 40 });
+  const [focusedId, setFocusedId] = React.useState<number | null>(null);
+  // Whether the list's end was in view at the last update, and the scroll
+  // position and rows then: estimated rows that turn out taller must not push
+  // it away, while newly loaded rows may.
+  const endInView = React.useRef<{
+    atEnd: boolean;
+    scrollTop: number;
+    tasks: DownloadTask[] | null;
+  }>({ atEnd: false, scrollTop: -1, tasks: null });
+
+  // Offsets use measured heights, falling back to the measured average.
+  const offsets = React.useMemo(() => {
+    let known = 0;
+    for (const height of heights.values()) known += height;
+    const estimate = heights.size ? known / heights.size : ROW_ESTIMATE;
+    const result = [0];
+    let total = 0;
+    for (const task of tasks) {
+      total += heights.get(task.id) ?? estimate;
+      result.push(total);
+    }
+    return result;
+  }, [tasks, heights]);
+
+  React.useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!windowed || !list) return undefined;
+    const scroller = scrollParent(list);
+    const update = () => {
+      const viewTop = scroller ? scroller.getBoundingClientRect().top : 0;
+      const viewHeight = scroller ? scroller.clientHeight : window.innerHeight;
+      const scrollTop = () => (scroller ? scroller.scrollTop : window.scrollY);
+      const overshoot = () =>
+        list.getBoundingClientRect().bottom - (viewTop + viewHeight);
+      const last = endInView.current;
+      if (
+        last.atEnd &&
+        last.tasks === tasks &&
+        last.scrollTop === scrollTop() &&
+        overshoot() > 1
+      ) {
+        // Only layout moved since the end was in view, not the reader: keep it there.
+        if (scroller) scroller.scrollTop += overshoot();
+        else window.scrollBy(0, overshoot());
+      }
+      endInView.current = {
+        atEnd: overshoot() <= 1,
+        scrollTop: scrollTop(),
+        tasks,
+      };
+      const top = viewTop - list.getBoundingClientRect().top;
+      const bottom = top + viewHeight;
+      let start = 0;
+      while (start < tasks.length && (offsets[start + 1] ?? 0) <= top) start++;
+      let end = start;
+      while (end < tasks.length && (offsets[end] ?? 0) < bottom) end++;
+      const next = {
+        start: Math.max(0, start - WINDOW_OVERSCAN),
+        end: Math.min(tasks.length, end + WINDOW_OVERSCAN),
+      };
+      setRange((current) =>
+        current.start === next.start && current.end === next.end
+          ? current
+          : next
+      );
+    };
+    update();
+    const target: HTMLElement | Window = scroller ?? window;
+    let frame = 0;
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(update);
+    };
+    target.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      target.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [windowed, tasks, offsets]);
+
+  const indexOf = React.useMemo(
+    () => new Map(tasks.map((task, index) => [task.id, index])),
+    [tasks]
+  );
+  const start = Math.min(range.start, tasks.length);
+  const end = Math.min(range.end, tasks.length);
+  const shown = windowed
+    ? [
+        ...new Set([
+          ...[pinnedId, focusedId].flatMap((id) => {
+            const index = id === null ? undefined : indexOf.get(id);
+            return index === undefined ? [] : [index];
+          }),
+          ...Array.from({ length: end - start }, (_, i) => start + i),
+        ]),
+      ].toSorted((a, b) => a - b)
+    : [];
+  const shownTasks = shown.flatMap((index) => tasks[index] ?? []);
+
+  // Record row heights after each window change so offsets converge on reality.
+  React.useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!windowed || !list) return undefined;
+    const rows = rowElements(list);
+    const measure = () =>
+      setHeights((current) => {
+        let next: Map<number, number> | null = null;
+        rows.forEach((row, position) => {
+          const task = shownTasks[position];
+          const height = row.getBoundingClientRect().height;
+          if (!task || !height || current.get(task.id) === height) return;
+          next ??= new Map(current);
+          next.set(task.id, height);
+        });
+        return next ?? current;
+      });
+    measure();
+    const observer = new ResizeObserver(measure);
+    rows.forEach((row) => observer.observe(row));
+    return () => observer.disconnect();
+  });
+
+  const onFocus = (event: React.FocusEvent<HTMLUListElement>) => {
+    let row: HTMLElement | null =
+      event.target instanceof HTMLElement ? event.target : null;
+    while (row && row.parentElement !== event.currentTarget)
+      row = row.parentElement;
+    const task = row
+      ? shownTasks[rowElements(event.currentTarget).indexOf(row)]
+      : undefined;
+    if (task) setFocusedId(task.id);
+  };
+  const onBlur = (event: React.FocusEvent<HTMLUListElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(null);
+  };
+
+  if (!windowed) return <RowList>{tasks.map(renderRow)}</RowList>;
+
+  const children: React.ReactNode[] = [];
+  let cursor = 0;
+  shown.forEach((index, position) => {
+    children.push(
+      <WindowGap
+        key={`gap-${cursor}`}
+        height={(offsets[index] ?? 0) - (offsets[cursor] ?? 0)}
+      />,
+      renderRow(shownTasks[position])
+    );
+    cursor = index + 1;
+  });
+  children.push(
+    <WindowGap
+      key={`gap-${cursor}`}
+      height={(offsets[tasks.length] ?? 0) - (offsets[cursor] ?? 0)}
+    />
+  );
+  return (
+    <RowList listRef={listRef} windowed onFocus={onFocus} onBlur={onBlur}>
+      {children}
+    </RowList>
   );
 }
 
@@ -683,24 +970,109 @@ function ordinal(n: number): string {
   return `${n}${suffix}`;
 }
 
+type RowControls = Pick<
+  RowProps,
+  "onAction" | "onRequest" | "onKeep" | "onConfirm" | "onEditComicInfo"
+>;
+
+const ActiveSection = React.memo(function ActiveSection({
+  confirm,
+  controls,
+}: {
+  confirm: Confirmation | null;
+  controls: RowControls;
+}) {
+  const unsettled = useDownloadsSelector(selectUnsettled) ?? EMPTY_UNSETTLED;
+  const { pauseAll, resumeAll } = useDownloadActions();
+  const downloadingTasks = unsettled.filter(working);
+  const queued = unsettled.filter(isQueued);
+  const paused = unsettled.filter(isPaused);
+  const retrying = unsettled.filter(isRetryWait);
+  const totalSpeed = downloadingTasks.reduce(
+    (sum, task) => sum + (task.speed && task.speed > 0 ? task.speed : 0),
+    0
+  );
+  const activeSummary = [
+    downloadingTasks.length &&
+      `${downloadingTasks.length} downloading${totalSpeed > 0 ? ` (${formatSpeed(totalSpeed)})` : ""}`,
+    retrying.length &&
+      `${retrying.length} ${retrying.length === 1 ? "retry" : "retries"} scheduled`,
+    queued.length && `${queued.length} queued`,
+    paused.length && `${paused.length} paused`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const queueLabels = new Map(
+    queued.map((task, index) => [
+      task.id,
+      index === 0 ? "Next up" : `${ordinal(index + 1)} in queue`,
+    ])
+  );
+  return (
+    <Section
+      id="downloads-active"
+      title="Active"
+      count={unsettled.length}
+      description={activeSummary}
+      actions={
+        downloadingTasks.length > 0 || queued.length > 0 ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className={touch}
+            onClick={pauseAll}
+          >
+            <Pause className="h-4 w-4" /> Pause all
+          </Button>
+        ) : (
+          paused.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              className={touch}
+              onClick={resumeAll}
+            >
+              <Play className="h-4 w-4" /> Resume all
+            </Button>
+          )
+        )
+      }
+    >
+      <RowList>
+        {unsettled.map((task) => (
+          <DownloadRow
+            key={task.id}
+            task={task}
+            queueLabel={queueLabels.get(task.id)}
+            canPrioritize={isQueued(task) && task.id !== queued[0]?.id}
+            confirming={confirm?.id === task.id ? confirm.action : null}
+            {...controls}
+          />
+        ))}
+      </RowList>
+    </Section>
+  );
+});
+
 export function ManagerTab() {
   const {
-    tasks,
-    loading: downloadsLoading,
+    data: selectedTasks = EMPTY_MANAGER_TASKS,
+    isPending: downloadsLoading,
     error: downloadsError,
     refetch: refetchDownloads,
+  } = useDownloadsQuery(selectManagerTasks);
+  const {
     pause,
     resume,
     cancel,
     retry,
     prioritize,
-    pauseAll,
-    resumeAll,
     retryFailed,
     removeTask,
     clearCompleted,
     clearCancelled,
-  } = useDownloads();
+  } = useDownloadActions();
   const [searchParams, setSearchParams] = useSearchParams();
   const requested = searchParams.get("status");
   const filter: Filter =
@@ -722,10 +1094,7 @@ export function ManagerTab() {
     );
   };
 
-  const [confirm, setConfirm] = React.useState<{
-    id: number;
-    action: Confirmable;
-  } | null>(null);
+  const [confirm, setConfirm] = React.useState<Confirmation | null>(null);
   const [confirmClear, setConfirmClear] = React.useState(false);
   const [confirmClearCancelled, setConfirmClearCancelled] =
     React.useState(false);
@@ -735,23 +1104,15 @@ export function ManagerTab() {
     null
   );
 
+  const { failed, cancelled, liveCompleted, unsettledCount, retryingCount } =
+    selectedTasks;
   const attention = React.useMemo(
-    () => tasks.filter(isRealFailure).toSorted((a, b) => b.id - a.id),
-    [tasks]
-  );
-  const unsettled = React.useMemo(
-    () => sortUnsettled(tasks.filter(whosePhase((phase) => !isSettled(phase)))),
-    [tasks]
+    () => failed.toSorted((a, b) => b.id - a.id),
+    [failed]
   );
   const cancelledTasks = React.useMemo(
-    () => tasks.filter(isCancelled).toSorted((a, b) => b.id - a.id),
-    [tasks]
-  );
-  const liveCompleted = useStableList(
-    React.useMemo(
-      () => tasks.filter((t) => t.state.type === "completed"),
-      [tasks]
-    )
+    () => cancelled.toSorted((a, b) => b.id - a.id),
+    [cancelled]
   );
 
   // Every completed gallery (also powers Discover's Downloaded badges): its length is the true history size.
@@ -795,37 +1156,10 @@ export function ManagerTab() {
     () => shownCompleted.map((task) => task.id),
     [shownCompleted]
   );
-  const libraryQuery = useQuery({
-    queryKey: queryKeys.downloadsLibrary(libraryIds.join(",")),
-    queryFn: ({ signal }) => api.downloadLibrary(libraryIds, { signal }),
-    enabled: libraryIds.length > 0,
-    placeholderData: keepPreviousData,
-    refetchInterval: (query) =>
-      Object.values(query.state.data ?? {}).some(
-        (entry) => entry.state === "importing"
-      )
-        ? 4000
-        : false,
-  });
-  const library = libraryQuery.data;
-
-  const { queueLabels, prioritizableIds } = React.useMemo(() => {
-    const labels = new Map<number, string>();
-    const prioritizable = new Set<number>();
-    unsettled
-      .filter((task) => task.state.type === "queued")
-      .forEach((task, index) => {
-        labels.set(
-          task.id,
-          index === 0 ? "Next up" : `${ordinal(index + 1)} in queue`
-        );
-        if (index > 0) prioritizable.add(task.id);
-      });
-    return { queueLabels: labels, prioritizableIds: prioritizable };
-  }, [unsettled]);
+  const library = useDownloadLibrary(libraryIds);
 
   const queueMotionRef = useDownloaderTransitions(
-    `${filter}:${fullHistory}:${completed.length}:${tasks.map((task) => `${task.id}:${task.state.type}`).join(",")}`
+    `${filter}:${fullHistory}:${selectedTasks.motionKey}`
   );
 
   const act = React.useCallback(
@@ -857,39 +1191,24 @@ export function ManagerTab() {
     []
   );
 
-  const downloadingTasks = unsettled.filter(working);
-  const running = unsettled.filter((task) => working(task) || isQueued(task));
-  const paused = unsettled.filter(isPaused);
-  const retrying = unsettled.filter(isRetryWait);
-  const totalSpeed = downloadingTasks.reduce(
-    (sum, task) => sum + (task.speed && task.speed > 0 ? task.speed : 0),
-    0
+  const controls = React.useMemo<RowControls>(
+    () => ({
+      onAction: act,
+      onRequest: request,
+      onKeep: keep,
+      onConfirm: confirmAction,
+      onEditComicInfo: openComicInfo,
+    }),
+    [act, request, keep, confirmAction, openComicInfo]
   );
-  const activeSummary = [
-    downloadingTasks.length &&
-      `${downloadingTasks.length} downloading${totalSpeed > 0 ? ` (${formatSpeed(totalSpeed)})` : ""}`,
-    retrying.length &&
-      `${retrying.length} ${retrying.length === 1 ? "retry" : "retries"} scheduled`,
-    unsettled.filter(isQueued).length &&
-      `${unsettled.filter(isQueued).length} queued`,
-    paused.length && `${paused.length} paused`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
 
   const renderRow = (task: DownloadTask) => (
     <DownloadRow
       key={task.id}
       task={task}
-      library={library?.[task.id]}
-      queueLabel={queueLabels.get(task.id)}
-      canPrioritize={prioritizableIds.has(task.id)}
+      library={library[task.id]}
       confirming={confirm?.id === task.id ? confirm.action : null}
-      onAction={act}
-      onRequest={request}
-      onKeep={keep}
-      onConfirm={confirmAction}
-      onEditComicInfo={openComicInfo}
+      {...controls}
     />
   );
 
@@ -897,9 +1216,9 @@ export function ManagerTab() {
     {
       id: "all" as const,
       label: "All",
-      count: tasks.length - liveCompleted.length + completedTotal,
+      count: selectedTasks.count - liveCompleted.length + completedTotal,
     },
-    { id: "active" as const, label: "Active", count: unsettled.length },
+    { id: "active" as const, label: "Active", count: unsettledCount },
     {
       id: "failed" as const,
       label: "Failed",
@@ -908,10 +1227,10 @@ export function ManagerTab() {
     },
     { id: "completed" as const, label: "Completed", count: completedTotal },
   ];
-  const statusText = `${unsettled.length} active, ${attention.length} failed, ${completedTotal} completed`;
+  const statusText = `${unsettledCount} active, ${attention.length} failed, ${completedTotal} completed`;
   const filterEmpty =
     (filter === "failed" && attention.length === 0) ||
-    (filter === "active" && unsettled.length === 0) ||
+    (filter === "active" && unsettledCount === 0) ||
     (filter === "completed" && completedTotal === 0);
 
   return (
@@ -953,7 +1272,7 @@ export function ManagerTab() {
             <Skeleton className="h-20 w-full" />
             <span className="sr-only">Loading downloads…</span>
           </div>
-        ) : tasks.length === 0 && completedTotal === 0 ? (
+        ) : selectedTasks.count === 0 && completedTotal === 0 ? (
           <EmptyState
             icon={<DownloadIcon className="h-8 w-8" />}
             title="No downloads yet"
@@ -976,8 +1295,8 @@ export function ManagerTab() {
                   : "No completed downloads"
             }
             description={
-              filter === "failed" && retrying.length > 0
-                ? `${retrying.length === 1 ? "One download is" : `${retrying.length} downloads are`} retrying automatically under Active.`
+              filter === "failed" && retryingCount > 0
+                ? `${retryingCount === 1 ? "One download is" : `${retryingCount} downloads are`} retrying automatically under Active.`
                 : "Choose All to see the rest of your queue and history."
             }
           />
@@ -1005,43 +1324,20 @@ export function ManagerTab() {
                     )
                   }
                 >
-                  <RowList>{attention.map(renderRow)}</RowList>
+                  <HistoryRows
+                    tasks={attention}
+                    pinnedId={confirm?.id ?? null}
+                    renderRow={renderRow}
+                  />
                 </Section>
               )}
 
             {(filter === "all" || filter === "active") &&
-              unsettled.length > 0 && (
-                <Section
-                  id="downloads-active"
-                  title="Active"
-                  count={unsettled.length}
-                  description={activeSummary}
-                  actions={
-                    running.length > 0 ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className={touch}
-                        onClick={() => pauseAll()}
-                      >
-                        <Pause className="h-4 w-4" /> Pause all
-                      </Button>
-                    ) : (
-                      paused.length > 0 && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className={touch}
-                          onClick={() => resumeAll()}
-                        >
-                          <Play className="h-4 w-4" /> Resume all
-                        </Button>
-                      )
-                    )
-                  }
-                >
-                  <RowList>{unsettled.map(renderRow)}</RowList>
-                </Section>
+              unsettledCount > 0 && (
+                <ActiveSection
+                  confirm={confirm?.action === "cancel" ? confirm : null}
+                  controls={controls}
+                />
               )}
 
             {(filter === "all" || filter === "completed") &&
@@ -1092,7 +1388,11 @@ export function ManagerTab() {
                       marking these galleries as downloaded.
                     </InlineConfirm>
                   )}
-                  <RowList>{shownCompleted.map(renderRow)}</RowList>
+                  <HistoryRows
+                    tasks={shownCompleted}
+                    pinnedId={confirm?.id ?? null}
+                    renderRow={renderRow}
+                  />
                   {(filter === "all" && completed.length > HISTORY_PREVIEW) ||
                   moreToLoad ? (
                     <div className="flex flex-wrap items-center gap-2">
@@ -1181,7 +1481,11 @@ export function ManagerTab() {
                     library changes.
                   </InlineConfirm>
                 )}
-                <RowList>{cancelledTasks.map(renderRow)}</RowList>
+                <HistoryRows
+                  tasks={cancelledTasks}
+                  pinnedId={confirm?.id ?? null}
+                  renderRow={renderRow}
+                />
               </Section>
             )}
           </>

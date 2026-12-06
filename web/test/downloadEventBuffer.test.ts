@@ -118,3 +118,32 @@ test("mergeDownloadSnapshot keeps the cached list identity when nothing changed"
   assert.notEqual(removed, list);
   assert.equal(removed.length, 1);
 });
+
+test("a progress-only tick updates progress without undoing a phase the server has not reported yet", () => {
+  // The user paused while a tick was already on its way: the tick carries only
+  // progress, so the Download Phase on screen must wait for the real frame.
+  const paused = task({
+    revision: 5,
+    status: "paused",
+    phase: null,
+    state: { type: "paused" },
+  });
+  const tick = task({ revision: 6, progressCurrent: 4, bytesCurrent: 400 });
+  const next = applyTaskUpdates([paused], [tick], new Set([tick.id]));
+  assert.equal(next?.[0].state.type, "paused");
+  assert.equal(next?.[0].status, "paused");
+  assert.equal(next?.[0].progressCurrent, 4);
+  assert.equal(next?.[0].bytesCurrent, 400);
+  assert.equal(next?.[0].revision, 6);
+
+  const confirmed = task({
+    revision: 7,
+    status: "downloading",
+    state: { type: "downloading" },
+  });
+  assert.equal(
+    applyTaskUpdates(next, [confirmed])?.[0],
+    confirmed,
+    "a frame that changes the phase is the server's word and replaces it"
+  );
+});

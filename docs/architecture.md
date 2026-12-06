@@ -40,7 +40,10 @@ behaviour is documented in the [README](../README.md) and the
   own rows registers its topic and triggers with `trackTopic()` instead
   (`module:<name>` topics), so `revisions.ts` names no other module's tables
   or job types; registration installs them on the open connection and every
-  later one, and bumps the topic so nothing memoized earlier is reused.
+  later one, and bumps the topic so nothing memoized earlier is reused. A
+  trigger may also name the row it touched (`rowId`, such as `NEW.id`): the
+  module's optional `onRowChange` listener receives each id, even for a write
+  that later rolls back, so the module rereads only those rows.
 
 ## Library mutations and archives
 
@@ -650,13 +653,16 @@ behaviour is documented in the [README](../README.md) and the
   order as a fresh read. The copies belong to the open database handle: a
   reopen (`closeDb()`, then the next `getDb()`) drops them, so tests and
   legacy-database migration start clean. Any other write to these tables must
-  go through that writer or a reopen. Active download tasks are few and
-  indexed, and are still read on every check. Rule: a check's results are
-  identical to a check that reads everything fresh. These copies predate
-  `trackTopic()` and stay hand-maintained on purpose: a recorded download
-  updates one key and one profile in place, where a trigger-driven reload
-  would re-read both tables after every download. Recommendation eligibility
-  shares the same held owned set (`ownedGalleryKeys()`) under the same rule.
+  go through that writer or a reopen. Download tasks (completed and unsettled
+  rows) are indexed in memory by `downloader/duplicateTasks.ts`, loaded on
+  first use: its `trackTopic()` triggers report each written row id, and the
+  next check rereads only those rows (a check inside a transaction reads them
+  all fresh). Rule: a check's results are identical to a check that reads
+  everything fresh. The owned set and tag profiles predate `trackTopic()` and
+  stay hand-maintained on purpose: a recorded download updates one key and one
+  profile in place, where a trigger-driven reload would re-read both tables
+  after every download. Recommendation eligibility shares the same held owned
+  set (`ownedGalleryKeys()`) under the same rule.
 - Better editions are part of the same check. `betterEditionReasons()` reports an
   incoming gallery as an uncensored/decensored edition of an owned copy that is
   censored or not marked either way: same work with censorship labels removed,
@@ -1176,8 +1182,10 @@ behaviour is documented in the [README](../README.md) and the
   refreshes the Home lists itself.
 - `useLibraryMatchReports()` gathers galleries asked about within 50 ms into
   one `POST /downloads/library-matches`, so sections that resolve moments
-  apart share a request. Home keeps those reports 5 minutes; a completed
-  download resets them.
+  apart share a request. Home keeps those reports 5 minutes; when the
+  completed-download index changes, only the galleries that changed (a
+  download that completed, or one removed from the history) are evicted and
+  checked again.
 - Home's **Waiting for you** chips include the count of waiting Better Edition
   Search finds (`api.betterEditionWaitingCount`, key
   `queryKeys.betterEditions("count")`), linking to

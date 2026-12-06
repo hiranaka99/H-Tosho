@@ -109,8 +109,13 @@ export interface DoujinSearchResult {
   uploadedAt?: string;
 }
 
+export interface DoujinGalleryMetadata extends DoujinSearchResult {
+  /** Original-language title when the source exposes one (display title stays in `title`). */
+  titleAlt?: string;
+}
+
 /** Full gallery metadata + image list resolved by a provider fetcher. */
-export interface DoujinGallery extends DoujinSearchResult {
+export interface DoujinGallery extends DoujinGalleryMetadata {
   /** Ordered list of full-resolution (or best available) image URLs. */
   pages: string[];
   /**
@@ -119,8 +124,6 @@ export interface DoujinGallery extends DoujinSearchResult {
    */
   pageFallbacks?: (string | null)[];
   series?: string;
-  /** Original-language title when the source exposes one (display title stays in `title`). */
-  titleAlt?: string;
   groups?: string[];
   /** Scanlation group credited by the source, when exposed. */
   scanlator?: string;
@@ -255,6 +258,8 @@ export interface DoujinProvider {
   meta: DoujinProviderMeta;
   /** Lookup by gallery id or URL string. */
   getGallery(idOrUrl: string): Promise<DoujinGallery>;
+  /** Optional lookup for duplicate checks without resolving the image list. */
+  getGalleryMetadata?(idOrUrl: string): Promise<DoujinGalleryMetadata>;
   /** Keyword/tag/artist search. `sort` is only honored by providers that support it. */
   search(
     query: string,

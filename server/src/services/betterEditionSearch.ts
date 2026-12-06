@@ -62,7 +62,6 @@ import { owningLibraryMatcher } from "../kavita/libraryPaths.js";
 import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
 import {
   artistKey,
-  diskLookup,
   findBetterEditions,
   galleryEdition,
   heldEditionKeys,
@@ -856,7 +855,14 @@ export async function runBetterEditionSearch(
  */
 function listingRules() {
   const db = getDb();
-  const onDisk = diskLookup();
+  const checkedPaths = new Map<string, boolean>();
+  const onDisk = (filePath: string): boolean => {
+    const checked = checkedPaths.get(filePath);
+    if (checked !== undefined) return checked;
+    const exists = fs.existsSync(filePath);
+    checkedPaths.set(filePath, exists);
+    return exists;
+  };
   const owned = new Set(
     db
       .select({

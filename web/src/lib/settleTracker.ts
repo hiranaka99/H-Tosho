@@ -281,11 +281,14 @@ function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
   return [...keys.values()];
 }
 
-/** A completed download adds a gallery to the library and its history. */
+/**
+ * A completed download adds a gallery to the library and its history. Its own
+ * import state is refreshed too (see `observeDownloads`); other downloads'
+ * import states stay cached.
+ */
 const DOWNLOAD_COMPLETED: readonly QueryKey[] = [
   queryKeys.downloadsCompleted(),
   queryKeys.downloadsHistory(),
-  queryKeys.downloadsLibrary(),
   queryKeys.homeActivity(),
   queryKeys.homeMatches(),
   // Publishing queues a Task that imports the download into Kavita.
@@ -354,8 +357,14 @@ export function createSettleTracker(
       if (outcome !== null && previous.get(task.id) === null)
         settles.push({ task, outcome });
     }
-    if (settles.some((settle) => settle.outcome === "completed"))
-      void refresh(DOWNLOAD_COMPLETED);
+    const completed = settles.filter(
+      (settle) => settle.outcome === "completed"
+    );
+    if (completed.length > 0)
+      void refresh([
+        ...DOWNLOAD_COMPLETED,
+        ...completed.map(({ task }) => queryKeys.downloadsLibrary(task.id)),
+      ]);
     return settles;
   };
 

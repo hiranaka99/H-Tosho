@@ -317,15 +317,8 @@ export function Home() {
     () => [...recommendationItems, ...discoveryItems],
     [recommendationItems, discoveryItems]
   );
-  const completedResetKey = React.useMemo(() => {
-    if (!completed.data) return null;
-    let latest = "";
-    for (const item of completed.data)
-      if ((item.finishedAt ?? "") > latest) latest = item.finishedAt ?? "";
-    return `${completed.data.length}:${latest}`;
-  }, [completed.data]);
   const reportsByKey = useLibraryMatchReports(visibleGalleries, {
-    resetKey: completedResetKey,
+    completed: completed.data,
     ttlMs: LIBRARY_MATCH_TTL_MS,
   });
   const owned = React.useMemo(
