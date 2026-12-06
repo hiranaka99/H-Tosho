@@ -44,45 +44,45 @@
   "provider-myanimelist": "#3b82f6"
 "typography":
   "headline":
-    "fontFamily": '"Montserrat", "Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Rubik", "Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "1.5rem"
     "lineHeight": "2rem"
     "fontWeight": 600
     "letterSpacing": "-0.025em"
   "title":
-    "fontFamily": '"Montserrat", "Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Rubik", "Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "0.875rem"
     "lineHeight": "1.25rem"
     "fontWeight": 600
     "letterSpacing": "-0.025em"
   "dialog-title":
-    "fontFamily": '"Montserrat", "Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Rubik", "Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "1rem"
     "lineHeight": "1.5rem"
     "fontWeight": 600
     "letterSpacing": "-0.025em"
   "body":
-    "fontFamily": '"Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "0.875rem"
     "lineHeight": "1.25rem"
     "fontWeight": 400
   "label":
-    "fontFamily": '"Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "0.75rem"
     "lineHeight": "1rem"
     "fontWeight": 500
   "micro-label":
-    "fontFamily": '"Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "0.625rem"
     "lineHeight": "0.875rem"
     "fontWeight": 500
   "button":
-    "fontFamily": '"Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "0.875rem"
     "lineHeight": 1.25
     "fontWeight": 500
   "metric":
-    "fontFamily": '"Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "1.875rem"
     "lineHeight": "2.25rem"
     "fontWeight": 600
@@ -201,7 +201,7 @@
 
 Name: H-Tosho
 Colors: primary: primary #aa386a; neutral: background #fcf4f7; semantic: success #066350; provider: provider-anilist #02b968; primary: primary-hover #902a57; primary: primary-button #aa386a (+34 more in the sidecar)
-Fonts: Montserrat (headline, title, dialog-title); Roboto (body, label, micro-label, button, metric); JetBrains Mono (mono)
+Fonts: Rubik (headline, title, dialog-title); Figtree (body, label, micro-label, button, metric); JetBrains Mono (mono). Rubik and Figtree were chosen in #144 over Red Hat Display/Text and Source Sans 3, for warmth and a distinct heading voice, accepting some extra width.
 Spacing: 1 0.25rem, 2 0.5rem, 3 0.75rem, 4 1rem, 5 1.25rem, 8 2rem, 0.5 0.125rem, 1.5 0.375rem, 2.5 0.625rem
 Radius: sm 0.25rem, md 0.375rem, lg 0.5rem, xl 0.75rem, 2xl 1rem
 North Star: "The Sakura Library"
