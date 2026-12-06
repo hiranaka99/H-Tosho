@@ -144,7 +144,13 @@ interface FakeKavitaState {
   series: KavitaSeries[];
   files: Map<number, string[]>;
   taskPending: boolean;
+  /** How many times Kavita's task status was read. */
+  statusCalls: number;
   chapterCalls: number[];
+  /** How many times the library list was read. */
+  libraryCalls: number;
+  /** The library id of every series-list read. */
+  seriesCalls: number[];
   deletedSeries: number[];
   libraryScans: number[];
   seriesScans: number[];
@@ -184,7 +190,10 @@ function createInMemoryKavita(
     series: initial.series ?? [],
     files: initial.files ?? new Map(),
     taskPending: initial.taskPending ?? false,
+    statusCalls: 0,
     chapterCalls: [],
+    libraryCalls: 0,
+    seriesCalls: [],
     deletedSeries: [],
     libraryScans: [],
     seriesScans: [],
@@ -200,9 +209,14 @@ function createInMemoryKavita(
       const snapshotKey = state.connectionKey;
       return {
         connectionKey: snapshotKey,
-        getLibraries: async () => state.libraries,
-        getSeries: async (libraryId) =>
-          state.series.filter((s) => s.libraryId === libraryId),
+        getLibraries: async () => {
+          state.libraryCalls += 1;
+          return state.libraries;
+        },
+        getSeries: async (libraryId) => {
+          state.seriesCalls.push(libraryId);
+          return state.series.filter((s) => s.libraryId === libraryId);
+        },
         getSeriesById: async (seriesId) => {
           const hit = state.series.find((s) => s.id === seriesId);
           if (!hit) throw new Error(`Series ${seriesId} not found`);
@@ -238,6 +252,7 @@ function createInMemoryKavita(
           if (hit) hit.name = patch.name;
         },
         isTaskRunning: async () => {
+          state.statusCalls++;
           if (state.taskPending) {
             state.taskPending = false;
             return true;
@@ -307,6 +322,8 @@ function inMemoryCoverClient(state: FakeKavitaState, port: KavitaMergePort) {
     getVolumeForCoverHistory: async () => {
       throw new Error("A series cover repair reads no volume cover");
     },
+    // Kavita's cover task finishes as soon as the refresh is requested.
+    isTaskRunning: async () => false,
     refreshSeriesMetadata: async (_libraryId: number, seriesId: number) => {
       state.coverRefreshes.push(seriesId);
       state.onRefreshMetadata?.(seriesId);
@@ -560,6 +577,8 @@ function makeFixture(
   opts?: {
     mappings?: { kavitaPath: string; localPath: string }[];
     chapterCacheTtlMs?: number;
+    /** Kavita scan polling; the defaults keep tests fast. */
+    scan?: { pollMs: number; graceMs: number };
   }
 ) {
   const root = path.join(dataDir, label);
@@ -679,9 +698,10 @@ function makeFixture(
     {
       chapterCacheTtlMs: opts?.chapterCacheTtlMs ?? 5_000,
       downloadFallbackPollMs: 50,
-      scanPollMs: 10,
-      scanGraceMs: 20,
-      mergeVerifyTimeoutMs: 500,
+      scanPollMs: opts?.scan?.pollMs ?? 10,
+      scanGraceMs: opts?.scan?.graceMs ?? 20,
+      // Real scan polling needs a real verification budget.
+      mergeVerifyTimeoutMs: opts?.scan ? 25 * 60_000 : 500,
       now: () => clockNow,
       sleep: async (ms) => {
         clockNow += ms;
@@ -709,6 +729,7 @@ function makeFixture(
     advanceClock: (ms: number) => {
       clockNow += ms;
     },
+    clock: () => clockNow,
   };
 }
 
@@ -1043,6 +1064,50 @@ test("deferred Kavita library scan triggers follow-up series rescan until all mo
   ]);
 });
 
+test("a fast Kavita scan confirms the merge within seconds instead of the full grace window", async () => {
+  const f = makeFixture("fast-merge-scan", {
+    scan: { pollMs: 5_000, graceMs: 15_000 },
+  });
+  const defaultScan = f.kavita.onScanSeries!;
+  f.kavita.onScanSeries = async (libId, sid) => {
+    await defaultScan(libId, sid);
+    // The scan finishes before the first poll: Kavita never shows it running.
+    f.kavita.taskPending = false;
+  };
+  const id = jobQueue.enqueue("merge-series", {
+    seriesId: f.targetId,
+    sourceFiles: [f.source],
+  });
+  const startedAt = f.clock();
+  const result = await f.merge.executeMergeJob(jobQueue.get(id)!, () => {});
+  assert.deepEqual(result, { processed: 1, matched: 0, failed: 0 });
+  assert.deepEqual(f.kavita.seriesScans, [f.targetId]);
+  const elapsed = f.clock() - startedAt;
+  assert.ok(elapsed >= 1_000 && elapsed <= 3_000, `settled after ${elapsed}ms`);
+  assert.ok(f.kavita.statusCalls <= 3, `${f.kavita.statusCalls} status reads`);
+});
+
+test("a merge the early check cannot confirm still waits out the grace window", async () => {
+  const f = makeFixture("slow-merge-scan", {
+    scan: { pollMs: 5_000, graceMs: 15_000 },
+  });
+  const moved = path.join(f.targetDir, "Chapter.cbz");
+  f.kavita.onScanSeries = (_libId, sid) => {
+    f.kavita.taskPending = false;
+    // A deferred scan: Kavita indexes the moved archive only after the grace window.
+    if (f.kavita.seriesScans.length > 1)
+      f.kavita.files.set(sid, [f.targetFile, moved]);
+  };
+  const id = jobQueue.enqueue("merge-series", {
+    seriesId: f.targetId,
+    sourceFiles: [f.source],
+  });
+  const startedAt = f.clock();
+  const result = await f.merge.executeMergeJob(jobQueue.get(id)!, () => {});
+  assert.deepEqual(result, { processed: 1, matched: 0, failed: 0 });
+  assert.ok(f.clock() - startedAt >= 15_000);
+});
+
 test("merge verification is not satisfied by books already in the target series", async () => {
   const f = makeFixture("verify-not-skewed");
   const source2 = path.join(path.dirname(f.source), "Chapter 2.cbz");
@@ -1123,6 +1188,127 @@ test("bind-mount path mapping rescans and verifies existing target series", asyn
   assert.equal(
     (await comicFields(path.join(targetDir, "Part 2.cbz"))).Number,
     "2"
+  );
+});
+
+/**
+ * Runs a merge of `sourceCount` archives plus `editCount` existing chapter
+ * edits into a target, beside an unrelated second library, and reports the
+ * Kavita library and series-list reads it made.
+ */
+async function mergeLookupCounts(
+  label: string,
+  sourceCount: number,
+  editCount: number
+) {
+  const f = makeFixture(label);
+  const otherRoot = path.join(f.root, "Other");
+  const otherDir = path.join(otherRoot, "Unrelated");
+  writeCbz(
+    path.join(otherDir, "Book.cbz"),
+    "<ComicInfo><Series>Unrelated</Series></ComicInfo>"
+  );
+  const otherId = nextId++;
+  f.kavita.libraries = [
+    ...f.kavita.libraries,
+    kavitaLibrary({
+      id: 8,
+      name: "Other",
+      path: otherRoot,
+      paths: [otherRoot],
+    }),
+  ];
+  f.kavita.series = [
+    ...f.kavita.series,
+    kavitaSeries({
+      id: otherId,
+      libraryId: 8,
+      name: "Unrelated",
+      folderPath: otherDir,
+    }),
+  ];
+  f.kavita.files.set(otherId, [path.join(otherDir, "Book.cbz")]);
+
+  const sources = [f.source];
+  for (let i = 2; i <= sourceCount; i++) {
+    const file = path.join(path.dirname(f.source), `Chapter ${i}.cbz`);
+    writeCbz(file, "<ComicInfo><Series>Source</Series></ComicInfo>");
+    sources.push(file);
+  }
+  f.kavita.files.set(f.sourceId, sources);
+  const existing = [f.targetFile];
+  for (let i = 2; i <= editCount; i++) {
+    const file = path.join(f.targetDir, `Existing ${i}.cbz`);
+    writeCbz(file, "<ComicInfo><Series>Target</Series></ComicInfo>");
+    existing.push(file);
+  }
+  f.kavita.files.set(f.targetId, existing);
+
+  const counts = () => ({
+    libraries: f.kavita.libraryCalls,
+    series7: f.kavita.seriesCalls.filter((id) => id === 7).length,
+    series8: f.kavita.seriesCalls.filter((id) => id === 8).length,
+  });
+  const atPublish: ReturnType<typeof counts>[] = [];
+  const markPublished = f.downloads.port.markOutputPublished;
+  f.downloads.port.markOutputPublished = (oldPath, newPath) => {
+    markPublished(oldPath, newPath);
+    atPublish.push(counts());
+  };
+  let atFirstScan: ReturnType<typeof counts> | undefined;
+  const scan = f.kavita.onScanSeries!;
+  f.kavita.onScanSeries = (libraryId, seriesId) => {
+    atFirstScan ??= counts();
+    return scan(libraryId, seriesId);
+  };
+
+  const id = jobQueue.enqueue("merge-series", {
+    seriesId: f.targetId,
+    sourceFiles: sources,
+    existingChapters: Object.fromEntries(
+      existing.slice(0, editCount).map((file, i) => [file, String(100 + i)])
+    ),
+  });
+  const result = await f.merge.executeMergeJob(jobQueue.get(id)!, () => {});
+  assert.deepEqual(result, { processed: sourceCount, matched: 0, failed: 0 });
+  for (const [i, file] of existing.slice(0, editCount).entries())
+    assert.equal((await comicFields(file)).Number, String(100 + i));
+  return { atPublish, atFirstScan: atFirstScan!, total: counts() };
+}
+
+test("merge verification reads Kavita libraries and series lists once for the whole recheck loop", async () => {
+  const single = await mergeLookupCounts("lookup-cache-single", 1, 1);
+  const many = await mergeLookupCounts("lookup-cache-many", 4, 3);
+
+  assert.equal(many.atPublish.length, 4);
+  for (const seen of many.atPublish)
+    assert.deepEqual(
+      seen,
+      many.atPublish[0],
+      "moving another archive reads no library or series list"
+    );
+  assert.deepEqual(
+    many.total,
+    single.total,
+    "lookups do not grow with moved or edited archives"
+  );
+});
+
+test("merge verification reads libraries and series lists fresh once the recheck loop ends", async () => {
+  const run = await mergeLookupCounts("lookup-cache-cleared", 2, 2);
+  const lastPublish = run.atPublish[run.atPublish.length - 1];
+
+  assert.ok(
+    run.atFirstScan.libraries > lastPublish.libraries &&
+      run.atFirstScan.series7 > lastPublish.series7 &&
+      run.atFirstScan.series8 > lastPublish.series8,
+    "the recheck after the loop reads every list again"
+  );
+  assert.ok(
+    run.total.libraries > run.atFirstScan.libraries &&
+      run.total.series7 > run.atFirstScan.series7 &&
+      run.total.series8 > run.atFirstScan.series8,
+    "the recheck after verification reads every list again"
   );
 });
 

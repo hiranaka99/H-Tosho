@@ -1,6 +1,6 @@
 import {
   archiveMutations,
-  archiveResource,
+  archiveResourceAsync,
   libraryMutations,
 } from "../lib/mutations.js";
 import { protectedMerge } from "../merge/index.js";
@@ -30,7 +30,7 @@ import {
   rescanAndVerifyChapter,
   runKavitaLibraryScan,
 } from "../kavita/libraryOperations.js";
-import { canonicalPath } from "../lib/paths.js";
+import { canonicalPathAsync } from "../lib/paths.js";
 import { invalidateDuplicateLibrary } from "../services/galleryDuplicates.js";
 import { eq, inArray } from "drizzle-orm";
 import path from "node:path";
@@ -76,7 +76,7 @@ import { jobQueue, JobCancelled, type Job, type LogFn } from "./queue.js";
 import {
   pathContains,
   editComicInfo,
-  resolveExistingFile,
+  resolveExistingFileAsync,
 } from "../lib/cbz.js";
 import { mapLimit } from "../lib/http.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
@@ -425,6 +425,7 @@ async function executeTypedJob(
         progress: (current, total) =>
           jobQueue.setProgress(job.id, current, total),
         log,
+        logBatch: (entries) => jobQueue.logBatch(job.id, entries),
       });
     case "check-watched-searches":
       return runWatchedSearchJob(typed, log);
@@ -754,7 +755,7 @@ async function runEditComicInfoJob(
   throwIfJobCancelled(job.id);
   const p = job.payload.path;
   if (!p) throw new Error("path required");
-  const file = resolveExistingFile(p);
+  const file = await resolveExistingFileAsync(p);
   if (!file) throw new Error(`File not found: ${p}`);
   throwIfJobCancelled(job.id);
   const editClient =
@@ -855,12 +856,14 @@ async function runDeleteSeriesJob(
   // download) root would wipe the whole tree, not just its own files. Both
   // sides are compared as the filesystem spells them, so a folder Kavita
   // reports in other letter case is still found inside its root on Windows.
-  const realDir = canonicalPath(dir);
-  const trustedRoots = [
-    ...(lib.paths ?? (lib.path ? [lib.path] : [])).map(paths.toHost),
-    ...paths.hostRoots(),
-    ...(dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : []),
-  ].map((r) => canonicalPath(r));
+  const [realDir, ...trustedRoots] = await Promise.all(
+    [
+      dir,
+      ...(lib.paths ?? (lib.path ? [lib.path] : [])).map(paths.toHost),
+      ...paths.hostRoots(),
+      ...(dl.downloadDirectory ? [path.resolve(dl.downloadDirectory)] : []),
+    ].map((value) => canonicalPathAsync(value))
+  );
   if (
     trustedRoots.includes(realDir) ||
     !trustedRoots.some((r) => pathContains(r, realDir))
@@ -870,7 +873,7 @@ async function runDeleteSeriesJob(
     );
   }
   const archives = await archiveMutations.run(
-    [archiveResource(dir)],
+    [await archiveResourceAsync(dir)],
     async () => {
       throwIfJobCancelled(job.id);
       // The archives the folder held when it was resolved; the whole folder

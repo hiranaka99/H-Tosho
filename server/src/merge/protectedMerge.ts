@@ -79,6 +79,7 @@ const DEFAULT_TIMING: ResolvedMergeTiming = {
   downloadFallbackPollMs: 30_000,
   scanPollMs: 5_000,
   scanGraceMs: 15_000,
+  scanSettleMs: 1_000,
   mergeVerifyTimeoutMs: 25 * 60_000,
   now: Date.now,
   sleep,

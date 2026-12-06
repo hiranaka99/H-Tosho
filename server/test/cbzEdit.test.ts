@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
 import type { Job } from "../src/jobs/queue.js";
+import { watchArchiveIo } from "./helpers/archiveIo.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-cbz-edit-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -132,6 +133,36 @@ test("rewrites ComicInfo.Series in every CBZ while preserving chapter metadata",
     await setSeriesTitleInCbzFiles(files, "Live!: Soto de Koubi Shiyou!"),
     { changed: 0, verified: 2 }
   );
+});
+
+test("a series title rewrite reads up to 8 archives' ComicInfo at a time before writing", async () => {
+  const files = Array.from({ length: 12 }, (_, index) =>
+    archive(
+      `scan-${index}.cbz`,
+      `<ComicInfo><Series>Old Name</Series><Number>${index + 1}</Number></ComicInfo>`
+    )
+  );
+  const io = watchArchiveIo();
+  try {
+    assert.deepEqual(await setSeriesTitleInCbzFiles(files, "New Name"), {
+      changed: 12,
+      verified: 12,
+    });
+  } finally {
+    io.stop();
+  }
+  assert.ok(io.seen.peakReads > 1, `peak ${io.seen.peakReads}`);
+  assert.ok(io.seen.peakReads <= 8, `peak ${io.seen.peakReads}`);
+  for (const [index, file] of files.entries()) {
+    assert.equal(
+      await readComicInfo(file),
+      '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<ComicInfo xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n' +
+        "  <Series><![CDATA[New Name]]></Series>\n" +
+        `  <Number>${index + 1}</Number>\n` +
+        "</ComicInfo>\n"
+    );
+  }
 });
 
 /** A CBZ with one page and, optionally, a ComicInfo.xml entry. */

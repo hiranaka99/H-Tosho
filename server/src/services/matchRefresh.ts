@@ -354,10 +354,16 @@ export interface MatchRefreshResult {
   skipped: number;
 }
 
+type RefreshLogLevel = "info" | "warn" | "success";
+
 export async function refreshMatchedSeries(options: {
   checkCancelled: () => void;
   progress: (current: number, total: number) => void;
-  log: (level: "info" | "warn" | "success", message: string) => void;
+  log: (level: RefreshLogLevel, message: string) => void;
+  /** Writes one chunk's log lines together, in order; defaults to `log` per line. */
+  logBatch?: (
+    entries: readonly { level: RefreshLogLevel; message: string }[]
+  ) => void;
   signal?: AbortSignal;
 }): Promise<MatchRefreshResult> {
   const connection = getKavitaConnection(),
@@ -416,7 +422,8 @@ export async function refreshMatchedSeries(options: {
       .run();
   }
 
-  const REFRESH_BATCH_SIZE = 50;
+  const REFRESH_BATCH_SIZE = 50,
+    MYANIMELIST_READ_CONCURRENCY = 3;
   const { credentials, enabledProviders } = getCredentialMap();
   const result: MatchRefreshResult = {
     processed: 0,
@@ -426,6 +433,14 @@ export async function refreshMatchedSeries(options: {
     skipped: 0,
   };
   options.progress(0, matches.length);
+  const logChunk =
+    options.logBatch ??
+    ((entries: readonly { level: RefreshLogLevel; message: string }[]) => {
+      for (const { level, message } of entries) options.log(level, message);
+    });
+  /** Count a finished chunk; progress is written once per chunk. */
+  const chunkDone = (size: number) =>
+    options.progress((result.processed += size), matches.length);
   const initialPolicies = getFieldPolicies(
     matches.map((match) => match.seriesId)
   );
@@ -434,7 +449,6 @@ export async function refreshMatchedSeries(options: {
     check();
     if (!enabledProviders.includes(match.providerId)) {
       result.skipped++;
-      options.progress(++result.processed, matches.length);
       continue;
     }
     let group = byProvider.get(match.providerId);
@@ -444,7 +458,9 @@ export async function refreshMatchedSeries(options: {
     }
     group.push(match);
   }
-  for (const [providerId, group] of byProvider) {
+  if (result.skipped) chunkDone(result.skipped);
+  /** One provider's matches, in chunks; providers are independent and run at once. */
+  const refreshProvider = async (providerId: string, group: LiveMatch[]) => {
     for (let i = 0; i < group.length; i += REFRESH_BATCH_SIZE) {
       check();
       const chunk = group.slice(i, i + REFRESH_BATCH_SIZE);
@@ -489,72 +505,71 @@ export async function refreshMatchedSeries(options: {
           batch = null;
         } else {
           chunkFailed = true;
-          for (const match of chunk) {
-            const { series } = match;
-            result.failed++;
-            options.log(
-              "warn",
-              `${series.name}: could not read ${providerName(match.providerId)} entry ${match.providerSeriesId}: ${msg}`
-            );
-            options.progress(++result.processed, matches.length);
-          }
+          result.failed += chunk.length;
+          logChunk(
+            chunk.map((match) => ({
+              level: "warn",
+              message: `${match.series.name}: could not read ${providerName(match.providerId)} entry ${match.providerSeriesId}: ${msg}`,
+            }))
+          );
+          chunkDone(chunk.length);
         }
       }
       if (chunkFailed) continue;
 
+      // Entries the batch read did not return are read one by one; MyAnimeList
+      // has no batch read, so it reads a few at once.
+      const fallback = new Map<string, SeriesMetadata | Error>();
+      await mapLimit(
+        uniqueIds.filter((id) => !batch?.get(id)),
+        providerId === "myanimelist" ? MYANIMELIST_READ_CONCURRENCY : 1,
+        async (providerSeriesId) => {
+          check();
+          try {
+            fallback.set(
+              providerSeriesId,
+              await fetchProviderMetadata(
+                providerId,
+                providerSeriesId,
+                credentials,
+                options.signal,
+                { bypassCache: true }
+              )
+            );
+          } catch (error) {
+            check();
+            fallback.set(
+              providerSeriesId,
+              error instanceof Error ? error : new Error(String(error))
+            );
+          }
+        }
+      );
+      check();
+
       const latestBySeriesId = new Map<number, SeriesMetadata>();
       const failedInChunk = new Set<number>();
-      const fallbackCache = new Map<string, SeriesMetadata | Error>();
+      const chunkLogs: { level: RefreshLogLevel; message: string }[] = [];
       for (const match of chunk) {
-        check();
-        const { series } = match;
-        const batchHit = batch?.get(match.providerSeriesId);
-        if (batchHit) {
-          latestBySeriesId.set(match.seriesId, batchHit);
+        const latest =
+          batch?.get(match.providerSeriesId) ??
+          fallback.get(match.providerSeriesId);
+        if (!latest) continue;
+        if (!(latest instanceof Error)) {
+          latestBySeriesId.set(match.seriesId, latest);
           continue;
         }
-        const cachedFallback = fallbackCache.get(match.providerSeriesId);
-        if (cachedFallback instanceof Error) {
-          failedInChunk.add(match.seriesId);
-          result.failed++;
-          options.log(
-            "warn",
-            `${series.name}: could not read ${providerName(match.providerId)} entry ${match.providerSeriesId}: ${cachedFallback.message}`
-          );
-          continue;
-        }
-        if (cachedFallback) {
-          latestBySeriesId.set(match.seriesId, cachedFallback);
-          continue;
-        }
-        try {
-          const fetched = await fetchProviderMetadata(
-            match.providerId,
-            match.providerSeriesId,
-            credentials,
-            options.signal,
-            { bypassCache: true }
-          );
-          fallbackCache.set(match.providerSeriesId, fetched);
-          latestBySeriesId.set(match.seriesId, fetched);
-        } catch (error) {
-          check();
-          const err = error instanceof Error ? error : new Error(String(error));
-          fallbackCache.set(match.providerSeriesId, err);
-          failedInChunk.add(match.seriesId);
-          result.failed++;
-          options.log(
-            "warn",
-            `${series.name}: could not read ${providerName(match.providerId)} entry ${match.providerSeriesId}: ${err.message}`
-          );
-        }
-        check();
+        failedInChunk.add(match.seriesId);
+        result.failed++;
+        chunkLogs.push({
+          level: "warn",
+          message: `${match.series.name}: could not read ${providerName(match.providerId)} entry ${match.providerSeriesId}: ${latest.message}`,
+        });
       }
 
       // Re-read the chunk's matches and policies once before committing diffs.
       const currentMatches = matchedSeries(chunkIds);
       const currentPolicies = getFieldPolicies(chunkIds);
-      const pendingLogs: string[] = [];
       db.transaction((tx) => {
         for (const match of chunk) {
           if (failedInChunk.has(match.seriesId)) continue;
@@ -609,17 +624,25 @@ export async function refreshMatchedSeries(options: {
               })
               .run();
             result.updates++;
-            pendingLogs.push(
-              `${series.name}: ${changes.map((change) => change.summary).join(" · ")}`
-            );
+            chunkLogs.push({
+              level: "info",
+              message: `${series.name}: ${changes.map((change) => change.summary).join(" · ")}`,
+            });
           }
         }
       });
-      for (const line of pendingLogs) options.log("info", line);
-      for (let k = 0; k < chunk.length; k++)
-        options.progress(++result.processed, matches.length);
+      logChunk(chunkLogs);
+      chunkDone(chunk.length);
     }
-  }
+  };
+  const settled = await Promise.allSettled(
+    [...byProvider].map(([providerId, group]) =>
+      refreshProvider(providerId, group)
+    )
+  );
+  // Every provider settles before a failure surfaces, so none writes after the Task ends.
+  for (const outcome of settled)
+    if (outcome.status === "rejected") throw outcome.reason;
   options.log(
     result.failed ? "warn" : "success",
     `Checked ${result.processed} matched series; ${result.updates} have provider updates${result.failed ? `; ${result.failed} could not be read` : ""}${result.skipped ? `; ${result.skipped} skipped (provider disabled)` : ""}.`

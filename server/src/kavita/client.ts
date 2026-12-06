@@ -110,9 +110,43 @@ interface ConnectionLibraries {
   requests: number;
 }
 const libraryCache = new Map<string, ConnectionLibraries>();
+
+/**
+ * Kavita's server info (`installId` and version), shared by every client of
+ * one connection and kept for 60 seconds from when Kavita answered. Keyed by
+ * `${baseUrl}\0${apiKey}`. Concurrent lookups share the request in flight; a
+ * failed request is not kept, and a connection change clears every entry
+ * (an answer arriving after the change is not kept either).
+ */
+const SERVER_INFO_CACHE_TTL_MS = 60_000;
+interface ConnectionServerInfo {
+  answer: { info: KavitaServerInfo; at: number } | null;
+  pending: Promise<KavitaServerInfo> | null;
+}
+const serverInfoCache = new Map<string, ConnectionServerInfo>();
+
+/** `promise`, or a rejection as soon as `signal` aborts; the promise itself keeps running. */
+function untilAborted<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal
+): Promise<T> {
+  if (!signal) return promise;
+  const aborted = () =>
+    signal.reason instanceof Error ? signal.reason : new Error("Aborted");
+  if (signal.aborted) return Promise.reject(aborted());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(aborted());
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
 onSettingChange("kavita-connection", () => {
   legacyTaskHosts.clear();
   libraryCache.clear();
+  serverInfoCache.clear();
 });
 const inflightPeople = new Map<string, Promise<KavitaPersonDto>>();
 /** Scan task methods reported by /Server/is-task-running?methodName= (ScannerService, as enqueued by TaskScheduler). */
@@ -121,8 +155,32 @@ const SCAN_TASK_METHODS = [
   "ScanLibraries",
   "ScanSeries",
 ] as const;
+/** The task Kavita's POST /Series/refresh-metadata enqueues (MetadataService, via TaskScheduler.RefreshSeriesMetadata). */
+export const COVER_REFRESH_TASK_METHODS = ["GenerateCoversForSeries"] as const;
 /** Hangfire queues that can hold scan jobs — 0.9.1 runs scans on a dedicated "scan" queue. */
 const SCAN_TASK_QUEUES = ["default", "scan"] as const;
+
+/** The H-Tosho view of a Kavita series DTO (GET /api/Series/{id}). */
+export function kavitaSeriesFromDto(series: KavitaSeriesDto): KavitaSeries {
+  return {
+    id: series.id,
+    libraryId: series.libraryId,
+    name: series.name?.trim() || `Series ${series.id}`,
+    slug: String(series.id),
+    bookCount: 0,
+    pages: series.pages ?? undefined,
+    pagesRead: series.pagesRead ?? undefined,
+    totalReads: series.totalReads ?? undefined,
+    userRating: series.userRating ?? undefined,
+    hasUserRated: series.hasUserRated ?? undefined,
+    totalChapterCount: 0,
+    lastAdded: series.lastChapterAddedUtc ?? series.lastChapterAdded,
+    created: series.created ?? undefined,
+    // The filename is not a public URL; its presence enables our proxy.
+    cover: series.coverImage ?? undefined,
+    folderPath: series.folderPath ?? undefined,
+  };
+}
 
 /**
  * Mirror of Kavita's series-name normalization (0.9.x, StringExtensions.ToNormalized):
@@ -318,14 +376,41 @@ export class KavitaClient {
     }
   }
 
-  /** GET /api/Server/server-info-slim */
+  /** GET /api/Server/server-info-slim, answered from the connection's 60-second cache. */
   async getServerInfo(signal?: AbortSignal): Promise<KavitaServerInfo> {
+    const key = `${this.baseUrl}\0${this.apiKey}`;
+    let connection = serverInfoCache.get(key);
+    if (!connection) {
+      connection = { answer: null, pending: null };
+      serverInfoCache.set(key, connection);
+    }
+    const { answer } = connection;
+    if (answer && Date.now() - answer.at < SERVER_INFO_CACHE_TTL_MS)
+      return answer.info;
+    let { pending } = connection;
+    if (!pending) {
+      const known = connection;
+      // Not bound to this caller's signal: other callers share the request.
+      const request = this.fetchServerInfo()
+        .then((info) => {
+          if (serverInfoCache.get(key) === known)
+            known.answer = { info, at: Date.now() };
+          return info;
+        })
+        .finally(() => {
+          if (known.pending === request) known.pending = null;
+        });
+      known.pending = pending = request;
+    }
+    return untilAborted(pending, signal);
+  }
+
+  private async fetchServerInfo(): Promise<KavitaServerInfo> {
     const path = "/Server/server-info-slim";
     const data = await this.getJson(
       path,
       "Kavita server info",
-      isKavitaServerInfoDto,
-      signal
+      isKavitaServerInfoDto
     );
     if (!data?.kavitaVersion) {
       throw new Error(
@@ -350,8 +435,9 @@ export class KavitaClient {
   async testConnection(): Promise<KavitaServerInfo> {
     // Reachability/version and auth/admin checks read independent endpoints —
     // fetch both up front so a slow server pays only one round-trip latency.
+    // Server info is asked of Kavita, never the cache: this checks reachability.
     const [info, user] = await Promise.all([
-      this.getServerInfo(),
+      this.fetchServerInfo(),
       this.getCurrentUser(),
     ]);
     if (!isVersionAtLeast(info.version, KAVITA_MIN_SERVER_VERSION)) {
@@ -377,8 +463,13 @@ export class KavitaClient {
    * observed as a quoted string, so both shapes map to a real boolean. When no
    * scoped call is answered (pre-0.9.1 builds expose the endpoint without the
    * parameter) the legacy bare call is used instead.
+   *
+   * `methods` asks about other task methods instead, such as
+   * `COVER_REFRESH_TASK_METHODS`. The legacy bare call only knows scan tasks.
    */
-  async isTaskRunning(): Promise<boolean> {
+  async isTaskRunning(
+    methods: readonly string[] = SCAN_TASK_METHODS
+  ): Promise<boolean> {
     const legacy = async () =>
       parse(
         await this.getJson(
@@ -398,7 +489,7 @@ export class KavitaClient {
       }
     }
     const controller = new AbortController();
-    const scoped = SCAN_TASK_METHODS.flatMap((method) =>
+    const scoped = methods.flatMap((method) =>
       SCAN_TASK_QUEUES.map((queue) =>
         this.getJson(
           `/Server/is-task-running?methodName=${encodeURIComponent(method)}&queue=${queue}`,
@@ -524,33 +615,12 @@ export class KavitaClient {
       path,
       arrayOf(isKavitaSeriesDto),
       reply
-    ).map((item) => this.mapSeries(item));
-  }
-
-  private mapSeries(series: KavitaSeriesDto): KavitaSeries {
-    return {
-      id: series.id,
-      libraryId: series.libraryId,
-      name: series.name?.trim() || `Series ${series.id}`,
-      slug: String(series.id),
-      bookCount: 0,
-      pages: series.pages ?? undefined,
-      pagesRead: series.pagesRead ?? undefined,
-      totalReads: series.totalReads ?? undefined,
-      userRating: series.userRating ?? undefined,
-      hasUserRated: series.hasUserRated ?? undefined,
-      totalChapterCount: 0,
-      lastAdded: series.lastChapterAddedUtc ?? series.lastChapterAdded,
-      created: series.created ?? undefined,
-      // The filename is not a public URL; its presence enables our proxy.
-      cover: series.coverImage ?? undefined,
-      folderPath: series.folderPath ?? undefined,
-    };
+    ).map((item) => kavitaSeriesFromDto(item));
   }
 
   /** GET /api/Series/{seriesId} */
   async getSeriesById(seriesId: number): Promise<KavitaSeries> {
-    return this.mapSeries(await this.getSeriesDto(seriesId));
+    return kavitaSeriesFromDto(await this.getSeriesDto(seriesId));
   }
 
   /**
@@ -573,7 +643,7 @@ export class KavitaClient {
     if (res.status === 204 || res.status === 404) return null;
     if (res.status !== 200)
       throw this.requestError(action, path, res.status, res.data);
-    return this.mapSeries(
+    return kavitaSeriesFromDto(
       this.checked(action, path, isKavitaSeriesDto, res.data)
     );
   }
@@ -692,6 +762,22 @@ export class KavitaClient {
     opts: UpdateMetadataOptions = {}
   ): Promise<void> {
     const lock = opts.lockMetadata !== false;
+    // Kavita resolves people by person id and silently drops unknown ids, so names
+    // must be resolved through the Person endpoints before the metadata write.
+    // Resolution is independent of the series read, title update and metadata
+    // read, so it starts first and runs alongside them.
+    const resolvingPeople = this.hasMetadataPatch(patch)
+      ? Promise.all([
+          patch.writers !== undefined
+            ? this.resolvePeople(patch.writers)
+            : undefined,
+          patch.artists !== undefined
+            ? this.resolvePeople(patch.artists)
+            : undefined,
+        ]).then(([writers, artists]) => ({ writers, artists }))
+      : undefined;
+    // A failed title write ends the update before the people are awaited.
+    resolvingPeople?.catch(() => undefined);
     if (patch.name !== undefined) {
       const current = await this.getSeriesDto(seriesId);
       const update: KavitaUpdateSeriesDto = {
@@ -722,23 +808,13 @@ export class KavitaClient {
       );
     }
 
-    if (this.hasMetadataPatch(patch)) {
-      // Kavita resolves people by person id and silently drops unknown ids, so names
-      // must be resolved through the Person endpoints before the write. Person
-      // resolution is independent of the metadata read — run both concurrently;
-      // a caller-supplied pre-read skips the GET entirely.
+    if (resolvingPeople) {
+      // A caller-supplied pre-read skips the metadata GET entirely.
       const [read, people] = await Promise.all([
         opts.metadata !== undefined
           ? Promise.resolve(opts.metadata)
           : this.getSeriesMetadata(seriesId),
-        Promise.all([
-          patch.writers !== undefined
-            ? this.resolvePeople(patch.writers)
-            : undefined,
-          patch.artists !== undefined
-            ? this.resolvePeople(patch.artists)
-            : undefined,
-        ]).then(([writers, artists]) => ({ writers, artists })),
+        resolvingPeople,
       ]);
       const metadata = this.normalizeMetadata(read, seriesId);
       // Kavita skips a field's value whenever its lock flag is set in the payload, so
