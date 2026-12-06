@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { holdChunk, saveData } from "./chunks";
 import { downloaderSettings, jobFixture, recommendationSet } from "./fixtures";
 
 /** What the server's Better Edition Search fixture set up for this browser project. */
@@ -220,6 +221,60 @@ test("a series' menu starts a Better Edition Search, and its find is listed with
     url: fixture.find.url,
     allowDuplicate: true,
   });
+});
+
+test("opening a find's details keeps the Better editions list on screen while the details load", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const project = testInfo.project.name;
+  // Data Saver skips the idle warm-up, so only pointing at a card fetches the details.
+  await page.addInitScript(saveData);
+  const details = await holdChunk(page, "GalleryDetailModal");
+  await signIn(page);
+  const fixture = await setUp(page, project);
+  const started = await page.request.post(
+    "/api/doujin/better-editions/search",
+    { data: { seriesId: fixture.series.id } }
+  );
+  expect(started.status()).toBe(202);
+  const { id } = await started.json();
+  await page.request.post(`/api/__test/better-editions/${project}/release`);
+  await expect
+    .poll(() => taskStatus(page, id), { timeout: 15_000 })
+    .toBe("completed");
+
+  await page.goto("/downloader?tab=better-editions");
+  const panel = page.getByRole("tabpanel");
+  const card = panel
+    .getByRole("article")
+    .filter({ hasText: fixture.find.title });
+  const open = card.getByRole("button", {
+    name: `View details for ${fixture.find.title}`,
+  });
+  await expect(card).toBeVisible();
+  expect(details.requests()).toBe(0);
+
+  // Pointing at the card starts fetching the details ahead of the click.
+  await open.hover();
+  await expect.poll(() => details.requests()).toBe(1);
+
+  // While the details are still on their way, the list stays on screen.
+  await open.click();
+  await expect(card).toBeVisible();
+  await expect(
+    panel.getByRole("radiogroup", { name: "Finds shown" })
+  ).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  details.release();
+  await expect(
+    page.getByRole("dialog").getByText(fixture.find.title).first()
+  ).toBeVisible();
+  expect(details.requests()).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(card).toBeVisible();
 });
 
 test("after a search that found nothing, the tab says nothing is waiting", async ({
