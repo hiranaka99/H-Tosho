@@ -427,6 +427,7 @@ export function SegmentedTabs<T extends string>({
   label,
   panelId,
   className,
+  onItemIntent,
 }: {
   items: readonly {
     id: T;
@@ -440,6 +441,8 @@ export function SegmentedTabs<T extends string>({
   label: string;
   panelId: string;
   className?: string;
+  /** The pointer or focus reached a tab: a chance to prefetch what it shows. */
+  onItemIntent?: (id: T) => void;
 }) {
   const { ref, indicatorRef, indicatorStyle } = useSelectionIndicator(
     value,
@@ -471,6 +474,8 @@ export function SegmentedTabs<T extends string>({
           aria-controls={panelId}
           tabIndex={value === item.id ? 0 : -1}
           onClick={() => onChange(item.id)}
+          onPointerEnter={onItemIntent && (() => onItemIntent(item.id))}
+          onFocus={onItemIntent && (() => onItemIntent(item.id))}
           onKeyDown={(event) => {
             if (
               event.key !== "ArrowLeft" &&

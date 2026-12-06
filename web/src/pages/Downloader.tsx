@@ -79,13 +79,20 @@ import {
   writeDownloaderState,
 } from "./downloader/state";
 import { DownloadDestination } from "./downloader/DownloadSetup";
+import {
+  loadDownloadManager,
+  loadGalleryDetailModal,
+  preloadDownloadManager,
+  scheduleIdleDiscoverPreload,
+} from "./downloader/chunks";
+import { DownloadsSkeleton } from "./downloader/DownloadsSkeleton";
 const GalleryDetailModal = React.lazy(() =>
-  import("./downloader/GalleryDetailModal").then((m) => ({
+  loadGalleryDetailModal().then((m) => ({
     default: m.GalleryDetailModal,
   }))
 );
 const ManagerTab = React.lazy(() =>
-  import("./downloader/DownloadManager").then((m) => ({
+  loadDownloadManager().then((m) => ({
     default: m.ManagerTab,
   }))
 );
@@ -189,6 +196,8 @@ const settleAll = async (requests: Promise<unknown>[]) => {
 
 export function Downloader() {
   const qc = useQueryClient();
+  // Warm Gallery Detail and the Download Manager once the page has settled.
+  React.useEffect(() => scheduleIdleDiscoverPreload(), []);
   // Search cards consume live tasks so each doujin reflects queued, downloading,
   // or paused state. Deep links from the Libraries page override cached search
   // state; ordinary navigation restores the last input, committed search, and
@@ -1243,6 +1252,9 @@ export function Downloader() {
         ]}
         value={tab}
         onChange={setTab}
+        onItemIntent={(id) => {
+          if (id === "manager") preloadDownloadManager();
+        }}
         label="Discover sections"
         panelId="downloader-panel"
         className="sticky top-0 z-10 self-start bg-background"
@@ -1369,8 +1381,25 @@ export function Downloader() {
             onOpenSearch={(src, q) => searchTagFragment(q, src)}
           />
         )}
+        {tab === "better-editions" && (
+          <BetterEditionsTab
+            onOpen={setSelected}
+            onDownload={handleStartDownload}
+            downloadSetup={downloadStatus}
+            pendingKeys={pendingKeys}
+          />
+        )}
+
+        {/* Download manager — own component so live task ticks never re-render the page */}
+        {tab === "manager" && (
+          <React.Suspense fallback={<DownloadsSkeleton />}>
+            <ManagerTab />
+          </React.Suspense>
+        )}
+
+        {/* Each lazy modal suspends alone, so loading one never blanks the tab behind it. */}
+        {/* Merged download confirm — reachable from both results grids */}
         <React.Suspense fallback={null}>
-          {/* Merged download confirm — reachable from both results grids */}
           {mergeOpen && mergeItems.length > 0 && (
             <MergeDownloadDialog
               items={mergeItems}
@@ -1384,8 +1413,10 @@ export function Downloader() {
               result={mergeResult}
             />
           )}
+        </React.Suspense>
 
-          {/* Merge selected galleries into an existing Kavita series */}
+        {/* Merge selected galleries into an existing Kavita series */}
+        <React.Suspense fallback={null}>
           {mergeIntoOpen && mergeIntoItems && mergeIntoItems.length > 0 && (
             <MergeIntoSeriesDialog
               items={mergeIntoItems}
@@ -1398,8 +1429,9 @@ export function Downloader() {
               setup={setup}
             />
           )}
+        </React.Suspense>
 
-          {/* Gallery detail modal */}
+        <React.Suspense fallback={null}>
           {feedbackItem && (
             <GalleryFeedbackDialog
               item={feedbackItem}
@@ -1415,6 +1447,10 @@ export function Downloader() {
               onDismiss={() => void doDismissGallery(feedbackItem)}
             />
           )}
+        </React.Suspense>
+
+        {/* Gallery detail modal */}
+        <React.Suspense fallback={null}>
           {selected && (
             <GalleryDetailModal
               item={selected}
@@ -1445,8 +1481,10 @@ export function Downloader() {
               onSearchTag={searchTagFragment}
             />
           )}
+        </React.Suspense>
 
-          {/* Unified search detail: one entry, a selectable real source per variant */}
+        {/* Unified search detail: one entry, a selectable real source per variant */}
+        <React.Suspense fallback={null}>
           {unifiedSelectedEntry &&
             (() => {
               const key =
@@ -1491,18 +1529,6 @@ export function Downloader() {
                 />
               );
             })()}
-
-          {tab === "better-editions" && (
-            <BetterEditionsTab
-              onOpen={setSelected}
-              onDownload={handleStartDownload}
-              downloadSetup={downloadStatus}
-              pendingKeys={pendingKeys}
-            />
-          )}
-
-          {/* Download manager — own component so live task ticks never re-render the page */}
-          {tab === "manager" && <ManagerTab />}
         </React.Suspense>
       </TabPanel>
       {showSelection && (
