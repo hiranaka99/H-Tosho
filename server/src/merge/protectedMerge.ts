@@ -46,7 +46,6 @@ import {
 import { stageMergeDownloads } from "./staging.js";
 import {
   canClearFailedMergeRow,
-  hasPendingMergeRecovery,
   hydrateMergeState,
   initialMergeState,
   persistMergeState,
@@ -143,9 +142,71 @@ function incompleteMergeRows(key: string) {
   }));
 }
 
+type IncompleteMergeRows = ReturnType<typeof incompleteMergeRows>;
+type RetainedMergeState = NonNullable<
+  IncompleteMergeRows[number]["decoded"]["payload"]["mergeProtection"]
+>;
+
+/** A path's identity without touching the disk, folded like `archiveResource`. */
+const lexicalResource = (file: string) => {
+  const absolute = path.resolve(file);
+  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+};
+
+/** Every series a merge names: its target, its sources, and their identities. */
+const seriesNamedBy = (state: RetainedMergeState): number[] => [
+  ...(state.targetSeriesId ? [state.targetSeriesId] : []),
+  ...(state.completedTargetSeriesId ? [state.completedTargetSeriesId] : []),
+  ...state.sourceSeriesIds,
+  ...state.identities.map((identity) => identity.seriesId),
+  ...state.policies.map((policy) => policy.seriesId),
+  ...state.archives.flatMap((archive) =>
+    archive.seriesId ? [archive.seriesId] : []
+  ),
+];
+
+/** True when `folder` is, holds, or sits inside the merge target or a source folder. */
+function sharesMergeFolder(state: RetainedMergeState, folder: string): boolean {
+  const key = lexicalResource(folder);
+  return [
+    state.targetDir,
+    ...state.identities.flatMap((identity) =>
+      identity.folderPath ? [identity.folderPath] : []
+    ),
+  ].some((dir) => {
+    const dirKey = lexicalResource(dir);
+    return pathContains(dirKey, key) || pathContains(key, dirKey);
+  });
+}
+
+/** Retained archives already published inside the merge target folder. */
+async function publishedArchives(state: RetainedMergeState) {
+  const targetKey = await archiveResourceAsync(state.targetDir);
+  const inTarget = await mapLimit(
+    state.archives,
+    16,
+    async (archive) =>
+      pathContains(targetKey, await archiveResourceAsync(archive.path)) &&
+      (await pathExists(archive.path))
+  );
+  return state.archives.filter((_, index) => inTarget[index]);
+}
+
+/** True once any archive of the merge is published in its target, or any move landed. */
+async function hasPublishedArchive(state: RetainedMergeState) {
+  return (
+    (await publishedArchives(state)).length > 0 ||
+    (
+      await mapLimit(state.moves ?? [], 16, (move) =>
+        pathExists(move.destination)
+      )
+    ).includes(true)
+  );
+}
+
 /** Rows of a merge into `seriesId` that completed without its cover check. */
 function coverCheckDue(
-  rows: ReturnType<typeof incompleteMergeRows>,
+  rows: IncompleteMergeRows,
   key: string,
   seriesId: number
 ) {
@@ -790,11 +851,39 @@ export function createProtectedMerge(
       );
   }
 
+  /**
+   * The incomplete merges of the connection that `seriesId` takes part in: as
+   * their target or a source, or by its folder. Only a merge not naming the
+   * series costs one Kavita series read; none touches the disk.
+   */
+  async function mergesOfSeries(session: KavitaMergeSession, seriesId: number) {
+    const key = session.connectionKey;
+    const rows = incompleteMergeRows(key).flatMap((row) => {
+      const state = row.decoded.payload.mergeProtection;
+      return state?.connectionKey === key ? [{ ...row, state }] : [];
+    });
+    const named = rows.filter(({ state }) =>
+      seriesNamedBy(state).includes(seriesId)
+    );
+    if (named.length === rows.length) return named;
+    const kavitaFolder = (await session.getSeriesById(seriesId)).folderPath;
+    const folder = kavitaFolder
+      ? createPathTranslator(
+          () => deps.settings.getDownloaderPaths().libraryPathMappings
+        ).toHost(kavitaFolder)
+      : undefined;
+    return rows.filter(
+      ({ state }) =>
+        seriesNamedBy(state).includes(seriesId) ||
+        (!!folder && sharesMergeFolder(state, folder))
+    );
+  }
+
   async function recoverSeriesWithinLock(seriesId: number): Promise<void> {
     const session = deps.kavita.current();
     if (!session) return;
     const key = session.connectionKey;
-    const rows = incompleteMergeRows(key);
+    const rows = await mergesOfSeries(session, seriesId);
     let completed = false;
     try {
       await completeLateMerges(session, seriesId, rows, () => {
@@ -814,28 +903,13 @@ export function createProtectedMerge(
   async function completeLateMerges(
     session: KavitaMergeSession,
     seriesId: number,
-    rows: ReturnType<typeof incompleteMergeRows>,
+    rows: IncompleteMergeRows,
     onCompleted: () => void
   ): Promise<void> {
     const key = session.connectionKey;
     const paths = createPathTranslator(
       () => deps.settings.getDownloaderPaths().libraryPathMappings
     );
-    type RetainedState = NonNullable<
-      (typeof rows)[number]["decoded"]["payload"]["mergeProtection"]
-    >;
-    /** Retained archives already published inside the merge target folder. */
-    const publishedArchives = async (state: RetainedState) => {
-      const targetKey = await archiveResourceAsync(state.targetDir);
-      const inTarget = await mapLimit(
-        state.archives,
-        16,
-        async (archive) =>
-          pathContains(targetKey, await archiveResourceAsync(archive.path)) &&
-          (await pathExists(archive.path))
-      );
-      return state.archives.filter((_, index) => inTarget[index]);
-    };
     const candidates = rows.flatMap((item) => {
       const state = item.decoded.payload.mergeProtection;
       return state?.connectionKey === key &&
@@ -843,16 +917,8 @@ export function createProtectedMerge(
         ? [{ ...item, state }]
         : [];
     });
-    const onDisk = await mapLimit(
-      candidates,
-      4,
-      async ({ state }) =>
-        (await publishedArchives(state)).length > 0 ||
-        (
-          await mapLimit(state.moves ?? [], 16, (move) =>
-            pathExists(move.destination)
-          )
-        ).includes(true)
+    const onDisk = await mapLimit(candidates, 4, ({ state }) =>
+      hasPublishedArchive(state)
     );
     const intents = candidates.filter((_, index) => onDisk[index]);
     if (!intents.length) return;
@@ -1294,8 +1360,13 @@ export function createProtectedMerge(
     },
 
     async recoverSeries(seriesId: number): Promise<void> {
-      const key = deps.kavita.connectionKey();
-      if (!key || !hasPendingMergeRecovery(key)) return;
+      const session = deps.kavita.current();
+      if (!session) return;
+      const rows = await mergesOfSeries(session, seriesId);
+      const pending = await mapLimit(rows, 4, ({ state }) =>
+        hasPublishedArchive(state)
+      );
+      if (!pending.includes(true)) return;
       await libraryMutations.run([`series:${seriesId}`], () =>
         recoverSeriesWithinLock(seriesId)
       );

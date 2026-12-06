@@ -25,7 +25,9 @@ export type TrackedTopic =
   /** Rows that are, or were, completed downloads: only they are activity. */
   | "completed_downloads"
   /** One per Task type Home shows: `jobs:<type>`. */
-  | `jobs:${HomeJobType}`;
+  | `jobs:${HomeJobType}`
+  /** Protected Merge rows: created, removed, or their status or retained state written. */
+  | "merge_state";
 
 type HomeJobType = "scan-matchable" | "scan-downloaded" | "refresh-matched";
 const HOME_JOB_TYPES: readonly HomeJobType[] = [
@@ -54,6 +56,8 @@ function changed(topic: unknown, seriesId: unknown): null {
 interface Trigger {
   table: string;
   event: "INSERT" | "UPDATE" | "DELETE";
+  /** For an UPDATE: only writes to these columns are reported. */
+  columns?: string[];
   when?: string;
   /** SQL for the topic; a series column also records a series change. */
   topic: string;
@@ -116,6 +120,21 @@ const TRIGGERS: Trigger[] = [
       topic: `'jobs:' || ${row}.type`,
     };
   }),
+  // Progress writes to a running merge are frequent and change nothing retained.
+  ...(["INSERT", "UPDATE", "DELETE"] as const).map((event) => ({
+    table: "jobs",
+    event,
+    ...(event === "UPDATE"
+      ? { columns: ["type", "status", "state_json"] }
+      : {}),
+    when:
+      event === "INSERT"
+        ? "NEW.type = 'merge-series'"
+        : event === "DELETE"
+          ? "OLD.type = 'merge-series'"
+          : "OLD.type = 'merge-series' OR NEW.type = 'merge-series'",
+    topic: "'merge_state'",
+  })),
 ];
 
 /**
@@ -128,7 +147,7 @@ export function trackChanges(sqlite: Database.Database): void {
   TRIGGERS.forEach((trigger, index) => {
     sqlite.exec(
       `CREATE TEMP TRIGGER IF NOT EXISTS htosho_revision_${index}
-       AFTER ${trigger.event} ON main.${trigger.table}
+       AFTER ${trigger.event}${trigger.columns ? ` OF ${trigger.columns.join(", ")}` : ""} ON main.${trigger.table}
        ${trigger.when ? `WHEN ${trigger.when}` : ""}
        BEGIN SELECT htosho_changed(${trigger.topic}, ${trigger.series ?? "NULL"}); END`
     );
