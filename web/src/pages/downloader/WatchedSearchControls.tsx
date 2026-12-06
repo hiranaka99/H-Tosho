@@ -64,6 +64,7 @@ import { WATCHABLE_DOUJIN_SOURCES } from "../../../../server/src/contracts/douji
 import { isDoujinSource } from "../../../../server/src/contracts/doujin";
 import { QUERY_STALE_TIME, queryKeys } from "../../lib/queryKeys";
 import { useStableCallback } from "../../lib/useStableCallback";
+import { usePendingSet } from "../../lib/usePendingSet";
 import {
   editCachedWatch,
   moveFeedWatches,
@@ -574,17 +575,8 @@ export function WatchedTab({
   const [draggedWatch, setDraggedWatch] = React.useState<WatchedSearch | null>(
     null
   );
-  // Watches with a change in flight. Each watch saves on its own; the ref
-  // answers "is this one busy?" synchronously for back-to-back clicks.
-  const [pendingWatches, setPendingWatches] = React.useState<
-    ReadonlySet<number>
-  >(() => new Set());
-  const pendingRef = React.useRef(new Set<number>());
-  const markPending = (id: number, busy: boolean) => {
-    if (busy) pendingRef.current.add(id);
-    else pendingRef.current.delete(id);
-    setPendingWatches(new Set(pendingRef.current));
-  };
+  // Watches with a change in flight. Each watch saves on its own.
+  const [pendingWatches, markPending, isWatchPending] = usePendingSet<number>();
   const [watchError, setWatchError] = React.useState<{
     id: number;
     message: string;
@@ -671,7 +663,7 @@ export function WatchedTab({
     }
   }
   async function togglePause(watch: WatchedSearch) {
-    if (pendingRef.current.has(watch.id)) return;
+    if (isWatchPending(watch.id)) return;
     markPending(watch.id, true);
     setWatchError((current) => (current?.id === watch.id ? null : current));
     const paused = watch.pausedAt === null;
@@ -720,7 +712,7 @@ export function WatchedTab({
   }
   async function moveWatch(watch: WatchedSearch, folderId: number | null) {
     setDraggedWatch(null);
-    if (pendingRef.current.has(watch.id) || watch.folderId === folderId) return;
+    if (isWatchPending(watch.id) || watch.folderId === folderId) return;
     if (folderId !== null && !folders.some((folder) => folder.id === folderId))
       return;
     markPending(watch.id, true);
@@ -802,7 +794,7 @@ export function WatchedTab({
   );
   const startDrag = useStableCallback((watch: WatchedSearch) => {
     if (
-      pendingRef.current.has(watch.id) ||
+      isWatchPending(watch.id) ||
       editingWatch !== null ||
       !foldersQuery.isSuccess ||
       watchesQuery.isError
