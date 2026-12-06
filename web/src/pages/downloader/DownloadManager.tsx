@@ -40,6 +40,7 @@ import {
 } from "../../lib/api";
 import {
   useDownloadActions,
+  useDownloadControlPending,
   useDownloadsQuery,
   useDownloadsSelector,
 } from "../../lib/DownloadsContext";
@@ -327,6 +328,8 @@ const DownloadRow = React.memo(function DownloadRow({
   onEditComicInfo,
 }: RowProps) {
   const title = titleOf(task);
+  // A control in flight: the row takes no other until the server answers.
+  const busy = useDownloadControlPending(task.id);
   const source = SOURCE_LABELS[task.source] ?? task.source;
   const phase = task.state.type;
   const actions = downloadActions(phase);
@@ -359,6 +362,7 @@ const DownloadRow = React.memo(function DownloadRow({
       variant="ghost"
       aria-label={`${label}: ${title}`}
       title={label}
+      disabled={busy}
       onClick={action}
     >
       {glyph}
@@ -368,6 +372,7 @@ const DownloadRow = React.memo(function DownloadRow({
   return (
     <li
       data-download-id={completed || cancelled ? undefined : task.id}
+      aria-busy={busy || undefined}
       className={cn(
         "flex min-w-0 gap-3 p-3 sm:p-4",
         cancelled && "bg-surface-2/40",
@@ -430,6 +435,7 @@ const DownloadRow = React.memo(function DownloadRow({
                 size="sm"
                 variant="outline"
                 className={touch}
+                disabled={busy}
                 onClick={() => onAction(task.id, "retry")}
               >
                 <RotateCcw className="h-4 w-4" /> Retry now
@@ -440,6 +446,7 @@ const DownloadRow = React.memo(function DownloadRow({
                 size="sm"
                 className={touch}
                 aria-label={`Retry ${title}`}
+                disabled={busy}
                 onClick={() => onAction(task.id, "retry")}
               >
                 <RotateCcw className="h-4 w-4" /> Retry

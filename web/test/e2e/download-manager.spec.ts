@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import {
   downloadState,
   type DownloadTask,
@@ -234,4 +234,300 @@ test("expanded completed history mounts a window and keeps keyboard actions avai
   await confirm.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(region).toHaveAccessibleName("Completed , 150 downloads");
   await expect(oldest).toHaveCount(0);
+});
+
+/** Holds every matching request until the test answers it, so the screen can be checked before the server replies. */
+async function holdRequests(page: Page, url: string | RegExp, method = "POST") {
+  const held: Route[] = [];
+  await page.route(url, (route) => {
+    if (route.request().method() !== method) return route.fallback();
+    held.push(route);
+    return undefined;
+  });
+  return {
+    count: () => held.length,
+    /** Answer the oldest held request. */
+    answer: async (
+      response: Parameters<Route["fulfill"]>[0] = {
+        json: { ok: true },
+      }
+    ) => {
+      await expect.poll(() => held.length).toBeGreaterThan(0);
+      const route = held.shift();
+      await route?.fulfill(response);
+    },
+  };
+}
+
+const rowAction = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true });
+
+test("row controls show their result before the server answers", async ({
+  page,
+}) => {
+  await openManager(page, [
+    download(1, { status: "downloading", progressCurrent: 3 }),
+    download(2, { status: "paused" }),
+    download(3),
+    download(4),
+    download(5, { status: "failed", errorMessage: "Gallery not found" }),
+    completed(6),
+  ]);
+
+  const pause = await holdRequests(page, "**/api/downloads/1/pause");
+  await rowAction(page, "Pause: Gallery 1").click();
+  await expect(rowAction(page, "Resume: Gallery 1")).toBeVisible();
+  expect(pause.count()).toBe(1);
+  await pause.answer();
+
+  const resume = await holdRequests(page, "**/api/downloads/2/resume");
+  await rowAction(page, "Resume: Gallery 2").click();
+  await expect(rowAction(page, "Pause: Gallery 2")).toBeVisible();
+  expect(resume.count()).toBe(1);
+  await resume.answer();
+
+  const active = page.getByRole("region", { name: /^Active/ });
+  const prioritize = await holdRequests(page, "**/api/downloads/4/prioritize");
+  await rowAction(page, "Move to top of queue: Gallery 4").click();
+  await expect(
+    active.getByRole("listitem").filter({ hasText: "Next up" })
+  ).toContainText("Gallery 4");
+  expect(prioritize.count()).toBe(1);
+  await prioritize.answer();
+
+  const cancel = await holdRequests(page, "**/api/downloads/3/cancel");
+  await rowAction(page, "Cancel download: Gallery 3").click();
+  await page
+    .getByRole("group", { name: "Confirm cancelling this download" })
+    .getByRole("button", { name: "Cancel download", exact: true })
+    .click();
+  await expect(page.getByRole("region", { name: /^Cancelled/ })).toContainText(
+    "Gallery 3"
+  );
+  expect(cancel.count()).toBe(1);
+  await cancel.answer();
+
+  const retry = await holdRequests(page, "**/api/downloads/5/retry");
+  await page.getByRole("button", { name: "Retry Gallery 5" }).click();
+  await expect(active).toContainText("Gallery 5");
+  await expect(
+    page.getByRole("region", { name: /^Needs attention/ })
+  ).toHaveCount(0);
+  expect(retry.count()).toBe(1);
+  await retry.answer();
+
+  const remove = await holdRequests(page, "**/api/downloads/6", "DELETE");
+  await rowAction(page, "Remove from history: Gallery 6").click();
+  await page
+    .getByRole("group", { name: "Confirm removing this download from history" })
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await expect(page.getByRole("region", { name: /^Completed/ })).toHaveCount(0);
+  expect(remove.count()).toBe(1);
+  await remove.answer();
+});
+
+test("bulk controls show their result before the server answers", async ({
+  page,
+}) => {
+  await openManager(page, [
+    download(1, { status: "downloading", progressCurrent: 3 }),
+    download(2),
+    download(3, { status: "failed", errorMessage: "Gallery not found" }),
+    download(4, { status: "failed", errorMessage: "Gallery not found" }),
+    completed(5),
+    download(6, { status: "failed", errorCode: "cancelled" }),
+  ]);
+  const active = page.getByRole("region", { name: /^Active/ });
+  const bulk = { json: { ok: true, count: 2 } };
+
+  const pauseAll = await holdRequests(page, "**/api/downloads/pause-all");
+  await active.getByRole("button", { name: "Pause all" }).click();
+  await expect(rowAction(page, "Resume: Gallery 1")).toBeVisible();
+  await expect(rowAction(page, "Resume: Gallery 2")).toBeVisible();
+  expect(pauseAll.count()).toBe(1);
+  await pauseAll.answer(bulk);
+
+  const resumeAll = await holdRequests(page, "**/api/downloads/resume-all");
+  await active.getByRole("button", { name: "Resume all" }).click();
+  await expect(rowAction(page, "Pause: Gallery 1")).toBeVisible();
+  await expect(rowAction(page, "Pause: Gallery 2")).toBeVisible();
+  expect(resumeAll.count()).toBe(1);
+  await resumeAll.answer(bulk);
+
+  const retryFailed = await holdRequests(page, "**/api/downloads/retry-failed");
+  await page.getByRole("button", { name: "Retry all 2" }).click();
+  await expect(
+    page.getByRole("region", { name: /^Needs attention/ })
+  ).toHaveCount(0);
+  await expect(active).toContainText("Gallery 3");
+  await expect(active).toContainText("Gallery 4");
+  expect(retryFailed.count()).toBe(1);
+  await retryFailed.answer(bulk);
+
+  const clear = await holdRequests(page, "**/api/downloads/clear-completed");
+  await page.getByRole("button", { name: "Clear completed" }).click();
+  await page
+    .getByRole("group", { name: "Confirm clearing completed downloads" })
+    .getByRole("button", { name: "Clear completed" })
+    .click();
+  await expect(page.getByRole("region", { name: /^Completed/ })).toHaveCount(0);
+  expect(clear.count()).toBe(1);
+  await clear.answer({ json: { ok: true, removed: 1 } });
+
+  const clearCancelled = await holdRequests(
+    page,
+    "**/api/downloads/clear-cancelled"
+  );
+  await page.getByRole("button", { name: "Clear cancelled" }).click();
+  await page
+    .getByRole("group", { name: "Confirm clearing cancelled downloads" })
+    .getByRole("button", { name: "Clear cancelled" })
+    .click();
+  await expect(page.getByRole("region", { name: /^Cancelled/ })).toHaveCount(0);
+  expect(clearCancelled.count()).toBe(1);
+  await clearCancelled.answer({ json: { ok: true, removed: 1 } });
+});
+
+test("a rejected control puts the queue and history back and says why", async ({
+  page,
+}) => {
+  await openManager(page, [
+    download(1, { status: "downloading", progressCurrent: 3 }),
+    completed(2),
+  ]);
+  const completedRegion = page.getByRole("region", { name: /^Completed/ });
+
+  const pause = await holdRequests(page, "**/api/downloads/1/pause");
+  await rowAction(page, "Pause: Gallery 1").click();
+  await expect(rowAction(page, "Resume: Gallery 1")).toBeVisible();
+  await pause.answer({
+    status: 409,
+    json: { error: "This download cannot pause right now" },
+  });
+  await expect(rowAction(page, "Pause: Gallery 1")).toBeVisible();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Download action failed" })
+  ).toContainText("This download cannot pause right now");
+
+  const remove = await holdRequests(page, "**/api/downloads/2", "DELETE");
+  await rowAction(page, "Remove from history: Gallery 2").click();
+  await page
+    .getByRole("group", { name: "Confirm removing this download from history" })
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await expect(completedRegion).toHaveCount(0);
+  await remove.answer({
+    status: 409,
+    json: { error: "This download is still stopping. Try again in a moment." },
+  });
+  await expect(completedRegion).toHaveAccessibleName("Completed , 1 download");
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Could not remove download" })
+  ).toContainText("still stopping");
+});
+
+test("a download with a control in flight takes no other control until it settles", async ({
+  page,
+}) => {
+  const live = download(1, { status: "downloading", progressCurrent: 3 });
+  await openManager(page, [live]);
+  const pauseOrResume = await holdRequests(
+    page,
+    /\/api\/downloads\/1\/(pause|resume)$/
+  );
+  await rowAction(page, "Pause: Gallery 1").click();
+  const resume = rowAction(page, "Resume: Gallery 1");
+  await expect(resume).toBeDisabled();
+
+  // A progress tick the server sent before it paused moves the counters only.
+  await sendFrame(page, {
+    type: "task",
+    task: { ...live, progressCurrent: 4, revision: 2 },
+  });
+  await expect(
+    page.getByText("Paused at 4 of 20 pages", { exact: false })
+  ).toBeVisible();
+  await resume.dispatchEvent("click");
+  expect(pauseOrResume.count()).toBe(1);
+
+  await sendFrame(page, {
+    type: "task",
+    task: download(1, {
+      status: "paused",
+      progressCurrent: 4,
+      revision: 3,
+    }),
+  });
+  await pauseOrResume.answer();
+  await expect(resume).toBeEnabled();
+  await resume.click();
+  await expect(rowAction(page, "Pause: Gallery 1")).toBeVisible();
+  expect(pauseOrResume.count()).toBe(1);
+  await pauseOrResume.answer();
+});
+
+test("Remove and Clear take history entries out without refetching completed downloads while the stream is live", async ({
+  page,
+}) => {
+  const history = Array.from({ length: 8 }, (_, index) => completed(8 - index));
+  await page.route("**/api/downloads/history?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const offset = Number(params.get("offset"));
+    const limit = Number(params.get("limit"));
+    return route.fulfill({
+      json: {
+        items: history.slice(offset, offset + limit),
+        total: history.length,
+      },
+    });
+  });
+  const fetched: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (
+      request.method() === "GET" &&
+      (pathname === "/api/downloads/completed" ||
+        pathname === "/api/downloads/history")
+    )
+      fetched.push(pathname);
+  });
+  await openManager(page, history.slice(0, 3), history);
+  await page.getByRole("radio", { name: /^Completed/ }).click();
+  const region = page.getByRole("region", { name: /^Completed/ });
+  await region
+    .getByRole("button", { name: "Load older downloads (5 more)" })
+    .click();
+  await expect(region.getByRole("listitem")).toHaveCount(8);
+  const settledFetches = fetched.length;
+
+  // One entry from the live list and one from a loaded history page.
+  for (const id of [7, 2]) {
+    const remove = await holdRequests(page, `**/api/downloads/${id}`, "DELETE");
+    await rowAction(page, `Remove from history: Gallery ${id}`).click();
+    await page
+      .getByRole("group", {
+        name: "Confirm removing this download from history",
+      })
+      .getByRole("button", { name: "Remove", exact: true })
+      .click();
+    await expect(
+      rowAction(page, `Remove from history: Gallery ${id}`)
+    ).toHaveCount(0);
+    await sendFrame(page, { type: "removed", ids: [id] });
+    await remove.answer();
+  }
+  await expect(region).toHaveAccessibleName("Completed , 6 downloads");
+
+  const clear = await holdRequests(page, "**/api/downloads/clear-completed");
+  await region.getByRole("button", { name: "Clear completed" }).click();
+  await page
+    .getByRole("group", { name: "Confirm clearing completed downloads" })
+    .getByRole("button", { name: "Clear completed" })
+    .click();
+  await sendFrame(page, { type: "removed", ids: [8, 6, 5, 4, 3, 1] });
+  await clear.answer({ json: { ok: true, removed: 6 } });
+  await expect(region).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(fetched.slice(settledFetches)).toEqual([]);
 });
