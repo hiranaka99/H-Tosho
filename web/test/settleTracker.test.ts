@@ -44,7 +44,7 @@ const WATCHED: QueryKey[] = [
   queryKeys.homeMatches(),
   queryKeys.homeUpdates(),
   queryKeys.homeActivity(),
-  queryKeys.downloadsLibrary("1,2"),
+  queryKeys.downloadsLibrary(1),
   queryKeys.libraryOverride(4),
   queryKeys.series(195),
   queryKeys.series(7),
@@ -462,8 +462,10 @@ test("a download first seen already settled does not settle", async () => {
   ]);
 });
 
-test("only a completed download refreshes downloads and the library", async () => {
-  const { tracker, stale } = await harness([]);
+test("only a completed download refreshes downloads and its own import state", async () => {
+  const { qc, tracker, stale } = await harness([]);
+  const otherImport = queryKeys.downloadsLibrary(2);
+  qc.setQueryData(otherImport, "cached");
   tracker.observeDownloads([download(1, "downloading")]);
   tracker.observeDownloads([download(1, "failed")]);
   await settled();
@@ -475,8 +477,9 @@ test("only a completed download refreshes downloads and the library", async () =
   assert.deepEqual(stale(), [
     '["home-matches"]',
     '["home-activity"]',
-    '["downloads-library","1,2"]',
+    '["downloads-library",1]',
     // A downloaded find leaves the Better editions list.
     '["better-editions","waiting"]',
   ]);
+  assert.equal(qc.getQueryState(otherImport)?.isInvalidated, false);
 });
