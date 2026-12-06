@@ -25,53 +25,23 @@ function candidateKey(
   return `${candidate.providerId}:${candidate.providerSeriesId}`;
 }
 
-/** Fast lookup of series IDs that currently have at least one unrejected match suggestion. */
-export function pendingMatchSuggestionSeriesIds(
-  seriesIds?: readonly number[]
-): Set<number> {
-  if (seriesIds && !seriesIds.length) return new Set();
-  const db = getDb(),
-    connectionKey = currentMatchConnection();
-  const targetIds = seriesIds ? [...new Set(seriesIds)] : null;
-  const suggestionRows: Array<{ seriesId: number; candidatesJson: string }> =
-    [];
-  if (targetIds) {
-    for (let i = 0; i < targetIds.length; i += 500) {
-      const chunk = targetIds.slice(i, i + 500);
-      suggestionRows.push(
-        ...db
-          .select({
-            seriesId: schema.matchSuggestions.seriesId,
-            candidatesJson: schema.matchSuggestions.candidatesJson,
-          })
-          .from(schema.matchSuggestions)
-          .where(
-            and(
-              eq(schema.matchSuggestions.connectionKey, connectionKey),
-              inArray(schema.matchSuggestions.seriesId, chunk)
-            )
-          )
-          .all()
-      );
-    }
-  } else {
-    suggestionRows.push(
-      ...db
-        .select({
-          seriesId: schema.matchSuggestions.seriesId,
-          candidatesJson: schema.matchSuggestions.candidatesJson,
-        })
-        .from(schema.matchSuggestions)
-        .where(eq(schema.matchSuggestions.connectionKey, connectionKey))
-        .all()
-    );
-  }
-  if (!suggestionRows.length) return new Set();
-  const candidateSeriesIds = suggestionRows.map((row) => row.seriesId);
-  const settledStatuses = new Set<number>();
+type SuggestionRow = typeof schema.matchSuggestions.$inferSelect;
+
+/**
+ * For the series that have suggestions: which are already matched (or being
+ * synced), and which candidates were rejected. Reads only those series' rows,
+ * so a large library with a short review queue stays cheap.
+ */
+function suggestionState(
+  seriesIds: readonly number[],
+  connectionKey: string
+): { settled: Set<number>; rejected: Set<string> } {
+  const db = getDb();
+  const settled = new Set<number>();
   const rejected = new Set<string>();
-  for (let i = 0; i < candidateSeriesIds.length; i += 500) {
-    const chunk = candidateSeriesIds.slice(i, i + 500);
+  const unique = [...new Set(seriesIds)];
+  for (let i = 0; i < unique.length; i += 500) {
+    const chunk = unique.slice(i, i + 500);
     for (const row of db
       .select({
         id: schema.seriesMatches.kavitaSeriesId,
@@ -81,7 +51,7 @@ export function pendingMatchSuggestionSeriesIds(
       .where(inArray(schema.seriesMatches.kavitaSeriesId, chunk))
       .all()) {
       if (row.status === "matched" || row.status === "syncing")
-        settledStatuses.add(row.id);
+        settled.add(row.id);
     }
     for (const row of db
       .select({
@@ -100,54 +70,88 @@ export function pendingMatchSuggestionSeriesIds(
       rejected.add(`${row.seriesId}:${candidateKey(row)}`);
     }
   }
-  const out = new Set<number>();
-  for (const row of suggestionRows) {
-    if (settledStatuses.has(row.seriesId)) continue;
-    const candidates = parseCandidateMatches(row.candidatesJson);
-    if (
-      candidates.some(
-        (item) => !rejected.has(`${row.seriesId}:${candidateKey(item)}`)
-      )
-    ) {
-      out.add(row.seriesId);
+  return { settled, rejected };
+}
+
+/** The first candidate the user has not rejected, unless the series is already matched. */
+function pendingCandidate(
+  row: Pick<SuggestionRow, "seriesId" | "candidatesJson">,
+  state: ReturnType<typeof suggestionState>
+): CandidateMatch | undefined {
+  if (state.settled.has(row.seriesId)) return undefined;
+  return parseCandidateMatches(row.candidatesJson).find(
+    (item) => !state.rejected.has(`${row.seriesId}:${candidateKey(item)}`)
+  );
+}
+
+/** Fast lookup of series IDs that currently have at least one unrejected match suggestion. */
+export function pendingMatchSuggestionSeriesIds(
+  seriesIds?: readonly number[]
+): Set<number> {
+  if (seriesIds && !seriesIds.length) return new Set();
+  const db = getDb(),
+    connectionKey = currentMatchConnection();
+  const targetIds = seriesIds ? [...new Set(seriesIds)] : null;
+  const columns = {
+    seriesId: schema.matchSuggestions.seriesId,
+    candidatesJson: schema.matchSuggestions.candidatesJson,
+  };
+  const suggestionRows: Array<{ seriesId: number; candidatesJson: string }> =
+    [];
+  if (targetIds) {
+    for (let i = 0; i < targetIds.length; i += 500) {
+      suggestionRows.push(
+        ...db
+          .select(columns)
+          .from(schema.matchSuggestions)
+          .where(
+            and(
+              eq(schema.matchSuggestions.connectionKey, connectionKey),
+              inArray(
+                schema.matchSuggestions.seriesId,
+                targetIds.slice(i, i + 500)
+              )
+            )
+          )
+          .all()
+      );
     }
+  } else {
+    suggestionRows.push(
+      ...db
+        .select(columns)
+        .from(schema.matchSuggestions)
+        .where(eq(schema.matchSuggestions.connectionKey, connectionKey))
+        .all()
+    );
   }
-  return out;
+  if (!suggestionRows.length) return new Set();
+  const state = suggestionState(
+    suggestionRows.map((row) => row.seriesId),
+    connectionKey
+  );
+  return new Set(
+    suggestionRows
+      .filter((row) => pendingCandidate(row, state))
+      .map((row) => row.seriesId)
+  );
 }
 
 export function listMatchSuggestions() {
-  const db = getDb(),
-    connectionKey = currentMatchConnection();
-  const statuses = new Map(
-    db
-      .select({
-        id: schema.seriesMatches.kavitaSeriesId,
-        status: schema.seriesMatches.status,
-      })
-      .from(schema.seriesMatches)
-      .all()
-      .map((row) => [row.id, row.status])
-  );
-  const rejected = new Set(
-    db
-      .select()
-      .from(schema.rejectedMatchCandidates)
-      .where(eq(schema.rejectedMatchCandidates.connectionKey, connectionKey))
-      .all()
-      .map((row) => `${row.seriesId}:${candidateKey(row)}`)
-  );
-  return db
+  const connectionKey = currentMatchConnection();
+  const rows = getDb()
     .select()
     .from(schema.matchSuggestions)
     .where(eq(schema.matchSuggestions.connectionKey, connectionKey))
-    .all()
+    .all();
+  if (!rows.length) return [];
+  const state = suggestionState(
+    rows.map((row) => row.seriesId),
+    connectionKey
+  );
+  return rows
     .flatMap((row) => {
-      if (["matched", "syncing"].includes(statuses.get(row.seriesId) ?? ""))
-        return [];
-      const candidates = parseCandidateMatches(row.candidatesJson);
-      const candidate = candidates.find(
-        (item) => !rejected.has(`${row.seriesId}:${candidateKey(item)}`)
-      );
+      const candidate = pendingCandidate(row, state);
       if (!candidate) return [];
       const { candidatesJson: _, ...identity } = row;
       return [{ ...identity, candidate }];

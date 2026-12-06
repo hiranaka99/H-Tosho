@@ -40,6 +40,56 @@ export function clearLibraryMatchCache(): void {
   publish(new Map());
 }
 
+/**
+ * Galleries asked about within this long of each other share one request:
+ * sections of a page that resolve moments apart (Home's Following finds and
+ * recommendations) are checked together instead of in sequence.
+ */
+export const LIBRARY_MATCH_COALESCE_MS = 50;
+const queued = new Map<string, DoujinSearchResult>();
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Check these galleries with the next batch; each is in flight until its reply. */
+function queueChecks(items: readonly DoujinSearchResult[]) {
+  for (const item of items) {
+    const key = `${item.source}:${item.galleryId}`;
+    inflight.add(key);
+    queued.set(key, item);
+  }
+  if (!queued.size || flushTimer !== null) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    const batch = [...queued.values()];
+    queued.clear();
+    for (let i = 0; i < batch.length; i += LIBRARY_MATCH_CHUNK)
+      void checkChunk(batch.slice(i, i + LIBRARY_MATCH_CHUNK));
+  }, LIBRARY_MATCH_COALESCE_MS);
+}
+
+async function checkChunk(chunk: DoujinSearchResult[]) {
+  const chunkKeys = chunk.map((item) => `${item.source}:${item.galleryId}`);
+  try {
+    const response = await api.libraryMatches(chunk);
+    const fetchedAt = Date.now();
+    const byKey = new Map<string, DuplicateReport>();
+    for (const report of response.reports) {
+      byKey.set(`${report.source}:${report.galleryId}`, report);
+    }
+    const next = new Map(matchCache);
+    for (const key of chunkKeys) {
+      // Re-insert so recently checked entries stay at the tail of Map order.
+      next.delete(key);
+      next.set(key, { report: byKey.get(key) ?? null, fetchedAt });
+    }
+    pruneLibraryMatchCache(next, MAX_CACHE_ENTRIES);
+    publish(next);
+  } catch {
+    // Leave uncached so future renders/retries can re-check transient errors.
+  } finally {
+    for (const key of chunkKeys) inflight.delete(key);
+  }
+}
+
 function sameReports(
   a: ReadonlyMap<string, DuplicateReport>,
   b: ReadonlyMap<string, DuplicateReport>
@@ -95,39 +145,7 @@ export function useLibraryMatchReports(
         if (!inflight.has(key)) pending.push(item);
       }
     }
-    if (!pending.length) return;
-
-    const chunks: DoujinSearchResult[][] = [];
-    for (let i = 0; i < pending.length; i += LIBRARY_MATCH_CHUNK) {
-      chunks.push(pending.slice(i, i + LIBRARY_MATCH_CHUNK));
-    }
-
-    for (const chunk of chunks) {
-      const chunkKeys = chunk.map((item) => `${item.source}:${item.galleryId}`);
-      for (const key of chunkKeys) inflight.add(key);
-      void (async () => {
-        try {
-          const response = await api.libraryMatches(chunk);
-          const fetchedAt = Date.now();
-          const byKey = new Map<string, DuplicateReport>();
-          for (const report of response.reports) {
-            byKey.set(`${report.source}:${report.galleryId}`, report);
-          }
-          const next = new Map(matchCache);
-          for (const key of chunkKeys) {
-            // Re-insert so recently checked entries stay at the tail of Map order.
-            next.delete(key);
-            next.set(key, { report: byKey.get(key) ?? null, fetchedAt });
-          }
-          pruneLibraryMatchCache(next, MAX_CACHE_ENTRIES);
-          publish(next);
-        } catch {
-          // Leave uncached so future renders/retries can re-check transient errors.
-        } finally {
-          for (const key of chunkKeys) inflight.delete(key);
-        }
-      })();
-    }
+    queueChecks(pending);
   });
   React.useEffect(() => {
     checkUnchecked();

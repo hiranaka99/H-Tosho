@@ -3,6 +3,7 @@ import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
 import { jobQueue } from "../../jobs/queue.js";
 import {
+  currentMatchConnection,
   listMatchSuggestions,
   rejectMatchCandidate,
   restoreMatchCandidate,
@@ -15,6 +16,9 @@ import { connectedClient, intParam, kavitaCoverUrl } from "./helpers.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
 import { readField } from "../../contracts/guards.js";
 import { readJsonObject } from "../../lib/requestBody.js";
+import { topicRevision } from "../../db/revisions.js";
+import { getKavitaConnection } from "../../services/settings.js";
+import { revalidated, revisionTag } from "./revalidation.js";
 
 export const api = new Hono();
 
@@ -35,30 +39,56 @@ function firstHistoryError(detailsJson: string | null): string | null {
   }
 }
 
-api.get("/home/matches", (c) => {
-  const items = listMatchSuggestions().map((item) => ({
-    ...item,
-    cover: item.cover ? kavitaCoverUrl(item.seriesId, item.cover) : null,
-    candidate: {
-      ...item.candidate,
-      coverUrl: rewriteMangaDexCoverUrl(item.candidate.coverUrl),
-    },
-  }));
-  const latest = [
-    jobQueue.latest("scan-matchable"),
-    jobQueue.latest("scan-downloaded"),
-  ]
-    .filter((job) => !!job)
-    .toSorted((a, b) => b.id - a.id)[0];
-  return c.json({
-    items,
-    configured: !!connectedClient(),
-    scan:
-      jobQueue.activeByTypes(["scan-matchable", "scan-downloaded"])[0] ??
-      latest ??
-      null,
-  });
-});
+/** Which Kavita server Home lists for, and whether one is connected at all: both shape every Home reply. */
+function connectionState(): { connection: string; configured: boolean } {
+  const { baseUrl, apiKey } = getKavitaConnection();
+  return {
+    connection: currentMatchConnection(),
+    configured: !!baseUrl && !!apiKey,
+  };
+}
+
+api.get("/home/matches", (c) =>
+  revalidated(
+    c,
+    () =>
+      revisionTag(
+        "matches",
+        topicRevision(
+          "match_suggestions",
+          "rejected_match_candidates",
+          "series_matches",
+          "jobs:scan-matchable",
+          "jobs:scan-downloaded"
+        ),
+        connectionState()
+      ),
+    () => {
+      const items = listMatchSuggestions().map((item) => ({
+        ...item,
+        cover: item.cover ? kavitaCoverUrl(item.seriesId, item.cover) : null,
+        candidate: {
+          ...item.candidate,
+          coverUrl: rewriteMangaDexCoverUrl(item.candidate.coverUrl),
+        },
+      }));
+      const latest = [
+        jobQueue.latest("scan-matchable"),
+        jobQueue.latest("scan-downloaded"),
+      ]
+        .filter((job) => !!job)
+        .toSorted((a, b) => b.id - a.id)[0];
+      return {
+        items,
+        configured: !!connectedClient(),
+        scan:
+          jobQueue.activeByTypes(["scan-matchable", "scan-downloaded"])[0] ??
+          latest ??
+          null,
+      };
+    }
+  )
+);
 
 api.post("/home/matches/scan", (c) => {
   if (!connectedClient())
@@ -113,22 +143,38 @@ api.delete("/home/matches/:id/reject", async (c) => {
 });
 
 /** Provider changes to the exact candidate each series is matched to. */
-api.get("/home/updates", (c) => {
-  const items = listMatchUpdates().map((item) => ({
-    ...item,
-    cover: item.cover ? kavitaCoverUrl(item.seriesId, item.cover) : null,
-    candidateCoverUrl:
-      rewriteMangaDexCoverUrl(item.candidateCoverUrl ?? undefined) ?? null,
-  }));
-  return c.json({
-    items,
-    configured: !!connectedClient(),
-    refresh:
-      jobQueue.activeByTypes(["refresh-matched"])[0] ??
-      jobQueue.latest("refresh-matched") ??
-      null,
-  });
-});
+api.get("/home/updates", (c) =>
+  revalidated(
+    c,
+    () =>
+      revisionTag(
+        "updates",
+        topicRevision(
+          "match_updates",
+          "series_matches",
+          "series_field_policies",
+          "jobs:refresh-matched"
+        ),
+        connectionState()
+      ),
+    () => {
+      const items = listMatchUpdates().map((item) => ({
+        ...item,
+        cover: item.cover ? kavitaCoverUrl(item.seriesId, item.cover) : null,
+        candidateCoverUrl:
+          rewriteMangaDexCoverUrl(item.candidateCoverUrl ?? undefined) ?? null,
+      }));
+      return {
+        items,
+        configured: !!connectedClient(),
+        refresh:
+          jobQueue.activeByTypes(["refresh-matched"])[0] ??
+          jobQueue.latest("refresh-matched") ??
+          null,
+      };
+    }
+  )
+);
 
 api.post("/home/updates/refresh", (c) => {
   if (!connectedClient())
@@ -165,7 +211,20 @@ for (const [method, dismissed] of [
 const timestamp = (value: string) =>
   Date.parse(value.includes("T") ? value : value.replace(" ", "T") + "Z");
 
-api.get("/home/activity", (c) => {
+api.get("/home/activity", (c) =>
+  revalidated(
+    c,
+    () =>
+      revisionTag(
+        "activity",
+        topicRevision("sync_history", "completed_downloads")
+      ),
+    recentActivity
+  )
+);
+
+/** The latest syncs and completed downloads, newest first. */
+function recentActivity() {
   const db = getDb();
   const history = db
     .select({
@@ -210,13 +269,11 @@ api.get("/home/activity", (c) => {
       createdAt: row.finishedAt ?? row.createdAt,
       href: "/downloader?tab=downloads",
     }));
-  return c.json(
-    [...history, ...downloads]
-      .toSorted(
-        (a, b) =>
-          timestamp(b.createdAt) - timestamp(a.createdAt) ||
-          b.id.localeCompare(a.id)
-      )
-      .slice(0, 12)
-  );
-});
+  return [...history, ...downloads]
+    .toSorted(
+      (a, b) =>
+        timestamp(b.createdAt) - timestamp(a.createdAt) ||
+        b.id.localeCompare(a.id)
+    )
+    .slice(0, 12);
+}
