@@ -46,6 +46,8 @@ const WATCHED: QueryKey[] = [
   queryKeys.libraryOverride(4),
   queryKeys.series(195),
   queryKeys.series(7),
+  queryKeys.appliedCover(195),
+  queryKeys.appliedCover(7),
   queryKeys.watchedGalleryFeed("home"),
   queryKeys.watchedSearches(),
   queryKeys.betterEditions("waiting"),
@@ -112,7 +114,9 @@ test("a settled apply refreshes provider updates and only its own series", async
   await poll([apply("completed")]);
   assert.ok(stale().includes('["home-updates"]'));
   assert.ok(stale().includes('["series",195]'));
+  assert.ok(stale().includes('["applied-cover",195]'));
   assert.ok(!stale().includes('["series",7]'));
+  assert.ok(!stale().includes('["applied-cover",7]'));
 });
 
 test("a Task that drops out of the list between polls has settled", async () => {

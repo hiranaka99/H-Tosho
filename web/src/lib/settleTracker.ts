@@ -196,8 +196,15 @@ function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
       settle.seriesIds.forEach((id) => seriesIds.add(id));
     }
   }
-  if (allSeries) add(queryKeys.series());
-  else seriesIds.forEach((id) => add(queryKeys.series(id)));
+  if (allSeries) {
+    add(queryKeys.series());
+    add(queryKeys.appliedCover());
+  } else {
+    seriesIds.forEach((id) => {
+      add(queryKeys.series(id));
+      add(queryKeys.appliedCover(id));
+    });
+  }
   return [...keys.values()];
 }
 

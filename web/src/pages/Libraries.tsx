@@ -621,6 +621,7 @@ interface SeriesCardProps {
   query: string;
   priority?: boolean;
   onOpen: (row: SeriesRow) => void;
+  onPrefetch?: (row: SeriesRow) => void;
   onToggle: (id: number) => void;
   onPreview: (row: SeriesRow) => void;
   onEdit: (row: SeriesRow) => void;
@@ -640,6 +641,7 @@ const SeriesCard = React.memo(function SeriesCard({
   query,
   priority = false,
   onOpen,
+  onPrefetch,
   onToggle,
   onPreview,
   onEdit,
@@ -651,6 +653,7 @@ const SeriesCard = React.memo(function SeriesCard({
   return (
     <Card
       data-library-motion-id={`shelf:${r.id}`}
+      onPointerEnter={selectMode ? undefined : () => onPrefetch?.(r)}
       className={cn(
         "ui-card-interactive group relative z-0 flex min-w-0 flex-col transition-colors duration-200 focus-within:z-40",
         checked
@@ -663,6 +666,7 @@ const SeriesCard = React.memo(function SeriesCard({
         type="button"
         data-grid-cell
         className="flex w-full flex-col rounded-xl text-left"
+        onFocus={selectMode ? undefined : () => onPrefetch?.(r)}
         onClick={(event) => {
           event.stopPropagation();
           if (selectMode) onToggle(r.id);
@@ -1007,6 +1011,63 @@ export function Libraries({ review = false }: { review?: boolean }) {
     : -1;
   const nextReview =
     reviewIndex >= 0 ? reviewQueue[reviewIndex + 1] : undefined;
+  React.useEffect(() => {
+    if (!identify || !nextReview) return;
+    const nextId = nextReview.id;
+    void qc.prefetchQuery({
+      queryKey: queryKeys.series(nextId),
+      queryFn: ({ signal }) => api.series(nextId, { signal }),
+      staleTime: QUERY_STALE_TIME.SHORT,
+    });
+    void qc.prefetchQuery({
+      queryKey: queryKeys.fieldPolicy(nextId),
+      queryFn: ({ signal }) => api.fieldPolicy(nextId, { signal }),
+      staleTime: QUERY_STALE_TIME.SHORT,
+    });
+    void qc.prefetchQuery({
+      queryKey: queryKeys.appliedCover(nextId),
+      queryFn: ({ signal }) => api.appliedCover(nextId, { signal }),
+      staleTime: QUERY_STALE_TIME.SHORT,
+    });
+    if (nextReview.providerId && nextReview.providerSeriesId) {
+      const providerId = nextReview.providerId;
+      const providerSeriesId = nextReview.providerSeriesId;
+      void qc.prefetchQuery({
+        queryKey: queryKeys.identifyPreview(
+          nextId,
+          providerId,
+          providerSeriesId
+        ),
+        queryFn: ({ signal }) =>
+          api.seriesCandidateMetadata(nextId, providerId, providerSeriesId, {
+            signal,
+          }),
+        staleTime: QUERY_STALE_TIME.SHORT,
+      });
+      if (providerId === "mangadex") {
+        void qc.prefetchQuery({
+          queryKey: queryKeys.volumeCovers(
+            nextId,
+            providerId,
+            providerSeriesId
+          ),
+          queryFn: ({ signal }) =>
+            api.volumeCovers(nextId, providerId, providerSeriesId, { signal }),
+          staleTime: QUERY_STALE_TIME.SHORT,
+        });
+      }
+    } else {
+      void qc.prefetchQuery({
+        queryKey: queryKeys.identify(nextId),
+        queryFn: ({ signal }) => api.identify(nextId, { signal }),
+        staleTime: 60_000,
+      });
+    }
+    if (nextReview.cover) {
+      const img = new Image();
+      img.src = nextReview.cover;
+    }
+  }, [identify, nextReview, qc]);
   const [comicInfo, setComicInfo] = React.useState<{
     id: number;
     name: string;
@@ -1322,6 +1383,21 @@ export function Libraries({ review = false }: { review?: boolean }) {
       return next;
     });
   }, []);
+  const prefetchCard = React.useCallback(
+    (row: SeriesRow) => {
+      void qc.prefetchQuery({
+        queryKey: queryKeys.series(row.id),
+        queryFn: ({ signal }) => api.series(row.id, { signal }),
+        staleTime: QUERY_STALE_TIME.SHORT,
+      });
+      void qc.prefetchQuery({
+        queryKey: queryKeys.fieldPolicy(row.id),
+        queryFn: ({ signal }) => api.fieldPolicy(row.id, { signal }),
+        staleTime: QUERY_STALE_TIME.SHORT,
+      });
+    },
+    [qc]
+  );
 
   const enqueue = useMutation({
     mutationFn: ({
@@ -2332,6 +2408,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     query={deferredQuery}
                     priority={index < 6}
                     onOpen={openCard}
+                    onPrefetch={prefetchCard}
                     onToggle={toggleCheck}
                     onPreview={previewCard}
                     onEdit={editCard}

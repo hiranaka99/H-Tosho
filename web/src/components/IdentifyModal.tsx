@@ -903,6 +903,7 @@ export function IdentifyModal({
     onSuccess: (res) => {
       if (res.status === "repaired") showRepairedCover();
       void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.appliedCover(seriesId) });
       void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
       void qc.invalidateQueries({
         queryKey: queryKeys.metadataHistory(seriesId),
@@ -1091,13 +1092,33 @@ export function IdentifyModal({
     enabled: selected?.providerId === "mangadex",
     staleTime: QUERY_STALE_TIME.SHORT,
   });
-  // Covers from an earlier apply, read fresh for each review: a restore can replace them.
+  // Covers from an earlier apply; invalidated on Settle, unmatch, and cover repair.
   const appliedCover = useQuery({
     queryKey: queryKeys.appliedCover(seriesId),
     queryFn: ({ signal }) => api.appliedCover(seriesId, { signal }),
     enabled: Boolean(selected) || effectiveHasMatch,
-    staleTime: 0,
+    staleTime: QUERY_STALE_TIME.SHORT,
   });
+  const prefetchCandidate = React.useCallback(
+    (candidate: MatchCandidate) => {
+      void qc.prefetchQuery({
+        queryKey: queryKeys.identifyPreview(
+          seriesId,
+          candidate.providerId,
+          candidate.providerSeriesId
+        ),
+        queryFn: ({ signal }) =>
+          api.seriesCandidateMetadata(
+            seriesId,
+            candidate.providerId,
+            candidate.providerSeriesId,
+            { signal }
+          ),
+        staleTime: QUERY_STALE_TIME.SHORT,
+      });
+    },
+    [qc, seriesId]
+  );
   const resolvedTitle =
     selectedTitle ??
     preview.data?.titleChoices.defaultTitle ??
@@ -1669,6 +1690,8 @@ export function IdentifyModal({
                           key={key}
                           data-candidate-key={key}
                           onClick={() => reviewCandidate(c, true)}
+                          onPointerEnter={() => prefetchCandidate(c)}
+                          onFocus={() => prefetchCandidate(c)}
                           className="flex w-full items-center gap-3 rounded-md px-2 py-3 text-left transition-colors hover:bg-surface-2"
                         >
                           <div className="flex h-16 w-11 shrink-0 items-center justify-center overflow-hidden rounded bg-surface-2">
