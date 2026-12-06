@@ -52,7 +52,6 @@ import {
   Badge,
   PageHeader,
   ErrorState,
-  SegmentedTabs,
   SegmentedControl,
   TabPanel,
   Disclosure,
@@ -77,6 +76,8 @@ import {
   useSettingsDraft,
   useSettingsNavigation,
 } from "../lib/SettingsDrafts";
+import { SettingsTabs, useVisitedTabs } from "../components/SettingsTabs";
+import { onceVisible } from "../lib/onceVisible";
 import { isEhentaiSite } from "../../../server/src/contracts/doujin";
 
 type Notif = SettingsType["notifications"];
@@ -151,6 +152,7 @@ function draftLocation(id: string): { tab: SettingsTab; section: string } {
     return { tab: "notifications", section: "notifications" };
   return { tab: "account", section: "account-security" };
 }
+const draftTab = (id: string) => draftLocation(id).tab;
 
 /** Draft ids whose field errors should show even on untouched fields (after a save attempt). */
 const RevealContext = React.createContext<ReadonlySet<string>>(new Set());
@@ -888,7 +890,11 @@ function KavitaConnectionCard() {
     },
   });
   const conn = connection.value;
-  const setConn = connection.setValue;
+  // A notice describes the values it was shown for, so an edit clears it.
+  const setConn = (next: KavitaConnection) => {
+    setNotice(null);
+    connection.setValue(next);
+  };
   const connTouched = useFieldTouched();
   const revealed = useRevealed("connection");
   const testKavita = useMutation({
@@ -932,13 +938,6 @@ function KavitaConnectionCard() {
         cause: `${sentence(error instanceof Error ? error.message : String(error))} Try again.`,
       }),
   });
-  const connectionChanged = useDepsChanged([
-    conn.baseUrl,
-    conn.apiKey,
-    connection.dirty,
-  ]);
-  if (connectionChanged && connection.dirty && notice !== null) setNotice(null);
-
   const state = !kavita.data
     ? kavita.isError
       ? "unknown"
@@ -1668,10 +1667,12 @@ function ProviderRow({
         error: `Could not run the test. ${sentence(error instanceof Error ? error.message : String(error))} Try again.`,
       }),
   });
-  const credentialsKey = React.useMemo(() => JSON.stringify(creds), [creds]);
-  // A test result describes the credentials it ran with.
-  const testInputsChanged = useDepsChanged([credentialsKey, provider.enabled]);
-  if (testInputsChanged && testMsg !== null) setTestMsg(null);
+  // A test result describes the credentials and switch it ran with, so
+  // changing either clears it.
+  const setCredentials: typeof credentials.setValue = (next) => {
+    setTestMsg(null);
+    credentials.setValue(next);
+  };
   const hasFields = provider.credentialFields.length > 0;
   const testBlocked = credentials.dirty
     ? "Save changes first to test the new credentials."
@@ -1804,7 +1805,10 @@ function ProviderRow({
             aria-label={`Use ${provider.name}`}
             checked={provider.enabled}
             disabled={toggling}
-            onCheckedChange={onToggle}
+            onCheckedChange={(enabled) => {
+              setTestMsg(null);
+              onToggle(enabled);
+            }}
           />
         </div>
       </div>
@@ -1837,7 +1841,7 @@ function ProviderRow({
                     value={creds[cf.key] ?? ""}
                     onChange={(e) => {
                       const next = e.target.value;
-                      credentials.setValue((prev) => ({
+                      setCredentials((prev) => ({
                         ...prev,
                         [cf.key]: next,
                       }));
@@ -1873,7 +1877,10 @@ function ProviderRow({
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={credentials.discard}
+                  onClick={() => {
+                    setTestMsg(null);
+                    credentials.discard();
+                  }}
                   aria-label={`Revert ${provider.name} credential changes`}
                 >
                   <RotateCcw className="h-3.5 w-3.5" /> Revert
@@ -2999,11 +3006,15 @@ function NotificationsCard({
     },
   });
   const notif = notifications.value;
-  const setNotif = notifications.setValue;
   const notifTouched = useFieldTouched();
   const [notifMsg, setNotifMsg] = React.useState<{ discord: string } | null>(
     null
   );
+  // A test result describes the settings it ran with, so an edit clears it.
+  const setNotif: typeof notifications.setValue = (next) => {
+    setNotifMsg(null);
+    notifications.setValue(next);
+  };
   const testNotif = useMutation({
     mutationFn: () => api.testNotifications(notif),
     onSuccess: (r) => setNotifMsg(r),
@@ -3012,12 +3023,6 @@ function NotificationsCard({
         discord: `Could not send a test notification. ${sentence(error instanceof Error ? error.message : String(error))} Try again.`,
       }),
   });
-  // A test result describes the settings it ran with.
-  const notifInputsChanged = useDepsChanged([
-    notif.discord.enabled,
-    notif.discord.webhookUrl,
-  ]);
-  if (notifInputsChanged && notifMsg !== null) setNotifMsg(null);
   return (
     <Card id="notifications" className="animate-fade-up scroll-mt-16">
       <SectionHeader icon={<Bell className="h-4 w-4" />} title="Notifications">
@@ -3108,7 +3113,10 @@ function NotificationsCard({
               <Button
                 variant="outline"
                 className="min-h-11"
-                onClick={() => notifications.discard()}
+                onClick={() => {
+                  setNotifMsg(null);
+                  notifications.discard();
+                }}
               >
                 Load saved settings
               </Button>
@@ -3116,7 +3124,10 @@ function NotificationsCard({
                 variant="outline"
                 className="min-h-11"
                 onClick={() =>
-                  setNotif((value) => ({ ...value, revision: saved.revision }))
+                  notifications.setValue((value) => ({
+                    ...value,
+                    revision: saved.revision,
+                  }))
                 }
               >
                 Replace saved settings with my draft
@@ -3157,7 +3168,6 @@ function NotificationsCard({
 export function Settings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
-  const { dirtyIds } = useSettingsNavigation();
   const settings = useQuery({
     queryKey: ["settings"],
     queryFn: api.settings,
@@ -3179,13 +3189,7 @@ export function Settings() {
     legacyTab ??
     SETTINGS_TABS.find((item) => item.id === requestedTab)?.id ??
     "kavita";
-  // Tabs mount on first visit and then stay mounted: a section's draft can only
-  // be saved by the page save bar while that section is mounted.
-  const [visitedTabs, setVisitedTabs] = React.useState<
-    ReadonlySet<SettingsTab>
-  >(() => new Set([tab]));
-  if (!visitedTabs.has(tab)) setVisitedTabs(new Set([...visitedTabs, tab]));
-  const mounted = (id: SettingsTab) => id === tab || visitedTabs.has(id);
+  const mounted = useVisitedTabs(tab);
   const setTab = React.useCallback(
     (next: SettingsTab) =>
       setSearchParams((previous) => {
@@ -3206,22 +3210,24 @@ export function Settings() {
         { replace: true }
       );
   }, [legacyTab, setSearchParams]);
+  // Some sections render only once settings load, so look again then.
+  const settingsLoaded = Boolean(s);
   React.useEffect(() => {
     if (!location.hash) return undefined;
-    const timer = window.setTimeout(() => {
-      const section = document.getElementById(
-        decodeURIComponent(location.hash.slice(1))
-      );
-      // Only sections on the visible tab; hidden panels cannot take focus.
-      if (!section || section.closest("[hidden]")) return;
-      section.scrollIntoView({ block: "start" });
-      section
-        .querySelector<HTMLInputElement>("input")
-        ?.focus({ preventScroll: true });
-    }, 100);
-    return () => window.clearTimeout(timer);
-  }, [s, location.hash, tab]);
+    const id = decodeURIComponent(location.hash.slice(1));
+    return onceVisible(
+      () => document.getElementById(id),
+      (section) => {
+        section.scrollIntoView({ block: "start" });
+        section
+          .querySelector<HTMLInputElement>("input")
+          ?.focus({ preventScroll: true });
+      }
+    );
+  }, [settingsLoaded, location.hash, tab]);
 
+  const cancelJump = React.useRef<() => void>(undefined);
+  React.useEffect(() => () => cancelJump.current?.(), []);
   /** Reveal every invalid field in these sections and take the user to the first one. */
   const showSections = React.useCallback(
     (ids: string[]) => {
@@ -3229,14 +3235,17 @@ export function Settings() {
       setRevealed((current) => new Set([...current, ...ids]));
       const { tab: target, section } = draftLocation(ids[0]);
       setTab(target);
-      window.setTimeout(() => {
-        const element = document.getElementById(section);
-        const field = element?.querySelector<HTMLElement>(
-          '[aria-invalid="true"]'
-        );
-        (field ?? element)?.scrollIntoView({ block: "center" });
-        field?.focus({ preventScroll: true });
-      }, 120);
+      cancelJump.current?.();
+      cancelJump.current = onceVisible(
+        () => document.getElementById(section),
+        (element) => {
+          const field = element.querySelector<HTMLElement>(
+            '[aria-invalid="true"]'
+          );
+          (field ?? element).scrollIntoView({ block: "center" });
+          field?.focus({ preventScroll: true });
+        }
+      );
     },
     [setTab]
   );
@@ -3271,11 +3280,9 @@ export function Settings() {
           title="Settings"
           subtitle="Connect Kavita, choose sources and downloads, and manage notifications and your account."
         />
-        <SegmentedTabs
-          items={SETTINGS_TABS.map((item) => ({
-            ...item,
-            dirty: dirtyIds.some((id) => draftLocation(id).tab === item.id),
-          }))}
+        <SettingsTabs
+          items={SETTINGS_TABS}
+          tabOf={draftTab}
           value={tab}
           onChange={setTab}
           label="Settings sections"
