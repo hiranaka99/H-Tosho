@@ -47,6 +47,18 @@ export interface DoujinSuggestion {
   url?: string;
 }
 
+/** How a caller with a deadline (unified autocomplete) asks for suggestions. */
+export interface DoujinSuggestOptions {
+  /**
+   * Longest the caller can wait (ms) for this Doujin Provider's rate-limit
+   * slot. When the throttle wait would be longer, the provider answers `[]`
+   * straight away without taking the slot; cached answers and lookups already
+   * in flight are still used. Omitted: wait as long as the provider normally
+   * would.
+   */
+  waitBudgetMs?: number;
+}
+
 export interface DoujinSearchResult {
   source: DoujinSource;
   galleryId: string;
@@ -252,7 +264,8 @@ export interface DoujinProvider {
     query: string,
     limit?: number,
     context?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: DoujinSuggestOptions
   ): Promise<DoujinSuggestion[]>;
   /** Recheck cached/history candidates against current provider exclusions. */
   filterRecommendations?(

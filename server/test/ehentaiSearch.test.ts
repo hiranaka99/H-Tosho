@@ -2337,3 +2337,55 @@ test("E-Hentai tag suggestions remember the 256 most recent lookups", async () =
     resetEhentaiGate({ html: FAST_GATE, api: FAST_GATE, image: FAST_GATE });
   }
 });
+
+test("an E-Hentai tag suggestion lookup that cannot get an API turn within its wait budget answers empty at once and takes no turn", async () => {
+  resetRequests();
+  routeTagSuggestions();
+  await withBusyApiLane(1_000, async () => {
+    const primedAt = Date.now();
+    resetRequests();
+
+    const skipped = await ehentaiProvider.suggest!(
+      "artist:overbudget",
+      10,
+      undefined,
+      undefined,
+      { waitBudgetMs: 100 }
+    );
+    const skippedAfter = Date.now() - primedAt;
+
+    assert.deepEqual(skipped, []);
+    assert.ok(skippedAfter < 500, `skipped after ${skippedAfter}ms`);
+    assert.equal(tagSuggestRequests().length, 0);
+
+    // The skip neither took the next turn nor was remembered as "no tags".
+    const answered = await ehentaiProvider.suggest!("artist:overbudget");
+    const answeredAfter = Date.now() - primedAt;
+    assert.deepEqual(
+      answered.map((s) => s.filter),
+      ['artist:"overbudget one$"']
+    );
+    assert.ok(answeredAfter < 1_700, `next turn after ${answeredAfter}ms`);
+  });
+});
+
+test("a remembered E-Hentai tag suggestion is answered even when no API turn fits the wait budget", async () => {
+  resetRequests();
+  routeTagSuggestions();
+  await ehentaiProvider.suggest!("artist:budgetcached");
+  await withBusyApiLane(1_000, async () => {
+    resetRequests();
+    const cached = await ehentaiProvider.suggest!(
+      "artist:budgetcached",
+      10,
+      undefined,
+      undefined,
+      { waitBudgetMs: 100 }
+    );
+    assert.deepEqual(
+      cached.map((s) => s.filter),
+      ['artist:"budgetcached one$"']
+    );
+    assert.equal(tagSuggestRequests().length, 0);
+  });
+});

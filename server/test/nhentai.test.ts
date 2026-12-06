@@ -1618,3 +1618,61 @@ test("a namespaced prefix never answers an unscoped longer prefix", async () => 
   ]);
   assert.equal(bodies.length, 3);
 });
+
+test("autocomplete that cannot get a suggestion slot within its wait budget answers empty at once and takes no slot", async () => {
+  process.env.NHENTAI_API_KEY = "test-key-123";
+  // Earlier rate-limit tests may have left nHentai's adaptive slowdown
+  // raised, so the effective gap between slots is measured, not assumed.
+  nhentaiRateLimits.intervalMs.suggest = 300;
+  const asked: string[] = [];
+  handler = (url, init) => {
+    if (!url.includes("/api/v2/tags/search")) return jsonResponse({}, 404);
+    const { query } = JSON.parse(String(init?.body)) as { query: string };
+    asked.push(query);
+    return jsonResponse([
+      {
+        id: 12,
+        type: "artist",
+        name: `${query} one`,
+        slug: "one",
+        url: "/artist/one/",
+        count: 1,
+      },
+    ]);
+  };
+  await nhentaiProvider.suggest!("slotprimer", 5);
+  let at = Date.now();
+  await nhentaiProvider.suggest!("slotgap", 5);
+  const slotGapMs = Date.now() - at;
+  at = Date.now();
+
+  const skipped = await nhentaiProvider.suggest!(
+    "overbudget",
+    5,
+    undefined,
+    undefined,
+    { waitBudgetMs: 100 }
+  );
+  assert.deepEqual(skipped, []);
+  assert.ok(Date.now() - at < slotGapMs / 2, "skipped without waiting");
+  assert.deepEqual(asked, ["slotprimer", "slotgap"]);
+
+  // A remembered answer still comes back within the budget.
+  assert.deepEqual(
+    named(
+      await nhentaiProvider.suggest!("slotgap", 5, undefined, undefined, {
+        waitBudgetMs: 100,
+      })
+    ),
+    ["artist:slotgap one"]
+  );
+
+  // The skip neither took the next slot nor was remembered as "no tags".
+  const answered = await nhentaiProvider.suggest!("overbudget", 5);
+  const nextSlotMs = Date.now() - at;
+  assert.deepEqual(named(answered), ["artist:overbudget one"]);
+  assert.ok(
+    nextSlotMs < slotGapMs * 1.6,
+    `next slot after ${nextSlotMs}ms (gap ${slotGapMs}ms)`
+  );
+});

@@ -20,6 +20,7 @@ import {
   type DoujinSearchResult,
   type DoujinSort,
   type DoujinSuggestion,
+  type DoujinSuggestOptions,
 } from "./types.js";
 import { deleteOldest } from "../lib/collections.js";
 import {
@@ -118,11 +119,36 @@ let last429At = 0;
 /** After this long without a 429, the adaptive slowdown decays back to 1x. */
 const THROTTLE_DECAY_MS = 5 * 60_000;
 const THROTTLE_MULTIPLIER_MAX = 6;
+/** Callers queued for (or sleeping until) their slot, per RateClass. */
+const waitingByClass = new Map<RateClass, number>();
+
+/** This RateClass's minimum interval for the current key tier, before slowdown. */
+function classIntervalMs(cls: RateClass): number {
+  return getApiKey()
+    ? nhentaiRateLimits.intervalMs[cls]
+    : Math.max(
+        nhentaiRateLimits.intervalMs[cls],
+        nhentaiRateLimits.anonIntervalMs[cls]
+      );
+}
+
+/** Approximate wait (ms) before a new `acquireSlot(cls)` call would get its slot. */
+function estimatedSlotWaitMs(cls: RateClass): number {
+  const now = Date.now();
+  const intervalMs = classIntervalMs(cls) * throttleMultiplier;
+  const next = Math.max(
+    lastAnyAt + nhentaiRateLimits.minAnyGapMs - now,
+    (lastByClass.get(cls) ?? 0) + intervalMs - now,
+    0
+  );
+  return next + (waitingByClass.get(cls) ?? 0) * intervalMs;
+}
 
 async function acquireSlot(
   cls: RateClass,
   signal?: AbortSignal
 ): Promise<void> {
+  waitingByClass.set(cls, (waitingByClass.get(cls) ?? 0) + 1);
   const run = (throttleTails.get(cls) ?? Promise.resolve()).then(async () => {
     // A caller that gave up while queued must not consume a slot.
     signal?.throwIfAborted();
@@ -137,12 +163,7 @@ async function acquireSlot(
         throttleMultiplier = 1;
       }
       const now = Date.now();
-      const intervalMs = getApiKey()
-        ? nhentaiRateLimits.intervalMs[cls]
-        : Math.max(
-            nhentaiRateLimits.intervalMs[cls],
-            nhentaiRateLimits.anonIntervalMs[cls]
-          );
+      const intervalMs = classIntervalMs(cls);
       const waitMs = Math.max(
         lastAnyAt + nhentaiRateLimits.minAnyGapMs - now,
         (lastByClass.get(cls) ?? 0) + intervalMs * throttleMultiplier - now
@@ -162,7 +183,11 @@ async function acquireSlot(
       () => undefined
     )
   );
-  await run;
+  try {
+    await run;
+  } finally {
+    waitingByClass.set(cls, (waitingByClass.get(cls) ?? 1) - 1);
+  }
 }
 
 /**
@@ -709,7 +734,8 @@ function narrowCachedTags(request: TagSearchRequest): ApiTag[] | null {
 
 async function searchTagsCached(
   request: TagSearchRequest,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  waitBudgetMs?: number
 ): Promise<ApiTag[] | null> {
   signal?.throwIfAborted();
   const body = JSON.stringify(request);
@@ -722,6 +748,14 @@ async function searchTagsCached(
   const narrowed = narrowCachedTags(request);
   if (narrowed) return narrowed;
   let entry = suggestInflight.get(body);
+  // A caller with a deadline skips a lookup it could not start in time,
+  // without queueing for (and so delaying the next) suggestion slot.
+  if (
+    !entry &&
+    waitBudgetMs !== undefined &&
+    estimatedSlotWaitMs("suggest") > waitBudgetMs
+  )
+    return null;
   if (!entry) {
     const ac = new AbortController();
     const promise = (async () => {
@@ -1502,13 +1536,15 @@ export const nhentaiProvider: DoujinProvider = {
     query: string,
     limit = 10,
     _context?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: DoujinSuggestOptions
   ): Promise<DoujinSuggestion[]> {
     const lookup = nhentaiAutocompleteQuery(query);
     if (!lookup) return [];
     const data = await searchTagsCached(
       { ...lookup, limit: Math.min(Math.max(limit, 1), 50) },
-      signal
+      signal,
+      options?.waitBudgetMs
     );
     if (!data) return [];
 
