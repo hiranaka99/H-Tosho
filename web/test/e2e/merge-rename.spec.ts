@@ -138,6 +138,121 @@ test.beforeEach(async ({ page }) => {
     .click();
 });
 
+const duplicateReviewChunk = /\/assets\/DuplicateReviewDialog-[\w-]+\.js$/;
+
+test("queueing a merge starts loading duplicate review during the check and honors the decision", async ({
+  page,
+}) => {
+  const checkGate = Promise.withResolvers<void>();
+  let checkStarted = false;
+  await page.route("**/api/downloads/duplicates", async (route) => {
+    checkStarted = true;
+    await checkGate.promise;
+    await route.fulfill({
+      json: {
+        reports: [
+          {
+            source: "hitomi",
+            galleryId: "sample-02",
+            title: "Garden Stories 02",
+            matches: [
+              {
+                source: "hitomi",
+                galleryId: "owned-02",
+                title: "Owned copy of Garden Stories 02",
+                artists: ["Sample Artist"],
+                status: "completed",
+                reasons: ["Matching title"],
+              },
+            ],
+          },
+        ],
+        warnings: [],
+      },
+    });
+  });
+  let chunkRequests = 0;
+  await page.route(duplicateReviewChunk, (route) => {
+    chunkRequests++;
+    return route.continue();
+  });
+  const submissions: unknown[] = [];
+  await page.route("**/api/jobs", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    submissions.push(route.request().postDataJSON());
+    return route.fulfill({ json: { id: 9003 } });
+  });
+  const merge = page.getByRole("dialog", { name: "Merge into series" });
+  const queue = merge.getByRole("button", { name: "Queue merge (1 gallery)" });
+  const review = page.getByRole("dialog", { name: "Possible duplicates" });
+  await merge
+    .getByRole("checkbox", {
+      name: "I reviewed current protection and lock inheritance.",
+    })
+    .check();
+  try {
+    await queue.click();
+    await expect.poll(() => checkStarted).toBe(true);
+    await expect.poll(() => chunkRequests).toBe(1);
+    await expect(review).toHaveCount(0);
+  } finally {
+    checkGate.resolve();
+  }
+  await expect(
+    review.getByText("Owned copy of Garden Stories 02")
+  ).toBeVisible();
+  await review.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(queue).toBeEnabled();
+  expect(submissions).toEqual([]);
+
+  await queue.click();
+  await review.getByRole("button", { name: "Download anyway" }).click();
+  await expect(merge).toHaveCount(0);
+  expect(submissions).toMatchObject([
+    { downloads: [{ galleryId: "sample-02", allowDuplicate: true }] },
+  ]);
+  expect(chunkRequests).toBe(1);
+});
+
+test("queueing a merge with no duplicates proceeds while the review bundle is pending", async ({
+  page,
+}) => {
+  const chunkGate = Promise.withResolvers<void>();
+  let chunkStarted = false;
+  await page.route(duplicateReviewChunk, async (route) => {
+    chunkStarted = true;
+    await chunkGate.promise;
+    await route.continue();
+  });
+  let submission: unknown;
+  await page.route("**/api/jobs", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    submission = route.request().postDataJSON();
+    return route.fulfill({ json: { id: 9004 } });
+  });
+  const merge = page.getByRole("dialog", { name: "Merge into series" });
+  await merge
+    .getByRole("checkbox", {
+      name: "I reviewed current protection and lock inheritance.",
+    })
+    .check();
+  try {
+    await merge
+      .getByRole("button", { name: "Queue merge (1 gallery)" })
+      .click();
+    await expect.poll(() => chunkStarted).toBe(true);
+    await expect(merge).toHaveCount(0);
+    await expect(
+      page.getByRole("dialog", { name: "Possible duplicates" })
+    ).toHaveCount(0);
+    expect(submission).toMatchObject({
+      downloads: [{ galleryId: "sample-02", allowDuplicate: false }],
+    });
+  } finally {
+    chunkGate.resolve();
+  }
+});
+
 test("Watched can rename with a queued merge and preserve drafts after an error", async ({
   page,
 }, testInfo) => {
