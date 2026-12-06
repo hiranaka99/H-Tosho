@@ -18,16 +18,16 @@ import { readJobPayload } from "../jobs/storage.js";
 import { createPathTranslator } from "../kavita/libraryPaths.js";
 import {
   hashArchiveFile,
-  listCbzFiles,
+  listCbzFilesAsync,
   mergeCbzFiles,
   readComicInfo,
-  resolveExistingFile,
+  resolveExistingFileAsync,
   setComicInfoFields,
 } from "../lib/cbz.js";
-import { sleep } from "../lib/http.js";
+import { mapLimit, sleep } from "../lib/http.js";
 import {
   archiveMutations,
-  archiveResource,
+  archiveResourceAsync,
   libraryMutations,
 } from "../lib/mutations.js";
 import { lastSegment, pathContains } from "../lib/paths.js";
@@ -91,15 +91,23 @@ const DEFAULT_LIBRARY_INDEX: MergeLibraryIndexPort = {
   queueMatchDiscovery: () => {},
 };
 
-function validateExistingMergeChapters(
+const pathExists = (file: string): Promise<boolean> =>
+  fs.promises.access(file).then(
+    () => true,
+    () => false
+  );
+
+async function validateExistingMergeChapters(
   edits: Record<string, string> | undefined,
   targetDir: string
-): [string, string][] {
+): Promise<[string, string][]> {
   const entries = Object.entries(edits ?? {});
   if (!entries.length) return entries;
-  const targetArchives = new Set(listCbzFiles(targetDir).map(archiveResource));
+  const targetArchives = new Set(
+    await mapLimit(await listCbzFilesAsync(targetDir), 16, archiveResourceAsync)
+  );
   for (const [file, number] of entries) {
-    if (!targetArchives.has(archiveResource(file)))
+    if (!targetArchives.has(await archiveResourceAsync(file)))
       throw new Error(
         `Chapter edit is not an existing target archive: ${file}`
       );
@@ -193,24 +201,24 @@ export function createProtectedMerge(
     for (const move of state.moves ?? []) {
       if (move.status !== "pending") continue;
       await archiveMutations.run(
-        [
-          archiveResource(state.targetDir),
-          archiveResource(move.source),
-          archiveResource(move.destination),
-        ],
+        await Promise.all(
+          [state.targetDir, move.source, move.destination].map(
+            archiveResourceAsync
+          )
+        ),
         async () => {
           checkCancelled(job.id, signal);
           if (
             move.source === move.destination ||
             !pathContains(
-              archiveResource(state.targetDir),
-              archiveResource(move.destination)
+              await archiveResourceAsync(state.targetDir),
+              await archiveResourceAsync(move.destination)
             )
           ) {
             throw new Error("Invalid pending merge destination");
           }
-          const source = resolveExistingFile(move.source);
-          const destination = resolveExistingFile(move.destination);
+          const source = await resolveExistingFileAsync(move.source);
+          const destination = await resolveExistingFileAsync(move.destination);
           if (!source && !destination) {
             throw new Error(
               "Neither archive in the pending merge publication exists; restore the archive before retrying"
@@ -301,7 +309,7 @@ export function createProtectedMerge(
       );
     }
     if (job.payload.targetDir)
-      validateExistingMergeChapters(
+      await validateExistingMergeChapters(
         job.payload.existingChapters,
         job.payload.targetDir
       );
@@ -317,7 +325,7 @@ export function createProtectedMerge(
       job.payload.mergeProtection
     );
     requireMergeAuthority(checked.preview);
-    validateExistingMergeChapters(
+    await validateExistingMergeChapters(
       job.payload.existingChapters,
       checked.targetDir
     );
@@ -371,7 +379,10 @@ export function createProtectedMerge(
       throw new Error("At least one .cbz file or gallery is required");
     checkCancelled(job.id, signal);
     for (const file of sourceFiles) {
-      if (!resolveExistingFile(file) || !file.toLowerCase().endsWith(".cbz"))
+      if (
+        !(await resolveExistingFileAsync(file)) ||
+        !file.toLowerCase().endsWith(".cbz")
+      )
         throw new Error(`Source archive not found: ${file}`);
     }
     for (const number of Object.values(job.payload.chapters ?? {})) {
@@ -440,16 +451,16 @@ export function createProtectedMerge(
     };
     const loopRecheck = () => recheck(true);
     if (!targetDir) throw new Error("targetDir required");
-    const existingEdits = validateExistingMergeChapters(
+    const existingEdits = await validateExistingMergeChapters(
       job.payload.existingChapters,
       targetDir
     );
-    fs.mkdirSync(targetDir, { recursive: true });
-    fs.accessSync(targetDir, fs.constants.W_OK);
+    await fs.promises.mkdir(targetDir, { recursive: true });
+    await fs.promises.access(targetDir, fs.constants.W_OK);
     await recheck(true);
     const chapters = job.payload.chapters;
     await journal?.captureArchives([
-      ...new Set([...sourceFiles, ...listCbzFiles(targetDir)]),
+      ...new Set([...sourceFiles, ...(await listCbzFilesAsync(targetDir))]),
     ]);
     checkCancelled(job.id, signal);
     const sourceSeriesIds = job.payload.mergeProtection.sourceSeriesIds.filter(
@@ -533,7 +544,7 @@ export function createProtectedMerge(
         const fields: Record<string, string> = { Number: number.trim() };
         if (renamedSeries) fields.Series = renamedSeries;
         await setComicInfoFields(resolved, fields, loopRecheck);
-        editedPaths.add(archiveResource(resolved));
+        editedPaths.add(await archiveResourceAsync(resolved));
         log(
           "success",
           `Updated existing chapter number: ${path.basename(file)}`
@@ -547,9 +558,9 @@ export function createProtectedMerge(
       }
     }
     if (renamedSeries) {
-      for (const file of listCbzFiles(targetDir)) {
+      for (const file of await listCbzFilesAsync(targetDir)) {
         checkCancelled(job.id, signal);
-        if (editedPaths.has(archiveResource(file))) continue;
+        if (editedPaths.has(await archiveResourceAsync(file))) continue;
         const xml = await readComicInfo(file);
         if (!xml || parseComicInfo(xml).fields.Series !== renamedSeries) {
           await setComicInfoFields(
@@ -810,62 +821,76 @@ export function createProtectedMerge(
     const paths = createPathTranslator(
       () => deps.settings.getDownloaderPaths().libraryPathMappings
     );
-    const intents = rows
-      .flatMap((item) => {
-        const state = item.decoded.payload.mergeProtection;
-        return state?.connectionKey === key &&
-          state.completedTargetSeriesId !== seriesId
-          ? [{ ...item, state }]
-          : [];
-      })
-      .filter(({ state: retainedState }) => {
-        return (
-          retainedState.archives.some(
-            (archive) =>
-              pathContains(
-                archiveResource(retainedState.targetDir),
-                archiveResource(archive.path)
-              ) && fs.existsSync(archive.path)
-          ) ||
-          (retainedState.moves ?? []).some((move) =>
-            fs.existsSync(move.destination)
+    type RetainedState = NonNullable<
+      (typeof rows)[number]["decoded"]["payload"]["mergeProtection"]
+    >;
+    /** Retained archives already published inside the merge target folder. */
+    const publishedArchives = async (state: RetainedState) => {
+      const targetKey = await archiveResourceAsync(state.targetDir);
+      const inTarget = await mapLimit(
+        state.archives,
+        16,
+        async (archive) =>
+          pathContains(targetKey, await archiveResourceAsync(archive.path)) &&
+          (await pathExists(archive.path))
+      );
+      return state.archives.filter((_, index) => inTarget[index]);
+    };
+    const candidates = rows.flatMap((item) => {
+      const state = item.decoded.payload.mergeProtection;
+      return state?.connectionKey === key &&
+        state.completedTargetSeriesId !== seriesId
+        ? [{ ...item, state }]
+        : [];
+    });
+    const onDisk = await mapLimit(
+      candidates,
+      4,
+      async ({ state }) =>
+        (await publishedArchives(state)).length > 0 ||
+        (
+          await mapLimit(state.moves ?? [], 16, (move) =>
+            pathExists(move.destination)
           )
-        );
-      });
+        ).includes(true)
+    );
+    const intents = candidates.filter((_, index) => onDisk[index]);
     if (!intents.length) return;
     const chapters = await session.getChaptersBySeries(seriesId);
     const indexed = new Set(
-      chapters.flatMap((chapter) =>
-        (chapter.files ?? []).flatMap((file) =>
-          file.filePath ? [archiveResource(paths.toHost(file.filePath))] : []
-        )
+      await mapLimit(
+        chapters.flatMap((chapter) =>
+          (chapter.files ?? []).flatMap((file) =>
+            file.filePath ? [paths.toHost(file.filePath)] : []
+          )
+        ),
+        16,
+        archiveResourceAsync
       )
     );
+    const isIndexed = async (file: string) =>
+      indexed.has(await archiveResourceAsync(file));
     for (const { row, decoded, state } of intents) {
-      const published = state.archives.filter(
-        (archive) =>
-          pathContains(
-            archiveResource(state.targetDir),
-            archiveResource(archive.path)
-          ) && fs.existsSync(archive.path)
-      );
+      const published = await publishedArchives(state);
       const proposedArchives = [...state.archives];
       for (const move of state.moves ?? []) {
+        const destinationKey = await archiveResourceAsync(move.destination);
         if (
-          !indexed.has(archiveResource(move.destination)) ||
-          !fs.existsSync(move.destination) ||
-          published.some(
-            (archive) =>
-              archiveResource(archive.path) ===
-              archiveResource(move.destination)
-          )
+          !indexed.has(destinationKey) ||
+          !(await pathExists(move.destination)) ||
+          (
+            await mapLimit(published, 16, (archive) =>
+              archiveResourceAsync(archive.path)
+            )
+          ).includes(destinationKey)
         ) {
           continue;
         }
-        const source = state.archives.find(
-          (archive) =>
-            archiveResource(archive.path) === archiveResource(move.source)
+        const sourceKey = await archiveResourceAsync(move.source);
+        const archiveKeys = await mapLimit(state.archives, 16, (archive) =>
+          archiveResourceAsync(archive.path)
         );
+        const source = state.archives[archiveKeys.indexOf(sourceKey)];
         if (!source)
           throw new ProtectedMergeError(
             "Pending publication has no retained source identity"
@@ -881,26 +906,22 @@ export function createProtectedMerge(
         }
         const archive = { ...source, path: move.destination };
         published.push(archive);
-        if (!fs.existsSync(move.source)) {
+        if (!(await pathExists(move.source))) {
           proposedArchives.splice(proposedArchives.indexOf(source), 1, archive);
           move.status = "published";
         } else {
           proposedArchives.push(archive);
         }
       }
-      if (
-        !published.some((archive) => indexed.has(archiveResource(archive.path)))
-      )
-        continue;
+      const publishedIndexed = await mapLimit(published, 16, (archive) =>
+        isIndexed(archive.path)
+      );
+      if (!publishedIndexed.includes(true)) continue;
       if (decoded.validationError)
         throw new ProtectedMergeError(
           "Retained merge protection is invalid; repair it before syncing"
         );
-      if (
-        !published.every((archive) =>
-          indexed.has(archiveResource(archive.path))
-        )
-      ) {
+      if (publishedIndexed.includes(false)) {
         throw new ProtectedMergeError(
           "An unfinished merge is still split between indexed series; retry it before syncing"
         );
@@ -1175,14 +1196,16 @@ export function createProtectedMerge(
       if (target.legacyMergeFolder) {
         return libraryMutations.run(
           ["*"],
-          () =>
+          async () =>
             archiveMutations.run(
-              [
-                archiveResource(target.targetDir),
-                ...(target.previousOutputPath
-                  ? [archiveResource(target.previousOutputPath)]
-                  : []),
-              ],
+              await Promise.all(
+                [
+                  target.targetDir,
+                  ...(target.previousOutputPath
+                    ? [target.previousOutputPath]
+                    : []),
+                ].map(archiveResourceAsync)
+              ),
               runGuard,
               signal
             ),

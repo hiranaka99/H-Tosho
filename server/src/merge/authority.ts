@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import type {
   MergeProtectionPreview,
   MergeProtectionRequest,
@@ -13,12 +14,12 @@ import type { KavitaChapterDto } from "../kavita/types.js";
 import {
   listCbzFilesAsync,
   readComicInfo,
-  resolveExistingFile,
+  resolveExistingFileAsync,
 } from "../lib/cbz.js";
 import { comicInfoSeries } from "../lib/comicInfoRestore.js";
 import { mapLimit } from "../lib/http.js";
-import { archiveResource, archiveResourceAsync } from "../lib/mutations.js";
-import { lastSegment, pathContains, safeRealpath } from "../lib/paths.js";
+import { archiveResourceAsync } from "../lib/mutations.js";
+import { lastSegment, pathContains } from "../lib/paths.js";
 import { getFieldPolicies } from "../services/fieldPolicies.js";
 import {
   ProtectedMergeError,
@@ -28,18 +29,60 @@ import {
 } from "./types.js";
 import { isPositiveId, isRecord } from "../contracts/guards.js";
 
+// The JS resolver (as archiveResourceAsync uses): fs.promises.realpath can
+// spell Windows paths differently from the identities stored so far.
+const realpathJs = promisify(fs.realpath);
+
+const pathExists = (file: string): Promise<boolean> =>
+  fs.promises.access(file).then(
+    () => true,
+    () => false
+  );
+
 /** Resolve existing ancestors too: a not-yet-created child can still escape through a symlink. */
-export function canonicalMergePath(file: string): string {
+export async function canonicalMergePath(file: string): Promise<string> {
   let ancestor = path.resolve(file);
   const suffix: string[] = [];
-  while (!fs.existsSync(ancestor)) {
+  while (!(await pathExists(ancestor))) {
     const parent = path.dirname(ancestor);
     if (parent === ancestor) break;
     suffix.unshift(path.basename(ancestor));
     ancestor = parent;
   }
-  return path.join(safeRealpath(ancestor), ...suffix);
+  let real = ancestor;
+  try {
+    real = await realpathJs(ancestor);
+  } catch {
+    /* Unreadable: compare the path as given. */
+  }
+  return path.join(real, ...suffix);
 }
+
+/** One resolution's memo of an async path lookup: each path is asked about once. */
+function memoize<T>(
+  lookup: (file: string) => Promise<T>
+): (file: string) => Promise<T> {
+  const known = new Map<string, Promise<T>>();
+  return (file) => {
+    let hit = known.get(file);
+    if (!hit) {
+      hit = lookup(file);
+      known.set(file, hit);
+    }
+    return hit;
+  };
+}
+
+async function filterAsync<T>(
+  items: readonly T[],
+  keep: (item: T) => Promise<boolean>
+): Promise<T[]> {
+  const kept = await mapLimit(items, 16, keep);
+  return items.filter((_, index) => kept[index]);
+}
+
+const libraryFolders = (library?: { paths?: string[]; path?: string }) =>
+  library?.paths ?? (library?.path ? [library.path] : []);
 
 export function parseMergeProtectionRequest(
   value: unknown
@@ -222,39 +265,51 @@ export async function resolveMergeAuthority(
   }
   const dl = settings.getDownloaderPaths();
   const paths = createPathTranslator(() => dl.libraryPathMappings);
+  const exists = memoize(pathExists);
+  const canonical = memoize(canonicalMergePath);
+  const cachedResource = memoize(archiveResourceAsync);
   const libraries = await (chapterCache
     ? chapterCache.libraries(key, () => session.getLibraries())
     : session.getLibraries());
-  const nativeRoots = libraries
-    .flatMap((library) => library.paths ?? (library.path ? [library.path] : []))
-    .filter(
-      (root) =>
-        path.isAbsolute(root) &&
-        (fs.existsSync(root) ||
-          (!!dl.downloadDirectory &&
-            archiveResource(root) ===
-              archiveResource(path.resolve(dl.downloadDirectory))))
-    )
-    .map(canonicalMergePath);
-  const map = (file: string) =>
-    paths.toHostOrNull(file) ??
-    (path.isAbsolute(file) &&
-    (fs.existsSync(file) ||
-      nativeRoots.some((root) => pathContains(root, canonicalMergePath(file))))
-      ? file
-      : null);
-  const libraryRoots = libraries.flatMap((lib) =>
-    (lib.paths ?? (lib.path ? [lib.path] : []))
-      .map(map)
-      .filter((root): root is string => !!root)
+  const downloadKey = dl.downloadDirectory
+    ? await cachedResource(path.resolve(dl.downloadDirectory))
+    : undefined;
+  const nativeRoots = await Promise.all(
+    (
+      await filterAsync(
+        libraries.flatMap(libraryFolders),
+        async (root) =>
+          path.isAbsolute(root) &&
+          ((await exists(root)) ||
+            (downloadKey !== undefined &&
+              (await cachedResource(root)) === downloadKey))
+      )
+    ).map(canonical)
   );
-  const roots = [
-    ...libraryRoots,
-    ...paths.hostRoots(),
-    ...(dl.downloadDirectory ? [dl.downloadDirectory] : []),
-  ].map(canonicalMergePath);
-  const allowed = (file: string) =>
-    roots.some((root) => pathContains(root, canonicalMergePath(file)));
+  const map = async (file: string): Promise<string | null> => {
+    const mapped = paths.toHostOrNull(file);
+    if (mapped !== null) return mapped;
+    if (!path.isAbsolute(file)) return null;
+    if (await exists(file)) return file;
+    const resolved = await canonical(file);
+    return nativeRoots.some((root) => pathContains(root, resolved))
+      ? file
+      : null;
+  };
+  const libraryRoots = (
+    await mapLimit(libraries.flatMap(libraryFolders), 16, map)
+  ).filter((root): root is string => !!root);
+  const roots = await Promise.all(
+    [
+      ...libraryRoots,
+      ...paths.hostRoots(),
+      ...(dl.downloadDirectory ? [dl.downloadDirectory] : []),
+    ].map(canonical)
+  );
+  const allowed = async (file: string) => {
+    const resolved = await canonical(file);
+    return roots.some((root) => pathContains(root, resolved));
+  };
   const all = (
     await Promise.all(
       libraries.map(async (library) =>
@@ -284,21 +339,23 @@ export async function resolveMergeAuthority(
       502
     );
   }
-  const seriesDirectory = (series: (typeof all)[number]): string | null => {
+  const seriesDirectory = async (
+    series: (typeof all)[number]
+  ): Promise<string | null> => {
     const { folderPath } = series;
     if (!folderPath) return null;
-    const absolute = map(folderPath);
+    const absolute = await map(folderPath);
     if (absolute) return absolute;
     if (path.isAbsolute(folderPath)) return null;
     const library = libraries.find((lib) => lib.id === series.libraryId);
-    const candidates = (library?.paths ?? (library?.path ? [library.path] : []))
-      .map((root) => {
-        const local = map(root);
-        return local ? path.resolve(local, ...folderPath.split(/[\\/]/)) : null;
-      })
-      .filter(
-        (candidate): candidate is string => !!candidate && allowed(candidate)
-      );
+    const candidates: string[] = [];
+    for (const root of libraryFolders(library)) {
+      const local = await map(root);
+      const candidate = local
+        ? path.resolve(local, ...folderPath.split(/[\\/]/))
+        : null;
+      if (candidate && (await allowed(candidate))) candidates.push(candidate);
+    }
     if (candidates.length > 1)
       throw new ProtectedMergeError(
         "Series folder mapping is ambiguous; configure one authoritative library mapping"
@@ -306,18 +363,9 @@ export async function resolveMergeAuthority(
     return candidates[0] ?? null;
   };
 
-  const resourceCache = new Map<string, string>();
-  const cachedResource = (file: string): string => {
-    let hit = resourceCache.get(file);
-    if (hit === undefined) {
-      hit = archiveResource(file);
-      resourceCache.set(file, hit);
-    }
-    return hit;
-  };
   const xmlCache = new Map<string, string | null>();
   const cachedReadComicInfo = async (file: string): Promise<string | null> => {
-    const resourceKey = cachedResource(file);
+    const resourceKey = await cachedResource(file);
     const cached = xmlCache.get(resourceKey);
     if (cached !== undefined) return cached;
     const xml = await readComicInfo(file);
@@ -343,13 +391,16 @@ export async function resolveMergeAuthority(
   }
   let targetDir = request.targetDir;
   if (target) {
-    const mapped = seriesDirectory(target);
-    if (!mapped || !allowed(mapped) || !fs.existsSync(mapped)) {
+    const mapped = await seriesDirectory(target);
+    if (!mapped || !(await allowed(mapped)) || !(await exists(mapped))) {
       throw new ProtectedMergeError(
         "Could not locate the indexed target folder; check library mappings"
       );
     }
-    if (targetDir && archiveResource(targetDir) !== archiveResource(mapped)) {
+    if (
+      targetDir &&
+      (await cachedResource(targetDir)) !== (await cachedResource(mapped))
+    ) {
       throw new ProtectedMergeError(
         "Target folder does not match the selected series"
       );
@@ -360,17 +411,20 @@ export async function resolveMergeAuthority(
   const chosenDir = targetDir;
   if (
     !chosenDir ||
-    !allowed(chosenDir) ||
-    roots.some((root) => archiveResource(root) === archiveResource(chosenDir))
+    !(await allowed(chosenDir)) ||
+    (await Promise.all(roots.map(cachedResource))).includes(
+      await cachedResource(chosenDir)
+    )
   ) {
     throw new ProtectedMergeError(
       "Target must be inside an allowed library or output folder, not the root itself"
     );
   }
-  targetDir = canonicalMergePath(chosenDir);
+  targetDir = await canonical(chosenDir);
   if (
     previous &&
-    archiveResource(previous.targetDir) !== archiveResource(targetDir)
+    (await cachedResource(previous.targetDir)) !==
+      (await cachedResource(targetDir))
   ) {
     throw new ProtectedMergeError(
       "Merge destination changed; refresh the review"
@@ -400,29 +454,29 @@ export async function resolveMergeAuthority(
       identity.folderPath ? [identity.folderPath] : []
     ) ?? []),
   ]);
-  for (const item of all) {
-    const dir = seriesDirectory(item);
+  const dirs = await mapLimit(all, 16, seriesDirectory);
+  all.forEach((item, index) => {
+    const dir = dirs[index];
     seriesDirs.set(item, dir);
     if (dir) pathsToResolve.add(dir);
-  }
-  await mapLimit(
-    [...pathsToResolve].filter((file) => !resourceCache.has(file)),
-    16,
-    async (file) => {
-      resourceCache.set(file, await archiveResourceAsync(file));
-    }
-  );
+  });
+  await mapLimit([...pathsToResolve], 16, cachedResource);
 
   const targetValues = new Set<string>();
   const incoming = new Set(
-    [
-      ...sourceFiles,
-      ...(previous?.archives.map((archive) => archive.path) ?? []),
-      ...(previous?.moves?.map((move) => move.destination) ?? []),
-    ].map(cachedResource)
+    await Promise.all(
+      [
+        ...sourceFiles,
+        ...(previous?.archives.map((archive) => archive.path) ?? []),
+        ...(previous?.moves?.map((move) => move.destination) ?? []),
+      ].map(cachedResource)
+    )
   );
   await mapLimit(
-    targetFiles.filter((file) => !incoming.has(cachedResource(file))),
+    await filterAsync(
+      targetFiles,
+      async (file) => !incoming.has(await cachedResource(file))
+    ),
     6,
     async (file) => {
       const xml = await cachedReadComicInfo(file);
@@ -446,15 +500,18 @@ export async function resolveMergeAuthority(
       archive.seriesId !== undefined ? [archive.seriesId] : []
     ) ?? []),
   ]);
-  const relevantDirResources = [
-    ...new Set([
-      targetDir,
-      ...sourceFiles.map((file) => path.dirname(file)),
-      ...(previous?.archives.map((archive) => path.dirname(archive.path)) ??
-        []),
-      ...(previous?.moves?.map((move) => path.dirname(move.destination)) ?? []),
-    ]),
-  ].map(cachedResource);
+  const relevantDirResources = await Promise.all(
+    [
+      ...new Set([
+        targetDir,
+        ...sourceFiles.map((file) => path.dirname(file)),
+        ...(previous?.archives.map((archive) => path.dirname(archive.path)) ??
+          []),
+        ...(previous?.moves?.map((move) => path.dirname(move.destination)) ??
+          []),
+      ]),
+    ].map(cachedResource)
+  );
   const candidateNames = new Set<string>(
     [
       request.seriesName,
@@ -467,11 +524,11 @@ export async function resolveMergeAuthority(
       .map(kavitaNormalizeName)
       .filter(Boolean)
   );
-  const candidateSeries = all.filter((item) => {
+  const candidateSeries = await filterAsync(all, async (item) => {
     if (explicitIds.has(item.id)) return true;
     const dir = seriesDirs.get(item) ?? null;
     if (!dir) return true;
-    const dirRes = cachedResource(dir);
+    const dirRes = await cachedResource(dir);
     if (
       relevantDirResources.some(
         (rel) => pathContains(rel, dirRes) || pathContains(dirRes, rel)
@@ -498,7 +555,7 @@ export async function resolveMergeAuthority(
           throw new ProtectedMergeError(
             "Kavita returned an archive without a path; review cannot establish protection"
           );
-        const local = map(file.filePath);
+        const local = await map(file.filePath);
         if (!local)
           throw new ProtectedMergeError(
             "Map Kavita library paths before reviewing this merge"
@@ -508,16 +565,12 @@ export async function resolveMergeAuthority(
     }
   }
   await mapLimit(
-    [...new Set(indexedFiles.map((item) => item.local))].filter(
-      (file) => !resourceCache.has(file)
-    ),
+    [...new Set(indexedFiles.map((item) => item.local))],
     16,
-    async (file) => {
-      resourceCache.set(file, await archiveResourceAsync(file));
-    }
+    cachedResource
   );
   for (const { seriesId, local } of indexedFiles) {
-    const identity = cachedResource(local);
+    const identity = await cachedResource(local);
     const owner = indexed.get(identity);
     if (owner !== undefined && owner !== seriesId) {
       throw new ProtectedMergeError(
@@ -528,8 +581,8 @@ export async function resolveMergeAuthority(
   }
 
   const targetOwners = new Set(
-    targetFiles
-      .map((file) => indexed.get(cachedResource(file)))
+    (await Promise.all(targetFiles.map(cachedResource)))
+      .map((identity) => indexed.get(identity))
       .filter((id): id is number => id !== undefined)
   );
   if (target) targetOwners.add(target.id);
@@ -540,10 +593,10 @@ export async function resolveMergeAuthority(
   if (!target && targetOwners.size)
     target = all.find((series) => series.id === [...targetOwners][0]);
   if (!target) {
-    const targetKey = cachedResource(targetDir);
-    const candidates = all.filter((series) => {
+    const targetKey = await cachedResource(targetDir);
+    const candidates = await filterAsync(all, async (series) => {
       const local = seriesDirs.get(series) ?? null;
-      return local !== null && cachedResource(local) === targetKey;
+      return local !== null && (await cachedResource(local)) === targetKey;
     });
     if (candidates.length > 1)
       throw new ProtectedMergeError(
@@ -553,25 +606,27 @@ export async function resolveMergeAuthority(
   }
 
   const savedArchives = new Map(
-    previous?.archives.map((item) => [
-      cachedResource(item.path),
-      item.seriesId,
-    ]) ?? []
+    await Promise.all(
+      (previous?.archives ?? []).map(
+        async (item) =>
+          [await cachedResource(item.path), item.seriesId] as const
+      )
+    )
   );
   const archives: MergeProtectionState["archives"] = [];
   const sourceIds = new Set(previous?.sourceSeriesIds ?? []);
   let unassociatedArchives = 0;
   for (const file of sourceFiles) {
     if (
-      !allowed(file) ||
-      !resolveExistingFile(file) ||
+      !(await allowed(file)) ||
+      !(await resolveExistingFileAsync(file)) ||
       !file.toLowerCase().endsWith(".cbz")
     ) {
       throw new ProtectedMergeError(
         `Source archive is missing or outside allowed folders: ${file}`
       );
     }
-    const identity = cachedResource(file);
+    const identity = await cachedResource(file);
     const current = indexed.get(identity);
     const saved = savedArchives.get(identity);
     if (
@@ -588,7 +643,7 @@ export async function resolveMergeAuthority(
     }
     const owner = saved ?? current;
     archives.push({
-      path: canonicalMergePath(file),
+      path: await canonical(file),
       ...(owner === undefined ? {} : { seriesId: owner }),
     });
     if (owner !== undefined && owner !== target?.id) sourceIds.add(owner);
@@ -634,26 +689,28 @@ export async function resolveMergeAuthority(
     if (live) {
       const folder = seriesDirs.get(live) ?? null;
       const identity = identities.get(id);
+      const targetKey = await cachedResource(targetDir);
+      const ownArchiveKeys = await Promise.all(
+        archives
+          .filter((archive) => archive.seriesId === id)
+          .map((archive) => cachedResource(archive.path))
+      );
       const regrouped =
         id === target?.id &&
         !!folder &&
-        cachedResource(folder) === cachedResource(targetDir) &&
-        archives.some(
-          (archive) =>
-            archive.seriesId === id &&
-            pathContains(
-              cachedResource(targetDir),
-              cachedResource(archive.path)
-            ) &&
-            indexed.get(cachedResource(archive.path)) === id
+        (await cachedResource(folder)) === targetKey &&
+        ownArchiveKeys.some(
+          (archiveKey) =>
+            pathContains(targetKey, archiveKey) &&
+            indexed.get(archiveKey) === id
         );
       if (
         identity &&
         (identity.libraryId !== live.libraryId ||
           (identity.folderPath &&
             (!folder ||
-              cachedResource(identity.folderPath) !==
-                cachedResource(folder)))) &&
+              (await cachedResource(identity.folderPath)) !==
+                (await cachedResource(folder))))) &&
         !regrouped
       ) {
         throw new ProtectedMergeError(
@@ -663,7 +720,7 @@ export async function resolveMergeAuthority(
       identities.set(id, {
         seriesId: id,
         libraryId: live.libraryId,
-        ...(folder ? { folderPath: canonicalMergePath(folder) } : {}),
+        ...(folder ? { folderPath: await canonical(folder) } : {}),
       });
     }
     const old = policies.get(id);
@@ -721,15 +778,15 @@ export async function resolveMergeAuthority(
       "A protected title would change in ComicInfo.Series or Kavita. Explicitly unlock each affected title, then refresh this review."
     );
   }
-  const containingLibraries = libraries.filter((lib) =>
-    (lib.paths ?? (lib.path ? [lib.path] : [])).some((root) => {
-      const local = map(root);
-      return (
-        !!local &&
-        pathContains(canonicalMergePath(local), canonicalMergePath(targetDir))
-      );
-    })
-  );
+  const canonicalTarget = await canonical(targetDir);
+  const containingLibraries = await filterAsync(libraries, async (lib) => {
+    for (const root of libraryFolders(lib)) {
+      const local = await map(root);
+      if (local && pathContains(await canonical(local), canonicalTarget))
+        return true;
+    }
+    return false;
+  });
   if (containingLibraries.length > 1) {
     throw new ProtectedMergeError(
       "Multiple Kavita libraries contain this target folder; choose an unambiguous mapped library before merging"
