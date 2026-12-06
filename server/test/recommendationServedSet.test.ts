@@ -280,3 +280,213 @@ test("removing feedback works without a served gallery, and only for feedback th
     assert.equal(refused.status, 400, JSON.stringify(body));
   }
 });
+
+/**
+ * Replace today's set with twelve served cards (`full-1`…`full-12`, each by
+ * its own artist) and two unserved spares (`spare-1`, `spare-2`).
+ */
+function seedFullSet() {
+  getDb().delete(schema.keyValueStore).run();
+  getDb().delete(schema.recommendationHistory).run();
+  const date = localDate();
+  const items = Array.from({ length: 12 }, (_, i) =>
+    card("hitomi", `full-${i + 1}`)
+  );
+  const reserve = [card("hitomi", "spare-1"), card("hitomi", "spare-2")];
+  getDb()
+    .insert(schema.keyValueStore)
+    .values({
+      key: `recommendations-v2:${date}`,
+      valueJson: JSON.stringify({
+        date,
+        generatedAt: new Date().toISOString(),
+        mode: "library",
+        profile: { artists: ["Seeded"], tags: [], series: [], language: null },
+        items,
+        reserve,
+        repeatedCount: 0,
+        degradedReason: null,
+      }),
+    })
+    .run();
+  for (const item of items)
+    getDb()
+      .insert(schema.recommendationHistory)
+      .values({
+        source: item.source,
+        galleryId: item.galleryId,
+        servedDate: date,
+        servedAt: `${date}T00:00:00.000Z`,
+        itemJson: JSON.stringify(item),
+      })
+      .run();
+  return { items, reserve };
+}
+
+const cachedRow = () =>
+  getDb()
+    .select()
+    .from(schema.keyValueStore)
+    .all()
+    .find((row) => row.key.startsWith("recommendations-v2:"))?.valueJson;
+
+const historyCount = () =>
+  getDb().select().from(schema.recommendationHistory).all().length;
+
+test("like and unlike leave the cached recommendation set untouched", async () => {
+  const { items } = seedFullSet();
+  const before = cachedRow();
+  const liked = await post("/recommendations/feedback", {
+    action: "like",
+    source: "hitomi",
+    galleryId: "full-1",
+  });
+  assert.equal(liked.status, 200);
+  assert.deepEqual(
+    liked.body.recommendations.items.map(
+      (item: DoujinSearchResult) => item.galleryId
+    ),
+    items.map((item) => item.galleryId)
+  );
+  assert.equal(cachedRow(), before, "like rewrote the cached set");
+
+  const unliked = await post("/recommendations/feedback", {
+    action: "unlike",
+    source: "hitomi",
+    galleryId: "full-1",
+  });
+  assert.equal(unliked.status, 200);
+  assert.equal(unliked.body.recommendations.items.length, 12);
+  assert.equal(cachedRow(), before, "unlike rewrote the cached set");
+});
+
+test("muting an artist removes their picks and promotes a spare", async () => {
+  seedFullSet();
+  const muted = await post("/recommendations/feedback", {
+    action: "mute-artist",
+    source: "hitomi",
+    galleryId: "full-3",
+    artist: "Artist full-3",
+  });
+  assert.equal(muted.status, 200);
+  const shown = muted.body.recommendations.items.map(
+    (item: DoujinSearchResult) => item.galleryId
+  );
+  assert.equal(shown.length, 12);
+  assert.ok(!shown.includes("full-3"));
+  assert.ok(shown.includes("spare-1"));
+  const stored = JSON.parse(cachedRow() ?? "{}");
+  assert.deepEqual(
+    stored.items.map((item: DoujinSearchResult) => item.galleryId),
+    shown
+  );
+  assert.deepEqual(
+    stored.reserve.map((item: DoujinSearchResult) => item.galleryId),
+    ["spare-2"]
+  );
+  // The promoted spare is now served, so it accepts feedback.
+  const likedSpare = await post("/recommendations/feedback", {
+    action: "like",
+    source: "hitomi",
+    galleryId: "spare-1",
+  });
+  assert.equal(likedSpare.status, 200);
+});
+
+test("each feedback, dismiss or undo request evaluates eligibility once", async (t) => {
+  const { items } = seedFullSet();
+  // A library archive that looks like a shown card but is no longer on disk:
+  // every eligibility pass checks the disk for it once, and keeps the card.
+  const [lookalike] = items;
+  const missing = path.join(
+    process.env.HTOSHO_DATA_DIR ?? "",
+    "gone-lookalike.cbz"
+  );
+  getDb()
+    .insert(schema.keyValueStore)
+    .values({
+      key: `duplicate-file:${missing}`,
+      valueJson: JSON.stringify({
+        source: "library",
+        galleryId: missing,
+        path: missing,
+        title: lookalike.title,
+        artists: lookalike.artists,
+      }),
+    })
+    .run();
+  let checks = 0;
+  const access = fs.promises.access;
+  t.mock.method(fs.promises, "access", (file: fs.PathLike, mode?: number) => {
+    if (String(file) === missing) checks += 1;
+    return access(file, mode);
+  });
+  const requests: [string, Record<string, string>][] = [
+    ["/recommendations/feedback", { action: "like", galleryId: "full-2" }],
+    ["/recommendations/feedback", { action: "unlike", galleryId: "full-2" }],
+    [
+      "/recommendations/feedback",
+      { action: "mute-tag", galleryId: "full-4", tag: "tag full-4" },
+    ],
+    ["/recommendations/dismiss", { galleryId: "full-5" }],
+    ["/recommendations/undo-dismiss", { galleryId: "full-5" }],
+  ];
+  for (const [route, body] of requests) {
+    checks = 0;
+    const response = await post(route, { source: "hitomi", ...body });
+    assert.equal(response.status, 200, `${route} ${JSON.stringify(body)}`);
+    assert.ok(
+      response.body.recommendations?.items ?? response.body.items,
+      "no recommendations in the response"
+    );
+    assert.equal(checks, 1, `${route} ${JSON.stringify(body)}`);
+  }
+});
+
+/** Add `count` history rows served `daysAgo` days ago. */
+function addHistoryRows(prefix: string, count: number, daysAgo: number) {
+  const servedDate = localDate(daysAgo);
+  const rows = Array.from({ length: count }, (_, i) => {
+    const item = card("hitomi", `${prefix}-${i}`);
+    return {
+      source: item.source,
+      galleryId: item.galleryId,
+      servedDate,
+      servedAt: `${servedDate}T00:00:00.000Z`,
+      itemJson: JSON.stringify(item),
+    };
+  });
+  for (let i = 0; i < rows.length; i += 200)
+    getDb()
+      .insert(schema.recommendationHistory)
+      .values(rows.slice(i, i + 200))
+      .run();
+}
+
+test("feedback prunes recommendation history only once it is past the buffer", async () => {
+  seedFullSet();
+  // Older than the 30-day window, but well under the 1,200-row cap.
+  addHistoryRows("stale", 100, 40);
+  const first = await post("/recommendations/dismiss", {
+    source: "hitomi",
+    galleryId: "full-1",
+  });
+  assert.equal(first.status, 200);
+  // The promoted spare joins the history; nothing is pruned yet.
+  assert.equal(historyCount(), 12 + 100 + 1);
+
+  // Past 1,200 rows plus the 50-row buffer, the next write prunes.
+  addHistoryRows("recent", 1_200, 1);
+  const second = await post("/recommendations/dismiss", {
+    source: "hitomi",
+    galleryId: "full-2",
+  });
+  assert.equal(second.status, 200);
+  assert.equal(historyCount(), 1_200);
+  const stale = getDb()
+    .select()
+    .from(schema.recommendationHistory)
+    .all()
+    .filter((row) => row.galleryId.startsWith("stale-"));
+  assert.deepEqual(stale, [], "rows past the 30-day window were kept");
+});
