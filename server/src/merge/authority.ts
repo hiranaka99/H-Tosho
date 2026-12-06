@@ -113,24 +113,33 @@ export function parseMergeProtectionRequest(
   };
 }
 
+type MergeLibraries = Awaited<ReturnType<KavitaMergeSession["getLibraries"]>>;
+type MergeSeriesList = Awaited<ReturnType<KavitaMergeSession["getSeries"]>>;
+
 /**
- * Internal short-lived reuse of Kavita chapter listings across back-to-back
- * rechecks of one merge step. Only Kavita chapter responses are reused;
- * libraries, series identities, local files, ComicInfo, and Field Policies
- * are re-read fresh on every resolution.
+ * Internal short-lived reuse of Kavita lookups across back-to-back rechecks of
+ * one merge step: the library list, each library's series list, and chapter
+ * listings. Local files, ComicInfo, and Field Policies are re-read fresh on
+ * every resolution; clearing the cache makes the next resolution re-read
+ * Kavita too.
  */
 export class MergeChapterCache {
-  private entries = new Map<
-    number,
-    { at: number; connection: string; chapters: Promise<KavitaChapterDto[]> }
-  >();
+  private readonly librariesStore: ReuseStore<MergeLibraries>;
+  private readonly seriesStore: ReuseStore<MergeSeriesList>;
+  private readonly chaptersStore: ReuseStore<KavitaChapterDto[]>;
   constructor(
     readonly ttlMs = 5_000,
-    private readonly now: () => number = Date.now
-  ) {}
+    now: () => number = Date.now
+  ) {
+    this.librariesStore = new ReuseStore(ttlMs, now);
+    this.seriesStore = new ReuseStore(ttlMs, now);
+    this.chaptersStore = new ReuseStore(ttlMs, now);
+  }
 
   clear(): void {
-    this.entries.clear();
+    this.librariesStore.clear();
+    this.seriesStore.clear();
+    this.chaptersStore.clear();
   }
 
   load(
@@ -138,19 +147,54 @@ export class MergeChapterCache {
     seriesId: number,
     fetch: () => Promise<KavitaChapterDto[]>
   ): Promise<KavitaChapterDto[]> {
-    const hit = this.entries.get(seriesId);
+    return this.chaptersStore.reuse(seriesId, connection, fetch);
+  }
+
+  libraries(
+    connection: string,
+    fetch: () => Promise<MergeLibraries>
+  ): Promise<MergeLibraries> {
+    return this.librariesStore.reuse(0, connection, fetch);
+  }
+
+  series(
+    connection: string,
+    libraryId: number,
+    fetch: () => Promise<MergeSeriesList>
+  ): Promise<MergeSeriesList> {
+    return this.seriesStore.reuse(libraryId, connection, fetch);
+  }
+}
+
+/** One kind of Kavita response, keyed by id; a failed fetch is never reused. */
+class ReuseStore<T> {
+  private entries = new Map<
+    number,
+    { at: number; connection: string; value: Promise<T> }
+  >();
+  constructor(
+    private readonly ttlMs: number,
+    private readonly now: () => number
+  ) {}
+
+  clear(): void {
+    this.entries.clear();
+  }
+
+  reuse(key: number, connection: string, fetch: () => Promise<T>): Promise<T> {
+    const hit = this.entries.get(key);
     if (
       hit &&
       hit.connection === connection &&
       this.now() - hit.at <= this.ttlMs
     )
-      return hit.chapters;
-    const entry = { at: this.now(), connection, chapters: fetch() };
-    this.entries.set(seriesId, entry);
-    entry.chapters.catch(() => {
-      if (this.entries.get(seriesId) === entry) this.entries.delete(seriesId);
+      return hit.value;
+    const entry = { at: this.now(), connection, value: fetch() };
+    this.entries.set(key, entry);
+    entry.value.catch(() => {
+      if (this.entries.get(key) === entry) this.entries.delete(key);
     });
-    return entry.chapters;
+    return entry.value;
   }
 }
 
@@ -178,7 +222,9 @@ export async function resolveMergeAuthority(
   }
   const dl = settings.getDownloaderPaths();
   const paths = createPathTranslator(() => dl.libraryPathMappings);
-  const libraries = await session.getLibraries();
+  const libraries = await (chapterCache
+    ? chapterCache.libraries(key, () => session.getLibraries())
+    : session.getLibraries());
   const nativeRoots = libraries
     .flatMap((library) => library.paths ?? (library.path ? [library.path] : []))
     .filter(
@@ -212,7 +258,13 @@ export async function resolveMergeAuthority(
   const all = (
     await Promise.all(
       libraries.map(async (library) =>
-        (await session.getSeries(library.id)).map((series) => ({
+        (
+          await (chapterCache
+            ? chapterCache.series(key, library.id, () =>
+                session.getSeries(library.id)
+              )
+            : session.getSeries(library.id))
+        ).map((series) => ({
           ...series,
           libraryId: library.id,
         }))
