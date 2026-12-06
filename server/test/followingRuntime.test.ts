@@ -10,6 +10,7 @@ import type {
   FollowingFeedOptions,
   WatchedGalleryFeed,
 } from "../src/contracts/following.js";
+import { readJson } from "./helpers/json.js";
 
 const dataDir = mkdtempSync(path.join(tmpdir(), "htosho-following-runtime-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -649,6 +650,48 @@ test("folder membership filters before deduplication/paging and retained removed
   );
   assert.equal(listGalleryFeed({ folderId: folderB.id }).total, 0);
   assert.equal(listGalleryFeed({ folderId: folderA.id }).total, 17);
+});
+
+test("the slim watch listing leaves out latest finds and keeps every other field", async () => {
+  const quiet = addWatchedSearch("hitomi", "artist:quiet");
+  const busy = addWatchedSearch("hitomi", "artist:busy");
+  respond = async () => [gallery("slim-1")];
+  await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: [busy.id],
+  });
+  respond = async () => [gallery("slim-1"), gallery("slim-2")];
+  await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: [busy.id],
+  });
+  const list = async (query = "") => {
+    const response = await api.request(`/watched-searches${query}`);
+    assert.equal(response.status, 200);
+    return readJson(response);
+  };
+
+  const full = await list();
+  assert.deepEqual(
+    full.map((watch: { id: number }) => watch.id),
+    [quiet.id, busy.id]
+  );
+  assert.deepEqual(
+    full[1].lastResults.map((find: { galleryId: string }) => find.galleryId),
+    ["slim-2"]
+  );
+  assert.deepEqual(await list("?includeResults=true"), full);
+
+  const slim = await list("?includeResults=false");
+  assert.deepEqual(
+    slim,
+    full.map(({ lastResults: _, ...watch }: { lastResults: unknown }) => watch)
+  );
+  assert.equal(slim[1].seenCount, 2);
+  assert.equal(slim[1].lastNewCount, 1);
+
+  assert.equal(
+    (await api.request("/watched-searches?includeResults=no")).status,
+    400
+  );
 });
 
 test("watch/folder HTTP mutations validate shape and reject stale revisions and missing identities", async () => {

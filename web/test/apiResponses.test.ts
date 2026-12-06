@@ -201,3 +201,13 @@ test("api.authStatus consumes window.htoshoAuthPromise once and falls back to fe
   assert.equal(third.authenticated, false);
   assert.equal(fetchCalls, 2);
 });
+
+test("the slim watch listing asks the server to leave out latest finds", async () => {
+  const requested: string[] = [];
+  globalThis.fetch = async (input) => {
+    requested.push(String(input));
+    return Response.json([]);
+  };
+  assert.deepEqual(await api.watchedSearchSummaries(), []);
+  assert.deepEqual(requested, ["/api/watched-searches?includeResults=false"]);
+});

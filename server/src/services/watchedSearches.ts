@@ -2,6 +2,7 @@ import {
   and,
   asc,
   eq,
+  getTableColumns,
   inArray,
   lte,
   notInArray,
@@ -53,6 +54,7 @@ import {
   type WatchedGalleryFeed,
   type WatchedNewGallery,
   type WatchedSearch,
+  type WatchedSearchSummary,
   type WatchedSearchFolder,
   type WatchedSearchFolderPatch,
   type WatchedSearchPatch,
@@ -155,12 +157,11 @@ function accountWaitCheck(): (source: DoujinSource) => boolean {
     watchNeedsAccount(source) && !(saved ??= isAccountConfigured());
 }
 
-function rowToWatch(
-  row: WatchRow,
-  seenCount: number,
+function rowToSummary(
+  row: Omit<WatchRow, "lastResultsJson">,
   globalMinutes: number,
   needsAccount: boolean
-): WatchedSearch {
+): WatchedSearchSummary {
   const intervalMinutes = storedFollowingInterval(row.intervalMinutes);
   const effectiveIntervalMinutes = effectiveFollowingInterval(
     globalMinutes,
@@ -188,7 +189,17 @@ function rowToWatch(
     lastFailedAt: row.lastFailedAt,
     lastError: row.lastError,
     needsAccount,
-    seenCount,
+    seenCount: row.seenCount,
+  };
+}
+
+function rowToWatch(
+  row: WatchRow,
+  globalMinutes: number,
+  needsAccount: boolean
+): WatchedSearch {
+  return {
+    ...rowToSummary(row, globalMinutes, needsAccount),
     lastResults: decodeLastResults(row.lastResultsJson),
   };
 }
@@ -208,14 +219,8 @@ export function getWatchedSearch(id: number): WatchedSearch | undefined {
     .where(eq(schema.watchedSearches.id, id))
     .get();
   if (!row) return undefined;
-  const count = db
-    .select({ n: sql<number>`count(*)` })
-    .from(schema.watchedSearchSeen)
-    .where(eq(schema.watchedSearchSeen.searchId, id))
-    .get();
   return rowToWatch(
     row,
-    count?.n ?? 0,
     getWatchedSearchIntervalMinutes(),
     accountWaitCheck()(parseDoujinSource(row.source))
   );
@@ -235,29 +240,37 @@ export function watchedSearchesExist(ids: number[]): boolean {
 }
 
 export function listWatchedSearches(): WatchedSearch[] {
-  const db = getDb();
-  const rows = db
+  const rows = getDb()
     .select()
     .from(schema.watchedSearches)
     .orderBy(asc(schema.watchedSearches.id))
     .all();
-  const seenCounts = new Map(
-    db
-      .select({
-        searchId: schema.watchedSearchSeen.searchId,
-        n: sql<number>`count(*)`,
-      })
-      .from(schema.watchedSearchSeen)
-      .groupBy(schema.watchedSearchSeen.searchId)
-      .all()
-      .map((row) => [row.searchId, row.n] as const)
-  );
   const globalMinutes = getWatchedSearchIntervalMinutes();
   const isAwaitingAccount = accountWaitCheck();
   return rows.map((row) =>
     rowToWatch(
       row,
-      seenCounts.get(row.id) ?? 0,
+      globalMinutes,
+      isAwaitingAccount(parseDoujinSource(row.source))
+    )
+  );
+}
+
+/** Every watch without its latest finds, which are never read from the database. */
+export function listWatchedSearchSummaries(): WatchedSearchSummary[] {
+  const { lastResultsJson: _, ...columns } = getTableColumns(
+    schema.watchedSearches
+  );
+  const rows = getDb()
+    .select(columns)
+    .from(schema.watchedSearches)
+    .orderBy(asc(schema.watchedSearches.id))
+    .all();
+  const globalMinutes = getWatchedSearchIntervalMinutes();
+  const isAwaitingAccount = accountWaitCheck();
+  return rows.map((row) =>
+    rowToSummary(
+      row,
       globalMinutes,
       isAwaitingAccount(parseDoujinSource(row.source))
     )
@@ -1029,7 +1042,7 @@ export async function checkWatchedSearches(
             )
             .onConflictDoNothing()
             .run();
-        pruneSeen(id, tx);
+        const seenCount = pruneSeen(id, tx);
         if (freshIds.length) {
           const reviewedRows = tx
             .select({
@@ -1117,6 +1130,7 @@ export async function checkWatchedSearches(
         }
         tx.update(table)
           .set({
+            seenCount,
             lastCheckedAt: checkedAt,
             lastAttemptedAt: checkedAt,
             lastError: null,
@@ -1423,8 +1437,11 @@ async function recordBetterEditions(
   return better;
 }
 
-/** Keep the seen table bounded: drop the oldest rows beyond the retention cap. */
-function pruneSeen(searchId: number, db: Db): void {
+/**
+ * Keep the seen table bounded: drop the oldest rows beyond the retention cap.
+ * Returns how many seen rows the watch keeps, for its stored seen count.
+ */
+function pruneSeen(searchId: number, db: Db): number {
   // COUNT instead of loading every seen row just to call .all().length.
   const counted = db
     .select({ n: sql<number>`count(*)` })
@@ -1432,7 +1449,7 @@ function pruneSeen(searchId: number, db: Db): void {
     .where(eq(schema.watchedSearchSeen.searchId, searchId))
     .get();
   const count = counted?.n ?? 0;
-  if (count <= SEEN_RETENTION) return;
+  if (count <= SEEN_RETENTION) return count;
   const excess = count - SEEN_PRUNE_TO;
   const oldest = db
     .select({ id: schema.watchedSearchSeen.id })
@@ -1447,6 +1464,7 @@ function pruneSeen(searchId: number, db: Db): void {
       .where(inArray(schema.watchedSearchSeen.id, ids.slice(i, i + 500)))
       .run();
   }
+  return count - ids.length;
 }
 
 type FeedRow = Pick<

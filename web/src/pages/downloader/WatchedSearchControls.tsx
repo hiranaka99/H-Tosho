@@ -560,7 +560,8 @@ export function WatchedTab({
 }) {
   const qc = useQueryClient();
   const watchesQuery = useQuery({
-    queryKey: queryKeys.watchedSearches(),
+    // Manage watches shows each watch's latest finds.
+    queryKey: queryKeys.watchedSearchesWithResults(),
     queryFn: api.watchedSearches,
     staleTime: 30_000,
     refetchInterval: 30_000,
@@ -715,8 +716,10 @@ export function WatchedTab({
         expectedRevision: watch.revision,
         folderId,
       });
-      qc.setQueryData<WatchedSearch[]>(queryKeys.watchedSearches(), (current) =>
-        current?.map((item) => (item.id === saved.id ? saved : item))
+      qc.setQueryData<WatchedSearch[]>(
+        queryKeys.watchedSearchesWithResults(),
+        (current) =>
+          current?.map((item) => (item.id === saved.id ? saved : item))
       );
       await Promise.all([
         qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() }),

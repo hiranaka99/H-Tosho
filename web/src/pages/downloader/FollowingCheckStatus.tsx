@@ -7,7 +7,7 @@ import { isActive } from "../../lib/jobStatus";
 import { cn, timeAgo } from "../../lib/utils";
 import { toast } from "../../lib/toast";
 import { Button } from "../../components/ui";
-import type { WatchedSearch } from "../../../../server/src/contracts/following";
+import type { WatchedSearchSummary } from "../../../../server/src/contracts/following";
 import { readField } from "../../../../server/src/contracts/guards";
 import { queryKeys } from "../../lib/queryKeys";
 
@@ -22,7 +22,9 @@ export const TIME_SHORT_FMT = new Intl.DateTimeFormat(undefined, {
 
 /** The soonest automatic check across active watches, or null when none is
  *  scheduled. Watches waiting for an E-Hentai account have no next check. */
-export function nextScheduledCheck(watches: WatchedSearch[]): string | null {
+export function nextScheduledCheck(
+  watches: WatchedSearchSummary[]
+): string | null {
   return watches.reduce<string | null>(
     (soonest, watch) =>
       !watch.pausedAt &&
@@ -54,7 +56,7 @@ export const formatCheckTime = (iso: string) =>
 export function FollowingCheckStatus({
   watches,
 }: {
-  watches: WatchedSearch[];
+  watches: WatchedSearchSummary[];
 }) {
   const qc = useQueryClient();
   const [checking, setChecking] = React.useState(false);
