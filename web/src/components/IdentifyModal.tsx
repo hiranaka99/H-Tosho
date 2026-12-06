@@ -62,8 +62,9 @@ const ArtistWorksBrowser = React.lazy(() =>
     default: m.ArtistWorksBrowser,
   }))
 );
+const loadMetadataHistory = () => import("./MetadataHistory");
 const MetadataHistory = React.lazy(() =>
-  import("./MetadataHistory").then((m) => ({ default: m.MetadataHistory }))
+  loadMetadataHistory().then((m) => ({ default: m.MetadataHistory }))
 );
 
 const STATUS_LABELS: Record<number, string> = {
@@ -1479,6 +1480,15 @@ export function IdentifyModal({
     },
     [reviewCandidate]
   );
+  const prefetchMetadataHistory = React.useCallback(() => {
+    void loadMetadataHistory();
+    void qc.prefetchQuery({
+      queryKey: queryKeys.metadataHistory(seriesId),
+      queryFn: ({ signal }) =>
+        api.metadataHistory(seriesId, undefined, { signal }),
+      staleTime: QUERY_STALE_TIME.SHORT,
+    });
+  }, [qc, seriesId]);
 
   return (
     <>
@@ -1571,6 +1581,8 @@ export function IdentifyModal({
                     historyOpen &&
                       "border border-primary/50 bg-primary/10 text-primary"
                   )}
+                  onPointerEnter={prefetchMetadataHistory}
+                  onFocus={prefetchMetadataHistory}
                   onClick={() => {
                     setHistoryMounted(true);
                     setHistoryOpen((value) => !value);

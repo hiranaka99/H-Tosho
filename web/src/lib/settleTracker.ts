@@ -200,11 +200,15 @@ function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
     add(queryKeys.series());
     add(queryKeys.appliedCover());
     add(queryKeys.volumeCovers());
+    add(queryKeys.metadataHistory());
+    add(queryKeys.metadataHistoryDetail());
   } else {
     seriesIds.forEach((id) => {
       add(queryKeys.series(id));
       add(queryKeys.appliedCover(id));
       add(queryKeys.volumeCovers(id));
+      add(queryKeys.metadataHistory(id));
+      add(queryKeys.metadataHistoryDetail(id));
     });
   }
   return [...keys.values()];

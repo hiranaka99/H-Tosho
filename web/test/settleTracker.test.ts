@@ -50,6 +50,10 @@ const WATCHED: QueryKey[] = [
   queryKeys.appliedCover(7),
   queryKeys.volumeCovers(195, "mangadex", "md-195"),
   queryKeys.volumeCovers(7, "mangadex", "md-7"),
+  queryKeys.metadataHistory(195),
+  queryKeys.metadataHistory(7),
+  queryKeys.metadataHistoryDetail(195, "op-1"),
+  queryKeys.metadataHistoryDetail(7, "op-2"),
   queryKeys.watchedGalleryFeed("home"),
   queryKeys.watchedSearches(),
   queryKeys.betterEditions("waiting"),
@@ -118,9 +122,13 @@ test("a settled apply refreshes provider updates and only its own series", async
   assert.ok(stale().includes('["series",195]'));
   assert.ok(stale().includes('["applied-cover",195]'));
   assert.ok(stale().includes('["volume-covers",195,"mangadex","md-195"]'));
+  assert.ok(stale().includes('["metadata-history",195]'));
+  assert.ok(stale().includes('["metadata-history-detail",195,"op-1"]'));
   assert.ok(!stale().includes('["series",7]'));
   assert.ok(!stale().includes('["applied-cover",7]'));
   assert.ok(!stale().includes('["volume-covers",7,"mangadex","md-7"]'));
+  assert.ok(!stale().includes('["metadata-history",7]'));
+  assert.ok(!stale().includes('["metadata-history-detail",7,"op-2"]'));
 });
 
 test("a Task that drops out of the list between polls has settled", async () => {

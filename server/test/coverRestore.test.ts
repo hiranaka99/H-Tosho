@@ -592,3 +592,78 @@ test("separate-process restart retains volume originals and marks unfinished cov
     0
   );
 });
+
+test("preview cover asset route returns authorized 304 via metadata only and 404 for cross-series, cross-connection, expired, or missing assets", async () => {
+  const { api } = await import("../src/routes/api.js");
+  const f = fixture(),
+    operationId = await sourceSnapshot(f, "series");
+  f.state.seriesImage = external;
+  f.state.seriesToken = "external-series.png";
+  const preview = await createMetadataRestorePreview(
+    f.client,
+    f.id,
+    operationId,
+    { snapshot: "before", fields: [], covers: [{ kind: "series" }] }
+  );
+  const assetId = hash(external);
+  const url = `/series/${f.id}/metadata-restore-previews/${preview.id}/assets/${assetId}`;
+
+  const first = await api.request(url);
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("cache-control"), "private, no-cache");
+  assert.equal(first.headers.get("etag"), `"${assetId}"`);
+  assert.deepEqual(Buffer.from(await first.arrayBuffer()), external);
+
+  // Authorized conditional request returns 304 without reading/hashing the BLOB.
+  const revalidated = await api.request(url, {
+    headers: { "If-None-Match": `"${assetId}"` },
+  });
+  assert.equal(revalidated.status, 304);
+  assert.equal(revalidated.headers.get("etag"), `"${assetId}"`);
+  assert.equal(revalidated.headers.get("cache-control"), "private, no-cache");
+  assert.equal((await revalidated.arrayBuffer()).byteLength, 0);
+
+  // Cross-series request returns 404 even with matching If-None-Match.
+  assert.equal(
+    (
+      await api.request(
+        `/series/${f.id + 1}/metadata-restore-previews/${preview.id}/assets/${assetId}`,
+        { headers: { "If-None-Match": `"${assetId}"` } }
+      )
+    ).status,
+    404
+  );
+
+  // Cross-connection request returns 404 even with matching If-None-Match.
+  setKavitaConnection({
+    baseUrl: "https://other-restore.test",
+    apiKey: "other",
+  });
+  assert.equal(
+    (
+      await api.request(url, {
+        headers: { "If-None-Match": `"${assetId}"` },
+      })
+    ).status,
+    404
+  );
+  setKavitaConnection({
+    baseUrl: "https://cover-restore.test",
+    apiKey: "test-key",
+  });
+
+  // Expired preview without an approved plan returns 404 even with matching If-None-Match.
+  getDb()
+    .update(schema.metadataRestorePreviews)
+    .set({ expiresAt: new Date(Date.now() - 60_000).toISOString() })
+    .where(eq(schema.metadataRestorePreviews.id, preview.id))
+    .run();
+  assert.equal(
+    (
+      await api.request(url, {
+        headers: { "If-None-Match": `"${assetId}"` },
+      })
+    ).status,
+    404
+  );
+});
