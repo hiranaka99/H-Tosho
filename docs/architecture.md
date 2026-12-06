@@ -943,8 +943,7 @@ behaviour is documented in the [README](../README.md) and the
       libraries exist or answer; the Task finds that out and fails with the
       reason.
     - `GET /doujin/better-editions/search` answers the queued or running
-      search, else the latest one, else `null`: the whole Task, as
-      `GET /watched-searches/check-status` does for Following. Its
+      search, else the latest one, else `null`: the whole Task. Its
       `progressDetail` is the search's last progress report
       (`readBetterEditionSearchProgress()`), also after it settled. Known
       limit: this status is not scoped to the Kavita server address, unlike

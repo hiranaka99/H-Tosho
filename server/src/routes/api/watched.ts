@@ -281,13 +281,6 @@ api.post("/watched-searches/check", async (c) => {
   return c.json({ id, alreadyRunning: false }, 202);
 });
 
-api.get("/watched-searches/check-status", (c) =>
-  c.json(
-    jobQueue.active().find((job) => job.type === "check-watched-searches") ??
-      jobQueue.latest("check-watched-searches")
-  )
-);
-
 api.get("/watched-searches/:id", (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null) return c.json({ error: "Invalid watched search id" }, 400);
