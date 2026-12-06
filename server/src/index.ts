@@ -88,22 +88,21 @@ const refreshMatchedIfDue = () => {
     jobQueue.enqueue("refresh-matched", {});
 };
 
-const pruneStoredSearch = () => {
-  try {
-    pruneBetterEditionSearch();
-  } catch (error) {
-    console.warn("[h-tosho] Better Edition Search sweep failed:", error);
-  }
-};
-
 function main(): void {
   configureOutboundHttpDispatcher();
   initDb();
   // initDb applied the retention windows once; keep applying them daily.
   // What a Better Edition Search stored is pruned by its own module on the
-  // same cadence: now, and with the daily maintenance.
-  const stopDatabaseMaintenance = startDatabaseMaintenance(pruneStoredSearch);
-  pruneStoredSearch();
+  // same cadence: with the daily maintenance, and once now. That first sweep
+  // waits on library storage after startup, so a slow share delays nothing.
+  const stopDatabaseMaintenance = startDatabaseMaintenance(
+    pruneBetterEditionSearch
+  );
+  const startupSweep = setImmediate(() => {
+    pruneBetterEditionSearch().catch((error: unknown) => {
+      console.warn("[h-tosho] Better Edition Search sweep failed:", error);
+    });
+  });
   interruptMetadataHistory();
   // Replay "new since last check" finds that older builds never persisted to the
   // "recently added" feed (no-op on databases already up to date).
@@ -223,6 +222,7 @@ function main(): void {
     stopRecommendationPreloading();
     cancelCoverCacheSweep();
     stopDatabaseMaintenance();
+    clearImmediate(startupSweep);
     let exited = false;
     const exit = (): void => {
       if (exited) return;
