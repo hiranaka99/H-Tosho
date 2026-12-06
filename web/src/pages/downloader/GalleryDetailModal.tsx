@@ -23,7 +23,7 @@ import {
   Star,
   Tags,
 } from "lucide-react";
-import { api, type DoujinSource, type DoujinSearchResult } from "../../lib/api";
+import { type DoujinSource, type DoujinSearchResult } from "../../lib/api";
 import {
   useGalleryDownloadPhase,
   useGalleryDownloadTask,
@@ -39,6 +39,11 @@ import {
 import { SOURCE_LABELS, type DownloadSetup } from "./state";
 import { DownloadDestination, DownloadFailure } from "./DownloadSetup";
 import { readField } from "../../../../server/src/contracts/guards";
+import {
+  galleryDetailQuery,
+  isDetailIntentPress,
+  useGalleryDetailPrefetch,
+} from "./galleryDetail";
 
 const DOWNLOADS_URL = "/downloader?tab=downloads";
 /** Tags shown before "Show all": enough to judge a gallery, few enough to scan. */
@@ -319,12 +324,8 @@ export function GalleryDetailModal({
     isError,
     error,
     refetch,
-  } = useQuery({
-    queryKey: ["doujin-gallery", item.source, item.galleryId],
-    queryFn: ({ signal }) =>
-      api.doujinGallery(item.source, item.galleryId, signal),
-    staleTime: 5 * 60_000,
-  });
+  } = useQuery(galleryDetailQuery(item));
+  const detail = useGalleryDetailPrefetch();
   const g = gallery;
   const previewPages = g?.previewPages ?? [];
   const hasPreview = previewPages.length > 0;
@@ -588,6 +589,7 @@ export function GalleryDetailModal({
                   url={g?.coverUrl ?? item.coverUrl}
                   title={item.title}
                   className="mx-auto aspect-[3/4] w-40 rounded-md border border-border lg:w-full lg:max-w-56"
+                  priority
                 />
               )}
               <div className="flex flex-wrap items-center gap-x-4 text-xs text-muted">
@@ -634,6 +636,10 @@ export function GalleryDetailModal({
                                 type="button"
                                 role="radio"
                                 aria-checked={active}
+                                onPointerDown={(event) => {
+                                  if (!active && isDetailIntentPress(event))
+                                    detail.prefetch(v);
+                                }}
                                 onClick={() =>
                                   key === selectedVariantKey
                                     ? undefined

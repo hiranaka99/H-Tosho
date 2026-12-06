@@ -81,6 +81,10 @@ api.post("/doujin/search", async (c) => {
   try {
     // Every Doujin Provider pages its own results; a paged request never
     // falls back to slicing one capped search.
+    // A pager only needs to know whether another page exists, so a paged
+    // request never asks for an exact total: an nHentai artist search reads
+    // just the listing pages that cover the window instead of the whole
+    // catalogue.
     if (paged) {
       if (!provider.searchPage)
         return c.json(
@@ -91,7 +95,8 @@ api.post("/doujin/search", async (c) => {
         body.query,
         body.offset ?? 0,
         body.limit ?? 25,
-        sort
+        sort,
+        { exactTotal: false }
       );
       return c.json({ ...page, items: page.items.map(publicCover) });
     }

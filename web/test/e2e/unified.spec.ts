@@ -286,3 +286,170 @@ test("a failed lane keeps the other lanes visible and retries once", async ({
 
   expect(errors).toEqual([]);
 });
+
+// ---------------- Back navigation ----------------
+
+const UNIFIED_SEARCH_URL = "**/api/doujin/search/unified";
+
+async function leaveForHome(page: Page) {
+  const toggle = page.getByRole("button", {
+    name: "Open navigation",
+    exact: true,
+  });
+  if (await toggle.isVisible()) await toggle.click();
+  await page
+    .getByRole("navigation", { name: "Primary navigation" })
+    .getByRole("link", { name: "Home", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Home", exact: true })
+  ).toBeVisible();
+}
+
+function recordUnifiedSearches(page: Page) {
+  const bodies: Record<string, unknown>[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/doujin/search/unified")
+      bodies.push(request.postDataJSON());
+  });
+  return bodies;
+}
+
+test("Back to an All sources search shows its cards at once without searching again", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const searches = recordUnifiedSearches(page);
+
+  await openUnifiedTab(page);
+  await runUnifiedQuery(page, "artist:e2e-unified");
+  const status = page.locator('p[role="status"]');
+  await expect(status).toHaveText("2 galleries across sources");
+  expect(searches).toHaveLength(1);
+
+  await leaveForHome(page);
+  await page.goBack();
+
+  await expect(status).toHaveText("2 galleries across sources");
+  await expect(page.getByRole("article")).toHaveCount(2);
+  await expect(
+    page.getByRole("article").filter({ hasText: "Unified Fixture Work" })
+  ).toContainText("Also on:");
+  await expect(
+    page.getByRole("combobox", { name: "Search galleries", exact: true })
+  ).toHaveValue("artist:e2e-unified");
+  // Longer than any restart would take to send its request.
+  await page.waitForTimeout(500);
+  expect(searches).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+// A routed page 1 with a continuation, so Load more can follow a restore.
+const routedQuery = "artist:e2e-back-continue";
+function routedEntry(id: string) {
+  const title = `Back Fixture ${id}`;
+  const result = {
+    source: "hitomi",
+    galleryId: id,
+    title,
+    coverUrl: null,
+    language: "english",
+    tags: [],
+    artists: ["e2e-back-continue"],
+    pageCount: 20,
+    url: `https://hitomi.la/doujinshi/${id}.html`,
+    uploadedAt: "2026-10-01T00:00:00.000Z",
+  };
+  return {
+    entryId: `hitomi:${id}`,
+    primary: result,
+    variants: [
+      {
+        source: "hitomi",
+        galleryId: id,
+        title,
+        coverUrl: null,
+        url: result.url,
+        artists: result.artists,
+        language: result.language,
+        pageCount: result.pageCount,
+        uploadedAt: result.uploadedAt,
+        providerPosition: 1,
+      },
+    ],
+  };
+}
+function routedPage(ids: string[], nextCursor: string | null) {
+  return {
+    items: ids.map(routedEntry),
+    updates: [],
+    nextCursor,
+    hasMore: nextCursor !== null,
+    loadedUniqueCount: ids.length,
+    providers: [{ source: "hitomi", status: "success", retryable: false }],
+  };
+}
+
+for (const sessionLost of [false, true]) {
+  test(
+    sessionLost
+      ? "Load more on a restored search whose session expired starts the search again"
+      : "Load more continues a search restored by Back",
+    async ({ page }) => {
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      const searches = recordUnifiedSearches(page);
+      await page.route(UNIFIED_SEARCH_URL, (route) => {
+        const body = route.request().postDataJSON() as { cursor?: string };
+        if (!body.cursor)
+          return route.fulfill({ json: routedPage(["b1", "b2"], "c1") });
+        if (sessionLost)
+          return route.fulfill({
+            status: 410,
+            json: {
+              error:
+                "This search session has expired. Your query is kept — start the search again.",
+              kind: "expired",
+            },
+          });
+        return route.fulfill({ json: routedPage(["b3"], null) });
+      });
+
+      await openUnifiedTab(page);
+      await runUnifiedQuery(page, routedQuery);
+      const articles = page.getByRole("article");
+      await expect(articles).toHaveCount(2);
+
+      await leaveForHome(page);
+      await page.goBack();
+      await expect(articles).toHaveCount(2);
+      expect(searches).toHaveLength(1);
+
+      await page
+        .getByRole("button", { name: "Load more", exact: true })
+        .click();
+      if (sessionLost) {
+        // The query searches afresh: page 1 again, no dead-end error.
+        await expect.poll(() => searches.length).toBe(3);
+        expect(searches[1]).toMatchObject({ cursor: "c1" });
+        expect(searches[2]).toMatchObject({ query: routedQuery });
+        await expect(articles).toHaveCount(2);
+        await expect(
+          page.getByText("This search needs to start again", { exact: true })
+        ).toHaveCount(0);
+        await expect(
+          page.getByRole("button", { name: "Load more", exact: true })
+        ).toBeEnabled();
+      } else {
+        await expect(articles).toHaveCount(3);
+        await expect(
+          articles.filter({ hasText: "Back Fixture b3" })
+        ).toBeVisible();
+        expect(searches).toHaveLength(2);
+        expect(searches[1]).toMatchObject({ cursor: "c1" });
+      }
+      expect(errors).toEqual([]);
+    }
+  );
+}

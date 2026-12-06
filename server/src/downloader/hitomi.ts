@@ -8,7 +8,7 @@ import {
   parseHitomiSearch,
 } from "./hitomiSearch.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
-import { fetchBuffer, mapLimit } from "../lib/http.js";
+import { fetchBuffer } from "../lib/http.js";
 import { getDownloaderSettings } from "../services/settings.js";
 import { stripTags, toIsoDate } from "./util.js";
 import { hitomiDescriptor } from "../contracts/doujinProviders/hitomi.js";
@@ -80,6 +80,9 @@ const B = 16;
 // CDN answers 404 for any base path older than the current one, so this must be
 // well under the rotation cadence (~1-2 min observed).
 const GG_CACHE_TTL_MS = 20 * 1000;
+// A table fetched this recently is as fresh as a forced reload would get, so a
+// cover 404 against it does not reload gg.js again (see refreshHitomiImageUrl).
+const GG_RELOAD_COOLDOWN_MS = 5 * 1000;
 
 function headers(): Record<string, string> {
   return {
@@ -102,10 +105,17 @@ interface GG {
 let ggCache: { value: GG; at: number } | null = null;
 let ggLoading: Promise<GG> | null = null;
 
+/** The cached routing table while it is still inside its short TTL. */
+function warmGG(): GG | null {
+  return ggCache && Date.now() - ggCache.at < GG_CACHE_TTL_MS
+    ? ggCache.value
+    : null;
+}
+
 /** Load the live CDN routing table, honoring a short cache unless `force`. */
 async function loadGG(force = false): Promise<GG> {
-  if (!force && ggCache && Date.now() - ggCache.at < GG_CACHE_TTL_MS)
-    return ggCache.value;
+  const warm = force ? null : warmGG();
+  if (warm) return warm;
   if (ggLoading) return ggLoading;
   ggLoading = loadFreshGG();
   try {
@@ -222,26 +232,55 @@ export async function buildHitomiPageUrl(
   return originalUrl(gg, ref.hash, ref.origExt ?? "jpg");
 }
 
-/** Rebuild a cached Hitomi image URL against the current rotating CDN route. */
-export async function refreshHitomiImageUrl(
-  url: string
-): Promise<string | null> {
+/** The page ref inside a Hitomi compressed-image URL; null for any other URL. */
+function hitomiImageRef(url: string): HitomiPageRef | null {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
     return null;
   }
-  if (!parsed.hostname.endsWith(".gold-usergeneratedcontent.net")) return null;
+  if (!parsed.hostname.endsWith(`.${CDN}`)) return null;
   const match = /\/([0-9a-f]{64})\.(avif|webp)$/i.exec(parsed.pathname);
   if (!match) return null;
-  return buildHitomiPageUrl(
-    {
-      hash: match[1].toLowerCase(),
-      ext: match[2].toLowerCase() === "avif" ? "avif" : "webp",
-    },
-    { forceGgRefresh: true }
-  );
+  return {
+    hash: match[1].toLowerCase(),
+    ext: match[2].toLowerCase() === "avif" ? "avif" : "webp",
+  };
+}
+
+/**
+ * Route a stored Hitomi image URL before fetching it. Stored URLs (cached
+ * Recommendations, Following, Better Editions) embed a gg.js base path that
+ * rotates every few minutes, so while the routing table is warm the URL is
+ * rebuilt against it, saving a guaranteed 404. A cold table gives null, as
+ * does a URL that is not a Hitomi image: loading gg.js here would cost as much
+ * as the 404 it might save.
+ */
+export function routeHitomiImageUrl(url: string): string | null {
+  const ref = hitomiImageRef(url);
+  const gg = warmGG();
+  return ref?.ext && gg ? imageUrl(gg, ref.hash, ref.ext) : null;
+}
+
+/**
+ * Rebuild a Hitomi image URL that the CDN refused. The cached routing is
+ * tried first; gg.js is reloaded only when that yields the same URL and the
+ * table is more than a few seconds old, so a grid of concurrent 404s reloads
+ * gg.js at most once. Returns the URL unchanged when no newer routing exists,
+ * and null for URLs that are not Hitomi images.
+ */
+export async function refreshHitomiImageUrl(
+  url: string
+): Promise<string | null> {
+  const ref = hitomiImageRef(url);
+  if (!ref) return null;
+  const cached = await buildHitomiPageUrl(ref);
+  if (cached !== url) return cached;
+  // A reload already in flight is joined below: the table above predates it.
+  if (!ggLoading && ggCache && Date.now() - ggCache.at < GG_RELOAD_COOLDOWN_MS)
+    return cached;
+  return buildHitomiPageUrl(ref, { forceGgRefresh: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -1633,28 +1672,53 @@ async function hydrateSearchIds(
   for (const type of opts?.excludeTypes ?? [])
     excludedTypes.add(normalizeGalleryType(type));
   const out: DoujinSearchResult[] = [];
-  let ggPromise: ReturnType<typeof loadGG> | null = null;
-  const getGG = () => (ggPromise ??= loadGG());
-  for (let index = 0; index < scanLimit && out.length < target;) {
-    signal?.throwIfAborted();
-    const waveSize = Math.min(
-      scanLimit - index,
-      Math.min(25, Math.max(4, Math.ceil((target - out.length) * 1.25)))
-    );
-    const batch = ids.slice(start + index, start + index + waveSize);
-    index += waveSize;
-    await mapLimit(batch, HITOMI_HYDRATE_CONCURRENCY, async (id) => {
-      if (signal?.aborted) return;
-      try {
-        const detail = await loadSearchDetail(id, signal);
-        if (excludedTypes.has(detail.type)) return;
-        out.push(searchResultFrom(id, detail, await getGG()));
-      } catch (error) {
-        if (signal?.aborted || requireMetadata) throw error;
-        /* Preserve partial results when an individual metadata lookup fails. */
+  if (scanLimit <= 0) return out;
+  // Routing is needed for every cover, so it loads alongside the first lookups.
+  const ggPromise = loadGG();
+  ggPromise.catch(() => {
+    /* Each lookup that needs it reports the failure. */
+  });
+  const failures: unknown[] = [];
+  const hydrate = async (id: number) => {
+    try {
+      const detail = await loadSearchDetail(id, signal);
+      if (excludedTypes.has(detail.type)) return;
+      out.push(searchResultFrom(id, detail, await ggPromise));
+    } catch (error) {
+      if (signal?.aborted || requireMetadata) failures.push(error);
+      /* Otherwise keep partial results when an individual lookup fails. */
+    }
+  };
+  // A continuous pool: a new lookup starts as each one settles, so one slow
+  // gallery holds back only itself. It narrows as results near the target so
+  // a small search does not look up far more galleries than it keeps.
+  await new Promise<void>((done) => {
+    let next = 0;
+    let inFlight = 0;
+    const canStart = () =>
+      !failures.length &&
+      !signal?.aborted &&
+      out.length < target &&
+      next < scanLimit &&
+      inFlight <
+        Math.min(
+          HITOMI_HYDRATE_CONCURRENCY,
+          Math.max(4, Math.ceil((target - out.length) * 1.25))
+        );
+    const pump = () => {
+      while (canStart()) {
+        inFlight++;
+        void hydrate(ids[start + next++]).finally(() => {
+          inFlight--;
+          pump();
+        });
       }
-    });
-  }
+      if (inFlight === 0) done();
+    };
+    pump();
+  });
+  signal?.throwIfAborted();
+  if (failures.length) throw failures[0];
   const byId = new Map(out.map((result) => [result.galleryId, result]));
   return ids
     .slice(start, start + scanLimit)
