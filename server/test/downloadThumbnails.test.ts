@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, test } from "node:test";
+import Database from "better-sqlite3";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-thumbnails-"));
 const outputDir = path.join(dataDir, "output");
@@ -11,6 +14,8 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 const { initDb, getDb, schema, closeDb } = await import("../src/db/index.js");
 const { DownloadQueue } = await import("../src/downloader/engine.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
+const { saveDownloadThumbnail } =
+  await import("../src/downloader/thumbnails.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
 const { invalidateDuplicateLibrary } =
@@ -160,7 +165,7 @@ after(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test("a completed download serves its provider cover as the history thumbnail, with a stable ETag and 304 revalidation", async () => {
+test("a completed download serves its history thumbnail and revalidates it without reading or hashing the BLOB", async (t) => {
   const thumbnail = jpeg("provider-thumbnail");
   const { id } = await completeDownload(
     "thumb-ok",
@@ -176,22 +181,123 @@ test("a completed download serves its provider cover as the history thumbnail, w
   assert.equal(first.headers.get("cache-control"), "private, max-age=86400");
   assert.equal(first.headers.get("x-content-type-options"), "nosniff");
   const etag = first.headers.get("etag");
-  assert.ok(etag);
+  assert.equal(etag, '"WUY2yVZSQ6qtwfrKlvBDz8Hbg_4"');
 
+  // The persisted thumbnail still gets the same validator on a cold read.
+  closeDb();
   const again = await coverBody(id);
   assert.equal(again.res.headers.get("etag"), etag);
   assert.ok(again.body.equals(thumbnail));
 
-  const revalidated = await api.request(`/downloads/${id}/cover`, {
-    headers: { "If-None-Match": etag },
+  const prepare = t.mock.method(Database.prototype, "prepare");
+  const createHash = t.mock.method(crypto, "createHash");
+  syncBuiltinESMExports();
+  try {
+    const revalidated = await api.request(`/downloads/${id}/cover`, {
+      headers: { "If-None-Match": `"old", W/${etag}` },
+    });
+    assert.equal(revalidated.status, 304);
+    assert.equal(revalidated.headers.get("etag"), etag);
+    assert.equal(
+      revalidated.headers.get("cache-control"),
+      "private, max-age=86400"
+    );
+    assert.equal(revalidated.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(revalidated.headers.get("content-type"), null);
+    assert.equal(await revalidated.text(), "");
+    const blobReads = prepare.mock.calls
+      .map(({ arguments: [sql] }) => sql)
+      .filter((sql) =>
+        /^select\b.*\bdata\b.*\bdownload_thumbnails\b/i.test(sql)
+      );
+    assert.deepEqual(blobReads, []);
+    assert.equal(createHash.mock.callCount(), 0);
+  } finally {
+    createHash.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("overwriting a stored thumbnail changes its ETag and serves the replacement", async () => {
+  let thumbnail = jpeg("original-thumbnail");
+  const { id } = await completeDownload(
+    "thumb-overwrite",
+    () => new Response(thumbnail, { headers: { "content-type": "image/jpeg" } })
+  );
+  const first = await waitForCover(id, thumbnail);
+  const firstTag = first.headers.get("etag")!;
+
+  thumbnail = jpeg("replacement-thumbnail");
+  await saveDownloadThumbnail(
+    id,
+    "https://t3.nhentai.net/galleries/thumb-overwrite-replacement/thumb.jpg"
+  );
+  const replaced = await api.request(`/downloads/${id}/cover`, {
+    headers: { "If-None-Match": firstTag },
   });
-  assert.equal(revalidated.status, 304);
-  assert.equal(revalidated.headers.get("etag"), etag);
+  assert.equal(replaced.status, 200);
+  assert.notEqual(replaced.headers.get("etag"), firstTag);
+  assert.equal(replaced.headers.get("content-type"), "image/jpeg");
+  assert.ok(Buffer.from(await replaced.arrayBuffer()).equals(thumbnail));
 });
 
 /** The archive's first page, as the stub CDN served it. */
 const firstPage = (galleryId: string) =>
   jpeg(`page-https://cdn.test/${galleryId}/1.jpg`);
+
+test(
+  "concurrent cover requests for an uncached archive share one read",
+  { timeout: 5000 },
+  async (t) => {
+    const galleryId = "thumb-concurrent";
+    const { id, queue, coverServed } = await completeDownload(
+      galleryId,
+      () => new Response("upstream down", { status: 500 })
+    );
+    await coverServed;
+    const outputPath = queue.get(id)?.outputPath;
+    assert.ok(outputPath);
+
+    const bothStatted = Promise.withResolvers<void>();
+    const stat = fs.promises.stat;
+    let coverStats = 0;
+    t.mock.method(
+      fs.promises,
+      "stat",
+      async (...args: Parameters<typeof stat>) => {
+        const result = await stat(...args);
+        // Let both requests finish their metadata checks before the first read.
+        if (args[0] === outputPath && ++coverStats === 2)
+          setImmediate(bothStatted.resolve);
+        return result;
+      }
+    );
+    const open = fs.promises.open;
+    let coverOpens = 0;
+    t.mock.method(
+      fs.promises,
+      "open",
+      async (...args: Parameters<typeof open>) => {
+        if (args[0] === outputPath) {
+          coverOpens++;
+          await bothStatted.promise;
+        }
+        return open(...args);
+      }
+    );
+
+    const [first, second] = await Promise.all([coverBody(id), coverBody(id)]);
+    for (const { res, body } of [first, second]) {
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("content-type"), "image/jpeg");
+      assert.equal(res.headers.get("cache-control"), "private, no-cache");
+      assert.ok(body.equals(firstPage(galleryId)));
+    }
+    assert.ok(first.res.headers.get("etag"));
+    assert.equal(first.res.headers.get("etag"), second.res.headers.get("etag"));
+    assert.equal(coverOpens, 1);
+  }
+);
 
 /** After the cover was answered and handled, the download is completed and the endpoint serves the first page. */
 async function assertFallsBackToFirstPage(
@@ -328,7 +434,7 @@ test("removing a download from history removes its thumbnail, as does clearing c
         headers: { "content-type": "image/jpeg" },
       })
   );
-  await waitForCover(removed.id, jpeg("remove-me"));
+  const removedCover = await waitForCover(removed.id, jpeg("remove-me"));
   const cleared = await completeDownload(
     "thumb-clear",
     () =>
@@ -337,7 +443,7 @@ test("removing a download from history removes its thumbnail, as does clearing c
         headers: { "content-type": "image/jpeg" },
       })
   );
-  await waitForCover(cleared.id, jpeg("clear-me"));
+  const clearedCover = await waitForCover(cleared.id, jpeg("clear-me"));
   assert.equal(thumbnailRows(), 2);
 
   const res = await api.request(`/downloads/${removed.id}`, {
@@ -346,7 +452,11 @@ test("removing a download from history removes its thumbnail, as does clearing c
   assert.equal(res.status, 200);
   assert.equal(thumbnailRows(), 1);
   assert.equal(
-    (await api.request(`/downloads/${removed.id}/cover`)).status,
+    (
+      await api.request(`/downloads/${removed.id}/cover`, {
+        headers: { "If-None-Match": removedCover.headers.get("etag")! },
+      })
+    ).status,
     404
   );
 
@@ -355,10 +465,17 @@ test("removing a download from history removes its thumbnail, as does clearing c
   });
   assert.equal(clear.status, 200);
   assert.equal(thumbnailRows(), 0);
+  assert.equal(
+    (
+      await api.request(`/downloads/${cleared.id}/cover`, {
+        headers: { "If-None-Match": clearedCover.headers.get("etag")! },
+      })
+    ).status,
+    404
+  );
 });
 
 test("the upgrade migration adds the thumbnail table, cascading with its download", async () => {
-  const { default: Database } = await import("better-sqlite3");
   const { migrateSchema } = await import("../src/db/migrations.js");
   const sqlite = new Database(":memory:");
   try {
