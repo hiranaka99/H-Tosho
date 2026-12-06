@@ -48,7 +48,11 @@ export interface WatchedSearchResultItem {
   pageCount?: number;
 }
 
-export interface WatchedSearch {
+/**
+ * A watch as the slim listing (`includeResults=false`) returns it: every
+ * field except its latest finds.
+ */
+export interface WatchedSearchSummary {
   id: number;
   source: DoujinSource;
   query: string;
@@ -75,6 +79,9 @@ export interface WatchedSearch {
    * account whenever the watch is read; never stored.
    */
   needsAccount: boolean;
+}
+
+export interface WatchedSearch extends WatchedSearchSummary {
   lastResults: WatchedSearchResultItem[];
 }
 
@@ -181,7 +188,7 @@ const isWatchedSearchResultItem: Guard<WatchedSearchResultItem> = objectOf({
   pageCount: optional(isNumber),
 });
 
-export const isWatchedSearch: Guard<WatchedSearch> = objectOf({
+const WATCHED_SEARCH_SUMMARY = {
   id: isNumber,
   source: isDoujinSource,
   query: isString,
@@ -203,6 +210,14 @@ export const isWatchedSearch: Guard<WatchedSearch> = objectOf({
   lastFailedAt: nullable(isString),
   lastError: nullable(isString),
   needsAccount: isBoolean,
+};
+
+export const isWatchedSearchSummary: Guard<WatchedSearchSummary> = objectOf(
+  WATCHED_SEARCH_SUMMARY
+);
+
+export const isWatchedSearch: Guard<WatchedSearch> = objectOf({
+  ...WATCHED_SEARCH_SUMMARY,
   lastResults: arrayOf(isWatchedSearchResultItem),
 });
 

@@ -524,6 +524,7 @@ test("backfills missing metadata after the first ten rows and includes nHentai d
   doujinProviders.hitomi = stubProvider("hitomi", () => []);
 
   await recs.refreshRecommendations();
+  await recs.tagBackfillIdle();
   assert.equal(hydrated, true);
   assert.ok(
     getDb()
@@ -1699,7 +1700,146 @@ test("unreachable galleries back off instead of being re-requested on every refr
   };
   doujinProviders.hitomi = stubProvider("hitomi", () => []);
   await recs.refreshRecommendations();
+  await recs.tagBackfillIdle();
   await recs.refreshRecommendations();
+  await recs.tagBackfillIdle();
   assert.equal(requests, 1);
   doujinProviders.nhentai = originals.nhentai;
+});
+
+/** Insert completed nHentai downloads that have no gallery_tags row. */
+function seedLegacyUntaggedDownloads(prefix: string, count: number): string[] {
+  const db = getDb();
+  db.delete(schema.downloadQueue).run();
+  const ids = Array.from({ length: count }, (_, i) => `${prefix}-${i}`);
+  for (const galleryId of ids)
+    db.insert(schema.downloadQueue)
+      .values({
+        source: "nhentai",
+        galleryId,
+        title: galleryId,
+        status: "completed",
+      })
+      .run();
+  return ids;
+}
+
+function taggedKeys(): Set<string> {
+  return new Set(
+    getDb()
+      .select()
+      .from(schema.galleryTags)
+      .all()
+      .map((row) => `${row.source}:${row.galleryId}`)
+  );
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number
+): Promise<T | "timeout"> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise,
+    new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+test("cold generation with legacy untagged nHentai downloads does not wait for tag backfill", async () => {
+  getDb().delete(schema.recommendationHistory).run();
+  const ids = seedLegacyUntaggedDownloads("slow-legacy", 20);
+  let release!: () => void;
+  const scrapes = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  doujinProviders.nhentai = {
+    ...originals.nhentai,
+    async getGallery(galleryId: string) {
+      await scrapes;
+      return {
+        source: "nhentai",
+        galleryId,
+        title: galleryId,
+        pages: ["page"],
+        artists: ["backfilled artist"],
+        tags: ["backfilled tag"],
+      };
+    },
+  };
+  doujinProviders.hitomi = stubProvider("hitomi", uniquePerQuery);
+
+  const set = await withTimeout(recs.refreshRecommendations(), 2_000);
+  release();
+  await recs.tagBackfillIdle();
+  doujinProviders.nhentai = originals.nhentai;
+
+  assert.ok(set !== "timeout", "generation waited on slow tag scrapes");
+  const tagged = taggedKeys();
+  assert.ok(
+    ids.every((id) => tagged.has(`nhentai:${id}`)),
+    "background backfill did not persist the scraped tags"
+  );
+});
+
+test("only one tag backfill scrapes at a time across overlapping generations", async () => {
+  getDb().delete(schema.recommendationHistory).run();
+  const ids = seedLegacyUntaggedDownloads("single-flight", 5);
+  let release!: () => void;
+  const scrapes = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const requested: string[] = [];
+  doujinProviders.nhentai = {
+    ...originals.nhentai,
+    async getGallery(galleryId: string) {
+      requested.push(galleryId);
+      await scrapes;
+      return {
+        source: "nhentai",
+        galleryId,
+        title: galleryId,
+        pages: ["page"],
+        artists: [],
+        tags: ["single flight"],
+      };
+    },
+  };
+  doujinProviders.hitomi = stubProvider("hitomi", uniquePerQuery);
+
+  await recs.refreshRecommendations();
+  await recs.refreshRecommendations();
+  release();
+  await recs.tagBackfillIdle();
+  doujinProviders.nhentai = originals.nhentai;
+
+  assert.deepEqual(requested.toSorted(), ids.toSorted());
+});
+
+test("a failing tag backfill does not affect generation", async () => {
+  getDb().delete(schema.recommendationHistory).run();
+  seedLegacyUntaggedDownloads("failing-legacy", 3);
+  let release!: () => void;
+  const scrapes = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  doujinProviders.nhentai = {
+    ...originals.nhentai,
+    async getGallery() {
+      await scrapes;
+      throw new Error("HTTP 503");
+    },
+  };
+  doujinProviders.hitomi = stubProvider("hitomi", uniquePerQuery);
+
+  const first = await withTimeout(recs.refreshRecommendations(), 2_000);
+  release();
+  await recs.tagBackfillIdle();
+  const second = await recs.refreshRecommendations();
+  doujinProviders.nhentai = originals.nhentai;
+
+  assert.ok(first !== "timeout", "generation waited on failing scrapes");
+  assert.equal(first.items.length, 12);
+  assert.equal(second.items.length, 12);
 });

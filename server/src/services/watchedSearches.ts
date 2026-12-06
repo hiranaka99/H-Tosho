@@ -1,4 +1,14 @@
-import { and, asc, eq, inArray, lte, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  getTableColumns,
+  inArray,
+  lte,
+  notInArray,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { getDb, schema, type Db } from "../db/index.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
@@ -44,6 +54,7 @@ import {
   type WatchedGalleryFeed,
   type WatchedNewGallery,
   type WatchedSearch,
+  type WatchedSearchSummary,
   type WatchedSearchFolder,
   type WatchedSearchFolderPatch,
   type WatchedSearchPatch,
@@ -146,12 +157,11 @@ function accountWaitCheck(): (source: DoujinSource) => boolean {
     watchNeedsAccount(source) && !(saved ??= isAccountConfigured());
 }
 
-function rowToWatch(
-  row: WatchRow,
-  seenCount: number,
+function rowToSummary(
+  row: Omit<WatchRow, "lastResultsJson">,
   globalMinutes: number,
   needsAccount: boolean
-): WatchedSearch {
+): WatchedSearchSummary {
   const intervalMinutes = storedFollowingInterval(row.intervalMinutes);
   const effectiveIntervalMinutes = effectiveFollowingInterval(
     globalMinutes,
@@ -179,7 +189,17 @@ function rowToWatch(
     lastFailedAt: row.lastFailedAt,
     lastError: row.lastError,
     needsAccount,
-    seenCount,
+    seenCount: row.seenCount,
+  };
+}
+
+function rowToWatch(
+  row: WatchRow,
+  globalMinutes: number,
+  needsAccount: boolean
+): WatchedSearch {
+  return {
+    ...rowToSummary(row, globalMinutes, needsAccount),
     lastResults: decodeLastResults(row.lastResultsJson),
   };
 }
@@ -199,14 +219,8 @@ export function getWatchedSearch(id: number): WatchedSearch | undefined {
     .where(eq(schema.watchedSearches.id, id))
     .get();
   if (!row) return undefined;
-  const count = db
-    .select({ n: sql<number>`count(*)` })
-    .from(schema.watchedSearchSeen)
-    .where(eq(schema.watchedSearchSeen.searchId, id))
-    .get();
   return rowToWatch(
     row,
-    count?.n ?? 0,
     getWatchedSearchIntervalMinutes(),
     accountWaitCheck()(parseDoujinSource(row.source))
   );
@@ -226,29 +240,37 @@ export function watchedSearchesExist(ids: number[]): boolean {
 }
 
 export function listWatchedSearches(): WatchedSearch[] {
-  const db = getDb();
-  const rows = db
+  const rows = getDb()
     .select()
     .from(schema.watchedSearches)
     .orderBy(asc(schema.watchedSearches.id))
     .all();
-  const seenCounts = new Map(
-    db
-      .select({
-        searchId: schema.watchedSearchSeen.searchId,
-        n: sql<number>`count(*)`,
-      })
-      .from(schema.watchedSearchSeen)
-      .groupBy(schema.watchedSearchSeen.searchId)
-      .all()
-      .map((row) => [row.searchId, row.n] as const)
-  );
   const globalMinutes = getWatchedSearchIntervalMinutes();
   const isAwaitingAccount = accountWaitCheck();
   return rows.map((row) =>
     rowToWatch(
       row,
-      seenCounts.get(row.id) ?? 0,
+      globalMinutes,
+      isAwaitingAccount(parseDoujinSource(row.source))
+    )
+  );
+}
+
+/** Every watch without its latest finds, which are never read from the database. */
+export function listWatchedSearchSummaries(): WatchedSearchSummary[] {
+  const { lastResultsJson: _, ...columns } = getTableColumns(
+    schema.watchedSearches
+  );
+  const rows = getDb()
+    .select(columns)
+    .from(schema.watchedSearches)
+    .orderBy(asc(schema.watchedSearches.id))
+    .all();
+  const globalMinutes = getWatchedSearchIntervalMinutes();
+  const isAwaitingAccount = accountWaitCheck();
+  return rows.map((row) =>
+    rowToSummary(
+      row,
       globalMinutes,
       isAwaitingAccount(parseDoujinSource(row.source))
     )
@@ -290,6 +312,7 @@ export function addWatchedSearch(
     .find((row) => sameWatchQuery(source, row.query, query));
   if (existing) return requireWatchedSearch(existing.id);
   const minutes = getWatchedSearchIntervalMinutes();
+  invalidateFeedCache();
   db.insert(schema.watchedSearches)
     .values({
       source,
@@ -449,6 +472,7 @@ export function updateWatchedSearch(id: number, input: unknown): WatchedSearch {
       )
       .run();
   });
+  invalidateFeedCache();
   if (changedSchedule) notifyWatchedScheduleChanged();
   return requireWatchedSearch(id);
 }
@@ -481,7 +505,10 @@ export function removeWatchedSearch(
       .run();
     return true;
   });
-  if (removed) notifyWatchedScheduleChanged();
+  if (removed) {
+    invalidateFeedCache();
+    notifyWatchedScheduleChanged();
+  }
   return removed;
 }
 
@@ -628,6 +655,7 @@ export function removeWatchedSearchFolder(
     tx.delete(schema.watchedSearchFolders)
       .where(eq(schema.watchedSearchFolders.id, id))
       .run();
+    invalidateFeedCache();
     return true;
   });
 }
@@ -794,6 +822,11 @@ export function isStaleUpload(
   return !Number.isNaN(t) && now - t > STALE_UPLOAD_MAX_AGE_MS;
 }
 
+/** Watches a provider lane checks at once; only Hitomi tolerates parallel searches. */
+const HITOMI_CHECK_CONCURRENCY = 3;
+const laneConcurrency = (source: string) =>
+  source === "hitomi" ? HITOMI_CHECK_CONCURRENCY : 1;
+
 interface CheckResult {
   checked: number;
   notified: number;
@@ -839,8 +872,11 @@ export async function checkWatchedSearches(
     notificationUnknown: 0,
     betterEditions: 0,
   };
-  /** Every fresh find, for one better-edition check against the library after all lanes finish. */
-  const freshFinds = new Map<string, DoujinSearchResult>();
+  /** Per-target fresh finds, merged in target order for one better-edition check once every lane finishes. */
+  const freshByTarget = new Map<
+    number,
+    { source: string; finds: DoujinSearchResult[] }
+  >();
   const notifications = new Map<
     string,
     {
@@ -1006,7 +1042,7 @@ export async function checkWatchedSearches(
             )
             .onConflictDoNothing()
             .run();
-        pruneSeen(id, tx);
+        const seenCount = pruneSeen(id, tx);
         if (freshIds.length) {
           const reviewedRows = tx
             .select({
@@ -1048,47 +1084,53 @@ export async function checkWatchedSearches(
             )
             .onConflictDoNothing()
             .run();
+          invalidateFeedCache();
         }
-        // Only metadata already present in search results is used; never hydrate galleries.
+        // Only metadata already present in search results is used; never hydrate
+        // galleries. Only finds still missing artists or language are touched,
+        // and only their missing fields are filled.
         const enrichableIds = [...byId.values()]
           .filter((g) => g.artists?.length || g.language)
           .map((g) => g.galleryId);
         if (enrichableIds.length) {
-          const existingIds = new Set(
-            tx
-              .select({ galleryId: schema.watchedSearchNew.galleryId })
-              .from(schema.watchedSearchNew)
-              .where(
-                and(
-                  eq(schema.watchedSearchNew.source, latest.source),
-                  inArray(schema.watchedSearchNew.galleryId, enrichableIds)
-                )
+          const discoveries = schema.watchedSearchNew;
+          const missing = tx
+            .selectDistinct({
+              galleryId: discoveries.galleryId,
+              missingArtists: sql<number>`${discoveries.artistsJson} = '[]'`,
+              missingLanguage: sql<number>`${discoveries.language} IS NULL`,
+            })
+            .from(discoveries)
+            .where(
+              and(
+                eq(discoveries.source, latest.source),
+                inArray(discoveries.galleryId, enrichableIds),
+                sql`(${discoveries.artistsJson} = '[]' OR ${discoveries.language} IS NULL)`
               )
-              .all()
-              .map((row) => row.galleryId)
-          );
-          for (const galleryId of existingIds) {
-            const gallery = byId.get(galleryId);
-            if (!gallery || (!gallery.artists?.length && !gallery.language))
-              continue;
-            tx.update(schema.watchedSearchNew)
-              .set({
-                ...(gallery.artists?.length
-                  ? { artistsJson: JSON.stringify(gallery.artists) }
-                  : {}),
-                ...(gallery.language ? { language: gallery.language } : {}),
-              })
-              .where(
-                and(
-                  eq(schema.watchedSearchNew.source, latest.source),
-                  eq(schema.watchedSearchNew.galleryId, gallery.galleryId)
-                )
-              )
-              .run();
+            )
+            .all();
+          for (const row of missing) {
+            const gallery = byId.get(row.galleryId);
+            if (!gallery) continue;
+            const identity = and(
+              eq(discoveries.source, latest.source),
+              eq(discoveries.galleryId, row.galleryId)
+            );
+            if (row.missingArtists && gallery.artists?.length)
+              tx.update(discoveries)
+                .set({ artistsJson: JSON.stringify(gallery.artists) })
+                .where(and(identity, sql`${discoveries.artistsJson} = '[]'`))
+                .run();
+            if (row.missingLanguage && gallery.language)
+              tx.update(discoveries)
+                .set({ language: gallery.language })
+                .where(and(identity, sql`${discoveries.language} IS NULL`))
+                .run();
           }
         }
         tx.update(table)
           .set({
+            seenCount,
             lastCheckedAt: checkedAt,
             lastAttemptedAt: checkedAt,
             lastError: null,
@@ -1108,11 +1150,7 @@ export async function checkWatchedSearches(
       });
       result.checked++;
       result.newGalleries += freshIds.length;
-      for (const gallery of fresh)
-        freshFinds.set(
-          JSON.stringify([latest.source, gallery.galleryId]),
-          gallery
-        );
+      freshByTarget.set(id, { source: latest.source, finds: fresh });
       if (
         latest.pausedAt === null &&
         latest.notificationMode === "immediate" &&
@@ -1142,8 +1180,9 @@ export async function checkWatchedSearches(
       ownedWatches.delete(id);
     }
   };
-  // Providers rate-limit independently, so each source runs as its own serial
-  // lane and lanes run concurrently (target order is kept within a lane).
+  // Providers rate-limit independently, so each source runs as its own lane and
+  // lanes run concurrently. A lane starts its targets in order; Hitomi checks a
+  // few at a time, every other provider one at a time.
   const sources = new Map<number, string>();
   for (let i = 0; i < targets.length; i += 500) {
     const chunk = targets.slice(i, i + 500);
@@ -1164,17 +1203,25 @@ export async function checkWatchedSearches(
   let laneFailed = false;
   try {
     const settled = await Promise.allSettled(
-      [...lanes.values()].map(async (lane) => {
-        for (const id of lane) {
-          // One lane's failure or cancellation stops the others at their next target.
-          if (laneFailed) return;
-          try {
-            await checkTarget(id);
-          } catch (error) {
-            laneFailed = true;
-            throw error;
+      [...lanes].flatMap(([source, lane]) => {
+        let next = 0;
+        const worker = async () => {
+          while (next < lane.length) {
+            // One failure or cancellation stops every worker at its next target.
+            if (laneFailed) return;
+            const id = lane[next++];
+            try {
+              await checkTarget(id);
+            } catch (error) {
+              laneFailed = true;
+              throw error;
+            }
           }
-        }
+        };
+        return Array.from(
+          { length: Math.min(laneConcurrency(source), lane.length) },
+          worker
+        );
       })
     );
     const failure = settled.find(
@@ -1182,7 +1229,16 @@ export async function checkWatchedSearches(
         outcome.status === "rejected"
     );
     if (failure) throw failure.reason;
+    /** Every fresh find, for one better-edition check against the library. */
+    const freshFinds = new Map<string, DoujinSearchResult>();
     for (const id of targets) {
+      const fresh = freshByTarget.get(id);
+      if (fresh)
+        for (const gallery of fresh.finds)
+          freshFinds.set(
+            JSON.stringify([fresh.source, gallery.galleryId]),
+            gallery
+          );
       for (const found of foundByTarget.get(id) ?? []) {
         const candidate = notifications.get(found.key) ?? {
           gallery: found.gallery,
@@ -1203,38 +1259,44 @@ export async function checkWatchedSearches(
     result.betterEditions = betterEditions.size;
     // Discoveries and check results are committed before Discord is contacted.
     // The normal Task records outcomes; there is no delivery queue or backlog replay.
+    // Watches are re-checked once, after every lane finishes, so a pause or
+    // edit made during the check run still suppresses its notifications.
+    const notifyingIds = [
+      ...new Set(
+        [...notifications.values()].flatMap((candidate) =>
+          candidate.watches.map((snapshot) => snapshot.id)
+        )
+      ),
+    ];
+    const watchesById = new Map<
+      number,
+      {
+        id: number;
+        revision: number;
+        pausedAt: string | null;
+        notificationMode: string;
+        displayName: string | null;
+        query: string;
+      }
+    >();
+    for (let i = 0; i < notifyingIds.length; i += 500) {
+      for (const watch of db
+        .select({
+          id: table.id,
+          revision: table.revision,
+          pausedAt: table.pausedAt,
+          notificationMode: table.notificationMode,
+          displayName: table.displayName,
+          query: table.query,
+        })
+        .from(table)
+        .where(inArray(table.id, notifyingIds.slice(i, i + 500)))
+        .all()) {
+        watchesById.set(watch.id, watch);
+      }
+    }
     for (const candidate of notifications.values()) {
       if (isCancelled?.()) throw new JobCancelled();
-      const watchIds = [
-        ...new Set(candidate.watches.map((snapshot) => snapshot.id)),
-      ];
-      const watchesById = new Map<
-        number,
-        {
-          id: number;
-          revision: number;
-          pausedAt: string | null;
-          notificationMode: string;
-          displayName: string | null;
-          query: string;
-        }
-      >();
-      for (let i = 0; i < watchIds.length; i += 500) {
-        for (const watch of db
-          .select({
-            id: table.id,
-            revision: table.revision,
-            pausedAt: table.pausedAt,
-            notificationMode: table.notificationMode,
-            displayName: table.displayName,
-            query: table.query,
-          })
-          .from(table)
-          .where(inArray(table.id, watchIds.slice(i, i + 500)))
-          .all()) {
-          watchesById.set(watch.id, watch);
-        }
-      }
       const current = candidate.watches.flatMap((snapshot) => {
         const watch = watchesById.get(snapshot.id);
         return watch &&
@@ -1375,8 +1437,11 @@ async function recordBetterEditions(
   return better;
 }
 
-/** Keep the seen table bounded: drop the oldest rows beyond the retention cap. */
-function pruneSeen(searchId: number, db: Db): void {
+/**
+ * Keep the seen table bounded: drop the oldest rows beyond the retention cap.
+ * Returns how many seen rows the watch keeps, for its stored seen count.
+ */
+function pruneSeen(searchId: number, db: Db): number {
   // COUNT instead of loading every seen row just to call .all().length.
   const counted = db
     .select({ n: sql<number>`count(*)` })
@@ -1384,7 +1449,7 @@ function pruneSeen(searchId: number, db: Db): void {
     .where(eq(schema.watchedSearchSeen.searchId, searchId))
     .get();
   const count = counted?.n ?? 0;
-  if (count <= SEEN_RETENTION) return;
+  if (count <= SEEN_RETENTION) return count;
   const excess = count - SEEN_PRUNE_TO;
   const oldest = db
     .select({ id: schema.watchedSearchSeen.id })
@@ -1399,6 +1464,7 @@ function pruneSeen(searchId: number, db: Db): void {
       .where(inArray(schema.watchedSearchSeen.id, ids.slice(i, i + 500)))
       .run();
   }
+  return count - ids.length;
 }
 
 type FeedRow = Pick<
@@ -1448,6 +1514,7 @@ function feedItem(
   } catch {
     /* Old metadata may be incomplete. */
   }
+  const better = betterEditionOf(r.betterEditionJson);
   return {
     source: parseDoujinSource(r.source),
     galleryId: r.galleryId,
@@ -1465,20 +1532,66 @@ function feedItem(
     artists,
     ...(r.language ? { language: r.language } : {}),
     reviewedAt: r.reviewedAt,
-    ...(betterEditionOf(r.betterEditionJson)
-      ? { betterEditionOf: betterEditionOf(r.betterEditionJson) }
-      : {}),
+    ...(better ? { betterEditionOf: better } : {}),
   };
 }
 
-function queryGalleryFeed(
-  options: FollowingFeedOptions = {},
-  includeWatches = true
-): WatchedGalleryFeed {
-  const db = getDb(),
-    table = schema.watchedSearchNew,
+type RetainedWatch = Omit<
+  WatchedGalleryFeed["watches"][number],
+  "folderId" | "removed"
+>;
+
+/**
+ * History counts per feed filter and removed watches that still have retained
+ * finds. Every write that can change either clears both: recorded finds,
+ * review/restore, and adding, editing, filing or removing watches and folders.
+ */
+const feedCache: {
+  historyCounts: Map<string, number>;
+  retained: RetainedWatch[] | undefined;
+} = { historyCounts: new Map(), retained: undefined };
+
+function invalidateFeedCache(): void {
+  feedCache.historyCounts.clear();
+  feedCache.retained = undefined;
+}
+
+/** For writes that bypass this module (tests resetting tables). */
+export function invalidateFollowingFeedCache(): void {
+  invalidateFeedCache();
+}
+
+function retainedWatches(db: Db): RetainedWatch[] {
+  if (feedCache.retained) return feedCache.retained;
+  const table = schema.watchedSearchNew,
     watch = schema.watchedSearches;
-  const filters = and(
+  feedCache.retained = db
+    .select({
+      id: table.searchId,
+      query: table.query,
+      source: table.source,
+      watchLabel: table.watchLabel,
+    })
+    .from(table)
+    .where(
+      sql`NOT EXISTS (SELECT 1 FROM ${watch} WHERE ${watch.id} = ${table.searchId})`
+    )
+    .groupBy(table.searchId)
+    .orderBy(table.searchId)
+    .all()
+    .map((row) => ({
+      ...row,
+      source: parseDoujinSource(row.source),
+      watchLabel: row.watchLabel || row.query,
+    }));
+  return feedCache.retained;
+}
+
+/** Source, watch and folder filters; they apply before winner selection. */
+function feedFilters(options: FollowingFeedOptions): SQL | undefined {
+  const table = schema.watchedSearchNew,
+    watch = schema.watchedSearches;
+  return and(
     options.source ? eq(table.source, options.source) : undefined,
     options.searchId !== undefined
       ? eq(table.searchId, options.searchId)
@@ -1489,6 +1602,49 @@ function queryGalleryFeed(
         ? sql`EXISTS (SELECT 1 FROM ${watch} WHERE ${watch.id} = ${table.searchId} AND ${watch.folderId} = ${options.folderId})`
         : undefined
   );
+}
+
+function historyFilterKey(options: FollowingFeedOptions): string {
+  return JSON.stringify([
+    options.source ?? null,
+    options.searchId ?? null,
+    options.folderId ?? null,
+  ]);
+}
+
+/** History count for these filters: distinct galleries ever found, read from the cache when it is current. */
+function cachedHistoryCount(db: Db, options: FollowingFeedOptions): number {
+  const key = historyFilterKey(options);
+  const cached = feedCache.historyCounts.get(key);
+  if (cached !== undefined) return cached;
+  const filters = feedFilters(options);
+  const count =
+    db.get<{ n: number }>(
+      sql`SELECT count(*) AS n FROM (SELECT 1 FROM watched_search_new ${filters ? sql`WHERE ${filters}` : sql``} GROUP BY source, gallery_id)`
+    )?.n ?? 0;
+  feedCache.historyCounts.set(key, count);
+  return count;
+}
+
+function queryGalleryFeed(
+  options: FollowingFeedOptions = {},
+  includeWatches = true
+): WatchedGalleryFeed {
+  const db = getDb(),
+    table = schema.watchedSearchNew,
+    watch = schema.watchedSearches;
+  const filters = feedFilters(options);
+  const inbox = options.view === "inbox";
+  // Review state is shared by every find of a gallery, so ranking only the
+  // unreviewed finds picks the same winner as ranking the whole history, and
+  // uses the unreviewed index instead of scanning every past find.
+  const scope = and(
+    inbox ? sql`${table.reviewedAt} IS NULL` : undefined,
+    filters
+  );
+  // The unary + keeps SQLite from walking the all-time dedupe index just to
+  // skip a sort, even before ANALYZE has gathered statistics.
+  const partition = inbox ? sql`+source, +gallery_id` : sql`source, gallery_id`;
   // Folder membership, source, and watch filters apply before winner selection.
   // Winners only project narrow key/filter columns inside the materialized CTE;
   // wide text/JSON columns are joined only for the returned page.
@@ -1514,14 +1670,14 @@ function queryGalleryFeed(
   }>(sql`WITH winners AS MATERIALIZED (
       SELECT id, found_at, reviewed_at, has_better FROM (
         SELECT id, found_at, reviewed_at, (better_edition_json IS NOT NULL) AS has_better,
-          ROW_NUMBER() OVER (PARTITION BY source, gallery_id ORDER BY found_at DESC, id DESC) AS n
-        FROM watched_search_new ${filters ? sql`WHERE ${filters}` : sql``}
+          ROW_NUMBER() OVER (PARTITION BY ${partition} ORDER BY found_at DESC, id DESC) AS n
+        FROM watched_search_new ${scope ? sql`WHERE ${scope}` : sql``}
       ) WHERE n = 1
     ),
     counts AS (SELECT count(*) AS total, coalesce(sum(CASE WHEN reviewed_at IS NULL THEN 1 ELSE 0 END), 0) AS inbox_count,
       coalesce(sum(CASE WHEN reviewed_at IS NULL AND has_better = 1 THEN 1 ELSE 0 END), 0) AS better_count FROM winners),
     page AS (
-      SELECT id, found_at FROM winners ${options.view === "inbox" ? sql`WHERE reviewed_at IS NULL` : sql``}
+      SELECT id, found_at FROM winners
       ORDER BY found_at DESC, id DESC LIMIT ${options.limit ?? 100} OFFSET ${options.offset ?? 0}
     )
     SELECT counts.total AS total, counts.inbox_count AS inbox_count, counts.better_count AS better_count,
@@ -1536,6 +1692,9 @@ function queryGalleryFeed(
     inboxCount: rows[0]?.inbox_count ?? 0,
     betterEditionCount: rows[0]?.better_count ?? 0,
   };
+  if (!inbox)
+    feedCache.historyCounts.set(historyFilterKey(options), counts.total);
+  const historyCount = inbox ? cachedHistoryCount(db, options) : counts.total;
   // Watch labels only; lastResultsJson blobs are not needed here.
   const current = new Map(
     db
@@ -1584,35 +1743,15 @@ function queryGalleryFeed(
         folderId: row.folderId,
         removed: false,
       });
-    const retained = db
-      .select({
-        id: table.searchId,
-        query: table.query,
-        source: table.source,
-        watchLabel: table.watchLabel,
-      })
-      .from(table)
-      .where(
-        sql`NOT EXISTS (SELECT 1 FROM ${watch} WHERE ${watch.id} = ${table.searchId})`
-      )
-      .groupBy(table.searchId)
-      .orderBy(table.searchId)
-      .all();
-    for (const row of retained)
-      watches.push({
-        ...row,
-        source: parseDoujinSource(row.source),
-        watchLabel: row.watchLabel || row.query,
-        folderId: null,
-        removed: true,
-      });
+    for (const row of retainedWatches(db))
+      watches.push({ ...row, folderId: null, removed: true });
     watches.sort((a, b) => a.id - b.id);
   }
   return {
     items,
-    total: options.view === "inbox" ? counts.inboxCount : counts.total,
+    total: inbox ? counts.inboxCount : counts.total,
     inboxCount: counts.inboxCount,
-    historyCount: counts.total,
+    historyCount,
     betterEditionCount: counts.betterEditionCount,
     watches,
   };
@@ -1634,30 +1773,31 @@ export function setGalleriesReviewed(
   reviewed: boolean
 ): boolean {
   const table = schema.watchedSearchNew;
+  // One existence check and one update per Doujin Provider, however many finds.
+  const byProvider = new Map<DoujinSource, Set<string>>();
+  for (const item of items) {
+    const ids = byProvider.get(item.source) ?? new Set<string>();
+    ids.add(item.galleryId);
+    byProvider.set(item.source, ids);
+  }
   return getDb().transaction((tx) => {
-    for (const item of items)
-      if (
-        !tx
-          .select({ id: table.id })
-          .from(table)
-          .where(
-            and(
-              eq(table.source, item.source),
-              eq(table.galleryId, item.galleryId)
-            )
-          )
-          .get()
-      )
-        return false;
+    for (const [source, ids] of byProvider) {
+      const found = tx
+        .select({ count: sql<number>`count(distinct ${table.galleryId})` })
+        .from(table)
+        .where(
+          and(eq(table.source, source), inArray(table.galleryId, [...ids]))
+        )
+        .get();
+      if (found?.count !== ids.size) return false;
+    }
     const reviewedAt = reviewed ? new Date().toISOString() : null;
-    for (const item of items)
+    invalidateFeedCache();
+    for (const [source, ids] of byProvider)
       tx.update(table)
         .set({ reviewedAt })
         .where(
-          and(
-            eq(table.source, item.source),
-            eq(table.galleryId, item.galleryId)
-          )
+          and(eq(table.source, source), inArray(table.galleryId, [...ids]))
         )
         .run();
     return true;
@@ -1762,6 +1902,7 @@ function replayLegacyLastResults(db: Db): number {
       .onConflictDoNothing()
       .run();
     inserted += res.changes;
+    if (res.changes) invalidateFeedCache();
   }
   return inserted;
 }

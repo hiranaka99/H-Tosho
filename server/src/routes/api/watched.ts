@@ -9,6 +9,7 @@ import {
   addWatchedSearch,
   listNewGalleries,
   listWatchedSearches,
+  listWatchedSearchSummaries,
   getWatchedSearch,
   watchedSearchesExist,
   updateWatchedSearch,
@@ -60,9 +61,17 @@ api.onError((error, c) => {
     return c.json({ error: error.message }, error.status);
   throw error;
 });
-api.get("/watched-searches", (c) =>
-  c.json(listWatchedSearches().map(publicWatchCovers))
-);
+api.get("/watched-searches", (c) => {
+  // Screens that never show a watch's latest finds ask for the slim listing.
+  const includeResults = c.req.query("includeResults") ?? "true";
+  if (!isOneOf(["true", "false"], includeResults))
+    return c.json({ error: "includeResults must be true or false." }, 400);
+  return c.json(
+    includeResults === "false"
+      ? listWatchedSearchSummaries()
+      : listWatchedSearches().map(publicWatchCovers)
+  );
+});
 
 api.get("/watched-searches/suggestions", (c) =>
   c.json({ items: listSuggestedFollows() })
