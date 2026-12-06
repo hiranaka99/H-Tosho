@@ -3467,12 +3467,25 @@ test.describe("Home answers before the server does", () => {
   test("Following finds and recommendations that load moments apart are checked against the library in one request", async ({
     page,
   }) => {
+    // Leave the Home page opened before the test, so none of its checks are counted.
+    await page.goto("about:blank");
     const checks: number[] = [];
     await page.route("**/api/downloads/library-matches", (route) => {
       checks.push(route.request().postDataJSON().items.length);
       return route.fulfill({ json: { reports: [], warnings: [] } });
     });
+    // Both sections answer when the test says, 20ms apart, however late each was asked for.
+    const recommendationsAsked = gate();
+    const feedAsked = gate();
+    const answer = gate();
+    await page.route("**/api/recommendations", async (route) => {
+      recommendationsAsked.open();
+      await answer.opened;
+      await route.fulfill({ json: recommendationSet });
+    });
     await page.route("**/api/watched-searches/feed?*", async (route) => {
+      feedAsked.open();
+      await answer.opened;
       await new Promise((resolve) => setTimeout(resolve, 20));
       await route.fulfill({
         json: {
@@ -3485,7 +3498,9 @@ test.describe("Home answers before the server does", () => {
         },
       });
     });
-    await page.reload();
+    await page.goto("/");
+    await Promise.all([recommendationsAsked.opened, feedAsked.opened]);
+    answer.open();
     await expect(
       page.getByRole("button", { name: "Dismiss A new chapter", exact: true })
     ).toBeVisible();
