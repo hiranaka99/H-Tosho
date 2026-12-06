@@ -106,6 +106,9 @@ export const queryKeys = {
     lookup: string,
     context: string | null
   ) => ["doujin-suggestions", source, lookup, context] as const,
+  /** A finished All sources page 1, kept so Back restores it. No Task changes them. */
+  unifiedSearchSnapshot: (query: string) =>
+    ["unified-search-snapshot", query] as const,
 };
 
 /** `[root]` without a scope (the prefix of every scope), else `[root, scope]`. */

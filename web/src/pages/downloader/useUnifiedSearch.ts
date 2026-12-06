@@ -3,13 +3,16 @@
  *
  * Isolated from the native per-source search state: draft + committed query
  * live here, results/cursor/lanes live in memory, and sessionStorage holds
- * only non-sensitive text. A restored committed query starts a fresh server
- * session — dead cursors and stale restricted results are never restored.
+ * only non-sensitive text. A restored committed query shows the page 1 it
+ * finished minutes ago (kept in the query cache, so Back is instant), else it
+ * starts a fresh server session; a restored page whose session has since
+ * expired starts again when continued.
  * Responses carry their request sequence; a superseded or aborted response
  * can never replace a newer search. A new search streams: each provider's
  * cards are appended as it answers, and the final page fills in the rest.
  */
 import * as React from "react";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import {
   api,
   ApiError,
@@ -18,6 +21,7 @@ import {
   type PublicDoujinSearchResult,
   type UnifiedSearchEntry,
 } from "../../lib/api";
+import { queryKeys } from "../../lib/queryKeys";
 import { readDownloaderState, writeDownloaderState } from "./state";
 
 /** Map the server's public DTO onto the web result type the cards consume. */
@@ -189,13 +193,16 @@ export function reducer(state: UnifiedState, action: Action): UnifiedState {
   }
 }
 
+/** The server no longer knows the cursor: the search has to start again. */
+function isLostSession(e: unknown): e is ApiError {
+  const kind = e instanceof ApiError ? e.details.kind : undefined;
+  return kind === "expired" || kind === "stale" || kind === "invalidated";
+}
+
 function classifyError(e: unknown): UnifiedSessionError | null {
   if (e instanceof DOMException && e.name === "AbortError") return null;
+  if (isLostSession(e)) return { message: e.message, kind: "session" };
   if (e instanceof ApiError) {
-    const kind = e.details.kind;
-    if (kind === "expired" || kind === "stale" || kind === "invalidated") {
-      return { message: e.message, kind: "session" };
-    }
     return { message: e.message, kind: e.status === 400 ? "query" : "session" };
   }
   return {
@@ -204,28 +211,101 @@ function classifyError(e: unknown): UnifiedSessionError | null {
   };
 }
 
+/** How long Back restores a finished page 1 instead of searching again. */
+export const UNIFIED_SNAPSHOT_TTL_MS = 3 * 60_000;
+
+type UnifiedSnapshot = Pick<
+  UnifiedState,
+  | "entries"
+  | "cursor"
+  | "hasMore"
+  | "loadedUniqueCount"
+  | "totalUnique"
+  | "providers"
+>;
+
+/** Keep a finished page 1 so returning to its query shows it at once. */
+export function saveUnifiedSnapshot(
+  queryClient: QueryClient,
+  state: UnifiedState,
+  now = Date.now()
+): void {
+  if (!state.committed || state.status !== "idle" || state.error) return;
+  if (state.entries.length === 0) return;
+  const snapshot: UnifiedSnapshot = {
+    entries: state.entries,
+    cursor: state.cursor,
+    hasMore: state.hasMore,
+    loadedUniqueCount: state.loadedUniqueCount,
+    totalUnique: state.totalUnique,
+    providers: state.providers,
+  };
+  queryClient.setQueryData(
+    queryKeys.unifiedSearchSnapshot(state.committed),
+    snapshot,
+    { updatedAt: now }
+  );
+}
+
+/** The tab's state on mount: the committed query's recent page 1 when one is
+ *  cached, otherwise nothing yet (the hook then searches). */
+export function initialUnifiedState(
+  queryClient: QueryClient,
+  restored: { draft: string; committed: string | null },
+  now = Date.now()
+): UnifiedState {
+  const state = { ...INITIAL, ...restored };
+  if (!state.committed) return state;
+  const cached = queryClient.getQueryState<UnifiedSnapshot>(
+    queryKeys.unifiedSearchSnapshot(state.committed)
+  );
+  if (!cached?.data || now - cached.dataUpdatedAt > UNIFIED_SNAPSHOT_TTL_MS)
+    return state;
+  return { ...state, ...cached.data };
+}
+
 export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
+  const queryClient = useQueryClient();
   const [state, dispatch] = React.useReducer(reducer, undefined, () => {
     const saved = readDownloaderState();
-    return {
-      ...INITIAL,
+    return initialUnifiedState(queryClient, {
       draft: linkedQuery ?? saved.unifiedQuery ?? "",
       committed: (linkedQuery ?? saved.unifiedSearchKey)?.trim() || null,
-    };
+    });
   });
 
   const seqRef = React.useRef(0);
   const abortRef = React.useRef<AbortController | null>(null);
   const startedRef = React.useRef(false);
+  // The query whose cards came from a snapshot, until this mount searches.
+  const restoredRef = React.useRef(
+    state.entries.length > 0 ? state.committed : null
+  );
+  // The client never changes; a ref keeps `run` free of render values.
+  const queryClientRef = React.useRef(queryClient);
+  // A new search's page 1 arrived and is kept once it renders.
+  const page1ArrivedRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!page1ArrivedRef.current || state.status !== "idle") return;
+    page1ArrivedRef.current = false;
+    saveUnifiedSnapshot(queryClient, state);
+  }, [queryClient, state]);
 
   // Persist only non-sensitive text, debounced like the native search state.
+  const persistedRef = React.useRef({
+    unifiedQuery: state.draft,
+    unifiedSearchKey: state.committed,
+  });
   React.useEffect(() => {
-    const t = window.setTimeout(() => {
-      writeDownloaderState({
-        unifiedQuery: state.draft,
-        unifiedSearchKey: state.committed,
-      });
-    }, 300);
+    persistedRef.current = {
+      unifiedQuery: state.draft,
+      unifiedSearchKey: state.committed,
+    };
+    const t = window.setTimeout(
+      () => writeDownloaderState(persistedRef.current),
+      300
+    );
     return () => window.clearTimeout(t);
   }, [state.draft, state.committed]);
 
@@ -233,10 +313,13 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
   // query was started. React StrictMode unmounts and remounts every component
   // once in development: without the reset, the restored search was aborted
   // and never restarted, leaving the tab on its loading skeleton forever.
+  // A write still debouncing lands now, so leaving right after a search
+  // still comes Back to it.
   React.useEffect(
     () => () => {
       abortRef.current?.abort();
       startedRef.current = false;
+      writeDownloaderState(persistedRef.current);
     },
     []
   );
@@ -250,6 +333,8 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
     abortRef.current = controller;
     const seq = ++seqRef.current;
     const query = (body.query ?? "").trim();
+    const restored = restoredRef.current;
+    if (busy === "start") restoredRef.current = null;
     if (busy === "start") dispatch({ type: "start", query });
     else if (busy === "retry")
       dispatch({ type: "retry", source: body.retry ?? "" });
@@ -268,6 +353,7 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
     void request
       .then((page) => {
         if (seq !== seqRef.current) return undefined;
+        if (busy === "start") page1ArrivedRef.current = true;
         dispatch({
           type: "page",
           items: page.items,
@@ -284,6 +370,16 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
         // A newer search or reset bumps the sequence first, so only an abort
         // that nothing replaced (unmount) reaches 'cancel'.
         if (seq !== seqRef.current) return;
+        // A restored page outlived its server session: search again rather
+        // than strand the cards behind an error.
+        if (busy !== "start" && restored && isLostSession(e)) {
+          queryClientRef.current.removeQueries({
+            queryKey: queryKeys.unifiedSearchSnapshot(restored),
+            exact: true,
+          });
+          run({ query: restored }, "start");
+          return;
+        }
         const error = classifyError(e);
         dispatch(error ? { type: "fail", error } : { type: "cancel" });
       });
