@@ -222,12 +222,17 @@ const NOZOMI: Record<string, number[]> = {
   "/n/index-all.nozomi": [...CAT_IDS, ...DOG_IDS, 301, ...MANY_IDS],
   "/n/type/imageset-all.nozomi": [102, 106, ...DOG_IDS, 40_026],
   "/n/artist/sample group-all.nozomi": [104, 101, 108],
+  // Language-scoped indexes: the namespaced list narrowed to one language.
+  "/n/artist/sample group-english.nozomi": [104, 101, 108],
+  "/n/artist/lantern keeper-korean.nozomi": [501, 502, 503, 504],
   "/n/tag/female:blue sky-all.nozomi": [101, 108],
+  "/n/tag/female:blue sky-english.nozomi": [101, 108],
   "/n/popular/year-english.nozomi": [108, 104, 105, 101, 107, 103, 102, 106],
   "/n/popular/month-english.nozomi": [103, 107, 101],
   "/n/popular/week-english.nozomi": [101, 104, 108],
   "/n/popular/today-english.nozomi": [107, 101],
   "/n/artist/popular/week/sample group-all.nozomi": [108, 101, 104],
+  "/n/artist/popular/week/sample group-english.nozomi": [108, 101, 104],
   "/n/date/published-english.nozomi": [104, 108, 101, 107, 105, 103, 102, 106],
 };
 
@@ -504,6 +509,90 @@ for (const { query, sort, expected } of [
   });
 }
 
+// ---------------------------------------------------------------------------
+// Language folding
+// ---------------------------------------------------------------------------
+
+/** The `.nozomi` paths requested since the last reset. */
+function nozomiRequests(): string[] {
+  return fetchedUrls
+    .filter((url) => url.includes("/n/"))
+    .map((url) => decodeURI(new URL(url).pathname));
+}
+
+test("a namespaced search with one language reads that language's list of the namespace, not the language index", async () => {
+  const results = await hitomiProvider.search(
+    "artist:sample_group language:english",
+    24
+  );
+  assert.deepEqual(
+    results.map((result) => Number(result.galleryId)),
+    [104, 101, 108]
+  );
+  assert.ok(
+    nozomiRequests().includes("/n/artist/sample group-english.nozomi"),
+    "the language-scoped artist list is read"
+  );
+  assert.ok(
+    !nozomiRequests().includes("/n/index-english.nozomi"),
+    "the language index is not downloaded"
+  );
+});
+
+// The artist's Korean editions; 505 is their Japanese edition.
+const LANTERN_KEEPER_KOREAN = [501, 502, 503, 504];
+
+test("folding the language returns what intersecting with the language index returns", async () => {
+  const results = await hitomiProvider.search(
+    "artist:lantern_keeper language:korean",
+    24
+  );
+  assert.deepEqual(
+    results.map((result) => Number(result.galleryId)),
+    LANTERN_KEEPER_KOREAN
+  );
+  assert.ok(
+    nozomiRequests().includes("/n/artist/lantern keeper-korean.nozomi")
+  );
+  assert.ok(!nozomiRequests().includes("/n/index-korean.nozomi"));
+});
+
+for (const { query, expected, languageIndexes } of [
+  {
+    query: "artist:lantern_keeper language:korean language:korean",
+    expected: LANTERN_KEEPER_KOREAN,
+    languageIndexes: ["korean"],
+  },
+  {
+    query: "artist:lantern_keeper language:korean -language:japanese",
+    expected: LANTERN_KEEPER_KOREAN,
+    languageIndexes: ["korean", "japanese"],
+  },
+  {
+    query: "artist:lantern_keeper language:korean or language:japanese",
+    expected: [...LANTERN_KEEPER_KOREAN, 505],
+    languageIndexes: ["korean", "japanese"],
+  },
+]) {
+  test(`a language that cannot fold still intersects the language index: ${query}`, async () => {
+    const results = await hitomiProvider.search(query, 24);
+    assert.deepEqual(
+      results.map((result) => Number(result.galleryId)),
+      expected
+    );
+    const requested = nozomiRequests();
+    assert.ok(requested.includes("/n/artist/lantern keeper-all.nozomi"));
+    for (const language of languageIndexes)
+      assert.ok(requested.includes(`/n/index-${language}.nozomi`), language);
+    assert.ok(
+      !requested.some((nozomi) =>
+        /^\/n\/artist\/.*-(korean|japanese)\.nozomi$/.test(nozomi)
+      ),
+      "no language-scoped artist list is read"
+    );
+  });
+}
+
 test("random ordering preserves the filtered gallery set", async () => {
   const results = await hitomiProvider.search("cat -loli orderby:random", 24);
   assert.deepEqual(
@@ -553,6 +642,27 @@ test("keyword index versions refresh and concurrent gallery hydration shares one
     fetchedUrls.some((url) => url.endsWith("/galleries.v-refreshed.index"))
   );
   assert.equal(fetchedUrls.filter((url) => url.endsWith("/gg.js")).length, 1);
+});
+
+test("ranking indexes and the keyword index version are reused for 3 minutes and fetched again by 5", async (t) => {
+  await hitomiProvider.search("cat", 24);
+  const start = Date.now();
+  const downloads = () => ({
+    rankingIndex: nozomiRequests().includes("/n/index-english.nozomi"),
+    indexVersion: fetchedUrls.some((url) =>
+      url.includes("/galleriesindex/version")
+    ),
+  });
+
+  t.mock.method(Date, "now", () => start + 3 * 60_000 - 1_000);
+  fetchedUrls = [];
+  await hitomiProvider.search("cat", 24);
+  assert.deepEqual(downloads(), { rankingIndex: false, indexVersion: false });
+
+  t.mock.method(Date, "now", () => start + 5 * 60_000);
+  fetchedUrls = [];
+  await hitomiProvider.search("cat", 24);
+  assert.deepEqual(downloads(), { rankingIndex: true, indexVersion: true });
 });
 
 test("search pages count and skip image sets before slicing the ranking", async () => {
