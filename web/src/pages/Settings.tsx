@@ -36,6 +36,7 @@ import {
   type DownloaderSettings,
   type KavitaConnection,
   type LibraryPathMapping,
+  type EhentaiAccountView,
   type EhentaiSite,
   type EhentaiSessionInput,
   type EhentaiSiteAccess,
@@ -2576,8 +2577,21 @@ function EhentaiAccountCard() {
           })
         : api.testEhentaiAccount("saved"),
     onSuccess: (result) => {
-      setTestResult(result);
-      if (result.saved) void account.refetch();
+      // A saved-account result is what the account view now reports: apply it
+      // to the cache instead of fetching the account again. A draft result is
+      // shown on its own and leaves the saved view untouched.
+      if (result.saved) {
+        qc.setQueryData<EhentaiAccountView>(["ehentai-account"], (current) =>
+          current
+            ? {
+                ...current,
+                eHentai: result.eHentai,
+                exHentai: result.exHentai,
+              }
+            : current
+        );
+        setTestResult(null);
+      } else setTestResult(result);
     },
     onError: (error) =>
       setTestResult({
@@ -2839,8 +2853,7 @@ function EhentaiAccountCard() {
         {accessRows.some(({ access }) => access.message) && (
           <p
             role={
-              testResult?.eHentai.state === "verified" &&
-              testResult.exHentai.state === "verified"
+              accessRows.every(({ access }) => access.state === "verified")
                 ? "status"
                 : "alert"
             }
