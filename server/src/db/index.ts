@@ -99,17 +99,18 @@ const PRUNE_INTERVAL_MS = 86_400_000;
 /**
  * Daily maintenance for servers that stay up for weeks: the retention sweep,
  * then `alsoDaily`, the pruning of modules that own their tables (this module
- * cannot import them), then the space both freed is reclaimed. Returns a stop
+ * cannot import them), which may wait on library storage, then the space both
+ * freed is reclaimed. A failure of either is reported here. Returns a stop
  * function.
  */
 export function startDatabaseMaintenance(
-  alsoDaily: () => void = () => {},
+  alsoDaily: () => void | Promise<void> = () => {},
   intervalMs = PRUNE_INTERVAL_MS
 ): () => void {
-  const timer = setInterval(() => {
+  const sweep = async (): Promise<void> => {
     try {
       pruneDatabase();
-      alsoDaily();
+      await alsoDaily();
       if (sqliteHandle?.open) {
         sqliteHandle.pragma("incremental_vacuum(500)");
         sqliteHandle.pragma("wal_checkpoint(PASSIVE)");
@@ -118,7 +119,8 @@ export function startDatabaseMaintenance(
     } catch (error) {
       console.warn("[h-tosho] database retention sweep failed:", error);
     }
-  }, intervalMs);
+  };
+  const timer = setInterval(() => void sweep(), intervalMs);
   timer.unref();
   return () => clearInterval(timer);
 }
