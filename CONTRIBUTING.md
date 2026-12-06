@@ -51,12 +51,22 @@ npm run build
 ```
 
 The pre-commit hook lints and formats the staged files. The pre-push hook runs
-lint, typecheck, and the tests. `npm run typecheck` covers the test files as
-well as the app. For interface changes, also run the browser tests with
-`npm run test:e2e` after installing Chromium once with
+lint and typecheck; run the tests that cover your change yourself before
+pushing (`npm test`, or single files with
+`npx tsx --test test/<name>.test.ts` inside `server/`, and
+`npx tsx --tsconfig tsconfig.node.json --test test/<name>.test.tsx` inside
+`web/`), and CI runs them all. `npm run typecheck` covers the test files as well
+as the app.
+
+Web component and hook tests are `web/test/*.test.tsx` files rendered with
+Testing Library on happy-dom. Import `./dom.ts` before anything else in them; it
+sets up the DOM and Testing Library's cleanup. For interface
+changes, also run the browser tests with `npm run test:e2e` after installing
+Chromium once with
 `npm exec --workspace @h-tosho/web -- playwright install chromium`. They build
 the app and start an isolated server with a fresh temporary database, without
-download workers or scheduled jobs. `npm run screenshots` regenerates the README
+download workers or scheduled jobs, on port 18787; set `E2E_PORT` to run them
+from several checkouts at once. `npm run screenshots` regenerates the README
 screenshots from the same isolated server, using fictional sample data.
 
 Tests must not contact real providers or download real galleries. Stub network

@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { E2E_ORIGIN } from "./test/e2ePort.ts";
 
 // Regenerates the README screenshots in docs/screenshots from the real UI with
 // fictional sample data. Run with `npm run screenshots` from the repo root.
@@ -8,13 +9,13 @@ export default defineConfig({
   workers: 1,
   reporter: "list",
   use: {
-    baseURL: "http://127.0.0.1:18787",
+    baseURL: E2E_ORIGIN,
     colorScheme: "dark",
     deviceScaleFactor: 1,
   },
   webServer: {
     command: "node --import tsx test/e2e-server.ts",
-    url: "http://127.0.0.1:18787/api/auth/status",
+    url: `${E2E_ORIGIN}/api/auth/status`,
     reuseExistingServer: false,
   },
 });
