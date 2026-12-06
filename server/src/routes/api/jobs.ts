@@ -18,6 +18,8 @@ import {
 import { errMsg } from "../../lib/errors.js";
 import { resolveJobContext, intParam } from "./helpers.js";
 import { readJsonObject } from "../../lib/requestBody.js";
+import { taskListRevision } from "../../jobs/revision.js";
+import { revalidated, revisionTag } from "./revalidation.js";
 export const api = new Hono();
 api.post("/jobs", async (c) => {
   const body = await readJsonObject(c);
@@ -80,7 +82,14 @@ api.post("/jobs", async (c) => {
   return c.json({ id }, 202);
 });
 
-api.get("/jobs", (c) => c.json(jobQueue.list(100)));
+// Idle polls answer 304 from the Task revision before any Task row is read.
+api.get("/jobs", (c) =>
+  revalidated(
+    c,
+    () => revisionTag("tasks", taskListRevision()),
+    () => jobQueue.list(100)
+  )
+);
 
 // Registered before the /jobs/:id routes so "dismiss" is never read as an id.
 api.post("/jobs/dismiss", (c) => c.json({ dismissed: jobQueue.dismissAll() }));
