@@ -684,7 +684,12 @@
       {
         "name": "selection-indicator",
         "value": "220ms cubic-bezier(0.16, 1, 0.3, 1)",
-        "purpose": "Selection indicator movement and tab-panel entrance."
+        "purpose": "Selection indicator movement."
+      },
+      {
+        "name": "tab-panel",
+        "value": "130ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Tab-panel switch without remounting forms (skipped on initial mount; 80ms opacity fade under reduced motion)."
       },
       {
         "name": "fade-up",
@@ -693,7 +698,7 @@
       },
       {
         "name": "fade-in",
-        "value": "fade-in 0.4s ease both",
+        "value": "fade-in 0.18s ease both",
         "purpose": "Existing @theme animation; honor reduced motion."
       },
       {
@@ -728,22 +733,22 @@
       },
       {
         "name": "dialog-open",
-        "value": "dialog-in 0.28s var(--ease-out-soft) both",
+        "value": "dialog-in 0.15s var(--ease-out-soft) both",
         "purpose": "Dialog content entrance."
       },
       {
         "name": "dialog-close",
-        "value": "dialog-out 0.16s ease both",
+        "value": "dialog-out 0.11s ease both",
         "purpose": "Dialog content exit."
       },
       {
         "name": "sheet-open",
-        "value": "sheet-in 0.28s var(--ease-out-soft) both",
+        "value": "sheet-in 0.16s var(--ease-out-soft) both",
         "purpose": "Trailing-edge side sheet entrance: 1.5rem slide with fade."
       },
       {
         "name": "sheet-close",
-        "value": "sheet-out 0.16s ease both",
+        "value": "sheet-out 0.11s ease both",
         "purpose": "Side sheet exit: 1rem slide with fade."
       },
       {
