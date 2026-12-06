@@ -327,6 +327,7 @@ const ARTIST_SOURCE_ICONS: Record<DoujinSource, string> = {
 
 function CardActionMenu({
   row,
+  deleteDisabled,
   onPreview,
   onEdit,
   onUnmatch,
@@ -335,6 +336,7 @@ function CardActionMenu({
   onSearchArtist,
 }: {
   row: SeriesRow;
+  deleteDisabled: boolean;
   onPreview: () => void;
   onEdit: () => void;
   onUnmatch: () => void;
@@ -552,12 +554,14 @@ function CardActionMenu({
             type="button"
             role="menuitem"
             tabIndex={-1}
+            aria-disabled={deleteDisabled || undefined}
             onClick={() => {
+              if (deleteDisabled) return;
               setOpen(false);
               trigger.current?.focus();
               onDelete();
             }}
-            className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm text-danger transition-colors hover:bg-surface-2"
+            className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm text-danger transition-colors hover:bg-surface-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           >
             <Trash2 className="h-4 w-4" /> Delete files
           </button>
@@ -668,6 +672,8 @@ interface SeriesCardProps {
   selectMode: boolean;
   checked: boolean;
   flashed: boolean;
+  deletePending: boolean;
+  deleteDisabled: boolean;
   matchingTags: readonly string[];
   priority?: boolean;
   /** Below the fold: the browser may skip rendering it until it nears the viewport. */
@@ -706,6 +712,8 @@ const SeriesCard = React.memo(function SeriesCard({
   selectMode,
   checked,
   flashed,
+  deletePending,
+  deleteDisabled,
   matchingTags,
   priority = false,
   contained = false,
@@ -810,6 +818,16 @@ const SeriesCard = React.memo(function SeriesCard({
           ) : (
             <StatusBadge status={r.status} />
           )}
+          <span
+            role="status"
+            className="flex items-center gap-1.5 text-xs text-muted empty:absolute"
+          >
+            {deletePending && (
+              <>
+                <Spinner className="shrink-0" /> Resolving folder…
+              </>
+            )}
+          </span>
         </div>
         {r.status === "failed" && (
           <p
@@ -868,6 +886,7 @@ const SeriesCard = React.memo(function SeriesCard({
       {!selectMode && (
         <CardActionMenu
           row={r}
+          deleteDisabled={deleteDisabled}
           onPreview={() => onPreview(r)}
           onEdit={() => onEdit(r)}
           onUnmatch={() => onUnmatch(r)}
@@ -1669,7 +1688,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
   // confirmation dialog), then queue the deletion as a background job — the
   // server re-resolves and validates the path itself.
   const prepareDelete = useMutation({
-    mutationFn: (row: SeriesRow) => api.cbzSeriesFiles(row.id),
+    mutationFn: (row: SeriesRow) =>
+      api.cbzSeriesFiles(row.id, { chapters: false }),
     onSuccess: (res, row) => {
       if (!res.dir)
         toast({
@@ -1686,6 +1706,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
         description: e instanceof Error ? e.message : String(e),
       }),
   });
+  const preparingDeleteId = prepareDelete.isPending
+    ? prepareDelete.variables.id
+    : null;
   const deleteSeries = useMutation({
     mutationFn: (target: { id: number; name: string }) =>
       api.enqueue("delete-series", { seriesId: target.id }),
@@ -2388,6 +2411,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     selectMode={selectMode}
                     checked={checked.has(r.id)}
                     flashed={flashIds.has(r.id)}
+                    deletePending={preparingDeleteId === r.id}
+                    deleteDisabled={preparingDeleteId !== null}
                     matchingTags={matchingTags}
                     priority={index < 6}
                     contained={index >= SERIES_CONTAINED_FROM}

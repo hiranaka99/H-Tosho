@@ -1753,8 +1753,20 @@ export const api = {
       options
     ),
   /** .cbz archives on disk for a Kavita series (resolved host-side). */
-  cbzSeriesFiles: (seriesId: number, options?: RequestSignalOption) =>
-    requestGet(isCbzSeriesFilesReply, `/cbz/series/${seriesId}`, options),
+  cbzSeriesFiles: (
+    seriesId: number,
+    options?: AbortSignal | (GetRequestOptions & { chapters?: boolean })
+  ) => {
+    const query =
+      options && "chapters" in options && options.chapters === false
+        ? "?chapters=false"
+        : "";
+    return requestGet(
+      isCbzSeriesFilesReply,
+      `/cbz/series/${seriesId}${query}`,
+      options
+    );
+  },
   /** Image entries (pages) of a .cbz, in reading order. */
   cbzImages: (file: string, options?: RequestSignalOption) =>
     requestGet(
