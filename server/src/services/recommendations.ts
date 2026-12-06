@@ -1,10 +1,11 @@
 import {
   buildProfile,
-  backfillMissingTags,
   isBoilerplateTag,
+  startTagBackfill,
   type ProfileTerm,
   type TasteProfile,
 } from "./recommendationProfile.js";
+export { tagBackfillIdle } from "./recommendationProfile.js";
 import { MutationCoordinator } from "../lib/mutations.js";
 const recommendationMutations = new MutationCoordinator();
 import { and, asc, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
@@ -1028,7 +1029,9 @@ async function doGenerate(
   nonce: number
 ): Promise<CachedRecommendationSet> {
   const rng = mulberry32(hashSeed(`${date}:${nonce}`));
-  await backfillMissingTags(persistGalleryTags);
+  // Legacy downloads without tags are scraped in the background; this roll
+  // uses the tags that exist now and later rolls pick up what it finds.
+  startTagBackfill(persistGalleryTags);
   const kavitaSignals = await buildKavitaSignals();
   const profile = buildProfile(kavitaSignals);
   // Downloaded, queued, owned, dismissed, and unreviewed Following items are

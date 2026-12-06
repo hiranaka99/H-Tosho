@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
+import { topicRevision, trackTopic } from "../db/revisions.js";
 import {
   type CommonSearchQuery,
   type DoujinSource,
@@ -10,15 +11,17 @@ import {
   normalizeWatchQuery,
   watchNeedsAccount,
 } from "../contracts/watchRules.js";
-import { isAccountConfigured } from "./ehentaiAccount.js";
+import { EHENTAI_ACCOUNT_KEY, isAccountConfigured } from "./ehentaiAccount.js";
 import {
   compileEhentai,
   compileHitomi,
   compileNhentai,
 } from "./unifiedQuery.js";
 import {
+  foldArtist,
   getRecommendationFeedback,
   normalizeArtist,
+  RECOMMENDATION_FEEDBACK_KEY,
 } from "./recommendationFeedback.js";
 import { WATCHABLE_DOUJIN_SOURCES } from "../contracts/doujinProviders/index.js";
 import {
@@ -105,7 +108,63 @@ export function artistWatchQuery(source: DoujinSource, artist: string): string {
   );
 }
 
+/**
+ * Every write Suggested Follows are computed from: downloads (owned galleries
+ * and their tags), watch queries, recommendation feedback, dismissed
+ * suggestions and the saved E-Hentai account. Triggers report the write
+ * whichever module makes it, so a cached list is never stale.
+ */
+const SUGGESTED_FOLLOWS = "module:suggested_follows";
+const STORED_KEYS = [
+  DISMISSED_KEY,
+  RECOMMENDATION_FEEDBACK_KEY,
+  EHENTAI_ACCOUNT_KEY,
+]
+  .map((key) => `'${key}'`)
+  .join(", ");
+trackTopic(SUGGESTED_FOLLOWS, [
+  ...(["INSERT", "DELETE"] as const).flatMap((event) => [
+    { table: "owned_galleries", event },
+    { table: "gallery_tags", event },
+    { table: "watched_searches", event },
+  ]),
+  {
+    table: "owned_galleries",
+    event: "UPDATE",
+    columns: ["source", "gallery_id"],
+  },
+  {
+    table: "gallery_tags",
+    event: "UPDATE",
+    columns: ["source", "gallery_id", "title", "artists_json", "fetched_at"],
+  },
+  { table: "watched_searches", event: "UPDATE", columns: ["source", "query"] },
+  ...(["INSERT", "UPDATE", "DELETE"] as const).map((event) => {
+    const row = event === "DELETE" ? "OLD" : "NEW";
+    return {
+      table: "key_value_store",
+      event,
+      when: `${row}.key IN (${STORED_KEYS})${event === "UPDATE" ? ` OR OLD.key IN (${STORED_KEYS})` : ""}`,
+    };
+  }),
+]);
+
+let cached: { revision: number; items: readonly SuggestedFollow[] } | null =
+  null;
+
+const copy = (item: SuggestedFollow): SuggestedFollow => ({
+  ...item,
+  titles: [...item.titles],
+});
+
 export function listSuggestedFollows(): SuggestedFollow[] {
+  const revision = topicRevision(SUGGESTED_FOLLOWS);
+  if (cached?.revision !== revision)
+    cached = { revision, items: computeSuggestedFollows() };
+  return cached.items.map(copy);
+}
+
+function computeSuggestedFollows(): SuggestedFollow[] {
   const db = getDb();
   const followed = followedArtists(
     db
@@ -132,10 +191,20 @@ export function listSuggestedFollows(): SuggestedFollow[] {
     titles: string[];
     last: string | null;
   }
+  // Each distinct name is normalized once: its display form and its key.
+  const names = new Map<string, { artist: string; key: string }>();
+  const nameOf = (raw: string) => {
+    let name = names.get(raw);
+    if (!name) {
+      const artist = raw.normalize("NFKC").trim().replace(/\s+/g, " ");
+      name = { artist, key: foldArtist(artist) };
+      names.set(raw, name);
+    }
+    return name;
+  };
   const tallies = new Map<string, Tally>();
   const tally = (raw: string, source: DoujinSource) => {
-    const artist = raw.normalize("NFKC").trim().replace(/\s+/g, " ");
-    const key = normalizeArtist(artist);
+    const { artist, key } = nameOf(raw);
     if (
       !key ||
       PLACEHOLDER_ARTISTS.has(key) ||
@@ -180,9 +249,9 @@ export function listSuggestedFollows(): SuggestedFollow[] {
     const seen = new Set<string>();
     for (const raw of parseList(row.artistsJson)) {
       if (typeof raw !== "string") continue;
-      const norm = normalizeArtist(raw);
-      if (seen.has(norm)) continue;
-      seen.add(norm);
+      const { key } = nameOf(raw);
+      if (seen.has(key)) continue;
+      seen.add(key);
       const entry = tally(raw, parseDoujinSource(row.source));
       if (!entry) continue;
       entry.downloads++;

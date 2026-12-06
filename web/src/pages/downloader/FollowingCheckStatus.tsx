@@ -2,7 +2,8 @@ import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { RefreshCw } from "lucide-react";
-import { api } from "../../lib/api";
+import { api, type Job } from "../../lib/api";
+import { isActive } from "../../lib/jobStatus";
 import { cn, timeAgo } from "../../lib/utils";
 import { toast } from "../../lib/toast";
 import { Button } from "../../components/ui";
@@ -35,6 +36,14 @@ export function nextScheduledCheck(watches: WatchedSearch[]): string | null {
   );
 }
 
+/** The check Task the status line follows: the one queued or running, else the latest. */
+export function latestCheckTask(jobs: readonly Job[]): Job | null {
+  const checks = jobs.filter((job) => job.type === "check-watched-searches");
+  return (
+    checks.find(isActive) ?? checks.toSorted((a, b) => b.id - a.id)[0] ?? null
+  );
+}
+
 export const formatCheckTime = (iso: string) =>
   TIME_SHORT_FMT.format(new Date(iso));
 
@@ -49,51 +58,23 @@ export function FollowingCheckStatus({
 }) {
   const qc = useQueryClient();
   const [checking, setChecking] = React.useState(false);
-  const [requestedJob, setRequestedJob] = React.useState<number | null>(null);
-  const checkQuery = useQuery({
-    queryKey: ["watched-check-status"],
-    queryFn: api.watchedCheckStatus,
-    // Fast while a check runs; at rest it keeps pace with the feed's own refresh.
-    refetchInterval: (query) =>
-      checking ||
-      requestedJob !== null ||
-      ["queued", "running"].includes(query.state.data?.status ?? "")
-        ? 2500
-        : 60_000,
+  const jobsQuery = useQuery({
+    queryKey: queryKeys.jobs(),
+    queryFn: api.jobs,
+    // Polled by the Settle tracker, fast while a check runs, and the tracker
+    // refreshes the feed and watch list once the check settles: an interval
+    // or a refresh here would only repeat its work.
+    select: latestCheckTask,
   });
-  const checkJob = checkQuery.data;
-  const checkActive =
-    checking ||
-    (requestedJob !== null &&
-      checkJob?.id !== requestedJob &&
-      !checkQuery.isError) ||
-    checkJob?.status === "queued" ||
-    checkJob?.status === "running";
-  // null until the first status is seen: a check that had already finished when
-  // this mounted is not a new completion, so it must not refetch the lists.
-  // A check seen queued/running records '' and invalidates once it finishes.
-  const completionRef = React.useRef<string | null>(null);
-  React.useEffect(() => {
-    if (!checkJob) return;
-    const done = !["queued", "running"].includes(checkJob.status);
-    const stamp = done ? `${checkJob.id}:${checkJob.status}` : "";
-    if (completionRef.current === null) {
-      completionRef.current = stamp;
-      return;
-    }
-    if (!done || completionRef.current === stamp) return;
-    completionRef.current = stamp;
-    void qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() });
-    void qc.invalidateQueries({ queryKey: queryKeys.watchedGalleryFeed() });
-    setRequestedJob(null);
-  }, [checkJob, qc]);
+  const checkJob = jobsQuery.data ?? null;
+  const checkActive = checking || (checkJob !== null && isActive(checkJob));
   async function checkNow() {
     if (checkActive) return;
     setChecking(true);
     try {
-      const queued = await api.checkWatchedSearches();
-      setRequestedJob(queued.id);
-      await checkQuery.refetch();
+      await api.checkWatchedSearches();
+      // The Task list then shows the queued check, and the tracker polls it.
+      await qc.invalidateQueries({ queryKey: queryKeys.jobs() });
     } catch (e) {
       toast({
         tone: "danger",
@@ -188,12 +169,12 @@ export function FollowingCheckStatus({
           View check
         </Link>
       )}
-      {checkQuery.isError && (
+      {jobsQuery.isError && (
         <Button
           size="sm"
           variant="ghost"
           className="h-11"
-          onClick={() => void checkQuery.refetch()}
+          onClick={() => void jobsQuery.refetch()}
         >
           Retry status
         </Button>
@@ -203,7 +184,7 @@ export function FollowingCheckStatus({
         variant="ghost"
         className="-ml-2 h-11"
         onClick={() => void checkNow()}
-        disabled={checkActive || activeWatches === 0 || checkQuery.isPending}
+        disabled={checkActive || activeWatches === 0 || jobsQuery.isPending}
         title={
           activeWatches === 0
             ? "Resume a watch to check it"
