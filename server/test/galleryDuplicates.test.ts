@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
-import { eq } from "drizzle-orm";
+import { setImmediate, setTimeout as delay } from "node:timers/promises";
+import { eq, sql } from "drizzle-orm";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-duplicates-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -18,6 +19,7 @@ const {
   resolveDuplicateGallery,
   rememberDuplicateLibraryRoots,
   lookupLibraryMatches,
+  scanLibraryArchives,
   findKnownLibraryDuplicateKeys,
 } = await import("../src/services/galleryDuplicates.js");
 const {
@@ -586,6 +588,191 @@ test("local CBZ ComicInfo and actual page counts match independently of download
     0
   );
 });
+
+test("warm library copies and badges match what a restarted server reads back", async () => {
+  const items = [gallery("nhentai", "2")];
+  archive("Unlabelled.cbz", "The Lantern Keeper", "");
+  const copies = await scanLibraryArchives();
+  const badges = await lookupLibraryMatches(items);
+  assert.equal(copies.copies.length, 1);
+
+  // A second module instance holds no in-memory state, as after a restart.
+  const restarted: typeof import("../src/services/galleryDuplicates.js") =
+    await import(`../src/services/galleryDuplicates.js?restart=${Date.now()}`);
+  assert.deepStrictEqual(await restarted.scanLibraryArchives(), copies);
+  assert.deepStrictEqual(await restarted.lookupLibraryMatches(items), badges);
+});
+
+test(
+  "warm card badges use the previous scan while one refresh runs",
+  { timeout: 5000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const first = archive("First.cbz");
+    const items = [gallery("nhentai", "2")];
+    const initial = await lookupLibraryMatches(items);
+    assert.deepEqual(
+      initial.reports[0].matches.map((match) => match.path),
+      [first]
+    );
+
+    const second = archive("Second.cbz");
+    t.mock.timers.tick(5 * 60_000);
+    const statStarted = Promise.withResolvers<void>();
+    const releaseStat = Promise.withResolvers<void>();
+    const stat = fs.promises.stat;
+    let visits = 0;
+    t.mock.method(
+      fs.promises,
+      "stat",
+      async (...args: Parameters<typeof stat>) => {
+        if (args[0] === second) {
+          visits++;
+          statStarted.resolve();
+          await releaseStat.promise;
+        }
+        return stat(...args);
+      }
+    );
+
+    const badges = Promise.all([
+      lookupLibraryMatches(items),
+      lookupLibraryMatches(items),
+    ]);
+    await statStarted.promise;
+    // Matched archives are still probed on disk, but the held refresh is not awaited.
+    const warm = await Promise.race([badges, delay(2000, null)]);
+    releaseStat.resolve();
+    await scanLibraryArchives();
+
+    assert.deepEqual(warm, [initial, initial]);
+    assert.equal(visits, 1);
+    const refreshed = await lookupLibraryMatches(items);
+    assert.deepEqual(
+      refreshed.reports[0].matches.map((match) => match.path),
+      [first, second]
+    );
+  }
+);
+
+test(
+  "the scan checks archive stamps before reading ComicInfo from changed archives",
+  { timeout: 5000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const changed = archive("Changed.cbz");
+    const unchanged = archive("Unchanged.cbz");
+    await scanLibraryArchives();
+    archive("Changed.cbz", "The Midnight Voyage");
+    t.mock.timers.tick(5 * 60_000);
+
+    const checkedChange = Promise.withResolvers<void>();
+    const releaseStat = Promise.withResolvers<void>();
+    const stat = fs.promises.stat;
+    t.mock.method(
+      fs.promises,
+      "stat",
+      async (...args: Parameters<typeof stat>) => {
+        if (args[0] === unchanged) await releaseStat.promise;
+        const stats = await stat(...args);
+        if (args[0] === changed) checkedChange.resolve();
+        return stats;
+      }
+    );
+    const open = t.mock.method(fs.promises, "open");
+    const refresh = scanLibraryArchives();
+    await checkedChange.promise;
+    await setImmediate();
+    const readsDuringStat = open.mock.callCount();
+    releaseStat.resolve();
+
+    const { copies } = await refresh;
+    assert.equal(readsDuringStat, 0);
+    assert.deepEqual(
+      open.mock.calls.map(({ arguments: [file] }) => file),
+      [changed]
+    );
+    assert.equal(
+      copies.find((copy) => copy.path === changed)?.title,
+      "The Midnight Voyage"
+    );
+  }
+);
+
+test("badge lookups keep the previous scan after a failed refresh and retry on the next lookup", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  t.mock.method(console, "warn", () => {});
+  const changed = archive("Changed.cbz");
+  const removed = archive("Removed.cbz", "The Midnight Voyage");
+  const items = [gallery("nhentai", "2")];
+  const initial = await lookupLibraryMatches(items);
+  assert.deepEqual(
+    initial.reports[0].matches.map((match) => match.path),
+    [changed]
+  );
+
+  archive("Changed.cbz", "The Last Beacon");
+  fs.unlinkSync(removed);
+  getDb().run(sql`
+    CREATE TEMP TRIGGER fail_scan_prune BEFORE DELETE ON key_value_store
+    WHEN OLD.key LIKE 'duplicate-file:%'
+    BEGIN SELECT RAISE(ABORT, 'fixture scan failed'); END
+  `);
+  t.mock.timers.tick(5 * 60_000);
+
+  try {
+    assert.deepEqual(await lookupLibraryMatches(items), initial);
+    await assert.rejects(scanLibraryArchives(), /fixture scan failed/);
+  } finally {
+    getDb().run(sql`DROP TRIGGER fail_scan_prune`);
+  }
+
+  const retrying = await lookupLibraryMatches(items);
+  await scanLibraryArchives();
+  assert.deepEqual(retrying, initial);
+  assert.deepEqual((await lookupLibraryMatches(items)).reports[0].matches, []);
+});
+
+test(
+  "enqueue waits for the expired library scan and reviews a newly discovered duplicate",
+  { timeout: 5000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const items = [gallery("nhentai", "2")];
+    await scanLibraryArchives();
+    const file = archive("New.cbz");
+    t.mock.timers.tick(5 * 60_000);
+
+    const statStarted = Promise.withResolvers<void>();
+    const releaseStat = Promise.withResolvers<void>();
+    const stat = fs.promises.stat;
+    t.mock.method(
+      fs.promises,
+      "stat",
+      async (...args: Parameters<typeof stat>) => {
+        if (args[0] === file) {
+          statStarted.resolve();
+          await releaseStat.promise;
+        }
+        return stat(...args);
+      }
+    );
+
+    const badges = await lookupLibraryMatches(items);
+    await statStarted.promise;
+    const enqueue = post("/downloads", { source: "nhentai", galleryId: "2" });
+    const beforeRefresh = await Promise.race([enqueue, setImmediate(null)]);
+    releaseStat.resolve();
+
+    const response = await enqueue;
+    assert.deepEqual(badges.reports[0].matches, []);
+    assert.equal(beforeRefresh, null);
+    assert.equal(response.status, 409);
+    assert.equal((await readJson(response)).error, "possible-duplicate");
+    assert.equal(queued, 0);
+  }
+);
+
 test("refresh removes stale local metadata and reports unreadable archives", async () => {
   const file = archive("Changed.cbz");
   assert.equal(
