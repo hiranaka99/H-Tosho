@@ -48,6 +48,8 @@ let downloadPath: string,
   grouped = false,
   mergeScanned = false;
 let statusReads = 0,
+  runningStatusReads = 6,
+  scanRequestedAt = 0,
   seriesReads = 0,
   indexDelay = 0,
   providerDown = false,
@@ -83,6 +85,8 @@ beforeEach(() => {
   grouped = false;
   mergeScanned = false;
   statusReads = 0;
+  runningStatusReads = 6;
+  scanRequestedAt = 0;
   seriesReads = 0;
   indexDelay = 0;
   providerDown = false;
@@ -125,6 +129,7 @@ beforeEach(() => {
         { id: 1, name: "Downloads", type: 0, folders: [remoteRoot] },
       ]);
     if (url.endsWith("/api/Library/scan-folder")) {
+      scanRequestedAt = Date.now();
       scanBodies.push(JSON.parse(String(init?.body)));
       return Response.json({});
     }
@@ -136,7 +141,7 @@ beforeEach(() => {
       return Response.json({});
     }
     if (url.includes("/api/Server/is-task-running"))
-      return Response.json(++statusReads <= 6);
+      return Response.json(++statusReads <= runningStatusReads);
     if (url.includes("/api/Series/all-v2")) {
       // Protection reads current ownership without importing; discovery still
       // sees newly registered series only after its targeted scan request.
@@ -194,7 +199,11 @@ afterEach(() => {
   doujinProviders.hitomi = originalHitomi;
 });
 
-async function clock<T>(t: TestContext, run: () => Promise<T>): Promise<T> {
+async function clock<T>(
+  t: TestContext,
+  run: () => Promise<T>,
+  tickMs = 5_000
+): Promise<T> {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   let done = false;
   const result = run().finally(() => {
@@ -206,7 +215,7 @@ async function clock<T>(t: TestContext, run: () => Promise<T>): Promise<T> {
     // reads/writes finish. Let real filesystem callbacks run before each tick.
     await yieldToIo();
     if (done) return result;
-    t.mock.timers.tick(5_000);
+    t.mock.timers.tick(tickMs);
   }
   return assert.fail(
     `Discovery did not settle within its indexing deadline (last request: ${requests.at(-1) ?? "none"})`
@@ -599,6 +608,62 @@ test("queued discovery survives cleared download history and imports only its fo
   );
 });
 
+test("discovery reuses the series found when a fast Kavita scan is already idle", async (t) => {
+  runningStatusReads = 0;
+
+  const result = await clock(t, () => runJob(queued(), () => {}), 500);
+
+  assert.equal(result.matchable, 1);
+  assert.ok(Date.now() - scanRequestedAt <= 4_000, "Discovery exceeded 4s");
+  assert.equal(seriesReads, 1);
+});
+
+test("discovery keeps waiting when an idle Kavita scan has deferred indexing", async (t) => {
+  runningStatusReads = 0;
+  const fixtureFetch = globalThis.fetch;
+  const seriesReadTimes: number[] = [];
+  const indexedAt = 19_000;
+  globalThis.fetch = async (input, init) => {
+    if (String(input).includes("/api/Series/all-v2")) {
+      const elapsed = Date.now() - scanRequestedAt;
+      seriesReadTimes.push(elapsed);
+      indexDelay = elapsed < indexedAt ? Infinity : 0;
+    }
+    return fixtureFetch(input, init);
+  };
+
+  const result = await clock(t, () => runJob(queued(), () => {}), 500);
+
+  assert.ok(seriesReadTimes.some((elapsed) => elapsed < 15_000));
+  assert.ok(
+    seriesReadTimes.some((elapsed) => elapsed >= 15_000 && elapsed < indexedAt)
+  );
+  assert.equal(result.matchable, 1);
+});
+
+test("discovery waits for the new archive in an existing Kavita series", async (t) => {
+  runningStatusReads = 0;
+  const fixtureFetch = globalThis.fetch;
+  const archiveIndexedAt = 8_000;
+  globalThis.fetch = async (input, init) => {
+    if (
+      String(input).includes("/api/Search/chapters-by-series") &&
+      Date.now() - scanRequestedAt < archiveIndexedAt
+    )
+      return Response.json([
+        { id: 1, files: [{ filePath: path.join(output, "older.cbz") }] },
+      ]);
+    return fixtureFetch(input, init);
+  };
+
+  const result = await clock(t, () => runJob(queued(), () => {}), 500);
+
+  assert.equal(result.matchable, 1);
+  const elapsed = Date.now() - scanRequestedAt;
+  assert.ok(elapsed >= archiveIndexedAt && elapsed < 15_000);
+  assert.deepEqual(searches, ["Sample title"]);
+});
+
 test("Docker folder mappings identify the output and translate only its scan folder", async (t) => {
   remoteRoot = "/media/Doujins";
   reportedFolder = "/media/Doujins/Sample title";
@@ -851,6 +916,17 @@ test("unavailable scan status and an import that never appears fail visibly with
     clock(t, () => runJob(queued(), () => {})),
     /has not indexed/
   );
+  assert.deepEqual(searches, []);
+});
+
+test("discovery reports a scan timeout when Kavita stays busy until the deadline", async (t) => {
+  runningStatusReads = Infinity;
+
+  await assert.rejects(
+    clock(t, () => runJob(queued(), () => {})),
+    /Kavita import timed out/
+  );
+  assert.equal(seriesReads, 0);
   assert.deepEqual(searches, []);
 });
 
