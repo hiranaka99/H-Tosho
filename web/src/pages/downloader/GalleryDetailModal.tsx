@@ -321,7 +321,8 @@ export function GalleryDetailModal({
     refetch,
   } = useQuery({
     queryKey: ["doujin-gallery", item.source, item.galleryId],
-    queryFn: () => api.doujinGallery(item.source, item.galleryId),
+    queryFn: ({ signal }) =>
+      api.doujinGallery(item.source, item.galleryId, signal),
     staleTime: 5 * 60_000,
   });
   const g = gallery;

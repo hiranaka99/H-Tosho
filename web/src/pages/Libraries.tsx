@@ -44,7 +44,7 @@ import {
 } from "../components/ui";
 import { Switch } from "../components/switch";
 import { PageCountPill } from "../components/PageCountPill";
-import { queryKeys } from "../lib/queryKeys";
+import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import {
   BETTER_EDITIONS_TAB,
   useStartBetterEditionSearch,
@@ -1049,7 +1049,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const linkedSeries = useQuery({
     queryKey: queryKeys.series(linkedSeriesId),
     queryFn:
-      linkedSeriesId != null ? () => api.series(linkedSeriesId) : skipToken,
+      linkedSeriesId != null
+        ? ({ signal }) => api.series(linkedSeriesId, { signal })
+        : skipToken,
     enabled: linkedSeriesId !== null,
   });
   // Apply each new link (?series, ?q, ?file) once, as soon as what it needs has loaded.
@@ -1106,6 +1108,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const connection = useQuery({
     queryKey: ["kavita-status"],
     queryFn: api.kavitaStatus,
+    staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
   const needsConnection = connection.data?.configured === false;
   const libs = useQuery({
@@ -1119,6 +1122,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     queryKey: queryKeys.lowConfidence(),
     queryFn: api.lowConfidenceCount,
     enabled: !needsConnection,
+    staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
   // The full series list is expensive server-side (Kavita fan-out per request),
   // so only refresh it while a job that can touch this shelf is running — the
@@ -1154,21 +1158,27 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const series = useQuery({
     queryKey: queryKeys.librarySeries(review ? "review" : selected),
     queryFn: review
-      ? () => api.reviewSeries()
+      ? api.reviewSeries
       : selected != null
-        ? () => api.librarySeries(selected)
+        ? ({ signal }) => api.librarySeries(selected, { signal })
         : skipToken,
     enabled: !needsConnection && (review || selected !== null),
     refetchInterval: hasRelevantActiveJob && !identify ? 15_000 : false,
   });
   const currentMeta = useQuery({
     queryKey: queryKeys.series(identify?.id),
-    queryFn: identify != null ? () => api.series(identify.id) : skipToken,
+    queryFn:
+      identify != null
+        ? ({ signal }) => api.series(identify.id, { signal })
+        : skipToken,
     enabled: identify !== null,
   });
   const override = useQuery({
     queryKey: queryKeys.libraryOverride(selected),
-    queryFn: selected != null ? () => api.libraryOverride(selected) : skipToken,
+    queryFn:
+      selected != null
+        ? ({ signal }) => api.libraryOverride(selected, { signal })
+        : skipToken,
     enabled: !review && selected !== null,
   });
 

@@ -46,20 +46,23 @@ export function useWatchedFeed(
       feedFolder,
       feedPage
     ),
-    queryFn: () =>
-      api.watchedGalleryFeed({
-        view: feedView,
-        source: feedSource,
-        searchId: feedWatch ? Number(feedWatch) : undefined,
-        folderId:
-          feedFolder === "unfiled"
-            ? "unfiled"
-            : feedFolder
-              ? Number(feedFolder)
-              : undefined,
-        offset: (feedPage - 1) * WATCH_PAGE_SIZE,
-        limit: WATCH_PAGE_SIZE,
-      }),
+    queryFn: ({ signal }) =>
+      api.watchedGalleryFeed(
+        {
+          view: feedView,
+          source: feedSource,
+          searchId: feedWatch ? Number(feedWatch) : undefined,
+          folderId:
+            feedFolder === "unfiled"
+              ? "unfiled"
+              : feedFolder
+                ? Number(feedFolder)
+                : undefined,
+          offset: (feedPage - 1) * WATCH_PAGE_SIZE,
+          limit: WATCH_PAGE_SIZE,
+        },
+        { signal }
+      ),
     enabled: tab === "watched",
     refetchInterval: 60_000,
   });

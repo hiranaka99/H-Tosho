@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, type DoujinSource } from "./api";
+import { QUERY_STALE_TIME } from "./queryKeys";
 import {
   watchAccountReason,
   watchNeedsAccount,
@@ -10,7 +11,7 @@ export function useEhentaiAccount(enabled = true) {
   return useQuery({
     queryKey: ["ehentai-account"],
     queryFn: api.ehentaiAccount,
-    staleTime: 30_000,
+    staleTime: QUERY_STALE_TIME.CONFIG,
     enabled,
   });
 }

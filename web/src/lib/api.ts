@@ -583,6 +583,13 @@ export interface FeedbackRequest {
   tag?: string;
 }
 
+declare global {
+  interface Window {
+    htoshoAuthPromise?: Promise<Response> | null;
+  }
+  var htoshoAuthPromise: Promise<Response> | null | undefined;
+}
+
 export interface AuthStatus {
   setupRequired: boolean;
   authenticated: boolean;
@@ -696,39 +703,257 @@ function checkedReply<T>(
   );
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+export interface GetRequestOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  suppressUnauthorized?: boolean;
+}
+
+export type RequestSignalOption = AbortSignal | GetRequestOptions;
+
+function normalizeGetOptions(options?: RequestSignalOption): GetRequestOptions {
+  if (!options) return {};
+  if (options instanceof AbortSignal) return { signal: options };
+  return options;
+}
+
+function composeGetSignal(
+  callerSignal?: AbortSignal,
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
+): AbortSignal | undefined {
+  callerSignal?.throwIfAborted();
+  if (!(timeoutMs > 0 && Number.isFinite(timeoutMs))) return callerSignal;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  return callerSignal
+    ? AbortSignal.any([timeoutSignal, callerSignal])
+    : timeoutSignal;
+}
+
+interface InternalRequestInit extends RequestInit {
+  suppressUnauthorized?: boolean;
+}
+
+function parseJsonReply<T>(
+  guard: Guard<T>,
+  path: string,
+  res: Response,
+  suppressUnauthorized?: boolean
+): Promise<T> {
+  if (
+    res.status === 401 &&
+    !suppressUnauthorized &&
+    !path.startsWith("/auth/") &&
+    typeof window !== "undefined"
+  ) {
+    window.dispatchEvent(new Event("htosho:unauthorized"));
+  }
+  return (async () => {
+    if (!res.ok) throw await apiError(res);
+    const body: unknown = await res.json();
+    return checkedReply(path, guard, body, res.status);
+  })();
+}
+
 async function request<T>(
   guard: Guard<T>,
   path: string,
-  init: RequestInit = {}
+  init: InternalRequestInit = {}
 ): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (!headers.has("Content-Type"))
+  const { suppressUnauthorized, ...fetchInit } = init;
+  const headers = new Headers(fetchInit.headers);
+  if (
+    fetchInit.body !== undefined &&
+    !(fetchInit.body instanceof FormData) &&
+    !headers.has("Content-Type")
+  ) {
     headers.set("Content-Type", "application/json");
+  }
   const res = await fetch("/api" + path, {
-    ...init,
+    ...fetchInit,
     credentials: "same-origin",
     headers,
   });
-  if (res.status === 401 && !path.startsWith("/auth/"))
-    window.dispatchEvent(new Event("htosho:unauthorized"));
-  if (!res.ok) throw await apiError(res);
-  const body: unknown = await res.json();
-  return checkedReply(path, guard, body, res.status);
+  return parseJsonReply(guard, path, res, suppressUnauthorized);
 }
 
+function requestGet<T>(
+  guard: Guard<T>,
+  path: string,
+  options?: RequestSignalOption
+): Promise<T> {
+  const opts = normalizeGetOptions(options);
+  return request(guard, path, {
+    signal: composeGetSignal(opts.signal, opts.timeoutMs),
+    suppressUnauthorized: opts.suppressUnauthorized,
+  });
+}
+
+const isMetadataHistoryPage = objectOf({
+  items: arrayOf(isMetadataHistoryEntry),
+  nextCursor: nullable(isNumber),
+});
+const isIdReply = objectOf({ id: isNumber });
+const isHomeActivityList = arrayOf(isHomeActivity);
+const isSuggestedFollowsReply = objectOf({ items: arrayOf(isSuggestedFollow) });
+const isVersionReply = objectOf({ version: nullable(isString) });
+const isLoggedOutReply = objectOf({ authenticated: literal(false) });
+const isKavitaStatusReply = objectOf({
+  configured: isBoolean,
+  baseUrl: optional(isString),
+  hasApiKey: optional(isBoolean),
+  version: maybe(isString),
+  apiVersion: optional(isString),
+  error: maybe(isString),
+});
+const isSaveConnectionReply = objectOf({
+  saved: isBoolean,
+  connected: isBoolean,
+  test: isString,
+  canRestore: isBoolean,
+});
+const isTestConnectionReply = objectOf({
+  connected: isBoolean,
+  test: isString,
+});
+const isRestoreConnectionReply = objectOf({
+  restored: isBoolean,
+  baseUrl: isString,
+});
+const isKavitaLibraryList = arrayOf(isKavitaLibrary);
+const isSeriesRowList = arrayOf(isSeriesRow);
+const isLibraryOverrideReply = objectOf({
+  libraryId: isNumber,
+  priority: isStringArray,
+  autoMatch: isBoolean,
+});
+const isSeriesDetailReply = objectOf({
+  series: isKavitaSeriesView,
+  match: nullable(isSeriesMatch),
+  metadata: nullable(isSeriesMetadata),
+  kavita: nullable(isKavitaSeriesMetadata),
+});
+const isAppliedCoverReply = objectOf({
+  coverUrl: nullable(isString),
+  volumeCoverUrls: nullable(isStringArray),
+});
+const isLowConfidenceReply = objectOf({
+  count: isNumber,
+  threshold: isNumber,
+});
+const isWatchedSearchList = arrayOf(isWatchedSearch);
+const isWatchedSearchFolderList = arrayOf(isWatchedSearchFolder);
+const isWatchedCheckStartReply = objectOf({
+  id: isNumber,
+  alreadyRunning: optional(isBoolean),
+});
+const isNullableJob = nullable(isJob);
+const isCountReply = objectOf({ count: isNumber });
+const isWatchedNewGalleryList = arrayOf(isWatchedNewGallery);
+const isSaveRecommendationFeedbackReply = objectOf({
+  feedback: isRecommendationFeedback,
+  recommendations: isRecommendationSet,
+});
+const isRecommendationLibraryItem = objectOf({
+  id: isNumber,
+  name: isString,
+});
+const isRecommendationLibraryList = arrayOf(isRecommendationLibraryItem);
+const isProviderInfoList = arrayOf(isProviderInfo);
+const isTestProviderReply = objectOf({
+  ok: isBoolean,
+  error: optional(isString),
+});
+const isSaveNotificationsReply = objectOf({
+  ok: isBoolean,
+  notifications: isNotificationSettings,
+});
+const isTestNotificationsReply = objectOf({ discord: isString });
+const isJobList = arrayOf(isJob);
+const isJobLogList = arrayOf(isJobLog);
+const isJobDetailReply = objectOf({ job: isJob, logs: isJobLogList });
+const isRetryJobReply = objectOf({ ok: isBoolean, id: isNumber });
+const isDismissJobReply = objectOf({ ok: isBoolean, dismissedAt: isString });
+const isDismissedCountReply = objectOf({ dismissed: isNumber });
+const isRemovedCountReply = objectOf({ removed: isNumber });
+const isSaveDownloaderSettingsReply = objectOf({
+  ok: isBoolean,
+  settings: isDownloaderSettings,
+});
+const isLibraryPathMappingList = arrayOf(isLibraryPathMapping);
+const isSaveLibraryPathMappingsReply = objectOf({
+  libraryPathMappings: isLibraryPathMappingList,
+});
+const isTestEhentaiAccountReply = objectOf({
+  eHentai: isEhentaiSiteAccess,
+  exHentai: isEhentaiSiteAccess,
+  testedAt: isString,
+  saved: isBoolean,
+});
+const isDoujinProviderList = arrayOf(isDoujinProvider);
+const isDoujinSearchResultList = arrayOf(isDoujinSearchResult);
+const isDoujinSuggestionList = arrayOf(isDoujinSuggestion);
+const isStartDownloadReply = objectOf({ id: isNumber, status: isString });
+const isStartMergedDownloadItem = objectOf({
+  source: isDoujinSource,
+  galleryId: isString,
+  id: optional(isNumber),
+  error: optional(isString),
+});
+const isStartMergedDownloadsReply = objectOf({
+  items: arrayOf(isStartMergedDownloadItem),
+});
+const isDownloadTaskList = arrayOf(isDownloadTask);
+const isDownloadLibraryRecord = recordOf(isDownloadLibraryState);
+const isDownloadedGalleryList = arrayOf(isDownloadedGallery);
+const isFilesReply = objectOf({ files: isStringArray });
+const isBulkDownloadActionReply = objectOf({ ok: isBoolean, count: isNumber });
+const isClearDownloadsReply = objectOf({ ok: isBoolean, removed: isNumber });
+const isCbzRootsReply = objectOf({ roots: isStringArray });
+const isCbzBrowseReply = objectOf({
+  path: isString,
+  parent: nullable(isString),
+  dirs: isStringArray,
+  files: isStringArray,
+});
+const isCbzComicInfoReply = objectOf({
+  path: isString,
+  hasEntry: isBoolean,
+  fields: isStringRecord,
+  order: isStringArray,
+  raw: nullable(isString),
+});
+const isCbzSeriesFilesReply = objectOf({
+  seriesId: isNumber,
+  name: isString,
+  dir: nullable(isString),
+  reason: nullable(isString),
+  files: isStringArray,
+  chapterNumbers: isStringRecord,
+});
+const isCbzImagesReply = objectOf({ path: isString, images: isStringArray });
+
 export const api = {
-  metadataHistory: (id: number, cursor?: number) =>
-    request(
-      objectOf({
-        items: arrayOf(isMetadataHistoryEntry),
-        nextCursor: nullable(isNumber),
-      }),
-      `/series/${id}/metadata-history${cursor ? `?cursor=${cursor}` : ""}`
+  metadataHistory: (
+    id: number,
+    cursor?: number,
+    options?: RequestSignalOption
+  ) =>
+    requestGet(
+      isMetadataHistoryPage,
+      `/series/${id}/metadata-history${cursor ? `?cursor=${cursor}` : ""}`,
+      options
     ),
-  metadataHistoryDetail: (id: number, operationId: string) =>
-    request(
+  metadataHistoryDetail: (
+    id: number,
+    operationId: string,
+    options?: RequestSignalOption
+  ) =>
+    requestGet(
       isMetadataHistoryDetail,
-      `/series/${id}/metadata-history/${encodeURIComponent(operationId)}`
+      `/series/${id}/metadata-history/${encodeURIComponent(operationId)}`,
+      options
     ),
   metadataRestorePreview: (
     id: number,
@@ -748,12 +973,12 @@ export const api = {
       acceptCoverConversion?: boolean;
     }
   ) =>
-    request(objectOf({ id: isNumber }), `/series/${id}/metadata-restore`, {
+    request(isIdReply, `/series/${id}/metadata-restore`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  fieldPolicy: (id: number) =>
-    request(isFieldPolicy, `/series/${id}/field-locks`),
+  fieldPolicy: (id: number, options?: RequestSignalOption) =>
+    requestGet(isFieldPolicy, `/series/${id}/field-locks`, options),
   saveFieldPolicy: (
     id: number,
     body: {
@@ -770,7 +995,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  homeMatches: () => request(isHomeMatches, "/home/matches"),
+  homeMatches: (options?: RequestSignalOption) =>
+    requestGet(isHomeMatches, "/home/matches", options),
   scanMatchable: () =>
     request(isQueuedJob, "/home/matches/scan", {
       method: "POST",
@@ -791,8 +1017,10 @@ export const api = {
         providerSeriesId: item.candidate.providerSeriesId,
       }),
     }),
-  homeActivity: () => request(arrayOf(isHomeActivity), "/home/activity"),
-  homeUpdates: () => request(isHomeUpdates, "/home/updates"),
+  homeActivity: (options?: RequestSignalOption) =>
+    requestGet(isHomeActivityList, "/home/activity", options),
+  homeUpdates: (options?: RequestSignalOption) =>
+    requestGet(isHomeUpdates, "/home/updates", options),
   refreshMatchedSeries: () =>
     request(isQueuedJob, "/home/updates/refresh", {
       method: "POST",
@@ -801,10 +1029,11 @@ export const api = {
     request(isOk, `/home/updates/${seriesId}/dismiss`, {
       method: dismissed ? "POST" : "DELETE",
     }),
-  suggestedFollows: () =>
-    request(
-      objectOf({ items: arrayOf(isSuggestedFollow) }),
-      "/watched-searches/suggestions"
+  suggestedFollows: (options?: RequestSignalOption) =>
+    requestGet(
+      isSuggestedFollowsReply,
+      "/watched-searches/suggestions",
+      options
     ),
   followSuggestedArtist: (artist: string, source: DoujinSource) =>
     request(isWatchedSearch, "/watched-searches/suggestions/follow", {
@@ -816,9 +1045,32 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ artist, dismissed }),
     }),
-  authStatus: () => request(isAuthStatus, "/auth/status"),
-  version: () => request(objectOf({ version: nullable(isString) }), "/version"),
-  appUpdateStatus: () => request(isAppUpdateStatus, "/app-update/status"),
+  authStatus: async (options?: RequestSignalOption): Promise<AuthStatus> => {
+    const opts = normalizeGetOptions(options);
+    opts.signal?.throwIfAborted();
+    const pending =
+      globalThis.htoshoAuthPromise ??
+      (typeof window !== "undefined" ? window.htoshoAuthPromise : undefined);
+    if (pending) {
+      Reflect.deleteProperty(globalThis, "htoshoAuthPromise");
+      if (typeof window !== "undefined") {
+        Reflect.deleteProperty(window, "htoshoAuthPromise");
+      }
+      try {
+        const res = await pending;
+        if (!res.ok) throw await apiError(res);
+        const body: unknown = await res.json();
+        return checkedReply("/auth/status", isAuthStatus, body, res.status);
+      } catch (error) {
+        if (error instanceof ApiError) throw error;
+      }
+    }
+    return requestGet(isAuthStatus, "/auth/status", options);
+  },
+  version: (options?: RequestSignalOption) =>
+    requestGet(isVersionReply, "/version", options),
+  appUpdateStatus: (options?: RequestSignalOption) =>
+    requestGet(isAppUpdateStatus, "/app-update/status", options),
   checkAppUpdate: () =>
     request(isAppUpdateStatus, "/app-update/check", { method: "POST" }),
   applyAppUpdate: (targetVersion: string) =>
@@ -841,7 +1093,7 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
   logout: () =>
-    request(objectOf({ authenticated: literal(false) }), "/auth/logout", {
+    request(isLoggedOutReply, "/auth/logout", {
       method: "POST",
     }),
   changeCredentials: (
@@ -853,59 +1105,32 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ currentPassword, username, password }),
     }),
-  kavitaStatus: () =>
-    request(
-      objectOf({
-        configured: isBoolean,
-        baseUrl: optional(isString),
-        hasApiKey: optional(isBoolean),
-        version: maybe(isString),
-        apiVersion: optional(isString),
-        error: maybe(isString),
-      }),
-      "/kavita/status"
-    ),
+  kavitaStatus: (options?: RequestSignalOption) =>
+    requestGet(isKavitaStatusReply, "/kavita/status", options),
   saveConnection: (conn: KavitaConnection) =>
-    request(
-      objectOf({
-        saved: isBoolean,
-        connected: isBoolean,
-        test: isString,
-        canRestore: isBoolean,
-      }),
-      "/kavita/connection",
-      {
-        method: "POST",
-        body: JSON.stringify(conn),
-      }
-    ),
+    request(isSaveConnectionReply, "/kavita/connection", {
+      method: "POST",
+      body: JSON.stringify(conn),
+    }),
   testConnection: (conn: Partial<KavitaConnection>) =>
-    request(
-      objectOf({ connected: isBoolean, test: isString }),
-      "/kavita/connection/test",
-      {
-        method: "POST",
-        body: JSON.stringify(conn),
-      }
-    ),
+    request(isTestConnectionReply, "/kavita/connection/test", {
+      method: "POST",
+      body: JSON.stringify(conn),
+    }),
   restoreConnection: () =>
-    request(
-      objectOf({ restored: isBoolean, baseUrl: isString }),
-      "/kavita/connection/restore",
-      { method: "POST" }
+    request(isRestoreConnectionReply, "/kavita/connection/restore", {
+      method: "POST",
+    }),
+  libraries: (options?: RequestSignalOption) =>
+    requestGet(isKavitaLibraryList, "/kavita/libraries", options),
+  librarySeries: (libraryId: number, options?: RequestSignalOption) =>
+    requestGet(
+      isSeriesRowList,
+      `/kavita/libraries/${libraryId}/series`,
+      options
     ),
-  libraries: () => request(arrayOf(isKavitaLibrary), "/kavita/libraries"),
-  librarySeries: (libraryId: number) =>
-    request(arrayOf(isSeriesRow), `/kavita/libraries/${libraryId}/series`),
-  libraryOverride: (id: number) =>
-    request(
-      objectOf({
-        libraryId: isNumber,
-        priority: isStringArray,
-        autoMatch: isBoolean,
-      }),
-      `/libraries/${id}/override`
-    ),
+  libraryOverride: (id: number, options?: RequestSignalOption) =>
+    requestGet(isLibraryOverrideReply, `/libraries/${id}/override`, options),
   saveLibraryOverride: (
     id: number,
     patch: Partial<
@@ -917,41 +1142,46 @@ export const api = {
       body: JSON.stringify(patch),
     }),
 
-  series: (id: number) =>
-    request(
-      objectOf({
-        series: isKavitaSeriesView,
-        match: nullable(isSeriesMatch),
-        metadata: nullable(isSeriesMetadata),
-        kavita: nullable(isKavitaSeriesMetadata),
-      }),
-      `/series/${id}`
-    ),
+  series: (id: number, options?: RequestSignalOption) =>
+    requestGet(isSeriesDetailReply, `/series/${id}`, options),
   /** Provider covers H-Tosho last applied to this series, when still current. */
-  appliedCover: (id: number) =>
-    request(
-      objectOf({
-        coverUrl: nullable(isString),
-        volumeCoverUrls: nullable(isStringArray),
-      }),
-      `/series/${id}/applied-cover`
-    ),
+  appliedCover: (id: number, options?: RequestSignalOption) =>
+    requestGet(isAppliedCoverReply, `/series/${id}/applied-cover`, options),
   /** Kavita's volumes, and the volume covers last applied from this candidate (null when it never was). */
-  volumeCovers: (id: number, providerId: string, providerSeriesId: string) =>
-    request(
+  volumeCovers: (
+    id: number,
+    providerId: string,
+    providerSeriesId: string,
+    options?: RequestSignalOption
+  ) =>
+    requestGet(
       isSeriesVolumeCovers,
-      `/series/${id}/volume-covers?${new URLSearchParams({ providerId, providerSeriesId })}`
+      `/series/${id}/volume-covers?${new URLSearchParams({ providerId, providerSeriesId })}`,
+      options
     ),
-  identify: (id: number) => request(isMatchOutcome, `/series/${id}/identify`),
-  providerArtists: (provider: ArtistProviderId, query: string, page: number) =>
-    request(
+  identify: (id: number, options?: RequestSignalOption) =>
+    requestGet(isMatchOutcome, `/series/${id}/identify`, options),
+  providerArtists: (
+    provider: ArtistProviderId,
+    query: string,
+    page: number,
+    options?: RequestSignalOption
+  ) =>
+    requestGet(
       isArtistSearchPage,
-      `/providers/${provider}/artists?${new URLSearchParams({ query, page: String(page) })}`
+      `/providers/${provider}/artists?${new URLSearchParams({ query, page: String(page) })}`,
+      options
     ),
-  artistWorks: (provider: ArtistProviderId, artistId: string, page: number) =>
-    request(
+  artistWorks: (
+    provider: ArtistProviderId,
+    artistId: string,
+    page: number,
+    options?: RequestSignalOption
+  ) =>
+    requestGet(
       isArtistWorksPage,
-      `/providers/${provider}/artists/${encodeURIComponent(artistId)}/works?page=${page}`
+      `/providers/${provider}/artists/${encodeURIComponent(artistId)}/works?page=${page}`,
+      options
     ),
   manualMatch: (id: number, url: string) =>
     request(isMatchCandidate, `/series/${id}/manual-match`, {
@@ -970,7 +1200,7 @@ export const api = {
       score?: number;
     }
   ) =>
-    request(objectOf({ id: isNumber }), `/series/${id}/apply`, {
+    request(isIdReply, `/series/${id}/apply`, {
       method: "POST",
       body: JSON.stringify({ providerId, providerSeriesId, ...opts }),
     }),
@@ -985,13 +1215,12 @@ export const api = {
       method: "DELETE",
     }),
   /** Matched series whose confidence is below the review threshold (local DB only). */
-  lowConfidenceCount: () =>
-    request(
-      objectOf({ count: isNumber, threshold: isNumber }),
-      "/series/low-confidence"
-    ),
-  reviewSeries: () => request(arrayOf(isSeriesRow), "/series/needs-review"),
-  watchedSearches: () => request(arrayOf(isWatchedSearch), "/watched-searches"),
+  lowConfidenceCount: (options?: RequestSignalOption) =>
+    requestGet(isLowConfidenceReply, "/series/low-confidence", options),
+  reviewSeries: (options?: RequestSignalOption) =>
+    requestGet(isSeriesRowList, "/series/needs-review", options),
+  watchedSearches: (options?: RequestSignalOption) =>
+    requestGet(isWatchedSearchList, "/watched-searches", options),
   addWatchedSearch: (source: DoujinSource, query: string) =>
     request(isWatchedSearch, "/watched-searches", {
       method: "POST",
@@ -1007,8 +1236,8 @@ export const api = {
       method: "DELETE",
       body: JSON.stringify({ expectedRevision }),
     }),
-  watchedSearchFolders: () =>
-    request(arrayOf(isWatchedSearchFolder), "/watched-search-folders"),
+  watchedSearchFolders: (options?: RequestSignalOption) =>
+    requestGet(isWatchedSearchFolderList, "/watched-search-folders", options),
   addWatchedSearchFolder: (name: string) =>
     request(isWatchedSearchFolder, "/watched-search-folders", {
       method: "POST",
@@ -1025,25 +1254,32 @@ export const api = {
       body: JSON.stringify({ expectedRevision }),
     }),
   checkWatchedSearches: () =>
-    request(
-      objectOf({ id: isNumber, alreadyRunning: optional(isBoolean) }),
-      "/watched-searches/check",
-      { method: "POST", body: JSON.stringify({}) }
-    ),
-  watchedCheckStatus: () =>
-    request(nullable(isJob), "/watched-searches/check-status"),
-  watchedGalleryFeed: (options: FollowingFeedOptions) => {
+    request(isWatchedCheckStartReply, "/watched-searches/check", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  watchedCheckStatus: (options?: RequestSignalOption) =>
+    requestGet(isNullableJob, "/watched-searches/check-status", options),
+  watchedGalleryFeed: (
+    feedOptions: FollowingFeedOptions,
+    options?: RequestSignalOption
+  ) => {
     const params = new URLSearchParams();
-    if (options.view) params.set("view", options.view);
-    if (options.offset !== undefined)
-      params.set("offset", String(options.offset));
-    if (options.limit !== undefined) params.set("limit", String(options.limit));
-    if (options.source) params.set("source", options.source);
-    if (options.searchId !== undefined)
-      params.set("searchId", String(options.searchId));
-    if (options.folderId !== undefined)
-      params.set("folderId", String(options.folderId));
-    return request(isWatchedGalleryFeed, `/watched-searches/feed?${params}`);
+    if (feedOptions.view) params.set("view", feedOptions.view);
+    if (feedOptions.offset !== undefined)
+      params.set("offset", String(feedOptions.offset));
+    if (feedOptions.limit !== undefined)
+      params.set("limit", String(feedOptions.limit));
+    if (feedOptions.source) params.set("source", feedOptions.source);
+    if (feedOptions.searchId !== undefined)
+      params.set("searchId", String(feedOptions.searchId));
+    if (feedOptions.folderId !== undefined)
+      params.set("folderId", String(feedOptions.folderId));
+    return requestGet(
+      isWatchedGalleryFeed,
+      `/watched-searches/feed?${params}`,
+      options
+    );
   },
   reviewWatchedGalleries: (
     items: { source: DoujinSource; galleryId: string }[],
@@ -1054,18 +1290,22 @@ export const api = {
       body: JSON.stringify({ items, reviewed }),
     }),
   /** One page of the Better Edition finds in a view: waiting to be reviewed, or dismissed. */
-  betterEditionFinds: (page: {
-    view: BetterEditionFindView;
-    offset: number;
-    limit: number;
-  }) =>
-    request(
+  betterEditionFinds: (
+    page: {
+      view: BetterEditionFindView;
+      offset: number;
+      limit: number;
+    },
+    options?: RequestSignalOption
+  ) =>
+    requestGet(
       isBetterEditionFindPage,
-      `/doujin/better-editions?offset=${page.offset}&limit=${page.limit}&view=${page.view}`
+      `/doujin/better-editions?offset=${page.offset}&limit=${page.limit}&view=${page.view}`,
+      options
     ),
   /** How many Better Edition finds are waiting to be reviewed: the total of the waiting list. */
-  betterEditionWaitingCount: () =>
-    request(objectOf({ count: isNumber }), "/doujin/better-editions/count"),
+  betterEditionWaitingCount: (options?: RequestSignalOption) =>
+    requestGet(isCountReply, "/doujin/better-editions/count", options),
   /** Dismiss finds: they leave the waiting list and are listed as dismissed. */
   dismissBetterEditionFinds: (items: BetterEditionFindRef[]) =>
     request(isOk, "/doujin/better-editions/dismiss", {
@@ -1079,32 +1319,38 @@ export const api = {
       body: JSON.stringify({ items }),
     }),
   /** The queued or running Better Edition Search, else the latest one, else null. */
-  betterEditionSearchStatus: () =>
-    request(nullable(isJob), "/doujin/better-editions/search"),
+  betterEditionSearchStatus: (options?: RequestSignalOption) =>
+    requestGet(isNullableJob, "/doujin/better-editions/search", options),
   /** Queue a Better Edition Search; refused (409) while one is queued or running. */
   startBetterEditionSearch: (command: JobPayloads["find-better-editions"]) =>
-    request(objectOf({ id: isNumber }), "/doujin/better-editions/search", {
+    request(isIdReply, "/doujin/better-editions/search", {
       method: "POST",
       body: JSON.stringify(command),
     }),
   /** The Kavita libraries ticked for a Better Edition Search, on this Kavita server. */
-  betterEditionLibraries: () =>
-    request(isBetterEditionLibraries, "/doujin/better-editions/libraries"),
+  betterEditionLibraries: (options?: RequestSignalOption) =>
+    requestGet(
+      isBetterEditionLibraries,
+      "/doujin/better-editions/libraries",
+      options
+    ),
   /** Replace the ticked libraries; the reply is what was saved. */
   saveBetterEditionLibraries: (libraryIds: number[]) =>
     request(isBetterEditionLibraries, "/doujin/better-editions/libraries", {
       method: "PUT",
       body: JSON.stringify({ libraryIds }),
     }),
-  watchedSearchNew: (limit?: number) =>
-    request(
-      arrayOf(isWatchedNewGallery),
-      `/watched-searches/new${limit ? `?limit=${limit}` : ""}`
+  watchedSearchNew: (limit?: number, options?: RequestSignalOption) =>
+    requestGet(
+      isWatchedNewGalleryList,
+      `/watched-searches/new${limit ? `?limit=${limit}` : ""}`,
+      options
     ),
 
   // ---------------- Recommendations ----------------
   /** Today's recommendation set (cached per local date server-side). */
-  recommendations: () => request(isRecommendationSet, "/recommendations"),
+  recommendations: (options?: RequestSignalOption) =>
+    requestGet(isRecommendationSet, "/recommendations", options),
   /** Re-roll today's picks with a fresh seed. */
   refreshRecommendations: () =>
     request(isRecommendationSet, "/recommendations/refresh", {
@@ -1122,46 +1368,43 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  recommendationSettings: () =>
-    request(isRecommendationSettings, "/recommendations/settings"),
-  recommendationFeedback: () =>
-    request(isRecommendationFeedback, "/recommendations/feedback"),
+  recommendationSettings: (options?: RequestSignalOption) =>
+    requestGet(isRecommendationSettings, "/recommendations/settings", options),
+  recommendationFeedback: (options?: RequestSignalOption) =>
+    requestGet(isRecommendationFeedback, "/recommendations/feedback", options),
   saveRecommendationFeedback: (body: FeedbackRequest) =>
-    request(
-      objectOf({
-        feedback: isRecommendationFeedback,
-        recommendations: isRecommendationSet,
-      }),
-      "/recommendations/feedback",
-      {
-        method: "POST",
-        body: JSON.stringify(body),
-      }
-    ),
+    request(isSaveRecommendationFeedbackReply, "/recommendations/feedback", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   saveRecommendationSettings: (body: RecommendationSettings) =>
     request(isRecommendationSettings, "/recommendations/settings", {
       method: "POST",
       body: JSON.stringify(body),
     }),
   /** Light Kavita library list (id + name) for the recommendation settings row. */
-  recommendationLibraries: () =>
-    request(
-      arrayOf(objectOf({ id: isNumber, name: isString })),
-      "/recommendations/libraries"
+  recommendationLibraries: (options?: RequestSignalOption) =>
+    requestGet(
+      isRecommendationLibraryList,
+      "/recommendations/libraries",
+      options
     ),
 
   /** A candidate's metadata for one series, with its title choices (Edition Label kept). */
   seriesCandidateMetadata: (
     seriesId: number,
     providerId: string,
-    providerSeriesId: string
+    providerSeriesId: string,
+    options?: RequestSignalOption
   ) =>
-    request(
+    requestGet(
       isSeriesCandidateMetadata,
-      `/series/${seriesId}/candidates/${encodeURIComponent(providerId)}/${encodeURIComponent(providerSeriesId)}`
+      `/series/${seriesId}/candidates/${encodeURIComponent(providerId)}/${encodeURIComponent(providerSeriesId)}`,
+      options
     ),
 
-  providers: () => request(arrayOf(isProviderInfo), "/providers"),
+  providers: (options?: RequestSignalOption) =>
+    requestGet(isProviderInfoList, "/providers", options),
   saveProvider: (
     id: string,
     setting: { enabled?: boolean; credentials?: Record<string, string> }
@@ -1171,33 +1414,26 @@ export const api = {
       body: JSON.stringify(setting),
     }),
   testProvider: (id: string) =>
-    request(
-      objectOf({ ok: isBoolean, error: optional(isString) }),
-      `/providers/${id}/test`,
-      {
-        method: "POST",
-      }
-    ),
-  settings: () => request(isSettings, "/settings"),
+    request(isTestProviderReply, `/providers/${id}/test`, {
+      method: "POST",
+    }),
+  settings: (options?: RequestSignalOption) =>
+    requestGet(isSettings, "/settings", options),
   savePriorities: (priorities: string[]) =>
     request(isOk, "/settings/priorities", {
       method: "PUT",
       body: JSON.stringify({ priorities }),
     }),
   saveNotifications: (notifications: Settings["notifications"]) =>
-    request(
-      objectOf({ ok: isBoolean, notifications: isNotificationSettings }),
-      "/settings/notifications",
-      {
-        method: "PUT",
-        body: JSON.stringify({
-          notifications,
-          expectedRevision: notifications.revision,
-        }),
-      }
-    ),
+    request(isSaveNotificationsReply, "/settings/notifications", {
+      method: "PUT",
+      body: JSON.stringify({
+        notifications,
+        expectedRevision: notifications.revision,
+      }),
+    }),
   testNotifications: (notifications: Settings["notifications"]) =>
-    request(objectOf({ discord: isString }), "/settings/notifications/test", {
+    request(isTestNotificationsReply, "/settings/notifications/test", {
       method: "PUT",
       body: JSON.stringify({ notifications }),
     }),
@@ -1218,71 +1454,62 @@ export const api = {
     }),
 
   enqueue: <T extends JobType>(type: T, payload: JobPayloads[NoInfer<T>]) =>
-    request(objectOf({ id: isNumber }), "/jobs", {
+    request(isIdReply, "/jobs", {
       method: "POST",
       body: JSON.stringify({ type, ...payload }),
     }),
-  jobs: () => request(arrayOf(isJob), "/jobs"),
-  job: (id: number) =>
-    request(objectOf({ job: isJob, logs: arrayOf(isJobLog) }), `/jobs/${id}`),
+  jobs: (options?: RequestSignalOption) =>
+    requestGet(isJobList, "/jobs", options),
+  job: (id: number, options?: RequestSignalOption) =>
+    requestGet(isJobDetailReply, `/jobs/${id}`, options),
   cancelJob: (id: number) =>
     request(isOk, `/jobs/${id}/cancel`, { method: "POST" }),
   retryJob: (id: number) =>
-    request(objectOf({ ok: isBoolean, id: isNumber }), `/jobs/${id}/retry`, {
+    request(isRetryJobReply, `/jobs/${id}/retry`, {
       method: "POST",
     }),
   dismissJob: (id: number) =>
-    request(
-      objectOf({ ok: isBoolean, dismissedAt: isString }),
-      `/jobs/${id}/dismiss`,
-      {
-        method: "POST",
-      }
-    ),
+    request(isDismissJobReply, `/jobs/${id}/dismiss`, {
+      method: "POST",
+    }),
   dismissAllJobs: () =>
-    request(objectOf({ dismissed: isNumber }), "/jobs/dismiss", {
+    request(isDismissedCountReply, "/jobs/dismiss", {
       method: "POST",
     }),
   /** Restore a dismissed task to Needs attention. */
   undismissJob: (id: number) =>
     request(isOk, `/jobs/${id}/dismiss`, { method: "DELETE" }),
   removeFailedJob: (id: number) =>
-    request(objectOf({ removed: isNumber }), `/jobs/${id}`, {
+    request(isRemovedCountReply, `/jobs/${id}`, {
       method: "DELETE",
     }),
   clearFailedJobs: () =>
-    request(objectOf({ removed: isNumber }), "/jobs/failed", {
+    request(isRemovedCountReply, "/jobs/failed", {
       method: "DELETE",
     }),
-  logs: () => request(arrayOf(isJobLog), "/logs"),
+  logs: (options?: RequestSignalOption) =>
+    requestGet(isJobLogList, "/logs", options),
 
   // ---------------- Doujinshi downloader ----------------
-  downloaderSettings: () =>
-    request(isDownloaderSettings, "/settings/downloader"),
+  downloaderSettings: (options?: RequestSignalOption) =>
+    requestGet(isDownloaderSettings, "/settings/downloader", options),
   saveDownloaderSettings: ({
     libraryPathMappings: _mappings,
     ...settings
   }: DownloaderSettings) =>
-    request(
-      objectOf({ ok: isBoolean, settings: isDownloaderSettings }),
-      "/settings/downloader",
-      {
-        method: "PUT",
-        body: JSON.stringify(settings),
-      }
-    ),
+    request(isSaveDownloaderSettingsReply, "/settings/downloader", {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    }),
   saveLibraryPathMappings: (libraryPathMappings: LibraryPathMapping[]) =>
-    request(
-      objectOf({ libraryPathMappings: arrayOf(isLibraryPathMapping) }),
-      "/settings/library-path-mappings",
-      {
-        method: "PUT",
-        body: JSON.stringify({ libraryPathMappings }),
-      }
-    ),
+    request(isSaveLibraryPathMappingsReply, "/settings/library-path-mappings", {
+      method: "PUT",
+      body: JSON.stringify({ libraryPathMappings }),
+    }),
   // ---------------- E-Hentai account (Settings) ----------------
   /** Public account view — never contains cookie values. */
-  ehentaiAccount: () => request(isEhentaiAccountView, "/settings/ehentai"),
+  ehentaiAccount: (options?: RequestSignalOption) =>
+    requestGet(isEhentaiAccountView, "/settings/ehentai", options),
   /** Save/replace the stored session. `expectedRevision` guards against concurrent saves.
    *  Omit `session` (with a saved account) to change only the site. */
   saveEhentaiAccount: (body: {
@@ -1299,28 +1526,19 @@ export const api = {
     mode: "saved" | "draft",
     session?: EhentaiSessionInput
   ) =>
-    request(
-      objectOf({
-        eHentai: isEhentaiSiteAccess,
-        exHentai: isEhentaiSiteAccess,
-        testedAt: isString,
-        saved: isBoolean,
-      }),
-      "/settings/ehentai/test",
-      {
-        method: "POST",
-        body: JSON.stringify({ mode, ...(session ? { session } : {}) }),
-      }
-    ),
+    request(isTestEhentaiAccountReply, "/settings/ehentai/test", {
+      method: "POST",
+      body: JSON.stringify({ mode, ...(session ? { session } : {}) }),
+    }),
   removeEhentaiAccount: (expectedRevision: number) =>
     request(isEhentaiAccountView, "/settings/ehentai", {
       method: "DELETE",
       body: JSON.stringify({ expectedRevision }),
     }),
-  doujinProviders: () =>
-    request(arrayOf(isDoujinProvider), "/doujin/providers"),
+  doujinProviders: (options?: RequestSignalOption) =>
+    requestGet(isDoujinProviderList, "/doujin/providers", options),
   doujinSearch: (source: DoujinSource, query: string, sort?: DoujinSort) =>
-    request(arrayOf(isDoujinSearchResult), "/doujin/search", {
+    request(isDoujinSearchResultList, "/doujin/search", {
       method: "POST",
       body: JSON.stringify({
         source,
@@ -1353,7 +1571,7 @@ export const api = {
     context?: string,
     signal?: AbortSignal
   ) =>
-    request(arrayOf(isDoujinSuggestion), "/doujin/suggestions", {
+    request(isDoujinSuggestionList, "/doujin/suggestions", {
       method: "POST",
       body: JSON.stringify({
         source,
@@ -1374,10 +1592,15 @@ export const api = {
       signal,
     }),
   unifiedSearchStream,
-  doujinGallery: (source: DoujinSource, idOrUrl: string) =>
+  doujinGallery: (
+    source: DoujinSource,
+    idOrUrl: string,
+    signal?: AbortSignal
+  ) =>
     request(isDoujinGallery, "/doujin/gallery", {
       method: "POST",
       body: JSON.stringify({ source, idOrUrl }),
+      signal,
     }),
   startDownload: (body: {
     source: DoujinSource;
@@ -1389,7 +1612,7 @@ export const api = {
     chapter?: number;
     allowDuplicate?: boolean;
   }) =>
-    request(objectOf({ id: isNumber, status: isString }), "/downloads", {
+    request(isStartDownloadReply, "/downloads", {
       method: "POST",
       body: JSON.stringify(body),
     }),
@@ -1403,20 +1626,10 @@ export const api = {
       allowDuplicate?: boolean;
     }[];
   }) =>
-    request(
-      objectOf({
-        items: arrayOf(
-          objectOf({
-            source: isDoujinSource,
-            galleryId: isString,
-            id: optional(isNumber),
-            error: optional(isString),
-          })
-        ),
-      }),
-      "/downloads/merged",
-      { method: "POST", body: JSON.stringify(body) }
-    ),
+    request(isStartMergedDownloadsReply, "/downloads/merged", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   checkDuplicates: (
     items: { source: DoujinSource; galleryId: string; url?: string }[],
     refreshLibrary = false
@@ -1450,29 +1663,43 @@ export const api = {
         ),
       }),
     }),
-  downloads: () => request(arrayOf(isDownloadTask), "/downloads"),
+  downloads: (options?: RequestSignalOption) =>
+    requestGet(isDownloadTaskList, "/downloads", options),
   /** Older completed downloads beyond the live list, newest finish first. */
-  downloadHistory: (offset: number, limit = 50) =>
-    request(
+  downloadHistory: (
+    offset: number,
+    limit = 50,
+    options?: RequestSignalOption
+  ) =>
+    requestGet(
       isDownloadHistoryPage,
-      `/downloads/history?offset=${offset}&limit=${limit}`
+      `/downloads/history?offset=${offset}&limit=${limit}`,
+      options
     ),
   /** Kavita import state for completed downloads, keyed by task id. */
-  downloadLibrary: (ids: number[]) =>
-    request(
-      recordOf(isDownloadLibraryState),
-      `/downloads/library?ids=${ids.join(",")}`
+  downloadLibrary: (ids: number[], options?: RequestSignalOption) =>
+    requestGet(
+      isDownloadLibraryRecord,
+      `/downloads/library?ids=${ids.join(",")}`,
+      options
     ),
   /** Completed galleries for the duplicate-download badges. */
-  downloadsCompleted: () =>
-    request(arrayOf(isDownloadedGallery), "/downloads/completed"),
+  downloadsCompleted: (options?: RequestSignalOption) =>
+    requestGet(isDownloadedGalleryList, "/downloads/completed", options),
   /** .cbz files on disk for a gallery (completed task first, per-gallery folder as fallback). */
-  galleryFiles: (source: DoujinSource, galleryId: string, title: string) =>
-    request(
-      objectOf({ files: isStringArray }),
-      `/downloads/gallery-files?source=${encodeURIComponent(source)}&galleryId=${encodeURIComponent(galleryId)}&title=${encodeURIComponent(title)}`
+  galleryFiles: (
+    source: DoujinSource,
+    galleryId: string,
+    title: string,
+    options?: RequestSignalOption
+  ) =>
+    requestGet(
+      isFilesReply,
+      `/downloads/gallery-files?source=${encodeURIComponent(source)}&galleryId=${encodeURIComponent(galleryId)}&title=${encodeURIComponent(title)}`,
+      options
     ),
-  download: (id: number) => request(isDownloadTask, `/downloads/${id}`),
+  download: (id: number, options?: RequestSignalOption) =>
+    requestGet(isDownloadTask, `/downloads/${id}`, options),
   downloadAction: (
     id: number,
     action: "pause" | "resume" | "cancel" | "retry"
@@ -1480,92 +1707,55 @@ export const api = {
   prioritizeDownload: (id: number) =>
     request(isOk, `/downloads/${id}/prioritize`, { method: "POST" }),
   pauseAllDownloads: () =>
-    request(
-      objectOf({ ok: isBoolean, count: isNumber }),
-      "/downloads/pause-all",
-      {
-        method: "POST",
-      }
-    ),
+    request(isBulkDownloadActionReply, "/downloads/pause-all", {
+      method: "POST",
+    }),
   resumeAllDownloads: () =>
-    request(
-      objectOf({ ok: isBoolean, count: isNumber }),
-      "/downloads/resume-all",
-      {
-        method: "POST",
-      }
-    ),
+    request(isBulkDownloadActionReply, "/downloads/resume-all", {
+      method: "POST",
+    }),
   retryFailedDownloads: () =>
-    request(
-      objectOf({ ok: isBoolean, count: isNumber }),
-      "/downloads/retry-failed",
-      {
-        method: "POST",
-      }
-    ),
+    request(isBulkDownloadActionReply, "/downloads/retry-failed", {
+      method: "POST",
+    }),
   deleteDownload: (id: number) =>
     request(isOk, `/downloads/${id}`, { method: "DELETE" }),
   clearCompletedDownloads: () =>
-    request(
-      objectOf({ ok: isBoolean, removed: isNumber }),
-      "/downloads/clear-completed",
-      {
-        method: "POST",
-      }
-    ),
+    request(isClearDownloadsReply, "/downloads/clear-completed", {
+      method: "POST",
+    }),
   clearCancelledDownloads: () =>
-    request(
-      objectOf({ ok: isBoolean, removed: isNumber }),
-      "/downloads/clear-cancelled",
-      {
-        method: "POST",
-      }
-    ),
+    request(isClearDownloadsReply, "/downloads/clear-cancelled", {
+      method: "POST",
+    }),
 
   // ---------------- ComicInfo editor ----------------
   /** Browse roots for the file picker (download dir + Kavita library paths). */
-  cbzRoots: () => request(objectOf({ roots: isStringArray }), "/cbz/roots"),
+  cbzRoots: (options?: RequestSignalOption) =>
+    requestGet(isCbzRootsReply, "/cbz/roots", options),
   /** List a directory's subdirectories and .cbz files. */
-  cbzBrowse: (dir: string) =>
-    request(
-      objectOf({
-        path: isString,
-        parent: nullable(isString),
-        dirs: isStringArray,
-        files: isStringArray,
-      }),
-      `/cbz/browse?path=${encodeURIComponent(dir)}`
+  cbzBrowse: (dir: string, options?: RequestSignalOption) =>
+    requestGet(
+      isCbzBrowseReply,
+      `/cbz/browse?path=${encodeURIComponent(dir)}`,
+      options
     ),
   /** Read + parse the ComicInfo.xml embedded in a .cbz. */
-  cbzComicInfo: (file: string) =>
-    request(
-      objectOf({
-        path: isString,
-        hasEntry: isBoolean,
-        fields: isStringRecord,
-        order: isStringArray,
-        raw: nullable(isString),
-      }),
-      `/cbz/comicinfo?path=${encodeURIComponent(file)}`
+  cbzComicInfo: (file: string, options?: RequestSignalOption) =>
+    requestGet(
+      isCbzComicInfoReply,
+      `/cbz/comicinfo?path=${encodeURIComponent(file)}`,
+      options
     ),
   /** .cbz archives on disk for a Kavita series (resolved host-side). */
-  cbzSeriesFiles: (seriesId: number) =>
-    request(
-      objectOf({
-        seriesId: isNumber,
-        name: isString,
-        dir: nullable(isString),
-        reason: nullable(isString),
-        files: isStringArray,
-        chapterNumbers: isStringRecord,
-      }),
-      `/cbz/series/${seriesId}`
-    ),
+  cbzSeriesFiles: (seriesId: number, options?: RequestSignalOption) =>
+    requestGet(isCbzSeriesFilesReply, `/cbz/series/${seriesId}`, options),
   /** Image entries (pages) of a .cbz, in reading order. */
-  cbzImages: (file: string) =>
-    request(
-      objectOf({ path: isString, images: isStringArray }),
-      `/cbz/images?path=${encodeURIComponent(file)}`
+  cbzImages: (file: string, options?: RequestSignalOption) =>
+    requestGet(
+      isCbzImagesReply,
+      `/cbz/images?path=${encodeURIComponent(file)}`,
+      options
     ),
   /** Same-origin URL serving one page image from a .cbz. */
   cbzPageUrl: (file: string, name: string) =>

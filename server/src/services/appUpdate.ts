@@ -5,7 +5,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { inflateRawSync } from "node:zlib";
+import { inflateRaw } from "node:zlib";
 import {
   type AppUpdateStatus,
   compareSemver,
@@ -34,6 +34,7 @@ import { resolveUpdatesDir, type ActiveBundlePointer } from "../bootstrap.js";
 import { isRecord, readField } from "../contracts/guards.js";
 
 const execFileAsync = promisify(execFile);
+const inflateRawAsync = promisify(inflateRaw);
 
 const DEFAULT_REPO = "hiranaka99/H-Tosho";
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -132,6 +133,15 @@ function readJsonSafe(filePath: string): unknown {
   }
 }
 
+async function readJsonSafeAsync(filePath: string): Promise<unknown> {
+  try {
+    const value: unknown = JSON.parse(await fsp.readFile(filePath, "utf8"));
+    return value;
+  } catch {
+    return null;
+  }
+}
+
 function readPackageVersion(appRoot: string, activeBundleDir?: string): string {
   const candidates = [
     ...(activeBundleDir
@@ -167,15 +177,15 @@ function detectDocker(env: NodeJS.ProcessEnv): boolean {
   return false;
 }
 
-function isDirectoryWritable(dirPath: string): boolean {
+async function isDirectoryWritable(dirPath: string): Promise<boolean> {
   try {
-    fs.mkdirSync(dirPath, { recursive: true });
+    await fsp.mkdir(dirPath, { recursive: true });
     const probe = path.join(
       dirPath,
       `.write-probe-${process.pid}-${Date.now()}`
     );
-    fs.writeFileSync(probe, "");
-    fs.unlinkSync(probe);
+    await fsp.writeFile(probe, "");
+    await fsp.unlink(probe);
     return true;
   } catch {
     return false;
@@ -323,7 +333,9 @@ export async function extractUpdateBundleZip(
     if (entry.method === 0) {
       data = raw;
     } else if (entry.method === 8) {
-      data = inflateRawSync(raw, { maxOutputLength: MAX_EXTRACTED_BYTES });
+      data = await inflateRawAsync(raw, {
+        maxOutputLength: MAX_EXTRACTED_BYTES,
+      });
     } else {
       throw new AppUpdateError(
         `Unsupported ZIP compression method (${entry.method}) for ${entry.name}`,
@@ -382,6 +394,9 @@ export class AppUpdateManager {
   private inFlightCheck: Promise<CachedReleaseCheck> | null = null;
   private progress: UpdateProgress = { ...IDLE_UPDATE_PROGRESS };
   private applyRunning = false;
+  private cachedVersion: string | null = null;
+  private cachedInstallMode: InstallMode | null = null;
+  private cachedLocalRuntime: RuntimeManifest | null | undefined = undefined;
 
   constructor(options: AppUpdateManagerOptions = {}) {
     this.env = options.env ?? process.env;
@@ -405,12 +420,8 @@ export class AppUpdateManager {
     this.getActiveWork =
       options.getActiveWork ??
       (() => ({
-        jobs: jobQueue.active().length,
-        downloads: downloadQueue
-          .list()
-          .filter(
-            (task) => task.status === "downloading" || task.status === "queued"
-          ).length,
+        jobs: jobQueue.activeCount(),
+        downloads: downloadQueue.activeOrQueuedCount(),
       }));
     this.onRestartRequested = options.onRestartRequested ?? null;
     this.allowAnyDownloadHost = options.allowAnyDownloadHost ?? false;
@@ -423,25 +434,36 @@ export class AppUpdateManager {
 
   getCurrentVersion(): string {
     if (this.currentVersionOverride) return this.currentVersionOverride;
-    return readPackageVersion(this.appRoot, this.env.HTOSHO_ACTIVE_BUNDLE_DIR);
+    this.cachedVersion ??= readPackageVersion(
+      this.appRoot,
+      this.env.HTOSHO_ACTIVE_BUNDLE_DIR
+    );
+    return this.cachedVersion;
   }
 
   private detectInstallMode(): InstallMode {
-    if (detectDocker(this.env)) return "docker";
-    if (this.isDevelopment) return "development";
-    if (fs.existsSync(path.join(this.appRoot, ".git"))) return "git";
-    return "standalone";
+    if (this.cachedInstallMode) return this.cachedInstallMode;
+    let mode: InstallMode = "standalone";
+    if (detectDocker(this.env)) mode = "docker";
+    else if (this.isDevelopment) mode = "development";
+    else if (fs.existsSync(path.join(this.appRoot, ".git"))) mode = "git";
+    this.cachedInstallMode = mode;
+    return mode;
   }
 
   private readLocalRuntimeManifest(): RuntimeManifest | null {
-    return parseRuntimeManifest(
+    if (this.cachedLocalRuntime !== undefined) return this.cachedLocalRuntime;
+    this.cachedLocalRuntime = parseRuntimeManifest(
       readJsonSafe(path.join(this.appRoot, "runtime-manifest.json"))
     );
+    return this.cachedLocalRuntime;
   }
 
-  private readRollbackVersion(): string | null {
+  private async readRollbackVersion(): Promise<string | null> {
     const version = readField(
-      readJsonSafe(path.join(resolveUpdatesDir(this.dataDir), "rollback.json")),
+      await readJsonSafeAsync(
+        path.join(resolveUpdatesDir(this.dataDir), "rollback.json")
+      ),
       "version"
     );
     return typeof version === "string" && version ? version : null;
@@ -468,22 +490,20 @@ export class AppUpdateManager {
     };
   }
 
-  private async fetchWithTimeout(
+  private fetchWithTimeout(
     url: string,
     init: RequestInit,
     timeoutMs: number
   ): Promise<Response> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      return await this.fetchFn(url, {
-        ...init,
-        signal: controller.signal,
-        redirect: "follow",
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    init.signal?.throwIfAborted();
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    return this.fetchFn(url, {
+      ...init,
+      signal: init.signal
+        ? AbortSignal.any([timeoutSignal, init.signal])
+        : timeoutSignal,
+      redirect: "follow",
+    });
   }
 
   private async runReleaseCheck(): Promise<CachedReleaseCheck> {
@@ -638,7 +658,8 @@ export class AppUpdateManager {
       };
     } catch (error) {
       const msg =
-        error instanceof Error && error.name === "AbortError"
+        error instanceof Error &&
+        (error.name === "AbortError" || error.name === "TimeoutError")
           ? "Timed out contacting GitHub Releases."
           : error instanceof Error
             ? error.message
@@ -716,7 +737,7 @@ export class AppUpdateManager {
       latestRelease && isNewerVersion(latestRelease.version, currentVersion)
     );
     const activeWork = this.getActiveWork();
-    const rolledBackVersion = this.readRollbackVersion();
+    const rolledBackVersion = await this.readRollbackVersion();
 
     let docker: DockerUpdateGuidance | null = null;
     let canUpdateInApp = false;
@@ -725,9 +746,9 @@ export class AppUpdateManager {
     if (installMode === "docker") {
       const localRuntime = this.readLocalRuntimeManifest();
       const bootstrapped = this.env.HTOSHO_BOOTSTRAPPED === "1";
-      const dataDirWritable = isDirectoryWritable(
-        resolveUpdatesDir(this.dataDir)
-      );
+      const dataDirWritable = updateAvailable
+        ? await isDirectoryWritable(resolveUpdatesDir(this.dataDir))
+        : true;
       const reasons = updateAvailable
         ? evaluateDockerCompatibility({
             nodeVersion: this.nodeVersion,

@@ -113,7 +113,8 @@ function ProviderResults({
   const [worksPage, setWorksPage] = React.useState(1);
   const search = useQuery({
     queryKey: ["provider-artists", provider, query, artistPage],
-    queryFn: () => api.providerArtists(provider, query, artistPage),
+    queryFn: ({ signal }) =>
+      api.providerArtists(provider, query, artistPage, { signal }),
     enabled: active && !!query,
     staleTime: 5 * 60_000,
   });
@@ -121,7 +122,8 @@ function ProviderResults({
     queryKey: ["artist-works", provider, artist?.artistId, worksPage],
     queryFn:
       artist != null
-        ? () => api.artistWorks(provider, artist.artistId, worksPage)
+        ? ({ signal }) =>
+            api.artistWorks(provider, artist.artistId, worksPage, { signal })
         : skipToken,
     enabled: active && !!artist,
     staleTime: 5 * 60_000,

@@ -72,7 +72,7 @@ import {
   ErrorState,
   Pager,
 } from "../components/ui";
-import { queryKeys } from "../lib/queryKeys";
+import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 const MergeIntoSeriesDialog = React.lazy(() =>
   import("../components/MergeIntoSeriesDialog").then((m) => ({
     default: m.MergeIntoSeriesDialog,
@@ -412,7 +412,7 @@ export function Downloader() {
   const { data: providerList } = useQuery({
     queryKey: ["doujin-providers"],
     queryFn: api.doujinProviders,
-    staleTime: Infinity,
+    staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const sources = React.useMemo(
     () =>
@@ -684,6 +684,7 @@ export function Downloader() {
   const { data: completed } = useQuery({
     queryKey: queryKeys.downloadsCompleted(),
     queryFn: api.downloadsCompleted,
+    staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const downloadedAt = React.useMemo(
     () =>
@@ -777,8 +778,11 @@ export function Downloader() {
   // The Following tab label carries the unreviewed count while another tab is open.
   const { data: inboxCount } = useQuery({
     queryKey: queryKeys.watchedGalleryFeed("inbox-count"),
-    queryFn: () =>
-      api.watchedGalleryFeed({ view: "inbox", offset: 0, limit: 1 }),
+    queryFn: ({ signal }) =>
+      api.watchedGalleryFeed(
+        { view: "inbox", offset: 0, limit: 1 },
+        { signal }
+      ),
     select: (feed) => feed.inboxCount,
     enabled: tab !== "watched",
     staleTime: 60_000,

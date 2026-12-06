@@ -61,12 +61,6 @@ export default defineConfig({
               test: /node_modules[\\/]@radix-ui[\\/]react-(slot|compose-refs)[\\/]/,
               priority: 2,
             },
-            // One shared chunk for the used icons instead of a sub-1.5 kB chunk per icon.
-            {
-              name: "icons",
-              test: /node_modules[\\/]lucide-react[\\/]/,
-              priority: 2,
-            },
             {
               name: "radix-ui",
               test: /node_modules[\\/]@radix-ui[\\/]/,

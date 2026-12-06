@@ -3,8 +3,16 @@ import { afterEach, test } from "node:test";
 import { api, ApiError, duplicateCheckOf } from "../src/lib/api.js";
 
 const originalFetch = globalThis.fetch;
+const originalWindow = globalThis.window;
+
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  if (originalWindow === undefined) {
+    Reflect.deleteProperty(globalThis, "window");
+  } else {
+    globalThis.window = originalWindow;
+  }
+  Reflect.deleteProperty(globalThis, "htoshoAuthPromise");
 });
 
 test("a reply that matches its contract reaches the caller", async () => {
@@ -65,4 +73,131 @@ test("a duplicate refusal hands back its report, and an unreadable one none", as
 
   globalThis.fetch = refusal({ ...report, error: "already-queued" });
   assert.equal(duplicateCheckOf(await startError()), null);
+});
+
+test("bodyless GET requests omit Content-Type while JSON mutations include it", async () => {
+  const seenHeaders: Headers[] = [];
+  globalThis.fetch = async (_input, init) => {
+    seenHeaders.push(new Headers(init?.headers));
+    return Response.json([]);
+  };
+
+  await api.jobs();
+  assert.equal(seenHeaders[0]?.get("content-type"), null);
+
+  globalThis.fetch = async (_input, init) => {
+    seenHeaders.push(new Headers(init?.headers));
+    return Response.json({ id: 1, status: "queued" });
+  };
+  await api.startDownload({ source: "hitomi", galleryId: "1" });
+  assert.equal(seenHeaders[1]?.get("content-type"), "application/json");
+});
+
+test("GET requests forward AbortSignal directly or via { signal } and compose default timeout", async () => {
+  const signals: (AbortSignal | null | undefined)[] = [];
+  globalThis.fetch = async (_input, init) => {
+    signals.push(init?.signal);
+    return Response.json([]);
+  };
+
+  // Default timeout signal attached even when caller omits options.
+  await api.jobs();
+  assert.ok(signals[0] instanceof AbortSignal);
+  assert.equal(signals[0]?.aborted, false);
+
+  // Direct AbortSignal and TanStack { signal } both cancel the forwarded signal.
+  const directAc = new AbortController();
+  await api.jobs(directAc.signal);
+  assert.ok(signals[1] instanceof AbortSignal);
+  directAc.abort(new Error("cancelled direct"));
+  assert.equal(signals[1]?.aborted, true);
+
+  const optsAc = new AbortController();
+  await api.librarySeries(7, { signal: optsAc.signal });
+  assert.ok(signals[2] instanceof AbortSignal);
+  optsAc.abort(new Error("cancelled opts"));
+  assert.equal(signals[2]?.aborted, true);
+});
+
+test("suppressUnauthorized suppresses htosho:unauthorized on 401 while still rejecting", async () => {
+  let unauthorizedEvents = 0;
+  (globalThis as unknown as { window: unknown }).window = {
+    dispatchEvent: (event: Event) => {
+      if (event.type === "htosho:unauthorized") unauthorizedEvents++;
+      return true;
+    },
+  };
+  globalThis.fetch = async () =>
+    Response.json({ error: "Authentication required" }, { status: 401 });
+
+  await assert.rejects(
+    () => api.jobs({ suppressUnauthorized: true }),
+    (error: unknown) => error instanceof ApiError && error.status === 401
+  );
+  assert.equal(unauthorizedEvents, 0);
+
+  await assert.rejects(
+    () => api.jobs(),
+    (error: unknown) => error instanceof ApiError && error.status === 401
+  );
+  assert.equal(unauthorizedEvents, 1);
+});
+
+test("api.authStatus consumes window.htoshoAuthPromise once and falls back to fetch after or on error", async () => {
+  let fetchCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls++;
+    return Response.json({
+      setupRequired: false,
+      authenticated: false,
+      username: null,
+    });
+  };
+
+  (globalThis as Record<string, unknown>).htoshoAuthPromise = Promise.resolve(
+    Response.json({
+      setupRequired: false,
+      authenticated: true,
+      username: "admin",
+    })
+  );
+
+  const first = await api.authStatus();
+  assert.deepEqual(first, {
+    setupRequired: false,
+    authenticated: true,
+    username: "admin",
+  });
+  assert.equal(fetchCalls, 0);
+  assert.equal(
+    (globalThis as Record<string, unknown>).htoshoAuthPromise,
+    undefined
+  );
+
+  // Subsequent call uses normal fetch.
+  const second = await api.authStatus();
+  assert.equal(second.authenticated, false);
+  assert.equal(fetchCalls, 1);
+
+  // Contract violation in bootstrap promise is still caught by checkedReply.
+  (globalThis as Record<string, unknown>).htoshoAuthPromise = Promise.resolve(
+    Response.json({
+      setupRequired: false,
+      authenticated: "bad",
+      username: null,
+    })
+  );
+  await assert.rejects(
+    () => api.authStatus(),
+    (error: unknown) =>
+      error instanceof ApiError && error.details.field === "authenticated"
+  );
+
+  // Rejected bootstrap promise falls back cleanly to fetch.
+  (globalThis as Record<string, unknown>).htoshoAuthPromise = Promise.reject(
+    new Error("network fail")
+  );
+  const third = await api.authStatus();
+  assert.equal(third.authenticated, false);
+  assert.equal(fetchCalls, 2);
 });

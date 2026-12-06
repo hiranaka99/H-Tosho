@@ -160,7 +160,8 @@ export function VolumeCoverChanges({
 }) {
   const current = useQuery({
     queryKey: ["volume-covers", seriesId, providerId, providerSeriesId],
-    queryFn: () => api.volumeCovers(seriesId, providerId, providerSeriesId),
+    queryFn: ({ signal }) =>
+      api.volumeCovers(seriesId, providerId, providerSeriesId, { signal }),
     staleTime: 0,
   });
   const entries = React.useMemo(

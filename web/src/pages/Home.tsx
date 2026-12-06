@@ -1,6 +1,7 @@
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router";
+import { prefetchRoute } from "../lib/routeChunks";
 import {
   AlertTriangle,
   ArrowRight,
@@ -64,7 +65,7 @@ import {
   libraryMatchFor,
   type GalleryOwnership,
 } from "./downloader/ownership";
-import { queryKeys } from "../lib/queryKeys";
+import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
 const IdentifyModal = React.lazy(() =>
@@ -185,6 +186,31 @@ function SectionHeading({
   );
 }
 
+function PrefetchLink({
+  to,
+  onPointerEnter,
+  onFocus,
+  ...props
+}: React.ComponentProps<typeof Link>) {
+  const qc = useQueryClient();
+  const warm = () =>
+    prefetchRoute(typeof to === "string" ? to : (to.pathname ?? "/"), qc);
+  return (
+    <Link
+      to={to}
+      onPointerEnter={(event) => {
+        warm();
+        onPointerEnter?.(event);
+      }}
+      onFocus={(event) => {
+        warm();
+        onFocus?.(event);
+      }}
+      {...props}
+    />
+  );
+}
+
 function SectionLink({
   to,
   children,
@@ -193,13 +219,13 @@ function SectionLink({
   children: React.ReactNode;
 }) {
   return (
-    <Link
+    <PrefetchLink
       to={to}
       className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-sm font-medium text-primary underline-offset-4 hover:underline max-lg:min-h-11 pointer-coarse:min-h-11"
     >
       {children}
       <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
-    </Link>
+    </PrefetchLink>
   );
 }
 
@@ -336,7 +362,7 @@ function CandidateReview({
 }) {
   const current = useQuery({
     queryKey: queryKeys.series(item.seriesId),
-    queryFn: () => api.series(item.seriesId),
+    queryFn: ({ signal }) => api.series(item.seriesId, { signal }),
   });
   return (
     <IdentifyModal
@@ -365,7 +391,7 @@ function UpdateReview({
 }) {
   const current = useQuery({
     queryKey: queryKeys.series(item.seriesId),
-    queryFn: () => api.series(item.seriesId),
+    queryFn: ({ signal }) => api.series(item.seriesId, { signal }),
   });
   const candidate = React.useMemo(
     () => ({
@@ -617,8 +643,11 @@ export function Home() {
   const kavitaMissing = matches.data?.configured === false;
   const feed = useQuery({
     queryKey: queryKeys.watchedGalleryFeed("home"),
-    queryFn: () =>
-      api.watchedGalleryFeed({ view: "inbox", offset: 0, limit: 4 }),
+    queryFn: ({ signal }) =>
+      api.watchedGalleryFeed(
+        { view: "inbox", offset: 0, limit: 4 },
+        { signal }
+      ),
     refetchInterval: 60_000,
   });
   const activity = useQuery({
@@ -637,6 +666,7 @@ export function Home() {
   const completed = useQuery({
     queryKey: queryKeys.downloadsCompleted(),
     queryFn: api.downloadsCompleted,
+    staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const recommendationItems = React.useMemo(
     () => visibleRecs.slice(0, 6),
@@ -974,6 +1004,7 @@ export function Home() {
     queryKey: queryKeys.lowConfidence(),
     queryFn: api.lowConfidenceCount,
     enabled: !!matches.data?.configured,
+    staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
   const uncertainCount = matches.data?.configured
     ? (uncertain.data?.count ?? 0)
@@ -985,6 +1016,7 @@ export function Home() {
   const betterEditions = useQuery({
     queryKey: queryKeys.betterEditions("count"),
     queryFn: api.betterEditionWaitingCount,
+    staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const waitingBetterEditions = betterEditions.data?.count ?? 0;
   const updateItems = React.useMemo(
@@ -1158,12 +1190,12 @@ export function Home() {
             Cancel scan
           </Button>
         )}
-        <Link
+        <PrefetchLink
           to="/jobs"
           className="font-medium text-primary underline-offset-4 hover:underline max-lg:inline-flex max-lg:min-h-11 max-lg:items-center pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
         >
           View task
-        </Link>
+        </PrefetchLink>
       </div>
     </div>
   ) : scanFailed ? (
@@ -1178,9 +1210,9 @@ export function Home() {
       >
         Retry
       </button>
-      <Link to="/jobs" className="underline underline-offset-4">
+      <PrefetchLink to="/jobs" className="underline underline-offset-4">
         View task
-      </Link>
+      </PrefetchLink>
     </p>
   ) : scanStale ? (
     <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-warning">
@@ -1188,9 +1220,9 @@ export function Home() {
       <span>
         Last checked {timeAgo(scan?.finishedAt)}. Daily scans look overdue.
       </span>
-      <Link to="/jobs" className="underline underline-offset-4">
+      <PrefetchLink to="/jobs" className="underline underline-offset-4">
         Check Tasks
-      </Link>
+      </PrefetchLink>
     </p>
   ) : scan?.status === "cancelled" ? (
     <p className="mt-3 text-xs text-muted">
@@ -1299,12 +1331,12 @@ export function Home() {
             description={
               <>
                 Try Refresh picks, or{" "}
-                <Link
+                <PrefetchLink
                   to="/downloader"
                   className="font-medium text-primary underline underline-offset-4"
                 >
                   browse Discover
-                </Link>{" "}
+                </PrefetchLink>{" "}
                 to find galleries and build your preferences.
               </>
             }
@@ -1421,9 +1453,9 @@ export function Home() {
           >
             Retry
           </button>
-          <Link to="/jobs" className="underline underline-offset-4">
+          <PrefetchLink to="/jobs" className="underline underline-offset-4">
             View task
-          </Link>
+          </PrefetchLink>
         </p>
       ) : refresh?.finishedAt ? (
         <p className="mt-3 text-xs text-muted">
@@ -1664,10 +1696,10 @@ export function Home() {
             Kavita’s User Settings.
           </p>
           <Button asChild className="mt-5">
-            <Link to="/settings?tab=kavita#kavita-connection">
+            <PrefetchLink to="/settings?tab=kavita#kavita-connection">
               Connect Kavita
               <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
-            </Link>
+            </PrefetchLink>
           </Button>
         </section>
       ) : (
@@ -1709,9 +1741,9 @@ export function Home() {
             <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-warning">
               <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
               Some providers could not be checked.
-              <Link to="/jobs" className="underline underline-offset-4">
+              <PrefetchLink to="/jobs" className="underline underline-offset-4">
                 View scan details
-              </Link>
+              </PrefetchLink>
             </p>
           )}
           {recentlyRejected.length > 0 && (
@@ -1883,12 +1915,12 @@ export function Home() {
                 {uncertainCount === 1 ? "series has" : "series have"} low
                 confidence.
               </span>
-              <Link
+              <PrefetchLink
                 to="/libraries/review"
                 className="font-medium text-primary underline-offset-4 hover:underline max-lg:inline-flex max-lg:min-h-11 max-lg:items-center pointer-coarse:min-h-11"
               >
                 Open the review queue
-              </Link>
+              </PrefetchLink>
             </p>
           )}
         </section>
@@ -2027,7 +2059,7 @@ export function Home() {
                     key={item.key}
                     className={item.mobileOnly ? "lg:hidden" : undefined}
                   >
-                    <Link to={item.to} className={className}>
+                    <PrefetchLink to={item.to} className={className}>
                       <Icon
                         aria-hidden="true"
                         className={cn(
@@ -2045,7 +2077,7 @@ export function Home() {
                         aria-hidden="true"
                         className="h-3.5 w-3.5 text-muted"
                       />
-                    </Link>
+                    </PrefetchLink>
                   </li>
                 );
               })}
@@ -2124,12 +2156,12 @@ export function Home() {
                     </span>
                     <div className="min-w-0 flex-1">
                       <h3>
-                        <Link
+                        <PrefetchLink
                           to={item.href}
                           className="ui-title-trigger break-words text-sm font-medium underline-offset-4 hover:text-primary hover:underline"
                         >
                           {item.title}
-                        </Link>
+                        </PrefetchLink>
                       </h3>
                       <div className="mt-1 flex flex-wrap gap-x-2 text-xs text-muted">
                         <span
@@ -2176,12 +2208,12 @@ export function Home() {
                           Retry sync
                         </Button>
                       )}
-                      <Link
+                      <PrefetchLink
                         to={item.href}
                         className="inline-flex min-h-9 items-center text-xs font-medium text-primary underline-offset-4 hover:underline max-lg:min-h-11 pointer-coarse:min-h-11"
                       >
                         Open series
-                      </Link>
+                      </PrefetchLink>
                     </div>
                   )}
                 </li>

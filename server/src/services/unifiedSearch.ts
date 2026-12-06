@@ -492,7 +492,10 @@ function laneErrorInfo(error: unknown): {
         };
     }
   }
-  if (error instanceof DOMException && error.name === "AbortError") {
+  if (
+    error instanceof DOMException &&
+    (error.name === "AbortError" || error.name === "TimeoutError")
+  ) {
     return {
       phase: "unavailable",
       message: "The search timed out.",

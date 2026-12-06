@@ -64,7 +64,7 @@ import { DownloadFailure } from "./DownloadSetup";
 import { DownloadPhaseBadge, SourceBadge } from "./GalleryCard";
 import { SOURCE_LABELS } from "./state";
 import { useDownloaderTransitions } from "./motion";
-import { queryKeys } from "../../lib/queryKeys";
+import { QUERY_STALE_TIME, queryKeys } from "../../lib/queryKeys";
 
 const ComicInfoModal = React.lazy(() =>
   import("../../components/ComicInfoModal").then((module) => ({
@@ -758,7 +758,7 @@ export function ManagerTab() {
   const completedIndex = useQuery({
     queryKey: queryKeys.downloadsCompleted(),
     queryFn: api.downloadsCompleted,
-    staleTime: 30_000,
+    staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const completedTotal = Math.max(
     completedIndex.data?.length ?? 0,
@@ -766,7 +766,8 @@ export function ManagerTab() {
   );
   const older = useInfiniteQuery({
     queryKey: queryKeys.downloadsHistory(),
-    queryFn: ({ pageParam }) => api.downloadHistory(pageParam, HISTORY_PAGE),
+    queryFn: ({ pageParam, signal }) =>
+      api.downloadHistory(pageParam, HISTORY_PAGE, { signal }),
     initialPageParam: liveCompleted.length,
     getNextPageParam: (last, _pages, lastParam) =>
       lastParam + last.items.length < last.total && last.items.length > 0
@@ -796,7 +797,7 @@ export function ManagerTab() {
   );
   const libraryQuery = useQuery({
     queryKey: queryKeys.downloadsLibrary(libraryIds.join(",")),
-    queryFn: () => api.downloadLibrary(libraryIds),
+    queryFn: ({ signal }) => api.downloadLibrary(libraryIds, { signal }),
     enabled: libraryIds.length > 0,
     placeholderData: keepPreviousData,
     refetchInterval: (query) =>

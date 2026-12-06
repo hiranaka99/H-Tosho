@@ -78,8 +78,8 @@ export interface DownloadsApi extends DownloadActionsApi, DownloadTasksApi {}
 /** Shared by every observer of ['downloads']: a refetch runs the most recently
  * attached observer's queryFn, so per-card observers must carry one too. */
 function downloadsQueryFn(qc: QueryClient) {
-  return async () => {
-    const fresh = await api.downloads();
+  return async ({ signal }: { signal: AbortSignal }) => {
+    const fresh = await api.downloads({ signal });
     return mergeDownloadSnapshot(
       qc.getQueryData<DownloadTask[]>(["downloads"]),
       fresh

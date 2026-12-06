@@ -108,8 +108,14 @@ export function rowOf<const S extends FieldShape>(
 }
 
 /** An array whose items are all strings. */
-export const isStringArray = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((item) => typeof item === "string");
+export const isStringArray = (value: unknown): value is string[] => {
+  if (!Array.isArray(value)) return false;
+  const items: unknown[] = value;
+  for (let i = 0; i < items.length; i++) {
+    if (typeof items[i] !== "string") return false;
+  }
+  return true;
+};
 
 /** Narrow a stored value to its literal list, throwing when it is outside it. */
 export function oneOf<const T extends readonly unknown[]>(
@@ -149,9 +155,14 @@ export function textList(value: unknown): string[] {
 /** An object whose values are all strings, such as a field-to-text map. */
 export const isStringRecord = (
   value: unknown
-): value is Record<string, string> =>
-  isRecord(value) &&
-  Object.values(value).every((item) => typeof item === "string");
+): value is Record<string, string> => {
+  if (!isRecord(value)) return false;
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    if (typeof value[key] !== "string") return false;
+  }
+  return true;
+};
 
 /** A string or null, such as an optional text column. */
 export const isNullableString = (value: unknown): value is string | null =>
@@ -205,10 +216,13 @@ export function arrayOf<T>(guard: Guard<T>): Guard<T[]> {
   return (value, trail): value is T[] => {
     if (!Array.isArray(value)) return false;
     const items: unknown[] = value;
-    const bad = items.findIndex((item) => !guard(item, trail));
-    if (bad === -1) return true;
-    trail?.unshift(`[${bad}]`);
-    return false;
+    for (let i = 0; i < items.length; i++) {
+      if (!guard(items[i], trail)) {
+        trail?.unshift(`[${i}]`);
+        return false;
+      }
+    }
+    return true;
   };
 }
 
@@ -235,13 +249,18 @@ export type ShapeOf<S extends GuardShape> = {
 export function objectOf<const S extends GuardShape>(
   shape: S
 ): Guard<ShapeOf<S>> {
-  const entries = Object.entries(shape);
+  const keys = Object.keys(shape);
+  const guards = keys.map((key) => shape[key]);
   return (value, trail): value is ShapeOf<S> => {
     if (!isRecord(value)) return false;
-    const bad = entries.find(([key, guard]) => !guard(value[key], trail));
-    if (!bad) return true;
-    trail?.unshift(bad[0]);
-    return false;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (!guards[i](value[key], trail)) {
+        trail?.unshift(key);
+        return false;
+      }
+    }
+    return true;
   };
 }
 
@@ -249,10 +268,14 @@ export function objectOf<const S extends GuardShape>(
 export function recordOf<T>(guard: Guard<T>): Guard<Record<string, T>> {
   return (value, trail): value is Record<string, T> => {
     if (!isRecord(value)) return false;
-    const bad = Object.entries(value).find(([, item]) => !guard(item, trail));
-    if (!bad) return true;
-    trail?.unshift(bad[0]);
-    return false;
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) continue;
+      if (!guard(value[key], trail)) {
+        trail?.unshift(key);
+        return false;
+      }
+    }
+    return true;
   };
 }
 

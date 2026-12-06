@@ -181,7 +181,8 @@ export function MergeIntoSeriesDialog({
           ? galleryTasks[index]?.outputPath
           : null,
       ],
-      queryFn: () => api.galleryFiles(item.source, item.galleryId, item.title),
+      queryFn: ({ signal }) =>
+        api.galleryFiles(item.source, item.galleryId, item.title, { signal }),
       enabled: !unsettled(galleryTasks[index]),
       retry: false,
       staleTime: Infinity,
@@ -235,17 +236,17 @@ export function MergeIntoSeriesDialog({
     retry: false,
     // Same keys and fetchers as the Libraries page, so recently loaded shelves
     // come from the cache instead of a full Kavita fan-out on every open.
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const libraries = await qc.fetchQuery({
         queryKey: queryKeys.libraries(),
-        queryFn: api.libraries,
+        queryFn: () => api.libraries({ signal }),
       });
       const results = await Promise.all(
         libraries.map(async (library) => {
           try {
             const rows = await qc.fetchQuery({
               queryKey: queryKeys.librarySeries(library.id),
-              queryFn: () => api.librarySeries(library.id),
+              queryFn: () => api.librarySeries(library.id, { signal }),
             });
             return {
               options: rows.map(
@@ -286,7 +287,10 @@ export function MergeIntoSeriesDialog({
     rename && !!seriesName.trim() && seriesName.trim() !== target?.name;
   const targetFiles = useQuery({
     queryKey: ["cbz-series-files", targetId],
-    queryFn: targetId != null ? () => api.cbzSeriesFiles(targetId) : skipToken,
+    queryFn:
+      targetId != null
+        ? ({ signal }) => api.cbzSeriesFiles(targetId, { signal })
+        : skipToken,
     enabled: targetId !== null,
     retry: false,
   });

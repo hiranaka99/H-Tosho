@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import {
   compareSemver,
   evaluateDockerCompatibility,
@@ -19,11 +19,19 @@ import {
   type ActiveBundlePointer,
 } from "../src/bootstrap.js";
 import { buildZip } from "../src/downloader/zip.js";
-import {
-  AppUpdateManager,
-  extractUpdateBundleZip,
-} from "../src/services/appUpdate.js";
-import { createAppUpdateRoutes } from "../src/routes/api/appUpdate.js";
+
+const dbRoot = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-app-update-db-"));
+process.env.HTOSHO_DATA_DIR = dbRoot;
+const { initDb, getDb, schema, closeDb } = await import("../src/db/index.js");
+const { AppUpdateManager, extractUpdateBundleZip } =
+  await import("../src/services/appUpdate.js");
+const { createAppUpdateRoutes } =
+  await import("../src/routes/api/appUpdate.js");
+
+after(() => {
+  closeDb();
+  fs.rmSync(dbRoot, { recursive: true, force: true });
+});
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
@@ -687,4 +695,187 @@ test("rollback notice is surfaced in status and cleared via dismiss endpoint", a
     await routes.request("/app-update/status")
   ).json()) as { rolledBackVersion: string | null };
   assert.equal(second.rolledBackVersion, null);
+});
+
+test("Docker status skips writability probe when no update is available and flags read-only updates dir when an update exists", async () => {
+  const root = makeTempDir("htosho-probe-");
+  try {
+    const appRoot = path.join(root, "app");
+    const dataDir = path.join(root, "data");
+    fs.mkdirSync(appRoot, { recursive: true });
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(appRoot, "runtime-manifest.json"),
+      JSON.stringify(makeRuntimeManifest())
+    );
+
+    let tag = "v4.2.0";
+    const probeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/releases/latest")) {
+        return new Response(
+          JSON.stringify({
+            tag_name: tag,
+            name: tag,
+            assets: [
+              {
+                name: UPDATE_MANIFEST_ASSET_NAME,
+                browser_download_url: `https://github.com/hiranaka99/H-Tosho/releases/download/${tag}/h-tosho-update-manifest.json`,
+                size: 300,
+              },
+              {
+                name: UPDATE_BUNDLE_ASSET_NAME,
+                browser_download_url: `https://github.com/hiranaka99/H-Tosho/releases/download/${tag}/h-tosho-update-bundle.zip`,
+                size: 1024,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify(makeReleaseManifest({ version: tag.slice(1), tag })),
+        { status: 200 }
+      );
+    };
+
+    const manager = new AppUpdateManager({
+      appRoot,
+      dataDir,
+      currentVersion: "4.2.0",
+      nodeVersion: "22.22.0",
+      env: { HTOSHO_IN_DOCKER: "1", HTOSHO_BOOTSTRAPPED: "1" },
+      fetchFn: probeFetch,
+      getActiveWork: () => ({ jobs: 0, downloads: 0 }),
+    });
+
+    const upToDate = await manager.getStatus({ force: true });
+    assert.equal(upToDate.updateAvailable, false);
+    assert.equal(upToDate.docker?.requiresImageReplacement, false);
+    assert.equal(
+      fs.existsSync(path.join(dataDir, "updates")),
+      false,
+      "updates directory / probe file must not be created when no update is available"
+    );
+
+    // When an update is available and updatesDir cannot be created/written, report data-dir-readonly.
+    fs.writeFileSync(path.join(dataDir, "updates"), "blocked-by-file");
+    tag = "v4.3.0";
+    const readonlyStatus = await manager.getStatus({ force: true });
+    assert.equal(readonlyStatus.updateAvailable, true);
+    assert.equal(readonlyStatus.canUpdateInApp, false);
+    assert.ok(
+      readonlyStatus.docker?.reasons.some(
+        (reason) => reason.code === "data-dir-readonly"
+      )
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("app-update activeWork counts active tasks and downloads via SQL even past 100 completed rows", async () => {
+  initDb();
+  const db = getDb();
+  db.delete(schema.downloadQueue).run();
+  db.delete(schema.jobs).run();
+
+  // Insert active/other rows FIRST so they receive lower IDs and fall outside downloadQueue.list(100) DESC.
+  db.insert(schema.downloadQueue)
+    .values([
+      {
+        source: "hitomi",
+        galleryId: "q-1",
+        status: "queued",
+        outputFormat: "cbz",
+      },
+      {
+        source: "hitomi",
+        galleryId: "q-2",
+        status: "queued",
+        outputFormat: "cbz",
+      },
+      {
+        source: "hitomi",
+        galleryId: "dl-1",
+        status: "downloading",
+        outputFormat: "cbz",
+      },
+      {
+        source: "hitomi",
+        galleryId: "p-1",
+        status: "paused",
+        outputFormat: "cbz",
+      },
+      {
+        source: "hitomi",
+        galleryId: "f-1",
+        status: "failed",
+        outputFormat: "cbz",
+      },
+      ...Array.from({ length: 110 }, (_, idx) => ({
+        source: "hitomi",
+        galleryId: `done-${idx}`,
+        status: "completed",
+        outputFormat: "cbz",
+      })),
+    ])
+    .run();
+
+  db.insert(schema.jobs)
+    .values([
+      { type: "scan-new", payloadJson: "{}", status: "running" },
+      { type: "scan-new", payloadJson: "{}", status: "queued" },
+      ...Array.from({ length: 60 }, () => ({
+        type: "scan-new",
+        payloadJson: "{}",
+        status: "completed",
+      })),
+      { type: "scan-new", payloadJson: "{}", status: "failed" },
+    ])
+    .run();
+
+  const root = makeTempDir("htosho-active-count-");
+  try {
+    const manager = new AppUpdateManager({
+      appRoot: root,
+      dataDir: root,
+      currentVersion: "4.2.0",
+      env: { HTOSHO_UPDATE_CHECK_DISABLED: "1" },
+    });
+    const status = await manager.getStatus();
+    assert.deepEqual(status.activeWork, { jobs: 2, downloads: 3 });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    db.delete(schema.downloadQueue).run();
+    db.delete(schema.jobs).run();
+  }
+});
+
+test("extractUpdateBundleZip extracts both stored and deflated entries identically", async () => {
+  const dir = makeTempDir("htosho-async-zip-");
+  try {
+    const largeText = "H-Tosho async deflate check payload\n".repeat(400);
+    const tinyRaw = "raw";
+    const zipPath = path.join(dir, "mixed.zip");
+    fs.writeFileSync(
+      zipPath,
+      buildZip([
+        { name: "server/dist/large.txt", data: Buffer.from(largeText) },
+        { name: "web/dist/tiny.txt", data: Buffer.from(tinyRaw) },
+      ])
+    );
+    const outDir = path.join(dir, "out");
+    await extractUpdateBundleZip(zipPath, outDir);
+    assert.equal(
+      fs.readFileSync(path.join(outDir, "server", "dist", "large.txt"), "utf8"),
+      largeText
+    );
+    assert.equal(
+      fs.readFileSync(path.join(outDir, "web", "dist", "tiny.txt"), "utf8"),
+      tinyRaw
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

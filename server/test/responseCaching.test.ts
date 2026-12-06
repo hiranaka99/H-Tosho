@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
+import { Hono } from "hono";
+import { apiCompression } from "../src/lib/httpCompress.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-caching-"));
 process.env.HTOSHO_DATA_DIR = path.join(root, "data");
@@ -288,4 +290,288 @@ test("kavita cover LRU + 304 invalidates on invalidateSeriesArtists and library 
     globalThis.fetch = originalFetch;
     setKavitaConnection(previousConn);
   }
+});
+
+test("API compression skips <1KB, SSE, no-transform NDJSON, and non-compressible bodies while negotiating br/gzip >=1KB", async () => {
+  const { setKavitaConnection, getKavitaConnection } =
+    await import("../src/services/settings.js");
+  const { doujinProviders } = await import("../src/downloader/providers.js");
+  const previousConn = getKavitaConnection();
+  const originalFetch = globalThis.fetch;
+  const origHitomiSearchPage = doujinProviders.hitomi.searchPage;
+  const origNhentaiSearchPage = doujinProviders.nhentai.searchPage;
+
+  const app = createApp({ webDist: null });
+  const setupRes = await app.request("/api/auth/setup", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      username: "compress-test",
+      password: "compress-test-password",
+    }),
+  });
+  assert.equal(setupRes.status, 201);
+  const cookie = setupRes.headers.get("set-cookie")!.split(";", 1)[0];
+
+  try {
+    // 1. Small JSON response (< 1,024 bytes) remains uncompressed with exact Content-Length.
+    const small = await app.request("/api/health", {
+      headers: { cookie, "Accept-Encoding": "br, gzip" },
+    });
+    assert.equal(small.status, 200);
+    assert.equal(small.headers.get("content-encoding"), null);
+    const smallBuf = Buffer.from(await small.arrayBuffer());
+    assert.ok(smallBuf.length < 1024);
+    assert.equal(Number(small.headers.get("content-length")), smallBuf.length);
+
+    // 2. Large JSON response (>= 1,024 bytes) negotiates br, gzip, or identity with exact Content-Length.
+    setKavitaConnection({
+      baseUrl: "https://compress-test.kavita.local",
+      apiKey: "secret",
+    });
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/Series/all-v2")) {
+        return Response.json(
+          Array.from({ length: 60 }, (_, idx) => ({
+            id: 6000 + idx,
+            libraryId: 1,
+            name: `Compression Check Series ${idx} with long padding text`,
+            coverImage: "cover.png",
+          }))
+        );
+      }
+      if (url.includes("/Series/metadata")) {
+        return Response.json({
+          seriesId: 6000,
+          pencillers: [],
+          inkers: [],
+          writers: [],
+          tags: [],
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const brRes = await app.request("/api/kavita/libraries/1/series", {
+      headers: { cookie, "Accept-Encoding": "gzip, br" },
+    });
+    assert.equal(brRes.status, 200);
+    assert.equal(brRes.headers.get("content-encoding"), "br");
+    assert.match(brRes.headers.get("vary") ?? "", /Accept-Encoding/);
+    const brBuf = Buffer.from(await brRes.arrayBuffer());
+    assert.equal(Number(brRes.headers.get("content-length")), brBuf.length);
+    const brDecoded = JSON.parse(brotliDecompressSync(brBuf).toString("utf8"));
+    assert.equal(brDecoded.length, 60);
+
+    const gzRes = await app.request("/api/kavita/libraries/1/series", {
+      headers: { cookie, "Accept-Encoding": "gzip, br;q=0" },
+    });
+    assert.equal(gzRes.status, 200);
+    assert.equal(gzRes.headers.get("content-encoding"), "gzip");
+    assert.match(gzRes.headers.get("vary") ?? "", /Accept-Encoding/);
+    const gzBuf = Buffer.from(await gzRes.arrayBuffer());
+    assert.equal(Number(gzRes.headers.get("content-length")), gzBuf.length);
+    assert.equal(JSON.parse(gunzipSync(gzBuf).toString("utf8")).length, 60);
+
+    const identityRes = await app.request("/api/kavita/libraries/1/series", {
+      headers: { cookie },
+    });
+    assert.equal(identityRes.status, 200);
+    assert.equal(identityRes.headers.get("content-encoding"), null);
+    const identityBuf = Buffer.from(await identityRes.arrayBuffer());
+    assert.ok(identityBuf.length >= 1024);
+    assert.equal(
+      Number(identityRes.headers.get("content-length")),
+      identityBuf.length
+    );
+
+    // 3. SSE passes through untouched.
+    const sseAc = new AbortController();
+    const sseRes = await app.request("/api/downloads/events", {
+      headers: { cookie, "Accept-Encoding": "br, gzip" },
+      signal: sseAc.signal,
+    });
+    assert.equal(sseRes.status, 200);
+    assert.equal(sseRes.headers.get("content-encoding"), null);
+    assert.match(
+      sseRes.headers.get("content-type") ?? "",
+      /text\/event-stream/
+    );
+    sseAc.abort();
+    await sseRes.body?.cancel().catch(() => {});
+
+    // 4. Cache-Control: no-transform NDJSON stream passes through untouched.
+    doujinProviders.hitomi.searchPage = async () => ({
+      items: Array.from({ length: 15 }, (_, i) => ({
+        source: "hitomi",
+        galleryId: `ndjson-${i}`,
+        title: `NDJSON Gallery ${i} with padded title`,
+        artists: ["Artist"],
+        tags: [],
+        language: "English",
+        pageCount: 20,
+      })),
+      total: 15,
+    });
+    doujinProviders.nhentai.searchPage = async () => ({
+      items: [],
+      total: 0,
+    });
+    const ndjsonRes = await app.request("/api/doujin/search/unified", {
+      method: "POST",
+      headers: {
+        cookie,
+        "content-type": "application/json",
+        "Accept-Encoding": "br, gzip",
+      },
+      body: JSON.stringify({ query: "compress-ndjson-check", stream: true }),
+    });
+    assert.equal(ndjsonRes.status, 200);
+    assert.equal(ndjsonRes.headers.get("content-encoding"), null);
+    assert.match(ndjsonRes.headers.get("content-type") ?? "", /ndjson/);
+    const ndjsonText = await ndjsonRes.text();
+    assert.ok(ndjsonText.length >= 1024);
+    assert.ok(ndjsonText.trim().split("\n").length >= 2);
+
+    // 5. Non-compressible binary payload >= 1KB stays uncompressed.
+    const binArchive = path.join(root, "binary-cover.cbz");
+    const largeImage = Buffer.alloc(2048, 0xab);
+    fs.writeFileSync(
+      binArchive,
+      buildZip([{ name: "1.jpg", data: largeImage }])
+    );
+    const dlId = Number(
+      getDb()
+        .insert(schema.downloadQueue)
+        .values({
+          source: "hitomi",
+          galleryId: "binary-cover-test",
+          status: "completed",
+          outputFormat: "cbz",
+          outputPath: binArchive,
+        })
+        .run().lastInsertRowid
+    );
+    const coverRes = await app.request(`/api/downloads/${dlId}/cover`, {
+      headers: { cookie, "Accept-Encoding": "br, gzip" },
+    });
+    assert.equal(coverRes.status, 200);
+    assert.equal(coverRes.headers.get("content-encoding"), null);
+    assert.equal((await coverRes.arrayBuffer()).byteLength, 2048);
+  } finally {
+    doujinProviders.hitomi.searchPage = origHitomiSearchPage;
+    doujinProviders.nhentai.searchPage = origNhentaiSearchPage;
+    globalThis.fetch = originalFetch;
+    setKavitaConnection(previousConn);
+  }
+});
+
+test("non-immutable static assets return 304 on matching If-Modified-Since and SPA shell debounces stat in production", async () => {
+  const webDist = path.join(root, "web-static");
+  fs.mkdirSync(path.join(webDist, "fonts"), { recursive: true });
+  fs.mkdirSync(path.join(webDist, "assets"), { recursive: true });
+  const indexPath = path.join(webDist, "index.html");
+  const fontPath = path.join(webDist, "fonts", "sample.woff2");
+  const iconPath = path.join(webDist, "logo.png");
+  const hashedPath = path.join(webDist, "assets", "index-abcdefgh.js");
+  fs.writeFileSync(indexPath, "<html>initial shell</html>");
+  fs.writeFileSync(fontPath, Buffer.from("woff2-bytes"));
+  fs.writeFileSync(iconPath, Buffer.from("png-bytes"));
+  fs.writeFileSync(hashedPath, "console.log('immutable');");
+  const fixedTime = new Date("2026-10-01T12:00:00.000Z");
+  for (const p of [fontPath, iconPath, hashedPath]) {
+    fs.utimesSync(p, fixedTime, fixedTime);
+  }
+
+  const app = createApp({ webDist, shellStatIntervalMs: 5_000 });
+  const fontFirst = await app.request("/fonts/sample.woff2");
+  assert.equal(fontFirst.status, 200);
+  const lastMod = fontFirst.headers.get("last-modified");
+  assert.ok(lastMod);
+  assert.equal(
+    fontFirst.headers.get("cache-control"),
+    "public, max-age=604800"
+  );
+  await fontFirst.arrayBuffer();
+
+  const font304 = await app.request("/fonts/sample.woff2", {
+    headers: { "If-Modified-Since": lastMod },
+  });
+  assert.equal(font304.status, 304);
+  assert.equal(font304.headers.get("content-length"), null);
+  assert.equal(font304.headers.get("content-encoding"), null);
+  assert.equal((await font304.arrayBuffer()).byteLength, 0);
+
+  const staleDate = new Date(fixedTime.getTime() - 10_000).toUTCString();
+  const font200 = await app.request("/fonts/sample.woff2", {
+    headers: { "If-Modified-Since": staleDate },
+  });
+  assert.equal(font200.status, 200);
+  await font200.arrayBuffer();
+
+  const iconFirst = await app.request("/logo.png");
+  assert.equal(iconFirst.status, 200);
+  const iconLastMod = iconFirst.headers.get("last-modified")!;
+  await iconFirst.arrayBuffer();
+  const icon304 = await app.request("/logo.png", {
+    headers: { "If-Modified-Since": iconLastMod },
+  });
+  assert.equal(icon304.status, 304);
+
+  const hashedRes = await app.request("/assets/index-abcdefgh.js", {
+    headers: { "If-Modified-Since": lastMod },
+  });
+  assert.equal(hashedRes.status, 200);
+  await hashedRes.arrayBuffer();
+
+  // Production SPA-shell stat debounce caches within window.
+  assert.equal(
+    await (await app.request("/")).text(),
+    "<html>initial shell</html>"
+  );
+  fs.writeFileSync(indexPath, "<html>rebuilt shell</html>");
+  const later = new Date(Date.now() + 2000);
+  fs.utimesSync(indexPath, later, later);
+  assert.equal(
+    await (await app.request("/")).text(),
+    "<html>initial shell</html>"
+  );
+  // Un-debounced app sees rebuild immediately.
+  const devApp = createApp({ webDist, shellStatIntervalMs: 0 });
+  assert.equal(
+    await (await devApp.request("/")).text(),
+    "<html>rebuilt shell</html>"
+  );
+});
+
+test("apiCompression weakens strong ETags and replaces Content-Length on compressed payloads", async () => {
+  const testApp = new Hono();
+  testApp.use("*", apiCompression());
+  testApp.get("/large-etag", () => {
+    const body = JSON.stringify({
+      items: Array.from({ length: 100 }, (_, i) => `item-value-${i}`),
+    });
+    return new Response(body, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=UTF-8",
+        "Content-Length": String(Buffer.byteLength(body)),
+        ETag: '"strong-1"',
+      },
+    });
+  });
+
+  const res = await testApp.request("/large-etag", {
+    headers: { "Accept-Encoding": "br" },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-encoding"), "br");
+  assert.equal(res.headers.get("etag"), 'W/"strong-1"');
+  const buf = Buffer.from(await res.arrayBuffer());
+  assert.equal(Number(res.headers.get("content-length")), buf.length);
+  assert.equal(
+    JSON.parse(brotliDecompressSync(buf).toString("utf8")).items.length,
+    100
+  );
 });

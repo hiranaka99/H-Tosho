@@ -56,7 +56,7 @@ import { SOURCE_LABELS } from "./state";
 import { WatchableSourceOptions } from "./WatchableSourceOptions";
 import { WATCHABLE_DOUJIN_SOURCES } from "../../../../server/src/contracts/doujinProviders/index";
 import { isDoujinSource } from "../../../../server/src/contracts/doujin";
-import { queryKeys } from "../../lib/queryKeys";
+import { QUERY_STALE_TIME, queryKeys } from "../../lib/queryKeys";
 
 export {
   FollowingCheckStatus,
@@ -269,6 +269,7 @@ export function WatchedTab({
   const settingsQuery = useQuery({
     queryKey: ["settings"],
     queryFn: api.settings,
+    staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const intervalMinutes =
     settingsQuery.data?.watchedSearchIntervalMinutes ?? 15;
