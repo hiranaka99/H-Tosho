@@ -27,6 +27,16 @@ behaviour is documented in the [README](../README.md) and the
 - Matches, approvals and library overrides are scoped to the Kavita server
   address (`services/kavitaState.ts`); newer library tables carry an explicit
   `connection_key` instead of joining the legacy table swap.
+- `db/revisions.ts` keeps in-process write revisions for the tables Home is
+  built from. `initDb()` installs temporary triggers on the open connection
+  that report every write to them, whichever module makes it, so no write site
+  bumps a counter by hand; they are never stored in the database file. A
+  revision only grows, and a rolled-back write still counts (one needless
+  re-read, never a stale reply). `routes/api/revalidation.ts` turns them into
+  weak ETags (`Cache-Control: no-cache`), tagged with a per-process id so a tag
+  from an earlier run never matches: `GET /home/matches`, `/home/updates` and
+  `/home/activity` answer `304` before reading anything else. When a tracked
+  table gains a Home reader, add its trigger there.
 
 ## Library mutations and archives
 
@@ -103,7 +113,8 @@ behaviour is documented in the [README](../README.md) and the
 - `services/matchSuggestions.ts` discovers candidates for unmatched series
   without applying metadata. The `scan-matchable` job runs daily and on demand;
   suggestions and candidate rejections persist separately from accepted
-  matches, scoped to the Kavita server address.
+  matches, scoped to the Kavita server address. Listing reads the suggestions
+  first and only the matches and rejections of those series.
 - `services/matchRefresh.ts` runs the scheduled `refresh-matched` job (every
   `matchRefreshIntervalDays`, default 7, 0 off; also on demand from Home and
   Settings). For each matched series it re-reads exactly the matched provider
@@ -113,7 +124,10 @@ behaviour is documented in the [README](../README.md) and the
   removed tags (tags merge additively) and any title the user chose from the
   applied title options. `match_updates` keeps the latest provider state and a
   fingerprint per series; changes are recomputed on read, so Apply & Sync,
-  unmatch, a rematch or new protection resolve an update immediately.
+  unmatch, a rematch or new protection resolve an update immediately. Each
+  series' diff is memoized until its match, Field Policy or stored provider
+  state is written again (`seriesRevision()`), so an unchanged update is not
+  parsed and diffed on every read.
   Dismissal hides one provider state until it changes; Discord announces each
   state once and never replays a backlog. The job writes nothing to Kavita.
 - `services/seriesArtists.ts` owns library series search metadata: the
@@ -1017,6 +1031,25 @@ behaviour is documented in the [README](../README.md) and the
   workflow. It lists matching candidates, provider updates for matched series,
   and new or better-edition Following finds; reviewing an update opens the
   normal comparison on the already-matched candidate.
+- `pages/Home.tsx` composes memoized sections from `pages/home/`
+  (`MatchesSection`, `FollowingSection`, `UpdatesSection`,
+  `RecommendationsSection`, `ActivitySection`); each keeps its own paging and
+  focus, so `J`/`K` and paging re-render one section. Home's lists poll once a
+  minute and revalidate; a scan's or update check's progress comes from the
+  Task list (`liveTask()`), and its Settle refreshes the list it wrote. Scan
+  now and Check now show the queued Task from the enqueue reply.
+- Home triage (Not a match, dismissing an update or a Following find, and their
+  Undo) goes through `pages/home/useHomeTriage.ts`: the item leaves or rejoins
+  its cached list at once (`pages/home/optimistic.ts`), a failure reverses
+  exactly the items that change moved, decisions of one kind reach the server
+  in order (a mutation `scope`), and the list is refetched once the last is
+  answered; Home's polls wait meanwhile. Closing a review dialog refetches
+  nothing: what the dialog saves without a Task (field protection, unmatch)
+  refreshes the Home lists itself.
+- `useLibraryMatchReports()` gathers galleries asked about within 50 ms into
+  one `POST /downloads/library-matches`, so sections that resolve moments
+  apart share a request. Home keeps those reports 5 minutes; a completed
+  download resets them.
 - Home's **Waiting for you** chips include the count of waiting Better Edition
   Search finds (`api.betterEditionWaitingCount`, key
   `queryKeys.betterEditions("count")`), linking to

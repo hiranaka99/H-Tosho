@@ -1,6 +1,7 @@
 import { recoverLegacyConfirmations } from "./legacyColumns.js";
 import { pruneMetadataHistory } from "./metadataRetention.js";
 import { migrateSchema, splitLegacyJobState } from "./migrations.js";
+import { trackChanges } from "./revisions.js";
 import { tableColumns } from "./tableInfo.js";
 import { rowsOf } from "../contracts/guards.js";
 import Database from "better-sqlite3";
@@ -79,6 +80,7 @@ export function initDb(): Db {
   migrateSchema(sqlite);
   pruneOldData(sqlite);
   sqlite.pragma("optimize = 0x10002");
+  trackChanges(sqlite);
   sqliteHandle = sqlite;
   db = drizzle(sqlite, { schema });
   return db;

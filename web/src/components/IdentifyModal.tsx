@@ -654,8 +654,11 @@ export function IdentifyModal({
         expectedRevision: policy.revision,
       });
     },
-    onSuccess: (policy: FieldPolicy) =>
-      qc.setQueryData(["field-policy", seriesId], policy),
+    onSuccess: (policy: FieldPolicy) => {
+      qc.setQueryData(["field-policy", seriesId], policy);
+      // Protecting a field can resolve a waiting provider update.
+      void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
+    },
     onError: (error: Error) => {
       toast({
         tone: "danger",
@@ -903,6 +906,10 @@ export function IdentifyModal({
       void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
       void qc.invalidateQueries({ queryKey: queryKeys.libraries() });
       void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
+      // An unmatched series can be suggested again, and has no provider updates.
+      void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
+      void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
+      void qc.invalidateQueries({ queryKey: queryKeys.homeActivity() });
       setConfirmUnmatch(false);
       toast({
         tone: "success",

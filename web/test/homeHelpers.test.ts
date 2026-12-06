@@ -4,7 +4,10 @@ import {
   activitySeriesId,
   formatFollowingMeta,
   friendlyActivityError,
+  liveTask,
+  queuedTask,
 } from "../src/pages/home/helpers.js";
+import type { Job } from "../src/lib/api.js";
 
 test("friendlyActivityError translates technical sync failures into plain language", () => {
   assert.equal(
@@ -108,4 +111,61 @@ test("formatFollowingMeta deduplicates artist-matching watch labels and handles 
     }),
     "20 pages · From Another Artist"
   );
+});
+
+const task = (
+  id: number,
+  status: Job["status"],
+  type = "scan-matchable",
+  progressCurrent = 0
+): Job => ({
+  id,
+  type,
+  payload: {},
+  status,
+  progressCurrent,
+  progressTotal: 10,
+  result: null,
+  errorMessage: null,
+  createdAt: "2026-11-15T09:00:00Z",
+  dismissedAt: null,
+});
+const scanTypes = ["scan-matchable", "scan-downloaded"] as const;
+
+test("liveTask follows the polled Task list for progress, and settles once either source has", () => {
+  const known = task(5, "queued");
+  assert.equal(liveTask([], scanTypes, known), known, "not polled yet");
+  assert.equal(liveTask(undefined, scanTypes, null), null);
+  const running = task(5, "running", "scan-matchable", 4);
+  assert.equal(liveTask([running], scanTypes, known), running);
+  const settled = task(5, "cancelled");
+  assert.equal(
+    liveTask([running], scanTypes, settled),
+    settled,
+    "a settled reply wins over a Task list that has not caught up"
+  );
+  assert.equal(liveTask([settled], scanTypes, running), settled);
+});
+
+test("liveTask shows a newer active Task of the same kind started elsewhere", () => {
+  const old = task(5, "completed");
+  const daily = task(9, "running", "scan-downloaded");
+  const other = task(12, "running", "sync-series");
+  assert.equal(liveTask([other, daily, old], scanTypes, old), daily);
+  assert.equal(liveTask([other], scanTypes, null), null);
+  assert.equal(
+    liveTask([task(3, "running")], scanTypes, old),
+    old,
+    "an older Task never replaces the one Home was given"
+  );
+});
+
+test("queuedTask seeds a queued Task from the enqueue reply, keeping one already known", () => {
+  const seeded = queuedTask(21, "scan-matchable", null);
+  assert.equal(seeded.id, 21);
+  assert.equal(seeded.status, "queued");
+  assert.equal(seeded.type, "scan-matchable");
+  const running = task(21, "running");
+  assert.equal(queuedTask(21, "scan-matchable", running), running);
+  assert.equal(queuedTask(22, "scan-matchable", running).status, "queued");
 });

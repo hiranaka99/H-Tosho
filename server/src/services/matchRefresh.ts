@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
+import { seriesRevision } from "../db/revisions.js";
 import { KavitaClient } from "../kavita/client.js";
 import { mapLimit } from "../lib/http.js";
 import {
@@ -29,6 +30,8 @@ import { parseStoredSeriesMetadata } from "../providers/storedMetadata.js";
  */
 
 type MatchRow = typeof schema.matchUpdates.$inferSelect;
+/** A stored refresh row without its provider metadata. */
+type StoredUpdate = Omit<MatchRow, "latestJson">;
 const fingerprint = (meta: SeriesMetadata) =>
   createHash("sha256").update(matchedMetadataProjection(meta)).digest("hex");
 
@@ -129,7 +132,7 @@ function matchedSeries(ids?: number[]): Map<number, MatchedRow> {
 
 /** Pending changes for one stored refresh row, or none once the match moved on. */
 function pendingChanges(
-  row: MatchRow,
+  row: Pick<MatchRow, "providerId" | "providerSeriesId">,
   match: MatchedRow | undefined,
   latest: SeriesMetadata | null,
   lockedFields: FieldPolicy["lockedFields"]
@@ -144,10 +147,11 @@ function pendingChanges(
 }
 
 function toUpdate(
-  row: MatchRow,
-  latest: SeriesMetadata | null,
-  changes: MatchUpdateChange[],
-  score: number | null
+  row: StoredUpdate,
+  diff: Pick<
+    MemoizedDiff,
+    "changes" | "candidateTitle" | "candidateCoverUrl" | "score"
+  >
 ): MatchUpdate {
   return {
     seriesId: row.seriesId,
@@ -157,10 +161,10 @@ function toUpdate(
     cover: row.cover,
     providerId: row.providerId,
     providerSeriesId: row.providerSeriesId,
-    candidateTitle: latest?.title ?? row.name,
-    candidateCoverUrl: latest?.coverUrl ?? null,
-    score,
-    changes,
+    candidateTitle: diff.candidateTitle ?? row.name,
+    candidateCoverUrl: diff.candidateCoverUrl,
+    score: diff.score,
+    changes: diff.changes,
     detectedAt: row.detectedAt,
     checkedAt: row.checkedAt,
   };
@@ -172,44 +176,134 @@ interface CollectedMatchUpdate {
   notifiedHash: string | null;
 }
 
+/** What a stored refresh row's diff was computed from, and the result. */
+interface MemoizedDiff {
+  key: string;
+  changes: MatchUpdateChange[];
+  candidateTitle: string | null;
+  candidateCoverUrl: string | null;
+  score: number | null;
+}
+
+/**
+ * Diffs by series, valid while the stored provider state, the match and its
+ * Field Policy are unchanged (each write to them moves `seriesRevision`). A hit skips parsing both metadata blobs
+ * and the field-by-field comparison. Holds only series with a stored row.
+ */
+let memoizedDiffs = new Map<number, MemoizedDiff>();
+
+const diffKey = (
+  connectionKey: string,
+  row: Pick<
+    MatchRow,
+    "seriesId" | "providerId" | "providerSeriesId" | "latestHash"
+  >
+) =>
+  JSON.stringify([
+    connectionKey,
+    row.providerId,
+    row.providerSeriesId,
+    row.latestHash,
+    seriesRevision(row.seriesId),
+  ]);
+
+/** Recompute the diffs `memoizedDiffs` does not hold for these rows. */
+function computeDiffs(
+  connectionKey: string,
+  rows: Pick<
+    MatchRow,
+    "seriesId" | "providerId" | "providerSeriesId" | "latestHash"
+  >[]
+): Map<number, MemoizedDiff> {
+  const out = new Map<number, MemoizedDiff>();
+  if (!rows.length) return out;
+  const table = schema.matchUpdates;
+  const seriesIds = rows.map((row) => row.seriesId);
+  // Keys are taken before reading, so a write in between only causes a later miss.
+  const keys = new Map(
+    rows.map((row) => [row.seriesId, diffKey(connectionKey, row)])
+  );
+  const latestJson = new Map<number, string>();
+  for (let i = 0; i < seriesIds.length; i += 500) {
+    for (const row of getDb()
+      .select({ seriesId: table.seriesId, latestJson: table.latestJson })
+      .from(table)
+      .where(
+        and(
+          eq(table.connectionKey, connectionKey),
+          inArray(table.seriesId, seriesIds.slice(i, i + 500))
+        )
+      )
+      .all())
+      latestJson.set(row.seriesId, row.latestJson);
+  }
+  const matches = matchedSeries(seriesIds);
+  const policies = getFieldPolicies(seriesIds);
+  for (const row of rows) {
+    const match = matches.get(row.seriesId);
+    const latest = parseMetadata(latestJson.get(row.seriesId));
+    out.set(row.seriesId, {
+      key: keys.get(row.seriesId) ?? "",
+      changes: pendingChanges(
+        row,
+        match,
+        latest,
+        policies.get(row.seriesId)?.lockedFields ?? []
+      ),
+      candidateTitle: latest?.title ?? null,
+      candidateCoverUrl: latest?.coverUrl ?? null,
+      score: match?.score ?? null,
+    });
+  }
+  return out;
+}
+
 function collectMatchUpdates(
   connectionKey = currentMatchConnection()
 ): CollectedMatchUpdate[] {
-  const db = getDb();
-  const rows = db
-    .select()
-    .from(schema.matchUpdates)
-    .where(eq(schema.matchUpdates.connectionKey, connectionKey))
+  const db = getDb(),
+    table = schema.matchUpdates;
+  // Everything but the provider metadata blob, which only a miss needs.
+  const { latestJson: _, ...summary } = getTableColumns(table);
+  const rows: StoredUpdate[] = db
+    .select(summary)
+    .from(table)
+    .where(eq(table.connectionKey, connectionKey))
     .all();
+  const misses = rows.filter(
+    (row) =>
+      memoizedDiffs.get(row.seriesId)?.key !== diffKey(connectionKey, row)
+  );
+  const computed = computeDiffs(connectionKey, misses);
+  const diffs = new Map<number, MemoizedDiff>();
+  for (const row of rows) {
+    const diff = computed.get(row.seriesId) ?? memoizedDiffs.get(row.seriesId);
+    if (diff) diffs.set(row.seriesId, diff);
+  }
+  memoizedDiffs = diffs;
   if (!rows.length) return [];
-  const seriesIds = rows.map((row) => row.seriesId);
-  const matches = matchedSeries(seriesIds);
-  const policies = getFieldPolicies(seriesIds);
   const resolved: number[] = [];
   const collected: CollectedMatchUpdate[] = [];
   for (const row of rows) {
-    const match = matches.get(row.seriesId);
-    const latest = parseMetadata(row.latestJson);
-    const lockedFields = policies.get(row.seriesId)?.lockedFields ?? [];
-    const changes = pendingChanges(row, match, latest, lockedFields);
-    if (!changes.length) {
+    const diff = diffs.get(row.seriesId);
+    if (!diff?.changes.length) {
       resolved.push(row.seriesId);
       continue;
     }
     if (row.dismissedHash === row.latestHash) continue;
     collected.push({
-      item: toUpdate(row, latest, changes, match?.score ?? null),
+      item: toUpdate(row, diff),
       latestHash: row.latestHash,
       notifiedHash: row.notifiedHash,
     });
   }
   if (resolved.length) {
     for (let i = 0; i < resolved.length; i += 500) {
-      db.delete(schema.matchUpdates)
+      db.delete(table)
         .where(
           and(
-            eq(schema.matchUpdates.connectionKey, connectionKey),
-            inArray(schema.matchUpdates.seriesId, resolved.slice(i, i + 500))
+            eq(table.connectionKey, connectionKey),
+            inArray(table.seriesId, resolved.slice(i, i + 500))
           )
         )
         .run();
