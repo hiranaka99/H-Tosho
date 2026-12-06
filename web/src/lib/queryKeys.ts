@@ -100,6 +100,12 @@ export const queryKeys = {
   betterEditionLibraries: () => ["better-edition-libraries"] as const,
   /** Kavita's libraries by name, as the Discover library pickers list them. */
   recommendationLibraries: () => ["recommendation-libraries"] as const,
+  /** Gallery search autocomplete for one term. No Task changes them. */
+  doujinSuggestions: <const Source extends string>(
+    source: Source,
+    lookup: string,
+    context: string | null
+  ) => ["doujin-suggestions", source, lookup, context] as const,
 };
 
 /** `[root]` without a scope (the prefix of every scope), else `[root, scope]`. */
