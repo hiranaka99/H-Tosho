@@ -1619,3 +1619,190 @@ test("a remembered plain title also keeps automatic syncs from adding a tag-deri
       PROVIDER_NAME
     );
 });
+
+/** Resolves once `ready` settles, failing loudly if it never does. */
+async function whenSeen(ready: Promise<void>, what: string): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      ready,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`${what} did not start in the meantime`)),
+          2_000
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Stub AniList's metadata fetch for one Apply & Sync, reporting when it starts. */
+async function stubAnilistMetadata(
+  meta: Partial<import("../src/providers/types.js").SeriesMetadata>,
+  onFetch?: () => void
+): Promise<() => void> {
+  const { getProvider } = await import("../src/providers/registry.js");
+  const provider = getProvider("anilist")!;
+  const original = provider.getSeriesMetadata;
+  provider.getSeriesMetadata = async (id) => {
+    onFetch?.();
+    return {
+      providerId: "anilist",
+      providerSeriesId: id,
+      title: PROVIDER_NAME,
+      genres: [],
+      tags: [],
+      writers: [],
+      artists: [],
+      ...meta,
+    };
+  };
+  return () => {
+    provider.getSeriesMetadata = original;
+  };
+}
+
+const applyPayload = {
+  seriesId: 42,
+  providerId: "anilist",
+  providerSeriesId: "777",
+  selectedTitle: PROVIDER_NAME,
+  cover: false,
+};
+
+test("Apply & Sync fetches Metadata Provider metadata while the Kavita series read is pending", async () => {
+  const folder = "Concurrent reads";
+  labelledSeriesFiles(folder);
+  const providerFetch = Promise.withResolvers<void>();
+  const restore = await stubAnilistMetadata({}, providerFetch.resolve);
+  const mock = kavitaApplyMock(
+    { requests: [] },
+    path.join(dataDir, folder),
+    DOWNLOADED_NAME
+  );
+  globalThis.fetch = (async (input: string | URL | Request, init) => {
+    if (String(input).endsWith("/api/Series/42"))
+      await whenSeen(providerFetch.promise, "The Metadata Provider fetch");
+    return mock(input, init);
+  }) as typeof fetch;
+  try {
+    const summary = await runJob(makeJob(920, applyPayload), () => {});
+    assert.equal(summary.failed, 0, String(summary.errors));
+    assert.equal(summary.matched, 1);
+  } finally {
+    restore();
+  }
+});
+
+test("Apply & Sync resolves Kavita people while the title is being written", async () => {
+  const folder = "Concurrent people";
+  labelledSeriesFiles(folder);
+  const restore = await stubAnilistMetadata({
+    writers: ["Concurrent Writer"],
+    artists: ["Concurrent Writer"],
+  });
+  const mock = kavitaApplyMock(
+    { requests: [] },
+    path.join(dataDir, folder),
+    DOWNLOADED_NAME
+  );
+  const personLookup = Promise.withResolvers<void>();
+  const requests: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request, init) => {
+    const url = String(input);
+    requests.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
+    if (url.includes("/api/Person?")) {
+      personLookup.resolve();
+      return Response.json(null);
+    }
+    if (url.endsWith("/api/Series/update"))
+      await whenSeen(personLookup.promise, "Kavita person resolution");
+    return mock(input, init);
+  }) as typeof fetch;
+  try {
+    const summary = await runJob(makeJob(921, applyPayload), () => {});
+    assert.equal(summary.failed, 0, String(summary.errors));
+    assert.ok(summary.pushed?.includes("name"));
+    assert.ok(summary.pushed?.includes("writers"));
+  } finally {
+    restore();
+  }
+  // People still resolve before the metadata write that references them.
+  assert.ok(
+    requests.indexOf("GET /api/Person") <
+      requests.indexOf("POST /api/Series/metadata")
+  );
+});
+
+test("Apply & Sync reads Kavita series metadata once before and once after its writes", async () => {
+  const folder = "Counted reads";
+  const files = labelledSeriesFiles(folder);
+  const restore = await stubAnilistMetadata({
+    summary: "Provider summary",
+    tags: ["Provider tag"],
+  });
+  const state = { requests: [] as RequestLog[] };
+  globalThis.fetch = kavitaApplyMock(
+    state,
+    path.join(dataDir, folder),
+    UNLABELLED_NAME,
+    ["decensored"]
+  );
+  try {
+    const summary = await runJob(
+      makeJob(922, { ...applyPayload, selectedTitle: undefined }),
+      () => {}
+    );
+    assert.equal(summary.failed, 0, String(summary.errors));
+  } finally {
+    restore();
+  }
+  const gets = (pathname: string) =>
+    state.requests.filter(
+      (request) =>
+        (request.init?.method ?? "GET") === "GET" &&
+        new URL(request.url).pathname === pathname
+    ).length;
+  // One read before the writes, one to verify the rename, one after for history.
+  assert.equal(gets("/api/Series/metadata"), 2);
+  assert.equal(gets("/api/Series/42"), 4);
+  // Same outcome: the Edition Label comes from the series' Kavita tags...
+  const labelled = `${PROVIDER_NAME} (Decensored)`;
+  for (const file of files)
+    assert.equal(
+      parseComicInfo((await readComicInfo(file))!).fields.Series,
+      labelled
+    );
+  assert.deepEqual(
+    state.requests
+      .filter((request) => request.url.endsWith("/api/Series/update"))
+      .map((request) => JSON.parse(String(request.init?.body)).name),
+    [labelled]
+  );
+  // ...the provider tags merge into them...
+  const [write] = state.requests.filter(
+    (request) =>
+      request.url.endsWith("/api/Series/metadata") &&
+      request.init?.method === "POST"
+  );
+  assert.deepEqual(
+    JSON.parse(String(write.init?.body)).seriesMetadata.tags.map(
+      (tag: { title: string }) => tag.title
+    ),
+    ["decensored", "Provider tag"]
+  );
+  // ...and history records the series as it was before the apply.
+  const operation = getDb()
+    .select()
+    .from(schema.metadataOperations)
+    .where(eq(schema.metadataOperations.jobId, 922))
+    .get()!;
+  const before = JSON.parse(operation.beforeJson);
+  assert.equal(before.fields.title.value, UNLABELLED_NAME);
+  assert.deepEqual(
+    before.fields.tags.value.map((tag: { title: string }) => tag.title),
+    ["decensored"]
+  );
+});

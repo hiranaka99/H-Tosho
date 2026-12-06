@@ -4,7 +4,11 @@
  * here: `coverRepair.ts` reaches the merge module, and through it the
  * downloader and the jobs that call back into repair.
  */
-import type { KavitaClient } from "../kavita/client.js";
+import {
+  COVER_REFRESH_TASK_METHODS,
+  type KavitaClient,
+} from "../kavita/client.js";
+import { DEFAULT_SCAN_SETTLE_MS, waitForScan } from "../kavita/scans.js";
 import type {
   AutomaticCoverRepair,
   CoverRepairOutcome,
@@ -13,6 +17,7 @@ import { errMsg } from "../lib/errors.js";
 import { sleep } from "../lib/http.js";
 import { readCoverImage } from "../lib/cbz.js";
 import {
+  captureMetadataHistoryBefore,
   UnchangedOperationError,
   withMetadataHistory,
 } from "./metadataHistory.js";
@@ -22,9 +27,16 @@ import { resolveSeriesArchives } from "./seriesFiles.js";
 
 /**
  * How long a repair waits for Kavita's forced refresh to produce a cover.
- * Kavita queues the refresh and answers at once. Tests shorten both values.
+ * Kavita queues the refresh as a background cover task and answers at once.
+ * `settleMs`: how long an idle task status must have lasted before it counts
+ * as the task having finished rather than not yet having appeared. Tests
+ * shorten these values.
  */
-export const coverRepairTiming = { pollMs: 1_000, timeoutMs: 20_000 };
+export const coverRepairTiming = {
+  pollMs: 1_000,
+  settleMs: DEFAULT_SCAN_SETTLE_MS,
+  timeoutMs: 20_000,
+};
 
 /** A repair that could not produce a cover. The series was left as it was. */
 export class CoverRepairError extends UnchangedOperationError {
@@ -53,6 +65,7 @@ export type CoverRepairClient = Pick<
   | "refreshSeriesMetadata"
   | "getLibraries"
   | "updateSeriesCover"
+  | "isTaskRunning"
 >;
 
 const hasCover = (series: { coverImage?: string | null }) =>
@@ -73,16 +86,19 @@ export async function repairSeriesCoverWithinLock(
     getFieldPolicy(seriesId).lockedFields.includes("cover")
   )
     return { status: "protected" };
-  if (hasCover(await client.getSeriesDto(seriesId)))
-    return { status: "present" };
+  // One series read serves the presence check, the history's before
+  // snapshot, and the refresh request.
+  const before = await captureMetadataHistoryBefore(client, seriesId);
+  const { series } = before;
+  if (hasCover(series)) return { status: "present" };
   const outcome = await withMetadataHistory(
     client,
     seriesId,
     "cover-repair",
     {},
     async (journal): Promise<CoverRepairOutcome> => {
-      await journal.captureSeriesCover();
-      const series = await client.getSeriesDto(seriesId);
+      // Nothing has run since the before read, so the capture reuses it.
+      await journal.captureSeriesCover(series);
       await client.refreshSeriesMetadata(series.libraryId, seriesId);
       if (await refreshedCover(client, seriesId, options.signal)) {
         journal.setOrigin("cover-regenerated");
@@ -104,7 +120,8 @@ export async function repairSeriesCoverWithinLock(
       journal.acknowledgeCoverWrite({ kind: "series" });
       return { status: "repaired", path: "first-page" };
     },
-    options.jobId
+    options.jobId,
+    before
   );
   invalidateSeriesCoverCache(seriesId);
   return outcome;
@@ -162,13 +179,32 @@ export function coverRepairFailed(
   return { status: "failed", error };
 }
 
-/** Poll Kavita until the refreshed series reports a cover, or the wait runs out. */
+/**
+ * Whether Kavita's refresh produced a cover. Waits until Kavita's cover task
+ * has finished (idle, then settled, as scan waits do) and reads the series
+ * once; a refresh that finished without a cover is not waited on further.
+ * When Kavita cannot report its task status, polls the series instead until a
+ * cover appears or the wait runs out.
+ */
 async function refreshedCover(
   client: CoverRepairClient,
   seriesId: number,
   signal?: AbortSignal
 ): Promise<boolean> {
   const deadline = Date.now() + coverRepairTiming.timeoutMs;
+  const outcome = await waitForScan(
+    { isTaskRunning: () => client.isTaskRunning(COVER_REFRESH_TASK_METHODS) },
+    {
+      deadline,
+      pollMs: coverRepairTiming.pollMs,
+      // An idle status counts as finished once the settle window has passed.
+      graceMs: coverRepairTiming.settleMs,
+      settleMs: coverRepairTiming.settleMs,
+      signal,
+    }
+  );
+  if (outcome !== "status-unavailable")
+    return hasCover(await client.getSeriesDto(seriesId, signal));
   for (;;) {
     if (hasCover(await client.getSeriesDto(seriesId, signal))) return true;
     const remaining = deadline - Date.now();

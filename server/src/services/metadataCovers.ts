@@ -12,6 +12,7 @@ import { getKavitaConnection } from "./settings.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import {
   observeCover,
+  coverIdentityUnchanged,
   retainCoverObservation,
   retainCoverWithBudgetCheck,
   hasCoverAssetMetadata,
@@ -22,6 +23,7 @@ import {
   coverStorageBudget,
   type CoverObservation,
   type CoverObservationClient,
+  type CoverObservationSeries,
 } from "./coverObservations.js";
 import { mapLimit } from "../lib/http.js";
 import { PRUNE_UNUSED_COVER_ASSETS_SQL } from "../db/metadataRetention.js";
@@ -50,11 +52,24 @@ export interface CoverJournalResult {
   changed: boolean;
   unverifiedNativeLocks: number;
 }
+export interface CoverCaptureOptions {
+  /** A first capture's observation, already read under this series lock. */
+  preObserved?: CoverObservation;
+  /**
+   * How an earlier capture in this operation is checked before the write:
+   * `identity` (the default) trusts an unchanged cover token, native lock and
+   * indexed identity; `image` re-downloads and re-hashes the image; `none`
+   * trusts the capture, made in this lock, without reading Kavita again.
+   */
+  recheck?: "identity" | "image" | "none";
+  /**
+   * A first series-cover capture's series DTO, just read by the caller under
+   * this series lock, so the observation does not read it again.
+   */
+  series?: CoverObservationSeries;
+}
 export interface CoverJournal {
-  capture(
-    target?: CoverTarget,
-    options?: { preObserved?: CoverObservation; skipVerify?: boolean }
-  ): Promise<void>;
+  capture(target?: CoverTarget, options?: CoverCaptureOptions): Promise<void>;
   beginWrite(target: CoverTarget, lock: boolean, assetId?: string): void;
   acknowledge(target: CoverTarget): void;
   finish(): Promise<CoverJournalResult>;
@@ -141,7 +156,7 @@ export function coverJournal(
   return {
     async capture(
       target: CoverTarget = { kind: "series" },
-      options?: { preObserved?: CoverObservation; skipVerify?: boolean }
+      options?: CoverCaptureOptions
     ): Promise<void> {
       if (
         target.kind === "volume" &&
@@ -165,7 +180,19 @@ export function coverJournal(
         return;
       }
       if (previous) {
-        if (!options?.skipVerify) {
+        const recheck = options?.recheck ?? "identity";
+        if (
+          recheck !== "none" &&
+          (recheck === "image" ||
+            !(await coverIdentityUnchanged(
+              client,
+              seriesId,
+              target,
+              expected,
+              key,
+              previous.observation
+            )))
+        ) {
           const current = await observeCover(
             client,
             seriesId,
@@ -184,7 +211,14 @@ export function coverJournal(
       try {
         const value =
           options?.preObserved ??
-          (await observeCover(client, seriesId, target, expected, key));
+          (await observeCover(
+            client,
+            seriesId,
+            target,
+            expected,
+            key,
+            target.kind === "series" ? options?.series : undefined
+          ));
         db.transaction(() => {
           updateCheckpoint(operationId, target, {
             reservedBytes: MAX_RETAINED_COVER_BYTES,

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import { errnoCode } from "../contracts/guards.js";
 
 /** Last path segment, tolerant of both separator styles (works cross-platform). */
@@ -61,6 +62,37 @@ export function canonicalPath(value: string): string {
     return fs.realpathSync.native(value);
   } catch {
     return safeRealpath(value);
+  }
+}
+
+/**
+ * The JS realpath resolver (callback `fs.realpath`, as `fs.realpathSync` and
+ * `safeRealpath` use), promisified. `fs.promises.realpath` is the native
+ * resolver (`realpathSync.native`) and can spell Windows paths differently
+ * from identities stored so far, so the two are never mixed for one identity.
+ */
+export const realpathJs = promisify(fs.realpath);
+
+/** Whether `file` exists, without throwing. */
+export const pathExists = (file: string): Promise<boolean> =>
+  fs.promises.access(file).then(
+    () => true,
+    () => false
+  );
+
+// canonicalPathAsync: each fallback step mirrors canonicalPath so both
+// variants spell paths identically.
+
+/** Non-blocking canonicalPath: a network-drive realpath never blocks the event loop. */
+export async function canonicalPathAsync(value: string): Promise<string> {
+  try {
+    return await fs.promises.realpath(value);
+  } catch {
+    try {
+      return await realpathJs(value);
+    } catch {
+      return value;
+    }
   }
 }
 

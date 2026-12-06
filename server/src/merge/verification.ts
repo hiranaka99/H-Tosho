@@ -1,6 +1,4 @@
-import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import { inArray } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { JobCancelled } from "../jobs/lifecycle.js";
@@ -11,7 +9,12 @@ import { waitForScan } from "../kavita/scans.js";
 import type { KavitaChapterDto } from "../kavita/types.js";
 import { mapLimit } from "../lib/http.js";
 import { archiveResourceAsync } from "../lib/mutations.js";
-import { lastSegment, pathContains } from "../lib/paths.js";
+import {
+  lastSegment,
+  pathContains,
+  pathExists,
+  realpathJs,
+} from "../lib/paths.js";
 import type {
   KavitaMergeClient,
   MergeJobPort,
@@ -19,10 +22,9 @@ import type {
   ResolvedMergeTiming,
 } from "./types.js";
 
-const realpathAsync = promisify(fs.realpath);
 async function safeRealpathAsync(targetPath: string): Promise<string> {
   try {
-    return await realpathAsync(targetPath);
+    return await realpathJs(targetPath);
   } catch {
     return path.resolve(targetPath);
   }
@@ -52,12 +54,8 @@ export async function removeVacantSourceSeries(
         for (const file of chapter.files ?? []) {
           if (!file.filePath) continue;
           const local = paths.toHost(file.filePath);
-          const exists = await fs.promises.access(local).then(
-            () => true,
-            () => false
-          );
           if (
-            exists &&
+            (await pathExists(local)) &&
             !pathContains(targetKey, await archiveResourceAsync(local))
           ) {
             remaining = true;
@@ -296,6 +294,19 @@ export async function rescanAndVerifyMerge(
       return found;
     };
 
+    type FoundSeries = NonNullable<Awaited<ReturnType<typeof findSeries>>>;
+    /** Moved archives `found` does not index yet, or null when its chapter list is unavailable. */
+    const missingFrom = async (
+      found: FoundSeries
+    ): Promise<string[] | null> => {
+      try {
+        const indexed = found.indexedFiles ?? (await indexedNames(found.id));
+        return [...expectedNames].filter((n) => !indexed.has(n));
+      } catch {
+        return null; // chapter list unavailable — treat as not yet indexed
+      }
+    };
+
     const deadline = timing.now() + timing.mergeVerifyTimeoutMs;
     let series = await findSeries().catch(() => undefined);
     for (;;) {
@@ -307,10 +318,20 @@ export async function rescanAndVerifyMerge(
         await client.scanLibrary(library.id);
         log("info", `Requested Kavita rescan of "${library.name}"`);
       }
+      // A fast scan can finish before Kavita ever reports it running; once
+      // Kavita is idle, finding every moved archive indexed ends the wait.
+      let verifiedEarly: FoundSeries | undefined;
       const outcome = await waitForScan(client, {
         deadline,
         pollMs: timing.scanPollMs,
         graceMs: timing.scanGraceMs,
+        settleMs: timing.scanSettleMs,
+        verify: async () => {
+          const found = await findSeries().catch(() => undefined);
+          if (!found || (await missingFrom(found))?.length !== 0) return false;
+          verifiedEarly = found;
+          return true;
+        },
         checkCancelled,
         signal: opts.signal,
         now: timing.now,
@@ -319,17 +340,14 @@ export async function rescanAndVerifyMerge(
       if (outcome !== "completed")
         log("warn", `Kavita scan for series "${library.name}": ${outcome}`);
 
-      const after = await findSeries().catch(() => undefined);
+      const after =
+        verifiedEarly ?? (await findSeries().catch(() => undefined));
       await renameSeries(after);
-      let missing: string[] | null = null;
-      if (after) {
-        try {
-          const indexed = after.indexedFiles ?? (await indexedNames(after.id));
-          missing = [...expectedNames].filter((n) => !indexed.has(n));
-        } catch {
-          /* chapter list unavailable — treat as not yet indexed */
-        }
-      }
+      const missing = after
+        ? verifiedEarly
+          ? []
+          : await missingFrom(after)
+        : null;
       if (after && missing !== null && missing.length === 0) {
         log(
           "success",

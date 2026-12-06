@@ -4,6 +4,8 @@ import { protectedMerge } from "../merge/index.js";
 import {
   withMetadataHistory,
   describeMetadataPatch,
+  captureMetadataHistoryBefore,
+  type MetadataHistoryBefore,
   type MetadataJournal,
 } from "./metadataHistory.js";
 import {
@@ -18,7 +20,7 @@ import {
 export { mergeTagLists } from "../contracts/metadata.js";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
-import { KavitaClient } from "../kavita/client.js";
+import { KavitaClient, kavitaSeriesFromDto } from "../kavita/client.js";
 import type { SeriesMetadata, VolumeCover } from "../providers/types.js";
 import type {
   KavitaVolume,
@@ -37,7 +39,7 @@ import { getCredentialMap } from "./settings.js";
 import { JobCancelled } from "../jobs/queue.js";
 import { readField } from "../contracts/guards.js";
 import {
-  currentSeriesTags,
+  seriesTagTitles,
   plainTitleChoiceOf,
   resolveAppliedTitle,
   seriesTitleChoices,
@@ -181,11 +183,15 @@ export async function applyToKavita(
     }
   }
 
+  // The series cover and volume covers are independent writes, so they run
+  // together; results are reported series-first as before.
   const coverImage = opts.cover;
-  if (
-    !protectedFields.includes("cover") &&
-    (opts.coverUrl || coverImage?.length)
-  ) {
+  const coversProtected = protectedFields.includes("cover");
+  const applySeriesCover = async (): Promise<
+    { updated: boolean; error?: undefined } | { error: string }
+  > => {
+    if (coversProtected || !(opts.coverUrl || coverImage?.length))
+      return { updated: false };
     try {
       // Both URL-path writes re-capture immediately before uploading, so only
       // the inline-buffer write needs its own capture here.
@@ -211,20 +217,26 @@ export async function applyToKavita(
         await client.updateSeriesCover(seriesId, coverImage, true);
       }
       opts.journal?.acknowledgeCoverWrite({ kind: "series" });
-      coverUpdated = true;
-      pushed.push("cover");
+      return { updated: true };
     } catch (err) {
-      errors.push(`cover: ${err instanceof Error ? err.message : String(err)}`);
+      return {
+        error: `cover: ${err instanceof Error ? err.message : String(err)}`,
+      };
     }
+  };
+  const [seriesCover, volResult] = await Promise.all([
+    applySeriesCover(),
+    !coversProtected && opts.volumeCovers?.length
+      ? applyVolumeCovers(client, seriesId, opts.volumeCovers, opts.journal)
+      : null,
+  ]);
+  if (seriesCover.error !== undefined) errors.push(seriesCover.error);
+  else if (seriesCover.updated) {
+    coverUpdated = true;
+    pushed.push("cover");
   }
 
-  if (!protectedFields.includes("cover") && opts.volumeCovers?.length) {
-    const volResult = await applyVolumeCovers(
-      client,
-      seriesId,
-      opts.volumeCovers,
-      opts.journal
-    );
+  if (volResult) {
     volumeCoversUpdated = volResult.updated;
     volumeCoverIds = volResult.volumeIds;
     errors.push(...volResult.errors);
@@ -450,16 +462,33 @@ export async function applySeriesMatch(
   const seriesId = opts.seriesId;
   if (opts.signal?.aborted || opts.isCancelled?.())
     throw opts.signal?.reason ?? new JobCancelled();
-  const series = await client.getSeriesById(seriesId);
-  await opts.onSeriesResolved?.(series);
+  // The live Kavita series and the Metadata Provider metadata are independent:
+  // read both at once. The Kavita read is also the history's before-capture.
+  const live = captureMetadataHistoryBefore(client, seriesId).then(
+    async (before) => {
+      const series = kavitaSeriesFromDto(before.series);
+      await opts.onSeriesResolved?.(series);
+      return { before, series };
+    }
+  );
   const { credentials } = getCredentialMap();
-  const meta = await fetchProviderMetadata(
+  const provider = fetchProviderMetadata(
     opts.providerId,
     opts.providerSeriesId,
     credentials,
     opts.signal
   );
-  return applyResolvedSeriesMatch(client, opts, meta, series);
+  // Settle both so the series is always resolved before a failure surfaces.
+  const [read, fetched] = await Promise.allSettled([live, provider]);
+  if (read.status === "rejected") throw read.reason;
+  if (fetched.status === "rejected") throw fetched.reason;
+  return applyResolvedSeriesMatch(
+    client,
+    opts,
+    fetched.value,
+    read.value.series,
+    read.value.before
+  );
 }
 
 /** Every matching path applies the same archive/title and metadata policy. */
@@ -467,18 +496,23 @@ export async function applyResolvedSeriesMatch(
   client: KavitaClient,
   opts: ApplySeriesOptions,
   meta: SeriesMetadata,
-  resolvedSeries?: KavitaSeries
+  resolvedSeries?: KavitaSeries,
+  /** The live Kavita series and metadata the caller already read for this apply. */
+  liveRead?: MetadataHistoryBefore
 ): Promise<ApplySeriesResult> {
   if (opts.signal?.aborted || opts.isCancelled?.())
     throw opts.signal?.reason ?? new JobCancelled();
   await protectedMerge.recoverSeriesWithinLock(opts.seriesId);
-  const series = resolvedSeries ?? (await client.getSeriesById(opts.seriesId));
+  // One Kavita read serves title choices, the metadata write and history.
+  const before =
+    liveRead ?? (await captureMetadataHistoryBefore(client, opts.seriesId));
+  const series = resolvedSeries ?? kavitaSeriesFromDto(before.series);
   // The one selected-title check: the title must be one of this series' title
   // choices; without a selection the default choice is written (labelled
   // unless the curator last chose the plain title).
   const titleChoices = seriesTitleChoices({
     currentTitle: series.name,
-    currentTags: await currentSeriesTags(client, opts.seriesId),
+    currentTags: seriesTagTitles(before.metadata),
     meta,
     plainTitleChosen: hasPlainTitleChoice(opts.seriesId),
   });
@@ -508,7 +542,8 @@ export async function applyResolvedSeriesMatch(
         journal,
         policy.lockedFields
       ),
-    opts.jobId
+    opts.jobId,
+    before
   );
   // A title the curator selected and applied sets or clears the plain-title choice.
   const choice = plainTitleChoiceOf(titleChoices, appliedMeta.title);

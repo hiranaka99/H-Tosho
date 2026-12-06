@@ -53,6 +53,14 @@ export interface MergeProtectionState {
   seriesName: string;
   targetDir: string;
   libraryId?: number;
+  /**
+   * The highest Kavita series id the merge saw when it first claimed
+   * protection. Kavita never reuses series ids, so a series it creates later
+   * (such as a regrouped target) has a higher id; a series at or below this
+   * that the merge does not name cannot have indexed its archives since.
+   * Absent on merges saved before it was recorded.
+   */
+  seriesIdCeiling?: number;
   archives: { path: string; seriesId?: number }[];
   completedTargetSeriesId?: number;
   /**

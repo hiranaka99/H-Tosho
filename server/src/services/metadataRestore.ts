@@ -41,7 +41,8 @@ import { getFieldPolicy } from "./fieldPolicies.js";
 import { getKavitaConnection } from "./settings.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import { RESTORABLE_COMICINFO_FIELDS } from "../lib/comicInfoRestore.js";
-import { archiveMutations, archiveResource } from "../lib/mutations.js";
+import { archiveMutations, archiveResourceAsync } from "../lib/mutations.js";
+import { mapLimit } from "../lib/http.js";
 import {
   captureArchiveSnapshot,
   restoreComicInfoArchive,
@@ -649,7 +650,9 @@ export async function executeMetadataRestore(
     );
   return archives.length
     ? archiveMutations.run(
-        archives.map((item) => archiveResource(item.target)),
+        await mapLimit(archives, 16, (item) =>
+          archiveResourceAsync(item.target)
+        ),
         execute
       )
     : execute();
@@ -874,7 +877,10 @@ async function executeApprovedMetadataRestore(
       checkCancelled();
       if (!coverCapture) throw new Error("Cover restore has no journal");
       await coverCapture.capture(cover.target, {
-        skipVerify: archives.length === 0 && fields.length === 0 && index === 0,
+        recheck:
+          archives.length === 0 && fields.length === 0 && index === 0
+            ? "none"
+            : "image",
       });
       const asset = retainedCoverAsset(
         plan.seriesId,

@@ -279,6 +279,22 @@ describe("DELETE /series/:id/match (manual unmatch)", () => {
     assert.ok(
       requests.some((request) => request.url.endsWith("/api/Series/scan"))
     );
+    // Each original cover is downloaded once before its reset, not re-downloaded to verify it.
+    const downloadsBefore = (image: string, upload: string) =>
+      requests
+        .slice(
+          0,
+          requests.findIndex((request) => request.url.endsWith(upload))
+        )
+        .filter((request) => request.url.includes(image)).length;
+    assert.equal(
+      downloadsBefore("/api/Image/series-cover", "/api/Upload/series"),
+      1
+    );
+    assert.equal(
+      downloadsBefore("/api/Image/volume-cover", "/api/Upload/volume"),
+      1
+    );
 
     const history = getDb()
       .select()

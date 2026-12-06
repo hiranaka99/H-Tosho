@@ -24,7 +24,7 @@ const { api } = await import("../src/routes/api.js");
 
 initDb();
 setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
-Object.assign(coverRepairTiming, { pollMs: 5, timeoutMs: 60 });
+Object.assign(coverRepairTiming, { pollMs: 5, settleMs: 10, timeoutMs: 60 });
 
 const realFetch = globalThis.fetch;
 beforeEach(() => {
@@ -89,15 +89,27 @@ interface FakeKavita {
   seriesId: number;
   requests: { method: string; url: string; body: unknown }[];
   cover: { token: string | null; image: Buffer | null; locked: boolean };
+  /** Pending: Kavita's cover task is queued or running for this many more status reads. */
+  coverTaskReads: number;
 }
 
 /**
  * Kavita for one coverless series. `regenerates` is what Kavita's forced
- * metadata refresh produces: a generated cover, or still nothing.
+ * metadata refresh produces: a generated cover, or still nothing. With
+ * `refreshReads`, the refresh runs as a background cover task that Kavita
+ * reports running for that many status reads, and its cover (if any) appears
+ * only when the task finishes.
  */
 function fakeKavita(options: {
   folderPath: string;
   regenerates: boolean;
+  refreshReads?: number;
+  /**
+   * Kavita before 0.9.1: the method-scoped task status calls are rejected and
+   * the bare call only knows scan tasks, so it reports idle. The refresh's
+   * cover (if any) appears after this many further series reads.
+   */
+  legacyTaskStatus?: { coverAfterSeriesReads: number };
   cover?: FakeKavita["cover"];
 }): FakeKavita {
   const seriesId = nextSeriesId++;
@@ -105,6 +117,16 @@ function fakeKavita(options: {
     seriesId,
     requests: [],
     cover: options.cover ?? { token: null, image: null, locked: false },
+    coverTaskReads: 0,
+  };
+  let legacyReadsLeft: number | null = null;
+  const regenerate = () => {
+    if (options.regenerates)
+      kavita.cover = {
+        token: `v${seriesId}.png`,
+        image: regenerated,
+        locked: false,
+      };
   };
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     const url = String(input);
@@ -114,7 +136,25 @@ function fakeKavita(options: {
     kavita.requests.push({ method, url, body });
     if (url.includes("/api/Server/server-info-slim"))
       return Response.json({ kavitaVersion: "0.9.1", installId: "install" });
-    if (url.endsWith(`/api/Series/${seriesId}`))
+    if (options.legacyTaskStatus && url.includes("/api/Server/is-task-running"))
+      return url.includes("methodName=")
+        ? new Response("The methodName field is required.", { status: 400 })
+        : Response.json(false);
+    if (url.includes("/api/Server/is-task-running?")) {
+      const methodName = new URL(url).searchParams.get("methodName");
+      if (
+        methodName !== "GenerateCoversForSeries" ||
+        kavita.coverTaskReads === 0
+      )
+        return Response.json(false);
+      if (--kavita.coverTaskReads === 0) regenerate();
+      return Response.json(true);
+    }
+    if (url.endsWith(`/api/Series/${seriesId}`)) {
+      if (legacyReadsLeft !== null && --legacyReadsLeft <= 0) {
+        legacyReadsLeft = null;
+        regenerate();
+      }
       return Response.json({
         id: seriesId,
         libraryId: 7,
@@ -124,6 +164,7 @@ function fakeKavita(options: {
         coverImage: kavita.cover.token,
         coverImageLocked: kavita.cover.locked,
       });
+    }
     if (url.includes("/api/Series/metadata?"))
       return Response.json({ ...EMPTY_METADATA, seriesId });
     if (url.includes("/api/Library/libraries"))
@@ -143,12 +184,11 @@ function fakeKavita(options: {
           })
         : Response.json("no-cover-image", { status: 400 });
     if (url.endsWith("/api/Series/refresh-metadata") && method === "POST") {
-      if (options.regenerates)
-        kavita.cover = {
-          token: `v${seriesId}.png`,
-          image: regenerated,
-          locked: false,
-        };
+      if (options.legacyTaskStatus)
+        legacyReadsLeft = options.legacyTaskStatus.coverAfterSeriesReads;
+      else if (options.refreshReads)
+        kavita.coverTaskReads = options.refreshReads;
+      else regenerate();
       return new Response(null, { status: 200 });
     }
     if (url.endsWith("/api/Upload/series") && method === "POST") {
@@ -429,4 +469,106 @@ test("automatic repair skips a protected cover and records nothing", async () =>
   assert.deepEqual(outcome, { status: "protected" });
   assert.deepEqual(posts(kavita), []);
   assert.deepEqual(await history(kavita.seriesId), []);
+});
+
+/** Run `body` with a production-length refresh timeout, so a repair that waits it out fails the test's time bound. */
+async function withProductionTimeout<T>(body: () => Promise<T>): Promise<T> {
+  const saved = { ...coverRepairTiming };
+  Object.assign(coverRepairTiming, { timeoutMs: 20_000 });
+  try {
+    return await body();
+  } finally {
+    Object.assign(coverRepairTiming, saved);
+  }
+}
+
+/** Series DTO reads before Kavita was asked to refresh the cover. */
+const dtoReadsBeforeRefresh = (kavita: FakeKavita) => {
+  const refresh = kavita.requests.findIndex((request) =>
+    request.url.endsWith("/api/Series/refresh-metadata")
+  );
+  return kavita.requests
+    .slice(0, refresh)
+    .filter((request) => request.url.endsWith(`/api/Series/${kavita.seriesId}`))
+    .length;
+};
+
+test("once Kavita's cover task finishes without a cover, the first page is uploaded at once", async () => {
+  const kavita = fakeKavita({
+    folderPath: seriesFolder("Prompt fallback"),
+    regenerates: false,
+    refreshReads: 3,
+  });
+
+  const startedAt = Date.now();
+  const res = await withProductionTimeout(async () => repair(kavita.seriesId));
+
+  assert.ok(Date.now() - startedAt < 5_000, "repair waited out the timeout");
+  assert.deepEqual(await readJson(res), {
+    status: "repaired",
+    path: "first-page",
+  });
+  assert.equal(kavita.coverTaskReads, 0, "Kavita's cover task was not awaited");
+  assert.deepEqual(posts(kavita), [
+    "/api/Series/refresh-metadata",
+    "/api/Upload/series",
+  ]);
+  assert.equal(
+    dtoReadsBeforeRefresh(kavita),
+    1,
+    "the series DTO is read once before the refresh"
+  );
+  const [entry] = await history(kavita.seriesId);
+  assert.equal(entry.origin, "cover-first-page");
+  const covers = await historyCovers(kavita.seriesId, entry.id);
+  assert.equal(covers.before.state, "absent");
+  assert.equal(covers.after.state, "captured");
+});
+
+test("a cover Kavita generates during its cover task is kept and no first page is uploaded", async () => {
+  const kavita = fakeKavita({
+    folderPath: seriesFolder("Slow regeneration"),
+    regenerates: true,
+    refreshReads: 3,
+  });
+
+  const startedAt = Date.now();
+  const res = await withProductionTimeout(async () => repair(kavita.seriesId));
+
+  assert.ok(Date.now() - startedAt < 5_000, "repair waited out the timeout");
+  assert.deepEqual(await readJson(res), {
+    status: "repaired",
+    path: "kavita-refresh",
+  });
+  assert.deepEqual(posts(kavita), ["/api/Series/refresh-metadata"]);
+  assert.deepEqual(kavita.cover.image, regenerated);
+  const [entry] = await history(kavita.seriesId);
+  assert.equal(entry.origin, "cover-regenerated");
+  const covers = await historyCovers(kavita.seriesId, entry.id);
+  assert.equal(covers.before.state, "absent");
+  assert.equal(covers.after.state, "captured");
+});
+
+test("on Kavita that cannot report its cover task, repair polls for the cover instead of uploading the first page", async () => {
+  const kavita = fakeKavita({
+    folderPath: seriesFolder("Legacy task status"),
+    regenerates: true,
+    legacyTaskStatus: { coverAfterSeriesReads: 3 },
+  });
+
+  const res = await withProductionTimeout(async () => repair(kavita.seriesId));
+
+  assert.deepEqual(await readJson(res), {
+    status: "repaired",
+    path: "kavita-refresh",
+  });
+  assert.deepEqual(posts(kavita), ["/api/Series/refresh-metadata"]);
+  assert.deepEqual(kavita.cover.image, regenerated);
+  assert.ok(
+    !kavita.requests.some(
+      (request) =>
+        request.url === "https://kavita.example/api/Server/is-task-running"
+    ),
+    "the bare call only knows scan tasks, so it is not asked about covers"
+  );
 });
