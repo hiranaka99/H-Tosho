@@ -4,8 +4,8 @@
  * - Search: the site's own tagged search form (f_search), parsed from
  *   compact HTML list pages; bounded gdata batches hydrate language,
  *   dates, page counts, and namespaced tags.
- * - Metadata: the gallery's own info page (authenticated for ExHentai), with
- *   ordered lazy /s/ page references resolved just before transfer.
+ * - Duplicate preflight uses gdata. Full resolution reads the gallery's own
+ *   pages, with ordered lazy /s/ references resolved just before transfer.
  * - The whole provider shares the family pacing gate and the stored account.
  */
 
@@ -33,6 +33,7 @@ import {
   ehentaiGalleryUrl,
   ehentaiLanguageTerms,
   EHENTAI_DEFAULT_LANGUAGE,
+  type EhentaiGalleryIdentity,
 } from "../contracts/doujinProviders/ehentai.js";
 import type { EhentaiSessionInput } from "../contracts/ehentai.js";
 import {
@@ -654,25 +655,12 @@ async function buildSearchResults(
 
 // ---------------- direct gallery lookup ----------------
 
-/**
- * A search that is a pasted gallery URL (either family host) or a bare
- * canonical `<gid>-<token>` ID resolves to that one gallery: null when the
- * query is not a gallery reference, so it searches as text. Every search entry
- * point goes through here. Banned tags are not applied (an explicit request,
- * as on the other Doujin Providers). One gdata request builds the row: unlike
- * getGallery it never walks the gallery's thumbnail pages.
- */
-async function directGalleryLookup(
-  query: string,
-  accountSite: EhentaiSite,
+async function fetchGalleryGdata(
+  { gid, token }: EhentaiGalleryIdentity,
   signal?: AbortSignal
-): Promise<DoujinSearchResult[] | null> {
-  const ref = ehentaiDescriptor.parseGalleryReference(query, { bareId: true });
-  const id = ref ? parseEhentaiGalleryId(ref.galleryId) : null;
-  if (!ref || !id) return null;
-  const site = ref.site ?? accountSite;
+) {
   const response = await ehentaiApiPost(
-    { method: "gdata", gidlist: [[Number(id.gid), id.token]], namespace: 1 },
+    { method: "gdata", gidlist: [[Number(gid), token]], namespace: 1 },
     { signal }
   );
   const entries =
@@ -683,14 +671,28 @@ async function directGalleryLookup(
       "unavailable",
       response.status
     );
-  const entry = entries.find((e) => e.gid === id.gid && e.token === id.token);
-  const hydrated = hydrateFromGdata(entries, id.gid, id.token, null);
+  const entry = entries.find((e) => e.gid === gid && e.token === token);
+  const hydrated = hydrateFromGdata(entries, gid, token, null);
   if (!entry || !hydrated)
     throw new EhentaiUpstreamError(
       "The E-Hentai gallery is unavailable or was removed.",
       "unavailable",
       404
     );
+  return { entry, hydrated };
+}
+
+/** A pasted gallery URL or canonical ID resolves directly through gdata. */
+async function directGalleryLookup(
+  query: string,
+  accountSite: EhentaiSite,
+  signal?: AbortSignal
+): Promise<DoujinSearchResult[] | null> {
+  const ref = ehentaiDescriptor.parseGalleryReference(query, { bareId: true });
+  const id = ref ? parseEhentaiGalleryId(ref.galleryId) : null;
+  if (!ref || !id) return null;
+  const site = ref.site ?? accountSite;
+  const { entry, hydrated } = await fetchGalleryGdata(id, signal);
   const thumb = entry.fields.get("thumb");
   return [
     {
@@ -1464,6 +1466,46 @@ export const ehentaiProvider: DoujinProvider = {
     return {
       items: walk.rows.slice(offset, end),
       total: walk.nextUrl === null ? walk.rows.length : walk.rows.length + 1,
+    };
+  },
+
+  async getGalleryMetadata(idOrUrl) {
+    const { site: accountSite } = currentSession();
+    const fromUrl = parseEhentaiGalleryUrl(idOrUrl);
+    const id = fromUrl ?? parseEhentaiGalleryId(idOrUrl);
+    if (!id)
+      throw new EhentaiUpstreamError(
+        "Not a valid E-Hentai gallery URL or id.",
+        "parse"
+      );
+    const { entry, hydrated } = await fetchGalleryGdata(id);
+    const title = decodeHtmlEntities(entry.fields.get("title") ?? "").trim();
+    if (!title || !hydrated.pageCount)
+      throw new EhentaiUpstreamError(
+        "The E-Hentai gallery did not report a valid title and page count.",
+        "parse"
+      );
+    // The search filter offers a subset of the site's language tags. Duplicate
+    // review also needs languages outside that list, such as Turkish.
+    const language = entry.tags
+      .find(
+        ({ namespace, value }) =>
+          namespace === "language" &&
+          !["translated", "rewrite"].includes(value.trim().toLowerCase())
+      )
+      ?.value.trim();
+    return {
+      source: "ehentai",
+      site: fromUrl?.site ?? accountSite,
+      galleryId: id.canonicalId,
+      title,
+      titleAlt:
+        decodeHtmlEntities(entry.fields.get("title_jpn") ?? "").trim() ||
+        undefined,
+      artists: hydrated.artists,
+      language: language || undefined,
+      tags: hydrated.tags,
+      pageCount: hydrated.pageCount,
     };
   },
 
