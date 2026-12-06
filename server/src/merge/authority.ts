@@ -1,6 +1,4 @@
-import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import type {
   MergeProtectionPreview,
   MergeProtectionRequest,
@@ -19,7 +17,12 @@ import {
 import { comicInfoSeries } from "../lib/comicInfoRestore.js";
 import { mapLimit } from "../lib/http.js";
 import { archiveResourceAsync } from "../lib/mutations.js";
-import { lastSegment, pathContains } from "../lib/paths.js";
+import {
+  lastSegment,
+  pathContains,
+  pathExists,
+  realpathJs,
+} from "../lib/paths.js";
 import { getFieldPolicies } from "../services/fieldPolicies.js";
 import {
   ProtectedMergeError,
@@ -28,16 +31,6 @@ import {
   type MergeSettingsPort,
 } from "./types.js";
 import { isPositiveId, isRecord } from "../contracts/guards.js";
-
-// The JS resolver (as archiveResourceAsync uses): fs.promises.realpath can
-// spell Windows paths differently from the identities stored so far.
-const realpathJs = promisify(fs.realpath);
-
-const pathExists = (file: string): Promise<boolean> =>
-  fs.promises.access(file).then(
-    () => true,
-    () => false
-  );
 
 /** Resolve existing ancestors too: a not-yet-created child can still escape through a symlink. */
 export async function canonicalMergePath(file: string): Promise<string> {
@@ -166,7 +159,7 @@ type MergeSeriesList = Awaited<ReturnType<KavitaMergeSession["getSeries"]>>;
  * every resolution; clearing the cache makes the next resolution re-read
  * Kavita too.
  */
-export class MergeChapterCache {
+export class MergeKavitaCache {
   private readonly librariesStore: ReuseStore<MergeLibraries>;
   private readonly seriesStore: ReuseStore<MergeSeriesList>;
   private readonly chaptersStore: ReuseStore<KavitaChapterDto[]>;
@@ -255,7 +248,7 @@ export async function resolveMergeAuthority(
   settings: MergeSettingsPort,
   request: MergeProtectionRequest,
   previous?: MergeProtectionState,
-  chapterCache?: MergeChapterCache
+  kavitaCache?: MergeKavitaCache
 ): Promise<ResolvedMergeAuthority> {
   const key = session.connectionKey;
   if (!key || (previous && previous.connectionKey !== key)) {
@@ -268,8 +261,8 @@ export async function resolveMergeAuthority(
   const exists = memoize(pathExists);
   const canonical = memoize(canonicalMergePath);
   const cachedResource = memoize(archiveResourceAsync);
-  const libraries = await (chapterCache
-    ? chapterCache.libraries(key, () => session.getLibraries())
+  const libraries = await (kavitaCache
+    ? kavitaCache.libraries(key, () => session.getLibraries())
     : session.getLibraries());
   const downloadKey = dl.downloadDirectory
     ? await cachedResource(path.resolve(dl.downloadDirectory))
@@ -314,8 +307,8 @@ export async function resolveMergeAuthority(
     await Promise.all(
       libraries.map(async (library) =>
         (
-          await (chapterCache
-            ? chapterCache.series(key, library.id, () =>
+          await (kavitaCache
+            ? kavitaCache.series(key, library.id, () =>
                 session.getSeries(library.id)
               )
             : session.getSeries(library.id))
@@ -541,8 +534,8 @@ export async function resolveMergeAuthority(
   const indexed = new Map<string, number>();
   const chapterBatches = await mapLimit(candidateSeries, 8, async (series) => ({
     seriesId: series.id,
-    chapters: await (chapterCache
-      ? chapterCache.load(key, series.id, () =>
+    chapters: await (kavitaCache
+      ? kavitaCache.load(key, series.id, () =>
           session.getChaptersBySeries(series.id)
         )
       : session.getChaptersBySeries(series.id)),
@@ -811,6 +804,13 @@ export async function resolveMergeAuthority(
     seriesName,
     targetDir,
     libraryId,
+    // A retry keeps the first claim's ceiling: series Kavita created since
+    // could hold the family's published archives.
+    seriesIdCeiling:
+      previous?.seriesIdCeiling ??
+      (previous
+        ? undefined
+        : all.reduce((highest, item) => Math.max(highest, item.id), 0)),
     archives,
     identities: [...identities.values()],
     completedTargetSeriesId: previous?.completedTargetSeriesId,

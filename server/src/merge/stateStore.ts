@@ -4,7 +4,7 @@ import type { JobExecutionState, JobPayload } from "../contracts/jobs.js";
 import type { MergeProtectionState } from "../contracts/mergeProtection.js";
 import { PROTECTABLE_FIELDS } from "../contracts/metadata.js";
 import { getDb, schema } from "../db/index.js";
-import { topicRevision } from "../db/revisions.js";
+import { topicRevision, trackTopic } from "../db/revisions.js";
 import type { Job } from "../jobs/queue.js";
 import {
   readJobPayload,
@@ -45,6 +45,8 @@ function isMergeProtectionState(
       !isPositiveId(protection.completedTargetSeriesId)) ||
     (protection.coverCheckedSeriesId !== undefined &&
       !isPositiveId(protection.coverCheckedSeriesId)) ||
+    (protection.seriesIdCeiling !== undefined &&
+      !Number.isSafeInteger(protection.seriesIdCeiling)) ||
     (protection.rootJobId !== undefined &&
       !isPositiveId(protection.rootJobId)) ||
     (protection.moves !== undefined &&
@@ -249,8 +251,32 @@ export function persistMergeState(
 type IncompleteMergeRow = ReturnType<typeof scanIncompleteMergeRows>[number];
 
 /**
- * Incomplete merge rows per connection, as of a `merge_state` revision. Every
- * write to a merge row bumps the revision, so a cached list is never stale.
+ * Protected Merge rows: created, removed, or their type, status, command or
+ * retained state written. Progress writes to a running merge are frequent and
+ * change neither, so they do not count.
+ */
+const MERGE_STATE = "module:merge_state";
+trackTopic(
+  MERGE_STATE,
+  (["INSERT", "UPDATE", "DELETE"] as const).map((event) => ({
+    table: "jobs",
+    event,
+    ...(event === "UPDATE"
+      ? { columns: ["type", "status", "payload_json", "state_json"] }
+      : {}),
+    when:
+      event === "INSERT"
+        ? "NEW.type = 'merge-series'"
+        : event === "DELETE"
+          ? "OLD.type = 'merge-series'"
+          : "OLD.type = 'merge-series' OR NEW.type = 'merge-series'",
+  }))
+);
+
+/**
+ * Incomplete merge rows per connection, as of a `MERGE_STATE` revision. Every
+ * write a merge row's decoded state depends on bumps the revision, so a
+ * cached list is never stale.
  */
 const incompleteRowsCache = new Map<
   string,
@@ -261,7 +287,7 @@ const incompleteRowsCache = new Map<
 export function queryIncompleteMergeRows(
   connectionKey: string
 ): IncompleteMergeRow[] {
-  const revision = topicRevision("merge_state");
+  const revision = topicRevision(MERGE_STATE);
   const cached = incompleteRowsCache.get(connectionKey);
   if (cached?.revision === revision) return [...cached.rows];
   const rows = scanIncompleteMergeRows(connectionKey);

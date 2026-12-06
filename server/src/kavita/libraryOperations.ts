@@ -1,19 +1,20 @@
-import { waitForScan, type ScanOutcome } from "./scans.js";
+import {
+  DEFAULT_SCAN_SETTLE_MS,
+  waitForScan,
+  type ScanOutcome,
+} from "./scans.js";
 import path from "node:path";
-import fs from "node:fs";
-import { promisify } from "node:util";
 import { KavitaClient } from "./client.js";
 import type { KavitaChapterDto } from "./types.js";
 import { getKavitaConnection } from "../services/settings.js";
-import { lastSegment, pathContains } from "../lib/paths.js";
+import { lastSegment, pathContains, realpathJs } from "../lib/paths.js";
 import { createPathTranslator } from "./libraryPaths.js";
 import { sleep } from "../lib/http.js";
 import { type LogFn } from "../jobs/queue.js";
 import { throwIfJobCancelled } from "../jobs/context.js";
-const realpathAsync = promisify(fs.realpath);
 async function safeRealpathAsync(targetPath: string): Promise<string> {
   try {
-    return await realpathAsync(targetPath);
+    return await realpathJs(targetPath);
   } catch {
     return path.resolve(targetPath);
   }
@@ -166,7 +167,7 @@ const EDIT_RESCAN_RETRY_MS = 10 * 60_000;
 export const kavitaScanTiming = {
   pollMs: 5_000,
   graceMs: 15_000,
-  settleMs: 1_000,
+  settleMs: DEFAULT_SCAN_SETTLE_MS,
 };
 
 /** Budget for waiting until a ComicInfo edit shows up in Kavita. Must outlive Kavita's 10-minute deferral of a series scan that arrives while another scan is still in flight, or the wait always times out before the deferred scan can run. */

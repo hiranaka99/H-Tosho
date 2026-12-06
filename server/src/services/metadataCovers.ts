@@ -23,6 +23,7 @@ import {
   coverStorageBudget,
   type CoverObservation,
   type CoverObservationClient,
+  type CoverObservationSeries,
 } from "./coverObservations.js";
 import { mapLimit } from "../lib/http.js";
 import { PRUNE_UNUSED_COVER_ASSETS_SQL } from "../db/metadataRetention.js";
@@ -54,13 +55,18 @@ export interface CoverJournalResult {
 export interface CoverCaptureOptions {
   /** A first capture's observation, already read under this series lock. */
   preObserved?: CoverObservation;
-  /** Trust an earlier capture in this lock without reading Kavita again. */
-  skipVerify?: boolean;
   /**
-   * Re-download and re-hash the image to verify an earlier capture. Without it
-   * an unchanged cover token, native lock and indexed identity verify it.
+   * How an earlier capture in this operation is checked before the write:
+   * `identity` (the default) trusts an unchanged cover token, native lock and
+   * indexed identity; `image` re-downloads and re-hashes the image; `none`
+   * trusts the capture, made in this lock, without reading Kavita again.
    */
-  verify?: boolean;
+  recheck?: "identity" | "image" | "none";
+  /**
+   * A first series-cover capture's series DTO, just read by the caller under
+   * this series lock, so the observation does not read it again.
+   */
+  series?: CoverObservationSeries;
 }
 export interface CoverJournal {
   capture(target?: CoverTarget, options?: CoverCaptureOptions): Promise<void>;
@@ -174,9 +180,10 @@ export function coverJournal(
         return;
       }
       if (previous) {
+        const recheck = options?.recheck ?? "identity";
         if (
-          !options?.skipVerify &&
-          (options?.verify ||
+          recheck !== "none" &&
+          (recheck === "image" ||
             !(await coverIdentityUnchanged(
               client,
               seriesId,
@@ -204,7 +211,14 @@ export function coverJournal(
       try {
         const value =
           options?.preObserved ??
-          (await observeCover(client, seriesId, target, expected, key));
+          (await observeCover(
+            client,
+            seriesId,
+            target,
+            expected,
+            key,
+            target.kind === "series" ? options?.series : undefined
+          ));
         db.transaction(() => {
           updateCheckpoint(operationId, target, {
             reservedBytes: MAX_RETAINED_COVER_BYTES,

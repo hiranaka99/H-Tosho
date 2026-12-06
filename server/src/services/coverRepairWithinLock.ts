@@ -8,7 +8,7 @@ import {
   COVER_REFRESH_TASK_METHODS,
   type KavitaClient,
 } from "../kavita/client.js";
-import { waitForScan } from "../kavita/scans.js";
+import { DEFAULT_SCAN_SETTLE_MS, waitForScan } from "../kavita/scans.js";
 import type {
   AutomaticCoverRepair,
   CoverRepairOutcome,
@@ -34,7 +34,7 @@ import { resolveSeriesArchives } from "./seriesFiles.js";
  */
 export const coverRepairTiming = {
   pollMs: 1_000,
-  settleMs: 1_000,
+  settleMs: DEFAULT_SCAN_SETTLE_MS,
   timeoutMs: 20_000,
 };
 
@@ -97,7 +97,8 @@ export async function repairSeriesCoverWithinLock(
     "cover-repair",
     {},
     async (journal): Promise<CoverRepairOutcome> => {
-      await journal.captureSeriesCover();
+      // Nothing has run since the before read, so the capture reuses it.
+      await journal.captureSeriesCover(series);
       await client.refreshSeriesMetadata(series.libraryId, seriesId);
       if (await refreshedCover(client, seriesId, options.signal)) {
         journal.setOrigin("cover-regenerated");

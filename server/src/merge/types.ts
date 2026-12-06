@@ -182,7 +182,7 @@ export interface ProtectedMergeDeps {
 }
 
 export interface ProtectedMergeTiming {
-  chapterCacheTtlMs?: number;
+  kavitaCacheTtlMs?: number;
   downloadFallbackPollMs?: number;
   scanPollMs?: number;
   scanGraceMs?: number;
@@ -194,7 +194,7 @@ export interface ProtectedMergeTiming {
 }
 
 export interface ResolvedMergeTiming {
-  chapterCacheTtlMs: number;
+  kavitaCacheTtlMs: number;
   downloadFallbackPollMs: number;
   scanPollMs: number;
   scanGraceMs: number;

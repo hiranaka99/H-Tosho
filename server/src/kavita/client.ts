@@ -465,11 +465,16 @@ export class KavitaClient {
    * parameter) the legacy bare call is used instead.
    *
    * `methods` asks about other task methods instead, such as
-   * `COVER_REFRESH_TASK_METHODS`. The legacy bare call only knows scan tasks.
+   * `COVER_REFRESH_TASK_METHODS`. The legacy bare call only knows scan tasks,
+   * so for other methods a host that answers no scoped call rejects: their
+   * status is unavailable there, and callers fall back accordingly.
    */
   async isTaskRunning(
     methods: readonly string[] = SCAN_TASK_METHODS
   ): Promise<boolean> {
+    const scanOnly = methods.every((method) =>
+      (SCAN_TASK_METHODS as readonly string[]).includes(method)
+    );
     const legacy = async () =>
       parse(
         await this.getJson(
@@ -481,7 +486,7 @@ export class KavitaClient {
     // A server already seen answering only the bare call is pre-0.9.1; skip
     // the six scoped calls it rejects. 0.9.1+ rejects the bare call, so a
     // failure there (e.g. after an upgrade) returns to the scoped calls.
-    if (legacyTaskHosts.get(this.baseUrl)) {
+    if (scanOnly && legacyTaskHosts.get(this.baseUrl)) {
       try {
         return await legacy();
       } catch {
@@ -527,6 +532,10 @@ export class KavitaClient {
       }
     });
     if (answered !== null) return answered;
+    if (!scanOnly)
+      throw new Error(
+        "This Kavita version cannot report the status of the requested task"
+      );
     const running = await legacy();
     legacyTaskHosts.set(this.baseUrl, true);
     return running;

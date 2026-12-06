@@ -16,6 +16,7 @@ import { JobCancelled, type JobTypeLifecycleHook } from "../jobs/lifecycle.js";
 import type { Job, LogFn } from "../jobs/queue.js";
 import { readJobPayload } from "../jobs/storage.js";
 import { createPathTranslator } from "../kavita/libraryPaths.js";
+import { DEFAULT_SCAN_SETTLE_MS } from "../kavita/scans.js";
 import {
   hashArchiveFile,
   listCbzFilesAsync,
@@ -30,14 +31,14 @@ import {
   archiveResourceAsync,
   libraryMutations,
 } from "../lib/mutations.js";
-import { lastSegment, pathContains } from "../lib/paths.js";
+import { lastSegment, pathContains, pathExists } from "../lib/paths.js";
 import { inheritFieldPoliciesOwned } from "../services/fieldPolicies.js";
 import {
   withMetadataHistory,
   type MetadataJournal,
 } from "../services/metadataHistory.js";
 import {
-  MergeChapterCache,
+  MergeKavitaCache,
   parseMergeProtectionRequest,
   requireMergeAuthority,
   resolveMergeAuthority,
@@ -74,11 +75,11 @@ import {
 export * from "./types.js";
 
 const DEFAULT_TIMING: ResolvedMergeTiming = {
-  chapterCacheTtlMs: 5_000,
+  kavitaCacheTtlMs: 5_000,
   downloadFallbackPollMs: 30_000,
   scanPollMs: 5_000,
   scanGraceMs: 15_000,
-  scanSettleMs: 1_000,
+  scanSettleMs: DEFAULT_SCAN_SETTLE_MS,
   mergeVerifyTimeoutMs: 25 * 60_000,
   now: Date.now,
   sleep,
@@ -89,12 +90,6 @@ const DEFAULT_LIBRARY_INDEX: MergeLibraryIndexPort = {
   invalidateDuplicateLibrary: () => {},
   queueMatchDiscovery: () => {},
 };
-
-const pathExists = (file: string): Promise<boolean> =>
-  fs.promises.access(file).then(
-    () => true,
-    () => false
-  );
 
 async function validateExistingMergeChapters(
   edits: Record<string, string> | undefined,
@@ -432,7 +427,7 @@ export function createProtectedMerge(
     signal: AbortSignal | undefined,
     journal: MetadataJournal | undefined,
     review: ResolvedMergeAuthority,
-    chapterCache: MergeChapterCache
+    kavitaCache: MergeKavitaCache
   ): Promise<MergeJobResult> {
     let sourceFiles = job.payload.sourceFiles ?? [];
     validateMergeDownloads(job.payload.downloads);
@@ -491,14 +486,14 @@ export function createProtectedMerge(
     };
     const recheck = async (reuseChapters = false) => {
       checkCancelled(job.id, signal);
-      if (!reuseChapters) chapterCache.clear();
+      if (!reuseChapters) kavitaCache.clear();
       const current = await resolveMergeAuthority(
         session,
         deps.kavita,
         deps.settings,
         reviewRequestForJob(job, sourceFiles),
         job.payload.mergeProtection,
-        reuseChapters ? chapterCache : undefined
+        reuseChapters ? kavitaCache : undefined
       );
       requireMergeAuthority(current.preview);
       if (current.state.seriesName !== stampName)
@@ -853,8 +848,12 @@ export function createProtectedMerge(
 
   /**
    * The incomplete merges of the connection that `seriesId` takes part in: as
-   * their target or a source, or by its folder. Only a merge not naming the
-   * series costs one Kavita series read; none touches the disk.
+   * their target or a source, or by its folder. A series a merge does not name
+   * can match it by folder only if Kavita created the series after the merge
+   * claimed protection (above its `seriesIdCeiling`); only then does matching
+   * cost one Kavita series read. If Kavita cannot answer, the series is
+   * treated as matching no merge by folder: the read is best effort, and the
+   * merge stays pending for a later read. None touches the disk.
    */
   async function mergesOfSeries(session: KavitaMergeSession, seriesId: number) {
     const key = session.connectionKey;
@@ -865,17 +864,30 @@ export function createProtectedMerge(
     const named = rows.filter(({ state }) =>
       seriesNamedBy(state).includes(seriesId)
     );
-    if (named.length === rows.length) return named;
-    const kavitaFolder = (await session.getSeriesById(seriesId)).folderPath;
+    const byFolder = rows.filter(
+      ({ state }) =>
+        !seriesNamedBy(state).includes(seriesId) &&
+        (state.seriesIdCeiling === undefined ||
+          seriesId > state.seriesIdCeiling)
+    );
+    if (!byFolder.length) return named;
+    let kavitaFolder: string | null | undefined;
+    try {
+      kavitaFolder = (await session.getSeriesById(seriesId)).folderPath;
+    } catch {
+      return named;
+    }
     const folder = kavitaFolder
       ? createPathTranslator(
           () => deps.settings.getDownloaderPaths().libraryPathMappings
         ).toHost(kavitaFolder)
       : undefined;
     return rows.filter(
-      ({ state }) =>
-        seriesNamedBy(state).includes(seriesId) ||
-        (!!folder && sharesMergeFolder(state, folder))
+      (row) =>
+        named.includes(row) ||
+        (!!folder &&
+          byFolder.includes(row) &&
+          sharesMergeFolder(row.state, folder))
     );
   }
 
@@ -1108,8 +1120,8 @@ export function createProtectedMerge(
         path.resolve(dl.downloadDirectory),
         folder
       );
-      const chapterCache = new MergeChapterCache(
-        timing.chapterCacheTtlMs,
+      const kavitaCache = new MergeKavitaCache(
+        timing.kavitaCacheTtlMs,
         timing.now
       );
       const initial = await resolveMergeAuthority(
@@ -1118,7 +1130,7 @@ export function createProtectedMerge(
         deps.settings,
         { targetDir, seriesName: folder },
         undefined,
-        chapterCache
+        kavitaCache
       );
       requireMergeAuthority(initial.preview);
 
@@ -1137,7 +1149,7 @@ export function createProtectedMerge(
           seriesName: initial.state.seriesName,
         },
         initial.state,
-        chapterCache
+        kavitaCache
       );
       requireMergeAuthority(rechecked.preview);
 
@@ -1300,8 +1312,8 @@ export function createProtectedMerge(
             const session = requireSession(
               "Kavita is not configured; protection cannot be verified"
             );
-            const chapterCache = new MergeChapterCache(
-              timing.chapterCacheTtlMs,
+            const kavitaCache = new MergeKavitaCache(
+              timing.kavitaCacheTtlMs,
               timing.now
             );
             const current = await resolveMergeAuthority(
@@ -1310,7 +1322,7 @@ export function createProtectedMerge(
               deps.settings,
               reviewRequestForJob(job),
               job.payload.mergeProtection,
-              chapterCache
+              kavitaCache
             );
             requireMergeAuthority(current.preview);
             job.payload.mergeProtection = current.state;
@@ -1336,7 +1348,7 @@ export function createProtectedMerge(
                       signal,
                       journal,
                       current,
-                      chapterCache
+                      kavitaCache
                     ),
                   job.id
                 )
@@ -1347,7 +1359,7 @@ export function createProtectedMerge(
                   signal,
                   undefined,
                   current,
-                  chapterCache
+                  kavitaCache
                 );
             // After the merge's own history entry: the repair records its own.
             return await repairMergedCover(job, result, log, signal);

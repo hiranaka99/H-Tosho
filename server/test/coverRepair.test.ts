@@ -104,6 +104,12 @@ function fakeKavita(options: {
   folderPath: string;
   regenerates: boolean;
   refreshReads?: number;
+  /**
+   * Kavita before 0.9.1: the method-scoped task status calls are rejected and
+   * the bare call only knows scan tasks, so it reports idle. The refresh's
+   * cover (if any) appears after this many further series reads.
+   */
+  legacyTaskStatus?: { coverAfterSeriesReads: number };
   cover?: FakeKavita["cover"];
 }): FakeKavita {
   const seriesId = nextSeriesId++;
@@ -113,6 +119,7 @@ function fakeKavita(options: {
     cover: options.cover ?? { token: null, image: null, locked: false },
     coverTaskReads: 0,
   };
+  let legacyReadsLeft: number | null = null;
   const regenerate = () => {
     if (options.regenerates)
       kavita.cover = {
@@ -129,6 +136,10 @@ function fakeKavita(options: {
     kavita.requests.push({ method, url, body });
     if (url.includes("/api/Server/server-info-slim"))
       return Response.json({ kavitaVersion: "0.9.1", installId: "install" });
+    if (options.legacyTaskStatus && url.includes("/api/Server/is-task-running"))
+      return url.includes("methodName=")
+        ? new Response("The methodName field is required.", { status: 400 })
+        : Response.json(false);
     if (url.includes("/api/Server/is-task-running?")) {
       const methodName = new URL(url).searchParams.get("methodName");
       if (
@@ -139,7 +150,11 @@ function fakeKavita(options: {
       if (--kavita.coverTaskReads === 0) regenerate();
       return Response.json(true);
     }
-    if (url.endsWith(`/api/Series/${seriesId}`))
+    if (url.endsWith(`/api/Series/${seriesId}`)) {
+      if (legacyReadsLeft !== null && --legacyReadsLeft <= 0) {
+        legacyReadsLeft = null;
+        regenerate();
+      }
       return Response.json({
         id: seriesId,
         libraryId: 7,
@@ -149,6 +164,7 @@ function fakeKavita(options: {
         coverImage: kavita.cover.token,
         coverImageLocked: kavita.cover.locked,
       });
+    }
     if (url.includes("/api/Series/metadata?"))
       return Response.json({ ...EMPTY_METADATA, seriesId });
     if (url.includes("/api/Library/libraries"))
@@ -168,7 +184,10 @@ function fakeKavita(options: {
           })
         : Response.json("no-cover-image", { status: 400 });
     if (url.endsWith("/api/Series/refresh-metadata") && method === "POST") {
-      if (options.refreshReads) kavita.coverTaskReads = options.refreshReads;
+      if (options.legacyTaskStatus)
+        legacyReadsLeft = options.legacyTaskStatus.coverAfterSeriesReads;
+      else if (options.refreshReads)
+        kavita.coverTaskReads = options.refreshReads;
       else regenerate();
       return new Response(null, { status: 200 });
     }
@@ -494,11 +513,10 @@ test("once Kavita's cover task finishes without a cover, the first page is uploa
     "/api/Series/refresh-metadata",
     "/api/Upload/series",
   ]);
-  // One read by the repair; the cover history's observation makes the other
-  // two (before and after its image read) to guard against a concurrent change.
-  assert.ok(
-    dtoReadsBeforeRefresh(kavita) <= 3,
-    "the repair re-read the series"
+  assert.equal(
+    dtoReadsBeforeRefresh(kavita),
+    1,
+    "the series DTO is read once before the refresh"
   );
   const [entry] = await history(kavita.seriesId);
   assert.equal(entry.origin, "cover-first-page");
@@ -529,4 +547,28 @@ test("a cover Kavita generates during its cover task is kept and no first page i
   const covers = await historyCovers(kavita.seriesId, entry.id);
   assert.equal(covers.before.state, "absent");
   assert.equal(covers.after.state, "captured");
+});
+
+test("on Kavita that cannot report its cover task, repair polls for the cover instead of uploading the first page", async () => {
+  const kavita = fakeKavita({
+    folderPath: seriesFolder("Legacy task status"),
+    regenerates: true,
+    legacyTaskStatus: { coverAfterSeriesReads: 3 },
+  });
+
+  const res = await withProductionTimeout(async () => repair(kavita.seriesId));
+
+  assert.deepEqual(await readJson(res), {
+    status: "repaired",
+    path: "kavita-refresh",
+  });
+  assert.deepEqual(posts(kavita), ["/api/Series/refresh-metadata"]);
+  assert.deepEqual(kavita.cover.image, regenerated);
+  assert.ok(
+    !kavita.requests.some(
+      (request) =>
+        request.url === "https://kavita.example/api/Server/is-task-running"
+    ),
+    "the bare call only knows scan tasks, so it is not asked about covers"
+  );
 });

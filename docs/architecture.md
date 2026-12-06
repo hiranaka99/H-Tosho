@@ -36,7 +36,11 @@ behaviour is documented in the [README](../README.md) and the
   weak ETags (`Cache-Control: no-cache`), tagged with a per-process id so a tag
   from an earlier run never matches: `GET /home/matches`, `/home/updates` and
   `/home/activity` answer `304` before reading anything else. When a tracked
-  table gains a Home reader, add its trigger there.
+  table gains a Home reader, add its trigger there. A module that memoizes its
+  own rows registers its topic and triggers with `trackTopic()` instead
+  (`module:<name>` topics), so `revisions.ts` names no other module's tables
+  or job types; registration installs them on the open connection and every
+  later one, and bumps the topic so nothing memoized earlier is reused.
 
 ## Library mutations and archives
 
@@ -76,6 +80,15 @@ behaviour is documented in the [README](../README.md) and the
   trusted roots come from one version.
 - `kavita/scans.ts` distinguishes completed, unavailable and timed-out waits;
   callers retain operation-specific verification in `libraryOperations.ts`.
+  Inside the grace window (15 s by default) polling ramps up from 0.5 s, 1 s,
+  2 s and 3 s to the caller's interval, so a fast scan is noticed within
+  seconds; after it, the interval starts at the caller's and grows by half
+  each poll, up to 15 s. An idle
+  status counts as finished once a task was seen running or the grace window
+  has passed. A caller's `verify` can end the wait earlier: once Kavita reports
+  idle and the settle time (`DEFAULT_SCAN_SETTLE_MS`, 1 s) has passed since the
+  wait began, a `verify` that finds the expected change already indexed counts
+  as completed; a false or failed check keeps waiting.
 
 ## Metadata matching and sync
 
@@ -159,6 +172,12 @@ behaviour is documented in the [README](../README.md) and the
   caller whose writes trust the library roots) always asks Kavita and stores
   its answer; a failed request leaves the earlier answer in place. A
   connection change clears every connection's entry.
+- Kavita server-info cache: `KavitaClient.getServerInfo()` (`kavita/client.ts`)
+  shares Kavita's install id and version across every client of one
+  connection, kept for 60 seconds from when Kavita answered. Concurrent
+  lookups share the request in flight; a failed request is not kept, and a
+  connection change clears every entry (an answer arriving after the change is
+  not kept either).
 - Library series listing cache: `services/librarySeriesListings.ts` keeps each
   `GET /kavita/libraries/:id/series` reply (its JSON, weak ETag and each
   compressed form once asked for) for 8 seconds, at most 16 listings, least
@@ -209,19 +228,39 @@ behaviour is documented in the [README](../README.md) and the
   updates every attempt in a **Retry Family** together; archive hashes reconcile
   unfinished moves after restart. `staging.ts` waits for downloads outside
   library ownership, then the commit runs under exclusive ownership.
-  `verification.ts` rescans until every moved archive is indexed. Verified
+  `verification.ts` rescans until every moved archive is indexed. Within one
+  merge step, back-to-back rechecks reuse Kavita's library list, each
+  library's series list and chapter listings for 5 seconds
+  (`MergeKavitaCache` in `authority.ts`); local files, ComicInfo and Field
+  Policies are always read fresh. Verified
   regrouping transfers current source/target protection before later sync;
   late-index recovery is idempotent and does not resurrect a deliberate later
   unlock. Merge name confirmation uses actual post-write readback. ComicInfo
   authoring remains explicit, protection-preserving and series-journaled.
-- Generic code stays merge-free through two seams. `jobs/lifecycle.ts` lets a
+- Field Policy reads (`GET`/`PUT /series/:id/field-locks`, metadata restore)
+  run late-index recovery first (`recoverSeries`). `stateStore.ts` caches each
+  connection's incomplete merge rows until a merge row's type, status, command
+  (`payload_json`) or retained state (`state_json`) is written, so with nothing
+  pending a read runs no `json_extract` scan. Only merges that name the series
+  (target, source, identity, policy or archive) or share its folder are
+  considered, and their disk checks are asynchronous. A series a merge does
+  not name can share its folder only if Kavita created it after the merge
+  claimed protection, so each merge records the highest Kavita series id it
+  saw then (`seriesIdCeiling`; Kavita never reuses ids): an older series makes
+  no Kavita call and no recovery disk call. A newer one (a possible regroup),
+  or any series while a merge saved before the ceiling is pending, costs one
+  Kavita series read; if Kavita cannot answer, the read goes on without folder
+  matches and the merge stays pending.
+- Generic code stays merge-free through three seams. `jobs/lifecycle.ts` lets a
   job type seed its initial state, hydrate it, carry it into retries, refuse
   retry or clearing, and release resources when a job stops or settles; Protected Merge
   and metadata restore register hooks there. `downloader/publishGuard.ts` lets
   the engine publish every download, CBZ or folder, through the installed
   Protected Merge guard; without one, a download that belongs to a merge fails
-  instead of publishing unprotected. Both are installed
-  when `merge/index.ts` loads; the server entry imports it, so they are in
+  instead of publishing unprotected. `db/revisions.ts` `trackTopic()` lets
+  `stateStore.ts` register the triggers behind its incomplete-merge cache. The
+  first two are installed when `merge/index.ts` loads, the third when
+  `stateStore.ts` loads; the server entry imports the module, so they are in
   place before startup runs.
 
 ## Metadata history and restore
@@ -280,7 +319,16 @@ behaviour is documented in the [README](../README.md) and the
   (`repairSeriesCoverWithinLock`) and `repairMissingCoverWithinLock`, the
   automatic repair after unmatch, a finished download and a Protected Merge: it
   skips protected covers and reports a failure instead of failing the
-  operation. Code reachable from `merge/` imports only the lock-free module;
+  operation. The series DTO is read once before the refresh: the history's
+  before snapshot, the presence check and the cover capture share it. Kavita
+  queues the refresh as a background `GenerateCoversForSeries` task, so repair
+  waits for that task (idle, then settled for 1 s, as scan waits do) and reads
+  the series once: a refresh that finished without a cover falls back to the
+  first page at once instead of waiting out the timeout. Where Kavita cannot
+  report that task's status (before 0.9.1 its bare status call only knows scan
+  tasks, so `isTaskRunning` rejects for other methods), repair polls the
+  series instead until a cover appears or 20 seconds pass. Code reachable
+  from `merge/` imports only the lock-free module;
   `coverRepair.ts` imports the merge module. A merge checks its cover once per
   Retry Family; one completed by late-index recovery queues that check behind
   the caller's lock.

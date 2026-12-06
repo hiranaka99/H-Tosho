@@ -175,7 +175,11 @@ export interface MetadataJournal {
   beforeMetadata?: KavitaSeriesMetadataDto;
   captureArchives: (files: string[]) => Promise<void>;
   skipFieldVerification: (field: SyncField) => void;
-  captureSeriesCover: () => Promise<void>;
+  /**
+   * `series`: the series DTO the operation has just read under its lock
+   * (normally the history's before read), so a first capture reuses it.
+   */
+  captureSeriesCover: (series?: KavitaSeriesDto) => Promise<void>;
   captureVolumeCover: (volumeId: number) => Promise<void>;
   beginCoverWrite: (
     target: CoverTarget,
@@ -270,15 +274,16 @@ export async function withMetadataHistory<T>(
   /** The series as the caller already captured it for this operation. */
   captured?: MetadataHistoryBefore
 ): Promise<T> {
+  const reused =
+    captured?.snapshot.series.id === seriesId ? captured : undefined;
+  // A fresh capture checks the connection itself; a reused one may predate a change.
+  if (reused && connection() !== reused.connectionKey)
+    throw new Error("Kavita connection changed before history capture");
   const {
     connectionKey: key,
     snapshot: before,
     metadata: beforeMetadata,
-  } = captured && captured.snapshot.series.id === seriesId
-    ? captured
-    : await captureMetadataHistoryBefore(client, seriesId);
-  if (connection() !== key)
-    throw new Error("Kavita connection changed before history capture");
+  } = reused ?? (await captureMetadataHistoryBefore(client, seriesId));
   const id = randomUUID(),
     db = getDb();
   db.insert(schema.metadataOperations)
@@ -319,9 +324,9 @@ export async function withMetadataHistory<T>(
   };
   const journal: MetadataJournal = {
     beforeMetadata,
-    captureSeriesCover: async () => {
+    captureSeriesCover: async (series) => {
       recordCoverField();
-      await covers.capture({ kind: "series" });
+      await covers.capture({ kind: "series" }, { series });
     },
     captureVolumeCover: async (volumeId) => {
       recordCoverField();
