@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { stubEhentaiTransport } from "./helpers/ehentaiTransport.js";
+import { readJson } from "./helpers/json.js";
 import {
   archiveMutations,
   archiveResourceAsync,
@@ -15,6 +17,11 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 const { closeDb, initDb, getDb, schema } = await import("../src/db/index.js");
 const { downloadQueue } = await import("../src/downloader/engine.js");
 const { api } = await import("../src/routes/api.js");
+const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
+  await import("../src/services/settings.js");
+const { saveEhentaiAccount } =
+  await import("../src/services/ehentaiAccount.js");
+const { resetEhentaiGate } = await import("../src/downloader/ehentaiGate.js");
 
 initDb();
 // Accepted actions only change the queue here: nothing starts downloading.
@@ -52,6 +59,58 @@ const remove = (id: number) =>
   api.request(`/downloads/${id}`, { method: "DELETE" });
 const post = (id: number, action: string) =>
   api.request(`/downloads/${id}/${action}`, { method: "POST" });
+
+test("enqueuing E-Hentai accepts a gallery from one gdata request", async (t) => {
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: dataDir });
+  saveEhentaiAccount({
+    site: "e-hentai",
+    session: { ipb_member_id: "77", ipb_pass_hash: "hashhash" },
+    expectedRevision: 0,
+  });
+  resetEhentaiGate({ api: { minGapMs: 1, maxConcurrent: 1 } });
+  t.after(() => resetEhentaiGate());
+  const gid = 3300001;
+  const token = "0a0b0c0d0e";
+  const galleryId = `${gid}-${token}`;
+  const requests = stubEhentaiTransport(t, (request) => {
+    if (request.host === "api.e-hentai.org" && request.path === "/api.php")
+      return {
+        body: JSON.stringify({
+          gmetadata: [
+            {
+              gid,
+              token,
+              title: "Lantern &amp; Moon",
+              filecount: "3",
+              tags: [],
+            },
+          ],
+        }),
+      };
+    return undefined;
+  });
+
+  const response = await api.request("/downloads", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source: "ehentai", galleryId }),
+  });
+  const result = await readJson(response);
+  assert.equal(response.status, 202, JSON.stringify(result));
+  assert.equal(downloadQueue.get(result.id)?.title, "Lantern & Moon");
+  assert.deepEqual(requests, [
+    {
+      host: "api.e-hentai.org",
+      path: "/api.php",
+      method: "POST",
+      body: JSON.stringify({
+        method: "gdata",
+        gidlist: [[gid, token]],
+        namespace: 1,
+      }),
+    },
+  ]);
+});
 
 test("Retry failed skips removed downloads and archives under edit", async () => {
   const removedPath = path.join(dataDir, "removed.cbz");

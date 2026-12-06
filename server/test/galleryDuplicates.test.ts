@@ -20,10 +20,18 @@ const {
   lookupLibraryMatches,
   findKnownLibraryDuplicateKeys,
 } = await import("../src/services/galleryDuplicates.js");
-const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
-  await import("../src/services/settings.js");
+const {
+  getDownloaderSettings,
+  setDownloaderSettings,
+  setKavitaConnection,
+  DEFAULT_DOWNLOADER,
+} = await import("../src/services/settings.js");
+const { getAccountRevision, saveEhentaiAccount } =
+  await import("../src/services/ehentaiAccount.js");
+const { resetEhentaiGate } = await import("../src/downloader/ehentaiGate.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
-const { downloadQueue } = await import("../src/downloader/engine.js");
+const { DownloadQueue, downloadQueue } =
+  await import("../src/downloader/engine.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { api } = await import("../src/routes/api.js");
 const { buildZip } = await import("../src/downloader/zip.js");
@@ -34,6 +42,9 @@ import type { DoujinGallery } from "../src/downloader/types.js";
 import type { KavitaSeriesMetadataDto } from "../src/kavita/types.js";
 import { readJson } from "./helpers/json.js";
 import { kavitaLibrary, kavitaSeries } from "./helpers/kavita.js";
+import { stubEhentaiTransport } from "./helpers/ehentaiTransport.js";
+import { until } from "./helpers/waiting.js";
+import { readComicInfoAndImageCount } from "../src/lib/cbz.js";
 initDb();
 const originalProviders = { ...doujinProviders };
 const originalEnqueue = downloadQueue.enqueue;
@@ -628,6 +639,238 @@ test("download API blocks possible duplicates without starting work and supports
   );
   assert.equal(queued, 1);
 });
+
+const ehentaiItem = {
+  source: "ehentai",
+  galleryId: "3300002-0a0b0c0d0e",
+  url: "https://exhentai.org/g/3300002/0a0b0c0d0e/",
+} as const;
+const ehentaiPath = new URL(ehentaiItem.url).pathname;
+const viewerPaths = ["/s/1111111111/3300002-1", "/s/2222222222/3300002-2"];
+
+function saveEhentaiSession(site: "e-hentai" | "exhentai", pass = "hashhash") {
+  saveEhentaiAccount({
+    site,
+    session: {
+      ipb_member_id: "77",
+      ipb_pass_hash: pass,
+      igneous: "fixture",
+    },
+    expectedRevision: getAccountRevision(),
+  });
+}
+
+function gdataReply() {
+  return {
+    contentType: "application/json",
+    body: JSON.stringify({
+      gmetadata: [
+        {
+          gid: 3300002,
+          token: "0a0b0c0d0e",
+          title: "Lantern &amp; Moon",
+          title_jpn: "月の灯り",
+          filecount: "2",
+          tags: [
+            "language:translated",
+            "language:turkish",
+            "artist:sample artist",
+            "other:uncensored",
+          ],
+        },
+      ],
+    }),
+  };
+}
+
+function ehentaiGalleryHtml(page: number) {
+  return `<h1 id="gn">Lantern &amp; Moon</h1><h1 id="gj">月の灯り</h1>
+    <div id="gdd"><table>
+      <tr><td>Length:</td><td>2 pages</td></tr>
+      <tr><td>Language:</td><td>Turkish TR</td></tr>
+    </table></div>
+    <div id="taglist">
+      <a id="ta_artist:sample_artist" href="/tag/artist:sample+artist">Sample Artist</a>
+      <a id="ta_other:uncensored" href="/tag/other:uncensored">Uncensored</a>
+    </div>
+    ${page === 0 ? `<table class="ptt"><tr><td><a href="${ehentaiPath}?p=1">&gt;</a></td></tr></table>` : ""}
+    <div id="gdt"><a href="${viewerPaths[page]}">Page</a></div>`;
+}
+
+const fastEhentaiLane = { minGapMs: 1, maxConcurrent: 4 };
+const checkEhentaiDuplicates = () =>
+  post("/downloads/duplicates", { items: [ehentaiItem] });
+
+function ehentaiGalleryReply(request: { host: string; path: string }) {
+  const { host } = request;
+  if (host === "api.e-hentai.org" && request.path === "/api.php")
+    return gdataReply();
+  if (host === "exhentai.org" && request.path === ehentaiPath)
+    return { body: ehentaiGalleryHtml(0) };
+  if (host === "exhentai.org" && request.path === `${ehentaiPath}?p=1`)
+    return { body: ehentaiGalleryHtml(1) };
+  return undefined;
+}
+
+test("ExHentai enqueue returns the same duplicate report as full gallery resolution", async (t) => {
+  saveEhentaiSession("exhentai");
+  resetEhentaiGate({ html: fastEhentaiLane, api: fastEhentaiLane });
+  t.after(() => resetEhentaiGate());
+  owned("hitomi", "1", {
+    title: "月の灯り",
+    language: "Turkish",
+    tags: ["uncensored"],
+  });
+  owned("hitomi", "2", {
+    title: "月の灯り",
+    language: "English",
+    tags: ["uncensored"],
+  });
+  const requests = stubEhentaiTransport(t, ehentaiGalleryReply);
+
+  const blocked = await post("/downloads", ehentaiItem);
+  const { error, ...report } = await readJson(blocked);
+  assert.equal(blocked.status, 409);
+  assert.equal(error, "possible-duplicate");
+  assert.equal(queued, 0);
+  assert.deepEqual(
+    requests.map((request) => [request.host, request.path]),
+    [["api.e-hentai.org", "/api.php"]]
+  );
+
+  const full = await resolveDuplicateGallery("ehentai", ehentaiItem.url, true);
+  assert.deepEqual(
+    report.reports[0].matches.map(
+      (match: { galleryId: string }) => match.galleryId
+    ),
+    ["1"]
+  );
+  const expected = await findDuplicateReports([recordGalleryIdentity(full)]);
+  assert.deepEqual(report, JSON.parse(JSON.stringify(expected)));
+});
+
+test("an ExHentai worker and preview resolve every page after a metadata-only preflight", async (t) => {
+  saveEhentaiSession("exhentai");
+  resetEhentaiGate({
+    html: fastEhentaiLane,
+    api: fastEhentaiLane,
+    image: fastEhentaiLane,
+  });
+  t.after(() => resetEhentaiGate());
+  const jpeg = Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+    Buffer.alloc(4096, 1),
+  ]);
+  const requests = stubEhentaiTransport(t, (request) => {
+    const { host } = request;
+    const index = viewerPaths.indexOf(request.path);
+    if (host === "exhentai.org" && index >= 0)
+      return {
+        body: `<div id="i3"><img id="img" src="https://node1.hath.network:10101/h/page-${index + 1}.jpg"></div>`,
+      };
+    if (host === "node1.hath.network")
+      return { body: jpeg, contentType: "image/jpeg" };
+    return ehentaiGalleryReply(request);
+  });
+  const checked = await checkEhentaiDuplicates();
+  assert.equal(checked.status, 200, await checked.text());
+  assert.deepEqual(
+    requests.map((request) => request.path),
+    ["/api.php"]
+  );
+
+  const worker = new DownloadQueue(() => ({
+    ...getDownloaderSettings(),
+    maxImageConcurrency: 1,
+  }));
+  try {
+    const id = worker.enqueue(
+      "ehentai",
+      ehentaiItem.galleryId,
+      null,
+      "cbz",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ehentaiItem.url
+    );
+    await until(
+      () => ["completed", "failed"].includes(worker.get(id)?.status ?? ""),
+      "the ExHentai download"
+    );
+    const download = worker.get(id);
+    assert.equal(
+      download?.status,
+      "completed",
+      download?.errorMessage ?? undefined
+    );
+    assert.ok(download?.outputPath);
+    assert.equal(
+      (await readComicInfoAndImageCount(download.outputPath)).imageCount,
+      2
+    );
+    assert.deepEqual(
+      requests.map((request) => request.path),
+      [
+        "/api.php",
+        ehentaiPath,
+        `${ehentaiPath}?p=1`,
+        viewerPaths[0],
+        "/h/page-1.jpg",
+        viewerPaths[1],
+        "/h/page-2.jpg",
+      ]
+    );
+  } finally {
+    await worker.shutdown();
+  }
+
+  const preview = await post("/doujin/gallery", {
+    source: "ehentai",
+    idOrUrl: ehentaiItem.url,
+  });
+  const previewed = await readJson(preview);
+  assert.equal(preview.status, 200, JSON.stringify(previewed));
+  assert.equal(previewed.pageCount, 2);
+  assert.deepEqual(
+    previewed.previewPages.map((url: string) => {
+      const encoded = new URL(url, "http://localhost").searchParams.get("u");
+      assert.ok(encoded);
+      return Buffer.from(encoded, "base64url").toString("utf8");
+    }),
+    viewerPaths.map((viewerPath) => `https://exhentai.org${viewerPath}`)
+  );
+});
+
+test("E-Hentai preflight metadata expires after 20 minutes and on account or site changes", async (t) => {
+  saveEhentaiSession("exhentai");
+  resetEhentaiGate({ api: { minGapMs: 0, maxConcurrent: 1 } });
+  t.after(() => resetEhentaiGate());
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const requests = stubEhentaiTransport(t, ehentaiGalleryReply);
+  const check = checkEhentaiDuplicates;
+
+  assert.equal((await check()).status, 200);
+  t.mock.timers.tick(19 * 60_000);
+  assert.equal((await check()).status, 200);
+  assert.equal(requests.length, 1);
+  t.mock.timers.tick(2 * 60_000);
+  assert.equal((await check()).status, 200);
+  assert.equal(requests.length, 2);
+
+  saveEhentaiSession("exhentai", "newhash");
+  assert.equal((await check()).status, 200);
+  assert.equal(requests.length, 3);
+  saveEhentaiAccount({
+    site: "e-hentai",
+    expectedRevision: getAccountRevision(),
+  });
+  assert.equal((await check()).status, 200);
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every(({ host }) => host === "api.e-hentai.org"));
+});
+
 test("concurrent cross-source requests cannot both bypass review", async () => {
   const responses = await Promise.all([
     post("/downloads", { source: "hitomi", galleryId: "1" }),
@@ -870,7 +1113,7 @@ test("duplicate API validates size and providers without fetching galleries", as
   );
 });
 
-test("fresh preflight metadata is reused by the worker without a second provider request", async () => {
+test("a worker can reuse full preflight resolution after 19 minutes in the queue", async (t) => {
   let calls = 0;
   doujinProviders.hitomi = {
     ...originalProviders.hitomi,
@@ -879,7 +1122,9 @@ test("fresh preflight metadata is reused by the worker without a second provider
       return gallery("hitomi", id);
     },
   };
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   await prepareDuplicateCheck([{ source: "hitomi", galleryId: "cache" }]);
+  t.mock.timers.tick(19 * 60_000);
   await resolveDuplicateGallery("hitomi", "cache", true);
   assert.equal(calls, 1);
 });
@@ -894,7 +1139,7 @@ test("expired metadata is refreshed rather than supplying stale CDN URLs", async
   };
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   await resolveDuplicateGallery("hitomi", "expired");
-  t.mock.timers.tick(61_000);
+  t.mock.timers.tick(21 * 60_000);
   await resolveDuplicateGallery("hitomi", "expired", true);
   assert.equal(calls, 2);
 });

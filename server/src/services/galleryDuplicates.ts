@@ -8,7 +8,11 @@ import type { OwnedCopyRef } from "../contracts/betterEditionSearch.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import { duplicateTasksByGallery } from "../downloader/duplicateTasks.js";
-import type { DoujinGallery } from "../downloader/types.js";
+import type {
+  DoujinGallery,
+  DoujinGalleryMetadata,
+  DoujinProvider,
+} from "../downloader/types.js";
 import {
   type DoujinSource,
   isDoujinSource,
@@ -42,17 +46,22 @@ import {
   readField,
 } from "../contracts/guards.js";
 
-// A preflight resolves metadata, never image bytes. Reuse that result at enqueue
-// and consume it in the worker so duplicate checking does not double provider traffic.
-const prepared = new Map<
+const PREPARED_TTL_MS = 20 * 60_000;
+type PreparedGalleries<T> = Map<
   string,
-  { provider: unknown; at: number; gallery: Promise<DoujinGallery> }
->();
+  { loader: unknown; at: number; gallery: Promise<T> }
+>;
+
+// Some providers supply only metadata at preflight. Keep that separate from
+// the full galleries that preview and the worker need.
+const prepared: PreparedGalleries<DoujinGallery> = new Map();
+const preparedMetadata: PreparedGalleries<DoujinGalleryMetadata> = new Map();
 
 // An account/site cutover changes which galleries are even visible (ExHentai
 // vs public E-Hentai): stale preflights must not survive the change.
 onEhentaiAccountChange(() => {
   prepared.clear();
+  preparedMetadata.clear();
 });
 
 /** Canonical cache key so preflight lookups by bare galleryId and worker lookups by frozen URL share one entry. */
@@ -80,27 +89,46 @@ export async function resolveDuplicateGallery(
 ): Promise<DoujinGallery> {
   const provider = getDoujinProvider(source);
   if (!provider) throw new Error(`Unknown source: ${source}`);
-  const key = duplicateCacheKey(source, galleryId);
-  const providerGetGallery = Reflect.get(provider, "getGallery") as unknown;
-  let cached = prepared.get(key);
+  return resolvePreparedGallery(
+    prepared,
+    provider,
+    "getGallery",
+    () => provider.getGallery(galleryId),
+    galleryId,
+    consume
+  );
+}
+
+/**
+ * One in-flight or recent resolution per gallery, reused for PREPARED_TTL_MS
+ * so a queued download can pick up its preflight. A replaced provider method
+ * (a different loader) never serves the old result.
+ */
+async function resolvePreparedGallery<T>(
+  cache: PreparedGalleries<T>,
+  provider: DoujinProvider,
+  method: "getGallery" | "getGalleryMetadata",
+  load: () => Promise<T>,
+  idOrUrl: string,
+  consume = false
+): Promise<T> {
+  const key = duplicateCacheKey(provider.id, idOrUrl);
+  const loader = Reflect.get(provider, method) as unknown;
+  let cached = cache.get(key);
   if (
     !cached ||
-    cached.provider !== providerGetGallery ||
-    Date.now() - cached.at > 60_000
+    cached.loader !== loader ||
+    Date.now() - cached.at >= PREPARED_TTL_MS
   ) {
-    cached = {
-      provider: providerGetGallery,
-      at: Date.now(),
-      gallery: provider.getGallery(galleryId),
-    };
-    prepared.set(key, cached);
-    while (prepared.size > 64) deleteOldest(prepared);
+    cached = { loader, at: Date.now(), gallery: load() };
+    cache.set(key, cached);
+    while (cache.size > 64) deleteOldest(cache);
   }
-  if (consume) prepared.delete(key);
+  if (consume) cache.delete(key);
   try {
     return await cached.gallery;
   } catch (error) {
-    if (prepared.get(key) === cached) prepared.delete(key);
+    if (cache.get(key) === cached) cache.delete(key);
     throw error;
   }
 }
@@ -622,7 +650,9 @@ export function scannedArchivePaths(): Set<string> {
   return new Set(rows.map((row) => row.key.slice(FILE_KEY_PREFIX.length)));
 }
 
-export function recordGalleryIdentity(gallery: DoujinGallery): GalleryIdentity {
+export function recordGalleryIdentity(
+  gallery: DoujinGalleryMetadata & { pages?: string[] }
+): GalleryIdentity {
   const edition = tagEdition(gallery.tags);
   const identity: GalleryIdentity = {
     source: gallery.source,
@@ -631,7 +661,7 @@ export function recordGalleryIdentity(gallery: DoujinGallery): GalleryIdentity {
     titleAlt: gallery.titleAlt,
     artists: gallery.artists ?? [],
     language: gallery.language,
-    pageCount: gallery.pages.length || gallery.pageCount,
+    pageCount: gallery.pages?.length || gallery.pageCount,
     ...(edition ? { edition } : {}),
   };
   saveIdentity(identity);
@@ -1212,10 +1242,28 @@ export async function prepareDuplicateCheck(
 ): Promise<GalleryIdentity[]> {
   if (refresh) invalidateDuplicateLibrary();
   const identities = await mapLimit(items, 3, async (item) => {
-    const gallery = await resolveDuplicateGallery(
-      item.source,
-      item.url ?? item.galleryId
-    );
+    const { source, galleryId, url } = item;
+    const provider = getDoujinProvider(source);
+    if (!provider) throw new Error(`Unknown source: ${source}`);
+    const idOrUrl = url ?? galleryId;
+    // A metadata-only lookup skips the image list the worker resolves later.
+    const gallery = provider.getGalleryMetadata
+      ? await resolvePreparedGallery(
+          preparedMetadata,
+          provider,
+          "getGalleryMetadata",
+          () =>
+            provider.getGalleryMetadata?.(idOrUrl) ??
+            provider.getGallery(idOrUrl),
+          idOrUrl
+        )
+      : await resolvePreparedGallery(
+          prepared,
+          provider,
+          "getGallery",
+          () => provider.getGallery(idOrUrl),
+          idOrUrl
+        );
     return recordGalleryIdentity(gallery);
   });
   await scanLibrary();
