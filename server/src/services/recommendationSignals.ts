@@ -4,10 +4,13 @@ import { mapLimit } from "../lib/http.js";
 import {
   clearCachedSeriesMetadataForSignals,
   getCachedSeriesMetadataForSignals,
-  loadSavedSignalMetadata,
   setCachedSeriesMetadataForSignals,
   signalGenres,
 } from "./seriesMetadataCache.js";
+import {
+  loadSavedSignalMetadata,
+  onSeriesArtistsInvalidated,
+} from "./seriesArtists.js";
 import {
   getKavitaConnection,
   getRecommendationSettings,
@@ -62,6 +65,8 @@ export function invalidateRecommendationSeries(seriesId: number): void {
   if (listing) staleListingSeries.add(seriesId);
   for (const listener of listeners) listener();
 }
+
+onSeriesArtistsInvalidated(invalidateRecommendationSeries);
 
 export function clearRecommendationSignals(): void {
   listing = null;
@@ -211,7 +216,8 @@ export async function buildKavitaSignals(): Promise<KavitaSeriesSignal[]> {
         artists: savedMeta.artists,
         webLinks: savedMeta.webLinks,
       };
-      metadata.set(series.id, { at: Date.now(), signal });
+      // As fresh as the Kavita read behind the row, not the seeding.
+      metadata.set(series.id, { at: savedMeta.readAt, signal });
       return signal;
     }
     try {

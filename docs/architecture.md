@@ -159,6 +159,12 @@ behaviour is documented in the [README](../README.md) and the
   writes, also deletes the series' saved row for the current connection. A
   connection change only clears memory; the daily database maintenance
   deletes rows not read from Kavita for 30 days.
+  Each row also keeps the series' genres (`genres_json`; NULL on rows saved
+  before genres were kept) and web links (`web_links`), so recommendation taste
+  signals can start from it: `loadSavedSignalMetadata()` serves them rows read
+  within the same hour, and a seeded signal counts as read when its row was.
+  `onSeriesArtistsInvalidated()` tells the signals module about each
+  invalidation.
 - `GET /kavita/status` (`routes/api/kavita.ts`), which the connection
   indicator polls from every open tab, reuses its last connection test for 30
   seconds, errors included, and concurrent polls share one in-flight test.
