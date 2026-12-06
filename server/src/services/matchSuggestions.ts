@@ -328,14 +328,15 @@ export async function scanMatchSuggestions(options: {
     failed = 0,
     checked = 0;
   options.progress(0, targets.length);
-  // Sequential searches respect the same provider throttles as Identify.
-  for (const series of targets) {
+  // Run up to 2 series concurrently so fast Metadata Providers (MangaDex/MAL)
+  // overlap AniList's serialized rate limiter without exceeding its pacing.
+  await mapLimit(targets, 2, async (series) => {
     check();
     const providerOrder = providerOrderFor(series.libraryId, enabledProviders);
     if (!providerOrder.length) {
       failed++;
       options.progress(++processed, targets.length);
-      continue;
+      return;
     }
     const outcome = await autoMatch(series, {
       providerOrder,
@@ -387,7 +388,7 @@ export async function scanMatchSuggestions(options: {
       db.delete(schema.matchSuggestions).where(where).run();
     }
     options.progress(++processed, targets.length);
-  }
+  });
   const matchable = listMatchSuggestions().filter(
     (item) => !scopedIds || scopedIds.has(item.seriesId)
   ).length;

@@ -202,12 +202,16 @@ export async function autoMatch(
   // No confident match with the full series name? Kavita names often concatenate
   // title + subtitle ("Aizome - Fill With LOVE") and provider title search can't
   // see through the compound string — retry each separator-delimited part so bare
-  // titles still surface. Only runs when the first pass found nothing usable.
-  const topScore = candidates.reduce((m, c) => Math.max(m, c.score), 0);
-  if (topScore < threshold) {
+  // titles still surface. Stop once a high-confidence match hits (or threshold
+  // is met during background matching) so later parts do not stall on slow
+  // providers.
+  const bestScore = () => candidates.reduce((m, c) => Math.max(m, c.score), 0);
+  if (bestScore() < threshold) {
+    const exitBar = options.searchAll ? 0.97 : threshold;
     for (const part of titleSearchParts(query)) {
       if (part === query) continue;
       await searchProviders(part);
+      if (bestScore() >= exitBar) break;
     }
   }
   // The same title can surface from multiple live searches (full name plus

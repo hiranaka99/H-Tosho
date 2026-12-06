@@ -229,6 +229,60 @@ test("suggestions and rejections stay isolated when switching Kavita servers", a
   );
 });
 
+test("match-suggestion scans overlap up to 2 series concurrently so fast providers do not wait behind slow ones", async () => {
+  const md = getProvider("mangadex")!;
+  const originalMdSearch = md.search;
+  setProviderSetting("mangadex", { enabled: true });
+  let inFlight = 0;
+  let peakInFlight = 0;
+  const gate = Promise.withResolvers<void>();
+  let enteredSecond = false;
+  provider.search = async (query) => {
+    inFlight++;
+    peakInFlight = Math.max(peakInFlight, inFlight);
+    if (query === "Series One") {
+      await gate.promise;
+    } else if (query === "Series Two") {
+      enteredSecond = true;
+      gate.resolve();
+    }
+    inFlight--;
+    return [
+      {
+        providerId: "anilist",
+        providerSeriesId: `al-${query}`,
+        title: query,
+        type: "MANGA",
+      },
+    ];
+  };
+  md.search = async (query) => [
+    {
+      providerId: "mangadex",
+      providerSeriesId: `md-${query}`,
+      title: query,
+      type: "MANGA",
+    },
+  ];
+  try {
+    const result = await scanMatchSuggestions({
+      checkCancelled() {},
+      progress() {},
+      log() {},
+      targets: [
+        { id: 10, name: "Series One", libraryId: 1, libraryName: "Manga" },
+        { id: 11, name: "Series Two", libraryId: 1, libraryName: "Manga" },
+        { id: 12, name: "Series Three", libraryId: 1, libraryName: "Manga" },
+      ],
+    });
+    assert.equal(enteredSecond, true);
+    assert.equal(peakInFlight, 2);
+    assert.deepEqual(result, { processed: 3, matchable: 3, failed: 0 });
+  } finally {
+    md.search = originalMdSearch;
+  }
+});
+
 test("recent activity combines completed downloads with match history in UTC time order", async () => {
   const db = getDb();
   db.insert(schema.syncHistory)
