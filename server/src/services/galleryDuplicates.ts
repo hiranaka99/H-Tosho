@@ -1226,10 +1226,17 @@ export interface BetterEditionOf extends OwnedCopyRef {
 export async function findBetterEditions(
   items: GalleryIdentity[]
 ): Promise<Map<string, BetterEditionOf>> {
-  const out = new Map<string, BetterEditionOf>();
-  if (!items.length) return out;
+  if (!items.length) return new Map();
   await scanLibrary();
-  const { reports, ownedUncensored } = inspectLibrary(items);
+  return betterEditionsIn(inspectLibrary(items));
+}
+
+/** The Better Edition verdicts of one check. */
+function betterEditionsIn({
+  reports,
+  ownedUncensored,
+}: LibraryInspection): Map<string, BetterEditionOf> {
+  const out = new Map<string, BetterEditionOf>();
   for (const report of reports) {
     if (
       !report.matches.length ||
@@ -1290,12 +1297,10 @@ export interface LibraryArchives {
 }
 
 /**
- * Run the duplicate-library scan (within its cache window) and report what it
- * holds. Read-only: nothing is invalidated, and the identities are the stored
- * ones, not copies.
+ * The library's archives as the last scan read them. The identities are the
+ * stored ones, not copies.
  */
-export async function scanLibraryArchives(): Promise<LibraryArchives> {
-  await scanLibrary();
+function libraryArchives(): LibraryArchives {
   const copies: GalleryIdentity[] = [];
   for (const { identity } of getStoredIndex().entries.values())
     if (
@@ -1305,6 +1310,35 @@ export async function scanLibraryArchives(): Promise<LibraryArchives> {
     )
       copies.push(identity);
   return { copies, missingMetadata: [...untaggedStamps.keys()] };
+}
+
+/**
+ * One look at the library for a whole Better Edition Search: the archives the
+ * scan holds, and Better Edition verdicts against what H-Tosho owned, had
+ * queued and had on disk when it was taken.
+ */
+export interface LibrarySnapshot extends LibraryArchives {
+  /**
+   * `findBetterEditions()` against the snapshot: no scan runs, and each
+   * archive is looked up on disk once however many checks match it.
+   */
+  betterEditions: (items: GalleryIdentity[]) => Map<string, BetterEditionOf>;
+}
+
+/**
+ * Run the duplicate-library scan (within its cache window) once, and build
+ * the checker a Better Edition Search reuses for every query. Read-only:
+ * nothing is invalidated.
+ */
+export async function snapshotLibrary(): Promise<LibrarySnapshot> {
+  await scanLibrary();
+  // The snapshot outlives this call: it keeps its own copy of ownership.
+  const checker = buildChecker([], true, new Set(ownedGalleryKeys()));
+  return {
+    ...libraryArchives(),
+    betterEditions: (items) =>
+      items.length ? betterEditionsIn(checker.inspect(items)) : new Map(),
+  };
 }
 
 /* ---------------------------------------------------------------------------
@@ -1449,7 +1483,7 @@ export function createDuplicateChecker(
   excludedPaths: string[] = []
 ): DuplicateChecker {
   // The checker outlives this call: it keeps its own copy of ownership.
-  return buildChecker(excludedPaths, false, [], new Set(ownedGalleryKeys()));
+  return buildChecker(excludedPaths, false, new Set(ownedGalleryKeys()));
 }
 
 /** What one check found, beyond the matches a duplicate report lists. */
@@ -1541,7 +1575,6 @@ export function asyncDiskLookup(): AsyncDiskLookup {
 function buildChecker(
   excludedPaths: string[],
   includeOwned: boolean,
-  ownedIncoming: GalleryIdentity[],
   owned: ReadonlySet<string>,
   pathExists = diskLookup()
 ): DuplicateChecker & {
@@ -1571,21 +1604,6 @@ function buildChecker(
       : tracked(identityKey(candidate));
   const known = (key: string) =>
     [...(index.byStoreKey.get(key) ?? [])].some(eligible);
-  // Older downloads already have title/artist/language profiles; no provider backfill is needed.
-  const extras: GalleryIdentity[] = [];
-  if (includeOwned)
-    for (const item of ownedIncoming) {
-      if (tracked(identityKey(item)) && !known(storeKey(item)))
-        extras.push({ ...item });
-    }
-  const tags: GalleryIdentity[] = [];
-  for (const { key, identity } of tagIdentities()) {
-    if (tracked(key) && !known(`duplicate-gallery:${key}`)) tags.push(identity);
-  }
-  // Extras and tag profiles are few or cheap to index per check; stored
-  // identities use the shared index and are filtered by eligibility on read.
-  const local = new Map<string, GalleryIdentity[]>();
-  const localDirect = new Map<string, GalleryIdentity[]>();
   const push = (
     map: Map<string, GalleryIdentity[]>,
     key: string,
@@ -1595,16 +1613,43 @@ function buildChecker(
     if (list) list.push(identity);
     else map.set(key, [identity]);
   };
-  for (const candidate of [...extras, ...tags]) {
-    for (const title of indexTitleKeys(candidate))
-      push(local, title, candidate);
-    for (const key of candidate.sourceKeys ?? [])
-      push(localDirect, key, candidate);
-    if (includeOwned) push(localDirect, identityKey(candidate), candidate);
+  /** Index extras and tag profiles, which are few or cheap to index per checker. */
+  const indexLocal = (
+    candidates: readonly GalleryIdentity[],
+    byTitle: Map<string, GalleryIdentity[]>,
+    direct: Map<string, GalleryIdentity[]>
+  ) => {
+    for (const candidate of candidates) {
+      for (const title of indexTitleKeys(candidate))
+        push(byTitle, title, candidate);
+      for (const key of candidate.sourceKeys ?? [])
+        push(direct, key, candidate);
+      if (includeOwned) push(direct, identityKey(candidate), candidate);
+    }
+  };
+  const tags: GalleryIdentity[] = [];
+  for (const { key, identity } of tagIdentities()) {
+    if (tracked(key) && !known(`duplicate-gallery:${key}`)) tags.push(identity);
   }
+  // Stored identities use the shared index and are filtered by eligibility on read.
+  const local = new Map<string, GalleryIdentity[]>();
+  const localDirect = new Map<string, GalleryIdentity[]>();
+  indexLocal(tags, local, localDirect);
 
   const inspect = (incoming: GalleryIdentity[]): LibraryInspection => {
     const incomingSet = new Set(incoming);
+    // The checked galleries' own owned profiles: older downloads already have
+    // title/artist/language profiles, so no provider backfill is needed. They
+    // depend on what is checked, so they are indexed per check, ahead of the
+    // tag profiles as a full scan would order them.
+    const extras: GalleryIdentity[] = [];
+    if (includeOwned)
+      for (const item of incoming)
+        if (tracked(identityKey(item)) && !known(storeKey(item)))
+          extras.push({ ...item });
+    const extrasByTitle = new Map<string, GalleryIdentity[]>();
+    const extrasDirect = new Map<string, GalleryIdentity[]>();
+    indexLocal(extras, extrasByTitle, extrasDirect);
     const ownedUncensored = new Set<string>();
     const incomingByTitle = new Map<string, GalleryIdentity[]>();
     if (!includeOwned)
@@ -1635,11 +1680,15 @@ function buildChecker(
           inKeyOrder(index, storedCandidates)
         );
         for (const title of itemTitleKeys) {
+          for (const candidate of extrasByTitle.get(title) ?? [])
+            titleMatches.add(candidate);
           for (const candidate of local.get(title) ?? [])
             titleMatches.add(candidate);
           for (const candidate of incomingByTitle.get(title) ?? [])
             titleMatches.add(candidate);
         }
+        for (const candidate of extrasDirect.get(itemKey) ?? [])
+          titleMatches.add(candidate);
         for (const candidate of localDirect.get(itemKey) ?? [])
           titleMatches.add(candidate);
         for (const candidate of titleMatches) {
@@ -1756,9 +1805,7 @@ function inspectLibrary(
   items: GalleryIdentity[],
   pathExists?: (filePath: string) => boolean
 ): LibraryInspection {
-  return buildChecker([], true, items, ownedGalleryKeys(), pathExists).inspect(
-    items
-  );
+  return buildChecker([], true, ownedGalleryKeys(), pathExists).inspect(items);
 }
 
 /**
@@ -1810,12 +1857,9 @@ export function findDuplicateReports(
   excludedPaths: string[] = [],
   includeOwned = false
 ): { reports: DuplicateReport[]; warnings: string[] } {
-  return buildChecker(
-    excludedPaths,
-    includeOwned,
-    incoming,
-    ownedGalleryKeys()
-  ).check(incoming);
+  return buildChecker(excludedPaths, includeOwned, ownedGalleryKeys()).check(
+    incoming
+  );
 }
 
 export interface KnownLibraryDuplicateState {

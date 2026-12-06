@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
+import { sql } from "drizzle-orm";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import { parseJobCommand } from "../src/contracts/jobs.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
@@ -13,8 +14,12 @@ const dataDir = fs.mkdtempSync(
 );
 process.env.HTOSHO_DATA_DIR = dataDir;
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
-const { pruneBetterEditionSearch, runBetterEditionSearch, seriesScope } =
-  await import("../src/services/betterEditionSearch.js");
+const {
+  listBetterEditionFinds,
+  pruneBetterEditionSearch,
+  runBetterEditionSearch,
+  seriesScope,
+} = await import("../src/services/betterEditionSearch.js");
 const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
 const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
@@ -98,9 +103,51 @@ const nhentai = (artist: string, language = "english") =>
 const hitomi = (artist: string, language = "english") =>
   `artist:${artist} uncensored or decensored language:${language}`;
 
+/** A Better Edition of the copy with this title and artist: its uncensored upload. */
+const betterEdition = (
+  source: DoujinSource,
+  galleryId: string,
+  { title, artist }: ArchiveFields
+): DoujinSearchResult => ({
+  source,
+  galleryId,
+  title: `${title} [Uncensored]`,
+  artists: [artist],
+  language: "english",
+  pageCount: 1,
+  tags: [],
+});
+
+/** The stored finds, as `provider:gallery`. */
+const found = async () =>
+  (await listBetterEditionFinds())
+    .map((find) => `${find.source}:${find.galleryId}`)
+    .toSorted();
+
+type WrittenTable = "better_edition_finds" | "better_edition_searched";
+
+/**
+ * Make the writes of new rows to a table fail, as a full disk would: every
+ * one, or those whose row matches a condition on `NEW`.
+ */
+function failWrites(table: WrittenTable, when = "1") {
+  getDb().run(
+    sql.raw(
+      `CREATE TRIGGER fail_${table} BEFORE INSERT ON ${table} WHEN ${when} BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`
+    )
+  );
+}
+
+/** Let writes succeed again. */
+function allowWrites(table: WrittenTable) {
+  getDb().run(sql.raw(`DROP TRIGGER IF EXISTS fail_${table}`));
+}
+
 beforeEach(() => {
   for (const table of [schema.keyValueStore, schema.betterEditionFinds])
     getDb().delete(table).run();
+  allowWrites("better_edition_finds");
+  allowWrites("better_edition_searched");
   // Reopening drops in-memory duplicate state, as a restart would.
   closeDb();
   // A fresh library folder per test: nothing an earlier test searched is in it.
@@ -461,7 +508,7 @@ test("the daily maintenance forgets copies that no longer exist", async () => {
   assert.deepEqual(sent().nhentai, []);
 
   await deleteCopy();
-  pruneBetterEditionSearch();
+  await pruneBetterEditionSearch();
   archive("one.cbz", one);
   await search();
   assert.deepEqual(sent().nhentai, [nhentai("Artist One")]);
@@ -495,6 +542,106 @@ test("a cancelled search continues where it stopped, even between two artists of
     nhentai: [nhentai("Artist Two")],
     ehentai: [],
   });
+});
+
+test("a query's finds are stored and its copies remembered, so the next search skips it and keeps the finds", async () => {
+  const one = { title: "Work One", artist: "Artist One" };
+  archive("one.cbz", one);
+  answers.nhentai = () => [betterEdition("nhentai", "901", one)];
+
+  const first = await search();
+
+  assert.equal(first.newFinds, 1);
+  assert.deepEqual(await found(), ["nhentai:901"]);
+  sent();
+
+  const second = await search();
+
+  assert.deepEqual(sent(), { hitomi: [], nhentai: [], ehentai: [] });
+  assert.equal(second.newFinds, 0);
+  assert.deepEqual(await found(), ["nhentai:901"]);
+});
+
+test("a query whose finds cannot all be stored keeps none of them and is not remembered, so the next search sends it again", async () => {
+  const one = { title: "Work One", artist: "Artist One" };
+  archive("one.cbz", one);
+  archive("two.cbz", { title: "Work Two", artist: "Artist Two" });
+  answers.nhentai = (query) =>
+    query === nhentai("Artist One")
+      ? [
+          betterEdition("nhentai", "901", one),
+          betterEdition("nhentai", "902", one),
+        ]
+      : [];
+  // The first find of the query is written, the second is refused.
+  failWrites("better_edition_finds", "NEW.gallery_id = '902'");
+
+  await assert.rejects(search(), /disk I\/O error/);
+
+  assert.deepEqual(await found(), []);
+  assert.ok(sent().nhentai.includes(nhentai("Artist One")));
+
+  allowWrites("better_edition_finds");
+  const again = await search();
+
+  assert.ok(
+    sent().nhentai.includes(nhentai("Artist One")),
+    "the query whose finds were lost is sent again"
+  );
+  assert.equal(again.newFinds, 2);
+  assert.deepEqual(await found(), ["nhentai:901", "nhentai:902"]);
+});
+
+test("a query whose copies cannot be remembered stores none of its finds", async () => {
+  const one = { title: "Work One", artist: "Artist One" };
+  archive("one.cbz", one);
+  answers.nhentai = () => [betterEdition("nhentai", "901", one)];
+  failWrites("better_edition_searched");
+
+  await assert.rejects(search(), /disk I\/O error/);
+
+  assert.deepEqual(await found(), []);
+  sent();
+
+  allowWrites("better_edition_searched");
+  const again = await search();
+
+  assert.deepEqual(sent().nhentai, [nhentai("Artist One")]);
+  assert.equal(again.newFinds, 1);
+  assert.deepEqual(await found(), ["nhentai:901"]);
+});
+
+test("a cancelled search keeps the finds of its completed queries, and the next search sends only the queries left", async () => {
+  const one = { title: "Work One", artist: "Artist One" };
+  const two = { title: "Work Two", artist: "Artist Two" };
+  archive("one.cbz", one);
+  archive("two.cbz", two);
+  answers.nhentai = (query) =>
+    query === nhentai("Artist One")
+      ? [betterEdition("nhentai", "901", one)]
+      : [betterEdition("nhentai", "902", two)];
+  // Cancelled once each Doujin Provider has completed its first query.
+  const cancelled = new Error("Cancelled");
+  await assert.rejects(
+    search({
+      checkCancelled: () => {
+        if (received.hitomi.length && received.nhentai.length) throw cancelled;
+      },
+    }),
+    cancelled
+  );
+  assert.deepEqual(await found(), ["nhentai:901"]);
+  sent();
+
+  const resumed = await search();
+
+  assert.deepEqual(sent(), {
+    hitomi: [hitomi("artist_two")],
+    nhentai: [nhentai("Artist Two")],
+    ehentai: [],
+  });
+  assert.equal(resumed.newFinds, 1);
+  assert.deepEqual(await found(), ["nhentai:901", "nhentai:902"]);
 });
 
 test("the Task command takes a search-everything-again flag, and refuses one that is not true or false", () => {

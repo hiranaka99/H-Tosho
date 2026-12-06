@@ -1422,6 +1422,31 @@ test("listing looks for a copy on disk once, however many finds improve on it", 
   );
 });
 
+test("a search looks for an Owned Copy on disk once, however many queries find a Better Edition of it", async (t) => {
+  const copy = archive("lantern.cbz", {
+    title: "The Lantern Keeper",
+    artist: "Artist One, Artist Two, Artist Three",
+  });
+  // Every artist's query, on both Doujin Providers, finds the same uncensored upload.
+  const artists = ["Artist One", "Artist Two", "Artist Three"];
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]", { artists }),
+  ];
+  answers.nhentai = () => [
+    gallery("nhentai", "901", "The Lantern Keeper [Uncensored]", { artists }),
+  ];
+  const looked = t.mock.method(fs, "existsSync");
+
+  const summary = await run();
+
+  assert.equal(received.hitomi.length + received.nhentai.length, 6);
+  assert.equal(summary.newFinds, 2);
+  assert.equal(
+    looked.mock.calls.filter((call) => call.arguments[0] === copy).length,
+    1
+  );
+});
+
 test("a queued download of one edition hides the same work's other finds, and they come back when it fails", async () => {
   archive("lantern.cbz", {
     title: "The Lantern Keeper",
