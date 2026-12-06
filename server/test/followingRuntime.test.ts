@@ -921,20 +921,27 @@ test("legacy last-results replay preserves shared gallery review and the origina
   assert.equal(backfillNewGalleries(), 0);
 });
 
-test("providers check as concurrent lanes while each provider stays serial", async (t) => {
+test("Hitomi watches check up to three at a time while other providers stay serial", async (t) => {
   const originalNhentai = doujinProviders.nhentai;
   t.after(() => {
     doujinProviders.nhentai = originalNhentai;
   });
-  const first = addWatchedSearch("hitomi", "artist:lane-one");
-  const second = addWatchedSearch("hitomi", "artist:lane-two");
-  const nh = addWatchedSearch("nhentai", "artist:lane-nh");
-  const gate = Promise.withResolvers<DoujinSearchResult[]>();
-  const order: string[] = [];
-  respond = async (query) => {
-    order.push(query);
-    return query === first.query ? gate.promise : [];
+  const hitomi = [1, 2, 3, 4, 5].map((n) =>
+    addWatchedSearch("hitomi", `artist:lane-hitomi-${n}`)
+  );
+  const nhentai = [1, 2, 3].map((n) =>
+    addWatchedSearch("nhentai", `artist:lane-nh-${n}`)
+  );
+  const inFlight = { hitomi: 0, nhentai: 0 };
+  const peak = { hitomi: 0, nhentai: 0 };
+  const track = async (lane: "hitomi" | "nhentai") => {
+    peak[lane] = Math.max(peak[lane], ++inFlight[lane]);
+    // Hold every search open long enough for any concurrent start to show.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    inFlight[lane]--;
+    return [];
   };
+  respond = () => track("hitomi");
   doujinProviders.nhentai = {
     id: "nhentai",
     name: "nhentai",
@@ -943,16 +950,119 @@ test("providers check as concurrent lanes while each provider stays serial", asy
     async getGallery() {
       throw new Error("Following must not hydrate or download galleries");
     },
-    async search(query) {
-      order.push(query);
-      // The nHentai lane runs while Hitomi's first search is still pending.
-      gate.resolve([]);
-      return [];
+    async search() {
+      return track("nhentai");
     },
   };
   const result = await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [first.id, second.id, nh.id],
+    watchIds: [...hitomi, ...nhentai].map((watch) => watch.id),
   });
-  assert.equal(result.checked, 3);
-  assert.deepEqual(order, [first.query, nh.query, second.query]);
+  assert.equal(result.checked, 8);
+  assert.equal(peak.hitomi, 3, "Hitomi checks three watches at a time");
+  assert.equal(peak.nhentai, 1, "other providers keep a serial lane");
+  assert.deepEqual(
+    searches.map((call) => call.query),
+    hitomi.map((watch) => watch.query),
+    "Hitomi starts its watches in target order"
+  );
+});
+
+test("a cancellation stops the remaining concurrent Hitomi checks", async () => {
+  const watches = [1, 2, 3, 4, 5, 6].map((n) =>
+    addWatchedSearch("hitomi", `artist:cancel-lane-${n}`)
+  );
+  let cancelled = false;
+  respond = async () => {
+    cancelled = true;
+    return [];
+  };
+  await assert.rejects(
+    checkWatchedSearches(log, () => cancelled, undefined, {
+      watchIds: watches.map((watch) => watch.id),
+    }),
+    JobCancelled
+  );
+  assert.ok(
+    searches.length <= 3,
+    `only checks already in flight ran (${searches.length})`
+  );
+});
+
+test("concurrent Hitomi checks record the same finds, seen rows and notifications as serial checks", async (t) => {
+  const messages = captureDiscord(t);
+  const watches = [1, 2, 3, 4].map((n) =>
+    addWatchedSearch("hitomi", `artist:same-${n}`)
+  );
+  respond = async () => [];
+  await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: watches.map((watch) => watch.id),
+  });
+  // Later targets finish first; overlapping watches share one find.
+  const delays = [20, 10, 5, 0];
+  respond = async (query) => {
+    const n = Number(query.slice(-1));
+    await new Promise((resolve) => setTimeout(resolve, delays[n - 1]));
+    return n % 2
+      ? [gallery("shared"), gallery(`own-${n}`)]
+      : [gallery("shared")];
+  };
+  const result = await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: watches.map((watch) => watch.id),
+  });
+  assert.equal(result.checked, 4);
+  assert.equal(result.newGalleries, 6);
+  assert.equal(messages.length, 3);
+  assert.match(
+    messages[0],
+    /Gallery shared.*Via artist:same-1, artist:same-2, artist:same-3, artist:same-4/
+  );
+  assert.match(messages[1], /Gallery own-1/);
+  assert.match(messages[2], /Gallery own-3/);
+  assert.deepEqual(
+    watches.map((watch) => getWatchedSearch(watch.id)!.seenCount),
+    [2, 1, 2, 1]
+  );
+  assert.equal(listGalleryFeed({ view: "inbox" }).total, 3);
+});
+
+test("enrichment fills only missing artists or language and leaves complete finds alone", async () => {
+  const watch = addWatchedSearch("hitomi", "artist:enrich");
+  respond = async () => [];
+  await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: [watch.id],
+  });
+  respond = async () => [
+    gallery("bare"),
+    { ...gallery("partial"), artists: ["Known Artist"] },
+    { ...gallery("complete"), artists: ["Original"], language: "Japanese" },
+  ];
+  await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: [watch.id],
+  });
+  respond = async () => [
+    { ...gallery("bare"), artists: ["Late Artist"], language: "English" },
+    { ...gallery("partial"), artists: ["Other Artist"], language: "Korean" },
+    { ...gallery("complete"), artists: ["Changed"], language: "Chinese" },
+  ];
+  await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: [watch.id],
+  });
+  const byId = new Map(
+    listGalleryFeed({ searchId: watch.id }).items.map((item) => [
+      item.galleryId,
+      { artists: item.artists, language: item.language },
+    ])
+  );
+  assert.deepEqual(byId.get("bare"), {
+    artists: ["Late Artist"],
+    language: "English",
+  });
+  assert.deepEqual(byId.get("partial"), {
+    artists: ["Known Artist"],
+    language: "Korean",
+  });
+  assert.deepEqual(byId.get("complete"), {
+    artists: ["Original"],
+    language: "Japanese",
+  });
 });
