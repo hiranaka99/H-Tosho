@@ -7,6 +7,7 @@ import {
 import type { DownloadTask, Job } from "./api";
 import { isJobType, type JobType } from "../../../server/src/contracts/jobs";
 import { queryKeys } from "./queryKeys";
+import { seriesShelfKeys } from "./shelfCache";
 import {
   settleOutcome,
   type SettledPhase,
@@ -34,7 +35,16 @@ export interface SettleTracker {
    * has been refetched, so what is on screen reflects the Task's outcome.
    */
   isFresh: (id: number) => boolean;
-  /** Called whenever another Task becomes fresh. Returns the unsubscribe. */
+  /**
+   * Tasks that have settled while the active queries their Settle made stale
+   * are still refetching: on screen, their old data still shows. The same set
+   * is returned until it changes.
+   */
+  settling: () => ReadonlySet<number>;
+  /**
+   * Called whenever a Task starts settling or becomes fresh. Returns the
+   * unsubscribe.
+   */
   subscribe: (listener: () => void) => () => void;
 }
 
@@ -68,6 +78,12 @@ interface Staleness {
    * names none. `all`: every series. `none`: no series details.
    */
   series: "named" | "all" | "none";
+  /**
+   * `named`: the series shelf of the library the Task's payload or context
+   * names, and the Review Queue; every shelf when it names none. Absent: the
+   * keys say which shelves.
+   */
+  shelves?: "named";
 }
 
 /** Kavita metadata or stored matches changed somewhere in a library. */
@@ -82,8 +98,23 @@ const LIBRARY_CHANGE: readonly QueryKey[] = [
   queryKeys.downloadsLibrary(),
 ];
 
+/**
+ * Kavita metadata or stored matches changed for series of one library. The
+ * shelves are refreshed by library (see `shelves`), and Kavita's library list
+ * (names and folders) stays as it was.
+ */
+const SERIES_CHANGE: readonly QueryKey[] = LIBRARY_CHANGE.filter(
+  (key) =>
+    key[0] !== queryKeys.librarySeries()[0] &&
+    key[0] !== queryKeys.libraries()[0]
+);
+
 const libraryWide: Staleness = { keys: LIBRARY_CHANGE, series: "all" };
-const seriesScoped: Staleness = { keys: LIBRARY_CHANGE, series: "named" };
+const seriesScoped: Staleness = {
+  keys: SERIES_CHANGE,
+  series: "named",
+  shelves: "named",
+};
 
 /** Every Task type must say what its Settle makes stale. */
 const TASK_STALENESS: Record<JobType, Staleness> = {
@@ -97,7 +128,7 @@ const TASK_STALENESS: Record<JobType, Staleness> = {
   "apply-series": seriesScoped,
   "restore-metadata": seriesScoped,
   "edit-comicinfo": seriesScoped,
-  "merge-series": seriesScoped,
+  "merge-series": { keys: LIBRARY_CHANGE, series: "named" },
   "delete-series": seriesScoped,
   // Writes only match suggestions.
   "scan-matchable": { keys: [queryKeys.homeMatches()], series: "none" },
@@ -129,6 +160,7 @@ interface TaskMemory {
   status: string;
   type: string;
   seriesIds: readonly number[];
+  libraryId: number | null;
 }
 
 /** A Task that settled since the previous observation. */
@@ -136,6 +168,8 @@ interface TaskSettle {
   id: number;
   type: string;
   seriesIds: readonly number[];
+  /** The library the Task's payload or context names, if any. */
+  libraryId: number | null;
 }
 
 /** The series a Task's payload names: its target and any sources. */
@@ -152,6 +186,21 @@ function namedSeries(job: Job): number[] {
   }
   return ids;
 }
+
+/** The library a Task's context or payload names, or null when neither does. */
+function namedLibrary(job: Job): number | null {
+  for (const value of [job.context?.libraryId, job.payload.libraryId])
+    if (typeof value === "number" && Number.isSafeInteger(value)) return value;
+  return null;
+}
+
+/** What the tracker remembers about a Task until it next looks. */
+const remember = (job: Job): TaskMemory => ({
+  status: job.status,
+  type: job.type,
+  seriesIds: namedSeries(job),
+  libraryId: namedLibrary(job),
+});
 
 /**
  * Tasks that settled between two observations of the Task list. A short Task
@@ -170,11 +219,11 @@ function taskSettles(
       SETTLED_STATUSES.has(job.status) &&
       previous.get(job.id)?.status !== job.status
     )
-      settles.push({ id: job.id, type: job.type, seriesIds: namedSeries(job) });
+      settles.push({ id: job.id, ...remember(job) });
   }
   for (const [id, memory] of previous) {
     if (!present.has(id) && !SETTLED_STATUSES.has(memory.status))
-      settles.push({ id, type: memory.type, seriesIds: memory.seriesIds });
+      settles.push({ id, ...memory });
   }
   return settles;
 }
@@ -190,6 +239,10 @@ function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
       ? TASK_STALENESS[settle.type]
       : UNKNOWN_TASK;
     staleness.keys.forEach(add);
+    if (staleness.shelves === "named")
+      seriesShelfKeys(
+        settle.libraryId === null ? [] : [settle.libraryId]
+      ).forEach(add);
     if (staleness.series === "all") allSeries = true;
     else if (staleness.series === "named") {
       if (settle.seriesIds.length === 0) allSeries = true;
@@ -230,14 +283,22 @@ export function createSettleTracker(
   /** Null until the first report: downloads settled then are old news. */
   let downloads: Map<number, DownloadOutcome | null> | null = null;
   let fresh: number[] = [];
+  let settling: ReadonlySet<number> = new Set();
   const listeners = new Set<() => void>();
+  const notify = () => listeners.forEach((listener) => listener());
+
+  const markSettling = (ids: readonly number[]) => {
+    settling = new Set([...settling, ...ids]);
+    notify();
+  };
 
   const markFresh = (ids: readonly number[]) => {
     fresh = [...ids, ...fresh.filter((id) => !ids.includes(id))].slice(
       0,
       FRESH_MEMORY
     );
-    listeners.forEach((listener) => listener());
+    settling = new Set([...settling].filter((id) => !ids.includes(id)));
+    notify();
   };
 
   const refresh = (keys: readonly QueryKey[]) =>
@@ -247,14 +308,10 @@ export function createSettleTracker(
     if (jobs === lastJobs) return;
     lastJobs = jobs;
     const settles = tasks === null ? [] : taskSettles(tasks, jobs);
-    tasks = new Map(
-      jobs.map((job) => [
-        job.id,
-        { status: job.status, type: job.type, seriesIds: namedSeries(job) },
-      ])
-    );
+    tasks = new Map(jobs.map((job) => [job.id, remember(job)]));
     if (settles.length === 0) return;
     const ids = settles.map((settle) => settle.id);
+    markSettling(ids);
     void refresh(staleKeys(settles)).finally(() => markFresh(ids));
   };
 
@@ -291,6 +348,7 @@ export function createSettleTracker(
       return unsubscribe;
     },
     isFresh: (id) => fresh.includes(id),
+    settling: () => settling,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {

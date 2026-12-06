@@ -46,8 +46,10 @@ import {
 import { hasPlainTitleChoice } from "../../services/titlePreferences.js";
 import type { SeriesMetadata } from "../../providers/types.js";
 import type { SeriesVolumeCovers } from "../../contracts/volumeCovers.js";
+import type { KavitaLibrary, KavitaSeries } from "../../kavita/types.js";
 
 import { errMsg } from "../../lib/errors.js";
+import { invalidateLibrarySeriesListings } from "../../services/librarySeriesListings.js";
 import {
   connectedClient,
   resolveJobContext,
@@ -180,13 +182,22 @@ api.post("/series/:id/metadata-restore", async (c) => {
   ) {
     return c.json({ error: "Invalid restore approval request" }, 400);
   }
+  // The library the series is in, so its Settle refreshes only that shelf.
+  // Resolved before approval, whose transaction must not wait on Kavita.
+  const target: JobPayload = { seriesId: id };
+  const context = await resolveJobContext(target);
   try {
     return c.json(
       enqueueMetadataRestore(
         id,
         body.previewId,
         body.idempotencyKey,
-        (command) => jobQueue.enqueue("restore-metadata", command),
+        (command) =>
+          jobQueue.enqueue("restore-metadata", {
+            ...command,
+            context,
+            contextPendingSeriesIds: target.contextPendingSeriesIds,
+          }),
         "acceptCoverConversion" in body && body.acceptCoverConversion === true
       ),
       202
@@ -271,6 +282,9 @@ function matchArtistsAndTags(metadataJson: string | null): {
   return { artists: read("artists"), tags: read("tags") };
 }
 
+/** Above this many matches to review, listing every library beats one lookup per series. */
+const TARGETED_REVIEW_LOOKUP_LIMIT = 20;
+
 /** Review only uncertain matches, using live names and library membership. */
 api.get("/series/needs-review", async (c) => {
   const client = connectedClient();
@@ -287,37 +301,53 @@ api.get("/series/needs-review", async (c) => {
     )
     .all();
   if (matches.length === 0) return c.json([]);
-  const byId = new Map(matches.map((match) => [match.kavitaSeriesId, match]));
+  type Match = (typeof matches)[number];
+  const entry = (
+    series: KavitaSeries,
+    library: KavitaLibrary,
+    match: Match
+  ) => ({
+    id: series.id,
+    name: series.name,
+    libraryId: library.id,
+    libraryName: library.name,
+    bookCount: series.bookCount,
+    pageCount: series.pages ?? null,
+    cover: series.cover
+      ? kavitaCoverUrl(series.id, series.cover, match.lastSyncedAt)
+      : null,
+    status: match.status,
+    providerId: match.providerId,
+    matchScore: match.matchScore,
+    confirmed: match.confirmed,
+    lastSyncedAt: match.lastSyncedAt,
+    ...matchArtistsAndTags(match.metadataJson),
+  });
   try {
     const libraries = await client.getLibraries();
     // Fetch identities only, avoiding the metadata fan-out of the library view.
-    // Fail visibly if any library cannot be read rather than report a partial queue.
-    const results = await Promise.all(
-      libraries.map(async (library) => {
-        const series = await client.getSeries(library.id);
-        return series.flatMap((s) => {
-          const match = byId.get(s.id);
-          if (!match) return [];
-          return {
-            id: s.id,
-            name: s.name,
-            libraryId: library.id,
-            libraryName: library.name,
-            bookCount: s.bookCount,
-            pageCount: s.pages ?? null,
-            cover: s.cover
-              ? kavitaCoverUrl(s.id, s.cover, match.lastSyncedAt)
-              : null,
-            status: match.status,
-            providerId: match.providerId,
-            matchScore: match.matchScore,
-            confirmed: match.confirmed,
-            lastSyncedAt: match.lastSyncedAt,
-            ...matchArtistsAndTags(match.metadataJson),
-          };
-        });
-      })
-    );
+    // Fail visibly if any series or library cannot be read rather than report
+    // a partial queue; series Kavita no longer has are left out.
+    let results: ReturnType<typeof entry>[][];
+    if (matches.length <= TARGETED_REVIEW_LOOKUP_LIMIT) {
+      // A small queue looks up only its own series, not every library's.
+      const libraryById = new Map(libraries.map((l) => [l.id, l]));
+      results = await mapLimit(matches, 6, async (match) => {
+        const series = await client.findSeries(match.kavitaSeriesId);
+        const library = series && libraryById.get(series.libraryId);
+        return series && library ? [entry(series, library, match)] : [];
+      });
+    } else {
+      const byId = new Map(matches.map((m) => [m.kavitaSeriesId, m]));
+      results = await Promise.all(
+        libraries.map(async (library) =>
+          (await client.getSeries(library.id)).flatMap((series) => {
+            const match = byId.get(series.id);
+            return match ? [entry(series, library, match)] : [];
+          })
+        )
+      );
+    }
     return c.json(
       results
         .flat()
@@ -455,6 +485,7 @@ api.get("/series/:id/identify", async (c) => {
           .set({ matchScore: current.score })
           .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
           .run();
+        invalidateLibrarySeriesListings([seriesId]);
       }
     }
     // MangaDex search thumbnails resolve the main cover_art, but Apply & Sync

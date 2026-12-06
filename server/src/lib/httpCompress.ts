@@ -21,6 +21,16 @@ export function toUint8Array(buf: Buffer): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(buf);
 }
 
+/** Whether an If-None-Match header names `tag` (weak and strong compare alike). */
+export function etagMatches(header: string | undefined, tag: string): boolean {
+  if (!header) return false;
+  const bare = tag.replace(/^W\//, "");
+  return header.split(",").some((candidate) => {
+    const value = candidate.trim();
+    return value === "*" || value.replace(/^W\//, "") === bare;
+  });
+}
+
 /** Preferred encoding the client accepts (q=0 excludes); null means identity. */
 export function negotiateEncoding(
   header: string | undefined
@@ -48,6 +58,27 @@ export function negotiateEncoding(
   if (brWeight >= gzipWeight && brWeight > 0) return "br";
   if (gzipWeight > 0) return "gzip";
   return null;
+}
+
+/** Responses below this size are sent uncompressed. */
+export function worthCompressing(raw: Buffer): boolean {
+  return raw.length >= COMPRESS_THRESHOLD_BYTES;
+}
+
+/** Brotli (quality 4, text mode) or gzip (level 6), as the middleware sends them. */
+export function compressBody(
+  raw: Buffer,
+  encoding: "br" | "gzip"
+): Promise<Buffer> {
+  return encoding === "br"
+    ? brotli(raw, {
+        params: {
+          [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+          [zlibConstants.BROTLI_PARAM_QUALITY]: 4,
+          [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length,
+        },
+      })
+    : gzipAsync(raw, { level: 6 });
 }
 
 function isBypassedResponse(res: Response): boolean {
@@ -131,7 +162,7 @@ export function apiCompression(
 
     const raw = Buffer.from(await res.arrayBuffer());
     const headers = new Headers(res.headers);
-    if (raw.length < COMPRESS_THRESHOLD_BYTES) {
+    if (!worthCompressing(raw)) {
       replaceResponse(c, res, headers, raw);
       return;
     }
@@ -143,16 +174,7 @@ export function apiCompression(
       return;
     }
 
-    const compressed =
-      encoding === "br"
-        ? await brotli(raw, {
-            params: {
-              [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
-              [zlibConstants.BROTLI_PARAM_QUALITY]: 4,
-              [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length,
-            },
-          })
-        : await gzipAsync(raw, { level: 6 });
+    const compressed = await compressBody(raw, encoding);
 
     headers.set("Content-Encoding", encoding);
     const etag = headers.get("ETag");

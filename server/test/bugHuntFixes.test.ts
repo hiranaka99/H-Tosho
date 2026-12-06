@@ -15,8 +15,7 @@ const { parseComicInfo, renderComicInfoXml } =
 const { buildZip } = await import("../src/downloader/zip.js");
 const { listCbzImages, readComicInfoAndImageCount, readCoverImage } =
   await import("../src/lib/cbz.js");
-const { listSeriesArchives, cachedKavitaLibraries } =
-  await import("../src/services/seriesFiles.js");
+const { listSeriesArchives } = await import("../src/services/seriesFiles.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
 
@@ -220,43 +219,5 @@ describe("a series in a library's second folder", () => {
     const { dir, files } = await listSeriesArchives(libraries, series, "root");
     assert.equal(dir, seriesDir);
     assert.deepEqual(files, [path.join(seriesDir, "Chapter 1.cbz")]);
-  });
-});
-
-describe("the libraries a client-holding caller resolves against", () => {
-  const library = {
-    id: 1,
-    name: "Manga",
-    monitor: true,
-    mediaFormat: "manga" as const,
-    path: "/kavita/manga",
-    paths: ["/kavita/manga"],
-  };
-
-  it("are asked of Kavita once for a run of series", async () => {
-    let asked = 0;
-    const client = {
-      getLibraries: async () => {
-        asked += 1;
-        return [library];
-      },
-    };
-    assert.deepEqual(await cachedKavitaLibraries(client), [library]);
-    assert.deepEqual(await cachedKavitaLibraries(client), [library]);
-    assert.equal(asked, 1);
-  });
-
-  it("are asked again after Kavita failed to answer", async () => {
-    let asked = 0;
-    const client = {
-      getLibraries: async () => {
-        asked += 1;
-        if (asked === 1) throw new Error("Kavita is down");
-        return [library];
-      },
-    };
-    await assert.rejects(cachedKavitaLibraries(client), /Kavita is down/);
-    assert.deepEqual(await cachedKavitaLibraries(client), [library]);
-    assert.equal(asked, 2);
   });
 });

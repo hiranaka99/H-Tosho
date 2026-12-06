@@ -1,3 +1,6 @@
+import { invalidateLibrarySeriesListings } from "./librarySeriesListings.js";
+import { onSettingChange } from "./settings.js";
+
 const COVER_CACHE_MAX_ENTRIES = 200;
 const COVER_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 
@@ -51,11 +54,23 @@ export function setSeriesCoverEntry(
   seriesCoverCacheBytes += entry.data.length;
 }
 
+function clearSeriesCovers(): void {
+  seriesCoverCache.clear();
+  seriesCoverCacheBytes = 0;
+  seriesCoverInflight.clear();
+}
+
+// Another Kavita's covers; the listings clear themselves on the same change.
+onSettingChange("kavita-connection", clearSeriesCovers);
+
+/** Forget a series' cover (every cover when no id is given), along with the
+ *  cached library listings whose cover links point at it. */
 export function invalidateSeriesCoverCache(seriesId?: number): void {
+  invalidateLibrarySeriesListings(
+    seriesId === undefined ? undefined : [seriesId]
+  );
   if (seriesId === undefined) {
-    seriesCoverCache.clear();
-    seriesCoverCacheBytes = 0;
-    seriesCoverInflight.clear();
+    clearSeriesCovers();
     return;
   }
   for (const [key, entry] of Array.from(seriesCoverCache.entries())) {

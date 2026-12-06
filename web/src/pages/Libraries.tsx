@@ -26,6 +26,11 @@ import {
 } from "lucide-react";
 import { api, type SeriesRow, type DoujinSource, type Job } from "../lib/api";
 import {
+  LibraryActivity,
+  type MatchBaseline,
+  type QueuedLibraryJob,
+} from "./libraries/LibraryActivity";
+import {
   Button,
   Card,
   Input,
@@ -39,41 +44,55 @@ import {
   SegmentedControl,
   TabPanel,
   Spinner,
-  ProgressBar,
   Pager,
+  ProgressBar,
 } from "../components/ui";
 import { Switch } from "../components/switch";
 import { PageCountPill } from "../components/PageCountPill";
+import {
+  runBulkUnmatch,
+  selectedShelfRows,
+  toggleShelfSelection,
+} from "../lib/shelfSelection";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import {
   BETTER_EDITIONS_TAB,
   useStartBetterEditionSearch,
 } from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
+import {
+  LIBRARY_STALE_TIME,
+  libraryOverrideQuery,
+  librarySeriesQuery,
+  nextPageCovers,
+  prefetchLibrary,
+  warmCovers,
+} from "../lib/libraryPrefetch";
 const ConfirmDialog = React.lazy(() =>
   import("../components/dialog").then((m) => ({ default: m.ConfirmDialog }))
 );
-import {
-  buildTagSearchFragment,
-  cn,
-  jobLabel,
-  sourceDisplayName,
-} from "../lib/utils";
+import { buildTagSearchFragment, cn, sourceDisplayName } from "../lib/utils";
 import { toast } from "../lib/toast";
-import { useTaskFresh } from "../lib/SettleTrackerContext";
+import {
+  patchShelfSeries,
+  refreshSeriesShelves,
+  showSyncing,
+  syncingSeries as selectSyncingSeries,
+  unmatchedRow,
+} from "../lib/shelfCache";
+import { useSettleTracker } from "../lib/SettleTrackerContext";
 import { useStableCallback } from "../lib/useStableCallback";
 import {
   DEFAULT_REVIEW_THRESHOLD,
   filterLibraryRows,
+  indexLibraryRows,
   LIBRARY_SORTS,
   type LibraryBucket,
-  librarySearchTerm,
   type LibrarySort,
   type LibraryStatusFilter,
   normalizeSort,
   normalizeStatusFilter,
-  prepareLibraryRows,
-  rowBucket,
+  sortLibraryRows,
 } from "../lib/libraryShelf";
 import { DOUJIN_SOURCES } from "../../../server/src/contracts/doujin";
 import {
@@ -82,9 +101,35 @@ import {
   parseJsonRecord,
 } from "../../../server/src/contracts/guards";
 const SERIES_PAGE_SIZE = 40;
+/** Cards from this index on start below the fold at every grid width, so they render lazily. */
+const SERIES_CONTAINED_FROM = 12;
 const EMPTY_SERIES: SeriesRow[] = [];
-const EMPTY_JOBS: Job[] = [];
+const NO_IDS: ReadonlySet<number> = new Set();
+const NO_SERIES_IDS: readonly number[] = [];
+/** The Review Queue: low-confidence matches across every library. */
+const REVIEW_SHELF_QUERY = {
+  queryKey: queryKeys.librarySeries("review"),
+  queryFn: api.reviewSeries,
+};
+
+/** The series Identify is open on, with what it shows before the series loads. */
+interface IdentifyTarget {
+  id: number;
+  name: string;
+  cover?: string | null;
+  hasMatch?: boolean;
+}
+
+const identifyTarget = (row: SeriesRow): IdentifyTarget => ({
+  id: row.id,
+  name: row.name,
+  cover: row.cover,
+  hasMatch: Boolean(row.providerId),
+});
+
 const BULK_UNMATCH_CONCURRENCY = 4;
+/** Chips shown in the selection bar before the rest fold behind "+N more". */
+const SELECTION_CHIP_LIMIT = 12;
 
 // Dialogs open on demand, so they stay out of the shelf's first paint and are
 // fetched once the shelf is idle; the first open is then as quick as before.
@@ -92,17 +137,23 @@ const loadIdentifyModal = () => import("../components/IdentifyModal");
 const loadComicInfoModal = () => import("../components/ComicInfoModal");
 const loadSeriesPreviewModal = () => import("../components/SeriesPreviewModal");
 const loadMergeSeriesModal = () => import("../components/MergeSeriesModal");
+// Memoized, with stable props from the page: an open dialog re-renders only
+// when what it shows changes, never on the page's unrelated updates.
 const IdentifyModal = React.lazy(() =>
-  loadIdentifyModal().then((m) => ({ default: m.IdentifyModal }))
+  loadIdentifyModal().then((m) => ({ default: React.memo(m.IdentifyModal) }))
 );
 const ComicInfoModal = React.lazy(() =>
-  loadComicInfoModal().then((m) => ({ default: m.ComicInfoModal }))
+  loadComicInfoModal().then((m) => ({ default: React.memo(m.ComicInfoModal) }))
 );
 const SeriesPreviewModal = React.lazy(() =>
-  loadSeriesPreviewModal().then((m) => ({ default: m.SeriesPreviewModal }))
+  loadSeriesPreviewModal().then((m) => ({
+    default: React.memo(m.SeriesPreviewModal),
+  }))
 );
 const MergeSeriesModal = React.lazy(() =>
-  loadMergeSeriesModal().then((m) => ({ default: m.MergeSeriesModal }))
+  loadMergeSeriesModal().then((m) => ({
+    default: React.memo(m.MergeSeriesModal),
+  }))
 );
 const DIALOG_PREFETCH_DELAY_MS = 1500;
 function prefetchLibraryDialogs() {
@@ -195,11 +246,7 @@ function writeLibraryState(update: Partial<LibraryStateCache>) {
 if (typeof window !== "undefined")
   window.addEventListener("pagehide", flushLibraryState);
 
-function MatchingTags({ tags, query }: { tags?: string[]; query: string }) {
-  const { q } = librarySearchTerm(query);
-  const matches = q
-    ? (tags?.filter((tag) => tag.toLowerCase().includes(q)) ?? [])
-    : [];
+function MatchingTags({ matches }: { matches: readonly string[] }) {
   if (!matches.length) return null;
   return (
     <p
@@ -274,6 +321,7 @@ function CardActionMenu({
   onUnmatch,
   onDelete,
   onFindBetterEditions,
+  onSearchArtist,
 }: {
   row: SeriesRow;
   onPreview: () => void;
@@ -281,8 +329,8 @@ function CardActionMenu({
   onUnmatch: () => void;
   onDelete: () => void;
   onFindBetterEditions: () => void;
+  onSearchArtist: (row: SeriesRow, source: DoujinSource) => void;
 }) {
-  const navigate = useNavigate();
   const [open, setOpen] = React.useState(false);
   const root = React.useRef<HTMLDivElement>(null);
   const trigger = React.useRef<HTMLButtonElement>(null);
@@ -318,15 +366,8 @@ function CardActionMenu({
   }, [open]);
 
   const searchArtist = (source: DoujinSource) => {
-    const artist = row.artists?.[0];
-    const fragment = artist
-      ? buildTagSearchFragment(artist, "artist", source)
-      : null;
     setOpen(false);
-    if (fragment)
-      void navigate(
-        `/downloader?source=${source}&q=${encodeURIComponent(fragment)}`
-      );
+    onSearchArtist(row, source);
   };
 
   const menuKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -616,15 +657,33 @@ interface SeriesCardProps {
   selectMode: boolean;
   checked: boolean;
   flashed: boolean;
-  query: string;
+  matchingTags: readonly string[];
   priority?: boolean;
+  /** Below the fold: the browser may skip rendering it until it nears the viewport. */
+  contained?: boolean;
   onOpen: (row: SeriesRow) => void;
-  onToggle: (id: number) => void;
+  /** `range`: Shift+click, toggling every series from the last toggled one. */
+  onToggle: (id: number, range: boolean) => void;
   onPreview: (row: SeriesRow) => void;
   onEdit: (row: SeriesRow) => void;
   onUnmatch: (row: SeriesRow) => void;
   onDelete: (row: SeriesRow) => void;
   onFindBetterEditions: (row: SeriesRow) => void;
+  onSearchArtist: (row: SeriesRow, source: DoujinSource) => void;
+}
+
+/** Tag lists are rebuilt on every search keystroke; an equal list keeps the card memoized. */
+function sameSeriesCardProps(a: SeriesCardProps, b: SeriesCardProps) {
+  const entries = Object.entries(a);
+  return (
+    entries.length === Object.keys(b).length &&
+    entries.every(
+      ([key, value]) =>
+        key === "matchingTags" || Object.is(value, Reflect.get(b, key))
+    ) &&
+    a.matchingTags.length === b.matchingTags.length &&
+    a.matchingTags.every((tag, i) => tag === b.matchingTags[i])
+  );
 }
 
 /** Memoized: polls keep unchanged rows referentially equal, and checking one card re-renders only that card. */
@@ -635,8 +694,9 @@ const SeriesCard = React.memo(function SeriesCard({
   selectMode,
   checked,
   flashed,
-  query,
+  matchingTags,
   priority = false,
+  contained = false,
   onOpen,
   onToggle,
   onPreview,
@@ -644,6 +704,7 @@ const SeriesCard = React.memo(function SeriesCard({
   onUnmatch,
   onDelete,
   onFindBetterEditions,
+  onSearchArtist,
 }: SeriesCardProps) {
   const action = cardAction(r, bucket);
   return (
@@ -654,16 +715,21 @@ const SeriesCard = React.memo(function SeriesCard({
         checked
           ? "border-primary bg-primary/10 ring-2 ring-primary"
           : "hover:border-border-2",
-        flashed && "library-card-changed"
+        flashed && "library-card-changed",
+        contained && "library-card-contained"
       )}
     >
       <button
         type="button"
         data-grid-cell
         className="flex w-full flex-col rounded-xl text-left"
+        onMouseDown={(event) => {
+          // Shift+click would otherwise also highlight the text in between.
+          if (selectMode && event.shiftKey) event.preventDefault();
+        }}
         onClick={(event) => {
           event.stopPropagation();
-          if (selectMode) onToggle(r.id);
+          if (selectMode) onToggle(r.id, event.shiftKey);
           else onOpen(r);
         }}
         title={
@@ -750,7 +816,7 @@ const SeriesCard = React.memo(function SeriesCard({
             {r.artists.join(", ")}
           </p>
         )}
-        <MatchingTags tags={r.tags} query={query} />
+        <MatchingTags matches={matchingTags} />
         {review && <p className="text-xs text-muted">{r.libraryName}</p>}
         {!selectMode && (
           <Button
@@ -774,7 +840,10 @@ const SeriesCard = React.memo(function SeriesCard({
             variant={checked ? "default" : "outline"}
             aria-pressed={checked}
             aria-label={`${checked ? "Remove" : "Select"} ${r.name} ${checked ? "from" : "for"} merging`}
-            onClick={() => onToggle(r.id)}
+            onMouseDown={(event) => {
+              if (event.shiftKey) event.preventDefault();
+            }}
+            onClick={(event) => onToggle(r.id, event.shiftKey)}
           >
             <CheckSquare className="h-4 w-4" />
             {checked ? "Selected" : "Select"}
@@ -789,11 +858,12 @@ const SeriesCard = React.memo(function SeriesCard({
           onUnmatch={() => onUnmatch(r)}
           onDelete={() => onDelete(r)}
           onFindBetterEditions={() => onFindBetterEditions(r)}
+          onSearchArtist={onSearchArtist}
         />
       )}
     </Card>
   );
-});
+}, sameSeriesCardProps);
 
 const STATUS_CHIPS: readonly { id: LibraryStatusFilter; label: string }[] = [
   { id: "all", label: "All" },
@@ -807,21 +877,22 @@ const STATUS_CHIPS: readonly { id: LibraryStatusFilter; label: string }[] = [
 const MOTION_MAX_ITEMS = 50;
 
 /** Follow visible books through shelf changes; never measure on idle job polls.
- * Changes driven by the text filter (`filterKey`) re-measure but don't animate,
- * so typing in the search box never starts dozens of animations per keystroke. */
-function useLibraryMotion(state: string, filterKey: string) {
+ * Changes of `quietKey` (the text filter, the library, the page) neither measure
+ * nor animate: typing in the search box never starts dozens of animations per
+ * keystroke, and switching library or page swaps the shelf in a single frame. */
+function useLibraryMotion(state: string, quietKey: string) {
   const ref = React.useRef<HTMLDivElement>(null);
   const previous = React.useRef<Map<string, { x: number; y: number }> | null>(
     null
   );
-  const previousFilter = React.useRef(filterKey);
+  const previousQuiet = React.useRef(quietKey);
   React.useLayoutEffect(() => {
-    const filterChanged = previousFilter.current !== filterKey;
-    previousFilter.current = filterKey;
+    const quietChanged = previousQuiet.current !== quietKey;
+    previousQuiet.current = quietKey;
     const container = ref.current;
     if (!container) return undefined;
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
-    if (filterChanged || preference.matches || document.hidden) {
+    if (quietChanged || preference.matches || document.hidden) {
       previous.current = null;
       return undefined;
     }
@@ -900,7 +971,7 @@ function useLibraryMotion(state: string, filterKey: string) {
       preference.removeEventListener("change", onPreferenceChange);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [state, filterKey]);
+  }, [state, quietKey]);
   return ref;
 }
 
@@ -989,12 +1060,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     review ? "name" : normalizeSort(initialState.sortBy)
   );
   const [checked, setChecked] = React.useState<Set<number>>(new Set());
-  const [identify, setIdentify] = React.useState<{
-    id: number;
-    name: string;
-    cover?: string | null;
-    hasMatch?: boolean;
-  } | null>(null);
+  const [identify, setIdentify] = React.useState<IdentifyTarget | null>(null);
   const [reviewQueue, setReviewQueue] = React.useState<readonly SeriesRow[]>(
     []
   );
@@ -1026,13 +1092,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
     dir: string;
   } | null>(null);
   const [recoveryFile, setRecoveryFile] = React.useState<string | null>(null);
-  const [lastQueuedJob, setLastQueuedJob] = React.useState<{
-    id: number;
-    type: string;
-    libraryId: number;
-  } | null>(null);
-  const [dismissedJob, setDismissedJob] = React.useState<number | null>(null);
-  const [flashDoneJob, setFlashDoneJob] = React.useState<number | null>(null);
+  const [lastQueuedJob, setLastQueuedJob] =
+    React.useState<QueuedLibraryJob | null>(null);
+  /** Books a finished match run changed, highlighted for a moment by the activity banner. */
+  const [flashIds, setFlashIds] = React.useState<ReadonlySet<number>>(NO_IDS);
   const [bulkUnmatchOpen, setBulkUnmatchOpen] = React.useState(false);
   // The confirm dialogs mount on first use and then stay, so they can animate out.
   const [confirmMounted, setConfirmMounted] = React.useState(false);
@@ -1041,11 +1104,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
     (unmatchTarget !== null || bulkUnmatchOpen || deleteTarget !== null)
   )
     setConfirmMounted(true);
-  /** Which books were waiting when a match run was queued, so its result can be summarised. */
-  const [matchBaseline, setMatchBaseline] = React.useState<{
-    jobId: number;
-    ids: ReadonlySet<number>;
-  } | null>(null);
+  const [matchBaseline, setMatchBaseline] =
+    React.useState<MatchBaseline | null>(null);
   const linkedSeries = useQuery({
     queryKey: queryKeys.series(linkedSeriesId),
     queryFn:
@@ -1086,23 +1146,27 @@ export function Libraries({ review = false }: { review?: boolean }) {
     }
   }
 
-  // Moving to another library's route opens it on its remembered page, with nothing selected.
+  // Moving to another library's route opens it on its remembered page, with
+  // nothing selected. Picking a library only navigates, so the switch is this
+  // one render; unchanged state is left alone rather than set again.
   const [routeLibraryId, setRouteLibraryId] = React.useState(libraryId);
   if (libraryId !== routeLibraryId) {
     setRouteLibraryId(libraryId);
     if (libraryId) {
-      setSelected(Number(libraryId));
-      setPage(readLibraryState().pages?.[libraryId] ?? 1);
-      setChecked(new Set());
-      setMergeOpen(false);
+      const nextPage = readLibraryState().pages?.[libraryId] ?? 1;
+      if (selected !== Number(libraryId)) setSelected(Number(libraryId));
+      if (page !== nextPage) setPage(nextPage);
+      if (checked.size > 0) setChecked(new Set());
+      if (mergeOpen) setMergeOpen(false);
     }
   }
 
   const pickLibrary = (id: number) => {
-    setSelected(id);
-    setPage(readLibraryState().pages?.[String(id)] ?? 1);
-    setChecked(new Set());
-    void navigate(`/libraries/${id}`);
+    if (String(id) !== libraryId) void navigate(`/libraries/${id}`);
+    else if (id !== selected) setSelected(id);
+  };
+  const prefetchLibraryTab = (id: number) => {
+    if (id !== selected && !needsConnection) void prefetchLibrary(qc, id);
   };
 
   const connection = useQuery({
@@ -1115,6 +1179,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     queryKey: queryKeys.libraries(),
     queryFn: api.libraries,
     enabled: !needsConnection,
+    staleTime: LIBRARY_STALE_TIME,
   });
   // The sidebar's LowConfidenceBadge already polls this key every minute; a
   // second interval here would only double the requests.
@@ -1156,12 +1221,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
   });
 
   const series = useQuery({
-    queryKey: queryKeys.librarySeries(review ? "review" : selected),
-    queryFn: review
-      ? api.reviewSeries
-      : selected != null
-        ? ({ signal }) => api.librarySeries(selected, { signal })
-        : skipToken,
+    // Mutations and Settles refresh a library's shelf explicitly, so it stays
+    // fresh for a while; the Review Queue spans every library.
+    ...(review ? REVIEW_SHELF_QUERY : librarySeriesQuery(selected)),
     enabled: !needsConnection && (review || selected !== null),
     refetchInterval: hasRelevantActiveJob && !identify ? 15_000 : false,
   });
@@ -1174,11 +1236,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     enabled: identify !== null,
   });
   const override = useQuery({
-    queryKey: queryKeys.libraryOverride(selected),
-    queryFn:
-      selected != null
-        ? ({ signal }) => api.libraryOverride(selected, { signal })
-        : skipToken,
+    ...libraryOverrideQuery(selected),
     enabled: !review && selected !== null,
   });
 
@@ -1216,16 +1274,35 @@ export function Libraries({ review = false }: { review?: boolean }) {
     searchParams,
   ]);
 
-  const rows = series.data ?? EMPTY_SERIES;
+  // Structurally shared: Task progress ticks keep the same list, and the shelf
+  // is only re-derived when a sync starts, settles or its Settle refetch lands.
+  const settleTracker = useSettleTracker();
+  const settling = React.useSyncExternalStore(
+    settleTracker.subscribe,
+    settleTracker.settling
+  );
+  const selectSyncing = React.useCallback(
+    (all: Job[]) => selectSyncingSeries(all, settling),
+    [settling]
+  );
+  const { data: syncingSeries = NO_SERIES_IDS } = useQuery({
+    queryKey: queryKeys.jobs(),
+    queryFn: api.jobs,
+    select: selectSyncing,
+  });
+  const rows = React.useMemo(
+    () => showSyncing(series.data ?? EMPTY_SERIES, syncingSeries),
+    [series.data, syncingSeries]
+  );
   const threshold = reviewCount.data?.threshold ?? DEFAULT_REVIEW_THRESHOLD;
   const thresholdPercent = Math.round(threshold * 100);
-  const shelf = React.useMemo(
-    () => prepareLibraryRows(rows, sortBy, threshold),
-    [rows, sortBy, threshold]
+  const shelfIndex = React.useMemo(
+    () => indexLibraryRows(rows, threshold),
+    [rows, threshold]
   );
-  const bucketById = React.useMemo(
-    () => new Map(shelf.entries.map((entry) => [entry.row.id, entry.bucket])),
-    [shelf]
+  const shelf = React.useMemo(
+    () => sortLibraryRows(shelfIndex, sortBy),
+    [shelfIndex, sortBy]
   );
   const deferredQuery = React.useDeferredValue(query);
   const filtered = React.useMemo(
@@ -1236,24 +1313,40 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const openIdentify = (row: SeriesRow, queue?: readonly SeriesRow[]) => {
     browseScroll.current = document.querySelector("main")?.scrollTop ?? 0;
     setReviewQueue(
-      queue ? [...queue] : review || statusFilter !== "all" ? [...filtered] : []
+      queue
+        ? [...queue]
+        : review || statusFilter !== "all"
+          ? filtered.map((entry) => entry.row)
+          : []
     );
-    setIdentify({
-      id: row.id,
-      name: row.name,
-      cover: row.cover,
-      hasMatch: Boolean(row.providerId),
-    });
+    setIdentify(identifyTarget(row));
   };
-  const closeIdentify = () => {
+  const closeIdentify = React.useCallback(() => {
     setIdentify(null);
     requestAnimationFrame(() =>
       document.querySelector("main")?.scrollTo({ top: browseScroll.current })
     );
-  };
+  }, []);
+  const identifyNext = React.useMemo(
+    () =>
+      nextReview ? () => setIdentify(identifyTarget(nextReview)) : undefined,
+    [nextReview]
+  );
+  const identifyName = identify?.name;
+  const identifyCurrent = React.useMemo(
+    () => currentKavita(currentMeta.data, identifyName ?? ""),
+    [currentMeta.data, identifyName]
+  );
+  const retryIdentifyCurrent = useStableCallback(
+    () => void currentMeta.refetch()
+  );
+  const closeComicInfo = React.useCallback(() => setComicInfo(null), []);
+  const closePreview = React.useCallback(() => setPreview(null), []);
+  const closeRecovery = React.useCallback(() => setRecoveryFile(null), []);
+  const closeMerge = React.useCallback(() => setMergeOpen(false), []);
   const selectedRows = React.useMemo(
-    () => rows.filter((row) => checked.has(row.id)),
-    [rows, checked]
+    () => selectedShelfRows(shelfIndex.byId, checked),
+    [shelfIndex, checked]
   );
   const matchedSelected = React.useMemo(
     () => selectedRows.filter((row) => row.providerId),
@@ -1269,8 +1362,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
     currentPage * SERIES_PAGE_SIZE
   );
   const motionRef = useLibraryMotion(
-    `${review}:${selected}:${currentPage}:${visibleRows.map((row) => row.id).join(",")}:${selectMode}`,
-    deferredQuery
+    `${visibleRows.map(({ row }) => row.id).join(",")}:${selectMode}`,
+    `${review}:${selected}:${currentPage}:${deferredQuery}`
   );
   React.useEffect(() => {
     if (review) return;
@@ -1294,14 +1387,38 @@ export function Libraries({ review = false }: { review?: boolean }) {
     setPage(1);
   };
 
-  const toggleCheck = React.useCallback((id: number) => {
+  /** The series toggled last, where a Shift+click range starts. */
+  const selectionAnchor = React.useRef<number | null>(null);
+  const filteredIds = React.useMemo(
+    () => filtered.map(({ row }) => row.id),
+    [filtered]
+  );
+  const toggleCheck = useStableCallback((id: number, range: boolean) => {
+    const anchor = selectionAnchor.current;
+    selectionAnchor.current = id;
+    setChecked((prev) =>
+      toggleShelfSelection(prev, id, { anchor, range, order: filteredIds })
+    );
+  });
+  const uncheck = React.useCallback((id: number) => {
     setChecked((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      next.delete(id);
       return next;
     });
   }, []);
+  const checkAll = (ids: readonly number[]) =>
+    setChecked((prev) => new Set([...prev, ...ids]));
+  const [chipsExpanded, setChipsExpanded] = React.useState(false);
+  const clearSelection = () => {
+    selectionAnchor.current = null;
+    setChipsExpanded(false);
+    setChecked(new Set());
+  };
+  const [unmatchProgress, setUnmatchProgress] = React.useState<{
+    done: number;
+    total: number;
+  } | null>(null);
 
   const enqueue = useMutation({
     mutationFn: ({
@@ -1345,100 +1462,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
     if (selected !== null && !enqueue.isPending)
       enqueue.mutate({ type, libraryId: selected });
   };
-  // Only this shelf's jobs: react-query structurally shares the selection, so
-  // polls that change nothing here (other libraries' progress) don't re-render.
-  const lastQueuedJobId =
-    lastQueuedJob?.libraryId === selected ? lastQueuedJob.id : null;
-  const selectShelfJobs = React.useCallback(
-    (all: Job[]) => ({
-      libraryJobs: all.filter(
-        (job) =>
-          job.payload.libraryId === selected ||
-          (typeof job.payload.seriesId === "number" &&
-            shelf.ids.has(job.payload.seriesId))
-      ),
-      lastJob:
-        lastQueuedJobId === null
-          ? undefined
-          : all.find((job) => job.id === lastQueuedJobId),
-    }),
-    [selected, shelf, lastQueuedJobId]
-  );
-  const shelfJobs = useQuery({
-    queryKey: queryKeys.jobs(),
-    queryFn: api.jobs,
-    select: selectShelfJobs,
-  }).data;
-  const libraryJobs = shelfJobs?.libraryJobs ?? EMPTY_JOBS;
-  const runningLibraryJobs = libraryJobs.filter(
-    (job) => job.status === "queued" || job.status === "running"
-  );
-  const lastJob = shelfJobs?.lastJob;
-  const libraryActivity: Pick<
-    Job,
-    "id" | "type" | "payload" | "status" | "progressCurrent" | "progressTotal"
-  > | null =
-    runningLibraryJobs[0] ??
-    lastJob ??
-    (lastQueuedJob?.libraryId === selected
-      ? {
-          ...lastQueuedJob,
-          payload: { libraryId: selected },
-          status: "queued",
-          progressCurrent: 0,
-          progressTotal: 0,
-        }
-      : null);
-  // The shelf only polls while a Task runs: the outcome is read once the
-  // Settle tracker has refetched the shelf after the Task settled.
-  const lastJobFresh = useTaskFresh(lastJob?.id);
-  const outcome = React.useMemo(() => {
-    const baseline = matchBaseline;
-    if (
-      !lastJob ||
-      lastJob.status !== "completed" ||
-      !lastJobFresh ||
-      baseline?.jobId !== lastJob.id
-    )
-      return null;
-    const tally = {
-      total: baseline.ids.size,
-      matched: 0,
-      review: 0,
-      failed: 0,
-      unmatched: 0,
-    };
-    const changed: number[] = [];
-    for (const row of rows) {
-      if (!baseline.ids.has(row.id)) continue;
-      const bucket = rowBucket(row, threshold);
-      if (bucket === "matched") tally.matched++;
-      else if (bucket === "review") tally.review++;
-      else if (bucket === "failed") tally.failed++;
-      else tally.unmatched++;
-      if (bucket !== "unmatched") changed.push(row.id);
-    }
-    return { ...tally, changed };
-  }, [lastJob, lastJobFresh, matchBaseline, rows, threshold]);
-  // Books the finished match run changed flash once, for a moment.
-  const flashJobId =
-    outcome && outcome.changed.length > 0 && lastJob?.id !== flashDoneJob
-      ? (lastJob?.id ?? null)
-      : null;
-  const flashChanged = flashJobId === null ? null : outcome?.changed;
-  const flashIds = React.useMemo<ReadonlySet<number>>(
-    () => new Set(flashChanged),
-    [flashChanged]
-  );
-  React.useEffect(() => {
-    if (flashJobId === null) return undefined;
-    const timer = window.setTimeout(() => setFlashDoneJob(flashJobId), 2600);
-    return () => window.clearTimeout(timer);
-  }, [flashJobId]);
-  const showFilter = (status: LibraryStatusFilter) => {
+  const showFilter = React.useCallback((status: LibraryStatusFilter) => {
     setStatusFilter(status);
     setPage(1);
-  };
+  }, []);
   const saveAutoMatch = useMutation({
     mutationFn: ({
       libraryId: targetLibraryId,
@@ -1447,24 +1474,38 @@ export function Libraries({ review = false }: { review?: boolean }) {
       libraryId: number;
       autoMatch: boolean;
     }) => api.saveLibraryOverride(targetLibraryId, { autoMatch }),
-    onSuccess: (_result, variables) =>
-      qc.invalidateQueries({
-        queryKey: queryKeys.libraryOverride(variables.libraryId),
-      }),
-    onError: (error) =>
+    // One save at a time, so a quick second toggle cannot be overtaken by the first.
+    scope: { id: "library-auto-match" },
+    // The switch flips in the cache at once; a refused save puts it back.
+    onMutate: async ({ libraryId: targetLibraryId, autoMatch }) => {
+      const key = queryKeys.libraryOverride(targetLibraryId);
+      await qc.cancelQueries({ queryKey: key });
+      const previous =
+        qc.getQueryData<Awaited<ReturnType<typeof api.libraryOverride>>>(key);
+      if (previous) qc.setQueryData(key, { ...previous, autoMatch });
+      return { previous };
+    },
+    onError: (error, variables, context) => {
+      if (context?.previous)
+        qc.setQueryData(
+          queryKeys.libraryOverride(variables.libraryId),
+          context.previous
+        );
       toast({
         tone: "danger",
         title: "Could not update auto-match",
         description: error instanceof Error ? error.message : String(error),
-      }),
+      });
+    },
   });
 
   const unmatch = useMutation({
     mutationFn: (row: SeriesRow) => api.unmatch(row.id),
     onSuccess: (res, row) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
-      void qc.invalidateQueries({ queryKey: queryKeys.libraries() });
-      void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
+      void refreshSeriesShelves(
+        qc,
+        patchShelfSeries(qc, [row.id], unmatchedRow)
+      );
       setUnmatchTarget(null);
       toast(
         res.coverRepair?.status === "failed"
@@ -1485,45 +1526,29 @@ export function Libraries({ review = false }: { review?: boolean }) {
   });
 
   const bulkUnmatch = useMutation({
-    mutationFn: async (targets: SeriesRow[]) => {
-      let ok = 0;
-      let failed = 0;
-      let coverFailed = 0;
-      let next = 0;
-      // A few requests in flight at once instead of strictly one after another.
-      const worker = async () => {
-        while (next < targets.length) {
-          const target = targets[next++];
-          try {
-            const res = await api.unmatch(target.id);
-            ok++;
-            if (res.coverRepair?.status === "failed") coverFailed++;
-          } catch {
-            failed++;
-          }
-        }
-      };
-      await Promise.all(
-        Array.from(
-          { length: Math.min(BULK_UNMATCH_CONCURRENCY, targets.length) },
-          worker
-        )
-      );
-      return { ok, failed, coverFailed };
+    mutationFn: (targets: SeriesRow[]) => {
+      setUnmatchProgress({ done: 0, total: targets.length });
+      return runBulkUnmatch(targets, api.unmatch, {
+        concurrency: BULK_UNMATCH_CONCURRENCY,
+        onProgress: (done, total) => setUnmatchProgress({ done, total }),
+      });
     },
-    onSuccess: ({ ok, failed, coverFailed }) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
-      void qc.invalidateQueries({ queryKey: queryKeys.libraries() });
-      void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
+    onSuccess: ({ unmatched, failed, coverFailed }) => {
+      const ok = unmatched.length;
+      void refreshSeriesShelves(
+        qc,
+        patchShelfSeries(qc, unmatched, unmatchedRow)
+      );
       setBulkUnmatchOpen(false);
-      setChecked(new Set());
+      // The series that failed stay selected, ready to try again.
+      setChecked(new Set(failed));
       toast(
-        failed
+        failed.length
           ? {
               tone: "danger",
-              title: `Unmatched ${ok}, ${failed} failed`,
+              title: `Unmatched ${ok}, ${failed.length} failed`,
               description:
-                "Check the Tasks page or try the failed series again.",
+                "The series that failed stay selected, so you can try them again.",
             }
           : coverFailed
             ? {
@@ -1541,6 +1566,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
         title: "Unmatch failed",
         description: e instanceof Error ? e.message : String(e),
       }),
+    onSettled: () => setUnmatchProgress(null),
   });
 
   // "Delete files": first resolve the series' on-disk folder (for the
@@ -1568,6 +1594,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
     mutationFn: (target: { id: number; name: string }) =>
       api.enqueue("delete-series", { seriesId: target.id }),
     onSuccess: (_res, target) => {
+      // The activity banner and, once the Task settles, the shelf follow the
+      // Task list: refresh it now instead of at the next idle poll.
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       setDeleteTarget(null);
       toast({
         tone: "success",
@@ -1612,6 +1641,18 @@ export function Libraries({ review = false }: { review?: boolean }) {
   );
   const findBetterEditionsCard = useStableCallback((row: SeriesRow) =>
     findBetterEditions.mutate({ seriesId: row.id })
+  );
+  const searchArtistCard = useStableCallback(
+    (row: SeriesRow, source: DoujinSource) => {
+      const artist = row.artists?.[0];
+      const fragment = artist
+        ? buildTagSearchFragment(artist, "artist", source)
+        : null;
+      if (fragment)
+        void navigate(
+          `/downloader?source=${source}&q=${encodeURIComponent(fragment)}`
+        );
+    }
   );
 
   const hasSeries = series.data !== undefined;
@@ -1706,6 +1747,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   className="flex min-w-0 w-full flex-col gap-1 text-xs font-medium text-muted sm:hidden"
                 >
                   Library
+                  {/* No prefetch here, unlike the tabs: focusing or tapping
+                      the select says nothing about which library comes next,
+                      and loading every library's shelf would put a Kavita
+                      fan-out per library on each tap. */}
                   <Select
                     id="library-picker"
                     aria-label="Kavita library"
@@ -1730,6 +1775,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   }))}
                   value={selected}
                   onChange={pickLibrary}
+                  onItemIntent={prefetchLibraryTab}
                   label="Kavita library"
                   className="hidden sm:flex"
                 />
@@ -1796,17 +1842,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   <label className="flex min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full cursor-pointer select-none items-center justify-between gap-3 px-1 text-sm font-medium text-foreground">
                     <span className="flex items-center gap-2">
                       Auto-match new series
-                      {saveAutoMatch.isPending && <Spinner />}
                     </span>
                     <Switch
                       aria-label="Automatically match new series"
-                      aria-busy={saveAutoMatch.isPending}
-                      checked={
-                        saveAutoMatch.isPending &&
-                        saveAutoMatch.variables.libraryId === selected
-                          ? saveAutoMatch.variables.autoMatch
-                          : (override.data?.autoMatch ?? true)
-                      }
+                      checked={override.data?.autoMatch ?? true}
                       onCheckedChange={(autoMatch) => {
                         if (selected !== null)
                           saveAutoMatch.mutate({
@@ -1814,11 +1853,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                             autoMatch,
                           });
                       }}
-                      disabled={
-                        selected === null ||
-                        !override.data ||
-                        saveAutoMatch.isPending
-                      }
+                      disabled={selected === null || !override.data}
                     />
                   </label>
                 </>
@@ -1827,113 +1862,18 @@ export function Libraries({ review = false }: { review?: boolean }) {
           )}
         </div>
 
-        {!review &&
-          libraryActivity &&
-          (libraryActivity.status === "queued" ||
-            libraryActivity.status === "running" ||
-            libraryActivity.id !== dismissedJob) && (
-            <div
-              aria-label="Library activity"
-              role="region"
-              className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface-2/50 px-3 py-3 sm:px-4"
-            >
-              <div className="min-w-0 flex-1 basis-60">
-                <p
-                  role="status"
-                  className={cn(
-                    "flex items-center gap-2 text-sm font-medium",
-                    libraryActivity.status === "failed"
-                      ? "text-danger"
-                      : libraryActivity.status === "completed"
-                        ? "text-success"
-                        : "text-foreground"
-                  )}
-                >
-                  {libraryActivity.status === "running" && <Spinner />}
-                  <span>
-                    {jobLabel(libraryActivity.type, libraryActivity.payload)} ·{" "}
-                    {libraryActivity.status === "running"
-                      ? "In progress"
-                      : libraryActivity.status.charAt(0).toUpperCase() +
-                        libraryActivity.status.slice(1)}
-                    {outcome &&
-                      (outcome.total === 0
-                        ? " · nothing was waiting to match"
-                        : ` · ${[outcome.matched && `${outcome.matched} matched`, outcome.review && `${outcome.review} need review`, outcome.failed && `${outcome.failed} failed`, outcome.unmatched && `${outcome.unmatched} still unmatched`].filter(Boolean).join(", ")}`)}
-                  </span>
-                </p>
-                {libraryActivity.status === "running" &&
-                  libraryActivity.progressTotal > 0 && (
-                    <div className="mt-2 flex items-center gap-2">
-                      <ProgressBar
-                        label="Library task progress"
-                        value={libraryActivity.progressCurrent}
-                        max={libraryActivity.progressTotal}
-                        className="max-w-xs"
-                      />
-                      <span className="shrink-0 text-xs tabular-nums text-muted">
-                        {libraryActivity.progressCurrent}/
-                        {libraryActivity.progressTotal}
-                      </span>
-                    </div>
-                  )}
-                {runningLibraryJobs.length > 1 && (
-                  <p className="mt-1 text-xs text-muted">
-                    {runningLibraryJobs.length} active tasks for this library
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {outcome && outcome.review > 0 && (
-                  <Button
-                    size="sm"
-                    className="max-lg:min-h-11 pointer-coarse:min-h-11"
-                    onClick={() => showFilter("review")}
-                  >
-                    Review {outcome.review}
-                  </Button>
-                )}
-                {outcome && outcome.failed > 0 && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="max-lg:min-h-11 pointer-coarse:min-h-11"
-                    onClick={() => showFilter("failed")}
-                  >
-                    Show {outcome.failed} failed
-                  </Button>
-                )}
-                <Button
-                  asChild
-                  size="sm"
-                  variant="outline"
-                  className="max-lg:min-h-11 pointer-coarse:min-h-11"
-                >
-                  <Link
-                    to={
-                      runningLibraryJobs.length > 1
-                        ? "/jobs?filter=active"
-                        : `/jobs?job=${libraryActivity.id}`
-                    }
-                  >
-                    {runningLibraryJobs.length > 1 ? "View tasks" : "View task"}
-                  </Link>
-                </Button>
-                {libraryActivity.status !== "queued" &&
-                  libraryActivity.status !== "running" && (
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="max-lg:h-11 max-lg:w-11 pointer-coarse:h-11 pointer-coarse:w-11"
-                      aria-label="Dismiss task result"
-                      onClick={() => setDismissedJob(libraryActivity.id)}
-                    >
-                      <X className="h-4 w-4" />
-                    </Button>
-                  )}
-              </div>
-            </div>
-          )}
+        {!review && (
+          <LibraryActivity
+            libraryId={selected}
+            shelfIds={shelfIndex.byId}
+            rows={rows}
+            threshold={threshold}
+            lastQueuedJob={lastQueuedJob}
+            matchBaseline={matchBaseline}
+            onShowFilter={showFilter}
+            onFlash={setFlashIds}
+          />
+        )}
 
         {(review || selected !== null) && (
           <div className="flex flex-col gap-3 p-3 sm:p-4">
@@ -2080,14 +2020,17 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   <Button
                     size="sm"
                     className="max-lg:min-h-11 pointer-coarse:min-h-11"
-                    onClick={() => openIdentify(filtered[0])}
+                    onClick={() => openIdentify(filtered[0].row)}
                   >
                     <ListChecks className="h-3.5 w-3.5" /> Review these{" "}
                     {filtered.length}
                   </Button>
                 )}
                 {review && filtered.length > 0 && (
-                  <Button size="sm" onClick={() => openIdentify(filtered[0])}>
+                  <Button
+                    size="sm"
+                    onClick={() => openIdentify(filtered[0].row)}
+                  >
                     Start review
                   </Button>
                 )}
@@ -2109,6 +2052,29 @@ export function Libraries({ review = false }: { review?: boolean }) {
           >
             {checked.size} selected
           </span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+            onClick={() => checkAll(visibleRows.map(({ row }) => row.id))}
+            disabled={visibleRows.every(({ row }) => checked.has(row.id))}
+            title={`Select the ${visibleRows.length} series on this page`}
+          >
+            <span>Select page</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+            aria-label="Select all matching"
+            onClick={() => checkAll(filteredIds)}
+            disabled={filteredIds.every((id) => checked.has(id))}
+            title={`Select all ${filteredIds.length} series matching the search and filter`}
+          >
+            <span>
+              Select all<span className="hidden sm:inline"> matching</span>
+            </span>
+          </Button>
           <Button
             size="sm"
             className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
@@ -2160,7 +2126,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
             variant="ghost"
             className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
             disabled={checked.size === 0}
-            onClick={() => setChecked(new Set())}
+            onClick={clearSelection}
           >
             <span>
               Clear<span className="hidden sm:inline"> selection</span>
@@ -2172,7 +2138,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
             className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
             onClick={() => {
               setSelectMode(false);
-              setChecked(new Set());
+              clearSelection();
             }}
           >
             <span>
@@ -2184,7 +2150,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
               aria-label="Selected series"
               className="grid max-h-28 w-full grid-cols-1 gap-x-4 overflow-y-auto border-t border-border sm:grid-cols-2 xl:grid-cols-3"
             >
-              {selectedRows.map((row) => (
+              {(chipsExpanded
+                ? selectedRows
+                : selectedRows.slice(0, SELECTION_CHIP_LIMIT)
+              ).map((row) => (
                 <li
                   key={row.id}
                   data-library-motion-id={`selection:${row.id}`}
@@ -2201,7 +2170,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     variant="ghost"
                     className="shrink-0"
                     aria-label={`Remove ${row.name} from selection`}
-                    onClick={() => toggleCheck(row.id)}
+                    onClick={() => uncheck(row.id)}
                   >
                     <X className="h-4 w-4" />
                   </Button>
@@ -2209,11 +2178,25 @@ export function Libraries({ review = false }: { review?: boolean }) {
               ))}
             </ul>
           )}
+          {selectedRows.length > SELECTION_CHIP_LIMIT && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+              aria-expanded={chipsExpanded}
+              onClick={() => setChipsExpanded((expanded) => !expanded)}
+            >
+              {chipsExpanded
+                ? "Show fewer"
+                : `+${selectedRows.length - SELECTION_CHIP_LIMIT} more`}
+            </Button>
+          )}
         </div>
       )}
 
+      {/* Only a shelf that has to load fades in: cached data swaps in place. */}
       <TabPanel
-        value={`${review ? "review" : selected}:${series.isLoading ? "loading" : "ready"}`}
+        value={series.isLoading ? `${review ? "review" : selected}` : "ready"}
         role="region"
         aria-label="Library series"
         className="flex-1 gap-3"
@@ -2300,17 +2283,18 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 onKeyDown={gridKeys}
                 className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
               >
-                {visibleRows.map((r, index) => (
+                {visibleRows.map(({ row: r, bucket, matchingTags }, index) => (
                   <SeriesCard
                     key={r.id}
                     row={r}
-                    bucket={bucketById.get(r.id) ?? "other"}
+                    bucket={bucket}
                     review={review}
                     selectMode={selectMode}
                     checked={checked.has(r.id)}
                     flashed={flashIds.has(r.id)}
-                    query={deferredQuery}
+                    matchingTags={matchingTags}
                     priority={index < 6}
+                    contained={index >= SERIES_CONTAINED_FROM}
                     onOpen={openCard}
                     onToggle={toggleCheck}
                     onPreview={previewCard}
@@ -2318,6 +2302,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     onUnmatch={setUnmatchTarget}
                     onDelete={deleteCard}
                     onFindBetterEditions={findBetterEditionsCard}
+                    onSearchArtist={searchArtistCard}
                   />
                 ))}
               </div>
@@ -2328,6 +2313,16 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   page={currentPage}
                   count={pageCount}
                   onPageChange={changePage}
+                  onNextIntent={() =>
+                    warmCovers(
+                      nextPageCovers(
+                        filtered,
+                        currentPage,
+                        SERIES_PAGE_SIZE,
+                        ({ row }) => row.cover
+                      )
+                    )
+                  }
                 />
               </div>
             )}
@@ -2360,6 +2355,22 @@ export function Libraries({ review = false }: { review?: boolean }) {
               open={bulkUnmatchOpen}
               title={`Unmatch ${matchedSelected.length} series?`}
               description="This removes each match and the metadata and covers previously applied by H-Tosho. Series without a match are skipped."
+              details={
+                unmatchProgress ? (
+                  <>
+                    <ProgressBar
+                      label="Unmatch progress"
+                      value={unmatchProgress.done}
+                      max={unmatchProgress.total}
+                      active
+                    />
+                    <p role="status" className="tabular-nums">
+                      {unmatchProgress.done} of {unmatchProgress.total}{" "}
+                      unmatched
+                    </p>
+                  </>
+                ) : undefined
+              }
               confirmLabel="Unmatch"
               danger
               pending={bulkUnmatch.isPending}
@@ -2409,21 +2420,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 ? `${reviewIndex + 1} of ${reviewQueue.length}`
                 : undefined
             }
-            onNext={
-              nextReview
-                ? () =>
-                    setIdentify({
-                      id: nextReview.id,
-                      name: nextReview.name,
-                      cover: nextReview.cover,
-                      hasMatch: Boolean(nextReview.providerId),
-                    })
-                : undefined
-            }
+            onNext={identifyNext}
             seriesId={identify.id}
             autoReview
             hasMatch={identify.hasMatch}
-            current={currentKavita(currentMeta.data, identify.name)}
+            current={identifyCurrent}
             currentLoading={currentMeta.isPending || currentMeta.isFetching}
             currentError={
               currentMeta.isError
@@ -2432,7 +2433,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   : String(currentMeta.error)
                 : null
             }
-            onRetryCurrent={() => void currentMeta.refetch()}
+            onRetryCurrent={retryIdentifyCurrent}
             match={currentMeta.data?.match ?? null}
             currentCover={identify.cover}
             onClose={closeIdentify}
@@ -2440,30 +2441,21 @@ export function Libraries({ review = false }: { review?: boolean }) {
         )}
 
         {comicInfo && (
-          <ComicInfoModal
-            seriesId={comicInfo.id}
-            onClose={() => setComicInfo(null)}
-          />
+          <ComicInfoModal seriesId={comicInfo.id} onClose={closeComicInfo} />
         )}
         {preview && (
           <SeriesPreviewModal
             seriesId={preview.id}
             name={preview.name}
-            onClose={() => setPreview(null)}
+            onClose={closePreview}
           />
         )}
         {recoveryFile && (
-          <ComicInfoModal
-            initialPath={recoveryFile}
-            onClose={() => setRecoveryFile(null)}
-          />
+          <ComicInfoModal initialPath={recoveryFile} onClose={closeRecovery} />
         )}
 
         {mergeOpen && (
-          <MergeSeriesModal
-            selected={selectedRows}
-            onClose={() => setMergeOpen(false)}
-          />
+          <MergeSeriesModal selected={selectedRows} onClose={closeMerge} />
         )}
       </React.Suspense>
     </div>

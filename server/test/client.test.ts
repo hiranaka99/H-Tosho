@@ -188,7 +188,7 @@ describe("KavitaClient", () => {
       ]);
     };
 
-    const client = new KavitaClient("https://kavita.example", "secret");
+    const client = new KavitaClient("https://kavita-v2.example", "secret");
     const libraries = await client.getLibraries();
     const series = await client.getSeries(2);
 
