@@ -286,7 +286,7 @@ export function MergeIntoSeriesDialog({
   const renamed =
     rename && !!seriesName.trim() && seriesName.trim() !== target?.name;
   const targetFiles = useQuery({
-    queryKey: ["cbz-series-files", targetId],
+    queryKey: queryKeys.cbzSeriesFiles(targetId),
     queryFn:
       targetId != null
         ? ({ signal }) => api.cbzSeriesFiles(targetId, { signal })

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { jobFixture } from "./fixtures";
 
 const gallery = {
   source: "hitomi",
@@ -135,6 +136,190 @@ test.beforeEach(async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();
+});
+
+test("reopening ComicInfo after a save Task settles shows the updated chapter", async ({
+  page,
+}) => {
+  const file = "/library/50/Chapter 01.cbz";
+  let number = "1";
+  let status: "running" | "completed" | undefined;
+  await page.route("**/api/cbz/series/50", (route) =>
+    route.fulfill({
+      json: {
+        seriesId: 50,
+        name: "Garden Stories 01",
+        dir: "/library/50",
+        reason: null,
+        files: [file],
+        chapterNumbers: { [file]: number },
+      },
+    })
+  );
+  await page.route("**/api/cbz/comicinfo?**", (route) =>
+    route.fulfill({
+      json: {
+        path: file,
+        hasEntry: true,
+        fields: { Number: number },
+        order: ["Number"],
+        raw: `<ComicInfo><Number>${number}</Number></ComicInfo>`,
+      },
+    })
+  );
+  await page.route("**/api/jobs", (route) => {
+    if (route.request().method() === "POST") {
+      status = "running";
+      return route.fulfill({ json: { id: 9901 } });
+    }
+    return route.fulfill({
+      json: status
+        ? [
+            jobFixture({
+              id: 9901,
+              type: "edit-comicinfo",
+              status,
+              payload: { path: file, seriesId: 50, fields: { Number: "4.5" } },
+            }),
+          ]
+        : [],
+    });
+  });
+
+  await page.goto("/libraries/7");
+  const editor = page.getByRole("dialog", { name: "Edit ComicInfo" });
+  const openEditor = async () => {
+    await page
+      .getByRole("button", { name: "Actions for Garden Stories 01" })
+      .click();
+    await page.getByRole("menuitem", { name: "Edit ComicInfo.xml" }).click();
+  };
+  await openEditor();
+  const chapter = editor.getByLabel("Chapter number", { exact: true });
+  await expect(chapter).toHaveValue("1");
+  await chapter.fill("4.5");
+  await editor.getByRole("button", { name: "Queue save" }).click();
+  await expect(
+    editor.getByText("Save queued as job #9901.", { exact: false })
+  ).toBeVisible();
+  await editor
+    .getByRole("button", { name: "Close", exact: true })
+    .filter({ hasText: "Close" })
+    .click();
+
+  const activity = page.getByLabel("Library activity", { exact: true });
+  await expect(activity).toContainText("In progress");
+  number = "4.5";
+  status = "completed";
+  await expect(activity).toBeHidden({ timeout: 8_000 });
+
+  await openEditor();
+  await expect(chapter).toHaveValue("4.5");
+  await editor.getByRole("button", { name: "Change archive" }).click();
+  await expect(
+    editor.getByRole("button", { name: `Open ${file}` })
+  ).toContainText("4.5");
+});
+
+test("the ComicInfo picker preserves series drafts while browsing for an outside archive", async ({
+  page,
+}) => {
+  const first = "/library/50/Archive Z.cbz";
+  const second = "/library/50/Archive A.cbz";
+  const root = "/library/downloads";
+  const outside = "Outside.cbz";
+  await page.route("**/api/cbz/series/50", (route) =>
+    route.fulfill({
+      json: {
+        seriesId: 50,
+        name: "Garden Stories 01",
+        dir: "/library/50",
+        reason: null,
+        files: [second, first],
+        chapterNumbers: { [second]: "10", [first]: "2" },
+      },
+    })
+  );
+  await page.route("**/api/series/50/field-locks", (route) =>
+    route.fulfill({ json: { lockedFields: ["title"], revision: 1 } })
+  );
+  await page.route("**/api/cbz/browse?**", (route) =>
+    route.fulfill({
+      json: {
+        path: root,
+        parent: "/library",
+        dirs: Array.from({ length: 205 }, (_, i) => `Folder ${i + 1}`),
+        files: [outside],
+      },
+    })
+  );
+  await page.route("**/api/cbz/comicinfo?**", (route) => {
+    const file = new URL(route.request().url()).searchParams.get("path");
+    const title = file === first ? "Series archive" : "Outside archive";
+    return route.fulfill({
+      json: {
+        path: file,
+        hasEntry: true,
+        fields: { Title: title },
+        order: ["Title"],
+        raw: `<ComicInfo><Title>${title}</Title></ComicInfo>`,
+      },
+    });
+  });
+  let submitted: unknown;
+  await page.route("**/api/jobs", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    submitted = route.request().postDataJSON();
+    return route.fulfill({ json: { id: 9902 } });
+  });
+
+  await page.goto("/libraries/7");
+  await page
+    .getByRole("button", { name: "Actions for Garden Stories 01" })
+    .click();
+  await page.getByRole("menuitem", { name: "Edit ComicInfo.xml" }).click();
+  const editor = page.getByRole("dialog", { name: "Edit ComicInfo" });
+  const archiveButtons = editor.getByRole("button", {
+    name: /^Open \/library\/50/,
+  });
+  await expect(archiveButtons).toHaveCount(2);
+  await expect(archiveButtons.first()).toHaveAccessibleName(`Open ${first}`);
+  const firstArchive = editor.getByRole("button", { name: `Open ${first}` });
+  await firstArchive.click();
+  const protection = editor.getByRole("region", {
+    name: "ComicInfo protection scope",
+  });
+  await expect(protection).toContainText("changes: title.");
+  const title = editor.getByRole("textbox", { name: /^Title/ });
+  await title.fill("Unsaved series draft");
+  const changeArchive = editor.getByRole("button", { name: "Change archive" });
+  await changeArchive.click();
+  await expect(firstArchive).toContainText("unsaved");
+  await editor.getByRole("button", { name: "Browse", exact: true }).click();
+  await editor.getByRole("button", { name: root, exact: true }).click();
+  const outsideArchive = editor.getByRole("button", {
+    name: `Open file ${outside}`,
+  });
+  await expect(outsideArchive).toBeHidden();
+  await editor.getByLabel("Filter this folder").fill("oUTSiDE");
+  await outsideArchive.click();
+
+  await expect(protection).toContainText(
+    "Series protection is unavailable for this path"
+  );
+  await expect(title).toHaveValue("Outside archive");
+  await title.fill("Edited outside archive");
+  await editor.getByRole("button", { name: "Queue save" }).click();
+  await expect
+    .poll(() => submitted)
+    .toEqual({
+      type: "edit-comicinfo",
+      path: `${root}/${outside}`,
+      fields: { Title: "Edited outside archive" },
+    });
+  await changeArchive.click();
+  await firstArchive.click();
+  await expect(title).toHaveValue("Unsaved series draft");
 });
 
 test("library merges apply the chosen name independently of a custom folder", async ({

@@ -380,7 +380,7 @@ test("renaming requires a real revision-safe unlock and refreshed protection app
   ).not.toBeChecked();
 });
 
-test("ComicInfo authoring explains protection, keeps manual editing enabled, and does not silently unlock", async ({
+test("single-archive ComicInfo opens directly and loads Field Policy while the listing is pending", async ({
   page,
 }, testInfo) => {
   const xml =
@@ -395,10 +395,30 @@ test("ComicInfo authoring explains protection, keeps manual editing enabled, and
       }),
     })
   );
+  const file = "/library/50/Chapter 01.cbz";
+  let releaseListing!: () => void;
+  const listingPending = new Promise<void>((resolve) => {
+    releaseListing = resolve;
+  });
+  let listingRequested = false;
+  await page.route("**/api/cbz/series/50", async (route) => {
+    listingRequested = true;
+    await listingPending;
+    await route.fulfill({
+      json: {
+        seriesId: 50,
+        name: "Garden Stories 01",
+        dir: "/library/50",
+        reason: null,
+        files: [file],
+        chapterNumbers: { [file]: "1" },
+      },
+    });
+  });
   await page.route("**/api/cbz/comicinfo?**", (route) =>
     route.fulfill({
       json: {
-        path: "/library/50/Chapter 01.cbz",
+        path: file,
         hasEntry: true,
         fields: { Series: "Protected title", Summary: "Protected summary" },
         order: ["Series", "Summary"],
@@ -407,8 +427,10 @@ test("ComicInfo authoring explains protection, keeps manual editing enabled, and
     })
   );
   let unlocks = 0;
+  let policyRequested = false;
   await page.route("**/api/series/50/field-locks", (route) => {
     if (route.request().method() === "PUT") unlocks++;
+    else policyRequested = true;
     return route.fulfill({
       json: { lockedFields: ["title", "summary"], revision: 2 },
     });
@@ -424,12 +446,15 @@ test("ComicInfo authoring explains protection, keeps manual editing enabled, and
     name: "Edit ComicInfo",
     exact: true,
   });
-  await editor
-    .getByRole("button", {
-      name: "Open /library/50/Chapter 01.cbz",
-      exact: true,
-    })
-    .click();
+  try {
+    await expect.poll(() => listingRequested && policyRequested).toBe(true);
+  } finally {
+    releaseListing();
+  }
+  await expect(editor.getByLabel("Series", { exact: true })).toHaveValue(
+    "Protected title"
+  );
+  await expect(editor.getByLabel("CBZ file path")).toBeHidden();
   await expect(
     editor.getByRole("region", { name: "ComicInfo protection scope" })
   ).toContainText("title, summary");

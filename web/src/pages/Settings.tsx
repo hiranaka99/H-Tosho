@@ -850,7 +850,7 @@ function KavitaConnectionCard() {
         "metadata-history",
         "metadata-history-detail",
         "cbz-roots",
-        "cbz-series-files",
+        queryKeys.cbzSeriesFiles()[0],
         queryKeys.recommendationLibraries()[0],
         "home-matches",
         "home-activity",
@@ -1149,7 +1149,7 @@ function KavitaLibraryFoldersCard({ connected }: { connected: boolean }) {
         current ? { ...current, libraryPathMappings } : current
       );
       void qc.invalidateQueries({ queryKey: ["cbz-roots"] });
-      void qc.invalidateQueries({ queryKey: ["cbz-series-files"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.cbzSeriesFiles() });
       return libraryPathMappings;
     },
   });
