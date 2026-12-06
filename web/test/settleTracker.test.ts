@@ -202,39 +202,41 @@ test("a series Task's payload can name its library", async () => {
   assert.ok(!stale().includes('["library-series",4]'));
 });
 
-test("a path-only ComicInfo save refreshes XML and both series listing variants on Settle", async () => {
-  const file = "/library/195/chapter.cbz";
-  const edit = (status: Job["status"]) =>
-    task(14, "edit-comicinfo", status, { path: file });
-  const { qc, poll } = await harness([edit("running")]);
-  const readers = [
-    { queryKey: ["cbz-comicinfo", file], current: "new XML" },
-    { queryKey: ["cbz-series-files", 195], current: "new chapter number" },
-    { queryKey: ["cbz-series-files", 195, "preview"], current: "new preview" },
-  ];
-  for (const { queryKey, current } of readers) {
-    qc.setQueryData(queryKey, "cached");
-    assert.equal(
-      await qc.fetchQuery({
-        queryKey,
-        queryFn: () => current,
-        staleTime: Infinity,
-      }),
-      "cached"
-    );
-  }
-  await poll([edit("completed")]);
-  for (const { queryKey, current } of readers) {
-    assert.equal(
-      await qc.fetchQuery({
-        queryKey,
-        queryFn: () => current,
-        staleTime: Infinity,
-      }),
-      current
-    );
-  }
-});
+for (const [description, namesSeries, dropsOut] of [
+  ["a series ComicInfo save", true, false],
+  ["a series ComicInfo save that drops out of the Task list", true, true],
+  ["a path-only ComicInfo save", false, false],
+] as const) {
+  test(`${description} refreshes its archive and affected listings on Settle`, async () => {
+    const file = "/library/195/chapter.cbz";
+    const running = task(14, "edit-comicinfo", "running", {
+      path: file,
+      ...(namesSeries ? { seriesId: 195 } : {}),
+    });
+    const { qc, poll } = await harness([running]);
+    const readers: [QueryKey, boolean][] = [
+      [queryKeys.cbzComicInfo(file), true],
+      [queryKeys.cbzComicInfo("/library/195/other.cbz"), false],
+      [queryKeys.cbzSeriesFiles(195), true],
+      [queryKeys.cbzSeriesPreview(195), true],
+      [queryKeys.cbzSeriesFiles(7), !namesSeries],
+      [queryKeys.cbzSeriesPreview(7), !namesSeries],
+    ];
+    for (const [key] of readers) qc.setQueryData(key, "cached");
+    await poll(dropsOut ? [] : [{ ...running, status: "completed" }]);
+    for (const [queryKey, shouldRefresh] of readers) {
+      assert.equal(
+        await qc.fetchQuery({
+          queryKey,
+          queryFn: () => "refetched",
+          staleTime: Infinity,
+        }),
+        shouldRefresh ? "refetched" : "cached",
+        JSON.stringify(queryKey)
+      );
+    }
+  });
+}
 
 test("a series Task with no known library refreshes every shelf", async () => {
   for (const type of SERIES_SCOPED) {

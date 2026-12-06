@@ -181,15 +181,15 @@ async function readZipEntriesFromDisk(
     .entries;
 }
 
-async function readCachedZipEntriesFromDisk(
-  p: string,
-  fh: fs.promises.FileHandle,
-  stat: fs.Stats
-): Promise<ZipEntryInfo[]> {
-  const key = `${path.resolve(p)}|${stat.dev}|${stat.ino}|${stat.ctimeMs}|${stat.mtimeMs}|${stat.size}`;
+async function readCachedZipEntriesFromDisk({
+  path: archivePath,
+  handle,
+  stat,
+}: OpenZipFile): Promise<ZipEntryInfo[]> {
+  const key = `${path.resolve(archivePath)}|${stat.dev}|${stat.ino}|${stat.ctimeMs}|${stat.mtimeMs}|${stat.size}`;
   const cached = getCachedCd(key);
   if (cached) return cached;
-  const entries = await readZipEntriesFromDisk(fh, stat.size, false);
+  const entries = await readZipEntriesFromDisk(handle, stat.size, false);
   setCachedCd(key, entries);
   return entries;
 }
@@ -962,9 +962,9 @@ export async function restoreComicInfoArchive(
 export async function readComicInfo(
   source: string | OpenZipFile
 ): Promise<string | null> {
-  return withOpenZip(source, async ({ path: full, handle, stat }) => {
-    const entries = await readCachedZipEntriesFromDisk(full, handle, stat);
-    return readComicInfoFromHandle(handle, entries);
+  return withOpenZip(source, async (file) => {
+    const entries = await readCachedZipEntriesFromDisk(file);
+    return readComicInfoFromHandle(file.handle, entries);
   });
 }
 
@@ -975,7 +975,11 @@ export async function readComicInfoAndImageCount(
   const fh = await fs.promises.open(p, "r");
   try {
     const stat = await fh.stat();
-    const entries = await readCachedZipEntriesFromDisk(p, fh, stat);
+    const entries = await readCachedZipEntriesFromDisk({
+      path: p,
+      handle: fh,
+      stat,
+    });
     const xml = await readComicInfoFromHandle(fh, entries);
     let imageCount = 0;
     for (const e of entries) if (pageMime(e.name) !== null) imageCount++;
@@ -1045,8 +1049,8 @@ function comparePageNames(a: string, b: string): number {
 export async function listCbzImages(
   source: string | OpenZipFile
 ): Promise<string[]> {
-  return withOpenZip(source, async ({ path: full, handle, stat }) => {
-    const entries = await readCachedZipEntriesFromDisk(full, handle, stat);
+  return withOpenZip(source, async (file) => {
+    const entries = await readCachedZipEntriesFromDisk(file);
     return entries
       .map((e) => e.name)
       .filter((name) => pageMime(name) !== null)
@@ -1094,8 +1098,9 @@ export async function readZipEntryFromDisk(
   entryName: string,
   maxBytes = ENTRY_MAX_BYTES
 ): Promise<Buffer> {
-  return withOpenZip(source, async ({ path: full, handle: fh, stat }) => {
-    const entries = await readCachedZipEntriesFromDisk(full, fh, stat);
+  return withOpenZip(source, async (file) => {
+    const { handle: fh, stat } = file;
+    const entries = await readCachedZipEntriesFromDisk(file);
     const e = entries.find((x) => x.name === entryName);
     if (!e) throw new Error(`Entry "${entryName}" not found`);
     const start = await payloadStartFromDisk(fh, e);
@@ -1154,7 +1159,11 @@ export async function readCoverImage(
     const st = await fh.stat();
     if (st.isDirectory()) return await readFolderCover(outputPath);
     if (!st.isFile()) return null;
-    const entries = await readCachedZipEntriesFromDisk(outputPath, fh, st);
+    const entries = await readCachedZipEntriesFromDisk({
+      path: outputPath,
+      handle: fh,
+      stat: st,
+    });
     const imageEntries = entries
       .flatMap((e) => {
         const mime = pageMime(e.name);

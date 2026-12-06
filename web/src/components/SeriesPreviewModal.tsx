@@ -125,6 +125,7 @@ export function SeriesPreviewModal({
           key={chapterFile}
           pages={pages}
           name={name}
+          memoryScope="series"
           memoryKey={`series:${seriesId}:${chapterFile}`}
         />
       )}

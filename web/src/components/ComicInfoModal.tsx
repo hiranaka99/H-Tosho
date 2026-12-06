@@ -177,7 +177,9 @@ export function ComicInfoEditor({
     retry: false,
   });
   const onlyFile =
-    seriesFiles.data?.files.length === 1
+    seriesFiles.isSuccess &&
+    seriesFiles.fetchStatus === "idle" &&
+    seriesFiles.data.files.length === 1
       ? seriesFiles.data.files[0]
       : undefined;
   if (onlyFile && !file && !browseOpen && !pathInput) openFile(onlyFile);

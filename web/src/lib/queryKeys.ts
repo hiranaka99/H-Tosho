@@ -36,6 +36,9 @@ export const queryKeys = {
   /** The series archive listing, with any variants under the same prefix. */
   cbzSeriesFiles: (seriesId?: number | null) =>
     scoped("cbz-series-files", seriesId),
+  /** Lightweight series listing with the first archive's pages. */
+  cbzSeriesPreview: (seriesId: number) =>
+    [...queryKeys.cbzSeriesFiles(seriesId), "preview"] as const,
   /** The editable ComicInfo.xml document in an archive. */
   cbzComicInfo: (file?: string | null) => scoped("cbz-comicinfo", file),
   /** Candidate search results for a series in the Identify dialog. */
