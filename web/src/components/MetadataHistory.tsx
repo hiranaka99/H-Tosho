@@ -81,7 +81,7 @@ export function MetadataHistory({
   const cursor = cursors[cursors.length - 1];
   const list = useQuery({
     queryKey: ["metadata-history", seriesId, cursor],
-    queryFn: () => api.metadataHistory(seriesId, cursor),
+    queryFn: ({ signal }) => api.metadataHistory(seriesId, cursor, { signal }),
     enabled: open,
     staleTime: 0,
   });
@@ -89,7 +89,8 @@ export function MetadataHistory({
     queryKey: ["metadata-history-detail", seriesId, selected],
     queryFn:
       selected != null
-        ? () => api.metadataHistoryDetail(seriesId, selected)
+        ? ({ signal }) =>
+            api.metadataHistoryDetail(seriesId, selected, { signal })
         : skipToken,
     enabled: open && !!selected,
   });

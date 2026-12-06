@@ -1,7 +1,6 @@
 import { rememberDuplicateLibraryRoots } from "../../services/galleryDuplicates.js";
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
-import { compress } from "hono/compress";
 import { eq, inArray } from "drizzle-orm";
 import { libraryMutations } from "../../lib/mutations.js";
 import { isRecord } from "../../contracts/guards.js";
@@ -30,11 +29,6 @@ import { errMsg } from "../../lib/errors.js";
 import { connectedClient, intParam, kavitaCoverUrl } from "./helpers.js";
 export { invalidateSeriesCoverCache };
 export const api = new Hono();
-
-// A large library's series list is megabytes of repetitive JSON; gzip shrinks it ~90%.
-// app.ts also compresses /api/*, but compress() skips already-encoded responses, and
-// this keeps the router compressed when mounted on its own.
-api.use("/kavita/libraries/:id/series", compress());
 
 /**
  * Artists/tags parsed from a match row's metadataJson, keyed by Kavita series id

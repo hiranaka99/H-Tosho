@@ -37,6 +37,7 @@ import { jobLabel } from "../lib/utils";
 import { needsAttention } from "../../../server/src/contracts/jobAttention";
 import { ProgressBar } from "./ui";
 import { queryKeys } from "../lib/queryKeys";
+import { prefetchRoute } from "../lib/routeChunks";
 
 const JobRow = React.memo(function JobRow({ job }: { job: Job }) {
   const qc = useQueryClient();
@@ -223,6 +224,7 @@ function SidebarDownloadRows() {
  * rows are not rendered while nobody can see them.
  */
 export function SidebarStatus({ live = true }: { live?: boolean }) {
+  const qc = useQueryClient();
   const navigate = useNavigate();
   const { data: jobs = [] } = useQuery({
     queryKey: queryKeys.jobs(),
@@ -253,6 +255,8 @@ export function SidebarStatus({ live = true }: { live?: boolean }) {
         {activeJobs.length > 0 && (
           <button
             type="button"
+            onPointerEnter={() => prefetchRoute("/jobs?filter=active", qc)}
+            onFocus={() => prefetchRoute("/jobs?filter=active", qc)}
             onClick={() => {
               void navigate("/jobs?filter=active");
             }}
@@ -264,6 +268,8 @@ export function SidebarStatus({ live = true }: { live?: boolean }) {
         {attentionJobs.length > 0 && (
           <button
             type="button"
+            onPointerEnter={() => prefetchRoute("/jobs?filter=failed", qc)}
+            onFocus={() => prefetchRoute("/jobs?filter=failed", qc)}
             onClick={() => {
               void navigate("/jobs?filter=failed");
             }}
@@ -275,6 +281,12 @@ export function SidebarStatus({ live = true }: { live?: boolean }) {
         {downloads.failed > 0 && (
           <button
             type="button"
+            onPointerEnter={() =>
+              prefetchRoute("/downloader?tab=downloads&status=failed", qc)
+            }
+            onFocus={() =>
+              prefetchRoute("/downloader?tab=downloads&status=failed", qc)
+            }
             onClick={() => {
               void navigate("/downloader?tab=downloads&status=failed");
             }}
@@ -298,6 +310,12 @@ export function SidebarStatus({ live = true }: { live?: boolean }) {
         <div className="flex flex-col gap-2">
           <button
             type="button"
+            onPointerEnter={() =>
+              prefetchRoute("/downloader?tab=downloads&status=active", qc)
+            }
+            onFocus={() =>
+              prefetchRoute("/downloader?tab=downloads&status=active", qc)
+            }
             onClick={() => {
               void navigate("/downloader?tab=downloads&status=active");
             }}

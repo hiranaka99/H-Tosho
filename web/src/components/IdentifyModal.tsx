@@ -625,7 +625,7 @@ export function IdentifyModal({
   const [coverChoice, setCoverChoice] = React.useState<boolean | null>(null);
   const protection = useQuery({
     queryKey: ["field-policy", seriesId],
-    queryFn: () => api.fieldPolicy(seriesId),
+    queryFn: ({ signal }) => api.fieldPolicy(seriesId, { signal }),
   });
   // Shares the sidebar badge's query, so the review threshold costs no extra request.
   const threshold = useQuery({
@@ -732,7 +732,7 @@ export function IdentifyModal({
     (hasMatch && currentLoading);
   const identify = useQuery({
     queryKey: ["identify", seriesId],
-    queryFn: () => api.identify(seriesId),
+    queryFn: ({ signal }) => api.identify(seriesId, { signal }),
     // Skip fetching candidates when reviewing an existing match or provided candidate until user asks for matches.
     enabled: shouldEnableIdentify({
       browseArtists,
@@ -759,7 +759,7 @@ export function IdentifyModal({
       const detail = await qc
         .ensureQueryData({
           queryKey: queryKeys.series(seriesId),
-          queryFn: () => api.series(seriesId),
+          queryFn: ({ signal }) => api.series(seriesId, { signal }),
         })
         .catch(() => null);
       const storedMatch = detail?.match;
@@ -1028,11 +1028,12 @@ export function IdentifyModal({
       selected?.providerSeriesId,
     ],
     queryFn: selected
-      ? () =>
+      ? ({ signal }) =>
           api.seriesCandidateMetadata(
             seriesId,
             selected.providerId,
-            selected.providerSeriesId
+            selected.providerSeriesId,
+            { signal }
           )
       : skipToken,
     enabled: !!selected,
@@ -1040,7 +1041,7 @@ export function IdentifyModal({
   // Covers from an earlier apply, read fresh for each review: a restore can replace them.
   const appliedCover = useQuery({
     queryKey: ["applied-cover", seriesId],
-    queryFn: () => api.appliedCover(seriesId),
+    queryFn: ({ signal }) => api.appliedCover(seriesId, { signal }),
     enabled: !!selected,
     staleTime: 0,
   });

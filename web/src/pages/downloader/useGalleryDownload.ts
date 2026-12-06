@@ -2,6 +2,7 @@ import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { api, type DoujinSearchResult, duplicateCheckOf } from "../../lib/api";
+import { QUERY_STALE_TIME } from "../../lib/queryKeys";
 import { useDownloadActions } from "../../lib/DownloadsContext";
 import { useDuplicateReview } from "../../components/DuplicateReview";
 import { downloadErrorHelp } from "../../lib/downloadErrors";
@@ -20,6 +21,7 @@ export function useGalleryDownload() {
   const settings = useQuery({
     queryKey: ["downloader-settings"],
     queryFn: api.downloaderSettings,
+    staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const {
     isError: settingsFailed,

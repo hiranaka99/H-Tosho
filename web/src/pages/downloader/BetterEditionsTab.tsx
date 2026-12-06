@@ -71,12 +71,15 @@ export function BetterEditionsTab({
   const [page, setPage] = React.useState(1);
   const finds = useQuery({
     queryKey: queryKeys.betterEditions(view, page),
-    queryFn: () =>
-      api.betterEditionFinds({
-        view,
-        offset: (page - 1) * PAGE_SIZE,
-        limit: PAGE_SIZE,
-      }),
+    queryFn: ({ signal }) =>
+      api.betterEditionFinds(
+        {
+          view,
+          offset: (page - 1) * PAGE_SIZE,
+          limit: PAGE_SIZE,
+        },
+        { signal }
+      ),
     // Another page of the same list may stand in while this one loads; the other list may not.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === view ? previous : undefined,

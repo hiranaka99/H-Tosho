@@ -1,5 +1,4 @@
 import * as React from "react";
-import { Link } from "react-router";
 import {
   Download,
   Eraser,
@@ -16,7 +15,12 @@ import type { HomeActivity } from "../../lib/api";
 import { cn, timeAgo, toIsoUtc } from "../../lib/utils";
 import { Button, EmptyState, ErrorState, Spinner } from "../../components/ui";
 import { activitySeriesId, friendlyActivityError } from "./helpers";
-import { LoadingRows, SectionHeading, SectionLink } from "./parts";
+import {
+  LoadingRows,
+  PrefetchLink,
+  SectionHeading,
+  SectionLink,
+} from "./parts";
 
 type ActivityTone = "success" | "danger" | "muted";
 const activityMeta: Record<
@@ -138,12 +142,12 @@ export const ActivitySection = React.memo(function ActivitySection({
                   </span>
                   <div className="min-w-0 flex-1">
                     <h3>
-                      <Link
+                      <PrefetchLink
                         to={item.href}
                         className="ui-title-trigger break-words text-sm font-medium underline-offset-4 hover:text-primary hover:underline"
                       >
                         {item.title}
-                      </Link>
+                      </PrefetchLink>
                     </h3>
                     <div className="mt-1 flex flex-wrap gap-x-2 text-xs text-muted">
                       <span className={cn(failed && "font-medium text-danger")}>
@@ -184,12 +188,12 @@ export const ActivitySection = React.memo(function ActivitySection({
                         Retry sync
                       </Button>
                     )}
-                    <Link
+                    <PrefetchLink
                       to={item.href}
                       className="inline-flex min-h-9 items-center text-xs font-medium text-primary underline-offset-4 hover:underline max-lg:min-h-11 pointer-coarse:min-h-11"
                     >
                       Open series
-                    </Link>
+                    </PrefetchLink>
                   </div>
                 )}
               </li>

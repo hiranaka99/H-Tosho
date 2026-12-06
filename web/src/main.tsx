@@ -12,6 +12,10 @@ import { ThemeProvider } from "./lib/theme";
 import { SettingsDraftsProvider } from "./lib/SettingsDrafts";
 import { NavigationGuard } from "./lib/NavigationGuard";
 import { preloadRouteChunk } from "./lib/routeChunks";
+import {
+  prefetchLandingRouteData,
+  readAuthSessionHint,
+} from "./lib/authBootstrap";
 import "./index.css";
 
 // Fetch the landing page's chunk in parallel with the auth check instead of
@@ -27,6 +31,10 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+if (readAuthSessionHint()) {
+  prefetchLandingRouteData(queryClient, window.location.pathname);
+}
 
 const router = createBrowserRouter([
   {

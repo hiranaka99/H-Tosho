@@ -590,6 +590,17 @@ export class DownloadQueue {
     return this.running;
   }
 
+  /** Count of queued or downloading tasks across the full queue table. */
+  activeOrQueuedCount(): number {
+    return (
+      getDb()
+        .select({ n: count() })
+        .from(schema.downloadQueue)
+        .where(inArray(schema.downloadQueue.status, ["downloading", "queued"]))
+        .get()?.n ?? 0
+    );
+  }
+
   /** True while this process still owns network or filesystem work for a task. */
   isRunning(id: number): boolean {
     return this.activeRuns.has(id);

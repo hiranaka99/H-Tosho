@@ -55,7 +55,7 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
   const perSeries = useQueries({
     queries: selected.map((s) => ({
       queryKey: ["cbz-series-files", s.id],
-      queryFn: () => api.cbzSeriesFiles(s.id),
+      queryFn: ({ signal }) => api.cbzSeriesFiles(s.id, { signal }),
       retry: false,
     })),
     combine: (results) => ({

@@ -1,5 +1,4 @@
 import * as React from "react";
-import { Link } from "react-router";
 import { RefreshCw, Sparkles } from "lucide-react";
 import type { DoujinSearchResult } from "../../lib/api";
 import { cn } from "../../lib/utils";
@@ -7,7 +6,12 @@ import { Button, EmptyState, ErrorState, Skeleton } from "../../components/ui";
 import { GalleryCard, PRIORITY_COVERS } from "../downloader/GalleryCard";
 import type { DownloadSetup } from "../downloader/state";
 import type { GalleryOwnership } from "../downloader/ownership";
-import { SectionHeading, SectionLink, SessionUndoBar } from "./parts";
+import {
+  PrefetchLink,
+  SectionHeading,
+  SectionLink,
+  SessionUndoBar,
+} from "./parts";
 
 interface RecommendationsSectionProps {
   popular: boolean;
@@ -137,12 +141,12 @@ export const RecommendationsSection = React.memo(
               description={
                 <>
                   Try Refresh picks, or{" "}
-                  <Link
+                  <PrefetchLink
                     to="/downloader"
                     className="font-medium text-primary underline underline-offset-4"
                   >
                     browse Discover
-                  </Link>{" "}
+                  </PrefetchLink>{" "}
                   to find galleries and build your preferences.
                 </>
               }

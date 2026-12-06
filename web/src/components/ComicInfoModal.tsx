@@ -115,12 +115,13 @@ export function ComicInfoEditor({
 
   const roots = useQuery({
     queryKey: ["cbz-roots"],
-    queryFn: () => api.cbzRoots(),
+    queryFn: api.cbzRoots,
     enabled: browseOpen,
   });
   const dirData = useQuery({
     queryKey: ["cbz-browse", dir],
-    queryFn: dir != null ? () => api.cbzBrowse(dir) : skipToken,
+    queryFn:
+      dir != null ? ({ signal }) => api.cbzBrowse(dir, { signal }) : skipToken,
     enabled: browseOpen && !!dir,
   });
   // Library roots can hold thousands of folders: past the limit, offer a filter
@@ -146,12 +147,18 @@ export function ComicInfoEditor({
   }, [dirData.data, browseFilter]);
   const doc = useQuery({
     queryKey: ["cbz-comicinfo", file],
-    queryFn: file != null ? () => api.cbzComicInfo(file) : skipToken,
+    queryFn:
+      file != null
+        ? ({ signal }) => api.cbzComicInfo(file, { signal })
+        : skipToken,
     enabled: !!file,
   });
   const seriesFiles = useQuery({
     queryKey: ["cbz-series-files", seriesId],
-    queryFn: seriesId != null ? () => api.cbzSeriesFiles(seriesId) : skipToken,
+    queryFn:
+      seriesId != null
+        ? ({ signal }) => api.cbzSeriesFiles(seriesId, { signal })
+        : skipToken,
     enabled: !!seriesId,
   });
   const associatedSeriesId =
@@ -162,7 +169,7 @@ export function ComicInfoEditor({
     queryKey: ["field-policy", associatedSeriesId],
     queryFn:
       associatedSeriesId != null
-        ? () => api.fieldPolicy(associatedSeriesId)
+        ? ({ signal }) => api.fieldPolicy(associatedSeriesId, { signal })
         : skipToken,
     enabled: associatedSeriesId !== undefined,
     retry: false,

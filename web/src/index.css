@@ -134,7 +134,7 @@
   --ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
 
   --animate-fade-up: fade-up 0.5s var(--ease-out-soft) both;
-  --animate-fade-in: fade-in 0.4s ease both;
+  --animate-fade-in: fade-in 0.18s ease both;
   --animate-scale-in: scale-in 0.22s var(--ease-out-soft) both;
   --animate-slide-in-right: slide-in-right 0.35s var(--ease-out-soft) both;
   --animate-shimmer: shimmer 1.8s ease-in-out infinite;
@@ -504,16 +504,16 @@ select {
   }
 }
 .dialog-overlay[data-state="open"] {
-  animation: fade-in 0.2s ease both;
+  animation: fade-in 0.14s ease both;
 }
 .dialog-overlay[data-state="closed"] {
-  animation: fade-in 0.15s ease reverse both;
+  animation: fade-in 0.1s ease reverse both;
 }
 .dialog-content[data-state="open"] {
-  animation: dialog-in 0.28s var(--ease-out-soft) both;
+  animation: dialog-in 0.15s var(--ease-out-soft) both;
 }
 .dialog-content[data-state="closed"] {
-  animation: dialog-out 0.16s ease both;
+  animation: dialog-out 0.11s ease both;
 }
 
 /* Side sheet: same dialog primitive, entering from the trailing edge. */
@@ -538,10 +538,10 @@ select {
   }
 }
 .sheet-content[data-state="open"] {
-  animation: sheet-in 0.28s var(--ease-out-soft) both;
+  animation: sheet-in 0.16s var(--ease-out-soft) both;
 }
 .sheet-content[data-state="closed"] {
-  animation: sheet-out 0.16s ease both;
+  animation: sheet-out 0.11s ease both;
 }
 
 /* Feedback stays local to the control: no layout movement or looping effects. */
@@ -653,8 +653,8 @@ select {
     transform: translateX(0);
     box-shadow: 12px 0 32px var(--control-shadow);
     transition:
-      transform 280ms var(--ease-out-soft),
-      opacity 180ms ease-out,
+      transform 190ms var(--ease-out-soft),
+      opacity 150ms ease-out,
       visibility 0s;
   }
 
@@ -667,11 +667,6 @@ select {
     ) {
     animation-play-state: paused;
   }
-}
-
-/* Routine route changes confirm navigation without moving the workspace. */
-.app-page {
-  animation: fade-in 160ms ease-out;
 }
 
 .ui-toast {
@@ -900,7 +895,6 @@ html[data-motion-paused]
     opacity: 0.65;
   }
 
-  .app-page,
   .ui-toast {
     animation: fade-in 120ms ease-out !important;
   }

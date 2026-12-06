@@ -7,7 +7,7 @@ import { oneOf, parseJson } from "../contracts/guards.js";
 import { onSettingChange } from "../services/settings.js";
 import { readJobPayload, readStateObject } from "./storage.js";
 import { JobCancelled, getJobLifecycleHook } from "./lifecycle.js";
-import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { getDb, schema, type Db } from "../db/index.js";
 import { jobRecovery, type JobRecovery } from "./recovery.js";
 import {
@@ -596,6 +596,17 @@ class JobQueue {
       .where(inArray(schema.jobs.status, ["queued", "running"]))
       .all();
     return rows.map((row) => this.hydrate(row));
+  }
+
+  /** Count of queued or running jobs without hydrating payloads. */
+  activeCount(): number {
+    return (
+      getDb()
+        .select({ n: count() })
+        .from(schema.jobs)
+        .where(inArray(schema.jobs.status, ["queued", "running"]))
+        .get()?.n ?? 0
+    );
   }
 
   /**

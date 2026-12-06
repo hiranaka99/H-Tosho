@@ -60,7 +60,7 @@ import {
 } from "../components/ui";
 import { Switch } from "../components/switch";
 import { ConfirmDialog } from "../components/dialog";
-import { queryKeys } from "../lib/queryKeys";
+import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 const AppUpdatesCard = React.lazy(() =>
   import("../components/AppUpdatesCard").then((m) => ({
     default: m.AppUpdatesCard,
@@ -809,6 +809,7 @@ function KavitaConnectionCard() {
   const kavita = useQuery({
     queryKey: ["kavita-status"],
     queryFn: api.kavitaStatus,
+    staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
   const [notice, setNotice] = React.useState<Notice | null>(null);
   const savedBaseUrl = kavita.data ? (kavita.data.baseUrl ?? "") : undefined;
@@ -1122,6 +1123,7 @@ function KavitaLibraryFoldersCard({ connected }: { connected: boolean }) {
   const dl = useQuery({
     queryKey: ["downloader-settings"],
     queryFn: api.downloaderSettings,
+    staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const revealed = useRevealed("library-folders");
   const foldersSource = React.useMemo(
@@ -2047,6 +2049,7 @@ function DownloaderSettingsCard() {
   const dl = useQuery({
     queryKey: ["downloader-settings"],
     queryFn: api.downloaderSettings,
+    staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const source = React.useMemo(
     () => (dl.data ? toDraft(dl.data) : undefined),
@@ -2414,6 +2417,7 @@ function NhentaiCard() {
   const dl = useQuery({
     queryKey: ["downloader-settings"],
     queryFn: api.downloaderSettings,
+    staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const key = useSettingsDraft({
     id: "nhentai-api-key",
@@ -3151,10 +3155,15 @@ export function Settings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const { dirtyIds } = useSettingsNavigation();
-  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
+  const settings = useQuery({
+    queryKey: ["settings"],
+    queryFn: api.settings,
+    staleTime: QUERY_STALE_TIME.CONFIG,
+  });
   const kavita = useQuery({
     queryKey: ["kavita-status"],
     queryFn: api.kavitaStatus,
+    staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
   const s = settings.data;
   const [revealed, setRevealed] = React.useState<ReadonlySet<string>>(

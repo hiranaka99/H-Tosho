@@ -84,7 +84,7 @@ import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
 import { toast } from "../lib/toast";
 import { optimisticJobMutation, patchJobCaches } from "../lib/jobsQuery";
 import { isRecord } from "../../../server/src/contracts/guards";
-import { queryKeys } from "../lib/queryKeys";
+import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 
 type JobFilter = "active" | "failed" | "done" | "all";
 type JobDetails = { job: Job; logs: JobLog[] };
@@ -1716,8 +1716,15 @@ export function Jobs() {
   const selectedListJob = jobs.find((job) => job.id === selectedId);
   const detailQuery = useQuery<JobDetails>({
     queryKey: queryKeys.job(selectedId),
-    queryFn: selectedId != null ? () => api.job(selectedId) : skipToken,
+    queryFn:
+      selectedId != null
+        ? ({ signal }) => api.job(selectedId, { signal })
+        : skipToken,
     enabled: selectedId !== null,
+    staleTime: (query) => {
+      const job = query.state.data?.job ?? selectedListJob;
+      return job && !isActive(job) ? QUERY_STALE_TIME.CONFIG : 0;
+    },
     refetchInterval: (query) => {
       const job = query.state.data?.job ?? selectedListJob;
       return job

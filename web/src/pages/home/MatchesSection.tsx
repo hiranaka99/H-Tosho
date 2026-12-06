@@ -1,5 +1,4 @@
 import * as React from "react";
-import { Link } from "react-router";
 import {
   AlertTriangle,
   ArrowRight,
@@ -23,6 +22,7 @@ import {
   CoverWithLabel,
   LoadingRows,
   MissingProposedCover,
+  PrefetchLink,
   SectionHeading,
   TriageUndoBar,
   latestAndMore,
@@ -243,12 +243,12 @@ export const MatchesSection = React.memo(function MatchesSection({
                 Cancel scan
               </Button>
             )}
-            <Link
+            <PrefetchLink
               to="/jobs"
               className="font-medium text-primary underline-offset-4 hover:underline max-lg:inline-flex max-lg:min-h-11 max-lg:items-center pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
             >
               View task
-            </Link>
+            </PrefetchLink>
           </div>
         </div>
       ) : failed ? (
@@ -263,9 +263,9 @@ export const MatchesSection = React.memo(function MatchesSection({
           >
             Retry
           </button>
-          <Link to="/jobs" className="underline underline-offset-4">
+          <PrefetchLink to="/jobs" className="underline underline-offset-4">
             View task
-          </Link>
+          </PrefetchLink>
         </p>
       ) : stale ? (
         <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-warning">
@@ -273,9 +273,9 @@ export const MatchesSection = React.memo(function MatchesSection({
           <span>
             Last checked {timeAgo(scan?.finishedAt)}. Daily scans look overdue.
           </span>
-          <Link to="/jobs" className="underline underline-offset-4">
+          <PrefetchLink to="/jobs" className="underline underline-offset-4">
             Check Tasks
-          </Link>
+          </PrefetchLink>
         </p>
       ) : scan?.status === "cancelled" ? (
         <p className="mt-3 text-xs text-muted">
@@ -301,9 +301,9 @@ export const MatchesSection = React.memo(function MatchesSection({
         <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-warning">
           <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
           Some providers could not be checked.
-          <Link to="/jobs" className="underline underline-offset-4">
+          <PrefetchLink to="/jobs" className="underline underline-offset-4">
             View scan details
-          </Link>
+          </PrefetchLink>
         </p>
       )}
       <TriageUndoBar triage={rejected} label={rejectedSummary} />
@@ -361,12 +361,12 @@ export const MatchesSection = React.memo(function MatchesSection({
             {uncertainCount === 1 ? "series has" : "series have"} low
             confidence.
           </span>
-          <Link
+          <PrefetchLink
             to="/libraries/review"
             className="font-medium text-primary underline-offset-4 hover:underline max-lg:inline-flex max-lg:min-h-11 max-lg:items-center pointer-coarse:min-h-11"
           >
             Open the review queue
-          </Link>
+          </PrefetchLink>
         </p>
       )}
     </section>

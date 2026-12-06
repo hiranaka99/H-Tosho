@@ -22,6 +22,65 @@ export interface FetchJsonOptions {
   raw?: boolean;
 }
 
+const GLOBAL_DISPATCHER_SYMBOLS = [
+  Symbol.for("undici.globalDispatcher.2"),
+  Symbol.for("undici.globalDispatcher.1"),
+] as const;
+
+type AgentConstructor = new (options: {
+  keepAliveTimeout: number;
+  keepAliveMaxTimeout: number;
+}) => object;
+
+function readDispatcher(sym: symbol): unknown {
+  return Reflect.get(globalThis, sym);
+}
+
+function isPlainAgent(
+  value: unknown
+): value is { constructor: AgentConstructor } {
+  if (!value || typeof value !== "object") return false;
+  const ctor: unknown = value.constructor;
+  return typeof ctor === "function" && ctor.name === "Agent";
+}
+
+/**
+ * Raise Node's built-in fetch keep-alive timeout from undici's 4-second default
+ * (default 30s, capped at 60s when servers advertise longer Keep-Alive headers)
+ * so interactive Kavita and provider calls reuse warm TCP/TLS sockets.
+ */
+export function configureOutboundHttpDispatcher(
+  keepAliveTimeout = 30_000,
+  keepAliveMaxTimeout = 60_000
+): boolean {
+  try {
+    let targetSym = GLOBAL_DISPATCHER_SYMBOLS.find(
+      (sym) => readDispatcher(sym) !== undefined
+    );
+    if (!targetSym) {
+      // Node initializes the global undici dispatcher lazily on the first fetch call.
+      void globalThis
+        .fetch("http://127.0.0.1:0", { signal: AbortSignal.abort() })
+        .catch(() => {});
+      targetSym = GLOBAL_DISPATCHER_SYMBOLS.find(
+        (sym) => readDispatcher(sym) !== undefined
+      );
+    }
+    if (!targetSym) return false;
+    const existing = readDispatcher(targetSym);
+    if (!isPlainAgent(existing)) return false;
+    const AgentCtor = existing.constructor;
+    Reflect.set(
+      globalThis,
+      targetSym,
+      new AgentCtor({ keepAliveTimeout, keepAliveMaxTimeout })
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchJson(
   url: string,
   init: RequestInit = {},
@@ -29,32 +88,27 @@ export async function fetchJson(
   opts: FetchJsonOptions = {}
 ): Promise<HttpResponse> {
   init.signal?.throwIfAborted();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const res = await fetch(url, {
+    ...init,
+    signal: init.signal
+      ? AbortSignal.any([timeoutSignal, init.signal])
+      : timeoutSignal,
+    redirect: "follow",
+  });
+  const text = await res.text();
+  let data: unknown;
   try {
-    const res = await fetch(url, {
-      ...init,
-      signal: init.signal
-        ? AbortSignal.any([controller.signal, init.signal])
-        : controller.signal,
-      redirect: "follow",
-    });
-    const text = await res.text();
-    let data: unknown;
-    try {
-      data = text ? JSON.parse(text) : undefined;
-    } catch {
-      data = text;
-    }
-    if (!res.ok && !opts.raw) {
-      // Strip the query string from the display URL — some endpoints carry
-      // credentials in it.
-      throw new Error(`HTTP ${res.status} from ${url.split("?")[0]}`);
-    }
-    return { status: res.status, data, headers: res.headers };
-  } finally {
-    clearTimeout(timer);
+    data = text ? JSON.parse(text) : undefined;
+  } catch {
+    data = text;
   }
+  if (!res.ok && !opts.raw) {
+    // Strip the query string from the display URL — some endpoints carry
+    // credentials in it.
+    throw new Error(`HTTP ${res.status} from ${url.split("?")[0]}`);
+  }
+  return { status: res.status, data, headers: res.headers };
 }
 
 export async function fetchBuffer(
@@ -63,24 +117,19 @@ export async function fetchBuffer(
   timeoutMs = 30_000
 ): Promise<Buffer> {
   init.signal?.throwIfAborted();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      ...init,
-      signal: init.signal
-        ? AbortSignal.any([controller.signal, init.signal])
-        : controller.signal,
-      redirect: "follow",
-    });
-    if (!res.ok) {
-      void res.body?.cancel().catch(() => {});
-      throw new Error(`Download failed: HTTP ${res.status}`);
-    }
-    return Buffer.from(await res.arrayBuffer());
-  } finally {
-    clearTimeout(timer);
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const res = await fetch(url, {
+    ...init,
+    signal: init.signal
+      ? AbortSignal.any([timeoutSignal, init.signal])
+      : timeoutSignal,
+    redirect: "follow",
+  });
+  if (!res.ok) {
+    void res.body?.cancel().catch(() => {});
+    throw new Error(`Download failed: HTTP ${res.status}`);
   }
+  return Buffer.from(await res.arrayBuffer());
 }
 
 /** Callbacks for byte-level progress while a response body streams in. */

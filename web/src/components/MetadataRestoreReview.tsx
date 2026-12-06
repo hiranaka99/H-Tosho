@@ -84,7 +84,7 @@ export function MetadataRestoreReview({
   const qc = useQueryClient();
   const policy = useQuery({
     queryKey: ["field-policy", seriesId],
-    queryFn: () => api.fieldPolicy(seriesId),
+    queryFn: ({ signal }) => api.fieldPolicy(seriesId, { signal }),
   });
   const [side, setSide] = React.useState<RestoreSnapshotSide>("before");
   const [fields, setFields] = React.useState<RestorableMetadataField[]>([]);

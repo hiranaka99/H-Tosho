@@ -6,6 +6,7 @@ import { RESTART_EXIT_CODE } from "./bootstrap.js";
 import { appUpdateManager } from "./services/appUpdate.js";
 import { closeDb, initDb, startDatabaseMaintenance } from "./db/index.js";
 import { createApp } from "./app.js";
+import { configureOutboundHttpDispatcher } from "./lib/http.js";
 import { jobQueue } from "./jobs/queue.js";
 import { runJob } from "./jobs/executor.js";
 import "./merge/index.js";
@@ -93,6 +94,7 @@ const pruneStoredSearch = () => {
 };
 
 function main(): void {
+  configureOutboundHttpDispatcher();
   initDb();
   // initDb applied the retention windows once; keep applying them daily.
   // What a Better Edition Search stored is pruned by its own module on the

@@ -25,13 +25,16 @@ export function SeriesPreviewModal({
 }) {
   const files = useQuery({
     queryKey: ["cbz-series-files", seriesId],
-    queryFn: () => api.cbzSeriesFiles(seriesId),
+    queryFn: ({ signal }) => api.cbzSeriesFiles(seriesId, { signal }),
   });
   const [chapter, setChapter] = React.useState(0);
   const chapterFile = files.data?.files[chapter] ?? null;
   const images = useQuery({
     queryKey: ["cbz-images", chapterFile],
-    queryFn: chapterFile != null ? () => api.cbzImages(chapterFile) : skipToken,
+    queryFn:
+      chapterFile != null
+        ? ({ signal }) => api.cbzImages(chapterFile, { signal })
+        : skipToken,
     enabled: chapterFile !== null,
   });
 

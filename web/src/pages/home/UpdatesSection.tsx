@@ -1,5 +1,4 @@
 import * as React from "react";
-import { Link } from "react-router";
 import { AlertTriangle, ArrowRight, RefreshCw, X } from "lucide-react";
 import type { Job, MatchUpdate } from "../../lib/api";
 import { timeAgo } from "../../lib/utils";
@@ -13,6 +12,7 @@ import {
 } from "../../components/ui";
 import { Cover } from "../downloader/GalleryCard";
 import {
+  PrefetchLink,
   SectionHeading,
   TriageUndoBar,
   latestAndMore,
@@ -127,9 +127,9 @@ export const UpdatesSection = React.memo(function UpdatesSection({
           >
             Retry
           </button>
-          <Link to="/jobs" className="underline underline-offset-4">
+          <PrefetchLink to="/jobs" className="underline underline-offset-4">
             View task
-          </Link>
+          </PrefetchLink>
         </p>
       ) : refresh?.finishedAt ? (
         <p className="mt-3 text-xs text-muted">

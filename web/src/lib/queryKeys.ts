@@ -7,6 +7,13 @@
  * Called without an argument, a scoped key is the prefix that matches every
  * scope (React Query matches keys by prefix).
  */
+export const QUERY_STALE_TIME = {
+  /** Polled sidebar indicators (~55s window aligns with 60s background polls). */
+  SIDEBAR_POLL: 55_000,
+  /** Configuration and Settle/mutation-managed queries (5 minutes). */
+  CONFIG: 5 * 60_000,
+} as const;
+
 export const queryKeys = {
   /** The Task list (`GET /jobs`), polled by the Settle tracker. */
   jobs: () => ["jobs"] as const,

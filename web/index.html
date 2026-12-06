@@ -2,8 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/h-tosho-icon.png?v=26b1c759" />
-    <link rel="apple-touch-icon" href="/h-tosho-icon.png?v=26b1c759" />
+    <link rel="icon" type="image/png" href="/h-tosho-icon.png?v=12e95641" />
+    <link rel="apple-touch-icon" href="/h-tosho-icon.png?v=12e95641" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link
       rel="preload"
@@ -28,6 +28,15 @@
           (!t && matchMedia("(prefers-color-scheme: dark)").matches)
         )
           document.documentElement.classList.add("dark");
+      } catch (e) {}
+    </script>
+    <!-- Start the session check in parallel with parsing the module bundle. -->
+    <script>
+      try {
+        window.htoshoAuthPromise = fetch("/api/auth/status", {
+          credentials: "same-origin",
+        });
+        window.htoshoAuthPromise.catch(function () {});
       } catch (e) {}
     </script>
     <title>H-Tosho</title>

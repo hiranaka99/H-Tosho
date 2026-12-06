@@ -1,8 +1,17 @@
 import * as React from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, LockKeyhole } from "lucide-react";
 import { api, type AuthStatus } from "./api";
-import { Button, Card, CardContent, Input, Label } from "../components/ui";
+import {
+  Button,
+  Card,
+  CardContent,
+  ErrorState,
+  Input,
+  Label,
+} from "../components/ui";
 import { AuthContext } from "./appContexts";
+import { createSingleFlight, writeAuthSessionHint } from "./authBootstrap";
 
 export interface AuthContextValue extends AuthStatus {
   refresh: () => Promise<void>;
@@ -10,21 +19,26 @@ export interface AuthContextValue extends AuthStatus {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const qc = useQueryClient();
   const [status, setStatus] = React.useState<AuthStatus | null>(null);
   const [error, setError] = React.useState("");
 
-  const refresh = React.useCallback(
+  const refresh = React.useMemo(
     () =>
-      api.authStatus().then(
-        (fresh) => {
+      createSingleFlight(async () => {
+        setError("");
+        try {
+          const fresh = await api.authStatus();
+          writeAuthSessionHint(fresh.authenticated);
+          if (!fresh.authenticated) {
+            void qc.cancelQueries();
+          }
           setStatus(fresh);
-          setError("");
-          return undefined;
-        },
-        (cause: unknown) =>
-          setError(cause instanceof Error ? cause.message : String(cause))
-      ),
-    []
+        } catch (cause: unknown) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
+      }),
+    [qc]
   );
 
   React.useEffect(() => {
@@ -39,7 +53,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = React.useCallback(async () => {
     await api.logout();
+    writeAuthSessionHint(false);
+    void qc.cancelQueries();
+    qc.clear();
     setStatus({ setupRequired: false, authenticated: false, username: null });
+  }, [qc]);
+  const handleAuthenticated = React.useCallback((next: AuthStatus) => {
+    writeAuthSessionHint(next.authenticated);
+    setStatus(next);
   }, []);
   const value = React.useMemo<AuthContextValue | null>(
     () => (status ? { ...status, refresh, logout } : null),
@@ -49,9 +70,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   if (!status || !value) {
     return (
       <div className="flex h-full items-center justify-center p-4">
-        <div className="flex items-center gap-2 text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> {error || "Loading…"}
-        </div>
+        {error ? (
+          <ErrorState
+            title="Could not reach H-Tosho"
+            description={error}
+            onRetry={() => {
+              void refresh();
+            }}
+          />
+        ) : (
+          <div className="flex items-center gap-2 text-muted">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading…
+          </div>
+        )}
       </div>
     );
   }
@@ -60,7 +91,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return (
       <AuthScreen
         setupRequired={status.setupRequired}
-        onAuthenticated={setStatus}
+        onAuthenticated={handleAuthenticated}
       />
     );
   }
@@ -112,7 +143,7 @@ function AuthScreen({
       <Card className="w-full max-w-md overflow-hidden shadow-lg">
         <div className="flex flex-col items-center gap-3 border-b border-border bg-surface-2/50 px-6 py-7 text-center">
           <img
-            src="/h-tosho-icon.png?v=26b1c759"
+            src="/h-tosho-icon.webp?v=4e877074"
             alt="H-Tosho"
             width={64}
             height={64}

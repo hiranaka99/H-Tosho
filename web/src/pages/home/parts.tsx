@@ -1,7 +1,9 @@
 import * as React from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { ArrowRight, RotateCcw, X } from "lucide-react";
 import { cn, errorMessage } from "../../lib/utils";
+import { prefetchRoute } from "../../lib/routeChunks";
 import { toast } from "../../lib/toast";
 import { Badge, Button, Skeleton, Spinner } from "../../components/ui";
 import { Cover } from "../downloader/GalleryCard";
@@ -69,6 +71,32 @@ export function SectionHeading({
   );
 }
 
+/** Link that warms the target route's chunk and data on hover or focus. */
+export function PrefetchLink({
+  to,
+  onPointerEnter,
+  onFocus,
+  ...props
+}: React.ComponentProps<typeof Link>) {
+  const qc = useQueryClient();
+  const warm = () =>
+    prefetchRoute(typeof to === "string" ? to : (to.pathname ?? "/"), qc);
+  return (
+    <Link
+      to={to}
+      onPointerEnter={(event) => {
+        warm();
+        onPointerEnter?.(event);
+      }}
+      onFocus={(event) => {
+        warm();
+        onFocus?.(event);
+      }}
+      {...props}
+    />
+  );
+}
+
 export function SectionLink({
   to,
   children,
@@ -77,13 +105,13 @@ export function SectionLink({
   children: React.ReactNode;
 }) {
   return (
-    <Link
+    <PrefetchLink
       to={to}
       className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-sm font-medium text-primary underline-offset-4 hover:underline max-lg:min-h-11 pointer-coarse:min-h-11"
     >
       {children}
       <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
-    </Link>
+    </PrefetchLink>
   );
 }
 

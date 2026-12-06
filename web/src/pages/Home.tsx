@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import {
   AlertTriangle,
   ArrowRight,
@@ -34,7 +34,7 @@ import { useStableCallback } from "../lib/useStableCallback";
 import { useDownloadSummary } from "../lib/DownloadsContext";
 import { Button, PageHeader, Spinner } from "../components/ui";
 import { libraryMatchFor, type GalleryOwnership } from "./downloader/ownership";
-import { queryKeys } from "../lib/queryKeys";
+import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
 const IdentifyModal = React.lazy(() =>
@@ -64,7 +64,12 @@ import {
 import type { JobType } from "../../../server/src/contracts/jobs";
 import { readField } from "../../../server/src/contracts/guards";
 import { findKey } from "./home/optimistic";
-import { SectionLink, TriageUndoBar, notifyError } from "./home/parts";
+import {
+  PrefetchLink,
+  SectionLink,
+  TriageUndoBar,
+  notifyError,
+} from "./home/parts";
 import {
   HOME_FEED_LIMIT,
   TRIAGE_KEY,
@@ -120,7 +125,7 @@ function CandidateReview({
 }) {
   const current = useQuery({
     queryKey: queryKeys.series(item.seriesId),
-    queryFn: () => api.series(item.seriesId),
+    queryFn: ({ signal }) => api.series(item.seriesId, { signal }),
   });
   return (
     <IdentifyModal
@@ -149,7 +154,7 @@ function UpdateReview({
 }) {
   const current = useQuery({
     queryKey: queryKeys.series(item.seriesId),
-    queryFn: () => api.series(item.seriesId),
+    queryFn: ({ signal }) => api.series(item.seriesId, { signal }),
   });
   const candidate = React.useMemo(
     () => ({
@@ -260,12 +265,11 @@ export function Home() {
   const kavitaMissing = matches.data?.configured === false;
   const feed = useQuery({
     queryKey: queryKeys.watchedGalleryFeed("home"),
-    queryFn: () =>
-      api.watchedGalleryFeed({
-        view: "inbox",
-        offset: 0,
-        limit: HOME_FEED_LIMIT,
-      }),
+    queryFn: ({ signal }) =>
+      api.watchedGalleryFeed(
+        { view: "inbox", offset: 0, limit: HOME_FEED_LIMIT },
+        { signal }
+      ),
     refetchInterval: pollEvery,
   });
   const activity = useQuery({
@@ -281,6 +285,7 @@ export function Home() {
   const completed = useQuery({
     queryKey: queryKeys.downloadsCompleted(),
     queryFn: api.downloadsCompleted,
+    staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const recommendationItems = React.useMemo(
     () => visibleRecs.slice(0, 6),
@@ -531,6 +536,7 @@ export function Home() {
     queryKey: queryKeys.lowConfidence(),
     queryFn: api.lowConfidenceCount,
     enabled: configured,
+    staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
   const uncertainCount = configured ? (uncertain.data?.count ?? 0) : 0;
   // The finds waiting in Discover's Better editions tab. Its key sits under
@@ -540,6 +546,7 @@ export function Home() {
   const betterEditions = useQuery({
     queryKey: queryKeys.betterEditions("count"),
     queryFn: api.betterEditionWaitingCount,
+    staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const waitingBetterEditions = betterEditions.data?.count ?? 0;
 
@@ -748,10 +755,10 @@ export function Home() {
             Kavita’s User Settings.
           </p>
           <Button asChild className="mt-5">
-            <Link to="/settings?tab=kavita#kavita-connection">
+            <PrefetchLink to="/settings?tab=kavita#kavita-connection">
               Connect Kavita
               <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
-            </Link>
+            </PrefetchLink>
           </Button>
         </section>
       ) : (
@@ -838,7 +845,7 @@ export function Home() {
                     key={item.key}
                     className={item.mobileOnly ? "lg:hidden" : undefined}
                   >
-                    <Link to={item.to} className={className}>
+                    <PrefetchLink to={item.to} className={className}>
                       <Icon
                         aria-hidden="true"
                         className={cn(
@@ -856,7 +863,7 @@ export function Home() {
                         aria-hidden="true"
                         className="h-3.5 w-3.5 text-muted"
                       />
-                    </Link>
+                    </PrefetchLink>
                   </li>
                 );
               })}

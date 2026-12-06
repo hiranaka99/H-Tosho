@@ -9,6 +9,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { cn, PROVIDER_COLORS, PROVIDER_NAMES } from "../lib/utils";
+import { useMediaQuery } from "../lib/useMediaQuery";
 import { useSelectionIndicator } from "../lib/useSelectionIndicator";
 
 const buttonVariants = cva(
@@ -435,7 +436,10 @@ export function SegmentedTabs<T extends string>({
   panelId: string;
   className?: string;
 }) {
-  const { ref, indicatorStyle } = useSelectionIndicator(value, items);
+  const { ref, indicatorRef, indicatorStyle } = useSelectionIndicator(
+    value,
+    items
+  );
   return (
     <div
       ref={ref}
@@ -447,6 +451,7 @@ export function SegmentedTabs<T extends string>({
       )}
     >
       <span
+        ref={indicatorRef}
         aria-hidden="true"
         className="ui-tab-indicator pointer-events-none absolute bottom-1 left-0 h-0.5 rounded-full bg-primary"
         style={indicatorStyle}
@@ -538,21 +543,21 @@ export function TabPanel({
 }) {
   const ref = React.useRef<HTMLDivElement>(null);
   const previousValue = React.useRef(value);
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   React.useLayoutEffect(() => {
     const panel = ref.current;
-    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
     const previous = previousValue.current;
     previousValue.current = value;
     if (
       !panel ||
       typeof panel.animate !== "function" ||
-      (preference.matches && !tabOrder) ||
-      (tabOrder && previous === value)
+      previous === value ||
+      (reducedMotion && !tabOrder)
     )
       return undefined;
     const direction =
       tabOrder && tabOrder.indexOf(value) < tabOrder.indexOf(previous) ? -1 : 1;
-    const frames = preference.matches
+    const frames = reducedMotion
       ? [{ opacity: 0.8 }, { opacity: 1 }]
       : tabOrder
         ? [
@@ -564,18 +569,13 @@ export function TabPanel({
             { opacity: 1, transform: "translateY(0)" },
           ];
     const animation = panel.animate(frames, {
-      duration: preference.matches ? 100 : tabOrder ? 240 : 220,
+      duration: reducedMotion ? 80 : 130,
       easing: "cubic-bezier(0.16, 1, 0.3, 1)",
     });
-    const onPreferenceChange = () => {
-      if (preference.matches) animation.cancel();
-    };
-    preference.addEventListener("change", onPreferenceChange);
     return () => {
       animation.cancel();
-      preference.removeEventListener("change", onPreferenceChange);
     };
-  }, [value, tabOrder]);
+  }, [value, tabOrder, reducedMotion]);
   return (
     <div
       ref={ref}
@@ -608,7 +608,10 @@ export function SegmentedControl<T extends string | number>({
   itemClassName?: string;
 }) {
   const selectedIndex = items.findIndex((item) => item.id === value);
-  const { ref, indicatorStyle } = useSelectionIndicator(value, items);
+  const { ref, indicatorRef, indicatorStyle } = useSelectionIndicator(
+    value,
+    items
+  );
   return (
     <div
       ref={ref}
@@ -620,6 +623,7 @@ export function SegmentedControl<T extends string | number>({
       )}
     >
       <span
+        ref={indicatorRef}
         aria-hidden="true"
         className="ui-tab-indicator pointer-events-none absolute bottom-0.5 left-0 top-0.5 rounded-md bg-surface shadow-sm"
         style={indicatorStyle}
