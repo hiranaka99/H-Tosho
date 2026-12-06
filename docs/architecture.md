@@ -513,6 +513,13 @@ behaviour is documented in the [README](../README.md) and the
   carries the signal of the request that started it, so cancelling that
   request ends its wait on the request gate; a request that shares the read is
   not failed by that cancellation and reads the page itself.
+- E-Hentai tag suggestions: `suggest` answers repeated lookups for five
+  minutes from a `providers/lookupCache.ts` cache of the 256 most recent,
+  keyed by site, account revision and the lookup text. Concurrent identical
+  lookups share one request on the API gate, each caller keeping its own
+  signal: the request is cancelled only when every caller has cancelled, and
+  a lookup arriving after that starts a fresh request. Failed or cancelled
+  lookups (including an API `error` answer) are never remembered.
 - E-Hentai search failures: every search entry point reads its list pages
   through `fetchListPage()` in `downloader/ehentai.ts`, which keeps what
   E-Hentai reported as the kind of the `EhentaiUpstreamError` it throws:
