@@ -162,6 +162,8 @@ interface NativeSearchSectionProps extends GalleryGridProps {
   page: number;
   pageCount: number;
   onPageChange: (page: number) => void;
+  /** The pointer or focus reached Next: warm that page. */
+  onNextPageIntent?: () => void;
   /** Watch control for the results header; the parent owns watched-search state. */
   watchControl: React.ReactNode;
 }
@@ -187,6 +189,7 @@ export function NativeSearchSection({
   page,
   pageCount,
   onPageChange,
+  onNextPageIntent,
   watchControl,
   onOpen,
   onDownload,
@@ -322,6 +325,7 @@ export function NativeSearchSection({
                 page={page}
                 count={pageCount}
                 onPageChange={onPageChange}
+                onNextIntent={onNextPageIntent}
               />
             </>
           ) : (
