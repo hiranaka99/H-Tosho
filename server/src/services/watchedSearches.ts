@@ -1,4 +1,13 @@
-import { and, asc, eq, inArray, lte, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  lte,
+  notInArray,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { getDb, schema, type Db } from "../db/index.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
@@ -290,6 +299,7 @@ export function addWatchedSearch(
     .find((row) => sameWatchQuery(source, row.query, query));
   if (existing) return requireWatchedSearch(existing.id);
   const minutes = getWatchedSearchIntervalMinutes();
+  invalidateFeedCache();
   db.insert(schema.watchedSearches)
     .values({
       source,
@@ -449,6 +459,7 @@ export function updateWatchedSearch(id: number, input: unknown): WatchedSearch {
       )
       .run();
   });
+  invalidateFeedCache();
   if (changedSchedule) notifyWatchedScheduleChanged();
   return requireWatchedSearch(id);
 }
@@ -481,7 +492,10 @@ export function removeWatchedSearch(
       .run();
     return true;
   });
-  if (removed) notifyWatchedScheduleChanged();
+  if (removed) {
+    invalidateFeedCache();
+    notifyWatchedScheduleChanged();
+  }
   return removed;
 }
 
@@ -628,6 +642,7 @@ export function removeWatchedSearchFolder(
     tx.delete(schema.watchedSearchFolders)
       .where(eq(schema.watchedSearchFolders.id, id))
       .run();
+    invalidateFeedCache();
     return true;
   });
 }
@@ -1048,6 +1063,7 @@ export async function checkWatchedSearches(
             )
             .onConflictDoNothing()
             .run();
+          invalidateFeedCache();
         }
         // Only metadata already present in search results is used; never hydrate galleries.
         const enrichableIds = [...byId.values()]
@@ -1448,6 +1464,7 @@ function feedItem(
   } catch {
     /* Old metadata may be incomplete. */
   }
+  const better = betterEditionOf(r.betterEditionJson);
   return {
     source: parseDoujinSource(r.source),
     galleryId: r.galleryId,
@@ -1465,20 +1482,66 @@ function feedItem(
     artists,
     ...(r.language ? { language: r.language } : {}),
     reviewedAt: r.reviewedAt,
-    ...(betterEditionOf(r.betterEditionJson)
-      ? { betterEditionOf: betterEditionOf(r.betterEditionJson) }
-      : {}),
+    ...(better ? { betterEditionOf: better } : {}),
   };
 }
 
-function queryGalleryFeed(
-  options: FollowingFeedOptions = {},
-  includeWatches = true
-): WatchedGalleryFeed {
-  const db = getDb(),
-    table = schema.watchedSearchNew,
+type RetainedWatch = Omit<
+  WatchedGalleryFeed["watches"][number],
+  "folderId" | "removed"
+>;
+
+/**
+ * History counts per feed filter and removed watches that still have retained
+ * finds. Every write that can change either clears both: recorded finds,
+ * review/restore, and adding, editing, filing or removing watches and folders.
+ */
+const feedCache: {
+  historyCounts: Map<string, number>;
+  retained: RetainedWatch[] | undefined;
+} = { historyCounts: new Map(), retained: undefined };
+
+function invalidateFeedCache(): void {
+  feedCache.historyCounts.clear();
+  feedCache.retained = undefined;
+}
+
+/** For writes that bypass this module (tests resetting tables). */
+export function invalidateFollowingFeedCache(): void {
+  invalidateFeedCache();
+}
+
+function retainedWatches(db: Db): RetainedWatch[] {
+  if (feedCache.retained) return feedCache.retained;
+  const table = schema.watchedSearchNew,
     watch = schema.watchedSearches;
-  const filters = and(
+  feedCache.retained = db
+    .select({
+      id: table.searchId,
+      query: table.query,
+      source: table.source,
+      watchLabel: table.watchLabel,
+    })
+    .from(table)
+    .where(
+      sql`NOT EXISTS (SELECT 1 FROM ${watch} WHERE ${watch.id} = ${table.searchId})`
+    )
+    .groupBy(table.searchId)
+    .orderBy(table.searchId)
+    .all()
+    .map((row) => ({
+      ...row,
+      source: parseDoujinSource(row.source),
+      watchLabel: row.watchLabel || row.query,
+    }));
+  return feedCache.retained;
+}
+
+/** Source, watch and folder filters; they apply before winner selection. */
+function feedFilters(options: FollowingFeedOptions): SQL | undefined {
+  const table = schema.watchedSearchNew,
+    watch = schema.watchedSearches;
+  return and(
     options.source ? eq(table.source, options.source) : undefined,
     options.searchId !== undefined
       ? eq(table.searchId, options.searchId)
@@ -1489,6 +1552,49 @@ function queryGalleryFeed(
         ? sql`EXISTS (SELECT 1 FROM ${watch} WHERE ${watch.id} = ${table.searchId} AND ${watch.folderId} = ${options.folderId})`
         : undefined
   );
+}
+
+function historyFilterKey(options: FollowingFeedOptions): string {
+  return JSON.stringify([
+    options.source ?? null,
+    options.searchId ?? null,
+    options.folderId ?? null,
+  ]);
+}
+
+/** History count for these filters: distinct galleries ever found, read from the cache when it is current. */
+function cachedHistoryCount(db: Db, options: FollowingFeedOptions): number {
+  const key = historyFilterKey(options);
+  const cached = feedCache.historyCounts.get(key);
+  if (cached !== undefined) return cached;
+  const filters = feedFilters(options);
+  const count =
+    db.get<{ n: number }>(
+      sql`SELECT count(*) AS n FROM (SELECT 1 FROM watched_search_new ${filters ? sql`WHERE ${filters}` : sql``} GROUP BY source, gallery_id)`
+    )?.n ?? 0;
+  feedCache.historyCounts.set(key, count);
+  return count;
+}
+
+function queryGalleryFeed(
+  options: FollowingFeedOptions = {},
+  includeWatches = true
+): WatchedGalleryFeed {
+  const db = getDb(),
+    table = schema.watchedSearchNew,
+    watch = schema.watchedSearches;
+  const filters = feedFilters(options);
+  const inbox = options.view === "inbox";
+  // Review state is shared by every find of a gallery, so ranking only the
+  // unreviewed finds picks the same winner as ranking the whole history, and
+  // uses the unreviewed index instead of scanning every past find.
+  const scope = and(
+    inbox ? sql`${table.reviewedAt} IS NULL` : undefined,
+    filters
+  );
+  // The unary + keeps SQLite from walking the all-time dedupe index just to
+  // skip a sort, even before ANALYZE has gathered statistics.
+  const partition = inbox ? sql`+source, +gallery_id` : sql`source, gallery_id`;
   // Folder membership, source, and watch filters apply before winner selection.
   // Winners only project narrow key/filter columns inside the materialized CTE;
   // wide text/JSON columns are joined only for the returned page.
@@ -1514,14 +1620,14 @@ function queryGalleryFeed(
   }>(sql`WITH winners AS MATERIALIZED (
       SELECT id, found_at, reviewed_at, has_better FROM (
         SELECT id, found_at, reviewed_at, (better_edition_json IS NOT NULL) AS has_better,
-          ROW_NUMBER() OVER (PARTITION BY source, gallery_id ORDER BY found_at DESC, id DESC) AS n
-        FROM watched_search_new ${filters ? sql`WHERE ${filters}` : sql``}
+          ROW_NUMBER() OVER (PARTITION BY ${partition} ORDER BY found_at DESC, id DESC) AS n
+        FROM watched_search_new ${scope ? sql`WHERE ${scope}` : sql``}
       ) WHERE n = 1
     ),
     counts AS (SELECT count(*) AS total, coalesce(sum(CASE WHEN reviewed_at IS NULL THEN 1 ELSE 0 END), 0) AS inbox_count,
       coalesce(sum(CASE WHEN reviewed_at IS NULL AND has_better = 1 THEN 1 ELSE 0 END), 0) AS better_count FROM winners),
     page AS (
-      SELECT id, found_at FROM winners ${options.view === "inbox" ? sql`WHERE reviewed_at IS NULL` : sql``}
+      SELECT id, found_at FROM winners
       ORDER BY found_at DESC, id DESC LIMIT ${options.limit ?? 100} OFFSET ${options.offset ?? 0}
     )
     SELECT counts.total AS total, counts.inbox_count AS inbox_count, counts.better_count AS better_count,
@@ -1536,6 +1642,9 @@ function queryGalleryFeed(
     inboxCount: rows[0]?.inbox_count ?? 0,
     betterEditionCount: rows[0]?.better_count ?? 0,
   };
+  if (!inbox)
+    feedCache.historyCounts.set(historyFilterKey(options), counts.total);
+  const historyCount = inbox ? cachedHistoryCount(db, options) : counts.total;
   // Watch labels only; lastResultsJson blobs are not needed here.
   const current = new Map(
     db
@@ -1584,35 +1693,15 @@ function queryGalleryFeed(
         folderId: row.folderId,
         removed: false,
       });
-    const retained = db
-      .select({
-        id: table.searchId,
-        query: table.query,
-        source: table.source,
-        watchLabel: table.watchLabel,
-      })
-      .from(table)
-      .where(
-        sql`NOT EXISTS (SELECT 1 FROM ${watch} WHERE ${watch.id} = ${table.searchId})`
-      )
-      .groupBy(table.searchId)
-      .orderBy(table.searchId)
-      .all();
-    for (const row of retained)
-      watches.push({
-        ...row,
-        source: parseDoujinSource(row.source),
-        watchLabel: row.watchLabel || row.query,
-        folderId: null,
-        removed: true,
-      });
+    for (const row of retainedWatches(db))
+      watches.push({ ...row, folderId: null, removed: true });
     watches.sort((a, b) => a.id - b.id);
   }
   return {
     items,
-    total: options.view === "inbox" ? counts.inboxCount : counts.total,
+    total: inbox ? counts.inboxCount : counts.total,
     inboxCount: counts.inboxCount,
-    historyCount: counts.total,
+    historyCount,
     betterEditionCount: counts.betterEditionCount,
     watches,
   };
@@ -1650,6 +1739,7 @@ export function setGalleriesReviewed(
       )
         return false;
     const reviewedAt = reviewed ? new Date().toISOString() : null;
+    invalidateFeedCache();
     for (const item of items)
       tx.update(table)
         .set({ reviewedAt })
@@ -1762,6 +1852,7 @@ function replayLegacyLastResults(db: Db): number {
       .onConflictDoNothing()
       .run();
     inserted += res.changes;
+    if (res.changes) invalidateFeedCache();
   }
   return inserted;
 }
