@@ -210,6 +210,11 @@ let servedGgJs = ggJs("base/");
 const failingGalleries = new Set<number>();
 /** Gallery titles changed upstream since a gallery was first served. */
 const titleOverrides = new Map<number, string>();
+/** While set, detail responses for the gallery ids it matches wait for its release. */
+let galleryHold: {
+  matches: (id: number) => boolean;
+  released: Promise<void>;
+} | null = null;
 
 let fetchedUrls: string[] = [];
 let servedVersion = VERSION;
@@ -254,6 +259,7 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   if (gallery) {
     const id = Number(gallery[1]);
     if (!TYPE_BY_ID[id]) throw new Error(`Unexpected gallery fetch: ${url}`);
+    if (galleryHold?.matches(id)) await galleryHold.released;
     if (failingGalleries.has(id)) return new Response(null, { status: 500 });
     return new Response(galleryInfo(id));
   }
@@ -271,6 +277,7 @@ beforeEach(() => {
   servedGgJs = ggJs("base/");
   failingGalleries.clear();
   titleOverrides.clear();
+  galleryHold = null;
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER });
   clockOffset += 24 * 60 * 60_000;
   mock.method(Date, "now", () => realNow() + clockOffset);
@@ -284,6 +291,22 @@ function detailRequests(): number[] {
     .filter((id): id is string => !!id)
     .map(Number)
     .toSorted((a, b) => a - b);
+}
+
+/** Holds the detail responses of matching galleries until the returned release is called. */
+function holdGalleryDetails(matches: (id: number) => boolean = () => true) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  galleryHold = { matches, released };
+  return release;
+}
+
+/** Waits (up to a second) for at least `count` gallery detail requests; returns how many were made. */
+async function untilDetailRequests(count: number): Promise<number> {
+  const deadline = realNow() + 1_000;
+  while (detailRequests().length < count && realNow() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  return detailRequests().length;
 }
 
 // ---------------------------------------------------------------------------
@@ -968,4 +991,85 @@ test("a paged search that requires metadata fails when a result's details cannot
     page.items.map((item) => item.galleryId),
     ["501", "503"]
   );
+});
+
+/** The first page of "many language:all" (image set 40_026 is never a result). */
+const manyPage = (size: number) =>
+  MANY_IDS.filter((id) => id !== 40_026).slice(0, size);
+
+test("a slow gallery lookup does not hold back the rest of a page, and results keep the ranking order", async () => {
+  const release = holdGalleryDetails((id) => id === 40_001);
+  const page = hitomiProvider.searchPage!("many language:all", 0, 30);
+  try {
+    assert.equal(
+      await untilDetailRequests(30),
+      30,
+      "every other lookup runs while the first is still loading"
+    );
+  } finally {
+    release();
+  }
+  const { items } = await page;
+  assert.deepEqual(
+    items.map((item) => Number(item.galleryId)),
+    manyPage(30)
+  );
+});
+
+test("search stops looking up galleries once it has enough results", async () => {
+  const results = await hitomiProvider.search("many language:all", 5);
+  assert.deepEqual(
+    results.map((item) => Number(item.galleryId)),
+    manyPage(5)
+  );
+  assert.ok(
+    detailRequests().length < 20,
+    `stopped before the scan limit, after ${detailRequests().length} lookups`
+  );
+});
+
+test("image routing starts loading as soon as hydration starts", async () => {
+  const release = holdGalleryDetails();
+  const page = hitomiProvider.searchPage!("cat", 0, 3);
+  try {
+    await untilDetailRequests(1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(
+      fetchedUrls.some((url) => url.endsWith("/gg.js")),
+      "gg.js is requested before any gallery details arrive"
+    );
+  } finally {
+    release();
+  }
+  const { items } = await page;
+  assert.deepEqual(
+    items.map((item) => Number(item.galleryId)),
+    [101, 103, 104]
+  );
+  assert.equal(fetchedUrls.filter((url) => url.endsWith("/gg.js")).length, 1);
+});
+
+test("aborting a search page stops it from starting more gallery lookups", async () => {
+  const release = holdGalleryDetails();
+  const controller = new AbortController();
+  const page = hitomiProvider.searchPage!(
+    "many language:all",
+    0,
+    50,
+    undefined,
+    {
+      signal: controller.signal,
+    }
+  );
+  let started: number;
+  try {
+    started = await untilDetailRequests(12);
+    assert.ok(started > 0 && started < 50);
+    controller.abort();
+    await assert.rejects(page);
+  } finally {
+    release();
+  }
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(detailRequests().length, started);
 });
