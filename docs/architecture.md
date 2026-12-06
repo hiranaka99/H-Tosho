@@ -587,10 +587,16 @@ behaviour is documented in the [README](../README.md) and the
   as written) and builds the Edition-Labelled provider title written to Kavita
   (`labelProviderTitle()`, from the current title's label or, without one, the
   series' censorship tags).
-- `services/unifiedSuggestions.ts` merges provider autocomplete into
-  deduplicated shared filters, with individual provider deadlines and
-  partial-failure handling. Both search bars use `GallerySearchInput` for
-  keyboard selection, caret-aware insertion, and cancellation of stale lookups.
+- `services/unifiedSuggestions.ts` merges Doujin Provider autocomplete into
+  deduplicated shared filters. Every source is asked at once under one shared
+  2-second deadline, passed to each as its `waitBudgetMs`: a throttled source
+  that could not start within it skips at once (`SuggestionsSkipped`) instead
+  of queueing. The first real answer, even an empty one, opens a 350ms grace
+  window for the others (never past 800ms after the lookup started); skipped,
+  failed and late sources contribute nothing, and lanes cut off keep running
+  to warm their caches until the deadline aborts them. Both search bars use
+  `GallerySearchInput` for keyboard selection, caret-aware insertion, and
+  cancellation of stale lookups.
 
 ## Downloads, duplicates and better editions
 

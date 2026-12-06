@@ -1,7 +1,7 @@
 /**
- * Short-lived bounded LRU TTL cache with inflight deduplication for provider
- * reads (Metadata Provider search and series metadata, E-Hentai tag
- * suggestions).
+ * Short-lived bounded LRU TTL cache with inflight deduplication for upstream
+ * reads from Metadata Providers (search and series metadata) and Doujin
+ * Providers (E-Hentai tag suggestions).
  *
  * - Bounded by `maxEntries` (Map insertion order = LRU order).
  * - Concurrent identical reads share one upstream request while each caller

@@ -9,7 +9,7 @@ const DRAFT_SYNC_MS = 250;
  * pauses, when focus leaves the form, on submit (`flush`) and on unmount, so
  * every page action that reads the draft (scope and Doujin Provider switches,
  * session persistence) still sees what was typed. A new draft from the page
- * (a provider switch, a suggested-artist search, a restored session) replaces
+ * (a Doujin Provider switch, a suggested-artist search, a restored session) replaces
  * the local one.
  */
 export function useBufferedDraft(
