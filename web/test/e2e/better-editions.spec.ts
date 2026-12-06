@@ -768,3 +768,227 @@ test("while Kavita is unreachable the button says why, and stored finds are stil
       .getByRole("heading", { name: "Better edition available" })
   ).toBeVisible();
 });
+
+/** Stand-in finds lists of `totals[view]` finds each, served a page at a time, with every request recorded. */
+async function stubFinds(
+  page: Page,
+  totals: { waiting: number; dismissed: number }
+) {
+  const requests: { view: string; offset: number }[] = [];
+  let hold: Promise<void> | null = null;
+  await page.route(
+    (url) => url.pathname === "/api/doujin/better-editions",
+    async (route) => {
+      const url = new URL(route.request().url());
+      const view =
+        url.searchParams.get("view") === "dismissed" ? "dismissed" : "waiting";
+      const offset = Number(url.searchParams.get("offset"));
+      const limit = Number(url.searchParams.get("limit"));
+      requests.push({ view, offset });
+      await hold;
+      const total = totals[view];
+      const label = view === "dismissed" ? "Dismissed" : "Waiting";
+      const items = Array.from(
+        { length: Math.max(0, Math.min(limit, total - offset)) },
+        (_, index) => {
+          const n = offset + index + 1;
+          return {
+            source: "hitomi",
+            galleryId: `${view}-${n}`,
+            title: `${label} find ${n}`,
+            artists: ["Stand-in Artist"],
+            language: "english",
+            pageCount: 20,
+            coverUrl: null,
+            url: null,
+            foundAt: "2026-12-01T08:00:00Z",
+            ownedCopies: [
+              {
+                title: `Owned copy ${n}`,
+                source: "hitomi",
+                galleryId: `owned-${n}`,
+              },
+            ],
+          };
+        }
+      );
+      await route.fulfill({ json: { items, total } });
+    }
+  );
+  return {
+    requests,
+    /** Keep listing requests waiting until the returned release is called. */
+    hold() {
+      let release!: () => void;
+      hold = new Promise((resolve) => (release = resolve));
+      return () => {
+        hold = null;
+        release();
+      };
+    },
+  };
+}
+
+const findCard = (page: Page, title: string) =>
+  page
+    .getByRole("tabpanel")
+    .getByRole("article")
+    .filter({ has: page.getByText(title, { exact: true }) });
+const pager = (page: Page) =>
+  page.getByRole("tabpanel").getByRole("navigation", { name: "Pages" });
+
+test("switching Discover tabs and back keeps the Better editions view and page", async ({
+  page,
+}) => {
+  await signIn(page);
+  await stubFinds(page, { waiting: 30, dismissed: 26 });
+  const panel = page.getByRole("tabpanel");
+  const filter = panel.getByRole("radiogroup", { name: "Finds shown" });
+  const dismissedFilter = filter.getByRole("radio", {
+    name: "Dismissed",
+    exact: true,
+  });
+
+  await page.goto("/downloader?tab=better-editions");
+  await expect(findCard(page, "Waiting find 1")).toBeVisible();
+  await dismissedFilter.click();
+  await expect(findCard(page, "Dismissed find 1")).toBeVisible();
+  await pager(page).getByRole("button", { name: "2", exact: true }).click();
+  await expect(findCard(page, "Dismissed find 13")).toBeVisible();
+
+  // Checking Downloads does not lose the place.
+  await page.getByRole("tab", { name: /^Downloads/ }).click();
+  await expect(page.getByRole("tab", { name: /^Downloads/ })).toHaveAttribute(
+    "aria-selected",
+    "true"
+  );
+  await page.getByRole("tab", { name: "Better editions", exact: true }).click();
+
+  await expect(dismissedFilter).toBeChecked();
+  await expect(findCard(page, "Dismissed find 13")).toBeVisible();
+  await expect(
+    pager(page).getByRole("button", { name: "2", exact: true })
+  ).toHaveAttribute("aria-current", "page");
+});
+
+test("pointing at or focusing Next fetches the next page of finds ahead, so it shows at once", async ({
+  page,
+}) => {
+  await signIn(page);
+  const finds = await stubFinds(page, { waiting: 30, dismissed: 0 });
+  const next = pager(page).getByRole("button", { name: /^Next/ });
+  const fetched = (offset: number) =>
+    finds.requests.filter(
+      (request) => request.view === "waiting" && request.offset === offset
+    ).length;
+
+  await page.goto("/downloader?tab=better-editions");
+  await expect(findCard(page, "Waiting find 1")).toBeVisible();
+  expect(fetched(12)).toBe(0);
+
+  // The pointer reaching Next fetches page 2 of the same list.
+  await next.hover();
+  await expect.poll(() => fetched(12)).toBe(1);
+  // Page 2 is shown from what was fetched, even while the server is slow.
+  const release = finds.hold();
+  await next.click();
+  await expect(findCard(page, "Waiting find 13")).toBeVisible({
+    timeout: 1_000,
+  });
+  release();
+
+  // Keyboard focus reaching Next does the same for page 3.
+  await expect.poll(() => fetched(24)).toBe(0);
+  await next.blur();
+  await next.focus();
+  await expect.poll(() => fetched(24)).toBe(1);
+  await page.keyboard.press("Enter");
+  await expect(findCard(page, "Waiting find 25")).toBeVisible({
+    timeout: 1_000,
+  });
+  // On the last page Next is disabled and nothing further is fetched.
+  await expect(next).toBeDisabled();
+  expect(finds.requests.some((request) => request.offset >= 36)).toBe(false);
+});
+
+/** Follow a Primary navigation link, through the drawer at phone width, without reloading the app. */
+async function navigateTo(page: Page, name: string) {
+  const toggle = page.getByRole("button", {
+    name: "Open navigation",
+    exact: true,
+  });
+  const link = page
+    .getByRole("navigation", { name: "Primary navigation" })
+    .getByRole("link", { name, exact: true });
+  await expect(toggle.or(link).filter({ visible: true }).first()).toBeVisible();
+  const mobile = await toggle.isVisible();
+  if (mobile) await toggle.click();
+  await link.click();
+  if (mobile) await expect(toggle).toBeVisible();
+}
+
+test("starting a search refreshes its status and the Tasks list, and leaves the finds and Home's count alone until the Task settles", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const project = testInfo.project.name;
+  await signIn(page);
+  const fixture = await setUp(page, project);
+  const seen: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (request.method() === "GET") seen.push(url.pathname);
+    else seen.push(`${request.method()} ${url.pathname}`);
+  });
+  const count = (path: string, from = 0) =>
+    seen.slice(from).filter((entry) => entry === path).length;
+  const LIST = "/api/doujin/better-editions";
+  const COUNT = "/api/doujin/better-editions/count";
+  const panel = page.getByRole("tabpanel");
+
+  // Home has read its count of waiting finds; Discover is opened in the app.
+  await page.reload();
+  await expect.poll(() => count(COUNT)).toBe(1);
+  await navigateTo(page, "Discover");
+  await page.getByRole("tab", { name: "Better editions", exact: true }).click();
+  await panel
+    .getByRole("group", { name: "Libraries to search for better editions" })
+    .getByRole("button", { name: "E2E Doujinshi" })
+    .click();
+  await expect(panel.getByText("No search yet", { exact: true })).toBeVisible();
+  const listed = count(LIST);
+  expect(listed).toBeGreaterThan(0);
+
+  await panel
+    .getByRole("button", { name: "Find better editions", exact: true })
+    .click();
+  await expect(searchStatus(page)).toContainText(
+    "Better Edition Search running"
+  );
+  const started = seen.indexOf("POST /api/doujin/better-editions/search");
+  expect(started).toBeGreaterThanOrEqual(0);
+  // The search's status and the Tasks list are read again at once.
+  await expect
+    .poll(() => count("/api/doujin/better-editions/search", started))
+    .toBeGreaterThan(0);
+  await expect.poll(() => count("/api/jobs", started)).toBeGreaterThan(0);
+  // Nothing new is stored yet, so the finds are not read again.
+  expect(count(LIST)).toBe(listed);
+
+  // Home still shows the count it read, without asking again.
+  await navigateTo(page, "Home");
+  await expect(
+    page.getByRole("heading", { name: "Home", exact: true })
+  ).toBeVisible();
+  expect(count(COUNT)).toBe(1);
+
+  // Once the Task settles, the count is read again.
+  await page.request.post(`/api/__test/better-editions/${project}/release`);
+  await expect.poll(() => count(COUNT), { timeout: 15_000 }).toBe(2);
+
+  // And the finds list shows what the search stored.
+  await navigateTo(page, "Discover");
+  await expect(findCard(page, fixture.find.title)).toBeVisible({
+    timeout: 15_000,
+  });
+});
