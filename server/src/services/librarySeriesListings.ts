@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import {
   compressBody,
   etagMatches,
@@ -6,6 +7,8 @@ import {
   toUint8Array,
   worthCompressing,
 } from "../lib/httpCompress.js";
+import type { JobType } from "../contracts/jobs.js";
+import { jobQueue } from "../jobs/queue.js";
 import { onSettingChange } from "./settings.js";
 
 /**
@@ -16,7 +19,8 @@ import { onSettingChange } from "./settings.js";
  * A listing holds its JSON body, its ETag and each compressed form once a
  * client asked for it. Writes that change what a listing shows drop it at
  * once: match writes and metadata or cover invalidations drop the listings
- * holding that series, a settled Task or a Kavita connection change drops all.
+ * holding that series; a Task that settles (unless it cannot change a listing,
+ * see `LISTING_NEUTRAL_TASKS`) or a Kavita connection change drops all.
  */
 const TTL_MS = 8_000;
 /** A listing of thousands of series is a few MB with its compressed forms. */
@@ -36,17 +40,39 @@ interface Listing {
   body: Buffer;
   etag: string;
   seriesIds: ReadonlySet<number>;
-  expiresAt: number;
   encoded: Map<"br" | "gzip", Promise<Buffer>>;
 }
 
-const listings = new Map<string, Listing>();
+const listings = new BoundedTtlCache<Listing>({
+  ttlMs: TTL_MS,
+  maxEntries: MAX_LISTINGS,
+});
 /** Builds in progress, so concurrent requests for one listing share one fan-out. */
 const inflight = new Map<string, Promise<Listing>>();
 /** Bumped by every invalidation, so a build that started before a write is never kept. */
 let generation = 0;
 
 onSettingChange("kavita-connection", () => invalidateLibrarySeriesListings());
+
+/**
+ * Task types whose Settle cannot change what a listing shows: they write only
+ * match suggestions (`scan-matchable`), the latest provider state of matched
+ * series (`refresh-matched`), a library's auto-match settings
+ * (`clear-overrides`), watched-search finds or Better Edition finds. The web
+ * Settle tracker leaves the shelves alone for the same Tasks.
+ */
+const LISTING_NEUTRAL_TASKS: ReadonlySet<JobType> = new Set([
+  "scan-matchable",
+  "refresh-matched",
+  "clear-overrides",
+  "check-watched-searches",
+  "find-better-editions",
+]);
+// Scans, matches, syncs, merges and deletes rewrite series in Kavita and in
+// match rows, so their Settle drops every cached listing.
+jobQueue.onSettled(({ type }) => {
+  if (!LISTING_NEUTRAL_TASKS.has(type)) invalidateLibrarySeriesListings();
+});
 
 /**
  * Drop the cached listings that show any of `seriesIds`, or every listing
@@ -62,26 +88,9 @@ export function invalidateLibrarySeriesListings(
     return;
   }
   const ids = [...seriesIds];
-  for (const [key, listing] of listings)
-    if (ids.some((id) => listing.seriesIds.has(id))) listings.delete(key);
-}
-
-function cachedListing(key: string): Listing | undefined {
-  const listing = listings.get(key);
-  if (!listing) return undefined;
-  listings.delete(key);
-  if (listing.expiresAt <= Date.now()) return undefined;
-  listings.set(key, listing);
-  return listing;
-}
-
-function remember(key: string, listing: Listing): void {
-  listings.delete(key);
-  for (const oldest of listings.keys()) {
-    if (listings.size < MAX_LISTINGS) break;
-    listings.delete(oldest);
-  }
-  listings.set(key, listing);
+  listings.deleteWhere((listing) =>
+    ids.some((id) => listing.seriesIds.has(id))
+  );
 }
 
 async function buildListing(
@@ -95,10 +104,9 @@ async function buildListing(
     body,
     etag: `W/"${body.length.toString(36)}-${createHash("sha1").update(body).digest("base64url").slice(0, 22)}"`,
     seriesIds: new Set(built.seriesIds),
-    expiresAt: Date.now() + TTL_MS,
     encoded: new Map(),
   };
-  if (built.complete && generation === startedAt) remember(key, listing);
+  if (built.complete && generation === startedAt) listings.set(key, listing);
   return listing;
 }
 
@@ -106,7 +114,7 @@ function listingFor(
   key: string,
   build: () => Promise<BuiltListing>
 ): Promise<Listing> {
-  const cached = cachedListing(key);
+  const cached = listings.get(key);
   if (cached) return Promise.resolve(cached);
   let pending = inflight.get(key);
   if (!pending) {

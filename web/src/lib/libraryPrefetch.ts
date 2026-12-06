@@ -1,4 +1,8 @@
-import type { QueryClient } from "@tanstack/react-query";
+import {
+  queryOptions,
+  skipToken,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { api } from "./api";
 import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
 
@@ -14,30 +18,39 @@ export const NEXT_PAGE_WARM_COVERS = 6;
 
 type LibraryLoaders = Pick<typeof api, "librarySeries" | "libraryOverride">;
 
-/** One library's shelf, shared by the shelf itself and its tab prefetch. */
+/**
+ * One library's shelf, shared by the shelf itself and its tab prefetch. With
+ * no library picked yet, there is nothing to load.
+ */
 export function librarySeriesQuery(
-  libraryId: number,
+  libraryId: number | null,
   load: LibraryLoaders = api
 ) {
-  return {
+  return queryOptions({
     queryKey: queryKeys.librarySeries(libraryId),
-    queryFn: ({ signal }: { signal: AbortSignal }) =>
-      load.librarySeries(libraryId, { signal }),
+    queryFn:
+      libraryId === null
+        ? skipToken
+        : ({ signal }: { signal: AbortSignal }) =>
+            load.librarySeries(libraryId, { signal }),
     staleTime: LIBRARY_STALE_TIME,
-  };
+  });
 }
 
 /** One library's auto-match settings; saving them or clearing overrides refreshes them. */
 export function libraryOverrideQuery(
-  libraryId: number,
+  libraryId: number | null,
   load: LibraryLoaders = api
 ) {
-  return {
+  return queryOptions({
     queryKey: queryKeys.libraryOverride(libraryId),
-    queryFn: ({ signal }: { signal: AbortSignal }) =>
-      load.libraryOverride(libraryId, { signal }),
+    queryFn:
+      libraryId === null
+        ? skipToken
+        : ({ signal }: { signal: AbortSignal }) =>
+            load.libraryOverride(libraryId, { signal }),
     staleTime: LIBRARY_STALE_TIME,
-  };
+  });
 }
 
 /** Load a library's shelf and settings ahead of a switch; a no-op while both are fresh. */
@@ -66,12 +79,11 @@ export function nextPageCovers<T>(
   items: readonly T[],
   page: number,
   pageSize: number,
-  coverOf: (item: T) => string | null | undefined,
-  count = NEXT_PAGE_WARM_COVERS
+  coverOf: (item: T) => string | null | undefined
 ): string[] {
   const start = page * pageSize;
   return items
-    .slice(start, start + count)
+    .slice(start, start + NEXT_PAGE_WARM_COVERS)
     .map(coverOf)
     .filter(isLoadableCover);
 }

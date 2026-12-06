@@ -343,3 +343,42 @@ test("a settled match run summarises its outcome, flashes changed cards, jumps t
     .click();
   await expect(banner(page)).toHaveCount(0);
 });
+
+test("typing in the search re-renders only the cards whose matching tags changed", async ({
+  page,
+}) => {
+  const tags = [
+    ["Romance", "School"],
+    ["Romance"],
+    ["Drama", "Romantic"],
+    ["Thriller"],
+  ];
+  await open(page, {
+    shelf: SHELF.map((row, index) => ({ ...row, tags: tags[index] })),
+    polls: 0,
+    jobs: () => [],
+  });
+  const search = page.getByPlaceholder("Search series, artists or tags…");
+  await search.fill("tag:r");
+  const identify = (name: string) =>
+    page.getByRole("button", { name: `Identify ${name}`, exact: true });
+  await expect(identify("Distant Bells")).toBeVisible();
+  const cards = ["Autumn Letters", "Blue Harbour", "Copper Lanterns"];
+  const stamps = async () =>
+    Object.fromEntries(
+      await Promise.all(
+        cards.map(async (name) => [name, await renderStamp(identify(name))])
+      )
+    );
+  const before = await stamps();
+
+  // "tag:ro" still matches Romance on the first two books, but only Romantic
+  // on Copper Lanterns, and nothing on Distant Bells.
+  await search.press("o");
+  await expect(identify("Distant Bells")).toHaveCount(0);
+  const after = await stamps();
+
+  expect(after["Autumn Letters"]).toBe(before["Autumn Letters"]);
+  expect(after["Blue Harbour"]).toBe(before["Blue Harbour"]);
+  expect(after["Copper Lanterns"]).not.toBe(before["Copper Lanterns"]);
+});

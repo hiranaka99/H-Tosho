@@ -244,12 +244,45 @@ test("a Task is fresh once the active queries it made stale have refetched", asy
 
   await poll([task(8, "scan-new", "completed")]);
   assert.equal(tracker.isFresh(8), false);
+  const notifiedWhileSettling = notified;
 
   finishShelf();
   await settled();
   assert.equal(tracker.isFresh(8), true);
-  assert.equal(notified, 1);
+  assert.equal(notified, notifiedWhileSettling + 1);
   assert.equal(qc.getQueryData(queryKeys.librarySeries(4)), "refetched");
+});
+
+test("a settled Task is settling until the queries it made stale have refetched", async () => {
+  const { qc, tracker, poll } = await harness([
+    task(8, "sync-series", "running", { seriesIds: [7], libraryId: 4 }),
+  ]);
+  let finishShelf!: () => void;
+  const shelf = new QueryObserver(qc, {
+    queryKey: queryKeys.librarySeries(4),
+    queryFn: () =>
+      new Promise<string>((resolve) => {
+        finishShelf = () => resolve("refetched");
+      }),
+    staleTime: Infinity,
+  });
+  stops.push(shelf.subscribe(() => {}));
+  let notified = 0;
+  stops.push(tracker.subscribe(() => notified++));
+  assert.deepEqual([...tracker.settling()], []);
+
+  await poll([
+    task(8, "sync-series", "completed", { seriesIds: [7], libraryId: 4 }),
+  ]);
+  assert.deepEqual([...tracker.settling()], [8]);
+  assert.equal(notified, 1);
+  // The same snapshot until it changes, so React can subscribe to it.
+  assert.equal(tracker.settling(), tracker.settling());
+
+  finishShelf();
+  await settled();
+  assert.deepEqual([...tracker.settling()], []);
+  assert.equal(tracker.isFresh(8), true);
 });
 
 type DownloadPhase =

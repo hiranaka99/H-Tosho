@@ -151,6 +151,26 @@ behaviour is documented in the [README](../README.md) and the
   seconds, errors included, and concurrent polls share one in-flight test.
   Changing the Kavita connection setting clears it, so a freshly saved
   connection's real state shows at once.
+- Kavita library cache: `KavitaClient.getLibraries()` (`kavita/client.ts`)
+  shares Kavita's library list across every client of one connection (base
+  URL and Auth Key), since requests and Tasks each build short-lived clients.
+  Kavita's latest answer is kept for 30 seconds from when it came; a caller
+  with no answer to use shares the request in flight. `fresh: true` (for a
+  caller whose writes trust the library roots) always asks Kavita and stores
+  its answer; a failed request leaves the earlier answer in place. A
+  connection change clears every connection's entry.
+- Library series listing cache: `services/librarySeriesListings.ts` keeps each
+  `GET /kavita/libraries/:id/series` reply (its JSON, weak ETag and each
+  compressed form once asked for) for 8 seconds, at most 16 listings, least
+  recently used evicted first (`lib/boundedTtlCache.ts`), so reopening
+  Libraries or returning from a dialog skips the Kavita fan-out. Concurrent
+  requests share one build. Match writes (`upsertMatch`) and series metadata
+  or cover invalidations drop the listings that show the series; a Kavita
+  connection change, and the Settle of any Task that can change a listing,
+  drop every listing. Tasks that write only suggestions, provider state,
+  library settings or finds (`LISTING_NEUTRAL_TASKS`) leave them, as the web
+  Settle tracker leaves the shelves. A build that started before an
+  invalidation, or that stood in for a failed read, is not kept.
 - `services/downloadDiscovery.ts` queues persistent `scan-downloaded` jobs after
   publication, imports only the output folder through Kavita's path mappings,
   waits for indexing, and scopes candidate discovery to the resulting series.
@@ -952,7 +972,12 @@ behaviour is documented in the [README](../README.md) and the
   `SettleTrackerProvider`. It runs the only Task list poll and receives every
   download list from `DownloadsProvider`. It decides which data each settled
   Task or download makes stale, keyed by Task type so that every type needs an
-  entry. Series Tasks refresh only the series their payload names. Callers
+  entry. Series Tasks refresh only the series their payload names, and only
+  the shelf of the library their payload or context names, with the Review
+  Queue (every shelf when they name none); they leave Kavita's library list
+  alone. `settling()` lists the Tasks that have settled while their stale
+  data is still being refetched: Libraries keeps a syncing series Syncing
+  until then, so a shelf read mid-sync never shows its old status. Callers
   that queue a Task refresh only data that shows the Task itself; whatever the
   Task writes is refreshed once it settles. `useTaskFresh(id)` reports when a
   Task's stale data has been refetched, which Libraries uses to show a match

@@ -1,5 +1,6 @@
-import type { QueryClient } from "@tanstack/react-query";
-import type { SeriesRow } from "./api";
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import type { Job, SeriesRow } from "./api";
+import { isActive } from "./jobStatus";
 import { queryKeys } from "./queryKeys";
 
 /**
@@ -38,24 +39,31 @@ export function patchShelfSeries(
 }
 
 /**
- * Refreshes what a change to some series of `libraries` made stale: those
- * libraries' shelves and the Review Queue with its count. Kavita's library
- * list and other libraries' shelves stay as they are. When no library is
- * known, every shelf is refreshed.
+ * The shelves a change to some series of `libraries` makes stale: those
+ * libraries' shelves and the Review Queue. When no library is known, every
+ * shelf.
+ */
+export function seriesShelfKeys(libraries: Iterable<number>): QueryKey[] {
+  const ids = [...libraries];
+  return ids.length === 0
+    ? [queryKeys.librarySeries()]
+    : [
+        ...ids.map((id) => queryKeys.librarySeries(id)),
+        queryKeys.librarySeries("review"),
+      ];
+}
+
+/**
+ * Refreshes what a change to some series of `libraries` made stale: their
+ * shelves (see `seriesShelfKeys`) and the Review Queue's count. Kavita's
+ * library list and other libraries' shelves stay as they are.
  */
 export async function refreshSeriesShelves(
   qc: QueryClient,
   libraries: ReadonlySet<number>
 ): Promise<void> {
-  const keys =
-    libraries.size === 0
-      ? [queryKeys.librarySeries()]
-      : [
-          ...[...libraries].map((id) => queryKeys.librarySeries(id)),
-          queryKeys.librarySeries("review"),
-        ];
   await Promise.all(
-    [...keys, queryKeys.lowConfidence()].map((queryKey) =>
+    [...seriesShelfKeys(libraries), queryKeys.lowConfidence()].map((queryKey) =>
       qc.invalidateQueries({ queryKey })
     )
   );
@@ -79,11 +87,39 @@ export const syncingRow = (row: SeriesRow): SeriesRow => ({
   errorMessage: null,
 });
 
+/** Task types that sync the series their payload names into Kavita. */
+const SYNC_TASKS: ReadonlySet<string> = new Set([
+  "apply-series",
+  "sync-series",
+]);
+
 /**
- * The shelf as shown while sync Tasks for series `syncing` have not settled:
- * Kavita knows nothing of a sync until it is done, so a shelf refetched in the
- * meantime would otherwise drop the Syncing its cards were given. Returns
- * `rows` itself when no row changes.
+ * Series that sync Tasks name, while those Tasks are unsettled or `settling`
+ * (settled, with the shelf refetch their Settle started still on its way), in
+ * the Task list's order. Until that refetch lands, the cached shelf can still
+ * hold a row read from Kavita mid-sync, before the sync reached it.
+ */
+export function syncingSeries(
+  jobs: readonly Job[],
+  settling: ReadonlySet<number>
+): number[] {
+  const ids: number[] = [];
+  for (const job of jobs) {
+    if (!SYNC_TASKS.has(job.type) || !(isActive(job) || settling.has(job.id)))
+      continue;
+    const { seriesId, seriesIds } = job.payload;
+    if (typeof seriesId === "number") ids.push(seriesId);
+    if (Array.isArray(seriesIds))
+      for (const id of seriesIds) if (typeof id === "number") ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * The shelf as shown while series `syncing` (see `syncingSeries`) sync:
+ * Kavita knows nothing of a sync until its Task has settled, so a shelf
+ * refetched in the meantime would otherwise drop the Syncing its cards were
+ * given. Returns `rows` itself when no row changes.
  */
 export function showSyncing(
   rows: readonly SeriesRow[],

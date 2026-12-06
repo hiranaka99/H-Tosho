@@ -95,16 +95,21 @@ const isPersonLookup = maybe(isKavitaPersonDto);
 /**
  * Kavita's library list, shared by every client of one connection: requests and
  * Tasks each build short-lived clients, so a per-client cache never hit. Keyed
- * by `${baseUrl}\0${apiKey}`; an entry holds its request from the start, so
- * concurrent callers share it, and its age counts from when Kavita answered.
- * Failures are dropped, and a connection change clears every entry.
+ * by `${baseUrl}\0${apiKey}`. Kavita's latest answer is kept for 30 seconds
+ * from when it came; a caller with no answer to use shares the request in
+ * flight. A failed request leaves the earlier answer as it was, and a
+ * connection change clears every entry.
  */
 const LIBRARY_CACHE_TTL_MS = 30_000;
-type LibraryCacheEntry = {
-  libraries: Promise<KavitaLibrary[]>;
-  settledAt: number | null;
-};
-const libraryCache = new Map<string, LibraryCacheEntry>();
+interface ConnectionLibraries {
+  /** Kavita's latest answer, the request it answered and when it came. */
+  answer: { libraries: KavitaLibrary[]; request: number; at: number } | null;
+  /** The latest request still waiting on Kavita. */
+  pending: Promise<KavitaLibrary[]> | null;
+  /** How many requests this connection has made, numbering each. */
+  requests: number;
+}
+const libraryCache = new Map<string, ConnectionLibraries>();
 onSettingChange("kavita-connection", () => {
   legacyTaskHosts.clear();
   libraryCache.clear();
@@ -439,35 +444,42 @@ export class KavitaClient {
   /**
    * GET /api/Library/libraries, answered from the connection's 30-second cache.
    * `fresh` asks Kavita regardless (for a caller whose writes trust the library
-   * roots) and refreshes the cache with the answer.
+   * roots) and refreshes the cache with the answer; if Kavita fails to answer,
+   * the earlier answer stays.
    */
   async getLibraries(
     options: { fresh?: boolean } = {}
   ): Promise<KavitaLibrary[]> {
     const key = `${this.baseUrl}\0${this.apiKey}`;
-    const cached = libraryCache.get(key);
-    if (
-      !options.fresh &&
-      cached &&
-      (cached.settledAt === null ||
-        Date.now() - cached.settledAt < LIBRARY_CACHE_TTL_MS)
-    )
-      return cached.libraries;
-    const entry: LibraryCacheEntry = {
-      libraries: this.fetchLibraries().then(
-        (libraries) => {
-          entry.settledAt = Date.now();
-          return libraries;
-        },
-        (error: unknown) => {
-          if (libraryCache.get(key) === entry) libraryCache.delete(key);
-          throw error;
-        }
-      ),
-      settledAt: null,
-    };
-    libraryCache.set(key, entry);
-    return entry.libraries;
+    let connection = libraryCache.get(key);
+    if (!connection) {
+      connection = { answer: null, pending: null, requests: 0 };
+      libraryCache.set(key, connection);
+    }
+    if (!options.fresh) {
+      const { answer } = connection;
+      if (answer && Date.now() - answer.at < LIBRARY_CACHE_TTL_MS)
+        return answer.libraries;
+      if (connection.pending) return connection.pending;
+    }
+    const known = connection;
+    const request = ++known.requests;
+    const pending = this.fetchLibraries()
+      .then((libraries) => {
+        // An older request answering late, or one from before a connection
+        // change, does not replace what is known now.
+        if (
+          libraryCache.get(key) === known &&
+          (known.answer?.request ?? 0) < request
+        )
+          known.answer = { libraries, request, at: Date.now() };
+        return libraries;
+      })
+      .finally(() => {
+        if (known.pending === pending) known.pending = null;
+      });
+    known.pending = pending;
+    return pending;
   }
 
   private async fetchLibraries(): Promise<KavitaLibrary[]> {

@@ -27,9 +27,7 @@ import {
 
 import { errMsg } from "../../lib/errors.js";
 import { etagMatches } from "../../lib/httpCompress.js";
-import type { JobType } from "../../contracts/jobs.js";
 import {
-  invalidateLibrarySeriesListings,
   librarySeriesListingResponse,
   type BuiltListing,
 } from "../../services/librarySeriesListings.js";
@@ -97,20 +95,9 @@ function testKavitaStatus(
   return entry.result;
 }
 
-/** Task types that never change what a library listing shows. */
-const LISTING_NEUTRAL_TASKS: ReadonlySet<JobType> = new Set([
-  "check-watched-searches",
-  "find-better-editions",
-]);
-// Scans, matches, syncs, merges and deletes rewrite series in Kavita and in
-// match rows, so their settling drops every cached listing.
-jobQueue.onSettled(({ type }) => {
-  if (!LISTING_NEUTRAL_TASKS.has(type)) invalidateLibrarySeriesListings();
-});
-
+// The cover cache and the listings clear themselves on a connection change.
 onSettingChange("kavita-connection", () => {
   matchMetaCache.clear();
-  invalidateSeriesCoverCache();
   kavitaStatusTest = null;
 });
 

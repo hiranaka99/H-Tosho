@@ -93,6 +93,64 @@ describe("Kavita libraries shared across requests", () => {
     assert.equal(kavita.asked(origin), 2);
   });
 
+  it("keep the earlier list when a fresh request fails", async () => {
+    const origin = newServer();
+    let asked = 0;
+    globalThis.fetch = async () => {
+      asked += 1;
+      if (asked === 2) return Response.json([{ id: "not a number" }]);
+      return Response.json([{ id: 1, name: "Manga", type: 0 }]);
+    };
+
+    await new KavitaClient(origin, "key").getLibraries();
+    await assert.rejects(
+      new KavitaClient(origin, "key").getLibraries({ fresh: true })
+    );
+    const [library] = await new KavitaClient(origin, "key").getLibraries();
+
+    assert.equal(library?.name, "Manga");
+    assert.equal(asked, 2);
+  });
+
+  it("are answered from the cache while a fresh request is still waiting on Kavita", async () => {
+    const origin = newServer();
+    let asked = 0;
+    let answerFresh!: () => void;
+    globalThis.fetch = async () => {
+      asked += 1;
+      if (asked === 2)
+        await new Promise<void>((resolve) => (answerFresh = resolve));
+      return Response.json([
+        { id: 1, name: asked === 1 ? "Manga" : "Renamed", type: 0 },
+      ]);
+    };
+
+    await new KavitaClient(origin, "key").getLibraries();
+    const fresh = new KavitaClient(origin, "key").getLibraries({ fresh: true });
+    const [cached] = await new KavitaClient(origin, "key").getLibraries();
+    assert.equal(cached?.name, "Manga");
+
+    answerFresh();
+    assert.equal((await fresh)[0]?.name, "Renamed");
+    const [later] = await new KavitaClient(origin, "key").getLibraries();
+    assert.equal(later?.name, "Renamed");
+    assert.equal(asked, 2);
+  });
+
+  it("share a request in flight when there is no list to answer from", async () => {
+    const origin = newServer();
+    const kavita = kavitaServers();
+
+    const [first, second] = await Promise.all([
+      new KavitaClient(origin, "key").getLibraries({ fresh: true }),
+      new KavitaClient(origin, "key").getLibraries(),
+    ]);
+
+    assert.equal(first[0]?.name, "Manga");
+    assert.equal(second[0]?.name, "Manga");
+    assert.equal(kavita.asked(origin), 1);
+  });
+
   it("are asked of Kavita again as soon as the Kavita connection setting changes", async () => {
     const origin = newServer();
     const kavita = kavitaServers();

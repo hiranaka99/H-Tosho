@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, type QueryKey } from "@tanstack/react-query";
-import type { SeriesRow } from "../src/lib/api.js";
+import type { Job, SeriesRow } from "../src/lib/api.js";
 import { queryKeys } from "../src/lib/queryKeys.js";
 import {
   patchShelfSeries,
   refreshSeriesShelves,
   showSyncing,
+  syncingSeries,
   syncingRow,
   unmatchedRow,
   withCover,
@@ -117,4 +118,44 @@ test("a series with an unsettled sync Task shows Syncing whatever Kavita last sa
   // Nothing syncing: the very same list, so nothing downstream recomputes.
   assert.equal(showSyncing(rows, []), rows);
   assert.equal(showSyncing(rows, [99]), rows);
+});
+
+const job = (
+  id: number,
+  type: string,
+  status: Job["status"],
+  payload: Record<string, unknown>
+): Job => ({
+  id,
+  type,
+  payload,
+  status,
+  progressCurrent: 0,
+  progressTotal: 1,
+  result: null,
+  errorMessage: null,
+  createdAt: "2026-12-02T00:00:00.000Z",
+  startedAt: null,
+  finishedAt: null,
+  dismissedAt: null,
+});
+
+test("an unsettled apply or sync shows the series it names Syncing", () => {
+  const jobs = [
+    job(1, "apply-series", "running", { seriesId: 5 }),
+    job(2, "sync-series", "queued", { seriesIds: [6, 7] }),
+    job(3, "sync-series", "running", { libraryId: 4 }),
+    job(4, "match-series", "running", { seriesId: 8 }),
+    job(5, "sync-series", "completed", { seriesIds: [9] }),
+  ];
+  assert.deepEqual(syncingSeries(jobs, new Set()), [5, 6, 7]);
+});
+
+test("a sync stays Syncing until the refetch its Settle started lands", () => {
+  const jobs = [
+    job(1, "apply-series", "completed", { seriesId: 5 }),
+    job(2, "sync-series", "failed", { seriesIds: [6] }),
+  ];
+  assert.deepEqual(syncingSeries(jobs, new Set([1, 2])), [5, 6]);
+  assert.deepEqual(syncingSeries(jobs, new Set([2])), [6]);
 });

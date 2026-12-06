@@ -7,6 +7,7 @@ import {
 import type { DownloadTask, Job } from "./api";
 import { isJobType, type JobType } from "../../../server/src/contracts/jobs";
 import { queryKeys } from "./queryKeys";
+import { seriesShelfKeys } from "./shelfCache";
 import {
   settleOutcome,
   type SettledPhase,
@@ -34,7 +35,16 @@ export interface SettleTracker {
    * has been refetched, so what is on screen reflects the Task's outcome.
    */
   isFresh: (id: number) => boolean;
-  /** Called whenever another Task becomes fresh. Returns the unsubscribe. */
+  /**
+   * Tasks that have settled while the active queries their Settle made stale
+   * are still refetching: on screen, their old data still shows. The same set
+   * is returned until it changes.
+   */
+  settling: () => ReadonlySet<number>;
+  /**
+   * Called whenever a Task starts settling or becomes fresh. Returns the
+   * unsubscribe.
+   */
   subscribe: (listener: () => void) => () => void;
 }
 
@@ -229,13 +239,10 @@ function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
       ? TASK_STALENESS[settle.type]
       : UNKNOWN_TASK;
     staleness.keys.forEach(add);
-    if (staleness.shelves === "named") {
-      if (settle.libraryId === null) add(queryKeys.librarySeries());
-      else {
-        add(queryKeys.librarySeries(settle.libraryId));
-        add(queryKeys.librarySeries("review"));
-      }
-    }
+    if (staleness.shelves === "named")
+      seriesShelfKeys(
+        settle.libraryId === null ? [] : [settle.libraryId]
+      ).forEach(add);
     if (staleness.series === "all") allSeries = true;
     else if (staleness.series === "named") {
       if (settle.seriesIds.length === 0) allSeries = true;
@@ -276,14 +283,22 @@ export function createSettleTracker(
   /** Null until the first report: downloads settled then are old news. */
   let downloads: Map<number, DownloadOutcome | null> | null = null;
   let fresh: number[] = [];
+  let settling: ReadonlySet<number> = new Set();
   const listeners = new Set<() => void>();
+  const notify = () => listeners.forEach((listener) => listener());
+
+  const markSettling = (ids: readonly number[]) => {
+    settling = new Set([...settling, ...ids]);
+    notify();
+  };
 
   const markFresh = (ids: readonly number[]) => {
     fresh = [...ids, ...fresh.filter((id) => !ids.includes(id))].slice(
       0,
       FRESH_MEMORY
     );
-    listeners.forEach((listener) => listener());
+    settling = new Set([...settling].filter((id) => !ids.includes(id)));
+    notify();
   };
 
   const refresh = (keys: readonly QueryKey[]) =>
@@ -296,6 +311,7 @@ export function createSettleTracker(
     tasks = new Map(jobs.map((job) => [job.id, remember(job)]));
     if (settles.length === 0) return;
     const ids = settles.map((settle) => settle.id);
+    markSettling(ids);
     void refresh(staleKeys(settles)).finally(() => markFresh(ids));
   };
 
@@ -332,6 +348,7 @@ export function createSettleTracker(
       return unsubscribe;
     },
     isFresh: (id) => fresh.includes(id),
+    settling: () => settling,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {

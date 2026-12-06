@@ -61,15 +61,16 @@ const row = (id: number, name: string): SeriesRow => ({
   status: "unmatched",
 });
 
-test("selected series resolve from the shelf index in the order they were picked", () => {
+test("selected series resolve from the shelf index in shelf order, whatever order they were picked in", () => {
   const index = indexLibraryRows([
-    row(1, "One"),
     row(2, "Two"),
+    row(1, "One"),
     row(3, "Three"),
   ]);
+  // The Merge dialog names the merged series after the first one.
   assert.deepEqual(
-    selectedShelfRows(index.byId, new Set([3, 1])).map((r) => r.name),
-    ["Three", "One"]
+    selectedShelfRows(index.byId, new Set([3, 1, 2])).map((r) => r.name),
+    ["Two", "One", "Three"]
   );
 });
 

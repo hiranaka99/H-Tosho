@@ -232,6 +232,29 @@ for (const [type, enqueue] of tasks) {
   });
 }
 
+const readOnlyTasks: [string, () => void][] = [
+  ["scan-matchable", () => jobQueue.enqueue("scan-matchable", {})],
+  ["refresh-matched", () => jobQueue.enqueue("refresh-matched", {})],
+  [
+    "clear-overrides",
+    () => jobQueue.enqueue("clear-overrides", { libraryId: 3 }),
+  ],
+  [
+    "check-watched-searches",
+    () => jobQueue.enqueue("check-watched-searches", {}),
+  ],
+  [
+    "find-better-editions",
+    () => jobQueue.enqueue("find-better-editions", { seriesId: 905 }),
+  ],
+];
+for (const [type, enqueue] of readOnlyTasks) {
+  test(`a settled ${type} Task keeps the cached listings`, async () => {
+    const { refetched } = await afterWrite(() => settledTask(enqueue));
+    assert.equal(refetched, false);
+  });
+}
+
 test("a Kavita connection change drops every cached listing", async () => {
   const { refetched } = await afterWrite(() =>
     setKavitaConnection({
