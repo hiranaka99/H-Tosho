@@ -22,8 +22,28 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-function mockLibraries(failSecond = false) {
+/** Kavita's series: ids 1, 3, 4, 5 in Manga and 2 in Novels, plus any extra. */
+function mockLibraries({
+  failSecond = false,
+  failLookup = false,
+  extraManga = [] as number[],
+} = {}) {
   const calls: string[] = [];
+  const libraryOf = new Map<number, number>([
+    [1, 1],
+    [3, 1],
+    [4, 1],
+    [5, 1],
+    [2, 2],
+    ...extraManga.map((id): [number, number] => [id, 1]),
+  ]);
+  const dto = (id: number) => ({
+    id,
+    libraryId: libraryOf.get(id),
+    name: `Current title ${id}`,
+    pages: 100,
+    coverImage: "cover.jpg",
+  });
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     calls.push(url);
@@ -39,14 +59,20 @@ function mockLibraries(failSecond = false) {
       if (libraryId === 2 && failSecond)
         return Response.json({ error: "Library unavailable" }, { status: 403 });
       return Response.json(
-        (libraryId === 1 ? [1, 3, 4, 5] : [2]).map((id) => ({
-          id,
-          libraryId,
-          name: `Current title ${id}`,
-          pages: 100,
-          coverImage: "cover.jpg",
-        }))
+        [...libraryOf]
+          .filter(([, library]) => library === libraryId)
+          .map(([id]) => dto(id))
       );
+    }
+    const lookup = /\/api\/Series\/(\d+)$/.exec(url);
+    if (lookup) {
+      if (failLookup)
+        return Response.json({ error: "Kavita is down" }, { status: 500 });
+      const id = Number(lookup[1]);
+      // Kavita answers a lookup of a deleted series with an empty 204.
+      return libraryOf.has(id)
+        ? Response.json(dto(id))
+        : new Response(null, { status: 204 });
     }
     throw new Error(`Unexpected request: ${url}`);
   }) as typeof fetch;
@@ -54,7 +80,7 @@ function mockLibraries(failSecond = false) {
 }
 
 describe("review queue", () => {
-  it("includes uncertain matches from every library, lowest confidence first", async () => {
+  it("looks up a small queue series by series, lowest confidence first", async () => {
     const calls = mockLibraries();
     getDb()
       .insert(schema.seriesMatches)
@@ -96,10 +122,91 @@ describe("review queue", () => {
     assert.equal(rows[0].cover, "/api/kavita/series/2/cover?v=cover.jpg");
     assert.deepEqual(rows[1].artists, ["Artist A"]);
     assert.equal(
-      calls.length,
-      3,
-      "only identities should be fetched, without metadata requests"
+      calls.filter((url) => url.includes("/Series/all-v2")).length,
+      0,
+      "a small queue looks up its own series instead of listing every library"
     );
+    assert.equal(
+      calls.length,
+      4,
+      "the library list plus one identity lookup per match, without metadata requests"
+    );
+  });
+
+  it("lists whole libraries once more than 20 matches need review", async () => {
+    // 19 + series 2 + the deleted series 99: 21 matches, one over the limit.
+    const extraManga = Array.from({ length: 19 }, (_, i) => 100 + i);
+    const calls = mockLibraries({ extraManga });
+    getDb()
+      .insert(schema.seriesMatches)
+      .values([
+        ...extraManga.map((id) => ({
+          kavitaSeriesId: id,
+          status: "matched",
+          matchScore: 0.7,
+        })),
+        {
+          kavitaSeriesId: 2,
+          status: "matched",
+          matchScore: 0.62,
+          metadataJson: JSON.stringify({ tags: ["Drama"] }),
+        },
+        { kavitaSeriesId: 99, status: "matched", matchScore: 0.3 },
+      ])
+      .run();
+    const response = await api.request("/series/needs-review");
+    assert.equal(response.status, 200);
+    const rows = await readJson(response);
+    assert.equal(
+      calls.filter((url) => url.includes("/Series/all-v2")).length,
+      2,
+      "one listing per library"
+    );
+    assert.equal(
+      calls.filter((url) => /\/Series\/\d+$/.test(url)).length,
+      0,
+      "no per-series lookups for a large queue"
+    );
+    assert.equal(rows.length, 20, "the deleted series 99 is left out");
+    assert.deepEqual(rows[0], {
+      id: 2,
+      name: "Current title 2",
+      libraryId: 2,
+      libraryName: "Novels",
+      bookCount: 0,
+      pageCount: 100,
+      cover: "/api/kavita/series/2/cover?v=cover.jpg",
+      status: "matched",
+      providerId: null,
+      matchScore: 0.62,
+      confirmed: false,
+      lastSyncedAt: null,
+      artists: [],
+      tags: ["Drama"],
+    });
+    assert.deepEqual(
+      rows.slice(1, 4).map((row: { name: string }) => row.name),
+      ["Current title 100", "Current title 101", "Current title 102"],
+      "equal scores are ordered by name"
+    );
+  });
+
+  it("reports an unreadable library for a large queue instead of a partial queue", async () => {
+    const extraManga = Array.from({ length: 21 }, (_, i) => 100 + i);
+    mockLibraries({ failSecond: true, extraManga });
+    getDb()
+      .insert(schema.seriesMatches)
+      .values(
+        extraManga.map((id) => ({
+          kavitaSeriesId: id,
+          status: "matched",
+          matchScore: 0.5,
+        }))
+      )
+      .run();
+    const response = await api.request("/series/needs-review");
+    assert.equal(response.status, 502);
+    assert.match((await readJson(response)).error, /403/);
   });
 
   it("returns an empty queue without contacting Kavita when no matches need review", async () => {
@@ -136,15 +243,15 @@ describe("review queue", () => {
     );
   });
 
-  it("reports an unavailable library instead of silently showing a partial queue", async () => {
-    mockLibraries(true);
+  it("reports a failed series lookup instead of silently showing a partial queue", async () => {
+    mockLibraries({ failLookup: true });
     getDb()
       .insert(schema.seriesMatches)
       .values({ kavitaSeriesId: 1, status: "matched", matchScore: 0.5 })
       .run();
     const response = await api.request("/series/needs-review");
     assert.equal(response.status, 502);
-    assert.match((await readJson(response)).error, /403/);
+    assert.match((await readJson(response)).error, /500/);
   });
 
   it("requires a configured Kavita connection", async () => {
