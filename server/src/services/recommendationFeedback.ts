@@ -9,14 +9,12 @@ export interface RecommendationFeedback {
   mutedArtists: string[];
   mutedTags: string[];
 }
-const KEY = "recommendation-feedback-v1";
-export const normalizeArtist = (s: string) =>
-  s
-    .normalize("NFKC")
-    .trim()
-    .toLowerCase()
-    .replace(/_/g, " ")
-    .replace(/\s+/g, " ");
+export const RECOMMENDATION_FEEDBACK_KEY = "recommendation-feedback-v1";
+const KEY = RECOMMENDATION_FEEDBACK_KEY;
+/** `normalizeArtist` for a name that is already in NFKC form. */
+export const foldArtist = (s: string) =>
+  s.trim().toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ");
+export const normalizeArtist = (s: string) => foldArtist(s.normalize("NFKC"));
 export const normalizeTag = (s: string) =>
   s
     .normalize("NFKC")
