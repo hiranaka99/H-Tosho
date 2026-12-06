@@ -755,17 +755,6 @@ html[data-motion-paused]
   animation: downloader-task-status 140ms ease-out;
 }
 
-.watched-discovery {
-  transition:
-    opacity 140ms ease-out,
-    transform 180ms var(--ease-out-soft);
-}
-
-.watched-discovery[data-review-pending="true"] {
-  opacity: 0.55;
-  transform: translateX(4px);
-}
-
 /* The whole panel enters together, rather than animating each nested card twice. */
 .ui-tab-panel .animate-fade-up {
   animation: none;
@@ -833,10 +822,6 @@ html[data-motion-paused]
   }
   .watched-check-status {
     animation: downloader-task-status 100ms ease-out !important;
-  }
-  .watched-discovery {
-    transform: none !important;
-    transition: opacity 100ms ease-out !important;
   }
   .app-nav-indicator {
     transition: none;
