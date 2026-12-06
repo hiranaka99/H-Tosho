@@ -739,8 +739,7 @@ async function runBetterEditionSearchJob(
     // a cancelled or failed Task has no result to say what it found.
     onProgress: (progress) => {
       const { current, total } = totalBetterEditionProgress(progress);
-      jobQueue.setProgress(job.id, current, total);
-      jobQueue.setProgressDetail(job.id, progress);
+      jobQueue.setProgressWithDetail(job.id, current, total, progress);
     },
   });
   return { ...summary };
