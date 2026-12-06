@@ -630,12 +630,16 @@ async function loadBTreeNode(
  * hundreds of kilobytes. A read is therefore kept for a while, and concurrent
  * searches share the one in flight. A new index version misses every entry.
  * Empty and failed reads are not kept, so a transient failure is retried. The
- * lists are shared: callers must never change them.
+ * lists are shared: callers must never change them. An entry builds its
+ * membership `set` the first time a search probes it, and drops it with the
+ * entry.
  */
-const keywordIdsCache = new BoundedTtlCache<{
+interface KeywordIdsEntry {
   ids: Promise<number[]>;
   count: number;
-}>({
+  set?: Set<number>;
+}
+const keywordIdsCache = new BoundedTtlCache<KeywordIdsEntry>({
   ttlMs: 15 * 60_000,
   maxEntries: 16,
   maxWeight: 2_000_000,
@@ -651,11 +655,30 @@ function getGalleryIdsForTerm(
   version: string,
   signal?: AbortSignal
 ): Promise<number[]> {
+  return raceAbort(keywordIdsEntry(term, version).ids, signal);
+}
+
+/** The gallery ids of a single keyword term as a shared set (never change it). */
+async function getGalleryIdSetForTerm(
+  term: string,
+  version: string,
+  signal?: AbortSignal
+): Promise<Set<number>> {
+  const entry = keywordIdsEntry(term, version);
+  const ids = await raceAbort(entry.ids, signal);
+  return (entry.set ??= new Set(ids));
+}
+
+/** The cached read of a keyword term's ids, started when missing. */
+function keywordIdsEntry(term: string, version: string): KeywordIdsEntry {
   const cacheKey = `${version}:${term}`;
   const cached = keywordIdsCache.get(cacheKey);
-  if (cached) return raceAbort(cached.ids, signal);
+  if (cached) return cached;
   // The read is shared, so it does not end with the request that started it.
-  const entry = { ids: readGalleryIdsForTerm(term, version), count: 0 };
+  const entry: KeywordIdsEntry = {
+    ids: readGalleryIdsForTerm(term, version),
+    count: 0,
+  };
   keywordIdsCache.set(cacheKey, entry);
   void entry.ids.then(
     (ids) => {
@@ -667,7 +690,7 @@ function getGalleryIdsForTerm(
     },
     () => keywordIdsCache.delete(cacheKey, entry)
   );
-  return raceAbort(entry.ids, signal);
+  return entry;
 }
 
 /** Read a keyword term's gallery ids from the galleries index. */
@@ -896,27 +919,31 @@ function nozomiFilterFromTerm(term: string): NozomiFilter | null {
   return { area, tag: val, language: "all" };
 }
 
-/** AND-intersect a list of id sets (empty result if any set is empty). */
 /**
- * The ids of `lists` taken together, as far as they matter to a search over
- * `within`. A keyword list can hold hundreds of thousands of ids where the
- * search's own list holds a few dozen, so when `within` is the shorter read
- * only its ids are collected.
+ * The ids of `branches` (an OR group) taken together, as far as they matter
+ * to a search over `within`. A keyword list can hold hundreds of thousands of
+ * ids where the search's own list holds a few dozen, so when `within` is the
+ * shorter its ids probe the branch sets (shared, and memoized with their
+ * cached lists) instead of the branches being walked.
  */
-function unionWithin(lists: number[][], within: number[]): Set<number> {
+function unionWithin(branches: Set<number>[], within: number[]): Set<number> {
   let total = 0;
-  for (const list of lists) total += list.length;
+  for (const branch of branches) total += branch.size;
   const union = new Set<number>();
   if (within.length < total) {
-    const wanted = new Set(within);
-    for (const list of lists)
-      for (const id of list) if (wanted.has(id)) union.add(id);
+    for (const id of within)
+      for (const branch of branches)
+        if (branch.has(id)) {
+          union.add(id);
+          break;
+        }
   } else {
-    for (const list of lists) for (const id of list) union.add(id);
+    for (const branch of branches) for (const id of branch) union.add(id);
   }
   return union;
 }
 
+/** AND-intersect a list of id sets (empty result if any set is empty). */
 function intersectIds(sets: number[][]): number[] {
   if (!sets.length) return [];
   const ordered = [...sets].toSorted((a, b) => a.length - b.length);
@@ -998,9 +1025,7 @@ async function searchGalleryIds(
           false,
           signal
         )
-      : getGalleryIdsForTerm(term, version, signal).then(
-          (list) => new Set(list)
-        );
+      : getGalleryIdSetForTerm(term, version, signal);
   // The first positive namespace determines the ranking index on the website.
   // May be a shared cached array: never reorder it in place (the filter loop
   // always builds a fresh array, which is what gets reversed/shuffled).
@@ -1023,11 +1048,11 @@ async function searchGalleryIds(
     : useIndexRanking
       ? positive
       : positive.slice(1);
-  const [ids, allowed, alternativeLists, excludedSets, banned] =
+  const [ids, allowed, alternativeSets, excludedSets, banned] =
     await Promise.all([
       basePromise,
       Promise.all(remainingPositive.map(resolveSet)),
-      Promise.all(groups.map((group) => Promise.all(group.map(resolveList)))),
+      Promise.all(groups.map((group) => Promise.all(group.map(resolveSet)))),
       Promise.all(negative.map(resolveSet)),
       raceAbort(
         bannedIdSet(strictExclusions ? "" : query, version, strictExclusions),
@@ -1036,7 +1061,7 @@ async function searchGalleryIds(
     ]);
   if (!ids.length) return [];
   for (let i = 0; i < allowed.length; i++) if (!allowed[i].size) return [];
-  const alternatives = alternativeLists.map((lists) => unionWithin(lists, ids));
+  const alternatives = alternativeSets.map((sets) => unionWithin(sets, ids));
   for (let i = 0; i < alternatives.length; i++)
     if (!alternatives[i].size) return [];
 
