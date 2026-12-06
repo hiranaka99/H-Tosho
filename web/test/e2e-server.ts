@@ -6,6 +6,7 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { eq, like } from "drizzle-orm";
 import type { DoujinSearchResult } from "../../server/src/downloader/types.js";
+import { E2E_ORIGIN, E2E_PORT } from "./e2ePort.js";
 
 // A fresh DB, no download workers or schedulers. Only explicitly targeted F1
 // fixture checks and fixture Better Edition Searches may execute through the
@@ -598,7 +599,7 @@ const { setTickedLibraries } =
   await import("../../server/src/services/betterEditionLibraries.js");
 const BETTER_EDITIONS_LIBRARY = 91;
 const FIXTURE_KAVITA = {
-  baseUrl: "http://127.0.0.1:18787/__fixture/kavita",
+  baseUrl: `${E2E_ORIGIN}/__fixture/kavita`,
   apiKey: "fixture-key",
 };
 const betterEditionsRoot = path.join(
@@ -734,4 +735,4 @@ const response = await app.request("/api/auth/setup", {
 });
 if (response.status !== 201)
   throw new Error("Could not create the isolated test account.");
-serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 18787 });
+serve({ fetch: app.fetch, hostname: "127.0.0.1", port: E2E_PORT });

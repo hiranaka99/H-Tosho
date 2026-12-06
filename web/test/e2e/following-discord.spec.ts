@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { NotificationSettings } from "../../../server/src/contracts/notifications";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
+import { E2E_ORIGIN } from "../e2ePort.ts";
 
 let originalSettings: NotificationSettings | undefined;
 test.afterEach(async ({ page }, testInfo) => {
@@ -144,7 +145,7 @@ test("Following has no delivery log or digest settings while Discord and Task hi
             ...saved,
             discord: {
               enabled: true,
-              webhookUrl: `http://127.0.0.1:18787/__fixture/discord/${project}`,
+              webhookUrl: `${E2E_ORIGIN}/__fixture/discord/${project}`,
             },
           },
           expectedRevision: saved.revision,
