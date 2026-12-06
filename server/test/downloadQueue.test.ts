@@ -135,7 +135,7 @@ test("resuming a failed task clears its old failure before downloading again", a
   }));
   const completed = waitForStatus(queue, id, "completed");
   try {
-    assert.equal(queue.resume(id), true);
+    assert.equal(await queue.resume(id), true);
     assert.equal(queue.get(id)?.status, "downloading");
     assert.equal(queue.get(id)?.errorMessage, null);
     assert.equal(queue.get(id)?.finishedAt, null);
@@ -392,7 +392,7 @@ test("retry output ownership protects edits until a cancelled download unwinds",
       settled.resolve();
   });
   try {
-    assert.equal(queue.retry(id), true);
+    assert.equal(await queue.retry(id), true);
     await entered.promise;
     let edited = false;
     const edit = editComicInfo(previous, { fields: { Number: "7" } }).then(
@@ -516,6 +516,10 @@ test("a re-download writes into the folder the 220-character rule created", asyn
   const galleryId = "7";
   // 253 bytes: the old rule wrote it, the 251-byte budget now cuts the "ab".
   const legacyDir = path.join(outputDir, `${title} [hitomi-${galleryId}]`);
+  const currentDir = path.join(
+    outputDir,
+    galleryFilesystemName(title, "hitomi", galleryId)
+  );
   fs.mkdirSync(legacyDir, { recursive: true });
   doujinProviders.hitomi = {
     ...originalHitomi,
@@ -531,8 +535,11 @@ test("a re-download writes into the folder the 220-character rule created", asyn
     },
   };
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () =>
-    new Response(Buffer.from("image"))) as typeof fetch;
+  globalThis.fetch = (async () => {
+    // The destination is chosen before the transfer, while only the legacy folder exists.
+    await fs.promises.mkdir(currentDir, { recursive: true });
+    return new Response(Buffer.from("image"));
+  }) as typeof fetch;
   try {
     const queue = new DownloadQueue(() => ({
       downloadDirectory: outputDir,
@@ -553,6 +560,7 @@ test("a re-download writes into the folder the 220-character rule created", asyn
     assert.equal(task.status, "completed", task.errorMessage ?? "");
     assert.equal(task.outputPath, legacyDir);
     assert.ok(fs.existsSync(path.join(legacyDir, "ComicInfo.xml")));
+    assert.ok(!fs.existsSync(path.join(currentDir, "ComicInfo.xml")));
   } finally {
     globalThis.fetch = originalFetch;
   }

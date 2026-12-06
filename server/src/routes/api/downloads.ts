@@ -729,14 +729,14 @@ function ifNoneMatch(header: string | undefined, etag: string): boolean {
 // The user's actions on one download. The engine's own pause and cancel stay
 // broader: merges, pause-all and shutdown can still stop a packing download.
 for (const action of [...DOWNLOAD_ACTIONS, "prioritize"] as const) {
-  api.post(`/downloads/:id/${action}`, (c) => {
+  api.post(`/downloads/:id/${action}`, async (c) => {
     const id = intParam(c.req.param("id"));
     if (id === null) return c.json({ error: "Invalid download id" }, 400);
     const task = downloadQueue.get(id);
     if (!task) return c.json({ error: "Download not found" }, 404);
     if (action !== "prioritize" && !downloadActions(task.state.type)[action])
       return c.json({ error: `This download cannot ${action} right now` }, 409);
-    const ok = downloadQueue[action](id);
+    const ok = await downloadQueue[action](id);
     if (!ok) return c.json({ error: `Could not ${action} download` }, 400);
     return c.json({ ok: true });
   });
@@ -770,8 +770,8 @@ api.post("/downloads/resume-all", (c) => {
   return c.json({ ok: true, count });
 });
 
-api.post("/downloads/retry-failed", (c) => {
-  const count = downloadQueue.retryFailed();
+api.post("/downloads/retry-failed", async (c) => {
+  const count = await downloadQueue.retryFailed();
   return c.json({ ok: true, count });
 });
 

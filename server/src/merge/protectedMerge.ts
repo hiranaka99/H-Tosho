@@ -1116,7 +1116,7 @@ export function createProtectedMerge(
           400
         );
       }
-      const targetDir = mergeFolderPath(
+      const targetDir = await mergeFolderPath(
         path.resolve(dl.downloadDirectory),
         folder
       );
