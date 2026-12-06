@@ -1,4 +1,4 @@
-import fs from "node:fs";
+import { pathExists } from "../lib/paths.js";
 import path from "node:path";
 import { isXmlCharCode } from "../lib/xmlChar.js";
 
@@ -173,15 +173,15 @@ export function galleryFolderCandidates(
  * `name` under `dir`, unless only `legacyName` exists there: a folder or file
  * the old rule wrote keeps receiving its gallery's downloads.
  */
-function existingOrCurrentPath(
+async function existingOrCurrentPath(
   dir: string,
   name: string,
   legacyName: string
-): string {
+): Promise<string> {
   const current = path.join(dir, name);
-  if (legacyName === name || fs.existsSync(current)) return current;
+  if (legacyName === name || (await pathExists(current))) return current;
   const legacy = path.join(dir, legacyName);
-  return fs.existsSync(legacy) ? legacy : current;
+  return (await pathExists(legacy)) ? legacy : current;
 }
 
 /** The gallery's own folder under `base`, reusing one the old rule created. */
@@ -190,7 +190,7 @@ export function galleryFolderPath(
   title: string,
   source: string,
   galleryId: string
-): string {
+): Promise<string> {
   return existingOrCurrentPath(
     base,
     galleryFilesystemName(title, source, galleryId),
@@ -202,7 +202,10 @@ export function galleryFolderPath(
  * The shared folder of a merged series under `base`, reusing one the old rule
  * created. Protected Merge reviews this folder and downloads publish into it.
  */
-export function mergeFolderPath(base: string, mergeFolder: string): string {
+export function mergeFolderPath(
+  base: string,
+  mergeFolder: string
+): Promise<string> {
   return existingOrCurrentPath(
     base,
     sanitizeFilename(mergeFolder, "merged"),
@@ -220,7 +223,7 @@ export function galleryArchivePath(
   source: string,
   galleryId: string,
   chapterNumber: number | null
-): string {
+): Promise<string> {
   const prefix =
     chapterNumber != null ? `ch${String(chapterNumber).padStart(2, "0")} ` : "";
   const name = fitGalleryName(

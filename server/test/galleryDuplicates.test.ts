@@ -13,7 +13,7 @@ const {
   recordGalleryIdentity,
   prepareDuplicateCheck,
   findDuplicateReports,
-  createDuplicateChecker,
+  withDuplicateChecker,
   invalidateDuplicateLibrary,
   resolveDuplicateGallery,
   rememberDuplicateLibraryRoots,
@@ -256,7 +256,7 @@ test("source links and generated filename IDs survive renamed metadata and rejec
   assert.ok(check.reports[1].matches[0].confirmed);
   assert.equal(check.reports[2].matches.length, 0);
   assert.equal(
-    findDuplicateReports([input[0]]).reports[0].matches[0].confirmed,
+    (await findDuplicateReports([input[0]])).reports[0].matches[0].confirmed,
     true,
     "Enqueue also checks exact local provenance"
   );
@@ -469,33 +469,79 @@ test("a renamed library archive is a possible duplicate and keeps the gallery ou
   assert.equal(check.reports[2].matches.length, 0);
   assert.deepEqual(
     [
-      ...findKnownLibraryDuplicateKeys([
+      ...(await findKnownLibraryDuplicateKeys([
         item,
         { ...item, galleryId: "2002", pageCount: 3 },
-      ]),
+      ])),
     ],
     ["hitomi:2001"]
   );
 });
+
+test("duplicate reports, library matches, and recommendation checks see a deleted archive without synchronous disk reads", async (t) => {
+  const file = archive("Owned.cbz");
+  const [incoming] = await prepareDuplicateCheck([
+    { source: "nhentai", galleryId: "2" },
+  ]);
+  const existsSync = fs.existsSync;
+  t.mock.method(fs, "existsSync", (candidate: fs.PathLike) => {
+    assert.notEqual(candidate, file, "Owned Copy checks must not block");
+    return existsSync(candidate);
+  });
+
+  assert.equal(
+    (await findDuplicateReports([incoming])).reports[0].matches[0].path,
+    file
+  );
+  assert.equal(
+    (await lookupLibraryMatches([incoming])).reports[0].matches[0].path,
+    file
+  );
+  assert.deepEqual(
+    await findKnownLibraryDuplicateKeys([incoming]),
+    new Set(["nhentai:2"])
+  );
+
+  await fs.promises.unlink(file);
+  assert.deepEqual(
+    (await findDuplicateReports([incoming])).reports[0].matches,
+    []
+  );
+  assert.deepEqual(
+    (await lookupLibraryMatches([incoming])).reports[0].matches,
+    []
+  );
+  assert.deepEqual(await findKnownLibraryDuplicateKeys([incoming]), new Set());
+});
+
 test("preview metadata alone does not make a gallery owned; paused work does, failed work does not", async () => {
   recordGalleryIdentity(gallery("hitomi"));
   const incoming = await prepareDuplicateCheck([
     { source: "nhentai", galleryId: "2" },
   ]);
-  assert.equal(findDuplicateReports(incoming).reports[0].matches.length, 0);
+  assert.equal(
+    (await findDuplicateReports(incoming)).reports[0].matches.length,
+    0
+  );
   const id = Number(
     getDb()
       .insert(schema.downloadQueue)
       .values({ source: "hitomi", galleryId: "1", status: "paused" })
       .run().lastInsertRowid
   );
-  assert.equal(findDuplicateReports(incoming).reports[0].matches[0].taskId, id);
+  assert.equal(
+    (await findDuplicateReports(incoming)).reports[0].matches[0].taskId,
+    id
+  );
   getDb().delete(schema.downloadQueue).run();
   getDb()
     .insert(schema.downloadQueue)
     .values({ source: "hitomi", galleryId: "1", status: "failed" })
     .run();
-  assert.equal(findDuplicateReports(incoming).reports[0].matches.length, 0);
+  assert.equal(
+    (await findDuplicateReports(incoming)).reports[0].matches.length,
+    0
+  );
 });
 test("ownership and older tag profiles survive clearing queue history", async () => {
   getDb()
@@ -513,7 +559,7 @@ test("ownership and older tag profiles survive clearing queue history", async ()
     })
     .run();
   owned("hitomi", "modern");
-  const check = findDuplicateReports(
+  const check = await findDuplicateReports(
     await prepareDuplicateCheck([{ source: "nhentai", galleryId: "2" }])
   );
   assert.equal(check.reports[0].matches.length, 2);
@@ -526,22 +572,27 @@ test("local CBZ ComicInfo and actual page counts match independently of download
   const input = await prepareDuplicateCheck([
     { source: "nhentai", galleryId: "2" },
   ]);
-  const match = findDuplicateReports(input).reports[0].matches[0];
+  const match = (await findDuplicateReports(input)).reports[0].matches[0];
   assert.equal(match.path, file);
   assert.equal(match.pageCount, 2);
   assert.equal(match.source, "library");
   assert.equal(
-    findDuplicateReports(input, [file]).reports[0].matches.length,
+    (await findDuplicateReports(input, [file])).reports[0].matches.length,
     0
   );
   fs.unlinkSync(file);
-  assert.equal(findDuplicateReports(input).reports[0].matches.length, 0);
+  assert.equal(
+    (await findDuplicateReports(input)).reports[0].matches.length,
+    0
+  );
 });
 test("refresh removes stale local metadata and reports unreadable archives", async () => {
   const file = archive("Changed.cbz");
   assert.equal(
-    findDuplicateReports(
-      await prepareDuplicateCheck([{ source: "nhentai", galleryId: "2" }])
+    (
+      await findDuplicateReports(
+        await prepareDuplicateCheck([{ source: "nhentai", galleryId: "2" }])
+      )
     ).reports[0].matches.length,
     1
   );
@@ -550,14 +601,14 @@ test("refresh removes stale local metadata and reports unreadable archives", asy
     buildZip([{ name: "001.jpg", data: Buffer.from("image") }])
   );
   fs.writeFileSync(path.join(folder, "Broken.cbz"), "broken");
-  const check = findDuplicateReports(
+  const check = await findDuplicateReports(
     await prepareDuplicateCheck([{ source: "nhentai", galleryId: "2" }], true)
   );
   assert.equal(check.reports[0].matches.length, 0);
   assert.ok(check.warnings.some((warning) => warning.includes("Broken.cbz")));
 });
 test("batch catches equivalent galleries selected from different providers", async () => {
-  const check = findDuplicateReports(
+  const check = await findDuplicateReports(
     await prepareDuplicateCheck([
       { source: "hitomi", galleryId: "1" },
       { source: "nhentai", galleryId: "2" },
@@ -694,7 +745,7 @@ test("ExHentai enqueue returns the same duplicate report as full gallery resolut
     ),
     ["1"]
   );
-  const expected = findDuplicateReports([recordGalleryIdentity(full)]);
+  const expected = await findDuplicateReports([recordGalleryIdentity(full)]);
   assert.deepEqual(report, JSON.parse(JSON.stringify(expected)));
 });
 
@@ -992,7 +1043,7 @@ test("merge execution rechecks duplicates discovered after queueing before start
     },
     libraryIndex: {
       checkDownloadDuplicates: async (plans, sourceFiles) => {
-        const check = findDuplicateReports(
+        const check = await findDuplicateReports(
           await prepareDuplicateCheck(plans),
           sourceFiles
         );
@@ -1106,15 +1157,17 @@ test("normal library browsing supplies persistent local roots without querying K
   rememberDuplicateLibraryRoots([
     kavitaLibrary({ id: 1, name: "Fixture", paths: [folder] }),
   ]);
-  const matches = findDuplicateReports(
-    await prepareDuplicateCheck([{ source: "nhentai", galleryId: "2" }])
+  const matches = (
+    await findDuplicateReports(
+      await prepareDuplicateCheck([{ source: "nhentai", galleryId: "2" }])
+    )
   ).reports[0].matches;
   assert.equal(matches[0].path, file);
   setKavitaConnection({
     baseUrl: "https://another-kavita.invalid",
     apiKey: "fixture",
   });
-  const other = findDuplicateReports(
+  const other = await findDuplicateReports(
     await prepareDuplicateCheck([{ source: "nhentai", galleryId: "2" }])
   );
   assert.equal(other.reports[0].matches.length, 0);
@@ -1128,17 +1181,15 @@ test("a shared batch checker sees each enqueued item exactly like a fresh per-it
     { source: "hitomi", galleryId: "1" },
     { source: "nhentai", galleryId: "2" },
   ]);
-  const checker = createDuplicateChecker();
-  assert.equal(checker.check([first]).reports[0].matches.length, 0);
-  const id = Number(
-    getDb()
-      .insert(schema.downloadQueue)
-      .values({ source: "hitomi", galleryId: "1", status: "queued" })
-      .run().lastInsertRowid
+  const { id, shared } = await withDuplicateChecker(
+    [[first], [second]],
+    (check) => {
+      assert.equal(check([first]).reports[0].matches.length, 0);
+      const taskId = downloadQueue.enqueue("hitomi", "1", first.title);
+      return { id: taskId, shared: check([second]) };
+    }
   );
-  checker.noteQueued(first, id);
-  const shared = checker.check([second]);
-  assert.deepEqual(shared, findDuplicateReports([second]));
+  assert.deepEqual(shared, await findDuplicateReports([second]));
   assert.equal(shared.reports[0].matches[0].taskId, id);
   assert.equal(shared.reports[0].matches[0].status, "queued");
 });
@@ -1194,15 +1245,16 @@ test("checks match a fresh read after gallery tags are recorded and ownership is
   const [incoming] = await prepareDuplicateCheck([
     { source: "nhentai", galleryId: "2" },
   ]);
-  const checker = createDuplicateChecker();
-  assert.equal(findDuplicateReports([incoming]).reports[0].matches.length, 0);
-  assert.equal(checker.check([incoming]).reports[0].matches.length, 0);
+  assert.equal(
+    (await findDuplicateReports([incoming])).reports[0].matches.length,
+    0
+  );
   // A re-recorded profile with a matching title, a new downloaded gallery,
   // and ownership of a gallery that had only been previewed.
   recordGalleryTags("hitomi", gallery("hitomi", "10"));
   recordGalleryTags("hitomi", gallery("hitomi", "11"));
   recordGalleryTags("hitomi", gallery("hitomi", "12"));
-  const recorded = findDuplicateReports([incoming]);
+  const recorded = await findDuplicateReports([incoming]);
   assert.deepEqual(
     recorded.reports[0].matches.map((match) => [match.galleryId, match.status]),
     [
@@ -1211,13 +1263,12 @@ test("checks match a fresh read after gallery tags are recorded and ownership is
       ["11", "Owned"],
     ]
   );
-  assert.deepEqual(createDuplicateChecker().check([incoming]), recorded);
   const ownedLookup = await lookupLibraryMatches([gallery("hitomi", "11")]);
   assert.equal(ownedLookup.reports[0].matches[0].status, "Owned");
   assert.equal(ownedLookup.reports[0].matches[0].confirmed, true);
   // Changing an owned profile away from the work drops it from the next check.
   recordGalleryTags("hitomi", gallery("hitomi", "11", { title: "Renamed" }));
-  const renamed = findDuplicateReports([incoming]);
+  const renamed = await findDuplicateReports([incoming]);
   assert.deepEqual(
     renamed.reports[0].matches.map((match) => match.galleryId),
     ["12", "10"]
@@ -1226,7 +1277,7 @@ test("checks match a fresh read after gallery tags are recorded and ownership is
     gallery("hitomi", "11"),
   ]);
   closeDb();
-  assert.deepEqual(findDuplicateReports([incoming]), renamed);
+  assert.deepEqual(await findDuplicateReports([incoming]), renamed);
   assert.deepEqual(
     await lookupLibraryMatches([gallery("hitomi", "11")]),
     ownedAfterRename
@@ -1238,7 +1289,10 @@ test("checks after the database is reopened match a fresh read", async () => {
   const [incoming] = await prepareDuplicateCheck([
     { source: "nhentai", galleryId: "2" },
   ]);
-  assert.equal(findDuplicateReports([incoming]).reports[0].matches.length, 1);
+  assert.equal(
+    (await findDuplicateReports([incoming])).reports[0].matches.length,
+    1
+  );
   // Rows written while the database is reopened, as legacy migration does.
   closeDb();
   getDb().delete(schema.galleryTags).run();
@@ -1257,13 +1311,13 @@ test("checks after the database is reopened match a fresh read", async () => {
       language: "English",
     })
     .run();
-  const reopened = findDuplicateReports([incoming]);
+  const reopened = await findDuplicateReports([incoming]);
   assert.deepEqual(
     reopened.reports[0].matches.map((match) => [match.galleryId, match.status]),
     [["20", "Owned"]]
   );
   closeDb();
-  assert.deepEqual(findDuplicateReports([incoming]), reopened);
+  assert.deepEqual(await findDuplicateReports([incoming]), reopened);
 });
 
 test("active download tasks are reflected in every check", async () => {
@@ -1272,14 +1326,18 @@ test("active download tasks are reflected in every check", async () => {
   const [incoming] = await prepareDuplicateCheck([
     { source: "nhentai", galleryId: "2" },
   ]);
-  assert.equal(findDuplicateReports([incoming]).reports[0].matches.length, 0);
+  assert.equal(
+    (await findDuplicateReports([incoming])).reports[0].matches.length,
+    0
+  );
   const id = Number(
     getDb()
       .insert(schema.downloadQueue)
       .values({ source: "hitomi", galleryId: "1", status: "queued" })
       .run().lastInsertRowid
   );
-  const queuedMatch = findDuplicateReports([incoming]).reports[0].matches;
+  const queuedMatch = (await findDuplicateReports([incoming])).reports[0]
+    .matches;
   assert.deepEqual(
     queuedMatch.map((match) => [match.galleryId, match.status, match.taskId]),
     [["1", "queued", id]]
@@ -1290,7 +1348,7 @@ test("active download tasks are reflected in every check", async () => {
     .where(eq(schema.downloadQueue.id, id))
     .run();
   assert.equal(
-    findDuplicateReports([incoming]).reports[0].matches[0].status,
+    (await findDuplicateReports([incoming])).reports[0].matches[0].status,
     "downloading"
   );
   getDb()
@@ -1298,5 +1356,53 @@ test("active download tasks are reflected in every check", async () => {
     .set({ status: "failed" })
     .where(eq(schema.downloadQueue.id, id))
     .run();
-  assert.equal(findDuplicateReports([incoming]).reports[0].matches.length, 0);
+  assert.equal(
+    (await findDuplicateReports([incoming])).reports[0].matches.length,
+    0
+  );
+});
+
+test("queue phase changes, removal, and completed history clearing match a fresh database read", async () => {
+  recordGalleryIdentity(gallery("hitomi", "1"));
+  const [incoming] = await prepareDuplicateCheck([
+    { source: "nhentai", galleryId: "2" },
+  ]);
+  const [completedTask, queuedTask] = getDb()
+    .insert(schema.downloadQueue)
+    .values([
+      {
+        source: "hitomi",
+        galleryId: "1",
+        status: "completed",
+        outputPath: path.join(folder, "Old.cbz"),
+      },
+      { source: "hitomi", galleryId: "1", status: "queued" },
+    ])
+    .returning()
+    .all();
+  const readMatches = async () => ({
+    reports: await findDuplicateReports([incoming]),
+    badges: await lookupLibraryMatches([incoming]),
+  });
+  const expectFresh = async (taskId?: number, phase?: string) => {
+    const warm = await readMatches();
+    for (const report of [warm.reports, warm.badges]) {
+      assert.deepEqual(
+        report.reports[0].matches.map((match) => [match.taskId, match.status]),
+        taskId === undefined ? [] : [[taskId, phase]]
+      );
+    }
+    closeDb();
+    assert.deepEqual(await readMatches(), warm);
+  };
+
+  await expectFresh(queuedTask.id, "queued");
+  assert.ok(downloadQueue.pause(queuedTask.id));
+  await expectFresh(queuedTask.id, "paused");
+  assert.ok(downloadQueue.cancel(queuedTask.id));
+  await expectFresh(completedTask.id, "completed");
+  assert.ok(downloadQueue.remove(queuedTask.id));
+  await expectFresh(completedTask.id, "completed");
+  assert.equal(downloadQueue.clearCompleted(), 1);
+  await expectFresh();
 });

@@ -1116,7 +1116,7 @@ export function createProtectedMerge(
           400
         );
       }
-      const targetDir = mergeFolderPath(
+      const targetDir = await mergeFolderPath(
         path.resolve(dl.downloadDirectory),
         folder
       );
@@ -1153,68 +1153,73 @@ export function createProtectedMerge(
       );
       requireMergeAuthority(rechecked.preview);
 
-      // Synchronous turn: zero await between download inserts and durable merge_job_id linkage.
-      // A download that was inserted but never linked would publish as an
-      // unprotected plain download, so every failure path cancels it.
-      const attached: AttachedMergeDownload[] = [];
-      let open = true;
-      const attach = (entry: AttachedMergeDownload) => {
-        if (!open) {
-          deps.downloads.cancel(entry.downloadId);
-          throw new ProtectedMergeError(
-            "Cannot attach downloads after merged registration has committed",
-            409
-          );
-        }
-        attached.push(entry);
-      };
-      try {
-        const result = steps.enqueue(prepared, attach);
-        open = false;
-        if (typeof readField(result, "then") === "function") {
-          throw new ProtectedMergeError(
-            "Merged download registration enqueue step must be synchronous",
-            409
-          );
-        }
-        if (attached.length > 0) {
-          const plans = attached.map((entry) => ({
-            source: entry.source,
-            galleryId: entry.galleryId,
-            title: entry.title,
-            chapter: entry.chapter,
-            allowDuplicate: entry.allowDuplicate,
-            ...(entry.url ? { url: entry.url } : {}),
-          }));
-          const ids = Object.fromEntries(
-            attached.map((entry) => [
-              `${entry.source}:${entry.galleryId}`,
-              entry.downloadId,
-            ])
-          );
-          const jobId = deps.jobs.enqueueMergeJob(
-            {
-              targetDir: rechecked.state.targetDir,
-              seriesName: rechecked.state.seriesName,
-              downloads: plans,
-            },
-            { mergeProtection: rechecked.state, mergeDownloadIds: ids }
-          );
-          deps.downloads.attachToMergeJob(Object.values(ids), jobId);
-        }
-        return result;
-      } catch (error) {
-        open = false;
-        // Try every cancel; one failure must not strand the rest or mask the cause.
-        for (const entry of attached) {
-          try {
+      const commit = (ready: TPrepared): SyncOnly<TResult> => {
+        // Synchronous turn: zero await between download inserts and durable merge_job_id linkage.
+        // A download that was inserted but never linked would publish as an
+        // unprotected plain download, so every failure path cancels it.
+        const attached: AttachedMergeDownload[] = [];
+        let open = true;
+        const attach = (entry: AttachedMergeDownload) => {
+          if (!open) {
             deps.downloads.cancel(entry.downloadId);
-          } catch {
-            /* The original error is the one the caller needs. */
+            throw new ProtectedMergeError(
+              "Cannot attach downloads after merged registration has committed",
+              409
+            );
           }
+          attached.push(entry);
+        };
+        try {
+          const result = steps.enqueue(ready, attach);
+          open = false;
+          if (typeof readField(result, "then") === "function") {
+            throw new ProtectedMergeError(
+              "Merged download registration enqueue step must be synchronous",
+              409
+            );
+          }
+          if (attached.length > 0) {
+            const plans = attached.map((entry) => ({
+              source: entry.source,
+              galleryId: entry.galleryId,
+              title: entry.title,
+              chapter: entry.chapter,
+              allowDuplicate: entry.allowDuplicate,
+              ...(entry.url ? { url: entry.url } : {}),
+            }));
+            const ids = Object.fromEntries(
+              attached.map((entry) => [
+                `${entry.source}:${entry.galleryId}`,
+                entry.downloadId,
+              ])
+            );
+            const jobId = deps.jobs.enqueueMergeJob(
+              {
+                targetDir: rechecked.state.targetDir,
+                seriesName: rechecked.state.seriesName,
+                downloads: plans,
+              },
+              { mergeProtection: rechecked.state, mergeDownloadIds: ids }
+            );
+            deps.downloads.attachToMergeJob(Object.values(ids), jobId);
+          }
+          return result;
+        } catch (error) {
+          open = false;
+          // Try every cancel; one failure must not strand the rest or mask the cause.
+          for (const entry of attached) {
+            try {
+              deps.downloads.cancel(entry.downloadId);
+            } catch {
+              /* The original error is the one the caller needs. */
+            }
+          }
+          throw error;
         }
-        throw error;
-      }
+      };
+      return steps.withEnqueue
+        ? steps.withEnqueue(prepared, commit)
+        : commit(prepared);
     },
 
     async guardDownloadPublication<T>(

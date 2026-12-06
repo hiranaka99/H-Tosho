@@ -115,7 +115,7 @@ const productionDownloads: MergeDownloadPort = {
       plan.mergeJobId,
       plan.url
     ),
-  retry: (id) => downloadQueue.retry(id),
+  retry: (id, signal) => downloadQueue.retry(id, signal),
   cancel: (id) => downloadQueue.cancel(id),
   cancelByMergeJob: (mergeJobId) => {
     for (const task of getDb()
@@ -174,7 +174,7 @@ const productionJobs: MergeJobPort = {
 const productionLibraryIndex: MergeLibraryIndexPort = {
   checkDownloadDuplicates: async (plans, sourceFiles) => {
     const identities = await prepareDuplicateCheck(plans);
-    const check = findDuplicateReports(identities, sourceFiles);
+    const check = await findDuplicateReports(identities, sourceFiles);
     return new Set(
       check.reports
         .filter((report) => report.matches.length)

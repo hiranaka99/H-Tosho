@@ -114,7 +114,7 @@ export async function stageMergeDownloads(
         !queue.hasPendingRetry(task.id) &&
         !queue.isRunning(task.id)
       ) {
-        queue.retry(task.id);
+        await queue.retry(task.id, signal);
         task = queue.get(task.id);
       }
       if (
