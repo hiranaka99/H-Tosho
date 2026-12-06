@@ -878,6 +878,7 @@ async function executeApprovedMetadataRestore(
       if (!coverCapture) throw new Error("Cover restore has no journal");
       await coverCapture.capture(cover.target, {
         skipVerify: archives.length === 0 && fields.length === 0 && index === 0,
+        verify: true,
       });
       const asset = retainedCoverAsset(
         plan.seriesId,

@@ -12,6 +12,7 @@ import { getKavitaConnection } from "./settings.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import {
   observeCover,
+  coverIdentityUnchanged,
   retainCoverObservation,
   retainCoverWithBudgetCheck,
   hasCoverAssetMetadata,
@@ -50,11 +51,19 @@ export interface CoverJournalResult {
   changed: boolean;
   unverifiedNativeLocks: number;
 }
+export interface CoverCaptureOptions {
+  /** A first capture's observation, already read under this series lock. */
+  preObserved?: CoverObservation;
+  /** Trust an earlier capture in this lock without reading Kavita again. */
+  skipVerify?: boolean;
+  /**
+   * Re-download and re-hash the image to verify an earlier capture. Without it
+   * an unchanged cover token, native lock and indexed identity verify it.
+   */
+  verify?: boolean;
+}
 export interface CoverJournal {
-  capture(
-    target?: CoverTarget,
-    options?: { preObserved?: CoverObservation; skipVerify?: boolean }
-  ): Promise<void>;
+  capture(target?: CoverTarget, options?: CoverCaptureOptions): Promise<void>;
   beginWrite(target: CoverTarget, lock: boolean, assetId?: string): void;
   acknowledge(target: CoverTarget): void;
   finish(): Promise<CoverJournalResult>;
@@ -141,7 +150,7 @@ export function coverJournal(
   return {
     async capture(
       target: CoverTarget = { kind: "series" },
-      options?: { preObserved?: CoverObservation; skipVerify?: boolean }
+      options?: CoverCaptureOptions
     ): Promise<void> {
       if (
         target.kind === "volume" &&
@@ -165,7 +174,18 @@ export function coverJournal(
         return;
       }
       if (previous) {
-        if (!options?.skipVerify) {
+        if (
+          !options?.skipVerify &&
+          (options?.verify ||
+            !(await coverIdentityUnchanged(
+              client,
+              seriesId,
+              target,
+              expected,
+              key,
+              previous.observation
+            )))
+        ) {
           const current = await observeCover(
             client,
             seriesId,
