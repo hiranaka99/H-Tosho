@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -43,6 +44,213 @@ function waitForStatus(
     if (queue.get(id)?.status === status) finish();
   });
 }
+
+function packingQueue(format: "cbz" | "folder") {
+  return new DownloadQueue(() => ({
+    downloadDirectory: outputDir,
+    format,
+    maxConcurrentDownloads: 1,
+    maxImageConcurrency: 8,
+    requestDelayMs: 0,
+    autoSyncKavita: false,
+    nhentaiApiKey: "",
+    nhentaiBannedTags: [],
+    hitomiBannedTags: [],
+    ehentaiBannedTags: [],
+  }));
+}
+
+test("packing a 200-page CBZ batches writes and preserves the archive bytes", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2024, 0, 2, 3, 4, 6) });
+  const page = Buffer.alloc(48 * 1024, 0x5a);
+  const largePage = Buffer.alloc(5 * 1024 * 1024, 0x6b);
+  doujinProviders.hitomi = {
+    ...originalHitomi,
+    async getGallery(galleryId) {
+      return {
+        source: "hitomi",
+        galleryId,
+        title: "Buffered gallery",
+        tags: ["mystery"],
+        artists: ["Example artist"],
+        pages: Array.from(
+          { length: 200 },
+          () => "https://example.test/page.jpg"
+        ),
+        async downloadPage(index, destPath) {
+          const bytes = index === 100 ? largePage : page;
+          await fs.promises.writeFile(destPath, bytes);
+          return { bytes: bytes.length, ext: "jpg" };
+        },
+      };
+    },
+  };
+  const open = fs.promises.open;
+  let archiveWrites: (() => number) | undefined;
+  t.mock.method(
+    fs.promises,
+    "open",
+    async (...args: Parameters<typeof open>) => {
+      const handle = await open(...args);
+      if (
+        args[1] === "wx" &&
+        path.basename(String(args[0])) === "archive.cbz"
+      ) {
+        const write = t.mock.method(handle, "write");
+        const writev = t.mock.method(handle, "writev");
+        archiveWrites = () => write.mock.callCount() + writev.mock.callCount();
+      }
+      return handle;
+    }
+  );
+  const queue = packingQueue("cbz");
+  const id = queue.enqueue("hitomi", "buffered-archive", null, "cbz");
+  const task = await settle(queue, id);
+  assert.equal(task.status, "completed", task.errorMessage ?? undefined);
+  assert.ok(task.outputPath);
+  const bytes = await fs.promises.readFile(task.outputPath);
+  // Captured from the previous writer with the same pages and DOS timestamp.
+  assert.equal(
+    createHash("sha256").update(bytes).digest("hex"),
+    "7f1ceb54d299f309399d1f5e729992b89b266ca6f16def45e28ba1887c9d01cd"
+  );
+  const writes = archiveWrites?.() ?? 0;
+  assert.ok(writes > 0 && writes < 10, `archive used ${writes} writes`);
+});
+
+function stubFolderGallery() {
+  let downloaded = 0;
+  doujinProviders.hitomi = {
+    ...originalHitomi,
+    async getGallery(galleryId) {
+      return {
+        source: "hitomi",
+        galleryId,
+        title: "Folder gallery",
+        tags: [],
+        artists: [],
+        pages: ["https://example.test/1.jpg", "https://example.test/2.png"],
+        async downloadPage(index, destPath) {
+          downloaded++;
+          const bytes = Buffer.from(`page ${index + 1}`);
+          await fs.promises.writeFile(destPath, bytes);
+          return { bytes: bytes.length, ext: index === 0 ? "jpg" : "png" };
+        },
+      };
+    },
+  };
+  return () => downloaded;
+}
+
+async function assertPublishedFolder(folder: string): Promise<void> {
+  assert.deepEqual((await fs.promises.readdir(folder)).toSorted(), [
+    "01.jpg",
+    "02.png",
+    "ComicInfo.xml",
+  ]);
+  assert.equal(
+    await fs.promises.readFile(path.join(folder, "01.jpg"), "utf8"),
+    "page 1"
+  );
+  assert.equal(
+    await fs.promises.readFile(path.join(folder, "02.png"), "utf8"),
+    "page 2"
+  );
+  assert.match(
+    await fs.promises.readFile(path.join(folder, "ComicInfo.xml"), "utf8"),
+    /<Title><!\[CDATA\[Folder gallery\]\]><\/Title>/
+  );
+}
+
+test("a same-volume image folder is published with one rename and no page copies", async (t) => {
+  stubFolderGallery();
+  const queue = packingQueue("folder");
+  const galleryId = "same-volume-folder";
+  const folder = path.join(
+    outputDir,
+    galleryFilesystemName("Folder gallery", "hitomi", galleryId)
+  );
+  const copy = t.mock.method(fs.promises, "copyFile");
+  const rename = t.mock.method(fs.promises, "rename");
+
+  const task = await settle(
+    queue,
+    queue.enqueue("hitomi", galleryId, null, "folder")
+  );
+  assert.equal(task.status, "completed", task.errorMessage ?? undefined);
+  assert.equal(task.outputPath, folder);
+  await assertPublishedFolder(folder);
+  assert.equal(copy.mock.callCount(), 0);
+  assert.deepEqual(
+    rename.mock.calls
+      .map(({ arguments: [, to] }) => String(to))
+      .filter((to) => to === folder || path.dirname(to) === folder),
+    [folder]
+  );
+});
+
+test("an image folder copies pages when scratch and output are on different volumes", async (t) => {
+  stubFolderGallery();
+  t.mock.method(fs.promises, "link", async () => {
+    throw Object.assign(new Error("Different filesystems"), { code: "EXDEV" });
+  });
+  const copy = t.mock.method(fs.promises, "copyFile");
+  const queue = packingQueue("folder");
+  const id = queue.enqueue("hitomi", "cross-volume-folder", null, "folder");
+  const task = await settle(queue, id);
+  assert.equal(task.status, "completed", task.errorMessage ?? undefined);
+  assert.ok(task.outputPath);
+  await assertPublishedFolder(task.outputPath);
+  assert.equal(copy.mock.callCount(), 2);
+});
+
+test("a failed folder publish can be retried and broadcasts each terminal update once", async (t) => {
+  const downloaded = stubFolderGallery();
+  const queue = packingQueue("folder");
+  const galleryId = "retry-folder-publish";
+  const folder = path.join(
+    outputDir,
+    galleryFilesystemName("Folder gallery", "hitomi", galleryId)
+  );
+  const rename = fs.promises.rename;
+  let rejectPublish = true;
+  t.mock.method(
+    fs.promises,
+    "rename",
+    async (from: fs.PathLike, to: fs.PathLike) => {
+      if (to === folder && rejectPublish)
+        throw new Error("Folder publication denied");
+      return rename(from, to);
+    }
+  );
+  const failed = Promise.withResolvers<DownloadTask>();
+  const completed = Promise.withResolvers<DownloadTask>();
+  const frames: DownloadTask["status"][] = [];
+  const unsubscribe = queue.subscribe((task) => {
+    if (task.galleryId !== galleryId) return;
+    if (task.status !== "failed" && task.status !== "completed") return;
+    frames.push(task.status);
+    if (queue.isRunning(task.id)) return;
+    if (task.status === "failed") failed.resolve(task);
+    else completed.resolve(task);
+  });
+  t.after(unsubscribe);
+
+  const id = queue.enqueue("hitomi", galleryId, null, "folder");
+  const failure = await failed.promise;
+  assert.equal(failure.errorMessage, "Folder publication denied");
+  assert.equal(failure.outputPath, null);
+  assert.equal(fs.existsSync(folder), false);
+
+  rejectPublish = false;
+  assert.equal(await queue.retry(id), true);
+  const success = await completed.promise;
+  assert.equal(success.outputPath, folder);
+  assert.equal(success.errorMessage, null);
+  assert.equal(downloaded(), 2, "retry reuses both scratch pages");
+  await assertPublishedFolder(folder);
+  assert.deepEqual(frames, ["failed", "completed"]);
+});
 
 test("a task keeps its enqueue-time output format when settings later change", async () => {
   const queue = new DownloadQueue(() => ({
@@ -135,7 +343,7 @@ test("resuming a failed task clears its old failure before downloading again", a
   }));
   const completed = waitForStatus(queue, id, "completed");
   try {
-    assert.equal(queue.resume(id), true);
+    assert.equal(await queue.resume(id), true);
     assert.equal(queue.get(id)?.status, "downloading");
     assert.equal(queue.get(id)?.errorMessage, null);
     assert.equal(queue.get(id)?.finishedAt, null);
@@ -171,19 +379,19 @@ test("cancelling staged folder output preserves existing media and unrelated fil
     },
   };
   const originalFetch = globalThis.fetch;
-  const copyFile = fs.promises.copyFile;
-  let releaseCopy!: () => void;
-  let reachedCopy!: () => void;
-  const copyGate = new Promise<void>((resolve) => {
-    releaseCopy = resolve;
+  const link = fs.promises.link;
+  let releaseLink!: () => void;
+  let reachedLink!: () => void;
+  const linkGate = new Promise<void>((resolve) => {
+    releaseLink = resolve;
   });
   const stagingStarted = new Promise<void>((resolve) => {
-    reachedCopy = resolve;
+    reachedLink = resolve;
   });
-  fs.promises.copyFile = async (...args) => {
-    reachedCopy();
-    await copyGate;
-    return copyFile(...args);
+  fs.promises.link = async (...args) => {
+    reachedLink();
+    await linkGate;
+    return link(...args);
   };
   globalThis.fetch = (async () =>
     new Response(Buffer.from("new image"))) as typeof fetch;
@@ -214,7 +422,7 @@ test("cancelling staged folder output preserves existing media and unrelated fil
     const id = queue.enqueue("hitomi", "cancel-staged", null, "folder");
     await stagingStarted;
     assert.equal(queue.cancel(id), true);
-    releaseCopy();
+    releaseLink();
     await settled;
     assert.equal(queue.get(id)?.errorMessage, "Cancelled by user");
     assert.equal(
@@ -232,9 +440,9 @@ test("cancelling staged folder output preserves existing media and unrelated fil
       false
     );
   } finally {
-    releaseCopy();
+    releaseLink();
     unsubscribe();
-    fs.promises.copyFile = copyFile;
+    fs.promises.link = link;
     globalThis.fetch = originalFetch;
   }
 });
@@ -392,7 +600,7 @@ test("retry output ownership protects edits until a cancelled download unwinds",
       settled.resolve();
   });
   try {
-    assert.equal(queue.retry(id), true);
+    assert.equal(await queue.retry(id), true);
     await entered.promise;
     let edited = false;
     const edit = editComicInfo(previous, { fields: { Number: "7" } }).then(
@@ -516,6 +724,10 @@ test("a re-download writes into the folder the 220-character rule created", asyn
   const galleryId = "7";
   // 253 bytes: the old rule wrote it, the 251-byte budget now cuts the "ab".
   const legacyDir = path.join(outputDir, `${title} [hitomi-${galleryId}]`);
+  const currentDir = path.join(
+    outputDir,
+    galleryFilesystemName(title, "hitomi", galleryId)
+  );
   fs.mkdirSync(legacyDir, { recursive: true });
   doujinProviders.hitomi = {
     ...originalHitomi,
@@ -531,8 +743,11 @@ test("a re-download writes into the folder the 220-character rule created", asyn
     },
   };
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () =>
-    new Response(Buffer.from("image"))) as typeof fetch;
+  globalThis.fetch = (async () => {
+    // The destination is chosen before the transfer, while only the legacy folder exists.
+    await fs.promises.mkdir(currentDir, { recursive: true });
+    return new Response(Buffer.from("image"));
+  }) as typeof fetch;
   try {
     const queue = new DownloadQueue(() => ({
       downloadDirectory: outputDir,
@@ -553,6 +768,7 @@ test("a re-download writes into the folder the 220-character rule created", asyn
     assert.equal(task.status, "completed", task.errorMessage ?? "");
     assert.equal(task.outputPath, legacyDir);
     assert.ok(fs.existsSync(path.join(legacyDir, "ComicInfo.xml")));
+    assert.ok(!fs.existsSync(path.join(currentDir, "ComicInfo.xml")));
   } finally {
     globalThis.fetch = originalFetch;
   }

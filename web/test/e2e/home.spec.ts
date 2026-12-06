@@ -2733,6 +2733,197 @@ test("responsive visual review in light and dark themes", async ({
   });
 });
 
+test("Download posts straight to enqueue and reviews a duplicate refusal", async ({
+  page,
+}) => {
+  const { source, galleryId, title } = items[0];
+  const requests: string[] = [];
+  await page.route("**/api/downloads/duplicates", (route) => {
+    requests.push("duplicate check");
+    return route.fulfill({ json: { reports: [], warnings: [] } });
+  });
+  await page.route("**/api/downloads", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ source, galleryId });
+    if (body.allowDuplicate === true) {
+      requests.push("approved enqueue");
+      return route.fulfill({
+        status: 202,
+        json: { id: 501, status: "queued" },
+      });
+    }
+    requests.push("enqueue");
+    return route.fulfill({
+      status: 409,
+      json: {
+        error: "possible-duplicate",
+        reports: [
+          {
+            source,
+            galleryId,
+            title,
+            matches: [
+              {
+                source: "hitomi",
+                galleryId: "999",
+                title: "Owned copy of After the rain",
+                artists: ["Sample Artist"],
+                status: "completed",
+                reasons: ["Matching title"],
+              },
+            ],
+          },
+        ],
+        warnings: [],
+      },
+    });
+  });
+  const download = page.getByRole("button", { name: `Download ${title}` });
+  const review = page.getByRole("dialog", { name: "Possible duplicates" });
+  await download.click();
+  await expect(review.getByText("Owned copy of After the rain")).toBeVisible();
+  expect(requests).toEqual(["enqueue"]);
+  await review.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(download).toBeEnabled();
+  expect(requests).toEqual(["enqueue"]);
+
+  await download.click();
+  await review.getByRole("button", { name: "Download anyway" }).click();
+  await expect
+    .poll(() => requests)
+    .toEqual(["enqueue", "enqueue", "approved enqueue"]);
+});
+
+test("Gallery Detail shows Queued on acceptance before a download event arrives", async ({
+  page,
+}) => {
+  const { title } = items[0];
+  await page.route("**/api/doujin/gallery", (route) =>
+    route.fulfill({
+      json: {
+        ...items[0],
+        url: "https://hitomi.la/galleries/100.html",
+        previewPages: [],
+      },
+    })
+  );
+  let reject = true;
+  await page.route("**/api/downloads", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    return reject
+      ? route.fulfill({
+          status: 502,
+          json: { error: "Could not check for duplicates" },
+        })
+      : route.fulfill({ status: 202, json: { id: 502, status: "queued" } });
+  });
+
+  await page.getByRole("button", { name: `View details for ${title}` }).click();
+  const detail = page.getByRole("dialog", { name: title });
+  const download = detail.getByRole("button", {
+    name: "Download",
+    exact: true,
+  });
+  await download.click();
+  await expect(
+    page.getByText("Could not start download", { exact: true })
+  ).toBeVisible();
+  await expect(download).toBeEnabled();
+
+  reject = false;
+  await download.click();
+  await expect(
+    detail.getByRole("button", { name: "Queued", exact: true })
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: `${title}: Queued`, exact: true })
+  ).toBeDisabled();
+});
+
+test("Download each reviews one batch and enqueues the selection with bounded concurrency", async ({
+  page,
+}) => {
+  const [duplicate] = items;
+  const checks: { galleryId: string }[][] = [];
+  await page.route("**/api/downloads/duplicates", (route) => {
+    checks.push(route.request().postDataJSON().items);
+    return route.fulfill({
+      json: {
+        reports: [
+          {
+            source: duplicate.source,
+            galleryId: duplicate.galleryId,
+            title: duplicate.title,
+            matches: [
+              {
+                source: "hitomi",
+                galleryId: "999",
+                title: "Owned copy of After the rain",
+                artists: ["Sample Artist"],
+                status: "completed",
+                reasons: ["Matching title"],
+              },
+            ],
+          },
+        ],
+        warnings: [],
+      },
+    });
+  });
+  const enqueues: { galleryId: string; allowDuplicate?: boolean }[] = [];
+  const enqueueGate = Promise.withResolvers<void>();
+  let pending = 0;
+  let peak = 0;
+  await page.route("**/api/downloads", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    enqueues.push(route.request().postDataJSON());
+    const id = 520 + enqueues.length;
+    peak = Math.max(peak, ++pending);
+    try {
+      await enqueueGate.promise;
+      await route.fulfill({ status: 202, json: { id, status: "queued" } });
+    } finally {
+      pending--;
+    }
+  });
+
+  await page.goto("/downloader?tab=recommend");
+  await page
+    .getByRole("button", { name: "Select galleries", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Select all shown", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: `Download each (${items.length})` })
+    .click();
+  const review = page.getByRole("dialog", { name: "Possible duplicates" });
+  try {
+    await expect(
+      review.getByText("Owned copy of After the rain")
+    ).toBeVisible();
+    expect(
+      checks.map((check) => check.map(({ galleryId }) => galleryId))
+    ).toEqual([items.map(({ galleryId }) => galleryId)]);
+    expect(enqueues).toEqual([]);
+    await review.getByRole("button", { name: "Download anyway" }).click();
+    await expect.poll(() => peak).toBeGreaterThanOrEqual(3);
+  } finally {
+    enqueueGate.resolve();
+  }
+  await expect.poll(() => enqueues.length).toBe(items.length);
+  expect(peak).toBeLessThanOrEqual(4);
+  expect(checks).toHaveLength(1);
+  expect(enqueues.map(({ galleryId }) => galleryId).toSorted()).toEqual(
+    items.map(({ galleryId }) => galleryId).toSorted()
+  );
+  expect(enqueues.filter(({ allowDuplicate }) => allowDuplicate)).toMatchObject(
+    [{ galleryId: duplicate.galleryId }]
+  );
+});
+
 test("scan and download actions use the background queues; one section failure leaves others usable", async ({
   page,
 }) => {
@@ -3507,5 +3698,193 @@ test.describe("Home answers before the server does", () => {
     await expect.poll(() => checks.length).toBeGreaterThan(0);
     await page.waitForTimeout(300);
     expect(checks).toEqual([titles.length + discoveries.length]);
+  });
+
+  test("a download completion refreshes only its own library badge", async ({
+    page,
+  }) => {
+    const [gallery, other] = items;
+    const downloading = downloadTask({ id: 41, galleryId: gallery.galleryId });
+    const finishedAt = "2026-11-15T09:05:00Z";
+    const downloaded = downloadTask({
+      ...downloading,
+      status: "completed",
+      state: { type: "completed" },
+      revision: 2,
+      finishedAt,
+    });
+    const history = downloadTask({
+      id: 40,
+      galleryId: other.galleryId,
+      status: "completed",
+      finishedAt: "2026-11-15T09:04:00Z",
+    });
+    let completed = false;
+    await page.route("**/api/downloads/completed", (route) =>
+      route.fulfill({ json: completed ? [downloaded, history] : [history] })
+    );
+    await page.addInitScript(() => {
+      window.EventSource = class extends EventSource {
+        constructor(_url: string | URL, options?: EventSourceInit) {
+          super("data:text/event-stream,", options);
+          super.close();
+          window.addEventListener("test-download-event", (event) =>
+            this.onmessage?.(
+              new MessageEvent("message", {
+                data: (event as CustomEvent<string>).detail,
+              })
+            )
+          );
+        }
+      };
+    });
+    const send = (frame: unknown) =>
+      page.evaluate((data) => {
+        window.dispatchEvent(
+          new CustomEvent("test-download-event", { detail: data })
+        );
+      }, JSON.stringify(frame));
+    const checks: string[][] = [];
+    await page.route("**/api/downloads/library-matches", (route) => {
+      const body: { items: { galleryId: string }[] } = route
+        .request()
+        .postDataJSON();
+      const keys = body.items.map((item) => item.galleryId);
+      checks.push(keys);
+      return route.fulfill({
+        json: {
+          reports: keys.includes(gallery.galleryId)
+            ? [
+                {
+                  ...gallery,
+                  matches: [
+                    {
+                      ...gallery,
+                      status: completed ? "In library" : "Possible duplicate",
+                      reasons: ["Same title"],
+                      confirmed: completed,
+                    },
+                  ],
+                },
+              ]
+            : [],
+          warnings: [],
+        },
+      });
+    });
+
+    await page.reload();
+    const card = page.locator(
+      `[data-gallery-motion-id="hitomi:${gallery.galleryId}"]`
+    );
+    await expect(
+      card
+        .getByText("Possible duplicate", { exact: true })
+        .filter({ visible: true })
+        .first()
+    ).toBeVisible();
+    await send({ type: "snapshot", tasks: [downloading, history] });
+    completed = true;
+    checks.length = 0;
+    await send({ type: "task", task: downloaded });
+    await expect(
+      card
+        .getByText("In library", { exact: true })
+        .filter({ visible: true })
+        .first()
+    ).toBeVisible();
+    expect(checks).toEqual([[gallery.galleryId]]);
+  });
+
+  test("a download removed from history refreshes only its own library badge", async ({
+    page,
+  }) => {
+    const [gallery, other] = items;
+    const downloaded = downloadTask({
+      id: 41,
+      galleryId: gallery.galleryId,
+      status: "completed",
+      state: { type: "completed" },
+      finishedAt: "2026-11-15T09:05:00Z",
+    });
+    const history = downloadTask({
+      id: 40,
+      galleryId: other.galleryId,
+      status: "completed",
+      state: { type: "completed" },
+      finishedAt: "2026-11-15T09:04:00Z",
+    });
+    let removed = false;
+    await page.route("**/api/downloads/completed", (route) =>
+      route.fulfill({ json: removed ? [history] : [downloaded, history] })
+    );
+    await page.addInitScript(() => {
+      window.EventSource = class extends EventSource {
+        constructor(_url: string | URL, options?: EventSourceInit) {
+          super("data:text/event-stream,", options);
+          super.close();
+          window.addEventListener("test-download-event", (event) =>
+            this.onmessage?.(
+              new MessageEvent("message", {
+                data: (event as CustomEvent<string>).detail,
+              })
+            )
+          );
+        }
+      };
+    });
+    const send = (frame: unknown) =>
+      page.evaluate((data) => {
+        window.dispatchEvent(
+          new CustomEvent("test-download-event", { detail: data })
+        );
+      }, JSON.stringify(frame));
+    const checks: string[][] = [];
+    await page.route("**/api/downloads/library-matches", (route) => {
+      const body: { items: { galleryId: string }[] } = route
+        .request()
+        .postDataJSON();
+      const keys = body.items.map((item) => item.galleryId);
+      checks.push(keys);
+      return route.fulfill({
+        json: {
+          reports:
+            keys.includes(gallery.galleryId) && !removed
+              ? [
+                  {
+                    ...gallery,
+                    matches: [
+                      {
+                        ...gallery,
+                        status: "In library",
+                        reasons: ["Same title"],
+                        confirmed: true,
+                      },
+                    ],
+                  },
+                ]
+              : [],
+          warnings: [],
+        },
+      });
+    });
+
+    await page.reload();
+    const card = page.locator(
+      `[data-gallery-motion-id="hitomi:${gallery.galleryId}"]`
+    );
+    const owned = card
+      .getByText("In library", { exact: true })
+      .filter({ visible: true });
+    await expect(owned.first()).toBeVisible();
+    await send({ type: "snapshot", tasks: [downloaded, history] });
+    removed = true;
+    checks.length = 0;
+    // Another tab removed it from the download history.
+    await send({ type: "removed", ids: [downloaded.id] });
+    await expect(owned).toHaveCount(0);
+    await expect.poll(() => checks).toEqual([[gallery.galleryId]]);
+    await page.waitForTimeout(200);
+    expect(checks).toEqual([[gallery.galleryId]]);
   });
 });

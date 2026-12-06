@@ -27,7 +27,7 @@ export interface GallerySelectionActions {
   /** Select everything on the visible page. */
   onSelectAll?: () => void;
   allSelected?: boolean;
-  onRemove: (item: DoujinSearchResult) => void;
+  onRemove: (key: string) => void;
   onClear: () => void;
   onCancel: () => void;
   /** Names what Select all adds: a page, the loaded results, or what is shown. */
@@ -47,6 +47,60 @@ interface GallerySelectionBarProps extends GallerySelectionActions {
   mobile?: boolean;
   onHeightChange?: (height: number) => void;
 }
+
+const ShortlistRow = React.memo(function ShortlistRow({
+  galleryKey,
+  source,
+  galleryId,
+  title,
+  coverUrl,
+  onRemove,
+}: Pick<DoujinSearchResult, "source" | "galleryId" | "title" | "coverUrl"> & {
+  galleryKey: string;
+  onRemove: GallerySelectionActions["onRemove"];
+}) {
+  return (
+    <li
+      data-gallery-shortlist-id={galleryKey}
+      className="flex min-w-0 items-center gap-2 border-b border-border py-2"
+    >
+      <span
+        className="relative flex h-12 w-9 shrink-0 items-center justify-center overflow-hidden rounded bg-surface-2 text-muted"
+        aria-hidden="true"
+      >
+        <ImageOff className="h-4 w-4" />
+        {coverUrl && (
+          <img
+            src={coverUrl}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={(event) => {
+              event.currentTarget.hidden = true;
+            }}
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        )}
+      </span>
+      <span className="min-w-0 flex-1 break-words text-xs font-medium leading-4">
+        {title}
+        <span className="mt-1 block font-normal text-muted">
+          {sourceDisplayName(source)} · #{galleryId}
+        </span>
+      </span>
+      <Button
+        size="icon"
+        variant="ghost"
+        className="shrink-0"
+        onClick={() => onRemove(galleryKey)}
+        aria-label={`Remove ${title} from selection`}
+      >
+        <X className="h-4 w-4" />
+      </Button>
+    </li>
+  );
+});
 
 /** Both results grids share a shortlist; mobile keeps its actions within reach. */
 export const GallerySelectionBar = React.memo(function GallerySelectionBar({
@@ -165,48 +219,20 @@ export const GallerySelectionBar = React.memo(function GallerySelectionBar({
             aria-label="Selected galleries"
             className="grid max-h-[min(9rem,22dvh)] grid-cols-1 gap-x-6 overflow-y-auto overscroll-contain border-y border-border lg:max-h-48 lg:grid-cols-2 xl:grid-cols-3"
           >
-            {items.map((item) => (
-              <li
-                key={`${item.source}:${item.galleryId}`}
-                data-gallery-shortlist-id={`${item.source}:${item.galleryId}`}
-                className="flex min-w-0 items-center gap-2 border-b border-border py-2"
-              >
-                <span
-                  className="relative flex h-12 w-9 shrink-0 items-center justify-center overflow-hidden rounded bg-surface-2 text-muted"
-                  aria-hidden="true"
-                >
-                  <ImageOff className="h-4 w-4" />
-                  {item.coverUrl && (
-                    <img
-                      src={item.coverUrl}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      onError={(event) => {
-                        event.currentTarget.hidden = true;
-                      }}
-                      className="absolute inset-0 h-full w-full object-cover"
-                    />
-                  )}
-                </span>
-                <span className="min-w-0 flex-1 break-words text-xs font-medium leading-4">
-                  {item.title}
-                  <span className="mt-1 block font-normal text-muted">
-                    {sourceDisplayName(item.source)} · #{item.galleryId}
-                  </span>
-                </span>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="shrink-0"
-                  onClick={() => onRemove(item)}
-                  aria-label={`Remove ${item.title} from selection`}
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              </li>
-            ))}
+            {items.map(({ source, galleryId, title, coverUrl }) => {
+              const key = `${source}:${galleryId}`;
+              return (
+                <ShortlistRow
+                  key={key}
+                  galleryKey={key}
+                  source={source}
+                  galleryId={galleryId}
+                  title={title}
+                  coverUrl={coverUrl}
+                  onRemove={onRemove}
+                />
+              );
+            })}
           </ol>
         </>
       ) : (

@@ -3,12 +3,14 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import { crc32 } from "../lib/crc.js";
+import { BufferedWriter } from "../lib/bufferedWriter.js";
 
 const deflateRawAsync = promisify(deflateRaw);
 // 0xffff in the EOCD entry count is the ZIP64 marker; readers (including
 // lib/cbz.ts) treat it as ZIP64, so a plain ZIP32 archive holds at most 0xfffe.
 const MAX_ZIP32_ENTRIES = 0xfffe;
 const MAX_ZIP32_OFFSET = 0xffffffff;
+const ZIP_WRITE_BUFFER_SIZE = 4 * 1024 * 1024;
 
 /**
  * Minimal, dependency-free ZIP (CBZ) writer.
@@ -22,8 +24,7 @@ const MAX_ZIP32_OFFSET = 0xffffffff;
  * finalized at the end.
  *
  * Two entry points: `buildZip` (in-memory, for small payloads) and
- * `buildZipFromFiles`, which streams page data from disk files one at a time
- * so large galleries never hold more than one image in memory.
+ * `buildZipFromFiles`, which uses bounded page read-ahead and buffered writes.
  */
 
 interface Entry {
@@ -207,11 +208,9 @@ export function buildZip(entries: Entry[]): Buffer {
 }
 
 /**
- * Build a ZIP archive at `destPath` from page files on disk. The next page is
- * read while the current one is written (peak memory = two images), each
- * entry's header and payload go out in one vectored positional write, and
- * positional file-handle writes avoid stream backpressure/error races. Only a
- * complete archive replaces the destination.
+ * Build a ZIP archive at `destPath` from page files on disk. Read ahead while
+ * coalescing page entries into positional writes. Only a complete archive
+ * replaces the destination.
  */
 export async function buildZipFromFiles(
   files: { name: string; path: string }[],
@@ -241,53 +240,24 @@ export async function buildZipFromFiles(
   const READ_AHEAD = 4;
   const pendingReads = new Map<number, Promise<Buffer>>();
   try {
-    let offset = 0;
+    const writer = new BufferedWriter(out, destPath, ZIP_WRITE_BUFFER_SIZE);
     const central: Buffer[] = [];
     const now = dosDateTime(new Date());
-    const write = async (buf: Buffer): Promise<void> => {
-      let written = 0;
-      while (written < buf.length) {
-        const result = await out.write(
-          buf,
-          written,
-          buf.length - written,
-          offset + written
-        );
-        if (result.bytesWritten <= 0)
-          throw new Error(`Could not write ZIP archive ${destPath}`);
-        written += result.bytesWritten;
-      }
-      offset += buf.length;
-    };
-    /** Header + payload in one writev; a short write finishes buffer by buffer. */
-    const writeEntry = async (
-      local: Buffer,
-      payload: Buffer
-    ): Promise<void> => {
-      const { bytesWritten } = await out.writev([local, payload], offset);
-      if (bytesWritten === local.length + payload.length) {
-        offset += bytesWritten;
-        return;
-      }
-      const rest = Buffer.concat([local, payload]).subarray(bytesWritten);
-      offset += bytesWritten;
-      await write(rest);
-    };
     const append = async (
       name: string,
       data: Buffer,
       tryDeflate: boolean
     ): Promise<void> => {
       signal?.throwIfAborted();
-      const entryOffset = offset;
       const spec = await encodeEntryAsync(
         name,
         data,
-        entryOffset,
+        writer.offset,
         now,
         tryDeflate
       );
-      await writeEntry(spec.local, spec.payload);
+      await writer.write(spec.local);
+      await writer.write(spec.payload);
       central.push(spec.central);
     };
     const enqueueRead = (index: number): void => {
@@ -315,7 +285,7 @@ export async function buildZipFromFiles(
     for (const e of inlineEntries) await append(e.name, e.data, true);
 
     signal?.throwIfAborted();
-    const centralStart = offset;
+    const centralStart = writer.offset;
     let centralSize = 0;
     for (const c of central) centralSize += c.length;
     if (centralStart > MAX_ZIP32_OFFSET || centralSize > MAX_ZIP32_OFFSET) {
@@ -323,12 +293,13 @@ export async function buildZipFromFiles(
         "Archive exceeds the 4 GiB CBZ limit; use Image folder format for galleries this large."
       );
     }
-    await write(
+    await writer.write(
       Buffer.concat([
         ...central,
         endOfCentralDirectory(totalEntries, centralStart, centralSize),
       ])
     );
+    await writer.flush();
   } catch (error) {
     failure = error;
   }
