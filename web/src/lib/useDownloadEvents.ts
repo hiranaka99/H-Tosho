@@ -15,7 +15,7 @@ import { queryKeys } from "./queryKeys";
  * folded into the cache at most this often. */
 const PROGRESS_FLUSH_MS = 200;
 /** Give the stream this long to deliver its snapshot before polling instead. */
-const CONNECT_TIMEOUT_MS = 4000;
+const CONNECT_TIMEOUT_MS = 1_350;
 
 /**
  * `connecting`: waiting for the stream's first snapshot (no REST fetch yet).
