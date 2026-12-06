@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { holdChunk, saveData } from "./chunks";
+import { acceptEnqueuesAfterReview } from "./enqueue";
 import { downloaderSettings, jobFixture, recommendationSet } from "./fixtures";
 
 /** What the server's Better Edition Search fixture set up for this browser project. */
@@ -193,12 +194,7 @@ test("a series' menu starts a Better Edition Search, and its find is listed with
   await expect(details).toBeHidden();
 
   // Download, from the keyboard, opens the Download better edition review.
-  const sent: { source: string; galleryId: string; url?: string }[] = [];
-  await page.route("**/api/downloads", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    sent.push(route.request().postDataJSON());
-    await route.fulfill({ status: 201, json: { id: 4100, status: "queued" } });
-  });
+  const sent = await acceptEnqueuesAfterReview(page, 4100);
   const download = card.getByRole("button", {
     name: `Download ${fixture.find.title}`,
   });
@@ -214,8 +210,9 @@ test("a series' menu starts a Better Edition Search, and its find is listed with
   await review
     .getByRole("button", { name: "Download better edition", exact: true })
     .click();
-  await expect.poll(() => sent.length).toBe(1);
-  expect(sent[0]).toMatchObject({
+  // The first enqueue is refused for review; the approved one follows.
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).toMatchObject({
     source: fixture.find.source,
     galleryId: fixture.find.galleryId,
     url: fixture.find.url,
@@ -759,6 +756,7 @@ test("while Kavita is unreachable the button says why, and stored finds are stil
   await expect(
     card.getByText(`Improves on ${fixture.series.ownedTitle}`, { exact: true })
   ).toBeVisible();
+  await acceptEnqueuesAfterReview(page, 4300);
   await card
     .getByRole("button", { name: `Download ${fixture.find.title}` })
     .click();

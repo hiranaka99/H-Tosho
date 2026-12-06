@@ -50,12 +50,17 @@ let installedAt = 0;
 let trackedConnection: Database.Database | null = null;
 const topicChanges = new Map<string, number>();
 const seriesChanges = new Map<number, number>();
+const rowListeners = new Map<string, (id: number) => void>();
 
-function changed(topic: unknown, seriesId: unknown): null {
+function changed(topic: unknown, id: unknown): null {
   const at = ++sequence;
   if (typeof topic === "string") topicChanges.set(topic, at);
-  if (typeof seriesId === "number" || typeof seriesId === "bigint")
-    seriesChanges.set(Number(seriesId), at);
+  if (typeof id === "number" || typeof id === "bigint") {
+    const listener =
+      typeof topic === "string" ? rowListeners.get(topic) : undefined;
+    if (listener) listener(Number(id));
+    else seriesChanges.set(Number(id), at);
+  }
   return null;
 }
 
@@ -69,6 +74,8 @@ export interface Trigger {
   /** SQL for the topic; a series column also records a series change. */
   topic: string;
   series?: string;
+  /** SQL expression for a module row listener. */
+  rowId?: string;
 }
 
 /** Report every row written to `table` under its own name as the topic. */
@@ -141,7 +148,7 @@ function installTrigger(
     `CREATE TEMP TRIGGER IF NOT EXISTS ${name}
      AFTER ${trigger.event}${trigger.columns ? ` OF ${trigger.columns.join(", ")}` : ""} ON main.${trigger.table}
      ${trigger.when ? `WHEN ${trigger.when}` : ""}
-     BEGIN SELECT htosho_changed(${trigger.topic}, ${trigger.series ?? "NULL"}); END`
+     BEGIN SELECT htosho_changed(${trigger.topic}, ${trigger.series ?? trigger.rowId ?? "NULL"}); END`
   );
 }
 
@@ -165,13 +172,17 @@ export function trackChanges(sqlite: Database.Database): void {
  * `triggers` match as a change to `topic`, on the open connection and every
  * later one. Each trigger's `topic` SQL is set to `topic`. Registering bumps
  * the topic, so nothing memoized before the triggers existed is reused.
+ * An optional row listener receives the trigger's `rowId` even if a write
+ * later rolls back. Use it to mark a row for rereading.
  */
 export function trackTopic(
   topic: ModuleTopic,
-  triggers: Omit<Trigger, "topic" | "series">[]
+  triggers: Omit<Trigger, "topic" | "series">[],
+  onRowChange?: (id: number) => void
 ): void {
   if (!/^module:[a-z_]+$/.test(topic))
     throw new Error(`Invalid tracked topic: ${topic}`);
+  if (onRowChange) rowListeners.set(topic, onRowChange);
   triggers.forEach((trigger, index) => {
     const name = `htosho_${topic.slice("module:".length)}_${index}`;
     const registered: Trigger = { ...trigger, topic: `'${topic}'` };

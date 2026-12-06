@@ -124,3 +124,16 @@ test("selection keeps click order across pages and retains discovery identity", 
   assert.deepEqual(resolved.items[1].artists, ["Artist"]);
   assert.deepEqual(resolved.reviewable, [b]);
 });
+
+test("an empty selection does not read search results or discoveries", () => {
+  const untouched = new Proxy<DoujinSearchResult[]>([], {
+    get() {
+      assert.fail("An empty selection should not read the gallery lists");
+    },
+  });
+
+  assert.deepEqual(
+    resolveGallerySelection(new Map(), untouched, untouched, new Set()),
+    { items: [], reviewable: [] }
+  );
+});

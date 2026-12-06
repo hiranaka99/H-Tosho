@@ -969,6 +969,12 @@ html[data-motion-paused]
   contain-intrinsic-size: auto 76px;
 }
 
+/* A windowed list already mounts only the rows near the viewport and measures
+   them, so skipped rendering would only report placeholder heights. */
+[data-windowed] > .cv-row {
+  content-visibility: visible;
+}
+
 .cv-log {
   content-visibility: auto;
   contain-intrinsic-size: auto 20px;

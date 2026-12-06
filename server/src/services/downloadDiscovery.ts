@@ -107,89 +107,114 @@ export async function runDownloadedMatchDiscovery(
   await Promise.all(paths.hostRoots().map(realpathAsync));
   const targetDir = stripTrailing(await realpathAsync(outputDir));
   const targetFile = stripTrailing(await realpathAsync(job.payload.path));
-  const normalize = async (value: string): Promise<string> => {
+  const targetFolderName = path.posix.basename(targetDir);
+  const matchesFolder = async (value: string): Promise<boolean> => {
+    const mapped = path.resolve(paths.toHost(value));
+    const cached = realpathCache.get(mapped);
+    if (cached !== undefined) return stripTrailing(cached) === targetDir;
+    const pure = stripTrailing(mapped);
+    // Alternate mount paths can preserve the folder name. ComicInfo grouping
+    // into a differently named folder is checked against its files below.
+    return (
+      pure === targetDir ||
+      (path.posix.basename(pure) === targetFolderName &&
+        stripTrailing(await realpathAsync(mapped)) === targetDir)
+    );
+  };
+  const normalizeFile = async (value: string): Promise<string> => {
     const mapped = paths.toHost(value);
     const pure = stripTrailing(path.resolve(mapped));
     if (pure === targetDir || pure === targetFile) return pure;
     return stripTrailing(await realpathAsync(mapped));
   };
+  const hasDownloadedFile = async (seriesId: number) => {
+    const chapters = await client.getChaptersBySeries(seriesId);
+    check();
+    for (const chapter of chapters) {
+      for (const file of chapter.files ?? []) {
+        if (!file.filePath) continue;
+        const normPath = await normalizeFile(file.filePath);
+        if (
+          isArchive
+            ? normPath === targetFile
+            : pathContains(targetDir, normPath)
+        )
+          return true;
+      }
+    }
+    return false;
+  };
+  const seriesName = job.payload.seriesName?.trim().toLowerCase();
+  const findTargets = async (verifyArchive = false) => {
+    check();
+    const series = await client.getSeries(library.id);
+    check();
+    const targets = [];
+    let archiveVerified = !verifyArchive || !isArchive;
+    for (const item of series) {
+      const folderMatch =
+        !!item.folderPath && (await matchesFolder(item.folderPath));
+      // ComicInfo.Series can group this download into a series in another folder.
+      // An existing folder match also needs file evidence to end the wait early.
+      const checkFiles = folderMatch
+        ? !archiveVerified
+        : item.name.trim().toLowerCase() === seriesName;
+      const fileMatch = checkFiles && (await hasDownloadedFile(item.id));
+      if (fileMatch) archiveVerified = true;
+      if (folderMatch || fileMatch)
+        targets.push({ ...item, libraryName: library.name });
+    }
+    return archiveVerified ? targets : [];
+  };
+
   await client.scanFolder(library.id, paths.toKavita(outputDir));
   check();
   log("info", `Requested Kavita import of ${outputDir}`);
-  // Kavita can defer a scan while another is running. Keep the job visible and
-  // cancellable until the new record appears; do not mistake an idle read for no match.
   const deadline = Date.now() + 20 * 60_000;
+  let verifiedTargets: Awaited<ReturnType<typeof findTargets>> | undefined;
   const scanned = await waitForScan(client, {
     deadline,
     pollMs: 2_000,
     checkCancelled: check,
     signal,
+    verify: async () => {
+      const targets = await findTargets(true);
+      if (!targets.length) return false;
+      verifiedTargets = targets;
+      return true;
+    },
   });
   check();
   if (scanned !== "completed")
     throw new Error(
       `Kavita import ${scanned === "timed-out" ? "timed out" : "status could not be verified"}. Retry this discovery job after checking Kavita.`
     );
-  for (;;) {
-    check();
-    const series = await client.getSeries(library.id);
-    check();
-    const targets = [];
-    for (const item of series) {
-      let found =
-        !!item.folderPath && (await normalize(item.folderPath)) === targetDir;
-      // ComicInfo.Series can group this download into a series in another folder.
-      // Verify its files rather than trusting an equal title or guessing by folder name.
-      if (
-        !found &&
-        job.payload.seriesName &&
-        item.name.trim().toLowerCase() ===
-          job.payload.seriesName.trim().toLowerCase()
-      ) {
-        const chapters = await client.getChaptersBySeries(item.id);
-        check();
-        for (const chapter of chapters) {
-          for (const file of chapter.files ?? []) {
-            if (!file.filePath) continue;
-            const normPath = await normalize(file.filePath);
-            if (
-              isArchive
-                ? normPath === targetFile
-                : pathContains(targetDir, normPath)
-            ) {
-              found = true;
-              break;
-            }
-          }
-          if (found) break;
-        }
-      }
-      if (found) targets.push({ ...item, libraryName: library.name });
-    }
-    if (targets.length) {
-      rememberTargets(job, targets);
-      // Kavita's import has settled. The job already holds every series lock.
-      for (const target of targets) {
-        check();
-        await repairMissingCoverWithinLock(client, target, {
-          log,
-          signal,
-          jobId: job.id,
-        });
-      }
-      return scanMatchSuggestions({
-        targets,
-        checkCancelled: check,
-        log,
-        signal,
-        progress: (current, total) =>
-          jobQueue.setProgress(job.id, current, total),
-      });
-    }
+
+  // Kavita can defer the import. Keep checking for the targets until they appear.
+  let targets = verifiedTargets ?? (await findTargets());
+  while (!targets.length) {
     if (Date.now() >= deadline)
       throw new Error(
         "Kavita has not indexed this downloaded gallery yet. Check its library and retry this discovery job."
       );
-    await sleep(Math.min(5_000, deadline - Date.now()));
+    await sleep(Math.min(5_000, deadline - Date.now()), signal);
+    targets = await findTargets();
   }
+  rememberTargets(job, targets);
+  // Kavita's import has settled. The job already holds every series lock.
+  for (const target of targets) {
+    check();
+    await repairMissingCoverWithinLock(client, target, {
+      log,
+      signal,
+      jobId: job.id,
+    });
+  }
+  return scanMatchSuggestions({
+    targets,
+    checkCancelled: check,
+    log,
+    signal,
+    progress: (current, total) => jobQueue.setProgress(job.id, current, total),
+  });
 }

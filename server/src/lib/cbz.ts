@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import { crc32 } from "./crc.js";
+import { BufferedWriter } from "./bufferedWriter.js";
 import { parseComicInfo, renderComicInfoXml } from "../downloader/comicinfo.js";
 import { fitFilename } from "../downloader/util.js";
 
@@ -481,60 +482,6 @@ async function payloadStartFromReader(
   return e.localOffset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28);
 }
 
-/** Sequential positional writer that coalesces small writes into large ones. */
-class BufferedWriter {
-  private readonly buf: Buffer;
-  private used = 0;
-  private flushed = 0;
-  /** Logical end offset of everything written so far (flushed or buffered). */
-  offset = 0;
-
-  constructor(
-    private readonly fh: fs.promises.FileHandle,
-    private readonly label: string,
-    sizeHint: number,
-    private readonly hash?: ReturnType<typeof createHash>
-  ) {
-    this.buf = Buffer.allocUnsafe(
-      Math.min(CHUNK, Math.max(MIN_WINDOW, sizeHint))
-    );
-  }
-
-  private async writeAll(data: Buffer, position: number): Promise<void> {
-    for (let off = 0; off < data.length;) {
-      const { bytesWritten } = await this.fh.write(
-        data,
-        off,
-        data.length - off,
-        position + off
-      );
-      if (bytesWritten <= 0)
-        throw new Error(`Could not write ZIP archive ${this.label}`);
-      off += bytesWritten;
-    }
-  }
-
-  async write(data: Buffer): Promise<void> {
-    this.hash?.update(data);
-    if (this.used + data.length > this.buf.length) await this.flush();
-    if (data.length >= this.buf.length) {
-      await this.writeAll(data, this.flushed);
-      this.flushed += data.length;
-    } else {
-      data.copy(this.buf, this.used);
-      this.used += data.length;
-    }
-    this.offset += data.length;
-  }
-
-  async flush(): Promise<void> {
-    if (!this.used) return;
-    await this.writeAll(this.buf.subarray(0, this.used), this.flushed);
-    this.flushed += this.used;
-    this.used = 0;
-  }
-}
-
 /**
  * Rewrite `srcPath`, replacing (or appending) the entry `entryName` with `data`.
  * All other entries are copied byte-for-byte in their original order. The new
@@ -619,7 +566,7 @@ async function rewriteZipEntryUnlocked(
     const writer = new BufferedWriter(
       out,
       srcPath,
-      stat.size + (data?.length ?? 0),
+      Math.min(CHUNK, Math.max(MIN_WINDOW, stat.size + (data?.length ?? 0))),
       outHash
     );
     let centralSize = 0;

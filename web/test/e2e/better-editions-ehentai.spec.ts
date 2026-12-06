@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { acceptEnqueuesAfterReview } from "./enqueue";
 import { downloaderSettings, recommendationSet } from "./fixtures";
 
 const NOTE =
@@ -133,12 +134,7 @@ test("with an E-Hentai account saved, the tab notes the shared request limit, an
 
   // Its download sends the find's own ExHentai link, whichever site the
   // account selects by then.
-  const sent: { source: string; galleryId: string; url?: string }[] = [];
-  await page.route("**/api/downloads", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    sent.push(route.request().postDataJSON());
-    await route.fulfill({ status: 201, json: { id: 4200, status: "queued" } });
-  });
+  const sent = await acceptEnqueuesAfterReview(page, 4200);
   await card
     .getByRole("button", { name: `Download ${fixture.ehentaiFind.title}` })
     .click();
@@ -149,9 +145,10 @@ test("with an E-Hentai account saved, the tab notes the shared request limit, an
   await review
     .getByRole("button", { name: "Download better edition", exact: true })
     .click();
-  await expect.poll(() => sent.length).toBe(1);
+  // The first enqueue is refused for review; the approved one follows.
+  await expect.poll(() => sent.length).toBe(2);
   expect(fixture.ehentaiFind.url).toMatch(/^https:\/\/exhentai\.org\/g\//);
-  expect(sent[0]).toMatchObject({
+  expect(sent[1]).toMatchObject({
     source: "ehentai",
     galleryId: fixture.ehentaiFind.galleryId,
     url: fixture.ehentaiFind.url,
