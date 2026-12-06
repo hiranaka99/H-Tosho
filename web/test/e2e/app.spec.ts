@@ -913,6 +913,63 @@ test("Hitomi search preserves exclusions, scoped autocomplete and website sort c
   });
 });
 
+test("a quickly typed single-source draft survives scope switches, submits and reloads", async ({
+  page,
+}) => {
+  const searches: { source: string; query: string }[] = [];
+  await page.route("**/api/doujin/suggestions", (route) =>
+    route.fulfill({ json: [] })
+  );
+  await page.route("**/api/doujin/search", (route) => {
+    searches.push(route.request().postDataJSON());
+    return route.fulfill({ json: { items: [], total: 0 } });
+  });
+  await navigate(page, "Discover");
+  const hitomi = page.getByRole("radio", { name: "Hitomi.la", exact: true });
+  const allSources = page.getByRole("radio", {
+    name: "All sources",
+    exact: true,
+  });
+  await hitomi.click();
+  const search = page.getByRole("combobox", {
+    name: "Search galleries",
+    exact: true,
+  });
+  // No pause between typing and the next action: an unsent draft is never dropped.
+  await search.pressSequentially("artist:quick_typist");
+  await allSources.click();
+  await expect(search).toHaveValue("artist:quick_typist");
+  await hitomi.click();
+  await expect(search).toHaveValue("artist:quick_typist");
+  await search.press("End");
+  await search.pressSequentially(" language:english");
+  await search.press("Enter");
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      source: "hitomi",
+      query: "artist:quick_typist language:english",
+    });
+  await search.pressSequentially(" -tag:draft");
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () =>
+          JSON.parse(sessionStorage.getItem("h-tosho:downloader-state") ?? "{}")
+            .query
+      )
+    )
+    .toBe("artist:quick_typist language:english -tag:draft");
+  await page.reload();
+  await expect(search).toHaveValue(
+    "artist:quick_typist language:english -tag:draft"
+  );
+  await search.press("Enter");
+  await expect
+    .poll(() => searches.at(-1)?.query)
+    .toBe("artist:quick_typist language:english -tag:draft");
+});
+
 test("Hitomi pages browse the full result count and preserve selections across pages", async ({
   page,
 }, testInfo) => {
