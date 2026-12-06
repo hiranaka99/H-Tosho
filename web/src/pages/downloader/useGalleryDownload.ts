@@ -1,13 +1,35 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { api, type DoujinSearchResult, duplicateCheckOf } from "../../lib/api";
+import {
+  api,
+  type DoujinSearchResult,
+  type DuplicateCheck,
+  duplicateCheckOf,
+} from "../../lib/api";
 import { QUERY_STALE_TIME } from "../../lib/queryKeys";
 import { useDownloadActions } from "../../lib/DownloadsContext";
 import { useDuplicateReview } from "../../components/DuplicateReview";
 import { downloadErrorHelp } from "../../lib/downloadErrors";
 import { toast } from "../../lib/toast";
 import { DOWNLOADER_SETTINGS_URL, type DownloadSetup } from "./state";
+
+function showEnqueueError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message === "already-downloaded")
+    toast({
+      tone: "info",
+      title: "Already downloaded",
+      description:
+        "Open Downloads and choose Download again to get another copy.",
+    });
+  else if (message !== "already-queued")
+    toast({
+      tone: "danger",
+      title: "Could not start download",
+      description: downloadErrorHelp(message).message,
+    });
+}
 
 /** The same setup, duplicate review and queue workflow on Home and Downloader. */
 export function useGalleryDownload() {
@@ -66,48 +88,34 @@ export function useGalleryDownload() {
   );
   const inFlight = React.useRef(new Set<string>());
   const doStartDownload = React.useCallback(
-    async (item: DoujinSearchResult) => {
+    async (
+      item: DoujinSearchResult,
+      approved?: ReadonlySet<string>,
+      reviewDuplicate = reviewCheck
+    ) => {
       const key = `${item.source}:${item.galleryId}`;
       if (inFlight.current.has(key) || !ensureDownloadReady()) return;
       inFlight.current.add(key);
       setPendingKeys((current) => new Set(current).add(key));
       try {
-        const approved = await checkDuplicates([item]);
-        if (approved === null) return;
         const input = {
           source: item.source,
           galleryId: item.galleryId,
           url: item.url,
           title: item.title,
-          allowDuplicate: approved.has(key),
+          allowDuplicate: approved?.has(key),
         };
         try {
           await startDownload(input);
         } catch (error) {
           const duplicates = duplicateCheckOf(error);
           if (!duplicates) throw error;
-          const approval = await reviewCheck(duplicates);
-          if (approval !== null)
-            await startDownload({
-              ...input,
-              allowDuplicate: approval.has(key),
-            });
+          const approval = await reviewDuplicate(duplicates);
+          if (approval?.has(key))
+            await startDownload({ ...input, allowDuplicate: true });
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (message === "already-downloaded")
-          toast({
-            tone: "info",
-            title: "Already downloaded",
-            description:
-              "Open Downloads and choose Download again to get another copy.",
-          });
-        else if (message !== "already-queued")
-          toast({
-            tone: "danger",
-            title: "Could not start download",
-            description: downloadErrorHelp(message).message,
-          });
+        showEnqueueError(error);
       } finally {
         inFlight.current.delete(key);
         setPendingKeys(
@@ -115,16 +123,52 @@ export function useGalleryDownload() {
         );
       }
     },
-    [startDownload, ensureDownloadReady, checkDuplicates, reviewCheck]
+    [startDownload, ensureDownloadReady, reviewCheck]
+  );
+  const downloadingEach = React.useRef(false);
+  const downloadEach = React.useCallback(
+    async (items: DoujinSearchResult[]) => {
+      if (!items.length || downloadingEach.current || !ensureDownloadReady())
+        return false;
+      downloadingEach.current = true;
+      try {
+        const approved = await checkDuplicates(items);
+        if (approved === null) return false;
+
+        // A new match can appear after preflight. Review those refusals in order.
+        let lastReview: Promise<Set<string> | null> = Promise.resolve(approved);
+        const reviewLateDuplicate = (check: DuplicateCheck) => {
+          lastReview = lastReview.then((previous) =>
+            previous === null ? null : reviewCheck(check)
+          );
+          return lastReview;
+        };
+        let next = 0;
+        await Promise.all(
+          Array.from({ length: Math.min(4, items.length) }, async () => {
+            while (next < items.length) {
+              const item = items[next++];
+              await doStartDownload(item, approved, reviewLateDuplicate);
+            }
+          })
+        );
+        return true;
+      } catch (error) {
+        showEnqueueError(error);
+        return false;
+      } finally {
+        downloadingEach.current = false;
+      }
+    },
+    [checkDuplicates, doStartDownload, ensureDownloadReady, reviewCheck]
   );
   return {
     setup,
     ensureDownloadReady,
-    startDownload,
     checkDuplicates,
-    reviewCheck,
     duplicateDialog,
     pendingKeys,
     doStartDownload,
+    downloadEach,
   };
 }
