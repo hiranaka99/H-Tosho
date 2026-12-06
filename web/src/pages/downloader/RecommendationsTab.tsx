@@ -61,7 +61,7 @@ export function RecommendationsTab({
     doRefreshRecs,
     visibleRecs,
     dismissedGalleries,
-    feedbackPending,
+    pendingKeys,
     setFeedbackItem,
     feedbackQuery,
     updateFeedback,
@@ -71,6 +71,11 @@ export function RecommendationsTab({
     recLibraryPending,
     toggleRecLibrary,
   } = recommendations;
+  // A refresh replaces every pick, so it holds every card's actions; feedback
+  // on one card holds only that card. Saved feedback can still change the
+  // picks, so a refresh waits for it.
+  const busy = recsRefreshing || recLibraryPending !== null || recsLoading;
+  const feedbackSaving = pendingKeys.size > 0;
   return (
     <div className="flex flex-col gap-4">
       <Card className="flex min-w-0 flex-col gap-3 p-3 sm:p-4">
@@ -98,7 +103,7 @@ export function RecommendationsTab({
                       !recSettings ||
                       recLibraryPending !== null ||
                       recsRefreshing ||
-                      feedbackPending !== null ||
+                      feedbackSaving ||
                       recsLoading
                     }
                     onClick={() => void toggleRecLibrary(lib)}
@@ -157,12 +162,7 @@ export function RecommendationsTab({
               <React.Suspense fallback={null}>
                 <RecommendationFeedbackManager
                   feedback={feedbackQuery.data}
-                  pending={
-                    feedbackPending !== null ||
-                    recsRefreshing ||
-                    recLibraryPending !== null ||
-                    recsLoading
-                  }
+                  pending={feedbackSaving || busy}
                   onAction={(request) => void updateFeedback(request)}
                 />
               </React.Suspense>
@@ -172,12 +172,7 @@ export function RecommendationsTab({
               variant="outline"
               className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full sm:w-auto"
               onClick={() => void doRefreshRecs()}
-              disabled={
-                recsRefreshing ||
-                recLibraryPending !== null ||
-                feedbackPending !== null ||
-                recsLoading
-              }
+              disabled={busy || feedbackSaving}
               title="Get a fresh selection of recommendations"
             >
               <RotateCcw
@@ -282,10 +277,13 @@ export function RecommendationsTab({
                   variant="ghost"
                   className="max-lg:min-h-11 pointer-coarse:min-h-11 shrink-0"
                   onClick={() => void undoDismissGallery(item)}
-                  disabled={feedbackPending !== null || recsRefreshing}
+                  disabled={
+                    recsRefreshing ||
+                    pendingKeys.has(`${item.source}:${item.galleryId}`)
+                  }
                   aria-label={`Undo dismissal of ${item.title}`}
                 >
-                  {feedbackPending === `${item.source}:${item.galleryId}` ? (
+                  {pendingKeys.has(`${item.source}:${item.galleryId}`) ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <RotateCcw className="h-3.5 w-3.5" />
@@ -346,10 +344,8 @@ export function RecommendationsTab({
                   reasons={item.reasons}
                   feedback={{
                     pending:
-                      feedbackPending !== null ||
-                      recsRefreshing ||
-                      recLibraryPending !== null ||
-                      recsLoading,
+                      busy ||
+                      pendingKeys.has(`${item.source}:${item.galleryId}`),
                     onOpen: setFeedbackItem,
                   }}
                 />
