@@ -38,7 +38,10 @@ import {
   type TranslationLink,
 } from "../../lib/searchTranslation";
 
-import type { WatchedSearch } from "../../../../server/src/contracts/following";
+import type {
+  WatchedSearch,
+  WatchedSearchFolder,
+} from "../../../../server/src/contracts/following";
 import { FOLLOWING_INTERVAL_MINUTES } from "../../../../server/src/contracts/following";
 import {
   watchRequestLimitWarning,
@@ -57,6 +60,7 @@ import { WatchableSourceOptions } from "./WatchableSourceOptions";
 import { WATCHABLE_DOUJIN_SOURCES } from "../../../../server/src/contracts/doujinProviders/index";
 import { isDoujinSource } from "../../../../server/src/contracts/doujin";
 import { QUERY_STALE_TIME, queryKeys } from "../../lib/queryKeys";
+import { useStableCallback } from "../../lib/useStableCallback";
 
 export {
   FollowingCheckStatus,
@@ -213,6 +217,342 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
   );
 }
 
+interface WatchRowActions {
+  openSearch: (source: DoujinSource, query: string) => void;
+  openEditor: (id: number, focus?: "name" | "folder") => void;
+  closeEditor: () => void;
+  editorSaved: (session: number) => void;
+  togglePause: (watch: WatchedSearch) => void;
+  requestRemove: (watch: WatchedSearch) => void;
+  toggleExpanded: (id: number) => void;
+  /** Starts dragging `watch` when no other change is in flight; false refuses the drag. */
+  startDrag: (watch: WatchedSearch) => boolean;
+  endDrag: () => void;
+  registerEditButton: (
+    id: number,
+    button: HTMLButtonElement | null
+  ) => (() => void) | undefined;
+  refreshWatches: () => Promise<unknown>;
+}
+
+const NO_FOLDERS: WatchedSearchFolder[] = [];
+
+/**
+ * One saved watch in Manage watches. Memoized with row-scoped props, so a
+ * drag or a change to another watch leaves it alone.
+ */
+const WatchRow = React.memo(function WatchRow({
+  watch: w,
+  editing,
+  editorFocus,
+  editSession,
+  moving,
+  updating,
+  anyMoving,
+  anyUpdating,
+  anyEditing,
+  foldersReady,
+  watchesError,
+  expanded,
+  error,
+  folders,
+  globalInterval,
+  actions,
+}: {
+  watch: WatchedSearch;
+  editing: boolean;
+  editorFocus: "name" | "folder";
+  editSession: number;
+  moving: boolean;
+  updating: boolean;
+  anyMoving: boolean;
+  anyUpdating: boolean;
+  anyEditing: boolean;
+  foldersReady: boolean;
+  watchesError: boolean;
+  expanded: boolean;
+  error: string | null;
+  folders: WatchedSearchFolder[];
+  globalInterval: number;
+  actions: WatchRowActions;
+}) {
+  const [dragging, setDragging] = React.useState(false);
+  const canMove =
+    !anyUpdating && !anyMoving && !anyEditing && foldersReady && !watchesError;
+  return (
+    <div
+      data-watched-search-id={w.id}
+      aria-busy={moving}
+      className={cn(
+        "border-b border-border py-3 text-xs last:border-b-0",
+        dragging && "opacity-60"
+      )}
+    >
+      <div className="flex items-start gap-2">
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          className="h-11 w-11 shrink-0 cursor-grab active:cursor-grabbing pointer-coarse:hidden"
+          aria-label={`Move watch ${w.displayName ?? w.query}`}
+          title="Drag to a folder, or click to choose a folder"
+          disabled={!canMove}
+          draggable={canMove}
+          onClick={() => actions.openEditor(w.id, "folder")}
+          onDragStart={(event) => {
+            if (!actions.startDrag(w)) {
+              event.preventDefault();
+              return;
+            }
+            event.dataTransfer.setData(WATCH_DRAG_TYPE, String(w.id));
+            event.dataTransfer.effectAllowed = "move";
+            setDragging(true);
+          }}
+          onDragEnd={() => {
+            setDragging(false);
+            actions.endDrag();
+          }}
+        >
+          <GripVertical
+            aria-hidden="true"
+            className="pointer-events-none h-4 w-4"
+          />
+        </Button>
+        <button
+          type="button"
+          onClick={() => actions.openSearch(w.source, w.query)}
+          title={`Open in search tab: ${w.query}`}
+          aria-label={`Search “${w.displayName ?? w.query}” on ${SOURCE_LABELS[w.source] ?? w.source}${w.displayName ? ` · Query: ${w.query}` : ""}`}
+          className="flex min-h-11 min-w-0 flex-1 items-center text-left text-sm font-medium text-primary underline-offset-2 hover:underline"
+        >
+          <span className="break-words line-clamp-2">
+            {w.displayName ?? w.query}
+          </span>
+        </button>
+        <div
+          data-watch-actions
+          role="group"
+          aria-label={`Actions for ${w.displayName ?? w.query}`}
+          className="flex shrink-0 items-center sm:gap-1"
+        >
+          <Button
+            ref={(button) => actions.registerEditButton(w.id, button)}
+            size="icon"
+            variant="ghost"
+            className="h-11 w-11"
+            title="Edit watch"
+            aria-label={`Edit watch ${w.displayName ?? w.query}`}
+            aria-expanded={editing}
+            aria-controls={`watch-edit-${w.id}`}
+            disabled={anyMoving}
+            onClick={() =>
+              editing ? actions.closeEditor() : actions.openEditor(w.id)
+            }
+          >
+            <Pencil aria-hidden="true" className="h-4 w-4" />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-11 w-11"
+            title={w.pausedAt ? "Resume watch" : "Pause watch"}
+            aria-label={`${w.pausedAt ? "Resume" : "Pause"} watch ${w.displayName ?? w.query}`}
+            aria-pressed={w.pausedAt !== null}
+            disabled={anyUpdating || anyMoving || watchesError}
+            onClick={() => actions.togglePause(w)}
+          >
+            {updating ? (
+              <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+            ) : w.pausedAt ? (
+              <Play aria-hidden="true" className="h-4 w-4" />
+            ) : (
+              <Pause aria-hidden="true" className="h-4 w-4" />
+            )}
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-11 w-11"
+            title="Remove watch"
+            aria-label={`Remove watch ${w.displayName ?? w.query}`}
+            disabled={anyMoving}
+            onClick={() => actions.requestRemove(w)}
+          >
+            <Trash2 aria-hidden="true" className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+      <div className="ml-[3.25rem] flex min-w-0 flex-col gap-1 pointer-coarse:ml-0">
+        {w.displayName && <p className="break-words text-muted">{w.query}</p>}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <Badge tone="muted">{SOURCE_LABELS[w.source] ?? w.source}</Badge>
+          {w.pausedAt && <Badge tone="warning">Paused</Badge>}
+          {moving && (
+            <span
+              role="status"
+              className="inline-flex items-center gap-1 text-muted"
+            >
+              <Loader2
+                aria-hidden="true"
+                className="h-3.5 w-3.5 animate-spin"
+              />
+              Moving…
+            </span>
+          )}
+          {w.lastResults.length > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ml-auto h-11"
+              aria-expanded={expanded}
+              aria-controls={`watched-results-${w.id}`}
+              aria-label={`${expanded ? "Hide" : "Show"} ${w.lastResults.length} latest finds for ${w.query}`}
+              onClick={() => actions.toggleExpanded(w.id)}
+            >
+              {w.lastResults.length}{" "}
+              {w.lastResults.length === 1 ? "find" : "finds"}
+              <ChevronDown
+                className={cn(
+                  "h-3.5 w-3.5 transition-transform duration-150",
+                  expanded && "rotate-180"
+                )}
+              />
+            </Button>
+          )}
+        </div>
+        <p className="text-muted">
+          {w.lastCheckedAt ? (
+            <>
+              Checked{" "}
+              <time
+                dateTime={w.lastCheckedAt}
+                title={DATE_TIME_FMT.format(new Date(w.lastCheckedAt))}
+              >
+                {timeAgo(w.lastCheckedAt)}
+              </time>
+            </>
+          ) : (
+            "Not checked yet"
+          )}
+          {" · "}
+          {w.effectiveIntervalMinutes === 0
+            ? w.pausedAt
+              ? "Not checked while paused"
+              : "Automatic checks off"
+            : `Every ${cadenceLabel(w.effectiveIntervalMinutes)}${w.intervalMinutes === null ? " (default)" : ""}`}
+          {w.nextCheckAt &&
+            !w.pausedAt &&
+            !w.needsAccount &&
+            w.effectiveIntervalMinutes > 0 && (
+              <>
+                {" · next "}
+                <time
+                  dateTime={w.nextCheckAt}
+                  title={DATE_TIME_FMT.format(new Date(w.nextCheckAt))}
+                >
+                  {TIME_SHORT_FMT.format(new Date(w.nextCheckAt))}
+                </time>
+              </>
+            )}
+        </p>
+        {w.needsAccount && (
+          <p className="break-words text-warning">
+            {watchWaitingForAccountNote(w.source)}
+          </p>
+        )}
+        {w.lastError ? (
+          <p className="break-words text-warning">
+            {w.lastFailedAt
+              ? `Last attempt failed ${timeAgo(w.lastFailedAt)}: `
+              : ""}
+            {w.lastError}
+          </p>
+        ) : w.lastNewCount !== null && w.lastNewCount !== undefined ? (
+          <p className="text-muted">
+            {w.lastNewCount
+              ? `${w.lastNewCount} new ${w.lastNewCount === 1 ? "find" : "finds"}`
+              : "No new finds"}
+          </p>
+        ) : null}
+      </div>
+      {error !== null && (
+        <p role="alert" className="mt-2 break-words text-sm text-danger">
+          {error}
+        </p>
+      )}
+      {editing && (
+        <div id={`watch-edit-${w.id}`}>
+          <WatchEditor
+            watch={w}
+            initialFocus={editorFocus}
+            folders={folders}
+            foldersReady={foldersReady}
+            globalInterval={globalInterval}
+            onClose={actions.closeEditor}
+            onSaved={() => actions.editorSaved(editSession)}
+            onRefresh={actions.refreshWatches}
+          />
+        </div>
+      )}
+      {w.lastResults.length > 0 && (
+        <WatchedReveal id={`watched-results-${w.id}`} open={expanded} lazy>
+          {() => (
+            <div className="mt-2 flex flex-col gap-1.5 border-t border-border pt-2">
+              {w.lastFindsAt && (
+                <p className="text-muted">Found {timeAgo(w.lastFindsAt)}</p>
+              )}
+              {w.lastResults.map((r) => {
+                const content = (
+                  <>
+                    <Cover
+                      url={r.coverUrl}
+                      title={r.title}
+                      className="h-10 w-8 shrink-0 rounded"
+                    />
+                    <span className="min-w-0 flex-1 break-words text-left line-clamp-2">
+                      {r.title}
+                    </span>
+                    <PageCountPill pageCount={r.pageCount} />
+                    {r.url && (
+                      <ExternalLink
+                        aria-hidden="true"
+                        className="h-3.5 w-3.5 shrink-0 text-muted"
+                      />
+                    )}
+                  </>
+                );
+                const className =
+                  "flex min-h-11 items-center gap-2 rounded px-1 text-foreground hover:bg-surface-2 hover:underline";
+                return r.url ? (
+                  <a
+                    key={r.galleryId}
+                    href={r.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={className}
+                  >
+                    {content}
+                  </a>
+                ) : (
+                  <button
+                    key={r.galleryId}
+                    type="button"
+                    className={className}
+                    onClick={() => actions.openSearch(w.source, r.galleryId)}
+                    aria-label={`Search for ${r.title} on ${SOURCE_LABELS[w.source]}`}
+                  >
+                    {content}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </WatchedReveal>
+      )}
+    </div>
+  );
+});
+
 export function WatchedTab({
   onOpenSearch,
 }: {
@@ -232,12 +572,12 @@ export function WatchedTab({
     staleTime: 30_000,
     refetchInterval: 30_000,
   });
-  const folders = foldersQuery.data ?? [];
+  const folders = foldersQuery.data ?? NO_FOLDERS;
   const [editingWatch, setEditingWatch] = React.useState<number | null>(null);
   const [editorFocus, setEditorFocus] = React.useState<"name" | "folder">(
     "name"
   );
-  const editSession = React.useRef(0);
+  const [editSession, setEditSession] = React.useState(0);
   const editButtons = React.useRef(new Map<number, HTMLButtonElement>());
   const restoreEditFocus = React.useRef<number | null>(null);
   const [updatingWatch, setUpdatingWatch] = React.useState<number | null>(null);
@@ -251,13 +591,13 @@ export function WatchedTab({
     message: string;
   } | null>(null);
   const openEditor = (id: number, focus: "name" | "folder" = "name") => {
-    editSession.current++;
+    setEditSession((session) => session + 1);
     setEditorFocus(focus);
     setEditingWatch(id);
   };
   const closeEditor = () => {
     restoreEditFocus.current = editingWatch;
-    editSession.current++;
+    setEditSession((session) => session + 1);
     setEditingWatch(null);
   };
   React.useLayoutEffect(() => {
@@ -280,14 +620,14 @@ export function WatchedTab({
   const [removing, setRemoving] = React.useState(false);
   const intervalId = React.useId();
   const [expanded, setExpanded] = React.useState<Set<number>>(new Set());
-  const toggleExpanded = (id: number) => {
+  const toggleExpanded = React.useCallback((id: number) => {
     setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  };
+  }, []);
   const onWatchAdded = React.useCallback(() => {
     void qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() });
   }, [qc]);
@@ -440,314 +780,105 @@ export function WatchedTab({
     }
   }
 
-  function renderWatch(w: WatchedSearch) {
-    const session = editSession.current;
-    return (
-      <div
+  const openSearch = useStableCallback(onOpenSearch);
+  const editorSaved = useStableCallback((session: number) => {
+    if (session === editSession) closeEditor();
+  });
+  const stableTogglePause = useStableCallback(
+    (watch: WatchedSearch) => void togglePause(watch)
+  );
+  const startDrag = useStableCallback((watch: WatchedSearch) => {
+    if (
+      moveInFlight.current ||
+      updatingWatch !== null ||
+      editingWatch !== null ||
+      !foldersQuery.isSuccess ||
+      watchesQuery.isError
+    )
+      return false;
+    setDraggedWatch(watch);
+    return true;
+  });
+  const refreshWatches = useStableCallback(() => watchesQuery.refetch());
+  const stableOpenEditor = useStableCallback(openEditor);
+  const stableCloseEditor = useStableCallback(closeEditor);
+  const rowActions = React.useMemo<WatchRowActions>(
+    () => ({
+      openSearch,
+      openEditor: stableOpenEditor,
+      closeEditor: stableCloseEditor,
+      editorSaved,
+      togglePause: stableTogglePause,
+      requestRemove: setRemoveTarget,
+      toggleExpanded,
+      startDrag,
+      endDrag: () => setDraggedWatch(null),
+      registerEditButton: (id, button) => {
+        if (!button) return undefined;
+        editButtons.current.set(id, button);
+        return () => {
+          if (editButtons.current.get(id) === button)
+            editButtons.current.delete(id);
+        };
+      },
+      refreshWatches,
+    }),
+    [
+      openSearch,
+      stableOpenEditor,
+      stableCloseEditor,
+      editorSaved,
+      stableTogglePause,
+      toggleExpanded,
+      startDrag,
+      refreshWatches,
+    ]
+  );
+  const foldersReady = foldersQuery.isSuccess;
+  const watchesError = watchesQuery.isError;
+  // Stable across a drag and across changes to other watches, so memoized
+  // folders and rows only re-render for what changed.
+  const renderWatch = React.useCallback(
+    (w: WatchedSearch) => (
+      <WatchRow
         key={w.id}
-        data-watched-search-id={w.id}
-        aria-busy={movingWatch === w.id}
-        className={cn(
-          "border-b border-border py-3 text-xs last:border-b-0",
-          draggedWatch?.id === w.id && "opacity-60"
-        )}
-      >
-        <div className="flex items-start gap-2">
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            className="h-11 w-11 shrink-0 cursor-grab active:cursor-grabbing pointer-coarse:hidden"
-            aria-label={`Move watch ${w.displayName ?? w.query}`}
-            title="Drag to a folder, or click to choose a folder"
-            disabled={
-              updatingWatch !== null ||
-              movingWatch !== null ||
-              editingWatch !== null ||
-              !foldersQuery.isSuccess ||
-              watchesQuery.isError
-            }
-            draggable={
-              updatingWatch === null &&
-              movingWatch === null &&
-              editingWatch === null &&
-              foldersQuery.isSuccess &&
-              !watchesQuery.isError
-            }
-            onClick={() => openEditor(w.id, "folder")}
-            onDragStart={(event) => {
-              if (
-                moveInFlight.current ||
-                updatingWatch !== null ||
-                editingWatch !== null ||
-                !foldersQuery.isSuccess ||
-                watchesQuery.isError
-              ) {
-                event.preventDefault();
-                return;
-              }
-              event.dataTransfer.setData(WATCH_DRAG_TYPE, String(w.id));
-              event.dataTransfer.effectAllowed = "move";
-              setDraggedWatch(w);
-            }}
-            onDragEnd={() => setDraggedWatch(null)}
-          >
-            <GripVertical
-              aria-hidden="true"
-              className="pointer-events-none h-4 w-4"
-            />
-          </Button>
-          <button
-            type="button"
-            onClick={() => onOpenSearch(w.source, w.query)}
-            title={`Open in search tab: ${w.query}`}
-            aria-label={`Search “${w.displayName ?? w.query}” on ${SOURCE_LABELS[w.source] ?? w.source}${w.displayName ? ` · Query: ${w.query}` : ""}`}
-            className="flex min-h-11 min-w-0 flex-1 items-center text-left text-sm font-medium text-primary underline-offset-2 hover:underline"
-          >
-            <span className="break-words line-clamp-2">
-              {w.displayName ?? w.query}
-            </span>
-          </button>
-          <div
-            data-watch-actions
-            role="group"
-            aria-label={`Actions for ${w.displayName ?? w.query}`}
-            className="flex shrink-0 items-center sm:gap-1"
-          >
-            <Button
-              ref={(button) => {
-                if (!button) return undefined;
-                editButtons.current.set(w.id, button);
-                return () => {
-                  if (editButtons.current.get(w.id) === button)
-                    editButtons.current.delete(w.id);
-                };
-              }}
-              size="icon"
-              variant="ghost"
-              className="h-11 w-11"
-              title="Edit watch"
-              aria-label={`Edit watch ${w.displayName ?? w.query}`}
-              aria-expanded={editingWatch === w.id}
-              aria-controls={`watch-edit-${w.id}`}
-              disabled={movingWatch !== null}
-              onClick={() =>
-                editingWatch === w.id ? closeEditor() : openEditor(w.id)
-              }
-            >
-              <Pencil aria-hidden="true" className="h-4 w-4" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-11 w-11"
-              title={w.pausedAt ? "Resume watch" : "Pause watch"}
-              aria-label={`${w.pausedAt ? "Resume" : "Pause"} watch ${w.displayName ?? w.query}`}
-              aria-pressed={w.pausedAt !== null}
-              disabled={
-                updatingWatch !== null ||
-                movingWatch !== null ||
-                watchesQuery.isError
-              }
-              onClick={() => void togglePause(w)}
-            >
-              {updatingWatch === w.id ? (
-                <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
-              ) : w.pausedAt ? (
-                <Play aria-hidden="true" className="h-4 w-4" />
-              ) : (
-                <Pause aria-hidden="true" className="h-4 w-4" />
-              )}
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-11 w-11"
-              title="Remove watch"
-              aria-label={`Remove watch ${w.displayName ?? w.query}`}
-              disabled={movingWatch !== null}
-              onClick={() => setRemoveTarget(w)}
-            >
-              <Trash2 aria-hidden="true" className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-        <div className="ml-[3.25rem] flex min-w-0 flex-col gap-1 pointer-coarse:ml-0">
-          {w.displayName && <p className="break-words text-muted">{w.query}</p>}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <Badge tone="muted">{SOURCE_LABELS[w.source] ?? w.source}</Badge>
-            {w.pausedAt && <Badge tone="warning">Paused</Badge>}
-            {movingWatch === w.id && (
-              <span
-                role="status"
-                className="inline-flex items-center gap-1 text-muted"
-              >
-                <Loader2
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 animate-spin"
-                />
-                Moving…
-              </span>
-            )}
-            {w.lastResults.length > 0 && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="ml-auto h-11"
-                aria-expanded={expanded.has(w.id)}
-                aria-controls={`watched-results-${w.id}`}
-                aria-label={`${expanded.has(w.id) ? "Hide" : "Show"} ${w.lastResults.length} latest finds for ${w.query}`}
-                onClick={() => toggleExpanded(w.id)}
-              >
-                {w.lastResults.length}{" "}
-                {w.lastResults.length === 1 ? "find" : "finds"}
-                <ChevronDown
-                  className={cn(
-                    "h-3.5 w-3.5 transition-transform duration-150",
-                    expanded.has(w.id) && "rotate-180"
-                  )}
-                />
-              </Button>
-            )}
-          </div>
-          <p className="text-muted">
-            {w.lastCheckedAt ? (
-              <>
-                Checked{" "}
-                <time
-                  dateTime={w.lastCheckedAt}
-                  title={DATE_TIME_FMT.format(new Date(w.lastCheckedAt))}
-                >
-                  {timeAgo(w.lastCheckedAt)}
-                </time>
-              </>
-            ) : (
-              "Not checked yet"
-            )}
-            {" · "}
-            {w.effectiveIntervalMinutes === 0
-              ? w.pausedAt
-                ? "Not checked while paused"
-                : "Automatic checks off"
-              : `Every ${cadenceLabel(w.effectiveIntervalMinutes)}${w.intervalMinutes === null ? " (default)" : ""}`}
-            {w.nextCheckAt &&
-              !w.pausedAt &&
-              !w.needsAccount &&
-              w.effectiveIntervalMinutes > 0 && (
-                <>
-                  {" · next "}
-                  <time
-                    dateTime={w.nextCheckAt}
-                    title={DATE_TIME_FMT.format(new Date(w.nextCheckAt))}
-                  >
-                    {TIME_SHORT_FMT.format(new Date(w.nextCheckAt))}
-                  </time>
-                </>
-              )}
-          </p>
-          {w.needsAccount && (
-            <p className="break-words text-warning">
-              {watchWaitingForAccountNote(w.source)}
-            </p>
-          )}
-          {w.lastError ? (
-            <p className="break-words text-warning">
-              {w.lastFailedAt
-                ? `Last attempt failed ${timeAgo(w.lastFailedAt)}: `
-                : ""}
-              {w.lastError}
-            </p>
-          ) : w.lastNewCount !== null && w.lastNewCount !== undefined ? (
-            <p className="text-muted">
-              {w.lastNewCount
-                ? `${w.lastNewCount} new ${w.lastNewCount === 1 ? "find" : "finds"}`
-                : "No new finds"}
-            </p>
-          ) : null}
-        </div>
-        {watchError?.id === w.id && (
-          <p role="alert" className="mt-2 break-words text-sm text-danger">
-            {watchError.message}
-          </p>
-        )}
-        {editingWatch === w.id && (
-          <div id={`watch-edit-${w.id}`}>
-            <WatchEditor
-              watch={w}
-              initialFocus={editorFocus}
-              folders={folders}
-              foldersReady={foldersQuery.isSuccess}
-              globalInterval={intervalMinutes}
-              onClose={closeEditor}
-              onSaved={() => {
-                if (editSession.current === session) closeEditor();
-              }}
-              onRefresh={() => watchesQuery.refetch()}
-            />
-          </div>
-        )}
-        {w.lastResults.length > 0 && (
-          <WatchedReveal
-            id={`watched-results-${w.id}`}
-            open={expanded.has(w.id)}
-            lazy
-          >
-            {() => (
-              <div className="mt-2 flex flex-col gap-1.5 border-t border-border pt-2">
-                {w.lastFindsAt && (
-                  <p className="text-muted">Found {timeAgo(w.lastFindsAt)}</p>
-                )}
-                {w.lastResults.map((r) => {
-                  const content = (
-                    <>
-                      <Cover
-                        url={r.coverUrl}
-                        title={r.title}
-                        className="h-10 w-8 shrink-0 rounded"
-                      />
-                      <span className="min-w-0 flex-1 break-words text-left line-clamp-2">
-                        {r.title}
-                      </span>
-                      <PageCountPill pageCount={r.pageCount} />
-                      {r.url && (
-                        <ExternalLink
-                          aria-hidden="true"
-                          className="h-3.5 w-3.5 shrink-0 text-muted"
-                        />
-                      )}
-                    </>
-                  );
-                  const className =
-                    "flex min-h-11 items-center gap-2 rounded px-1 text-foreground hover:bg-surface-2 hover:underline";
-                  return r.url ? (
-                    <a
-                      key={r.galleryId}
-                      href={r.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className={className}
-                    >
-                      {content}
-                    </a>
-                  ) : (
-                    <button
-                      key={r.galleryId}
-                      type="button"
-                      className={className}
-                      onClick={() => onOpenSearch(w.source, r.galleryId)}
-                      aria-label={`Search for ${r.title} on ${SOURCE_LABELS[w.source]}`}
-                    >
-                      {content}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </WatchedReveal>
-        )}
-      </div>
-    );
-  }
+        watch={w}
+        editing={editingWatch === w.id}
+        editorFocus={editorFocus}
+        editSession={editingWatch === w.id ? editSession : 0}
+        moving={movingWatch === w.id}
+        updating={updatingWatch === w.id}
+        anyMoving={movingWatch !== null}
+        anyUpdating={updatingWatch !== null}
+        anyEditing={editingWatch !== null}
+        foldersReady={foldersReady}
+        watchesError={watchesError}
+        expanded={expanded.has(w.id)}
+        error={watchError?.id === w.id ? watchError.message : null}
+        folders={editingWatch === w.id ? folders : NO_FOLDERS}
+        globalInterval={intervalMinutes}
+        actions={rowActions}
+      />
+    ),
+    [
+      editingWatch,
+      editorFocus,
+      editSession,
+      movingWatch,
+      updatingWatch,
+      foldersReady,
+      watchesError,
+      expanded,
+      watchError,
+      folders,
+      intervalMinutes,
+      rowActions,
+    ]
+  );
+  const onMoveWatch = useStableCallback(
+    (watch: WatchedSearch, folderId: number | null) =>
+      void moveWatch(watch, folderId)
+  );
 
   const manageBody = () => (
     <div className="flex flex-col gap-4 pt-3">
@@ -771,7 +902,7 @@ export function WatchedTab({
             onRefresh={() => foldersQuery.refetch()}
             draggedWatch={draggedWatch}
             movePending={movingWatch !== null || foldersQuery.isError}
-            onMoveWatch={(watch, folderId) => void moveWatch(watch, folderId)}
+            onMoveWatch={onMoveWatch}
           />
         )
       )}
