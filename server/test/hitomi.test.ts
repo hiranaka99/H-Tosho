@@ -504,6 +504,38 @@ for (const { query, sort, expected } of [
   });
 }
 
+// OR groups keep the ranking order of the search's own list, whether their
+// branches share galleries or not, and whatever the branch kinds (keyword
+// lists or namespaced `.nozomi` lists).
+for (const { query, expected } of [
+  { query: "blue_sky OR loli", expected: [101, 103, 105, 107] },
+  { query: "female:blue_sky OR loli", expected: [101, 105, 107, 108] },
+  {
+    query: "cat OR blue_sky OR moon",
+    expected: [101, 103, 104, 105, 107, 108],
+  },
+  {
+    query: "blue_sky OR loli orderbydirection:ascending",
+    expected: [107, 105, 103, 101],
+  },
+  { query: "artist:sample_group blue_sky OR loli", expected: [101] },
+  {
+    query: "artist:sample_group blue_sky OR female:blue_sky",
+    expected: [101, 108],
+  },
+  { query: "artist:sample_group many OR dog", expected: [] },
+  { query: "blue_sky or loli female:blue_sky or moon", expected: [101] },
+  { query: "loli or moon cat or blue_sky -moon", expected: [105, 107] },
+]) {
+  test(`OR union: ${query}`, async () => {
+    const results = await hitomiProvider.search(query, 24);
+    assert.deepEqual(
+      results.map((result) => Number(result.galleryId)),
+      expected
+    );
+  });
+}
+
 test("random ordering preserves the filtered gallery set", async () => {
   const results = await hitomiProvider.search("cat -loli orderby:random", 24);
   assert.deepEqual(
