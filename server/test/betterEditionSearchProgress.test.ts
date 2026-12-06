@@ -545,25 +545,25 @@ test("a cancelled search's Task keeps the progress it reached and its count of n
 
 test("a failed search's Task keeps the progress it reached and its count of new finds", async () => {
   copiesByArtists(2);
-  answers.hitomi = failingFor("hitomi");
+  answers.nhentai = failingFor("nhentai");
   // Not a failed query: this stand-in cannot be searched at all.
-  doujinProviders.nhentai = {
-    ...doujinProviders.nhentai,
+  doujinProviders.hitomi = {
+    ...doujinProviders.hitomi,
     searchPage: undefined,
   };
 
   const failed = await settled(await startedTaskId());
 
   assert.equal(failed.status, "failed");
-  assert.equal(failed.errorMessage, "nHentai has no paged search");
-  // Hitomi stored one find before the fault stopped it.
+  assert.equal(failed.errorMessage, "Hitomi.la has no paged search");
+  // nHentai stored one find before the fault stopped it.
   assert.deepEqual((await searchStatus()).progressDetail, {
     lanes: [
-      { source: "hitomi", state: "searching", artistsDone: 1, artistsTotal: 2 },
+      { source: "hitomi", state: "searching", artistsDone: 0, artistsTotal: 2 },
       {
         source: "nhentai",
         state: "searching",
-        artistsDone: 0,
+        artistsDone: 1,
         artistsTotal: 2,
       },
       EHENTAI_SKIPPED,

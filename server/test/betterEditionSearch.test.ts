@@ -677,7 +677,7 @@ test("no outcome of the Task sends a Discord message", async () => {
     const release = Promise.withResolvers<DoujinSearchResult[]>();
     answers.hitomi = () => release.promise;
     const cancelledId = await startedTaskId();
-    await until(() => received.hitomi.length === 5, "the second search");
+    await until(() => received.hitomi.length > 4, "the second search");
     await api.request(`/jobs/${cancelledId}/cancel`, { method: "POST" });
     release.resolve([]);
     assert.equal((await settled(cancelledId)).status, "cancelled");
@@ -1139,20 +1139,20 @@ test("cancelling stops the Task and keeps what it has found", async () => {
   archive("one.cbz", { title: "The Lantern Keeper", artist: "Artist One" });
   archive("two.cbz", { title: "The Harbour Light", artist: "Artist Two" });
   let taskId = 0;
-  answers.hitomi = async () => {
+  answers.nhentai = async () => {
     await until(() => taskId !== 0, "the Task reference");
     const cancelled = await api.request(`/jobs/${taskId}/cancel`, {
       method: "POST",
     });
     assert.equal(cancelled.status, 200);
     return [
-      gallery("hitomi", "501", "The Lantern Keeper [Decensored]", {
+      gallery("nhentai", "501", "The Lantern Keeper [Decensored]", {
         artists: ["Artist One"],
       }),
     ];
   };
   // A Doujin Provider that is waiting on the network when the Task is cancelled.
-  answers.nhentai = (_query, signal) =>
+  answers.hitomi = (_query, signal) =>
     new Promise((_resolve, reject) => {
       const abort = () =>
         reject(new DOMException("This operation was aborted", "AbortError"));
@@ -1164,8 +1164,13 @@ test("cancelling stops the Task and keeps what it has found", async () => {
   const task = await settled(taskId);
 
   assert.equal(task.status, "cancelled", task.errorMessage ?? "");
-  assert.equal(received.hitomi.length, 1, "the second artist was not searched");
-  assert.equal(received.nhentai.length, 1);
+  assert.equal(
+    received.nhentai.length,
+    1,
+    "the second artist was not searched"
+  );
+  // Hitomi asks about both artists at once; both were waiting when cancelled.
+  assert.equal(received.hitomi.length, 2);
   assert.deepEqual(
     listBetterEditionFinds().map((find) => find.galleryId),
     ["501"]
@@ -1206,16 +1211,16 @@ test("a query interrupted by cancelling is not a failed query", async () => {
 
 test("a search that fails keeps the finds it has stored", async () => {
   copiesByArtists(2);
-  answers.hitomi = failingFor("hitomi");
+  answers.nhentai = failingFor("nhentai");
   // Not a failed query: this stand-in cannot be searched at all.
-  doujinProviders.nhentai = {
-    ...doujinProviders.nhentai,
+  doujinProviders.hitomi = {
+    ...doujinProviders.hitomi,
     searchPage: undefined,
   };
 
-  await assert.rejects(run(), /^Error: nHentai has no paged search$/);
+  await assert.rejects(run(), /^Error: Hitomi.la has no paged search$/);
 
-  assert.deepEqual(found(), ["hitomi:A"]);
+  assert.deepEqual(found(), ["nhentai:A"]);
 });
 
 test("the Task takes no library ownership", async () => {
