@@ -14,6 +14,9 @@ export const QUERY_STALE_TIME = {
   SIDEBAR_POLL: 55_000,
   /** Configuration and Settle/mutation-managed queries (5 minutes). */
   CONFIG: 5 * 60_000,
+  /** Doujin Provider reads (search pages, gallery details, autocomplete), so
+   * backspaces, refocuses and revisits never re-scrape the source (5 minutes). */
+  DOUJIN_PROVIDER: 5 * 60_000,
 } as const;
 
 export const queryKeys = {
@@ -100,6 +103,13 @@ export const queryKeys = {
   betterEditionLibraries: () => ["better-edition-libraries"] as const,
   /** Kavita's libraries by name, as the Discover library pickers list them. */
   recommendationLibraries: () => ["recommendation-libraries"] as const,
+  /** One page of a single-source gallery search. No Task changes them. */
+  doujinSearchPage: <const Source extends string>(
+    source: Source,
+    searchKey: string | null,
+    sort: string | undefined,
+    page: number
+  ) => ["doujin-search", source, searchKey, sort, page] as const,
   /** Gallery search autocomplete for one term. No Task changes them. */
   doujinSuggestions: <const Source extends string>(
     source: Source,

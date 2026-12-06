@@ -2,15 +2,13 @@ import * as React from "react";
 import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Search, X } from "lucide-react";
 import { api, type DoujinSource, type DoujinSuggestion } from "../lib/api";
-import { queryKeys } from "../lib/queryKeys";
+import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
 import { useDepsChanged } from "../lib/useDepsChanged";
 import { Input, Spinner } from "./ui";
 
 /** Typing must pause this long before an unanswered term is looked up. */
 const SUGGESTION_DEBOUNCE_MS = 200;
-/** Answers stay fresh this long, so backspaces and refocuses reuse them. */
-const SUGGESTION_STALE_MS = 5 * 60_000;
 const NO_SUGGESTIONS: DoujinSuggestion[] = [];
 
 type SuggestionKey = ReturnType<
@@ -65,7 +63,7 @@ function useSuggestions(termKey: SuggestionKey | null, active: boolean) {
   const immediate =
     !termKey ||
     (cached?.state.data !== undefined &&
-      !cached.isStaleByTime(SUGGESTION_STALE_MS));
+      !cached.isStaleByTime(QUERY_STALE_TIME.DOUJIN_PROVIDER));
   const [settledKey, setSettledKey] = React.useState(termKey);
   const settledHash = settledKey && hashKey(settledKey);
   if (immediate && settledHash !== termHash) setSettledKey(termKey);
@@ -94,7 +92,7 @@ function useSuggestions(termKey: SuggestionKey | null, active: boolean) {
       return Array.isArray(result) ? result : NO_SUGGESTIONS;
     },
     enabled: active && lookupKey !== null,
-    staleTime: SUGGESTION_STALE_MS,
+    staleTime: QUERY_STALE_TIME.DOUJIN_PROVIDER,
     retry: false,
     // The list for a longer or shorter form of the same term stays up until
     // this term's answer arrives, so the dropdown neither empties nor jumps.
