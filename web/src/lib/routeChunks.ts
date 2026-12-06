@@ -1,22 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { prefetchRouteQueries, stripRouteQuery } from "./authBootstrap";
+import { memoImport } from "./memoImport";
 
 /**
  * Route chunk loaders shared by `React.lazy` in App and the startup preload in
- * main.tsx, so both request the very same chunk. Each loader memoizes its
- * promise (and forgets a failed one, so a later navigation can retry).
+ * main.tsx, so both request the very same chunk.
  */
-function memoImport<T>(load: () => Promise<T>): () => Promise<T> {
-  let pending: Promise<T> | null = null;
-  return () => {
-    pending ??= load().catch((error: unknown) => {
-      pending = null;
-      throw error;
-    });
-    return pending;
-  };
-}
-
 export const loadHome = memoImport(() => import("../pages/Home"));
 export const loadLibraries = memoImport(() => import("../pages/Libraries"));
 export const loadDownloader = memoImport(() => import("../pages/Downloader"));
