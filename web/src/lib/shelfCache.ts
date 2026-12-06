@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import type { Job, SeriesRow } from "./api";
 import { isActive } from "./jobStatus";
 import { queryKeys } from "./queryKeys";
@@ -39,24 +39,31 @@ export function patchShelfSeries(
 }
 
 /**
- * Refreshes what a change to some series of `libraries` made stale: those
- * libraries' shelves and the Review Queue with its count. Kavita's library
- * list and other libraries' shelves stay as they are. When no library is
- * known, every shelf is refreshed.
+ * The shelves a change to some series of `libraries` makes stale: those
+ * libraries' shelves and the Review Queue. When no library is known, every
+ * shelf.
+ */
+export function seriesShelfKeys(libraries: Iterable<number>): QueryKey[] {
+  const ids = [...libraries];
+  return ids.length === 0
+    ? [queryKeys.librarySeries()]
+    : [
+        ...ids.map((id) => queryKeys.librarySeries(id)),
+        queryKeys.librarySeries("review"),
+      ];
+}
+
+/**
+ * Refreshes what a change to some series of `libraries` made stale: their
+ * shelves (see `seriesShelfKeys`) and the Review Queue's count. Kavita's
+ * library list and other libraries' shelves stay as they are.
  */
 export async function refreshSeriesShelves(
   qc: QueryClient,
   libraries: ReadonlySet<number>
 ): Promise<void> {
-  const keys =
-    libraries.size === 0
-      ? [queryKeys.librarySeries()]
-      : [
-          ...[...libraries].map((id) => queryKeys.librarySeries(id)),
-          queryKeys.librarySeries("review"),
-        ];
   await Promise.all(
-    [...keys, queryKeys.lowConfidence()].map((queryKey) =>
+    [...seriesShelfKeys(libraries), queryKeys.lowConfidence()].map((queryKey) =>
       qc.invalidateQueries({ queryKey })
     )
   );

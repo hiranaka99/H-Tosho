@@ -7,6 +7,7 @@ import { Button, ProgressBar, Spinner } from "../../components/ui";
 import { queryKeys } from "../../lib/queryKeys";
 import { cn, jobLabel } from "../../lib/utils";
 import { useTaskFresh } from "../../lib/SettleTrackerContext";
+import { isActive } from "../../lib/jobStatus";
 import { rowBucket, type LibraryStatusFilter } from "../../lib/libraryShelf";
 
 /** A Task queued from the Libraries page, before the Task list reports it. */
@@ -59,9 +60,6 @@ const EMPTY_JOBS: Job[] = [];
 const NO_FLASH: ReadonlySet<number> = new Set();
 /** How long changed cards stay highlighted, matching the card animation. */
 const FLASH_MS = 2600;
-
-const isActive = (status: string) =>
-  status === "queued" || status === "running";
 
 function matchOutcome(
   rows: readonly SeriesRow[],
@@ -137,7 +135,7 @@ function useShelfTasks(
     select,
   }).data;
   const running = (data?.libraryJobs ?? EMPTY_JOBS).filter((job) =>
-    isActive(job.status)
+    isActive(job)
   );
   const lastJob = data?.lastJob;
   // Until the Task list reports a Task queued here, it shows as queued.
@@ -230,7 +228,7 @@ export const LibraryActivity = React.memo(function LibraryActivity({
   const outcome = useMatchOutcome(lastJob, matchBaseline, rows, threshold);
   useChangedFlash(lastJob?.id, outcome, onFlash);
 
-  if (!activity || (!isActive(activity.status) && activity.id === dismissedJob))
+  if (!activity || (!isActive(activity) && activity.id === dismissedJob))
     return null;
   return (
     <div
@@ -282,7 +280,7 @@ export const LibraryActivity = React.memo(function LibraryActivity({
             {activeCount > 1 ? "View tasks" : "View task"}
           </Link>
         </Button>
-        {!isActive(activity.status) && (
+        {!isActive(activity) && (
           <Button
             size="icon"
             variant="ghost"

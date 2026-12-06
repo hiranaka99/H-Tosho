@@ -7,6 +7,7 @@ import {
 import type { DownloadTask, Job } from "./api";
 import { isJobType, type JobType } from "../../../server/src/contracts/jobs";
 import { queryKeys } from "./queryKeys";
+import { seriesShelfKeys } from "./shelfCache";
 import {
   settleOutcome,
   type SettledPhase,
@@ -238,13 +239,10 @@ function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
       ? TASK_STALENESS[settle.type]
       : UNKNOWN_TASK;
     staleness.keys.forEach(add);
-    if (staleness.shelves === "named") {
-      if (settle.libraryId === null) add(queryKeys.librarySeries());
-      else {
-        add(queryKeys.librarySeries(settle.libraryId));
-        add(queryKeys.librarySeries("review"));
-      }
-    }
+    if (staleness.shelves === "named")
+      seriesShelfKeys(
+        settle.libraryId === null ? [] : [settle.libraryId]
+      ).forEach(add);
     if (staleness.series === "all") allSeries = true;
     else if (staleness.series === "named") {
       if (settle.seriesIds.length === 0) allSeries = true;

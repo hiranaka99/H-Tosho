@@ -62,6 +62,8 @@ import {
 import { currentKavita } from "../lib/identifyCurrent";
 import {
   LIBRARY_STALE_TIME,
+  libraryOverrideQuery,
+  librarySeriesQuery,
   nextPageCovers,
   prefetchLibrary,
   warmCovers,
@@ -104,6 +106,26 @@ const SERIES_CONTAINED_FROM = 12;
 const EMPTY_SERIES: SeriesRow[] = [];
 const NO_IDS: ReadonlySet<number> = new Set();
 const NO_SERIES_IDS: readonly number[] = [];
+/** The Review Queue: low-confidence matches across every library. */
+const REVIEW_SHELF_QUERY = {
+  queryKey: queryKeys.librarySeries("review"),
+  queryFn: api.reviewSeries,
+};
+
+/** The series Identify is open on, with what it shows before the series loads. */
+interface IdentifyTarget {
+  id: number;
+  name: string;
+  cover?: string | null;
+  hasMatch?: boolean;
+}
+
+const identifyTarget = (row: SeriesRow): IdentifyTarget => ({
+  id: row.id,
+  name: row.name,
+  cover: row.cover,
+  hasMatch: Boolean(row.providerId),
+});
 
 const BULK_UNMATCH_CONCURRENCY = 4;
 /** Chips shown in the selection bar before the rest fold behind "+N more". */
@@ -1038,12 +1060,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     review ? "name" : normalizeSort(initialState.sortBy)
   );
   const [checked, setChecked] = React.useState<Set<number>>(new Set());
-  const [identify, setIdentify] = React.useState<{
-    id: number;
-    name: string;
-    cover?: string | null;
-    hasMatch?: boolean;
-  } | null>(null);
+  const [identify, setIdentify] = React.useState<IdentifyTarget | null>(null);
   const [reviewQueue, setReviewQueue] = React.useState<readonly SeriesRow[]>(
     []
   );
@@ -1204,15 +1221,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
   });
 
   const series = useQuery({
-    queryKey: queryKeys.librarySeries(review ? "review" : selected),
-    queryFn: review
-      ? api.reviewSeries
-      : selected != null
-        ? ({ signal }) => api.librarySeries(selected, { signal })
-        : skipToken,
+    // Mutations and Settles refresh a library's shelf explicitly, so it stays
+    // fresh for a while; the Review Queue spans every library.
+    ...(review ? REVIEW_SHELF_QUERY : librarySeriesQuery(selected)),
     enabled: !needsConnection && (review || selected !== null),
-    // Mutations and Settles refresh shelves explicitly, so they stay fresh for a while.
-    ...(review ? {} : { staleTime: LIBRARY_STALE_TIME }),
     refetchInterval: hasRelevantActiveJob && !identify ? 15_000 : false,
   });
   const currentMeta = useQuery({
@@ -1224,13 +1236,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
     enabled: identify !== null,
   });
   const override = useQuery({
-    queryKey: queryKeys.libraryOverride(selected),
-    queryFn:
-      selected != null
-        ? ({ signal }) => api.libraryOverride(selected, { signal })
-        : skipToken,
+    ...libraryOverrideQuery(selected),
     enabled: !review && selected !== null,
-    staleTime: LIBRARY_STALE_TIME,
   });
 
   // Land on the last visited library (or first available) once libraries load.
@@ -1312,12 +1319,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           ? filtered.map((entry) => entry.row)
           : []
     );
-    setIdentify({
-      id: row.id,
-      name: row.name,
-      cover: row.cover,
-      hasMatch: Boolean(row.providerId),
-    });
+    setIdentify(identifyTarget(row));
   };
   const closeIdentify = React.useCallback(() => {
     setIdentify(null);
@@ -1327,15 +1329,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   }, []);
   const identifyNext = React.useMemo(
     () =>
-      nextReview
-        ? () =>
-            setIdentify({
-              id: nextReview.id,
-              name: nextReview.name,
-              cover: nextReview.cover,
-              hasMatch: Boolean(nextReview.providerId),
-            })
-        : undefined,
+      nextReview ? () => setIdentify(identifyTarget(nextReview)) : undefined,
     [nextReview]
   );
   const identifyName = identify?.name;
@@ -1753,6 +1747,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   className="flex min-w-0 w-full flex-col gap-1 text-xs font-medium text-muted sm:hidden"
                 >
                   Library
+                  {/* No prefetch here, unlike the tabs: focusing or tapping
+                      the select says nothing about which library comes next,
+                      and loading every library's shelf would put a Kavita
+                      fan-out per library on each tap. */}
                   <Select
                     id="library-picker"
                     aria-label="Kavita library"
