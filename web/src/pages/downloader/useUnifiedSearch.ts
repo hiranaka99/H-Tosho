@@ -385,17 +385,21 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
       });
   }
 
-  const startSearch = React.useCallback(
-    (query?: string) => {
-      const q = (query ?? state.draft).trim();
-      if (!q) return;
-      startedRef.current = true;
-      if (query !== undefined) dispatch({ type: "draft", value: query });
-      run({ query: q }, "start");
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    },
-    [state.draft]
-  );
+  // startSearch reads the draft through a ref so its identity never changes:
+  // memoized search cards that receive it skip re-rendering on every keystroke.
+  const draftRef = React.useRef(state.draft);
+  React.useLayoutEffect(() => {
+    draftRef.current = state.draft;
+  }, [state.draft]);
+
+  const startSearch = React.useCallback((query?: string) => {
+    const q = (query ?? draftRef.current).trim();
+    if (!q) return;
+    startedRef.current = true;
+    if (query !== undefined) dispatch({ type: "draft", value: query });
+    run({ query: q }, "start");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const loadMore = React.useCallback(() => {
     if (state.status !== "idle" || !state.cursor || !state.hasMore) return;

@@ -24,6 +24,7 @@ import { GallerySearchInput } from "../../components/GallerySearchInput";
 import { GallerySelectionBar } from "../../components/GallerySelectionBar";
 import { EHENTAI_ACCOUNT_SETTINGS_URL, SOURCE_LABELS, sortsFor } from "./state";
 import { GalleryCard, PRIORITY_COVERS } from "./GalleryCard";
+import { useBufferedDraft } from "./useBufferedDraft";
 import { SearchHint } from "./SearchHint";
 import { SearchFailure } from "./SearchFailure";
 import { GallerySkeletonGrid } from "./GallerySkeletons";
@@ -56,20 +57,25 @@ const NativeSearchCard = React.memo(function NativeSearchCard({
   onCommit: (raw: string) => void;
   onSortChange: (next: DoujinSort) => void;
 }) {
+  const draft = useBufferedDraft(query, onDraftChange);
   const runSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    onCommit(query);
+    onCommit(draft.flush());
   };
 
   return (
     <Card>
       <CardContent className="flex flex-col gap-3">
         {searchInControl}
-        <form onSubmit={runSearch} className="flex flex-col gap-2 sm:flex-row">
+        <form
+          onSubmit={runSearch}
+          onBlur={() => draft.flush()}
+          className="flex flex-col gap-2 sm:flex-row"
+        >
           <div className="flex min-w-0 flex-1 gap-2">
             <GallerySearchInput
-              value={query}
-              onChange={onDraftChange}
+              value={draft.value}
+              onChange={draft.change}
               source={source}
               label="Search galleries"
               describedBy="search-hint"
@@ -80,7 +86,7 @@ const NativeSearchCard = React.memo(function NativeSearchCard({
             <Button
               className="h-11 shrink-0"
               type="submit"
-              disabled={isFetching || !query.trim()}
+              disabled={isFetching || !draft.value.trim()}
             >
               {isFetching ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -113,7 +119,7 @@ const NativeSearchCard = React.memo(function NativeSearchCard({
           )}
         </form>
         <SearchHint id="search-hint" />
-        {translationNotice?.query === query &&
+        {translationNotice?.query === draft.value &&
           translationNotice.issues.length > 0 && (
             <p
               role="status"
@@ -131,7 +137,7 @@ const NativeSearchCard = React.memo(function NativeSearchCard({
 
 interface NativeSearchSectionProps extends GalleryGridProps {
   source: DoujinSource;
-  /** The search box draft. */
+  /** The search box draft as the page last saw it; the card buffers typing. */
   query: string;
   /** The committed search the results belong to; null before the first search. */
   searchKey: string | null;
