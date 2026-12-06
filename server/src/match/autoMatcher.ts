@@ -1,5 +1,6 @@
 import { getProvider } from "../providers/registry.js";
 import type {
+  MetadataFetchOptions,
   MetadataProvider,
   SearchResult,
   SeriesMetadata,
@@ -255,12 +256,13 @@ export async function fetchProviderMetadata(
   providerId: string,
   providerSeriesId: string,
   credentials: Record<string, Record<string, string>>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  opts?: MetadataFetchOptions
 ): Promise<SeriesMetadata> {
   const provider = getProvider(providerId);
   if (!provider) throw new Error(`Unknown provider: ${providerId}`);
   provider.setCredentials(credentials[providerId] ?? {});
-  return provider.getSeriesMetadata(providerSeriesId, signal);
+  return provider.getSeriesMetadata(providerSeriesId, signal, opts);
 }
 
 /**
@@ -283,7 +285,7 @@ export async function fetchProviderMetadataBatch(
   providerSeriesIds: string[],
   credentials: Record<string, Record<string, string>>,
   signal?: AbortSignal,
-  opts?: { skipVolumeCovers?: ReadonlySet<string> }
+  opts?: { skipVolumeCovers?: ReadonlySet<string>; bypassCache?: boolean }
 ): Promise<Map<string, SeriesMetadata> | null> {
   const provider = getProvider(providerId);
   if (!provider) throw new Error(`Unknown provider: ${providerId}`);

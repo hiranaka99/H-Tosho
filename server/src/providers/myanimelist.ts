@@ -1,5 +1,11 @@
 import { BaseProvider } from "./base.js";
-import type { MediaType, SeriesMetadata, SearchResult } from "./types.js";
+import { ProviderLookupCache } from "./lookupCache.js";
+import type {
+  MediaType,
+  MetadataFetchOptions,
+  SeriesMetadata,
+  SearchResult,
+} from "./types.js";
 import {
   anyOf,
   arrayOf,
@@ -76,7 +82,23 @@ const isMalSearchPage = objectOf({
 /** Approved clients wrap the node in `data`; the public stub returns it directly. */
 const isMalDetail = anyOf(objectOf({ data: isMalNode }), isMalNode);
 
+const LOOKUP_CACHE_TTL_MS = 3 * 60_000;
+const LOOKUP_CACHE_MAX = 200;
+
 class MyAnimeListProvider extends BaseProvider {
+  private readonly searchCache = new ProviderLookupCache<SearchResult[]>({
+    ttlMs: LOOKUP_CACHE_TTL_MS,
+    maxEntries: LOOKUP_CACHE_MAX,
+  });
+  private readonly metadataCache = new ProviderLookupCache<SeriesMetadata>({
+    ttlMs: LOOKUP_CACHE_TTL_MS,
+    maxEntries: LOOKUP_CACHE_MAX,
+  });
+
+  clearCache(): void {
+    this.searchCache.clear();
+    this.metadataCache.clear();
+  }
   id = "myanimelist";
   name = "MyAnimeList";
   color = "#2e51a2";
@@ -134,136 +156,155 @@ class MyAnimeListProvider extends BaseProvider {
     const characters = Array.from(query.replace(/\s+/gu, " ").trim());
     if (characters.length < MIN_SEARCH_LENGTH) return [];
     const keyword = characters.slice(0, MAX_SEARCH_LENGTH).join("").trimEnd();
-    const params = new URLSearchParams({
-      q: keyword,
-      limit: "20",
-      nsfw: "true",
-      fields: "alternative_titles,media_type,start_date,synopsis",
-    });
-    const data = await this.get(
-      `/manga?${params.toString()}`,
-      isMalSearchPage,
-      {
-        headers: this.headers(),
-        ...(signal ? { signal } : {}),
-      }
+    const clientId = this.credentials?.["clientId"] ?? "";
+    const key = `${clientId}\0${keyword.toLowerCase()}`;
+    return this.searchCache.getOrLoad(
+      key,
+      async (fetchSignal) => {
+        const params = new URLSearchParams({
+          q: keyword,
+          limit: "20",
+          nsfw: "true",
+          fields: "alternative_titles,media_type,start_date,synopsis",
+        });
+        const data = await this.get(
+          `/manga?${params.toString()}`,
+          isMalSearchPage,
+          {
+            headers: this.headers(),
+            ...(fetchSignal ? { signal: fetchSignal } : {}),
+          }
+        );
+        return (data.data ?? []).map((m) => {
+          const a = m.node ?? {};
+          const typeMap: Record<string, SearchResult["type"]> = {
+            manga: "MANGA",
+            light_novel: "NOVEL",
+            novel: "NOVEL",
+            one_shot: "MANGA",
+            doujinshi: "COMIC",
+          };
+          const rawType = a.media_type ?? a.type;
+          return {
+            providerId: this.id,
+            // Approved clients expose `mal_id`; the public stub exposes `id`.
+            providerSeriesId: String(a.mal_id ?? a.id ?? ""),
+            title: a.title ?? "Unknown",
+            altTitles: [
+              ...new Set<string>(
+                [
+                  a.alternative_titles?.en,
+                  a.alternative_titles?.ja,
+                  ...(a.alternative_titles?.synonyms ?? []),
+                ].filter(
+                  (title): title is string =>
+                    typeof title === "string" && !!title.trim()
+                )
+              ),
+            ],
+            type: (rawType ? typeMap[rawType] : undefined) ?? "MANGA",
+            year: a.start_date
+              ? new Date(a.start_date).getFullYear()
+              : undefined,
+            coverUrl: this.coverUrl(a),
+            summary: a.synopsis ?? undefined,
+          };
+        });
+      },
+      { signal }
     );
-    return (data.data ?? []).map((m) => {
-      const a = m.node ?? {};
-      const typeMap: Record<string, SearchResult["type"]> = {
-        manga: "MANGA",
-        light_novel: "NOVEL",
-        novel: "NOVEL",
-        one_shot: "MANGA",
-        doujinshi: "COMIC",
-      };
-      const rawType = a.media_type ?? a.type;
-      return {
-        providerId: this.id,
-        // Approved clients expose `mal_id`; the public stub exposes `id`.
-        providerSeriesId: String(a.mal_id ?? a.id ?? ""),
-        title: a.title ?? "Unknown",
-        altTitles: [
-          ...new Set<string>(
-            [
-              a.alternative_titles?.en,
-              a.alternative_titles?.ja,
-              ...(a.alternative_titles?.synonyms ?? []),
-            ].filter(
-              (title): title is string =>
-                typeof title === "string" && !!title.trim()
-            )
-          ),
-        ],
-        type: (rawType ? typeMap[rawType] : undefined) ?? "MANGA",
-        year: a.start_date ? new Date(a.start_date).getFullYear() : undefined,
-        coverUrl: this.coverUrl(a),
-        summary: a.synopsis ?? undefined,
-      };
-    });
   }
 
   async getSeriesMetadata(
     providerSeriesId: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    opts?: MetadataFetchOptions
   ): Promise<SeriesMetadata> {
-    // MAL omits most fields unless `fields=` is requested; ask for exactly
-    // what the mapping below consumes so the payload stays small.
-    const fields =
-      "id,title,main_picture,alternative_titles,start_date,synopsis,genres,authors{first_name,last_name},status,media_type";
-    const data = await this.get(
-      `/manga/${providerSeriesId}?fields=${encodeURIComponent(fields)}`,
-      isMalDetail,
-      {
-        headers: this.headers(),
-        ...(signal ? { signal } : {}),
-      }
+    const clientId = this.credentials?.["clientId"] ?? "";
+    const key = `${clientId}\0${providerSeriesId}`;
+    return this.metadataCache.getOrLoad(
+      key,
+      async (fetchSignal) => {
+        // MAL omits most fields unless `fields=` is requested; ask for exactly
+        // what the mapping below consumes so the payload stays small.
+        const fields =
+          "id,title,main_picture,alternative_titles,start_date,synopsis,genres,authors{first_name,last_name},status,media_type";
+        const data = await this.get(
+          `/manga/${providerSeriesId}?fields=${encodeURIComponent(fields)}`,
+          isMalDetail,
+          {
+            headers: this.headers(),
+            ...(fetchSignal ? { signal: fetchSignal } : {}),
+          }
+        );
+        const node: MalNode =
+          "data" in data && isMalNode(data.data) ? data.data : data;
+        if (node.id == null && node.mal_id == null) {
+          throw new Error(`MyAnimeList: manga ${providerSeriesId} not found`);
+        }
+
+        let releaseDate: string | undefined;
+        if (node.start_date) {
+          const d = new Date(node.start_date);
+          if (!Number.isNaN(d.getTime()))
+            releaseDate = d.toISOString().slice(0, 10);
+        }
+
+        // MAL authors are {node:{id,first_name,last_name},role} with role
+        // 'Story' | 'Art' | 'Story & Art' — split them across the unified model
+        // (the node itself has no `name`).
+        const authors: { name: string; role?: string }[] = (
+          node.authors ?? []
+        ).map((p) => ({
+          name: `${p.node?.first_name ?? ""} ${p.node?.last_name ?? ""}`.trim(),
+          role: p.role ?? undefined,
+        }));
+
+        return {
+          providerId: this.id,
+          providerSeriesId,
+          title: node.title ?? "Unknown",
+          titleOptions: [
+            ...new Set<string>(
+              [
+                node.title,
+                node.alternative_titles?.en,
+                node.alternative_titles?.ja,
+                ...(node.alternative_titles?.synonyms ?? []),
+              ].filter(
+                (title): title is string =>
+                  typeof title === "string" && !!title.trim()
+              )
+            ),
+          ],
+          year: node.start_date
+            ? new Date(node.start_date).getFullYear()
+            : undefined,
+          releaseDate,
+          summary: node.synopsis?.trim(),
+          coverUrl: this.coverUrl(node),
+          genres: (node.genres ?? [])
+            .map((g) => g.name)
+            .filter((name): name is string => Boolean(name)),
+          tags: (node.tags ?? [])
+            .map((t) => t.name)
+            .filter((name): name is string => Boolean(name)),
+          writers: authors
+            .filter((p) => p.role === "Story" || p.role === "Story & Art")
+            .map((p) => p.name)
+            .filter(Boolean),
+          artists: authors
+            .filter((p) => p.role === "Art" || p.role === "Story & Art")
+            .map((p) => p.name)
+            .filter(Boolean),
+          readingDirection: "RTL",
+          language: "en",
+          status: mapMalStatus(node.status ?? undefined),
+          url: `https://myanimelist.net/manga/${providerSeriesId}`,
+        };
+      },
+      { signal, bypassCache: opts?.bypassCache }
     );
-    const node: MalNode =
-      "data" in data && isMalNode(data.data) ? data.data : data;
-    if (node.id == null && node.mal_id == null) {
-      throw new Error(`MyAnimeList: manga ${providerSeriesId} not found`);
-    }
-
-    let releaseDate: string | undefined;
-    if (node.start_date) {
-      const d = new Date(node.start_date);
-      if (!Number.isNaN(d.getTime()))
-        releaseDate = d.toISOString().slice(0, 10);
-    }
-
-    // MAL authors are {node:{id,first_name,last_name},role} with role
-    // 'Story' | 'Art' | 'Story & Art' — split them across the unified model
-    // (the node itself has no `name`).
-    const authors: { name: string; role?: string }[] = (node.authors ?? []).map(
-      (p) => ({
-        name: `${p.node?.first_name ?? ""} ${p.node?.last_name ?? ""}`.trim(),
-        role: p.role ?? undefined,
-      })
-    );
-
-    return {
-      providerId: this.id,
-      providerSeriesId,
-      title: node.title ?? "Unknown",
-      titleOptions: [
-        ...new Set<string>(
-          [
-            node.title,
-            node.alternative_titles?.en,
-            node.alternative_titles?.ja,
-            ...(node.alternative_titles?.synonyms ?? []),
-          ].filter(
-            (title): title is string =>
-              typeof title === "string" && !!title.trim()
-          )
-        ),
-      ],
-      year: node.start_date
-        ? new Date(node.start_date).getFullYear()
-        : undefined,
-      releaseDate,
-      summary: node.synopsis?.trim(),
-      coverUrl: this.coverUrl(node),
-      genres: (node.genres ?? [])
-        .map((g) => g.name)
-        .filter((name): name is string => Boolean(name)),
-      tags: (node.tags ?? [])
-        .map((t) => t.name)
-        .filter((name): name is string => Boolean(name)),
-      writers: authors
-        .filter((p) => p.role === "Story" || p.role === "Story & Art")
-        .map((p) => p.name)
-        .filter(Boolean),
-      artists: authors
-        .filter((p) => p.role === "Art" || p.role === "Story & Art")
-        .map((p) => p.name)
-        .filter(Boolean),
-      readingDirection: "RTL",
-      language: "en",
-      status: mapMalStatus(node.status ?? undefined),
-      url: `https://myanimelist.net/manga/${providerSeriesId}`,
-    };
   }
 }
 

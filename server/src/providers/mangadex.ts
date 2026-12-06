@@ -1,6 +1,8 @@
 import { BaseProvider } from "./base.js";
+import { ProviderLookupCache } from "./lookupCache.js";
 import type {
   MediaType,
+  MetadataFetchOptions,
   SeriesMetadata,
   SearchResult,
   VolumeCover,
@@ -383,11 +385,27 @@ function writePreferredCoverCache(
   preferredCoverCache.set(mangaId, { url, at: now });
 }
 
+const LOOKUP_CACHE_TTL_MS = 3 * 60_000;
+const LOOKUP_CACHE_MAX = 200;
+
 /**
  * MangaDex — REST API v5. Excellent cover art + detailed metadata.
  * No credentials required (Client-Agent header recommended).
  */
 class MangaDexProvider extends BaseProvider {
+  private readonly searchCache = new ProviderLookupCache<SearchResult[]>({
+    ttlMs: LOOKUP_CACHE_TTL_MS,
+    maxEntries: LOOKUP_CACHE_MAX,
+  });
+  private readonly metadataCache = new ProviderLookupCache<SeriesMetadata>({
+    ttlMs: LOOKUP_CACHE_TTL_MS,
+    maxEntries: LOOKUP_CACHE_MAX,
+  });
+
+  clearCache(): void {
+    this.searchCache.clear();
+    this.metadataCache.clear();
+  }
   id = "mangadex";
   name = "MangaDex";
   color = "#0066ff";
@@ -739,29 +757,36 @@ class MangaDexProvider extends BaseProvider {
     _type?: string,
     signal?: AbortSignal
   ): Promise<SearchResult[]> {
-    const search = async (title: string): Promise<MangaListItem[]> => {
-      const params = new URLSearchParams({
-        title,
-        limit: "20",
-        "order[relevance]": "desc",
-      });
-      for (const rating of CONTENT_RATINGS)
-        params.append("contentRating[]", rating);
-      // Inline each main cover's fileName so thumbnails need no /cover round-trip.
-      params.append("includes[]", "cover_art");
-      const data = await this.get(
-        `/manga?${params.toString()}`,
-        objectOf({ data: optional(arrayOf(isMangaListItem)) }),
-        this.init(signal)
-      );
-      return data.data ?? [];
-    };
+    const key = query.trim().toLowerCase();
+    return this.searchCache.getOrLoad(
+      key,
+      async (fetchSignal) => {
+        const search = async (title: string): Promise<MangaListItem[]> => {
+          const params = new URLSearchParams({
+            title,
+            limit: "20",
+            "order[relevance]": "desc",
+          });
+          for (const rating of CONTENT_RATINGS)
+            params.append("contentRating[]", rating);
+          // Inline each main cover's fileName so thumbnails need no /cover round-trip.
+          params.append("includes[]", "cover_art");
+          const data = await this.get(
+            `/manga?${params.toString()}`,
+            objectOf({ data: optional(arrayOf(isMangaListItem)) }),
+            this.init(fetchSignal)
+          );
+          return data.data ?? [];
+        };
 
-    let found = await search(query);
-    const fallback = found.length === 0 ? fallbackTitleQuery(query) : null;
-    if (fallback) found = await search(fallback);
+        let found = await search(query);
+        const fallback = found.length === 0 ? fallbackTitleQuery(query) : null;
+        if (fallback) found = await search(fallback);
 
-    return this.mapSearchResults(found, signal);
+        return this.mapSearchResults(found, fetchSignal);
+      },
+      { signal }
+    );
   }
 
   private async mapSearchResults(
@@ -1019,31 +1044,39 @@ class MangaDexProvider extends BaseProvider {
 
   async getSeriesMetadata(
     providerSeriesId: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    opts?: MetadataFetchOptions
   ): Promise<SeriesMetadata> {
-    // Per-volume covers only need the series id and are independent of the
-    // detail fetch — start both together; a cover-collection failure must not
-    // sink the whole metadata fetch (series-level data is still usable).
-    const volumeCoversPromise = this.fetchVolumeCovers(providerSeriesId, {
-      signal,
-    }).catch(() => undefined);
-    // MangaDex v5's relationship type is `cover_art` (not `cover`); including
-    // it inlines the main cover's fileName, so no /cover/{id} lookup is needed.
-    const data = await this.get(
-      `/manga/${providerSeriesId}?${this.includesParam(["cover_art", "author", "artist"])}`,
-      objectOf({ data: optional(isMangaDexManga) }),
-      this.init(signal)
+    return this.metadataCache.getOrLoad(
+      providerSeriesId,
+      async (fetchSignal) => {
+        // Per-volume covers only need the series id and are independent of the
+        // detail fetch — start both together; a cover-collection failure must not
+        // sink the whole metadata fetch (series-level data is still usable).
+        const volumeCoversPromise = this.fetchVolumeCovers(providerSeriesId, {
+          signal: fetchSignal,
+        }).catch(() => undefined);
+        // MangaDex v5's relationship type is `cover_art` (not `cover`); including
+        // it inlines the main cover's fileName, so no /cover/{id} lookup is needed.
+        const data = await this.get(
+          `/manga/${providerSeriesId}?${this.includesParam(["cover_art", "author", "artist"])}`,
+          objectOf({ data: optional(isMangaDexManga) }),
+          this.init(fetchSignal)
+        );
+        const m = data.data;
+        if (!m)
+          throw new Error(`MangaDex: manga ${providerSeriesId} not found`);
+        const volumeCovers = await volumeCoversPromise;
+        return this.mapMangaToSeriesMetadata(m, volumeCovers, fetchSignal);
+      },
+      { signal, bypassCache: opts?.bypassCache }
     );
-    const m = data.data;
-    if (!m) throw new Error(`MangaDex: manga ${providerSeriesId} not found`);
-    const volumeCovers = await volumeCoversPromise;
-    return this.mapMangaToSeriesMetadata(m, volumeCovers, signal);
   }
 
   async getSeriesMetadataBatch(
     providerSeriesIds: string[],
     signal?: AbortSignal,
-    opts?: { skipVolumeCovers?: ReadonlySet<string> }
+    opts?: { skipVolumeCovers?: ReadonlySet<string>; bypassCache?: boolean }
   ): Promise<Map<string, SeriesMetadata>> {
     const out = new Map<string, SeriesMetadata>();
     const unique = [...new Set(providerSeriesIds.filter(Boolean))];

@@ -436,3 +436,61 @@ test("a provider title change that keeps the same fingerprint still shows the ne
   );
   assert.equal(listMatchUpdates()[0].candidateTitle, "SAMPLE SERIES");
 });
+
+test("scheduled match refresh bypasses MyAnimeList and MangaDex caches to detect upstream changes immediately", async () => {
+  const mal = getProvider("myanimelist")!;
+  setProviderSetting("myanimelist", {
+    enabled: true,
+    credentials: { clientId: "refresh-client" },
+  });
+  let malCalls = 0;
+  globalThis.fetch = (async (input: unknown) => {
+    const url = String(input);
+    if (url.endsWith("/Library/libraries"))
+      return Response.json([{ id: 1, name: "Manga", type: 0 }]);
+    if (url.includes("/Series/all-v2"))
+      return Response.json([
+        { id: 1, libraryId: 1, name: "Cached Series", coverImage: "c1.jpg" },
+      ]);
+    if (url.startsWith("https://api.myanimelist.net/v2/manga/777")) {
+      malCalls++;
+      return Response.json({
+        id: 777,
+        title: "Cached Series",
+        status: malCalls === 1 ? "currently_publishing" : "finished",
+      });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  mal.setCredentials({ clientId: "refresh-client" });
+  const initial = await mal.getSeriesMetadata("777");
+  assert.equal(initial.status, "ONGOING");
+  assert.equal(malCalls, 1);
+
+  getDb()
+    .insert(schema.seriesMatches)
+    .values({
+      kavitaSeriesId: 1,
+      status: "matched",
+      providerId: "myanimelist",
+      providerSeriesId: "777",
+      confirmed: true,
+      matchScore: 1,
+      metadataJson: JSON.stringify(initial),
+    })
+    .run();
+
+  // Normal read hits cache (no second fetch).
+  assert.equal((await mal.getSeriesMetadata("777")).status, "ONGOING");
+  assert.equal(malCalls, 1);
+
+  // Scheduled refresh bypasses cache and detects the COMPLETED status immediately.
+  const outcome = await refresh();
+  assert.equal(malCalls, 2);
+  assert.equal(outcome.updates, 1);
+  assert.deepEqual(
+    listMatchUpdates()[0]?.changes.map((c) => c.summary),
+    ["Status: Ongoing → Completed"]
+  );
+});

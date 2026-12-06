@@ -66,6 +66,12 @@ export interface BookMetadata {
 /** Credentials a provider may need (all optional strings). */
 export type ProviderCredentials = Record<string, string>;
 
+/** Optional controls for provider metadata reads. */
+export interface MetadataFetchOptions {
+  /** Skip short-lived provider response caches (used by scheduled match refreshes). */
+  bypassCache?: boolean;
+}
+
 /** The contract every metadata provider must implement. */
 export interface MetadataProvider {
   id: string;
@@ -91,13 +97,14 @@ export interface MetadataProvider {
   ): Promise<SearchResult[]>;
   getSeriesMetadata(
     providerSeriesId: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    opts?: MetadataFetchOptions
   ): Promise<SeriesMetadata>;
   /** Optional batch metadata lookup for scheduled refresh. Missing ids fall back to getSeriesMetadata. */
   getSeriesMetadataBatch?(
     providerSeriesIds: string[],
     signal?: AbortSignal,
-    opts?: { skipVolumeCovers?: ReadonlySet<string> }
+    opts?: { skipVolumeCovers?: ReadonlySet<string>; bypassCache?: boolean }
   ): Promise<Map<string, SeriesMetadata>>;
   getBookMetadata?(providerBookId: string): Promise<BookMetadata>;
   searchArtists?(

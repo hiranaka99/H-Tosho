@@ -480,7 +480,7 @@ export async function refreshMatchedSeries(options: {
           uniqueIds,
           credentials,
           options.signal,
-          { skipVolumeCovers }
+          { skipVolumeCovers, bypassCache: true }
         );
       } catch (error) {
         check();
@@ -532,7 +532,8 @@ export async function refreshMatchedSeries(options: {
             match.providerId,
             match.providerSeriesId,
             credentials,
-            options.signal
+            options.signal,
+            { bypassCache: true }
           );
           fallbackCache.set(match.providerSeriesId, fetched);
           latestBySeriesId.set(match.seriesId, fetched);
