@@ -554,8 +554,10 @@ behaviour is documented in the [README](../README.md) and the
   pieces never wildcard), bounded interleaved pages over replayable cursors,
   one-time scoped lane retries, and invalidation on account/settings/principal
   change. A new query can stream NDJSON events so each provider's cards appear
-  as it answers. `services/unifiedQuery.ts` compiles the shared query syntax per
-  provider.
+  as it answers. On that streamed first page Hitomi is asked for one 12-item
+  hydration wave per chunk, and any lane slower than the 12-second lane
+  deadline is reported unavailable and retryable while the others settle.
+  `services/unifiedQuery.ts` compiles the shared query syntax per provider.
 - `services/unifiedTitle.ts` builds comparison-only title keys from recognized
   author/event, language and digital annotations. `censorshipEdition()` reads
   the censorship edition from title labels and source tags; it keeps unmarked,
