@@ -7,7 +7,12 @@ import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
 import type { KavitaClient } from "../src/kavita/client.js";
 import { buildZip } from "../src/downloader/zip.js";
-import { setComicInfoFields } from "../src/lib/cbz.js";
+import {
+  captureArchiveSnapshot,
+  setComicInfoFields,
+  setSeriesTitleInCbzFiles,
+} from "../src/lib/cbz.js";
+import { watchArchiveIo } from "./helpers/archiveIo.js";
 import { migrateSchema } from "../src/db/migrations.js";
 import { pruneMetadataHistory } from "../src/db/metadataRetention.js";
 
@@ -257,6 +262,146 @@ test("unreadable archives fail before an edit begins and preserve the attempt", 
   );
   assert.equal(writes, 0);
   assert.equal(listMetadataHistory(6).items[0].status, "partial");
+});
+
+/** Distinct one-page archives, each with its own chapter number in ComicInfo. */
+function chapterArchives(prefix: string, count: number): string[] {
+  return Array.from({ length: count }, (_, index) => {
+    const file = path.join(directory, `${prefix}-${index + 1}.cbz`);
+    fs.writeFileSync(
+      file,
+      buildZip([
+        { name: "001.jpg", data: Buffer.from(`${prefix} page ${index}`) },
+        {
+          name: "ComicInfo.xml",
+          data: Buffer.from(
+            `<ComicInfo><Series>Old Name</Series><Number>${index + 1}</Number></ComicInfo>`
+          ),
+        },
+      ])
+    );
+    return file;
+  });
+}
+
+function operationSteps(seriesId: number) {
+  const operationId = listMetadataHistory(seriesId).items[0].id;
+  return getDb()
+    .select()
+    .from(schema.metadataOperationSteps)
+    .where(eq(schema.metadataOperationSteps.operationId, operationId))
+    .orderBy(schema.metadataOperationSteps.id)
+    .all();
+}
+
+test("a multi-archive rename records every archive's exact before and after snapshot, reading at most 4 archives at a time", async () => {
+  const { client } = fixture(9);
+  const files = chapterArchives("rename", 10);
+  const before = await Promise.all(files.map(captureArchiveSnapshot));
+  let capture: ReturnType<typeof watchArchiveIo>["seen"] | undefined;
+  let finish: ReturnType<typeof watchArchiveIo> | undefined;
+  try {
+    await withMetadataHistory(
+      client,
+      9,
+      "comicinfo-edit",
+      {},
+      async (journal) => {
+        const io = watchArchiveIo();
+        try {
+          await journal.captureArchives(files);
+        } finally {
+          io.stop();
+        }
+        capture = io.seen;
+        await setSeriesTitleInCbzFiles(files, "New Name");
+        finish = watchArchiveIo();
+      }
+    );
+  } finally {
+    finish?.stop();
+  }
+  for (const seen of [capture!, finish!.seen]) {
+    assert.ok(seen.peakReads > 1, `peak ${seen.peakReads}`);
+    assert.ok(seen.peakReads <= 4, `peak ${seen.peakReads}`);
+    assert.equal(seen.syncRealpaths, 0);
+  }
+  const after = await Promise.all(files.map(captureArchiveSnapshot));
+  const steps = operationSteps(9);
+  assert.deepEqual(
+    steps.map((step) => step.target),
+    files.map((file) => path.resolve(file))
+  );
+  assert.deepEqual(
+    steps.map((step) => JSON.parse(step.beforeJson)),
+    before
+  );
+  assert.deepEqual(
+    steps.map((step) => JSON.parse(step.afterJson!)),
+    after
+  );
+  assert.ok(steps.every((step) => step.status === "observed"));
+  const entry = listMetadataHistory(9).items[0];
+  assert.equal(entry.status, "completed");
+  const detail = metadataHistoryDetail(9, entry.id)!;
+  assert.deepEqual(
+    detail.archives.map((archive) => archive.target).toSorted(),
+    files.map((file) => path.basename(file)).toSorted()
+  );
+  for (const archive of detail.archives)
+    assert.deepEqual(
+      archive.changes.find((change) => change.field === "Series"),
+      {
+        field: "Series",
+        before: { present: true, value: "Old Name" },
+        after: { present: true, value: "New Name" },
+      }
+    );
+});
+
+test("archives that cannot be read back are unverified while the rest of the batch is observed", async () => {
+  const { client } = fixture(10);
+  const files = chapterArchives("vanish", 6);
+  await withMetadataHistory(
+    client,
+    10,
+    "comicinfo-edit",
+    {},
+    async (journal) => {
+      await journal.captureArchives(files);
+      await setSeriesTitleInCbzFiles(files, "New Name");
+      fs.rmSync(files[1]);
+      fs.rmSync(files[4]);
+    }
+  );
+  assert.deepEqual(
+    operationSteps(10).map((step) => step.status),
+    ["observed", "unverified", "observed", "observed", "unverified", "observed"]
+  );
+  const entry = listMetadataHistory(10).items[0];
+  assert.equal(entry.status, "unverified");
+  const detail = metadataHistoryDetail(10, entry.id)!;
+  assert.match(
+    detail.message!,
+    /Could not capture archive after operation: vanish-2\.cbz; Could not capture archive after operation: vanish-5\.cbz/
+  );
+});
+
+test("one unreadable archive in a batch records no before snapshots and starts no edit", async () => {
+  const { client } = fixture(11);
+  const files = chapterArchives("unreadable", 6);
+  fs.rmSync(files[3]);
+  let writes = 0;
+  await assert.rejects(
+    withMetadataHistory(client, 11, "comicinfo-edit", {}, async (journal) => {
+      await journal.captureArchives(files);
+      writes++;
+    }),
+    /ENOENT/
+  );
+  assert.equal(writes, 0);
+  assert.equal(listMetadataHistory(11).items[0].status, "partial");
+  assert.deepEqual(operationSteps(11), []);
 });
 
 test("pagination and detail are scoped by both connection and series; invalid cursors fail", async () => {
