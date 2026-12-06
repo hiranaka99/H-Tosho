@@ -425,6 +425,7 @@ async function executeTypedJob(
         progress: (current, total) =>
           jobQueue.setProgress(job.id, current, total),
         log,
+        logBatch: (entries) => jobQueue.logBatch(job.id, entries),
       });
     case "check-watched-searches":
       return runWatchedSearchJob(typed, log);

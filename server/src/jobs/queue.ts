@@ -77,6 +77,10 @@ export type LogFn = (
   level: "info" | "warn" | "error" | "success",
   message: string
 ) => void;
+export interface JobLogEntry {
+  level: Parameters<LogFn>[0];
+  message: string;
+}
 export type JobHandler = (
   job: Job,
   log: LogFn,
@@ -903,6 +907,15 @@ class JobQueue {
 
   log(jobId: number, level: string, message: string): void {
     getDb().insert(schema.jobLogs).values({ jobId, level, message }).run();
+  }
+
+  /** Write several log lines of one job in one transaction, in order. */
+  logBatch(jobId: number, entries: readonly JobLogEntry[]): void {
+    if (!entries.length) return;
+    getDb().transaction((tx) => {
+      for (const { level, message } of entries)
+        tx.insert(schema.jobLogs).values({ jobId, level, message }).run();
+    });
   }
 
   private claimNext(): Job | null {

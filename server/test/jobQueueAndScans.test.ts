@@ -295,3 +295,35 @@ test("edit-comicinfo fails with manual-scan guidance when Kavita never picks up 
     delete process.env.HTOSHO_EDIT_VERIFY_TIMEOUT_MS;
   }
 });
+
+test("a batched log write keeps its entries in order and commits all or none", () => {
+  const id = jobQueue.enqueue("clear-overrides", {});
+  jobQueue.log(id, "info", "before");
+  jobQueue.logBatch(id, [
+    { level: "warn", message: "first" },
+    { level: "info", message: "second" },
+    { level: "success", message: "third" },
+  ]);
+  jobQueue.logBatch(id, []);
+  assert.deepEqual(
+    jobQueue.logs(id).map((log) => [log.level, log.message]),
+    [
+      ["info", "Job enqueued: clear-overrides"],
+      ["info", "before"],
+      ["warn", "first"],
+      ["info", "second"],
+      ["success", "third"],
+    ]
+  );
+  assert.throws(() =>
+    jobQueue.logBatch(id, [
+      { level: "info", message: "kept only with the rest" },
+      { level: "info", message: null as unknown as string },
+    ])
+  );
+  assert.equal(
+    jobQueue.logs(id).at(-1)!.message,
+    "third",
+    "a failed batch writes none of its entries"
+  );
+});
