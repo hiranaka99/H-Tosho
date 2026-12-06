@@ -219,3 +219,27 @@ test("disabled Discord never replays finds when it is enabled again", async () =
   assert.equal(requests.length, 1);
   assert.equal(getWatchedSearch(watch.id)!.seenCount, 2);
 });
+
+test("a failed Discord webhook call cancels its unread response body", async () => {
+  addWatchedSearch("hitomi", "artist:unread-body");
+  await check();
+  let cancelled = 0;
+  response = () =>
+    Promise.resolve(
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.enqueue(new TextEncoder().encode("rate limited"));
+          },
+          cancel() {
+            cancelled++;
+          },
+        }),
+        { status: 500 }
+      )
+    );
+  galleries = [gallery("unread")];
+  const result = await check();
+  assert.equal(result.notificationFailed, 1);
+  assert.equal(cancelled, 1, "the connection is released");
+});

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { beforeEach, test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
+import Database from "better-sqlite3";
 
 process.env.HTOSHO_DATA_DIR = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-suggested-follows-")
@@ -15,8 +16,12 @@ const {
   followedArtists,
   artistWatchQuery,
 } = await import("../src/services/suggestedFollows.js");
-const { addWatchedSearch, listWatchedSearches } =
+const { addWatchedSearch, listWatchedSearches, removeWatchedSearch } =
   await import("../src/services/watchedSearches.js");
+const { recordGalleryTags } =
+  await import("../src/services/recommendations.js");
+const { saveRecommendationFeedback } =
+  await import("../src/services/recommendationFeedback.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { api } = await import("../src/routes/api.js");
 initDb();
@@ -176,4 +181,116 @@ test("following creates a named watch once, without checking or downloading anyt
     body: JSON.stringify({ artist: 'a "b"', source: "hitomi" }),
   });
   assert.equal(bad.status, 400);
+});
+
+/** The SQL statements `run` prepares on the database connection. */
+function statementsDuring(run: () => void): string[] {
+  const prepare = mock.method(Database.prototype, "prepare");
+  try {
+    run();
+  } finally {
+    prepare.mock.restore();
+  }
+  return prepare.mock.calls.map((call) => call.arguments[0]);
+}
+
+const suggestedArtists = () =>
+  listSuggestedFollows().map((item) => item.artist);
+
+test("loading suggestions again with nothing written in between reads no rows", () => {
+  downloaded("hitomi", ["Kirin Kakeru"]);
+  downloaded("hitomi", ["Kirin Kakeru"]);
+  const first = listSuggestedFollows();
+  let again: typeof first = [];
+  const statements = statementsDuring(() => {
+    again = listSuggestedFollows();
+  });
+  assert.deepEqual(statements, []);
+  assert.deepEqual(again, first);
+});
+
+test("a completed download, feedback or a watch change shows on the next load", () => {
+  downloaded("hitomi", ["Kirin Kakeru"]);
+  assert.deepEqual(suggestedArtists(), []);
+  const gallery = {
+    source: "hitomi" as const,
+    galleryId: "900",
+    title: "Completed",
+    artists: ["Kirin Kakeru"],
+    tags: [],
+  };
+  recordGalleryTags(
+    "hitomi",
+    gallery as unknown as Parameters<typeof recordGalleryTags>[1]
+  );
+  assert.deepEqual(
+    suggestedArtists(),
+    ["Kirin Kakeru"],
+    "a completed download counts"
+  );
+  saveRecommendationFeedback(
+    "mute-artist",
+    { source: "hitomi", galleryId: "900", artist: "Kirin Kakeru" },
+    gallery as unknown as Parameters<typeof saveRecommendationFeedback>[2]
+  );
+  assert.deepEqual(
+    suggestedArtists(),
+    [],
+    "muting the artist hides the suggestion"
+  );
+  saveRecommendationFeedback("unmute-artist", {
+    source: "hitomi",
+    galleryId: "900",
+    artist: "kirin kakeru",
+  });
+  assert.deepEqual(
+    suggestedArtists(),
+    ["Kirin Kakeru"],
+    "unmuting brings it back"
+  );
+  const watch = addWatchedSearch("hitomi", "artist:kirin_kakeru");
+  assert.deepEqual(
+    suggestedArtists(),
+    [],
+    "a watch covering the artist hides it"
+  );
+  removeWatchedSearch(watch.id, watch.revision);
+  assert.deepEqual(
+    suggestedArtists(),
+    ["Kirin Kakeru"],
+    "removing the watch brings it back"
+  );
+});
+
+test("each artist name is normalized once per computation", () => {
+  for (let i = 0; i < 5; i++) downloaded("hitomi", ["Kirin Kakeru", "Mana"]);
+  feedback({
+    liked: [
+      {
+        source: "hitomi",
+        galleryId: "x",
+        title: "Liked",
+        artists: ["Kirin Kakeru"],
+        tags: [],
+      },
+    ],
+    mutedArtists: [],
+    mutedTags: [],
+  });
+  const normalize = mock.method(String.prototype, "normalize");
+  let items: ReturnType<typeof listSuggestedFollows> = [];
+  try {
+    items = listSuggestedFollows();
+  } finally {
+    normalize.mock.restore();
+  }
+  const normalized = normalize.mock.calls.map((call) => call.this as string);
+  assert.deepEqual(
+    items.map((item) => [item.artist, item.downloads, item.liked]),
+    [
+      ["Kirin Kakeru", 5, 1],
+      ["Mana", 5, 0],
+    ]
+  );
+  assert.deepEqual(normalized.toSorted(), ["Kirin Kakeru", "Mana"]);
 });

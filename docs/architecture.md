@@ -959,6 +959,12 @@ behaviour is documented in the [README](../README.md) and the
   selections with serve history in a transaction. Dismissal, feedback and undo
   share eligibility and reconciliation. Taste aggregation lives in
   `recommendationProfile.ts`.
+- Completed Hitomi and nHentai downloads without `gallery_tags` rows (legacy
+  downloads, failed captures) get their tags backfilled in the background:
+  generation starts the backfill and never awaits it, so a roll uses the tags
+  that exist and later rolls pick up what it finds. At most one backfill runs
+  at a time, each pass scrapes at most 25 galleries, unreachable galleries
+  back off, and its failures are logged without reaching generation.
 - Dismiss, undo and feedback do not check Doujin Provider names. Dismiss,
   "more like this" and mutes accept only a gallery served in a recommendation
   set: on today's displayed cards or in serve history (`recommendation_history`,

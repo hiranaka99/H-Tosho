@@ -673,17 +673,45 @@ export function buildProfile(signals: KavitaSeriesSignal[]): TasteProfile {
   };
 }
 
+type PersistGalleryTags = (
+  source: DoujinSource,
+  gallery: DoujinGallery,
+  invalidate: boolean
+) => void;
+
+/** The running backfill; at most one scrapes at a time. */
+let tagBackfill: Promise<void> | null = null;
+
+/**
+ * Start filling in missing tags in the background unless a backfill is
+ * already running. Generation never waits on it: it uses the tags that exist
+ * now, and backfilled tags shape later generations. A failure is logged and
+ * never reaches the caller.
+ */
+export function startTagBackfill(persistGalleryTags: PersistGalleryTags): void {
+  if (tagBackfill) return;
+  const run = backfillMissingTags(persistGalleryTags)
+    .catch((error: unknown) => {
+      console.warn("[recommendations] tag backfill failed:", error);
+    })
+    .finally(() => {
+      if (tagBackfill === run) tagBackfill = null;
+    });
+  tagBackfill = run;
+}
+
+/** Resolves once the running tag backfill (if any) has finished. */
+export async function tagBackfillIdle(): Promise<void> {
+  await tagBackfill;
+}
+
 /**
  * Fill in tag data for completed downloads that predate the gallery_tags table
- * (or whose capture failed). Capped per run so the first recommendation pass
- * stays bounded; remaining galleries fill in on later generations.
+ * (or whose capture failed). Capped per run so each pass stays bounded;
+ * remaining galleries fill in on later passes.
  */
-export async function backfillMissingTags(
-  persistGalleryTags: (
-    source: DoujinSource,
-    gallery: DoujinGallery,
-    invalidate: boolean
-  ) => void
+async function backfillMissingTags(
+  persistGalleryTags: PersistGalleryTags
 ): Promise<void> {
   const db = getDb();
   // Always inspect a bounded missing batch. A global row-count threshold would

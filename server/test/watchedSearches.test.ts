@@ -32,6 +32,7 @@ const {
   addWatchedSearch,
   checkWatchedSearches,
   listWatchedSearches,
+  listWatchedSearchSummaries,
   getWatchedSearch,
   isStaleUpload,
 } = await import("../src/services/watchedSearches.js");
@@ -812,6 +813,75 @@ describe("watched inbox and history", () => {
     );
   });
 
+  it("batch-reviews finds across Doujin Providers with a fixed number of queries per provider", () => {
+    const hitomi = Array.from({ length: 30 }, (_, i) => `batch-h-${i}`);
+    const nhentai = Array.from({ length: 25 }, (_, i) => `batch-n-${i}`);
+    getDb()
+      .insert(schema.watchedSearchNew)
+      .values([
+        ...hitomi.map((id) => batchFind(91001, "hitomi", id)),
+        // The same identity recorded by a second watch shares its review.
+        batchFind(91002, "hitomi", "batch-h-0"),
+        ...nhentai.map((id) => batchFind(91003, "nhentai", id)),
+        // An unnamed find with a named gallery id on another provider stays put.
+        batchFind(91004, "hitomi", "batch-n-0"),
+      ])
+      .run();
+    const named = [
+      ...hitomi.map((galleryId) => ({ source: "hitomi" as const, galleryId })),
+      ...nhentai.map((galleryId) => ({
+        source: "nhentai" as const,
+        galleryId,
+      })),
+    ];
+    const reviewQueries = sqlTouching("watched_search_new", () =>
+      assert.equal(setGalleriesReviewed(named, true), true)
+    );
+    assert.ok(
+      reviewQueries <= 4,
+      `expected at most 2 queries per provider, ran ${reviewQueries}`
+    );
+    assert.equal(inboxTotal(91001), 0);
+    assert.equal(
+      inboxTotal(91002),
+      0,
+      "Every watch's record of a find is reviewed"
+    );
+    assert.equal(inboxTotal(91003), 0);
+    assert.equal(inboxTotal(91004), 1, "Provider identities remain distinct");
+    const reviewedAt = new Set(
+      [91001, 91002, 91003].flatMap((searchId) =>
+        listGalleryFeed({ searchId, view: "history", limit: 100 }).items.map(
+          (item) => item.reviewedAt
+        )
+      )
+    );
+    assert.equal(reviewedAt.size, 1, "Every find is marked identically");
+    assert.ok([...reviewedAt][0]);
+
+    const restoreQueries = sqlTouching("watched_search_new", () =>
+      assert.equal(setGalleriesReviewed(named, false), true)
+    );
+    assert.ok(
+      restoreQueries <= 4,
+      `expected at most 2 queries per provider, ran ${restoreQueries}`
+    );
+    assert.equal(inboxTotal(91001), 30);
+    assert.equal(inboxTotal(91002), 1);
+    assert.equal(inboxTotal(91003), 25);
+
+    assert.equal(
+      setGalleriesReviewed(
+        [...named, { source: "nhentai", galleryId: "batch-h-1" }],
+        true
+      ),
+      false,
+      "A name missing under its own provider fails the batch"
+    );
+    assert.equal(inboxTotal(91001), 30, "Failed batches change nothing");
+    assert.equal(inboxTotal(91003), 25, "Failed batches change nothing");
+  });
+
   it("retains reviewed state when another watch discovers the gallery later", async () => {
     const first = addWatchedSearch("hitomi", "artist:review-origin");
     searchResults = [];
@@ -1016,6 +1086,42 @@ describe("watched inbox and history", () => {
   });
 });
 
+/** How many SQL statements naming `table` run while `action` runs. */
+function sqlTouching(table: string, action: () => void): number {
+  const prepare = Database.prototype.prepare;
+  let count = 0;
+  Database.prototype.prepare = function (
+    this: Database.Database,
+    source: string
+  ) {
+    if (source.includes(`"${table}"`)) count++;
+    return prepare.call(this, source);
+  } as typeof prepare;
+  try {
+    action();
+  } finally {
+    Database.prototype.prepare = prepare;
+  }
+  return count;
+}
+
+/** A find recorded by watch `searchId`. */
+function batchFind(searchId: number, source: string, galleryId: string) {
+  return {
+    searchId,
+    source,
+    query: `batch:${searchId}`,
+    galleryId,
+    title: galleryId,
+    foundAt: "2026-10-03T00:00:00Z",
+  };
+}
+
+/** How many distinct finds of watch `searchId` are still in the Inbox. */
+function inboxTotal(searchId: number): number {
+  return listGalleryFeed({ searchId, view: "inbox" }).total;
+}
+
 const hits = (prefix: string, count: number, uploadedAt?: string) =>
   Array.from({ length: count }, (_, i) => ({
     source: "hitomi",
@@ -1067,5 +1173,15 @@ describe("seen counts", () => {
     assert.equal(seenRows(watch.id), 1500);
     assert.equal(listedSeenCount(watch.id), 1500);
     assert.equal(getWatchedSearch(watch.id)!.seenCount, 1500);
+  });
+
+  it("are listed without reading the seen galleries", () => {
+    assert.equal(
+      sqlTouching("watched_search_seen", () => {
+        listWatchedSearches();
+        listWatchedSearchSummaries();
+      }),
+      0
+    );
   });
 });
