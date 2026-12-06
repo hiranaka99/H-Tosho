@@ -872,6 +872,10 @@ const isRecommendationLibraryItem = objectOf({
 });
 const isRecommendationLibraryList = arrayOf(isRecommendationLibraryItem);
 const isProviderInfoList = arrayOf(isProviderInfo);
+const isSaveProviderReply = objectOf({
+  ok: isBoolean,
+  provider: isProviderInfo,
+});
 const isTestProviderReply = objectOf({
   ok: isBoolean,
   error: optional(isString),
@@ -1426,7 +1430,7 @@ export const api = {
     id: string,
     setting: { enabled?: boolean; credentials?: Record<string, string> }
   ) =>
-    request(isOk, `/providers/${id}`, {
+    request(isSaveProviderReply, `/providers/${id}`, {
       method: "PUT",
       body: JSON.stringify(setting),
     }),
