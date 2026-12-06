@@ -1,11 +1,12 @@
 /**
- * Short-lived bounded LRU TTL cache with inflight deduplication for Metadata
- * Provider reads (search and series metadata).
+ * Short-lived bounded LRU TTL cache with inflight deduplication for provider
+ * reads (Metadata Provider search and series metadata, E-Hentai tag
+ * suggestions).
  *
  * - Bounded by `maxEntries` (Map insertion order = LRU order).
  * - Concurrent identical reads share one upstream request while each caller
  *   observes its own `AbortSignal`; the shared upstream request aborts only if
- *   every subscriber cancels.
+ *   every subscriber cancels, and a later caller then starts a fresh read.
  * - `bypassCache: true` skips cached and inflight reads so scheduled refreshes
  *   always observe fresh upstream data, then updates the cache with the fresh
  *   result.
@@ -127,7 +128,11 @@ export class ProviderLookupCache<V> {
       if (decremented) return;
       decremented = true;
       active.subscribers--;
-      if (active.subscribers <= 0) active.controller.abort();
+      if (active.subscribers > 0) return;
+      active.controller.abort();
+      // A caller arriving before the aborted load settles starts afresh
+      // rather than inheriting the cancellation.
+      if (this.inflight.get(key) === active) this.inflight.delete(key);
     };
     try {
       const result = await awaitWithSignal(active.promise, opts?.signal, () => {

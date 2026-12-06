@@ -5,7 +5,7 @@ import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
-import { after, test } from "node:test";
+import { after, mock, test } from "node:test";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-ehentai-search-")
@@ -2128,4 +2128,208 @@ test("a paged search that requires metadata reads results again that an earlier 
     required.items.map((item) => item.artists),
     galleries.map(() => ["sample artist"])
   );
+});
+
+// ---------------- tag suggestion cache ----------------
+
+const tagSuggestRequests = () =>
+  requests.filter(
+    (r) =>
+      r.path === "/api.php" &&
+      (JSON.parse(r.body ?? "{}") as { method?: string }).method ===
+        "tagsuggest"
+  );
+
+/** Answer each tag suggestion lookup with one artist: `<prefix> one`. */
+function routeTagSuggestions(): void {
+  route = (_hostname, requestPath, _method, body) => {
+    if (requestPath !== "/api.php" || !body)
+      return { status: 404, body: "no route" };
+    const { text } = JSON.parse(body) as { text: string };
+    return {
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        tags: { "1": { ns: "artist", tn: `${text.replace(/^\w+:/, "")} one` } },
+      }),
+    };
+  };
+}
+
+test("repeating an E-Hentai tag suggestion lookup answers without calling E-Hentai again", async () => {
+  resetRequests();
+  routeTagSuggestions();
+
+  const first = await ehentaiProvider.suggest!("artist:repeatcache");
+  const again = await ehentaiProvider.suggest!("artist:repeatcache");
+
+  assert.deepEqual(
+    first.map((s) => s.filter),
+    ['artist:"repeatcache one$"']
+  );
+  assert.deepEqual(again, first);
+  assert.equal(tagSuggestRequests().length, 1);
+});
+
+test("an E-Hentai tag suggestion is answered from memory for 5 minutes, then asked again", async () => {
+  resetRequests();
+  routeTagSuggestions();
+  // Start well past the lane's last request so pacing never waits on the
+  // frozen clock.
+  mock.timers.enable({ apis: ["Date"], now: Date.now() + 60_000 });
+  try {
+    await ehentaiProvider.suggest!("artist:expirycache");
+    mock.timers.tick(5 * 60_000 - 1_000);
+    await ehentaiProvider.suggest!("artist:expirycache");
+    assert.equal(tagSuggestRequests().length, 1, "still fresh at 4:59");
+
+    mock.timers.tick(2_000);
+    const later = await ehentaiProvider.suggest!("artist:expirycache");
+
+    assert.equal(tagSuggestRequests().length, 2, "expired at 5:01");
+    assert.deepEqual(
+      later.map((s) => s.filter),
+      ['artist:"expirycache one$"']
+    );
+  } finally {
+    mock.timers.reset();
+    // The lane's last start is in the mocked future: start a fresh lane.
+    resetEhentaiGate({ html: FAST_GATE, api: FAST_GATE, image: FAST_GATE });
+  }
+});
+
+test("concurrent identical E-Hentai tag suggestion lookups share one request", async () => {
+  resetRequests();
+  routeTagSuggestions();
+
+  const answers = await Promise.all([
+    ehentaiProvider.suggest!("artist:sharedlookup"),
+    ehentaiProvider.suggest!("artist:sharedlookup"),
+    ehentaiProvider.suggest!("artist:sharedlookup", 1),
+  ]);
+
+  assert.equal(tagSuggestRequests().length, 1);
+  for (const answer of answers)
+    assert.deepEqual(
+      answer.map((s) => s.filter),
+      ['artist:"sharedlookup one$"']
+    );
+});
+
+test("a failed E-Hentai tag suggestion lookup is not remembered as an empty answer", async () => {
+  for (const failure of [
+    { status: 503, body: "unavailable" },
+    {
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Temporarily unavailable" }),
+    },
+  ]) {
+    resetRequests();
+    routeTagSuggestions();
+    const answer = route;
+    route = () => failure;
+    const failed = await outcomeOf(
+      ehentaiProvider.suggest!(`artist:failed${failure.status}`)
+    );
+    route = answer;
+
+    const retried = await ehentaiProvider.suggest!(
+      `artist:failed${failure.status}`
+    );
+
+    assert.equal(failed, "EhentaiUpstreamError", `HTTP ${failure.status}`);
+    assert.deepEqual(
+      retried.map((s) => s.filter),
+      [`artist:"failed${failure.status} one$"`]
+    );
+    assert.equal(tagSuggestRequests().length, 2);
+  }
+});
+
+/** Run `body` with the API lane busy: each lookup waits `gapMs` for its turn. */
+async function withBusyApiLane(
+  gapMs: number,
+  body: () => Promise<void>
+): Promise<void> {
+  resetEhentaiGate({
+    html: FAST_GATE,
+    api: { minGapMs: gapMs, maxConcurrent: 1 },
+    image: FAST_GATE,
+  });
+  try {
+    await ehentaiProvider.suggest!(`artist:primer${Math.random()}`);
+    await body();
+  } finally {
+    resetEhentaiGate({ html: FAST_GATE, api: FAST_GATE, image: FAST_GATE });
+  }
+}
+
+test("an E-Hentai tag suggestion lookup shared with a cancelled one is still answered", async () => {
+  resetRequests();
+  routeTagSuggestions();
+  await withBusyApiLane(150, async () => {
+    const cancel = new AbortController();
+    const cancelled = outcomeOf(
+      ehentaiProvider.suggest!(
+        "artist:sharedcancel",
+        10,
+        undefined,
+        cancel.signal
+      )
+    );
+    const other = ehentaiProvider.suggest!("artist:sharedcancel");
+    await pause(20);
+
+    cancel.abort();
+
+    assert.equal(await cancelled, "AbortError");
+    assert.deepEqual(
+      (await other).map((s) => s.filter),
+      ['artist:"sharedcancel one$"']
+    );
+  });
+});
+
+test("an E-Hentai tag suggestion lookup made right after a cancelled one is answered", async () => {
+  resetRequests();
+  routeTagSuggestions();
+  await withBusyApiLane(150, async () => {
+    const cancel = new AbortController();
+    const cancelled = outcomeOf(
+      ehentaiProvider.suggest!("artist:retyped", 10, undefined, cancel.signal)
+    );
+    await pause(20);
+
+    cancel.abort();
+    const retyped = outcomeOf(ehentaiProvider.suggest!("artist:retyped"));
+
+    assert.equal(await cancelled, "AbortError");
+    assert.equal(await retyped, "answered");
+    assert.deepEqual(
+      (await ehentaiProvider.suggest!("artist:retyped")).map((s) => s.filter),
+      ['artist:"retyped one$"'],
+      "the answer, not an empty one, is remembered"
+    );
+  });
+});
+
+test("E-Hentai tag suggestions remember the 256 most recent lookups", async () => {
+  resetRequests();
+  routeTagSuggestions();
+  const unpaced = { minGapMs: 0, maxConcurrent: 1 };
+  resetEhentaiGate({ html: FAST_GATE, api: unpaced, image: FAST_GATE });
+  try {
+    await ehentaiProvider.suggest!("artist:boundoldest");
+    for (let i = 0; i < 256; i++)
+      await ehentaiProvider.suggest!(`artist:bound${i}`);
+    resetRequests();
+
+    await ehentaiProvider.suggest!("artist:bound0");
+    assert.equal(tagSuggestRequests().length, 0, "256th most recent kept");
+    await ehentaiProvider.suggest!("artist:boundoldest");
+    assert.equal(tagSuggestRequests().length, 1, "257th most recent dropped");
+  } finally {
+    resetEhentaiGate({ html: FAST_GATE, api: FAST_GATE, image: FAST_GATE });
+  }
 });
