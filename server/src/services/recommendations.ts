@@ -36,6 +36,7 @@ import {
 import {
   buildEligibilityContext,
   eligibleRecommendations,
+  invalidateDismissedGalleries,
   type EligibilityContext,
   type EligibilityOptions,
 } from "./recommendationEligibility.js";
@@ -1264,6 +1265,16 @@ async function doGenerate(
   };
 }
 
+/**
+ * Cards and spares passed the provider's banned-tag recheck when they were
+ * served, so cached page loads and feedback reuse those verdicts instead of
+ * waiting on the provider's network lookups. Rolls still recheck, and a
+ * changed banned-tag list discards the verdicts.
+ */
+const SERVED_ELIGIBILITY: EligibilityOptions = {
+  reuseProviderVerdicts: true,
+};
+
 const cacheKey = (date: string) => `recommendations-v2:${date}`;
 
 function parseCachedSet(valueJson: string): CachedRecommendationSet | null {
@@ -1471,13 +1482,15 @@ function displayedRecommendations(): Promise<RecommendationResponse> {
 }
 
 export async function getRecommendations(): Promise<RecommendationResponse> {
+  // Today's committed set is read as-is: a refresh or feedback running in
+  // another tab replaces it atomically, so the read needn't wait for the lock.
+  const cached = readCached(localDate());
+  // Completed downloads leave gaps, not a new roll. Refresh explicitly to refill.
+  if (cached) return withOwned(cached, undefined, SERVED_ELIGIBILITY);
   return recommendationMutations.run(["displayed-set"], async () => {
     const date = localDate();
-    const cached = readCached(date);
-    if (cached) {
-      // Completed downloads leave gaps, not a new roll. Refresh explicitly to refill.
-      return withOwned(cached);
-    }
+    const current = readCached(date);
+    if (current) return withOwned(current, undefined, SERVED_ELIGIBILITY);
     return generateFor(date, 0).then(withOwned);
   });
 }
@@ -1530,7 +1543,16 @@ export function startRecommendationPreloading(
     void recommendationMutations
       .run(["displayed-set"], async () => {
         const date = localDate();
-        if (!readCached(date)) await generateFor(date, 0);
+        const cached = readCached(date);
+        if (!cached) await generateFor(date, 0);
+        // A restarted server holds no provider verdicts; judging the cached
+        // cards and spares here spares the next page load that recheck.
+        else
+          await eligibleRecommendations(
+            [...cached.items, ...cached.reserve],
+            undefined,
+            SERVED_ELIGIBILITY
+          );
       })
       .catch((error: unknown) => {
         console.warn(
@@ -1628,21 +1650,12 @@ export async function dismissAndReplace(
         },
       })
       .run();
+    invalidateDismissedGalleries();
     profileRevision += 1;
     if (!cached) return displayedRecommendations();
     return reconcileAndRespond(cached);
   });
 }
-
-/**
- * Cards and spares passed the provider's banned-tag recheck when they were
- * served, so feedback reuses those verdicts instead of waiting on the
- * provider's network lookups. Page loads and rolls still recheck, and a
- * changed banned-tag list discards the verdicts.
- */
-const FEEDBACK_ELIGIBILITY: EligibilityOptions = {
-  reuseProviderVerdicts: true,
-};
 
 /** Reconcile the displayed set and answer from the same exclusion snapshot. */
 async function reconcileAndRespond(
@@ -1657,7 +1670,7 @@ async function reconcileAndRespond(
   return withOwned(
     await reconcileDisplayedSet(cached, restore, eligibility),
     eligibility,
-    FEEDBACK_ELIGIBILITY
+    SERVED_ELIGIBILITY
   );
 }
 
@@ -1670,7 +1683,7 @@ async function reconcileDisplayedSet(
   const eligible = await eligibleRecommendations(
     [...cached.items, ...cached.reserve, ...(restore ? [restore] : [])],
     context,
-    FEEDBACK_ELIGIBILITY
+    SERVED_ELIGIBILITY
   );
   const eligibleKeys = new Set(eligible.map(keyOf));
   let items = cached.items.filter((item) => eligibleKeys.has(keyOf(item)));
@@ -1757,6 +1770,7 @@ export async function undoDismiss(
       throw new RecommendationTargetError(
         "This gallery isn’t dismissed, so there is nothing to undo."
       );
+    invalidateDismissedGalleries();
     profileRevision += 1;
     return restoreHistoryItem(source, galleryId);
   });
