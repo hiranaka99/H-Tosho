@@ -3,6 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import {
+  archiveMutations,
+  archiveResourceAsync,
+} from "../src/lib/mutations.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-dl-actions-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -48,6 +52,33 @@ const remove = (id: number) =>
   api.request(`/downloads/${id}`, { method: "DELETE" });
 const post = (id: number, action: string) =>
   api.request(`/downloads/${id}/${action}`, { method: "POST" });
+
+test("Retry failed skips removed downloads and archives under edit", async () => {
+  const removedPath = path.join(dataDir, "removed.cbz");
+  const busyPath = path.join(dataDir, "busy.cbz");
+  fs.writeFileSync(removedPath, "removed");
+  fs.writeFileSync(busyPath, "busy");
+  const removedId = insert({ status: "failed", outputPath: removedPath });
+  const busyId = insert({ status: "failed", outputPath: busyPath });
+  const eligibleId = insert({ status: "failed" });
+  const resource = await archiveResourceAsync(busyPath);
+  const response = api.request("/downloads/retry-failed", { method: "POST" });
+  const removal = remove(removedId);
+  const release = Promise.withResolvers<void>();
+  const edit = archiveMutations.run([resource], () => release.promise);
+  try {
+    assert.equal((await removal).status, 200);
+    const result = await response;
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), { ok: true, count: 1 });
+    assert.equal(downloadQueue.get(removedId), null);
+    assert.equal(downloadQueue.get(busyId)!.state.type, "failed");
+    assert.equal(downloadQueue.get(eligibleId)!.state.type, "queued");
+  } finally {
+    release.resolve();
+    await edit;
+  }
+});
 
 test("a packing download can be neither paused nor cancelled by the user", async () => {
   const id = insert({
@@ -124,6 +155,34 @@ test("a scheduled retry can be retried now", async () => {
   });
   assert.equal((await post(id, "retry")).status, 200);
   assert.equal(downloadQueue.get(id)!.state.type, "queued");
+});
+
+test("Retry leaves an archive alone when an edit starts during the request", async () => {
+  const library = path.join(dataDir, "library");
+  const alias = path.join(dataDir, "library-alias");
+  fs.mkdirSync(library);
+  fs.symlinkSync(
+    library,
+    alias,
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  const archive = path.join(library, "gallery.cbz");
+  fs.writeFileSync(archive, "archive");
+  const id = insert({
+    status: "completed",
+    outputPath: path.join(alias, "gallery.cbz"),
+  });
+  const resource = await archiveResourceAsync(archive);
+  const response = post(id, "retry");
+  const release = Promise.withResolvers<void>();
+  const edit = archiveMutations.run([resource], () => release.promise);
+  try {
+    assert.equal((await response).status, 400);
+    assert.equal(downloadQueue.get(id)!.state.type, "completed");
+  } finally {
+    release.resolve();
+    await edit;
+  }
 });
 
 test("a queued download cannot be retried or resumed", async () => {

@@ -315,7 +315,7 @@ test("retry resumes from pre-seeded partial page files without re-fetching them"
   fs.writeFileSync(path.join(tdir, "1"), "page-1-bytes");
 
   fetchCounts.clear();
-  assert.ok(queue.retry(id));
+  assert.ok(await queue.retry(id));
   await waitForStatus(queue, id, "completed");
 
   // Pages 0 and 1 came from disk; only page 2 hit the network.
@@ -347,7 +347,7 @@ test("resume prefix stops at the first missing page file", async () => {
   fs.writeFileSync(path.join(tdir, "2"), "stale-page-2-bytes");
 
   fetchCounts.clear();
-  assert.ok(queue.retry(id));
+  assert.ok(await queue.retry(id));
   await waitForStatus(queue, id, "completed");
 
   assert.equal(count(PAGES[0]), 0);

@@ -571,7 +571,7 @@ test("pausing an active download frees its concurrency slot for queued work and 
 
   // Resume A: page 0 is NOT re-fetched, only page 1 is fetched, and A completes.
   blockPage1 = false;
-  assert.equal(queue.resume(idA), true);
+  assert.equal(await queue.resume(idA), true);
   await waitForStatus(queue, idA, "completed");
   assert.equal(
     fetchCounts.get("https://cdn.test/slot-a/0.jpg"),
@@ -643,7 +643,7 @@ test("retry bumps revision and broadcasts queued state immediately even when all
       });
   });
   try {
-    assert.equal(queue.retry(failedId), true);
+    assert.equal(await queue.retry(failedId), true);
     assert.ok(
       broadcasted.length >= 1,
       "retry must broadcast immediately even when slots are full"
@@ -846,7 +846,7 @@ test("prioritize, pauseAll, resumeAll, retryFailed, clearCancelled, onSettingsCh
   fs.mkdirSync(cancelledScratch, { recursive: true });
   fs.writeFileSync(path.join(cancelledScratch, "0"), "partial");
 
-  assert.equal(queue.retryFailed(), 1);
+  assert.equal(await queue.retryFailed(), 1);
   await waitForStatus(queue, failedPermanent, "completed");
   assert.equal(queue.get(cancelledRow)!.state.type, "cancelled");
   assert.equal(queue.get(retryWaitRow)!.state.type, "retry-wait");

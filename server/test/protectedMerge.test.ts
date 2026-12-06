@@ -488,7 +488,7 @@ function createScriptedDownloads(root: string): {
         });
         return id;
       },
-      retry: (id: number) => {
+      retry: async (id: number) => {
         const row = readTask(id);
         if (!row) return false;
         getDb()

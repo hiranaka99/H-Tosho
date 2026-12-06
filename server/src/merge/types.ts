@@ -113,7 +113,7 @@ export interface MergeDownloadPort {
     mergeJobId: number;
     url?: string;
   }): number;
-  retry(id: number): boolean;
+  retry(id: number, signal?: AbortSignal): Promise<boolean>;
   cancel(id: number): boolean;
   cancelByMergeJob(mergeJobId: number): void;
   attachToMergeJob(downloadIds: readonly number[], mergeJobId: number): void;
