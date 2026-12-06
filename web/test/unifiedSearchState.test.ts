@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reducer } from "../src/pages/downloader/useUnifiedSearch.js";
+import { QueryClient } from "@tanstack/react-query";
+import {
+  initialUnifiedState,
+  reducer,
+  saveUnifiedSnapshot,
+} from "../src/pages/downloader/useUnifiedSearch.js";
 
 type State = Parameters<typeof reducer>[0];
 
@@ -134,4 +139,93 @@ test("late progress from a finished or replaced search is ignored", () => {
     providers: [],
   });
   assert.equal(after, settled);
+});
+
+// ---------------- Back navigation: page-1 snapshots ----------------
+
+const searchedAt = Date.parse("2026-12-06T12:00:00Z");
+const page1 = {
+  ...idle,
+  draft: "x",
+  committed: "x",
+  entries: [card("e1", ["hitomi", "nhentai"]), card("e2", ["hitomi"])],
+  cursor: "c1",
+  hasMore: true,
+  loadedUniqueCount: 2,
+  providers: providers("success"),
+};
+
+test("returning to a search finished moments ago shows its page-1 cards without searching again", () => {
+  const queryClient = new QueryClient();
+  saveUnifiedSnapshot(queryClient, page1, searchedAt);
+
+  const restored = initialUnifiedState(
+    queryClient,
+    { draft: "x", committed: "x" },
+    searchedAt + 60_000
+  );
+  assert.equal(restored.status, "idle");
+  assert.equal(restored.committed, "x");
+  assert.equal(restored.draft, "x");
+  assert.deepEqual(
+    restored.entries.map((e) => e.entryId),
+    ["e1", "e2"]
+  );
+  assert.equal(restored.entries[0].variants.length, 2);
+  assert.equal(restored.cursor, "c1", "later pages continue the session");
+  assert.equal(restored.hasMore, true);
+  assert.equal(restored.loadedUniqueCount, 2);
+  assert.deepEqual(restored.providers, page1.providers);
+  assert.equal(restored.error, null);
+});
+
+test("a different query or an old snapshot starts a fresh search", () => {
+  const queryClient = new QueryClient();
+  saveUnifiedSnapshot(queryClient, page1, searchedAt);
+
+  const other = initialUnifiedState(
+    queryClient,
+    { draft: "y", committed: "y" },
+    searchedAt + 60_000
+  );
+  assert.equal(other.committed, "y");
+  assert.deepEqual(other.entries, [], "nothing to show: the hook searches");
+  assert.equal(other.cursor, null);
+
+  const old = initialUnifiedState(
+    queryClient,
+    { draft: "x", committed: "x" },
+    searchedAt + 10 * 60_000
+  );
+  assert.equal(old.committed, "x");
+  assert.deepEqual(old.entries, []);
+  assert.equal(old.cursor, null);
+});
+
+test("a search still running or one that failed is not kept for Back", () => {
+  const queryClient = new QueryClient();
+  saveUnifiedSnapshot(
+    queryClient,
+    { ...page1, status: "searching" },
+    searchedAt
+  );
+  saveUnifiedSnapshot(
+    queryClient,
+    {
+      ...page1,
+      committed: "y",
+      entries: [],
+      error: { message: "boom", kind: "session" },
+    },
+    searchedAt
+  );
+  for (const q of ["x", "y"]) {
+    const state = initialUnifiedState(
+      queryClient,
+      { draft: q, committed: q },
+      searchedAt + 1_000
+    );
+    assert.deepEqual(state.entries, []);
+    assert.equal(state.error, null);
+  }
 });
