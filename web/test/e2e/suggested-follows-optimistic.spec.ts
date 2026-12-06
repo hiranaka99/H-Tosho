@@ -82,10 +82,14 @@ test("Suggested Follows Follow, Dismiss and Undo respond before their requests s
     return route.fulfill({ json: { items: offered.map(suggestion) } });
   });
   let watchListReads = 0;
-  await page.route("**/api/watched-searches", (route) => {
-    if (route.request().method() === "GET") watchListReads++;
-    return route.fallback();
-  });
+  // Either watch listing, slim or with finds.
+  await page.route(
+    (url) => url.pathname === "/api/watched-searches",
+    (route) => {
+      if (route.request().method() === "GET") watchListReads++;
+      return route.fallback();
+    }
+  );
   const follow = held();
   await page.route("**/api/watched-searches/suggestions/follow", follow.handle);
   const dismiss = held();
@@ -108,6 +112,7 @@ test("Suggested Follows Follow, Dismiss and Undo respond before their requests s
   const watchCount = Number(
     /\((\d+)\)/.exec((await manage.textContent()) ?? "")?.[1]
   );
+  await expect.poll(() => watchListReads).toBeGreaterThan(0);
   const readsBefore = watchListReads;
 
   // Follow: the suggestion leaves at once; the returned watch joins the list.

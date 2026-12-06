@@ -7,7 +7,10 @@ import {
 import { Link } from "react-router";
 import { ChevronDown, Plus, UserPlus, X } from "lucide-react";
 import { api, type SuggestedFollow } from "../../lib/api";
-import type { WatchedSearch } from "../../../../server/src/contracts/following";
+import type {
+  WatchedSearch,
+  WatchedSearchSummary,
+} from "../../../../server/src/contracts/following";
 import { toast } from "../../lib/toast";
 import { Button } from "../../components/ui";
 import { SourceBadge } from "./GalleryCard";
@@ -43,30 +46,42 @@ function hideSuggestion(qc: QueryClient, artist: string): () => void {
     );
 }
 
-/** Adds a watch the server returned to the cached watch list, without reading the list again. */
-function addWatch(qc: QueryClient, watch: WatchedSearch): void {
-  qc.setQueryData<WatchedSearch[]>(queryKeys.watchedSearches(), (current) =>
-    current && !current.some((item) => item.id === watch.id)
-      ? [...current, watch]
-      : current
-  );
-}
+/** Both cached watch listings: the slim one and the one Manage watches reads. */
+const WATCH_LISTS = [
+  queryKeys.watchedSearchSummaries(),
+  queryKeys.watchedSearchesWithResults(),
+];
 
-/** Removes a watch from the cached watch list; the returned function puts it back. */
-function removeWatch(qc: QueryClient, id: number): () => void {
-  const watches = qc.getQueryData<WatchedSearch[]>(queryKeys.watchedSearches());
-  const index = watches?.findIndex((watch) => watch.id === id) ?? -1;
-  if (!watches || index < 0) return noop;
-  const removed = watches[index];
-  qc.setQueryData<WatchedSearch[]>(queryKeys.watchedSearches(), (current) =>
-    current?.filter((watch) => watch.id !== id)
-  );
-  return () =>
-    qc.setQueryData<WatchedSearch[]>(queryKeys.watchedSearches(), (current) =>
-      current && !current.some((watch) => watch.id === id)
-        ? current.toSpliced(index, 0, removed)
+/** Adds a watch the server returned to the cached watch lists, without reading them again. */
+function addWatch(qc: QueryClient, watch: WatchedSearch): void {
+  for (const key of WATCH_LISTS)
+    qc.setQueryData<WatchedSearchSummary[]>(key, (current) =>
+      current && !current.some((item) => item.id === watch.id)
+        ? [...current, watch]
         : current
     );
+}
+
+/** Removes a watch from the cached watch lists; the returned function puts it back. */
+function removeWatch(qc: QueryClient, id: number): () => void {
+  const restores = WATCH_LISTS.map((key) => {
+    const watches = qc.getQueryData<WatchedSearchSummary[]>(key);
+    const index = watches?.findIndex((watch) => watch.id === id) ?? -1;
+    if (!watches || index < 0) return noop;
+    const removed = watches[index];
+    qc.setQueryData<WatchedSearchSummary[]>(key, (current) =>
+      current?.filter((watch) => watch.id !== id)
+    );
+    return () =>
+      qc.setQueryData<WatchedSearchSummary[]>(key, (current) =>
+        current && !current.some((watch) => watch.id === id)
+          ? current.toSpliced(index, 0, removed)
+          : current
+      );
+  });
+  return () => {
+    for (const restore of restores) restore();
+  };
 }
 
 function evidence(item: SuggestedFollow): string {
