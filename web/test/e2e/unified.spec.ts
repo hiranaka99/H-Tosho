@@ -119,6 +119,73 @@ test("unified and E-Hentai autocomplete replace the active term without submitti
   });
 });
 
+test("autocomplete keeps the previous suggestions while typing and answers backspaces from cache", async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  let release: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const names: Record<string, string> = {
+    "artist:sam": "Sam Early",
+    "artist:samp": "Sampo Later",
+  };
+  await page.route("**/api/doujin/suggestions", async (route) => {
+    const { query } = route.request().postDataJSON() as { query: string };
+    requests.push(query);
+    if (query === "artist:samp") await held;
+    const name = names[query] ?? "Unrelated";
+    await route.fulfill({
+      json: [
+        { source: "hitomi", type: "artist", name, filter: `artist:"${name}"` },
+      ],
+    });
+  });
+  await openUnifiedTab(page);
+  const input = page.getByRole("combobox", {
+    name: "Search galleries",
+    exact: true,
+  });
+  const early = page.getByRole("option", { name: /Sam Early/ });
+  const later = page.getByRole("option", { name: /Sampo Later/ });
+  const searching = page.getByText("Searching tags…", { exact: true });
+
+  // A burst of keystrokes is one debounced lookup.
+  await input.click();
+  await input.pressSequentially("artist:sam");
+  await expect(early).toBeVisible();
+  expect(requests).toEqual(["artist:sam"]);
+
+  // While the next lookup is pending the previous list stays put.
+  await input.press("p");
+  await expect.poll(() => requests).toEqual(["artist:sam", "artist:samp"]);
+  await expect(early).toBeVisible();
+  await expect(searching).toBeHidden();
+  release?.();
+  await expect(later).toBeVisible();
+  await expect(early).toBeHidden();
+
+  // Backspacing to a prefix fetched moments ago needs no request.
+  await input.press("Backspace");
+  await expect(early).toBeVisible();
+  await expect(searching).toBeHidden();
+  // Longer than the debounce, so a lookup would have been sent by now.
+  await page.waitForTimeout(500);
+  expect(requests).toEqual(["artist:sam", "artist:samp"]);
+
+  // Refocusing shows the cached list straight away, too.
+  await input.blur();
+  await expect(early).toBeHidden();
+  await input.focus();
+  await expect(early).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(requests).toEqual(["artist:sam", "artist:samp"]);
+
+  // Cached suggestions select from the keyboard as before.
+  await input.press("ArrowDown");
+  await input.press("Enter");
+  await expect(input).toHaveValue('artist:"Sam Early" ');
+});
+
 test("unified search groups the same work across providers with variant provenance", async ({
   page,
 }, testInfo) => {

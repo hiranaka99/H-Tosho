@@ -239,3 +239,5 @@ export function useWatchedFeed(
     reviewGallery,
   };
 }
+
+export type WatchedFeedValue = ReturnType<typeof useWatchedFeed>;
