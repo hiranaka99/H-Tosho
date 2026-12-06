@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { shouldEnableIdentify } from "../src/lib/identifyGating.js";
+import {
+  isIdentifyCurrentLoading,
+  shouldEnableIdentify,
+} from "../src/lib/identifyGating.js";
 import {
   LIBRARY_MATCH_CHUNK,
   pruneLibraryMatchCache,
@@ -154,6 +157,41 @@ test("shouldEnableIdentify gates autoReview and initialCandidate flows until can
       autoReviewDone: false,
     }),
     true
+  );
+});
+
+test("isIdentifyCurrentLoading stays false during background refetch with data, but true on initial load or retry after error", () => {
+  assert.equal(
+    isIdentifyCurrentLoading({
+      isPending: true,
+      isFetching: true,
+      hasData: false,
+    }),
+    true
+  );
+  assert.equal(
+    isIdentifyCurrentLoading({
+      isPending: false,
+      isFetching: true,
+      hasData: true,
+    }),
+    false
+  );
+  assert.equal(
+    isIdentifyCurrentLoading({
+      isPending: false,
+      isFetching: true,
+      hasData: false,
+    }),
+    true
+  );
+  assert.equal(
+    isIdentifyCurrentLoading({
+      isPending: false,
+      isFetching: false,
+      hasData: true,
+    }),
+    false
   );
 });
 

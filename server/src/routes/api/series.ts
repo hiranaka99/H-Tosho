@@ -309,6 +309,7 @@ api.get("/series/needs-review", async (c) => {
               : null,
             status: match.status,
             providerId: match.providerId,
+            providerSeriesId: match.providerSeriesId ?? null,
             matchScore: match.matchScore,
             confirmed: match.confirmed,
             lastSyncedAt: match.lastSyncedAt,

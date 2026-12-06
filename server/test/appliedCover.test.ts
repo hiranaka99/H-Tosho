@@ -113,6 +113,22 @@ describe("appliedSeriesCovers", () => {
     assert.equal(appliedSeriesCovers(SERIES)?.coverUrl, COVER);
   });
 
+  it("finds an applied cover across bounded history pages beyond 10 later non-cover syncs", () => {
+    match({ coverUrl: "https://covers.example/newer.jpg" });
+    history("matched", {
+      coverUpdated: true,
+      coverUrl: COVER,
+      volumeCoverUrls: ["https://covers.example/v1.jpg"],
+    });
+    for (let i = 0; i < 15; i++) {
+      history("updated", { coverUpdated: false });
+    }
+    assert.deepEqual(appliedSeriesCovers(SERIES), {
+      coverUrl: COVER,
+      volumeCoverUrls: ["https://covers.example/v1.jpg"],
+    });
+  });
+
   it("falls back to the stored match metadata for history written before URLs were recorded", () => {
     match({
       coverUrl: COVER,

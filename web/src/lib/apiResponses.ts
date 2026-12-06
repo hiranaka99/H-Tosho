@@ -105,6 +105,7 @@ export const isSeriesRow: Guard<SeriesRow> = objectOf({
   cover: maybe(isString),
   status: isString,
   providerId: maybe(isString),
+  providerSeriesId: maybe(isString),
   matchScore: maybe(isNumber),
   confirmed: optional(isBoolean),
   lastSyncedAt: maybe(isString),

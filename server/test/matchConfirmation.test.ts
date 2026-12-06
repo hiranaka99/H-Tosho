@@ -110,6 +110,11 @@ test("confirmation survives score recalculation and syncing the same identity, b
     true,
     "library cards receive the stored confirmation"
   );
+  assert.equal(
+    library[0].providerSeriesId,
+    candidateId,
+    "library cards receive providerSeriesId so Identify can preview the match immediately"
+  );
   assert.equal((await api.request("/series/1/identify")).status, 200);
   assert.equal(row().confirmed, true);
   assert.equal(

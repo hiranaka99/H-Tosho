@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, lt } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { getKavitaConnection } from "./settings.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
@@ -6,6 +6,7 @@ import { isRecord, readField } from "../contracts/guards.js";
 
 const APPLY_ORIGINS = new Set(["provider-apply", "automatic-sync"]);
 const APPLY_ACTIONS = new Set(["matched", "updated", "failed"]);
+const HISTORY_PAGE_SIZE = 10;
 
 function parseObject(json: string | null): Record<string, unknown> | null {
   if (!json) return null;
@@ -37,7 +38,7 @@ const urls = (value: unknown): string[] | null =>
 export function appliedSeriesCovers(seriesId: number): AppliedCovers | null {
   const db = getDb();
   const match = db
-    .select({ metadataJson: schema.seriesMatches.metadataJson })
+    .select({ id: schema.seriesMatches.id })
     .from(schema.seriesMatches)
     .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
     .get();
@@ -66,39 +67,62 @@ export function appliedSeriesCovers(seriesId: number): AppliedCovers | null {
     .get();
   if (lastWrite && !APPLY_ORIGINS.has(lastWrite.origin)) return null;
 
-  const history = db
-    .select({
-      action: schema.syncHistory.action,
-      detailsJson: schema.syncHistory.detailsJson,
-    })
-    .from(schema.syncHistory)
-    .where(eq(schema.syncHistory.kavitaSeriesId, seriesId))
-    .orderBy(desc(schema.syncHistory.id))
-    .all();
   let newestApply = true;
-  for (const entry of history) {
-    if (entry.action === "unmatched") return null;
-    if (!APPLY_ACTIONS.has(entry.action)) continue;
-    const details = parseObject(entry.detailsJson);
-    if (details?.coverUpdated === true) {
-      if (typeof details.coverUrl === "string" && details.coverUrl)
-        return {
-          coverUrl: details.coverUrl,
-          volumeCoverUrls: urls(details.volumeCoverUrls),
-        };
-      // Older history did not record the URL. The match row is written in the
-      // same transaction as the newest apply entry, so its cover is the one pushed.
-      if (!newestApply) return null;
-      const metadata = parseObject(match.metadataJson);
-      const coverUrl = metadata?.coverUrl;
-      const volumeCovers = Array.isArray(metadata?.volumeCovers)
-        ? metadata.volumeCovers.map((cover: unknown) => readField(cover, "url"))
-        : null;
-      return typeof coverUrl === "string" && coverUrl
-        ? { coverUrl, volumeCoverUrls: urls(volumeCovers) }
-        : null;
+  let beforeId: number | null = null;
+  for (;;) {
+    const history = db
+      .select({
+        id: schema.syncHistory.id,
+        action: schema.syncHistory.action,
+        detailsJson: schema.syncHistory.detailsJson,
+      })
+      .from(schema.syncHistory)
+      .where(
+        beforeId === null
+          ? eq(schema.syncHistory.kavitaSeriesId, seriesId)
+          : and(
+              eq(schema.syncHistory.kavitaSeriesId, seriesId),
+              lt(schema.syncHistory.id, beforeId)
+            )
+      )
+      .orderBy(desc(schema.syncHistory.id))
+      .limit(HISTORY_PAGE_SIZE)
+      .all();
+    if (history.length === 0) return null;
+
+    for (const entry of history) {
+      if (entry.action === "unmatched") return null;
+      if (!APPLY_ACTIONS.has(entry.action)) continue;
+      const details = parseObject(entry.detailsJson);
+      if (details?.coverUpdated === true) {
+        if (typeof details.coverUrl === "string" && details.coverUrl)
+          return {
+            coverUrl: details.coverUrl,
+            volumeCoverUrls: urls(details.volumeCoverUrls),
+          };
+        // Older history did not record the URL. The match row is written in the
+        // same transaction as the newest apply entry, so its cover is the one pushed.
+        if (!newestApply) return null;
+        const stored = db
+          .select({ metadataJson: schema.seriesMatches.metadataJson })
+          .from(schema.seriesMatches)
+          .where(eq(schema.seriesMatches.id, match.id))
+          .get();
+        const metadata = parseObject(stored?.metadataJson ?? null);
+        const coverUrl = metadata?.coverUrl;
+        const volumeCovers = Array.isArray(metadata?.volumeCovers)
+          ? metadata.volumeCovers.map((cover: unknown) =>
+              readField(cover, "url")
+            )
+          : null;
+        return typeof coverUrl === "string" && coverUrl
+          ? { coverUrl, volumeCoverUrls: urls(volumeCovers) }
+          : null;
+      }
+      newestApply = false;
     }
-    newestApply = false;
+
+    if (history.length < HISTORY_PAGE_SIZE) return null;
+    beforeId = history[history.length - 1].id;
   }
-  return null;
 }

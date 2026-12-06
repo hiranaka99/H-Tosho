@@ -64,6 +64,7 @@ describe("review queue", () => {
           status: "matched",
           matchScore: 0.79,
           providerId: "anilist",
+          providerSeriesId: "al-1",
           metadataJson: JSON.stringify({ artists: ["Artist A"] }),
         },
         {
@@ -71,6 +72,7 @@ describe("review queue", () => {
           status: "matched",
           matchScore: 0.62,
           providerId: "anilist",
+          providerSeriesId: "al-2",
         },
         { kavitaSeriesId: 3, status: "matched", matchScore: 0.8 },
         { kavitaSeriesId: 4, status: "failed", matchScore: 0.5 },
@@ -94,6 +96,8 @@ describe("review queue", () => {
       ]
     );
     assert.equal(rows[0].cover, "/api/kavita/series/2/cover?v=cover.jpg");
+    assert.equal(rows[0].providerSeriesId, "al-2");
+    assert.equal(rows[1].providerSeriesId, "al-1");
     assert.deepEqual(rows[1].artists, ["Artist A"]);
     assert.equal(
       calls.length,

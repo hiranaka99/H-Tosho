@@ -53,7 +53,7 @@ import {
 import { shouldEnableIdentify } from "../lib/identifyGating";
 import { VolumeCoverChanges } from "./VolumeCoverChanges";
 import type { CurrentKavita } from "../lib/identifyCurrent";
-import { queryKeys } from "../lib/queryKeys";
+import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 
 const ArtistWorksBrowser = React.lazy(() =>
   import("./ArtistWorksBrowser").then((m) => ({
@@ -87,6 +87,12 @@ const PROTECT_LABELS = {
   cover: "Series and volume covers",
 } as const;
 
+export interface IdentifyInitialMatch {
+  providerId: string;
+  providerSeriesId: string;
+  matchScore?: number | null;
+}
+
 interface IdentifyModalProps {
   seriesId: number;
   current: CurrentKavita;
@@ -95,6 +101,8 @@ interface IdentifyModalProps {
   onRetryCurrent: () => void;
   /** Existing local match row (from GET /series/:id), if any. */
   match: SeriesMatch | null;
+  /** Stored match identity already known from the shelf row so preview/covers start immediately. */
+  initialMatch?: IdentifyInitialMatch | null;
   currentCover?: string | null;
   onClose: () => void;
   reviewPosition?: string;
@@ -493,10 +501,12 @@ function CoverThumb({
   src,
   alt,
   onZoom,
+  priority = false,
 }: {
   src?: string | null;
   alt: string;
   onZoom?: (src: string, alt: string) => void;
+  priority?: boolean;
 }) {
   // Remember which URL failed, so a new cover gets its own chance to load.
   const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
@@ -516,8 +526,9 @@ function CoverThumb({
     <img
       src={src}
       alt={alt}
-      loading="lazy"
+      loading={priority ? "eager" : "lazy"}
       decoding="async"
+      fetchPriority={priority ? "high" : undefined}
       onError={() => setFailedSrc(src)}
       className={cn(size, "rounded object-cover")}
     />
@@ -557,6 +568,7 @@ export function IdentifyModal({
   currentError,
   onRetryCurrent,
   match,
+  initialMatch,
   currentCover,
   onClose,
   reviewPosition,
@@ -566,19 +578,35 @@ export function IdentifyModal({
   initialCandidate,
 }: IdentifyModalProps) {
   const qc = useQueryClient();
+  const autoInitialSelected: MatchCandidate | null =
+    !initialCandidate &&
+    autoReview &&
+    initialMatch?.providerId &&
+    initialMatch.providerSeriesId
+      ? {
+          providerId: initialMatch.providerId,
+          providerSeriesId: initialMatch.providerSeriesId,
+          title: current.name,
+          type: "unknown",
+          score: initialMatch.matchScore ?? 0,
+        }
+      : null;
   const [browseArtists, setBrowseArtists] = React.useState(false);
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const [historyMounted, setHistoryMounted] = React.useState(false);
-  const [autoReviewDone, setAutoReviewDone] = React.useState(false);
+  const [autoReviewDone, setAutoReviewDone] = React.useState(
+    Boolean(autoInitialSelected)
+  );
   const historyId = React.useId();
   const artistBrowser = React.useRef<HTMLDivElement>(null);
   const artistTrigger = React.useRef<HTMLButtonElement>(null);
   const artistBrowserId = React.useId();
   const [selected, setSelected] = React.useState<MatchCandidate | null>(
-    initialCandidate ?? null
+    initialCandidate ?? autoInitialSelected
   );
-  const [reviewingExistingMatch, setReviewingExistingMatch] =
-    React.useState(false);
+  const [reviewingExistingMatch, setReviewingExistingMatch] = React.useState(
+    Boolean(autoInitialSelected)
+  );
   const selectedId = selected
     ? `${selected.providerId}:${selected.providerSeriesId}`
     : null;
@@ -595,7 +623,7 @@ export function IdentifyModal({
   const savedDialogScroll = React.useRef(0);
   const savedCandidateKey = React.useRef<string | null>(null);
   const savedReviewOrigin = React.useRef<"existing" | "list" | "manual">(
-    "list"
+    autoInitialSelected ? "existing" : "list"
   );
   const returningToMatches = React.useRef(false);
   const backButton = React.useRef<HTMLButtonElement>(null);
@@ -624,7 +652,7 @@ export function IdentifyModal({
   // null follows the default: replace the cover unless it is already applied.
   const [coverChoice, setCoverChoice] = React.useState<boolean | null>(null);
   const protection = useQuery({
-    queryKey: ["field-policy", seriesId],
+    queryKey: queryKeys.fieldPolicy(seriesId),
     queryFn: ({ signal }) => api.fieldPolicy(seriesId, { signal }),
   });
   // Shares the sidebar badge's query, so the review threshold costs no extra request.
@@ -655,7 +683,7 @@ export function IdentifyModal({
       });
     },
     onSuccess: (policy: FieldPolicy) => {
-      qc.setQueryData(["field-policy", seriesId], policy);
+      qc.setQueryData(queryKeys.fieldPolicy(seriesId), policy);
       // Protecting a field can resolve a waiting provider update.
       void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
     },
@@ -729,9 +757,10 @@ export function IdentifyModal({
 
   const effectiveHasMatch =
     Boolean(match?.providerId && match.providerSeriesId) ||
+    Boolean(initialMatch?.providerId && initialMatch.providerSeriesId) ||
     (hasMatch && currentLoading);
   const identify = useQuery({
-    queryKey: ["identify", seriesId],
+    queryKey: queryKeys.identify(seriesId),
     queryFn: ({ signal }) => api.identify(seriesId, { signal }),
     // Skip fetching candidates when reviewing an existing match or provided candidate until user asks for matches.
     enabled: shouldEnableIdentify({
@@ -875,7 +904,9 @@ export function IdentifyModal({
       if (res.status === "repaired") showRepairedCover();
       void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
       void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
-      void qc.invalidateQueries({ queryKey: ["metadata-history", seriesId] });
+      void qc.invalidateQueries({
+        queryKey: queryKeys.metadataHistory(seriesId),
+      });
       toast({
         tone: "success",
         title:
@@ -901,8 +932,11 @@ export function IdentifyModal({
     onSuccess: (res) => {
       if (res.coverRepair?.status === "repaired") showRepairedCover();
       void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
-      void qc.invalidateQueries({ queryKey: ["metadata-history", seriesId] });
-      void qc.invalidateQueries({ queryKey: ["applied-cover", seriesId] });
+      void qc.invalidateQueries({
+        queryKey: queryKeys.metadataHistory(seriesId),
+      });
+      void qc.invalidateQueries({ queryKey: queryKeys.appliedCover(seriesId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.volumeCovers(seriesId) });
       void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
       void qc.invalidateQueries({ queryKey: queryKeys.libraries() });
       void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
@@ -983,7 +1017,7 @@ export function IdentifyModal({
       (a, b) => pinned(b) - pinned(a) || b.score - a.score
     );
   }, [alternatives, tab, manualKey]);
-  const openedExisting = React.useRef(false);
+  const openedExisting = React.useRef(Boolean(autoInitialSelected));
   const hasExistingMatch = Boolean(match);
   const matchScore = match?.matchScore;
   React.useEffect(() => {
@@ -1021,12 +1055,11 @@ export function IdentifyModal({
   // same path Apply & Sync uses, so the diff previews exactly what will push.
   // Series-scoped: the title choices keep this series' Edition Label.
   const preview = useQuery({
-    queryKey: [
-      "identify-preview",
+    queryKey: queryKeys.identifyPreview(
       seriesId,
       selected?.providerId,
-      selected?.providerSeriesId,
-    ],
+      selected?.providerSeriesId
+    ),
     queryFn: selected
       ? ({ signal }) =>
           api.seriesCandidateMetadata(
@@ -1038,11 +1071,31 @@ export function IdentifyModal({
       : skipToken,
     enabled: !!selected,
   });
+  // MangaDex is the only Metadata Provider returning volume covers; start the
+  // Kavita volumes query concurrently instead of waiting for preview to resolve.
+  useQuery({
+    queryKey: queryKeys.volumeCovers(
+      seriesId,
+      selected?.providerId,
+      selected?.providerSeriesId
+    ),
+    queryFn: selected
+      ? ({ signal }) =>
+          api.volumeCovers(
+            seriesId,
+            selected.providerId,
+            selected.providerSeriesId,
+            { signal }
+          )
+      : skipToken,
+    enabled: selected?.providerId === "mangadex",
+    staleTime: QUERY_STALE_TIME.SHORT,
+  });
   // Covers from an earlier apply, read fresh for each review: a restore can replace them.
   const appliedCover = useQuery({
-    queryKey: ["applied-cover", seriesId],
+    queryKey: queryKeys.appliedCover(seriesId),
     queryFn: ({ signal }) => api.appliedCover(seriesId, { signal }),
-    enabled: !!selected,
+    enabled: Boolean(selected) || effectiveHasMatch,
     staleTime: 0,
   });
   const resolvedTitle =
@@ -1827,6 +1880,7 @@ export function IdentifyModal({
                                   `/api/kavita/series/${seriesId}/cover`
                                 }
                                 alt="Current cover"
+                                priority
                                 onZoom={(s, a) =>
                                   setZoomCover({ src: s, alt: a })
                                 }
@@ -1857,6 +1911,7 @@ export function IdentifyModal({
                               <CoverThumb
                                 src={diff.coverCandidate}
                                 alt="Proposed cover"
+                                priority
                                 onZoom={(s, a) =>
                                   setZoomCover({ src: s, alt: a })
                                 }

@@ -7,6 +7,7 @@ import {
 } from "../../../server/src/contracts/volumeCovers";
 import type { VolumeCover } from "../../../server/src/providers/types";
 import { api } from "../lib/api";
+import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
 import { Badge, Button, Spinner } from "./ui";
 
@@ -159,10 +160,10 @@ export function VolumeCoverChanges({
   onZoom: (src: string, alt: string) => void;
 }) {
   const current = useQuery({
-    queryKey: ["volume-covers", seriesId, providerId, providerSeriesId],
+    queryKey: queryKeys.volumeCovers(seriesId, providerId, providerSeriesId),
     queryFn: ({ signal }) =>
       api.volumeCovers(seriesId, providerId, providerSeriesId, { signal }),
-    staleTime: 0,
+    staleTime: QUERY_STALE_TIME.SHORT,
   });
   const entries = React.useMemo(
     () => (current.data ? reviewVolumeCovers(proposed, current.data) : []),

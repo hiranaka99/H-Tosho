@@ -90,6 +90,7 @@ export interface SeriesRow {
   cover?: string | null;
   status: string;
   providerId?: string | null;
+  providerSeriesId?: string | null;
   matchScore?: number | null;
   /** A user explicitly accepted this candidate. */
   confirmed?: boolean;

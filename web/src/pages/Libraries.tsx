@@ -50,6 +50,8 @@ import {
   useStartBetterEditionSearch,
 } from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
+import { isIdentifyCurrentLoading } from "../lib/identifyGating";
+import type { IdentifyInitialMatch } from "../components/IdentifyModal";
 const ConfirmDialog = React.lazy(() =>
   import("../components/dialog").then((m) => ({ default: m.ConfirmDialog }))
 );
@@ -994,6 +996,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     name: string;
     cover?: string | null;
     hasMatch?: boolean;
+    initialMatch?: IdentifyInitialMatch | null;
   } | null>(null);
   const [reviewQueue, setReviewQueue] = React.useState<readonly SeriesRow[]>(
     []
@@ -1067,11 +1070,20 @@ export function Libraries({ review = false }: { review?: boolean }) {
       setQuery(searchParams.get("q") ?? series.name);
       setStatusFilter("all");
       setPage(1);
+      const storedMatch = linkedSeries.data.match;
       const target = {
         id: series.id,
         name: series.name,
         cover: series.cover,
-        hasMatch: linkedSeries.data.match !== null,
+        hasMatch: storedMatch !== null,
+        initialMatch:
+          storedMatch?.providerId && storedMatch.providerSeriesId
+            ? {
+                providerId: storedMatch.providerId,
+                providerSeriesId: storedMatch.providerSeriesId,
+                matchScore: storedMatch.matchScore ?? null,
+              }
+            : null,
       };
       if (searchParams.get("action") === "identify") setIdentify(target);
       if (searchParams.get("action") === "comicinfo") setComicInfo(target);
@@ -1243,6 +1255,14 @@ export function Libraries({ review = false }: { review?: boolean }) {
       name: row.name,
       cover: row.cover,
       hasMatch: Boolean(row.providerId),
+      initialMatch:
+        row.providerId && row.providerSeriesId
+          ? {
+              providerId: row.providerId,
+              providerSeriesId: row.providerSeriesId,
+              matchScore: row.matchScore ?? null,
+            }
+          : null,
     });
   };
   const closeIdentify = () => {
@@ -2417,14 +2437,27 @@ export function Libraries({ review = false }: { review?: boolean }) {
                       name: nextReview.name,
                       cover: nextReview.cover,
                       hasMatch: Boolean(nextReview.providerId),
+                      initialMatch:
+                        nextReview.providerId && nextReview.providerSeriesId
+                          ? {
+                              providerId: nextReview.providerId,
+                              providerSeriesId: nextReview.providerSeriesId,
+                              matchScore: nextReview.matchScore ?? null,
+                            }
+                          : null,
                     })
                 : undefined
             }
             seriesId={identify.id}
             autoReview
             hasMatch={identify.hasMatch}
+            initialMatch={identify.initialMatch}
             current={currentKavita(currentMeta.data, identify.name)}
-            currentLoading={currentMeta.isPending || currentMeta.isFetching}
+            currentLoading={isIdentifyCurrentLoading({
+              isPending: currentMeta.isPending,
+              isFetching: currentMeta.isFetching,
+              hasData: currentMeta.data !== undefined,
+            })}
             currentError={
               currentMeta.isError
                 ? currentMeta.error instanceof Error
