@@ -1,15 +1,73 @@
 import * as React from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link } from "react-router";
 import { ChevronDown, Plus, UserPlus, X } from "lucide-react";
 import { api, type SuggestedFollow } from "../../lib/api";
+import type { WatchedSearch } from "../../../../server/src/contracts/following";
 import { toast } from "../../lib/toast";
-import { Button, Spinner } from "../../components/ui";
+import { Button } from "../../components/ui";
 import { SourceBadge } from "./GalleryCard";
 import { useWatchAccountReason } from "../../lib/useEhentaiAccount";
 import { errorMessage } from "../../lib/utils";
 import type { SearchScope } from "./state";
 import { queryKeys } from "../../lib/queryKeys";
+
+const SUGGESTED_FOLLOWS_KEY = ["suggested-follows"] as const;
+type SuggestionsReply = { items: SuggestedFollow[] };
+const noop = () => {};
+
+/** Hides a suggestion from the cached list; the returned function puts it back where it was. */
+function hideSuggestion(qc: QueryClient, artist: string): () => void {
+  const items =
+    qc.getQueryData<SuggestionsReply>(SUGGESTED_FOLLOWS_KEY)?.items ?? [];
+  const index = items.findIndex((item) => item.artist === artist);
+  if (index < 0) return noop;
+  const hidden = items[index];
+  qc.setQueryData<SuggestionsReply>(
+    SUGGESTED_FOLLOWS_KEY,
+    (current) =>
+      current && {
+        ...current,
+        items: current.items.filter((item) => item.artist !== artist),
+      }
+  );
+  return () =>
+    qc.setQueryData<SuggestionsReply>(SUGGESTED_FOLLOWS_KEY, (current) =>
+      current && !current.items.some((item) => item.artist === artist)
+        ? { ...current, items: current.items.toSpliced(index, 0, hidden) }
+        : current
+    );
+}
+
+/** Adds a watch the server returned to the cached watch list, without reading the list again. */
+function addWatch(qc: QueryClient, watch: WatchedSearch): void {
+  qc.setQueryData<WatchedSearch[]>(queryKeys.watchedSearches(), (current) =>
+    current && !current.some((item) => item.id === watch.id)
+      ? [...current, watch]
+      : current
+  );
+}
+
+/** Removes a watch from the cached watch list; the returned function puts it back. */
+function removeWatch(qc: QueryClient, id: number): () => void {
+  const watches = qc.getQueryData<WatchedSearch[]>(queryKeys.watchedSearches());
+  const index = watches?.findIndex((watch) => watch.id === id) ?? -1;
+  if (!watches || index < 0) return noop;
+  const removed = watches[index];
+  qc.setQueryData<WatchedSearch[]>(queryKeys.watchedSearches(), (current) =>
+    current?.filter((watch) => watch.id !== id)
+  );
+  return () =>
+    qc.setQueryData<WatchedSearch[]>(queryKeys.watchedSearches(), (current) =>
+      current && !current.some((watch) => watch.id === id)
+        ? current.toSpliced(index, 0, removed)
+        : current
+    );
+}
 
 function evidence(item: SuggestedFollow): string {
   const parts = [
@@ -38,11 +96,11 @@ export function SuggestedFollows({
 }) {
   const qc = useQueryClient();
   const suggestions = useQuery({
-    queryKey: ["suggested-follows"],
+    queryKey: SUGGESTED_FOLLOWS_KEY,
     queryFn: api.suggestedFollows,
     staleTime: 60_000,
   });
-  const [pending, setPending] = React.useState(new Set<string>());
+  const inFlight = React.useRef(0);
   const items = suggestions.data?.items ?? [];
   // The server offers a source that needs the E-Hentai account only while one
   // is saved; a suggestion fetched before the account was removed says why it
@@ -61,79 +119,107 @@ export function SuggestedFollows({
   }, [hasItems, restoreScrollTop]);
   if (!items.length) return null;
 
-  const refresh = () =>
-    Promise.all([
-      qc.invalidateQueries({ queryKey: ["suggested-follows"] }),
-      qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() }),
+  /**
+   * Applies `change` to the cached suggestions and watch list at once, then
+   * sends `request`. A failure undoes the change and says why; once the last
+   * action in flight settles, suggestions are read again so the list agrees
+   * with the server (the watch list is trusted as written).
+   */
+  const act = async <T,>(
+    change: () => () => void,
+    request: () => Promise<T>,
+    failureTitle: string
+  ): Promise<T | undefined> => {
+    inFlight.current++;
+    // A read already under way would answer with the list from before this
+    // action and overwrite it.
+    await Promise.all([
+      qc.cancelQueries({ queryKey: SUGGESTED_FOLLOWS_KEY }),
+      qc.cancelQueries({ queryKey: queryKeys.watchedSearches() }),
     ]);
-  const run = async (item: SuggestedFollow, action: () => Promise<void>) => {
-    setPending((current) => new Set(current).add(item.artist));
+    const undo = change();
     try {
-      await action();
+      return await request();
     } catch (error) {
+      undo();
       toast({
         tone: "danger",
-        title: "Could not update suggestions",
+        title: failureTitle,
         description: errorMessage(error),
       });
+      return undefined;
     } finally {
-      setPending(
-        (current) =>
-          new Set([...current].filter((artist) => artist !== item.artist))
-      );
+      // Reading while another action is still in flight could bring back a
+      // suggestion that action hid; the last one to settle reads for all.
+      if (--inFlight.current === 0)
+        void qc.invalidateQueries({ queryKey: SUGGESTED_FOLLOWS_KEY });
     }
   };
-  const follow = (item: SuggestedFollow) =>
-    run(item, async () => {
-      const watch = await api.followSuggestedArtist(item.artist, item.source);
-      await refresh();
-      toast({
-        tone: "success",
-        title: `Following ${item.artist}`,
-        description:
-          "The first check records existing galleries quietly. New uploads land in Inbox.",
-        action: {
-          label: "Undo",
-          onClick: () => {
-            void api
-              .removeWatchedSearch(watch.id, watch.revision)
-              .then(refresh)
-              .catch((error: Error) =>
-                toast({
-                  tone: "danger",
-                  title: "Could not undo",
-                  description: error.message,
-                })
-              );
-          },
+  const follow = async (item: SuggestedFollow) => {
+    let restore = noop;
+    const watch = await act(
+      () => (restore = hideSuggestion(qc, item.artist)),
+      async () => {
+        const saved = await api.followSuggestedArtist(item.artist, item.source);
+        addWatch(qc, saved);
+        return saved;
+      },
+      "Could not update suggestions"
+    );
+    if (!watch) return;
+    toast({
+      tone: "success",
+      title: `Following ${item.artist}`,
+      description:
+        "The first check records existing galleries quietly. New uploads land in Inbox.",
+      action: {
+        label: "Undo",
+        onClick: () => {
+          void act(
+            () => {
+              const restoreWatch = removeWatch(qc, watch.id);
+              restore();
+              return () => {
+                hideSuggestion(qc, item.artist);
+                restoreWatch();
+              };
+            },
+            () => api.removeWatchedSearch(watch.id, watch.revision),
+            "Could not undo"
+          );
         },
-      });
+      },
     });
-  const dismiss = (item: SuggestedFollow) =>
-    run(item, async () => {
-      await api.dismissSuggestedFollow(item.artist, true);
-      await refresh();
-      toast({
-        tone: "info",
-        title: "Suggestion hidden",
-        description: `${item.artist} won’t be suggested again.`,
-        action: {
-          label: "Undo",
-          onClick: () => {
-            void api
-              .dismissSuggestedFollow(item.artist, false)
-              .then(refresh)
-              .catch((error: Error) =>
-                toast({
-                  tone: "danger",
-                  title: "Could not undo",
-                  description: error.message,
-                })
-              );
-          },
+  };
+  const dismiss = async (item: SuggestedFollow) => {
+    let restore = noop;
+    const done = await act(
+      () => (restore = hideSuggestion(qc, item.artist)),
+      () => api.dismissSuggestedFollow(item.artist, true),
+      "Could not update suggestions"
+    );
+    if (!done) return;
+    toast({
+      tone: "info",
+      title: "Suggestion hidden",
+      description: `${item.artist} won’t be suggested again.`,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          void act(
+            () => {
+              restore();
+              return () => {
+                hideSuggestion(qc, item.artist);
+              };
+            },
+            () => api.dismissSuggestedFollow(item.artist, false),
+            "Could not undo"
+          );
         },
-      });
+      },
     });
+  };
 
   return (
     <section
@@ -157,7 +243,6 @@ export function SuggestedFollows({
       </div>
       <ul className="mt-3 divide-y divide-border md:grid md:grid-cols-2 md:gap-x-6 md:divide-y-0 xl:grid-cols-3">
         {items.map((item, index) => {
-          const busy = pending.has(item.artist);
           const blocked = accountReason(item.source);
           const searchId = `${reasonId}-search-${index}`;
           return (
@@ -236,7 +321,7 @@ export function SuggestedFollows({
                   size="sm"
                   variant="outline"
                   className="max-lg:min-h-11 pointer-coarse:min-h-11"
-                  disabled={busy || !!blocked}
+                  disabled={!!blocked}
                   onClick={() => void follow(item)}
                   aria-label={`Follow ${item.artist}`}
                   aria-describedby={
@@ -244,17 +329,12 @@ export function SuggestedFollows({
                   }
                   title={`Watch ${item.query}`}
                 >
-                  {busy ? (
-                    <Spinner />
-                  ) : (
-                    <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-                  )}
+                  <Plus aria-hidden="true" className="h-3.5 w-3.5" />
                   Follow
                 </Button>
                 <Button
                   size="icon"
                   variant="ghost"
-                  disabled={busy}
                   onClick={() => void dismiss(item)}
                   aria-label={`Don’t suggest ${item.artist}`}
                   title="Don’t suggest this artist"
