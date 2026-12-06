@@ -471,6 +471,38 @@ test("the search's Task carries each Doujin Provider's progress while it runs, a
   );
 });
 
+test("whenever the Better editions tab reads a running search, its counts and its Doujin Providers' progress come from the same report", async () => {
+  copiesByArtists(3);
+  /** The search's status as the tab read it each time a Doujin Provider was asked. */
+  const seen: Record<string, unknown>[] = [];
+  for (const source of ["hitomi", "nhentai"] as const) {
+    const answer = failingFor(source);
+    answers[source] = async (query) => {
+      seen.push(await searchStatus());
+      return answer(query);
+    };
+  }
+
+  assert.equal((await settled(await startedTaskId())).status, "completed");
+
+  const reported = seen.filter((status) => "progressDetail" in status);
+  assert.ok(reported.length >= 4, `${reported.length} reports read`);
+  for (const status of reported) {
+    const { lanes } = status.progressDetail as BetterEditionSearchProgress;
+    // The Task's counts are every Doujin Provider's artists, done and to do.
+    const sum = (key: "artistsDone" | "artistsTotal") =>
+      lanes.reduce((total, lane) => total + lane[key], 0);
+    assert.deepEqual(
+      [status.progressCurrent, status.progressTotal],
+      [sum("artistsDone"), sum("artistsTotal")]
+    );
+  }
+  assert.ok(
+    new Set(reported.map((status) => status.progressCurrent)).size > 1,
+    "the tab saw the search move on"
+  );
+});
+
 test("a cancelled search's Task keeps the progress it reached and its count of new finds", async () => {
   copiesByArtists(2);
   answers.hitomi = failingFor("hitomi");

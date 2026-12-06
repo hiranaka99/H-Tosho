@@ -862,25 +862,37 @@ class JobQueue {
   }
 
   /**
-   * Keep a job's detailed progress beside its progress pair. Unlike a result,
-   * it stays with the job when the job is cancelled or fails.
+   * Store a job's progress pair and its detailed progress in one write, so a
+   * reader never sees counts from one report beside detail from another.
+   * Unlike a result, the detail stays with the job when the job is cancelled
+   * or fails.
    */
-  setProgressDetail(jobId: number, detail: unknown): void {
-    const db = getDb();
-    const row = db
-      .select({ stateJson: schema.jobs.stateJson })
-      .from(schema.jobs)
-      .where(eq(schema.jobs.id, jobId))
-      .get();
-    if (!row) return;
-    const state = {
-      ...readStateObject(row.stateJson ?? "{}"),
-      progressDetail: detail,
-    };
-    db.update(schema.jobs)
-      .set({ stateJson: JSON.stringify(state) })
-      .where(eq(schema.jobs.id, jobId))
-      .run();
+  setProgressWithDetail(
+    jobId: number,
+    current: number,
+    total: number,
+    detail: unknown
+  ): void {
+    getDb().transaction((tx) => {
+      const row = tx
+        .select({ stateJson: schema.jobs.stateJson })
+        .from(schema.jobs)
+        .where(eq(schema.jobs.id, jobId))
+        .get();
+      if (!row) return;
+      const state = {
+        ...readStateObject(row.stateJson ?? "{}"),
+        progressDetail: detail,
+      };
+      tx.update(schema.jobs)
+        .set({
+          progressCurrent: current,
+          progressTotal: total,
+          stateJson: JSON.stringify(state),
+        })
+        .where(eq(schema.jobs.id, jobId))
+        .run();
+    });
   }
 
   /** The newest `limit` log lines of one job, oldest first. */
