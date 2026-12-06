@@ -2032,3 +2032,124 @@ test("a failing tag backfill does not affect generation", async () => {
   assert.equal(first.items.length, 12);
   assert.equal(second.items.length, 12);
 });
+
+/** Reset to a small download-only taste profile (no legacy downloads, no history). */
+function resetColdProfile(): void {
+  const db = getDb();
+  db.delete(schema.recommendationHistory).run();
+  db.delete(schema.downloadQueue).run();
+  db.delete(schema.galleryTags).run();
+  db.delete(schema.watchedSearches).run();
+  for (let i = 0; i < 3; i++) {
+    recs.recordGalleryTags("hitomi", {
+      source: "hitomi",
+      galleryId: `cold-dl${i}`,
+      title: `Cold DL ${i}`,
+      pages: [],
+      artists: ["alpha", "beta"],
+      tags: ["vanilla", "romance"],
+    });
+  }
+}
+
+test("a cold refresh skips the popular fallback when library candidates fill every pick and reserve", async () => {
+  resetColdProfile();
+  const popularQueries: string[] = [];
+  const library = stubProvider("hitomi", uniquePerQuery);
+  doujinProviders.hitomi = {
+    ...library,
+    async search(query, limit, sort, opts) {
+      if (query === "doujinshi") popularQueries.push(query);
+      return library.search(query, limit, sort, opts);
+    },
+  };
+
+  const set = await recs.refreshRecommendations();
+
+  assert.equal(set.items.length, 12);
+  assert.equal(set.mode, "library");
+  assert.deepEqual(popularQueries, [], "popular fallback ran anyway");
+});
+
+test("a cold refresh still fills remaining slots from the popular fallback when library candidates run short", async () => {
+  resetColdProfile();
+  const popularQueries: string[] = [];
+  doujinProviders.hitomi = stubProvider("hitomi", (query) => {
+    if (query === "doujinshi") {
+      popularQueries.push(query);
+      return Array.from({ length: 24 }, (_, i) => `short-popular-${i}`);
+    }
+    // Every profile query returns the same three galleries.
+    return ["short-lib-0", "short-lib-1", "short-lib-2"];
+  });
+
+  const set = await recs.refreshRecommendations();
+
+  assert.equal(popularQueries.length, 1);
+  assert.equal(set.items.length, 12);
+  assert.equal(set.mode, "mixed");
+});
+
+/** A short network-like delay. */
+const later = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+test("a cold refresh resolves profile tags eight at a time while Kavita taste signals are still loading", async () => {
+  resetColdProfile();
+  recs.recordGalleryTags("hitomi", {
+    source: "hitomi",
+    galleryId: "cold-many-tags",
+    title: "Many tags",
+    pages: [],
+    artists: ["gamma"],
+    tags: Array.from({ length: 12 }, (_, i) => `taste tag ${i}`),
+  });
+  const { getKavitaConnection, setKavitaConnection } =
+    await import("../src/services/settings.js");
+  const previousConnection = getKavitaConnection();
+  setKavitaConnection({ baseUrl: "https://kavita.cold", apiKey: "secret" });
+  const originalFetch = globalThis.fetch;
+  const events: string[] = [];
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    await later();
+    if (url.endsWith("/api/Library/libraries"))
+      return Response.json([{ id: 1, name: "Library" }]);
+    if (url.includes("/api/Series/all-v2?"))
+      return Response.json([{ id: 7, name: "Kavita Series", libraryId: 1 }]);
+    if (url.includes("/api/Series/metadata?seriesId=7")) {
+      events.push("kavita-signals-built");
+      return Response.json({
+        tags: [{ id: 1, title: "kavita tag" }],
+        pencillers: [{ id: 2, name: "Kavita Artist" }],
+      });
+    }
+    throw new Error(`Unexpected request ${url}`);
+  };
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const library = stubProvider("hitomi", uniquePerQuery);
+  doujinProviders.hitomi = {
+    ...library,
+    async resolveTagInfo(name: string) {
+      events.push("tag-resolution");
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await later();
+      inFlight -= 1;
+      return { name, ns: "tag", count: 100 };
+    },
+  };
+  try {
+    const set = await recs.refreshRecommendations();
+    assert.equal(set.items.length, 12);
+  } finally {
+    globalThis.fetch = originalFetch;
+    setKavitaConnection(previousConnection);
+  }
+
+  assert.equal(maxInFlight, 8);
+  assert.ok(
+    events.indexOf("tag-resolution") < events.indexOf("kavita-signals-built"),
+    `tag resolution waited for Kavita: ${events.join(", ")}`
+  );
+});

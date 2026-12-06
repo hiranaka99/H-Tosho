@@ -332,38 +332,70 @@ function fragmentFor(
   return ns ? `${ns}:${encoded}` : encoded;
 }
 
+/** Each resolved tag name (lowercased) mapped to its info, or null when the provider knows no such tag. */
+type TagResolutions = Map<string, ResolvedTagInfo | null>;
+
+/** Tag lookups in flight at once while resolving a profile's tags. */
+const TAG_RESOLVE_CONCURRENCY = 8;
+
 /**
  * Resolve Hitomi namespaces & catalog counts for top profile tags (especially
  * un-namespaced tags from Kavita, nHentai, and liked galleries). Cached in the
  * provider; gracefully no-ops when the provider stub lacks `resolveTagInfo`.
+ * Names already in `known` are not looked up again. A failed lookup is left
+ * out, so a later call retries it.
  */
-async function resolveProfileTags(
+async function resolveTagNames(
   profile: TasteProfile,
-  provider: DoujinProvider | null | undefined
-): Promise<Map<string, ResolvedTagInfo>> {
-  const out = new Map<string, ResolvedTagInfo>();
+  provider: DoujinProvider | null | undefined,
+  known: TagResolutions = new Map()
+): Promise<TagResolutions> {
+  const out: TagResolutions = new Map();
   const resolveTagInfo = provider?.resolveTagInfo?.bind(provider);
   if (!resolveTagInfo) return out;
-  const tagTerms = profile.terms
-    .filter(
-      (t) =>
-        t.kind === "tag" &&
-        (t.nsBySource.hitomi ?? null) !== "language" &&
-        !isBoilerplateTag(t.name)
-    )
-    .slice(0, TAG_QUERY_POOL);
-  const results = await mapLimit(tagTerms, 4, async (term) => {
-    try {
-      const info = await resolveTagInfo(term.name);
-      return info ? { key: term.name.toLowerCase(), info } : null;
-    } catch {
-      return null;
+  const names = [
+    ...new Set(
+      profile.terms
+        .filter(
+          (t) =>
+            t.kind === "tag" &&
+            (t.nsBySource.hitomi ?? null) !== "language" &&
+            !isBoilerplateTag(t.name)
+        )
+        .slice(0, TAG_QUERY_POOL)
+        .map((t) => t.name)
+    ),
+  ];
+  const results = await mapLimit(
+    names,
+    TAG_RESOLVE_CONCURRENCY,
+    async (name) => {
+      const key = name.toLowerCase();
+      if (known.has(key)) return { key, info: known.get(key) ?? null };
+      try {
+        const info = await resolveTagInfo(name);
+        return {
+          key,
+          info: info ? { ns: info.ns, count: info.count } : null,
+        };
+      } catch {
+        return null;
+      }
     }
-  });
-  for (const entry of results) {
-    if (entry)
-      out.set(entry.key, { ns: entry.info.ns, count: entry.info.count });
-  }
+  );
+  for (const entry of results) if (entry) out.set(entry.key, entry.info);
+  return out;
+}
+
+/** The profile's resolved top tags; tags the provider does not know are left out. */
+async function resolveProfileTags(
+  profile: TasteProfile,
+  provider: DoujinProvider | null | undefined,
+  known?: TagResolutions
+): Promise<Map<string, ResolvedTagInfo>> {
+  const out = new Map<string, ResolvedTagInfo>();
+  for (const [key, info] of await resolveTagNames(profile, provider, known))
+    if (info) out.set(key, info);
   return out;
 }
 
@@ -732,6 +764,8 @@ function localDate(d = new Date()): string {
 const HISTORY_KEY = "recommendations-history";
 const HISTORY_DAYS = 30;
 const MAX_HISTORY = 1200;
+/** Rows past `MAX_HISTORY` that feedback writes tolerate before pruning; rolls always prune. */
+const HISTORY_PRUNE_BUFFER = 50;
 
 interface HistoryEntry {
   key: string;
@@ -927,6 +961,14 @@ function pruneHistoryRows(): void {
   );
 }
 
+function historyPastBuffer(): boolean {
+  const row = getDb()
+    .select({ rows: sql<number>`count(*)` })
+    .from(schema.recommendationHistory)
+    .get();
+  return (row?.rows ?? 0) > MAX_HISTORY + HISTORY_PRUNE_BUFFER;
+}
+
 function pruneHistory(): HistoryEntry[] {
   pruneHistoryRows();
   return readHistory().slice(-MAX_HISTORY);
@@ -965,7 +1007,9 @@ function addHistory(date: string, items: RecommendationItem[]): void {
       })
       .run();
   }
-  pruneHistoryRows();
+  // Each roll prunes before it reads the history; between rolls the table
+  // may run a little past its cap instead of pruning on every promotion.
+  if (historyPastBuffer()) pruneHistoryRows();
   db.delete(schema.keyValueStore)
     .where(eq(schema.keyValueStore.key, seenKey(date)))
     .run();
@@ -1024,6 +1068,16 @@ function termsFromPicks(items: RecommendationItem[]): {
     series: top(byKind.series),
   };
 }
+/** Whether the candidate pool is missing, too old, or was fetched from other Doujin Providers. */
+function candidatePoolExpired(providers: (DoujinProvider | null)[]): boolean {
+  return (
+    !candidatePool ||
+    candidatePool.providers.length !== providers.length ||
+    candidatePool.providers.some((p, i) => p !== providers[i]) ||
+    Date.now() - candidatePool.at >= CANDIDATE_POOL_TTL_MS
+  );
+}
+
 async function doGenerate(
   date: string,
   nonce: number
@@ -1032,7 +1086,17 @@ async function doGenerate(
   // Legacy downloads without tags are scraped in the background; this roll
   // uses the tags that exist now and later rolls pick up what it finds.
   startTagBackfill(persistGalleryTags);
-  const kavitaSignals = await buildKavitaSignals();
+  // The recommending Doujin Providers; a swapped provider invalidates the pool.
+  const providers = SOURCES.map((source) => getDoujinProvider(source));
+  const tagProvider = providers.find((p) => p?.resolveTagInfo !== undefined);
+  const kavitaSignalsBuilt = buildKavitaSignals();
+  // A cold pool always searches, so resolve the tags that need no Kavita
+  // signals (downloads, likes, watches) while those signals load. The full
+  // profile below reuses these and resolves only what Kavita adds.
+  const earlyTags: Promise<TagResolutions> = candidatePoolExpired(providers)
+    ? resolveTagNames(buildProfile([]), tagProvider)
+    : Promise.resolve(new Map());
+  const kavitaSignals = await kavitaSignalsBuilt;
   const profile = buildProfile(kavitaSignals);
   // Downloaded, queued, owned, dismissed, and unreviewed Following items are
   // hard exclusions. History is initially a freshness exclusion, then becomes
@@ -1063,15 +1127,7 @@ async function doGenerate(
     profile,
     getDownloaderSettings().hitomiBannedTags,
   ]);
-  // The recommending Doujin Providers; a swapped provider invalidates the pool.
-  const providers = SOURCES.map((source) => getDoujinProvider(source));
-  if (
-    !candidatePool ||
-    candidatePool.key !== poolKey ||
-    candidatePool.providers.length !== providers.length ||
-    candidatePool.providers.some((p, i) => p !== providers[i]) ||
-    Date.now() - candidatePool.at >= CANDIDATE_POOL_TTL_MS
-  ) {
+  if (candidatePoolExpired(providers) || candidatePool?.key !== poolKey) {
     candidatePool = {
       key: poolKey,
       at: Date.now(),
@@ -1111,30 +1167,36 @@ async function doGenerate(
     });
     return { candidates, popular };
   };
-  let { candidates, popular } = await readFreshPool();
-  let resolvedTags = new Map<string, ResolvedTagInfo>();
   // Count picks under the same gallery/work/artist constraints as selection,
   // rather than treating many galleries from one artist as a full pool. This
   // probe leaves the roll's RNG untouched and fetching stays bounded to one batch.
-  const usable = selectRecommendations(
-    [
-      ...[...candidates.values()].map((candidate) => ({
-        ...candidate,
-        score: 1,
-      })),
-      ...popular.map(asCandidate),
-    ],
-    TOTAL_PICKS + RESERVE_PICKS,
-    () => 0
-  );
-  if (usable.length < TOTAL_PICKS + RESERVE_PICKS) {
+  const fillsPicksAndReserves = (
+    library: Map<string, Candidate>,
+    fallback: RecommendationItem[]
+  ) =>
+    selectRecommendations(
+      [
+        ...[...library.values()].map((candidate) => ({
+          ...candidate,
+          score: 1,
+        })),
+        ...fallback.map(asCandidate),
+      ],
+      TOTAL_PICKS + RESERVE_PICKS,
+      () => 0
+    ).length >=
+    TOTAL_PICKS + RESERVE_PICKS;
+  let { candidates, popular } = await readFreshPool();
+  let resolvedTags = new Map<string, ResolvedTagInfo>();
+  if (!fillsPicksAndReserves(candidates, popular)) {
     if (
       profile.terms.length >= MIN_PROFILE_TERMS ||
       getRecommendationFeedback().liked.length > 0
     ) {
       resolvedTags = await resolveProfileTags(
         profile,
-        providers.find((p) => p?.resolveTagInfo !== undefined)
+        tagProvider,
+        await earlyTags
       );
       const termIndex = new Map(
         profile.terms.map((term) => [
@@ -1151,20 +1213,24 @@ async function doGenerate(
       );
       for (const [key, candidate] of fetched)
         pool.candidates.set(key, candidate);
+      pool.candidates = new Map([...pool.candidates].slice(-480));
+      ({ candidates, popular } = await readFreshPool());
     }
-    const fetchedPopular = await gatherPopular(
-      hardExcluded,
-      rng,
-      excludeIds,
-      queryLanguage
-    );
-    const popularByKey = new Map(
-      pool.popular.map((item) => [keyOf(item), item])
-    );
-    for (const item of fetchedPopular) popularByKey.set(keyOf(item), item);
-    pool.popular = [...popularByKey.values()].slice(-240);
-    pool.candidates = new Map([...pool.candidates].slice(-480));
-    ({ candidates, popular } = await readFreshPool());
+    // The popular fallback only tops up what library candidates cannot fill.
+    if (!fillsPicksAndReserves(candidates, [])) {
+      const fetchedPopular = await gatherPopular(
+        hardExcluded,
+        rng,
+        excludeIds,
+        queryLanguage
+      );
+      const popularByKey = new Map(
+        pool.popular.map((item) => [keyOf(item), item])
+      );
+      for (const item of fetchedPopular) popularByKey.set(keyOf(item), item);
+      pool.popular = [...popularByKey.values()].slice(-240);
+      ({ candidates, popular } = await readFreshPool());
+    }
   }
   candidateCount = candidates.size;
   const globalTagCounts = new Map<string, number>();
@@ -1447,13 +1513,22 @@ async function withOwned(
   // Ownership keys stay complete: the UI badges arbitrary search results with
   // them, not just these picks. Other exclusions are looked up per pick.
   const eligibility = context ?? buildEligibilityContext(set.items);
-  const { date, generatedAt, mode, profile, repeatedCount, degradedReason } =
-    set;
   const eligible = await eligibleRecommendations(
     set.items,
     eligibility,
     options
   );
+  return respondWith(set, eligible, eligibility);
+}
+
+/** The response for `set`, showing `eligible`: its picks that passed eligibility under `eligibility`. */
+function respondWith(
+  set: RecommendationSet,
+  eligible: RecommendationItem[],
+  eligibility: EligibilityContext
+): RecommendationResponse {
+  const { date, generatedAt, mode, profile, repeatedCount, degradedReason } =
+    set;
   // These picks were already ranked. Filtering ownership must preserve their order.
   const items = eligible.slice(0, TOTAL_PICKS);
   return {
@@ -1470,9 +1545,11 @@ async function withOwned(
   };
 }
 
-function displayedRecommendations(): Promise<RecommendationResponse> {
+function displayedRecommendations(
+  displayed: CachedRecommendationSet | null = readDisplayedSet()
+): Promise<RecommendationResponse> {
   return withOwned(
-    readDisplayedSet() ?? {
+    displayed ?? {
       date: localDate(),
       generatedAt: new Date().toISOString(),
       mode: "popular",
@@ -1655,12 +1732,16 @@ export async function dismissAndReplace(
       .run();
     invalidateDismissedGalleries();
     profileRevision += 1;
-    if (!cached) return displayedRecommendations();
+    if (!cached) return displayedRecommendations(cached);
     return reconcileAndRespond(cached);
   });
 }
 
-/** Reconcile the displayed set and answer from the same exclusion snapshot. */
+/**
+ * Reconcile the displayed set and answer from the same exclusion snapshot.
+ * Every reconciled pick passed that one eligibility pass, so the response
+ * shows them without judging them again.
+ */
 async function reconcileAndRespond(
   cached: CachedRecommendationSet,
   restore?: RecommendationItem
@@ -1670,19 +1751,23 @@ async function reconcileAndRespond(
     ...cached.reserve,
     ...(restore ? [restore] : []),
   ]);
-  return withOwned(
-    await reconcileDisplayedSet(cached, restore, eligibility),
-    eligibility,
-    SERVED_ELIGIBILITY
-  );
+  const reconciled = await reconcileDisplayedSet(cached, restore, eligibility);
+  return respondWith(reconciled.set, reconciled.eligible, eligibility);
 }
 
-/** Revalidate visible cards and promote spares using one policy for every feedback action. */
+const sameKeys = (a: RecommendationItem[], b: RecommendationItem[]) =>
+  a.length === b.length && a.every((item, i) => keyOf(item) === keyOf(b[i]));
+
+/**
+ * Revalidate visible cards and promote spares using one policy for every
+ * feedback action. Returns the displayed set and its eligible picks; a set
+ * whose picks and spares are unchanged (a like, say) is left as stored.
+ */
 async function reconcileDisplayedSet(
   cached: CachedRecommendationSet,
-  restore?: RecommendationItem,
-  context?: EligibilityContext
-): Promise<CachedRecommendationSet> {
+  restore: RecommendationItem | undefined,
+  context: EligibilityContext
+): Promise<{ set: CachedRecommendationSet; eligible: RecommendationItem[] }> {
   const eligible = await eligibleRecommendations(
     [...cached.items, ...cached.reserve, ...(restore ? [restore] : [])],
     context,
@@ -1724,10 +1809,13 @@ async function reconcileDisplayedSet(
   );
   items.push(...promoted);
   const used = new Set(items.map(keyOf));
+  const spares = reserve.filter((item) => !used.has(keyOf(item)));
+  if (sameKeys(items, cached.items) && sameKeys(spares, cached.reserve))
+    return { set: cached, eligible: items };
   const updated: CachedRecommendationSet = {
     ...cached,
     items,
-    reserve: reserve.filter((item) => !used.has(keyOf(item))),
+    reserve: spares,
     profile: { ...termsFromPicks(items), language: cached.profile.language },
     degradedReason:
       items.length < TOTAL_PICKS
@@ -1737,7 +1825,7 @@ async function reconcileDisplayedSet(
           : null,
   };
   commitDisplayedSet(updated, promoted);
-  return updated;
+  return { set: updated, eligible: items };
 }
 
 /** Commit the displayed snapshot and its serve history as one local transaction. */
@@ -1786,7 +1874,7 @@ async function restoreHistoryItem(
   const cached = readDisplayedSet();
   const original = readHistoryItem(source, galleryId);
   if (cached && original) return reconcileAndRespond(cached, original);
-  return displayedRecommendations();
+  return displayedRecommendations(cached);
 }
 
 /**
@@ -1835,9 +1923,10 @@ export async function applyRecommendationFeedback(
   recommendations: RecommendationResponse;
 }> {
   return recommendationMutations.run(["displayed-set"], async () => {
+    const cached = readDisplayedSet();
     let item: DoujinSearchResult | undefined;
     if (action === "like" || action === "mute-artist" || action === "mute-tag")
-      item = servedItem(readDisplayedSet(), target.source, target.galleryId);
+      item = servedItem(cached, target.source, target.galleryId);
     else if (!hasFeedbackToRemove(action, target))
       throw new RecommendationTargetError(
         "There is no such preference to remove."
@@ -1845,10 +1934,9 @@ export async function applyRecommendationFeedback(
     const feedback = saveRecommendationFeedback(action, target, item);
     profileRevision++;
     candidatePool = null;
-    const cached = readDisplayedSet();
     const recommendations = cached
       ? await reconcileAndRespond(cached)
-      : await displayedRecommendations();
+      : await displayedRecommendations(cached);
     return { feedback, recommendations };
   });
 }

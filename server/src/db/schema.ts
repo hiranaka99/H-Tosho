@@ -376,6 +376,13 @@ export const seriesSearchMetadata = sqliteTable(
     artistsJson: text("artists_json").notNull(),
     /** Tag titles; `[]` means no tags, NULL means Kavita sent no tag list. */
     tagsJson: text("tags_json"),
+    /**
+     * Genre titles, for recommendation taste signals. NULL on rows saved
+     * before genres were kept; those cannot stand in for a Kavita read.
+     */
+    genresJson: text("genres_json"),
+    /** Kavita's web links text, for recommendation taste signals. */
+    webLinks: text("web_links"),
     /** When Kavita was last read for this series (epoch milliseconds). */
     readAt: integer("read_at").notNull(),
   },

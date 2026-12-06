@@ -343,6 +343,18 @@ export function migrateSchema(sqlite: Database.Database): void {
       sqlite.exec(`UPDATE watched_searches SET seen_count =
         (SELECT count(*) FROM watched_search_seen WHERE search_id = watched_searches.id)`);
     },
+    () => {
+      // 28: genres and web links on saved Kavita series search metadata, so
+      // recommendation taste signals can start from it. Existing rows stay NULL
+      // and are read from Kavita again.
+      addColumnIfMissing(
+        sqlite,
+        "series_search_metadata",
+        "genres_json",
+        "TEXT"
+      );
+      addColumnIfMissing(sqlite, "series_search_metadata", "web_links", "TEXT");
+    },
   ];
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1;
