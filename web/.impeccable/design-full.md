@@ -44,45 +44,45 @@
   "provider-myanimelist": "#3b82f6"
 "typography":
   "headline":
-    "fontFamily": '"Montserrat", "Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Rubik", "Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "1.5rem"
     "lineHeight": "2rem"
     "fontWeight": 600
     "letterSpacing": "-0.025em"
   "title":
-    "fontFamily": '"Montserrat", "Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Rubik", "Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "0.875rem"
     "lineHeight": "1.25rem"
     "fontWeight": 600
     "letterSpacing": "-0.025em"
   "dialog-title":
-    "fontFamily": '"Montserrat", "Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Rubik", "Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "1rem"
     "lineHeight": "1.5rem"
     "fontWeight": 600
     "letterSpacing": "-0.025em"
   "body":
-    "fontFamily": '"Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "0.875rem"
     "lineHeight": "1.25rem"
     "fontWeight": 400
   "label":
-    "fontFamily": '"Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "0.75rem"
     "lineHeight": "1rem"
     "fontWeight": 500
   "micro-label":
-    "fontFamily": '"Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "0.625rem"
     "lineHeight": "0.875rem"
     "fontWeight": 500
   "button":
-    "fontFamily": '"Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "0.875rem"
     "lineHeight": 1.25
     "fontWeight": 500
   "metric":
-    "fontFamily": '"Roboto", "Segoe UI", system-ui, -apple-system, sans-serif'
+    "fontFamily": '"Figtree", "Segoe UI", system-ui, -apple-system, sans-serif'
     "fontSize": "1.875rem"
     "lineHeight": "2.25rem"
     "fontWeight": 600
@@ -212,7 +212,7 @@ The document follows the [DESIGN.md format](https://raw.githubusercontent.com/go
 **Key Characteristics:**
 
 - Sakura Rose accents, Blush Paper surfaces, and Plum Ink neutrals.
-- Montserrat headings, compact Roboto interface typography, and JetBrains Mono for technical output.
+- Rubik headings, compact Figtree interface typography, and JetBrains Mono for technical output.
 - Tonal layering, fine borders, and subtle structural shadows.
 - Softly rounded controls with brief, local interaction feedback.
 - Light, dark, and system themes; desktop and touch layouts.
@@ -247,11 +247,13 @@ The frontmatter preserves the source token names. Unprefixed semantic colors des
 
 ## Typography
 
-**Heading font:** Montserrat for page, section, and dialog headings, with Roboto and system sans-serif fallbacks.
-**Body and interface font:** Roboto for navigation, prose, controls, and item titles, with Segoe UI and system sans-serif fallbacks.
+**Heading font:** Rubik for page, section, and dialog headings, with Figtree and system sans-serif fallbacks.
+**Body and interface font:** Figtree for navigation, prose, controls, and item titles, with Segoe UI and system sans-serif fallbacks.
 **Technical font:** JetBrains Mono, with Cascadia Code and monospace fallbacks.
 
-The fonts are self-hosted variable WOFF2 assets. Montserrat and Roboto load Latin Extended subsets on demand and use system fallbacks for other scripts. The hierarchy is compact and mostly sentence case. The base body is 14px, and the roles below establish their own line heights.
+Rubik and Figtree were chosen in #144 over Red Hat Display/Text and Source Sans 3, for warmth and a heading voice distinct from body text. Figtree is wider than the previous body face, so some text wraps sooner; that cost was accepted.
+
+The fonts are self-hosted variable WOFF2 assets. Rubik and Figtree load Latin Extended subsets on demand and use system fallbacks for other scripts. The hierarchy is compact and mostly sentence case. The base body is 14px, and the roles below establish their own line heights.
 
 ### Hierarchy
 
