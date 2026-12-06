@@ -254,6 +254,13 @@ api.get("/cbz/series/:id", async (c) => {
       }
     });
   }
+  const includeFirstImages = c.req.query("includeFirstImages") === "true";
+  const firstFile = files[0];
+  // Keep the chapter picker usable when the first archive cannot be read.
+  const firstImages =
+    includeFirstImages && firstFile
+      ? await listCbzImages(firstFile).catch(() => null)
+      : null;
   return c.json({
     seriesId: id,
     name: series.name,
@@ -261,6 +268,7 @@ api.get("/cbz/series/:id", async (c) => {
     reason,
     files,
     chapterNumbers,
+    ...(includeFirstImages ? { firstImages } : {}),
   });
 });
 // ---------------- Jobs ----------------

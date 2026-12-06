@@ -44,11 +44,9 @@ async function openSeriesPreview(page: Page) {
         reason: null,
         files: [archive],
         chapterNumbers: {},
+        firstImages: imageNames,
       },
     })
-  );
-  await page.route("**/api/cbz/images?**", (route) =>
-    route.fulfill({ json: { path: archive, images: imageNames } })
   );
   await page.goto("/libraries/7");
   await page.getByRole("button", { name: `Actions for ${title}` }).click();

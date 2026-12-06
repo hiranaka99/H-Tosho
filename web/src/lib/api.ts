@@ -936,6 +936,7 @@ const isCbzSeriesFilesReply = objectOf({
   reason: nullable(isString),
   files: isStringArray,
   chapterNumbers: isStringRecord,
+  firstImages: optional(nullable(isStringArray)),
 });
 const isCbzImagesReply = objectOf({ path: isString, images: isStringArray });
 
@@ -1755,12 +1756,23 @@ export const api = {
   /** .cbz archives on disk for a Kavita series (resolved host-side). */
   cbzSeriesFiles: (
     seriesId: number,
-    options?: AbortSignal | (GetRequestOptions & { chapters?: boolean })
+    options?:
+      | AbortSignal
+      | (GetRequestOptions & {
+          chapters?: boolean;
+          includeFirstImages?: boolean;
+        })
   ) => {
-    const query =
-      options && "chapters" in options && options.chapters === false
-        ? "?chapters=false"
-        : "";
+    const params = new URLSearchParams();
+    if (options && "chapters" in options && options.chapters === false)
+      params.set("chapters", "false");
+    if (
+      options &&
+      "includeFirstImages" in options &&
+      options.includeFirstImages
+    )
+      params.set("includeFirstImages", "true");
+    const query = params.size ? `?${params}` : "";
     return requestGet(
       isCbzSeriesFilesReply,
       `/cbz/series/${seriesId}${query}`,

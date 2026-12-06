@@ -296,6 +296,80 @@ test("the lightweight archive listing keeps the folder and sorted files without 
   });
 });
 
+test("the preview listing includes the same pages as the image list for the first sorted archive", async () => {
+  const folder = path.join(manga, "Preview listing");
+  const first = path.join(folder, "Chapter 1.cbz");
+  const second = path.join(folder, "Chapter 10.cbz");
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(second, "Unreadable archive");
+  fs.writeFileSync(
+    first,
+    buildZip([
+      { name: "pages/10.jpg", data: Buffer.from("image ten") },
+      { name: "readme.txt", data: Buffer.from("not a page") },
+      { name: "pages/2.png", data: Buffer.from("image two") },
+    ])
+  );
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    libraryPathMappings: mappings,
+  });
+  serveSeriesFolders(["/kavita/Manga"], "/kavita/Manga/Preview listing");
+
+  const response = await api.request(
+    "/cbz/series/1?chapters=false&includeFirstImages=true"
+  );
+  assert.equal(response.status, 200);
+  const imagesResponse = await api.request(
+    `/cbz/images?path=${encodeURIComponent(first)}`
+  );
+  assert.equal(imagesResponse.status, 200);
+  const { images } = await readJson(imagesResponse);
+  assert.deepEqual(images, ["pages/2.png", "pages/10.jpg"]);
+  assert.deepEqual(await readJson(response), {
+    seriesId: 1,
+    name: "Series",
+    dir: folder,
+    reason: null,
+    files: [first, second],
+    chapterNumbers: {},
+    firstImages: images,
+  });
+});
+
+test("the preview listing keeps folder details when the first archive is unreadable or absent", async () => {
+  const folder = path.join(manga, "Unavailable preview pages");
+  const first = path.join(folder, "Chapter 1.cbz");
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(first, "Unreadable archive");
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    libraryPathMappings: mappings,
+  });
+  serveSeriesFolders(
+    ["/kavita/Manga"],
+    "/kavita/Manga/Unavailable preview pages"
+  );
+
+  const previewUrl = "/cbz/series/1?chapters=false&includeFirstImages=true";
+  const unreadable = await api.request(previewUrl);
+  assert.equal(unreadable.status, 200);
+  const listing = {
+    seriesId: 1,
+    name: "Series",
+    dir: folder,
+    reason: null,
+    chapterNumbers: {},
+    firstImages: null,
+  };
+  assert.deepEqual(await readJson(unreadable), { ...listing, files: [first] });
+
+  fs.unlinkSync(first);
+  const empty = await api.request(previewUrl);
+  assert.equal(empty.status, 200);
+  assert.deepEqual(await readJson(empty), { ...listing, files: [] });
+});
+
 test("archive listing matches Windows roots regardless of case and keeps POSIX roots case-sensitive", async () => {
   const shared = path.join(dataDir, "shared-case");
   const relative = "Author/Case Series";
