@@ -334,6 +334,15 @@ export function migrateSchema(sqlite: Database.Database): void {
       createSchemaTables(sqlite);
       createIndexes(sqlite, true);
     },
+    () => {
+      // 27: each watch keeps its seen count, so listing watches never counts seen rows.
+      if (!tableColumns(sqlite, "watched_searches").has("seen_count"))
+        sqlite.exec(
+          "ALTER TABLE watched_searches ADD COLUMN seen_count INTEGER NOT NULL DEFAULT 0"
+        );
+      sqlite.exec(`UPDATE watched_searches SET seen_count =
+        (SELECT count(*) FROM watched_search_seen WHERE search_id = watched_searches.id)`);
+    },
   ];
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1;

@@ -100,7 +100,13 @@ export const queryKeys = {
   downloadsHistory: () => ["downloads-history"] as const,
   /** Kavita import state for the given completed downloads. */
   downloadsLibrary: (ids?: string) => scoped("downloads-library", ids),
+  /** Every watch listing; invalidate this to refresh both of them. */
   watchedSearches: () => ["watched-searches"] as const,
+  /** Watches without their latest finds: for screens that never show those finds. */
+  watchedSearchSummaries: () => ["watched-searches", "summaries"] as const,
+  /** Watches with their latest finds, for Manage watches. */
+  watchedSearchesWithResults: () =>
+    ["watched-searches", "with-results"] as const,
   /** Galleries found by watched searches, in one of its views. */
   watchedGalleryFeed: (...scope: unknown[]) =>
     ["watched-gallery-feed", ...scope] as const,

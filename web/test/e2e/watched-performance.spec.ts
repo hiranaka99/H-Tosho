@@ -39,8 +39,17 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   let statusRequests = 0;
   let active = false;
   let activeRequests = 0;
-  await page.route("**/api/watched-searches", (route) =>
-    route.fulfill({ json: watches })
+  // Following asks for the slim listing; Manage watches for the full one.
+  await page.route(
+    (url) => url.pathname === "/api/watched-searches",
+    (route) =>
+      route.fulfill({
+        json:
+          new URL(route.request().url()).searchParams.get("includeResults") ===
+          "false"
+            ? watches.map(({ lastResults: _, ...watch }) => watch)
+            : watches,
+      })
   );
   await page.route("**/api/watched-searches/check-status", (route) => {
     statusRequests++;
