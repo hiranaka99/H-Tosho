@@ -3,7 +3,10 @@ import type {
   WatchedGalleryFeed,
   WatchedNewGallery,
 } from "../../../../server/src/contracts/following";
-import type { FollowingFeedFilters } from "../../lib/queryKeys";
+import {
+  followingFeedPage,
+  type FollowingFeedFilters,
+} from "../../lib/queryKeys";
 
 /**
  * How every cached Following feed changes the moment finds are dismissed or
@@ -57,26 +60,13 @@ interface Group {
   pages: Page[];
 }
 
-/** The filters in a Following page's query key. */
-function isFeedFilters(value: unknown): value is FollowingFeedFilters {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "view" in value &&
-    (value.view === "inbox" || value.view === "history")
-  );
-}
-
 function groupsOf(entries: readonly FeedEntry[]): Group[] {
   const groups = new Map<string, Group>();
   for (const [key, feed] of entries) {
     if (!feed) continue;
-    const [, scope, filters, number] = key;
-    if (
-      scope === "following" &&
-      isFeedFilters(filters) &&
-      typeof number === "number"
-    ) {
+    const page = followingFeedPage(key);
+    if (page) {
+      const { filters, page: number } = page;
       const id = JSON.stringify(filters);
       const group = groups.get(id) ?? {
         id,
@@ -156,6 +146,39 @@ function placeOf(
   return { index: older < 0 ? list.length : older, placed: false };
 }
 
+/** The list without these finds. */
+export function withoutFinds<T extends WatchedNewGallery>(
+  list: readonly T[],
+  finds: readonly WatchedNewGallery[]
+): T[] {
+  const keys = new Set(finds.map(findKey));
+  return list.filter((item) => !keys.has(findKey(item)));
+}
+
+/**
+ * The list with restored finds back in Inbox, each before its old follower
+ * when one is still listed, else by age. `fits` may refuse a place (one that
+ * belongs on a page nobody fetched). Finds already listed stay as they are.
+ */
+export function withRestoredFinds(
+  list: readonly WatchedNewGallery[],
+  finds: readonly WatchedNewGallery[],
+  followers?: ReadonlyMap<string, string | null>,
+  fits: (
+    place: { index: number; placed: boolean },
+    list: readonly WatchedNewGallery[]
+  ) => boolean = () => true
+): WatchedNewGallery[] {
+  let out = [...list];
+  for (const find of finds) {
+    if (out.some((item) => findKey(item) === findKey(find))) continue;
+    const place = placeOf(find, out, followers);
+    if (fits(place, out))
+      out = out.toSpliced(place.index, 0, { ...find, reviewedAt: null });
+  }
+  return out;
+}
+
 function counted(
   feed: WatchedGalleryFeed,
   inbox: boolean,
@@ -221,25 +244,20 @@ function changedGroup(
   for (const run of runsOf(pages)) {
     const first = run[0];
     const offset = (first.number - 1) * size;
-    let list = run.flatMap((page) => page.feed.items);
-    if (change.reviewed) {
-      const keys = new Set(change.finds.map(findKey));
-      list = list.filter((item) => !keys.has(findKey(item)));
-    } else {
-      const reachesEnd = offset + list.length >= first.feed.total;
-      for (const find of changing) {
-        const { index, placed } = placeOf(
-          find,
-          list,
-          change.followers.get(group.id)
+    const cached = run.flatMap((page) => page.feed.items);
+    const reachesEnd = offset + cached.length >= first.feed.total;
+    const list = change.reviewed
+      ? withoutFinds(cached, change.finds)
+      : withRestoredFinds(
+          cached,
+          changing,
+          change.followers.get(group.id),
+          // A find that sorts before or after the cached pages belongs on a
+          // page nobody has fetched.
+          ({ index, placed }, current) =>
+            !(!placed && index === 0 && offset > 0) &&
+            !(index === current.length && !reachesEnd)
         );
-        // A find that sorts before or after the cached pages belongs on a
-        // page nobody has fetched.
-        if (!placed && index === 0 && offset > 0) continue;
-        if (index === list.length && !reachesEnd) continue;
-        list = list.toSpliced(index, 0, { ...find, reviewedAt: null });
-      }
-    }
     run.forEach((page, i) =>
       out.push([
         page.key,

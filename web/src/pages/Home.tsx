@@ -64,7 +64,7 @@ import {
 } from "./home/helpers";
 import type { JobType } from "../../../server/src/contracts/jobs";
 import { readField } from "../../../server/src/contracts/guards";
-import { findKey } from "./home/optimistic";
+import { findKey } from "./downloader/followingFeedCache";
 import {
   PrefetchLink,
   SectionLink,

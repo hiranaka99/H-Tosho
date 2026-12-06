@@ -1,11 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type {
   WatchedGalleryFeed,
+  WatchedSearch,
   WatchedSearchFolder,
   WatchedSearchSummary,
 } from "../../../../server/src/contracts/following";
-import { queryKeys } from "../../lib/queryKeys";
-import { isRecord } from "../../../../server/src/contracts/guards";
+import { followingFeedPage, queryKeys } from "../../lib/queryKeys";
 
 /**
  * The cached watch listings: the slim one (Search and Following) and the one
@@ -82,6 +82,46 @@ export function writeCachedWatch(
   );
 }
 
+/** Adds a watch the server returned to every cached listing, each in its own shape. */
+export function addCachedWatch(qc: QueryClient, saved: WatchedSearch): void {
+  const { lastResults: _lastResults, ...summary } = saved;
+  const [summaries, withResults] = WATCH_LISTINGS;
+  for (const [key, watch] of [
+    [summaries, summary],
+    [withResults, saved],
+  ] as const)
+    qc.setQueryData<WatchedSearchSummary[]>(key, (current) =>
+      current && !current.some((item) => item.id === watch.id)
+        ? [...current, watch]
+        : current
+    );
+}
+
+/**
+ * Removes a watch from every cached listing. Returns the undo, which puts it
+ * back where it was unless it is listed again meanwhile.
+ */
+export function removeCachedWatch(qc: QueryClient, id: number): () => void {
+  const restores = WATCH_LISTINGS.map((key) => {
+    const watches = qc.getQueryData<WatchedSearchSummary[]>(key);
+    const index = watches?.findIndex((watch) => watch.id === id) ?? -1;
+    if (!watches || index < 0) return () => {};
+    const removed = watches[index];
+    qc.setQueryData<WatchedSearchSummary[]>(key, (current) =>
+      current?.filter((watch) => watch.id !== id)
+    );
+    return () =>
+      qc.setQueryData<WatchedSearchSummary[]>(key, (current) =>
+        current && !current.some((watch) => watch.id === id)
+          ? current.toSpliced(index, 0, removed)
+          : current
+      );
+  });
+  return () => {
+    for (const restore of restores) restore();
+  };
+}
+
 /**
  * Moves watches between folders in every cached Following feed page, so its
  * Folder and Watch filters follow without a refetch. Returns the undo.
@@ -115,11 +155,8 @@ export function moveFeedWatches(
 export function refreshFolderFeeds(qc: QueryClient): Promise<void> {
   return qc.invalidateQueries({
     queryKey: queryKeys.followingFeed(),
-    // A page's key is followingFeed(filters, page).
-    predicate: (query) => {
-      const filters = query.queryKey[2];
-      return isRecord(filters) && filters.folderId !== undefined;
-    },
+    predicate: (query) =>
+      followingFeedPage(query.queryKey)?.filters.folderId !== undefined,
   });
 }
 

@@ -21,7 +21,6 @@ import type {
 import {
   feedWith,
   feedWithout,
-  findKey,
   matchesWith,
   seriesKey,
   matchesWithout,
@@ -29,6 +28,7 @@ import {
   updatesWithout,
 } from "./optimistic";
 import { notifyError, type RecentTriage } from "./parts";
+import { findKey } from "../downloader/followingFeedCache";
 
 /** How many Following finds Home lists. */
 export const HOME_FEED_LIMIT = 4;

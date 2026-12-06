@@ -7,10 +7,6 @@ import {
 import { Link } from "react-router";
 import { ChevronDown, Plus, UserPlus, X } from "lucide-react";
 import { api, type SuggestedFollow } from "../../lib/api";
-import type {
-  WatchedSearch,
-  WatchedSearchSummary,
-} from "../../../../server/src/contracts/following";
 import { toast } from "../../lib/toast";
 import { Button } from "../../components/ui";
 import { SourceBadge } from "./GalleryCard";
@@ -18,20 +14,21 @@ import { useWatchAccountReason } from "../../lib/useEhentaiAccount";
 import { errorMessage } from "../../lib/utils";
 import type { SearchScope } from "./state";
 import { queryKeys } from "../../lib/queryKeys";
+import { addCachedWatch, removeCachedWatch } from "./watchCache";
 
-const SUGGESTED_FOLLOWS_KEY = ["suggested-follows"] as const;
 type SuggestionsReply = { items: SuggestedFollow[] };
 const noop = () => {};
 
 /** Hides a suggestion from the cached list; the returned function puts it back where it was. */
 function hideSuggestion(qc: QueryClient, artist: string): () => void {
   const items =
-    qc.getQueryData<SuggestionsReply>(SUGGESTED_FOLLOWS_KEY)?.items ?? [];
+    qc.getQueryData<SuggestionsReply>(queryKeys.suggestedFollows())?.items ??
+    [];
   const index = items.findIndex((item) => item.artist === artist);
   if (index < 0) return noop;
   const hidden = items[index];
   qc.setQueryData<SuggestionsReply>(
-    SUGGESTED_FOLLOWS_KEY,
+    queryKeys.suggestedFollows(),
     (current) =>
       current && {
         ...current,
@@ -39,49 +36,13 @@ function hideSuggestion(qc: QueryClient, artist: string): () => void {
       }
   );
   return () =>
-    qc.setQueryData<SuggestionsReply>(SUGGESTED_FOLLOWS_KEY, (current) =>
-      current && !current.items.some((item) => item.artist === artist)
-        ? { ...current, items: current.items.toSpliced(index, 0, hidden) }
-        : current
-    );
-}
-
-/** Both cached watch listings: the slim one and the one Manage watches reads. */
-const WATCH_LISTS = [
-  queryKeys.watchedSearchSummaries(),
-  queryKeys.watchedSearchesWithResults(),
-];
-
-/** Adds a watch the server returned to the cached watch lists, without reading them again. */
-function addWatch(qc: QueryClient, watch: WatchedSearch): void {
-  for (const key of WATCH_LISTS)
-    qc.setQueryData<WatchedSearchSummary[]>(key, (current) =>
-      current && !current.some((item) => item.id === watch.id)
-        ? [...current, watch]
-        : current
-    );
-}
-
-/** Removes a watch from the cached watch lists; the returned function puts it back. */
-function removeWatch(qc: QueryClient, id: number): () => void {
-  const restores = WATCH_LISTS.map((key) => {
-    const watches = qc.getQueryData<WatchedSearchSummary[]>(key);
-    const index = watches?.findIndex((watch) => watch.id === id) ?? -1;
-    if (!watches || index < 0) return noop;
-    const removed = watches[index];
-    qc.setQueryData<WatchedSearchSummary[]>(key, (current) =>
-      current?.filter((watch) => watch.id !== id)
-    );
-    return () =>
-      qc.setQueryData<WatchedSearchSummary[]>(key, (current) =>
-        current && !current.some((watch) => watch.id === id)
-          ? current.toSpliced(index, 0, removed)
+    qc.setQueryData<SuggestionsReply>(
+      queryKeys.suggestedFollows(),
+      (current) =>
+        current && !current.items.some((item) => item.artist === artist)
+          ? { ...current, items: current.items.toSpliced(index, 0, hidden) }
           : current
-      );
-  });
-  return () => {
-    for (const restore of restores) restore();
-  };
+    );
 }
 
 function evidence(item: SuggestedFollow): string {
@@ -111,7 +72,7 @@ export function SuggestedFollows({
 }) {
   const qc = useQueryClient();
   const suggestions = useQuery({
-    queryKey: SUGGESTED_FOLLOWS_KEY,
+    queryKey: queryKeys.suggestedFollows(),
     queryFn: api.suggestedFollows,
     staleTime: 60_000,
   });
@@ -149,7 +110,7 @@ export function SuggestedFollows({
     // A read already under way would answer with the list from before this
     // action and overwrite it.
     await Promise.all([
-      qc.cancelQueries({ queryKey: SUGGESTED_FOLLOWS_KEY }),
+      qc.cancelQueries({ queryKey: queryKeys.suggestedFollows() }),
       qc.cancelQueries({ queryKey: queryKeys.watchedSearches() }),
     ]);
     const undo = change();
@@ -167,7 +128,7 @@ export function SuggestedFollows({
       // Reading while another action is still in flight could bring back a
       // suggestion that action hid; the last one to settle reads for all.
       if (--inFlight.current === 0)
-        void qc.invalidateQueries({ queryKey: SUGGESTED_FOLLOWS_KEY });
+        void qc.invalidateQueries({ queryKey: queryKeys.suggestedFollows() });
     }
   };
   const follow = async (item: SuggestedFollow) => {
@@ -176,7 +137,7 @@ export function SuggestedFollows({
       () => (restore = hideSuggestion(qc, item.artist)),
       async () => {
         const saved = await api.followSuggestedArtist(item.artist, item.source);
-        addWatch(qc, saved);
+        addCachedWatch(qc, saved);
         return saved;
       },
       "Could not update suggestions"
@@ -192,7 +153,7 @@ export function SuggestedFollows({
         onClick: () => {
           void act(
             () => {
-              const restoreWatch = removeWatch(qc, watch.id);
+              const restoreWatch = removeCachedWatch(qc, watch.id);
               restore();
               return () => {
                 hideSuggestion(qc, item.artist);
