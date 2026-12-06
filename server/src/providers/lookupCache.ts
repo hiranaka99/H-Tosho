@@ -29,10 +29,12 @@ function abortError(reason: unknown): Error {
   return new Error(typeof reason === "string" && reason ? reason : "Aborted");
 }
 
-function awaitWithSignal<V>(
+/** Await `promise`, or reject as soon as `signal` aborts (calling `onAbort`
+ *  first); the promise itself keeps running for its other awaiters. */
+export function awaitWithSignal<V>(
   promise: Promise<V>,
   signal: AbortSignal | undefined,
-  onAbort: () => void
+  onAbort: () => void = () => undefined
 ): Promise<V> {
   if (!signal) return promise;
   if (signal.aborted) {
