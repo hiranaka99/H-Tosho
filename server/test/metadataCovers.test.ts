@@ -25,8 +25,9 @@ const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { setKavitaConnection } = await import("../src/services/settings.js");
 const { withMetadataHistory, listMetadataHistory, metadataHistoryDetail } =
   await import("../src/services/metadataHistory.js");
-const { retainedCoverAsset, coverMediaType, coverStorageBudget } =
+const { retainedCoverAsset, coverMediaType, coverStorageBudget, coverJournal } =
   await import("../src/services/metadataCovers.js");
+const { kavitaConnectionKey } = await import("../src/services/kavitaState.js");
 const { createMetadataRestorePreview } =
   await import("../src/services/metadataRestore.js");
 const { saveFieldPolicy } = await import("../src/services/fieldPolicies.js");
@@ -252,7 +253,7 @@ for (const cause of [
     assert.equal(detail(f.id).covers!.series!.before.state, "unavailable");
   });
 
-for (const changed of ["bytes", "native-lock", "installation"] as const)
+for (const changed of ["cover-token", "native-lock", "installation"] as const)
   test(`fresh ${changed} changes after preparation stop the pending cover write`, async () => {
     const f = fixture();
     await assert.rejects(
@@ -263,7 +264,10 @@ for (const changed of ["bytes", "native-lock", "installation"] as const)
         {},
         async (journal) => {
           await journal.captureSeriesCover();
-          if (changed === "bytes") f.state.image = afterImage;
+          if (changed === "cover-token") {
+            f.series.coverImage = "replaced-cover-file.png";
+            f.state.image = afterImage;
+          }
           if (changed === "native-lock") f.series.coverImageLocked = false;
           if (changed === "installation") f.state.installId = "installation-b";
           await journal.captureSeriesCover();
@@ -278,6 +282,38 @@ for (const changed of ["bytes", "native-lock", "installation"] as const)
       hash(beforeImage)
     );
   });
+
+test("a recapture verifies an unchanged cover identity without downloading it again, unless full verification is requested", async () => {
+  const f = fixture();
+  await assert.rejects(
+    withMetadataHistory(f.client, f.id, "provider-apply", {}, async () => {
+      const operation = getDb()
+        .select()
+        .from(schema.metadataOperations)
+        .where(eq(schema.metadataOperations.id, entry(f.id).id))
+        .get()!;
+      const covers = coverJournal(
+        f.client,
+        operation.id,
+        f.id,
+        JSON.parse(operation.beforeJson),
+        kavitaConnectionKey("https://covers.test")
+      );
+      await covers.capture();
+      await covers.capture();
+      assert.equal(f.state.reads, 1);
+      // New bytes under the same cover token only show in the image itself.
+      f.state.image = afterImage;
+      await covers.capture();
+      assert.equal(f.state.reads, 1);
+      await covers.capture({ kind: "series" }, { verify: true });
+      f.state.writes++;
+    }),
+    /changed/
+  );
+  assert.equal(f.state.reads, 2);
+  assert.equal(f.state.writes, 0);
+});
 
 test("partial mutations, cancellation and unavailable readback keep honest inspectable cover observations", async () => {
   for (const mode of ["partial", "cancelled", "unverified"] as const) {
@@ -363,6 +399,39 @@ test("provider updates capture before metadata writes and retain cover-only fail
       message.includes("series cover was skipped")
     )
   );
+});
+
+test("Apply & Sync downloads the original series cover once inside its series lock", async () => {
+  const f = fixture();
+  let readsBeforeWrite: number | undefined;
+  const upload = f.client.updateSeriesCoverFromUrl.bind(f.client);
+  f.client.updateSeriesCoverFromUrl = async (id, url, lock, beforeUpload) =>
+    upload(id, url, lock, async () => {
+      await beforeUpload?.();
+      readsBeforeWrite = f.state.reads;
+    });
+  const result = await applyResolvedSeriesMatch(
+    f.client,
+    { seriesId: f.id, providerId: "fixture", providerSeriesId: "once" },
+    {
+      providerId: "fixture",
+      providerSeriesId: "once",
+      title: "Same title",
+      coverUrl: "https://provider.test/cover.png",
+      tags: [],
+      genres: [],
+      writers: [],
+      artists: [],
+    }
+  );
+  assert.equal(result.coverUpdated, true);
+  assert.equal(readsBeforeWrite, 1);
+  // The only other download is the after readback.
+  assert.equal(f.state.reads, 2);
+  const history = detail(f.id);
+  assert.equal(history.covers!.series!.before.assetId, hash(beforeImage));
+  assert.equal(history.covers!.series!.before.nativeLocked, true);
+  assert.equal(history.covers!.series!.after.assetId, hash(afterImage));
 });
 
 test("protected covers trigger neither image reads nor cover writes and create no misleading image history", async () => {

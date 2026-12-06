@@ -146,13 +146,22 @@ export type CoverObservationClient = Pick<
 const activeConnection = () =>
   kavitaConnectionKey(getKavitaConnection().baseUrl);
 
-export async function observeCover(
+/** The cover's identity as Kavita's DTOs report it: no image is read. */
+interface CoverIdentity {
+  series: Awaited<ReturnType<CoverObservationClient["getSeriesDto"]>>;
+  volume: KavitaVolumeCoverDto | null;
+  rawLock: boolean | undefined;
+  locked: boolean | null;
+  evidence: CoverEvidence;
+}
+
+async function readCoverIdentity(
   client: CoverObservationClient,
   seriesId: number,
   target: CoverTarget,
   expected: MetadataSnapshot,
   connectionKey: string
-): Promise<CoverObservation> {
+): Promise<CoverIdentity> {
   if (activeConnection() !== connectionKey)
     throw new Error("Kavita connection changed during cover observation");
   const [series, info, volume] = await Promise.all([
@@ -193,22 +202,6 @@ export async function observeCover(
   if (!volume && typeof rawLock !== "boolean")
     throw new Error("Kavita did not return the original series-cover lock");
   const locked = typeof rawLock === "boolean" ? rawLock : null;
-  const nativeLockReason =
-    locked === null
-      ? "This Kavita release does not expose the current volume-cover lock. Its value was not inferred."
-      : null;
-  // Kavita answers an image request for a cover it has no file for with an
-  // error, not an empty image, so an empty cover identity is read as absent.
-  const image =
-    token === null || token === ""
-      ? null
-      : volume
-        ? await client.getVolumeCoverForHistory(volume.id)
-        : await client.getSeriesCoverForHistory(seriesId);
-  if (!image && token !== null && token !== "")
-    throw new Error(
-      "Cover image is unreadable; a failed image read is not an absent cover"
-    );
   const evidence: CoverEvidence = {
     seriesId,
     libraryId: series.libraryId,
@@ -228,6 +221,66 @@ export async function observeCover(
         }
       : {}),
   };
+  return { series, volume, rawLock, locked, evidence };
+}
+
+/**
+ * Whether the cover still has an earlier observation's identity: the same
+ * cover token, native lock and indexed series/volume identity. Only Kavita's
+ * DTOs are read, so the image is neither downloaded nor hashed again.
+ */
+export async function coverIdentityUnchanged(
+  client: CoverObservationClient,
+  seriesId: number,
+  target: CoverTarget,
+  expected: MetadataSnapshot,
+  connectionKey: string,
+  previous: Omit<CoverObservation, "data">
+): Promise<boolean> {
+  const { locked, evidence } = await readCoverIdentity(
+    client,
+    seriesId,
+    target,
+    expected,
+    connectionKey
+  );
+  return (
+    locked === previous.locked &&
+    JSON.stringify(evidence) === JSON.stringify(previous.evidence)
+  );
+}
+
+export async function observeCover(
+  client: CoverObservationClient,
+  seriesId: number,
+  target: CoverTarget,
+  expected: MetadataSnapshot,
+  connectionKey: string
+): Promise<CoverObservation> {
+  const { series, volume, rawLock, locked, evidence } = await readCoverIdentity(
+    client,
+    seriesId,
+    target,
+    expected,
+    connectionKey
+  );
+  const { token } = evidence;
+  const nativeLockReason =
+    locked === null
+      ? "This Kavita release does not expose the current volume-cover lock. Its value was not inferred."
+      : null;
+  // Kavita answers an image request for a cover it has no file for with an
+  // error, not an empty image, so an empty cover identity is read as absent.
+  const image =
+    token === null || token === ""
+      ? null
+      : volume
+        ? await client.getVolumeCoverForHistory(volume.id)
+        : await client.getSeriesCoverForHistory(seriesId);
+  if (!image && token !== null && token !== "")
+    throw new Error(
+      "Cover image is unreadable; a failed image read is not an absent cover"
+    );
   const [afterSeries, afterVolume] = await Promise.all([
     client.getSeriesDto(seriesId),
     volume ? client.getVolumeForCoverHistory(volume.id) : Promise.resolve(null),
