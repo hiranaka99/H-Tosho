@@ -32,7 +32,9 @@ import {
 import { isEhentaiSite, type EhentaiSite } from "../contracts/doujin.js";
 import { errnoCode, hasFields, isRecord } from "../contracts/guards.js";
 
-const STORE_KEY = "ehentai_account";
+/** The key_value_store row the account record lives in. */
+export const EHENTAI_ACCOUNT_KEY = "ehentai_account";
+const STORE_KEY = EHENTAI_ACCOUNT_KEY;
 const KEY_FILE = path.join(DATA_DIR, "ehentai-account.key");
 
 export class EhentaiAccountError extends Error {}
