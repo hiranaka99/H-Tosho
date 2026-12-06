@@ -3100,6 +3100,43 @@ test("reading an unrelated series' Field Policy does no recovery disk work and m
   assert.equal(fs.existsSync(destination), true);
 });
 
+test("a write to an incomplete merge's command payload is seen on the next Field Policy read", async () => {
+  const f = makeFixture("field-policy-payload-write");
+  getDb().delete(schema.jobs).where(eq(schema.jobs.type, "merge-series")).run();
+  const unrelatedId = nextId++;
+  f.kavita.series.push(
+    kavitaSeries({
+      id: unrelatedId,
+      libraryId: 7,
+      name: "Unrelated",
+      folderPath: path.join(f.root, "Unrelated"),
+    })
+  );
+  const { jobId } = await pendingPublishedMerge(f);
+  await f.merge.recoverSeries(unrelatedId);
+
+  const unchanged = await mergeStateScans(() =>
+    f.merge.recoverSeries(unrelatedId)
+  );
+  const afterPayloadWrite = await mergeStateScans(async () => {
+    getDb()
+      .update(schema.jobs)
+      .set({
+        payloadJson: JSON.stringify({
+          targetDir: f.targetDir,
+          sourceFiles: [f.source],
+          seriesName: "Renamed",
+        }),
+      })
+      .where(eq(schema.jobs.id, jobId))
+      .run();
+    await f.merge.recoverSeries(unrelatedId);
+  });
+
+  assert.deepEqual(unchanged, []);
+  assert.equal(afterPayloadWrite.length, 1);
+});
+
 test("a Field Policy read still succeeds when Kavita cannot say whether an older incomplete merge matches the series by folder", async () => {
   const f = makeFixture("field-policy-legacy-unreachable");
   getDb().delete(schema.jobs).where(eq(schema.jobs.type, "merge-series")).run();
