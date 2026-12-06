@@ -17,6 +17,7 @@ const { readComicInfo } = await import("../src/lib/cbz.js");
 const { archiveResource, archiveResourceAsync } =
   await import("../src/lib/mutations.js");
 const { KavitaClient } = await import("../src/kavita/client.js");
+const { waitForScan } = await import("../src/kavita/scans.js");
 const { setKavitaConnection } = await import("../src/services/settings.js");
 
 initDb();
@@ -294,4 +295,209 @@ test("edit-comicinfo fails with manual-scan guidance when Kavita never picks up 
   } finally {
     delete process.env.HTOSHO_EDIT_VERIFY_TIMEOUT_MS;
   }
+});
+
+/** A simulated clock for waitForScan: sleeping advances time instantly. */
+function scanClock() {
+  let t = 0;
+  const sleeps: number[] = [];
+  return {
+    sleeps,
+    elapsed: () => t,
+    now: () => t,
+    sleep: async (ms: number) => {
+      sleeps.push(ms);
+      t += ms;
+    },
+  };
+}
+
+test("scan polling ramps up before the grace window and backs off exponentially after it", async () => {
+  const clock = scanClock();
+  const outcome = await waitForScan(
+    { isTaskRunning: async () => true },
+    {
+      deadline: 55_251,
+      pollMs: 5_000,
+      graceMs: 15_000,
+      now: clock.now,
+      sleep: clock.sleep,
+    }
+  );
+  assert.equal(outcome, "timed-out");
+  assert.deepEqual(
+    clock.sleeps.slice(0, 10),
+    [500, 1_000, 2_000, 3_000, 5_000, 5_000, 5_000, 7_500, 11_250, 15_000]
+  );
+});
+
+test("a fast scan settles within seconds once Kavita is idle and the early check confirms it", async () => {
+  const clock = scanClock();
+  let statusCalls = 0;
+  const checkedAt: number[] = [];
+  const outcome = await waitForScan(
+    {
+      isTaskRunning: async () => {
+        statusCalls++;
+        return false;
+      },
+    },
+    {
+      deadline: 60_000,
+      pollMs: 5_000,
+      graceMs: 15_000,
+      verify: async () => {
+        checkedAt.push(clock.elapsed());
+        return true;
+      },
+      now: clock.now,
+      sleep: clock.sleep,
+    }
+  );
+  assert.equal(outcome, "completed");
+  assert.ok(clock.elapsed() >= 1_000 && clock.elapsed() <= 3_000);
+  assert.ok(statusCalls <= 3, `${statusCalls} status calls`);
+  assert.deepEqual(checkedAt, [clock.elapsed()]);
+});
+
+test("the early check never runs while Kavita reports a running task", async () => {
+  const clock = scanClock();
+  let checks = 0;
+  const outcome = await waitForScan(
+    { isTaskRunning: async () => true },
+    {
+      deadline: 30_000,
+      pollMs: 5_000,
+      graceMs: 15_000,
+      verify: async () => {
+        checks++;
+        return true;
+      },
+      now: clock.now,
+      sleep: clock.sleep,
+    }
+  );
+  assert.equal(outcome, "timed-out");
+  assert.equal(checks, 0);
+});
+
+test("a scan the early check cannot confirm still waits out the grace window", async () => {
+  const clock = scanClock();
+  let checks = 0;
+  const outcome = await waitForScan(
+    { isTaskRunning: async () => false },
+    {
+      deadline: 60_000,
+      pollMs: 5_000,
+      graceMs: 15_000,
+      verify: async () => {
+        checks++;
+        if (checks === 2) throw new Error("chapters unavailable");
+        return false;
+      },
+      now: clock.now,
+      sleep: clock.sleep,
+    }
+  );
+  assert.equal(outcome, "completed");
+  assert.ok(clock.elapsed() >= 15_000);
+  assert.ok(checks >= 2);
+});
+
+test("cancellation during the early check stops the wait", async () => {
+  const clock = scanClock();
+  let cancelled = false;
+  await assert.rejects(
+    waitForScan(
+      { isTaskRunning: async () => false },
+      {
+        deadline: 60_000,
+        pollMs: 5_000,
+        graceMs: 15_000,
+        verify: async () => {
+          cancelled = true;
+          return true;
+        },
+        checkCancelled: () => {
+          if (cancelled) throw new Error("cancelled");
+        },
+        now: clock.now,
+        sleep: clock.sleep,
+      }
+    ),
+    /cancelled/
+  );
+});
+
+test("edit-comicinfo settles a fast Kavita scan within seconds instead of the full grace window", async (t) => {
+  const dir = path.join(dataDir, "fast-scan");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "Chapter 1.cbz");
+  fs.writeFileSync(
+    file,
+    buildZip([
+      { name: "001.jpg", data: Buffer.from("image-f") },
+      {
+        name: "ComicInfo.xml",
+        data: Buffer.from(
+          "<ComicInfo><Series>Fast</Series><Number>1</Number></ComicInfo>"
+        ),
+      },
+    ])
+  );
+  let statusRequests = 0;
+  let scanned = false;
+  globalThis.fetch = (async (input: unknown) => {
+    const url = String(input);
+    // The scan finishes before the first poll: Kavita never shows it running.
+    if (url.includes("/api/Server/is-task-running")) {
+      statusRequests++;
+      return Response.json(false);
+    }
+    if (url.endsWith("/api/Series/60"))
+      return Response.json({
+        id: 60,
+        libraryId: 7,
+        name: "Fast",
+        folderPath: dir,
+      });
+    if (url.endsWith("/api/Series/scan")) {
+      scanned = true;
+      return Response.json({ ok: true });
+    }
+    if (url.includes("/api/Search/chapters-by-series?seriesId=60"))
+      return Response.json([
+        {
+          id: 1,
+          number: scanned ? "4" : "1",
+          files: [{ id: 1, filePath: file }],
+        },
+      ]);
+    return Response.json({ ok: true });
+  }) as typeof fetch;
+
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  let done = false;
+  const run = runJob(makeEditJob(file, 60, { Number: "4" }), () => {}).finally(
+    () => {
+      done = true;
+    }
+  );
+  void run.catch(() => {});
+  let scanStartedAt: number | null = null;
+  const limit = performance.now() + 15_000;
+  // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- run's finally callback sets done
+  while (!done && performance.now() < limit) {
+    await yieldToIo();
+    if (scanned) scanStartedAt ??= Date.now();
+    if (!done) t.mock.timers.tick(100);
+  }
+  assert.deepEqual(await run, { processed: 1, matched: 0, failed: 0 });
+  const settledIn = Date.now() - scanStartedAt!;
+  assert.ok(settledIn <= 3_000, `settled after ${settledIn}ms`);
+  const before = 24;
+  assert.ok(
+    statusRequests < before,
+    `${statusRequests} status requests, previously up to ${before}`
+  );
 });
