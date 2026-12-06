@@ -49,7 +49,7 @@ import {
 } from "../contracts/doujinProviders/index.js";
 import { isStringArray, parseJson } from "../contracts/guards.js";
 import { watchNeedsAccount } from "../contracts/watchRules.js";
-import { getDb, schema } from "../db/index.js";
+import { getDb, schema, type Db } from "../db/index.js";
 import {
   EhentaiUpstreamError,
   type EhentaiFailureKind,
@@ -63,14 +63,15 @@ import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
 import {
   artistKey,
   diskLookup,
-  findBetterEditions,
   galleryEdition,
   heldEditionKeys,
   languageKey,
   rememberDuplicateLibraryRoots,
-  scanLibraryArchives,
   scannedArchivePaths,
+  snapshotLibrary,
+  type BetterEditionOf,
   type GalleryIdentity,
+  type LibraryArchives,
 } from "./galleryDuplicates.js";
 import { isAccountConfigured } from "./ehentaiAccount.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
@@ -136,6 +137,9 @@ function skipReason(source: DoujinSource): string | null {
 }
 
 const findsTable = schema.betterEditionFinds;
+
+/** A write transaction: everything a query stores goes through one. */
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 const connection = () => kavitaConnectionKey(getKavitaConnection().baseUrl);
 
 /** Archive paths compare case-insensitively on Windows, exactly elsewhere. */
@@ -266,8 +270,10 @@ interface OwnedCopies {
  * The scope's Owned Copies, from the duplicate-library scan. Copies marked
  * uncensored, or with contradictory labels, are left out without comment.
  */
-async function ownedCopiesIn(inScope: InScope): Promise<OwnedCopies> {
-  const library = await scanLibraryArchives();
+function ownedCopiesIn(
+  library: LibraryArchives,
+  inScope: InScope
+): OwnedCopies {
   let missingMetadata = library.missingMetadata.filter(inScope).length;
   const eligible: GalleryIdentity[] = [];
   for (const copy of library.copies) {
@@ -397,34 +403,36 @@ function recentlySearched(
 }
 
 /** Record that a completed query covered its copies. */
-function rememberSearched(source: DoujinSource, planned: ArtistQuery): void {
+function rememberSearched(
+  tx: Tx,
+  source: DoujinSource,
+  planned: ArtistQuery
+): void {
   const artist = artistKey(planned.artist);
   const searchedAt = Date.now();
-  getDb().transaction((tx) => {
-    for (const copy of planned.copies) {
-      if (copy.path === undefined) continue;
-      const metadataJson = searchedMetadata(copy);
-      tx.insert(memoryTable)
-        .values({
-          connectionKey: connection(),
-          source,
-          archivePath: copy.path,
-          artist,
-          metadataJson,
-          searchedAt,
-        })
-        .onConflictDoUpdate({
-          target: [
-            memoryTable.connectionKey,
-            memoryTable.source,
-            memoryTable.archivePath,
-            memoryTable.artist,
-          ],
-          set: { metadataJson, searchedAt },
-        })
-        .run();
-    }
-  });
+  for (const copy of planned.copies) {
+    if (copy.path === undefined) continue;
+    const metadataJson = searchedMetadata(copy);
+    tx.insert(memoryTable)
+      .values({
+        connectionKey: connection(),
+        source,
+        archivePath: copy.path,
+        artist,
+        metadataJson,
+        searchedAt,
+      })
+      .onConflictDoUpdate({
+        target: [
+          memoryTable.connectionKey,
+          memoryTable.source,
+          memoryTable.archivePath,
+          memoryTable.artist,
+        ],
+        set: { metadataJson, searchedAt },
+      })
+      .run();
+  }
 }
 
 /** A lane's queries, and what the memory spared it. */
@@ -523,12 +531,12 @@ const keyOf = ({ source, galleryId }: { source: string; galleryId: string }) =>
  * search therefore never appears among the finds.
  */
 function storeFind(
+  tx: Tx,
   result: DoujinSearchResult,
   improvesOn: readonly OwnedCopyRef[],
   inScope: InScope
 ): boolean {
-  const db = getDb();
-  const stored = db
+  const stored = tx
     .select({ id: findsTable.id, ownedCopiesJson: findsTable.ownedCopiesJson })
     .from(findsTable)
     .where(
@@ -555,10 +563,10 @@ function storeFind(
     ),
   };
   if (stored) {
-    db.update(findsTable).set(seen).where(eq(findsTable.id, stored.id)).run();
+    tx.update(findsTable).set(seen).where(eq(findsTable.id, stored.id)).run();
     return false;
   }
-  db.insert(findsTable)
+  tx.insert(findsTable)
     .values({
       connectionKey: connection(),
       source: result.source,
@@ -571,37 +579,55 @@ function storeFind(
 }
 
 /**
- * Put one query's results through the Better Edition check and store the
- * finds: Better Editions of at least one Owned Copy in scope. Returns how many
- * were not stored before.
+ * Settle one completed query: put its results through the Better Edition
+ * check against the search's library snapshot, then store the finds (Better
+ * Editions of at least one Owned Copy in scope) and remember the copies the
+ * query covered, in one transaction. A query with no finds is remembered all
+ * the same; when any write fails, nothing of the query is kept, so the next
+ * search sends it again. Returns how many finds were not stored before.
+ *
+ * Synchronous from the check to the commit, so lanes, or queries of one lane,
+ * that run side by side never interleave their writes.
  */
-async function recordFinds(
+function commitQuery(
+  source: DoujinSource,
+  planned: ArtistQuery,
   results: readonly DoujinSearchResult[],
-  inScope: InScope,
-  log: LogFn
-): Promise<number> {
-  if (!results.length) return 0;
-  const better = await findBetterEditions(results.map(identityOf));
-  let added = 0;
-  for (const result of results) {
+  search: SharedSearch
+): number {
+  const better = results.length
+    ? search.betterEditions(results.map(identityOf))
+    : new Map<string, BetterEditionOf>();
+  const finds = results.flatMap((result) => {
     const owned = better.get(keyOf(result));
     const searchedFor = owned?.ownedCopies.find(
-      (copy) => copy.path && inScope(copy.path)
+      (copy) => copy.path && search.inScope(copy.path)
     );
-    if (!owned || !searchedFor) continue;
-    if (!storeFind(result, owned.ownedCopies, inScope)) continue;
-    added++;
-    log(
+    return owned && searchedFor ? [{ result, owned, searchedFor }] : [];
+  });
+  const added = getDb().transaction((tx) => {
+    const stored = finds.filter(({ result, owned }) =>
+      storeFind(tx, result, owned.ownedCopies, search.inScope)
+    );
+    rememberSearched(tx, source, planned);
+    return stored;
+  });
+  for (const { result, searchedFor } of added)
+    search.log(
       "success",
       `Better edition found: ${result.title} improves on “${searchedFor.title}”`
     );
-  }
-  return added;
+  search.newFinds += added.length;
+  return added.length;
 }
 
 /** What one search shares between its lanes. */
 interface SharedSearch {
   inScope: InScope;
+  /** Better Edition verdicts against the library as the search found it when it started. */
+  betterEditions: (
+    items: GalleryIdentity[]
+  ) => ReadonlyMap<string, BetterEditionOf>;
   log: LogFn;
   checkCancelled: () => void;
   signal?: AbortSignal;
@@ -716,14 +742,12 @@ async function runLane(
       continue;
     }
     failedInARow = 0;
-    const added = await recordFinds(
+    commitQuery(
+      source,
+      planned,
       page.items.slice(0, BETTER_EDITION_RESULT_LIMIT),
-      search.inScope,
-      search.log
+      search
     );
-    // Added after the wait: the lanes share this count.
-    search.newFinds += added;
-    rememberSearched(source, planned);
     const artist = artistKey(planned.artist);
     searched.add(artist);
     markQuerySent(index);
@@ -764,14 +788,18 @@ async function runLane(
 }
 
 /**
- * Run a Better Edition Search for a scope and store what it finds. Finds are
- * written as each query completes, so a search that stops early keeps them.
+ * Run a Better Edition Search for a scope and store what it finds. The
+ * library is scanned and its duplicate checker built once, when the search
+ * starts, and every lane checks its results against that snapshot. Finds are
+ * written as each query completes, together with the memory of that query,
+ * so a search that stops early keeps them and the next one goes on from there.
  */
 export async function runBetterEditionSearch(
   options: BetterEditionSearchOptions
 ): Promise<BetterEditionSearchSummary> {
   const inScope = await options.scope.resolve(options.log);
-  const { eligible, missingMetadata } = await ownedCopiesIn(inScope);
+  const library = await snapshotLibrary();
+  const { eligible, missingMetadata } = ownedCopiesIn(library, inScope);
   options.log(
     "info",
     `${countOf(eligible.length, "copy", "copies")} to search for${missingMetadata ? `; ${countOf(missingMetadata, "copy", "copies")} left out for lack of title or artist metadata` : ""}`
@@ -796,6 +824,7 @@ export async function runBetterEditionSearch(
   });
   const search: SharedSearch = {
     inScope,
+    betterEditions: library.betterEditions,
     log: options.log,
     checkCancelled: options.checkCancelled ?? (() => {}),
     signal: options.signal,
