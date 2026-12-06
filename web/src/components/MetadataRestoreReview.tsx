@@ -83,7 +83,7 @@ export function MetadataRestoreReview({
 }) {
   const qc = useQueryClient();
   const policy = useQuery({
-    queryKey: ["field-policy", seriesId],
+    queryKey: queryKeys.fieldPolicy(seriesId),
     queryFn: ({ signal }) => api.fieldPolicy(seriesId, { signal }),
   });
   const [side, setSide] = React.useState<RestoreSnapshotSide>("before");
@@ -191,9 +191,9 @@ export function MetadataRestoreReview({
         lockedFields: policy.data.lockedFields.filter((key) => key !== field),
         expectedRevision: policy.data.revision,
       });
-      qc.setQueryData(["field-policy", seriesId], saved);
+      qc.setQueryData(queryKeys.fieldPolicy(seriesId), saved);
       await qc.invalidateQueries({
-        queryKey: ["metadata-history-detail", seriesId, detail.id],
+        queryKey: queryKeys.metadataHistoryDetail(seriesId, detail.id),
       });
     } catch (cause) {
       setError(

@@ -51,6 +51,7 @@ import {
   ConfirmDialog,
 } from "./dialog";
 import { shouldEnableIdentify } from "../lib/identifyGating";
+import { createFieldPolicyQueue } from "../lib/fieldPolicyQueue";
 import { VolumeCoverChanges } from "./VolumeCoverChanges";
 import type { CurrentKavita } from "../lib/identifyCurrent";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
@@ -743,32 +744,45 @@ export function IdentifyModal({
     () => new Set([...excluded, ...protectedKeys]),
     [excluded, protectedKeys]
   );
-  const protect = useMutation({
-    mutationFn: (field: ProtectedField) => {
-      const policy = protection.data;
-      if (!policy)
-        return Promise.reject(new Error("Field protection has not loaded yet"));
-      return api.saveFieldPolicy(seriesId, {
-        lockedFields: protectedKeys.has(field)
-          ? policy.lockedFields.filter((key) => key !== field)
-          : [...policy.lockedFields, field],
-        expectedRevision: policy.revision,
-      });
+  const policyQueue = React.useMemo(
+    () =>
+      createFieldPolicyQueue({
+        getCurrent: () =>
+          qc.getQueryData<FieldPolicy>(queryKeys.fieldPolicy(seriesId)),
+        setPolicy: (policy) => {
+          qc.setQueryData(queryKeys.fieldPolicy(seriesId), policy);
+        },
+        save: (nextLocked, expectedRevision) =>
+          api.saveFieldPolicy(seriesId, {
+            lockedFields: nextLocked,
+            expectedRevision,
+          }),
+        onSettled: () => {
+          // Protecting a field can resolve a waiting provider update and change restore availability.
+          void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
+          void qc.invalidateQueries({
+            queryKey: queryKeys.metadataHistoryDetail(seriesId),
+          });
+        },
+        onError: (error) => {
+          toast({
+            tone: "danger",
+            title: "Could not save field protection",
+            description: error.message,
+          });
+          void qc.invalidateQueries({
+            queryKey: queryKeys.fieldPolicy(seriesId),
+          });
+        },
+      }),
+    [qc, seriesId]
+  );
+  const toggleProtection = React.useCallback(
+    (field: ProtectedField) => {
+      policyQueue.toggle(field);
     },
-    onSuccess: (policy: FieldPolicy) => {
-      qc.setQueryData(queryKeys.fieldPolicy(seriesId), policy);
-      // Protecting a field can resolve a waiting provider update.
-      void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
-    },
-    onError: (error: Error) => {
-      toast({
-        tone: "danger",
-        title: "Could not save field protection",
-        description: error.message,
-      });
-      void protection.refetch();
-    },
-  });
+    [policyQueue]
+  );
   const [zoomCover, setZoomCover] = React.useState<{
     src: string;
     alt: string;
@@ -907,7 +921,7 @@ export function IdentifyModal({
   }, [identifyOutcome, qc, seriesId]);
 
   const apply = useMutation({
-    mutationFn: (p: {
+    mutationFn: async (p: {
       providerId: string;
       providerSeriesId: string;
       selectedTitle?: string;
@@ -923,10 +937,18 @@ export function IdentifyModal({
         throw new Error(
           "Load current and proposed metadata before applying changes."
         );
+      await policyQueue.flush();
+      const latestLocked = new Set<string>(
+        qc.getQueryData<FieldPolicy>(queryKeys.fieldPolicy(seriesId))
+          ?.lockedFields ?? []
+      );
+      const finalExcluded = [
+        ...new Set([...(p.excludedFields ?? []), ...latestLocked]),
+      ];
       return api.apply(seriesId, p.providerId, p.providerSeriesId, {
         selectedTitle: p.selectedTitle,
-        excludedFields: p.excludedFields,
-        cover: p.cover,
+        excludedFields: finalExcluded,
+        cover: Boolean(p.cover) && !latestLocked.has("cover"),
         score: p.score,
       });
     },
@@ -1330,8 +1352,8 @@ export function IdentifyModal({
     apply.mutate({
       ...ids,
       ...opts,
-      excludedFields: [...effectiveExcluded],
-      cover: coverEnabled && !protectedKeys.has("cover"),
+      excludedFields: [...excluded],
+      cover: coverEnabled,
     });
   };
 
@@ -1445,13 +1467,6 @@ export function IdentifyModal({
       return next;
     });
   }, []);
-  const { mutate: mutateProtect } = protect;
-  const unlockField = React.useCallback(
-    (field: ProtectedField) => {
-      mutateProtect(field);
-    },
-    [mutateProtect]
-  );
 
   return (
     <>
@@ -2054,11 +2069,9 @@ export function IdentifyModal({
                                   variant="ghost"
                                   aria-label="Unlock Series and volume covers"
                                   disabled={
-                                    protect.isPending ||
-                                    apply.isPending ||
-                                    !protection.isSuccess
+                                    apply.isPending || !protection.isSuccess
                                   }
-                                  onClick={() => protect.mutate("cover")}
+                                  onClick={() => toggleProtection("cover")}
                                   className="min-h-9 px-2 pointer-coarse:min-h-11"
                                 >
                                   <LockOpen
@@ -2217,11 +2230,9 @@ export function IdentifyModal({
                                 row={row}
                                 locked
                                 unlockDisabled={
-                                  protect.isPending ||
-                                  apply.isPending ||
-                                  !protection.isSuccess
+                                  apply.isPending || !protection.isSuccess
                                 }
-                                onUnlock={unlockField}
+                                onUnlock={toggleProtection}
                               />
                             ))}
                           </div>
@@ -2273,10 +2284,8 @@ export function IdentifyModal({
                                   <input
                                     type="checkbox"
                                     checked={protectedKeys.has(field)}
-                                    disabled={
-                                      protect.isPending || apply.isPending
-                                    }
-                                    onChange={() => protect.mutate(field)}
+                                    disabled={apply.isPending}
+                                    onChange={() => toggleProtection(field)}
                                     className="h-4 w-4 accent-primary"
                                   />
                                   {PROTECT_LABELS[field]}
@@ -2367,8 +2376,7 @@ export function IdentifyModal({
                         !metadataReady ||
                         preview.isError ||
                         apply.isPending ||
-                        !protection.isSuccess ||
-                        protect.isPending
+                        !protection.isSuccess
                       }
                     >
                       {apply.isPending ? (
