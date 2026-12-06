@@ -375,6 +375,51 @@ test("page URLs use the first image server with same-quality alternates as fallb
   assert.equal(await gallery.resolvePageUrl!(5), null);
 });
 
+test("the CDN server list is reused for an hour and refreshed by a page 404 or after six hours", async () => {
+  let cdnRequests = 0;
+  handler = (url) => {
+    if (url.includes("/api/v2/cdn")) {
+      cdnRequests++;
+      return jsonResponse(CDN);
+    }
+    if (url.includes("/api/v2/galleries/123"))
+      return jsonResponse(galleryDetailPayload());
+    return jsonResponse({}, 404);
+  };
+  // Drive the clock through a window that ends before real time, so the
+  // throttle's last-request timestamps are in the past once the real clock is
+  // back. Within the window, negative gaps let requests run although earlier
+  // tests left later (real-time) timestamps; beforeEach restores the gaps.
+  const realNow = Date.now;
+  let now = realNow() - 8 * 60 * 60_000;
+  for (const cls of ["gallery", "listing", "search", "tags"] as const) {
+    nhentaiRateLimits.intervalMs[cls] = -24 * 60 * 60_000;
+    nhentaiRateLimits.anonIntervalMs[cls] = -24 * 60 * 60_000;
+  }
+  nhentaiRateLimits.minAnyGapMs = -24 * 60 * 60_000;
+  Date.now = () => now;
+  try {
+    const gallery = await nhentaiProvider.getGallery("123");
+    // A forced refresh (what a page 404 triggers) always asks nHentai.
+    await gallery.resolvePageUrl!(0, { forceRefresh: true });
+    const loaded = cdnRequests;
+
+    now += 60 * 60_000;
+    await nhentaiProvider.getGallery("123");
+    await gallery.resolvePageUrl!(0);
+    assert.equal(cdnRequests, loaded, "an hour later the list is reused");
+
+    await gallery.resolvePageUrl!(0, { forceRefresh: true });
+    assert.equal(cdnRequests, loaded + 1, "a page 404 still refreshes it");
+
+    now += 6 * 60 * 60_000 + 1;
+    await gallery.resolvePageUrl!(0);
+    assert.equal(cdnRequests, loaded + 2, "six hours later it is reloaded");
+  } finally {
+    Date.now = realNow;
+  }
+});
+
 test("429 responses are retried with capped backoff, then succeed", async () => {
   let searchCalls = 0;
   handler = (url) => {
