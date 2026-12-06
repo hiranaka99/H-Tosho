@@ -391,15 +391,15 @@ export async function withMetadataHistory<T>(
   const { failed } = outcome;
   const failure = outcome.failed ? outcome.error : undefined;
   const result = outcome.failed ? undefined : outcome.result;
-  let after: MetadataSnapshot | null = null;
   const problems: string[] = [];
-  const coverResult = await covers.finish();
+  // Cover readback and the metadata snapshot are independent reads.
+  const [coverResult, after] = await Promise.all([
+    covers.finish(),
+    captureMetadataSnapshot(client, seriesId).catch(() => null),
+  ]);
   problems.push(...coverResult.problems);
-  try {
-    after = await captureMetadataSnapshot(client, seriesId);
-  } catch {
+  if (!after)
     problems.push("Could not verify current metadata after the operation");
-  }
   if (after && after.series.libraryId !== before.series.libraryId)
     problems.push(
       "Series library changed during the operation; review target identity"

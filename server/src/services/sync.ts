@@ -183,11 +183,15 @@ export async function applyToKavita(
     }
   }
 
+  // The series cover and volume covers are independent writes, so they run
+  // together; results are reported series-first as before.
   const coverImage = opts.cover;
-  if (
-    !protectedFields.includes("cover") &&
-    (opts.coverUrl || coverImage?.length)
-  ) {
+  const coversProtected = protectedFields.includes("cover");
+  const applySeriesCover = async (): Promise<
+    { updated: boolean; error?: undefined } | { error: string }
+  > => {
+    if (coversProtected || !(opts.coverUrl || coverImage?.length))
+      return { updated: false };
     try {
       // Both URL-path writes re-capture immediately before uploading, so only
       // the inline-buffer write needs its own capture here.
@@ -213,20 +217,26 @@ export async function applyToKavita(
         await client.updateSeriesCover(seriesId, coverImage, true);
       }
       opts.journal?.acknowledgeCoverWrite({ kind: "series" });
-      coverUpdated = true;
-      pushed.push("cover");
+      return { updated: true };
     } catch (err) {
-      errors.push(`cover: ${err instanceof Error ? err.message : String(err)}`);
+      return {
+        error: `cover: ${err instanceof Error ? err.message : String(err)}`,
+      };
     }
+  };
+  const [seriesCover, volResult] = await Promise.all([
+    applySeriesCover(),
+    !coversProtected && opts.volumeCovers?.length
+      ? applyVolumeCovers(client, seriesId, opts.volumeCovers, opts.journal)
+      : null,
+  ]);
+  if (seriesCover.error !== undefined) errors.push(seriesCover.error);
+  else if (seriesCover.updated) {
+    coverUpdated = true;
+    pushed.push("cover");
   }
 
-  if (!protectedFields.includes("cover") && opts.volumeCovers?.length) {
-    const volResult = await applyVolumeCovers(
-      client,
-      seriesId,
-      opts.volumeCovers,
-      opts.journal
-    );
+  if (volResult) {
     volumeCoversUpdated = volResult.updated;
     volumeCoverIds = volResult.volumeIds;
     errors.push(...volResult.errors);
