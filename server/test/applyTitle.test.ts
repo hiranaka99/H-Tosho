@@ -27,6 +27,7 @@ const {
 const { runJob } = await import("../src/jobs/executor.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { api } = await import("../src/routes/api.js");
+const { mangaDexProvider } = await import("../src/providers/mangadex.js");
 
 initDb();
 setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
@@ -35,6 +36,7 @@ const originalFetch = globalThis.fetch;
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  mangaDexProvider.clearCache();
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: dataDir });
   setNotificationSettings(DEFAULT_NOTIFICATIONS);
   // A plain-title choice applied by one test must not leak into the next.

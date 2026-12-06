@@ -8,6 +8,8 @@
  * scope (React Query matches keys by prefix).
  */
 export const QUERY_STALE_TIME = {
+  /** Short cache window matching the QueryClient default (30s) for prefetched/shared views. */
+  SHORT: 30_000,
   /** Polled sidebar indicators (~55s window aligns with 60s background polls). */
   SIDEBAR_POLL: 55_000,
   /** Configuration and Settle/mutation-managed queries (5 minutes). */
@@ -29,6 +31,56 @@ export const queryKeys = {
   lowConfidence: () => ["low-confidence"] as const,
   /** One series' Kavita metadata and stored match. */
   series: (id?: number | null) => scoped("series", id),
+  /** One series' Field Policy (Protected Fields and revision). */
+  fieldPolicy: (seriesId?: number | null) => scoped("field-policy", seriesId),
+  /** Candidate search results for a series in the Identify dialog. */
+  identify: (seriesId?: number | null) => scoped("identify", seriesId),
+  /** Series-scoped candidate preview metadata. */
+  identifyPreview: (
+    seriesId?: number | null,
+    providerId?: string,
+    providerSeriesId?: string
+  ) =>
+    seriesId === undefined
+      ? (["identify-preview"] as const)
+      : providerId === undefined || providerSeriesId === undefined
+        ? (["identify-preview", seriesId] as const)
+        : ([
+            "identify-preview",
+            seriesId,
+            providerId,
+            providerSeriesId,
+          ] as const),
+  /** Provider covers H-Tosho last pushed for a series. */
+  appliedCover: (seriesId?: number | null) => scoped("applied-cover", seriesId),
+  /** Kavita volumes and previously applied volume covers for a candidate. */
+  volumeCovers: (
+    seriesId?: number | null,
+    providerId?: string,
+    providerSeriesId?: string
+  ) =>
+    seriesId === undefined
+      ? (["volume-covers"] as const)
+      : providerId === undefined || providerSeriesId === undefined
+        ? (["volume-covers", seriesId] as const)
+        : (["volume-covers", seriesId, providerId, providerSeriesId] as const),
+  /** Paginated Metadata History list for a series. */
+  metadataHistory: (seriesId?: number | null, cursor?: number) =>
+    seriesId === undefined
+      ? (["metadata-history"] as const)
+      : cursor === undefined
+        ? (["metadata-history", seriesId] as const)
+        : (["metadata-history", seriesId, cursor] as const),
+  /** Single Metadata History operation detail. */
+  metadataHistoryDetail: (
+    seriesId?: number | null,
+    operationId?: string | null
+  ) =>
+    seriesId === undefined
+      ? (["metadata-history-detail"] as const)
+      : operationId === undefined
+        ? (["metadata-history-detail", seriesId] as const)
+        : (["metadata-history-detail", seriesId, operationId] as const),
   homeMatches: () => ["home-matches"] as const,
   homeUpdates: () => ["home-updates"] as const,
   homeActivity: () => ["home-activity"] as const,

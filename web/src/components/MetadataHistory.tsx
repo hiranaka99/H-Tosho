@@ -1,14 +1,31 @@
 import * as React from "react";
-import { useQuery, skipToken } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  skipToken,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { Link } from "react-router";
 import { MetadataRestoreReview } from "./MetadataRestoreReview";
 import { MetadataCoverHistory } from "./MetadataCoverHistory";
 import { LazyDetails } from "./LazyDetails";
 import { api } from "../lib/api";
+import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
+import { cn } from "../lib/utils";
 import { Button, Spinner } from "./ui";
 import type { RecordedValue } from "../../../server/src/contracts/metadataHistory";
 import { readField } from "../../../server/src/contracts/guards";
+
+const HISTORY_DATE_FORMAT = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+function formatHistoryTimestamp(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : HISTORY_DATE_FORMAT.format(date);
+}
 
 const names: Record<string, string> = {
   title: "Title",
@@ -74,26 +91,51 @@ export function MetadataHistory({
   id: string;
   open: boolean;
 }) {
+  const qc = useQueryClient();
   const [cursors, setCursors] = React.useState<(number | undefined)[]>([
       undefined,
     ]),
     [selected, setSelected] = React.useState<string | null>(null);
   const cursor = cursors[cursors.length - 1];
   const list = useQuery({
-    queryKey: ["metadata-history", seriesId, cursor],
+    queryKey: queryKeys.metadataHistory(seriesId, cursor),
     queryFn: ({ signal }) => api.metadataHistory(seriesId, cursor, { signal }),
     enabled: open,
-    staleTime: 0,
+    placeholderData: keepPreviousData,
+    staleTime: QUERY_STALE_TIME.SHORT,
   });
   const detail = useQuery({
-    queryKey: ["metadata-history-detail", seriesId, selected],
+    queryKey: queryKeys.metadataHistoryDetail(seriesId, selected),
     queryFn:
       selected != null
         ? ({ signal }) =>
             api.metadataHistoryDetail(seriesId, selected, { signal })
         : skipToken,
     enabled: open && !!selected,
+    staleTime: QUERY_STALE_TIME.SHORT,
   });
+  const prefetchDetail = React.useCallback(
+    (operationId: string) => {
+      void qc.prefetchQuery({
+        queryKey: queryKeys.metadataHistoryDetail(seriesId, operationId),
+        queryFn: ({ signal }) =>
+          api.metadataHistoryDetail(seriesId, operationId, { signal }),
+        staleTime: QUERY_STALE_TIME.SHORT,
+      });
+    },
+    [qc, seriesId]
+  );
+  const prefetchPage = React.useCallback(
+    (nextCursor: number | undefined) => {
+      void qc.prefetchQuery({
+        queryKey: queryKeys.metadataHistory(seriesId, nextCursor),
+        queryFn: ({ signal }) =>
+          api.metadataHistory(seriesId, nextCursor, { signal }),
+        staleTime: QUERY_STALE_TIME.SHORT,
+      });
+    },
+    [qc, seriesId]
+  );
   return (
     <section
       id={id}
@@ -133,7 +175,12 @@ export function MetadataHistory({
               No recorded metadata changes yet.
             </p>
           ) : (
-            <ul className="divide-y divide-border">
+            <ul
+              className={cn(
+                "divide-y divide-border transition-opacity",
+                list.isPlaceholderData && "opacity-70"
+              )}
+            >
               {list.data.items.map((entry) => (
                 <li key={entry.id} className="min-w-0 py-3">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -145,7 +192,7 @@ export function MetadataHistory({
                         dateTime={entry.createdAt}
                         className="text-xs text-muted"
                       >
-                        {new Date(entry.createdAt).toLocaleString()}
+                        {formatHistoryTimestamp(entry.createdAt)}
                       </time>
                       {entry.jobId != null && (
                         <Button
@@ -165,6 +212,14 @@ export function MetadataHistory({
                           <button
                             type="button"
                             className="min-h-11 break-all text-primary underline underline-offset-2"
+                            onPointerEnter={() => {
+                              if (entry.restoredFromOperationId)
+                                prefetchDetail(entry.restoredFromOperationId);
+                            }}
+                            onFocus={() => {
+                              if (entry.restoredFromOperationId)
+                                prefetchDetail(entry.restoredFromOperationId);
+                            }}
                             onClick={() =>
                               setSelected(entry.restoredFromOperationId)
                             }
@@ -185,6 +240,8 @@ export function MetadataHistory({
                       size="sm"
                       variant="outline"
                       aria-expanded={selected === entry.id}
+                      onPointerEnter={() => prefetchDetail(entry.id)}
+                      onFocus={() => prefetchDetail(entry.id)}
                       onClick={() =>
                         setSelected(selected === entry.id ? null : entry.id)
                       }
@@ -396,6 +453,15 @@ export function MetadataHistory({
               <Button
                 size="sm"
                 variant="outline"
+                disabled={list.isFetching}
+                onPointerEnter={() => {
+                  if (list.data?.nextCursor != null)
+                    prefetchPage(list.data.nextCursor);
+                }}
+                onFocus={() => {
+                  if (list.data?.nextCursor != null)
+                    prefetchPage(list.data.nextCursor);
+                }}
                 onClick={() => {
                   if (list.data?.nextCursor != null) {
                     setCursors([...cursors, list.data.nextCursor]);

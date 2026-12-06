@@ -9,6 +9,7 @@ beforeEach(() =>
 );
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  myAnimeListProvider.clearCache();
 });
 
 test("MAL normalizes search whitespace and preserves valid keywords and result metadata", async () => {
@@ -213,4 +214,57 @@ test("MAL metadata requests official author fields and keeps alternate title cho
   assert.deepEqual(result.artists, ["Myuuto Akatsuki"]);
   assert.deepEqual(result.writers, ["Myuuto Akatsuki"]);
   assert.equal(result.status, "ONGOING");
+});
+
+test("MAL caches search and series metadata, deduplicates inflight calls, and bypasses cache on refresh", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  let searchCalls = 0;
+  let detailCalls = 0;
+  const gate = Promise.withResolvers<void>();
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/v2/manga") {
+      searchCalls++;
+      return Response.json({
+        data: [{ node: { id: 99, title: `MAL Search v${searchCalls}` } }],
+      });
+    }
+    if (url.pathname === "/v2/manga/99") {
+      detailCalls++;
+      if (detailCalls === 1) await gate.promise;
+      return Response.json({
+        id: 99,
+        title: `MAL Detail v${detailCalls}`,
+        status: "finished",
+      });
+    }
+    throw new Error(`Unexpected fetch: ${url.href}`);
+  };
+
+  const s1 = await myAnimeListProvider.search("Cached MAL");
+  const s2 = await myAnimeListProvider.search("Cached MAL");
+  assert.equal(searchCalls, 1);
+  assert.equal(s1[0]?.title, "MAL Search v1");
+  assert.equal(s2[0]?.title, "MAL Search v1");
+
+  const p1 = myAnimeListProvider.getSeriesMetadata("99");
+  const p2 = myAnimeListProvider.getSeriesMetadata("99");
+  gate.resolve();
+  const [m1, m2] = await Promise.all([p1, p2]);
+  assert.equal(detailCalls, 1);
+  assert.equal(m1.title, "MAL Detail v1");
+  assert.equal(m2.title, "MAL Detail v1");
+
+  const refreshed = await myAnimeListProvider.getSeriesMetadata(
+    "99",
+    undefined,
+    { bypassCache: true }
+  );
+  assert.equal(detailCalls, 2);
+  assert.equal(refreshed.title, "MAL Detail v2");
+
+  t.mock.timers.tick(5 * 60_000 + 1);
+  const expired = await myAnimeListProvider.getSeriesMetadata("99");
+  assert.equal(detailCalls, 3);
+  assert.equal(expired.title, "MAL Detail v3");
 });

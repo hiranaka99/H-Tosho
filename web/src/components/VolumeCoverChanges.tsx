@@ -7,11 +7,39 @@ import {
 } from "../../../server/src/contracts/volumeCovers";
 import type { VolumeCover } from "../../../server/src/providers/types";
 import { api } from "../lib/api";
+import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
-import { Badge, Button, Spinner } from "./ui";
+import { LazyDetails } from "./LazyDetails";
+import { Badge, Button, Pager, Spinner } from "./ui";
+
+const VOLUME_COVER_PAGE_SIZE = 20;
 
 const plural = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`;
+
+function volumeCoverSummary(
+  entries: VolumeCoverReviewEntry[],
+  changed: VolumeCoverReviewEntry[],
+  rest: VolumeCoverReviewEntry[],
+  compared: boolean
+): string {
+  const added = changed.filter((e) => e.change === "new").length;
+  const updated = changed.length - added;
+  const missing = entries.filter((e) => e.volumeId === null).length;
+  const parts = compared
+    ? [
+        updated ? `${updated} updated` : null,
+        added ? `${added} new` : null,
+        changed.length === 0 ? "No changes since the last apply" : null,
+        rest.length ? `${rest.length} unchanged` : null,
+        missing ? `${missing} with no matching Kavita volume` : null,
+      ]
+    : [
+        plural(entries.length, "cover"),
+        missing ? `${missing} with no matching Kavita volume` : null,
+      ];
+  return parts.filter(Boolean).join(" · ");
+}
 
 /** Small volume cover; tap to enlarge, like the series covers above it. */
 function VolumeThumb({
@@ -62,13 +90,21 @@ function VolumeThumb({
 function VolumeCoverPair({
   entry,
   synced,
+  coverVersion,
   onZoom,
 }: {
   entry: VolumeCoverReviewEntry;
   synced: boolean;
+  coverVersion?: string | null;
   onZoom: (src: string, alt: string) => void;
 }) {
   const label = `Volume ${entry.number}`;
+  const currentCoverSrc =
+    entry.volumeId === null
+      ? null
+      : coverVersion
+        ? `/api/kavita/volumes/${entry.volumeId}/cover?v=${encodeURIComponent(coverVersion)}`
+        : `/api/kavita/volumes/${entry.volumeId}/cover`;
   return (
     <li className="min-w-0 space-y-2 rounded-md border border-border p-2.5">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -79,11 +115,7 @@ function VolumeCoverPair({
       <div className="flex items-start gap-2">
         <figure className="m-0 flex flex-col gap-1">
           <VolumeThumb
-            src={
-              entry.volumeId === null
-                ? null
-                : `/api/kavita/volumes/${entry.volumeId}/cover`
-            }
+            src={currentCoverSrc}
             alt={`${label} current cover`}
             empty={entry.volumeId === null ? "Not in Kavita" : "No cover"}
             onZoom={onZoom}
@@ -117,23 +149,44 @@ function VolumeCoverPair({
 function VolumeCoverGrid({
   entries,
   synced,
+  coverVersion,
   onZoom,
 }: {
   entries: VolumeCoverReviewEntry[];
   synced: boolean;
+  coverVersion?: string | null;
   onZoom: (src: string, alt: string) => void;
 }) {
+  const [page, setPage] = React.useState(1);
+  const pageCount = Math.max(
+    1,
+    Math.ceil(entries.length / VOLUME_COVER_PAGE_SIZE)
+  );
+  const currentPage = Math.min(page, pageCount);
+  const visible =
+    entries.length > VOLUME_COVER_PAGE_SIZE
+      ? entries.slice(
+          (currentPage - 1) * VOLUME_COVER_PAGE_SIZE,
+          currentPage * VOLUME_COVER_PAGE_SIZE
+        )
+      : entries;
   return (
-    <ul className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(13.5rem,1fr))]">
-      {entries.map((entry) => (
-        <VolumeCoverPair
-          key={entry.number}
-          entry={entry}
-          synced={synced}
-          onZoom={onZoom}
-        />
-      ))}
-    </ul>
+    <div className="space-y-2">
+      <ul className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(13.5rem,1fr))]">
+        {visible.map((entry) => (
+          <VolumeCoverPair
+            key={entry.number}
+            entry={entry}
+            synced={synced}
+            coverVersion={coverVersion}
+            onZoom={onZoom}
+          />
+        ))}
+      </ul>
+      {pageCount > 1 && (
+        <Pager page={currentPage} count={pageCount} onPageChange={setPage} />
+      )}
+    </div>
   );
 }
 
@@ -142,7 +195,7 @@ function VolumeCoverGrid({
  * is matched to this candidate, covers that changed since the last apply lead
  * and the rest fold away, so a provider update shows exactly which volumes moved.
  */
-export function VolumeCoverChanges({
+export const VolumeCoverChanges = React.memo(function VolumeCoverChanges({
   seriesId,
   providerId,
   providerSeriesId,
@@ -159,35 +212,22 @@ export function VolumeCoverChanges({
   onZoom: (src: string, alt: string) => void;
 }) {
   const current = useQuery({
-    queryKey: ["volume-covers", seriesId, providerId, providerSeriesId],
+    queryKey: queryKeys.volumeCovers(seriesId, providerId, providerSeriesId),
     queryFn: ({ signal }) =>
       api.volumeCovers(seriesId, providerId, providerSeriesId, { signal }),
-    staleTime: 0,
+    staleTime: QUERY_STALE_TIME.SHORT,
   });
   const entries = React.useMemo(
     () => (current.data ? reviewVolumeCovers(proposed, current.data) : []),
     [proposed, current.data]
   );
+  const coverVersion = current.data?.coverVersion ?? null;
   const compared = current.data?.applied != null;
   const changed = compared
     ? entries.filter((e) => e.change === "new" || e.change === "updated")
     : [];
   const rest = compared ? entries.filter((e) => e.change === "same") : entries;
-  const added = changed.filter((e) => e.change === "new").length;
-  const updated = changed.length - added;
-  const missing = entries.filter((e) => e.volumeId === null).length;
-  const summary = compared
-    ? [
-        updated ? `${updated} updated` : null,
-        added ? `${added} new` : null,
-        changed.length === 0 ? "No changes since the last apply" : null,
-        rest.length ? `${rest.length} unchanged` : null,
-        missing ? `${missing} with no matching Kavita volume` : null,
-      ]
-    : [
-        plural(entries.length, "cover"),
-        missing ? `${missing} with no matching Kavita volume` : null,
-      ];
+  const summaryText = volumeCoverSummary(entries, changed, rest, compared);
 
   return (
     <section
@@ -200,7 +240,7 @@ export function VolumeCoverChanges({
         </h3>
         {current.isSuccess && (
           <p className="text-sm text-muted">
-            {summary.filter(Boolean).join(" · ")}
+            {summaryText}
             {skipReason && ` · Not synced: ${skipReason}`}
           </p>
         )}
@@ -231,29 +271,35 @@ export function VolumeCoverChanges({
         <VolumeCoverGrid
           entries={changed}
           synced={!skipReason}
+          coverVersion={coverVersion}
           onZoom={onZoom}
         />
       )}
       {rest.length > 0 && (
-        <details className="group/volumes min-w-0">
-          <summary className="flex min-h-11 w-fit max-w-full cursor-pointer list-none items-center gap-2 rounded-md px-2 py-2 text-sm text-muted hover:bg-surface-2 hover:text-foreground sm:min-h-9 [&::-webkit-details-marker]:hidden">
-            <ChevronRight
-              aria-hidden="true"
-              className="h-4 w-4 shrink-0 group-open/volumes:rotate-90"
-            />
-            {compared
-              ? plural(rest.length, "unchanged volume cover")
-              : `Show ${plural(rest.length, "volume cover")}`}
-          </summary>
+        <LazyDetails
+          className="group/volumes min-w-0"
+          summary={
+            <summary className="flex min-h-11 w-fit max-w-full cursor-pointer list-none items-center gap-2 rounded-md px-2 py-2 text-sm text-muted hover:bg-surface-2 hover:text-foreground sm:min-h-9 [&::-webkit-details-marker]:hidden">
+              <ChevronRight
+                aria-hidden="true"
+                className="h-4 w-4 shrink-0 group-open/volumes:rotate-90"
+              />
+              {compared
+                ? plural(rest.length, "unchanged volume cover")
+                : `Show ${plural(rest.length, "volume cover")}`}
+            </summary>
+          }
+        >
           <div className="mt-2">
             <VolumeCoverGrid
               entries={rest}
               synced={!skipReason}
+              coverVersion={coverVersion}
               onZoom={onZoom}
             />
           </div>
-        </details>
+        </LazyDetails>
       )}
     </section>
   );
-}
+});

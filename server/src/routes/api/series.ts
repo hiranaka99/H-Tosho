@@ -18,11 +18,17 @@ import {
 } from "../../services/metadataRestore.js";
 import { readField } from "../../contracts/guards.js";
 import { readJsonObject } from "../../lib/requestBody.js";
-import { retainedCoverAsset } from "../../services/metadataCovers.js";
-import { retainedPreviewCoverAsset } from "../../services/metadataCoverRestore.js";
+import {
+  hasRetainedCoverAsset,
+  retainedCoverAsset,
+} from "../../services/metadataCovers.js";
+import {
+  hasRetainedPreviewCoverAsset,
+  retainedPreviewCoverAsset,
+} from "../../services/metadataCoverRestore.js";
 import { protectedMerge } from "../../merge/index.js";
 import { parseJobCommand, type JobPayloads } from "../../contracts/jobs.js";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
 import { getProvider } from "../../providers/registry.js";
@@ -31,14 +37,19 @@ import { mangaDexProvider } from "../../providers/mangadex.js";
 import type { CandidateMatch } from "../../match/autoMatcher.js";
 import { titleScore } from "../../match/normalize.js";
 import { parseManualProviderUrl } from "../../match/manualMatch.js";
-import { getCredentialMap, providerOrderFor } from "../../services/settings.js";
+import {
+  getCredentialMap,
+  getKavitaConnection,
+  providerOrderFor,
+} from "../../services/settings.js";
+import { kavitaConnectionKey } from "../../services/kavitaState.js";
+import { rememberVolumeSeries } from "../../services/seriesCoverCache.js";
 import { jobQueue, type JobPayload } from "../../jobs/queue.js";
 import { autoMatch, fetchProviderMetadata } from "../../match/autoMatcher.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
 import { appliedSeriesCovers } from "../../services/appliedCover.js";
 import { repairSeriesCover } from "../../services/coverRepair.js";
 import { CoverRepairError } from "../../services/coverRepairWithinLock.js";
-import { mapLimit } from "../../lib/http.js";
 import {
   currentSeriesTags,
   seriesTitleChoices,
@@ -49,6 +60,8 @@ import type { SeriesVolumeCovers } from "../../contracts/volumeCovers.js";
 import type { KavitaLibrary, KavitaSeries } from "../../kavita/types.js";
 
 import { errMsg } from "../../lib/errors.js";
+import { mapLimit } from "../../lib/http.js";
+import { etagMatches } from "../../lib/httpCompress.js";
 import { invalidateLibrarySeriesListings } from "../../services/librarySeriesListings.js";
 import {
   connectedClient,
@@ -57,21 +70,30 @@ import {
   kavitaCoverUrl,
 } from "./helpers.js";
 export const api = new Hono();
-api.get("/series/:id/metadata-history/:operationId/assets/:assetId", (c) => {
-  const id = intParam(c.req.param("id"));
-  if (id === null || id <= 0)
-    return c.json({ error: "Invalid series id" }, 400);
-  const asset = retainedCoverAsset(
-    id,
-    c.req.param("operationId"),
-    c.req.param("assetId")
-  );
-  if (!asset)
-    return c.json(
-      { error: "Retained cover image not found for this operation" },
-      404
-    );
-  c.header("Cache-Control", "private, no-store");
+function serveRetainedCoverAsset(
+  c: Context,
+  assetId: string,
+  notFoundError: string,
+  hasAsset: () => boolean,
+  loadAsset: () => { data: Buffer; mediaType: string } | null
+) {
+  const etag = `"${assetId}"`;
+  if (etagMatches(c.req.header("If-None-Match"), etag)) {
+    if (!hasAsset()) return c.json({ error: notFoundError }, 404);
+    return new Response(null, {
+      status: 304,
+      headers: {
+        "Cache-Control": "private, no-cache",
+        ETag: etag,
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      },
+    });
+  }
+  const asset = loadAsset();
+  if (!asset) return c.json({ error: notFoundError }, 404);
+  c.header("Cache-Control", "private, no-cache");
+  c.header("ETag", etag);
   c.header("X-Content-Type-Options", "nosniff");
   c.header("Content-Security-Policy", "default-src 'none'; sandbox");
   c.header("Content-Type", asset.mediaType);
@@ -81,6 +103,21 @@ api.get("/series/:id/metadata-history/:operationId/assets/:assetId", (c) => {
       ? new Uint8Array(buffer, asset.data.byteOffset, asset.data.byteLength)
       : Uint8Array.from(asset.data);
   return c.body(bytes);
+}
+
+api.get("/series/:id/metadata-history/:operationId/assets/:assetId", (c) => {
+  const id = intParam(c.req.param("id"));
+  if (id === null || id <= 0)
+    return c.json({ error: "Invalid series id" }, 400);
+  const operationId = c.req.param("operationId");
+  const assetId = c.req.param("assetId");
+  return serveRetainedCoverAsset(
+    c,
+    assetId,
+    "Retained cover image not found for this operation",
+    () => hasRetainedCoverAsset(id, operationId, assetId),
+    () => retainedCoverAsset(id, operationId, assetId)
+  );
 });
 api.get(
   "/series/:id/metadata-restore-previews/:previewId/assets/:assetId",
@@ -88,26 +125,15 @@ api.get(
     const id = intParam(c.req.param("id"));
     if (id === null || id <= 0)
       return c.json({ error: "Invalid series id" }, 400);
-    const asset = retainedPreviewCoverAsset(
-      id,
-      c.req.param("previewId"),
-      c.req.param("assetId")
+    const previewId = c.req.param("previewId");
+    const assetId = c.req.param("assetId");
+    return serveRetainedCoverAsset(
+      c,
+      assetId,
+      "Current preview image not found for this series",
+      () => hasRetainedPreviewCoverAsset(id, previewId, assetId),
+      () => retainedPreviewCoverAsset(id, previewId, assetId)
     );
-    if (!asset)
-      return c.json(
-        { error: "Current preview image not found for this series" },
-        404
-      );
-    c.header("Cache-Control", "private, no-store");
-    c.header("X-Content-Type-Options", "nosniff");
-    c.header("Content-Security-Policy", "default-src 'none'; sandbox");
-    c.header("Content-Type", asset.mediaType);
-    const buffer = asset.data.buffer;
-    const bytes =
-      buffer instanceof ArrayBuffer
-        ? new Uint8Array(buffer, asset.data.byteOffset, asset.data.byteLength)
-        : Uint8Array.from(asset.data);
-    return c.body(bytes);
   }
 );
 api.get("/series/:id/metadata-history", (c) => {
@@ -318,6 +344,7 @@ api.get("/series/needs-review", async (c) => {
       : null,
     status: match.status,
     providerId: match.providerId,
+    providerSeriesId: match.providerSeriesId ?? null,
     matchScore: match.matchScore,
     confirmed: match.confirmed,
     lastSyncedAt: match.lastSyncedAt,
@@ -393,10 +420,10 @@ api.get("/series/:id/applied-cover", (c) => {
   if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
   const applied = appliedSeriesCovers(seriesId);
   return c.json({
-    coverUrl: rewriteMangaDexCoverUrl(applied?.coverUrl) ?? null,
+    coverUrl: rewriteMangaDexCoverUrl(applied?.coverUrl, "512") ?? null,
     volumeCoverUrls:
       applied?.volumeCoverUrls?.map(
-        (url) => rewriteMangaDexCoverUrl(url) ?? url
+        (url) => rewriteMangaDexCoverUrl(url, "512") ?? url
       ) ?? null,
   });
 });
@@ -413,15 +440,33 @@ api.get("/series/:id/volume-covers", async (c) => {
   if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
   try {
     const volumes = await client.getVolumes(seriesId);
-    const row = getDb()
+    for (const v of volumes) rememberVolumeSeries(v.id, seriesId);
+    const db = getDb();
+    const row = db
       .select({
         status: schema.seriesMatches.status,
         providerId: schema.seriesMatches.providerId,
         providerSeriesId: schema.seriesMatches.providerSeriesId,
+        lastSyncedAt: schema.seriesMatches.lastSyncedAt,
         metadataJson: schema.seriesMatches.metadataJson,
       })
       .from(schema.seriesMatches)
       .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
+      .get();
+    const latestOp = db
+      .select({ sequence: schema.metadataOperations.sequence })
+      .from(schema.metadataOperations)
+      .where(
+        and(
+          eq(schema.metadataOperations.seriesId, seriesId),
+          eq(
+            schema.metadataOperations.connectionKey,
+            kavitaConnectionKey(getKavitaConnection().baseUrl)
+          )
+        )
+      )
+      .orderBy(desc(schema.metadataOperations.sequence))
+      .limit(1)
       .get();
     const sameCandidate =
       row?.status === "matched" &&
@@ -430,6 +475,10 @@ api.get("/series/:id/volume-covers", async (c) => {
     const applied = sameCandidate
       ? (parseStoredSeriesMetadata(row.metadataJson)?.volumeCovers ?? [])
       : null;
+    const coverVersion =
+      [row?.lastSyncedAt ?? "", latestOp ? String(latestOp.sequence) : ""]
+        .filter(Boolean)
+        .join("-") || null;
     const body: SeriesVolumeCovers = {
       volumes: volumes.map((v) => ({
         id: v.id,
@@ -439,8 +488,9 @@ api.get("/series/:id/volume-covers", async (c) => {
       applied:
         applied?.map((cover) => ({
           number: cover.number,
-          url: rewriteMangaDexCoverUrl(cover.url) ?? cover.url,
+          url: rewriteMangaDexCoverUrl(cover.url, "512") ?? cover.url,
         })) ?? null,
+      coverVersion,
     };
     return c.json(body);
   } catch (e) {
@@ -489,26 +539,28 @@ api.get("/series/:id/identify", async (c) => {
       }
     }
     // MangaDex search thumbnails resolve the main cover_art, but Apply & Sync
-    // pushes the Volume 1 cover when one exists — swap the thumbnail so the
-    // dialog previews exactly what will land in Kavita.
-    await mapLimit(
-      outcome.candidates.filter((cand) => cand.providerId === "mangadex"),
-      4,
-      async (cand) => {
-        const preferred = await mangaDexProvider.preferredSeriesCoverUrl(
-          cand.providerSeriesId
-        );
+    // pushes the Volume 1 cover when one exists — swap the thumbnail in one
+    // batched /cover lookup so the dialog previews what will land in Kavita.
+    const mdCandidates = outcome.candidates.filter(
+      (cand) => cand.providerId === "mangadex"
+    );
+    if (mdCandidates.length > 0) {
+      const preferredById = await mangaDexProvider.preferredSeriesCoverUrls(
+        mdCandidates.map((cand) => cand.providerSeriesId)
+      );
+      for (const cand of mdCandidates) {
+        const preferred = preferredById.get(cand.providerSeriesId);
         if (preferred) cand.coverUrl = preferred;
       }
-    );
+    }
     // MangaDex's cover CDN serves a placeholder card to third-party browser
-    // Referers (anything but mangadex.org / "localhost"), so route candidate
-    // covers through the same-origin media proxy.
+    // Referers (anything but mangadex.org / "localhost"), so route lightweight
+    // list thumbnails through the same-origin media proxy.
     return c.json({
       ...outcome,
       candidates: outcome.candidates.map((cand) => ({
         ...cand,
-        coverUrl: rewriteMangaDexCoverUrl(cand.coverUrl),
+        coverUrl: rewriteMangaDexCoverUrl(cand.coverUrl, "256"),
       })),
     });
   } catch (e) {
@@ -533,8 +585,9 @@ api.post("/series/:id/manual-match", async (c) => {
     const seriesId = intParam(c.req.param("id"));
     if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
     const { credentials } = getCredentialMap();
-    const [series, meta] = await Promise.all([
+    const [series, currentTags, meta] = await Promise.all([
       client.getSeriesById(seriesId),
+      currentSeriesTags(client, seriesId),
       fetchProviderMetadata(ref.providerId, ref.providerSeriesId, credentials),
     ]);
     const candidate: CandidateMatch = {
@@ -543,11 +596,14 @@ api.post("/series/:id/manual-match", async (c) => {
       title: meta.title,
       type: ref.type,
       year: meta.year,
-      coverUrl: rewriteMangaDexCoverUrl(meta.coverUrl),
+      coverUrl: rewriteMangaDexCoverUrl(meta.coverUrl, "256"),
       summary: meta.summary,
       score: titleScore(series.name, meta.title),
     };
-    return c.json(candidate);
+    return c.json({
+      candidate,
+      preview: buildCandidatePreview(seriesId, series.name, currentTags, meta),
+    });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
@@ -672,28 +728,39 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
         credentials
       ),
     ]);
-    return c.json({
-      ...previewableMetadata(meta),
-      titleChoices: seriesTitleChoices({
-        currentTitle: series.name,
-        currentTags,
-        meta,
-        plainTitleChosen: hasPlainTitleChoice(seriesId),
-      }),
-    });
+    return c.json(
+      buildCandidatePreview(seriesId, series.name, currentTags, meta)
+    );
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
 });
 
+function buildCandidatePreview(
+  seriesId: number,
+  currentTitle: string,
+  currentTags: string[],
+  meta: SeriesMetadata
+) {
+  return {
+    ...previewableMetadata(meta),
+    titleChoices: seriesTitleChoices({
+      currentTitle,
+      currentTags,
+      meta,
+      plainTitleChosen: hasPlainTitleChoice(seriesId),
+    }),
+  };
+}
+
 /** MangaDex covers go through the same-origin media proxy (see /series/:id/identify). */
 function previewableMetadata(meta: SeriesMetadata): SeriesMetadata {
   return {
     ...meta,
-    coverUrl: rewriteMangaDexCoverUrl(meta.coverUrl),
+    coverUrl: rewriteMangaDexCoverUrl(meta.coverUrl, "512"),
     volumeCovers: meta.volumeCovers?.map((v) => ({
       ...v,
-      url: rewriteMangaDexCoverUrl(v.url) ?? v.url,
+      url: rewriteMangaDexCoverUrl(v.url, "512") ?? v.url,
     })),
   };
 }

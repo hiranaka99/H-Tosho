@@ -533,3 +533,87 @@ test("a cover H-Tosho already applied is not proposed as a change", async ({
   await expect.poll(() => applyRequests.length).toBe(1);
   expect((applyRequests[0] as { cover: boolean }).cover).toBe(false);
 });
+
+test("pasted artist URLs load works immediately without waiting for artist search, and paging keeps previous items visible", async ({
+  page,
+}) => {
+  const dialog = page.getByRole("dialog");
+
+  // Hold artist-search lookup open while works returns immediately: works must
+  // still start and render without waiting for the search round-trip.
+  let releaseArtistSearch!: () => void;
+  const artistSearchGate = new Promise<void>((resolve) => {
+    releaseArtistSearch = resolve;
+  });
+  let page2Fetches = 0;
+  let releasePage2!: () => void;
+  const page2Gate = new Promise<void>((resolve) => {
+    releasePage2 = resolve;
+  });
+
+  await page.route("**/api/providers/mangadex/artists?*", async (route) => {
+    await artistSearchGate;
+    return route.fulfill({
+      json: {
+        items: [artist("mangadex")],
+        page: 1,
+        hasNextPage: false,
+      },
+    });
+  });
+  await page.route(
+    `**/api/providers/mangadex/artists/${mangaDexArtist}/works?*`,
+    async (route) => {
+      const pageNum = Number(
+        new URL(route.request().url()).searchParams.get("page") ?? 1
+      );
+      if (pageNum === 2) {
+        page2Fetches++;
+        await page2Gate;
+      }
+      return route.fulfill({
+        json: {
+          items: [work("mangadex", pageNum)],
+          page: pageNum,
+          hasNextPage: pageNum === 1,
+        },
+      });
+    }
+  );
+
+  const input = dialog.getByLabel("Artist name or provider artist URL");
+  await input.fill(
+    `https://mangadex.org/author/${mangaDexArtist}/ichinomiya-yuu`
+  );
+  await dialog
+    .getByRole("button", { name: "Find artist", exact: true })
+    .click();
+
+  // Works render immediately even while the artist metadata lookup is still pending.
+  const page1Work = dialog.getByRole("button", {
+    name: /An unexpected catalogue title/,
+  });
+  await expect(page1Work).toBeVisible();
+
+  // Releasing artist metadata fills in the artist's name cleanly.
+  releaseArtistSearch();
+  await expect(
+    dialog.getByRole("heading", { name: "Works by Ichinomiya Yuu" })
+  ).toBeVisible();
+
+  // Clicking Next keeps page 1 visible without flashing loading skeletons while page 2 loads.
+  const nextButton = dialog.getByRole("button", { name: "Next", exact: true });
+  await nextButton.click();
+  await expect.poll(() => page2Fetches).toBe(1);
+  await expect(page1Work).toBeVisible();
+  await expect(
+    dialog.getByRole("status", { name: "Loading artist results" })
+  ).toHaveCount(0);
+
+  // Releasing page 2 transitions cleanly to the second page without duplicate fetches.
+  releasePage2();
+  await expect(
+    dialog.getByRole("button", { name: /The work found on the second page/ })
+  ).toBeVisible();
+  expect(page2Fetches).toBe(1);
+});

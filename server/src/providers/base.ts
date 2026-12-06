@@ -1,5 +1,6 @@
 import { fetchJsonRetry } from "../lib/http.js";
 import type {
+  MetadataFetchOptions,
   MetadataProvider,
   MediaType,
   ProviderCredentials,
@@ -26,8 +27,16 @@ export abstract class BaseProvider implements MetadataProvider {
   abstract requiresCredentials: boolean;
   abstract providesFields: string[];
 
-  abstract search(query: string, type?: MediaType): Promise<SearchResult[]>;
-  abstract getSeriesMetadata(providerSeriesId: string): Promise<SeriesMetadata>;
+  abstract search(
+    query: string,
+    type?: MediaType,
+    signal?: AbortSignal
+  ): Promise<SearchResult[]>;
+  abstract getSeriesMetadata(
+    providerSeriesId: string,
+    signal?: AbortSignal,
+    opts?: MetadataFetchOptions
+  ): Promise<SeriesMetadata>;
 
   protected credentials: ProviderCredentials = {};
 

@@ -1,5 +1,10 @@
 import { BaseProvider } from "./base.js";
-import type { MediaType, SeriesMetadata, SearchResult } from "./types.js";
+import type {
+  MediaType,
+  MetadataFetchOptions,
+  SeriesMetadata,
+  SearchResult,
+} from "./types.js";
 import type {
   ProviderArtist,
   ArtistSearchPage,
@@ -290,7 +295,8 @@ export class AniListProvider extends BaseProvider {
 
   async getSeriesMetadata(
     providerSeriesId: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    opts?: MetadataFetchOptions
   ): Promise<SeriesMetadata> {
     const result = await this.gql(
       `query ($id: Int) {
@@ -311,7 +317,8 @@ export class AniListProvider extends BaseProvider {
       }`,
       { id: Number(providerSeriesId) },
       objectOf({ Media: maybe(isAniListMedia) }),
-      signal
+      signal,
+      !opts?.bypassCache
     );
     const m = result?.Media;
     if (!m) throw new Error(`AniList: media ${providerSeriesId} not found`);
@@ -320,7 +327,8 @@ export class AniListProvider extends BaseProvider {
 
   async getSeriesMetadataBatch(
     providerSeriesIds: string[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    opts?: { skipVolumeCovers?: ReadonlySet<string>; bypassCache?: boolean }
   ): Promise<Map<string, SeriesMetadata>> {
     const out = new Map<string, SeriesMetadata>();
     const validIds = [
@@ -354,7 +362,8 @@ export class AniListProvider extends BaseProvider {
         }`,
         { ids },
         isMediaPage,
-        signal
+        signal,
+        !opts?.bypassCache
       );
       for (const m of result?.Page?.media ?? []) {
         out.set(String(m.id), this.mapMediaToSeriesMetadata(m));

@@ -51,9 +51,10 @@ import {
   ConfirmDialog,
 } from "./dialog";
 import { shouldEnableIdentify } from "../lib/identifyGating";
+import { createFieldPolicyQueue } from "../lib/fieldPolicyQueue";
 import { VolumeCoverChanges } from "./VolumeCoverChanges";
 import type { CurrentKavita } from "../lib/identifyCurrent";
-import { queryKeys } from "../lib/queryKeys";
+import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import {
   patchShelfSeries,
   refreshSeriesShelves,
@@ -62,13 +63,15 @@ import {
   withCover,
 } from "../lib/shelfCache";
 
+const loadArtistWorksBrowser = () => import("./ArtistWorksBrowser");
 const ArtistWorksBrowser = React.lazy(() =>
-  import("./ArtistWorksBrowser").then((m) => ({
+  loadArtistWorksBrowser().then((m) => ({
     default: m.ArtistWorksBrowser,
   }))
 );
+const loadMetadataHistory = () => import("./MetadataHistory");
 const MetadataHistory = React.lazy(() =>
-  import("./MetadataHistory").then((m) => ({ default: m.MetadataHistory }))
+  loadMetadataHistory().then((m) => ({ default: m.MetadataHistory }))
 );
 
 const STATUS_LABELS: Record<number, string> = {
@@ -94,6 +97,12 @@ const PROTECT_LABELS = {
   cover: "Series and volume covers",
 } as const;
 
+export interface IdentifyInitialMatch {
+  providerId: string;
+  providerSeriesId: string;
+  matchScore?: number | null;
+}
+
 interface IdentifyModalProps {
   seriesId: number;
   current: CurrentKavita;
@@ -102,6 +111,8 @@ interface IdentifyModalProps {
   onRetryCurrent: () => void;
   /** Existing local match row (from GET /series/:id), if any. */
   match: SeriesMatch | null;
+  /** Stored match identity already known from the shelf row so preview/covers start immediately. */
+  initialMatch?: IdentifyInitialMatch | null;
   currentCover?: string | null;
   onClose: () => void;
   reviewPosition?: string;
@@ -277,17 +288,17 @@ function ComparisonValue({
 interface FieldRowProps {
   row: DiffRow;
   checked?: boolean;
-  onToggle?: () => void;
+  onToggle?: (field: string) => void;
   /** Protected fields are never overwritten: no checkbox, a visible lock and an inline way out. */
   locked?: boolean;
-  onUnlock?: () => void;
+  onUnlock?: (field: ProtectedField) => void;
   unlockDisabled?: boolean;
   /** Replaces the proposed value (the title chooser). */
   proposedControl?: React.ReactNode;
   note?: React.ReactNode;
 }
 
-function FieldRow({
+const FieldRow = React.memo(function FieldRow({
   row,
   checked,
   onToggle,
@@ -299,9 +310,10 @@ function FieldRow({
 }: FieldRowProps) {
   const labelId = React.useId();
   const merge = row.tagMerge;
+  const field = row.field;
   const showCheckbox =
     !locked &&
-    !!row.field &&
+    !!field &&
     (row.candidate.trim() !== "" || row.clearing) &&
     !!onToggle;
   const skipped = !!locked || (showCheckbox && !checked);
@@ -327,7 +339,7 @@ function FieldRow({
             <input
               type="checkbox"
               checked={!!checked}
-              onChange={onToggle}
+              onChange={() => onToggle(field)}
               className="h-4 w-4 shrink-0 accent-[var(--color-primary)]"
             />
             {row.label}
@@ -346,14 +358,14 @@ function FieldRow({
         {locked && (
           <div className="flex flex-wrap items-center gap-x-1 text-xs text-muted">
             <span>Protected</span>
-            {onUnlock && (
+            {onUnlock && isProtectedField(field) && (
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
                 aria-label={`Unlock ${row.label}`}
                 disabled={unlockDisabled}
-                onClick={onUnlock}
+                onClick={() => onUnlock(field)}
                 className="min-h-9 gap-1 px-1.5 pointer-coarse:min-h-11"
               >
                 <LockOpen aria-hidden="true" className="h-3.5 w-3.5" />
@@ -414,10 +426,10 @@ function FieldRow({
       </ComparisonValue>
     </div>
   );
-}
+});
 
 /** Candidate column for tag rows: existing tags are kept, provider tags are added (highlighted). */
-function MergedTags({
+const MergedTags = React.memo(function MergedTags({
   existing,
   incoming,
   dimmed,
@@ -426,11 +438,17 @@ function MergedTags({
   incoming: string[];
   dimmed?: boolean;
 }) {
+  const { merged, kept } = React.useMemo(() => {
+    if (incoming.length === 0)
+      return { merged: [] as string[], kept: new Set<string>() };
+    return {
+      merged: mergeTagLists(existing, incoming),
+      kept: new Set(
+        existing.map((t) => t.trim().toLowerCase()).filter(Boolean)
+      ),
+    };
+  }, [existing, incoming]);
   if (incoming.length === 0) return <span className="text-muted">—</span>;
-  const merged = mergeTagLists(existing, incoming);
-  const kept = new Set(
-    existing.map((t) => t.trim().toLowerCase()).filter(Boolean)
-  );
   return (
     <span
       className="min-w-0 flex-1"
@@ -455,7 +473,74 @@ function MergedTags({
       )}
     </span>
   );
-}
+});
+
+/**
+ * Isolated manual-URL disclosure so typing a Metadata Provider URL only
+ * re-renders this small form instead of the entire Identify dialog and list.
+ */
+const ManualUrlForm = React.memo(function ManualUrlForm({
+  open,
+  onOpenChange,
+  pending,
+  initialUrl,
+  onSubmit,
+  loadButtonRef,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  pending: boolean;
+  initialUrl: string;
+  onSubmit: (url: string) => void;
+  loadButtonRef: React.RefObject<HTMLButtonElement | null>;
+}) {
+  const [url, setUrl] = React.useState(initialUrl);
+  return (
+    <details
+      className="group"
+      open={open}
+      onToggle={(event) => onOpenChange(event.currentTarget.open)}
+    >
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 py-3 text-sm text-muted sm:min-h-9 sm:py-2 [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          aria-hidden="true"
+          className="h-4 w-4 shrink-0 group-open:rotate-90"
+        />
+        Use a provider URL
+      </summary>
+      <form
+        className="pt-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const trimmed = url.trim();
+          if (trimmed && !pending) onSubmit(trimmed);
+        }}
+      >
+        <Label htmlFor="manual-provider-url">
+          MangaDex, MyAnimeList, or AniList series URL
+        </Label>
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+          <Input
+            id="manual-provider-url"
+            type="url"
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+            placeholder="Paste a series URL"
+            autoComplete="off"
+          />
+          <Button
+            ref={loadButtonRef}
+            type="submit"
+            variant="outline"
+            disabled={!url.trim() || pending}
+          >
+            {pending ? <Spinner /> : <Link2 className="h-4 w-4" />} Load
+          </Button>
+        </div>
+      </form>
+    </details>
+  );
+});
 
 /** Fields that need no decision: they already match, or the provider has nothing to offer. Collapsed by default. */
 function UnchangedFields({ entries }: { entries: RowEntry[] }) {
@@ -500,10 +585,12 @@ function CoverThumb({
   src,
   alt,
   onZoom,
+  priority = false,
 }: {
   src?: string | null;
   alt: string;
   onZoom?: (src: string, alt: string) => void;
+  priority?: boolean;
 }) {
   // Remember which URL failed, so a new cover gets its own chance to load.
   const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
@@ -523,8 +610,9 @@ function CoverThumb({
     <img
       src={src}
       alt={alt}
-      loading="lazy"
+      loading={priority ? "eager" : "lazy"}
       decoding="async"
+      fetchPriority={priority ? "high" : undefined}
       onError={() => setFailedSrc(src)}
       className={cn(size, "rounded object-cover")}
     />
@@ -564,6 +652,7 @@ export function IdentifyModal({
   currentError,
   onRetryCurrent,
   match,
+  initialMatch,
   currentCover,
   onClose,
   reviewPosition,
@@ -573,19 +662,35 @@ export function IdentifyModal({
   initialCandidate,
 }: IdentifyModalProps) {
   const qc = useQueryClient();
+  const autoInitialSelected: MatchCandidate | null =
+    !initialCandidate &&
+    autoReview &&
+    initialMatch?.providerId &&
+    initialMatch.providerSeriesId
+      ? {
+          providerId: initialMatch.providerId,
+          providerSeriesId: initialMatch.providerSeriesId,
+          title: current.name,
+          type: "unknown",
+          score: initialMatch.matchScore ?? 0,
+        }
+      : null;
   const [browseArtists, setBrowseArtists] = React.useState(false);
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const [historyMounted, setHistoryMounted] = React.useState(false);
-  const [autoReviewDone, setAutoReviewDone] = React.useState(false);
+  const [autoReviewDone, setAutoReviewDone] = React.useState(
+    Boolean(autoInitialSelected)
+  );
   const historyId = React.useId();
   const artistBrowser = React.useRef<HTMLDivElement>(null);
   const artistTrigger = React.useRef<HTMLButtonElement>(null);
   const artistBrowserId = React.useId();
   const [selected, setSelected] = React.useState<MatchCandidate | null>(
-    initialCandidate ?? null
+    initialCandidate ?? autoInitialSelected
   );
-  const [reviewingExistingMatch, setReviewingExistingMatch] =
-    React.useState(false);
+  const [reviewingExistingMatch, setReviewingExistingMatch] = React.useState(
+    Boolean(autoInitialSelected)
+  );
   const selectedId = selected
     ? `${selected.providerId}:${selected.providerSeriesId}`
     : null;
@@ -602,7 +707,7 @@ export function IdentifyModal({
   const savedDialogScroll = React.useRef(0);
   const savedCandidateKey = React.useRef<string | null>(null);
   const savedReviewOrigin = React.useRef<"existing" | "list" | "manual">(
-    "list"
+    autoInitialSelected ? "existing" : "list"
   );
   const returningToMatches = React.useRef(false);
   const backButton = React.useRef<HTMLButtonElement>(null);
@@ -619,7 +724,6 @@ export function IdentifyModal({
       ? document.activeElement
       : null
   );
-  const [manualUrl, setManualUrl] = React.useState("");
   const [manualOpen, setManualOpen] = React.useState(false);
   const [manualCandidate, setManualCandidate] =
     React.useState<MatchCandidate | null>(null);
@@ -631,7 +735,7 @@ export function IdentifyModal({
   // null follows the default: replace the cover unless it is already applied.
   const [coverChoice, setCoverChoice] = React.useState<boolean | null>(null);
   const protection = useQuery({
-    queryKey: ["field-policy", seriesId],
+    queryKey: queryKeys.fieldPolicy(seriesId),
     queryFn: ({ signal }) => api.fieldPolicy(seriesId, { signal }),
   });
   // Shares the sidebar badge's query, so the review threshold costs no extra request.
@@ -649,36 +753,52 @@ export function IdentifyModal({
     () => new Set([...excluded, ...protectedKeys]),
     [excluded, protectedKeys]
   );
-  const protect = useMutation({
-    mutationFn: (field: ProtectedField) => {
-      const policy = protection.data;
-      if (!policy)
-        return Promise.reject(new Error("Field protection has not loaded yet"));
-      return api.saveFieldPolicy(seriesId, {
-        lockedFields: protectedKeys.has(field)
-          ? policy.lockedFields.filter((key) => key !== field)
-          : [...policy.lockedFields, field],
-        expectedRevision: policy.revision,
-      });
+  const policyQueue = React.useMemo(
+    () =>
+      createFieldPolicyQueue({
+        getCurrent: () =>
+          qc.getQueryData<FieldPolicy>(queryKeys.fieldPolicy(seriesId)),
+        setPolicy: (policy) => {
+          qc.setQueryData(queryKeys.fieldPolicy(seriesId), policy);
+        },
+        save: (nextLocked, expectedRevision) =>
+          api.saveFieldPolicy(seriesId, {
+            lockedFields: nextLocked,
+            expectedRevision,
+          }),
+        onSettled: () => {
+          // Protecting a field can resolve a waiting provider update and change restore availability.
+          void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
+          void qc.invalidateQueries({
+            queryKey: queryKeys.metadataHistoryDetail(seriesId),
+          });
+        },
+        onError: (error) => {
+          toast({
+            tone: "danger",
+            title: "Could not save field protection",
+            description: error.message,
+          });
+          void qc.invalidateQueries({
+            queryKey: queryKeys.fieldPolicy(seriesId),
+          });
+        },
+      }),
+    [qc, seriesId]
+  );
+  const toggleProtection = React.useCallback(
+    (field: ProtectedField) => {
+      policyQueue.toggle(field);
     },
-    onSuccess: (policy: FieldPolicy) => {
-      qc.setQueryData(["field-policy", seriesId], policy);
-      // Protecting a field can resolve a waiting provider update.
-      void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
-    },
-    onError: (error: Error) => {
-      toast({
-        tone: "danger",
-        title: "Could not save field protection",
-        description: error.message,
-      });
-      void protection.refetch();
-    },
-  });
+    [policyQueue]
+  );
   const [zoomCover, setZoomCover] = React.useState<{
     src: string;
     alt: string;
   } | null>(null);
+  const handleZoom = React.useCallback((src: string, alt: string) => {
+    setZoomCover({ src, alt });
+  }, []);
 
   const [confirmUnmatch, setConfirmUnmatch] = React.useState(false);
   // A fresh selection starts with every syncable field opted in.
@@ -736,9 +856,10 @@ export function IdentifyModal({
 
   const effectiveHasMatch =
     Boolean(match?.providerId && match.providerSeriesId) ||
+    Boolean(initialMatch?.providerId && initialMatch.providerSeriesId) ||
     (hasMatch && currentLoading);
   const identify = useQuery({
-    queryKey: ["identify", seriesId],
+    queryKey: queryKeys.identify(seriesId),
     queryFn: ({ signal }) => api.identify(seriesId, { signal }),
     // Skip fetching candidates when reviewing an existing match or provided candidate until user asks for matches.
     enabled: shouldEnableIdentify({
@@ -812,7 +933,7 @@ export function IdentifyModal({
   }, [identifyOutcome, qc, seriesId]);
 
   const apply = useMutation({
-    mutationFn: (p: {
+    mutationFn: async (p: {
       providerId: string;
       providerSeriesId: string;
       selectedTitle?: string;
@@ -828,10 +949,18 @@ export function IdentifyModal({
         throw new Error(
           "Load current and proposed metadata before applying changes."
         );
+      await policyQueue.flush();
+      const latestLocked = new Set<string>(
+        qc.getQueryData<FieldPolicy>(queryKeys.fieldPolicy(seriesId))
+          ?.lockedFields ?? []
+      );
+      const finalExcluded = [
+        ...new Set([...(p.excludedFields ?? []), ...latestLocked]),
+      ];
       return api.apply(seriesId, p.providerId, p.providerSeriesId, {
         selectedTitle: p.selectedTitle,
-        excludedFields: p.excludedFields,
-        cover: p.cover,
+        excludedFields: finalExcluded,
+        cover: Boolean(p.cover) && !latestLocked.has("cover"),
         score: p.score,
       });
     },
@@ -859,8 +988,16 @@ export function IdentifyModal({
   });
 
   const resolveManual = useMutation({
-    mutationFn: () => api.manualMatch(seriesId, manualUrl),
-    onSuccess: (candidate) => {
+    mutationFn: (url: string) => api.manualMatch(seriesId, url),
+    onSuccess: ({ candidate, preview: previewData }) => {
+      qc.setQueryData(
+        queryKeys.identifyPreview(
+          seriesId,
+          candidate.providerId,
+          candidate.providerSeriesId
+        ),
+        previewData
+      );
       setManualCandidate(candidate);
       reviewCandidate(candidate);
     },
@@ -871,6 +1008,15 @@ export function IdentifyModal({
         description: e instanceof Error ? e.message : String(e),
       }),
   });
+  const [submittedManualUrl, setSubmittedManualUrl] = React.useState("");
+  const { mutate: mutateManual } = resolveManual;
+  const submitManualUrl = React.useCallback(
+    (url: string) => {
+      setSubmittedManualUrl(url);
+      mutateManual(url);
+    },
+    [mutateManual]
+  );
 
   const [repairedCover, setRepairedCover] = React.useState<string | null>(null);
   // A cover URL Kavita has not served before, so the repaired cover is fetched afresh.
@@ -886,7 +1032,11 @@ export function IdentifyModal({
       if (res.status === "repaired")
         patchShelfSeries(qc, [seriesId], withCover(showRepairedCover()));
       void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
-      void qc.invalidateQueries({ queryKey: ["metadata-history", seriesId] });
+      void qc.invalidateQueries({ queryKey: queryKeys.appliedCover(seriesId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.volumeCovers(seriesId) });
+      void qc.invalidateQueries({
+        queryKey: queryKeys.metadataHistory(seriesId),
+      });
       toast({
         tone: "success",
         title:
@@ -919,8 +1069,11 @@ export function IdentifyModal({
         )
       );
       void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
-      void qc.invalidateQueries({ queryKey: ["metadata-history", seriesId] });
-      void qc.invalidateQueries({ queryKey: ["applied-cover", seriesId] });
+      void qc.invalidateQueries({
+        queryKey: queryKeys.metadataHistory(seriesId),
+      });
+      void qc.invalidateQueries({ queryKey: queryKeys.appliedCover(seriesId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.volumeCovers(seriesId) });
       // An unmatched series can be suggested again, and has no provider updates.
       void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
       void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
@@ -998,7 +1151,7 @@ export function IdentifyModal({
       (a, b) => pinned(b) - pinned(a) || b.score - a.score
     );
   }, [alternatives, tab, manualKey]);
-  const openedExisting = React.useRef(false);
+  const openedExisting = React.useRef(Boolean(autoInitialSelected));
   const hasExistingMatch = Boolean(match);
   const matchScore = match?.matchScore;
   React.useEffect(() => {
@@ -1036,12 +1189,11 @@ export function IdentifyModal({
   // same path Apply & Sync uses, so the diff previews exactly what will push.
   // Series-scoped: the title choices keep this series' Edition Label.
   const preview = useQuery({
-    queryKey: [
-      "identify-preview",
+    queryKey: queryKeys.identifyPreview(
       seriesId,
       selected?.providerId,
-      selected?.providerSeriesId,
-    ],
+      selected?.providerSeriesId
+    ),
     queryFn: selected
       ? ({ signal }) =>
           api.seriesCandidateMetadata(
@@ -1053,13 +1205,53 @@ export function IdentifyModal({
       : skipToken,
     enabled: !!selected,
   });
-  // Covers from an earlier apply, read fresh for each review: a restore can replace them.
-  const appliedCover = useQuery({
-    queryKey: ["applied-cover", seriesId],
-    queryFn: ({ signal }) => api.appliedCover(seriesId, { signal }),
-    enabled: !!selected,
-    staleTime: 0,
+  // MangaDex is the only Metadata Provider returning volume covers; start the
+  // Kavita volumes query concurrently instead of waiting for preview to resolve.
+  useQuery({
+    queryKey: queryKeys.volumeCovers(
+      seriesId,
+      selected?.providerId,
+      selected?.providerSeriesId
+    ),
+    queryFn: selected
+      ? ({ signal }) =>
+          api.volumeCovers(
+            seriesId,
+            selected.providerId,
+            selected.providerSeriesId,
+            { signal }
+          )
+      : skipToken,
+    enabled: selected?.providerId === "mangadex",
+    staleTime: QUERY_STALE_TIME.SHORT,
   });
+  // Covers from an earlier apply; invalidated on Settle, unmatch, and cover repair.
+  const appliedCover = useQuery({
+    queryKey: queryKeys.appliedCover(seriesId),
+    queryFn: ({ signal }) => api.appliedCover(seriesId, { signal }),
+    enabled: Boolean(selected) || effectiveHasMatch,
+    staleTime: QUERY_STALE_TIME.SHORT,
+  });
+  const prefetchCandidate = React.useCallback(
+    (candidate: MatchCandidate) => {
+      void qc.prefetchQuery({
+        queryKey: queryKeys.identifyPreview(
+          seriesId,
+          candidate.providerId,
+          candidate.providerSeriesId
+        ),
+        queryFn: ({ signal }) =>
+          api.seriesCandidateMetadata(
+            seriesId,
+            candidate.providerId,
+            candidate.providerSeriesId,
+            { signal }
+          ),
+        staleTime: QUERY_STALE_TIME.SHORT,
+      });
+    },
+    [qc, seriesId]
+  );
   const resolvedTitle =
     selectedTitle ??
     preview.data?.titleChoices.defaultTitle ??
@@ -1181,8 +1373,8 @@ export function IdentifyModal({
     apply.mutate({
       ...ids,
       ...opts,
-      excludedFields: [...effectiveExcluded],
-      cover: coverEnabled && !protectedKeys.has("cover"),
+      excludedFields: [...excluded],
+      cover: coverEnabled,
     });
   };
 
@@ -1288,16 +1480,30 @@ export function IdentifyModal({
       ? `Apply ${plural(totalChanges, "change")}`
       : "Apply match";
 
-  const toggleField = (field: string) =>
+  const toggleField = React.useCallback((field: string) => {
     setExcluded((prev) => {
       const next = new Set(prev);
       if (next.has(field)) next.delete(field);
       else next.add(field);
       return next;
     });
-  /** A row's include/exclude toggle; rows without a sync field have none. */
-  const fieldToggle = (field: string | undefined) =>
-    field ? () => toggleField(field) : undefined;
+  }, []);
+  const selectArtistWork = React.useCallback(
+    (candidate: MatchCandidate) => {
+      setManualCandidate(candidate);
+      reviewCandidate(candidate, true);
+    },
+    [reviewCandidate]
+  );
+  const prefetchMetadataHistory = React.useCallback(() => {
+    void loadMetadataHistory();
+    void qc.prefetchQuery({
+      queryKey: queryKeys.metadataHistory(seriesId),
+      queryFn: ({ signal }) =>
+        api.metadataHistory(seriesId, undefined, { signal }),
+      staleTime: QUERY_STALE_TIME.SHORT,
+    });
+  }, [qc, seriesId]);
 
   return (
     <>
@@ -1367,6 +1573,8 @@ export function IdentifyModal({
                     disabled={apply.isPending}
                     aria-expanded={browseArtists}
                     aria-controls={artistBrowserId}
+                    onPointerEnter={() => void loadArtistWorksBrowser()}
+                    onFocus={() => void loadArtistWorksBrowser()}
                     onClick={() => setBrowseArtists((value) => !value)}
                   >
                     {browseArtists ? (
@@ -1388,6 +1596,8 @@ export function IdentifyModal({
                     historyOpen &&
                       "border border-primary/50 bg-primary/10 text-primary"
                   )}
+                  onPointerEnter={prefetchMetadataHistory}
+                  onFocus={prefetchMetadataHistory}
                   onClick={() => {
                     setHistoryMounted(true);
                     setHistoryOpen((value) => !value);
@@ -1435,10 +1645,7 @@ export function IdentifyModal({
                     active={!selected}
                     seriesTitle={current.name}
                     artists={savedArtists}
-                    onSelect={(candidate) => {
-                      setManualCandidate(candidate);
-                      reviewCandidate(candidate, true);
-                    }}
+                    onSelect={selectArtistWork}
                   />
                 </React.Suspense>
               </div>
@@ -1631,6 +1838,8 @@ export function IdentifyModal({
                           key={key}
                           data-candidate-key={key}
                           onClick={() => reviewCandidate(c, true)}
+                          onPointerEnter={() => prefetchCandidate(c)}
+                          onFocus={() => prefetchCandidate(c)}
                           className="flex w-full items-center gap-3 rounded-md px-2 py-3 text-left transition-colors hover:bg-surface-2"
                         >
                           <div className="flex h-16 w-11 shrink-0 items-center justify-center overflow-hidden rounded bg-surface-2">
@@ -1689,60 +1898,14 @@ export function IdentifyModal({
 
                 {!selected && !browseArtists && (
                   <div className="flex flex-col gap-3 border-t border-border pt-4">
-                    <details
-                      className="group"
+                    <ManualUrlForm
                       open={manualOpen}
-                      onToggle={(event) =>
-                        setManualOpen(event.currentTarget.open)
-                      }
-                    >
-                      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 py-3 text-sm text-muted sm:min-h-9 sm:py-2 [&::-webkit-details-marker]:hidden">
-                        <ChevronRight
-                          aria-hidden="true"
-                          className="h-4 w-4 shrink-0 group-open:rotate-90"
-                        />
-                        Use a provider URL
-                      </summary>
-                      <form
-                        className="pt-2"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          if (manualUrl.trim() && !resolveManual.isPending)
-                            resolveManual.mutate();
-                        }}
-                      >
-                        <Label htmlFor="manual-provider-url">
-                          MangaDex, MyAnimeList, or AniList series URL
-                        </Label>
-                        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-                          <Input
-                            id="manual-provider-url"
-                            type="url"
-                            value={manualUrl}
-                            onChange={(event) =>
-                              setManualUrl(event.target.value)
-                            }
-                            placeholder="Paste a series URL"
-                            autoComplete="off"
-                          />
-                          <Button
-                            ref={manualLoadButton}
-                            type="submit"
-                            variant="outline"
-                            disabled={
-                              !manualUrl.trim() || resolveManual.isPending
-                            }
-                          >
-                            {resolveManual.isPending ? (
-                              <Spinner />
-                            ) : (
-                              <Link2 className="h-4 w-4" />
-                            )}{" "}
-                            Load
-                          </Button>
-                        </div>
-                      </form>
-                    </details>
+                      onOpenChange={setManualOpen}
+                      pending={resolveManual.isPending}
+                      initialUrl={submittedManualUrl}
+                      onSubmit={submitManualUrl}
+                      loadButtonRef={manualLoadButton}
+                    />
                     {outcome?.errors &&
                       Object.keys(outcome.errors).length > 0 && (
                         <details className="group">
@@ -1842,9 +2005,8 @@ export function IdentifyModal({
                                   `/api/kavita/series/${seriesId}/cover`
                                 }
                                 alt="Current cover"
-                                onZoom={(s, a) =>
-                                  setZoomCover({ src: s, alt: a })
-                                }
+                                priority
+                                onZoom={handleZoom}
                               />
                               <figcaption className="text-xs text-muted">
                                 Current
@@ -1872,9 +2034,8 @@ export function IdentifyModal({
                               <CoverThumb
                                 src={diff.coverCandidate}
                                 alt="Proposed cover"
-                                onZoom={(s, a) =>
-                                  setZoomCover({ src: s, alt: a })
-                                }
+                                priority
+                                onZoom={handleZoom}
                               />
                               <figcaption className="text-xs text-muted">
                                 {coverIncluded
@@ -1942,11 +2103,9 @@ export function IdentifyModal({
                                   variant="ghost"
                                   aria-label="Unlock Series and volume covers"
                                   disabled={
-                                    protect.isPending ||
-                                    apply.isPending ||
-                                    !protection.isSuccess
+                                    apply.isPending || !protection.isSuccess
                                   }
-                                  onClick={() => protect.mutate("cover")}
+                                  onClick={() => toggleProtection("cover")}
                                   className="min-h-9 px-2 pointer-coarse:min-h-11"
                                 >
                                   <LockOpen
@@ -1994,7 +2153,7 @@ export function IdentifyModal({
                                   ? "the cover checkbox is off."
                                   : null
                             }
-                            onZoom={(s, a) => setZoomCover({ src: s, alt: a })}
+                            onZoom={handleZoom}
                           />
                         )}
 
@@ -2034,7 +2193,7 @@ export function IdentifyModal({
                                   key={row.label}
                                   row={row}
                                   checked={included}
-                                  onToggle={fieldToggle(row.field)}
+                                  onToggle={toggleField}
                                   proposedControl={
                                     isTitle && hasTitleChoice ? (
                                       <>
@@ -2105,14 +2264,9 @@ export function IdentifyModal({
                                 row={row}
                                 locked
                                 unlockDisabled={
-                                  protect.isPending ||
-                                  apply.isPending ||
-                                  !protection.isSuccess
+                                  apply.isPending || !protection.isSuccess
                                 }
-                                onUnlock={() => {
-                                  if (isProtectedField(row.field))
-                                    protect.mutate(row.field);
-                                }}
+                                onUnlock={toggleProtection}
                               />
                             ))}
                           </div>
@@ -2164,10 +2318,8 @@ export function IdentifyModal({
                                   <input
                                     type="checkbox"
                                     checked={protectedKeys.has(field)}
-                                    disabled={
-                                      protect.isPending || apply.isPending
-                                    }
-                                    onChange={() => protect.mutate(field)}
+                                    disabled={apply.isPending}
+                                    onChange={() => toggleProtection(field)}
                                     className="h-4 w-4 accent-primary"
                                   />
                                   {PROTECT_LABELS[field]}
@@ -2258,8 +2410,7 @@ export function IdentifyModal({
                         !metadataReady ||
                         preview.isError ||
                         apply.isPending ||
-                        !protection.isSuccess ||
-                        protect.isPending
+                        !protection.isSuccess
                       }
                     >
                       {apply.isPending ? (

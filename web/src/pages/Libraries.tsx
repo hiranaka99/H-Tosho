@@ -60,6 +60,8 @@ import {
   useStartBetterEditionSearch,
 } from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
+import { isIdentifyCurrentLoading } from "../lib/identifyGating";
+import type { IdentifyInitialMatch } from "../components/IdentifyModal";
 import {
   LIBRARY_STALE_TIME,
   libraryOverrideQuery,
@@ -118,6 +120,7 @@ interface IdentifyTarget {
   name: string;
   cover?: string | null;
   hasMatch?: boolean;
+  initialMatch?: IdentifyInitialMatch | null;
 }
 
 const identifyTarget = (row: SeriesRow): IdentifyTarget => ({
@@ -125,6 +128,14 @@ const identifyTarget = (row: SeriesRow): IdentifyTarget => ({
   name: row.name,
   cover: row.cover,
   hasMatch: Boolean(row.providerId),
+  initialMatch:
+    row.providerId && row.providerSeriesId
+      ? {
+          providerId: row.providerId,
+          providerSeriesId: row.providerSeriesId,
+          matchScore: row.matchScore ?? null,
+        }
+      : null,
 });
 
 const BULK_UNMATCH_CONCURRENCY = 4;
@@ -662,6 +673,7 @@ interface SeriesCardProps {
   /** Below the fold: the browser may skip rendering it until it nears the viewport. */
   contained?: boolean;
   onOpen: (row: SeriesRow) => void;
+  onPrefetch?: (row: SeriesRow) => void;
   /** `range`: Shift+click, toggling every series from the last toggled one. */
   onToggle: (id: number, range: boolean) => void;
   onPreview: (row: SeriesRow) => void;
@@ -698,6 +710,7 @@ const SeriesCard = React.memo(function SeriesCard({
   priority = false,
   contained = false,
   onOpen,
+  onPrefetch,
   onToggle,
   onPreview,
   onEdit,
@@ -710,6 +723,7 @@ const SeriesCard = React.memo(function SeriesCard({
   return (
     <Card
       data-library-motion-id={`shelf:${r.id}`}
+      onPointerEnter={selectMode ? undefined : () => onPrefetch?.(r)}
       className={cn(
         "ui-card-interactive group relative z-0 flex min-w-0 flex-col transition-colors duration-200 focus-within:z-40",
         checked
@@ -723,6 +737,7 @@ const SeriesCard = React.memo(function SeriesCard({
         type="button"
         data-grid-cell
         className="flex w-full flex-col rounded-xl text-left"
+        onFocus={selectMode ? undefined : () => onPrefetch?.(r)}
         onMouseDown={(event) => {
           // Shift+click would otherwise also highlight the text in between.
           if (selectMode && event.shiftKey) event.preventDefault();
@@ -1070,6 +1085,63 @@ export function Libraries({ review = false }: { review?: boolean }) {
     : -1;
   const nextReview =
     reviewIndex >= 0 ? reviewQueue[reviewIndex + 1] : undefined;
+  React.useEffect(() => {
+    if (!identify || !nextReview) return;
+    const nextId = nextReview.id;
+    void qc.prefetchQuery({
+      queryKey: queryKeys.series(nextId),
+      queryFn: ({ signal }) => api.series(nextId, { signal }),
+      staleTime: QUERY_STALE_TIME.SHORT,
+    });
+    void qc.prefetchQuery({
+      queryKey: queryKeys.fieldPolicy(nextId),
+      queryFn: ({ signal }) => api.fieldPolicy(nextId, { signal }),
+      staleTime: QUERY_STALE_TIME.SHORT,
+    });
+    void qc.prefetchQuery({
+      queryKey: queryKeys.appliedCover(nextId),
+      queryFn: ({ signal }) => api.appliedCover(nextId, { signal }),
+      staleTime: QUERY_STALE_TIME.SHORT,
+    });
+    if (nextReview.providerId && nextReview.providerSeriesId) {
+      const providerId = nextReview.providerId;
+      const providerSeriesId = nextReview.providerSeriesId;
+      void qc.prefetchQuery({
+        queryKey: queryKeys.identifyPreview(
+          nextId,
+          providerId,
+          providerSeriesId
+        ),
+        queryFn: ({ signal }) =>
+          api.seriesCandidateMetadata(nextId, providerId, providerSeriesId, {
+            signal,
+          }),
+        staleTime: QUERY_STALE_TIME.SHORT,
+      });
+      if (providerId === "mangadex") {
+        void qc.prefetchQuery({
+          queryKey: queryKeys.volumeCovers(
+            nextId,
+            providerId,
+            providerSeriesId
+          ),
+          queryFn: ({ signal }) =>
+            api.volumeCovers(nextId, providerId, providerSeriesId, { signal }),
+          staleTime: QUERY_STALE_TIME.SHORT,
+        });
+      }
+    } else {
+      void qc.prefetchQuery({
+        queryKey: queryKeys.identify(nextId),
+        queryFn: ({ signal }) => api.identify(nextId, { signal }),
+        staleTime: 60_000,
+      });
+    }
+    if (nextReview.cover) {
+      const img = new Image();
+      img.src = nextReview.cover;
+    }
+  }, [identify, nextReview, qc]);
   const [comicInfo, setComicInfo] = React.useState<{
     id: number;
     name: string;
@@ -1127,11 +1199,20 @@ export function Libraries({ review = false }: { review?: boolean }) {
       setQuery(searchParams.get("q") ?? series.name);
       setStatusFilter("all");
       setPage(1);
+      const storedMatch = linkedSeries.data.match;
       const target = {
         id: series.id,
         name: series.name,
         cover: series.cover,
-        hasMatch: linkedSeries.data.match !== null,
+        hasMatch: storedMatch !== null,
+        initialMatch:
+          storedMatch?.providerId && storedMatch.providerSeriesId
+            ? {
+                providerId: storedMatch.providerId,
+                providerSeriesId: storedMatch.providerSeriesId,
+                matchScore: storedMatch.matchScore ?? null,
+              }
+            : null,
       };
       if (searchParams.get("action") === "identify") setIdentify(target);
       if (searchParams.get("action") === "comicinfo") setComicInfo(target);
@@ -1407,6 +1488,21 @@ export function Libraries({ review = false }: { review?: boolean }) {
       return next;
     });
   }, []);
+  const prefetchCard = React.useCallback(
+    (row: SeriesRow) => {
+      void qc.prefetchQuery({
+        queryKey: queryKeys.series(row.id),
+        queryFn: ({ signal }) => api.series(row.id, { signal }),
+        staleTime: QUERY_STALE_TIME.SHORT,
+      });
+      void qc.prefetchQuery({
+        queryKey: queryKeys.fieldPolicy(row.id),
+        queryFn: ({ signal }) => api.fieldPolicy(row.id, { signal }),
+        staleTime: QUERY_STALE_TIME.SHORT,
+      });
+    },
+    [qc]
+  );
   const checkAll = (ids: readonly number[]) =>
     setChecked((prev) => new Set([...prev, ...ids]));
   const [chipsExpanded, setChipsExpanded] = React.useState(false);
@@ -2296,6 +2392,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     priority={index < 6}
                     contained={index >= SERIES_CONTAINED_FROM}
                     onOpen={openCard}
+                    onPrefetch={prefetchCard}
                     onToggle={toggleCheck}
                     onPreview={previewCard}
                     onEdit={editCard}
@@ -2424,8 +2521,13 @@ export function Libraries({ review = false }: { review?: boolean }) {
             seriesId={identify.id}
             autoReview
             hasMatch={identify.hasMatch}
+            initialMatch={identify.initialMatch}
             current={identifyCurrent}
-            currentLoading={currentMeta.isPending || currentMeta.isFetching}
+            currentLoading={isIdentifyCurrentLoading({
+              isPending: currentMeta.isPending,
+              isFetching: currentMeta.isFetching,
+              hasData: currentMeta.data !== undefined,
+            })}
             currentError={
               currentMeta.isError
                 ? currentMeta.error instanceof Error

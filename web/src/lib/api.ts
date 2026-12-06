@@ -90,6 +90,7 @@ export interface SeriesRow {
   cover?: string | null;
   status: string;
   providerId?: string | null;
+  providerSeriesId?: string | null;
   matchScore?: number | null;
   /** A user explicitly accepted this candidate. */
   confirmed?: boolean;
@@ -838,6 +839,10 @@ const isAppliedCoverReply = objectOf({
   coverUrl: nullable(isString),
   volumeCoverUrls: nullable(isStringArray),
 });
+const isManualMatchReply = objectOf({
+  candidate: isMatchCandidate,
+  preview: isSeriesCandidateMetadata,
+});
 const isLowConfidenceReply = objectOf({
   count: isNumber,
   threshold: isNumber,
@@ -1184,7 +1189,7 @@ export const api = {
       options
     ),
   manualMatch: (id: number, url: string) =>
-    request(isMatchCandidate, `/series/${id}/manual-match`, {
+    request(isManualMatchReply, `/series/${id}/manual-match`, {
       method: "POST",
       body: JSON.stringify({ url }),
     }),

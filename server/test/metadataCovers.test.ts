@@ -406,18 +406,54 @@ test("retained image handlers require an authenticated, active-connection operat
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), beforeImage);
   assert.equal(response.headers.get("content-type"), "image/png");
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
-  assert.match(response.headers.get("cache-control")!, /no-store/);
+  assert.equal(response.headers.get("cache-control"), "private, no-cache");
+  assert.equal(response.headers.get("etag"), `"${assetId}"`);
+  // Matching If-None-Match revalidates via metadata only and returns 304.
+  const revalidated = await api.request(url, {
+    headers: { "If-None-Match": `"${assetId}"` },
+  });
+  assert.equal(revalidated.status, 304);
+  assert.equal(revalidated.headers.get("etag"), `"${assetId}"`);
+  assert.equal(revalidated.headers.get("cache-control"), "private, no-cache");
+  assert.equal((await revalidated.arrayBuffer()).byteLength, 0);
+  // Weak ETag header also matches on authorized revalidation.
+  assert.equal(
+    (
+      await api.request(url, {
+        headers: { "If-None-Match": `W/"${assetId}"` },
+      })
+    ).status,
+    304
+  );
+  // Unauthorized, cross-series, wrong-operation, or wrong-asset requests return 404 even with matching If-None-Match.
   for (const suffix of [
     url.replace(`/${f.id}/`, `/${f.id + 1}/`),
     url.replace(operationId, "not-this-operation"),
     url.replace(assetId, "b".repeat(64)),
-  ])
+  ]) {
     assert.equal((await api.request(suffix)).status, 404);
+    assert.equal(
+      (
+        await api.request(suffix, {
+          headers: { "If-None-Match": `"${assetId}"` },
+        })
+      ).status,
+      404
+    );
+  }
   setKavitaConnection({
     baseUrl: "https://another-cover.test",
     apiKey: "other",
   });
   assert.equal((await api.request(url)).status, 404);
+  assert.equal(
+    (
+      await api.request(url, {
+        headers: { "If-None-Match": `"${assetId}"` },
+      })
+    ).status,
+    404
+  );
   setKavitaConnection({
     baseUrl: "https://covers.test",
     apiKey: "secret-not-in-history",
@@ -432,11 +468,43 @@ test("retained image handlers require an authenticated, active-connection operat
     }),
   });
   assert.equal((await app.request(`/api${url}`)).status, 401);
+  assert.equal(
+    (
+      await app.request(`/api${url}`, {
+        headers: { "If-None-Match": `"${assetId}"` },
+      })
+    ).status,
+    401
+  );
+  // Prove 304 skips reading/hashing the BLOB: even if the stored BLOB bytes were
+  // altered (so loadCoverAsset SHA-256 verification fails), metadata-only 304 still succeeds.
+  getDb()
+    .update(schema.metadataAssets)
+    .set({ data: Buffer.from("corrupted") })
+    .where(eq(schema.metadataAssets.id, assetId))
+    .run();
+  assert.equal(
+    (
+      await api.request(url, {
+        headers: { "If-None-Match": `"${assetId}"` },
+      })
+    ).status,
+    304
+  );
+  assert.equal((await api.request(url)).status, 404);
   getDb()
     .delete(schema.metadataAssets)
     .where(eq(schema.metadataAssets.id, assetId))
     .run();
   assert.equal((await api.request(url)).status, 404);
+  assert.equal(
+    (
+      await api.request(url, {
+        headers: { "If-None-Match": `"${assetId}"` },
+      })
+    ).status,
+    404
+  );
   assert.equal(detail(f.id).covers!.series!.before.state, "unavailable");
 });
 

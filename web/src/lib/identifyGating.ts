@@ -23,3 +23,16 @@ export function shouldEnableIdentify(input: IdentifyGatingInput): boolean {
   }
   return true;
 }
+
+/**
+ * Only treat the current-series query as loading when no data is available yet
+ * (initial pending load or an explicit retry after an error). Background
+ * refetches update in place without tearing down the comparison UI.
+ */
+export function isIdentifyCurrentLoading(input: {
+  isPending: boolean;
+  isFetching: boolean;
+  hasData: boolean;
+}): boolean {
+  return input.isPending || (!input.hasData && input.isFetching);
+}

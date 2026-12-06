@@ -37,6 +37,7 @@ import { libraryMatchFor, type GalleryOwnership } from "./downloader/ownership";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
+import { isIdentifyCurrentLoading } from "../lib/identifyGating";
 const IdentifyModal = React.lazy(() =>
   import("../components/IdentifyModal").then((m) => ({
     default: m.IdentifyModal,
@@ -132,7 +133,11 @@ function CandidateReview({
       seriesId={item.seriesId}
       initialCandidate={item.candidate}
       current={currentKavita(current.data, item.name)}
-      currentLoading={current.isPending}
+      currentLoading={isIdentifyCurrentLoading({
+        isPending: current.isPending,
+        isFetching: current.isFetching,
+        hasData: current.data !== undefined,
+      })}
       currentError={current.isError ? current.error.message : null}
       onRetryCurrent={() => {
         void current.refetch();
@@ -172,7 +177,11 @@ function UpdateReview({
       seriesId={item.seriesId}
       initialCandidate={candidate}
       current={currentKavita(current.data, item.name)}
-      currentLoading={current.isPending}
+      currentLoading={isIdentifyCurrentLoading({
+        isPending: current.isPending,
+        isFetching: current.isFetching,
+        hasData: current.data !== undefined,
+      })}
       currentError={current.isError ? current.error.message : null}
       onRetryCurrent={() => {
         void current.refetch();

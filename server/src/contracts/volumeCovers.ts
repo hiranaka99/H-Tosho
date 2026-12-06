@@ -11,6 +11,7 @@ import {
   isString,
   nullable,
   objectOf,
+  optional,
   type Guard,
 } from "./guards.js";
 
@@ -61,11 +62,14 @@ export interface SeriesVolumeCovers {
   volumes: { id: number; number: number | null }[];
   /** Null when this candidate was never applied, so nothing compares. */
   applied: VolumeCover[] | null;
+  /** Changes whenever this series' metadata or covers are synced/restored/unmatched. */
+  coverVersion?: string | null;
 }
 
 export const isSeriesVolumeCovers: Guard<SeriesVolumeCovers> = objectOf({
   volumes: arrayOf(objectOf({ id: isNumber, number: nullable(isNumber) })),
   applied: nullable(arrayOf(objectOf({ number: isNumber, url: isString }))),
+  coverVersion: optional(nullable(isString)),
 });
 
 /** How a proposed cover compares with the last apply (null: no earlier apply to compare). */

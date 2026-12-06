@@ -19,10 +19,14 @@ import {
 import { kavitaSeriesSearchMetadata } from "../../services/seriesArtists.js";
 import {
   getSeriesCoverEntry,
+  getVolumeCoverEntry,
   invalidateSeriesCoverCache,
   seriesCoverInflight,
   setSeriesCoverEntry,
+  setVolumeCoverEntry,
+  volumeCoverInflight,
   type CachedSeriesCover,
+  type CachedVolumeCover,
 } from "../../services/seriesCoverCache.js";
 
 import { errMsg } from "../../lib/errors.js";
@@ -348,6 +352,7 @@ async function buildLibrarySeriesListing(
     kavitaSeriesId: schema.seriesMatches.kavitaSeriesId,
     status: schema.seriesMatches.status,
     providerId: schema.seriesMatches.providerId,
+    providerSeriesId: schema.seriesMatches.providerSeriesId,
     matchScore: schema.seriesMatches.matchScore,
     confirmed: schema.seriesMatches.confirmed,
     lastSyncedAt: schema.seriesMatches.lastSyncedAt,
@@ -430,6 +435,7 @@ async function buildLibrarySeriesListing(
         cover: s.cover ? kavitaCoverUrl(s.id, s.cover, m?.lastSyncedAt) : null,
         status: m?.status ?? "unmatched",
         providerId: m?.providerId ?? null,
+        providerSeriesId: m?.providerSeriesId ?? null,
         matchScore: m?.matchScore ?? null,
         confirmed: m?.confirmed ?? false,
         lastSyncedAt: m?.lastSyncedAt ?? null,
@@ -514,17 +520,60 @@ api.get("/kavita/volumes/:id/cover", async (c) => {
   const volumeId = intParam(c.req.param("id"));
   if (volumeId === null) return c.json({ error: "Invalid volume id" }, 400);
   try {
-    const cover = await client.getVolumeCoverForHistory(volumeId);
-    if (!cover) return c.json({ error: "Volume has no cover" }, 404);
-    const buffer = cover.data.buffer;
+    const connKey = kavitaConnectionKey(getKavitaConnection().baseUrl);
+    const version = c.req.query("v") ?? "";
+    const cacheKey = `${connKey}\0${volumeId}\0${version}`;
+    let entry: CachedVolumeCover | null | undefined =
+      getVolumeCoverEntry(cacheKey);
+    if (!entry) {
+      let pending = volumeCoverInflight.get(cacheKey);
+      if (!pending) {
+        pending = client
+          .getVolumeCoverForHistory(volumeId)
+          .then((cover) => {
+            if (!cover) return null;
+            const etag = `W/"${cover.data.length.toString(36)}-${createHash("sha1").update(cover.data).digest("base64url").slice(0, 22)}"`;
+            const built: CachedVolumeCover = {
+              volumeId,
+              data: cover.data,
+              contentType: cover.contentType,
+              etag,
+            };
+            setVolumeCoverEntry(cacheKey, built);
+            return built;
+          })
+          .finally(() => {
+            if (volumeCoverInflight.get(cacheKey) === pending)
+              volumeCoverInflight.delete(cacheKey);
+          });
+        volumeCoverInflight.set(cacheKey, pending);
+      }
+      entry = await pending;
+    }
+    if (!entry) return c.json({ error: "Volume has no cover" }, 404);
+    const cacheControl = version
+      ? "private, max-age=86400"
+      : "private, no-cache";
+    if (etagMatches(c.req.header("If-None-Match"), entry.etag)) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          "Cache-Control": cacheControl,
+          ETag: entry.etag,
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
+      });
+    }
+    const buffer = entry.data.buffer;
     const bytes =
       buffer instanceof ArrayBuffer
-        ? new Uint8Array(buffer, cover.data.byteOffset, cover.data.byteLength)
-        : Uint8Array.from(cover.data);
-    // Never cached: an apply replaces the cover behind the same URL.
+        ? new Uint8Array(buffer, entry.data.byteOffset, entry.data.byteLength)
+        : Uint8Array.from(entry.data);
     return c.body(bytes, 200, {
-      "Content-Type": cover.contentType,
-      "Cache-Control": "private, no-store",
+      "Content-Type": entry.contentType,
+      "Cache-Control": cacheControl,
+      ETag: entry.etag,
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "default-src 'none'; sandbox",
     });

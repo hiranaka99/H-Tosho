@@ -111,7 +111,7 @@ api.get("/providers/:id/artists/:artistId/works", async (c) => {
       ...result,
       items: result.items.map((item) => ({
         ...item,
-        coverUrl: rewriteMangaDexCoverUrl(item.coverUrl),
+        coverUrl: rewriteMangaDexCoverUrl(item.coverUrl, "256"),
       })),
     });
   } catch (error) {

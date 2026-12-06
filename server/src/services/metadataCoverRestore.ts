@@ -19,6 +19,7 @@ import {
   retainCoverObservation,
   sameCoverObservation,
   coverTargetKey,
+  hasCoverAssetMetadata,
   loadCoverAsset,
   type CoverObservation,
   type CoverEvidence,
@@ -367,18 +368,17 @@ export async function recheckCoverRestores(
   return observedByKey;
 }
 
-/** Current preview images are authorized by their retained preview or durable approved plan. */
-export function retainedPreviewCoverAsset(
+function authorizeRetainedPreviewCoverAsset(
   seriesId: number,
   previewId: string,
   assetId: string
-): { data: Buffer; mediaType: string } | null {
+): boolean {
   if (
     !positiveId(seriesId) ||
     !/^[A-Za-z0-9._:-]{1,128}$/.test(previewId) ||
     !assetHash(assetId)
   )
-    return null;
+    return false;
   const db = getDb(),
     key = kavitaConnectionKey(getKavitaConnection().baseUrl);
   const preview = db
@@ -416,16 +416,39 @@ export function retainedPreviewCoverAsset(
             cover.current.assetId === assetId
         )
       )
-        return null;
+        return false;
     } else if (
       !plan ||
       !parseApprovedCoverRestores(plan.coversJson).some(
         (cover) => cover.expected.assetId === assetId
       )
     )
-      return null;
+      return false;
   } catch {
-    return null;
+    return false;
   }
+  return true;
+}
+
+/** Light authorization + existence check without loading or hashing the SQLite BLOB. */
+export function hasRetainedPreviewCoverAsset(
+  seriesId: number,
+  previewId: string,
+  assetId: string
+): boolean {
+  return (
+    authorizeRetainedPreviewCoverAsset(seriesId, previewId, assetId) &&
+    hasCoverAssetMetadata(assetId)
+  );
+}
+
+/** Current preview images are authorized by their retained preview or durable approved plan. */
+export function retainedPreviewCoverAsset(
+  seriesId: number,
+  previewId: string,
+  assetId: string
+): { data: Buffer; mediaType: string } | null {
+  if (!authorizeRetainedPreviewCoverAsset(seriesId, previewId, assetId))
+    return null;
   return loadCoverAsset(assetId);
 }

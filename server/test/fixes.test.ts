@@ -687,6 +687,96 @@ describe("autoMatch fallback search for compound names", () => {
     );
     assert.equal(outcome.best?.title, "Houkai Kazoku");
     assert.ok(queries.includes("Houkai Kazoku"));
+    assert.equal(
+      queries.includes("Dysfunctional Family"),
+      false,
+      "background matching exits fallback parts once threshold is met"
+    );
+  });
+
+  it("exits compound fallback parts early at >= 0.97 in searchAll mode and still checks later parts below that bar", async () => {
+    const highQueries: string[] = [];
+    globalThis.fetch = (async (input: unknown) => {
+      const covers = emptyMangaDexCovers(String(input));
+      if (covers) return covers;
+      const query = new URL(String(input)).searchParams.get("title") ?? "";
+      highQueries.push(query);
+      if (query === "Exact First Part") {
+        return Response.json({
+          data: [
+            {
+              id: "exact-1",
+              attributes: {
+                title: { en: "Exact First Part - Unused Subtitle" },
+              },
+              relationships: [],
+            },
+          ],
+        });
+      }
+      return Response.json({ data: [] });
+    }) as typeof fetch;
+
+    const high = await autoMatch(
+      { id: 1, name: "Exact First Part - Unused Subtitle" },
+      {
+        providerOrder: ["mangadex"],
+        credentials: {},
+        enabledProviders: ["mangadex"],
+        searchAll: true,
+      }
+    );
+    assert.equal(high.matched, true);
+    assert.equal(high.best?.score, 1);
+    assert.ok(highQueries.includes("Exact First Part"));
+    assert.equal(highQueries.includes("Unused Subtitle"), false);
+
+    // When part 1 only hits below 0.97, searchAll continues to part 2.
+    const lowQueries: string[] = [];
+    globalThis.fetch = (async (input: unknown) => {
+      const covers = emptyMangaDexCovers(String(input));
+      if (covers) return covers;
+      const query = new URL(String(input)).searchParams.get("title") ?? "";
+      lowQueries.push(query);
+      if (query === "First Segment") {
+        return Response.json({
+          data: [
+            {
+              id: "partial-1",
+              attributes: { title: { en: "First Segment" } },
+              relationships: [],
+            },
+          ],
+        });
+      }
+      if (query === "Second Segment") {
+        return Response.json({
+          data: [
+            {
+              id: "exact-2",
+              attributes: {
+                title: { en: "First Segment - Second Segment" },
+              },
+              relationships: [],
+            },
+          ],
+        });
+      }
+      return Response.json({ data: [] });
+    }) as typeof fetch;
+
+    const low = await autoMatch(
+      { id: 2, name: "First Segment - Second Segment" },
+      {
+        providerOrder: ["mangadex"],
+        credentials: {},
+        enabledProviders: ["mangadex"],
+        searchAll: true,
+      }
+    );
+    assert.equal(low.best?.providerSeriesId, "exact-2");
+    assert.ok(lowQueries.includes("First Segment"));
+    assert.ok(lowQueries.includes("Second Segment"));
   });
 });
 

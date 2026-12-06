@@ -74,6 +74,7 @@ export const unmatchedRow = (row: SeriesRow): SeriesRow => ({
   ...row,
   status: "unmatched",
   providerId: null,
+  providerSeriesId: null,
   matchScore: null,
   confirmed: false,
   errorMessage: null,

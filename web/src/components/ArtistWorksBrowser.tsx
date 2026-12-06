@@ -1,5 +1,10 @@
 import * as React from "react";
-import { useQuery, skipToken } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  skipToken,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRight,
@@ -15,20 +20,24 @@ import {
   type ProviderArtist,
   type MatchCandidate,
 } from "../lib/api";
-import { PROVIDER_NAMES } from "../lib/utils";
+import { PROVIDER_NAMES, cn } from "../lib/utils";
 import { Button, Input, Label, SegmentedTabs, Skeleton, Spinner } from "./ui";
 import { Cover } from "../pages/downloader/GalleryCard";
+
+const ARTIST_STALE_TIME_MS = 5 * 60_000;
 
 function PageControls({
   page,
   hasNextPage,
   busy,
   onChange,
+  onPrefetchNext,
 }: {
   page: number;
   hasNextPage: boolean;
   busy: boolean;
   onChange: (page: number) => void;
+  onPrefetchNext?: () => void;
 }) {
   if (page === 1 && !hasNextPage) return null;
   return (
@@ -47,6 +56,12 @@ function PageControls({
         size="sm"
         variant="outline"
         disabled={!hasNextPage || busy}
+        onPointerEnter={() => {
+          if (hasNextPage) onPrefetchNext?.();
+        }}
+        onFocus={() => {
+          if (hasNextPage) onPrefetchNext?.();
+        }}
         onClick={() => onChange(page + 1)}
       >
         Next
@@ -95,7 +110,7 @@ function LoadingWorks({ covers = false }: { covers?: boolean }) {
   );
 }
 
-function ProviderResults({
+const ProviderResults = React.memo(function ProviderResults({
   provider,
   query,
   active,
@@ -108,42 +123,91 @@ function ProviderResults({
   seriesTitle: string;
   onSelect: (candidate: MatchCandidate) => void;
 }) {
+  const qc = useQueryClient();
   const [artistPage, setArtistPage] = React.useState(1);
   const [artist, setArtist] = React.useState<ProviderArtist | null>(null);
+  const [dismissedDirect, setDismissedDirect] = React.useState(false);
   const [worksPage, setWorksPage] = React.useState(1);
+  const directRef = React.useMemo(() => {
+    const parsed = parseProviderArtistUrl(query);
+    return parsed?.providerId === provider ? parsed : null;
+  }, [query, provider]);
+  const directActive = Boolean(directRef && !dismissedDirect);
+  const effectiveArtistId =
+    artist?.artistId ?? (directActive ? directRef?.artistId : undefined);
   const search = useQuery({
     queryKey: ["provider-artists", provider, query, artistPage],
     queryFn: ({ signal }) =>
       api.providerArtists(provider, query, artistPage, { signal }),
     enabled: active && !!query,
-    staleTime: 5 * 60_000,
+    placeholderData: keepPreviousData,
+    staleTime: ARTIST_STALE_TIME_MS,
   });
   const works = useQuery({
-    queryKey: ["artist-works", provider, artist?.artistId, worksPage],
+    queryKey: ["artist-works", provider, effectiveArtistId, worksPage],
     queryFn:
-      artist != null
+      effectiveArtistId != null
         ? ({ signal }) =>
-            api.artistWorks(provider, artist.artistId, worksPage, { signal })
+            api.artistWorks(provider, effectiveArtistId, worksPage, { signal })
         : skipToken,
-    enabled: active && !!artist,
-    staleTime: 5 * 60_000,
+    enabled: active && !!effectiveArtistId,
+    placeholderData: keepPreviousData,
+    staleTime: ARTIST_STALE_TIME_MS,
   });
   const autoSelected = React.useRef(false);
   React.useEffect(() => {
     if (
       !autoSelected.current &&
+      !dismissedDirect &&
       search.data?.items.length === 1 &&
       artistPage === 1
     ) {
       autoSelected.current = true;
       setArtist(search.data.items[0]);
     }
-  }, [search.data, artistPage]);
+  }, [search.data, artistPage, dismissedDirect]);
   const chooseArtist = (item: ProviderArtist) => {
+    setDismissedDirect(false);
     setArtist(item);
     setWorksPage(1);
   };
-  const problem = artist ? works : search;
+  const clearArtist = () => {
+    setArtist(null);
+    setDismissedDirect(true);
+  };
+  const prefetchArtistWorks = (artistId: string, page = 1) => {
+    void qc.prefetchQuery({
+      queryKey: ["artist-works", provider, artistId, page],
+      queryFn: ({ signal }) =>
+        api.artistWorks(provider, artistId, page, { signal }),
+      staleTime: ARTIST_STALE_TIME_MS,
+    });
+  };
+  const prefetchArtistSearchPage = (nextPage: number) => {
+    if (!query) return;
+    void qc.prefetchQuery({
+      queryKey: ["provider-artists", provider, query, nextPage],
+      queryFn: ({ signal }) =>
+        api.providerArtists(provider, query, nextPage, { signal }),
+      staleTime: ARTIST_STALE_TIME_MS,
+    });
+  };
+  const resolvedArtist =
+    artist ??
+    (directActive
+      ? (search.data?.items.find(
+          (item) => item.artistId === directRef?.artistId
+        ) ??
+        search.data?.items[0] ??
+        null)
+      : null);
+  const showingWorks = Boolean(effectiveArtistId);
+  const problem = works.isError
+    ? { query: works, isWorks: true }
+    : !artist && search.isError
+      ? { query: search, isWorks: false }
+      : null;
+
   if (!query)
     return (
       <p className="py-5 text-sm text-muted">
@@ -151,54 +215,63 @@ function ProviderResults({
         MyAnimeList people URL.
       </p>
     );
-  if (problem.isError)
+  if (problem)
     return (
       <div role="alert" className="space-y-3 py-3">
         <p className="text-sm font-medium">
           Could not load{" "}
-          {artist
+          {problem.isWorks
             ? "this artist’s works"
             : `${PROVIDER_NAMES[provider]} artists`}
         </p>
         <p className="break-words text-sm text-muted">
-          {problem.error.message}
+          {problem.query.error.message}
         </p>
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
             variant="outline"
-            onClick={() => void problem.refetch()}
-            disabled={problem.isFetching}
+            onClick={() => {
+              void problem.query.refetch();
+              if (problem.isWorks && search.isError) void search.refetch();
+              else if (!problem.isWorks && works.isError) void works.refetch();
+            }}
+            disabled={problem.query.isFetching}
           >
-            {problem.isFetching && <Spinner />}Retry
+            {problem.query.isFetching && <Spinner />}Retry
           </Button>
-          {artist && (
-            <Button size="sm" variant="ghost" onClick={() => setArtist(null)}>
+          {showingWorks && (
+            <Button size="sm" variant="ghost" onClick={clearArtist}>
               Choose another artist
             </Button>
           )}
         </div>
       </div>
     );
-  if (artist)
+  if (showingWorks) {
+    const artistUrl = resolvedArtist?.url;
     return (
       <div className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-3">
           <div className="min-w-0">
             <h3 className="break-words text-sm font-semibold">
-              Works by {artist.name}
+              {resolvedArtist
+                ? `Works by ${resolvedArtist.name}`
+                : "Works by artist"}
             </h3>
-            <a
-              href={artist.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-9 items-center gap-1.5 text-xs text-primary underline-offset-4 hover:underline"
-            >
-              View artist on {PROVIDER_NAMES[provider]}
-              <ExternalLink className="h-3 w-3" />
-            </a>
+            {artistUrl && (
+              <a
+                href={artistUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-9 items-center gap-1.5 text-xs text-primary underline-offset-4 hover:underline"
+              >
+                View artist on {PROVIDER_NAMES[provider]}
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
           </div>
-          <Button size="sm" variant="ghost" onClick={() => setArtist(null)}>
+          <Button size="sm" variant="ghost" onClick={clearArtist}>
             Change artist
           </Button>
         </div>
@@ -210,8 +283,14 @@ function ProviderResults({
             check their provider page.
           </p>
         ) : (
-          <ul aria-label="Artist works" className={`${worksGrid} p-1`}>
-            {works.data.items.map((item) => (
+          <ul
+            aria-label="Artist works"
+            className={cn(
+              `${worksGrid} p-1 transition-opacity`,
+              works.isPlaceholderData && "opacity-70"
+            )}
+          >
+            {works.data.items.map((item, index) => (
               <li key={item.providerSeriesId} className="min-w-0">
                 <button
                   type="button"
@@ -233,6 +312,7 @@ function ProviderResults({
                   <Cover
                     url={item.coverUrl}
                     title={item.title}
+                    priority={index < 6}
                     className="aspect-[2/3] w-full rounded-lg bg-surface-2 object-contain"
                   />
                   <span className="block w-full min-w-0">
@@ -258,9 +338,15 @@ function ProviderResults({
           hasNextPage={works.data?.hasNextPage ?? false}
           busy={works.isFetching}
           onChange={setWorksPage}
+          onPrefetchNext={
+            effectiveArtistId
+              ? () => prefetchArtistWorks(effectiveArtistId, worksPage + 1)
+              : undefined
+          }
         />
       </div>
     );
+  }
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted">
@@ -275,11 +361,18 @@ function ProviderResults({
           paste the artist’s provider URL.
         </p>
       ) : (
-        <ul className="divide-y divide-border">
+        <ul
+          className={cn(
+            "divide-y divide-border transition-opacity",
+            search.isPlaceholderData && "opacity-70"
+          )}
+        >
           {search.data.items.map((item) => (
             <li key={item.artistId}>
               <button
                 type="button"
+                onPointerEnter={() => prefetchArtistWorks(item.artistId, 1)}
+                onFocus={() => prefetchArtistWorks(item.artistId, 1)}
                 onClick={() => chooseArtist(item)}
                 className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-3 text-left hover:bg-surface-2"
               >
@@ -308,10 +401,11 @@ function ProviderResults({
         hasNextPage={search.data?.hasNextPage ?? false}
         busy={search.isFetching}
         onChange={setArtistPage}
+        onPrefetchNext={() => prefetchArtistSearchPage(artistPage + 1)}
       />
     </div>
   );
-}
+});
 
 export function ArtistWorksBrowser({
   artists,
@@ -327,6 +421,13 @@ export function ArtistWorksBrowser({
   const [draft, setDraft] = React.useState(artists[0] ?? "");
   const [query, setQuery] = React.useState(artists[0] ?? "");
   const [provider, setProvider] = React.useState<ArtistProviderId>("anilist");
+  const [visited, setVisited] = React.useState<ReadonlySet<ArtistProviderId>>(
+    () => new Set<ArtistProviderId>(["anilist"])
+  );
+  const selectProvider = React.useCallback((next: ArtistProviderId) => {
+    setProvider(next);
+    setVisited((prev) => (prev.has(next) ? prev : new Set([...prev, next])));
+  }, []);
   const panelId = React.useId(),
     inputId = React.useId();
   // An empty browser starts from the series' first artist once one is known.
@@ -342,7 +443,7 @@ export function ArtistWorksBrowser({
           const value = draft.trim();
           if (!value) return;
           const reference = parseProviderArtistUrl(value);
-          if (reference) setProvider(reference.providerId);
+          if (reference) selectProvider(reference.providerId);
           setQuery(value);
         }}
         className="space-y-2"
@@ -393,7 +494,7 @@ export function ArtistWorksBrowser({
           { id: "myanimelist", label: "MyAnimeList" },
         ]}
         value={provider}
-        onChange={setProvider}
+        onChange={selectProvider}
         label="Artist providers"
         panelId={panelId}
       />
@@ -410,14 +511,16 @@ export function ArtistWorksBrowser({
       >
         {(["anilist", "mangadex", "myanimelist"] as const).map((id) => (
           <div key={id} hidden={id !== provider}>
-            <ProviderResults
-              key={`${id}:${query}`}
-              provider={id}
-              query={query}
-              active={active && provider === id}
-              seriesTitle={seriesTitle}
-              onSelect={onSelect}
-            />
+            {visited.has(id) && (
+              <ProviderResults
+                key={`${id}:${query}`}
+                provider={id}
+                query={query}
+                active={active && provider === id}
+                seriesTitle={seriesTitle}
+                onSelect={onSelect}
+              />
+            )}
           </div>
         ))}
       </div>
