@@ -246,7 +246,7 @@ test("library archives report better editions, including ones stated only by Com
   assert.equal(reports[1].matches[0].betterEdition, undefined);
   assert.deepEqual(
     [
-      ...findKnownLibraryDuplicateKeys([
+      ...(await findKnownLibraryDuplicateKeys([
         {
           source: "nhentai",
           galleryId: "10",
@@ -255,14 +255,14 @@ test("library archives report better editions, including ones stated only by Com
           language: "English",
           pageCount: 2,
         },
-      ]),
+      ])),
     ],
     [],
     "A better edition is not a duplicate for recommendation filtering"
   );
 });
 
-test("a decensored upload on the same source improves on an owned download", () => {
+test("a decensored upload on the same source improves on an owned download", async () => {
   const owned: DoujinGallery = {
     source: "nhentai",
     galleryId: "1",
@@ -279,28 +279,32 @@ test("a decensored upload on the same source improves on an owned download", () 
     .insert(schema.ownedGalleries)
     .values({ source: "nhentai", galleryId: "1" })
     .run();
-  const [report] = findDuplicateReports([
-    {
-      source: "nhentai",
-      galleryId: "2",
-      title: "The Lantern Keeper [English] [Decensored]",
-      artists: ["Sample Artist"],
-      language: "English",
-      pageCount: 2,
-    },
-  ]).reports;
+  const [report] = (
+    await findDuplicateReports([
+      {
+        source: "nhentai",
+        galleryId: "2",
+        title: "The Lantern Keeper [English] [Decensored]",
+        artists: ["Sample Artist"],
+        language: "English",
+        pageCount: 2,
+      },
+    ])
+  ).reports;
   assert.equal(report.matches.length, 1);
   assert.equal(report.matches[0].betterEdition, true);
-  const [plain] = findDuplicateReports([
-    {
-      source: "nhentai",
-      galleryId: "3",
-      title: "The Lantern Keeper [English]",
-      artists: ["Sample Artist"],
-      language: "English",
-      pageCount: 2,
-    },
-  ]).reports;
+  const [plain] = (
+    await findDuplicateReports([
+      {
+        source: "nhentai",
+        galleryId: "3",
+        title: "The Lantern Keeper [English]",
+        artists: ["Sample Artist"],
+        language: "English",
+        pageCount: 2,
+      },
+    ])
+  ).reports;
   assert.equal(
     plain.matches.length,
     0,
