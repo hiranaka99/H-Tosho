@@ -697,7 +697,9 @@ async function runLane(
         undefined,
         // A result read without its artists can never be a find, so a query
         // that returned one has not covered its copies: it fails instead.
-        { signal: search.signal, requireMetadata: true }
+        // Only whether the artist has more than the limit matters, so no
+        // page is read just to count the results exactly.
+        { signal: search.signal, requireMetadata: true, exactTotal: false }
       );
     } catch (error) {
       // A query interrupted by cancellation fails in the adapter's own way.
