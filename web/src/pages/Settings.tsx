@@ -68,6 +68,7 @@ const AppUpdatesCard = React.lazy(() =>
 );
 import { cn, timeAgo } from "../lib/utils";
 import { toast } from "../lib/toast";
+import { applyKavitaConnectionSave } from "../lib/kavitaConnectionSave";
 import { useDepsChanged } from "../lib/useDepsChanged";
 import { useEhentaiAccount } from "../lib/useEhentaiAccount";
 import { useAuth } from "../lib/AuthContext";
@@ -831,49 +832,11 @@ function KavitaConnectionCard() {
     save: async (value) => {
       const result = await api.saveConnection(value);
       if (!result.saved) throw new Error(result.test);
-      const connectionQueries = new Set([
-        "libraries",
-        "library-series",
-        "series",
-        "identify",
-        "identify-preview",
-        "applied-cover",
-        "volume-covers",
-        "low-confidence",
-        "review-series",
-        "library-override",
-        "jobs",
-        "job",
-        "logs",
-        "history",
-        "field-policy",
-        "metadata-history",
-        "metadata-history-detail",
-        "cbz-roots",
-        queryKeys.cbzSeriesFiles()[0],
-        queryKeys.recommendationLibraries()[0],
-        "home-matches",
-        "home-activity",
-      ]);
-      await qc.cancelQueries({
-        predicate: (query) => connectionQueries.has(String(query.queryKey[0])),
+      await applyKavitaConnectionSave(qc, {
+        previous: kavita.data,
+        saved: value,
+        result,
       });
-      qc.removeQueries({
-        predicate: (query) =>
-          connectionQueries.has(String(query.queryKey[0])) &&
-          query.getObserversCount() === 0,
-      });
-      void qc.resetQueries({
-        predicate: (query) => connectionQueries.has(String(query.queryKey[0])),
-      });
-      qc.setQueryData(["kavita-status"], {
-        ...kavita.data,
-        baseUrl: value.baseUrl,
-        configured: true,
-        hasApiKey: Boolean(value.apiKey) || kavita.data?.hasApiKey,
-        error: result.connected ? null : result.test,
-      });
-      void qc.invalidateQueries({ queryKey: ["kavita-status"] });
       setNotice(
         result.connected
           ? { tone: "success", title: `Saved. ${sentence(result.test)}` }

@@ -126,6 +126,57 @@ test("changing Kavita servers clears cached library series before returning to L
   expect(errors).toEqual([]);
 });
 
+test("saving a Kavita connection shows the save's test result without checking Kavita again", async ({
+  page,
+}) => {
+  let statusChecks = 0;
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/api/kavita/status", (route) => {
+    statusChecks += 1;
+    return route.fulfill({
+      json: {
+        configured: true,
+        baseUrl: "https://a.test",
+        hasApiKey: true,
+        version: "0.8.0.0",
+        error: null,
+      },
+    });
+  });
+  await page.route("**/api/kavita/connection", (route) =>
+    route.fulfill({
+      json: {
+        saved: true,
+        connected: true,
+        test: "Connected (Kavita 0.9.1.0)",
+        canRestore: false,
+        version: "0.9.1.0",
+        error: null,
+      },
+    })
+  );
+  await page.goto("/settings");
+  const card = page.locator("#kavita-connection");
+  await expect(
+    card.getByText("Connected · Kavita 0.8.0.0", { exact: true })
+  ).toBeVisible();
+  const checksBeforeSave = statusChecks;
+  await page.locator("#kavita-auth-key").fill("rotated-key");
+  const saveBar = page.getByRole("region", { name: "Unsaved settings" });
+  await saveBar
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click();
+  await expect(
+    saveBar.getByText("All changes saved.", { exact: true })
+  ).toBeVisible();
+  await expect(
+    card.getByText("Connected · Kavita 0.9.1.0", { exact: true })
+  ).toBeVisible();
+  expect(statusChecks).toBe(checksBeforeSave);
+  expect(errors).toEqual([]);
+});
+
 test("login, lazy page navigation, deep links, theme and logout work", async ({
   page,
 }, testInfo) => {
