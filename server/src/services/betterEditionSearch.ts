@@ -59,6 +59,7 @@ import type { DoujinSearchResult } from "../downloader/types.js";
 import type { LogFn } from "../jobs/queue.js";
 import { KavitaClient } from "../kavita/client.js";
 import { owningLibraryMatcher } from "../kavita/libraryPaths.js";
+import { mapLimit } from "../lib/http.js";
 import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
 import {
   artistKey,
@@ -556,6 +557,7 @@ function storeFind(
   };
   if (stored) {
     db.update(findsTable).set(seen).where(eq(findsTable.id, stored.id)).run();
+    for (const refreshed of sweepsUnderway) refreshed.add(stored.id);
     return false;
   }
   db.insert(findsTable)
@@ -1001,25 +1003,67 @@ export {
   restoreBetterEditionFinds,
 } from "./betterEditionFindDismissal.js";
 
+/** The answer `known` holds for `target`, asked for the first time if need be. */
+function once(
+  known: Map<string, Promise<boolean>>,
+  target: string,
+  ask: (target: string) => Promise<boolean>
+): Promise<boolean> {
+  let answer = known.get(target);
+  if (!answer) {
+    answer = ask(target);
+    known.set(target, answer);
+  }
+  return answer;
+}
+
+/**
+ * What one sweep asks library storage, each archive and folder asked about
+ * once and without blocking. A later sweep asks again: a share that was
+ * unmounted may be back.
+ */
+function storageLookup() {
+  const present = new Map<string, Promise<boolean>>();
+  const holding = new Map<string, Promise<boolean>>();
+  return {
+    /** Whether a file or folder is there. */
+    exists: (target: string) =>
+      once(present, target, (file) =>
+        fs.promises.access(file).then(
+          () => true,
+          () => false
+        )
+      ),
+    /** Whether a folder holds anything; an unreadable folder holds nothing. */
+    holdsEntries: (dir: string) =>
+      once(holding, dir, (folder) =>
+        fs.promises.readdir(folder).then(
+          (names) => names.length > 0,
+          () => false
+        )
+      ),
+  };
+}
+type StorageLookup = ReturnType<typeof storageLookup>;
+
 /**
  * Whether an archive was deleted, as far as the disk can tell. A missing
  * archive whose nearest remaining folder is empty or unreadable is not counted:
  * that is what a library on an unmounted share looks like, and its archives
  * come back with it.
  */
-function archiveDeleted(file: string): boolean {
-  if (fs.existsSync(file)) return false;
+async function archiveDeleted(
+  file: string,
+  storage: StorageLookup
+): Promise<boolean> {
+  if (await storage.exists(file)) return false;
   let dir = path.dirname(file);
-  while (!fs.existsSync(dir)) {
+  while (!(await storage.exists(dir))) {
     const parent = path.dirname(dir);
     if (parent === dir) return false;
     dir = parent;
   }
-  try {
-    return fs.readdirSync(dir).length > 0;
-  } catch {
-    return false;
-  }
+  return storage.holdsEntries(dir);
 }
 
 /** Rows deleted per statement, well under SQLite's limit on bound values. */
@@ -1033,26 +1077,55 @@ function batches<T>(values: readonly T[]): T[][] {
 }
 
 /**
+ * The finds each sweep underway has seen a search store again. A find stored
+ * again was found for Owned Copies the search had just read, so what the sweep
+ * learnt about its earlier ones no longer decides whether it is deleted.
+ */
+const sweepsUnderway = new Set<Set<number>>();
+
+/** Library storage lookups in flight at once during a sweep. */
+const SWEEP_LOOKUPS = 16;
+
+/**
  * Delete the stored finds that can never be listed again, on any Kavita
  * server: those whose gallery is owned or downloaded, and those with no
- * archive left to improve on, each one deleted.
+ * archive left to improve on, each one deleted. Library storage is asked
+ * without blocking, so a slow share holds up nothing else.
  */
-function pruneFinds(): void {
+async function pruneFinds(): Promise<void> {
   const db = getDb();
   const rules = listingRules();
-  const gone: number[] = [];
-  for (const row of db.select().from(findsTable).all()) {
-    const stored = parseJson(row.ownedCopiesJson);
-    const ownedCopies = isOwnedCopyRefs(stored) ? stored : [];
-    if (
-      rules.acquired(row) ||
+  const storage = storageLookup();
+  const refreshed = new Set<number>();
+  sweepsUnderway.add(refreshed);
+  try {
+    const rows = db
+      .select({
+        id: findsTable.id,
+        source: findsTable.source,
+        galleryId: findsTable.galleryId,
+        ownedCopiesJson: findsTable.ownedCopiesJson,
+      })
+      .from(findsTable)
+      .all();
+    const doomed = await mapLimit(rows, SWEEP_LOOKUPS, async (row) => {
+      if (rules.acquired(row)) return true;
+      const stored = parseJson(row.ownedCopiesJson);
+      const ownedCopies = isOwnedCopyRefs(stored) ? stored : [];
       // A copy without an archive never lists a find (`listedCopies`).
-      ownedCopies.every((copy) => !copy.path || archiveDeleted(copy.path))
-    )
-      gone.push(row.id);
+      for (const copy of ownedCopies)
+        if (copy.path && !(await archiveDeleted(copy.path, storage)))
+          return false;
+      return true;
+    });
+    const gone = rows
+      .filter((row, index) => doomed[index] && !refreshed.has(row.id))
+      .map((row) => row.id);
+    for (const ids of batches(gone))
+      getDb().delete(findsTable).where(inArray(findsTable.id, ids)).run();
+  } finally {
+    sweepsUnderway.delete(refreshed);
   }
-  for (const ids of batches(gone))
-    db.delete(findsTable).where(inArray(findsTable.id, ids)).run();
 }
 
 /**
@@ -1073,10 +1146,11 @@ function forgetDeletedCopies(): void {
 }
 
 /**
- * The module's share of the daily database maintenance: delete the finds
- * that can never be listed again, and forget the copies that no longer exist.
+ * The module's share of the daily database maintenance, also run once at
+ * startup: delete the finds that can never be listed again, and forget the
+ * copies that no longer exist. It waits on library storage without blocking.
  */
-export function pruneBetterEditionSearch(): void {
-  pruneFinds();
+export async function pruneBetterEditionSearch(): Promise<void> {
+  await pruneFinds();
   forgetDeletedCopies();
 }

@@ -461,7 +461,7 @@ test("the daily maintenance forgets copies that no longer exist", async () => {
   assert.deepEqual(sent().nhentai, []);
 
   await deleteCopy();
-  pruneBetterEditionSearch();
+  await pruneBetterEditionSearch();
   archive("one.cbz", one);
   await search();
   assert.deepEqual(sent().nhentai, [nhentai("Artist One")]);
