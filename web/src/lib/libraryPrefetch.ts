@@ -16,6 +16,20 @@ export const LIBRARY_STALE_TIME = QUERY_STALE_TIME.CONFIG;
 /** How many covers of the next shelf page hovering Next warms: its first row. */
 export const NEXT_PAGE_WARM_COVERS = 6;
 
+/** The preview listing includes the first archive's pages. */
+export function seriesPreviewQuery(seriesId: number) {
+  return queryOptions({
+    queryKey: ["cbz-series-files", seriesId, "preview"] as const,
+    queryFn: ({ signal }) =>
+      api.cbzSeriesFiles(seriesId, {
+        chapters: false,
+        includeFirstImages: true,
+        signal,
+      }),
+    staleTime: QUERY_STALE_TIME.SHORT,
+  });
+}
+
 type LibraryLoaders = Pick<typeof api, "librarySeries" | "libraryOverride">;
 
 /**

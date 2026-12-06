@@ -68,6 +68,7 @@ import {
   librarySeriesQuery,
   nextPageCovers,
   prefetchLibrary,
+  seriesPreviewQuery,
   warmCovers,
 } from "../lib/libraryPrefetch";
 const ConfirmDialog = React.lazy(() =>
@@ -344,6 +345,7 @@ function CardActionMenu({
   onFindBetterEditions: () => void;
   onSearchArtist: (row: SeriesRow, source: DoujinSource) => void;
 }) {
+  const queryClient = useQueryClient();
   const [open, setOpen] = React.useState(false);
   const root = React.useRef<HTMLDivElement>(null);
   const trigger = React.useRef<HTMLButtonElement>(null);
@@ -467,6 +469,9 @@ function CardActionMenu({
             type="button"
             role="menuitem"
             tabIndex={-1}
+            onPointerEnter={() =>
+              void queryClient.prefetchQuery(seriesPreviewQuery(row.id))
+            }
             onClick={() => {
               setOpen(false);
               trigger.current?.focus();
