@@ -8,7 +8,11 @@ import type { OwnedCopyRef } from "../contracts/betterEditionSearch.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import { duplicateTasksByGallery } from "../downloader/duplicateTasks.js";
-import type { DoujinGallery } from "../downloader/types.js";
+import type {
+  DoujinGallery,
+  DoujinGalleryMetadata,
+  DoujinProvider,
+} from "../downloader/types.js";
 import {
   type DoujinSource,
   isDoujinSource,
@@ -42,17 +46,22 @@ import {
   readField,
 } from "../contracts/guards.js";
 
-// A preflight resolves metadata, never image bytes. Reuse that result at enqueue
-// and consume it in the worker so duplicate checking does not double provider traffic.
-const prepared = new Map<
+const PREPARED_TTL_MS = 20 * 60_000;
+type PreparedGalleries<T> = Map<
   string,
-  { provider: unknown; at: number; gallery: Promise<DoujinGallery> }
->();
+  { loader: unknown; at: number; gallery: Promise<T> }
+>;
+
+// Some providers supply only metadata at preflight. Keep that separate from
+// the full galleries that preview and the worker need.
+const prepared: PreparedGalleries<DoujinGallery> = new Map();
+const preparedMetadata: PreparedGalleries<DoujinGalleryMetadata> = new Map();
 
 // An account/site cutover changes which galleries are even visible (ExHentai
 // vs public E-Hentai): stale preflights must not survive the change.
 onEhentaiAccountChange(() => {
   prepared.clear();
+  preparedMetadata.clear();
 });
 
 /** Canonical cache key so preflight lookups by bare galleryId and worker lookups by frozen URL share one entry. */
@@ -80,27 +89,46 @@ export async function resolveDuplicateGallery(
 ): Promise<DoujinGallery> {
   const provider = getDoujinProvider(source);
   if (!provider) throw new Error(`Unknown source: ${source}`);
-  const key = duplicateCacheKey(source, galleryId);
-  const providerGetGallery = Reflect.get(provider, "getGallery") as unknown;
-  let cached = prepared.get(key);
+  return resolvePreparedGallery(
+    prepared,
+    provider,
+    "getGallery",
+    () => provider.getGallery(galleryId),
+    galleryId,
+    consume
+  );
+}
+
+/**
+ * One in-flight or recent resolution per gallery, reused for PREPARED_TTL_MS
+ * so a queued download can pick up its preflight. A replaced provider method
+ * (a different loader) never serves the old result.
+ */
+async function resolvePreparedGallery<T>(
+  cache: PreparedGalleries<T>,
+  provider: DoujinProvider,
+  method: "getGallery" | "getGalleryMetadata",
+  load: () => Promise<T>,
+  idOrUrl: string,
+  consume = false
+): Promise<T> {
+  const key = duplicateCacheKey(provider.id, idOrUrl);
+  const loader = Reflect.get(provider, method) as unknown;
+  let cached = cache.get(key);
   if (
     !cached ||
-    cached.provider !== providerGetGallery ||
-    Date.now() - cached.at > 60_000
+    cached.loader !== loader ||
+    Date.now() - cached.at >= PREPARED_TTL_MS
   ) {
-    cached = {
-      provider: providerGetGallery,
-      at: Date.now(),
-      gallery: provider.getGallery(galleryId),
-    };
-    prepared.set(key, cached);
-    while (prepared.size > 64) deleteOldest(prepared);
+    cached = { loader, at: Date.now(), gallery: load() };
+    cache.set(key, cached);
+    while (cache.size > 64) deleteOldest(cache);
   }
-  if (consume) prepared.delete(key);
+  if (consume) cache.delete(key);
   try {
     return await cached.gallery;
   } catch (error) {
-    if (prepared.get(key) === cached) prepared.delete(key);
+    if (cache.get(key) === cached) cache.delete(key);
     throw error;
   }
 }
@@ -111,7 +139,14 @@ const GALLERY_EDITIONS = ["uncensored", "censored"] as const;
 
 /** A stored gallery identity; a malformed row throws, and callers skip it. */
 function parseGalleryIdentity(json: string): GalleryIdentity {
-  const value = parseJson(json);
+  return validGalleryIdentity(parseJson(json));
+}
+
+/**
+ * The identity a stored row reads back as: only its known, well-typed fields,
+ * in a fixed order. Saving keeps this rather than parsing its own JSON again.
+ */
+function validGalleryIdentity(value: unknown): GalleryIdentity {
   const artists = readField(value, "artists");
   if (
     !hasFields(value, {
@@ -135,16 +170,19 @@ function parseGalleryIdentity(json: string): GalleryIdentity {
     source: value.source,
     galleryId: value.galleryId,
     title: value.title,
-    artists,
+    artists: [...artists],
     ...(typeof titleAlt === "string" ? { titleAlt } : {}),
     ...(language === null || typeof language === "string" ? { language } : {}),
-    ...(typeof pageCount === "number" ? { pageCount } : {}),
+    // JSON cannot hold NaN or Infinity, so neither reads back as a page count.
+    ...(typeof pageCount === "number" && Number.isFinite(pageCount)
+      ? { pageCount }
+      : {}),
     ...(typeof storedPath === "string" ? { path: storedPath } : {}),
     ...(typeof stamp === "string" ? { stamp } : {}),
     ...(isStringArray(storedSourceKeys)
-      ? { sourceKeys: storedSourceKeys }
+      ? { sourceKeys: [...storedSourceKeys] }
       : {}),
-    ...(isStringArray(tags) ? { tags } : {}),
+    ...(isStringArray(tags) ? { tags: [...tags] } : {}),
     ...(isOneOf(GALLERY_EDITIONS, edition) ? { edition } : {}),
   };
 }
@@ -622,7 +660,9 @@ export function scannedArchivePaths(): Set<string> {
   return new Set(rows.map((row) => row.key.slice(FILE_KEY_PREFIX.length)));
 }
 
-export function recordGalleryIdentity(gallery: DoujinGallery): GalleryIdentity {
+export function recordGalleryIdentity(
+  gallery: DoujinGalleryMetadata & { pages?: string[] }
+): GalleryIdentity {
   const edition = tagEdition(gallery.tags);
   const identity: GalleryIdentity = {
     source: gallery.source,
@@ -631,7 +671,7 @@ export function recordGalleryIdentity(gallery: DoujinGallery): GalleryIdentity {
     titleAlt: gallery.titleAlt,
     artists: gallery.artists ?? [],
     language: gallery.language,
-    pageCount: gallery.pages.length || gallery.pageCount,
+    pageCount: gallery.pages?.length || gallery.pageCount,
     ...(edition ? { edition } : {}),
   };
   saveIdentity(identity);
@@ -809,6 +849,19 @@ function saveIdentity(identity: GalleryIdentity): void {
   const previous = index.entries.get(key);
   // Re-previewing a gallery usually yields identical metadata: skip the write.
   if (previous?.json === valueJson) return;
+  writeIdentity(key, valueJson);
+  if (isDbInTransaction()) return;
+  if (previous) indexEntry(index, key, previous, false);
+  indexEntry(
+    index,
+    key,
+    { json: valueJson, identity: validGalleryIdentity(identity) },
+    true
+  );
+  storedRevision = topicRevision(STORED_IDENTITIES);
+}
+
+function writeIdentity(key: string, valueJson: string): void {
   getDb()
     .insert(schema.keyValueStore)
     .values({ key, valueJson })
@@ -817,44 +870,52 @@ function saveIdentity(identity: GalleryIdentity): void {
       set: { valueJson },
     })
     .run();
-  if (isDbInTransaction()) return;
-  if (previous) indexEntry(index, key, previous, false);
-  indexEntry(
-    index,
-    key,
-    { json: valueJson, identity: parseGalleryIdentity(valueJson) },
-    true
-  );
-  storedRevision = topicRevision(STORED_IDENTITIES);
 }
-function deleteStoredRows(keys: string[]): void {
-  if (!keys.length) return;
+
+/** Publish archive updates and prunes together, then update the live index. */
+function saveLibraryScan(
+  identities: Iterable<GalleryIdentity>,
+  files: Set<string>,
+  unreadable: string[]
+): void {
   const index = getStoredIndex();
+  const updated = new Map<string, StoredEntry>();
+  for (const identity of identities) {
+    const key = storeKey(identity);
+    const json = JSON.stringify(identity);
+    if (index.entries.get(key)?.json !== json)
+      updated.set(key, { json, identity: validGalleryIdentity(identity) });
+  }
+  const stale = staleStoredKeys(index, files, unreadable);
+  if (!updated.size && !stale.length) return;
   const db = getDb();
   db.transaction(() => {
-    for (let i = 0; i < keys.length; i += 500)
+    for (const [key, { json }] of updated) writeIdentity(key, json);
+    for (let i = 0; i < stale.length; i += 500)
       db.delete(schema.keyValueStore)
-        .where(inArray(schema.keyValueStore.key, keys.slice(i, i + 500)))
+        .where(inArray(schema.keyValueStore.key, stale.slice(i, i + 500)))
         .run();
   });
-  if (isDbInTransaction()) return;
-  for (const key of keys) {
+  for (const key of [...stale, ...updated.keys()]) {
     const entry = index.entries.get(key);
     if (entry) indexEntry(index, key, entry, false);
   }
+  for (const [key, entry] of updated) indexEntry(index, key, entry, true);
   storedRevision = topicRevision(STORED_IDENTITIES);
 }
 
-let scan: Promise<void> | null = null;
-let scannedAt = 0;
+let scan: { done: Promise<void>; downloaded: Set<string> } | null = null;
+let scanGeneration = 0;
+let scannedAt: number | null = null;
 let rootsKey = "";
 let availableFiles = new Set<string>();
 let warnings: string[] = [];
 /** Negative cache of archive mtime/size stamps that lacked comparable ComicInfo metadata. */
-const untaggedStamps = new Map<string, string>();
-/** Library contents or stored identities changed: rescan (within the cache window) and reload. */
+let untaggedStamps = new Map<string, string>();
+/** Library contents or stored identities changed: rescan and reload on the next check. */
 export function invalidateDuplicateLibrary(): void {
-  scannedAt = 0;
+  scanGeneration++;
+  scannedAt = null;
   storedStale = true;
 }
 
@@ -887,7 +948,6 @@ export async function noteDownloadedArchive(
     availableFiles.delete(abs);
     return;
   }
-  availableFiles.add(abs);
   const edition = tagEdition(gallery.tags);
   const originalFilename = path
     .basename(abs)
@@ -910,6 +970,8 @@ export async function noteDownloadedArchive(
     sourceKeys: keys,
     ...(edition ? { edition } : {}),
   });
+  availableFiles.add(abs);
+  scan?.downloaded.add(abs);
 }
 
 /** Learn folders from normal library browsing; downloading never waits for Kavita. */
@@ -939,9 +1001,8 @@ export function rememberDuplicateLibraryRoots(
   invalidateDuplicateLibrary();
 }
 
-async function scanLibrary(): Promise<void> {
+async function scanLibrary(allowStale = false): Promise<void> {
   const settings = getDownloaderSettings();
-  const paths = createPathTranslator(() => settings.libraryPathMappings);
   const conn = getKavitaConnection();
   // The stored mappings only detect a settings change here; they translate nothing.
   const key = JSON.stringify([
@@ -950,14 +1011,20 @@ async function scanLibrary(): Promise<void> {
     conn.baseUrl,
     conn.apiKey,
   ]);
-  if (key === rootsKey && Date.now() - scannedAt < 5 * 60_000) return;
+  const lastScan = key === rootsKey ? scannedAt : null;
+  if (lastScan !== null && Date.now() - lastScan < 5 * 60_000) return;
+  const serveStale = allowStale && lastScan !== null;
   if (scan) {
-    await scan;
-    return scanLibrary();
+    if (serveStale) return;
+    await scan.done;
+    return scanLibrary(allowStale);
   }
-  scan = (async () => {
+  const generation = scanGeneration;
+  const downloaded = new Set<string>();
+  const done = (async () => {
+    const paths = createPathTranslator(() => settings.libraryPathMappings);
     const problems: string[] = [];
-    let missingMetadata = 0;
+    const missingMetadata = new Set<string>();
     const roots = [settings.downloadDirectory, ...paths.hostRoots()].filter(
       Boolean
     );
@@ -1039,102 +1106,120 @@ async function scanLibrary(): Promise<void> {
     const previous = new Map<string, GalleryIdentity>();
     for (const { identity } of getStoredIndex().entries.values())
       if (identity.path) previous.set(identity.path, identity);
-    const updatedIdentities: GalleryIdentity[] = [];
+    const nextUntagged = new Map(untaggedStamps);
     const seenArchiveFiles = new Set(files);
-    await mapLimit([...seenArchiveFiles], 6, async (file) => {
+    const changed = await mapLimit([...seenArchiveFiles], 48, async (file) => {
       try {
         const stat = await fs.promises.stat(file);
         // v5 also reads the censorship edition stated by ComicInfo Tags.
         const stamp = `v5:${stat.mtimeMs}:${stat.size}`;
         if (previous.get(file)?.stamp === stamp) {
-          untaggedStamps.delete(file);
-          return;
+          nextUntagged.delete(file);
+          return null;
         }
-        if (untaggedStamps.get(file) === stamp) {
-          missingMetadata++;
+        if (nextUntagged.get(file) === stamp) {
+          missingMetadata.add(file);
           files.delete(file);
-          return;
+          return null;
         }
-        const { xml: raw, imageCount: count } =
-          await readComicInfoAndImageCount(file);
-        if (!raw) {
-          untaggedStamps.set(file, stamp);
-          missingMetadata++;
-          files.delete(file);
-          return;
-        }
-        const fields = parseComicInfo(raw).fields;
-        const artists = `${fields.Artist ?? ""},${fields.Writer ?? ""}`
-          .split(/[,;]/)
-          .map((artist) => artist.trim())
-          .filter(Boolean);
-        const title = fields.Title?.trim() || fields.Series?.trim() || "";
-        const baseName = path.basename(file);
-        // Archives H-Tosho named itself end in `[<source>-<galleryId>].cbz`;
-        // the named Doujin Provider's descriptor validates the gallery ID.
-        const filenameKey = baseName.match(
-          /\[(hitomi|nhentai|ehentai)-(\d+|[1-9]\d{0,9}-[0-9a-f]{10,12})\]\.cbz$/i
-        );
-        const filenameSource = filenameKey?.[1].toLowerCase();
-        const filenameRef =
-          filenameKey && isDoujinSource(filenameSource)
-            ? parseGalleryReference(filenameKey[2], filenameSource)
-            : null;
-        const keys = [
-          ...new Set([
-            ...sourceKeys(fields.Web ?? ""),
-            ...(filenameRef ? [filenameRef.key] : []),
-          ]),
-        ];
-        if ((!title || !artists.length) && !keys.length) {
-          untaggedStamps.set(file, stamp);
-          missingMetadata++;
-          files.delete(file);
-          return;
-        }
-        untaggedStamps.delete(file);
-        const originalFilename = baseName
-          .replace(/\.cbz$/i, "")
-          .replace(
-            /\s*\[(?:(?:hitomi|nhentai)-\d+|ehentai-[1-9]\d{0,9}-[0-9a-f]{10,12})\]$/i,
-            ""
-          )
-          .trim();
-        const edition = tagEdition((fields.Tags ?? "").split(","));
-        updatedIdentities.push({
-          source: "library",
-          galleryId: file,
-          path: file,
-          title: title || originalFilename,
-          titleAlt: originalFilename,
-          artists,
-          language: fields.LanguageISO || fields.Language,
-          pageCount: count,
-          stamp,
-          sourceKeys: keys,
-          ...(edition ? { edition } : {}),
-        });
+        return { file, stamp };
       } catch {
         files.delete(file);
         problems.push(`Could not read archive metadata: ${file}`);
+        return null;
       }
     });
+    const updatedIdentities = new Map<string, GalleryIdentity>();
+    await mapLimit(
+      changed.filter((entry) => entry !== null),
+      6,
+      async ({ file, stamp }) => {
+        try {
+          const { xml: raw, imageCount: count } =
+            await readComicInfoAndImageCount(file);
+          if (!raw) {
+            nextUntagged.set(file, stamp);
+            missingMetadata.add(file);
+            files.delete(file);
+            return;
+          }
+          const fields = parseComicInfo(raw).fields;
+          const artists = `${fields.Artist ?? ""},${fields.Writer ?? ""}`
+            .split(/[,;]/)
+            .map((artist) => artist.trim())
+            .filter(Boolean);
+          const title = fields.Title?.trim() || fields.Series?.trim() || "";
+          const baseName = path.basename(file);
+          // Archives H-Tosho named itself end in `[<source>-<galleryId>].cbz`;
+          // the named Doujin Provider's descriptor validates the gallery ID.
+          const filenameKey = baseName.match(
+            /\[(hitomi|nhentai|ehentai)-(\d+|[1-9]\d{0,9}-[0-9a-f]{10,12})\]\.cbz$/i
+          );
+          const filenameSource = filenameKey?.[1].toLowerCase();
+          const filenameRef =
+            filenameKey && isDoujinSource(filenameSource)
+              ? parseGalleryReference(filenameKey[2], filenameSource)
+              : null;
+          const keys = [
+            ...new Set([
+              ...sourceKeys(fields.Web ?? ""),
+              ...(filenameRef ? [filenameRef.key] : []),
+            ]),
+          ];
+          if ((!title || !artists.length) && !keys.length) {
+            nextUntagged.set(file, stamp);
+            missingMetadata.add(file);
+            files.delete(file);
+            return;
+          }
+          nextUntagged.delete(file);
+          const originalFilename = baseName
+            .replace(/\.cbz$/i, "")
+            .replace(
+              /\s*\[(?:(?:hitomi|nhentai)-\d+|ehentai-[1-9]\d{0,9}-[0-9a-f]{10,12})\]$/i,
+              ""
+            )
+            .trim();
+          const edition = tagEdition((fields.Tags ?? "").split(","));
+          updatedIdentities.set(file, {
+            source: "library",
+            galleryId: file,
+            path: file,
+            title: title || originalFilename,
+            titleAlt: originalFilename,
+            artists,
+            language: fields.LanguageISO || fields.Language,
+            pageCount: count,
+            stamp,
+            sourceKeys: keys,
+            ...(edition ? { edition } : {}),
+          });
+        } catch {
+          files.delete(file);
+          problems.push(`Could not read archive metadata: ${file}`);
+        }
+      }
+    );
+    // An explicit invalidation during I/O requires a scan started after it.
+    if (generation !== scanGeneration) return;
     if (!unreadable.length) {
-      for (const cachedFile of untaggedStamps.keys()) {
-        if (!seenArchiveFiles.has(cachedFile))
-          untaggedStamps.delete(cachedFile);
+      for (const cachedFile of nextUntagged.keys()) {
+        if (!seenArchiveFiles.has(cachedFile)) nextUntagged.delete(cachedFile);
       }
     }
-    if (updatedIdentities.length) {
-      getDb().transaction(() => {
-        for (const identity of updatedIdentities) saveIdentity(identity);
-      });
+    // Downloads registered during the walk are newer than the scan's snapshot.
+    for (const file of downloaded) {
+      files.add(file);
+      updatedIdentities.delete(file);
+      nextUntagged.delete(file);
+      missingMetadata.delete(file);
     }
-    pruneStoredIdentities(files, unreadable);
+    saveLibraryScan(updatedIdentities.values(), files, unreadable);
     availableFiles = files;
-    if (missingMetadata)
+    untaggedStamps = nextUntagged;
+    if (missingMetadata.size)
       problems.push(
-        `${missingMetadata} archive${missingMetadata === 1 ? "" : "s"} missing title or artist metadata could not be compared.`
+        `${missingMetadata.size} archive${missingMetadata.size === 1 ? "" : "s"} missing title or artist metadata could not be compared.`
       );
     warnings =
       problems.length > 10
@@ -1145,12 +1230,18 @@ async function scanLibrary(): Promise<void> {
         : problems;
     rootsKey = key;
     scannedAt = Date.now();
-  })();
-  try {
-    await scan;
-  } finally {
+  })().finally(() => {
     scan = null;
+  });
+  scan = { done, downloaded };
+  if (serveStale) {
+    void done.catch((error) => {
+      console.warn("Could not refresh the duplicate library", error);
+    });
+    return;
   }
+  await done;
+  if (generation !== scanGeneration) return scanLibrary(allowStale);
 }
 
 /**
@@ -1159,10 +1250,11 @@ async function scanLibrary(): Promise<void> {
  * identities no download task or ownership refers to. Those are re-recorded
  * whenever the gallery is previewed or checked again.
  */
-function pruneStoredIdentities(
+function staleStoredKeys(
+  index: StoredIndex,
   comparableFiles: Set<string>,
   unreadable: string[]
-): void {
+): string[] {
   const db = getDb();
   const referenced = new Set(
     db
@@ -1187,7 +1279,7 @@ function pruneStoredIdentities(
         file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep)
     );
   const stale: string[] = [];
-  for (const [rowKey, { identity }] of getStoredIndex().entries) {
+  for (const [rowKey, { identity }] of index.entries) {
     if (identity.path) {
       if (
         rowKey === storeKey(identity) &&
@@ -1203,7 +1295,7 @@ function pruneStoredIdentities(
       stale.push(rowKey);
     }
   }
-  deleteStoredRows(stale);
+  return stale;
 }
 
 export async function prepareDuplicateCheck(
@@ -1212,10 +1304,28 @@ export async function prepareDuplicateCheck(
 ): Promise<GalleryIdentity[]> {
   if (refresh) invalidateDuplicateLibrary();
   const identities = await mapLimit(items, 3, async (item) => {
-    const gallery = await resolveDuplicateGallery(
-      item.source,
-      item.url ?? item.galleryId
-    );
+    const { source, galleryId, url } = item;
+    const provider = getDoujinProvider(source);
+    if (!provider) throw new Error(`Unknown source: ${source}`);
+    const idOrUrl = url ?? galleryId;
+    // A metadata-only lookup skips the image list the worker resolves later.
+    const gallery = provider.getGalleryMetadata
+      ? await resolvePreparedGallery(
+          preparedMetadata,
+          provider,
+          "getGalleryMetadata",
+          () =>
+            provider.getGalleryMetadata?.(idOrUrl) ??
+            provider.getGallery(idOrUrl),
+          idOrUrl
+        )
+      : await resolvePreparedGallery(
+          prepared,
+          provider,
+          "getGallery",
+          () => provider.getGallery(idOrUrl),
+          idOrUrl
+        );
     return recordGalleryIdentity(gallery);
   });
   await scanLibrary();
@@ -1290,7 +1400,7 @@ function ownedCopiesOf(matches: DuplicateMatch[]): OwnedCopyRef[] {
 
 /** Search results already contain enough metadata; never fetch provider pages for a card badge. */
 export async function lookupLibraryMatches(items: GalleryIdentity[]) {
-  await scanLibrary();
+  await scanLibrary(true);
   return findDuplicateReports(items, [], true);
 }
 

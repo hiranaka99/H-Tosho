@@ -11,7 +11,10 @@ import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import type { BetterEditionLaneProgress } from "../src/contracts/betterEditionSearchProgress.js";
 import type { DoujinSource } from "../src/contracts/doujin.js";
-import type { DoujinSearchResult } from "../src/downloader/types.js";
+import type {
+  DoujinProvider,
+  DoujinSearchResult,
+} from "../src/downloader/types.js";
 import { settledTask, until } from "./helpers/waiting.js";
 
 const dataDir = fs.mkdtempSync(
@@ -534,7 +537,7 @@ test("cancelling while an E-Hentai query waits on the request gate stops the Tas
   assert.deepEqual(found(), ["hitomi-A", "hitomi-B"]);
 });
 
-test("an ExHentai find is listed with its own link and a cover from the cover proxy, and its download resolves that link after the account switches to E-Hentai", async () => {
+test("an ExHentai find is listed with its own link and a cover from the cover proxy, and its download resolves that link after the account switches to E-Hentai", async (t) => {
   saveAccount("exhentai");
   archive("one.cbz", { title: "Work A", artist: "Artist A" });
   const link = "https://exhentai.org/g/700001/abcdef0123/";
@@ -560,6 +563,17 @@ test("an ExHentai find is listed with its own link and a cover from the cover pr
   assert.match(page.items[0].coverUrl, /^\/media\?u=/);
 
   saveAccount("e-hentai");
+  const preflight = t.mock.method(
+    doujinProviders.ehentai as Required<
+      Pick<DoujinProvider, "getGalleryMetadata">
+    >,
+    "getGalleryMetadata",
+    async () => ({
+      ...uncensoredEdition("ehentai", "Artist A"),
+      galleryId: "700001-abcdef0123",
+      pageCount: 2,
+    })
+  );
   const download = await api.request("/downloads", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -580,5 +594,9 @@ test("an ExHentai find is listed with its own link and a cover from the cover pr
   );
   // Neither the duplicate check nor the download asked for the bare gallery
   // ID, which would resolve on the site the account selects now.
+  assert.deepEqual(
+    preflight.mock.calls.map(({ arguments: args }) => args),
+    [[link]]
+  );
   assert.deepEqual(resolved, [link]);
 });

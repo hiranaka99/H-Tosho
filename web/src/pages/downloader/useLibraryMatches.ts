@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   api,
+  type DownloadedGallery,
   type DoujinSearchResult,
   type DuplicateReport,
 } from "../../lib/api";
@@ -11,13 +12,14 @@ import {
   type LibraryMatchCacheEntry,
 } from "../../lib/libraryMatchBatcher";
 import { useStableValue } from "../../lib/useStableValue";
+import { galleryKey } from "./ownership";
 
 const MAX_CACHE_ENTRIES = 1000;
 /** Replaced, never mutated, once published, so a render can read it as a snapshot. */
 let matchCache: ReadonlyMap<string, LibraryMatchCacheEntry> = new Map();
-const inflight = new Set<string>();
 const listeners = new Set<() => void>();
-let lastResetKey: string | null = null;
+const evictionListeners = new Set<(keys: ReadonlySet<string>) => void>();
+let lastCompleted: readonly DownloadedGallery[] | undefined;
 
 function publish(next: ReadonlyMap<string, LibraryMatchCacheEntry>) {
   matchCache = next;
@@ -35,26 +37,28 @@ function getMatchCache() {
   return matchCache;
 }
 
-export function clearLibraryMatchCache(): void {
-  lastResetKey = null;
-  publish(new Map());
-}
-
 /**
  * Galleries asked about within this long of each other share one request:
  * sections of a page that resolve moments apart (Home's Following finds and
  * recommendations) are checked together instead of in sequence.
  */
 export const LIBRARY_MATCH_COALESCE_MS = 50;
-const queued = new Map<string, DoujinSearchResult>();
+interface MatchCheck {
+  key: string;
+  item: DoujinSearchResult;
+}
+const queued = new Map<string, MatchCheck>();
+const inflight = new Map<string, MatchCheck>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Check these galleries with the next batch; each is in flight until its reply. */
 function queueChecks(items: readonly DoujinSearchResult[]) {
   for (const item of items) {
-    const key = `${item.source}:${item.galleryId}`;
-    inflight.add(key);
-    queued.set(key, item);
+    const key = galleryKey(item);
+    if (inflight.has(key)) continue;
+    const check = { key, item };
+    inflight.set(key, check);
+    queued.set(key, check);
   }
   if (!queued.size || flushTimer !== null) return;
   flushTimer = setTimeout(() => {
@@ -66,28 +70,61 @@ function queueChecks(items: readonly DoujinSearchResult[]) {
   }, LIBRARY_MATCH_COALESCE_MS);
 }
 
-async function checkChunk(chunk: DoujinSearchResult[]) {
-  const chunkKeys = chunk.map((item) => `${item.source}:${item.galleryId}`);
+async function checkChunk(chunk: MatchCheck[]) {
   try {
-    const response = await api.libraryMatches(chunk);
+    const response = await api.libraryMatches(chunk.map(({ item }) => item));
     const fetchedAt = Date.now();
-    const byKey = new Map<string, DuplicateReport>();
-    for (const report of response.reports) {
-      byKey.set(`${report.source}:${report.galleryId}`, report);
-    }
-    const next = new Map(matchCache);
-    for (const key of chunkKeys) {
+    const byKey = new Map(
+      response.reports.map((report) => [galleryKey(report), report])
+    );
+    let next: Map<string, LibraryMatchCacheEntry> | undefined;
+    for (const check of chunk) {
+      const { key } = check;
+      if (inflight.get(key) !== check) continue;
+      next ??= new Map(matchCache);
       // Re-insert so recently checked entries stay at the tail of Map order.
       next.delete(key);
       next.set(key, { report: byKey.get(key) ?? null, fetchedAt });
     }
-    pruneLibraryMatchCache(next, MAX_CACHE_ENTRIES);
-    publish(next);
+    if (next) {
+      pruneLibraryMatchCache(next, MAX_CACHE_ENTRIES);
+      publish(next);
+    }
   } catch {
     // Leave uncached so future renders/retries can re-check transient errors.
   } finally {
-    for (const key of chunkKeys) inflight.delete(key);
+    for (const check of chunk)
+      if (inflight.get(check.key) === check) inflight.delete(check.key);
   }
+}
+
+const completionKey = (item: DownloadedGallery) =>
+  JSON.stringify([galleryKey(item), item.finishedAt]);
+
+/** Use the full history, since a stream snapshot only includes recent completions. */
+function observeCompleted(completed: readonly DownloadedGallery[] | undefined) {
+  if (!completed || completed === lastCompleted) return;
+  const previous = lastCompleted;
+  lastCompleted = completed;
+  if (!previous) return; // Startup history is the baseline.
+
+  const known = new Set(previous.map(completionKey));
+  const evicted = new Set<string>();
+  let next: Map<string, LibraryMatchCacheEntry> | undefined;
+  for (const item of completed) {
+    if (known.has(completionKey(item))) continue;
+    const key = galleryKey(item);
+    evicted.add(key);
+    if (matchCache.has(key)) {
+      next ??= new Map(matchCache);
+      next.delete(key);
+    }
+    // Checks already sent can return the pre-completion verdict. A check still
+    // in the batching window will see the completion when it is sent.
+    if (!queued.has(key)) inflight.delete(key);
+  }
+  if (next) publish(next);
+  if (evicted.size) for (const listener of evictionListeners) listener(evicted);
 }
 
 function sameReports(
@@ -106,9 +143,9 @@ function sameReports(
  */
 export function useLibraryMatchReports(
   items: readonly DoujinSearchResult[],
-  options?: { resetKey?: string | null; ttlMs?: number }
+  options?: { completed?: readonly DownloadedGallery[]; ttlMs?: number }
 ): ReadonlyMap<string, DuplicateReport> {
-  const resetKey = options?.resetKey ?? null;
+  const completed = options?.completed;
   const ttlMs = options?.ttlMs ?? 60_000;
   const cache = React.useSyncExternalStore(subscribe, getMatchCache);
 
@@ -116,7 +153,7 @@ export function useLibraryMatchReports(
     const seen = new Set<string>();
     const keys: string[] = [];
     for (const item of items) {
-      const key = `${item.source}:${item.galleryId}`;
+      const key = galleryKey(item);
       if (seen.has(key)) continue;
       seen.add(key);
       keys.push(key);
@@ -126,35 +163,35 @@ export function useLibraryMatchReports(
 
   // Reads the latest items without refetching when only their identity changes.
   const checkUnchecked = React.useEffectEvent(() => {
-    if (resetKey !== null) {
-      if (lastResetKey !== null && lastResetKey !== resetKey)
-        publish(new Map());
-      lastResetKey = resetKey;
-    }
-
     const unchecked = selectUncheckedGalleries(
       items,
       matchCache,
       Date.now(),
       ttlMs
     );
-    const pending: DoujinSearchResult[] = [];
-    for (const chunk of unchecked) {
-      for (const item of chunk) {
-        const key = `${item.source}:${item.galleryId}`;
-        if (!inflight.has(key)) pending.push(item);
-      }
-    }
-    queueChecks(pending);
+    for (const chunk of unchecked) queueChecks(chunk);
+  });
+  const recheckEvicted = React.useEffectEvent((keys: ReadonlySet<string>) => {
+    queueChecks(items.filter((item) => keys.has(galleryKey(item))));
   });
   React.useEffect(() => {
+    const onEviction = (keys: ReadonlySet<string>) => recheckEvicted(keys);
+    evictionListeners.add(onEviction);
+    return () => {
+      evictionListeners.delete(onEviction);
+    };
+  }, []);
+  React.useEffect(() => {
+    observeCompleted(completed);
+  }, [completed]);
+  React.useEffect(() => {
     checkUnchecked();
-  }, [itemsKey, resetKey, ttlMs]);
+  }, [itemsKey, ttlMs]);
 
   const nextResult = React.useMemo(() => {
     const result = new Map<string, DuplicateReport>();
     for (const item of items) {
-      const key = `${item.source}:${item.galleryId}`;
+      const key = galleryKey(item);
       if (result.has(key)) continue;
       const report = cache.get(key)?.report;
       if (report) result.set(key, report);

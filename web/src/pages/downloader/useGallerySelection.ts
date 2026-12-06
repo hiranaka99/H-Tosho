@@ -5,6 +5,10 @@ import {
   selectedGalleryItems,
 } from "../../lib/gallerySelection";
 const keyOf = (item: DoujinSearchResult) => `${item.source}:${item.galleryId}`;
+const emptySelection: {
+  items: DoujinSearchResult[];
+  reviewable: DoujinSearchResult[];
+} = { items: [], reviewable: [] };
 
 export function resolveGallerySelection(
   chosen: ReadonlyMap<string, DoujinSearchResult>,
@@ -12,6 +16,8 @@ export function resolveGallerySelection(
   discoveries: readonly DoujinSearchResult[],
   knownDiscoveries: ReadonlySet<string>
 ) {
+  if (chosen.size === 0) return emptySelection;
+
   const keys = new Set(chosen.keys());
   const index = indexSelectableGalleries(
     [...chosen.values(), ...results],

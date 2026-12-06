@@ -526,6 +526,7 @@ export function Downloader() {
     ensureDownloadReady,
     pendingKeys,
     doStartDownload,
+    downloadEach,
   } = useGalleryDownload();
   // Failures win the Downloads tab count (red); otherwise it shows what is moving.
   const downloadSummary = useDownloadSummary();
@@ -696,14 +697,6 @@ export function Downloader() {
       ),
     [completed]
   );
-  const downloadedResetKey = React.useMemo(() => {
-    if (!completed) return null;
-    let latest = "";
-    for (const item of completed)
-      if ((item.finishedAt ?? "") > latest) latest = item.finishedAt ?? "";
-    return `${completed.length}:${latest}`;
-  }, [completed]);
-
   // Saved watches correspond to the committed search represented by the visible
   // results, never to edits that have not been submitted yet.
   const { data: watches, refetch: refetchWatches } = useQuery({
@@ -845,6 +838,11 @@ export function Downloader() {
     selectedItems = selectionView.items,
     reviewableSelectedItems = selectionView.reviewable;
   const toggleGallerySelect = selection.toggle;
+  const { remove: removeSelection } = selection;
+  const removeSelectedGallery = React.useCallback(
+    (key: string) => removeSelection(new Set([key])),
+    [removeSelection]
+  );
   const {
     recs,
     recsLoading,
@@ -954,20 +952,6 @@ export function Downloader() {
   const showSelection =
     (tab === "search" || tab === "recommend" || tab === "watched") &&
     (selectMode || selectedGalleries.size > 0);
-  // Queue each chosen gallery on its own, one at a time so duplicate reviews never stack up.
-  const downloadingEach = React.useRef(false);
-  async function downloadEach(items: DoujinSearchResult[]) {
-    if (!items.length || downloadingEach.current || !ensureDownloadReady())
-      return;
-    downloadingEach.current = true;
-    try {
-      for (const item of items) await doStartDownload(item);
-      selection.clear();
-      setSelectMode(false);
-    } finally {
-      downloadingEach.current = false;
-    }
-  }
   // All sources selects whole edition groups; a group counts once whichever variant was picked.
   const pageSelectable = React.useMemo<DoujinSearchResult[]>(
     () =>
@@ -994,9 +978,11 @@ export function Downloader() {
   );
   // Stable handlers + a memoized actions object keep the (memoized) selection
   // bars from re-rendering their shortlist on every keystroke or poll.
-  const downloadSelected = useStableHandler(
-    () => void downloadEach(selectedItems)
-  );
+  const downloadSelected = useStableHandler(() => {
+    void (async () => {
+      if (await downloadEach(selectedItems)) cancelSelection();
+    })();
+  });
   const selectAllOnPage = useStableHandler(() =>
     selection.addMany(pageSelectable)
   );
@@ -1036,7 +1022,7 @@ export function Downloader() {
       destination: selectionDestination,
       onMerge: mergeSelected,
       onMergeInto: mergeSelectedInto,
-      onRemove: toggleGallerySelect,
+      onRemove: removeSelectedGallery,
       onClear: clearSelection,
       onCancel: cancelSelection,
       // Following is a triage queue: dismissing a batch sits with the other batch actions.
@@ -1062,7 +1048,7 @@ export function Downloader() {
       selectionDestination,
       mergeSelected,
       mergeSelectedInto,
-      toggleGallerySelect,
+      removeSelectedGallery,
       clearSelection,
       cancelSelection,
       tab,
@@ -1253,7 +1239,7 @@ export function Downloader() {
   );
   // Incremental per-gallery check: cached galleries (including 0-match results) skip network calls within TTL.
   const reportsByKey = useLibraryMatchReports(matchItems, {
-    resetKey: downloadedResetKey,
+    completed,
     ttlMs: 60_000,
   });
   const libraryMatches = React.useMemo(() => {
