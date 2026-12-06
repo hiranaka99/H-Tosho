@@ -9,7 +9,6 @@ import {
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import fs from "node:fs";
-import { createHash } from "node:crypto";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
@@ -22,7 +21,9 @@ import {
 } from "../../contracts/downloads.js";
 import { getDoujinProvider } from "../../downloader/providers.js";
 import {
+  coverTag,
   getDownloadThumbnail,
+  getDownloadThumbnailEtag,
   thumbnailMayStillArrive,
 } from "../../downloader/thumbnails.js";
 import { isDoujinSource, type DoujinSource } from "../../contracts/doujin.js";
@@ -637,11 +638,16 @@ api.get("/downloads/:id/cover", async (c) => {
   const task = downloadQueue.get(id);
   if (!task || task.status !== "completed" || !task.outputPath)
     return c.json({ error: "No cover available" }, 404);
+  const validator = c.req.header("If-None-Match");
+  if (validator) {
+    const cachedTag = getDownloadThumbnailEtag(id);
+    if (cachedTag && ifNoneMatch(validator, cachedTag))
+      return coverNotModified(cachedTag);
+  }
   const thumbnail = getDownloadThumbnail(id);
   if (thumbnail) {
-    const etag = coverTag(thumbnail.data);
-    if (ifNoneMatch(c.req.header("If-None-Match"), etag))
-      return coverNotModified(etag);
+    const { etag } = thumbnail;
+    if (ifNoneMatch(validator, etag)) return coverNotModified(etag);
     return new Response(thumbnail.data, {
       headers: {
         "Content-Type": thumbnail.contentType,
@@ -665,33 +671,44 @@ api.get("/downloads/:id/cover", async (c) => {
   const archiveTag = stat.isDirectory()
     ? null
     : coverTag(JSON.stringify([outputPath, stat.mtimeMs, stat.size]));
-  if (archiveTag && ifNoneMatch(c.req.header("If-None-Match"), archiveTag))
+  if (archiveTag && ifNoneMatch(validator, archiveTag))
     return coverNotModified(archiveTag, headers);
-  let cover = archiveTag ? coverCacheGet(archiveTag) : undefined;
-  if (!cover) {
-    const img = await readCoverImage(outputPath);
-    if (!img) return c.json({ error: "No cover available" }, 404);
-    cover = {
-      data: img.data,
-      mime: img.mime,
-      etag: archiveTag ?? coverTag(img.data),
-    };
-    if (archiveTag) coverCacheSet(archiveTag, cover);
-    else if (ifNoneMatch(c.req.header("If-None-Match"), cover.etag))
-      return coverNotModified(cover.etag, headers);
-  }
+  const cover = archiveTag
+    ? await readArchiveCover(outputPath, archiveTag)
+    : await readCoverImage(outputPath);
+  if (!cover) return c.json({ error: "No cover available" }, 404);
+  const etag = archiveTag ?? coverTag(cover.data);
+  if (!archiveTag && ifNoneMatch(validator, etag))
+    return coverNotModified(etag, headers);
   return new Response(cover.data, {
-    headers: { "Content-Type": cover.mime, ...headers(cover.etag) },
+    headers: { "Content-Type": cover.mime, ...headers(etag) },
   });
 });
 
+type CoverImage = NonNullable<Awaited<ReturnType<typeof readCoverImage>>>;
+
 /** Raw first pages are large; repeat thumbnail requests are served from memory. */
 const COVER_CACHE_MAX_BYTES = 32 * 1024 * 1024;
-const coverCache = new Map<
-  string,
-  { data: Buffer; mime: string; etag: string }
->();
+const coverCache = new Map<string, CoverImage>();
 let coverCacheBytes = 0;
+const archiveCoverReads = new Map<string, Promise<CoverImage | null>>();
+
+function readArchiveCover(outputPath: string, etag: string) {
+  const cached = coverCacheGet(etag);
+  if (cached) return cached;
+  const pending = archiveCoverReads.get(etag);
+  if (pending) return pending;
+
+  const read = readCoverImage(outputPath)
+    .then((cover) => {
+      if (cover) coverCacheSet(etag, cover);
+      return cover;
+    })
+    .finally(() => archiveCoverReads.delete(etag));
+  archiveCoverReads.set(etag, read);
+  return read;
+}
+
 function coverCacheGet(key: string) {
   const hit = coverCache.get(key);
   if (hit) {
@@ -700,10 +717,7 @@ function coverCacheGet(key: string) {
   }
   return hit;
 }
-function coverCacheSet(
-  key: string,
-  value: { data: Buffer; mime: string; etag: string }
-): void {
+function coverCacheSet(key: string, value: CoverImage): void {
   if (value.data.length > COVER_CACHE_MAX_BYTES / 4) return;
   const previous = coverCache.get(key);
   if (previous) {
@@ -718,8 +732,6 @@ function coverCacheSet(
     coverCacheBytes -= entry.data.length;
   }
 }
-const coverTag = (input: string | Buffer) =>
-  `"${createHash("sha1").update(input).digest("base64url")}"`;
 const coverHeaders = (etag: string) => ({
   ETag: etag,
   "Cache-Control": "private, max-age=86400",
@@ -744,14 +756,14 @@ function ifNoneMatch(header: string | undefined, etag: string): boolean {
 // The user's actions on one download. The engine's own pause and cancel stay
 // broader: merges, pause-all and shutdown can still stop a packing download.
 for (const action of [...DOWNLOAD_ACTIONS, "prioritize"] as const) {
-  api.post(`/downloads/:id/${action}`, (c) => {
+  api.post(`/downloads/:id/${action}`, async (c) => {
     const id = intParam(c.req.param("id"));
     if (id === null) return c.json({ error: "Invalid download id" }, 400);
     const task = downloadQueue.get(id);
     if (!task) return c.json({ error: "Download not found" }, 404);
     if (action !== "prioritize" && !downloadActions(task.state.type)[action])
       return c.json({ error: `This download cannot ${action} right now` }, 409);
-    const ok = downloadQueue[action](id);
+    const ok = await downloadQueue[action](id);
     if (!ok) return c.json({ error: `Could not ${action} download` }, 400);
     return c.json({ ok: true });
   });
@@ -785,8 +797,8 @@ api.post("/downloads/resume-all", (c) => {
   return c.json({ ok: true, count });
 });
 
-api.post("/downloads/retry-failed", (c) => {
-  const count = downloadQueue.retryFailed();
+api.post("/downloads/retry-failed", async (c) => {
+  const count = await downloadQueue.retryFailed();
   return c.json({ ok: true, count });
 });
 

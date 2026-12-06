@@ -43,16 +43,9 @@ const DB_FILENAME = "htosho.db";
  */
 const LEGACY_DB_FILENAMES = ["kavisync.db", "h-tosho.db"];
 
-const TMP_DIR = path.join(DATA_DIR, "tmp");
-
-let tmpDirReady = false;
-/** The scratch directory, created on first use rather than on every call. */
+/** The scratch path. Writers create their own subdirectories as needed. */
 export function getTmpDir(): string {
-  if (!tmpDirReady) {
-    fs.mkdirSync(TMP_DIR, { recursive: true });
-    tmpDirReady = true;
-  }
-  return TMP_DIR;
+  return path.join(DATA_DIR, "tmp");
 }
 
 export type Db = BetterSQLite3Database<typeof schema>;

@@ -48,31 +48,31 @@ test("a long Korean merge folder name fits 255 bytes", () => {
 // stores as U+FFFD. The current rule drops the whole emoji instead.
 const splitTitle = `${"a".repeat(219)}😀`;
 
-test("a merged series keeps using the folder the old rule created", () => {
+test("a merged series keeps using the folder the old rule created", async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-merge-folder-"));
   assert.equal(
-    mergeFolderPath(base, splitTitle),
+    await mergeFolderPath(base, splitTitle),
     path.join(base, "a".repeat(219))
   );
   const legacy = path.join(base, `${"a".repeat(219)}�`);
   fs.mkdirSync(legacy);
-  assert.equal(mergeFolderPath(base, splitTitle), legacy);
+  assert.equal(await mergeFolderPath(base, splitTitle), legacy);
   // Once a folder by the current name exists, it wins.
   fs.mkdirSync(path.join(base, "a".repeat(219)));
   assert.equal(
-    mergeFolderPath(base, splitTitle),
+    await mergeFolderPath(base, splitTitle),
     path.join(base, "a".repeat(219))
   );
 });
 
-test("a re-downloaded chapter replaces the archive the old rule wrote", () => {
+test("a re-downloaded chapter replaces the archive the old rule wrote", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-archive-name-"));
   const title = `${"a".repeat(208)}😀`;
   assert.equal(
-    galleryArchivePath(dir, title, "hitomi", "1", 3),
+    await galleryArchivePath(dir, title, "hitomi", "1", 3),
     path.join(dir, `ch03 ${"a".repeat(208)} [hitomi-1].cbz`)
   );
   const legacy = path.join(dir, `ch03 ${"a".repeat(208)}� [hitomi-1].cbz`);
   fs.writeFileSync(legacy, "zip");
-  assert.equal(galleryArchivePath(dir, title, "hitomi", "1", 3), legacy);
+  assert.equal(await galleryArchivePath(dir, title, "hitomi", "1", 3), legacy);
 });

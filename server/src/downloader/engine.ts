@@ -1,5 +1,5 @@
 import { pathContains } from "../lib/paths.js";
-import { archiveMutations, archiveResource } from "../lib/mutations.js";
+import { archiveMutations, archiveResourceAsync } from "../lib/mutations.js";
 import { downloadPages } from "./transfer.js";
 import {
   DownloadPausedError,
@@ -848,7 +848,7 @@ export class DownloadQueue {
   }
 
   /** Resume a paused task (re-queues it for the next available slot), or retry a settled failed task. */
-  resume(id: number): boolean {
+  async resume(id: number): Promise<boolean> {
     const task = this.get(id);
     if (!task) return false;
     if (task.status === "paused") {
@@ -946,12 +946,14 @@ export class DownloadQueue {
   }
 
   /** Retry all permanently failed (non-cancelled, non-retry-wait) downloads and pump once. */
-  retryFailed(): number {
+  async retryFailed(): Promise<number> {
     const db = getDb();
-    const rows = db
+    const failures = db
       .select({
         id: schema.downloadQueue.id,
         outputPath: schema.downloadQueue.outputPath,
+        mergeJobId: schema.downloadQueue.mergeJobId,
+        revision: schema.downloadQueue.revision,
       })
       .from(schema.downloadQueue)
       .where(
@@ -963,18 +965,30 @@ export class DownloadQueue {
             ne(schema.downloadQueue.errorCode, "cancelled")
           )
         )
-      )
-      .all();
-    const eligible = rows.filter(
-      (row) =>
-        !this.activeRuns.has(row.id) &&
-        !(
-          row.outputPath &&
-          archiveMutations.isBusy(archiveResource(row.outputPath))
-        )
+      );
+    const rows = failures.all().filter((row) => !this.activeRuns.has(row.id));
+    if (!rows.length) return 0;
+    const resources = await mapLimit(rows, 16, async ({ outputPath }) =>
+      outputPath ? archiveResourceAsync(outputPath) : null
     );
-    if (!eligible.length) return 0;
-    const ids = eligible.map((row) => row.id);
+    // Validate the entire batch after path resolution, so a lock acquired or
+    // a task changed while another path was resolving is visible here.
+    const current = new Map(failures.all().map((row) => [row.id, row]));
+    const ids = rows
+      .filter((row, index) => {
+        const fresh = current.get(row.id);
+        const resource = resources[index];
+        return (
+          fresh &&
+          fresh.revision === row.revision &&
+          fresh.outputPath === row.outputPath &&
+          fresh.mergeJobId === row.mergeJobId &&
+          !this.activeRuns.has(row.id) &&
+          !(resource && archiveMutations.isBusy(resource))
+        );
+      })
+      .map((row) => row.id);
+    if (!ids.length) return 0;
     for (const id of ids) {
       const pending = this.retryTimers.get(id);
       if (pending) {
@@ -1005,7 +1019,7 @@ export class DownloadQueue {
     );
     for (const row of requeued) this.broadcast(rowToTask(row));
     void this.pump();
-    return ids.length;
+    return requeued.length;
   }
 
   /** Move a queued task ahead of every other queued download. */
@@ -1202,18 +1216,29 @@ export class DownloadQueue {
   }
 
   /** Re-queue a settled failed/completed task, resuming from partial page files. */
-  retry(id: number): boolean {
-    const task = this.get(id);
+  async retry(id: number, signal?: AbortSignal): Promise<boolean> {
+    const task = this.readRow(id);
     if (!task) return false;
     if (task.status !== "failed" && task.status !== "completed") return false;
     // A cancelled run can remain in-flight until its current request unwinds.
     // Starting another writer against the same scratch directory would race it.
-    if (
-      this.activeRuns.has(id) ||
-      (task.outputPath &&
-        archiveMutations.isBusy(archiveResource(task.outputPath)))
-    )
-      return false;
+    if (this.activeRuns.has(id) || signal?.aborted) return false;
+    if (task.outputPath) {
+      const resource = await archiveResourceAsync(task.outputPath);
+      // Another action, a retry timer, or a merge can change this row during I/O.
+      const current = this.readRow(id);
+      if (
+        !current ||
+        current.status !== task.status ||
+        current.revision !== task.revision ||
+        current.outputPath !== task.outputPath ||
+        current.mergeJobId !== task.mergeJobId ||
+        this.activeRuns.has(id) ||
+        signal?.aborted ||
+        archiveMutations.isBusy(resource)
+      )
+        return false;
+    }
     const pending = this.retryTimers.get(id);
     if (pending) {
       clearTimeout(pending);
@@ -1526,7 +1551,7 @@ export class DownloadQueue {
       if (ctx.paused) throw new DownloadPausedError();
       if (ctx.shuttingDown) throw new DownloadShutdownError();
     };
-    const perform = async () => {
+    const perform = async (previous: string | null) => {
       try {
         checkRunStop();
         const settings = this.settingsProvider();
@@ -1586,7 +1611,8 @@ export class DownloadQueue {
           { persist: true }
         );
 
-        const destination = this.outputDestination(row, gallery, settings);
+        const base = path.resolve(settings.downloadDirectory);
+        const destination = await this.outputDestination(row, gallery, base);
         const publish = async () => {
           checkRunStop();
           // Download all pages with bounded concurrency + rate limiting (streamed for live progress).
@@ -1610,7 +1636,8 @@ export class DownloadQueue {
             row,
             gallery,
             images,
-            settings,
+            base,
+            destination,
             ctx
           );
 
@@ -1655,15 +1682,20 @@ export class DownloadQueue {
           if (completedRow)
             void saveDownloadThumbnail(row.id, gallery.coverUrl);
         };
-        const old = row.outputPath ? archiveResource(row.outputPath) : null;
-        const next = archiveResource(destination);
-        // Existing folder reservations already conflict with overlapping folder operations.
-        if (
-          row.mergeFolder ||
-          (old && (pathContains(old, next) || pathContains(next, old)))
-        )
+        // Legacy merges take the library and archive locks in the publication guard.
+        if (row.mergeFolder || (previous && row.outputPath === destination)) {
           await publish();
-        else await archiveMutations.run([next], publish, ctx.controller.signal);
+        } else {
+          const next = await archiveResourceAsync(destination);
+          // An overlapping reservation already covers this destination.
+          if (
+            previous &&
+            (pathContains(previous, next) || pathContains(next, previous))
+          )
+            await publish();
+          else
+            await archiveMutations.run([next], publish, ctx.controller.signal);
+        }
       } catch (e) {
         ctx.stopped = true;
         wakePaused(ctx);
@@ -1746,18 +1778,40 @@ export class DownloadQueue {
         if (final) this.broadcast(final);
       }
     };
-    const previous = row.outputPath ? archiveResource(row.outputPath) : null;
     try {
-      if (previous && !row.mergeFolder)
-        await archiveMutations.run([previous], perform, ctx.controller.signal);
-      else await perform();
+      while (row.outputPath && !row.mergeFolder) {
+        const previous = await archiveResourceAsync(row.outputPath);
+        const ran = await archiveMutations.run(
+          [previous],
+          async () => {
+            // A Protected Merge may move the previous output while we wait
+            // for its identity or reservation. Reacquire for the moved path.
+            const current = this.readRow(row.id);
+            const outputPath = current?.outputPath ?? null;
+            if (outputPath !== row.outputPath) {
+              row.outputPath = outputPath;
+              row.mergeJobId = current?.mergeJobId ?? null;
+              return false;
+            }
+            await perform(previous);
+            return true;
+          },
+          ctx.controller.signal
+        );
+        if (ran) return;
+      }
+      await perform(null);
     } catch (error) {
       // Cancellation/pause/shutdown can reject a reservation before perform() enters its cleanup block.
       this.forgetTask(row.id);
       wakePaused(ctx);
       this.activeRuns.delete(row.id);
-      const final = this.readRow(row.id);
-      if (final) this.broadcast(final);
+      if (ctx.shuttingDown) {
+        this.setStatus(row.id, "queued", undefined, { startedAt: null });
+      } else {
+        const final = this.readRow(row.id);
+        if (final) this.broadcast(final);
+      }
       if (!ctx.cancelled && !ctx.paused && !ctx.shuttingDown) throw error;
     }
   }
@@ -1770,17 +1824,21 @@ export class DownloadQueue {
    *   <downloadLocation>/<Merged Series>/ch01 <Chapter>.cbz  (merged cbz)
    *   <downloadLocation>/<Doujin Name>/001.jpg, …           (folder)
    */
-  private outputDestination(
+  private async outputDestination(
     row: DownloadRow,
     gallery: DoujinGallery,
-    settings: DownloaderSettings
-  ): string {
+    base: string
+  ): Promise<string> {
     if (row.mergeFolder && row.outputFormat === "folder")
       throw new Error("Merged downloads require CBZ output");
-    const base = path.resolve(settings.downloadDirectory);
     const dir = row.mergeFolder
-      ? mergeFolderPath(base, row.mergeFolder)
-      : galleryFolderPath(base, gallery.title, row.source, gallery.galleryId);
+      ? await mergeFolderPath(base, row.mergeFolder)
+      : await galleryFolderPath(
+          base,
+          gallery.title,
+          row.source,
+          gallery.galleryId
+        );
     if (row.outputFormat === "folder") return dir;
     return galleryArchivePath(
       dir,
@@ -1795,14 +1853,10 @@ export class DownloadQueue {
     row: DownloadRow,
     gallery: DoujinGallery,
     images: { name: string; path: string }[],
-    settings: DownloaderSettings,
+    base: string,
+    destination: string,
     ctx: RunContext
   ): Promise<string> {
-    if (row.mergeFolder && row.outputFormat === "folder") {
-      throw new Error("Merged downloads require CBZ output");
-    }
-    const base = path.resolve(settings.downloadDirectory);
-    const destination = this.outputDestination(row, gallery, settings);
     const dir =
       row.outputFormat === "folder" ? destination : path.dirname(destination);
     if (ctx.cancelled) throw new Error("Cancelled by user");

@@ -115,7 +115,7 @@ const productionDownloads: MergeDownloadPort = {
       plan.mergeJobId,
       plan.url
     ),
-  retry: (id) => downloadQueue.retry(id),
+  retry: (id, signal) => downloadQueue.retry(id, signal),
   cancel: (id) => downloadQueue.cancel(id),
   cancelByMergeJob: (mergeJobId) => {
     for (const task of getDb()
