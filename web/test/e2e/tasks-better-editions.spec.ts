@@ -234,3 +234,114 @@ test("a running Better Edition Search shows its progress per Doujin Provider on 
     )
   ).toBeVisible();
 });
+
+/** Follow a Primary navigation link, through the drawer at phone width, without reloading the app. */
+async function navigateTo(page: Page, name: string) {
+  const toggle = page.getByRole("button", {
+    name: "Open navigation",
+    exact: true,
+  });
+  const link = page
+    .getByRole("navigation", { name: "Primary navigation" })
+    .getByRole("link", { name, exact: true });
+  await expect(toggle.or(link).filter({ visible: true }).first()).toBeVisible();
+  const mobile = await toggle.isVisible();
+  if (mobile) await toggle.click();
+  await link.click();
+  if (mobile) await expect(toggle).toBeVisible();
+}
+
+test("a Better Edition Search started from Libraries is listed on Tasks at once, and Home's count of waiting finds is read again only when it settles", async ({
+  page,
+}) => {
+  const started = {
+    ...search,
+    id: 413,
+    status: "running",
+    result: null,
+    finishedAt: null,
+    createdAt: "2026-12-03T08:00:00Z",
+    startedAt: "2026-12-03T08:00:00Z",
+    context: { series: [{ id: 42, name: "Summer anthology" }] },
+  };
+  let jobs: Record<string, unknown>[] = [search];
+  await page.route("**/api/jobs", (route) => route.fulfill({ json: jobs }));
+  await page.route("**/api/jobs/*", (route) =>
+    route.fulfill({ json: { job: jobs[0], logs: [] } })
+  );
+  let waiting = 0;
+  const countReads: number[] = [];
+  await page.route("**/api/doujin/better-editions/count", (route) => {
+    countReads.push(Date.now());
+    return route.fulfill({ json: { count: waiting } });
+  });
+  await page.route("**/api/doujin/better-editions/search", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    jobs = [started, search];
+    return route.fulfill({ status: 202, json: { id: 413 } });
+  });
+  // The Libraries shelf comes from Kavita, which the browser tests do not run.
+  await page.route("**/api/kavita/status", (route) =>
+    route.fulfill({ json: { configured: true, version: "0.9.0" } })
+  );
+  await page.route("**/api/kavita/libraries", (route) =>
+    route.fulfill({
+      json: [{ id: 7, name: "E2E Doujinshi", seriesCount: 1 }],
+    })
+  );
+  await page.route("**/api/kavita/libraries/7/series", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 42,
+          name: "Summer anthology",
+          libraryId: 7,
+          status: "unmatched",
+          artists: ["Stand-in Artist"],
+          tags: [],
+        },
+      ],
+    })
+  );
+  await page.route("**/api/libraries/7/override", (route) =>
+    route.fulfill({ json: { libraryId: 7, priority: [], autoMatch: false } })
+  );
+
+  // Home reads its count of waiting finds.
+  await page.goto("/");
+  await expect.poll(() => countReads.length).toBe(1);
+  await navigateTo(page, "Libraries");
+  await page
+    .getByRole("button", { name: "Actions for Summer anthology" })
+    .click();
+  await page.getByRole("menuitem", { name: "Find better editions" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Better Edition Search queued" })
+  ).toBeVisible();
+
+  // The Tasks list already has the search, without waiting for its next poll.
+  await navigateTo(page, "Tasks");
+  await expect(row(page, 413).getByText("Find better editions")).toBeVisible({
+    timeout: 2_000,
+  });
+
+  // Nothing is stored yet: Home shows the count it read, without asking again.
+  await navigateTo(page, "Home");
+  await expect(
+    page.getByRole("heading", { name: "Home", exact: true })
+  ).toBeVisible();
+  expect(countReads).toHaveLength(1);
+
+  // The search settles with a find: Home reads its count again.
+  waiting = 1;
+  jobs = [
+    {
+      ...started,
+      status: "completed",
+      finishedAt: "2026-12-03T08:05:00Z",
+      result: { ...search.result, newFinds: 1 },
+    },
+    search,
+  ];
+  await expect.poll(() => countReads.length, { timeout: 10_000 }).toBe(2);
+});
