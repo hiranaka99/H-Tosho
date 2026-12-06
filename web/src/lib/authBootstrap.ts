@@ -66,7 +66,11 @@ const LIBRARIES_PREFETCH: readonly RoutePrefetchEntry[] = [
     load: api.kavitaStatus,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   },
-  { queryKey: queryKeys.libraries(), load: api.libraries },
+  {
+    queryKey: queryKeys.libraries(),
+    load: api.libraries,
+    staleTime: QUERY_STALE_TIME.CONFIG,
+  },
   {
     queryKey: queryKeys.lowConfidence(),
     load: api.lowConfidenceCount,

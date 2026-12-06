@@ -324,10 +324,13 @@ export function Pager({
   page,
   count,
   onPageChange,
+  onNextIntent,
 }: {
   page: number;
   count: number;
   onPageChange: (p: number) => void;
+  /** The pointer or focus reached Next: a chance to warm the next page. */
+  onNextIntent?: () => void;
 }) {
   if (count <= 1) return null;
   return (
@@ -376,6 +379,8 @@ export function Pager({
         className="max-lg:min-h-11 pointer-coarse:min-h-11"
         disabled={page >= count}
         onClick={() => onPageChange(page + 1)}
+        onPointerEnter={onNextIntent}
+        onFocus={onNextIntent}
       >
         Next <ChevronRight className="h-3.5 w-3.5" />
       </Button>
@@ -593,6 +598,7 @@ export function SegmentedControl<T extends string | number>({
   label,
   className,
   itemClassName,
+  onItemIntent,
 }: {
   items: readonly {
     id: T;
@@ -606,6 +612,8 @@ export function SegmentedControl<T extends string | number>({
   label: string;
   className?: string;
   itemClassName?: string;
+  /** The pointer or focus reached a choice: a chance to prefetch what it shows. */
+  onItemIntent?: (id: T) => void;
 }) {
   const selectedIndex = items.findIndex((item) => item.id === value);
   const { ref, indicatorRef, indicatorStyle } = useSelectionIndicator(
@@ -636,6 +644,8 @@ export function SegmentedControl<T extends string | number>({
           aria-checked={item.id === value}
           tabIndex={index === Math.max(0, selectedIndex) ? 0 : -1}
           onClick={() => onChange(item.id)}
+          onPointerEnter={onItemIntent && (() => onItemIntent(item.id))}
+          onFocus={onItemIntent && (() => onItemIntent(item.id))}
           onKeyDown={(event) => {
             if (
               ![
