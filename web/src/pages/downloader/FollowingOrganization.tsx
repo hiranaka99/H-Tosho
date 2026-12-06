@@ -28,6 +28,14 @@ import { cn } from "../../lib/utils";
 import { isOneOf } from "../../../../server/src/contracts/guards";
 import { queryKeys } from "../../lib/queryKeys";
 import { useStableCallback } from "../../lib/useStableCallback";
+import {
+  editCachedFolders,
+  refreshFolderFeeds,
+  reorderFolders,
+  showFolderRemoved,
+  showNewFolder,
+  writeCachedFolder,
+} from "./watchCache";
 
 export const WATCH_DRAG_TYPE = "application/x-h-tosho-watch";
 
@@ -622,7 +630,14 @@ export function FollowingFolders({
   const [editing, setEditing] = React.useState<number | null>(null);
   const [editName, setEditName] = React.useState("");
   const [removeTarget, setRemoveTarget] = React.useState<number | null>(null);
-  const [pending, setPending] = React.useState(false);
+  // Folders with a change in flight. Each folder saves on its own; the ref
+  // answers "is this one busy?" synchronously for back-to-back clicks.
+  const [pendingFolders, setPendingFolders] = React.useState<
+    ReadonlySet<number>
+  >(() => new Set());
+  const pendingRef = React.useRef(new Set<number>());
+  // A folder shown before the server has saved it has a placeholder id below zero.
+  const nextDraftId = React.useRef(-1);
   const [error, setError] = React.useState("");
   const [conflicted, setConflicted] = React.useState<{
     id: number;
@@ -661,23 +676,34 @@ export function FollowingFolders({
       (next.get(watch.folderId) ?? unfiled).push(watch);
     return next;
   }, [folders, watches]);
-  async function mutate(
-    action: () => Promise<unknown>,
+  function markPending(ids: readonly number[], busy: boolean) {
+    for (const folderId of ids)
+      if (busy) pendingRef.current.add(folderId);
+      else pendingRef.current.delete(folderId);
+    setPendingFolders(new Set(pendingRef.current));
+  }
+  /**
+   * Shows a folder change at once, then saves it. `show` applies the change
+   * to the cache and returns its undo; `save` sends it and writes the reply.
+   * Only the folders in `ids` wait for it; the rest stay usable.
+   */
+  async function change(
+    ids: readonly number[],
+    show: () => () => void,
+    save: () => Promise<void>,
     folder?: WatchedSearchFolder
   ): Promise<boolean> {
-    if (pending || stale) return false;
-    setPending(true);
+    if (stale || ids.some((folderId) => pendingRef.current.has(folderId)))
+      return false;
+    markPending(ids, true);
     setError("");
+    const undo = show();
     try {
-      await action();
-      await Promise.all([
-        onRefresh(),
-        qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() }),
-        qc.invalidateQueries({ queryKey: queryKeys.watchedGalleryFeed() }),
-      ]);
+      await save();
       setConflicted(null);
       return true;
     } catch (failure) {
+      undo();
       if (failure instanceof ApiError && failure.status === 409) {
         if (folder) setConflicted({ id: folder.id, revision: folder.revision });
         setError(
@@ -691,19 +717,61 @@ export function FollowingFolders({
       }
       return false;
     } finally {
-      setPending(false);
+      markPending(ids, false);
     }
+  }
+  function create(folderName: string) {
+    const draftId = nextDraftId.current--;
+    closeCreate();
+    void change(
+      [draftId],
+      () => showNewFolder(qc, draftId, folderName),
+      async () =>
+        writeCachedFolder(
+          qc,
+          await api.addWatchedSearchFolder(folderName),
+          draftId
+        )
+    ).then((saved) => {
+      // A failed create reopens the form with its name.
+      if (!saved) {
+        setCreating(true);
+        setName(folderName);
+      }
+      return undefined;
+    });
   }
   async function move(folder: WatchedSearchFolder, direction: -1 | 1) {
     const index = folders.findIndex((item) => item.id === folder.id);
     const neighbor = folders[index + direction];
-    if (!neighbor) return;
-    await mutate(
+    // A folder still being created has no place on the server yet.
+    if (!neighbor || neighbor.id < 0) return;
+    await change(
+      [folder.id, neighbor.id],
       () =>
-        api.updateWatchedSearchFolder(folder.id, {
-          expectedRevision: folder.revision,
-          position: index + direction,
-        }),
+        editCachedFolders(qc, (current) =>
+          reorderFolders(current, folder.id, index + direction)
+        ),
+      async () =>
+        writeCachedFolder(
+          qc,
+          await api.updateWatchedSearchFolder(folder.id, {
+            expectedRevision: folder.revision,
+            position: index + direction,
+          })
+        ),
+      folder
+    );
+  }
+  function remove(folder: WatchedSearchFolder) {
+    setRemoveTarget(null);
+    void change(
+      [folder.id],
+      () => showFolderRemoved(qc, folder.id, watches),
+      async () => {
+        await api.removeWatchedSearchFolder(folder.id, folder.revision);
+        void refreshFolderFeeds(qc);
+      },
       folder
     );
   }
@@ -716,16 +784,32 @@ export function FollowingFolders({
     setEditName(folder.name);
   });
   const submitRename = useStableCallback((folder: WatchedSearchFolder) => {
-    if (!editName.trim()) return;
-    void mutate(
+    const draft = editName.trim();
+    if (!draft || pendingRef.current.has(folder.id)) return;
+    setEditing(null);
+    void change(
+      [folder.id],
       () =>
-        api.updateWatchedSearchFolder(folder.id, {
-          expectedRevision: folder.revision,
-          name: editName.trim(),
-        }),
+        editCachedFolders(qc, (current) =>
+          current.map((item) =>
+            item.id === folder.id ? { ...item, name: draft } : item
+          )
+        ),
+      async () =>
+        writeCachedFolder(
+          qc,
+          await api.updateWatchedSearchFolder(folder.id, {
+            expectedRevision: folder.revision,
+            name: draft,
+          })
+        ),
       folder
     ).then((saved) => {
-      if (saved) setEditing(null);
+      // A failed rename reopens the form with its draft.
+      if (!saved) {
+        setEditing(folder.id);
+        setEditName(draft);
+      }
       return undefined;
     });
   });
@@ -757,20 +841,13 @@ export function FollowingFolders({
           <form
             id={`${id}-create`}
             aria-label="Add a watch folder"
-            aria-busy={pending}
             data-owns-escape=""
             onSubmit={(event) => {
               event.preventDefault();
-              if (name.trim())
-                void mutate(() => api.addWatchedSearchFolder(name.trim())).then(
-                  (saved) => {
-                    if (saved) closeCreate();
-                    return undefined;
-                  }
-                );
+              if (name.trim() && !stale) create(name.trim());
             }}
             onKeyDown={(event) => {
-              if (event.key === "Escape" && !pending) {
+              if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();
                 closeCreate();
@@ -789,21 +866,14 @@ export function FollowingFolders({
               maxLength={120}
               value={name}
               onChange={(event) => setName(event.target.value)}
-              disabled={pending}
               aria-describedby={error ? `${id}-error` : undefined}
             />
             <Button
               className="min-h-11 shrink-0"
               size="sm"
               type="submit"
-              disabled={pending || stale || !name.trim()}
+              disabled={stale || !name.trim()}
             >
-              {pending && (
-                <Loader2
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 animate-spin"
-                />
-              )}
               Create
             </Button>
             <Button
@@ -811,7 +881,6 @@ export function FollowingFolders({
               size="icon"
               variant="ghost"
               type="button"
-              disabled={pending}
               aria-label="Cancel new folder"
               title="Cancel"
               onClick={closeCreate}
@@ -826,7 +895,7 @@ export function FollowingFolders({
             size="sm"
             variant="ghost"
             type="button"
-            disabled={pending || stale}
+            disabled={stale}
             aria-expanded={creating}
             aria-controls={`${id}-create`}
             onClick={() => {
@@ -870,12 +939,15 @@ export function FollowingFolders({
             renderWatch={renderWatch}
             draggedWatch={draggedWatch}
             dropDisabled={
-              pending || stale || movePending || editing === folder.id
+              pendingFolders.has(folder.id) ||
+              stale ||
+              movePending ||
+              editing === folder.id
             }
             onMoveWatch={onMoveWatch}
             editing={editing === folder.id}
             editName={editing === folder.id ? editName : ""}
-            pending={pending}
+            pending={pendingFolders.has(folder.id)}
             stale={stale}
             actions={folderActions}
           />
@@ -888,11 +960,11 @@ export function FollowingFolders({
           watchesReady={watchesReady}
           renderWatch={renderWatch}
           draggedWatch={draggedWatch}
-          dropDisabled={pending || stale || movePending}
+          dropDisabled={stale || movePending}
           onMoveWatch={onMoveWatch}
           editing={false}
           editName=""
-          pending={pending}
+          pending={false}
           stale={stale}
           actions={folderActions}
         />
@@ -913,20 +985,13 @@ export function FollowingFolders({
           ) : undefined
         }
         confirmLabel={stale ? "Reload folders" : "Delete folder"}
-        pending={pending}
+        pending={false}
         onOpenChange={(open) => {
-          if (!open && !pending) setRemoveTarget(null);
+          if (!open) setRemoveTarget(null);
         }}
         onConfirm={() => {
           if (stale) void onRefresh();
-          else if (target && !pending)
-            void mutate(
-              () => api.removeWatchedSearchFolder(target.id, target.revision),
-              target
-            ).then((saved) => {
-              if (saved) setRemoveTarget(null);
-              return undefined;
-            });
+          else if (target && !pendingRef.current.has(target.id)) remove(target);
           else if (!target) setRemoveTarget(null);
         }}
       />

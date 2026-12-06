@@ -107,6 +107,8 @@ export const queryKeys = {
   /** Watches with their latest finds, for Manage watches. */
   watchedSearchesWithResults: () =>
     ["watched-searches", "with-results"] as const,
+  /** Watch folders in their saved order. */
+  watchedSearchFolders: () => ["watched-search-folders"] as const,
   /** Galleries found by watched searches, in one of its views. */
   watchedGalleryFeed: (...scope: unknown[]) =>
     ["watched-gallery-feed", ...scope] as const,
