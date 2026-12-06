@@ -61,6 +61,12 @@ import {
 } from "../lib/utils";
 import { toast } from "../lib/toast";
 import { useTaskFresh } from "../lib/SettleTrackerContext";
+import {
+  patchShelfSeries,
+  refreshSeriesShelves,
+  showSyncing,
+  unmatchedRow,
+} from "../lib/shelfCache";
 import { useStableCallback } from "../lib/useStableCallback";
 import {
   DEFAULT_REVIEW_THRESHOLD,
@@ -84,6 +90,17 @@ import {
 const SERIES_PAGE_SIZE = 40;
 const EMPTY_SERIES: SeriesRow[] = [];
 const EMPTY_JOBS: Job[] = [];
+const NO_SERIES_IDS: readonly number[] = [];
+
+/** Series with an unsettled Task that syncs them, in the Task list's order. */
+const selectSyncingSeries = (all: Job[]): number[] =>
+  all.flatMap((job) =>
+    (job.status === "queued" || job.status === "running") &&
+    (job.type === "apply-series" || job.type === "sync-series") &&
+    typeof job.payload.seriesId === "number"
+      ? [job.payload.seriesId]
+      : []
+  );
 const BULK_UNMATCH_CONCURRENCY = 4;
 
 // Dialogs open on demand, so they stay out of the shelf's first paint and are
@@ -1223,7 +1240,17 @@ export function Libraries({ review = false }: { review?: boolean }) {
     searchParams,
   ]);
 
-  const rows = series.data ?? EMPTY_SERIES;
+  // Structurally shared: Task progress ticks keep the same list, and the shelf
+  // is only re-derived when a sync starts or settles.
+  const { data: syncingSeries = NO_SERIES_IDS } = useQuery({
+    queryKey: queryKeys.jobs(),
+    queryFn: api.jobs,
+    select: selectSyncingSeries,
+  });
+  const rows = React.useMemo(
+    () => showSyncing(series.data ?? EMPTY_SERIES, syncingSeries),
+    [series.data, syncingSeries]
+  );
   const threshold = reviewCount.data?.threshold ?? DEFAULT_REVIEW_THRESHOLD;
   const thresholdPercent = Math.round(threshold * 100);
   const shelfIndex = React.useMemo(
@@ -1458,24 +1485,38 @@ export function Libraries({ review = false }: { review?: boolean }) {
       libraryId: number;
       autoMatch: boolean;
     }) => api.saveLibraryOverride(targetLibraryId, { autoMatch }),
-    onSuccess: (_result, variables) =>
-      qc.invalidateQueries({
-        queryKey: queryKeys.libraryOverride(variables.libraryId),
-      }),
-    onError: (error) =>
+    // One save at a time, so a quick second toggle cannot be overtaken by the first.
+    scope: { id: "library-auto-match" },
+    // The switch flips in the cache at once; a refused save puts it back.
+    onMutate: async ({ libraryId: targetLibraryId, autoMatch }) => {
+      const key = queryKeys.libraryOverride(targetLibraryId);
+      await qc.cancelQueries({ queryKey: key });
+      const previous =
+        qc.getQueryData<Awaited<ReturnType<typeof api.libraryOverride>>>(key);
+      if (previous) qc.setQueryData(key, { ...previous, autoMatch });
+      return { previous };
+    },
+    onError: (error, variables, context) => {
+      if (context?.previous)
+        qc.setQueryData(
+          queryKeys.libraryOverride(variables.libraryId),
+          context.previous
+        );
       toast({
         tone: "danger",
         title: "Could not update auto-match",
         description: error instanceof Error ? error.message : String(error),
-      }),
+      });
+    },
   });
 
   const unmatch = useMutation({
     mutationFn: (row: SeriesRow) => api.unmatch(row.id),
     onSuccess: (res, row) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
-      void qc.invalidateQueries({ queryKey: queryKeys.libraries() });
-      void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
+      void refreshSeriesShelves(
+        qc,
+        patchShelfSeries(qc, [row.id], unmatchedRow)
+      );
       setUnmatchTarget(null);
       toast(
         res.coverRepair?.status === "failed"
@@ -1497,7 +1538,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
 
   const bulkUnmatch = useMutation({
     mutationFn: async (targets: SeriesRow[]) => {
-      let ok = 0;
+      const unmatched: number[] = [];
       let failed = 0;
       let coverFailed = 0;
       let next = 0;
@@ -1507,7 +1548,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           const target = targets[next++];
           try {
             const res = await api.unmatch(target.id);
-            ok++;
+            unmatched.push(target.id);
             if (res.coverRepair?.status === "failed") coverFailed++;
           } catch {
             failed++;
@@ -1520,12 +1561,14 @@ export function Libraries({ review = false }: { review?: boolean }) {
           worker
         )
       );
-      return { ok, failed, coverFailed };
+      return { unmatched, failed, coverFailed };
     },
-    onSuccess: ({ ok, failed, coverFailed }) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
-      void qc.invalidateQueries({ queryKey: queryKeys.libraries() });
-      void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
+    onSuccess: ({ unmatched, failed, coverFailed }) => {
+      const ok = unmatched.length;
+      void refreshSeriesShelves(
+        qc,
+        patchShelfSeries(qc, unmatched, unmatchedRow)
+      );
       setBulkUnmatchOpen(false);
       setChecked(new Set());
       toast(
@@ -1579,6 +1622,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
     mutationFn: (target: { id: number; name: string }) =>
       api.enqueue("delete-series", { seriesId: target.id }),
     onSuccess: (_res, target) => {
+      // The activity banner and, once the Task settles, the shelf follow the
+      // Task list: refresh it now instead of at the next idle poll.
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       setDeleteTarget(null);
       toast({
         tone: "success",
@@ -1819,17 +1865,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   <label className="flex min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full cursor-pointer select-none items-center justify-between gap-3 px-1 text-sm font-medium text-foreground">
                     <span className="flex items-center gap-2">
                       Auto-match new series
-                      {saveAutoMatch.isPending && <Spinner />}
                     </span>
                     <Switch
                       aria-label="Automatically match new series"
-                      aria-busy={saveAutoMatch.isPending}
-                      checked={
-                        saveAutoMatch.isPending &&
-                        saveAutoMatch.variables.libraryId === selected
-                          ? saveAutoMatch.variables.autoMatch
-                          : (override.data?.autoMatch ?? true)
-                      }
+                      checked={override.data?.autoMatch ?? true}
                       onCheckedChange={(autoMatch) => {
                         if (selected !== null)
                           saveAutoMatch.mutate({
@@ -1837,11 +1876,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                             autoMatch,
                           });
                       }}
-                      disabled={
-                        selected === null ||
-                        !override.data ||
-                        saveAutoMatch.isPending
-                      }
+                      disabled={selected === null || !override.data}
                     />
                   </label>
                 </>
