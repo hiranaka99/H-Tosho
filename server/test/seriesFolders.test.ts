@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it, type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-series-folders-")
@@ -110,6 +111,43 @@ describe("a series folder under a Library Path Mapping", () => {
       files: [],
     });
   });
+});
+
+it("lists nested volumes in order through depth three with at most four concurrent directory reads", async (t) => {
+  const folder = path.join(dataDir, "Nested volumes");
+  const deep = cbz(path.join(folder, "Volume A", "Part 1", "Disc 1", "a.cbz"));
+  const nested = cbz(path.join(folder, "Volume B", "Part 2", "b.CBZ"));
+  const chapter = cbz(path.join(folder, "Chapter.cbz"));
+  cbz(path.join(path.dirname(deep), "Extras", "Outside the depth limit.cbz"));
+  for (const name of ["Volume C", "Volume D", "Volume E", "Volume F"])
+    fs.mkdirSync(path.join(folder, name), { recursive: true });
+  use("");
+
+  let reading = 0;
+  let peak = 0;
+  const readdir = fs.promises.readdir;
+  t.mock.method(
+    fs.promises,
+    "readdir",
+    async (...args: Parameters<typeof readdir>) => {
+      peak = Math.max(peak, ++reading);
+      try {
+        await setImmediate();
+        return await readdir(...args);
+      } finally {
+        reading--;
+      }
+    }
+  );
+
+  const listing = await listSeriesArchives(
+    library(dataDir),
+    { libraryId: 1, folderPath: folder },
+    "root"
+  );
+  assert.equal(listing.dir, folder);
+  assert.deepEqual(listing.files, [chapter, deep, nested]);
+  assert.equal(peak, 4);
 });
 
 /** One Kavita library, id 1, with a single folder. */
