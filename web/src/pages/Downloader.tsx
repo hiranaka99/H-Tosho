@@ -5,7 +5,6 @@ import {
 import { useWatchedFeed } from "./downloader/useWatchedFeed";
 import { useRecommendations } from "./downloader/useRecommendations";
 import { gallerySearchReducer } from "./downloader/searchState";
-import { GallerySearchInput } from "../components/GallerySearchInput";
 import { useGalleryDownload } from "./downloader/useGalleryDownload";
 import * as React from "react";
 import {
@@ -15,26 +14,12 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import {
-  Link,
   NavigationType,
   useLocation,
   useNavigationType,
   useSearchParams,
 } from "react-router";
-import {
-  Search,
-  Loader2,
-  RotateCcw,
-  CheckCircle2,
-  Compass,
-  Sparkles,
-  CheckSquare,
-  Settings2,
-  Inbox,
-  CheckCheck,
-  FunnelX,
-  Plus,
-} from "lucide-react";
+import { Compass } from "lucide-react";
 import {
   api,
   type DoujinSource,
@@ -51,26 +36,15 @@ import {
   useEhentaiAccount,
   useWatchAccountReason,
 } from "../lib/useEhentaiAccount";
-import { buildTagSearchFragment, cn, eventElement } from "../lib/utils";
+import { buildTagSearchFragment, cn } from "../lib/utils";
 import { downloadErrorHelp } from "../lib/downloadErrors";
 import { toast } from "../lib/toast";
-import { useStableCallback } from "../lib/useStableCallback";
 import { useDownloadSummary } from "../lib/DownloadsContext";
 import {
-  Button,
-  Card,
-  CardContent,
-  Badge,
-  Select,
-  EmptyState,
-  Spinner,
   PageHeader,
   SegmentedTabs,
   SegmentedControl,
   TabPanel,
-  Disclosure,
-  ErrorState,
-  Pager,
 } from "../components/ui";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 const MergeIntoSeriesDialog = React.lazy(() =>
@@ -83,11 +57,6 @@ const GalleryFeedbackDialog = React.lazy(() =>
     default: m.GalleryFeedbackDialog,
   }))
 );
-const RecommendationFeedbackManager = React.lazy(() =>
-  import("../components/RecommendationFeedback").then((m) => ({
-    default: m.RecommendationFeedbackManager,
-  }))
-);
 import {
   GallerySelectionBar,
   type GallerySelectionActions,
@@ -98,22 +67,18 @@ import {
 } from "../lib/searchTranslation";
 
 import {
-  EHENTAI_ACCOUNT_SETTINGS_URL,
   type DownloaderStateCache,
   type DownloaderTab,
   isDownloaderTab,
   readDownloaderState,
   readFollowingScrollTop,
   type SearchScope,
-  sortsFor,
   SOURCE_COLORS,
   SOURCE_LABELS,
   SOURCE_OPTIONS,
   writeDownloaderState,
-  writeFollowingScrollTop,
 } from "./downloader/state";
 import { DownloadDestination } from "./downloader/DownloadSetup";
-import { GalleryCard, PRIORITY_COVERS } from "./downloader/GalleryCard";
 const GalleryDetailModal = React.lazy(() =>
   import("./downloader/GalleryDetailModal").then((m) => ({
     default: m.GalleryDetailModal,
@@ -127,31 +92,16 @@ const ManagerTab = React.lazy(() =>
 import { UnifiedSearchTab } from "./downloader/UnifiedSearchTab";
 import { BetterEditionsTab } from "./downloader/BetterEditionsTab";
 import {
-  SearchResultsHeader,
-  SelectModeButton,
-  WatchSearchButton,
-} from "./downloader/SearchResultsHeader";
+  NativeSearchSection,
+  RESULTS_PAGE_SIZE,
+  type TranslationNotice,
+} from "./downloader/NativeSearchSection";
+import { RecommendationsTab } from "./downloader/RecommendationsTab";
+import { FollowingTab } from "./downloader/FollowingTab";
+import type { GalleryGridProps } from "./downloader/galleryGrid";
+import { WatchSearchButton } from "./downloader/SearchResultsHeader";
 import { useUnifiedSearch, toWebResult } from "./downloader/useUnifiedSearch";
-import {
-  FollowingCheckStatus,
-  nextScheduledCheck,
-  formatCheckTime,
-} from "./downloader/FollowingCheckStatus";
-const WatchedManagerDrawer = React.lazy(() =>
-  import("./downloader/WatchedSearchControls").then((m) => ({
-    default: m.WatchedManagerDrawer,
-  }))
-);
-const SuggestedFollows = React.lazy(() =>
-  import("./downloader/SuggestedFollows").then((m) => ({
-    default: m.SuggestedFollows,
-  }))
-);
 import { useLibraryMatchReports } from "./downloader/useLibraryMatches";
-import { SearchHint } from "./downloader/SearchHint";
-import { WatchableSourceOptions } from "./downloader/WatchableSourceOptions";
-import { SearchFailure } from "./downloader/SearchFailure";
-import { GallerySkeletonGrid } from "./downloader/GallerySkeletons";
 import {
   galleryKey,
   galleryOwnership,
@@ -170,7 +120,6 @@ import {
   offeredSort,
 } from "../../../server/src/contracts/doujinProviders/index";
 import { isDoujinSource } from "../../../server/src/contracts/doujin";
-const RESULTS_PAGE_SIZE = 25;
 const EMPTY_GALLERIES: DoujinSearchResult[] = [];
 
 /** Inline style exposing the selection tray's height to the page's CSS. */
@@ -228,100 +177,6 @@ const sameWatch = (
 ) =>
   watch.source === target.source &&
   sameWatchQuery(target.source, watch.query, target.query);
-
-const NativeSearchCard = React.memo(function NativeSearchCard({
-  query,
-  source,
-  sort,
-  isFetching,
-  translationNotice,
-  searchInControl,
-  onDraftChange,
-  onCommit,
-  onSortChange,
-}: {
-  query: string;
-  source: DoujinSource;
-  sort: DoujinSort;
-  isFetching: boolean;
-  translationNotice: { query: string; issues: string[] } | null;
-  searchInControl: React.ReactNode;
-  onDraftChange: (next: string) => void;
-  onCommit: (raw: string) => void;
-  onSortChange: (next: DoujinSort) => void;
-}) {
-  const runSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    onCommit(query);
-  };
-
-  return (
-    <Card>
-      <CardContent className="flex flex-col gap-3">
-        {searchInControl}
-        <form onSubmit={runSearch} className="flex flex-col gap-2 sm:flex-row">
-          <div className="flex min-w-0 flex-1 gap-2">
-            <GallerySearchInput
-              value={query}
-              onChange={onDraftChange}
-              source={source}
-              label="Search galleries"
-              describedBy="search-hint"
-              placeholder="Keyword, tag, artist, gallery ID or URL…"
-              clearLabel="Clear search input"
-              className="h-11"
-            />
-            <Button
-              className="h-11 shrink-0"
-              type="submit"
-              disabled={isFetching || !query.trim()}
-            >
-              {isFetching ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Search className="h-4 w-4" />
-              )}{" "}
-              Search
-            </Button>
-          </div>
-          {/* Popularity ordering — mirrors each source's own sort controls. The
-              sort travels as a separate field, so its syntax never appears in the search box. */}
-          {sortsFor(source).length > 1 && (
-            <Select
-              value={sort}
-              onChange={(e) => {
-                const chosen = sortsFor(source).find(
-                  (option) => option.value === e.target.value
-                );
-                if (chosen) onSortChange(chosen.value);
-              }}
-              aria-label="Sort results"
-              className="h-11 min-w-0 w-full shrink-0 text-sm sm:w-44"
-            >
-              {sortsFor(source).map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </Select>
-          )}
-        </form>
-        <SearchHint id="search-hint" />
-        {translationNotice?.query === query &&
-          translationNotice.issues.length > 0 && (
-            <p
-              role="status"
-              aria-label="Search query translation"
-              className="break-words text-sm text-muted"
-            >
-              {translationNotice.issues.join(" ")} Review the query, then choose
-              Search.
-            </p>
-          )}
-      </CardContent>
-    </Card>
-  );
-});
 
 // One request per source (at most a handful), so they run side by side;
 // every request settles before the lists refetch, and the first failure is reported.
@@ -460,15 +315,13 @@ export function Downloader() {
   const initialTranslation =
     linkedQuery === null ? (initialState.translation ?? null) : null;
   const translation = React.useRef<TranslationLink | null>(initialTranslation);
-  const [translationNotice, setTranslationNotice] = React.useState<{
-    query: string;
-    issues: string[];
-  } | null>(() => {
-    const saved = initialTranslation;
-    return saved?.to === source
-      ? { query: saved.output.query, issues: saved.issues }
-      : null;
-  });
+  const [translationNotice, setTranslationNotice] =
+    React.useState<TranslationNotice | null>(() => {
+      const saved = initialTranslation;
+      return saved?.to === source
+        ? { query: saved.output.query, issues: saved.issues }
+        : null;
+    });
   const rememberSearch = React.useCallback(() => {
     searches.current = {
       ...searches.current,
@@ -788,47 +641,16 @@ export function Downloader() {
     staleTime: 60_000,
     refetchInterval: 120_000,
   });
-  const [manageWatchesOpen, setManageWatchesOpen] = React.useState(false);
-  const [manageWatchesMounted, setManageWatchesMounted] = React.useState(false);
-  const manageWatchesTrigger = React.useRef<HTMLElement | null>(null);
-  const openManageWatches = () => {
-    manageWatchesTrigger.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    setManageWatchesMounted(true);
-    setManageWatchesOpen(true);
-  };
   const selection = useGallerySelection();
+  const watchedFeed = useWatchedFeed(tab, selection.remove);
   const {
-    filtersActive,
-    clearFilters,
-    feedView,
-    setFeedView,
-    feedSource,
-    setFeedSource,
-    feedWatch,
-    setFeedWatch,
-    feedFolder,
-    setFeedFolder,
-    foldersQuery,
-    setFeedPage,
     galleryFeed,
-    feedWatches,
-    feedLoading,
-    feedFailed,
-    feedError,
-    retryFeed,
     feedItems,
     knownDiscoveries,
-    feedMetaByKey,
-    feedPageCount,
-    feedCurPage,
     feedPageItems,
     reviewingKeys,
     reviewDiscoveries,
-    reviewGallery,
-  } = useWatchedFeed(tab, selection.remove);
+  } = watchedFeed;
   const displayInboxCount =
     tab === "watched" ? (galleryFeed?.inboxCount ?? inboxCount) : inboxCount;
   const selectionView = React.useMemo(
@@ -845,29 +667,20 @@ export function Downloader() {
     selectedItems = selectionView.items,
     reviewableSelectedItems = selectionView.reviewable;
   const toggleGallerySelect = selection.toggle;
+  const recommendations = useRecommendations(tab);
   const {
-    recs,
     recsLoading,
-    recsFailed,
-    recsError,
-    refetchRecs,
     recsRefreshing,
-    doRefreshRecs,
     ownedKeys,
     visibleRecs,
-    dismissedGalleries,
     feedbackPending,
     feedbackItem,
     setFeedbackItem,
     feedbackQuery,
     updateFeedback,
     doDismissGallery,
-    undoDismissGallery,
-    recLibs,
-    recSettings,
     recLibraryPending,
-    toggleRecLibrary,
-  } = useRecommendations(tab);
+  } = recommendations;
 
   React.useEffect(() => {
     // Debounced so typing a long query does not serialize to sessionStorage on
@@ -909,6 +722,10 @@ export function Downloader() {
     setMergeIntoOpen(true);
   }, []);
   const clearSelection = selection.clear;
+  const toggleSelectMode = React.useCallback(
+    () => setSelectMode((current) => !current),
+    []
+  );
   const cancelSelection = React.useCallback(() => {
     clearSelection();
     setSelectMode(false);
@@ -1300,97 +1117,6 @@ export function Downloader() {
       ?.matches.find(
         (match) => match.confirmed && match.status === "In library"
       );
-  const folderCount = foldersQuery.data?.length ?? 0;
-  const showFolderFilter = folderCount > 0 || feedFolder !== "";
-  // Filters appear once there is something to choose between, and stay put while narrowing.
-  const showWatchFilter = (watches?.length ?? 0) > 1 || feedWatch !== "";
-  const showSourceFilter = React.useMemo(
-    () =>
-      new Set((watches ?? []).map((watch) => watch.source)).size > 1 ||
-      feedSource !== "",
-    [watches, feedSource]
-  );
-  // ---------------- Following triage ----------------
-  // After a dismissal removes a card from Inbox, focus moves to the next find's
-  // Dismiss so keyboard triage continues where it was.
-  const feedGridRef = React.useRef<HTMLDivElement>(null);
-  const refocusAfterDismiss = React.useRef<{
-    index: number;
-    key: string;
-  } | null>(null);
-  const triageGallery = useStableCallback(
-    (item: DoujinSearchResult, reviewed: boolean) => {
-      const key = galleryKey(item);
-      if (reviewed && feedView === "inbox")
-        refocusAfterDismiss.current = {
-          index: feedPageItems.findIndex((entry) => galleryKey(entry) === key),
-          key,
-        };
-      reviewGallery(item, reviewed);
-    }
-  );
-  React.useLayoutEffect(() => {
-    const pending = refocusAfterDismiss.current;
-    if (
-      !pending ||
-      feedPageItems.some((item) => galleryKey(item) === pending.key)
-    )
-      return;
-    refocusAfterDismiss.current = null;
-    // Respect a user who has already moved focus somewhere else.
-    if (document.activeElement && document.activeElement !== document.body)
-      return;
-    const actions = [
-      ...(feedGridRef.current?.querySelectorAll<HTMLElement>(
-        "[data-review-action]"
-      ) ?? []),
-    ];
-    const target =
-      actions[Math.min(Math.max(pending.index, 0), actions.length - 1)] ??
-      document.querySelector<HTMLElement>("[data-feed-empty-action]");
-    target?.focus();
-  }, [feedPageItems]);
-  const filterByWatch = React.useCallback(
-    (searchId: number) => {
-      setFeedWatch(String(searchId));
-      setFeedPage(1);
-    },
-    [setFeedWatch, setFeedPage]
-  );
-  /** j/k move between finds, d dismisses, u restores: the inbox works without a pointer. */
-  const onFeedKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || selectMode) return;
-    const target = eventElement(event.target);
-    const card = target?.closest<HTMLElement>("[data-feed-card]");
-    if (!target || !card || target.closest("input, select, textarea")) return;
-    const key = event.key.toLowerCase();
-    if (key === "j" || key === "k") {
-      const cards = [
-        ...(feedGridRef.current?.querySelectorAll<HTMLElement>(
-          "[data-feed-card]"
-        ) ?? []),
-      ];
-      const next = cards[cards.indexOf(card) + (key === "j" ? 1 : -1)];
-      if (!next) return;
-      event.preventDefault();
-      const onAction = target.closest("[data-review-action]") !== null;
-      (onAction
-        ? next.querySelector<HTMLElement>("[data-review-action]")
-        : next.querySelector<HTMLElement>("article > button")
-      )?.focus();
-    } else if (key === "d" || key === "u") {
-      const action = card.querySelector<HTMLButtonElement>(
-        `[data-review-action="${key === "d" ? "dismiss" : "restore"}"]`
-      );
-      if (!action || action.disabled) return;
-      event.preventDefault();
-      action.click();
-    }
-  };
-  const nextCheck = React.useMemo(
-    () => nextScheduledCheck(watches ?? []),
-    [watches]
-  );
 
   // Only the visible tab's grid drives the FLIP pass, so background polls of
   // another tab (Following refreshes every minute) never trigger a layout scan.
@@ -1455,6 +1181,20 @@ export function Downloader() {
     ),
     [scopeItems, scope, changeScope]
   );
+  // Every gallery grid tab shares the page's downloads, ownership and selection.
+  const galleryGrid: GalleryGridProps = {
+    onOpen: setSelected,
+    onDownload: handleStartDownload,
+    downloadStatus,
+    startingKeys: pendingKeys,
+    ownershipFor,
+    selectMode,
+    onToggleSelectMode: toggleSelectMode,
+    selectedKeys: selectedGalleries,
+    onToggleSelect: toggleGallerySelect,
+    selectionActions,
+    showSelection,
+  };
 
   return (
     <div
@@ -1555,815 +1295,79 @@ export function Downloader() {
                 selectedEntryIds={unifiedSelectedIds}
                 onToggleGroup={toggleUnifiedGroup}
                 selectMode={selectMode}
-                onToggleSelectMode={() => setSelectMode((m) => !m)}
+                onToggleSelectMode={toggleSelectMode}
                 selectionActions={selectionActions}
                 showSelection={showSelection}
               />
             ) : (
-              <>
-                <NativeSearchCard
-                  query={query}
-                  source={source}
-                  sort={sort}
-                  isFetching={isFetching}
-                  translationNotice={translationNotice}
-                  searchInControl={searchInControl}
-                  onDraftChange={onNativeDraft}
-                  onCommit={onNativeCommit}
-                  onSortChange={onNativeSort}
-                />
-
-                {(showEhentaiSetup || searchKey === null) && showSelection && (
-                  <GallerySelectionBar {...selectionActions} />
-                )}
-
-                {/* Before the first search there is nothing below the bar — give it a purpose. */}
-                {(showEhentaiSetup || searchKey === null) && (
-                  <Card className="flex items-center justify-center">
-                    <EmptyState
-                      icon={<Search className="h-8 w-8" />}
-                      title={
-                        showEhentaiSetup
-                          ? "Set up E-Hentai search"
-                          : "Search for galleries"
-                      }
-                      description={
-                        showEhentaiSetup ? (
-                          <>
-                            Save your E-Hentai or ExHentai account in{" "}
-                            <Link
-                              to={EHENTAI_ACCOUNT_SETTINGS_URL}
-                              className="underline underline-offset-2 hover:text-foreground"
-                            >
-                              Settings
-                            </Link>{" "}
-                            to search this source.
-                          </>
-                        ) : (
-                          "Search one source with its own sort and filters. Choose Watch on a search to have new releases land in Following."
-                        )
-                      }
-                    />
-                  </Card>
-                )}
-
-                {/* Results grid */}
-                {!showEhentaiSetup && searchKey !== null && (
-                  <div>
-                    <SearchResultsHeader
-                      status={
-                        isFetching
-                          ? "Searching…"
-                          : results
-                            ? pageCount > 1
-                              ? `Showing ${(curPage - 1) * RESULTS_PAGE_SIZE + 1}–${Math.min(curPage * RESULTS_PAGE_SIZE, resultCount)} of ${resultCount} galleries on ${SOURCE_LABELS[source]}`
-                              : `${resultCount} ${resultCount === 1 ? "gallery" : "galleries"} on ${SOURCE_LABELS[source]}`
-                            : ""
-                      }
-                      actions={
-                        <>
-                          <WatchSearchButton
-                            watching={!!currentWatch}
-                            pending={watchPending}
-                            disabledReason={
-                              !canWatchDoujinSource(source)
-                                ? `Watching isn’t available for ${SOURCE_LABELS[source]}.`
-                                : currentWatch
-                                  ? undefined
-                                  : watchAccountReason(source)
-                            }
-                            note={watchRequestLimitWarning(source)}
-                            title={
-                              currentWatch
-                                ? `Stop watching “${watchedQuery}”`
-                                : `Watch “${watchedQuery}” on ${SOURCE_LABELS[source]}; new finds land in Following`
-                            }
-                            onToggle={() =>
-                              void toggleWatches(
-                                nativeWatchTargets,
-                                watchedQuery
-                              )
-                            }
-                          />
-                          {(!!results?.length || selectMode) && (
-                            <SelectModeButton
-                              selectMode={selectMode}
-                              onToggle={() => setSelectMode((m) => !m)}
-                            />
-                          )}
-                        </>
-                      }
-                    />
-                    {showSelection && (
-                      <GallerySelectionBar {...selectionActions} />
-                    )}
-                    {searchFailed ? (
-                      <SearchFailure
-                        title="Search failed"
-                        subject={SOURCE_LABELS[source]}
-                        error={searchError}
-                        onRetry={() => void retrySearch()}
-                      />
-                    ) : // placeholderData keeps the previous grid mounted during a refetch —
-                    // the skeleton only shows before any results exist.
-                    isFetching && !results ? (
-                      <GallerySkeletonGrid
-                        label={`Searching ${SOURCE_LABELS[source]}`}
-                      />
-                    ) : results && results.length > 0 ? (
-                      <>
-                        <div
-                          aria-busy={showingStaleResults}
-                          inert={showingStaleResults}
-                          className={cn(
-                            "grid grid-cols-1 gap-3 transition-opacity duration-150 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6",
-                            showingStaleResults && "opacity-50"
-                          )}
-                        >
-                          {pageItems.map((item, index) => (
-                            <GalleryCard
-                              key={item.source + item.galleryId}
-                              item={item}
-                              priority={index < PRIORITY_COVERS}
-                              onOpen={setSelected}
-                              starting={pendingKeys.has(
-                                `${item.source}:${item.galleryId}`
-                              )}
-                              onDownload={handleStartDownload}
-                              downloadSetup={downloadStatus}
-                              quietAction
-                              ownership={ownershipFor(item)}
-                              selection={{
-                                mode: selectMode ? "select" : "browse",
-                                selected: selectedGalleries.has(
-                                  `${item.source}:${item.galleryId}`
-                                ),
-                                onToggle: toggleGallerySelect,
-                              }}
-                            />
-                          ))}
-                        </div>
-                        <Pager
-                          page={curPage}
-                          count={pageCount}
-                          onPageChange={changePage}
-                        />
-                      </>
-                    ) : (
-                      <EmptyState
-                        icon={<Search className="h-8 w-8" />}
-                        title="No results"
-                        description={`No galleries found for “${searchKey}” on ${SOURCE_LABELS[source]}.`}
-                      />
-                    )}
-                  </div>
-                )}
-              </>
+              <NativeSearchSection
+                {...galleryGrid}
+                source={source}
+                query={query}
+                searchKey={searchKey}
+                sort={sort}
+                translationNotice={translationNotice}
+                scopeControl={searchInControl}
+                onDraftChange={onNativeDraft}
+                onCommit={onNativeCommit}
+                onSortChange={onNativeSort}
+                showEhentaiSetup={showEhentaiSetup}
+                results={results}
+                resultCount={resultCount}
+                isFetching={isFetching}
+                showingStaleResults={showingStaleResults}
+                searchFailed={searchFailed}
+                searchError={searchError}
+                onRetry={() => void retrySearch()}
+                page={curPage}
+                pageCount={pageCount}
+                onPageChange={changePage}
+                watchControl={
+                  <WatchSearchButton
+                    watching={!!currentWatch}
+                    pending={watchPending}
+                    disabledReason={
+                      !canWatchDoujinSource(source)
+                        ? `Watching isn’t available for ${SOURCE_LABELS[source]}.`
+                        : currentWatch
+                          ? undefined
+                          : watchAccountReason(source)
+                    }
+                    note={watchRequestLimitWarning(source)}
+                    title={
+                      currentWatch
+                        ? `Stop watching “${watchedQuery}”`
+                        : `Watch “${watchedQuery}” on ${SOURCE_LABELS[source]}; new finds land in Following`
+                    }
+                    onToggle={() =>
+                      void toggleWatches(nativeWatchTargets, watchedQuery)
+                    }
+                  />
+                }
+              />
             )}
           </>
         )}
 
         {/* Daily recommendations */}
         {tab === "recommend" && (
-          <div className="flex flex-col gap-4">
-            <Card className="flex min-w-0 flex-col gap-3 p-3 sm:p-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                {recLibs && recLibs.length > 0 && (
-                  <div
-                    role="group"
-                    aria-label="Libraries used for recommendations"
-                    className="flex min-w-0 flex-wrap items-center gap-2"
-                  >
-                    <span className="mr-1 text-xs font-medium text-muted">
-                      Include libraries
-                    </span>
-                    {recLibs.map((lib) => {
-                      const excluded = (
-                        recSettings?.excludedLibraryIds ?? []
-                      ).includes(lib.id);
-                      return (
-                        <Button
-                          key={lib.id}
-                          size="sm"
-                          variant="outline"
-                          aria-pressed={!excluded}
-                          disabled={
-                            !recSettings ||
-                            recLibraryPending !== null ||
-                            recsRefreshing ||
-                            feedbackPending !== null ||
-                            recsLoading
-                          }
-                          onClick={() => void toggleRecLibrary(lib)}
-                          title={
-                            excluded
-                              ? `Include ${lib.name} in your recommendations`
-                              : `Exclude ${lib.name} from your recommendations`
-                          }
-                          className={cn(
-                            "min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 max-w-full",
-                            excluded
-                              ? "text-muted"
-                              : "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15"
-                          )}
-                        >
-                          {recLibraryPending === lib.id ? (
-                            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                          ) : (
-                            <CheckCircle2
-                              className={cn(
-                                "h-3.5 w-3.5 shrink-0",
-                                excluded && "opacity-0"
-                              )}
-                              aria-hidden="true"
-                            />
-                          )}
-                          <span className="truncate">{lib.name}</span>
-                        </Button>
-                      );
-                    })}
-                  </div>
-                )}
-                <div className="grid grid-cols-2 items-center gap-2 sm:ml-auto sm:flex sm:shrink-0 sm:flex-wrap">
-                  {recs?.mode === "popular" && (
-                    <span className="col-span-2 w-fit">
-                      <Badge tone="muted">Popular picks</Badge>
-                    </span>
-                  )}
-                  {recs?.mode === "mixed" && (
-                    <span className="col-span-2 w-fit">
-                      <Badge tone="muted">Personalized + popular</Badge>
-                    </span>
-                  )}
-                  <Button
-                    size="sm"
-                    variant={selectMode ? "default" : "outline"}
-                    className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full sm:w-auto"
-                    aria-pressed={selectMode}
-                    onClick={() => setSelectMode((current) => !current)}
-                    disabled={!visibleRecs.length && !selectedGalleries.size}
-                  >
-                    <CheckSquare className="h-3.5 w-3.5 shrink-0" />
-                    {selectMode ? "Done selecting" : "Select galleries"}
-                  </Button>
-                  {feedbackQuery.data && (
-                    <React.Suspense fallback={null}>
-                      <RecommendationFeedbackManager
-                        feedback={feedbackQuery.data}
-                        pending={
-                          feedbackPending !== null ||
-                          recsRefreshing ||
-                          recLibraryPending !== null ||
-                          recsLoading
-                        }
-                        onAction={(request) => void updateFeedback(request)}
-                      />
-                    </React.Suspense>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full sm:w-auto"
-                    onClick={() => void doRefreshRecs()}
-                    disabled={
-                      recsRefreshing ||
-                      recLibraryPending !== null ||
-                      feedbackPending !== null ||
-                      recsLoading
-                    }
-                    title="Get a fresh selection of recommendations"
-                  >
-                    <RotateCcw
-                      className={cn(
-                        "h-3.5 w-3.5 shrink-0",
-                        recsRefreshing && "animate-spin"
-                      )}
-                    />{" "}
-                    {recsRefreshing ? "Refreshing…" : "Refresh picks"}
-                  </Button>
-                </div>
-              </div>
-              {recs?.degradedReason === "same-day-pool-exhausted" && (
-                <p className="text-xs text-muted">
-                  You’ve seen all of today’s fresh picks. Some earlier
-                  recommendations may appear again.
-                </p>
-              )}
-              {recs?.degradedReason === "insufficient-eligible" && (
-                <p className="text-xs text-muted">
-                  Only {recs.items.length} picks are available with your current
-                  preferences and exclusions.
-                </p>
-              )}
-              {recs &&
-                (recs.profile.artists.length > 0 ||
-                  recs.profile.tags.length > 0 ||
-                  (recs.profile.series?.length ?? 0) > 0) && (
-                  <Disclosure
-                    label="What shapes these picks"
-                    className="border-t border-border pt-2"
-                    summaryClassName="px-0 text-xs"
-                  >
-                    <div className="flex flex-col gap-2 pt-2">
-                      {[
-                        { label: "Artists", values: recs.profile.artists },
-                        { label: "Tags", values: recs.profile.tags },
-                        { label: "Series", values: recs.profile.series ?? [] },
-                      ]
-                        .filter((group) => group.values.length > 0)
-                        .map((group) => (
-                          <div
-                            key={group.label}
-                            className="flex min-w-0 flex-wrap items-center gap-1.5"
-                          >
-                            <span className="mr-1 text-xs text-muted">
-                              {group.label}
-                            </span>
-                            {group.values.map((value) => (
-                              <span
-                                key={value}
-                                className="max-w-full truncate rounded-full bg-surface-2 px-2 py-0.5 text-xs text-muted"
-                                title={value}
-                              >
-                                {value}
-                              </span>
-                            ))}
-                          </div>
-                        ))}
-                    </div>
-                  </Disclosure>
-                )}
-            </Card>
-
-            {feedbackQuery.isError && (
-              <ErrorState
-                title="Could not load recommendation feedback"
-                description={feedbackQuery.error.message}
-                onRetry={() => void feedbackQuery.refetch()}
-              />
-            )}
-            <p className="sr-only" role="status">
-              {dismissedGalleries.length > 0
-                ? `${dismissedGalleries.length} dismissed galleries. Expand Dismissed galleries to undo.`
-                : ""}
-            </p>
-            {dismissedGalleries.length > 0 && (
-              <Disclosure
-                label={
-                  <>
-                    Dismissed galleries{" "}
-                    <Badge tone="muted">{dismissedGalleries.length}</Badge>
-                  </>
-                }
-                className="rounded-lg border border-border bg-surface"
-                summaryClassName="p-3"
-              >
-                <ul className="max-h-64 overflow-y-auto border-t border-border px-3">
-                  {dismissedGalleries.map((item) => (
-                    <li
-                      key={`${item.source}:${item.galleryId}`}
-                      className="flex items-center justify-between gap-3 border-b border-border py-2 last:border-b-0"
-                    >
-                      <p
-                        className="min-w-0 flex-1 truncate text-sm"
-                        title={item.title}
-                      >
-                        {item.title}
-                      </p>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="max-lg:min-h-11 pointer-coarse:min-h-11 shrink-0"
-                        onClick={() => void undoDismissGallery(item)}
-                        disabled={feedbackPending !== null || recsRefreshing}
-                        aria-label={`Undo dismissal of ${item.title}`}
-                      >
-                        {feedbackPending ===
-                        `${item.source}:${item.galleryId}` ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <RotateCcw className="h-3.5 w-3.5" />
-                        )}{" "}
-                        Undo
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              </Disclosure>
-            )}
-
-            {recsFailed ? (
-              <ErrorState
-                title="Recommendations failed"
-                description={
-                  recsError instanceof Error
-                    ? recsError.message
-                    : String(recsError)
-                }
-                onRetry={() => void refetchRecs()}
-              />
-            ) : !recs && recsLoading ? (
-              <div
-                role="status"
-                className="flex items-start justify-center gap-2 px-4 py-12 text-sm text-muted"
-              >
-                <Spinner />
-                <span className="max-w-sm">
-                  Building your picks — the first pass of the day can take a
-                  minute…
-                </span>
-              </div>
-            ) : visibleRecs.length > 0 ? (
-              <>
-                {showSelection && <GallerySelectionBar {...selectionActions} />}
-                <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-                  {visibleRecs.map((item, index) => (
-                    <div
-                      key={item.source + item.galleryId}
-                      className="flex flex-col gap-1 [&>article]:flex-1"
-                    >
-                      <GalleryCard
-                        item={item}
-                        priority={index < PRIORITY_COVERS}
-                        onOpen={setSelected}
-                        starting={pendingKeys.has(
-                          `${item.source}:${item.galleryId}`
-                        )}
-                        onDownload={handleStartDownload}
-                        downloadSetup={downloadStatus}
-
-                        ownership={ownershipFor(item)}
-                        selection={{
-                          mode: selectMode ? "select" : "browse",
-                          selected: selectedGalleries.has(
-                            `${item.source}:${item.galleryId}`
-                          ),
-                          onToggle: toggleGallerySelect,
-                        }}
-                        display="recommendation"
-                        reasons={item.reasons}
-                        feedback={{
-                          pending:
-                            feedbackPending !== null ||
-                            recsRefreshing ||
-                            recLibraryPending !== null ||
-                            recsLoading,
-                          onOpen: setFeedbackItem,
-                        }}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <EmptyState
-                icon={<Sparkles className="h-8 w-8" />}
-                title="No picks available"
-                description="Nothing eligible came back. Refresh the picks, or include another library above."
-              />
-            )}
-          </div>
+          <RecommendationsTab
+            {...galleryGrid}
+            recommendations={recommendations}
+          />
         )}
 
         {/* The inbox leads; watch upkeep lives in a side sheet. */}
         {tab === "watched" && (
-          <div className="flex flex-col gap-4">
-            <section
-              aria-label="Watched discoveries"
-              className="flex flex-col gap-3"
-            >
-              <div className="flex flex-col gap-1">
-                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <SegmentedControl
-                      items={[
-                        {
-                          id: "inbox" as const,
-                          label: `Inbox${galleryFeed ? ` (${galleryFeed.inboxCount})` : ""}`,
-                        },
-                        {
-                          id: "history" as const,
-                          label: `All finds${galleryFeed ? ` (${galleryFeed.historyCount})` : ""}`,
-                        },
-                      ]}
-                      value={feedView}
-                      onChange={(view) => {
-                        setFeedView(view);
-                        setFeedPage(1);
-                      }}
-                      label="Discovery view"
-                      itemClassName="min-h-11"
-                    />
-                    <Button
-                      size="sm"
-                      className="h-11"
-                      variant={selectMode ? "default" : "outline"}
-                      aria-pressed={selectMode}
-                      onClick={() => setSelectMode((current) => !current)}
-                      disabled={!feedItems.length && !selectedGalleries.size}
-                    >
-                      <CheckSquare className="h-3.5 w-3.5" />
-                      {selectMode ? "Done selecting" : "Select galleries"}
-                    </Button>
-                  </div>
-                  <Button
-                    size="sm"
-                    className="h-11"
-                    variant="outline"
-                    onClick={openManageWatches}
-                  >
-                    <Settings2 className="h-3.5 w-3.5" />
-                    Manage watches{watches ? ` (${watches.length})` : ""}
-                  </Button>
-                </div>
-                {watches && watches.length > 0 && (
-                  <FollowingCheckStatus watches={watches} />
-                )}
-              </div>
-              {(showFolderFilter || showWatchFilter || showSourceFilter) && (
-                <div className="flex min-w-0 flex-wrap items-end gap-3">
-                  {showFolderFilter && (
-                    <label className="flex min-w-[9rem] flex-1 flex-col gap-1 text-xs font-medium text-muted lg:max-w-xs">
-                      Folder
-                      <Select
-                        className="h-11"
-                        aria-label="Filter discoveries by folder"
-                        value={feedFolder}
-                        onChange={(event) => {
-                          setFeedFolder(event.target.value);
-                          setFeedWatch("");
-                          setFeedPage(1);
-                        }}
-                        disabled={!foldersQuery.isSuccess}
-                      >
-                        <option value="">All folders</option>
-                        <option value="unfiled">Unfiled</option>
-                        {(foldersQuery.data ?? []).map((folder) => (
-                          <option key={folder.id} value={folder.id}>
-                            {folder.name}
-                          </option>
-                        ))}
-                      </Select>
-                    </label>
-                  )}
-                  {showWatchFilter && (
-                    <label className="flex min-w-[9rem] flex-1 flex-col gap-1 text-xs font-medium text-muted lg:max-w-xs">
-                      Watch
-                      <Select
-                        className="h-11"
-                        aria-label="Filter discoveries by watch"
-                        value={feedWatch}
-                        onChange={(event) => {
-                          setFeedWatch(event.target.value);
-                          setFeedPage(1);
-                        }}
-                      >
-                        <option value="">All watches</option>
-                        {feedWatches?.map((watch) => (
-                          <option key={watch.id} value={watch.id}>
-                            {SOURCE_LABELS[watch.source]} · {watch.watchLabel}
-                            {watch.removed ? " (removed watch)" : ""}
-                          </option>
-                        ))}
-                      </Select>
-                    </label>
-                  )}
-                  {showSourceFilter && (
-                    <label className="flex min-w-[9rem] flex-1 flex-col gap-1 text-xs font-medium text-muted lg:max-w-[12rem]">
-                      Source
-                      <Select
-                        className="h-11"
-                        aria-label="Filter discoveries by source"
-                        value={feedSource}
-                        onChange={(event) => {
-                          setFeedSource(event.target.value);
-                          setFeedPage(1);
-                        }}
-                      >
-                        <option value="">All sources</option>
-                        <WatchableSourceOptions />
-                      </Select>
-                    </label>
-                  )}
-                  {filtersActive && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-11"
-                      onClick={clearFilters}
-                    >
-                      <FunnelX aria-hidden="true" className="h-3.5 w-3.5" />
-                      Clear filters
-                    </Button>
-                  )}
-                </div>
-              )}
-              {foldersQuery.isError && (
-                <ErrorState
-                  title="Could not load folder filters"
-                  description={foldersQuery.error.message}
-                  onRetry={() => void foldersQuery.refetch()}
-                />
-              )}
-              {showSelection && <GallerySelectionBar {...selectionActions} />}
-              {feedFailed ? (
-                <SearchFailure
-                  title="Could not load discoveries"
-                  subject="Your discoveries"
-                  error={feedError}
-                  onRetry={() => void retryFeed()}
-                />
-              ) : !galleryFeed && feedLoading ? (
-                <GallerySkeletonGrid label="Loading discoveries" count={6} />
-              ) : feedItems.length ? (
-                <>
-                  <div
-                    ref={feedGridRef}
-                    onKeyDown={onFeedKeyDown}
-                    className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
-                  >
-                    {feedPageItems.map((item, index) => {
-                      const key = `${item.source}:${item.galleryId}`,
-                        meta = feedMetaByKey.get(key);
-                      return (
-                        <div
-                          key={key}
-                          data-feed-card
-                          data-review-pending={reviewingKeys.has(key)}
-                          className="watched-discovery flex min-w-0 flex-col [&>article]:flex-1"
-                        >
-                          <GalleryCard
-                            item={item}
-                            priority={index < PRIORITY_COVERS}
-                            onOpen={setSelected}
-                            starting={pendingKeys.has(key)}
-                            onDownload={handleStartDownload}
-                            downloadSetup={downloadStatus}
-                            ownership={ownershipFor(item)}
-                            selection={{
-                              mode: selectMode ? "select" : "browse",
-                              selected: selectedGalleries.has(key),
-                              onToggle: toggleGallerySelect,
-                            }}
-                            display="discovery"
-                            review={{
-                              state: reviewingKeys.has(key)
-                                ? "pending"
-                                : meta?.reviewedAt
-                                  ? "reviewed"
-                                  : "unreviewed",
-                              onChange: triageGallery,
-                            }}
-                            origin={
-                              meta
-                                ? {
-                                    searchId: meta.searchId,
-                                    label: meta.watchLabel,
-                                    query: meta.query,
-                                    foundAt: meta.foundAt,
-                                    removed: meta.watchRemoved,
-                                  }
-                                : undefined
-                            }
-                            onOriginSelect={filterByWatch}
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <p className="hidden text-center text-xs text-muted pointer-fine:lg:block">
-                    Keyboard:{" "}
-                    <kbd className="rounded border border-border-2 bg-surface-2 px-1 font-mono text-foreground">
-                      j
-                    </kbd>{" "}
-                    /{" "}
-                    <kbd className="rounded border border-border-2 bg-surface-2 px-1 font-mono text-foreground">
-                      k
-                    </kbd>{" "}
-                    move between finds ·{" "}
-                    <kbd className="rounded border border-border-2 bg-surface-2 px-1 font-mono text-foreground">
-                      d
-                    </kbd>{" "}
-                    dismiss ·{" "}
-                    <kbd className="rounded border border-border-2 bg-surface-2 px-1 font-mono text-foreground">
-                      u
-                    </kbd>{" "}
-                    return to Inbox
-                  </p>
-                  <Pager
-                    page={feedCurPage}
-                    count={feedPageCount}
-                    onPageChange={(targetPage) => {
-                      setFeedPage(targetPage);
-                      document.querySelector("main")?.scrollTo({ top: 0 });
-                    }}
-                  />
-                </>
-              ) : (
-                <div className="flex flex-col items-center">
-                  {filtersActive ? (
-                    <>
-                      <EmptyState
-                        icon={<FunnelX className="h-8 w-8" />}
-                        title="No matching finds"
-                        description={
-                          feedView === "inbox"
-                            ? "Nothing in Inbox matches these filters."
-                            : "No finds match these filters."
-                        }
-                      />
-                      <Button
-                        data-feed-empty-action
-                        variant="outline"
-                        className="-mt-6 mb-10 min-h-11"
-                        onClick={clearFilters}
-                      >
-                        <FunnelX className="h-3.5 w-3.5" />
-                        Clear filters
-                      </Button>
-                    </>
-                  ) : watches?.length === 0 ? (
-                    <>
-                      <EmptyState
-                        icon={<Inbox className="h-8 w-8" />}
-                        title="Nothing followed yet"
-                        description="Choose Watch on any search, or add a search to follow here. New finds land in Inbox for review."
-                      />
-                      <Button
-                        data-feed-empty-action
-                        variant="outline"
-                        className="-mt-6 mb-10 min-h-11"
-                        onClick={openManageWatches}
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        Add a watched search
-                      </Button>
-                    </>
-                  ) : feedView === "inbox" ? (
-                    <>
-                      <EmptyState
-                        icon={<CheckCheck className="h-8 w-8" />}
-                        title="All caught up"
-                        description={
-                          nextCheck ? (
-                            <>
-                              Next check at{" "}
-                              <time dateTime={nextCheck}>
-                                {formatCheckTime(nextCheck)}
-                              </time>
-                              . New finds will land here.
-                            </>
-                          ) : (
-                            "Automatic checks are off. Use Check now above to look for new finds."
-                          )
-                        }
-                      />
-                      {(galleryFeed?.historyCount ?? 0) > 0 && (
-                        <Button
-                          data-feed-empty-action
-                          variant="outline"
-                          className="-mt-6 mb-10 min-h-11"
-                          onClick={() => {
-                            setFeedView("history");
-                            setFeedPage(1);
-                          }}
-                        >
-                          Browse all finds
-                        </Button>
-                      )}
-                    </>
-                  ) : (
-                    <EmptyState
-                      icon={<Inbox className="h-8 w-8" />}
-                      title="No finds yet"
-                      description="Every find from your watched searches is kept here, including the ones you dismiss."
-                    />
-                  )}
-                </div>
-              )}
-            </section>
-            <React.Suspense fallback={null}>
-              <SuggestedFollows
-                searchScopes={scopeItems}
-                onSearch={(link) => {
-                  const main = link.closest("main");
-                  if (main)
-                    writeFollowingScrollTop(followingEntry, main.scrollTop);
-                }}
-                restoreScrollTop={
-                  !galleryFeed && feedLoading ? undefined : followingScrollTop
-                }
-              />
-              {manageWatchesMounted && (
-                <WatchedManagerDrawer
-                  open={manageWatchesOpen}
-                  onOpenChange={setManageWatchesOpen}
-                  returnFocusTo={manageWatchesTrigger}
-                  onOpenSearch={(src, q) => searchTagFragment(q, src)}
-                />
-              )}
-            </React.Suspense>
-          </div>
+          <FollowingTab
+            {...galleryGrid}
+            feed={watchedFeed}
+            watches={watches}
+            searchScopes={scopeItems}
+            followingEntry={followingEntry}
+            followingScrollTop={followingScrollTop}
+            onOpenSearch={(src, q) => searchTagFragment(q, src)}
+          />
         )}
         <React.Suspense fallback={null}>
           {/* Merged download confirm — reachable from both results grids */}
