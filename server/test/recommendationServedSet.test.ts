@@ -490,3 +490,20 @@ test("feedback prunes recommendation history only once it is past the buffer", a
     .filter((row) => row.galleryId.startsWith("stale-"));
   assert.deepEqual(stale, [], "rows past the 30-day window were kept");
 });
+
+const servedResponse = async () =>
+  readJson(await api.request("/recommendations")) as Promise<{
+    dismissedKeys: string[];
+    items: { galleryId: string }[];
+  }>;
+
+test("dismissed galleries written outside the recommendations service are excluded at once", async () => {
+  assert.deepEqual((await servedResponse()).dismissedKeys, []);
+  getDb()
+    .insert(schema.dismissedGalleries)
+    .values({ source: "hitomi", galleryId: "2" })
+    .run();
+  const response = await servedResponse();
+  assert.deepEqual(response.dismissedKeys, ["hitomi:2"]);
+  assert.ok(!response.items.some((item) => item.galleryId === "2"));
+});

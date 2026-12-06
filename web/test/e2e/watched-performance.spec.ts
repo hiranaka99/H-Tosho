@@ -37,7 +37,6 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
     })),
   }));
   // Following reads check progress from the Settle tracker's Task list poll.
-  let statusRequests = 0;
   let jobsRequests = 0;
   let active = false;
   let activeRequests = 0;
@@ -53,10 +52,6 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
             : watches,
       })
   );
-  await page.route("**/api/watched-searches/check-status", (route) => {
-    statusRequests++;
-    return route.fulfill({ json: null });
-  });
   await page.route("**/api/jobs", (route) => {
     jobsRequests++;
     if (!active) return route.fulfill({ json: [] });
@@ -189,5 +184,4 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   await page.waitForTimeout(3000);
   // Idle again, the global Task poll is the only one left, and it is slow.
   expect(jobsRequests).toBe(requestsAfterLeaving);
-  expect(statusRequests).toBe(0);
 });

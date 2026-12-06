@@ -8,6 +8,10 @@ import type {
   WatchedGalleryFeed,
   WatchedNewGallery,
 } from "../../../../server/src/contracts/following";
+import {
+  withoutFinds,
+  withRestoredFinds,
+} from "../downloader/followingFeedCache";
 
 /**
  * How Home's cached lists change the moment the user triages an item, before
@@ -72,19 +76,12 @@ export const updatesWith = (
   items: withAdded(data.items, restored, seriesKey, compareUpdates),
 });
 
-export const findKey = (item: { source: string; galleryId: string }) =>
-  `${item.source}:${item.galleryId}`;
-
-/** The order the Following feed lists finds in: newest first. */
-const compareFinds = (a: WatchedNewGallery, b: WatchedNewGallery) =>
-  b.foundAt.localeCompare(a.foundAt);
-
 /** Dismissed finds leave the inbox page, and its counts, at once. */
 export function feedWithout(
   feed: WatchedGalleryFeed,
   removed: readonly WatchedNewGallery[]
 ): WatchedGalleryFeed {
-  const items = without(feed.items, removed, findKey);
+  const items = withoutFinds(feed.items, removed);
   const gone = feed.items.length - items.length;
   return {
     ...feed,
@@ -100,16 +97,11 @@ export function feedWith(
   restored: readonly WatchedNewGallery[],
   limit: number
 ): WatchedGalleryFeed {
-  const present = new Set(feed.items.map(findKey));
-  const returning = new Set(
-    restored.map(findKey).filter((key) => !present.has(key))
-  ).size;
+  const items = withRestoredFinds(feed.items, restored);
+  const returning = items.length - feed.items.length;
   return {
     ...feed,
-    items: withAdded(feed.items, restored, findKey, compareFinds).slice(
-      0,
-      limit
-    ),
+    items: items.slice(0, limit),
     total: feed.total + returning,
     inboxCount: feed.inboxCount + returning,
   };

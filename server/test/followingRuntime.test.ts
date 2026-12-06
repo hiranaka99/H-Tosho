@@ -32,7 +32,6 @@ const {
   listGalleryFeed,
   setGalleriesReviewed,
   backfillNewGalleries,
-  invalidateFollowingFeedCache,
 } = await import("../src/services/watchedSearches.js");
 const { setWatchedSearchIntervalMinutes, setNotificationSettings } =
   await import("../src/services/settings.js");
@@ -99,7 +98,6 @@ beforeEach((context) => {
     schema.downloadQueue,
   ])
     db.delete(table).run();
-  invalidateFollowingFeedCache();
   setWatchedSearchIntervalMinutes(15);
   setNotificationSettings({ discord: { enabled: false, webhookUrl: "" } });
   searches = [];
@@ -1344,4 +1342,36 @@ test("a removed watch is listed as removed right after removal", async () => {
       [replacement.id, false],
     ]
   );
+});
+
+test("history counts and removed watches follow writes made outside the Following service", () => {
+  const watch = addWatchedSearch("hitomi", "artist:raw-writes");
+  const db = getDb();
+  const find = (galleryId: string) => ({
+    searchId: watch.id,
+    source: "hitomi",
+    query: watch.query,
+    galleryId,
+    title: galleryId,
+    foundAt: new Date(now).toISOString(),
+  });
+  db.insert(schema.watchedSearchNew).values(find("raw-1")).run();
+  assert.deepEqual(inboxCounts(), [1, 1]);
+  assert.deepEqual(
+    listGalleryFeed({ view: "inbox" }).watches.map((w) => w.removed),
+    [false]
+  );
+  // Raw writes: no service call, nothing told the feed about them.
+  db.insert(schema.watchedSearchNew).values(find("raw-2")).run();
+  assert.deepEqual(inboxCounts(), [2, 2]);
+  db.delete(schema.watchedSearches)
+    .where(eq(schema.watchedSearches.id, watch.id))
+    .run();
+  assert.deepEqual(
+    listGalleryFeed({ view: "inbox" }).watches.map((w) => w.removed),
+    [true]
+  );
+  db.delete(schema.watchedSearchNew).run();
+  assert.deepEqual(inboxCounts(), [0, 0]);
+  assert.deepEqual(listGalleryFeed({ view: "inbox" }).watches, []);
 });

@@ -7,6 +7,7 @@ import type {
 } from "../../lib/api";
 import { recommendationQuery } from "../../lib/recommendationQuery";
 import { galleryKey } from "./ownership";
+import { usePendingSet } from "../../lib/usePendingSet";
 
 /** The picks once a dismissal is saved: the card is gone, its replacement comes from the server. */
 export function withoutRecommendation(
@@ -101,25 +102,6 @@ export function useLayeredWrites<V extends object>(queryKey: QueryKey) {
     },
     [qc]
   );
-}
-
-/** Keys of the things with a request in flight; one stable empty set when idle. */
-export function usePendingSet<K>() {
-  const [idle] = React.useState<ReadonlySet<K>>(() => new Set());
-  const [pending, setPending] = React.useState(idle);
-  const mark = React.useCallback(
-    (key: K, isPending: boolean) => {
-      setPending((current) => {
-        if (current.has(key) === isPending) return current;
-        const next = new Set(current);
-        if (isPending) next.add(key);
-        else next.delete(key);
-        return next.size ? next : idle;
-      });
-    },
-    [idle]
-  );
-  return [pending, mark] as const;
 }
 
 interface RecommendationWrite<T> {

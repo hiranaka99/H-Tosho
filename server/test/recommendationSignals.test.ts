@@ -231,3 +231,38 @@ test("series search metadata saved before genres were kept is read from Kavita a
     globalThis.fetch = originalFetch;
   }
 });
+
+test("saved series search metadata stops standing in for Kavita once it is over an hour old", async (t) => {
+  const baseUrl = "https://kavita.aging";
+  setKavitaConnection({ baseUrl, apiKey: "secret" });
+  const kavita = fakeKavita(baseUrl);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = kavita.fetch;
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  try {
+    await kavitaSeriesSearchMetadata(
+      new KavitaClient(baseUrl, "secret"),
+      [1, 2, 3]
+    );
+    forgetKavitaMemory();
+    kavita.metadataCalls.length = 0;
+    await buildKavitaSignals();
+    assert.deepEqual(kavita.metadataCalls, [], "fresh saved rows seed signals");
+
+    // Past the signals' own lifetime but within the saved rows' hour.
+    now += 45 * 60_000;
+    await buildKavitaSignals();
+    assert.deepEqual(kavita.metadataCalls, [], "saved rows are still fresh");
+
+    now += 20 * 60_000;
+    await buildKavitaSignals();
+    assert.deepEqual(
+      kavita.metadataCalls.toSorted((a, b) => a - b),
+      [1, 2, 3],
+      "saved rows read over an hour ago are read from Kavita again"
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

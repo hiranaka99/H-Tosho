@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
+import { topicRevision, trackTopic } from "../db/revisions.js";
 import { getDownloaderSettings, type DownloaderSettings } from "./settings.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import {
@@ -15,7 +16,7 @@ import {
 import {
   createKnownLibraryDuplicateState,
   findKnownLibraryDuplicateKeys,
-  ownedGalleryKeySet,
+  ownedGalleryKeys,
   type KnownLibraryDuplicateState,
 } from "./galleryDuplicates.js";
 
@@ -72,15 +73,29 @@ function scopedKeys(
 
 const ACTIVE_STATUSES = ["completed", "queued", "downloading", "paused"];
 
-/** Dismissed gallery keys, held until a dismissal or undo writes the table. */
-let dismissedKeys: { db: object; keys: ReadonlySet<string> } | null = null;
+/**
+ * Dismissed gallery keys, held until the table is written again. Triggers
+ * report every write, whichever module or statement makes it.
+ */
+const DISMISSED_GALLERIES = "module:dismissed_galleries";
+trackTopic(
+  DISMISSED_GALLERIES,
+  (["INSERT", "UPDATE", "DELETE"] as const).map((event) => ({
+    table: "dismissed_galleries",
+    event,
+    ...(event === "UPDATE" ? { columns: ["source", "gallery_id"] } : {}),
+  }))
+);
+let dismissedKeys: { revision: number; keys: ReadonlySet<string> } | null =
+  null;
 
 function dismissedGalleryKeys(
   db: ReturnType<typeof getDb>
 ): ReadonlySet<string> {
-  if (dismissedKeys?.db !== db)
+  const revision = topicRevision(DISMISSED_GALLERIES);
+  if (dismissedKeys?.revision !== revision)
     dismissedKeys = {
-      db,
+      revision,
       keys: new Set(
         db
           .select({
@@ -95,11 +110,6 @@ function dismissedGalleryKeys(
   return dismissedKeys.keys;
 }
 
-/** The dismissed-galleries table was written: the next context re-reads it. */
-export function invalidateDismissedGalleries(): void {
-  dismissedKeys = null;
-}
-
 /**
  * Snapshot the exclusion inputs. Without `scope`, every table is read in full
  * (generation needs the complete sets for its search exclusions). With `scope`,
@@ -109,7 +119,7 @@ export function buildEligibilityContext(
   scope?: GalleryKey[]
 ): EligibilityContext {
   const db = getDb();
-  const owned = ownedGalleryKeySet();
+  const owned = ownedGalleryKeys();
   const dismissed = dismissedGalleryKeys(db);
   let activeDownloads: Set<string>;
   let unreviewedFollowing: Set<string>;
@@ -216,7 +226,7 @@ const normalize = (value: string) =>
  * Each Doujin Provider's last banned-tag recheck verdict per gallery (true:
  * kept), for one banned-tag list. Rolls always recheck and refresh these
  * verdicts; cached page loads and feedback on served cards may reuse them
- * instead of waiting on the provider's network lookups again.
+ * instead of waiting on the Doujin Provider's network lookups again.
  */
 const providerVerdicts = new WeakMap<
   object,
@@ -234,13 +244,13 @@ function verdictsFor(provider: object, banned: string): Map<string, boolean> {
 
 export interface EligibilityOptions {
   /**
-   * Skip the provider recheck for galleries it already judged under the
+   * Skip the Doujin Provider recheck for galleries it already judged under the
    * current banned-tag list. Only for already-served cards and spares.
    */
   reuseProviderVerdicts?: boolean;
 }
 
-/** One provider's banned-tag recheck, adding the galleries it rejects to `rejected`. */
+/** One Doujin Provider's banned-tag recheck, adding the galleries it rejects to `rejected`. */
 async function recheckProviderItems(
   source: string,
   items: DoujinSearchResult[],

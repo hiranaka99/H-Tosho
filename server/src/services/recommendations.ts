@@ -37,7 +37,6 @@ import {
 import {
   buildEligibilityContext,
   eligibleRecommendations,
-  invalidateDismissedGalleries,
   type EligibilityContext,
   type EligibilityOptions,
 } from "./recommendationEligibility.js";
@@ -332,7 +331,7 @@ function fragmentFor(
   return ns ? `${ns}:${encoded}` : encoded;
 }
 
-/** Each resolved tag name (lowercased) mapped to its info, or null when the provider knows no such tag. */
+/** Each resolved tag name (lowercased) mapped to its info, or null when the Doujin Provider knows no such tag. */
 type TagResolutions = Map<string, ResolvedTagInfo | null>;
 
 /** Tag lookups in flight at once while resolving a profile's tags. */
@@ -387,7 +386,7 @@ async function resolveTagNames(
   return out;
 }
 
-/** The profile's resolved top tags; tags the provider does not know are left out. */
+/** The profile's resolved top tags; tags the Doujin Provider does not know are left out. */
 async function resolveProfileTags(
   profile: TasteProfile,
   provider: DoujinProvider | null | undefined,
@@ -1086,7 +1085,7 @@ async function doGenerate(
   // Legacy downloads without tags are scraped in the background; this roll
   // uses the tags that exist now and later rolls pick up what it finds.
   startTagBackfill(persistGalleryTags);
-  // The recommending Doujin Providers; a swapped provider invalidates the pool.
+  // The recommending Doujin Providers; swapping one invalidates the pool.
   const providers = SOURCES.map((source) => getDoujinProvider(source));
   const tagProvider = providers.find((p) => p?.resolveTagInfo !== undefined);
   const kavitaSignalsBuilt = buildKavitaSignals();
@@ -1335,9 +1334,9 @@ async function doGenerate(
 }
 
 /**
- * Cards and spares passed the provider's banned-tag recheck when they were
+ * Cards and spares passed the Doujin Provider's banned-tag recheck when they were
  * served, so cached page loads and feedback reuse those verdicts instead of
- * waiting on the provider's network lookups. Rolls still recheck, and a
+ * waiting on the Doujin Provider's network lookups. Rolls still recheck, and a
  * changed banned-tag list discards the verdicts.
  */
 const SERVED_ELIGIBILITY: EligibilityOptions = {
@@ -1625,7 +1624,7 @@ export function startRecommendationPreloading(
         const date = localDate();
         const cached = readCached(date);
         if (!cached) await generateFor(date, 0);
-        // A restarted server holds no provider verdicts; judging the cached
+        // A restarted server holds no Doujin Provider verdicts; judging the cached
         // cards and spares here spares the next page load that recheck.
         else
           await eligibleRecommendations(
@@ -1730,7 +1729,6 @@ export async function dismissAndReplace(
         },
       })
       .run();
-    invalidateDismissedGalleries();
     profileRevision += 1;
     if (!cached) return displayedRecommendations(cached);
     return reconcileAndRespond(cached);
@@ -1861,7 +1859,6 @@ export async function undoDismiss(
       throw new RecommendationTargetError(
         "This gallery isn’t dismissed, so there is nothing to undo."
       );
-    invalidateDismissedGalleries();
     profileRevision += 1;
     return restoreHistoryItem(source, galleryId);
   });

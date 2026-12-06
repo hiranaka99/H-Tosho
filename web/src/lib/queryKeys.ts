@@ -117,12 +117,15 @@ export const queryKeys = {
     ["watched-searches", "with-results"] as const,
   /** Watch folders in their saved order. */
   watchedSearchFolders: () => ["watched-search-folders"] as const,
+  /** Suggested Follows: artists the user collects but does not follow. */
+  suggestedFollows: () => ["suggested-follows"] as const,
   /** Galleries found by watched searches, in one of its views. */
   watchedGalleryFeed: (...scope: unknown[]) =>
     ["watched-gallery-feed", ...scope] as const,
   /**
    * The Following tab's feed pages: one page under its filters, or (without
    * filters) every cached or prefetched page, for patching them all at once.
+   * `followingFeedPage` reads a page's filters back from its key.
    */
   followingFeed: (filters?: FollowingFeedFilters, page?: number) =>
     filters === undefined
@@ -157,6 +160,31 @@ export const queryKeys = {
   unifiedSearchSnapshot: (query: string) =>
     ["unified-search-snapshot", query] as const,
 };
+
+/**
+ * The filters and page number in a key built by `queryKeys.followingFeed`, or
+ * undefined for any other key (Home's inbox, the Inbox count, All finds).
+ */
+export function followingFeedPage(
+  key: readonly unknown[]
+): { filters: FollowingFeedFilters; page: number } | undefined {
+  const [root, scope, filters, page] = key;
+  return root === "watched-gallery-feed" &&
+    scope === "following" &&
+    isFeedFilters(filters) &&
+    typeof page === "number"
+    ? { filters, page }
+    : undefined;
+}
+
+function isFeedFilters(value: unknown): value is FollowingFeedFilters {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "view" in value &&
+    (value.view === "inbox" || value.view === "history")
+  );
+}
 
 /** `[root]` without a scope (the prefix of every scope), else `[root, scope]`. */
 function scoped<const Root extends string, Scope>(

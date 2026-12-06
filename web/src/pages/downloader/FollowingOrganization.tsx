@@ -28,6 +28,7 @@ import { cn } from "../../lib/utils";
 import { isOneOf } from "../../../../server/src/contracts/guards";
 import { queryKeys } from "../../lib/queryKeys";
 import { useStableCallback } from "../../lib/useStableCallback";
+import { usePendingSet } from "../../lib/usePendingSet";
 import {
   editCachedFolders,
   refreshFolderFeeds,
@@ -630,12 +631,9 @@ export function FollowingFolders({
   const [editing, setEditing] = React.useState<number | null>(null);
   const [editName, setEditName] = React.useState("");
   const [removeTarget, setRemoveTarget] = React.useState<number | null>(null);
-  // Folders with a change in flight. Each folder saves on its own; the ref
-  // answers "is this one busy?" synchronously for back-to-back clicks.
-  const [pendingFolders, setPendingFolders] = React.useState<
-    ReadonlySet<number>
-  >(() => new Set());
-  const pendingRef = React.useRef(new Set<number>());
+  // Folders with a change in flight. Each folder saves on its own.
+  const [pendingFolders, markFolderPending, isFolderPending] =
+    usePendingSet<number>();
   // A folder shown before the server has saved it has a placeholder id below zero.
   const nextDraftId = React.useRef(-1);
   const [error, setError] = React.useState("");
@@ -677,10 +675,7 @@ export function FollowingFolders({
     return next;
   }, [folders, watches]);
   function markPending(ids: readonly number[], busy: boolean) {
-    for (const folderId of ids)
-      if (busy) pendingRef.current.add(folderId);
-      else pendingRef.current.delete(folderId);
-    setPendingFolders(new Set(pendingRef.current));
+    for (const folderId of ids) markFolderPending(folderId, busy);
   }
   /**
    * Shows a folder change at once, then saves it. `show` applies the change
@@ -693,7 +688,7 @@ export function FollowingFolders({
     save: () => Promise<void>,
     folder?: WatchedSearchFolder
   ): Promise<boolean> {
-    if (stale || ids.some((folderId) => pendingRef.current.has(folderId)))
+    if (stale || ids.some((folderId) => isFolderPending(folderId)))
       return false;
     markPending(ids, true);
     setError("");
@@ -785,7 +780,7 @@ export function FollowingFolders({
   });
   const submitRename = useStableCallback((folder: WatchedSearchFolder) => {
     const draft = editName.trim();
-    if (!draft || pendingRef.current.has(folder.id)) return;
+    if (!draft || isFolderPending(folder.id)) return;
     setEditing(null);
     void change(
       [folder.id],
@@ -991,7 +986,7 @@ export function FollowingFolders({
         }}
         onConfirm={() => {
           if (stale) void onRefresh();
-          else if (target && !pendingRef.current.has(target.id)) remove(target);
+          else if (target && !isFolderPending(target.id)) remove(target);
           else if (!target) setRemoveTarget(null);
         }}
       />

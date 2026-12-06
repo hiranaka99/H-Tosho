@@ -1,8 +1,8 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
+import { isStringArray, parseJson } from "../contracts/guards.js";
 import { getDb, schema } from "../db/index.js";
 import type { KavitaSeriesMetadataDto } from "../kavita/types.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
-import { invalidateRecommendationSeries } from "./recommendationSignals.js";
 import { getKavitaConnection, onSettingChange } from "./settings.js";
 import { invalidateSeriesCoverCache } from "./seriesCoverCache.js";
 import {
@@ -92,6 +92,18 @@ function setCacheEntry(id: number, entry: Entry): void {
   }
 }
 
+const invalidationListeners = new Set<(seriesId: number) => void>();
+
+/**
+ * Hear of every `invalidateSeriesArtists` call, so a module that builds on
+ * this metadata (recommendation taste signals) drops its copy too.
+ */
+export function onSeriesArtistsInvalidated(
+  listener: (seriesId: number) => void
+): void {
+  invalidationListeners.add(listener);
+}
+
 /** Drop remembered and saved artists and tags after Kavita metadata is rewritten. */
 export function invalidateSeriesArtists(seriesId: number): void {
   const table = schema.seriesSearchMetadata;
@@ -108,7 +120,7 @@ export function invalidateSeriesArtists(seriesId: number): void {
   clearCachedSeriesMetadataForSignals(seriesId);
   inflight.delete(seriesId);
   generations.set(seriesId, (generations.get(seriesId) ?? 0) + 1);
-  invalidateRecommendationSeries(seriesId);
+  for (const listener of invalidationListeners) listener(seriesId);
   // Also drops the cached library listings that show the series.
   invalidateSeriesCoverCache(seriesId);
 }
@@ -185,6 +197,67 @@ function loadSaved(connectionKey: string, ids: number[]): Map<number, Entry> {
       const tags = row.tagsJson === null ? null : parseStrings(row.tagsJson);
       if (artists && tags !== undefined)
         out.set(row.seriesId, { artists, tags, at: row.readAt });
+    }
+  }
+  return out;
+}
+
+/** One series' saved search metadata, complete enough to build a taste signal from. */
+export interface SavedSignalMetadata {
+  artists: string[];
+  /** Tag titles, without genres. */
+  tags: string[];
+  genres: string[];
+  webLinks: string | null;
+  /** When it was read from Kavita (ms since the epoch). */
+  readAt: number;
+}
+
+/**
+ * Saved series search metadata for the current connection, for recommendation
+ * taste signals. Only rows read from Kavita within the refresh window count,
+ * so a Kavita edit reaches the signals as soon as it reaches the library.
+ * Rows saved before genres were kept are left out, as are malformed ones, so
+ * those series are read from Kavita instead.
+ */
+export function loadSavedSignalMetadata(
+  seriesIds: number[]
+): Map<number, SavedSignalMetadata> {
+  const out = new Map<number, SavedSignalMetadata>();
+  if (seriesIds.length === 0) return out;
+  const table = schema.seriesSearchMetadata;
+  const connectionKey = currentConnectionKey();
+  const freshSince = Date.now() - TTL_MS;
+  const db = getDb();
+  for (let i = 0; i < seriesIds.length; i += ID_CHUNK) {
+    const rows = db
+      .select()
+      .from(table)
+      .where(
+        and(
+          eq(table.connectionKey, connectionKey),
+          inArray(table.seriesId, seriesIds.slice(i, i + ID_CHUNK)),
+          isNotNull(table.genresJson),
+          gt(table.readAt, freshSince)
+        )
+      )
+      .all();
+    for (const row of rows) {
+      const artists = parseJson(row.artistsJson);
+      const tags = row.tagsJson === null ? [] : parseJson(row.tagsJson);
+      const genres = parseJson(row.genresJson);
+      if (
+        isStringArray(artists) &&
+        isStringArray(tags) &&
+        isStringArray(genres)
+      )
+        out.set(row.seriesId, {
+          artists,
+          tags,
+          genres,
+          webLinks: row.webLinks,
+          readAt: row.readAt,
+        });
     }
   }
   return out;

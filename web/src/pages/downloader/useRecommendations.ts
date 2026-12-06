@@ -15,9 +15,9 @@ import { recommendationQuery } from "../../lib/recommendationQuery";
 import { toast } from "../../lib/toast";
 import type { DownloaderTab } from "./state";
 import { galleryKey } from "./ownership";
+import { usePendingSet } from "../../lib/usePendingSet";
 import {
   useLayeredWrites,
-  usePendingSet,
   useRecommendationWrites,
   withoutRecommendation,
   withRestoredRecommendation,

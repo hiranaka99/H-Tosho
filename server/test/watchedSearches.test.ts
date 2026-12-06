@@ -991,30 +991,6 @@ describe("watched inbox and history", () => {
         ).status,
         400
       );
-    const id = Number(
-      getDb()
-        .insert(schema.jobs)
-        .values({
-          type: "check-watched-searches",
-          status: "completed",
-          payloadJson: "{}",
-        })
-        .run().lastInsertRowid
-    );
-    getDb()
-      .insert(schema.jobs)
-      .values(
-        Array.from({ length: 101 }, () => ({
-          type: "scan-new",
-          status: "completed",
-          payloadJson: "{}",
-        }))
-      )
-      .run();
-    assert.equal(
-      (await readJson(await api.request("/watched-searches/check-status"))).id,
-      id
-    );
   });
 
   it("migration 20 creates performance indexes used by feed dedupe, active job checks, and asset size sums", async () => {
