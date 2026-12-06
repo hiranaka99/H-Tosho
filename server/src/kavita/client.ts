@@ -541,6 +541,31 @@ export class KavitaClient {
     return this.mapSeries(await this.getSeriesDto(seriesId));
   }
 
+  /**
+   * GET /api/Series/{seriesId}, or null when Kavita no longer has the series:
+   * Kavita answers a deleted (or inaccessible) series with an empty 204, and
+   * some versions with a 404.
+   */
+  async findSeries(
+    seriesId: number,
+    signal?: AbortSignal
+  ): Promise<KavitaSeries | null> {
+    const path = `/Series/${seriesId}`;
+    const action = `Get series ${seriesId}`;
+    const res = await fetchJsonRetry(
+      this.url(path),
+      { headers: this.headers, signal },
+      15_000,
+      { raw: true }
+    );
+    if (res.status === 204 || res.status === 404) return null;
+    if (res.status !== 200)
+      throw this.requestError(action, path, res.status, res.data);
+    return this.mapSeries(
+      this.checked(action, path, isKavitaSeriesDto, res.data)
+    );
+  }
+
   async getSeriesDto(
     seriesId: number,
     signal?: AbortSignal
