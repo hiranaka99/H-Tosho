@@ -56,8 +56,9 @@ import { VolumeCoverChanges } from "./VolumeCoverChanges";
 import type { CurrentKavita } from "../lib/identifyCurrent";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 
+const loadArtistWorksBrowser = () => import("./ArtistWorksBrowser");
 const ArtistWorksBrowser = React.lazy(() =>
-  import("./ArtistWorksBrowser").then((m) => ({
+  loadArtistWorksBrowser().then((m) => ({
     default: m.ArtistWorksBrowser,
   }))
 );
@@ -1467,6 +1468,13 @@ export function IdentifyModal({
       return next;
     });
   }, []);
+  const selectArtistWork = React.useCallback(
+    (candidate: MatchCandidate) => {
+      setManualCandidate(candidate);
+      reviewCandidate(candidate, true);
+    },
+    [reviewCandidate]
+  );
 
   return (
     <>
@@ -1536,6 +1544,8 @@ export function IdentifyModal({
                     disabled={apply.isPending}
                     aria-expanded={browseArtists}
                     aria-controls={artistBrowserId}
+                    onPointerEnter={() => void loadArtistWorksBrowser()}
+                    onFocus={() => void loadArtistWorksBrowser()}
                     onClick={() => setBrowseArtists((value) => !value)}
                   >
                     {browseArtists ? (
@@ -1604,10 +1614,7 @@ export function IdentifyModal({
                     active={!selected}
                     seriesTitle={current.name}
                     artists={savedArtists}
-                    onSelect={(candidate) => {
-                      setManualCandidate(candidate);
-                      reviewCandidate(candidate, true);
-                    }}
+                    onSelect={selectArtistWork}
                   />
                 </React.Suspense>
               </div>
