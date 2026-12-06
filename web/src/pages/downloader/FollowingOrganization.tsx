@@ -27,6 +27,16 @@ import { ConfirmDialog } from "../../components/dialog";
 import { cn } from "../../lib/utils";
 import { isOneOf } from "../../../../server/src/contracts/guards";
 import { queryKeys } from "../../lib/queryKeys";
+import { useStableCallback } from "../../lib/useStableCallback";
+import { usePendingSet } from "../../lib/usePendingSet";
+import {
+  editCachedFolders,
+  refreshFolderFeeds,
+  reorderFolders,
+  showFolderRemoved,
+  showNewFolder,
+  writeCachedFolder,
+} from "./watchCache";
 
 export const WATCH_DRAG_TYPE = "application/x-h-tosho-watch";
 
@@ -57,10 +67,11 @@ function WatchFolderDropTarget({
     <li
       data-watch-folder-id={folderId ?? "unfiled"}
       aria-label={folderName}
+      // Readiness lives in the border and a label over it, so a drag never changes folder height.
       className={cn(
-        "rounded-lg border border-transparent px-2 py-2 sm:px-3",
-        acceptsWatch && "border-dashed border-primary/40",
-        active && "border-primary bg-primary/10"
+        "relative rounded-lg border border-transparent px-2 py-2 sm:px-3",
+        acceptsWatch && "border-dashed border-primary/50",
+        active && "border-solid border-primary bg-primary/10"
       )}
       onDragOver={(event) => {
         if (
@@ -105,19 +116,240 @@ function WatchFolderDropTarget({
         <div className="min-w-0 flex-1">{children}</div>
       </div>
       {acceptsWatch && (
-        <p
+        <span
           className={cn(
-            "mt-1 break-words pl-6 text-xs",
+            "pointer-events-none absolute -top-2 right-3 max-w-[calc(100%-1.5rem)] truncate rounded-full bg-surface px-1.5 text-[11px] font-medium leading-4",
             active ? "text-primary" : "text-muted"
           )}
         >
-          {active ? "Release to move watch here" : "Drop watch here"}
-        </p>
+          {active ? "Release to move watch here" : "Drop here"}
+        </span>
       )}
       {content}
     </li>
   );
 }
+
+const NO_WATCHES: readonly WatchedSearch[] = [];
+
+function sameWatches(
+  a: readonly WatchedSearch[],
+  b: readonly WatchedSearch[]
+): boolean {
+  return a.length === b.length && a.every((watch, index) => watch === b[index]);
+}
+
+/**
+ * Memo comparison for a folder's props: identity for each prop, except its
+ * watch list, which a regrouping rebuilds and so compares watch by watch.
+ */
+function sameFolderProps<P extends { items: readonly WatchedSearch[] }>(
+  a: P,
+  b: P
+): boolean {
+  for (const key in a) {
+    if (key === "items" ? !sameWatches(a.items, b.items) : a[key] !== b[key])
+      return false;
+  }
+  return true;
+}
+
+const WatchFolderList = React.memo(function WatchFolderList({
+  folderId,
+  items,
+  renderWatch,
+}: {
+  folderId: number | null;
+  items: readonly WatchedSearch[];
+  renderWatch: (watch: WatchedSearch) => React.ReactNode;
+}) {
+  return (
+    <div
+      data-watch-folder-content={folderId ?? "unfiled"}
+      className="mt-1 border-l border-border pl-2 sm:ml-3 sm:pl-4"
+    >
+      {items.length ? (
+        items.map(renderWatch)
+      ) : (
+        <p className="py-3 text-xs text-muted">Empty</p>
+      )}
+    </div>
+  );
+}, sameFolderProps);
+
+interface FolderActions {
+  move: (folder: WatchedSearchFolder, direction: -1 | 1) => void;
+  startRename: (folder: WatchedSearchFolder) => void;
+  changeEditName: (name: string) => void;
+  submitRename: (folder: WatchedSearchFolder) => void;
+  cancelRename: () => void;
+  requestRemove: (folderId: number) => void;
+}
+
+/** One folder (or Unfiled, for `folder: null`) as a drop target with its watches. */
+const WatchFolderGroup = React.memo(function WatchFolderGroup({
+  folder,
+  isFirst,
+  isLast,
+  items,
+  watchesReady,
+  renderWatch,
+  draggedWatch,
+  dropDisabled,
+  onMoveWatch,
+  editing,
+  editName,
+  pending,
+  stale,
+  actions,
+}: {
+  folder: WatchedSearchFolder | null;
+  isFirst: boolean;
+  isLast: boolean;
+  items: readonly WatchedSearch[];
+  watchesReady: boolean;
+  renderWatch: (watch: WatchedSearch) => React.ReactNode;
+  draggedWatch: WatchedSearch | null;
+  dropDisabled: boolean;
+  onMoveWatch: (watch: WatchedSearch, folderId: number | null) => void;
+  editing: boolean;
+  editName: string;
+  pending: boolean;
+  stale: boolean;
+  actions: FolderActions;
+}) {
+  return (
+    <WatchFolderDropTarget
+      folderId={folder?.id ?? null}
+      folderName={folder?.name ?? "Unfiled"}
+      draggedWatch={draggedWatch}
+      disabled={dropDisabled}
+      onMove={onMoveWatch}
+      content={
+        watchesReady && (
+          <WatchFolderList
+            folderId={folder?.id ?? null}
+            items={items}
+            renderWatch={renderWatch}
+          />
+        )
+      }
+    >
+      {folder === null ? (
+        <div className="flex min-h-11 items-center gap-2">
+          <h4 className="text-sm font-medium">Unfiled</h4>
+          {watchesReady && (
+            <span
+              className="text-xs tabular-nums text-muted"
+              aria-label={`${items.length} watches`}
+            >
+              {items.length}
+            </span>
+          )}
+        </div>
+      ) : editing ? (
+        <form
+          aria-label={`Rename folder ${folder.name}`}
+          className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center"
+          onSubmit={(event) => {
+            event.preventDefault();
+            actions.submitRename(folder);
+          }}
+        >
+          <label className="min-w-0 flex-1 text-xs text-muted">
+            Folder name
+            <Input
+              autoFocus
+              className="mt-1 h-11"
+              maxLength={120}
+              value={editName}
+              onChange={(event) => actions.changeEditName(event.target.value)}
+              disabled={pending}
+            />
+          </label>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              className="min-h-11"
+              type="submit"
+              disabled={pending || stale || !editName.trim()}
+            >
+              Save folder
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="min-h-11"
+              type="button"
+              disabled={pending}
+              onClick={actions.cancelRename}
+            >
+              Cancel rename
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <h4 className="min-w-0 break-words font-sans text-sm font-medium">
+              {folder.name}
+            </h4>
+            {watchesReady && (
+              <span
+                className="shrink-0 text-xs tabular-nums text-muted"
+                aria-label={`${items.length} watches`}
+              >
+                {items.length}
+              </span>
+            )}
+          </div>
+          <div className="flex shrink-0 gap-1">
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-11 w-11"
+              disabled={pending || stale || isFirst}
+              aria-label={`Move folder ${folder.name} up`}
+              onClick={() => actions.move(folder, -1)}
+            >
+              <ArrowUp className="h-4 w-4" />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-11 w-11"
+              disabled={pending || stale || isLast}
+              aria-label={`Move folder ${folder.name} down`}
+              onClick={() => actions.move(folder, 1)}
+            >
+              <ArrowDown className="h-4 w-4" />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-11 w-11"
+              disabled={pending}
+              aria-label={`Rename folder ${folder.name}`}
+              onClick={() => actions.startRename(folder)}
+            >
+              <Pencil className="h-4 w-4" />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-11 w-11"
+              disabled={pending}
+              aria-label={`Delete folder ${folder.name}`}
+              onClick={() => actions.requestRemove(folder.id)}
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      )}
+    </WatchFolderDropTarget>
+  );
+}, sameFolderProps);
 
 export function cadenceLabel(minutes: number): string {
   if (minutes === 0) return "Off";
@@ -399,7 +631,11 @@ export function FollowingFolders({
   const [editing, setEditing] = React.useState<number | null>(null);
   const [editName, setEditName] = React.useState("");
   const [removeTarget, setRemoveTarget] = React.useState<number | null>(null);
-  const [pending, setPending] = React.useState(false);
+  // Folders with a change in flight. Each folder saves on its own.
+  const [pendingFolders, markFolderPending, isFolderPending] =
+    usePendingSet<number>();
+  // A folder shown before the server has saved it has a placeholder id below zero.
+  const nextDraftId = React.useRef(-1);
   const [error, setError] = React.useState("");
   const [conflicted, setConflicted] = React.useState<{
     id: number;
@@ -438,39 +674,31 @@ export function FollowingFolders({
       (next.get(watch.folderId) ?? unfiled).push(watch);
     return next;
   }, [folders, watches]);
-  function renderContents(folderId: number | null) {
-    if (!watchesReady) return null;
-    const items = groups.get(folderId) ?? [];
-    return (
-      <div
-        data-watch-folder-content={folderId ?? "unfiled"}
-        className="mt-1 border-l border-border pl-2 sm:ml-3 sm:pl-4"
-      >
-        {items.length ? (
-          items.map(renderWatch)
-        ) : (
-          <p className="py-3 text-xs text-muted">Empty</p>
-        )}
-      </div>
-    );
+  function markPending(ids: readonly number[], busy: boolean) {
+    for (const folderId of ids) markFolderPending(folderId, busy);
   }
-  async function mutate(
-    action: () => Promise<unknown>,
+  /**
+   * Shows a folder change at once, then saves it. `show` applies the change
+   * to the cache and returns its undo; `save` sends it and writes the reply.
+   * Only the folders in `ids` wait for it; the rest stay usable.
+   */
+  async function change(
+    ids: readonly number[],
+    show: () => () => void,
+    save: () => Promise<void>,
     folder?: WatchedSearchFolder
   ): Promise<boolean> {
-    if (pending || stale) return false;
-    setPending(true);
+    if (stale || ids.some((folderId) => isFolderPending(folderId)))
+      return false;
+    markPending(ids, true);
     setError("");
+    const undo = show();
     try {
-      await action();
-      await Promise.all([
-        onRefresh(),
-        qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() }),
-        qc.invalidateQueries({ queryKey: queryKeys.watchedGalleryFeed() }),
-      ]);
+      await save();
       setConflicted(null);
       return true;
     } catch (failure) {
+      undo();
       if (failure instanceof ApiError && failure.status === 409) {
         if (folder) setConflicted({ id: folder.id, revision: folder.revision });
         setError(
@@ -484,22 +712,117 @@ export function FollowingFolders({
       }
       return false;
     } finally {
-      setPending(false);
+      markPending(ids, false);
     }
+  }
+  function create(folderName: string) {
+    const draftId = nextDraftId.current--;
+    closeCreate();
+    void change(
+      [draftId],
+      () => showNewFolder(qc, draftId, folderName),
+      async () =>
+        writeCachedFolder(
+          qc,
+          await api.addWatchedSearchFolder(folderName),
+          draftId
+        )
+    ).then((saved) => {
+      // A failed create reopens the form with its name.
+      if (!saved) {
+        setCreating(true);
+        setName(folderName);
+      }
+      return undefined;
+    });
   }
   async function move(folder: WatchedSearchFolder, direction: -1 | 1) {
     const index = folders.findIndex((item) => item.id === folder.id);
     const neighbor = folders[index + direction];
-    if (!neighbor) return;
-    await mutate(
+    // A folder still being created has no place on the server yet.
+    if (!neighbor || neighbor.id < 0) return;
+    await change(
+      [folder.id, neighbor.id],
       () =>
-        api.updateWatchedSearchFolder(folder.id, {
-          expectedRevision: folder.revision,
-          position: index + direction,
-        }),
+        editCachedFolders(qc, (current) =>
+          reorderFolders(current, folder.id, index + direction)
+        ),
+      async () =>
+        writeCachedFolder(
+          qc,
+          await api.updateWatchedSearchFolder(folder.id, {
+            expectedRevision: folder.revision,
+            position: index + direction,
+          })
+        ),
       folder
     );
   }
+  function remove(folder: WatchedSearchFolder) {
+    setRemoveTarget(null);
+    void change(
+      [folder.id],
+      () => showFolderRemoved(qc, folder.id, watches),
+      async () => {
+        await api.removeWatchedSearchFolder(folder.id, folder.revision);
+        void refreshFolderFeeds(qc);
+      },
+      folder
+    );
+  }
+  const moveFolder = useStableCallback(
+    (folder: WatchedSearchFolder, direction: -1 | 1) =>
+      void move(folder, direction)
+  );
+  const startRename = useStableCallback((folder: WatchedSearchFolder) => {
+    setEditing(folder.id);
+    setEditName(folder.name);
+  });
+  const submitRename = useStableCallback((folder: WatchedSearchFolder) => {
+    const draft = editName.trim();
+    if (!draft || isFolderPending(folder.id)) return;
+    setEditing(null);
+    void change(
+      [folder.id],
+      () =>
+        editCachedFolders(qc, (current) =>
+          current.map((item) =>
+            item.id === folder.id ? { ...item, name: draft } : item
+          )
+        ),
+      async () =>
+        writeCachedFolder(
+          qc,
+          await api.updateWatchedSearchFolder(folder.id, {
+            expectedRevision: folder.revision,
+            name: draft,
+          })
+        ),
+      folder
+    ).then((saved) => {
+      // A failed rename reopens the form with its draft.
+      if (!saved) {
+        setEditing(folder.id);
+        setEditName(draft);
+      }
+      return undefined;
+    });
+  });
+  const cancelRename = useStableCallback(() => setEditing(null));
+  const requestRemove = useStableCallback((folderId: number) =>
+    setRemoveTarget(folderId)
+  );
+  const folderActions = React.useMemo<FolderActions>(
+    () => ({
+      move: moveFolder,
+      startRename,
+      changeEditName: setEditName,
+      submitRename,
+      cancelRename,
+      requestRemove,
+    }),
+    [moveFolder, startRename, submitRename, cancelRename, requestRemove]
+  );
   return (
     <section
       aria-labelledby={`${id}-heading`}
@@ -513,20 +836,13 @@ export function FollowingFolders({
           <form
             id={`${id}-create`}
             aria-label="Add a watch folder"
-            aria-busy={pending}
             data-owns-escape=""
             onSubmit={(event) => {
               event.preventDefault();
-              if (name.trim())
-                void mutate(() => api.addWatchedSearchFolder(name.trim())).then(
-                  (saved) => {
-                    if (saved) closeCreate();
-                    return undefined;
-                  }
-                );
+              if (name.trim() && !stale) create(name.trim());
             }}
             onKeyDown={(event) => {
-              if (event.key === "Escape" && !pending) {
+              if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();
                 closeCreate();
@@ -545,21 +861,14 @@ export function FollowingFolders({
               maxLength={120}
               value={name}
               onChange={(event) => setName(event.target.value)}
-              disabled={pending}
               aria-describedby={error ? `${id}-error` : undefined}
             />
             <Button
               className="min-h-11 shrink-0"
               size="sm"
               type="submit"
-              disabled={pending || stale || !name.trim()}
+              disabled={stale || !name.trim()}
             >
-              {pending && (
-                <Loader2
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 animate-spin"
-                />
-              )}
               Create
             </Button>
             <Button
@@ -567,7 +876,6 @@ export function FollowingFolders({
               size="icon"
               variant="ghost"
               type="button"
-              disabled={pending}
               aria-label="Cancel new folder"
               title="Cancel"
               onClick={closeCreate}
@@ -582,7 +890,7 @@ export function FollowingFolders({
             size="sm"
             variant="ghost"
             type="button"
-            disabled={pending || stale}
+            disabled={stale}
             aria-expanded={creating}
             aria-controls={`${id}-create`}
             onClick={() => {
@@ -616,151 +924,45 @@ export function FollowingFolders({
       )}
       <ul className="flex flex-col gap-3" aria-label="Watch folders">
         {folders.map((folder, index) => (
-          <WatchFolderDropTarget
+          <WatchFolderGroup
             key={folder.id}
-            folderId={folder.id}
-            folderName={folder.name}
+            folder={folder}
+            isFirst={index === 0}
+            isLast={index === folders.length - 1}
+            items={groups.get(folder.id) ?? NO_WATCHES}
+            watchesReady={watchesReady}
+            renderWatch={renderWatch}
             draggedWatch={draggedWatch}
-            disabled={pending || stale || movePending || editing === folder.id}
-            onMove={onMoveWatch}
-            content={renderContents(folder.id)}
-          >
-            {editing === folder.id ? (
-              <form
-                aria-label={`Rename folder ${folder.name}`}
-                className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (editName.trim())
-                    void mutate(
-                      () =>
-                        api.updateWatchedSearchFolder(folder.id, {
-                          expectedRevision: folder.revision,
-                          name: editName.trim(),
-                        }),
-                      folder
-                    ).then((saved) => {
-                      if (saved) setEditing(null);
-                      return undefined;
-                    });
-                }}
-              >
-                <label className="min-w-0 flex-1 text-xs text-muted">
-                  Folder name
-                  <Input
-                    autoFocus
-                    className="mt-1 h-11"
-                    maxLength={120}
-                    value={editName}
-                    onChange={(event) => setEditName(event.target.value)}
-                    disabled={pending}
-                  />
-                </label>
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    className="min-h-11"
-                    type="submit"
-                    disabled={pending || stale || !editName.trim()}
-                  >
-                    Save folder
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="min-h-11"
-                    type="button"
-                    disabled={pending}
-                    onClick={() => setEditing(null)}
-                  >
-                    Cancel rename
-                  </Button>
-                </div>
-              </form>
-            ) : (
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <h4 className="min-w-0 break-words font-sans text-sm font-medium">
-                    {folder.name}
-                  </h4>
-                  {watchesReady && (
-                    <span
-                      className="shrink-0 text-xs tabular-nums text-muted"
-                      aria-label={`${groups.get(folder.id)?.length ?? 0} watches`}
-                    >
-                      {groups.get(folder.id)?.length ?? 0}
-                    </span>
-                  )}
-                </div>
-                <div className="flex shrink-0 gap-1">
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="h-11 w-11"
-                    disabled={pending || stale || index === 0}
-                    aria-label={`Move folder ${folder.name} up`}
-                    onClick={() => void move(folder, -1)}
-                  >
-                    <ArrowUp className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="h-11 w-11"
-                    disabled={pending || stale || index === folders.length - 1}
-                    aria-label={`Move folder ${folder.name} down`}
-                    onClick={() => void move(folder, 1)}
-                  >
-                    <ArrowDown className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="h-11 w-11"
-                    disabled={pending}
-                    aria-label={`Rename folder ${folder.name}`}
-                    onClick={() => {
-                      setEditing(folder.id);
-                      setEditName(folder.name);
-                    }}
-                  >
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="h-11 w-11"
-                    disabled={pending}
-                    aria-label={`Delete folder ${folder.name}`}
-                    onClick={() => setRemoveTarget(folder.id)}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
-              </div>
-            )}
-          </WatchFolderDropTarget>
+            dropDisabled={
+              pendingFolders.has(folder.id) ||
+              stale ||
+              movePending ||
+              editing === folder.id
+            }
+            onMoveWatch={onMoveWatch}
+            editing={editing === folder.id}
+            editName={editing === folder.id ? editName : ""}
+            pending={pendingFolders.has(folder.id)}
+            stale={stale}
+            actions={folderActions}
+          />
         ))}
-        <WatchFolderDropTarget
-          folderId={null}
-          folderName="Unfiled"
+        <WatchFolderGroup
+          folder={null}
+          isFirst={false}
+          isLast={false}
+          items={groups.get(null) ?? NO_WATCHES}
+          watchesReady={watchesReady}
+          renderWatch={renderWatch}
           draggedWatch={draggedWatch}
-          disabled={pending || stale || movePending}
-          onMove={onMoveWatch}
-          content={renderContents(null)}
-        >
-          <div className="flex min-h-11 items-center gap-2">
-            <h4 className="text-sm font-medium">Unfiled</h4>
-            {watchesReady && (
-              <span
-                className="text-xs tabular-nums text-muted"
-                aria-label={`${groups.get(null)?.length ?? 0} watches`}
-              >
-                {groups.get(null)?.length ?? 0}
-              </span>
-            )}
-          </div>
-        </WatchFolderDropTarget>
+          dropDisabled={stale || movePending}
+          onMoveWatch={onMoveWatch}
+          editing={false}
+          editName=""
+          pending={false}
+          stale={stale}
+          actions={folderActions}
+        />
       </ul>
       <ConfirmDialog
         open={removeTarget !== null}
@@ -778,20 +980,13 @@ export function FollowingFolders({
           ) : undefined
         }
         confirmLabel={stale ? "Reload folders" : "Delete folder"}
-        pending={pending}
+        pending={false}
         onOpenChange={(open) => {
-          if (!open && !pending) setRemoveTarget(null);
+          if (!open) setRemoveTarget(null);
         }}
         onConfirm={() => {
           if (stale) void onRefresh();
-          else if (target && !pending)
-            void mutate(
-              () => api.removeWatchedSearchFolder(target.id, target.revision),
-              target
-            ).then((saved) => {
-              if (saved) setRemoveTarget(null);
-              return undefined;
-            });
+          else if (target && !isFolderPending(target.id)) remove(target);
           else if (!target) setRemoveTarget(null);
         }}
       />

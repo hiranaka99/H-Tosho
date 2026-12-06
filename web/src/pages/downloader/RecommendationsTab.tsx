@@ -61,16 +61,22 @@ export function RecommendationsTab({
     doRefreshRecs,
     visibleRecs,
     dismissedGalleries,
-    feedbackPending,
+    pendingKeys,
     setFeedbackItem,
     feedbackQuery,
     updateFeedback,
     undoDismissGallery,
     recLibs,
     recSettings,
-    recLibraryPending,
+    recLibraryPendingIds,
     toggleRecLibrary,
   } = recommendations;
+  // A refresh replaces every pick, so it holds every card's actions; feedback
+  // on one card holds only that card, and a library save only that library.
+  // Saved feedback and libraries can still change the picks, so a refresh
+  // waits for them.
+  const busy = recsRefreshing || recsLoading;
+  const saving = pendingKeys.size > 0 || recLibraryPendingIds.size > 0;
   return (
     <div className="flex flex-col gap-4">
       <Card className="flex min-w-0 flex-col gap-3 p-3 sm:p-4">
@@ -95,11 +101,7 @@ export function RecommendationsTab({
                     variant="outline"
                     aria-pressed={!excluded}
                     disabled={
-                      !recSettings ||
-                      recLibraryPending !== null ||
-                      recsRefreshing ||
-                      feedbackPending !== null ||
-                      recsLoading
+                      !recSettings || recLibraryPendingIds.has(lib.id) || busy
                     }
                     onClick={() => void toggleRecLibrary(lib)}
                     title={
@@ -114,7 +116,7 @@ export function RecommendationsTab({
                         : "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15"
                     )}
                   >
-                    {recLibraryPending === lib.id ? (
+                    {recLibraryPendingIds.has(lib.id) ? (
                       <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                     ) : (
                       <CheckCircle2
@@ -157,12 +159,7 @@ export function RecommendationsTab({
               <React.Suspense fallback={null}>
                 <RecommendationFeedbackManager
                   feedback={feedbackQuery.data}
-                  pending={
-                    feedbackPending !== null ||
-                    recsRefreshing ||
-                    recLibraryPending !== null ||
-                    recsLoading
-                  }
+                  pending={busy}
                   onAction={(request) => void updateFeedback(request)}
                 />
               </React.Suspense>
@@ -172,12 +169,7 @@ export function RecommendationsTab({
               variant="outline"
               className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full sm:w-auto"
               onClick={() => void doRefreshRecs()}
-              disabled={
-                recsRefreshing ||
-                recLibraryPending !== null ||
-                feedbackPending !== null ||
-                recsLoading
-              }
+              disabled={busy || saving}
               title="Get a fresh selection of recommendations"
             >
               <RotateCcw
@@ -282,10 +274,13 @@ export function RecommendationsTab({
                   variant="ghost"
                   className="max-lg:min-h-11 pointer-coarse:min-h-11 shrink-0"
                   onClick={() => void undoDismissGallery(item)}
-                  disabled={feedbackPending !== null || recsRefreshing}
+                  disabled={
+                    recsRefreshing ||
+                    pendingKeys.has(`${item.source}:${item.galleryId}`)
+                  }
                   aria-label={`Undo dismissal of ${item.title}`}
                 >
-                  {feedbackPending === `${item.source}:${item.galleryId}` ? (
+                  {pendingKeys.has(`${item.source}:${item.galleryId}`) ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <RotateCcw className="h-3.5 w-3.5" />
@@ -346,10 +341,8 @@ export function RecommendationsTab({
                   reasons={item.reasons}
                   feedback={{
                     pending:
-                      feedbackPending !== null ||
-                      recsRefreshing ||
-                      recLibraryPending !== null ||
-                      recsLoading,
+                      busy ||
+                      pendingKeys.has(`${item.source}:${item.galleryId}`),
                     onOpen: setFeedbackItem,
                   }}
                 />

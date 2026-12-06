@@ -77,6 +77,11 @@ export interface DoujinProviderDescriptor {
   readonly color: string;
   readonly capabilities: DoujinProviderCapabilities;
   /**
+   * How many of its watches a Following check searches at once. Only a
+   * Doujin Provider that tolerates parallel searches has more than 1.
+   */
+  readonly watchCheckConcurrency: number;
+  /**
    * The sorts this Doujin Provider honours, in menu order, starting with
    * `default`. The single source for the server's sorts metadata and the web's
    * sort menus; a sort that is not listed falls back to `default`.

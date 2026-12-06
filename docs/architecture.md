@@ -162,6 +162,12 @@ behaviour is documented in the [README](../README.md) and the
   writes, also deletes the series' saved row for the current connection. A
   connection change only clears memory; the daily database maintenance
   deletes rows not read from Kavita for 30 days.
+  Each row also keeps the series' genres (`genres_json`; NULL on rows saved
+  before genres were kept) and web links (`web_links`), so recommendation taste
+  signals can start from it: `loadSavedSignalMetadata()` serves them rows read
+  within the same hour, and a seeded signal counts as read when its row was.
+  `onSeriesArtistsInvalidated()` tells the signals module about each
+  invalidation.
 - `GET /kavita/status` (`routes/api/kavita.ts`), which the connection
   indicator polls from every open tab, reuses its last connection test for 30
   seconds, errors included, and concurrent polls share one in-flight test.
@@ -372,8 +378,9 @@ behaviour is documented in the [README](../README.md) and the
   a pure descriptor and a server-side adapter. The descriptors live in
   `contracts/doujinProviders/` (`hitomi.ts`, `nhentai.ts`, `ehentai.ts`), and
   `index.ts` lists them. Server and web import them from there. A descriptor
-  states the Doujin Provider's own facts: its id, display name and colour, and
-  how its gallery references parse. It never imports server I/O, and the
+  states the Doujin Provider's own facts: its id, display name and colour,
+  how its gallery references parse, and how many of its watches a Following
+  check searches at once (`watchCheckConcurrency`; Hitomi 3, others 1). It never imports server I/O, and the
   contract suite (`test/doujinProviderDescriptors.test.ts`) checks this. Facts
   that change at runtime, such as the active E-Hentai site, stay in the
   providers payload (`listDoujinProviders`).
@@ -651,7 +658,11 @@ behaviour is documented in the [README](../README.md) and the
   first use: its `trackTopic()` triggers report each written row id, and the
   next check rereads only those rows (a check inside a transaction reads them
   all fresh). Rule: a check's results are identical to a check that reads
-  everything fresh.
+  everything fresh. The owned set and tag profiles predate `trackTopic()` and
+  stay hand-maintained on purpose: a recorded download updates one key and one
+  profile in place, where a trigger-driven reload would re-read both tables
+  after every download. Recommendation eligibility shares the same held owned
+  set (`ownedGalleryKeys()`) under the same rule.
 - Better editions are part of the same check. `betterEditionReasons()` reports an
   incoming gallery as an uncensored/decensored edition of an owned copy that is
   censored or not marked either way: same work with censorship labels removed,
@@ -939,8 +950,7 @@ behaviour is documented in the [README](../README.md) and the
       libraries exist or answer; the Task finds that out and fails with the
       reason.
     - `GET /doujin/better-editions/search` answers the queued or running
-      search, else the latest one, else `null`: the whole Task, as
-      `GET /watched-searches/check-status` does for Following. Its
+      search, else the latest one, else `null`: the whole Task. Its
       `progressDetail` is the search's last progress report
       (`readBetterEditionSearchProgress()`), also after it settled. Known
       limit: this status is not scoped to the Kavita server address, unlike
@@ -965,6 +975,20 @@ behaviour is documented in the [README](../README.md) and the
   selections with serve history in a transaction. Dismissal, feedback and undo
   share eligibility and reconciliation. Taste aggregation lives in
   `recommendationProfile.ts`.
+- `services/recommendationEligibility.ts` holds the dismissed gallery keys
+  (`dismissed_galleries`) between eligibility passes, against its own
+  `trackTopic()` topic, so any write to that table, by any module or raw SQL,
+  makes the next pass re-read it.
+- `contracts/recommendationFeedback.ts` holds how feedback compares artist and
+  tag names and how each like, unlike, mute or unmute changes saved feedback
+  (`applyFeedback`). The server saves feedback with it, and the web shows the
+  same change before the server answers.
+- Completed Hitomi and nHentai downloads without `gallery_tags` rows (legacy
+  downloads, failed captures) get their tags backfilled in the background:
+  generation starts the backfill and never awaits it, so a roll uses the tags
+  that exist and later rolls pick up what it finds. At most one backfill runs
+  at a time, each pass scrapes at most 25 galleries, unreachable galleries
+  back off, and its failures are logged without reaching generation.
 - Dismiss, undo and feedback do not check Doujin Provider names. Dismiss,
   "more like this" and mutes accept only a gallery served in a recommendation
   set: on today's displayed cards or in serve history (`recommendation_history`,
@@ -981,6 +1005,11 @@ behaviour is documented in the [README](../README.md) and the
   checkpoint on the discovery; outcomes are recorded in the check Task. There
   is no delivery queue, digest or backlog replay, and paused or edited watches
   never notify for obsolete work.
+- The Following feed memoizes each filter's History count and the removed
+  watches that still have retained finds against its `trackTopic()` topic:
+  triggers on `watched_search_new` (finds added, removed or re-attributed) and
+  `watched_searches` (watches added, removed or refiled) report every write,
+  so no write site clears the cache. A review or enrichment changes neither.
 - E-Hentai is watchable like Hitomi and nHentai: Watch on its searches and All
   sources lanes, the add-watch form, Suggested Follows, the feed filter, review
   (alone or in mixed batches), Home and Discord all include it through the

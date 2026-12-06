@@ -7,6 +7,14 @@
  * Called without an argument, a scoped key is the prefix that matches every
  * scope (React Query matches keys by prefix).
  */
+import type { FollowingFeedOptions } from "../../../server/src/contracts/following";
+
+/** What narrows the Following feed, short of the page. */
+export type FollowingFeedFilters = Required<
+  Pick<FollowingFeedOptions, "view">
+> &
+  Omit<FollowingFeedOptions, "view" | "offset" | "limit">;
+
 export const QUERY_STALE_TIME = {
   /** Short cache window matching the QueryClient default (30s) for prefetched/shared views. */
   SHORT: 30_000,
@@ -100,10 +108,29 @@ export const queryKeys = {
   downloadsHistory: () => ["downloads-history"] as const,
   /** Kavita import state for one completed download. */
   downloadsLibrary: (id?: number) => scoped("downloads-library", id),
+  /** Every watch listing; invalidate this to refresh both of them. */
   watchedSearches: () => ["watched-searches"] as const,
+  /** Watches without their latest finds: for screens that never show those finds. */
+  watchedSearchSummaries: () => ["watched-searches", "summaries"] as const,
+  /** Watches with their latest finds, for Manage watches. */
+  watchedSearchesWithResults: () =>
+    ["watched-searches", "with-results"] as const,
+  /** Watch folders in their saved order. */
+  watchedSearchFolders: () => ["watched-search-folders"] as const,
+  /** Suggested Follows: artists the user collects but does not follow. */
+  suggestedFollows: () => ["suggested-follows"] as const,
   /** Galleries found by watched searches, in one of its views. */
   watchedGalleryFeed: (...scope: unknown[]) =>
     ["watched-gallery-feed", ...scope] as const,
+  /**
+   * The Following tab's feed pages: one page under its filters, or (without
+   * filters) every cached or prefetched page, for patching them all at once.
+   * `followingFeedPage` reads a page's filters back from its key.
+   */
+  followingFeed: (filters?: FollowingFeedFilters, page?: number) =>
+    filters === undefined
+      ? (["watched-gallery-feed", "following"] as const)
+      : (["watched-gallery-feed", "following", filters, page] as const),
   /** What a Better Edition Search stored: its finds, in any view, and their count. */
   betterEditions: (...scope: unknown[]) =>
     ["better-editions", ...scope] as const,
@@ -133,6 +160,31 @@ export const queryKeys = {
   unifiedSearchSnapshot: (query: string) =>
     ["unified-search-snapshot", query] as const,
 };
+
+/**
+ * The filters and page number in a key built by `queryKeys.followingFeed`, or
+ * undefined for any other key (Home's inbox, the Inbox count, All finds).
+ */
+export function followingFeedPage(
+  key: readonly unknown[]
+): { filters: FollowingFeedFilters; page: number } | undefined {
+  const [root, scope, filters, page] = key;
+  return root === "watched-gallery-feed" &&
+    scope === "following" &&
+    isFeedFilters(filters) &&
+    typeof page === "number"
+    ? { filters, page }
+    : undefined;
+}
+
+function isFeedFilters(value: unknown): value is FollowingFeedFilters {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "view" in value &&
+    (value.view === "inbox" || value.view === "history")
+  );
+}
 
 /** `[root]` without a scope (the prefix of every scope), else `[root, scope]`. */
 function scoped<const Root extends string, Scope>(

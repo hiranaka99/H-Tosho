@@ -376,6 +376,13 @@ export const seriesSearchMetadata = sqliteTable(
     artistsJson: text("artists_json").notNull(),
     /** Tag titles; `[]` means no tags, NULL means Kavita sent no tag list. */
     tagsJson: text("tags_json"),
+    /**
+     * Genre titles, for recommendation taste signals. NULL on rows saved
+     * before genres were kept; those cannot stand in for a Kavita read.
+     */
+    genresJson: text("genres_json"),
+    /** Kavita's web links text, for recommendation taste signals. */
+    webLinks: text("web_links"),
     /** When Kavita was last read for this series (epoch milliseconds). */
     readAt: integer("read_at").notNull(),
   },
@@ -575,6 +582,8 @@ export const watchedSearches = sqliteTable(
     nextCheckAt: text("next_check_at"),
     lastCheckedAt: text("last_checked_at"),
     lastResultCount: integer("last_result_count"),
+    /** Rows in `watched_search_seen` for this watch, kept in step by each check. */
+    seenCount: integer("seen_count").notNull().default(0),
     /** New galleries from the last check that found something (JSON array; null = no check yet). */
     lastResultsJson: text("last_results_json"),
     lastNewCount: integer("last_new_count"),

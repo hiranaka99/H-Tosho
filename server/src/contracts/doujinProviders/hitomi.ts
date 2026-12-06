@@ -53,6 +53,8 @@ export const hitomiDescriptor: DoujinProviderDescriptor = {
     { value: "popular-year", label: "Popular — this year" },
   ],
   capabilities: { watch: true, recommend: true },
+  // Hitomi tolerates parallel searches.
+  watchCheckConcurrency: 3,
   proxiedCoverHosts: "all",
   defaultLanguage: HITOMI_DEFAULT_LANGUAGE,
   // Probed 2026-12-02: a plain keyword reads titles as well as tags, there is

@@ -167,7 +167,12 @@ test("thumbs-down dismisses a gallery manually without changing ownership or sca
   assert.deepEqual(await eligibleRecommendations([item()]), []);
   assert.deepEqual(getDb().select().from(schema.ownedGalleries).all(), before);
   assert.equal(count(), 0);
-  getDb().delete(schema.dismissedGalleries).run();
+  const undo = await api.request("/recommendations/undo-dismiss", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ source: "hitomi", galleryId: "123" }),
+  });
+  assert.equal(undo.status, 200);
   getDb()
     .delete(schema.keyValueStore)
     .where(eq(schema.keyValueStore.key, key))

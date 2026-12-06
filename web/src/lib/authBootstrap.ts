@@ -94,8 +94,8 @@ const DOWNLOADER_PREFETCH: readonly RoutePrefetchEntry[] = [
     staleTime: QUERY_STALE_TIME.CONFIG,
   },
   {
-    queryKey: queryKeys.watchedSearches(),
-    load: api.watchedSearches,
+    queryKey: queryKeys.watchedSearchSummaries(),
+    load: api.watchedSearchSummaries,
     landingOnly: true,
   },
 ];

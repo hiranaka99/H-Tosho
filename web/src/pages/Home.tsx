@@ -64,7 +64,7 @@ import {
 } from "./home/helpers";
 import type { JobType } from "../../../server/src/contracts/jobs";
 import { readField } from "../../../server/src/contracts/guards";
-import { findKey } from "./home/optimistic";
+import { findKey } from "./downloader/followingFeedCache";
 import {
   PrefetchLink,
   SectionLink,
@@ -228,7 +228,7 @@ export function Home() {
     visibleRecs,
     ownedKeys,
     dismissedGalleries,
-    feedbackPending,
+    pendingKeys: recPendingKeys,
     feedbackItem,
     setFeedbackItem,
     feedbackQuery,
@@ -656,7 +656,7 @@ export function Home() {
       undoHidden={recUndoHidden}
       onUndo={undoRecommendation}
       onHideUndo={hideRecUndo}
-      feedbackPending={feedbackPending !== null}
+      feedbackPendingKeys={recPendingKeys}
       onFeedback={setFeedbackItem}
       ownershipFor={ownershipFor}
       pendingKeys={pendingKeys}
@@ -900,7 +900,13 @@ export function Home() {
           <GalleryFeedbackDialog
             item={feedbackItem}
             feedback={feedbackQuery.data}
-            pending={feedbackPending !== null || recsRefreshing || recsLoading}
+            pending={
+              recPendingKeys.has(
+                `${feedbackItem.source}:${feedbackItem.galleryId}`
+              ) ||
+              recsRefreshing ||
+              recsLoading
+            }
             onClose={() => setFeedbackItem(null)}
             onAction={(request) => void updateFeedback(request)}
             onDismiss={() => void handleDismissRecommendation(feedbackItem)}
