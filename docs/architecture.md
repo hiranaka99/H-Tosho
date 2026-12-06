@@ -375,8 +375,9 @@ behaviour is documented in the [README](../README.md) and the
   a pure descriptor and a server-side adapter. The descriptors live in
   `contracts/doujinProviders/` (`hitomi.ts`, `nhentai.ts`, `ehentai.ts`), and
   `index.ts` lists them. Server and web import them from there. A descriptor
-  states the Doujin Provider's own facts: its id, display name and colour, and
-  how its gallery references parse. It never imports server I/O, and the
+  states the Doujin Provider's own facts: its id, display name and colour,
+  how its gallery references parse, and how many of its watches a Following
+  check searches at once (`watchCheckConcurrency`; Hitomi 3, others 1). It never imports server I/O, and the
   contract suite (`test/doujinProviderDescriptors.test.ts`) checks this. Facts
   that change at runtime, such as the active E-Hentai site, stay in the
   providers payload (`listDoujinProviders`).

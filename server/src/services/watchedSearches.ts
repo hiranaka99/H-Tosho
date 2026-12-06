@@ -13,7 +13,11 @@ import { getDb, schema, type Db } from "../db/index.js";
 import { topicRevision, trackTopic } from "../db/revisions.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
-import { parseDoujinSource, type DoujinSource } from "../contracts/doujin.js";
+import {
+  isDoujinSource,
+  parseDoujinSource,
+  type DoujinSource,
+} from "../contracts/doujin.js";
 import {
   isNonNegativeInteger,
   isOneOf,
@@ -817,10 +821,11 @@ export function isStaleUpload(
   return !Number.isNaN(t) && now - t > STALE_UPLOAD_MAX_AGE_MS;
 }
 
-/** Watches a provider lane checks at once; only Hitomi tolerates parallel searches. */
-const HITOMI_CHECK_CONCURRENCY = 3;
+/** Watches a Doujin Provider's lane checks at once, from its descriptor. */
 const laneConcurrency = (source: string) =>
-  source === "hitomi" ? HITOMI_CHECK_CONCURRENCY : 1;
+  isDoujinSource(source)
+    ? doujinProviderDescriptors[source].watchCheckConcurrency
+    : 1;
 
 interface CheckResult {
   checked: number;
@@ -1174,9 +1179,9 @@ export async function checkWatchedSearches(
       ownedWatches.delete(id);
     }
   };
-  // Providers rate-limit independently, so each source runs as its own lane and
-  // lanes run concurrently. A lane starts its targets in order; Hitomi checks a
-  // few at a time, every other provider one at a time.
+  // Doujin Providers rate-limit independently, so each source runs as its own
+  // lane and lanes run concurrently. A lane starts its targets in order, as
+  // many at a time as its descriptor's watchCheckConcurrency allows.
   const sources = new Map<number, string>();
   for (let i = 0; i < targets.length; i += 500) {
     const chunk = targets.slice(i, i + 500);
