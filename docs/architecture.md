@@ -679,8 +679,10 @@ behaviour is documented in the [README](../README.md) and the
   reach it only through its exported functions:
   `runBetterEditionSearch({ scope, searchEverythingAgain, log, checkCancelled, signal, onProgress })`,
   `seriesScope()`, `libraryScope()`, `listBetterEditionFinds()`,
-  `listBetterEditionFindsPage({ offset, limit })` and
-  `pruneBetterEditionSearch()`. It keeps no state in memory between calls.
+  `listBetterEditionFindsPage({ offset, limit })`,
+  `countWaitingBetterEditionFinds()` and `pruneBetterEditionSearch()`.
+  Between calls it keeps only the brief cache of the finds lists
+  (`services/betterEditionFindsCache.ts`, described under Listing rules).
   - Task: `find-better-editions` names one series (`{ seriesId }`) or 1 to 200
     Kavita libraries (`{ libraryIds }`, `BETTER_EDITION_LIBRARY_LIMIT`), never
     both, shown as **Find better editions**, with an optional
@@ -825,7 +827,8 @@ behaviour is documented in the [README](../README.md) and the
     The lanes of a search that ended early stay as last reported, so one that
     was still `searching` did not finish. A search that fails before its lanes
     are planned has no progress.
-  - Memory: `better_edition_searched` (migration 26) holds one row per Owned
+  - Memory: `better_edition_searched` (migration 26; migration 27 indexes it
+    by server address and time, and by archive path) holds one row per Owned
     Copy, Doujin Provider and artist, scoped to the Kavita server address
     (`connection_key`): when a completed query last covered the copy
     (`searched_at`, epoch milliseconds) and the metadata the copy had then.
@@ -849,7 +852,8 @@ behaviour is documented in the [README](../README.md) and the
   - Finds: every result goes through `findBetterEditions()` with the metadata
     the search returned. A result is a find when it is a Better Edition and at
     least one Owned Copy it improves on is an archive in scope. Finds live in
-    `better_edition_finds` (migration 25), one row per gallery and Kavita
+    `better_edition_finds` (migration 25; migration 27 adds the index each
+    view is read through), one row per gallery and Kavita
     server address (`connection_key`): title, artists, language, page count,
     raw cover URL, the gallery's own link, when it was found, when it was
     dismissed, and the Owned Copies it improves on. Of the copies the check
@@ -893,10 +897,24 @@ behaviour is documented in the [README](../README.md) and the
     while that file is on disk. One without an archive is a gallery H-Tosho
     downloaded and keeps on record; no search was asked about it and it cannot
     be deleted from a library, so it is named on a find that is listed and
-    never keeps a find listed, counted or stored on its own
-    (`listedCopies()`). A listed find names the archives that still exist and
-    those gallery records.
-    `listBetterEditionFindsPage()` is one page of a view with the view's total.
+    never keeps a find listed, counted or stored on its own. A listed find
+    names the archives that still exist and those gallery records. Archives
+    are looked up with `fs.promises.access`, each once per list and at most 16
+    at a time across the server (`asyncDiskLookup()` in
+    `services/galleryDuplicates.ts`), so a slow or unmounted share never
+    blocks the event loop.
+    `listBetterEditionFindsPage()` is one page of a view with the view's
+    total, and `countWaitingBetterEditionFinds()` (Home's count) is the
+    waiting view's total. Both read one computed list per Kavita server
+    address and view, kept for 20 seconds (`betterEditionFindsCache.ttlMs`).
+    `invalidateBetterEditionFinds()` clears it at once when stored finds are
+    written or pruned, dismissed or restored, a download completes or a
+    gallery becomes owned, the duplicate library is invalidated (every Task
+    that changes archives, such as deleting a series, and a change of the
+    library folders) or rescanned, and when the Kavita connection changes. A
+    list still being worked out when the cache is cleared is never kept. A
+    change made outside H-Tosho, such as an archive deleted by hand, shows
+    once the cached list lapses.
   - Dismissal: a find is dismissed while `dismissed_at` on its own row holds a
     time, and waiting while it is NULL. `dismissBetterEditionFinds()` and
     `restoreBetterEditionFinds()` (`services/betterEditionFindDismissal.ts`,

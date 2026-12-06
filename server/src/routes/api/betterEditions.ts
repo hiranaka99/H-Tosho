@@ -34,7 +34,7 @@ import { connectedClient, resolveJobContext } from "./helpers.js";
 
 export const api = new Hono();
 
-api.get("/doujin/better-editions", (c) => {
+api.get("/doujin/better-editions", async (c) => {
   const offset = Number(c.req.query("offset") ?? 0),
     limit = Number(c.req.query("limit") ?? BETTER_EDITION_FINDS_PAGE_DEFAULT);
   if (
@@ -51,13 +51,13 @@ api.get("/doujin/better-editions", (c) => {
       { error: "Unknown list of finds. Ask for waiting or dismissed." },
       400
     );
-  const page = listBetterEditionFindsPage({ view, offset, limit });
+  const page = await listBetterEditionFindsPage({ view, offset, limit });
   return c.json({ ...page, items: page.items.map(publicCover) });
 });
 
 /** How many finds are waiting, for Home: the total of the waiting list. */
-api.get("/doujin/better-editions/count", (c) =>
-  c.json({ count: countWaitingBetterEditionFinds() })
+api.get("/doujin/better-editions/count", async (c) =>
+  c.json({ count: await countWaitingBetterEditionFinds() })
 );
 
 /** The finds a dismiss or restore request names, or null when it names them wrongly. */

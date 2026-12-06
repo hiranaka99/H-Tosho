@@ -199,7 +199,7 @@ test("an artist with more than 100 nHentai results reads only the pages up to 10
     limitReached: ["Prolific Artist"],
   });
   assert.deepEqual(
-    listBetterEditionFinds().map((find) => find.galleryId),
+    (await listBetterEditionFinds()).map((find) => find.galleryId),
     [String(800_000 + 2 * PER_PAGE)]
   );
 });

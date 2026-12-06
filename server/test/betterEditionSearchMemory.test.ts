@@ -119,8 +119,8 @@ const betterEdition = (
 });
 
 /** The stored finds, as `provider:gallery`. */
-const found = () =>
-  listBetterEditionFinds()
+const found = async () =>
+  (await listBetterEditionFinds())
     .map((find) => `${find.source}:${find.galleryId}`)
     .toSorted();
 
@@ -553,14 +553,14 @@ test("a query's finds are stored and its copies remembered, so the next search s
   const first = await search();
 
   assert.equal(first.newFinds, 1);
-  assert.deepEqual(found(), ["nhentai:901"]);
+  assert.deepEqual(await found(), ["nhentai:901"]);
   sent();
 
   const second = await search();
 
   assert.deepEqual(sent(), { hitomi: [], nhentai: [], ehentai: [] });
   assert.equal(second.newFinds, 0);
-  assert.deepEqual(found(), ["nhentai:901"]);
+  assert.deepEqual(await found(), ["nhentai:901"]);
 });
 
 test("a query whose finds cannot all be stored keeps none of them and is not remembered, so the next search sends it again", async () => {
@@ -579,7 +579,7 @@ test("a query whose finds cannot all be stored keeps none of them and is not rem
 
   await assert.rejects(search(), /disk I\/O error/);
 
-  assert.deepEqual(found(), []);
+  assert.deepEqual(await found(), []);
   assert.ok(sent().nhentai.includes(nhentai("Artist One")));
 
   allowWrites("better_edition_finds");
@@ -590,7 +590,7 @@ test("a query whose finds cannot all be stored keeps none of them and is not rem
     "the query whose finds were lost is sent again"
   );
   assert.equal(again.newFinds, 2);
-  assert.deepEqual(found(), ["nhentai:901", "nhentai:902"]);
+  assert.deepEqual(await found(), ["nhentai:901", "nhentai:902"]);
 });
 
 test("a query whose copies cannot be remembered stores none of its finds", async () => {
@@ -601,7 +601,7 @@ test("a query whose copies cannot be remembered stores none of its finds", async
 
   await assert.rejects(search(), /disk I\/O error/);
 
-  assert.deepEqual(found(), []);
+  assert.deepEqual(await found(), []);
   sent();
 
   allowWrites("better_edition_searched");
@@ -609,7 +609,7 @@ test("a query whose copies cannot be remembered stores none of its finds", async
 
   assert.deepEqual(sent().nhentai, [nhentai("Artist One")]);
   assert.equal(again.newFinds, 1);
-  assert.deepEqual(found(), ["nhentai:901"]);
+  assert.deepEqual(await found(), ["nhentai:901"]);
 });
 
 test("a cancelled search keeps the finds of its completed queries, and the next search sends only the queries left", async () => {
@@ -631,7 +631,7 @@ test("a cancelled search keeps the finds of its completed queries, and the next 
     }),
     cancelled
   );
-  assert.deepEqual(found(), ["nhentai:901"]);
+  assert.deepEqual(await found(), ["nhentai:901"]);
   sent();
 
   const resumed = await search();
@@ -643,7 +643,7 @@ test("a cancelled search keeps the finds of its completed queries, and the next 
     ehentai: [],
   });
   assert.equal(resumed.newFinds, 1);
-  assert.deepEqual(found(), ["nhentai:901", "nhentai:902"]);
+  assert.deepEqual(await found(), ["nhentai:901", "nhentai:902"]);
 });
 
 test("the Task command takes a search-everything-again flag, and refuses one that is not true or false", () => {

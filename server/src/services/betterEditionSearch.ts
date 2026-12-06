@@ -7,8 +7,8 @@
  * The module owns candidate selection, grouping by artist, querying, the
  * memory of what was searched and the stored finds. The job executor, the
  * routes and the tests reach it only through the functions exported here. It
- * downloads, replaces and deletes nothing, and holds no in-memory state
- * between calls.
+ * downloads, replaces and deletes nothing. Between calls it holds only the
+ * brief cache of the finds lists (`betterEditionFindsCache.ts`).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -65,7 +65,12 @@ import { owningLibraryMatcher } from "../kavita/libraryPaths.js";
 import { mapLimit } from "../lib/http.js";
 import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
 import {
+  cachedBetterEditionFinds,
+  invalidateBetterEditionFinds,
+} from "./betterEditionFindsCache.js";
+import {
   artistKey,
+  asyncDiskLookup,
   galleryEdition,
   heldEditionKeys,
   languageKey,
@@ -573,6 +578,8 @@ function storeFind(
       )
     ),
   };
+  // The Owned Copies a stored find names decide whether it is listed.
+  invalidateBetterEditionFinds();
   if (stored) {
     tx.update(findsTable).set(seen).where(eq(findsTable.id, stored.id)).run();
     // Marked before the commit: should it roll back, a sweep at worst keeps the find.
@@ -965,22 +972,14 @@ export async function runBetterEditionSearch(
 }
 
 /**
- * The listing rules, over one snapshot of what H-Tosho owns and has
- * downloaded and of which archives are on disk: several finds often improve
- * on one copy, and each archive is looked up once. They are applied when the
- * finds are read, so a find stops being listed the moment a rule hides it,
- * without its row being touched.
+ * Whether a found gallery is owned or downloaded, so nothing is left to
+ * review, over one snapshot of what H-Tosho owns and has downloaded.
  */
-function listingRules() {
+function acquiredRule(): (find: {
+  source: string;
+  galleryId: string;
+}) => boolean {
   const db = getDb();
-  const checkedPaths = new Map<string, boolean>();
-  const onDisk = (filePath: string): boolean => {
-    const checked = checkedPaths.get(filePath);
-    if (checked !== undefined) return checked;
-    const exists = fs.existsSync(filePath);
-    checkedPaths.set(filePath, exists);
-    return exists;
-  };
   const owned = new Set(
     db
       .select({
@@ -1002,28 +1001,7 @@ function listingRules() {
       .all()
       .map(keyOf)
   );
-  return {
-    /** The found gallery is owned or downloaded: nothing is left to review. */
-    acquired: (find: { source: string; galleryId: string }) =>
-      owned.has(keyOf(find)) || downloaded.has(keyOf(find)),
-    /**
-     * The Owned Copies a find is listed with, or none when it is not listed.
-     * A find is listed while an archive it improves on is on disk. A copy
-     * without an archive (a gallery H-Tosho downloaded and keeps on record)
-     * is named beside those archives and never lists a find on its own: no
-     * search was asked about it, and it cannot be deleted from a library.
-     */
-    listedCopies(stored: readonly OwnedCopyRef[]) {
-      const copies = stored.filter((copy) => !copy.path || onDisk(copy.path));
-      return copies.some((copy) => copy.path) ? copies : [];
-    },
-    /**
-     * The finds, of those given, that another held copy has made pointless:
-     * the same or an uncensored edition of their work is already owned.
-     */
-    held: (finds: readonly BetterEditionFind[]) =>
-      heldEditionKeys(finds.map(findIdentity), onDisk),
-  };
+  return (find) => owned.has(keyOf(find)) || downloaded.has(keyOf(find));
 }
 
 /**
@@ -1042,6 +1020,12 @@ function findIdentity(find: BetterEditionFind): GalleryIdentity {
   };
 }
 
+/** A stored find's row, with the Owned Copies it names, before the archives are looked up. */
+interface StoredFind {
+  find: Omit<BetterEditionFind, "ownedCopies">;
+  ownedCopies: OwnedCopyRef[];
+}
+
 /**
  * The finds in a view on the current Kavita server, each with the Owned
  * Copies it improves on that still exist: those waiting to be reviewed, newest
@@ -1051,10 +1035,15 @@ function findIdentity(find: BetterEditionFind): GalleryIdentity {
  * is held in the same or an uncensored edition (`heldEditionKeys()`): the
  * same work found on a second Doujin Provider is no upgrade once the first
  * one is downloaded.
+ *
+ * The rules are applied when the finds are read, so a find stops being listed
+ * the moment a rule hides it, without its row being touched. The archives are
+ * looked up on disk asynchronously, each once, so a slow share holds up only
+ * this list.
  */
-export function listBetterEditionFinds(
+export async function listBetterEditionFinds(
   view: BetterEditionFindView = "waiting"
-): BetterEditionFind[] {
+): Promise<BetterEditionFind[]> {
   const rows = getDb()
     .select()
     .from(findsTable)
@@ -1071,40 +1060,62 @@ export function listBetterEditionFinds(
       desc(findsTable.id)
     )
     .all();
-  const rules = listingRules();
-  const finds: BetterEditionFind[] = [];
+  const acquired = acquiredRule();
+  const stored: StoredFind[] = [];
   for (const row of rows) {
-    if (!isDoujinSource(row.source) || rules.acquired(row)) continue;
+    if (!isDoujinSource(row.source) || acquired(row)) continue;
     const artists = parseJson(row.artistsJson);
-    const stored = parseJson(row.ownedCopiesJson);
-    const ownedCopies = isOwnedCopyRefs(stored)
-      ? rules.listedCopies(stored)
-      : [];
-    if (!ownedCopies.length) continue;
-    finds.push({
-      source: row.source,
-      galleryId: row.galleryId,
-      title: row.title,
-      artists: isStringArray(artists) ? artists : [],
-      language: row.language,
-      pageCount: row.pageCount,
-      coverUrl: row.coverUrl,
-      url: row.url,
-      foundAt: row.foundAt,
-      ownedCopies,
+    const copies = parseJson(row.ownedCopiesJson);
+    stored.push({
+      find: {
+        source: row.source,
+        galleryId: row.galleryId,
+        title: row.title,
+        artists: isStringArray(artists) ? artists : [],
+        language: row.language,
+        pageCount: row.pageCount,
+        coverUrl: row.coverUrl,
+        url: row.url,
+        foundAt: row.foundAt,
+      },
+      ownedCopies: isOwnedCopyRefs(copies) ? copies : [],
     });
   }
-  const held = rules.held(finds);
+  const disk = asyncDiskLookup();
+  await disk.lookUp(
+    stored.flatMap(({ ownedCopies }) =>
+      ownedCopies.flatMap((copy) => (copy.path ? [copy.path] : []))
+    )
+  );
+  const finds: BetterEditionFind[] = [];
+  for (const { find, ownedCopies } of stored) {
+    // A find is listed while an archive it improves on is on disk. A copy
+    // without an archive (a gallery H-Tosho downloaded and keeps on record)
+    // is named beside those archives and never lists a find on its own: no
+    // search was asked about it, and it cannot be deleted from a library.
+    const listed = ownedCopies.filter(
+      (copy) => !copy.path || disk.known(copy.path)
+    );
+    if (listed.some((copy) => copy.path))
+      finds.push({ ...find, ownedCopies: listed });
+  }
+  const held = await heldEditionKeys(finds.map(findIdentity), disk);
   return held.size ? finds.filter((find) => !held.has(keyOf(find))) : finds;
 }
 
+/** A view's list, worked out once for Home's count and every page (`betterEditionFindsCache.ts`). */
+const cachedView = (view: BetterEditionFindView) =>
+  cachedBetterEditionFinds(`${connection()}\n${view}`, () =>
+    listBetterEditionFinds(view)
+  );
+
 /** One page of the finds in a view, with how many the view holds in all. */
-export function listBetterEditionFindsPage(page: {
+export async function listBetterEditionFindsPage(page: {
   view?: BetterEditionFindView;
   offset: number;
   limit: number;
-}): BetterEditionFindPage {
-  const finds = listBetterEditionFinds(page.view);
+}): Promise<BetterEditionFindPage> {
+  const finds = await cachedView(page.view ?? "waiting");
   return {
     items: finds.slice(page.offset, page.offset + page.limit),
     total: finds.length,
@@ -1112,12 +1123,17 @@ export function listBetterEditionFindsPage(page: {
 }
 
 /**
- * How many finds are waiting to be reviewed: the size of the waiting list, by
- * the same rules, so the two never disagree.
+ * How many finds are waiting to be reviewed: the total of the waiting list's
+ * pages, read from the same list, so the two never disagree.
  */
-export function countWaitingBetterEditionFinds(): number {
-  return listBetterEditionFinds("waiting").length;
+export async function countWaitingBetterEditionFinds(): Promise<number> {
+  return (await cachedView("waiting")).length;
 }
+
+export {
+  betterEditionFindsCache,
+  invalidateBetterEditionFinds,
+} from "./betterEditionFindsCache.js";
 
 // Dismissing and restoring are part of this module's interface.
 export {
@@ -1216,7 +1232,7 @@ const SWEEP_LOOKUPS = 16;
  */
 async function pruneFinds(): Promise<void> {
   const db = getDb();
-  const rules = listingRules();
+  const acquired = acquiredRule();
   const storage = storageLookup();
   const refreshed = new Set<number>();
   sweepsUnderway.add(refreshed);
@@ -1231,10 +1247,10 @@ async function pruneFinds(): Promise<void> {
       .from(findsTable)
       .all();
     const doomed = await mapLimit(rows, SWEEP_LOOKUPS, async (row) => {
-      if (rules.acquired(row)) return true;
+      if (acquired(row)) return true;
       const stored = parseJson(row.ownedCopiesJson);
       const ownedCopies = isOwnedCopyRefs(stored) ? stored : [];
-      // A copy without an archive never lists a find (`listedCopies`).
+      // A copy without an archive never lists a find (`listBetterEditionFinds()`).
       for (const copy of ownedCopies)
         if (copy.path && !(await archiveDeleted(copy.path, storage)))
           return false;
@@ -1245,6 +1261,7 @@ async function pruneFinds(): Promise<void> {
       .map((row) => row.id);
     for (const ids of batches(gone))
       getDb().delete(findsTable).where(inArray(findsTable.id, ids)).run();
+    if (gone.length) invalidateBetterEditionFinds();
   } finally {
     sweepsUnderway.delete(refreshed);
   }

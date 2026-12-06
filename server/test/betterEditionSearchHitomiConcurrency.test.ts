@@ -135,8 +135,8 @@ function search(
 /** Let every answer already given be read and stored. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-const found = () =>
-  listBetterEditionFinds()
+const found = async () =>
+  (await listBetterEditionFinds())
     .map((find) => `${find.source}:${find.galleryId}`)
     .toSorted();
 
@@ -247,7 +247,7 @@ test("Hitomi is sent three artist queries at once, never more, and nHentai one a
   assert.deepEqual(lettersSent(), ["A", "B", "C", "D", "E"]);
   assert.equal(mostAtOnce, 3);
   assert.equal(mostNhentaiAtOnce, 1);
-  assert.deepEqual(found(), [
+  assert.deepEqual(await found(), [
     "hitomi:A",
     "hitomi:B",
     "hitomi:C",
@@ -279,7 +279,7 @@ test("failures in a row are counted in planned order, so a success that answers 
   const summary = await run.outcome;
 
   assert.deepEqual(lettersSent(), ["A", "B", "C", "D", "E", "F"]);
-  assert.deepEqual(found(), ["hitomi:C", "hitomi:E", "hitomi:F"]);
+  assert.deepEqual(await found(), ["hitomi:C", "hitomi:E", "hitomi:F"]);
   assert.deepEqual(summary.providers[0], {
     source: "hitomi",
     artistsSearched: 3,
@@ -310,7 +310,7 @@ test("three failures in a row in planned order stop Hitomi, and an answer beyond
   queryFor("E").succeed();
   const summary = await first.outcome;
 
-  assert.deepEqual(found(), []);
+  assert.deepEqual(await found(), []);
   assert.deepEqual(summary.providers[0], {
     source: "hitomi",
     artistsSearched: 0,
@@ -345,7 +345,7 @@ test("three failures in a row in planned order stop Hitomi, and an answer beyond
   await second.outcome;
 
   assert.deepEqual(lettersSent(), ["A", "B", "C", "D", "E"]);
-  assert.deepEqual(found(), [
+  assert.deepEqual(await found(), [
     "hitomi:A",
     "hitomi:B",
     "hitomi:C",
@@ -367,7 +367,10 @@ test("cancelling sends nothing more, aborts the queries waiting, and settles onl
   await until(() => hitomiQueries.length === 3, "three Hitomi queries");
   queryFor("A").succeed();
   await until(() => hitomiQueries.length === 4, "the query for D");
-  await until(() => found().length === 1, "A's find to be stored");
+  await until(
+    async () => (await found()).length === 1,
+    "A's find to be stored"
+  );
   controller.abort();
   await settle();
   assert.deepEqual(
@@ -384,7 +387,7 @@ test("cancelling sends nothing more, aborts the queries waiting, and settles onl
 
   assert.deepEqual(lettersSent(), ["A", "B", "C", "D"], "E was never sent");
   assert.deepEqual(run.warnings, [], "a cancelled query is not a failed one");
-  assert.deepEqual(found(), ["hitomi:A"]);
+  assert.deepEqual(await found(), ["hitomi:A"]);
 
   hitomiQueries = [];
   const next = search();
@@ -395,7 +398,7 @@ test("cancelling sends nothing more, aborts the queries waiting, and settles onl
   await next.outcome;
 
   assert.deepEqual(lettersSent(), ["B", "C", "D", "E"]);
-  assert.deepEqual(found(), [
+  assert.deepEqual(await found(), [
     "hitomi:A",
     "hitomi:B",
     "hitomi:C",
@@ -412,13 +415,13 @@ test("an answer that arrives early is stored and reported once the queries plann
   queryFor("C").succeed();
   queryFor("B").succeed();
   await settle();
-  assert.deepEqual(found(), []);
+  assert.deepEqual(await found(), []);
   assert.equal(hitomiProgress(run)?.artistsDone, 0);
   assert.equal(run.progress.at(-1)?.newFinds, 0);
   queryFor("A").succeed();
   await run.outcome;
 
-  assert.deepEqual(found(), ["hitomi:A", "hitomi:B", "hitomi:C"]);
+  assert.deepEqual(await found(), ["hitomi:A", "hitomi:B", "hitomi:C"]);
   assert.deepEqual(
     run.progress
       .map((report) => report.lanes.find((lane) => lane.source === "hitomi"))

@@ -1,7 +1,10 @@
 /** Wait until `done` holds; what is waited for runs on its own. */
-export async function until(done: () => boolean, what: string): Promise<void> {
+export async function until(
+  done: () => boolean | Promise<boolean>,
+  what: string
+): Promise<void> {
   const deadline = Date.now() + 5000;
-  while (!done()) {
+  while (!(await done())) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
     await new Promise((resolve) => setTimeout(resolve, 5));
   }

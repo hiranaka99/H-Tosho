@@ -146,9 +146,9 @@ const hitomi = (artist: string, language = "english") =>
 const inOrder = (values: string[]) =>
   values.toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 /** Each listed find's gallery ID with the archives of the Owned Copies it improves on. */
-const findsWithCopies = () =>
+const findsWithCopies = async () =>
   Object.fromEntries(
-    listBetterEditionFinds().map((find) => [
+    (await listBetterEditionFinds()).map((find) => [
       find.galleryId,
       inOrder(find.ownedCopies.map((copy) => copy.path ?? "")),
     ])
@@ -258,7 +258,7 @@ test("one search covers every ticked library and asks about an artist once, howe
     nhentai: [nhentai("Other Artist"), nhentai("Sample Artist")],
     ehentai: [],
   });
-  assert.deepEqual(findsWithCopies(), { 501: [lantern], 502: [harbour] });
+  assert.deepEqual(await findsWithCopies(), { 501: [lantern], 502: [harbour] });
   assert.equal(summary.newFinds, 2);
 });
 
@@ -288,7 +288,7 @@ test("a copy in a library that is not ticked is not searched for, and no find is
     nhentai: [nhentai("Sample Artist")],
     ehentai: [],
   });
-  assert.deepEqual(findsWithCopies(), {});
+  assert.deepEqual(await findsWithCopies(), {});
   assert.equal(summary.newFinds, 0);
 });
 
@@ -307,12 +307,14 @@ test("a find names only the Owned Copies in the ticked libraries, until a later 
 
   await search([DOUJINSHI]);
 
-  assert.deepEqual(findsWithCopies(), { 501: [ticked] });
+  assert.deepEqual(await findsWithCopies(), { 501: [ticked] });
 
   // Searching the other library adds its copy; the first one stays named.
   const second = await search([MANGA]);
 
-  assert.deepEqual(findsWithCopies(), { 501: inOrder([ticked, leftOut]) });
+  assert.deepEqual(await findsWithCopies(), {
+    501: inOrder([ticked, leftOut]),
+  });
   assert.equal(second.newFinds, 0);
 });
 
@@ -343,7 +345,7 @@ test("a copy in an unticked library whose folder lies inside a ticked library's 
     nhentai: [nhentai("Sample Artist")],
     ehentai: [],
   });
-  assert.deepEqual(findsWithCopies(), {});
+  assert.deepEqual(await findsWithCopies(), {});
   assert.equal(summary.newFinds, 0);
 });
 
@@ -369,7 +371,7 @@ test("a copy in a ticked library whose folder lies inside an unticked library's 
     nhentai: [nhentai("Other Artist")],
     ehentai: [],
   });
-  assert.deepEqual(findsWithCopies(), { 503: [meadow] });
+  assert.deepEqual(await findsWithCopies(), { 503: [meadow] });
 });
 
 test("a copy outside every library folder is not searched for", async () => {
@@ -393,7 +395,7 @@ test("a copy outside every library folder is not searched for", async () => {
     nhentai: [nhentai("Sample Artist")],
     ehentai: [],
   });
-  assert.deepEqual(findsWithCopies(), {});
+  assert.deepEqual(await findsWithCopies(), {});
 });
 
 test("a second search of the same libraries skips what was searched, and search everything again does not", async () => {
@@ -456,7 +458,7 @@ test("library folders are found through the library path mappings", async () => 
   await search([DOUJINSHI]);
 
   assert.deepEqual(sent().hitomi, [hitomi("sample_artist")]);
-  assert.deepEqual(findsWithCopies(), { 501: [lantern] });
+  assert.deepEqual(await findsWithCopies(), { 501: [lantern] });
 });
 
 test("the search fails with a plain reason when Kavita is unreachable", async () => {
