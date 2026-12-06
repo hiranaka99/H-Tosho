@@ -5,7 +5,7 @@ import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
-import { after, test } from "node:test";
+import { after, mock, test } from "node:test";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-ehentai-search-")
@@ -1219,27 +1219,30 @@ test("searching an E-Hentai gallery URL returns exactly that gallery without a l
 
 test("an ExHentai gallery URL or a bare gallery ID also returns that one gallery", async () => {
   setDownloaderSettings({ ...getDownloaderSettings(), ehentaiBannedTags: [] });
-  routeDirectLookup("4335420", "0c4a972ea6", ["language:english"]);
-
-  for (const [query, url] of [
-    [
-      "https://exhentai.org/g/4335420/0C4A972EA6",
-      "https://exhentai.org/g/4335420/0c4a972ea6/",
-    ],
+  // A gallery each: a gallery looked up before is answered from the cache.
+  for (const [query, gid, token] of [
+    ["https://exhentai.org/g/4335421/1D5B083FB7", "4335421", "1d5b083fb7"],
     // The account's site (ExHentai) hosts a bare ID.
-    ["  4335420-0c4a972ea6 ", "https://exhentai.org/g/4335420/0c4a972ea6/"],
+    ["  4335422-2e6c194ac8 ", "4335422", "2e6c194ac8"],
   ]) {
     resetRequests();
+    routeDirectLookup(gid, token, ["language:english"]);
     const results = await ehentaiProvider.search(query, 25);
     assert.deepEqual(searchListRequests(), [], query);
     assert.deepEqual(
       results.map((r) => [r.galleryId, r.site, r.url]),
-      [["4335420-0c4a972ea6", "exhentai", url]],
+      [
+        [
+          `${gid}-${token}`,
+          "exhentai",
+          `https://exhentai.org/g/${gid}/${token}/`,
+        ],
+      ],
       query
     );
     assert.deepEqual(JSON.parse(gdataRequests()[0].body!), {
       method: "gdata",
-      gidlist: [[4335420, "0c4a972ea6"]],
+      gidlist: [[Number(gid), token]],
       namespace: 1,
     });
   }
@@ -1251,18 +1254,19 @@ test("a direct gallery lookup returns a gallery that carries a banned tag", asyn
     ...getDownloaderSettings(),
     ehentaiBannedTags: ["artist:konboi", "big breasts"],
   });
-  routeDirectLookup("4335420", "0c4a972ea6", [
+  routeDirectLookup("4335423", "3f7d2a5bd9", [
     "artist:konboi",
     "female:big breasts",
     "language:english",
   ]);
 
-  const results = await ehentaiProvider.search("4335420-0c4a972ea6", 25);
+  const results = await ehentaiProvider.search("4335423-3f7d2a5bd9", 25);
 
   assert.deepEqual(
     results.map((r) => r.galleryId),
-    ["4335420-0c4a972ea6"]
+    ["4335423-3f7d2a5bd9"]
   );
+  assert.deepEqual(results[0].artists, ["konboi"]);
   setDownloaderSettings({ ...getDownloaderSettings(), ehentaiBannedTags: [] });
 });
 
@@ -1300,22 +1304,22 @@ test("the chunked search returns a pasted gallery as one exhausted chunk", async
     ...getDownloaderSettings(),
     ehentaiBannedTags: ["artist:konboi"],
   });
-  routeDirectLookup("4335420", "0c4a972ea6", [
+  routeDirectLookup("4335424", "4a8e3b6ce0", [
     "artist:konboi",
     "language:english",
   ]);
 
   for (const query of [
-    "https://e-hentai.org/g/4335420/0c4a972ea6/",
-    "https://exhentai.org/g/4335420/0c4a972ea6/",
-    "4335420-0c4a972ea6",
+    "https://e-hentai.org/g/4335424/4a8e3b6ce0/",
+    "https://exhentai.org/g/4335424/4a8e3b6ce0/",
+    "4335424-4a8e3b6ce0",
   ]) {
     resetRequests();
     const chunk = await searchChunk(query, null, 25);
     assert.deepEqual(searchListRequests(), [], query);
     assert.deepEqual(
       chunk.items.map((r) => r.galleryId),
-      ["4335420-0c4a972ea6"],
+      ["4335424-4a8e3b6ce0"],
       query
     );
     assert.equal(chunk.exhausted, true);
@@ -1333,8 +1337,8 @@ test("a pasted gallery that is unavailable is reported, not searched as text", a
           contentType: "application/json",
           body: gdataJson([
             {
-              gid: "4335420",
-              token: "0c4a972ea6",
+              gid: "4335425",
+              token: "5b9f4c7df1",
               language: "",
               pages: 0,
               uploadedTs: "0",
@@ -1345,7 +1349,7 @@ test("a pasted gallery that is unavailable is reported, not searched as text", a
       : { status: 404, body: "no route" };
 
   await assert.rejects(
-    ehentaiProvider.search("https://e-hentai.org/g/4335420/0c4a972ea6/", 25),
+    ehentaiProvider.search("https://e-hentai.org/g/4335425/5b9f4c7df1/", 25),
     (error: unknown) =>
       error instanceof Error && /unavailable or was removed/.test(error.message)
   );
@@ -2128,4 +2132,208 @@ test("a paged search that requires metadata reads results again that an earlier 
     required.items.map((item) => item.artists),
     galleries.map(() => ["sample artist"])
   );
+});
+
+// ---------------- tag suggestion cache ----------------
+
+const tagSuggestRequests = () =>
+  requests.filter(
+    (r) =>
+      r.path === "/api.php" &&
+      (JSON.parse(r.body ?? "{}") as { method?: string }).method ===
+        "tagsuggest"
+  );
+
+/** Answer each tag suggestion lookup with one artist: `<prefix> one`. */
+function routeTagSuggestions(): void {
+  route = (_hostname, requestPath, _method, body) => {
+    if (requestPath !== "/api.php" || !body)
+      return { status: 404, body: "no route" };
+    const { text } = JSON.parse(body) as { text: string };
+    return {
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        tags: { "1": { ns: "artist", tn: `${text.replace(/^\w+:/, "")} one` } },
+      }),
+    };
+  };
+}
+
+test("repeating an E-Hentai tag suggestion lookup answers without calling E-Hentai again", async () => {
+  resetRequests();
+  routeTagSuggestions();
+
+  const first = await ehentaiProvider.suggest!("artist:repeatcache");
+  const again = await ehentaiProvider.suggest!("artist:repeatcache");
+
+  assert.deepEqual(
+    first.map((s) => s.filter),
+    ['artist:"repeatcache one$"']
+  );
+  assert.deepEqual(again, first);
+  assert.equal(tagSuggestRequests().length, 1);
+});
+
+test("an E-Hentai tag suggestion is answered from memory for 5 minutes, then asked again", async () => {
+  resetRequests();
+  routeTagSuggestions();
+  // Start well past the lane's last request so pacing never waits on the
+  // frozen clock.
+  mock.timers.enable({ apis: ["Date"], now: Date.now() + 60_000 });
+  try {
+    await ehentaiProvider.suggest!("artist:expirycache");
+    mock.timers.tick(5 * 60_000 - 1_000);
+    await ehentaiProvider.suggest!("artist:expirycache");
+    assert.equal(tagSuggestRequests().length, 1, "still fresh at 4:59");
+
+    mock.timers.tick(2_000);
+    const later = await ehentaiProvider.suggest!("artist:expirycache");
+
+    assert.equal(tagSuggestRequests().length, 2, "expired at 5:01");
+    assert.deepEqual(
+      later.map((s) => s.filter),
+      ['artist:"expirycache one$"']
+    );
+  } finally {
+    mock.timers.reset();
+    // The lane's last start is in the mocked future: start a fresh lane.
+    resetEhentaiGate({ html: FAST_GATE, api: FAST_GATE, image: FAST_GATE });
+  }
+});
+
+test("concurrent identical E-Hentai tag suggestion lookups share one request", async () => {
+  resetRequests();
+  routeTagSuggestions();
+
+  const answers = await Promise.all([
+    ehentaiProvider.suggest!("artist:sharedlookup"),
+    ehentaiProvider.suggest!("artist:sharedlookup"),
+    ehentaiProvider.suggest!("artist:sharedlookup", 1),
+  ]);
+
+  assert.equal(tagSuggestRequests().length, 1);
+  for (const answer of answers)
+    assert.deepEqual(
+      answer.map((s) => s.filter),
+      ['artist:"sharedlookup one$"']
+    );
+});
+
+test("a failed E-Hentai tag suggestion lookup is not remembered as an empty answer", async () => {
+  for (const failure of [
+    { status: 503, body: "unavailable" },
+    {
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Temporarily unavailable" }),
+    },
+  ]) {
+    resetRequests();
+    routeTagSuggestions();
+    const answer = route;
+    route = () => failure;
+    const failed = await outcomeOf(
+      ehentaiProvider.suggest!(`artist:failed${failure.status}`)
+    );
+    route = answer;
+
+    const retried = await ehentaiProvider.suggest!(
+      `artist:failed${failure.status}`
+    );
+
+    assert.equal(failed, "EhentaiUpstreamError", `HTTP ${failure.status}`);
+    assert.deepEqual(
+      retried.map((s) => s.filter),
+      [`artist:"failed${failure.status} one$"`]
+    );
+    assert.equal(tagSuggestRequests().length, 2);
+  }
+});
+
+/** Run `body` with the API lane busy: each lookup waits `gapMs` for its turn. */
+async function withBusyApiLane(
+  gapMs: number,
+  body: () => Promise<void>
+): Promise<void> {
+  resetEhentaiGate({
+    html: FAST_GATE,
+    api: { minGapMs: gapMs, maxConcurrent: 1 },
+    image: FAST_GATE,
+  });
+  try {
+    await ehentaiProvider.suggest!(`artist:primer${Math.random()}`);
+    await body();
+  } finally {
+    resetEhentaiGate({ html: FAST_GATE, api: FAST_GATE, image: FAST_GATE });
+  }
+}
+
+test("an E-Hentai tag suggestion lookup shared with a cancelled one is still answered", async () => {
+  resetRequests();
+  routeTagSuggestions();
+  await withBusyApiLane(150, async () => {
+    const cancel = new AbortController();
+    const cancelled = outcomeOf(
+      ehentaiProvider.suggest!(
+        "artist:sharedcancel",
+        10,
+        undefined,
+        cancel.signal
+      )
+    );
+    const other = ehentaiProvider.suggest!("artist:sharedcancel");
+    await pause(20);
+
+    cancel.abort();
+
+    assert.equal(await cancelled, "AbortError");
+    assert.deepEqual(
+      (await other).map((s) => s.filter),
+      ['artist:"sharedcancel one$"']
+    );
+  });
+});
+
+test("an E-Hentai tag suggestion lookup made right after a cancelled one is answered", async () => {
+  resetRequests();
+  routeTagSuggestions();
+  await withBusyApiLane(150, async () => {
+    const cancel = new AbortController();
+    const cancelled = outcomeOf(
+      ehentaiProvider.suggest!("artist:retyped", 10, undefined, cancel.signal)
+    );
+    await pause(20);
+
+    cancel.abort();
+    const retyped = outcomeOf(ehentaiProvider.suggest!("artist:retyped"));
+
+    assert.equal(await cancelled, "AbortError");
+    assert.equal(await retyped, "answered");
+    assert.deepEqual(
+      (await ehentaiProvider.suggest!("artist:retyped")).map((s) => s.filter),
+      ['artist:"retyped one$"'],
+      "the answer, not an empty one, is remembered"
+    );
+  });
+});
+
+test("E-Hentai tag suggestions remember the 256 most recent lookups", async () => {
+  resetRequests();
+  routeTagSuggestions();
+  const unpaced = { minGapMs: 0, maxConcurrent: 1 };
+  resetEhentaiGate({ html: FAST_GATE, api: unpaced, image: FAST_GATE });
+  try {
+    await ehentaiProvider.suggest!("artist:boundoldest");
+    for (let i = 0; i < 256; i++)
+      await ehentaiProvider.suggest!(`artist:bound${i}`);
+    resetRequests();
+
+    await ehentaiProvider.suggest!("artist:bound0");
+    assert.equal(tagSuggestRequests().length, 0, "256th most recent kept");
+    await ehentaiProvider.suggest!("artist:boundoldest");
+    assert.equal(tagSuggestRequests().length, 1, "257th most recent dropped");
+  } finally {
+    resetEhentaiGate({ html: FAST_GATE, api: FAST_GATE, image: FAST_GATE });
+  }
 });
