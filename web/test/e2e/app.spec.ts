@@ -752,14 +752,8 @@ test("Watched motion preserves drafts, keyboard access and reduced-motion feedba
     await card
       .getByRole("button", { name: "Dismiss History gallery 12", exact: true })
       .click();
-    await expect
-      .poll(() =>
-        card.evaluate((element) => Number(getComputedStyle(element).opacity))
-      )
-      .toBeLessThan(0.6);
-    expect(
-      await card.evaluate((element) => getComputedStyle(element).transform)
-    ).toBe("none");
+    // Dismissing is optimistic: the card leaves while the request is held.
+    await expect(card).toHaveCount(0);
   } finally {
     finishReview();
   }
