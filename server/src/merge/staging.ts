@@ -41,14 +41,18 @@ export async function stageMergeDownloads(
       throw new JobCancelled();
   };
   /** The task's CBZ output when it exists on disk. */
-  const archivePath = (task: ReturnType<typeof queue.get>): string | null => {
+  const archivePath = async (
+    task: ReturnType<typeof queue.get>
+  ): Promise<string | null> => {
     const output = task?.outputPath;
-    return output?.toLowerCase().endsWith(".cbz") && fs.existsSync(output)
-      ? output
-      : null;
+    if (!output?.toLowerCase().endsWith(".cbz")) return null;
+    return fs.promises.access(output).then(
+      () => output,
+      () => null
+    );
   };
-  const archiveExists = (task: ReturnType<typeof queue.get>) =>
-    archivePath(task) !== null;
+  const archiveExists = async (task: ReturnType<typeof queue.get>) =>
+    (await archivePath(task)) !== null;
   const remember = (key: string, id: number) => {
     job.payload.mergeDownloadIds = {
       ...job.payload.mergeDownloadIds,
@@ -88,7 +92,7 @@ export async function stageMergeDownloads(
         const done = queue.findCompleted(plan.source, plan.galleryId);
         task =
           queue.findActive(plan.source, plan.galleryId) ??
-          (done && archiveExists(done) ? done : null);
+          (done && (await archiveExists(done)) ? done : null);
       }
       if (task?.mergeJobId != null && task.mergeJobId !== job.id) {
         const owner = deps.jobs.get(task.mergeJobId);
@@ -118,7 +122,7 @@ export async function stageMergeDownloads(
       }
       if (
         !task ||
-        (task.status === "completed" && !archiveExists(task)) ||
+        (task.status === "completed" && !(await archiveExists(task))) ||
         (task.status === "failed" &&
           task.mergeJobId == null &&
           !queue.hasPendingRetry(task.id) &&
@@ -167,7 +171,10 @@ export async function stageMergeDownloads(
         const raced =
           queue.findActive(plan.source, plan.galleryId) ??
           queue.findCompleted(plan.source, plan.galleryId);
-        if (raced && (raced.status !== "completed" || archiveExists(raced))) {
+        if (
+          raced &&
+          (raced.status !== "completed" || (await archiveExists(raced)))
+        ) {
           if (raced.mergeJobId != null && raced.mergeJobId !== job.id) {
             const owner = deps.jobs.get(raced.mergeJobId);
             if (owner?.status === "queued" || owner?.status === "running") {
@@ -224,7 +231,7 @@ export async function stageMergeDownloads(
           );
         }
         if (task.status !== "completed" || queue.isRunning(task.id)) continue;
-        const output = archivePath(task);
+        const output = await archivePath(task);
         if (!output) {
           if (task.outputFormat === "folder") {
             entry.id = queue.enqueueForMerge({

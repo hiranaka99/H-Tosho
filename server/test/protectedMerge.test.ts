@@ -59,9 +59,61 @@ initDb();
 Object.assign(coverRepairTiming, { pollMs: 1, timeoutMs: 5 });
 const originalFetch = globalThis.fetch;
 const originalProvider = doujinProviders.hitomi;
+
+/**
+ * A blocking disk call stalls every other request while a NAS answers, so
+ * Protected Merge review, staging, execution and Move Intent recovery must
+ * only use async filesystem calls. Every test below runs under this watch.
+ * The recovery probe in stateStore is exempt: failed-row cleanup reads it
+ * synchronously.
+ */
+const blockingFsCalls: string[] = [];
+const syncFsHelpers = new Set([
+  "archiveResource",
+  "resolveExistingFile",
+  "listCbzFiles",
+  "walk",
+  "safeRealpath",
+  "canonicalPath",
+]);
+function watchSyncFs<T extends object>(owner: T, name: keyof T & string) {
+  const original = owner[name] as (...args: unknown[]) => unknown;
+  const watched = Object.assign(function (this: unknown, ...args: unknown[]) {
+    const caller = (new Error().stack ?? "")
+      .split("\n")
+      .slice(2)
+      .map((line) => line.trim())
+      .find((line) => {
+        const fn = /^at (?:async )?([\w$.]+) /.exec(line)?.[1];
+        return !fn || !syncFsHelpers.has(fn.split(".").pop()!);
+      });
+    if (
+      caller &&
+      /[\\/]src[\\/]merge[\\/]/.test(caller) &&
+      !/[\\/]stateStore\.ts/.test(caller)
+    )
+      blockingFsCalls.push(`fs.${name} from ${caller}`);
+    return original.apply(this, args);
+  }, original);
+  owner[name] = watched as T[keyof T & string];
+}
+for (const name of [
+  "existsSync",
+  "statSync",
+  "lstatSync",
+  "readdirSync",
+  "mkdirSync",
+  "accessSync",
+  "realpathSync",
+] as const)
+  watchSyncFs(fs, name);
+watchSyncFs(fs.realpathSync, "native");
+
 afterEach(() => {
   globalThis.fetch = originalFetch;
   doujinProviders.hitomi = originalProvider;
+  const calls = blockingFsCalls.splice(0);
+  assert.deepEqual(calls, [], "Protected Merge made blocking disk calls");
 });
 after(async () => {
   await downloadQueue.shutdown(500);
