@@ -61,6 +61,8 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+const library = (name: string) =>
+  screen.getByRole<HTMLButtonElement>("button", { name });
 const tune = (id: string) =>
   screen.getByRole<HTMLButtonElement>("button", {
     name: `Tune recommendations for Gallery ${id}`,
@@ -133,7 +135,7 @@ const picks: RecommendationSet = {
 };
 
 /** Discover's For you tab on the real recommendation state. */
-function renderDiscoverTab() {
+function renderDiscoverTab(libraries: { id: number; name: string }[] = []) {
   const qc = queryClient();
   qc.setQueryData(["recommendations"], picks);
   mock.method(api, "recommendationFeedback", async () => ({
@@ -141,7 +143,7 @@ function renderDiscoverTab() {
     mutedArtists: [],
     mutedTags: [],
   }));
-  mock.method(api, "recommendationLibraries", async () => []);
+  mock.method(api, "recommendationLibraries", async () => libraries);
   mock.method(api, "recommendationSettings", async () => ({
     excludedLibraryIds: [],
   }));
@@ -225,4 +227,28 @@ void test("on Discover, a refresh disables every card's actions", async () => {
   assert.equal(tune("b").disabled, true);
   await act(async () => request.resolve(picks));
   assert.equal(tune("b").disabled, false);
+});
+
+void test("on Discover, toggling a library holds only that library, not the cards", async () => {
+  const save = deferred<{ excludedLibraryIds: number[] }>();
+  mock.method(api, "saveRecommendationSettings", () => save.promise);
+  renderDiscoverTab([
+    { id: 1, name: "Manga" },
+    { id: 2, name: "Doujinshi" },
+  ]);
+  await screen.findByRole("button", { name: "Manga" });
+  await act(async () => undefined);
+  const readsBefore = b.counter.reads;
+
+  act(() => library("Manga").click());
+
+  assert.equal(library("Manga").getAttribute("aria-pressed"), "false");
+  assert.equal(library("Manga").disabled, true);
+  assert.equal(library("Doujinshi").disabled, false);
+  assert.equal(tune("a").disabled, false);
+  assert.equal(tune("b").disabled, false);
+  assert.equal(b.counter.reads, readsBefore, "card b did not re-render");
+  await act(async () => save.resolve({ excludedLibraryIds: [1] }));
+  assert.equal(library("Manga").disabled, false);
+  assert.equal(library("Manga").getAttribute("aria-pressed"), "false");
 });

@@ -68,14 +68,15 @@ export function RecommendationsTab({
     undoDismissGallery,
     recLibs,
     recSettings,
-    recLibraryPending,
+    recLibraryPendingIds,
     toggleRecLibrary,
   } = recommendations;
   // A refresh replaces every pick, so it holds every card's actions; feedback
-  // on one card holds only that card. Saved feedback can still change the
-  // picks, so a refresh waits for it.
-  const busy = recsRefreshing || recLibraryPending !== null || recsLoading;
-  const feedbackSaving = pendingKeys.size > 0;
+  // on one card holds only that card, and a library save only that library.
+  // Saved feedback and libraries can still change the picks, so a refresh
+  // waits for them.
+  const busy = recsRefreshing || recsLoading;
+  const saving = pendingKeys.size > 0 || recLibraryPendingIds.size > 0;
   return (
     <div className="flex flex-col gap-4">
       <Card className="flex min-w-0 flex-col gap-3 p-3 sm:p-4">
@@ -100,11 +101,7 @@ export function RecommendationsTab({
                     variant="outline"
                     aria-pressed={!excluded}
                     disabled={
-                      !recSettings ||
-                      recLibraryPending !== null ||
-                      recsRefreshing ||
-                      feedbackSaving ||
-                      recsLoading
+                      !recSettings || recLibraryPendingIds.has(lib.id) || busy
                     }
                     onClick={() => void toggleRecLibrary(lib)}
                     title={
@@ -119,7 +116,7 @@ export function RecommendationsTab({
                         : "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15"
                     )}
                   >
-                    {recLibraryPending === lib.id ? (
+                    {recLibraryPendingIds.has(lib.id) ? (
                       <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                     ) : (
                       <CheckCircle2
@@ -162,7 +159,7 @@ export function RecommendationsTab({
               <React.Suspense fallback={null}>
                 <RecommendationFeedbackManager
                   feedback={feedbackQuery.data}
-                  pending={feedbackSaving || busy}
+                  pending={busy}
                   onAction={(request) => void updateFeedback(request)}
                 />
               </React.Suspense>
@@ -172,7 +169,7 @@ export function RecommendationsTab({
               variant="outline"
               className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full sm:w-auto"
               onClick={() => void doRefreshRecs()}
-              disabled={busy || feedbackSaving}
+              disabled={busy || saving}
               title="Get a fresh selection of recommendations"
             >
               <RotateCcw
