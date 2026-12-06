@@ -1,13 +1,14 @@
 import crypto from "node:crypto";
 import vm from "node:vm";
 import {
+  foldHitomiLanguage,
   hitomiNozomiPath,
   hitomiStateForTerm,
   normalizeHitomiQuery,
   parseHitomiSearch,
 } from "./hitomiSearch.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
-import { fetchBuffer, mapLimit } from "../lib/http.js";
+import { fetchBuffer } from "../lib/http.js";
 import { getDownloaderSettings } from "../services/settings.js";
 import { stripTags, toIsoDate } from "./util.js";
 import { hitomiDescriptor } from "../contracts/doujinProviders/hitomi.js";
@@ -541,11 +542,20 @@ function cmp(a: Uint8Array, b: Uint8Array): number {
   return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
 }
 
+/**
+ * How long the galleriesindex version is trusted. A new version only adds the
+ * latest galleries to keyword searches, so a few minutes' lag is worth sparing
+ * every search its version round-trip.
+ */
+const INDEX_VERSION_TTL_MS = 4 * 60_000;
 let galleriesIndexVersion: { value: string; at: number } | null = null;
 let versionInflight: Promise<string> | null = null;
 
 async function getGalleriesIndexVersion(signal?: AbortSignal): Promise<string> {
-  if (galleriesIndexVersion && Date.now() - galleriesIndexVersion.at < 30_000)
+  if (
+    galleriesIndexVersion &&
+    Date.now() - galleriesIndexVersion.at < INDEX_VERSION_TTL_MS
+  )
     return galleriesIndexVersion.value;
   if (!versionInflight) {
     versionInflight = fetchText(
@@ -780,7 +790,7 @@ async function fetchNozomiIds(
  * the same index. Entries are bounded by total id count, and the returned
  * arrays are shared: callers must never mutate them.
  */
-const NOZOMI_CACHE_TTL_MS = 60_000;
+const NOZOMI_CACHE_TTL_MS = 4 * 60_000;
 const NOZOMI_CACHE_MAX_IDS = 3_000_000;
 const nozomiCache = new Map<
   string,
@@ -1019,13 +1029,25 @@ async function searchGalleryIds(
   // The first positive namespace determines the ranking index on the website.
   // May be a shared cached array: never reorder it in place (the filter loop
   // always builds a fresh array, which is what gets reversed/shuffled).
+  const folded = foldHitomiLanguage({ state, positive, negative, groups });
   const useIndexRanking =
-    !positive.length ||
-    (!positive[0].includes(":") && state.orderbykey !== "added");
-  const basePromise = useIndexRanking
-    ? fetchNozomiUrl(`${API_BASE}${hitomiNozomiPath(state)}`, false, signal)
-    : resolveList(positive[0]);
-  const remainingPositive = useIndexRanking ? positive : positive.slice(1);
+    !folded &&
+    (!positive.length ||
+      (!positive[0].includes(":") && state.orderbykey !== "added"));
+  const basePromise = folded
+    ? fetchNozomiUrl(
+        `${API_BASE}${hitomiNozomiPath(folded.primary)}`,
+        false,
+        signal
+      )
+    : useIndexRanking
+      ? fetchNozomiUrl(`${API_BASE}${hitomiNozomiPath(state)}`, false, signal)
+      : resolveList(positive[0]);
+  const remainingPositive = folded
+    ? folded.rest
+    : useIndexRanking
+      ? positive
+      : positive.slice(1);
   const [ids, allowed, alternativeSets, excludedSets, banned] =
     await Promise.all([
       basePromise,
@@ -1611,28 +1633,53 @@ async function hydrateSearchIds(
   for (const type of opts?.excludeTypes ?? [])
     excludedTypes.add(normalizeGalleryType(type));
   const out: DoujinSearchResult[] = [];
-  let ggPromise: ReturnType<typeof loadGG> | null = null;
-  const getGG = () => (ggPromise ??= loadGG());
-  for (let index = 0; index < scanLimit && out.length < target;) {
-    signal?.throwIfAborted();
-    const waveSize = Math.min(
-      scanLimit - index,
-      Math.min(25, Math.max(4, Math.ceil((target - out.length) * 1.25)))
-    );
-    const batch = ids.slice(start + index, start + index + waveSize);
-    index += waveSize;
-    await mapLimit(batch, HITOMI_HYDRATE_CONCURRENCY, async (id) => {
-      if (signal?.aborted) return;
-      try {
-        const detail = await loadSearchDetail(id, signal);
-        if (excludedTypes.has(detail.type)) return;
-        out.push(searchResultFrom(id, detail, await getGG()));
-      } catch (error) {
-        if (signal?.aborted || requireMetadata) throw error;
-        /* Preserve partial results when an individual metadata lookup fails. */
+  if (scanLimit <= 0) return out;
+  // Routing is needed for every cover, so it loads alongside the first lookups.
+  const ggPromise = loadGG();
+  ggPromise.catch(() => {
+    /* Each lookup that needs it reports the failure. */
+  });
+  const failures: unknown[] = [];
+  const hydrate = async (id: number) => {
+    try {
+      const detail = await loadSearchDetail(id, signal);
+      if (excludedTypes.has(detail.type)) return;
+      out.push(searchResultFrom(id, detail, await ggPromise));
+    } catch (error) {
+      if (signal?.aborted || requireMetadata) failures.push(error);
+      /* Otherwise keep partial results when an individual lookup fails. */
+    }
+  };
+  // A continuous pool: a new lookup starts as each one settles, so one slow
+  // gallery holds back only itself. It narrows as results near the target so
+  // a small search does not look up far more galleries than it keeps.
+  await new Promise<void>((done) => {
+    let next = 0;
+    let inFlight = 0;
+    const canStart = () =>
+      !failures.length &&
+      !signal?.aborted &&
+      out.length < target &&
+      next < scanLimit &&
+      inFlight <
+        Math.min(
+          HITOMI_HYDRATE_CONCURRENCY,
+          Math.max(4, Math.ceil((target - out.length) * 1.25))
+        );
+    const pump = () => {
+      while (canStart()) {
+        inFlight++;
+        void hydrate(ids[start + next++]).finally(() => {
+          inFlight--;
+          pump();
+        });
       }
-    });
-  }
+      if (inFlight === 0) done();
+    };
+    pump();
+  });
+  signal?.throwIfAborted();
+  if (failures.length) throw failures[0];
   const byId = new Map(out.map((result) => [result.galleryId, result]));
   return ids
     .slice(start, start + scanLimit)

@@ -104,6 +104,43 @@ export function hitomiStateForTerm(
   return { ...state, area: namespace, tag: value };
 }
 
+const isLanguage = (term: string) => term.startsWith("language:");
+
+/**
+ * A search's lone `language:` filter folded into its first namespaced term.
+ * The site serves every namespaced list per language too
+ * (`/n/artist/<name>-english.nozomi`), so that list is read already narrowed
+ * instead of being intersected with the whole multi-megabyte language index.
+ * Null when there is no other namespaced term to fold into, or when the
+ * language is not a single positive term (several, negated, or in an OR group):
+ * those still intersect against the language index.
+ */
+export function foldHitomiLanguage(search: {
+  state: HitomiSearchState;
+  positive: string[];
+  negative: string[];
+  groups: string[][];
+}): { primary: HitomiSearchState; rest: string[] } | null {
+  const languages = search.positive.filter(isLanguage);
+  if (
+    languages.length !== 1 ||
+    search.negative.some(isLanguage) ||
+    search.groups.some((group) => group.some(isLanguage))
+  )
+    return null;
+  const term = search.positive.find(
+    (candidate) => candidate.includes(":") && !isLanguage(candidate)
+  );
+  if (!term) return null;
+  const language = hitomiStateForTerm(languages[0], search.state).language;
+  return {
+    primary: hitomiStateForTerm(term, { ...search.state, language }),
+    rest: search.positive.filter(
+      (candidate) => candidate !== term && !isLanguage(candidate)
+    ),
+  };
+}
+
 export function hitomiNozomiPath(state: HitomiSearchState): string {
   const suffix = `${state.tag}-${state.language}.nozomi`;
   if (state.orderby !== "date" || state.orderbykey === "published") {

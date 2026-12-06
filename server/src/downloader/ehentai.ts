@@ -529,12 +529,23 @@ function hydrateFromGdata(
   };
 }
 
+// A gallery's gdata answer, reused briefly so repeated or overlapping lookups
+// skip the API lane's gap. Only answers for the gallery itself are kept:
+// per-gallery errors and unreadable responses are asked again next time.
+const gdataCache = new BoundedTtlCache<EhentaiGdataEntry>({
+  ttlMs: 5 * 60_000,
+  maxEntries: 500,
+});
+const gdataKey = (gid: string, token: string): string =>
+  `${gid}:${token.toLowerCase()}`;
+
 /**
- * Bounded gdata batches (namespace=1 = namespaced tags). Missing or failed
- * entries fall back to list-page metadata without dropping galleries, unless
- * the metadata is required: then a batch the metadata host refused, did not
- * answer or answered unreadably fails the read. An entry the host answered
- * with its own error is an answer either way.
+ * Bounded gdata batches (namespace=1 = namespaced tags) for the galleries
+ * not answered from the cache. Missing or failed entries fall back to
+ * list-page metadata without dropping galleries, unless the metadata is
+ * required: then a batch the metadata host refused, did not answer or
+ * answered unreadably fails the read. An entry the host answered with its own
+ * error is an answer either way.
  */
 async function fetchGdataBatch(
   items: Array<{ gid: string; token: string }>,
@@ -543,13 +554,19 @@ async function fetchGdataBatch(
 ): Promise<EhentaiGdataEntry[] | null> {
   if (!items.length) return null;
   const entries: EhentaiGdataEntry[] = [];
-  for (let start = 0; start < items.length; start += 25) {
+  const missing: typeof items = [];
+  for (const item of items) {
+    const cached = gdataCache.get(gdataKey(item.gid, item.token));
+    if (cached) entries.push(cached);
+    else missing.push(item);
+  }
+  for (let start = 0; start < missing.length; start += 25) {
     let response: EhentaiTextResponse;
     try {
       response = await ehentaiApiPost(
         {
           method: "gdata",
-          gidlist: items
+          gidlist: missing
             .slice(start, start + 25)
             .map((i) => [Number(i.gid), i.token]),
           namespace: 1,
@@ -567,8 +584,12 @@ async function fetchGdataBatch(
     }
     const batch =
       response.status === 200 ? parseEhentaiGdata(response.body) : null;
-    if (batch) entries.push(...batch);
-    else if (required)
+    if (batch) {
+      entries.push(...batch);
+      for (const entry of batch)
+        if (!entry.error && entry.gid && entry.token)
+          gdataCache.set(gdataKey(entry.gid, entry.token), entry);
+    } else if (required)
       throw (
         temporaryBan(response.body) ??
         new EhentaiUpstreamError(
@@ -672,18 +693,9 @@ async function directGalleryLookup(
   const id = ref ? parseEhentaiGalleryId(ref.galleryId) : null;
   if (!ref || !id) return null;
   const site = ref.site ?? accountSite;
-  const response = await ehentaiApiPost(
-    { method: "gdata", gidlist: [[Number(id.gid), id.token]], namespace: 1 },
-    { signal }
-  );
   const entries =
-    response.status === 200 ? parseEhentaiGdata(response.body) : null;
-  if (!entries)
-    throw new EhentaiUpstreamError(
-      "The E-Hentai gallery metadata host returned an unexpected response.",
-      "unavailable",
-      response.status
-    );
+    (await fetchGdataBatch([{ gid: id.gid, token: id.token }], signal, true)) ??
+    [];
   const entry = entries.find((e) => e.gid === id.gid && e.token === id.token);
   const hydrated = hydrateFromGdata(entries, id.gid, id.token, null);
   if (!entry || !hydrated)

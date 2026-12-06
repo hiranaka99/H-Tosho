@@ -65,7 +65,14 @@ import { isOneOf } from "../contracts/guards.js";
 
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 50;
-const LANE_DEADLINE_MS = 20_000;
+/** A lane slower than this is reported unavailable (and retryable), so the
+ *  page settles with the lanes that answered. */
+const LANE_DEADLINE_MS = 12_000;
+/**
+ * Hitomi's chunk size on a streamed first page: one hydration wave, so its
+ * cards arrive fast. Later pages ask for the full page limit again.
+ */
+const STREAMED_FIRST_PAGE_HITOMI_LIMIT = 12;
 /** Extra provider chunks per request beyond the first — bounds upstream work. */
 const MAX_EXTRA_CHUNKS_PER_REQUEST = 2;
 const SESSION_IDLE_TTL_MS = 15 * 60_000;
@@ -674,6 +681,17 @@ async function fetchLane(
   }
 }
 
+/** How many items one chunk asks the lane's provider for. */
+function laneChunkLimit(
+  lane: LaneState,
+  limit: number,
+  streamedFirstPage: boolean
+): number {
+  return streamedFirstPage && lane.source === "hitomi"
+    ? Math.min(limit, STREAMED_FIRST_PAGE_HITOMI_LIMIT)
+    : limit;
+}
+
 // ---------------- grouping / placement ----------------
 
 function toVariant(
@@ -872,7 +890,7 @@ async function fetchIdleLanes(
   report([]);
   await Promise.all(
     [...running].map(async (lane) => {
-      await fetchLane(session, lane, signal, limit);
+      await fetchLane(session, lane, signal, laneChunkLimit(lane, limit, true));
       running.delete(lane);
       const fresh =
         lane.phase === "success" || lane.phase === "exhausted"
@@ -978,7 +996,14 @@ async function producePage(
     extraChunks += 1;
     const before = session.entries.size;
     await Promise.all(
-      needing.map((lane) => fetchLane(session, lane, signal, limit))
+      needing.map((lane) =>
+        fetchLane(
+          session,
+          lane,
+          signal,
+          laneChunkLimit(lane, limit, onProgress !== undefined)
+        )
+      )
     );
     // Nothing consumed and the fetches added nothing: stop rather than spin.
     if (

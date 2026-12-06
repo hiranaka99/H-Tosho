@@ -375,6 +375,51 @@ test("page URLs use the first image server with same-quality alternates as fallb
   assert.equal(await gallery.resolvePageUrl!(5), null);
 });
 
+test("the CDN server list is reused for an hour and refreshed by a page 404 or after six hours", async () => {
+  let cdnRequests = 0;
+  handler = (url) => {
+    if (url.includes("/api/v2/cdn")) {
+      cdnRequests++;
+      return jsonResponse(CDN);
+    }
+    if (url.includes("/api/v2/galleries/123"))
+      return jsonResponse(galleryDetailPayload());
+    return jsonResponse({}, 404);
+  };
+  // Drive the clock through a window that ends before real time, so the
+  // throttle's last-request timestamps are in the past once the real clock is
+  // back. Within the window, negative gaps let requests run although earlier
+  // tests left later (real-time) timestamps; beforeEach restores the gaps.
+  const realNow = Date.now;
+  let now = realNow() - 8 * 60 * 60_000;
+  for (const cls of ["gallery", "listing", "search", "tags"] as const) {
+    nhentaiRateLimits.intervalMs[cls] = -24 * 60 * 60_000;
+    nhentaiRateLimits.anonIntervalMs[cls] = -24 * 60 * 60_000;
+  }
+  nhentaiRateLimits.minAnyGapMs = -24 * 60 * 60_000;
+  Date.now = () => now;
+  try {
+    const gallery = await nhentaiProvider.getGallery("123");
+    // A forced refresh (what a page 404 triggers) always asks nHentai.
+    await gallery.resolvePageUrl!(0, { forceRefresh: true });
+    const loaded = cdnRequests;
+
+    now += 60 * 60_000;
+    await nhentaiProvider.getGallery("123");
+    await gallery.resolvePageUrl!(0);
+    assert.equal(cdnRequests, loaded, "an hour later the list is reused");
+
+    await gallery.resolvePageUrl!(0, { forceRefresh: true });
+    assert.equal(cdnRequests, loaded + 1, "a page 404 still refreshes it");
+
+    now += 6 * 60 * 60_000 + 1;
+    await gallery.resolvePageUrl!(0);
+    assert.equal(cdnRequests, loaded + 2, "six hours later it is reloaded");
+  } finally {
+    Date.now = realNow;
+  }
+});
+
 test("429 responses are retried with capped backoff, then succeed", async () => {
   let searchCalls = 0;
   handler = (url) => {
@@ -1423,4 +1468,153 @@ test("a paged search that requires metadata fails when the tags of its results c
     })),
     [{ galleryId: "601", artists: [], tags: [] }]
   );
+});
+
+/** A tag in the fake autocomplete index. */
+interface IndexTag {
+  type: string;
+  name: string;
+  count: number;
+}
+
+/**
+ * Answer `POST /api/v2/tags/search` the way the live site does (checked
+ * 2026-12-06): a case-insensitive name-prefix match on the trimmed query,
+ * restricted to `type` when given, exact names first, then most galleries
+ * first, cut at `limit`.
+ */
+function serveTagSearch(index: IndexTag[], bodies: unknown[]): FetchHandler {
+  return (url, init) => {
+    if (!url.includes("/api/v2/tags/search")) return jsonResponse({}, 404);
+    const body = JSON.parse(String(init?.body)) as {
+      query: string;
+      type?: string;
+      limit: number;
+    };
+    bodies.push(body);
+    const prefix = body.query.trim().toLowerCase();
+    const matches = index
+      .filter(
+        (t) =>
+          t.name.toLowerCase().startsWith(prefix) &&
+          (!body.type || t.type === body.type)
+      )
+      .toSorted(
+        (a, b) =>
+          Number(b.name.toLowerCase() === prefix) -
+            Number(a.name.toLowerCase() === prefix) || b.count - a.count
+      );
+    return jsonResponse(matches.slice(0, body.limit));
+  };
+}
+
+const named = (suggestions: Array<{ type: string; name: string }>) =>
+  suggestions.map((s) => `${s.type}:${s.name}`);
+
+test("a longer prefix is narrowed locally from an exhaustive shorter prefix, ranked and filtered like nHentai", async () => {
+  process.env.NHENTAI_API_KEY = "test-key";
+  const bodies: unknown[] = [];
+  handler = serveTagSearch(
+    [
+      { type: "tag", name: "quillfeather", count: 100 },
+      { type: "tag", name: "quilla", count: 50 },
+      { type: "artist", name: "quillan", count: 5 },
+      { type: "group", name: "Quilla", count: 1 },
+      { type: "parody", name: "quince", count: 70 },
+    ],
+    bodies
+  );
+
+  assert.deepEqual(named(await nhentaiProvider.suggest!("quil", 10)), [
+    "tag:quillfeather",
+    "tag:quilla",
+    "artist:quillan",
+    "group:Quilla",
+  ]);
+  assert.equal(bodies.length, 1);
+
+  // Exact names move to the front, as nHentai ranks them.
+  assert.deepEqual(named(await nhentaiProvider.suggest!("quilla", 10)), [
+    "tag:quilla",
+    "group:Quilla",
+    "artist:quillan",
+  ]);
+  // Case, surrounding whitespace and a smaller limit are honoured.
+  assert.deepEqual(named(await nhentaiProvider.suggest!(" QUILLA ", 1)), [
+    "tag:quilla",
+  ]);
+  // A namespace narrows to that tag type.
+  const artists = await nhentaiProvider.suggest!('artists:"quill', 10);
+  assert.deepEqual(named(artists), ["artist:quillan"]);
+  assert.equal(artists[0].filter, 'artist:"quillan"');
+  assert.equal(artists[0].count, 5);
+  // No entry can match: nothing to ask nHentai either.
+  assert.deepEqual(await nhentaiProvider.suggest!("quilz", 10), []);
+  assert.equal(bodies.length, 1, "every longer prefix was answered locally");
+});
+
+test("a longer prefix still asks nHentai when the shorter prefix's answer was cut at the limit", async () => {
+  process.env.NHENTAI_API_KEY = "test-key";
+  const bodies: unknown[] = [];
+  handler = serveTagSearch(
+    [
+      { type: "tag", name: "trellis a", count: 30 },
+      { type: "tag", name: "trellis b", count: 20 },
+      { type: "artist", name: "trellisx", count: 1 },
+    ],
+    bodies
+  );
+
+  assert.equal((await nhentaiProvider.suggest!("trel", 2)).length, 2);
+  // `trellisx` was cut off; only nHentai can say whether it matches.
+  assert.deepEqual(named(await nhentaiProvider.suggest!("trellisx", 2)), [
+    "artist:trellisx",
+  ]);
+  assert.equal(bodies.length, 2);
+});
+
+test("an answer with unparseable entries is not treated as exhaustive", async () => {
+  process.env.NHENTAI_API_KEY = "test-key";
+  let posts = 0;
+  handler = (url, init) => {
+    if (!url.includes("/api/v2/tags/search")) return jsonResponse({}, 404);
+    posts++;
+    const { query } = JSON.parse(String(init?.body)) as { query: string };
+    return jsonResponse(
+      query === "malf"
+        ? [{ type: "tag", name: "malformed one", count: 3 }, { broken: true }]
+        : [{ type: "tag", name: "malformed two", count: 2 }]
+    );
+  };
+
+  assert.equal((await nhentaiProvider.suggest!("malf", 2)).length, 1);
+  assert.deepEqual(named(await nhentaiProvider.suggest!("malformed", 2)), [
+    "tag:malformed two",
+  ]);
+  assert.equal(posts, 2, "a full answer may hide more matches");
+});
+
+test("a namespaced prefix never answers an unscoped longer prefix", async () => {
+  process.env.NHENTAI_API_KEY = "test-key";
+  const bodies: unknown[] = [];
+  handler = serveTagSearch(
+    [
+      { type: "artist", name: "vesperine", count: 4 },
+      { type: "tag", name: "vespers", count: 9 },
+    ],
+    bodies
+  );
+
+  assert.deepEqual(named(await nhentaiProvider.suggest!("artist:vesp", 10)), [
+    "artist:vesperine",
+  ]);
+  // Another namespace is not covered either.
+  assert.deepEqual(named(await nhentaiProvider.suggest!("tag:vespe", 10)), [
+    "tag:vespers",
+  ]);
+  assert.deepEqual(named(await nhentaiProvider.suggest!("vespe", 10)), [
+    "tag:vespers",
+    "artist:vesperine",
+  ]);
+  assert.equal(bodies.length, 3);
 });
