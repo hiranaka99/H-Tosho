@@ -686,7 +686,7 @@ export function Downloader() {
     recsRefreshing,
     ownedKeys,
     visibleRecs,
-    feedbackPending,
+    pendingKeys: recPendingKeys,
     feedbackItem,
     setFeedbackItem,
     feedbackQuery,
@@ -1457,7 +1457,7 @@ export function Downloader() {
               item={feedbackItem}
               feedback={feedbackQuery.data}
               pending={
-                feedbackPending !== null ||
+                recPendingKeys.has(galleryKey(feedbackItem)) ||
                 recsRefreshing ||
                 recLibraryPending !== null ||
                 recsLoading
