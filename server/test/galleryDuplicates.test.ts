@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
-import { eq } from "drizzle-orm";
+import { setImmediate, setTimeout as delay } from "node:timers/promises";
+import { eq, sql } from "drizzle-orm";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-duplicates-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -18,12 +19,21 @@ const {
   resolveDuplicateGallery,
   rememberDuplicateLibraryRoots,
   lookupLibraryMatches,
+  scanLibraryArchives,
   findKnownLibraryDuplicateKeys,
 } = await import("../src/services/galleryDuplicates.js");
-const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
-  await import("../src/services/settings.js");
+const {
+  getDownloaderSettings,
+  setDownloaderSettings,
+  setKavitaConnection,
+  DEFAULT_DOWNLOADER,
+} = await import("../src/services/settings.js");
+const { getAccountRevision, saveEhentaiAccount } =
+  await import("../src/services/ehentaiAccount.js");
+const { resetEhentaiGate } = await import("../src/downloader/ehentaiGate.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
-const { downloadQueue } = await import("../src/downloader/engine.js");
+const { DownloadQueue, downloadQueue } =
+  await import("../src/downloader/engine.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { api } = await import("../src/routes/api.js");
 const { buildZip } = await import("../src/downloader/zip.js");
@@ -34,6 +44,9 @@ import type { DoujinGallery } from "../src/downloader/types.js";
 import type { KavitaSeriesMetadataDto } from "../src/kavita/types.js";
 import { readJson } from "./helpers/json.js";
 import { kavitaLibrary, kavitaSeries } from "./helpers/kavita.js";
+import { stubEhentaiTransport } from "./helpers/ehentaiTransport.js";
+import { until } from "./helpers/waiting.js";
+import { readComicInfoAndImageCount } from "../src/lib/cbz.js";
 initDb();
 const originalProviders = { ...doujinProviders };
 const originalEnqueue = downloadQueue.enqueue;
@@ -575,6 +588,191 @@ test("local CBZ ComicInfo and actual page counts match independently of download
     0
   );
 });
+
+test("warm library copies and badges match what a restarted server reads back", async () => {
+  const items = [gallery("nhentai", "2")];
+  archive("Unlabelled.cbz", "The Lantern Keeper", "");
+  const copies = await scanLibraryArchives();
+  const badges = await lookupLibraryMatches(items);
+  assert.equal(copies.copies.length, 1);
+
+  // A second module instance holds no in-memory state, as after a restart.
+  const restarted: typeof import("../src/services/galleryDuplicates.js") =
+    await import(`../src/services/galleryDuplicates.js?restart=${Date.now()}`);
+  assert.deepStrictEqual(await restarted.scanLibraryArchives(), copies);
+  assert.deepStrictEqual(await restarted.lookupLibraryMatches(items), badges);
+});
+
+test(
+  "warm card badges use the previous scan while one refresh runs",
+  { timeout: 5000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const first = archive("First.cbz");
+    const items = [gallery("nhentai", "2")];
+    const initial = await lookupLibraryMatches(items);
+    assert.deepEqual(
+      initial.reports[0].matches.map((match) => match.path),
+      [first]
+    );
+
+    const second = archive("Second.cbz");
+    t.mock.timers.tick(5 * 60_000);
+    const statStarted = Promise.withResolvers<void>();
+    const releaseStat = Promise.withResolvers<void>();
+    const stat = fs.promises.stat;
+    let visits = 0;
+    t.mock.method(
+      fs.promises,
+      "stat",
+      async (...args: Parameters<typeof stat>) => {
+        if (args[0] === second) {
+          visits++;
+          statStarted.resolve();
+          await releaseStat.promise;
+        }
+        return stat(...args);
+      }
+    );
+
+    const badges = Promise.all([
+      lookupLibraryMatches(items),
+      lookupLibraryMatches(items),
+    ]);
+    await statStarted.promise;
+    // Matched archives are still probed on disk, but the held refresh is not awaited.
+    const warm = await Promise.race([badges, delay(2000, null)]);
+    releaseStat.resolve();
+    await scanLibraryArchives();
+
+    assert.deepEqual(warm, [initial, initial]);
+    assert.equal(visits, 1);
+    const refreshed = await lookupLibraryMatches(items);
+    assert.deepEqual(
+      refreshed.reports[0].matches.map((match) => match.path),
+      [first, second]
+    );
+  }
+);
+
+test(
+  "the scan checks archive stamps before reading ComicInfo from changed archives",
+  { timeout: 5000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const changed = archive("Changed.cbz");
+    const unchanged = archive("Unchanged.cbz");
+    await scanLibraryArchives();
+    archive("Changed.cbz", "The Midnight Voyage");
+    t.mock.timers.tick(5 * 60_000);
+
+    const checkedChange = Promise.withResolvers<void>();
+    const releaseStat = Promise.withResolvers<void>();
+    const stat = fs.promises.stat;
+    t.mock.method(
+      fs.promises,
+      "stat",
+      async (...args: Parameters<typeof stat>) => {
+        if (args[0] === unchanged) await releaseStat.promise;
+        const stats = await stat(...args);
+        if (args[0] === changed) checkedChange.resolve();
+        return stats;
+      }
+    );
+    const open = t.mock.method(fs.promises, "open");
+    const refresh = scanLibraryArchives();
+    await checkedChange.promise;
+    await setImmediate();
+    const readsDuringStat = open.mock.callCount();
+    releaseStat.resolve();
+
+    const { copies } = await refresh;
+    assert.equal(readsDuringStat, 0);
+    assert.deepEqual(
+      open.mock.calls.map(({ arguments: [file] }) => file),
+      [changed]
+    );
+    assert.equal(
+      copies.find((copy) => copy.path === changed)?.title,
+      "The Midnight Voyage"
+    );
+  }
+);
+
+test("badge lookups keep the previous scan after a failed refresh and retry on the next lookup", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  t.mock.method(console, "warn", () => {});
+  const changed = archive("Changed.cbz");
+  const removed = archive("Removed.cbz", "The Midnight Voyage");
+  const items = [gallery("nhentai", "2")];
+  const initial = await lookupLibraryMatches(items);
+  assert.deepEqual(
+    initial.reports[0].matches.map((match) => match.path),
+    [changed]
+  );
+
+  archive("Changed.cbz", "The Last Beacon");
+  fs.unlinkSync(removed);
+  getDb().run(sql`
+    CREATE TEMP TRIGGER fail_scan_prune BEFORE DELETE ON key_value_store
+    WHEN OLD.key LIKE 'duplicate-file:%'
+    BEGIN SELECT RAISE(ABORT, 'fixture scan failed'); END
+  `);
+  t.mock.timers.tick(5 * 60_000);
+
+  try {
+    assert.deepEqual(await lookupLibraryMatches(items), initial);
+    await assert.rejects(scanLibraryArchives(), /fixture scan failed/);
+  } finally {
+    getDb().run(sql`DROP TRIGGER fail_scan_prune`);
+  }
+
+  const retrying = await lookupLibraryMatches(items);
+  await scanLibraryArchives();
+  assert.deepEqual(retrying, initial);
+  assert.deepEqual((await lookupLibraryMatches(items)).reports[0].matches, []);
+});
+
+test(
+  "enqueue waits for the expired library scan and reviews a newly discovered duplicate",
+  { timeout: 5000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const items = [gallery("nhentai", "2")];
+    await scanLibraryArchives();
+    const file = archive("New.cbz");
+    t.mock.timers.tick(5 * 60_000);
+
+    const statStarted = Promise.withResolvers<void>();
+    const releaseStat = Promise.withResolvers<void>();
+    const stat = fs.promises.stat;
+    t.mock.method(
+      fs.promises,
+      "stat",
+      async (...args: Parameters<typeof stat>) => {
+        if (args[0] === file) {
+          statStarted.resolve();
+          await releaseStat.promise;
+        }
+        return stat(...args);
+      }
+    );
+
+    const badges = await lookupLibraryMatches(items);
+    await statStarted.promise;
+    const enqueue = post("/downloads", { source: "nhentai", galleryId: "2" });
+    const beforeRefresh = await Promise.race([enqueue, setImmediate(null)]);
+    releaseStat.resolve();
+
+    const response = await enqueue;
+    assert.deepEqual(badges.reports[0].matches, []);
+    assert.equal(beforeRefresh, null);
+    assert.equal(response.status, 409);
+    assert.equal((await readJson(response)).error, "possible-duplicate");
+    assert.equal(queued, 0);
+  }
+);
+
 test("refresh removes stale local metadata and reports unreadable archives", async () => {
   const file = archive("Changed.cbz");
   assert.equal(
@@ -628,6 +826,238 @@ test("download API blocks possible duplicates without starting work and supports
   );
   assert.equal(queued, 1);
 });
+
+const ehentaiItem = {
+  source: "ehentai",
+  galleryId: "3300002-0a0b0c0d0e",
+  url: "https://exhentai.org/g/3300002/0a0b0c0d0e/",
+} as const;
+const ehentaiPath = new URL(ehentaiItem.url).pathname;
+const viewerPaths = ["/s/1111111111/3300002-1", "/s/2222222222/3300002-2"];
+
+function saveEhentaiSession(site: "e-hentai" | "exhentai", pass = "hashhash") {
+  saveEhentaiAccount({
+    site,
+    session: {
+      ipb_member_id: "77",
+      ipb_pass_hash: pass,
+      igneous: "fixture",
+    },
+    expectedRevision: getAccountRevision(),
+  });
+}
+
+function gdataReply() {
+  return {
+    contentType: "application/json",
+    body: JSON.stringify({
+      gmetadata: [
+        {
+          gid: 3300002,
+          token: "0a0b0c0d0e",
+          title: "Lantern &amp; Moon",
+          title_jpn: "月の灯り",
+          filecount: "2",
+          tags: [
+            "language:translated",
+            "language:turkish",
+            "artist:sample artist",
+            "other:uncensored",
+          ],
+        },
+      ],
+    }),
+  };
+}
+
+function ehentaiGalleryHtml(page: number) {
+  return `<h1 id="gn">Lantern &amp; Moon</h1><h1 id="gj">月の灯り</h1>
+    <div id="gdd"><table>
+      <tr><td>Length:</td><td>2 pages</td></tr>
+      <tr><td>Language:</td><td>Turkish TR</td></tr>
+    </table></div>
+    <div id="taglist">
+      <a id="ta_artist:sample_artist" href="/tag/artist:sample+artist">Sample Artist</a>
+      <a id="ta_other:uncensored" href="/tag/other:uncensored">Uncensored</a>
+    </div>
+    ${page === 0 ? `<table class="ptt"><tr><td><a href="${ehentaiPath}?p=1">&gt;</a></td></tr></table>` : ""}
+    <div id="gdt"><a href="${viewerPaths[page]}">Page</a></div>`;
+}
+
+const fastEhentaiLane = { minGapMs: 1, maxConcurrent: 4 };
+const checkEhentaiDuplicates = () =>
+  post("/downloads/duplicates", { items: [ehentaiItem] });
+
+function ehentaiGalleryReply(request: { host: string; path: string }) {
+  const { host } = request;
+  if (host === "api.e-hentai.org" && request.path === "/api.php")
+    return gdataReply();
+  if (host === "exhentai.org" && request.path === ehentaiPath)
+    return { body: ehentaiGalleryHtml(0) };
+  if (host === "exhentai.org" && request.path === `${ehentaiPath}?p=1`)
+    return { body: ehentaiGalleryHtml(1) };
+  return undefined;
+}
+
+test("ExHentai enqueue returns the same duplicate report as full gallery resolution", async (t) => {
+  saveEhentaiSession("exhentai");
+  resetEhentaiGate({ html: fastEhentaiLane, api: fastEhentaiLane });
+  t.after(() => resetEhentaiGate());
+  owned("hitomi", "1", {
+    title: "月の灯り",
+    language: "Turkish",
+    tags: ["uncensored"],
+  });
+  owned("hitomi", "2", {
+    title: "月の灯り",
+    language: "English",
+    tags: ["uncensored"],
+  });
+  const requests = stubEhentaiTransport(t, ehentaiGalleryReply);
+
+  const blocked = await post("/downloads", ehentaiItem);
+  const { error, ...report } = await readJson(blocked);
+  assert.equal(blocked.status, 409);
+  assert.equal(error, "possible-duplicate");
+  assert.equal(queued, 0);
+  assert.deepEqual(
+    requests.map((request) => [request.host, request.path]),
+    [["api.e-hentai.org", "/api.php"]]
+  );
+
+  const full = await resolveDuplicateGallery("ehentai", ehentaiItem.url, true);
+  assert.deepEqual(
+    report.reports[0].matches.map(
+      (match: { galleryId: string }) => match.galleryId
+    ),
+    ["1"]
+  );
+  const expected = await findDuplicateReports([recordGalleryIdentity(full)]);
+  assert.deepEqual(report, JSON.parse(JSON.stringify(expected)));
+});
+
+test("an ExHentai worker and preview resolve every page after a metadata-only preflight", async (t) => {
+  saveEhentaiSession("exhentai");
+  resetEhentaiGate({
+    html: fastEhentaiLane,
+    api: fastEhentaiLane,
+    image: fastEhentaiLane,
+  });
+  t.after(() => resetEhentaiGate());
+  const jpeg = Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+    Buffer.alloc(4096, 1),
+  ]);
+  const requests = stubEhentaiTransport(t, (request) => {
+    const { host } = request;
+    const index = viewerPaths.indexOf(request.path);
+    if (host === "exhentai.org" && index >= 0)
+      return {
+        body: `<div id="i3"><img id="img" src="https://node1.hath.network:10101/h/page-${index + 1}.jpg"></div>`,
+      };
+    if (host === "node1.hath.network")
+      return { body: jpeg, contentType: "image/jpeg" };
+    return ehentaiGalleryReply(request);
+  });
+  const checked = await checkEhentaiDuplicates();
+  assert.equal(checked.status, 200, await checked.text());
+  assert.deepEqual(
+    requests.map((request) => request.path),
+    ["/api.php"]
+  );
+
+  const worker = new DownloadQueue(() => ({
+    ...getDownloaderSettings(),
+    maxImageConcurrency: 1,
+  }));
+  try {
+    const id = worker.enqueue(
+      "ehentai",
+      ehentaiItem.galleryId,
+      null,
+      "cbz",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ehentaiItem.url
+    );
+    await until(
+      () => ["completed", "failed"].includes(worker.get(id)?.status ?? ""),
+      "the ExHentai download"
+    );
+    const download = worker.get(id);
+    assert.equal(
+      download?.status,
+      "completed",
+      download?.errorMessage ?? undefined
+    );
+    assert.ok(download?.outputPath);
+    assert.equal(
+      (await readComicInfoAndImageCount(download.outputPath)).imageCount,
+      2
+    );
+    assert.deepEqual(
+      requests.map((request) => request.path),
+      [
+        "/api.php",
+        ehentaiPath,
+        `${ehentaiPath}?p=1`,
+        viewerPaths[0],
+        "/h/page-1.jpg",
+        viewerPaths[1],
+        "/h/page-2.jpg",
+      ]
+    );
+  } finally {
+    await worker.shutdown();
+  }
+
+  const preview = await post("/doujin/gallery", {
+    source: "ehentai",
+    idOrUrl: ehentaiItem.url,
+  });
+  const previewed = await readJson(preview);
+  assert.equal(preview.status, 200, JSON.stringify(previewed));
+  assert.equal(previewed.pageCount, 2);
+  assert.deepEqual(
+    previewed.previewPages.map((url: string) => {
+      const encoded = new URL(url, "http://localhost").searchParams.get("u");
+      assert.ok(encoded);
+      return Buffer.from(encoded, "base64url").toString("utf8");
+    }),
+    viewerPaths.map((viewerPath) => `https://exhentai.org${viewerPath}`)
+  );
+});
+
+test("E-Hentai preflight metadata expires after 20 minutes and on account or site changes", async (t) => {
+  saveEhentaiSession("exhentai");
+  resetEhentaiGate({ api: { minGapMs: 0, maxConcurrent: 1 } });
+  t.after(() => resetEhentaiGate());
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const requests = stubEhentaiTransport(t, ehentaiGalleryReply);
+  const check = checkEhentaiDuplicates;
+
+  assert.equal((await check()).status, 200);
+  t.mock.timers.tick(19 * 60_000);
+  assert.equal((await check()).status, 200);
+  assert.equal(requests.length, 1);
+  t.mock.timers.tick(2 * 60_000);
+  assert.equal((await check()).status, 200);
+  assert.equal(requests.length, 2);
+
+  saveEhentaiSession("exhentai", "newhash");
+  assert.equal((await check()).status, 200);
+  assert.equal(requests.length, 3);
+  saveEhentaiAccount({
+    site: "e-hentai",
+    expectedRevision: getAccountRevision(),
+  });
+  assert.equal((await check()).status, 200);
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every(({ host }) => host === "api.e-hentai.org"));
+});
+
 test("concurrent cross-source requests cannot both bypass review", async () => {
   const responses = await Promise.all([
     post("/downloads", { source: "hitomi", galleryId: "1" }),
@@ -870,7 +1300,7 @@ test("duplicate API validates size and providers without fetching galleries", as
   );
 });
 
-test("fresh preflight metadata is reused by the worker without a second provider request", async () => {
+test("a worker can reuse full preflight resolution after 19 minutes in the queue", async (t) => {
   let calls = 0;
   doujinProviders.hitomi = {
     ...originalProviders.hitomi,
@@ -879,7 +1309,9 @@ test("fresh preflight metadata is reused by the worker without a second provider
       return gallery("hitomi", id);
     },
   };
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   await prepareDuplicateCheck([{ source: "hitomi", galleryId: "cache" }]);
+  t.mock.timers.tick(19 * 60_000);
   await resolveDuplicateGallery("hitomi", "cache", true);
   assert.equal(calls, 1);
 });
@@ -894,7 +1326,7 @@ test("expired metadata is refreshed rather than supplying stale CDN URLs", async
   };
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   await resolveDuplicateGallery("hitomi", "expired");
-  t.mock.timers.tick(61_000);
+  t.mock.timers.tick(21 * 60_000);
   await resolveDuplicateGallery("hitomi", "expired", true);
   assert.equal(calls, 2);
 });

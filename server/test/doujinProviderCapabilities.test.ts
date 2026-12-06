@@ -369,21 +369,22 @@ test("an updated E-Hentai gallery version is a possible duplicate of the owned e
   );
   invalidateDuplicateLibrary();
   // E-Hentai gives the updated version a new gallery identity.
+  const updated = {
+    source: "ehentai",
+    galleryId: "501-abcdef0123",
+    title: "Moth and Flame [English]",
+    artists: ["Sample Artist"],
+    language: "english",
+    tags: [],
+    pages: [],
+    pageCount: 2,
+    url: "https://e-hentai.org/g/501/abcdef0123/",
+  } as unknown as DoujinGallery;
+  // Duplicate preflight reads the gdata metadata; downloads read the full gallery.
   doujinProviders.ehentai = {
     ...doujinProviders.ehentai,
-    async getGallery() {
-      return {
-        source: "ehentai",
-        galleryId: "501-abcdef0123",
-        title: "Moth and Flame [English]",
-        artists: ["Sample Artist"],
-        language: "english",
-        tags: [],
-        pages: [],
-        pageCount: 2,
-        url: "https://e-hentai.org/g/501/abcdef0123/",
-      } as unknown as DoujinGallery;
-    },
+    getGalleryMetadata: async () => updated,
+    getGallery: async () => updated,
   };
   const response = await post("/downloads/duplicates", {
     items: [

@@ -93,11 +93,13 @@ export type GalleryDownloadPhase = Exclude<DownloadPhase, SettledPhase>;
 export interface GalleryPhaseStore {
   subscribe: (key: string, listener: () => void) => () => void;
   get: (key: string) => GalleryDownloadPhase | undefined;
+  markQueued: (key: string, id: number) => void;
   sync: (tasks: DownloadTask[]) => void;
 }
 
 function createGalleryPhaseStore(): GalleryPhaseStore {
   let phases = new Map<string, GalleryDownloadPhase>();
+  const acceptedEnqueues = new Map<string, number>();
   const listeners = new Map<string, Set<() => void>>();
   return {
     subscribe: (key, listener) => {
@@ -114,14 +116,23 @@ function createGalleryPhaseStore(): GalleryPhaseStore {
       };
     },
     get: (key) => phases.get(key),
+    markQueued: (key, id) => {
+      if (phases.has(key)) return;
+      acceptedEnqueues.set(key, id);
+      phases.set(key, "queued");
+      listeners.get(key)?.forEach((listener) => listener());
+    },
     sync: (tasks) => {
       const next = new Map<string, GalleryDownloadPhase>();
       for (const task of tasks) {
         const key = `${task.source}:${task.galleryId}`;
+        if (acceptedEnqueues.get(key) === task.id) acceptedEnqueues.delete(key);
         if (next.has(key)) continue;
         const phase = task.state.type;
         if (!isSettled(phase)) next.set(key, phase);
       }
+      for (const key of acceptedEnqueues.keys())
+        if (!next.has(key)) next.set(key, "queued");
       const changed = new Set<string>();
       for (const [key, val] of next)
         if (phases.get(key) !== val) changed.add(key);
@@ -245,7 +256,13 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
 
   const start = useMutation({
     mutationFn: (input: StartDownloadInput) => api.startDownload(input),
-    onSuccess: invalidate,
+    onSuccess: ({ id }, { source, galleryId }) => {
+      // SSE may have already delivered this download, including a Settled phase.
+      const tasks = qc.getQueryData<DownloadTask[]>(["downloads"]);
+      if (!tasks?.some((task) => task.id === id))
+        phaseStore.markQueued(`${source}:${galleryId}`, id);
+      void invalidate();
+    },
   });
   const action = useMutation({
     mutationFn: ({

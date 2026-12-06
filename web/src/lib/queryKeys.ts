@@ -95,8 +95,8 @@ export const queryKeys = {
   /** Completed galleries, for Downloaded badges. */
   downloadsCompleted: () => ["downloads-completed"] as const,
   downloadsHistory: () => ["downloads-history"] as const,
-  /** Kavita import state for the given completed downloads. */
-  downloadsLibrary: (ids?: string) => scoped("downloads-library", ids),
+  /** Kavita import state for one completed download. */
+  downloadsLibrary: (id?: number) => scoped("downloads-library", id),
   watchedSearches: () => ["watched-searches"] as const,
   /** Galleries found by watched searches, in one of its views. */
   watchedGalleryFeed: (...scope: unknown[]) =>

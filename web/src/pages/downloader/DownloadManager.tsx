@@ -1,10 +1,6 @@
 import * as React from "react";
 import { Link, useSearchParams } from "react-router";
-import {
-  useInfiniteQuery,
-  useQuery,
-  keepPreviousData,
-} from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
   Download as DownloadIcon,
   Pause,
@@ -68,6 +64,7 @@ import { DownloadPhaseBadge, SourceBadge } from "./GalleryCard";
 import { SOURCE_LABELS } from "./state";
 import { useDownloaderTransitions } from "./motion";
 import { QUERY_STALE_TIME, queryKeys } from "../../lib/queryKeys";
+import { useDownloadLibrary } from "./useDownloadLibrary";
 
 const ComicInfoModal = React.lazy(() =>
   import("../../components/ComicInfoModal").then((module) => ({
@@ -1152,19 +1149,7 @@ export function ManagerTab() {
     () => shownCompleted.map((task) => task.id),
     [shownCompleted]
   );
-  const libraryQuery = useQuery({
-    queryKey: queryKeys.downloadsLibrary(libraryIds.join(",")),
-    queryFn: ({ signal }) => api.downloadLibrary(libraryIds, { signal }),
-    enabled: libraryIds.length > 0,
-    placeholderData: keepPreviousData,
-    refetchInterval: (query) =>
-      Object.values(query.state.data ?? {}).some(
-        (entry) => entry.state === "importing"
-      )
-        ? 4000
-        : false,
-  });
-  const library = libraryQuery.data;
+  const library = useDownloadLibrary(libraryIds);
 
   const queueMotionRef = useDownloaderTransitions(
     `${filter}:${fullHistory}:${selectedTasks.motionKey}`
@@ -1214,7 +1199,7 @@ export function ManagerTab() {
     <DownloadRow
       key={task.id}
       task={task}
-      library={library?.[task.id]}
+      library={library[task.id]}
       confirming={confirm?.id === task.id ? confirm.action : null}
       {...controls}
     />
