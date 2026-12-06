@@ -46,14 +46,34 @@ export function isProgressOnlyUpdate(
   return true;
 }
 
+/** `cached` with the progress counters (and revision) of a progress-only `tick`. */
+function withProgress(cached: DownloadTask, tick: DownloadTask): DownloadTask {
+  return {
+    ...cached,
+    progressCurrent: tick.progressCurrent,
+    progressTotal: tick.progressTotal,
+    speed: tick.speed,
+    currentFile: tick.currentFile,
+    bytesCurrent: tick.bytesCurrent,
+    bytesTotal: tick.bytesTotal,
+    revision: tick.revision,
+  };
+}
+
 /**
  * Fold task updates into the cached list, copy-on-write. Returns `undefined`
  * when no task actually changed (stale revisions only), so callers can skip
  * the cache write and every observer notification.
+ *
+ * Updates whose ids are in `progressOnly` changed only progress counters
+ * since the server's previous frame, so they move just those counters: a
+ * Download Phase shown ahead of the server (an optimistic control) stays until
+ * a frame that really changes the phase replaces it.
  */
 export function applyTaskUpdates(
   list: readonly DownloadTask[] | undefined,
-  updates: Iterable<DownloadTask>
+  updates: Iterable<DownloadTask>,
+  progressOnly: ReadonlySet<number> = new Set()
 ): DownloadTask[] | undefined {
   const base: readonly DownloadTask[] = Array.isArray(list) ? list : [];
   const indexById = new Map<number, number>();
@@ -73,7 +93,9 @@ export function applyTaskUpdates(
       const merged = newerDownload(existing, task);
       if (merged === existing) continue;
       copy ??= [...base];
-      copy[idx] = merged;
+      copy[idx] = progressOnly.has(task.id)
+        ? withProgress(existing, merged)
+        : merged;
       changed = true;
       continue;
     }

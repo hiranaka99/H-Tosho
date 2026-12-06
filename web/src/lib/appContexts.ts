@@ -5,6 +5,7 @@ import type {
   GalleryPhaseStore,
 } from "./DownloadsContext";
 import type { AuthContextValue } from "./AuthContext";
+import type { PendingDownloads } from "./downloadOptimistic";
 
 /**
  * Context objects for providers whose modules import app UI or page code
@@ -23,4 +24,6 @@ export const DownloadTasksContext =
   React.createContext<DownloadTasksApi | null>(null);
 export const GalleryPhaseContext =
   React.createContext<GalleryPhaseStore | null>(null);
+export const DownloadPendingContext =
+  React.createContext<PendingDownloads | null>(null);
 export const AuthContext = React.createContext<AuthContextValue | null>(null);
