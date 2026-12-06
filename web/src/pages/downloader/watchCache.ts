@@ -5,6 +5,7 @@ import type {
   WatchedSearchSummary,
 } from "../../../../server/src/contracts/following";
 import { queryKeys } from "../../lib/queryKeys";
+import { isRecord } from "../../../../server/src/contracts/guards";
 
 /**
  * The cached watch listings: the slim one (Search and Following) and the one
@@ -113,9 +114,12 @@ export function moveFeedWatches(
  */
 export function refreshFolderFeeds(qc: QueryClient): Promise<void> {
   return qc.invalidateQueries({
-    queryKey: queryKeys.watchedGalleryFeed(),
-    // The feed key is [prefix, view, source, watch, folder, page].
-    predicate: (query) => Boolean(query.queryKey[4]),
+    queryKey: queryKeys.followingFeed(),
+    // A page's key is followingFeed(filters, page).
+    predicate: (query) => {
+      const filters = query.queryKey[2];
+      return isRecord(filters) && filters.folderId !== undefined;
+    },
   });
 }
 
