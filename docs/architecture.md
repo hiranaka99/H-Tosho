@@ -972,6 +972,10 @@ behaviour is documented in the [README](../README.md) and the
   (`dismissed_galleries`) between eligibility passes, against its own
   `trackTopic()` topic, so any write to that table, by any module or raw SQL,
   makes the next pass re-read it.
+- `contracts/recommendationFeedback.ts` holds how feedback compares artist and
+  tag names and how each like, unlike, mute or unmute changes saved feedback
+  (`applyFeedback`). The server saves feedback with it, and the web shows the
+  same change before the server answers.
 - Completed Hitomi and nHentai downloads without `gallery_tags` rows (legacy
   downloads, failed captures) get their tags backfilled in the background:
   generation starts the backfill and never awaits it, so a roll uses the tags

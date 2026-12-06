@@ -4,30 +4,17 @@ import type {
   RecommendationFeedback,
   RecommendationSet,
 } from "./api";
+import {
+  applyFeedback,
+  normalizeArtist,
+  normalizeTag,
+} from "../../../server/src/contracts/recommendationFeedback";
 
 /** How the server compares artist names in feedback. */
-export const artistKey = (name: string) =>
-  name
-    .normalize("NFKC")
-    .trim()
-    .toLowerCase()
-    .replace(/_/g, " ")
-    .replace(/\s+/g, " ");
+export const artistKey = normalizeArtist;
 
 /** How the server compares tags in feedback, ignoring the namespace. */
-export const tagKey = (name: string) =>
-  name
-    .normalize("NFKC")
-    .trim()
-    .toLowerCase()
-    .replace(/^(?:female|male|tag):/i, "")
-    .replace(/_/g, " ")
-    .replace(/\s+/g, " ");
-
-const sameGallery = (
-  a: { source: string; galleryId: string },
-  b: { source: string; galleryId: string }
-) => a.source === b.source && a.galleryId === b.galleryId;
+export const tagKey = normalizeTag;
 
 /**
  * The saved feedback once `request` is applied, as the server will save it.
@@ -38,49 +25,12 @@ export function withFeedback(
   request: FeedbackRequest,
   gallery?: DoujinSearchResult
 ): RecommendationFeedback {
-  const mutedTags = feedback.mutedTags ?? [];
-  const target = { artist: request.artist ?? "", tag: request.tag ?? "" };
-  const apply: Record<FeedbackRequest["action"], () => RecommendationFeedback> =
-    {
-      like: () =>
-        gallery
-          ? {
-              ...feedback,
-              liked: [
-                ...feedback.liked.filter((g) => !sameGallery(g, request)),
-                gallery,
-              ],
-            }
-          : feedback,
-      unlike: () => ({
-        ...feedback,
-        liked: feedback.liked.filter((g) => !sameGallery(g, request)),
-      }),
-      "mute-artist": () => ({
-        ...feedback,
-        mutedArtists: [
-          ...new Set([
-            ...feedback.mutedArtists.map(artistKey),
-            artistKey(target.artist),
-          ]),
-        ],
-      }),
-      "unmute-artist": () => ({
-        ...feedback,
-        mutedArtists: feedback.mutedArtists.filter(
-          (a) => artistKey(a) !== artistKey(target.artist)
-        ),
-      }),
-      "mute-tag": () => ({
-        ...feedback,
-        mutedTags: [...new Set([...mutedTags.map(tagKey), tagKey(target.tag)])],
-      }),
-      "unmute-tag": () => ({
-        ...feedback,
-        mutedTags: mutedTags.filter((t) => tagKey(t) !== tagKey(target.tag)),
-      }),
-    };
-  return apply[request.action]();
+  return applyFeedback(
+    { ...feedback, mutedTags: feedback.mutedTags ?? [] },
+    request.action,
+    request,
+    gallery
+  );
 }
 
 /**
