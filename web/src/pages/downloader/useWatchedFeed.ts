@@ -7,13 +7,55 @@ import {
 import { api, type DoujinSearchResult } from "../../lib/api";
 import { toast } from "../../lib/toast";
 import type { DownloaderTab } from "./state";
+import { useStableCallback } from "../../lib/useStableCallback";
+import type {
+  WatchedGalleryFeed,
+  WatchedNewGallery,
+} from "../../../../server/src/contracts/following";
+import {
+  FEED_PAGE_SIZE,
+  findKey,
+  followersOf,
+  reviewedFeeds,
+  type Followers,
+  type ReviewChange,
+} from "./followingFeedCache";
 import {
   QUERY_STALE_TIME,
   queryKeys,
   type FollowingFeedFilters,
 } from "../../lib/queryKeys";
 
-const WATCH_PAGE_SIZE = 12;
+const WATCH_PAGE_SIZE = FEED_PAGE_SIZE;
+
+/** The finds behind these cards, as the cached feeds last listed them. */
+function findsOf(
+  items: readonly DoujinSearchResult[],
+  feeds: readonly (readonly [unknown, WatchedGalleryFeed | undefined])[]
+): WatchedNewGallery[] {
+  const known = new Map<string, WatchedNewGallery>();
+  for (const [, feed] of feeds)
+    for (const find of feed?.items ?? []) known.set(findKey(find), find);
+  return items.map(
+    (item) =>
+      known.get(findKey(item)) ?? {
+        source: item.source,
+        galleryId: item.galleryId,
+        title: item.title,
+        url: item.url,
+        coverUrl: item.coverUrl ?? undefined,
+        pageCount: item.pageCount ?? undefined,
+        artists: item.artists,
+        language: item.language ?? undefined,
+        query: "",
+        watchLabel: "",
+        watchRemoved: false,
+        foundAt: "",
+        searchId: -1,
+        reviewedAt: null,
+      }
+  );
+}
 
 /** One Following feed page: what the page shows, and what warms the next one. */
 function feedPageQuery(filters: FollowingFeedFilters, page: number) {
@@ -171,34 +213,47 @@ export function useWatchedFeed(
       void qc.prefetchQuery(feedPageQuery(feedFilters, feedCurPage + 1));
   }, [qc, hasNextPage, feedFilters, feedCurPage, galleryFeed]);
   const feedPageItems = feedItems;
-  const [reviewingKeys, setReviewingKeys] = React.useState(new Set<string>());
-  // In-flight keys live in a ref too, so the review callbacks stay stable and
-  // memoized cards don't all re-render whenever one review starts or ends.
-  const reviewingRef = React.useRef(new Set<string>());
 
-  const latestReview = React.useRef<
-    (items: DoujinSearchResult[], reviewed: boolean) => Promise<void>
-  >(async () => undefined);
-  const reviewDiscoveries = React.useCallback(
+  // ---------------- optimistic review ----------------
+  // Dismiss and Restore change every cached feed at once (pages, Home, the
+  // Inbox count), then the request follows. Requests go out one after another
+  // so Undo reaches the server after the dismissal it takes back.
+  const followers = React.useRef<Followers>(new Map());
+  /** The latest review of each find, so a failure undoes only its own change. */
+  const latestReview = React.useRef(new Map<string, number>());
+  const reviewCount = React.useRef(0);
+  const reviewQueue = React.useRef<Promise<unknown>>(Promise.resolve());
+  const reviewsInFlight = React.useRef(0);
+  const undoReview = React.useRef<
+    (items: DoujinSearchResult[]) => Promise<boolean>
+  >(async () => true);
+
+  const reviewDiscoveries = useStableCallback(
     async (items: DoujinSearchResult[], reviewed: boolean) => {
-      const keys = items.map((item) => `${item.source}:${item.galleryId}`);
-      if (!keys.length || keys.some((key) => reviewingRef.current.has(key)))
-        return;
-      for (const key of keys) reviewingRef.current.add(key);
-      setReviewingKeys((current) => new Set([...current, ...keys]));
-      try {
-        await api.reviewWatchedGalleries(
-          items.map(({ source, galleryId }) => ({ source, galleryId })),
-          reviewed
-        );
-        const handled = new Set(keys);
-        onReviewed(handled);
-        await qc.invalidateQueries({
-          queryKey: queryKeys.watchedGalleryFeed(),
-        });
-        // Dismiss is one keystroke away from a mistake; every dismissal can be taken back.
-        if (reviewed)
-          toast({
+      if (!items.length) return true;
+      const id = ++reviewCount.current;
+      const feedKey = queryKeys.watchedGalleryFeed();
+      // A refetch on its way would land the old finds over this change.
+      await qc.cancelQueries({ queryKey: feedKey });
+      const cached = () =>
+        qc.getQueriesData<WatchedGalleryFeed>({ queryKey: feedKey });
+      const finds = findsOf(items, cached());
+      const apply = (change: Omit<ReviewChange, "followers">) => {
+        for (const [key, feed] of reviewedFeeds(cached(), {
+          ...change,
+          followers: followers.current,
+        }))
+          qc.setQueryData(key, feed);
+      };
+      if (reviewed)
+        followers.current = followersOf(cached(), finds, followers.current);
+      const reviewedAt = new Date().toISOString();
+      apply({ finds, reviewed, reviewedAt });
+      for (const find of finds) latestReview.current.set(findKey(find), id);
+      if (reviewed) onReviewed(new Set(finds.map(findKey)));
+      // Dismiss is one keystroke away from a mistake; every dismissal can be taken back.
+      const withdrawUndo = reviewed
+        ? toast({
             tone: "info",
             title:
               items.length === 1
@@ -210,32 +265,51 @@ export function useWatchedFeed(
                 : "They moved out of Inbox and stay in All finds.",
             action: {
               label: "Undo",
-              onClick: () => void latestReview.current(items, false),
+              onClick: () => void undoReview.current(items),
             },
-          });
+          })
+        : undefined;
+
+      reviewsInFlight.current++;
+      const request = reviewQueue.current.then(() =>
+        api.reviewWatchedGalleries(
+          items.map(({ source, galleryId }) => ({ source, galleryId })),
+          reviewed
+        )
+      );
+      reviewQueue.current = request.catch(() => undefined);
+      const own = () =>
+        finds.filter((find) => latestReview.current.get(findKey(find)) === id);
+      try {
+        await request;
+        return true;
       } catch (error) {
+        // A dismissal that didn't happen has nothing to undo.
+        withdrawUndo?.();
+        // Finds reviewed again since then keep their newer state.
+        const rollback = own();
+        if (rollback.length)
+          apply({ finds: rollback, reviewed: !reviewed, reviewedAt });
         toast({
           tone: "danger",
           title: "Could not update Inbox",
           description: error instanceof Error ? error.message : String(error),
         });
+        return false;
       } finally {
-        for (const key of keys) reviewingRef.current.delete(key);
-        setReviewingKeys(
-          (current) =>
-            new Set([...current].filter((key) => !keys.includes(key)))
-        );
+        for (const find of own()) latestReview.current.delete(findKey(find));
+        // Once the last review is answered, the server's feeds replace the guesses.
+        if (--reviewsInFlight.current === 0)
+          void qc.invalidateQueries({ queryKey: feedKey });
       }
-    },
-    [qc, onReviewed]
+    }
   );
   React.useEffect(() => {
-    latestReview.current = reviewDiscoveries;
+    undoReview.current = (items) => reviewDiscoveries(items, false);
   }, [reviewDiscoveries]);
   const reviewGallery = React.useCallback(
-    (item: DoujinSearchResult, reviewed: boolean) => {
-      void reviewDiscoveries([item], reviewed);
-    },
+    (item: DoujinSearchResult, reviewed: boolean) =>
+      reviewDiscoveries([item], reviewed),
     [reviewDiscoveries]
   );
   return {
@@ -264,7 +338,6 @@ export function useWatchedFeed(
     feedPageCount,
     feedCurPage,
     feedPageItems,
-    reviewingKeys,
     reviewDiscoveries,
     reviewGallery,
   };

@@ -111,7 +111,6 @@ export function FollowingTab({
     feedPageCount,
     feedCurPage,
     feedPageItems,
-    reviewingKeys,
     reviewGallery,
   } = feed;
 
@@ -139,25 +138,56 @@ export function FollowingTab({
   );
 
   // ---------------- Following triage ----------------
-  // After a dismissal removes a card from Inbox, focus moves to the next find's
-  // Dismiss so keyboard triage continues where it was.
+  // A dismissed card leaves Inbox at once, and focus moves to the next find's
+  // Dismiss (the previous one's at the end) so keyboard triage continues where
+  // it was. If the dismissal fails, the card and focus come back.
   const feedGridRef = React.useRef<HTMLDivElement>(null);
   const refocusAfterDismiss = React.useRef<{
     index: number;
     key: string;
   } | null>(null);
+  /** A card whose dismissal failed, and where focus went when it left. */
+  const refocusAfterRollback = React.useRef<{
+    key: string;
+    movedTo: Element | null;
+  } | null>(null);
+  /** Where focus went after each pending dismissal moved it. */
+  const movedFocus = React.useRef(new Map<string, Element | null>());
+  const reviewAction = (key: string) =>
+    feedGridRef.current?.querySelector<HTMLElement>(
+      `[data-feed-key="${CSS.escape(key)}"] [data-review-action]`
+    ) ?? null;
+  const returnFocus = () => {
+    const pending = refocusAfterRollback.current;
+    const action = pending && reviewAction(pending.key);
+    if (!pending || !action) return;
+    refocusAfterRollback.current = null;
+    // Only take focus back from where the dismissal put it.
+    const active = document.activeElement;
+    if (active === pending.movedTo || !active || active === document.body)
+      action.focus();
+  };
   const triageGallery = useStableCallback(
     (item: DoujinSearchResult, reviewed: boolean) => {
       const key = galleryKey(item);
-      if (reviewed && feedView === "inbox")
+      const leaves = reviewed && feedView === "inbox";
+      if (leaves)
         refocusAfterDismiss.current = {
           index: feedPageItems.findIndex((entry) => galleryKey(entry) === key),
           key,
         };
-      reviewGallery(item, reviewed);
+      void (async () => {
+        const ok = await reviewGallery(item, reviewed);
+        const movedTo = movedFocus.current.get(key);
+        movedFocus.current.delete(key);
+        if (ok || !leaves || movedTo === undefined) return;
+        refocusAfterRollback.current = { key, movedTo };
+        returnFocus();
+      })();
     }
   );
   React.useLayoutEffect(() => {
+    returnFocus();
     const pending = refocusAfterDismiss.current;
     if (
       !pending ||
@@ -177,7 +207,8 @@ export function FollowingTab({
       actions[Math.min(Math.max(pending.index, 0), actions.length - 1)] ??
       document.querySelector<HTMLElement>("[data-feed-empty-action]");
     target?.focus();
-  }, [feedPageItems]);
+    movedFocus.current.set(pending.key, target ?? null);
+  });
   const filterByWatch = React.useCallback(
     (searchId: number) => {
       setFeedWatch(String(searchId));
@@ -380,8 +411,8 @@ export function FollowingTab({
                   <div
                     key={key}
                     data-feed-card
-                    data-review-pending={reviewingKeys.has(key)}
-                    className="watched-discovery flex min-w-0 flex-col [&>article]:flex-1"
+                    data-feed-key={key}
+                    className="flex min-w-0 flex-col [&>article]:flex-1"
                   >
                     <GalleryCard
                       item={item}
@@ -398,11 +429,7 @@ export function FollowingTab({
                       }}
                       display="discovery"
                       review={{
-                        state: reviewingKeys.has(key)
-                          ? "pending"
-                          : meta?.reviewedAt
-                            ? "reviewed"
-                            : "unreviewed",
+                        state: meta?.reviewedAt ? "reviewed" : "unreviewed",
                         onChange: triageGallery,
                       }}
                       origin={

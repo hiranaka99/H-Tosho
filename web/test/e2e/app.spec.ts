@@ -327,21 +327,12 @@ test("watched Dismiss marks reviewed beside Download and retains reversible Hist
     });
   });
   try {
+    // The card leaves Inbox before the server answers.
     await dismiss.click();
-    await expect(dismiss).toBeDisabled();
-    expect(
-      Math.abs((await dismiss.boundingBox())!.width - dismissBounds!.width)
-    ).toBeLessThan(1);
-    expect(
-      Math.abs((await download.boundingBox())!.width - downloadBounds!.width)
-    ).toBeLessThan(1);
-    await expect
-      .poll(() =>
-        card
-          .locator("..")
-          .evaluate((element) => Number(getComputedStyle(element).opacity))
-      )
-      .toBeLessThan(0.6);
+    await expect(card).toHaveCount(0);
+    await expect(
+      page.getByRole("radio", { name: "Inbox (5)", exact: true })
+    ).toBeVisible();
     await page.screenshot({
       path: testInfo.outputPath("watched-review-pending.png"),
       fullPage: true,
@@ -349,18 +340,12 @@ test("watched Dismiss marks reviewed beside Download and retains reversible Hist
   } finally {
     finishReview();
   }
+  // The failed dismissal brings it back.
   await expect(
     page.getByText("Could not update Inbox", { exact: true })
   ).toBeVisible();
   await expect(inbox).toBeVisible();
   await expect(dismiss).toBeEnabled();
-  await expect
-    .poll(() =>
-      card
-        .locator("..")
-        .evaluate((element) => Number(getComputedStyle(element).opacity))
-    )
-    .toBe(1);
   await page.unroute("**/api/watched-searches/review");
   await dismiss.click();
   await expect(

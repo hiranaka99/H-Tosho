@@ -662,7 +662,6 @@ export function Downloader() {
     feedItems,
     knownDiscoveries,
     feedPageItems,
-    reviewingKeys,
     reviewDiscoveries,
   } = watchedFeed;
   const displayInboxCount =
@@ -856,7 +855,6 @@ export function Downloader() {
   );
   const reviewableCount = reviewableSelectedItems.length;
   const allSelectedReviewable = reviewableCount === selectedItems.length;
-  const dismissPending = reviewingKeys.size > 0;
   const selectionActions = React.useMemo<GallerySelectionActions>(
     () => ({
       items: selectedItems,
@@ -878,7 +876,8 @@ export function Downloader() {
                 ? "Dismiss selected"
                 : `Dismiss ${reviewableCount} in Inbox`,
               count: reviewableCount,
-              pending: dismissPending,
+              // Dismissed finds leave the grid at once; nothing waits.
+              pending: false,
               onDismiss: dismissSelected,
             }
           : undefined,
@@ -899,7 +898,6 @@ export function Downloader() {
       tab,
       allSelectedReviewable,
       reviewableCount,
-      dismissPending,
       dismissSelected,
     ]
   );
