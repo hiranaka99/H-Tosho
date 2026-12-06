@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { doujinProviders } from "../src/downloader/providers.js";
+import { SuggestionsSkipped } from "../src/downloader/types.js";
 import { unifiedSuggestions } from "../src/services/unifiedSuggestions.js";
 import { parseCommonQuery } from "../src/services/unifiedQuery.js";
 
@@ -161,11 +162,52 @@ test("sources answering shortly after the first are merged in rank order; later 
   }
 });
 
-test("an empty first answer does not cut off a source that still has suggestions", async () => {
+test("an empty answer starts the grace window like any other answer", async () => {
   const original = Object.values(doujinProviders).map((p) => p.suggest);
   try {
+    // Hitomi knows the term has no tags and says so at once.
     doujinProviders.hitomi.suggest = async () => [];
-    doujinProviders.nhentai.suggest = async () => [];
+    doujinProviders.nhentai.suggest = async (_q, _l, _c, signal) =>
+      after(
+        150,
+        [{ source: "nhentai" as const, type: "artist", name: "in window" }],
+        signal
+      );
+    // Past the window Hitomi's answer opened, though it would still fit a
+    // window opened by the first non-empty answer.
+    doujinProviders.ehentai.suggest = async (_q, _l, _c, signal) =>
+      after(
+        550,
+        [{ source: "ehentai" as const, type: "artist", name: "too late" }],
+        signal
+      );
+
+    const started = Date.now();
+    const result = await unifiedSuggestions("window");
+    const elapsed = Date.now() - started;
+
+    assert.deepEqual(
+      result.map((s) => s.name),
+      ["in window"]
+    );
+    assert.ok(elapsed < 500, `cut off after ${elapsed}ms`);
+  } finally {
+    Object.values(doujinProviders).forEach((p, index) => {
+      p.suggest = original[index];
+    });
+  }
+});
+
+test("skipped and failed sources do not start the grace window", async () => {
+  const original = Object.values(doujinProviders).map((p) => p.suggest);
+  try {
+    // Throttled past its wait budget: the source skips the lookup.
+    doujinProviders.hitomi.suggest = async () => {
+      throw new SuggestionsSkipped();
+    };
+    doujinProviders.nhentai.suggest = async () => {
+      throw new Error("unavailable");
+    };
     doujinProviders.ehentai.suggest = async (_q, _l, _c, signal) =>
       after(
         600,

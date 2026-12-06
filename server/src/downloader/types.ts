@@ -51,12 +51,38 @@ export interface DoujinSuggestion {
 export interface DoujinSuggestOptions {
   /**
    * Longest the caller can wait (ms) for this Doujin Provider's rate-limit
-   * slot. When the throttle wait would be longer, the provider answers `[]`
-   * straight away without taking the slot; cached answers and lookups already
-   * in flight are still used. Omitted: wait as long as the provider normally
-   * would.
+   * slot. When the throttle wait would be longer, the provider rejects with
+   * `SuggestionsSkipped` straight away without taking the slot; cached answers
+   * and lookups already in flight are still used. Omitted: wait as long as the
+   * provider normally would.
    */
   waitBudgetMs?: number;
+}
+
+/**
+ * A Doujin Provider skipped a suggestion lookup it could not start within the
+ * caller's `waitBudgetMs`. Unlike `[]`, it says nothing about the query.
+ */
+export class SuggestionsSkipped extends Error {
+  constructor() {
+    super(
+      "Suggestion lookup skipped: no rate-limit slot within the wait budget."
+    );
+    this.name = "SuggestionsSkipped";
+  }
+}
+
+/**
+ * The one "can this lookup start within the caller's wait budget?" check:
+ * throws `SuggestionsSkipped` when `estimatedWaitMs` (the provider's own
+ * throttle estimate) exceeds `waitBudgetMs`. No budget: never skips.
+ */
+export function ensureStartsWithinBudget(
+  waitBudgetMs: number | undefined,
+  estimatedWaitMs: () => number
+): void {
+  if (waitBudgetMs !== undefined && estimatedWaitMs() > waitBudgetMs)
+    throw new SuggestionsSkipped();
 }
 
 export interface DoujinSearchResult {

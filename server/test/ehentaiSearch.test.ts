@@ -18,6 +18,7 @@ const { getDownloaderSettings, setDownloaderSettings } =
 const { saveEhentaiAccount, getAccountRevision } =
   await import("../src/services/ehentaiAccount.js");
 const { resetEhentaiGate } = await import("../src/downloader/ehentaiGate.js");
+const { SuggestionsSkipped } = await import("../src/downloader/types.js");
 const {
   ehentaiProvider,
   parseEhentaiListPage,
@@ -2338,23 +2339,21 @@ test("E-Hentai tag suggestions remember the 256 most recent lookups", async () =
   }
 });
 
-test("an E-Hentai tag suggestion lookup that cannot get an API turn within its wait budget answers empty at once and takes no turn", async () => {
+test("an E-Hentai tag suggestion lookup that cannot get an API turn within its wait budget is skipped at once and takes no turn", async () => {
   resetRequests();
   routeTagSuggestions();
   await withBusyApiLane(1_000, async () => {
     const primedAt = Date.now();
     resetRequests();
 
-    const skipped = await ehentaiProvider.suggest!(
-      "artist:overbudget",
-      10,
-      undefined,
-      undefined,
-      { waitBudgetMs: 100 }
+    await assert.rejects(
+      ehentaiProvider.suggest!("artist:overbudget", 10, undefined, undefined, {
+        waitBudgetMs: 100,
+      }),
+      SuggestionsSkipped
     );
     const skippedAfter = Date.now() - primedAt;
 
-    assert.deepEqual(skipped, []);
     assert.ok(skippedAfter < 500, `skipped after ${skippedAfter}ms`);
     assert.equal(tagSuggestRequests().length, 0);
 

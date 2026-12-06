@@ -49,7 +49,7 @@ import type {
   DoujinSearchOptions,
   DoujinSuggestion,
 } from "./types.js";
-import { descriptorIdentity } from "./types.js";
+import { descriptorIdentity, ensureStartsWithinBudget } from "./types.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import { ProviderLookupCache } from "../providers/lookupCache.js";
 import { decodeHtmlEntities } from "./util.js";
@@ -1415,12 +1415,10 @@ export const ehentaiProvider: DoujinProvider = {
     const key = `${site}:${revision}:${text}`;
     // A caller with a deadline skips a lookup it could not start in time,
     // without queueing for (and so delaying the next) API turn.
-    if (
-      options?.waitBudgetMs !== undefined &&
-      !tagSuggestionCache.has(key) &&
-      getEhentaiGate().api.estimatedWaitMs() > options.waitBudgetMs
-    )
-      return [];
+    if (!tagSuggestionCache.has(key))
+      ensureStartsWithinBudget(options?.waitBudgetMs, () =>
+        getEhentaiGate().api.estimatedWaitMs()
+      );
     const suggestions = await tagSuggestionCache.getOrLoad(
       key,
       (shared) => readTagSuggestions(text, namespace, site, session, shared),
