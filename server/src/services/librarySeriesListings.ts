@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import {
   compressBody,
   etagMatches,
@@ -39,11 +40,13 @@ interface Listing {
   body: Buffer;
   etag: string;
   seriesIds: ReadonlySet<number>;
-  expiresAt: number;
   encoded: Map<"br" | "gzip", Promise<Buffer>>;
 }
 
-const listings = new Map<string, Listing>();
+const listings = new BoundedTtlCache<Listing>({
+  ttlMs: TTL_MS,
+  maxEntries: MAX_LISTINGS,
+});
 /** Builds in progress, so concurrent requests for one listing share one fan-out. */
 const inflight = new Map<string, Promise<Listing>>();
 /** Bumped by every invalidation, so a build that started before a write is never kept. */
@@ -85,26 +88,9 @@ export function invalidateLibrarySeriesListings(
     return;
   }
   const ids = [...seriesIds];
-  for (const [key, listing] of listings)
-    if (ids.some((id) => listing.seriesIds.has(id))) listings.delete(key);
-}
-
-function cachedListing(key: string): Listing | undefined {
-  const listing = listings.get(key);
-  if (!listing) return undefined;
-  listings.delete(key);
-  if (listing.expiresAt <= Date.now()) return undefined;
-  listings.set(key, listing);
-  return listing;
-}
-
-function remember(key: string, listing: Listing): void {
-  listings.delete(key);
-  for (const oldest of listings.keys()) {
-    if (listings.size < MAX_LISTINGS) break;
-    listings.delete(oldest);
-  }
-  listings.set(key, listing);
+  listings.deleteWhere((listing) =>
+    ids.some((id) => listing.seriesIds.has(id))
+  );
 }
 
 async function buildListing(
@@ -118,10 +104,9 @@ async function buildListing(
     body,
     etag: `W/"${body.length.toString(36)}-${createHash("sha1").update(body).digest("base64url").slice(0, 22)}"`,
     seriesIds: new Set(built.seriesIds),
-    expiresAt: Date.now() + TTL_MS,
     encoded: new Map(),
   };
-  if (built.complete && generation === startedAt) remember(key, listing);
+  if (built.complete && generation === startedAt) listings.set(key, listing);
   return listing;
 }
 
@@ -129,7 +114,7 @@ function listingFor(
   key: string,
   build: () => Promise<BuiltListing>
 ): Promise<Listing> {
-  const cached = cachedListing(key);
+  const cached = listings.get(key);
   if (cached) return Promise.resolve(cached);
   let pending = inflight.get(key);
   if (!pending) {
