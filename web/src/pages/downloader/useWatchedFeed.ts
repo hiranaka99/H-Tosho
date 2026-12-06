@@ -1,9 +1,38 @@
 import * as React from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { api, type DoujinSearchResult } from "../../lib/api";
 import { toast } from "../../lib/toast";
 import type { DownloaderTab } from "./state";
-import { queryKeys } from "../../lib/queryKeys";
+import {
+  QUERY_STALE_TIME,
+  queryKeys,
+  type FollowingFeedFilters,
+} from "../../lib/queryKeys";
+
+const WATCH_PAGE_SIZE = 12;
+
+/** One Following feed page: what the page shows, and what warms the next one. */
+function feedPageQuery(filters: FollowingFeedFilters, page: number) {
+  return {
+    queryKey: queryKeys.followingFeed(filters, page),
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      api.watchedGalleryFeed(
+        {
+          ...filters,
+          offset: (page - 1) * WATCH_PAGE_SIZE,
+          limit: WATCH_PAGE_SIZE,
+        },
+        { signal }
+      ),
+    // A prefetched page is still fresh when the user steps onto it.
+    staleTime: QUERY_STALE_TIME.SHORT,
+  };
+}
+
 export function useWatchedFeed(
   tab: DownloaderTab,
   onReviewed: (keys: Set<string>) => void
@@ -30,40 +59,33 @@ export function useWatchedFeed(
     setFeedWatch("");
     setFeedPage(1);
   }
-  const WATCH_PAGE_SIZE = 12;
+  const feedFilters = React.useMemo<FollowingFeedFilters>(
+    () => ({
+      view: feedView,
+      source: feedSource || undefined,
+      searchId: feedWatch ? Number(feedWatch) : undefined,
+      folderId:
+        feedFolder === "unfiled"
+          ? "unfiled"
+          : feedFolder
+            ? Number(feedFolder)
+            : undefined,
+    }),
+    [feedView, feedSource, feedWatch, feedFolder]
+  );
   const {
     data: galleryFeed,
     isFetching: feedLoading,
     isSuccess: feedSucceeded,
+    isPlaceholderData: feedIsPrevious,
     isError: feedFailed,
     error: feedError,
     refetch: retryFeed,
   } = useQuery({
-    queryKey: queryKeys.watchedGalleryFeed(
-      feedView,
-      feedSource,
-      feedWatch,
-      feedFolder,
-      feedPage
-    ),
-    queryFn: ({ signal }) =>
-      api.watchedGalleryFeed(
-        {
-          view: feedView,
-          source: feedSource,
-          searchId: feedWatch ? Number(feedWatch) : undefined,
-          folderId:
-            feedFolder === "unfiled"
-              ? "unfiled"
-              : feedFolder
-                ? Number(feedFolder)
-                : undefined,
-          offset: (feedPage - 1) * WATCH_PAGE_SIZE,
-          limit: WATCH_PAGE_SIZE,
-        },
-        { signal }
-      ),
+    ...feedPageQuery(feedFilters, feedPage),
     enabled: tab === "watched",
+    // The current finds stay on screen until another view or page arrives.
+    placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });
   // The Watch filter only offers watches the other filters can still match.
@@ -117,13 +139,13 @@ export function useWatchedFeed(
     [galleryFeed]
   );
   // Every find this feed has shown, so a selection keeps them reviewable after
-  // they leave the current page.
-  const [knownDiscoveries, setKnownDiscoveries] = React.useState<
-    ReadonlySet<string>
-  >(() => new Set());
-  const feedKeys = feedItems.map((item) => `${item.source}:${item.galleryId}`);
-  if (feedKeys.some((key) => !knownDiscoveries.has(key)))
-    setKnownDiscoveries(new Set([...knownDiscoveries, ...feedKeys]));
+  // they leave the current page (the current page counts on its own). The set
+  // only grows, in place, so recording a new page's finds costs no render.
+  const [knownDiscoveries] = React.useState(() => new Set<string>());
+  React.useEffect(() => {
+    for (const item of feedItems)
+      knownDiscoveries.add(`${item.source}:${item.galleryId}`);
+  }, [feedItems, knownDiscoveries]);
   const feedMetaByKey = React.useMemo(
     () =>
       new Map(
@@ -136,16 +158,24 @@ export function useWatchedFeed(
     Math.ceil((galleryFeed?.total ?? 0) / WATCH_PAGE_SIZE)
   );
   const feedCurPage = Math.min(feedPage, feedPageCount);
-  if (galleryFeed && feedPage > feedPageCount) setFeedPage(feedPageCount);
+  // A previous view's page count says nothing about this one.
+  if (galleryFeed && !feedIsPrevious && feedPage > feedPageCount)
+    setFeedPage(feedPageCount);
+  // Stepping forward is instant: the next page is fetched while this one is
+  // read, and again whenever this one refreshes (a review may shift it).
+  const qc = useQueryClient();
+  const hasNextPage =
+    tab === "watched" && !feedIsPrevious && feedCurPage < feedPageCount;
+  React.useEffect(() => {
+    if (hasNextPage)
+      void qc.prefetchQuery(feedPageQuery(feedFilters, feedCurPage + 1));
+  }, [qc, hasNextPage, feedFilters, feedCurPage, galleryFeed]);
   const feedPageItems = feedItems;
   const [reviewingKeys, setReviewingKeys] = React.useState(new Set<string>());
   // In-flight keys live in a ref too, so the review callbacks stay stable and
   // memoized cards don't all re-render whenever one review starts or ends.
   const reviewingRef = React.useRef(new Set<string>());
 
-  // Daily recommendations: stable per local date (server caches the day's set),
-  // so no polling — a manual refresh re-rolls with a fresh seed.
-  const qc = useQueryClient();
   const latestReview = React.useRef<
     (items: DoujinSearchResult[], reviewed: boolean) => Promise<void>
   >(async () => undefined);

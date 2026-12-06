@@ -12,6 +12,7 @@ import type {
   FeedbackRequest,
   RecommendationFeedback,
 } from "../lib/api";
+import { artistKey, tagKey } from "../lib/recommendationFeedback";
 import { Badge, Button } from "./ui";
 import {
   Dialog,
@@ -20,21 +21,6 @@ import {
   DialogTitle,
 } from "./dialog";
 
-const artistKey = (name: string) =>
-  name
-    .normalize("NFKC")
-    .trim()
-    .toLowerCase()
-    .replace(/_/g, " ")
-    .replace(/\s+/g, " ");
-const tagKey = (name: string) =>
-  name
-    .normalize("NFKC")
-    .trim()
-    .toLowerCase()
-    .replace(/^(?:female|male|tag):/i, "")
-    .replace(/_/g, " ")
-    .replace(/\s+/g, " ");
 const BOILERPLATE_UI_TAGS = new Set([
   "sole female",
   "sole male",
