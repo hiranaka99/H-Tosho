@@ -36,7 +36,9 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
       url: "https://example.com/gallery",
     })),
   }));
+  // Following reads check progress from the Settle tracker's Task list poll.
   let statusRequests = 0;
+  let jobsRequests = 0;
   let active = false;
   let activeRequests = 0;
   await page.route("**/api/watched-searches", (route) =>
@@ -44,21 +46,27 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   );
   await page.route("**/api/watched-searches/check-status", (route) => {
     statusRequests++;
-    if (!active) return route.fulfill({ json: null });
+    return route.fulfill({ json: null });
+  });
+  await page.route("**/api/jobs", (route) => {
+    jobsRequests++;
+    if (!active) return route.fulfill({ json: [] });
     activeRequests++;
     const completed = activeRequests >= 3;
     return route.fulfill({
-      json: jobFixture({
-        id: 9000,
-        type: "check-watched-searches",
-        status: completed ? "completed" : "running",
-        progressCurrent: completed ? 52 : activeRequests,
-        progressTotal: 52,
-        result: completed
-          ? { newGalleries: 3, failed: 0, processed: 52 }
-          : null,
-        finishedAt: completed ? new Date().toISOString() : null,
-      }),
+      json: [
+        jobFixture({
+          id: 9000,
+          type: "check-watched-searches",
+          status: completed ? "completed" : "running",
+          progressCurrent: completed ? 52 : activeRequests,
+          progressTotal: 52,
+          result: completed
+            ? { newGalleries: 3, failed: 0, processed: 52 }
+            : null,
+          finishedAt: completed ? new Date().toISOString() : null,
+        }),
+      ],
     });
   });
   await page.route("**/api/watched-searches/check", (route) => {
@@ -85,15 +93,15 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   });
   await expect(manage).toBeVisible();
   await expect(page.getByRole("radio", { name: /^Inbox \(/ })).toBeVisible();
-  // The status line's first request lands with the page; only later polling counts as idle work.
-  await expect.poll(() => statusRequests).toBeGreaterThan(0);
+  // The Task list's first read lands with the page; only later polling counts as idle work.
+  await expect.poll(() => jobsRequests).toBeGreaterThan(0);
   const closed = await page.evaluate(() => ({
     nodes: document.querySelectorAll("*").length,
     savedRows: document.querySelectorAll("[data-watched-search-id]").length,
   }));
-  const initialRequests = statusRequests;
+  const initialRequests = jobsRequests;
   await page.waitForTimeout(8000);
-  const idlePolls = statusRequests - initialRequests;
+  const idlePolls = jobsRequests - initialRequests;
   const openStart = Date.now();
   await manage.click();
   const query = page.getByRole("combobox", {
@@ -168,7 +176,9 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
     page.getByRole("button", { name: "Check now", exact: true })
   ).toBeEnabled();
   await page.getByRole("tab", { name: "Search", exact: true }).click();
-  const requestsAfterLeaving = statusRequests;
+  const requestsAfterLeaving = jobsRequests;
   await page.waitForTimeout(3000);
-  expect(statusRequests).toBe(requestsAfterLeaving);
+  // Idle again, the global Task poll is the only one left, and it is slow.
+  expect(jobsRequests).toBe(requestsAfterLeaving);
+  expect(statusRequests).toBe(0);
 });

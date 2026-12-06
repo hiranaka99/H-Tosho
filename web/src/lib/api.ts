@@ -1264,8 +1264,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify({}),
     }),
-  watchedCheckStatus: (options?: RequestSignalOption) =>
-    requestGet(isNullableJob, "/watched-searches/check-status", options),
   watchedGalleryFeed: (
     feedOptions: FollowingFeedOptions,
     options?: RequestSignalOption
