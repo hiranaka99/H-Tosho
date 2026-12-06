@@ -1,0 +1,91 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { api } from "./api";
+import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
+
+/**
+ * How long a library list or shelf stays fresh. Kavita fan-outs are costly,
+ * and nothing changes a shelf behind the app's back: mutations, Settles and
+ * Kavita connection changes refresh or drop these queries explicitly.
+ */
+export const LIBRARY_STALE_TIME = QUERY_STALE_TIME.CONFIG;
+
+/** How many covers of the next shelf page hovering Next warms: its first row. */
+export const NEXT_PAGE_WARM_COVERS = 6;
+
+type LibraryLoaders = Pick<typeof api, "librarySeries" | "libraryOverride">;
+
+/** One library's shelf, shared by the shelf itself and its tab prefetch. */
+export function librarySeriesQuery(
+  libraryId: number,
+  load: LibraryLoaders = api
+) {
+  return {
+    queryKey: queryKeys.librarySeries(libraryId),
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      load.librarySeries(libraryId, { signal }),
+    staleTime: LIBRARY_STALE_TIME,
+  };
+}
+
+/** One library's auto-match settings; saving them or clearing overrides refreshes them. */
+export function libraryOverrideQuery(
+  libraryId: number,
+  load: LibraryLoaders = api
+) {
+  return {
+    queryKey: queryKeys.libraryOverride(libraryId),
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      load.libraryOverride(libraryId, { signal }),
+    staleTime: LIBRARY_STALE_TIME,
+  };
+}
+
+/** Load a library's shelf and settings ahead of a switch; a no-op while both are fresh. */
+export function prefetchLibrary(
+  qc: QueryClient,
+  libraryId: number,
+  load: LibraryLoaders = api
+): Promise<unknown> {
+  return Promise.all([
+    qc.prefetchQuery(librarySeriesQuery(libraryId, load)),
+    qc.prefetchQuery(libraryOverrideQuery(libraryId, load)),
+  ]);
+}
+
+/** A cover the shelf would show as an image rather than a letter placeholder. */
+export function isLoadableCover(src: string | null | undefined): src is string {
+  return (
+    typeof src === "string" &&
+    src !== "" &&
+    (/^https?:\/\//i.test(src) || src.startsWith("/"))
+  );
+}
+
+/** The first covers of the page after `page`, for warming before the user turns to it. */
+export function nextPageCovers<T>(
+  items: readonly T[],
+  page: number,
+  pageSize: number,
+  coverOf: (item: T) => string | null | undefined,
+  count = NEXT_PAGE_WARM_COVERS
+): string[] {
+  const start = page * pageSize;
+  return items
+    .slice(start, start + count)
+    .map(coverOf)
+    .filter(isLoadableCover);
+}
+
+const warmed = new Set<string>();
+
+/** Start downloading covers into the HTTP cache, once per URL per session. */
+export function warmCovers(urls: readonly string[]): void {
+  if (typeof Image === "undefined") return;
+  for (const url of urls) {
+    if (warmed.has(url)) continue;
+    warmed.add(url);
+    const image = new Image();
+    image.decoding = "async";
+    image.src = url;
+  }
+}

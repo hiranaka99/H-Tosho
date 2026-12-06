@@ -797,6 +797,13 @@ html[data-motion-paused]
   animation: library-card-changed 2400ms var(--ease-out-soft) both;
 }
 
+/* Shelf books below the fold render only as they near the viewport. Containment
+   clips painting to the card, so a card with its action menu open drops it. */
+.library-card-contained:not(:has([role="menu"])) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 26rem;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .group:hover :is(.library-cover, .downloader-cover) {
     transform: scale(1.04);
