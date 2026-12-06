@@ -744,9 +744,16 @@ behaviour is documented in the [README](../README.md) and the
     E-Hentai keeps the walks of searches that set it apart from the others
     in its paged-search cache.
   - Lanes: every Doujin Provider (`DOUJIN_SOURCES`) has a lane. The lanes
-    run side by side and each sends its queries one after another, at the pace its
-    adapter keeps. Cancellation is checked before every query and the Task's
-    abort signal goes to `searchPage`.
+    run side by side and each sends its queries in planned order, at the pace
+    its adapter keeps. Hitomi has up to three queries waiting for an answer at
+    once (`QUERIES_AT_ONCE`); nHentai and E-Hentai pace every request, so
+    their lanes send one at a time. Answers may arrive in any order, but a
+    lane accepts them in planned order: only an accepted query is stored,
+    remembered, reported in the progress and counted toward the failures in a
+    row, so a query answered past the point where the lane stopped is sent
+    again by the next search. Cancellation is checked before every query, the
+    Task's abort signal goes to `searchPage`, and a lane ends only once every
+    query it sent has settled.
   - E-Hentai: its lane is started only while an E-Hentai account is saved
     (`isAccountConfigured()`, read once when the search starts; which Doujin
     Providers need the account is `watchNeedsAccount()` in
