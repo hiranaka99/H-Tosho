@@ -9,6 +9,7 @@ import { useGalleryDownload } from "./downloader/useGalleryDownload";
 import * as React from "react";
 import {
   keepPreviousData,
+  queryOptions,
   skipToken,
   useQuery,
   useQueryClient,
@@ -434,7 +435,6 @@ export function Downloader() {
   }, [scope]);
   const setTab = (next: DownloaderTab) => {
     setRememberedTab(next);
-    writeDownloaderState({ tab: next });
     setSearchParams(
       (current) => {
         const params = new URLSearchParams(current);
@@ -497,6 +497,24 @@ export function Downloader() {
     searchEhentai && linkedScope === "ehentai" && Boolean(linkedArtist);
   const showEhentaiSetup =
     ehentaiNeedsAccount && (linkedEhentaiArtist || searchKey === null);
+  /** One page of the current single-source search, shared by the grid and its pager's prefetch. */
+  const searchPageQuery = (targetPage: number) =>
+    queryOptions({
+      queryKey: ["doujin-search", source, searchKey, sort, targetPage],
+      queryFn:
+        searchKey !== null
+          ? () =>
+              api.doujinSearchPage(
+                source,
+                searchKey,
+                (targetPage - 1) * RESULTS_PAGE_SIZE,
+                RESULTS_PAGE_SIZE,
+                sort
+              )
+          : skipToken,
+      // Refocusing the window must not re-scrape Hitomi/nHentai.
+      staleTime: 5 * 60_000,
+    });
   const {
     data: searchResponse,
     isFetching,
@@ -504,27 +522,14 @@ export function Downloader() {
     error: searchError,
     refetch: retrySearch,
   } = useQuery({
-    queryKey: ["doujin-search", source, searchKey, sort, page],
-    queryFn:
-      searchKey !== null
-        ? () =>
-            api.doujinSearchPage(
-              source,
-              searchKey,
-              (page - 1) * RESULTS_PAGE_SIZE,
-              RESULTS_PAGE_SIZE,
-              sort
-            )
-        : skipToken,
+    ...searchPageQuery(page),
     enabled:
       searchNative &&
       !pendingDeepLink &&
       searchKey !== null &&
       searchKey.trim().length > 0 &&
       (!linkedEhentaiArtist || (!ehentaiNeedsAccount && !ehAccount.isPending)),
-    // Refocusing the window must not re-scrape Hitomi/nHentai, and while a new
-    // search loads the grid keeps the previous results instead of blanking.
-    staleTime: 5 * 60_000,
+    // While a new search loads the grid keeps the previous results instead of blanking.
     placeholderData: keepPreviousData,
   });
   // The previous grid stays mounted while a new query loads; it is dimmed and inert until then.
@@ -1049,6 +1054,12 @@ export function Downloader() {
   const pageCount = Math.max(1, Math.ceil(resultCount / RESULTS_PAGE_SIZE));
   const curPage = Math.min(page, pageCount);
 
+  // Hovering or focusing Next warms that page, so clicking it shows results at once.
+  const prefetchNextPage = () => {
+    if (curPage >= pageCount || searchKey === null || !searchKey.trim()) return;
+    void qc.prefetchQuery(searchPageQuery(curPage + 1));
+  };
+
   function changePage(nextPage: number) {
     setPage(nextPage);
     document.querySelector("main")?.scrollTo({ top: 0 });
@@ -1137,7 +1148,16 @@ export function Downloader() {
       `${tab}:${searchAll}:${motionEntries ? motionEntries.map((entry) => entry.entryId).join(",") : (motionGalleries ?? EMPTY_GALLERIES).map((item) => `${item.source}:${item.galleryId}`).join(",")}:${selectMode}`,
     [tab, searchAll, motionGalleries, motionEntries, selectMode]
   );
-  const galleryMotionRef = useDownloaderTransitions(galleryMotionKey);
+  // Download rows animate in their own queue; a tab or scope switch is the
+  // tab panel's to animate, and streamed cards only append.
+  const galleryMotionRef = useDownloaderTransitions(
+    galleryMotionKey,
+    "[data-gallery-motion-id], [data-gallery-shortlist-id]",
+    {
+      context: `${tab}:${searchAll}`,
+      streaming: searchAll && unified.status !== "idle",
+    }
+  );
 
   // Watch targets: the single source, or every lane of an All-sources search
   // that ran and can be followed (only Doujin Providers declaring `watch`).
@@ -1322,6 +1342,7 @@ export function Downloader() {
                 page={curPage}
                 pageCount={pageCount}
                 onPageChange={changePage}
+                onNextPageIntent={prefetchNextPage}
                 watchControl={
                   <WatchSearchButton
                     watching={!!currentWatch}
