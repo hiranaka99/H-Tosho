@@ -322,6 +322,122 @@ test("the ComicInfo picker preserves series drafts while browsing for an outside
   await expect(title).toHaveValue("Unsaved series draft");
 });
 
+test("library merge waits for every source before reviewing chapter edits", async ({
+  page,
+}) => {
+  await page.route("**/api/kavita/libraries/7/series", (route) =>
+    route.fulfill({
+      json: [
+        "Garden Stories 01",
+        "Seasonal Stories",
+        "Unavailable Stories",
+      ].map((name, index) => ({
+        id: 50 + index,
+        name,
+        status: "unmatched",
+        bookCount: 1,
+      })),
+    })
+  );
+  const lastFiles = Promise.withResolvers<void>();
+  await page.route("**/api/cbz/series/51", async (route) => {
+    await lastFiles.promise;
+    return route.fallback();
+  });
+  await page.goto("/libraries/7");
+  await page
+    .getByRole("button", { name: "Select to merge", exact: true })
+    .click();
+  for (const name of [
+    "Garden Stories 01",
+    "Seasonal Stories",
+    "Unavailable Stories",
+  ])
+    await page
+      .getByRole("button", { name: `Select ${name}`, exact: true })
+      .click();
+
+  const firstFiles = page.waitForResponse("**/api/cbz/series/50");
+  await page.route("**/api/cbz/series/52", async (route) => {
+    await (await firstFiles).finished();
+    return route.fulfill({
+      status: 503,
+      json: { error: "Archive storage is unavailable" },
+    });
+  });
+  const dialog = page.getByRole("dialog", {
+    name: "Merge series",
+    exact: true,
+  });
+  const warning = dialog.getByText(
+    "Unavailable Stories: Archive storage is unavailable"
+  );
+  const chapterInputs = dialog.getByRole("textbox", {
+    name: /^Chapter number for /,
+  });
+  try {
+    await page
+      .getByRole("region", { name: "Series selection", exact: true })
+      .getByRole("button", { name: /^Merge/ })
+      .click();
+    await expect(warning).toBeVisible();
+    await expect(dialog.getByText("Collecting files…")).toBeVisible();
+    await expect(dialog.getByText(/^\d+ files?$/)).toHaveCount(0);
+    await expect(chapterInputs).toHaveCount(0);
+    await expect(
+      dialog.getByRole("region", { name: "Merge protection review" })
+    ).toHaveCount(0);
+  } finally {
+    lastFiles.resolve();
+  }
+
+  await expect(dialog.getByText("2 files", { exact: true })).toBeVisible();
+  await expect(warning).toBeVisible();
+  await expect(chapterInputs).toHaveCount(2);
+  const firstChapter = dialog.getByLabel("Chapter number for Chapter 01.cbz");
+  const secondChapter = dialog.getByLabel("Chapter number for Chapter 02.cbz");
+  await expect(firstChapter).toHaveValue("1");
+  await expect(secondChapter).toHaveValue("2");
+
+  const approval = dialog.getByRole("checkbox", {
+    name: "I reviewed current protection and lock inheritance.",
+  });
+  const queue = dialog.getByRole("button", {
+    name: "Queue merge",
+    exact: true,
+  });
+  await approval.check();
+  await expect(queue).toBeEnabled();
+  await dialog
+    .getByLabel("Merged series name", { exact: true })
+    .fill("Garden Stories 01 ");
+  await expect(approval).toBeChecked();
+  await secondChapter.fill("");
+  await secondChapter.pressSequentially("12.5");
+  await expect(secondChapter).toHaveValue("12.5");
+  await expect(approval).not.toBeChecked();
+  await expect(queue).toBeDisabled();
+
+  let submission: Record<string, unknown> | undefined;
+  await page.route("**/api/jobs", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    submission = route.request().postDataJSON();
+    return route.fulfill({ json: { id: 9103 } });
+  });
+  await approval.check();
+  await queue.click();
+  await expect(dialog).toHaveCount(0);
+  expect(submission).toMatchObject({
+    type: "merge-series",
+    sourceSeriesIds: [50, 51, 52],
+    sourceFiles: ["/library/50/Chapter 01.cbz", "/library/51/Chapter 02.cbz"],
+    chapters: {
+      "/library/50/Chapter 01.cbz": "1",
+      "/library/51/Chapter 02.cbz": "12.5",
+    },
+  });
+});
+
 test("library merges apply the chosen name independently of a custom folder", async ({
   page,
 }, testInfo) => {

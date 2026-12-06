@@ -72,17 +72,19 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
           series: s,
           files: [],
           chapterNumbers: {},
-          reason: r.error instanceof Error ? r.error.message : String(r.error),
+          reason:
+            r.error &&
+            (r.error instanceof Error ? r.error.message : String(r.error)),
         };
       }),
     }),
   });
 
-  // Build the draft list once when the files first arrive, then merge later
+  // Build the draft once all source queries have settled, then merge later
   // refetches: chapter numbers the user typed (keyed by file path) survive
   // window-focus refetches, while files added or removed server-side still sync.
   const [mergedData, setMergedData] = React.useState<typeof perSeries.data>();
-  if (perSeries.data && perSeries.data !== mergedData) {
+  if (!perSeries.isLoading && perSeries.data !== mergedData) {
     const data = perSeries.data;
     setMergedData(data);
     setFiles((prev) => {
@@ -125,7 +127,12 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
   };
 
   const nameError = mergeSeriesNameError(seriesName);
-  const canSave = !nameError && !!targetDir && (files?.length ?? 0) > 0;
+  const canSave =
+    !perSeries.isLoading &&
+    !nameError &&
+    !!targetDir &&
+    (files?.length ?? 0) > 0;
+  const draftKey = React.useMemo(() => JSON.stringify(files), [files]);
   const protection = useMergeProtectionReview(
     {
       sourceSeriesIds: selected.map((series) => series.id),
@@ -134,7 +141,7 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
       seriesName: seriesName.trim(),
     },
     canSave,
-    JSON.stringify(files)
+    draftKey
   );
 
   const save = useMutation({
@@ -332,12 +339,7 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
               <Button
                 size="sm"
                 onClick={() => save.mutate()}
-                disabled={
-                  !canSave ||
-                  !protection.ready ||
-                  save.isPending ||
-                  perSeries.isLoading
-                }
+                disabled={!canSave || !protection.ready || save.isPending}
               >
                 {save.isPending ? (
                   <Spinner />

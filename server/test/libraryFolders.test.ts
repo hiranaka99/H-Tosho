@@ -245,6 +245,57 @@ test("archive listing discovers readable volumes under the secondary root's shar
   });
 });
 
+test("the lightweight archive listing keeps the folder and sorted files without opening the archives", async (t) => {
+  const folder = path.join(manga, "Lightweight listing");
+  const first = path.join(folder, "Chapter 1.cbz");
+  const second = path.join(folder, "Volume 2", "Chapter 2.cbz");
+  fs.mkdirSync(path.dirname(second), { recursive: true });
+  for (const [file, number] of [
+    [second, "2"],
+    [first, "1"],
+  ]) {
+    fs.writeFileSync(
+      file,
+      buildZip([
+        {
+          name: "ComicInfo.xml",
+          data: Buffer.from(
+            `<ComicInfo><Number>${number}</Number></ComicInfo>`
+          ),
+        },
+      ])
+    );
+  }
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    libraryPathMappings: mappings,
+  });
+  serveSeriesFolders(["/kavita/Manga"], "/kavita/Manga/Lightweight listing");
+  const open = t.mock.method(fs.promises, "open");
+
+  const lightweight = await api.request("/cbz/series/1?chapters=false");
+  assert.equal(lightweight.status, 200);
+  const listing = {
+    seriesId: 1,
+    name: "Series",
+    dir: folder,
+    reason: null,
+    files: [first, second],
+  };
+  assert.deepEqual(await readJson(lightweight), {
+    ...listing,
+    chapterNumbers: {},
+  });
+  assert.equal(open.mock.callCount(), 0);
+
+  const full = await api.request("/cbz/series/1");
+  assert.equal(full.status, 200);
+  assert.deepEqual(await readJson(full), {
+    ...listing,
+    chapterNumbers: { [first]: "1", [second]: "2" },
+  });
+});
+
 test("archive listing matches Windows roots regardless of case and keeps POSIX roots case-sensitive", async () => {
   const shared = path.join(dataDir, "shared-case");
   const relative = "Author/Case Series";
