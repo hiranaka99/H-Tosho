@@ -7,6 +7,14 @@
  * Called without an argument, a scoped key is the prefix that matches every
  * scope (React Query matches keys by prefix).
  */
+import type { FollowingFeedOptions } from "../../../server/src/contracts/following";
+
+/** What narrows the Following feed, short of the page. */
+export type FollowingFeedFilters = Required<
+  Pick<FollowingFeedOptions, "view">
+> &
+  Omit<FollowingFeedOptions, "view" | "offset" | "limit">;
+
 export const QUERY_STALE_TIME = {
   /** Short cache window matching the QueryClient default (30s) for prefetched/shared views. */
   SHORT: 30_000,
@@ -104,6 +112,14 @@ export const queryKeys = {
   /** Galleries found by watched searches, in one of its views. */
   watchedGalleryFeed: (...scope: unknown[]) =>
     ["watched-gallery-feed", ...scope] as const,
+  /**
+   * The Following tab's feed pages: one page under its filters, or (without
+   * filters) every cached or prefetched page, for patching them all at once.
+   */
+  followingFeed: (filters?: FollowingFeedFilters, page?: number) =>
+    filters === undefined
+      ? (["watched-gallery-feed", "following"] as const)
+      : (["watched-gallery-feed", "following", filters, page] as const),
   /** What a Better Edition Search stored: its finds, in any view, and their count. */
   betterEditions: (...scope: unknown[]) =>
     ["better-editions", ...scope] as const,
