@@ -533,3 +533,25 @@ test("a batched log write keeps its entries in order and commits all or none", (
     "a failed batch writes none of its entries"
   );
 });
+
+test("a progress report stores the Task's counts and detail together, all or none", () => {
+  const id = jobQueue.enqueue("clear-overrides", {});
+  const report = { lanes: [{ source: "hitomi", artistsDone: 1 }] };
+  jobQueue.setProgressWithDetail(id, 1, 4, report);
+  const stored = jobQueue.get(id)!;
+  assert.deepEqual(
+    [stored.progressCurrent, stored.progressTotal, stored.progressDetail],
+    [1, 4, report]
+  );
+
+  // A detail that cannot be stored must not leave new counts beside old detail.
+  assert.throws(() =>
+    jobQueue.setProgressWithDetail(id, 2, 4, { newFinds: 1n })
+  );
+  const kept = jobQueue.get(id)!;
+  assert.deepEqual(
+    [kept.progressCurrent, kept.progressTotal, kept.progressDetail],
+    [1, 4, report],
+    "a failed report changes neither the counts nor the detail"
+  );
+});

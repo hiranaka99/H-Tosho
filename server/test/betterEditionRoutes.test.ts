@@ -402,7 +402,7 @@ test("the daily maintenance deletes a find whose only Owned Copy left has no arc
   await search();
   fs.rmSync(copy);
 
-  pruneBetterEditionSearch();
+  await pruneBetterEditionSearch();
 
   // The find does not come back with the archive: its row is gone.
   archive("harbour.cbz", "Quiet Harbour");
@@ -740,7 +740,7 @@ test("the daily maintenance deletes finds that can never be listed again, and no
   fs.rmSync(lantern);
   assert.deepEqual(await listedIds(), ["503"]);
 
-  pruneBetterEditionSearch();
+  await pruneBetterEditionSearch();
 
   // Neither comes back when what hid it is undone: their rows are gone.
   archive("lantern.cbz", "The Lantern Keeper");
@@ -764,9 +764,163 @@ test("the daily maintenance keeps a find whose library folder is not there at th
   fs.rmSync(seriesDir, { recursive: true });
   assert.deepEqual(await listedIds(), []);
 
-  pruneBetterEditionSearch();
+  await pruneBetterEditionSearch();
 
   fs.mkdirSync(seriesDir);
   fs.renameSync(archive("restored.cbz", "The Lantern Keeper"), lantern);
   assert.deepEqual(await listedIds(), ["501"]);
+});
+
+/** A path as library storage is asked about it. */
+const key = (target: unknown) => path.resolve(String(target));
+/** Undoes what `watchLibraryStorage()` replaced, after each test. */
+const storageWatches: (() => void)[] = [];
+afterEach(() => {
+  for (const stop of storageWatches.splice(0)) stop();
+});
+
+/**
+ * Library storage as the maintenance meets it, watched at the filesystem
+ * boundary: how often each path is looked up by each kind of call (keyed
+ * `<call> <path>`), and how many lookups inside the
+ * data directory block the event loop. Lookups of `slowPath` read the disk at
+ * once but answer only when `release()` is called, as a slow share does.
+ */
+function watchLibraryStorage(slowPath?: string) {
+  const lookups = new Map<string, number>();
+  const seen = { blocking: 0, waiting: 0 };
+  let release: (() => void) | undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const promises = fs.promises as unknown as Record<
+    string,
+    (...args: unknown[]) => Promise<unknown>
+  >;
+  for (const name of ["access", "stat", "lstat", "readdir", "opendir"]) {
+    const real = promises[name];
+    promises[name] = async (...args) => {
+      const file = key(args[0]);
+      const lookup = `${name} ${file}`;
+      lookups.set(lookup, (lookups.get(lookup) ?? 0) + 1);
+      const answer = real.apply(fs.promises, args).then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error })
+      );
+      if (file === slowPath) {
+        seen.waiting++;
+        await released;
+      }
+      const settled = await answer;
+      if ("error" in settled) throw settled.error;
+      return settled.value;
+    };
+    storageWatches.push(() => {
+      promises[name] = real;
+    });
+  }
+  const sync = fs as unknown as Record<string, (...args: unknown[]) => unknown>;
+  for (const name of ["existsSync", "statSync", "lstatSync", "readdirSync"]) {
+    const real = sync[name];
+    sync[name] = (...args) => {
+      if (key(args[0]).startsWith(dataDir)) seen.blocking++;
+      return real.apply(fs, args);
+    };
+    storageWatches.push(() => {
+      sync[name] = real;
+    });
+  }
+  return { lookups, seen, release: () => release?.() };
+}
+
+test("the maintenance answers requests while it waits on library storage, then deletes the find", async () => {
+  archive("meadow.cbz", "Meadow Song");
+  const copy = archive("harbour.cbz", "Quiet Harbour");
+  answers.hitomi = [gallery("hitomi", "901", "Quiet Harbour [Uncensored]")];
+  await search();
+  fs.rmSync(copy);
+  const storage = watchLibraryStorage(copy);
+
+  const sweep = pruneBetterEditionSearch();
+  assert.equal(storage.seen.waiting, 1);
+  const status = await api.request("/doujin/better-editions/search");
+  assert.equal(status.status, 200);
+  storage.release();
+  await sweep;
+
+  // The find does not come back with the archive: its row is gone.
+  archive("harbour.cbz", "Quiet Harbour");
+  assert.deepEqual(await listedIds(), []);
+});
+
+test("the maintenance keeps a find that a search refreshed while it waited on library storage", async () => {
+  archive("meadow.cbz", "Meadow Song");
+  const copy = archive("harbour.cbz", "Quiet Harbour");
+  answers.hitomi = [gallery("hitomi", "901", "Quiet Harbour [Uncensored]")];
+  await search();
+  fs.rmSync(copy);
+  const storage = watchLibraryStorage(copy);
+  const sweep = pruneBetterEditionSearch();
+  assert.equal(storage.seen.waiting, 1);
+
+  // The work is back under another name, and a search finds it a live Owned Copy.
+  archive("harbour-restored.cbz", "Quiet Harbour");
+  invalidateDuplicateLibrary();
+  await search();
+  storage.release();
+  await sweep;
+
+  assert.deepEqual(await listedIds(), ["901"]);
+});
+
+test("the maintenance looks up each archive and library folder once per sweep, without blocking", async () => {
+  archive("meadow.cbz", "Meadow Song");
+  const harbour = archive("harbour.cbz", "Quiet Harbour");
+  const lantern = archive("lantern.cbz", "The Lantern Keeper");
+  // Two Doujin Providers each find an upgrade of the harbour archive, and
+  // both deleted archives sit in one library folder.
+  answers.hitomi = [
+    gallery("hitomi", "901", "Quiet Harbour [Uncensored]"),
+    gallery("hitomi", "902", "The Lantern Keeper [Uncensored]"),
+  ];
+  answers.nhentai = [gallery("nhentai", "903", "Quiet Harbour [Uncensored]")];
+  await search();
+  fs.rmSync(harbour);
+  fs.rmSync(lantern);
+  const storage = watchLibraryStorage();
+
+  await pruneBetterEditionSearch();
+
+  const looked = [...storage.lookups.keys()];
+  for (const file of [harbour, lantern, path.resolve(seriesDir)])
+    assert.ok(
+      looked.some((lookup) => lookup.endsWith(` ${file}`)),
+      file
+    );
+  assert.deepEqual(
+    [...storage.lookups].filter(([, count]) => count > 1),
+    []
+  );
+  assert.equal(storage.seen.blocking, 0);
+  archive("harbour.cbz", "Quiet Harbour");
+  archive("lantern.cbz", "The Lantern Keeper");
+  assert.deepEqual(await listedIds(), []);
+});
+
+test("a later sweep looks at library storage afresh", async () => {
+  archive("meadow.cbz", "Meadow Song");
+  archive("harbour.cbz", "Quiet Harbour");
+  answers.hitomi = [gallery("hitomi", "901", "Quiet Harbour [Uncensored]")];
+  await search();
+  // The share is unmounted: the library's folder is there but empty.
+  fs.rmSync(seriesDir, { recursive: true });
+  await pruneBetterEditionSearch();
+
+  // The share is back, without the harbour archive.
+  fs.mkdirSync(seriesDir);
+  archive("meadow.cbz", "Meadow Song");
+  await pruneBetterEditionSearch();
+
+  archive("harbour.cbz", "Quiet Harbour");
+  assert.deepEqual(await listedIds(), []);
 });
