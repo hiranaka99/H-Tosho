@@ -832,9 +832,11 @@ async function runDeleteSeriesJob(
     throw new Error(`Kavita series ${seriesId} not found`);
   }
   rememberTargets(job, [s]);
-  const libraries = await client.getLibraries();
   // The delete needs the library itself, not only its folder: its roots are
-  // the trusted roots below, and its id and name drive the rescan.
+  // the trusted roots below, and its id and name drive the rescan. Trusted
+  // roots come from Kavita now, never from a list cached before a library
+  // lost a folder.
+  const libraries = await client.getLibraries({ fresh: true });
   const lib = libraries.find((l) => l.id === s.libraryId);
   rememberLibraries(job, libraries);
   if (!lib) throw new Error(`Kavita library ${s.libraryId} not found`);

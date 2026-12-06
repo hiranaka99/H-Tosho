@@ -582,7 +582,8 @@ test("the Task command names libraries or one series, never both and never neith
     );
 });
 
-test("stored finds are still listed while Kavita is unreachable, and a search is still accepted as a Task that says why it failed", async () => {
+test("stored finds are still listed while Kavita is unreachable, and a search is still accepted as a Task that says why it failed", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   archive(DOUJINSHI, "lantern.cbz", {
     title: "The Lantern Keeper",
     artist: "Sample Artist",
@@ -592,6 +593,8 @@ test("stored finds are still listed while Kavita is unreachable, and a search is
   ];
   await search([DOUJINSHI]);
   kavitaReachable = false;
+  // Past the 30 seconds Kavita's library list is reused for.
+  t.mock.timers.tick(30_000);
 
   const list = await readJson(await api.request("/doujin/better-editions"));
 
