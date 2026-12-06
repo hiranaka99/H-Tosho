@@ -110,9 +110,43 @@ interface ConnectionLibraries {
   requests: number;
 }
 const libraryCache = new Map<string, ConnectionLibraries>();
+
+/**
+ * Kavita's server info (`installId` and version), shared by every client of
+ * one connection and kept for 60 seconds from when Kavita answered. Keyed by
+ * `${baseUrl}\0${apiKey}`. Concurrent lookups share the request in flight; a
+ * failed request is not kept, and a connection change clears every entry
+ * (an answer arriving after the change is not kept either).
+ */
+const SERVER_INFO_CACHE_TTL_MS = 60_000;
+interface ConnectionServerInfo {
+  answer: { info: KavitaServerInfo; at: number } | null;
+  pending: Promise<KavitaServerInfo> | null;
+}
+const serverInfoCache = new Map<string, ConnectionServerInfo>();
+
+/** `promise`, or a rejection as soon as `signal` aborts; the promise itself keeps running. */
+function untilAborted<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal
+): Promise<T> {
+  if (!signal) return promise;
+  const aborted = () =>
+    signal.reason instanceof Error ? signal.reason : new Error("Aborted");
+  if (signal.aborted) return Promise.reject(aborted());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(aborted());
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
 onSettingChange("kavita-connection", () => {
   legacyTaskHosts.clear();
   libraryCache.clear();
+  serverInfoCache.clear();
 });
 const inflightPeople = new Map<string, Promise<KavitaPersonDto>>();
 /** Scan task methods reported by /Server/is-task-running?methodName= (ScannerService, as enqueued by TaskScheduler). */
@@ -340,14 +374,41 @@ export class KavitaClient {
     }
   }
 
-  /** GET /api/Server/server-info-slim */
+  /** GET /api/Server/server-info-slim, answered from the connection's 60-second cache. */
   async getServerInfo(signal?: AbortSignal): Promise<KavitaServerInfo> {
+    const key = `${this.baseUrl}\0${this.apiKey}`;
+    let connection = serverInfoCache.get(key);
+    if (!connection) {
+      connection = { answer: null, pending: null };
+      serverInfoCache.set(key, connection);
+    }
+    const { answer } = connection;
+    if (answer && Date.now() - answer.at < SERVER_INFO_CACHE_TTL_MS)
+      return answer.info;
+    let { pending } = connection;
+    if (!pending) {
+      const known = connection;
+      // Not bound to this caller's signal: other callers share the request.
+      const request = this.fetchServerInfo()
+        .then((info) => {
+          if (serverInfoCache.get(key) === known)
+            known.answer = { info, at: Date.now() };
+          return info;
+        })
+        .finally(() => {
+          if (known.pending === request) known.pending = null;
+        });
+      known.pending = pending = request;
+    }
+    return untilAborted(pending, signal);
+  }
+
+  private async fetchServerInfo(): Promise<KavitaServerInfo> {
     const path = "/Server/server-info-slim";
     const data = await this.getJson(
       path,
       "Kavita server info",
-      isKavitaServerInfoDto,
-      signal
+      isKavitaServerInfoDto
     );
     if (!data?.kavitaVersion) {
       throw new Error(
@@ -372,8 +433,9 @@ export class KavitaClient {
   async testConnection(): Promise<KavitaServerInfo> {
     // Reachability/version and auth/admin checks read independent endpoints —
     // fetch both up front so a slow server pays only one round-trip latency.
+    // Server info is asked of Kavita, never the cache: this checks reachability.
     const [info, user] = await Promise.all([
-      this.getServerInfo(),
+      this.fetchServerInfo(),
       this.getCurrentUser(),
     ]);
     if (!isVersionAtLeast(info.version, KAVITA_MIN_SERVER_VERSION)) {
