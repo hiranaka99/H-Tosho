@@ -30,7 +30,8 @@ interface RecommendationsSectionProps {
   undoHidden: boolean;
   onUndo: (item: DoujinSearchResult) => void;
   onHideUndo: () => void;
-  feedbackPending: boolean;
+  /** Galleries (`source:galleryId`) with a feedback request in flight. */
+  feedbackPendingKeys: ReadonlySet<string>;
   onFeedback: (item: DoujinSearchResult) => void;
   ownershipFor: (key: string) => GalleryOwnership["type"];
   pendingKeys: ReadonlySet<string>;
@@ -56,7 +57,7 @@ export const RecommendationsSection = React.memo(
     undoHidden,
     onUndo,
     onHideUndo,
-    feedbackPending,
+    feedbackPendingKeys,
     onFeedback,
     ownershipFor,
     pendingKeys,
@@ -65,13 +66,8 @@ export const RecommendationsSection = React.memo(
     onDownload,
   }: RecommendationsSectionProps) {
     const latestDismissed = dismissed.at(-1);
-    const feedback = React.useMemo(
-      () => ({
-        pending: feedbackPending || refreshing || loading,
-        onOpen: onFeedback,
-      }),
-      [feedbackPending, refreshing, loading, onFeedback]
-    );
+    // A refresh replaces every pick, so it holds every card's actions.
+    const busy = refreshing || loading;
     return (
       <section
         aria-labelledby="home-recommendations"
@@ -108,7 +104,12 @@ export const RecommendationsSection = React.memo(
         {latestDismissed && !undoHidden && (
           <SessionUndoBar
             summary={`Hidden from picks: ${latestDismissed.title}${dismissed.length > 1 ? ` (+${dismissed.length - 1} more)` : ""}`}
-            pending={feedbackPending || refreshing}
+            pending={
+              refreshing ||
+              feedbackPendingKeys.has(
+                `${latestDismissed.source}:${latestDismissed.galleryId}`
+              )
+            }
             onUndo={() => onUndo(latestDismissed)}
             onDismiss={onHideUndo}
           />
@@ -177,7 +178,10 @@ export const RecommendationsSection = React.memo(
                       compact
                       reasons={item.reasons}
                       ownership={{ type: ownershipFor(key) }}
-                      feedback={feedback}
+                      feedback={{
+                        pending: busy || feedbackPendingKeys.has(key),
+                        onOpen: onFeedback,
+                      }}
                     />
                   </li>
                 );
