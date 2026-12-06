@@ -278,7 +278,10 @@ interface CdnConfig {
 let cdnCache: CdnConfig | null = null;
 let cdnCacheAt = 0;
 let cdnLoading: Promise<CdnConfig> | null = null;
-const CDN_TTL_MS = 10 * 60_000;
+// The server list rarely changes, and reloading it spends a throttled
+// gallery slot. A page URL that 404s forces a refresh (resolvePageUrl), so a
+// long reuse never strands a download on a retired server.
+const CDN_TTL_MS = 3 * 60 * 60_000;
 
 async function getCdn(forceRefresh = false): Promise<CdnConfig> {
   if (!forceRefresh && cdnCache && Date.now() - cdnCacheAt < CDN_TTL_MS)
@@ -1043,8 +1046,9 @@ async function tagBySlug(
 
 // Artist pages have no language/exclusion parameters. Cache their native rows
 // briefly, then filter before slicing so page offsets and totals stay exact.
-// Pages are fetched lazily: a capped search() stops as soon as it has enough
-// rows, while searchPage() (which reports an exact total) reads to the end.
+// Pages are fetched lazily: a capped search() and a searchPage() without
+// exactTotal stop as soon as they have enough rows; only a searchPage() that
+// asks for an exact total reads to the end.
 interface ArtistListing {
   until: number;
   rows: ArtistRow[];

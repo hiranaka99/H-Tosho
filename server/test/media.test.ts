@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, describe, it, type TestContext } from "node:test";
 
 // The disk cache layer writes under DATA_DIR, so point the DB at a throwaway
 // directory before the media module loads (it imports db/index.js at module
@@ -462,5 +462,178 @@ describe("media proxy caching", () => {
       revalidated.headers.get("cache-control"),
       "private, max-age=86400"
     );
+  });
+});
+
+/** A cover URL as gg.js routing with base path `base` builds it. */
+const routed = (base: string, hash: string) =>
+  `https://a1.gold-usergeneratedcontent.net/${base}//p//${hash}.avif`;
+
+/**
+ * A Hitomi CDN double: gg.js serves the `served` base path, image URLs on a
+ * `live` base answer 200 and every other image URL 404s (after
+ * `missDelayMs`).
+ */
+function fakeHitomi(served: string) {
+  const upstream = {
+    served,
+    live: new Set([served]),
+    calls: [] as string[],
+    missDelayMs: (_url: string) => 0,
+    ggLoads: () =>
+      upstream.calls.filter((url) => url.endsWith("/gg.js")).length,
+  };
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    upstream.calls.push(url);
+    if (url.endsWith("/gg.js"))
+      return new Response(
+        `gg.m = function () { return 0; }; gg.s = function () { return "/p/"; }; gg.b = "${upstream.served}/";`
+      );
+    const base =
+      /^https:\/\/a1\.gold-usergeneratedcontent\.net\/([^/]+)\//.exec(url)?.[1];
+    if (base && upstream.live.has(base))
+      return new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "Content-Type": "image/avif" },
+      });
+    await new Promise((resolve) =>
+      setTimeout(resolve, upstream.missDelayMs(url))
+    );
+    return new Response("gone", { status: 404 });
+  };
+  return upstream;
+}
+
+describe("stale Hitomi cover routing", () => {
+  // Hitomi's gg.js routing is remembered across requests, so each test starts
+  // on its own clock an hour past the previous one: no test sees routing that
+  // another test loaded as warm.
+  const realNow = Date.now.bind(Date);
+  let clockOffset = 0;
+  function coldRouting(t: TestContext) {
+    clockOffset += 60 * 60_000;
+    t.mock.method(Date, "now", () => realNow() + clockOffset);
+  }
+  /** Seconds pass: the gg.js table is still cached, but no longer brand new. */
+  function laterInCacheLifetime() {
+    clockOffset += 10_000;
+  }
+
+  let hashSeq = 0;
+  const nextHash = () => (++hashSeq).toString(16).padStart(64, "e");
+  /** Load gg.js routing through the proxy, the way an expired cover does. */
+  async function warmRouting(
+    app: ReturnType<typeof mediaRouter>,
+    upstream: ReturnType<typeof fakeHitomi>
+  ) {
+    await app.request(proxyRequest(routed("expired", nextHash())));
+    assert.equal(upstream.ggLoads(), 1, "warming loads gg.js once");
+    upstream.calls = [];
+  }
+
+  it("fetches a stale cover at its URL under warm, newer routing without a 404 first", async (t) => {
+    coldRouting(t);
+    const upstream = fakeHitomi("current");
+    const app = mediaRouter();
+    await warmRouting(app, upstream);
+
+    const hash = nextHash();
+    const res = await app.request(proxyRequest(routed("stale", hash)));
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(upstream.calls, [routed("current", hash)]);
+  });
+
+  it("reloads gg.js after a 404 only when the cached routing gives the same URL", async (t) => {
+    coldRouting(t);
+    const upstream = fakeHitomi("current");
+    const app = mediaRouter();
+    await warmRouting(app, upstream);
+    // gg.js rotates while its table is still cached.
+    laterInCacheLifetime();
+    upstream.served = "rotated";
+    upstream.live = new Set(["rotated"]);
+
+    const hash = nextHash();
+    const res = await app.request(proxyRequest(routed("current", hash)));
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(upstream.calls, [
+      routed("current", hash),
+      "https://ltn.gold-usergeneratedcontent.net/gg.js",
+      routed("rotated", hash),
+    ]);
+  });
+
+  it("reloads gg.js at most once for a grid of covers that 404 after it rotates", async (t) => {
+    coldRouting(t);
+    const upstream = fakeHitomi("current");
+    const app = mediaRouter();
+    await warmRouting(app, upstream);
+    // gg.js rotates while its table is still cached.
+    laterInCacheLifetime();
+    upstream.served = "rotated";
+    upstream.live = new Set(["rotated"]);
+    // The 404s land one after another, each after the previous refresh settled.
+    const hashes = Array.from({ length: 5 }, nextHash);
+    upstream.missDelayMs = (url) =>
+      hashes.findIndex((hash) => url.includes(hash)) * 15;
+
+    const responses = await Promise.all(
+      hashes.map(async (hash) =>
+        app.request(proxyRequest(routed("current", hash)))
+      )
+    );
+
+    assert.deepEqual(
+      responses.map((res) => res.status),
+      [200, 200, 200, 200, 200]
+    );
+    assert.equal(upstream.ggLoads(), 1);
+  });
+
+  it("reloads gg.js at most once for a grid of covers the CDN no longer has", async (t) => {
+    coldRouting(t);
+    const upstream = fakeHitomi("current");
+    const app = mediaRouter();
+    await warmRouting(app, upstream);
+    laterInCacheLifetime();
+    upstream.live = new Set();
+    const hashes = Array.from({ length: 5 }, nextHash);
+    upstream.missDelayMs = (url) =>
+      hashes.findIndex((hash) => url.includes(hash)) * 15;
+
+    const responses = await Promise.all(
+      hashes.map(async (hash) =>
+        app.request(proxyRequest(routed("current", hash)))
+      )
+    );
+
+    assert.deepEqual(
+      responses.map((res) => res.status),
+      [502, 502, 502, 502, 502]
+    );
+    assert.equal(upstream.ggLoads(), 1);
+  });
+
+  it("leaves covers from other Doujin Providers alone under warm Hitomi routing", async (t) => {
+    coldRouting(t);
+    const upstream = fakeHitomi("current");
+    const app = mediaRouter();
+    await warmRouting(app, upstream);
+    const cover = "https://t3.nhentai.net/galleries/181/cover.jpg";
+    globalThis.fetch = async (input) => {
+      upstream.calls.push(String(input));
+      return new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
+        status: 200,
+        headers: { "Content-Type": "image/jpeg" },
+      });
+    };
+
+    const res = await app.request(proxyRequest(cover));
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(upstream.calls, [cover]);
   });
 });

@@ -50,6 +50,7 @@ import type {
 } from "./types.js";
 import { descriptorIdentity } from "./types.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
+import { ProviderLookupCache } from "../providers/lookupCache.js";
 import { decodeHtmlEntities } from "./util.js";
 import type { EhentaiGdataEntry } from "./ehentaiGdata.js";
 import { hasFields, isRecord, readField } from "../contracts/guards.js";
@@ -528,12 +529,23 @@ function hydrateFromGdata(
   };
 }
 
+// A gallery's gdata answer, reused briefly so repeated or overlapping lookups
+// skip the API lane's gap. Only answers for the gallery itself are kept:
+// per-gallery errors and unreadable responses are asked again next time.
+const gdataCache = new BoundedTtlCache<EhentaiGdataEntry>({
+  ttlMs: 5 * 60_000,
+  maxEntries: 500,
+});
+const gdataKey = (gid: string, token: string): string =>
+  `${gid}:${token.toLowerCase()}`;
+
 /**
- * Bounded gdata batches (namespace=1 = namespaced tags). Missing or failed
- * entries fall back to list-page metadata without dropping galleries, unless
- * the metadata is required: then a batch the metadata host refused, did not
- * answer or answered unreadably fails the read. An entry the host answered
- * with its own error is an answer either way.
+ * Bounded gdata batches (namespace=1 = namespaced tags) for the galleries
+ * not answered from the cache. Missing or failed entries fall back to
+ * list-page metadata without dropping galleries, unless the metadata is
+ * required: then a batch the metadata host refused, did not answer or
+ * answered unreadably fails the read. An entry the host answered with its own
+ * error is an answer either way.
  */
 async function fetchGdataBatch(
   items: Array<{ gid: string; token: string }>,
@@ -542,13 +554,19 @@ async function fetchGdataBatch(
 ): Promise<EhentaiGdataEntry[] | null> {
   if (!items.length) return null;
   const entries: EhentaiGdataEntry[] = [];
-  for (let start = 0; start < items.length; start += 25) {
+  const missing: typeof items = [];
+  for (const item of items) {
+    const cached = gdataCache.get(gdataKey(item.gid, item.token));
+    if (cached) entries.push(cached);
+    else missing.push(item);
+  }
+  for (let start = 0; start < missing.length; start += 25) {
     let response: EhentaiTextResponse;
     try {
       response = await ehentaiApiPost(
         {
           method: "gdata",
-          gidlist: items
+          gidlist: missing
             .slice(start, start + 25)
             .map((i) => [Number(i.gid), i.token]),
           namespace: 1,
@@ -566,8 +584,12 @@ async function fetchGdataBatch(
     }
     const batch =
       response.status === 200 ? parseEhentaiGdata(response.body) : null;
-    if (batch) entries.push(...batch);
-    else if (required)
+    if (batch) {
+      entries.push(...batch);
+      for (const entry of batch)
+        if (!entry.error && entry.gid && entry.token)
+          gdataCache.set(gdataKey(entry.gid, entry.token), entry);
+    } else if (required)
       throw (
         temporaryBan(response.body) ??
         new EhentaiUpstreamError(
@@ -671,18 +693,9 @@ async function directGalleryLookup(
   const id = ref ? parseEhentaiGalleryId(ref.galleryId) : null;
   if (!ref || !id) return null;
   const site = ref.site ?? accountSite;
-  const response = await ehentaiApiPost(
-    { method: "gdata", gidlist: [[Number(id.gid), id.token]], namespace: 1 },
-    { signal }
-  );
   const entries =
-    response.status === 200 ? parseEhentaiGdata(response.body) : null;
-  if (!entries)
-    throw new EhentaiUpstreamError(
-      "The E-Hentai gallery metadata host returned an unexpected response.",
-      "unavailable",
-      response.status
-    );
+    (await fetchGdataBatch([{ gid: id.gid, token: id.token }], signal, true)) ??
+    [];
   const entry = entries.find((e) => e.gid === id.gid && e.token === id.token);
   const hydrated = hydrateFromGdata(entries, id.gid, id.token, null);
   if (!entry || !hydrated)
@@ -1295,6 +1308,94 @@ export function parseEhentaiGalleryPage(
   return info;
 }
 
+// ---------------- tag suggestions ----------------
+
+const SUGGEST_NAMESPACES = new Set([
+  "artist",
+  "group",
+  "parody",
+  "character",
+  "language",
+  "female",
+  "male",
+  "mixed",
+  "other",
+  "cosplayer",
+  "reclass",
+  "tag",
+]);
+const SUGGEST_MAX = 25;
+
+// Typing, refocusing and backspacing repeat the same prefixes: answer them
+// for five minutes without another turn on the 3-second API gate, and let
+// concurrent identical lookups share one request. Keyed by site and account
+// revision so a re-saved account never sees the old account's answers.
+// Failures and aborts are never cached.
+const tagSuggestionCache = new ProviderLookupCache<DoujinSuggestion[]>({
+  ttlMs: 5 * 60_000,
+  maxEntries: 256,
+});
+
+/** One native tag completion request, parsed (up to `SUGGEST_MAX`). */
+async function readTagSuggestions(
+  text: string,
+  namespace: string | null,
+  site: EhentaiSite,
+  session: EhentaiSessionInput | null,
+  signal?: AbortSignal
+): Promise<DoujinSuggestion[]> {
+  const response = await ehentaiTagSuggestions(text, {
+    site,
+    session,
+    signal,
+    maxWaitMs: 2500,
+  });
+  let data: unknown;
+  try {
+    data = JSON.parse(response.body);
+  } catch {
+    throw new EhentaiUpstreamError(
+      "E-Hentai tag suggestions could not be read.",
+      "parse"
+    );
+  }
+  // An API error is a failed lookup, not "no tags": it must not be cached.
+  if (isRecord(data) && data.error !== undefined)
+    throw new EhentaiUpstreamError(
+      "E-Hentai tag suggestions are unavailable right now.",
+      "unavailable"
+    );
+  if (
+    !data ||
+    typeof data !== "object" ||
+    !("tags" in data) ||
+    !data.tags ||
+    typeof data.tags !== "object"
+  )
+    return [];
+  const out: DoujinSuggestion[] = [];
+  for (const rawTag of Object.values(data.tags)) {
+    if (!isRecord(rawTag)) continue;
+    const tag = rawTag;
+    if (
+      typeof tag.ns !== "string" ||
+      typeof tag.tn !== "string" ||
+      !tag.tn.trim() ||
+      tag.tn.includes('"')
+    )
+      continue;
+    if (namespace && namespace !== "tag" && tag.ns !== namespace) continue;
+    out.push({
+      source: "ehentai",
+      type: tag.ns,
+      name: tag.tn,
+      filter: `${tag.ns}:"${tag.tn}$"`,
+    });
+    if (out.length >= SUGGEST_MAX) break;
+  }
+  return out;
+}
+
 // ---------------- provider ----------------
 
 export const ehentaiProvider: DoujinProvider = {
@@ -1302,69 +1403,20 @@ export const ehentaiProvider: DoujinProvider = {
   meta: { paging: "cursor" },
 
   async suggest(query, limit = 10, _context, signal) {
-    const namespaces = new Set([
-      "artist",
-      "group",
-      "parody",
-      "character",
-      "language",
-      "female",
-      "male",
-      "mixed",
-      "other",
-      "cosplayer",
-      "reclass",
-      "tag",
-    ]);
     const raw = query.trim().replace(/^[-~]/, "");
     const field = /^([a-z]+):(.*)$/is.exec(raw);
     const namespace = field ? ehentaiNamespace(field[1]) : null;
-    if (namespace && !namespaces.has(namespace)) return [];
+    if (namespace && !SUGGEST_NAMESPACES.has(namespace)) return [];
     const prefix = (field ? field[2] : raw).replace(/^"|"$/g, "").trim();
     if (!namespace && prefix.length < 2) return [];
-    const { site, session } = currentSession();
-    const response = await ehentaiTagSuggestions(
-      namespace ? `${namespace}:${prefix}` : prefix,
-      { site, session, signal, maxWaitMs: 2500 }
+    const { site, revision, session } = currentSession();
+    const text = namespace ? `${namespace}:${prefix}` : prefix;
+    const suggestions = await tagSuggestionCache.getOrLoad(
+      `${site}:${revision}:${text}`,
+      (shared) => readTagSuggestions(text, namespace, site, session, shared),
+      { signal }
     );
-    let data: unknown;
-    try {
-      data = JSON.parse(response.body);
-    } catch {
-      throw new EhentaiUpstreamError(
-        "E-Hentai tag suggestions could not be read.",
-        "parse"
-      );
-    }
-    if (
-      !data ||
-      typeof data !== "object" ||
-      !("tags" in data) ||
-      !data.tags ||
-      typeof data.tags !== "object"
-    )
-      return [];
-    const out: DoujinSuggestion[] = [];
-    for (const rawTag of Object.values(data.tags)) {
-      if (!isRecord(rawTag)) continue;
-      const tag = rawTag;
-      if (
-        typeof tag.ns !== "string" ||
-        typeof tag.tn !== "string" ||
-        !tag.tn.trim() ||
-        tag.tn.includes('"')
-      )
-        continue;
-      if (namespace && namespace !== "tag" && tag.ns !== namespace) continue;
-      out.push({
-        source: "ehentai",
-        type: tag.ns,
-        name: tag.tn,
-        filter: `${tag.ns}:"${tag.tn}$"`,
-      });
-      if (out.length >= Math.min(25, Math.max(1, limit))) break;
-    }
-    return out;
+    return suggestions.slice(0, Math.min(SUGGEST_MAX, Math.max(1, limit)));
   },
 
   async search(query, limit = 25, sort, opts) {
