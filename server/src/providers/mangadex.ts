@@ -343,14 +343,45 @@ export function stripDescriptionTagLines(
   return cleaned;
 }
 /**
- * Volume-1 cover URLs per manga id. Cover fileNames are immutable, so a
- * short-TTL cache avoids re-paging /cover for every candidate of every
- * identify request. Successful resolutions only — failures re-resolve next
- * time so a transient API hiccup is not remembered.
+ * Volume-1 cover URLs per manga id (`null` records a confirmed miss — no Vol-1
+ * cover exists). Cover fileNames are immutable, so a short-TTL cache avoids
+ * re-paging /cover for every candidate of every identify request. Transient
+ * API errors are not cached so retries can succeed.
  */
-const preferredCoverCache = new Map<string, { url: string; at: number }>();
+const preferredCoverCache = new Map<
+  string,
+  { url: string | null; at: number }
+>();
 const PREFERRED_COVER_CACHE_TTL_MS = 10 * 60_000;
 const PREFERRED_COVER_CACHE_MAX = 500;
+const PREFERRED_COVER_BATCH_SIZE = 20;
+
+function readPreferredCoverCache(
+  mangaId: string,
+  now: number
+): { hit: true; url: string | null } | { hit: false } {
+  const cached = preferredCoverCache.get(mangaId);
+  if (!cached) return { hit: false };
+  preferredCoverCache.delete(mangaId);
+  if (now - cached.at >= PREFERRED_COVER_CACHE_TTL_MS) return { hit: false };
+  // Promote to MRU.
+  preferredCoverCache.set(mangaId, cached);
+  return { hit: true, url: cached.url };
+}
+
+function writePreferredCoverCache(
+  mangaId: string,
+  url: string | null,
+  now: number
+): void {
+  preferredCoverCache.delete(mangaId);
+  while (preferredCoverCache.size >= PREFERRED_COVER_CACHE_MAX) {
+    const oldest = preferredCoverCache.keys().next().value;
+    if (oldest === undefined) break;
+    preferredCoverCache.delete(oldest);
+  }
+  preferredCoverCache.set(mangaId, { url, at: now });
+}
 
 /**
  * MangaDex — REST API v5. Excellent cover art + detailed metadata.
@@ -586,37 +617,114 @@ class MangaDexProvider extends BaseProvider {
   }
 
   /**
+   * Resolve Volume 1 covers for many manga IDs in batched `/cover` collection
+   * queries, caching both hits and confirmed `null` misses for 10 minutes.
+   * Matches single-manga `fetchVolumeCovers` ranking (`en` > `ja` > other,
+   * newest `updatedAt` wins within a locale). Transient failures leave those
+   * IDs uncached and undefined so callers keep their main-cover fallback.
+   */
+  async preferredSeriesCoverUrls(
+    mangaIds: readonly string[],
+    signal?: AbortSignal
+  ): Promise<Map<string, string | undefined>> {
+    const out = new Map<string, string | undefined>();
+    const unique = [...new Set(mangaIds.filter(Boolean))];
+    if (!unique.length) return out;
+    const now = Date.now();
+    const uncached: string[] = [];
+    for (const mangaId of unique) {
+      const cached = readPreferredCoverCache(mangaId, now);
+      if (cached.hit) out.set(mangaId, cached.url ?? undefined);
+      else uncached.push(mangaId);
+    }
+
+    for (let i = 0; i < uncached.length; i += PREFERRED_COVER_BATCH_SIZE) {
+      signal?.throwIfAborted();
+      const chunk = uncached.slice(i, i + PREFERRED_COVER_BATCH_SIZE);
+      const query = chunk
+        .map((id) => `manga%5B%5D=${encodeURIComponent(id)}`)
+        .join("&");
+      const bestByManga = new Map<
+        string,
+        { rank: number; updatedAt: string; fileName: string }
+      >();
+      let chunkOk = true;
+      try {
+        for (let offset = 0; offset < 500; offset += 100) {
+          const res = await this.get(
+            `/cover?${query}&limit=100&offset=${offset}&order%5Bvolume%5D=asc`,
+            isCoverList,
+            this.init(signal)
+          );
+          const items = res.data ?? [];
+          let highestNumericVolume = 0;
+          for (const item of items) {
+            const attrs = item.attributes;
+            if (!attrs?.fileName) continue;
+            const num = Number(attrs.volume);
+            if (!Number.isFinite(num) || num <= 0) continue;
+            if (num > highestNumericVolume) highestNumericVolume = num;
+            if (num !== 1) continue;
+            const mangaId =
+              (item.relationships ?? []).find((rel) => rel.type === "manga")
+                ?.id ?? (chunk.length === 1 ? chunk[0] : undefined);
+            if (!mangaId) continue;
+            const locale = (attrs.locale ?? "").toLowerCase();
+            const rank = locale === "en" ? 0 : locale === "ja" ? 1 : 2;
+            const updatedAt = attrs.updatedAt ?? "";
+            const prev = bestByManga.get(mangaId);
+            if (
+              !prev ||
+              rank < prev.rank ||
+              (rank === prev.rank && updatedAt > prev.updatedAt)
+            ) {
+              bestByManga.set(mangaId, {
+                rank,
+                updatedAt,
+                fileName: attrs.fileName,
+              });
+            }
+          }
+          if (res.response !== "collection" || items.length < 100) break;
+          // Ordered ascending by volume: once volume > 1 appears, all volume-1 rows have been seen.
+          if (highestNumericVolume > 1) break;
+        }
+      } catch {
+        signal?.throwIfAborted();
+        chunkOk = false;
+      }
+
+      if (chunkOk) {
+        const stampedAt = Date.now();
+        for (const mangaId of chunk) {
+          const winner = bestByManga.get(mangaId);
+          const url = winner
+            ? `${this.imageBaseUrl}/covers/${mangaId}/${winner.fileName}`
+            : null;
+          writePreferredCoverCache(mangaId, url, stampedAt);
+          out.set(mangaId, url ?? undefined);
+        }
+      } else {
+        for (const mangaId of chunk) out.set(mangaId, undefined);
+      }
+    }
+
+    return out;
+  }
+
+  /**
    * The Volume 1 cover when one exists — the image Apply & Sync pushes as the
    * series cover (see getSeriesMetadata). Search thumbnails resolve only the
    * main cover_art, so the identify dialog uses this to preview exactly what
    * will land in Kavita. Returns undefined when there is no Volume 1 cover or
    * the collection lookup fails; callers then keep their main-cover fallback.
-   * Successful results are cached briefly (cover fileNames are immutable).
    */
-  async preferredSeriesCoverUrl(mangaId: string): Promise<string | undefined> {
-    const cached = preferredCoverCache.get(mangaId);
-    const now = Date.now();
-    if (cached) {
-      if (now - cached.at < PREFERRED_COVER_CACHE_TTL_MS) return cached.url;
-      preferredCoverCache.delete(mangaId);
-    }
-    try {
-      const volumeCovers = await this.fetchVolumeCovers(mangaId, {
-        stopAtVolume1: true,
-      });
-      const url = volumeCovers.find((v) => v.number === 1)?.url;
-      if (url) {
-        if (preferredCoverCache.size >= PREFERRED_COVER_CACHE_MAX) {
-          // Map iterates in insertion order, so the first key is the oldest entry.
-          const oldest = preferredCoverCache.keys().next().value;
-          if (oldest !== undefined) preferredCoverCache.delete(oldest);
-        }
-        preferredCoverCache.set(mangaId, { url, at: now });
-      }
-      return url;
-    } catch {
-      return undefined;
-    }
+  async preferredSeriesCoverUrl(
+    mangaId: string,
+    signal?: AbortSignal
+  ): Promise<string | undefined> {
+    const resolved = await this.preferredSeriesCoverUrls([mangaId], signal);
+    return resolved.get(mangaId);
   }
 
   /** Request init with the client headers and an optional cancellation signal. */

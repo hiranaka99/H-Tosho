@@ -69,7 +69,7 @@ api.get("/home/matches", (c) =>
         cover: item.cover ? kavitaCoverUrl(item.seriesId, item.cover) : null,
         candidate: {
           ...item.candidate,
-          coverUrl: rewriteMangaDexCoverUrl(item.candidate.coverUrl),
+          coverUrl: rewriteMangaDexCoverUrl(item.candidate.coverUrl, "256"),
         },
       }));
       const latest = [
@@ -162,7 +162,8 @@ api.get("/home/updates", (c) =>
         ...item,
         cover: item.cover ? kavitaCoverUrl(item.seriesId, item.cover) : null,
         candidateCoverUrl:
-          rewriteMangaDexCoverUrl(item.candidateCoverUrl ?? undefined) ?? null,
+          rewriteMangaDexCoverUrl(item.candidateCoverUrl ?? undefined, "256") ??
+          null,
       }));
       return {
         items,

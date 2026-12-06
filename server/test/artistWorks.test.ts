@@ -162,6 +162,21 @@ test("MangaDex artist works include both roles and all ratings, and reuse cover 
     "https://uploads.mangadex.org/covers/work-id/cover.jpg"
   );
   assert.equal(works.hasNextPage, true);
+  // HTTP route proxies MangaDex artist work thumbnails at lightweight .256.jpg size.
+  const routeRes = await api.request(
+    `/providers/mangadex/artists/${artistId}/works?page=2`
+  );
+  assert.equal(routeRes.status, 200);
+  const routeBody = await readJson(routeRes);
+  const proxied = String(routeBody.items[0]?.coverUrl ?? "");
+  assert.ok(proxied.startsWith("/media?u="));
+  assert.equal(
+    Buffer.from(
+      new URL(proxied, "http://local").searchParams.get("u") ?? "",
+      "base64url"
+    ).toString("utf8"),
+    "https://uploads.mangadex.org/covers/work-id/cover.jpg.256.jpg"
+  );
 });
 
 test("artist name search and direct example links resolve only through provider APIs", async () => {

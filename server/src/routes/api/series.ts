@@ -38,7 +38,6 @@ import { rewriteMangaDexCoverUrl } from "../media.js";
 import { appliedSeriesCovers } from "../../services/appliedCover.js";
 import { repairSeriesCover } from "../../services/coverRepair.js";
 import { CoverRepairError } from "../../services/coverRepairWithinLock.js";
-import { mapLimit } from "../../lib/http.js";
 import {
   currentSeriesTags,
   seriesTitleChoices,
@@ -363,10 +362,10 @@ api.get("/series/:id/applied-cover", (c) => {
   if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
   const applied = appliedSeriesCovers(seriesId);
   return c.json({
-    coverUrl: rewriteMangaDexCoverUrl(applied?.coverUrl) ?? null,
+    coverUrl: rewriteMangaDexCoverUrl(applied?.coverUrl, "512") ?? null,
     volumeCoverUrls:
       applied?.volumeCoverUrls?.map(
-        (url) => rewriteMangaDexCoverUrl(url) ?? url
+        (url) => rewriteMangaDexCoverUrl(url, "512") ?? url
       ) ?? null,
   });
 });
@@ -409,7 +408,7 @@ api.get("/series/:id/volume-covers", async (c) => {
       applied:
         applied?.map((cover) => ({
           number: cover.number,
-          url: rewriteMangaDexCoverUrl(cover.url) ?? cover.url,
+          url: rewriteMangaDexCoverUrl(cover.url, "512") ?? cover.url,
         })) ?? null,
     };
     return c.json(body);
@@ -458,26 +457,28 @@ api.get("/series/:id/identify", async (c) => {
       }
     }
     // MangaDex search thumbnails resolve the main cover_art, but Apply & Sync
-    // pushes the Volume 1 cover when one exists — swap the thumbnail so the
-    // dialog previews exactly what will land in Kavita.
-    await mapLimit(
-      outcome.candidates.filter((cand) => cand.providerId === "mangadex"),
-      4,
-      async (cand) => {
-        const preferred = await mangaDexProvider.preferredSeriesCoverUrl(
-          cand.providerSeriesId
-        );
+    // pushes the Volume 1 cover when one exists — swap the thumbnail in one
+    // batched /cover lookup so the dialog previews what will land in Kavita.
+    const mdCandidates = outcome.candidates.filter(
+      (cand) => cand.providerId === "mangadex"
+    );
+    if (mdCandidates.length > 0) {
+      const preferredById = await mangaDexProvider.preferredSeriesCoverUrls(
+        mdCandidates.map((cand) => cand.providerSeriesId)
+      );
+      for (const cand of mdCandidates) {
+        const preferred = preferredById.get(cand.providerSeriesId);
         if (preferred) cand.coverUrl = preferred;
       }
-    );
+    }
     // MangaDex's cover CDN serves a placeholder card to third-party browser
-    // Referers (anything but mangadex.org / "localhost"), so route candidate
-    // covers through the same-origin media proxy.
+    // Referers (anything but mangadex.org / "localhost"), so route lightweight
+    // list thumbnails through the same-origin media proxy.
     return c.json({
       ...outcome,
       candidates: outcome.candidates.map((cand) => ({
         ...cand,
-        coverUrl: rewriteMangaDexCoverUrl(cand.coverUrl),
+        coverUrl: rewriteMangaDexCoverUrl(cand.coverUrl, "256"),
       })),
     });
   } catch (e) {
@@ -512,7 +513,7 @@ api.post("/series/:id/manual-match", async (c) => {
       title: meta.title,
       type: ref.type,
       year: meta.year,
-      coverUrl: rewriteMangaDexCoverUrl(meta.coverUrl),
+      coverUrl: rewriteMangaDexCoverUrl(meta.coverUrl, "256"),
       summary: meta.summary,
       score: titleScore(series.name, meta.title),
     };
@@ -659,10 +660,10 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
 function previewableMetadata(meta: SeriesMetadata): SeriesMetadata {
   return {
     ...meta,
-    coverUrl: rewriteMangaDexCoverUrl(meta.coverUrl),
+    coverUrl: rewriteMangaDexCoverUrl(meta.coverUrl, "512"),
     volumeCovers: meta.volumeCovers?.map((v) => ({
       ...v,
-      url: rewriteMangaDexCoverUrl(v.url) ?? v.url,
+      url: rewriteMangaDexCoverUrl(v.url, "512") ?? v.url,
     })),
   };
 }

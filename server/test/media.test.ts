@@ -288,11 +288,50 @@ describe("rewriteMangaDexCoverUrl", () => {
     const md = "https://uploads.mangadex.org/covers/manga-1/file-one.jpg";
     assert.equal(rewriteMangaDexCoverUrl(md), proxyRequest(md));
     assert.equal(
-      rewriteMangaDexCoverUrl("https://s4.anilist.co/file.jpg"),
+      rewriteMangaDexCoverUrl(md, "256"),
+      proxyRequest(`${md}.256.jpg`)
+    );
+    assert.equal(
+      rewriteMangaDexCoverUrl(md, "512"),
+      proxyRequest(`${md}.512.jpg`)
+    );
+    // Already-sized thumbnail URLs are not double-suffixed.
+    assert.equal(
+      rewriteMangaDexCoverUrl(`${md}.256.jpg`, "512"),
+      proxyRequest(`${md}.256.jpg`)
+    );
+    assert.equal(
+      rewriteMangaDexCoverUrl("https://s4.anilist.co/file.jpg", "256"),
       "https://s4.anilist.co/file.jpg"
     );
     assert.equal(rewriteMangaDexCoverUrl(undefined), undefined);
     assert.equal(rewriteMangaDexCoverUrl(null), undefined);
+  });
+
+  it("allows MangaDex .256.jpg and .512.jpg thumbnail variants through the media proxy", async () => {
+    const fetched: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.get("user-agent"), "H-Tosho/1.0");
+      assert.equal(headers.get("referer"), null);
+      fetched.push(String(input));
+      return new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
+        status: 200,
+        headers: { "Content-Type": "image/jpeg" },
+      });
+    };
+
+    const app = mediaRouter();
+    for (const suffix of ["256", "512"] as const) {
+      const thumb = `https://uploads.mangadex.org/covers/manga-thumb/cover.png.${suffix}.jpg`;
+      const res = await app.request(proxyRequest(thumb));
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("content-type"), "image/jpeg");
+    }
+    assert.deepEqual(fetched, [
+      "https://uploads.mangadex.org/covers/manga-thumb/cover.png.256.jpg",
+      "https://uploads.mangadex.org/covers/manga-thumb/cover.png.512.jpg",
+    ]);
   });
 });
 

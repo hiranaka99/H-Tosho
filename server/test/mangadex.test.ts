@@ -521,8 +521,151 @@ describe("MangaDexProvider cover URLs", () => {
 
     globalThis.fetch = async () => new Response("boom", { status: 500 });
     assert.equal(
-      await mangaDexProvider.preferredSeriesCoverUrl("manga-no-vol1"),
+      await mangaDexProvider.preferredSeriesCoverUrl("manga-fail-vol1"),
       undefined
+    );
+  });
+
+  it("preferredSeriesCoverUrls batches uncached manga IDs, picks the same preferred cover, and caches negative misses", async () => {
+    const requests: string[] = [];
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.startsWith("https://api.mangadex.org/cover?")) {
+        requests.push(url);
+        return Response.json({
+          result: "ok",
+          response: "collection",
+          data: [
+            {
+              id: "b1-ja",
+              attributes: {
+                volume: "1",
+                fileName: "batch-a-ja.jpg",
+                locale: "ja",
+                updatedAt: "2025-01-01T00:00:00+00:00",
+              },
+              relationships: [{ id: "batch-manga-a", type: "manga" }],
+            },
+            {
+              id: "b1-en",
+              attributes: {
+                volume: "1",
+                fileName: "batch-a-en.jpg",
+                locale: "en",
+                updatedAt: "2024-01-01T00:00:00+00:00",
+              },
+              relationships: [{ id: "batch-manga-a", type: "manga" }],
+            },
+            {
+              id: "b2-vol2",
+              attributes: {
+                volume: "2",
+                fileName: "batch-b-vol2.jpg",
+                locale: "en",
+                updatedAt: "2024-01-01T00:00:00+00:00",
+              },
+              relationships: [{ id: "batch-manga-b", type: "manga" }],
+            },
+            {
+              id: "b3-en-old",
+              attributes: {
+                volume: "1",
+                fileName: "batch-c-old.jpg",
+                locale: "en",
+                updatedAt: "2023-01-01T00:00:00+00:00",
+              },
+              relationships: [{ id: "batch-manga-c", type: "manga" }],
+            },
+            {
+              id: "b3-en-new",
+              attributes: {
+                volume: "1",
+                fileName: "batch-c-new.jpg",
+                locale: "en",
+                updatedAt: "2024-06-01T00:00:00+00:00",
+              },
+              relationships: [{ id: "batch-manga-c", type: "manga" }],
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const first = await mangaDexProvider.preferredSeriesCoverUrls([
+      "batch-manga-a",
+      "batch-manga-b",
+      "batch-manga-c",
+      "batch-manga-a",
+    ]);
+
+    assert.equal(requests.length, 1);
+    const params = new URL(requests[0]).searchParams;
+    assert.deepEqual(params.getAll("manga[]").toSorted(), [
+      "batch-manga-a",
+      "batch-manga-b",
+      "batch-manga-c",
+    ]);
+    assert.equal(
+      first.get("batch-manga-a"),
+      "https://uploads.mangadex.org/covers/batch-manga-a/batch-a-en.jpg"
+    );
+    assert.equal(first.get("batch-manga-b"), undefined);
+    assert.equal(
+      first.get("batch-manga-c"),
+      "https://uploads.mangadex.org/covers/batch-manga-c/batch-c-new.jpg"
+    );
+
+    // Repeat lookup hits both positive and negative (null) cache entries with zero upstream fetches.
+    const second = await mangaDexProvider.preferredSeriesCoverUrls([
+      "batch-manga-a",
+      "batch-manga-b",
+      "batch-manga-c",
+    ]);
+    assert.equal(requests.length, 1);
+    assert.equal(second.get("batch-manga-a"), first.get("batch-manga-a"));
+    assert.equal(second.get("batch-manga-b"), undefined);
+    assert.equal(second.get("batch-manga-c"), first.get("batch-manga-c"));
+  });
+
+  it("preferredSeriesCoverUrls does not cache transient errors so retries can succeed", async () => {
+    let attempts = 0;
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.startsWith("https://api.mangadex.org/cover?")) {
+        attempts++;
+        if (attempts === 1) return new Response("boom", { status: 500 });
+        return Response.json({
+          result: "ok",
+          response: "collection",
+          data: [
+            {
+              id: "retry-1",
+              attributes: {
+                volume: "1",
+                fileName: "recovered.jpg",
+                locale: "en",
+                updatedAt: "2024-01-01T00:00:00+00:00",
+              },
+              relationships: [{ id: "batch-manga-retry", type: "manga" }],
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const failed = await mangaDexProvider.preferredSeriesCoverUrls([
+      "batch-manga-retry",
+    ]);
+    assert.equal(failed.get("batch-manga-retry"), undefined);
+    const recovered = await mangaDexProvider.preferredSeriesCoverUrls([
+      "batch-manga-retry",
+    ]);
+    assert.equal(attempts, 2);
+    assert.equal(
+      recovered.get("batch-manga-retry"),
+      "https://uploads.mangadex.org/covers/batch-manga-retry/recovered.jpg"
     );
   });
 });

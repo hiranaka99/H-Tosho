@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 
 // Isolated DB before the db module loads: DATA_DIR is a module-level const in db/index.js.
 process.env.HTOSHO_DATA_DIR = mkdtempSync(
@@ -11,9 +11,17 @@ process.env.HTOSHO_DATA_DIR = mkdtempSync(
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
-const { setKavitaConnection } = await import("../src/services/settings.js");
+const { setKavitaConnection, setProviderSetting } =
+  await import("../src/services/settings.js");
 const { appliedSeriesCovers } = await import("../src/services/appliedCover.js");
 const { api } = await import("../src/routes/api.js");
+const originalFetch = globalThis.fetch;
+
+const decodeProxyUrl = (proxy: string) =>
+  Buffer.from(
+    new URL(proxy, "http://local").searchParams.get("u") ?? "",
+    "base64url"
+  ).toString("utf8");
 
 const SERIES = 42;
 const COVER = "https://covers.example/series.jpg";
@@ -160,6 +168,146 @@ describe("appliedSeriesCovers", () => {
     assert.deepEqual(
       await (await api.request(`/series/${SERIES}/applied-cover`)).json(),
       { coverUrl: null, volumeCoverUrls: null }
+    );
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("rewrites MangaDex applied covers to the same .512.jpg proxy URL used by previews and batches identify Vol-1 lookups", async () => {
+    const mdCover = "https://uploads.mangadex.org/covers/md-id-1/vol1.jpg";
+    const mdVol2 = "https://uploads.mangadex.org/covers/md-id-1/vol2.png";
+    match({ coverUrl: mdCover });
+    coverWrite("provider-apply");
+    history("matched", {
+      coverUpdated: true,
+      coverUrl: mdCover,
+      volumeCoverUrls: [mdCover, mdVol2],
+    });
+    setProviderSetting("mangadex", { enabled: true });
+    setProviderSetting("anilist", { enabled: false });
+    setProviderSetting("myanimelist", { enabled: false });
+
+    const coverCollectionRequests: string[] = [];
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.startsWith("http://kavita.test/api/Series/42")) {
+        return Response.json({
+          id: SERIES,
+          name: "Test Manga",
+          libraryId: 1,
+        });
+      }
+      if (url.startsWith("http://kavita.test/api/Series/metadata")) {
+        return Response.json({ tags: [] });
+      }
+      if (url.startsWith("https://api.mangadex.org/manga?")) {
+        return Response.json({
+          result: "ok",
+          response: "collection",
+          data: [
+            {
+              id: "md-id-1",
+              attributes: { title: { en: "Test Manga" } },
+              relationships: [
+                {
+                  id: "c1",
+                  type: "cover_art",
+                  attributes: { fileName: "main1.jpg" },
+                },
+              ],
+            },
+            {
+              id: "md-id-2",
+              attributes: { title: { en: "Test Manga Side" } },
+              relationships: [
+                {
+                  id: "c2",
+                  type: "cover_art",
+                  attributes: { fileName: "main2.jpg" },
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.startsWith("https://api.mangadex.org/manga/md-id-1?")) {
+        return Response.json({
+          result: "ok",
+          response: "entity",
+          data: {
+            id: "md-id-1",
+            attributes: { title: { en: "Test Manga" } },
+            relationships: [
+              {
+                id: "c1",
+                type: "cover_art",
+                attributes: { fileName: "main1.jpg" },
+              },
+            ],
+          },
+        });
+      }
+      if (url.startsWith("https://api.mangadex.org/cover?")) {
+        coverCollectionRequests.push(url);
+        return Response.json({
+          result: "ok",
+          response: "collection",
+          data: [
+            {
+              id: "cv1",
+              attributes: { volume: "1", fileName: "vol1.jpg", locale: "en" },
+              relationships: [{ id: "md-id-1", type: "manga" }],
+            },
+            {
+              id: "cv2",
+              attributes: { volume: "2", fileName: "vol2.png", locale: "en" },
+              relationships: [{ id: "md-id-1", type: "manga" }],
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const identifyRes = await api.request(`/series/${SERIES}/identify`);
+    assert.equal(identifyRes.status, 200);
+    const identifyBody = (await identifyRes.json()) as {
+      candidates: Array<{ providerSeriesId: string; coverUrl?: string }>;
+    };
+    assert.equal(coverCollectionRequests.length, 1);
+    const cand1 = identifyBody.candidates.find(
+      (c) => c.providerSeriesId === "md-id-1"
+    );
+    const cand2 = identifyBody.candidates.find(
+      (c) => c.providerSeriesId === "md-id-2"
+    );
+    assert.equal(decodeProxyUrl(cand1?.coverUrl ?? ""), `${mdCover}.256.jpg`);
+    assert.equal(
+      decodeProxyUrl(cand2?.coverUrl ?? ""),
+      "https://uploads.mangadex.org/covers/md-id-2/main2.jpg.256.jpg"
+    );
+
+    const [appliedRes, previewRes] = await Promise.all([
+      api.request(`/series/${SERIES}/applied-cover`),
+      api.request(`/series/${SERIES}/candidates/mangadex/md-id-1`),
+    ]);
+    assert.equal(appliedRes.status, 200);
+    assert.equal(previewRes.status, 200);
+    const appliedBody = (await appliedRes.json()) as {
+      coverUrl: string;
+      volumeCoverUrls: string[];
+    };
+    const previewBody = (await previewRes.json()) as {
+      coverUrl: string;
+      volumeCovers: Array<{ number: number; url: string }>;
+    };
+    assert.equal(decodeProxyUrl(appliedBody.coverUrl), `${mdCover}.512.jpg`);
+    assert.equal(previewBody.coverUrl, appliedBody.coverUrl);
+    assert.deepEqual(
+      previewBody.volumeCovers.map((v) => v.url),
+      appliedBody.volumeCoverUrls
     );
   });
 });

@@ -95,15 +95,29 @@ export function rewriteDoujinPages(
   };
 }
 
+export type MangaDexCoverSize = "256" | "512";
+
+const MANGADEX_COVER_PREFIX = "https://uploads.mangadex.org/covers/";
+const MANGADEX_THUMB_SUFFIX = /\.(?:256|512)\.jpg$/i;
+
+/** Rewrite a MangaDex CDN cover URL to a lightweight CDN thumbnail variant (`.256.jpg` or `.512.jpg`). */
+export function mangaDexThumbnailUrl(
+  url: string,
+  size: MangaDexCoverSize
+): string {
+  if (!url.startsWith(MANGADEX_COVER_PREFIX)) return url;
+  if (MANGADEX_THUMB_SUFFIX.test(url)) return url;
+  return `${url}.${size}.jpg`;
+}
+
 /** Rewrite MangaDex CDN cover URLs to route through the proxy (other URLs are untouched). */
 export function rewriteMangaDexCoverUrl(
-  url?: string | null
+  url?: string | null,
+  size?: MangaDexCoverSize
 ): string | undefined {
-  if (
-    typeof url === "string" &&
-    url.startsWith("https://uploads.mangadex.org/covers/")
-  ) {
-    return mediaProxyUrl(url);
+  if (typeof url === "string" && url.startsWith(MANGADEX_COVER_PREFIX)) {
+    const target = size ? mangaDexThumbnailUrl(url, size) : url;
+    return mediaProxyUrl(target);
   }
   return url ?? undefined;
 }
