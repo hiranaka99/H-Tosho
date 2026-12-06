@@ -97,12 +97,21 @@ api.delete("/jobs/:id", (c) => {
   return c.json({ removed });
 });
 
+/**
+ * A Task and its retained logs. `?afterLogId=<id>` returns only the log lines
+ * newer than that id, oldest first, so a client watching an active Task
+ * appends the tail instead of downloading the history again.
+ */
 api.get("/jobs/:id", (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null) return c.json({ error: "Invalid job id" }, 400);
+  const rawCursor = c.req.query("afterLogId");
+  const afterLogId = rawCursor === undefined ? undefined : intParam(rawCursor);
+  if (afterLogId === null || (afterLogId !== undefined && afterLogId < 0))
+    return c.json({ error: "Invalid log cursor" }, 400);
   const job = jobQueue.get(id);
   if (!job) return c.json({ error: "Job not found" }, 404);
-  return c.json({ job, logs: jobQueue.logs(job.id) });
+  return c.json({ job, logs: jobQueue.logs(job.id, undefined, afterLogId) });
 });
 
 api.post("/jobs/:id/cancel", (c) => {

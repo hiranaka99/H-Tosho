@@ -1471,8 +1471,15 @@ export const api = {
     }),
   jobs: (options?: RequestSignalOption) =>
     requestGet(isJobList, "/jobs", options),
-  job: (id: number, options?: RequestSignalOption) =>
-    requestGet(isJobDetailReply, `/jobs/${id}`, options),
+  /** A Task and its logs; with `afterLogId`, only the log lines newer than it. */
+  job: (id: number, options?: RequestSignalOption, afterLogId?: number) =>
+    requestGet(
+      isJobDetailReply,
+      afterLogId === undefined
+        ? `/jobs/${id}`
+        : `/jobs/${id}?afterLogId=${afterLogId}`,
+      options
+    ),
   cancelJob: (id: number) =>
     request(isOk, `/jobs/${id}/cancel`, { method: "POST" }),
   retryJob: (id: number) =>
