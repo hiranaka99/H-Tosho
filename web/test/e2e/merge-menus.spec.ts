@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { jobFixture } from "./fixtures";
 
 const gallery = {
   source: "hitomi",
@@ -10,6 +11,15 @@ const gallery = {
   tags: [],
   pageCount: 24,
 };
+
+async function selectGardenGallery(page: Page) {
+  await page
+    .getByRole("button", { name: "Select galleries", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: `Select ${gallery.title}`, exact: true })
+    .click();
+}
 
 async function capture(page: Page, testInfo: TestInfo, menu: string) {
   const directory = path.resolve(".impeccable/review");
@@ -135,6 +145,190 @@ test.beforeEach(async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();
+});
+
+test("reopening ComicInfo after a save Task settles shows the updated chapter", async ({
+  page,
+}) => {
+  const file = "/library/50/Chapter 01.cbz";
+  let number = "1";
+  let status: "running" | "completed" | undefined;
+  await page.route("**/api/cbz/series/50", (route) =>
+    route.fulfill({
+      json: {
+        seriesId: 50,
+        name: "Garden Stories 01",
+        dir: "/library/50",
+        reason: null,
+        files: [file],
+        chapterNumbers: { [file]: number },
+      },
+    })
+  );
+  await page.route("**/api/cbz/comicinfo?**", (route) =>
+    route.fulfill({
+      json: {
+        path: file,
+        hasEntry: true,
+        fields: { Number: number },
+        order: ["Number"],
+        raw: `<ComicInfo><Number>${number}</Number></ComicInfo>`,
+      },
+    })
+  );
+  await page.route("**/api/jobs", (route) => {
+    if (route.request().method() === "POST") {
+      status = "running";
+      return route.fulfill({ json: { id: 9901 } });
+    }
+    return route.fulfill({
+      json: status
+        ? [
+            jobFixture({
+              id: 9901,
+              type: "edit-comicinfo",
+              status,
+              payload: { path: file, seriesId: 50, fields: { Number: "4.5" } },
+            }),
+          ]
+        : [],
+    });
+  });
+
+  await page.goto("/libraries/7");
+  const editor = page.getByRole("dialog", { name: "Edit ComicInfo" });
+  const openEditor = async () => {
+    await page
+      .getByRole("button", { name: "Actions for Garden Stories 01" })
+      .click();
+    await page.getByRole("menuitem", { name: "Edit ComicInfo.xml" }).click();
+  };
+  await openEditor();
+  const chapter = editor.getByLabel("Chapter number", { exact: true });
+  await expect(chapter).toHaveValue("1");
+  await chapter.fill("4.5");
+  await editor.getByRole("button", { name: "Queue save" }).click();
+  await expect(
+    editor.getByText("Save queued as job #9901.", { exact: false })
+  ).toBeVisible();
+  await editor
+    .getByRole("button", { name: "Close", exact: true })
+    .filter({ hasText: "Close" })
+    .click();
+
+  const activity = page.getByLabel("Library activity", { exact: true });
+  await expect(activity).toContainText("In progress");
+  number = "4.5";
+  status = "completed";
+  await expect(activity).toBeHidden({ timeout: 8_000 });
+
+  await openEditor();
+  await expect(chapter).toHaveValue("4.5");
+  await editor.getByRole("button", { name: "Change archive" }).click();
+  await expect(
+    editor.getByRole("button", { name: `Open ${file}` })
+  ).toContainText("4.5");
+});
+
+test("the ComicInfo picker preserves series drafts while browsing for an outside archive", async ({
+  page,
+}) => {
+  const first = "/library/50/Archive Z.cbz";
+  const second = "/library/50/Archive A.cbz";
+  const root = "/library/downloads";
+  const outside = "Outside.cbz";
+  await page.route("**/api/cbz/series/50", (route) =>
+    route.fulfill({
+      json: {
+        seriesId: 50,
+        name: "Garden Stories 01",
+        dir: "/library/50",
+        reason: null,
+        files: [second, first],
+        chapterNumbers: { [second]: "10", [first]: "2" },
+      },
+    })
+  );
+  await page.route("**/api/series/50/field-locks", (route) =>
+    route.fulfill({ json: { lockedFields: ["title"], revision: 1 } })
+  );
+  await page.route("**/api/cbz/browse?**", (route) =>
+    route.fulfill({
+      json: {
+        path: root,
+        parent: "/library",
+        dirs: Array.from({ length: 205 }, (_, i) => `Folder ${i + 1}`),
+        files: [outside],
+      },
+    })
+  );
+  await page.route("**/api/cbz/comicinfo?**", (route) => {
+    const file = new URL(route.request().url()).searchParams.get("path");
+    const title = file === first ? "Series archive" : "Outside archive";
+    return route.fulfill({
+      json: {
+        path: file,
+        hasEntry: true,
+        fields: { Title: title },
+        order: ["Title"],
+        raw: `<ComicInfo><Title>${title}</Title></ComicInfo>`,
+      },
+    });
+  });
+  let submitted: unknown;
+  await page.route("**/api/jobs", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    submitted = route.request().postDataJSON();
+    return route.fulfill({ json: { id: 9902 } });
+  });
+
+  await page.goto("/libraries/7");
+  await page
+    .getByRole("button", { name: "Actions for Garden Stories 01" })
+    .click();
+  await page.getByRole("menuitem", { name: "Edit ComicInfo.xml" }).click();
+  const editor = page.getByRole("dialog", { name: "Edit ComicInfo" });
+  const archiveButtons = editor.getByRole("button", {
+    name: /^Open \/library\/50/,
+  });
+  await expect(archiveButtons).toHaveCount(2);
+  await expect(archiveButtons.first()).toHaveAccessibleName(`Open ${first}`);
+  const firstArchive = editor.getByRole("button", { name: `Open ${first}` });
+  await firstArchive.click();
+  const protection = editor.getByRole("region", {
+    name: "ComicInfo protection scope",
+  });
+  await expect(protection).toContainText("changes: title.");
+  const title = editor.getByRole("textbox", { name: /^Title/ });
+  await title.fill("Unsaved series draft");
+  const changeArchive = editor.getByRole("button", { name: "Change archive" });
+  await changeArchive.click();
+  await expect(firstArchive).toContainText("unsaved");
+  await editor.getByRole("button", { name: "Browse", exact: true }).click();
+  await editor.getByRole("button", { name: root, exact: true }).click();
+  const outsideArchive = editor.getByRole("button", {
+    name: `Open file ${outside}`,
+  });
+  await expect(outsideArchive).toBeHidden();
+  await editor.getByLabel("Filter this folder").fill("oUTSiDE");
+  await outsideArchive.click();
+
+  await expect(protection).toContainText(
+    "Series protection is unavailable for this path"
+  );
+  await expect(title).toHaveValue("Outside archive");
+  await title.fill("Edited outside archive");
+  await editor.getByRole("button", { name: "Queue save" }).click();
+  await expect
+    .poll(() => submitted)
+    .toEqual({
+      type: "edit-comicinfo",
+      path: `${root}/${outside}`,
+      fields: { Title: "Edited outside archive" },
+    });
+  await changeArchive.click();
+  await firstArchive.click();
+  await expect(title).toHaveValue("Unsaved series draft");
 });
 
 test("library merge waits for every source before reviewing chapter edits", async ({
@@ -336,6 +530,187 @@ test("library merges apply the chosen name independently of a custom folder", as
   });
 });
 
+test("the merge target picker reuses fresh shelves and refreshes stale ones", async ({
+  page,
+}) => {
+  const now = new Date("2026-10-29T10:00:00Z").getTime();
+  await page.clock.setFixedTime(now);
+  let shelfRequests = 0;
+  let targetName = "Garden Stories 01";
+  await page.route("**/api/kavita/libraries/7/series", (route) => {
+    shelfRequests++;
+    return route.fulfill({
+      json: [
+        {
+          id: 50,
+          name: targetName,
+          status: "unmatched",
+          artists: gallery.artists,
+          bookCount: 1,
+        },
+      ],
+    });
+  });
+  const navigate = async (name: string) => {
+    const menu = page.getByRole("button", { name: "Open navigation" });
+    if (await menu.isVisible()) await menu.click();
+    await page
+      .getByRole("navigation", { name: "Primary navigation" })
+      .getByRole("link", { name, exact: true })
+      .click();
+  };
+  await navigate("Libraries");
+  await expect(
+    page.getByText(targetName, { exact: true }).first()
+  ).toBeVisible();
+  expect(shelfRequests).toBe(1);
+  await navigate("Discover");
+  await page.getByRole("tab", { name: "For you", exact: true }).click();
+  await selectGardenGallery(page);
+
+  const openPicker = page
+    .getByRole("button", { name: "Add to existing series", exact: true })
+    .filter({ visible: true });
+  const dialog = page.getByRole("dialog", {
+    name: "Merge into series",
+    exact: true,
+  });
+  await page.clock.setFixedTime(now + 60_000);
+  await openPicker.click();
+  await expect(
+    dialog.getByRole("button", { name: `Select ${targetName} as merge target` })
+  ).toBeVisible();
+  expect(shelfRequests).toBe(1);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  targetName = "Refreshed Garden Stories";
+  await page.clock.setFixedTime(now + 301_000);
+  await openPicker.click();
+  await expect(
+    dialog.getByRole("button", { name: `Select ${targetName} as merge target` })
+  ).toBeVisible();
+  expect(shelfRequests).toBe(2);
+});
+
+test("the first eight visible merge targets load covers eagerly", async ({
+  page,
+}) => {
+  await page.route("**/api/kavita/libraries/7/series", (route) =>
+    route.fulfill({
+      json: Array.from({ length: 9 }, (_, index) => ({
+        id: 50 + index,
+        name: `Garden Target 0${index + 1}`,
+        status: "unmatched",
+        artists: gallery.artists,
+        bookCount: 1,
+        cover: `/__fixture/merge-target-cover/${index}.gif`,
+      })),
+    })
+  );
+  await page.route("**/__fixture/merge-target-cover/*.gif", (route) =>
+    route.fulfill({
+      contentType: "image/gif",
+      body: Buffer.from(
+        "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+        "base64"
+      ),
+    })
+  );
+  await page.goto("/downloader?tab=search&q=garden");
+  await selectGardenGallery(page);
+  await page
+    .getByRole("button", { name: "Add to existing series", exact: true })
+    .filter({ visible: true })
+    .click();
+  const grid = page.getByLabel("Choose a merge target", { exact: true });
+  const covers = grid.locator("img");
+  await expect(covers).toHaveCount(9);
+  await expect(
+    grid.locator('img[loading="eager"][fetchpriority="high"]')
+  ).toHaveCount(8);
+  await expect(covers.last()).toHaveAttribute("loading", "lazy");
+
+  await page.getByLabel("Target series", { exact: true }).fill("target 09");
+  await expect(grid.getByRole("button")).toHaveCount(1);
+  await expect(
+    grid.getByRole("button", {
+      name: "Select Garden Target 09 as merge target",
+    })
+  ).toBeVisible();
+  await expect(covers).toHaveAttribute("loading", "eager");
+});
+
+test("switching merge targets clears chapter conflicts and submits the current draft", async ({
+  page,
+}) => {
+  await page.goto("/downloader?tab=search&q=garden");
+  await selectGardenGallery(page);
+  await page
+    .getByRole("button", { name: "Add to existing series", exact: true })
+    .filter({ visible: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Merge into series",
+    exact: true,
+  });
+  const incoming = dialog.getByLabel(`Chapter number for ${gallery.title}`, {
+    exact: true,
+  });
+  const queue = dialog.getByRole("button", {
+    name: "Queue merge (1 gallery)",
+    exact: true,
+  });
+  await dialog
+    .getByRole("button", { name: "Select Garden Stories 01 as merge target" })
+    .click();
+  await expect(incoming).toHaveValue("2");
+  await incoming.fill("01.0");
+  await expect(incoming).toHaveAttribute("aria-invalid", "true");
+  const existing = dialog.getByLabel("Chapter number for Chapter 01.cbz", {
+    exact: true,
+  });
+  await expect(existing).toHaveAttribute("aria-invalid", "true");
+  await expect(queue).toBeDisabled();
+  await existing.fill("4");
+  await expect(incoming).toHaveAttribute("aria-invalid", "false");
+  await expect(incoming).toHaveValue("01.0");
+  await existing.fill("1");
+  await expect(incoming).toHaveAttribute("aria-invalid", "true");
+
+  const secondTarget = dialog.getByRole("button", {
+    name: "Select Seasonal Stories as merge target",
+  });
+  await secondTarget.click();
+  await expect(secondTarget).toHaveAttribute("aria-pressed", "true");
+  await expect(incoming).toHaveValue("3");
+  await expect(incoming).toHaveAttribute("aria-invalid", "false");
+  await dialog
+    .getByLabel("Chapter number for Chapter 02.cbz", { exact: true })
+    .fill("6");
+  await expect(incoming).toHaveValue("7");
+
+  let submission: Record<string, unknown> | undefined;
+  await page.route("**/api/jobs", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    submission = route.request().postDataJSON();
+    return route.fulfill({ json: { id: 9101 } });
+  });
+  await dialog
+    .getByRole("checkbox", {
+      name: "I reviewed current protection and lock inheritance.",
+    })
+    .check();
+  await queue.click();
+  await expect(dialog).toHaveCount(0);
+  expect(submission).toMatchObject({
+    type: "merge-series",
+    seriesId: 51,
+    existingChapters: { "/library/51/Chapter 02.cbz": "6" },
+    downloads: [{ galleryId: gallery.galleryId, chapter: "7" }],
+  });
+});
+
 for (const tab of ["search", "recommend"]) {
   async function selectGallery(page: Page) {
     await page.goto(
@@ -343,12 +718,7 @@ for (const tab of ["search", "recommend"]) {
         ? "/downloader?tab=search&q=garden"
         : "/downloader?tab=recommend"
     );
-    await page
-      .getByRole("button", { name: "Select galleries", exact: true })
-      .click();
-    await page
-      .getByRole("button", { name: "Select Garden Stories 02", exact: true })
-      .click();
+    await selectGardenGallery(page);
   }
 
   test(`${tab} supports optional rename when adding to an existing series`, async ({

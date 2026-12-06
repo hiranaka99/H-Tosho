@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, test } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { Hono } from "hono";
 import { apiCompression } from "../src/lib/httpCompress.js";
@@ -182,21 +182,55 @@ test("static cache policy: hashed assets and versioned files are immutable, publ
   );
 });
 
-test("/cbz/page revalidates via stat-based ETag before decompressing the archive", async () => {
+function observeArchiveReads(t: TestContext, archive: string) {
+  let stats = 0;
+  let reads = 0;
+  const { open, stat: statPath } = fs.promises;
+  t.mock.method(fs.promises, "stat", (...args: Parameters<typeof statPath>) => {
+    if (args[0] === archive) stats++;
+    return statPath(...args);
+  });
+  t.mock.method(
+    fs.promises,
+    "open",
+    async (...args: Parameters<typeof open>) => {
+      const handle = await open(...args);
+      if (args[0] === archive) {
+        const { stat, read } = handle;
+        t.mock.method(handle, "stat", (...options: Parameters<typeof stat>) => {
+          stats++;
+          return stat.apply(handle, options);
+        });
+        t.mock.method(handle, "read", (...options: Parameters<typeof read>) => {
+          reads++;
+          return read.apply(handle, options);
+        });
+      }
+      return handle;
+    }
+  );
+  return () => ({ stats, reads });
+}
+
+test("/cbz/page uses one stat and revalidates via ETag without reading the archive", async (t) => {
   const archive = path.join(root, "page-etag.cbz");
   fs.writeFileSync(
     archive,
     buildZip([{ name: "001.jpg", data: Buffer.from("cbz-page-bytes") }])
   );
   const query = `path=${encodeURIComponent(archive)}&name=001.jpg`;
+  const readCounts = observeArchiveReads(t, archive);
   const first = await api.request(`/cbz/page?${query}`);
   assert.equal(first.status, 200);
+  assert.equal(first.headers.get("content-type"), "image/jpeg");
   const etag = first.headers.get("etag");
   assert.ok(etag);
   assert.equal(
     Buffer.from(await first.arrayBuffer()).toString(),
     "cbz-page-bytes"
   );
+  const firstCounts = readCounts();
+  assert.equal(firstCounts.stats, 1);
 
   const revalidated = await api.request(`/cbz/page?${query}`, {
     headers: { "If-None-Match": etag },
@@ -204,6 +238,112 @@ test("/cbz/page revalidates via stat-based ETag before decompressing the archive
   assert.equal(revalidated.status, 304);
   assert.equal(revalidated.headers.get("etag"), etag);
   assert.equal((await revalidated.arrayBuffer()).byteLength, 0);
+  assert.deepEqual(readCounts(), { stats: 2, reads: firstCounts.reads });
+});
+
+test("/cbz/images lists pages in reading order with one stat", async (t) => {
+  const archive = path.join(root, "image-list.CBZ");
+  fs.writeFileSync(
+    archive,
+    buildZip([
+      { name: "10.png", data: Buffer.from("ten") },
+      { name: "2.jpg", data: Buffer.from("two") },
+      { name: "ComicInfo.xml", data: Buffer.from("<ComicInfo/>") },
+      { name: "__MACOSX/._2.jpg", data: Buffer.from("metadata") },
+    ])
+  );
+  const readCounts = observeArchiveReads(t, archive);
+
+  const response = await api.request(
+    `/cbz/images?path=${encodeURIComponent(archive)}`
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    path: archive,
+    images: ["2.jpg", "10.png"],
+  });
+  assert.equal(readCounts().stats, 1);
+});
+
+test("/cbz/comicinfo parses embedded metadata with one stat", async (t) => {
+  const archive = path.join(root, "comicinfo.cbz");
+  const raw =
+    "<ComicInfo><Title>Sample &amp; Co.</Title><Number>2</Number></ComicInfo>";
+  fs.writeFileSync(
+    archive,
+    buildZip([{ name: "ComicInfo.xml", data: Buffer.from(raw) }])
+  );
+  const readCounts = observeArchiveReads(t, archive);
+
+  const response = await api.request(
+    `/cbz/comicinfo?path=${encodeURIComponent(archive)}`
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    path: archive,
+    hasEntry: true,
+    fields: { Title: "Sample & Co.", Number: "2" },
+    order: ["Title", "Number"],
+    raw,
+  });
+  assert.equal(readCounts().stats, 1);
+});
+
+test("CBZ readers reject invalid paths and distinguish malformed archives", async () => {
+  const directory = path.join(root, "directory.cbz");
+  fs.mkdirSync(directory);
+  const malformed = path.join(root, "malformed.cbz");
+  fs.writeFileSync(malformed, "plain text");
+  const wrongExtension = path.join(root, "archive.zip");
+  fs.writeFileSync(wrongExtension, buildZip([]));
+
+  for (const [endpoint, malformedStatus] of [
+    ["page", 404],
+    ["images", 500],
+    ["comicinfo", 500],
+  ] as const) {
+    const request = (file: string) =>
+      api.request(
+        `/cbz/${endpoint}?path=${encodeURIComponent(file)}&name=001.jpg`
+      );
+    for (const file of [
+      directory,
+      path.join(root, "missing.cbz"),
+      "relative.cbz",
+      wrongExtension,
+    ]) {
+      assert.equal((await request(file)).status, 400, `${endpoint}: ${file}`);
+    }
+    assert.equal((await request(malformed)).status, malformedStatus, endpoint);
+  }
+});
+
+test("/cbz/page can revalidate an archive whose metadata is accessible but whose contents are unreadable", async (t) => {
+  const archive = path.join(root, "unreadable-page.cbz");
+  fs.writeFileSync(
+    archive,
+    buildZip([{ name: "001.jpg", data: Buffer.from("page") }])
+  );
+  const url = `/cbz/page?path=${encodeURIComponent(archive)}&name=001.jpg`;
+  const initial = await api.request(url);
+  const etag = initial.headers.get("etag");
+  assert.ok(etag);
+  const { open } = fs.promises;
+  t.mock.method(fs.promises, "open", (...args: Parameters<typeof open>) => {
+    if (args[0] === archive) {
+      return Promise.reject(
+        Object.assign(new Error("Permission denied"), { code: "EACCES" })
+      );
+    }
+    return open(...args);
+  });
+
+  const matched = await api.request(url, {
+    headers: { "If-None-Match": etag },
+  });
+  assert.equal(matched.status, 304);
+  assert.equal(matched.headers.get("etag"), etag);
+  assert.equal((await api.request(url)).status, 404);
 });
 
 test("kavita cover LRU + 304 invalidates on invalidateSeriesArtists and library series returns 304", async () => {

@@ -27,7 +27,9 @@ export function chapterErrors(
           "Use a chapter number greater than 0, or leave blank.";
       continue;
     }
-    numbered.set(number, [...(numbered.get(number) ?? []), entry]);
+    const matches = numbered.get(number);
+    if (matches) matches.push(entry);
+    else numbered.set(number, [entry]);
   }
   for (const [number, matches] of numbered) {
     if (matches.length > 1 && matches.some((entry) => entry.changed)) {

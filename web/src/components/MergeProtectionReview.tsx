@@ -1,8 +1,12 @@
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LockKeyhole, RotateCcw } from "lucide-react";
-import type { MergeProtectionRequest } from "../../../server/src/contracts/mergeProtection";
+import type {
+  MergeProtectionRequest,
+  MergeProtectionSeries,
+} from "../../../server/src/contracts/mergeProtection";
 import { api } from "../lib/api";
+import { queryKeys } from "../lib/queryKeys";
 import { Button, Spinner } from "./ui";
 
 /** Approval belongs to the current inputs AND policy evidence, never only a checkbox. */
@@ -39,8 +43,9 @@ export function useMergeProtectionReview(
   }, [requestKey, enabled]);
   const [reviewed, setReviewed] = React.useState<string | null>(null);
   const [reviewError, setReviewError] = React.useState<string | null>(null);
+  const queryKey = ["merge-protection", debounced.key] as const;
   const query = useQuery({
-    queryKey: ["merge-protection", debounced.key],
+    queryKey,
     queryFn: () => api.mergeProtectionPreview(debounced.value),
     enabled,
     retry: false,
@@ -50,14 +55,19 @@ export function useMergeProtectionReview(
   const reviewKey = `${requestKey}:${draftKey}:${evidence}`;
   const isDebouncing = enabled && debounced.key !== requestKey;
   const unlock = useMutation({
-    mutationFn: async (seriesId: number) => {
+    mutationFn: async ({
+      seriesId,
+      lockedFields,
+      revision,
+    }: MergeProtectionSeries) => {
       setReviewed(null);
-      const policy = await api.fieldPolicy(seriesId);
-      await api.saveFieldPolicy(seriesId, {
-        lockedFields: policy.lockedFields.filter((field) => field !== "title"),
-        expectedRevision: policy.revision,
+      const saved = await api.saveFieldPolicy(seriesId, {
+        lockedFields: lockedFields.filter((field) => field !== "title"),
+        expectedRevision: revision,
       });
-      await qc.invalidateQueries({ queryKey: ["field-policy", seriesId] });
+      const policyKey = queryKeys.fieldPolicy(seriesId);
+      await qc.cancelQueries({ queryKey: policyKey, exact: true });
+      qc.setQueryData(policyKey, saved);
       await query.refetch();
     },
   });
@@ -76,7 +86,8 @@ export function useMergeProtectionReview(
       const current = await api.mergeProtectionPreview(request);
       if (!current.canQueue || JSON.stringify(current) !== evidence) {
         setReviewed(null);
-        await query.refetch();
+        await qc.cancelQueries({ queryKey, exact: true });
+        qc.setQueryData(queryKey, current);
         throw new Error(
           "Merge protection changed. Review the refreshed protection before queueing."
         );
@@ -145,7 +156,7 @@ export function useMergeProtectionReview(
                         size="sm"
                         className="min-h-11"
                         disabled={unlock.isPending}
-                        onClick={() => unlock.mutate(series.seriesId)}
+                        onClick={() => unlock.mutate(series)}
                       >
                         Unlock title for {series.name}
                       </Button>

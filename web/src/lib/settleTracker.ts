@@ -127,7 +127,15 @@ const TASK_STALENESS: Record<JobType, Staleness> = {
   "sync-series": seriesScoped,
   "apply-series": seriesScoped,
   "restore-metadata": seriesScoped,
-  "edit-comicinfo": seriesScoped,
+  "edit-comicinfo": {
+    ...seriesScoped,
+    // Path-only edits can change a series listing without naming the series.
+    keys: [
+      ...SERIES_CHANGE,
+      queryKeys.cbzSeriesFiles(),
+      queryKeys.cbzComicInfo(),
+    ],
+  },
   "merge-series": { keys: LIBRARY_CHANGE, series: "named" },
   "delete-series": seriesScoped,
   // Writes only match suggestions.
