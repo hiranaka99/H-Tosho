@@ -693,7 +693,6 @@ export function Downloader() {
     feedbackQuery,
     updateFeedback,
     doDismissGallery,
-    recLibraryPending,
   } = recommendations;
 
   React.useEffect(() => {
@@ -1460,7 +1459,6 @@ export function Downloader() {
               pending={
                 recPendingKeys.has(galleryKey(feedbackItem)) ||
                 recsRefreshing ||
-                recLibraryPending !== null ||
                 recsLoading
               }
               onClose={() => setFeedbackItem(null)}
