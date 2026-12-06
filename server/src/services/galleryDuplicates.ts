@@ -1334,7 +1334,11 @@ function heldDb(): ReturnType<typeof getDb> {
   }
   return db;
 }
-function ownedGalleryKeys(): Set<string> {
+/**
+ * Every owned gallery's key, from the held copy that recorded downloads keep
+ * current. Read-only: callers share it instead of re-reading the table.
+ */
+export function ownedGalleryKeys(): ReadonlySet<string> {
   const db = heldDb();
   ownedKeys ??= new Set(
     db
@@ -1347,13 +1351,6 @@ function ownedGalleryKeys(): Set<string> {
       .map(identityKey)
   );
   return ownedKeys;
-}
-/**
- * Every owned gallery's key, from the held copy that recorded downloads keep
- * current. Read-only: callers share it instead of re-reading the table.
- */
-export function ownedGalleryKeySet(): ReadonlySet<string> {
-  return ownedGalleryKeys();
 }
 const TAG_ROW = {
   source: schema.galleryTags.source,

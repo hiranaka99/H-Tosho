@@ -16,7 +16,7 @@ import {
 import {
   createKnownLibraryDuplicateState,
   findKnownLibraryDuplicateKeys,
-  ownedGalleryKeySet,
+  ownedGalleryKeys,
   type KnownLibraryDuplicateState,
 } from "./galleryDuplicates.js";
 
@@ -119,7 +119,7 @@ export function buildEligibilityContext(
   scope?: GalleryKey[]
 ): EligibilityContext {
   const db = getDb();
-  const owned = ownedGalleryKeySet();
+  const owned = ownedGalleryKeys();
   const dismissed = dismissedGalleryKeys(db);
   let activeDownloads: Set<string>;
   let unreviewedFollowing: Set<string>;
@@ -226,7 +226,7 @@ const normalize = (value: string) =>
  * Each Doujin Provider's last banned-tag recheck verdict per gallery (true:
  * kept), for one banned-tag list. Rolls always recheck and refresh these
  * verdicts; cached page loads and feedback on served cards may reuse them
- * instead of waiting on the provider's network lookups again.
+ * instead of waiting on the Doujin Provider's network lookups again.
  */
 const providerVerdicts = new WeakMap<
   object,
@@ -244,13 +244,13 @@ function verdictsFor(provider: object, banned: string): Map<string, boolean> {
 
 export interface EligibilityOptions {
   /**
-   * Skip the provider recheck for galleries it already judged under the
+   * Skip the Doujin Provider recheck for galleries it already judged under the
    * current banned-tag list. Only for already-served cards and spares.
    */
   reuseProviderVerdicts?: boolean;
 }
 
-/** One provider's banned-tag recheck, adding the galleries it rejects to `rejected`. */
+/** One Doujin Provider's banned-tag recheck, adding the galleries it rejects to `rejected`. */
 async function recheckProviderItems(
   source: string,
   items: DoujinSearchResult[],
