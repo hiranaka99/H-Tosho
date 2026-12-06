@@ -491,6 +491,13 @@ behaviour is documented in the [README](../README.md) and the
   since that routing rotates. Failed detail requests are not remembered.
   Downloads bypass the cache: `getGallery` always fetches fresh details and
   pages (and refreshes the remembered entry).
+- Stored Hitomi covers: covers kept for longer than the `gg.js` routing lasts
+  (Recommendations, Following, Better Editions) carry a stale base path. The
+  cover proxy rebuilds such a URL against the routing table before fetching
+  while that table is warm (`routeHitomiImageUrl`), and after a CDN 404
+  (`refreshHitomiImageUrl`) tries the cached table first, reloading `gg.js`
+  only when that gives the same URL and the table is over 5 seconds old, so a
+  grid of 404s reloads it at most once.
 - Paged-search caches: single-source search pages (`POST /doujin/search` with
   an offset or limit) always go through the Doujin Provider's `searchPage`; a
   provider without it answers 400, never a slice of one capped search. Hitomi

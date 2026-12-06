@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { DATA_DIR } from "../db/index.js";
 import { mapLimit } from "../lib/http.js";
-import { refreshHitomiImageUrl } from "./hitomi.js";
+import { refreshHitomiImageUrl, routeHitomiImageUrl } from "./hitomi.js";
 import { detectImageFormat } from "./ehentaiClient.js";
 import { EHENTAI_COVER_HOSTS } from "../contracts/doujinProviders/ehentai.js";
 import { ehentaiPreviewBytes, isEhentaiViewerUrl } from "./ehentai.js";
@@ -614,6 +614,14 @@ function validTarget(target: string | null): URL | null {
   return parsed;
 }
 
+/** The URL to fetch for a target: a stale Hitomi URL under warm gg.js routing. */
+function routedSource(parsed: URL): URL {
+  const routed = routeHitomiImageUrl(parsed.href);
+  if (!routed || routed === parsed.href) return parsed;
+  const rewritten = new URL(routed);
+  return isAllowedHost(rewritten.hostname) ? rewritten : parsed;
+}
+
 /** Resolve one proxy target through the memory → disk → upstream layers. */
 async function loadMedia(target: string, parsed: URL): Promise<MediaResult> {
   const key = mediaCacheKey(target, parsed);
@@ -665,21 +673,23 @@ async function loadMediaUncached(
     return { ok: true, ...out };
   }
 
+  // Hitomi cover URLs embed a routing prefix from gg.js that rotates every
+  // few minutes, while Recommendation sets and other stored covers are kept
+  // for a day: rebuild a stale URL against warm routing before fetching, and
+  // again on demand if the CDN still refuses it.
+  const source = routedSource(parsed);
   let res: Response;
   try {
-    res = await fetchWithValidatedRedirects(parsed);
-    // Hitomi cover URLs embed a routing prefix from gg.js that rotates every
-    // few minutes. Recommendation sets are cached for a day, so rebuild a
-    // stale URL on demand instead of returning a broken cover.
-    if (!res.ok && parsed.hostname.endsWith(".gold-usergeneratedcontent.net")) {
+    res = await fetchWithValidatedRedirects(source);
+    if (!res.ok && source.hostname.endsWith(".gold-usergeneratedcontent.net")) {
       let refreshed: string | null = null;
       try {
-        refreshed = await refreshHitomiImageUrl(parsed.href);
+        refreshed = await refreshHitomiImageUrl(source.href);
       } catch (error) {
         discardBody(res);
         throw error;
       }
-      if (refreshed && refreshed !== parsed.href) {
+      if (refreshed && refreshed !== source.href) {
         let next: URL;
         try {
           next = new URL(refreshed);
