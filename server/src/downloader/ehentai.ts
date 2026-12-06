@@ -20,6 +20,7 @@ import {
   type EhentaiTextResponse,
   type ImageFormat,
 } from "./ehentaiClient.js";
+import { getEhentaiGate } from "./ehentaiGate.js";
 import { parseEhentaiGdata, gdataNumber } from "./ehentaiGdata.js";
 import {
   ehentaiHost,
@@ -1402,7 +1403,7 @@ export const ehentaiProvider: DoujinProvider = {
   ...descriptorIdentity(ehentaiDescriptor),
   meta: { paging: "cursor" },
 
-  async suggest(query, limit = 10, _context, signal) {
+  async suggest(query, limit = 10, _context, signal, options) {
     const raw = query.trim().replace(/^[-~]/, "");
     const field = /^([a-z]+):(.*)$/is.exec(raw);
     const namespace = field ? ehentaiNamespace(field[1]) : null;
@@ -1411,8 +1412,17 @@ export const ehentaiProvider: DoujinProvider = {
     if (!namespace && prefix.length < 2) return [];
     const { site, revision, session } = currentSession();
     const text = namespace ? `${namespace}:${prefix}` : prefix;
+    const key = `${site}:${revision}:${text}`;
+    // A caller with a deadline skips a lookup it could not start in time,
+    // without queueing for (and so delaying the next) API turn.
+    if (
+      options?.waitBudgetMs !== undefined &&
+      !tagSuggestionCache.has(key) &&
+      getEhentaiGate().api.estimatedWaitMs() > options.waitBudgetMs
+    )
+      return [];
     const suggestions = await tagSuggestionCache.getOrLoad(
-      `${site}:${revision}:${text}`,
+      key,
       (shared) => readTagSuggestions(text, namespace, site, session, shared),
       { signal }
     );

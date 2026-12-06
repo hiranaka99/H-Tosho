@@ -147,6 +147,16 @@ export class ProviderLookupCache<V> {
     }
   }
 
+  /** Whether `getOrLoad(key)` would answer without starting a new load:
+   * a fresh entry or a read already in flight. */
+  has(key: string): boolean {
+    const hit = this.entries.get(key);
+    return (
+      (hit !== undefined && Date.now() - hit.at < this.options.ttlMs) ||
+      this.inflight.has(key)
+    );
+  }
+
   set(key: string, value: V): void {
     this.write(key, value);
   }
