@@ -544,6 +544,11 @@ const gdataCache = new BoundedTtlCache<EhentaiGdataEntry>({
 const gdataKey = (gid: string, token: string): string =>
   `${gid}:${token.toLowerCase()}`;
 
+/** Forget every cached gdata answer, so the next lookup asks the API again. */
+export function clearEhentaiGdataCache(): void {
+  gdataCache.clear();
+}
+
 /**
  * One gdata request's outcome for one gallery: the entries the host answered
  * for it (possibly its own error entry), or the error an unreadable response

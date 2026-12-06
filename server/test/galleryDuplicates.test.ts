@@ -31,6 +31,7 @@ const {
 const { getAccountRevision, saveEhentaiAccount } =
   await import("../src/services/ehentaiAccount.js");
 const { resetEhentaiGate } = await import("../src/downloader/ehentaiGate.js");
+const { clearEhentaiGdataCache } = await import("../src/downloader/ehentai.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { DownloadQueue, downloadQueue } =
   await import("../src/downloader/engine.js");
@@ -901,6 +902,7 @@ function ehentaiGalleryReply(request: { host: string; path: string }) {
 
 test("ExHentai enqueue returns the same duplicate report as full gallery resolution", async (t) => {
   saveEhentaiSession("exhentai");
+  clearEhentaiGdataCache();
   resetEhentaiGate({ html: fastEhentaiLane, api: fastEhentaiLane });
   t.after(() => resetEhentaiGate());
   owned("hitomi", "1", {
@@ -938,6 +940,7 @@ test("ExHentai enqueue returns the same duplicate report as full gallery resolut
 
 test("an ExHentai worker and preview resolve every page after a metadata-only preflight", async (t) => {
   saveEhentaiSession("exhentai");
+  clearEhentaiGdataCache();
   resetEhentaiGate({
     html: fastEhentaiLane,
     api: fastEhentaiLane,
@@ -1032,6 +1035,7 @@ test("an ExHentai worker and preview resolve every page after a metadata-only pr
 
 test("E-Hentai preflight metadata expires after 20 minutes and on account or site changes", async (t) => {
   saveEhentaiSession("exhentai");
+  clearEhentaiGdataCache();
   resetEhentaiGate({ api: { minGapMs: 0, maxConcurrent: 1 } });
   t.after(() => resetEhentaiGate());
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
@@ -1046,9 +1050,12 @@ test("E-Hentai preflight metadata expires after 20 minutes and on account or sit
   assert.equal((await check()).status, 200);
   assert.equal(requests.length, 2);
 
+  // Outlast the provider's 5-minute gdata cache, not the 20-minute preflight.
+  t.mock.timers.tick(6 * 60_000);
   saveEhentaiSession("exhentai", "newhash");
   assert.equal((await check()).status, 200);
   assert.equal(requests.length, 3);
+  t.mock.timers.tick(6 * 60_000);
   saveEhentaiAccount({
     site: "e-hentai",
     expectedRevision: getAccountRevision(),
