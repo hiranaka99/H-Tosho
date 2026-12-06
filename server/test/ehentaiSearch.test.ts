@@ -1219,27 +1219,30 @@ test("searching an E-Hentai gallery URL returns exactly that gallery without a l
 
 test("an ExHentai gallery URL or a bare gallery ID also returns that one gallery", async () => {
   setDownloaderSettings({ ...getDownloaderSettings(), ehentaiBannedTags: [] });
-  routeDirectLookup("4335420", "0c4a972ea6", ["language:english"]);
-
-  for (const [query, url] of [
-    [
-      "https://exhentai.org/g/4335420/0C4A972EA6",
-      "https://exhentai.org/g/4335420/0c4a972ea6/",
-    ],
+  // A gallery each: a gallery looked up before is answered from the cache.
+  for (const [query, gid, token] of [
+    ["https://exhentai.org/g/4335421/1D5B083FB7", "4335421", "1d5b083fb7"],
     // The account's site (ExHentai) hosts a bare ID.
-    ["  4335420-0c4a972ea6 ", "https://exhentai.org/g/4335420/0c4a972ea6/"],
+    ["  4335422-2e6c194ac8 ", "4335422", "2e6c194ac8"],
   ]) {
     resetRequests();
+    routeDirectLookup(gid, token, ["language:english"]);
     const results = await ehentaiProvider.search(query, 25);
     assert.deepEqual(searchListRequests(), [], query);
     assert.deepEqual(
       results.map((r) => [r.galleryId, r.site, r.url]),
-      [["4335420-0c4a972ea6", "exhentai", url]],
+      [
+        [
+          `${gid}-${token}`,
+          "exhentai",
+          `https://exhentai.org/g/${gid}/${token}/`,
+        ],
+      ],
       query
     );
     assert.deepEqual(JSON.parse(gdataRequests()[0].body!), {
       method: "gdata",
-      gidlist: [[4335420, "0c4a972ea6"]],
+      gidlist: [[Number(gid), token]],
       namespace: 1,
     });
   }
@@ -1251,18 +1254,19 @@ test("a direct gallery lookup returns a gallery that carries a banned tag", asyn
     ...getDownloaderSettings(),
     ehentaiBannedTags: ["artist:konboi", "big breasts"],
   });
-  routeDirectLookup("4335420", "0c4a972ea6", [
+  routeDirectLookup("4335423", "3f7d2a5bd9", [
     "artist:konboi",
     "female:big breasts",
     "language:english",
   ]);
 
-  const results = await ehentaiProvider.search("4335420-0c4a972ea6", 25);
+  const results = await ehentaiProvider.search("4335423-3f7d2a5bd9", 25);
 
   assert.deepEqual(
     results.map((r) => r.galleryId),
-    ["4335420-0c4a972ea6"]
+    ["4335423-3f7d2a5bd9"]
   );
+  assert.deepEqual(results[0].artists, ["konboi"]);
   setDownloaderSettings({ ...getDownloaderSettings(), ehentaiBannedTags: [] });
 });
 
@@ -1300,22 +1304,22 @@ test("the chunked search returns a pasted gallery as one exhausted chunk", async
     ...getDownloaderSettings(),
     ehentaiBannedTags: ["artist:konboi"],
   });
-  routeDirectLookup("4335420", "0c4a972ea6", [
+  routeDirectLookup("4335424", "4a8e3b6ce0", [
     "artist:konboi",
     "language:english",
   ]);
 
   for (const query of [
-    "https://e-hentai.org/g/4335420/0c4a972ea6/",
-    "https://exhentai.org/g/4335420/0c4a972ea6/",
-    "4335420-0c4a972ea6",
+    "https://e-hentai.org/g/4335424/4a8e3b6ce0/",
+    "https://exhentai.org/g/4335424/4a8e3b6ce0/",
+    "4335424-4a8e3b6ce0",
   ]) {
     resetRequests();
     const chunk = await searchChunk(query, null, 25);
     assert.deepEqual(searchListRequests(), [], query);
     assert.deepEqual(
       chunk.items.map((r) => r.galleryId),
-      ["4335420-0c4a972ea6"],
+      ["4335424-4a8e3b6ce0"],
       query
     );
     assert.equal(chunk.exhausted, true);
@@ -1333,8 +1337,8 @@ test("a pasted gallery that is unavailable is reported, not searched as text", a
           contentType: "application/json",
           body: gdataJson([
             {
-              gid: "4335420",
-              token: "0c4a972ea6",
+              gid: "4335425",
+              token: "5b9f4c7df1",
               language: "",
               pages: 0,
               uploadedTs: "0",
@@ -1345,7 +1349,7 @@ test("a pasted gallery that is unavailable is reported, not searched as text", a
       : { status: 404, body: "no route" };
 
   await assert.rejects(
-    ehentaiProvider.search("https://e-hentai.org/g/4335420/0c4a972ea6/", 25),
+    ehentaiProvider.search("https://e-hentai.org/g/4335425/5b9f4c7df1/", 25),
     (error: unknown) =>
       error instanceof Error && /unavailable or was removed/.test(error.message)
   );
