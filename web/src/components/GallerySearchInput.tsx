@@ -145,6 +145,16 @@ export function GallerySearchInput({
   const [closed, setClosed] = React.useState(false);
   const [caret, setCaret] = React.useState(value.length);
   const [highlight, setHighlight] = React.useState(-1);
+  // React's onSelect misses programmatic caret moves (setSelectionRange), which
+  // fire only the native select event; the active term follows the caret.
+  React.useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return undefined;
+    const updateCaret = () =>
+      setCaret(input.selectionStart ?? input.value.length);
+    input.addEventListener("select", updateCaret);
+    return () => input.removeEventListener("select", updateCaret);
+  }, []);
   const position = Math.min(caret, value.length);
   const bounds = activeTermBounds(value, position);
   let seed = value.slice(bounds.start, position);
