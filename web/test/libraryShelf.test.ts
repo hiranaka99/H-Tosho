@@ -9,7 +9,6 @@ import {
   sortLibraryRows,
   needsReview,
   normalizeStatusFilter,
-  prepareLibraryRows,
 } from "../src/lib/libraryShelf.js";
 
 const rows: SeriesRow[] = [
@@ -38,7 +37,14 @@ const rows: SeriesRow[] = [
   },
   { id: 4, name: "Legacy entry", status: "unmatched" },
 ];
-const shelf = prepareLibraryRows(rows, "date-added");
+/** Index a shelf, then sort it, as the Libraries page does. */
+const prepare = (
+  shelfRows: readonly SeriesRow[],
+  sortBy: LibrarySort,
+  threshold?: number
+) => sortLibraryRows(indexLibraryRows(shelfRows, threshold), sortBy);
+
+const shelf = prepare(rows, "date-added");
 const ids = (query: string, status = "all") =>
   filterLibraryRows(shelf, query, status, false).map(({ row }) => row.id);
 
@@ -83,7 +89,7 @@ test("empty input and legacy rows without tags remain usable", () => {
 });
 
 test("tag filtering includes results beyond the first displayed page", () => {
-  const full = prepareLibraryRows(
+  const full = prepare(
     Array.from({ length: 85 }, (_, index) => ({
       id: index,
       name: `Series ${index}`,
@@ -114,7 +120,7 @@ const triage: SeriesRow[] = [
 ];
 
 test("statuses are mutually exclusive: shaky matches count as needs review, not matched", () => {
-  const index = prepareLibraryRows(triage, "name");
+  const index = prepare(triage, "name");
   assert.deepEqual(index.counts, {
     matched: 3,
     review: 1,
@@ -137,7 +143,7 @@ test("the review threshold comes from the caller and the legacy filter id still 
   assert.equal(needsReview(triage[2]!), false);
   assert.equal(normalizeStatusFilter("low-score"), "review");
   assert.equal(normalizeStatusFilter("nonsense"), "all");
-  const index = prepareLibraryRows(triage, "name", 0.9);
+  const index = prepare(triage, "name", 0.9);
   assert.deepEqual(
     filterLibraryRows(index, "", "low-score", false)
       .map(({ row }) => row.id)
@@ -148,7 +154,7 @@ test("the review threshold comes from the caller and the legacy filter id still 
 
 test("confidence sort lists failures, unmatched, then matches from least to most certain", () => {
   const order = filterLibraryRows(
-    prepareLibraryRows(triage, "confidence"),
+    prepare(triage, "confidence"),
     "",
     "all",
     false
@@ -190,7 +196,7 @@ test("the index looks series up by id", () => {
 });
 
 test("filtered rows carry their status bucket", () => {
-  const index = prepareLibraryRows(triage, "name");
+  const index = prepare(triage, "name");
   assert.deepEqual(
     filterLibraryRows(index, "", "all", false).map(({ row, bucket }) => [
       row.id,

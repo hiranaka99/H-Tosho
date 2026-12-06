@@ -79,12 +79,11 @@ export function nextPageCovers<T>(
   items: readonly T[],
   page: number,
   pageSize: number,
-  coverOf: (item: T) => string | null | undefined,
-  count = NEXT_PAGE_WARM_COVERS
+  coverOf: (item: T) => string | null | undefined
 ): string[] {
   const start = page * pageSize;
   return items
-    .slice(start, start + count)
+    .slice(start, start + NEXT_PAGE_WARM_COVERS)
     .map(coverOf)
     .filter(isLoadableCover);
 }

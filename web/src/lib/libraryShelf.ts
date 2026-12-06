@@ -125,14 +125,6 @@ export function sortLibraryRows(
   return { ...index, entries: index.entries.toSorted(COMPARATORS[sortBy]) };
 }
 
-export function prepareLibraryRows(
-  rows: readonly SeriesRow[],
-  sortBy: LibrarySort,
-  threshold = DEFAULT_REVIEW_THRESHOLD
-): LibraryIndex {
-  return sortLibraryRows(indexLibraryRows(rows, threshold), sortBy);
-}
-
 export function librarySearchTerm(query: string) {
   const input = query.trim().toLowerCase();
   const tagQuery = /^tags?:\s*(.*)$/s.exec(input);
