@@ -105,6 +105,7 @@ export function invalidateSeriesArtists(seriesId: number): void {
   inflight.delete(seriesId);
   generations.set(seriesId, (generations.get(seriesId) ?? 0) + 1);
   invalidateRecommendationSeries(seriesId);
+  // Also drops the cached library listings that show the series.
   invalidateSeriesCoverCache(seriesId);
 }
 

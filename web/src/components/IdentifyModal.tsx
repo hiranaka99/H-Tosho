@@ -55,6 +55,13 @@ import { createFieldPolicyQueue } from "../lib/fieldPolicyQueue";
 import { VolumeCoverChanges } from "./VolumeCoverChanges";
 import type { CurrentKavita } from "../lib/identifyCurrent";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
+import {
+  patchShelfSeries,
+  refreshSeriesShelves,
+  syncingRow,
+  unmatchedRow,
+  withCover,
+} from "../lib/shelfCache";
 
 const loadArtistWorksBrowser = () => import("./ArtistWorksBrowser");
 const ArtistWorksBrowser = React.lazy(() =>
@@ -959,7 +966,9 @@ export function IdentifyModal({
     },
     onSuccess: () => {
       // A queued Task has not changed Kavita yet. Keep showing Kavita's cover;
-      // the Settle tracker refreshes the series once the Task settles.
+      // the Settle tracker refreshes the series once the Task settles. Until
+      // then its card says it is syncing.
+      patchShelfSeries(qc, [seriesId], syncingRow);
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       toast({
         tone: "info",
@@ -1011,18 +1020,20 @@ export function IdentifyModal({
 
   const [repairedCover, setRepairedCover] = React.useState<string | null>(null);
   // A cover URL Kavita has not served before, so the repaired cover is fetched afresh.
-  const showRepairedCover = () =>
-    setRepairedCover(
-      `/api/kavita/series/${seriesId}/cover?v=repair-${Date.now()}`
-    );
+  const showRepairedCover = () => {
+    const cover = `/api/kavita/series/${seriesId}/cover?v=repair-${Date.now()}`;
+    setRepairedCover(cover);
+    return cover;
+  };
   const repairCover = useMutation({
     mutationFn: () => api.repairSeriesCover(seriesId),
     onSuccess: (res) => {
-      if (res.status === "repaired") showRepairedCover();
+      // Only the cover changed: its cards take the new cover straight away.
+      if (res.status === "repaired")
+        patchShelfSeries(qc, [seriesId], withCover(showRepairedCover()));
       void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
       void qc.invalidateQueries({ queryKey: queryKeys.appliedCover(seriesId) });
       void qc.invalidateQueries({ queryKey: queryKeys.volumeCovers(seriesId) });
-      void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
       void qc.invalidateQueries({
         queryKey: queryKeys.metadataHistory(seriesId),
       });
@@ -1049,16 +1060,20 @@ export function IdentifyModal({
   const unmatch = useMutation({
     mutationFn: () => api.unmatch(seriesId),
     onSuccess: (res) => {
-      if (res.coverRepair?.status === "repaired") showRepairedCover();
+      const cover =
+        res.coverRepair?.status === "repaired" ? showRepairedCover() : null;
+      void refreshSeriesShelves(
+        qc,
+        patchShelfSeries(qc, [seriesId], (row) =>
+          unmatchedRow(cover ? { ...row, cover } : row)
+        )
+      );
       void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
       void qc.invalidateQueries({
         queryKey: queryKeys.metadataHistory(seriesId),
       });
       void qc.invalidateQueries({ queryKey: queryKeys.appliedCover(seriesId) });
       void qc.invalidateQueries({ queryKey: queryKeys.volumeCovers(seriesId) });
-      void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
-      void qc.invalidateQueries({ queryKey: queryKeys.libraries() });
-      void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
       // An unmatched series can be suggested again, and has no provider updates.
       void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
       void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });

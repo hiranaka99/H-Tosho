@@ -102,12 +102,3 @@ export function kavitaCoverUrl(
 ): string {
   return `/api/kavita/series/${seriesId}/cover?v=${encodeURIComponent(lastSyncedAt ?? coverImage)}`;
 }
-
-export function etagMatches(header: string | undefined, tag: string): boolean {
-  if (!header) return false;
-  const bare = tag.replace(/^W\//, "");
-  return header.split(",").some((candidate) => {
-    const value = candidate.trim();
-    return value === "*" || value.replace(/^W\//, "") === bare;
-  });
-}

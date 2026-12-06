@@ -1,5 +1,4 @@
 import path from "node:path";
-import type { KavitaClient } from "../kavita/client.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { listCbzFilesAsync } from "../lib/cbz.js";
 import { isPathUnreachable } from "../lib/paths.js";
@@ -15,33 +14,6 @@ export type SeriesLibraries = readonly Pick<
   KavitaLibrary,
   "id" | "path" | "paths"
 >[];
-
-/**
- * A sync job renames many series with one client; their library roots do not
- * change from series to series. Short-lived and per client, failures uncached.
- */
-const LIBRARY_CACHE_MS = 30_000;
-const libraryCache = new WeakMap<
-  Pick<KavitaClient, "getLibraries">,
-  { at: number; libraries: Promise<KavitaLibrary[]> }
->();
-
-/**
- * The libraries to resolve a series against, for a caller that holds a Kavita
- * client rather than its libraries. This module's one library cache.
- */
-export function cachedKavitaLibraries(
-  client: Pick<KavitaClient, "getLibraries">
-): Promise<KavitaLibrary[]> {
-  const hit = libraryCache.get(client);
-  if (hit && Date.now() - hit.at < LIBRARY_CACHE_MS) return hit.libraries;
-  const entry = { at: Date.now(), libraries: client.getLibraries() };
-  libraryCache.set(client, entry);
-  entry.libraries.catch(() => {
-    if (libraryCache.get(client) === entry) libraryCache.delete(client);
-  });
-  return entry.libraries;
-}
 
 type SeriesFolder = { folderPath?: string | null };
 type UnavailableSeriesDirectory = { dir: null; reason: string };
@@ -90,7 +62,7 @@ type SeriesToLocate = SeriesFolder & { libraryId: number };
  * names. It never guesses a folder under the library root or the shared
  * download directory, so a write cannot land on another series' folder.
  * `libraries` are the Kavita libraries the caller holds; a caller holding only
- * a client gets them from {@link cachedKavitaLibraries}.
+ * a client asks it with `getLibraries()`, which caches them per connection.
  */
 export function resolveSeriesArchives(
   libraries: SeriesLibraries,

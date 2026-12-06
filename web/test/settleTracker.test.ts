@@ -37,6 +37,8 @@ const task = (
 /** Every query a test watches, cached and not yet stale. */
 const WATCHED: QueryKey[] = [
   queryKeys.librarySeries(4),
+  queryKeys.librarySeries(9),
+  queryKeys.librarySeries("review"),
   queryKeys.libraries(),
   queryKeys.lowConfidence(),
   queryKeys.homeMatches(),
@@ -156,6 +158,65 @@ test("a series Task that names no series refreshes every series", async () => {
   assert.ok(stale().includes('["series",7]'));
 });
 
+/** The series-scoped Task types: each touches series in one library. */
+const SERIES_SCOPED = [
+  "apply-series",
+  "sync-series",
+  "match-series",
+  "edit-comicinfo",
+  "restore-metadata",
+  "delete-series",
+];
+
+test("a series Task that knows its library refreshes only that shelf and the Review Queue", async () => {
+  for (const type of SERIES_SCOPED) {
+    const running = task(10, type, "running", { seriesId: 195 });
+    running.context = { series: [{ id: 195, name: "A" }], libraryId: 4 };
+    const { poll, stale } = await harness([running]);
+    await poll([{ ...running, status: "completed" }]);
+    assert.ok(stale().includes('["library-series",4]'), type);
+    assert.ok(stale().includes('["library-series","review"]'), type);
+    assert.ok(stale().includes('["low-confidence"]'), type);
+    assert.ok(!stale().includes('["library-series",9]'), type);
+  }
+});
+
+// Kavita's library list holds names and folders; no series Task changes them.
+test("a series Task does not refresh the Kavita library list", async () => {
+  for (const type of SERIES_SCOPED) {
+    const { poll, stale } = await harness([
+      task(11, type, "running", { seriesId: 195 }),
+    ]);
+    await poll([task(11, type, "completed", { seriesId: 195 })]);
+    assert.ok(stale().includes('["series",195]'), type);
+    assert.ok(!stale().includes('["libraries"]'), type);
+  }
+});
+
+test("a series Task's payload can name its library", async () => {
+  const { poll, stale } = await harness([
+    task(12, "sync-series", "running", { libraryId: 9 }),
+  ]);
+  await poll([task(12, "sync-series", "completed", { libraryId: 9 })]);
+  assert.ok(stale().includes('["library-series",9]'));
+  assert.ok(!stale().includes('["library-series",4]'));
+});
+
+test("a series Task with no known library refreshes every shelf", async () => {
+  for (const type of SERIES_SCOPED) {
+    const { poll, stale } = await harness([
+      task(13, type, "running", { seriesId: 195 }),
+    ]);
+    // Dropping out of the list settles it from what the tracker remembered.
+    await poll([]);
+    for (const shelf of [4, 9, "review"] as const)
+      assert.ok(
+        stale().includes(JSON.stringify(queryKeys.librarySeries(shelf))),
+        `${type} ${shelf}`
+      );
+  }
+});
+
 test("read-only Tasks refresh only what they write", async () => {
   const cases: [string, string[]][] = [
     ["scan-matchable", ['["home-matches"]']],
@@ -199,12 +260,45 @@ test("a Task is fresh once the active queries it made stale have refetched", asy
 
   await poll([task(8, "scan-new", "completed")]);
   assert.equal(tracker.isFresh(8), false);
+  const notifiedWhileSettling = notified;
 
   finishShelf();
   await settled();
   assert.equal(tracker.isFresh(8), true);
-  assert.equal(notified, 1);
+  assert.equal(notified, notifiedWhileSettling + 1);
   assert.equal(qc.getQueryData(queryKeys.librarySeries(4)), "refetched");
+});
+
+test("a settled Task is settling until the queries it made stale have refetched", async () => {
+  const { qc, tracker, poll } = await harness([
+    task(8, "sync-series", "running", { seriesIds: [7], libraryId: 4 }),
+  ]);
+  let finishShelf!: () => void;
+  const shelf = new QueryObserver(qc, {
+    queryKey: queryKeys.librarySeries(4),
+    queryFn: () =>
+      new Promise<string>((resolve) => {
+        finishShelf = () => resolve("refetched");
+      }),
+    staleTime: Infinity,
+  });
+  stops.push(shelf.subscribe(() => {}));
+  let notified = 0;
+  stops.push(tracker.subscribe(() => notified++));
+  assert.deepEqual([...tracker.settling()], []);
+
+  await poll([
+    task(8, "sync-series", "completed", { seriesIds: [7], libraryId: 4 }),
+  ]);
+  assert.deepEqual([...tracker.settling()], [8]);
+  assert.equal(notified, 1);
+  // The same snapshot until it changes, so React can subscribe to it.
+  assert.equal(tracker.settling(), tracker.settling());
+
+  finishShelf();
+  await settled();
+  assert.deepEqual([...tracker.settling()], []);
+  assert.equal(tracker.isFresh(8), true);
 });
 
 type DownloadPhase =

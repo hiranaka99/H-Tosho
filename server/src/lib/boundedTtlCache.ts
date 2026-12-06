@@ -1,8 +1,8 @@
 /**
- * A small in-memory cache for paged searches: entries expire after a fixed
- * time, at most `maxEntries` are kept, and the least recently used entries are
- * dropped once their combined weight passes `maxWeight`. Map order is the
- * recency order (least recently used first).
+ * A small in-memory cache, such as for paged searches: entries expire after a
+ * fixed time, at most `maxEntries` are kept, and, when `trim` is called, the
+ * least recently used entries are dropped once their combined weight passes
+ * `maxWeight`. Map order is the recency order (least recently used first).
  */
 export class BoundedTtlCache<V> {
   private readonly entries = new Map<string, { expiresAt: number; value: V }>();
@@ -11,9 +11,10 @@ export class BoundedTtlCache<V> {
     private readonly options: {
       ttlMs: number;
       maxEntries: number;
-      maxWeight: number;
+      /** Only `trim` reads these two. */
+      maxWeight?: number;
       /** An entry's share of `maxWeight` (e.g. the rows it retains). */
-      weight: (value: V) => number;
+      weight?: (value: V) => number;
     }
   ) {}
 
@@ -47,6 +48,12 @@ export class BoundedTtlCache<V> {
       this.entries.delete(key);
   }
 
+  /** Drop every entry whose value `matches`. */
+  deleteWhere(matches: (value: V) => boolean): void {
+    for (const [key, { value }] of this.entries)
+      if (matches(value)) this.entries.delete(key);
+  }
+
   clear(): void {
     this.entries.clear();
   }
@@ -55,6 +62,7 @@ export class BoundedTtlCache<V> {
    *  than `keep` while the combined weight passes `maxWeight`. */
   trim(keep: V): void {
     const { weight, maxWeight } = this.options;
+    if (!weight || maxWeight === undefined) return;
     let total = 0;
     for (const { value } of this.entries.values()) total += weight(value);
     for (const [key, { value }] of this.entries) {
