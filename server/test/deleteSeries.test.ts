@@ -12,6 +12,7 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 const { initDb } = await import("../src/db/index.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { runJob } = await import("../src/jobs/executor.js");
+const { KavitaClient } = await import("../src/kavita/client.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings, setKavitaConnection } =
   await import("../src/services/settings.js");
 
@@ -265,3 +266,18 @@ test(
     );
   }
 );
+
+test("delete-series trusts the library folders Kavita reports at delete time, not a list cached moments earlier", async () => {
+  const dir = makeSeriesFolder("Moved out", 2, SECONDARY_ROOT);
+  const series = { id: 12, libraryId: 7, name: "Moved out", folderPath: dir };
+  globalThis.fetch = fakeKavita(series, [
+    LIBRARY_ROOT,
+    SECONDARY_ROOT,
+  ]).fetchMock;
+  await new KavitaClient("https://kavita.example", "secret").getLibraries();
+  // The secondary folder is then removed from the library in Kavita.
+  globalThis.fetch = fakeKavita(series, [LIBRARY_ROOT]).fetchMock;
+
+  await assert.rejects(runJob(makeJob(12), () => {}));
+  assert.ok(fs.existsSync(path.join(dir, "Chapter 1.cbz")));
+});

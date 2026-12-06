@@ -63,14 +63,14 @@ import { useStableCallback } from "../lib/useStableCallback";
 import {
   DEFAULT_REVIEW_THRESHOLD,
   filterLibraryRows,
+  indexLibraryRows,
   LIBRARY_SORTS,
   type LibraryBucket,
-  librarySearchTerm,
   type LibrarySort,
   type LibraryStatusFilter,
   normalizeSort,
   normalizeStatusFilter,
-  prepareLibraryRows,
+  sortLibraryRows,
 } from "../lib/libraryShelf";
 import { DOUJIN_SOURCES } from "../../../server/src/contracts/doujin";
 import {
@@ -198,11 +198,7 @@ function writeLibraryState(update: Partial<LibraryStateCache>) {
 if (typeof window !== "undefined")
   window.addEventListener("pagehide", flushLibraryState);
 
-function MatchingTags({ tags, query }: { tags?: string[]; query: string }) {
-  const { q } = librarySearchTerm(query);
-  const matches = q
-    ? (tags?.filter((tag) => tag.toLowerCase().includes(q)) ?? [])
-    : [];
+function MatchingTags({ matches }: { matches: readonly string[] }) {
   if (!matches.length) return null;
   return (
     <p
@@ -277,6 +273,7 @@ function CardActionMenu({
   onUnmatch,
   onDelete,
   onFindBetterEditions,
+  onSearchArtist,
 }: {
   row: SeriesRow;
   onPreview: () => void;
@@ -284,8 +281,8 @@ function CardActionMenu({
   onUnmatch: () => void;
   onDelete: () => void;
   onFindBetterEditions: () => void;
+  onSearchArtist: (row: SeriesRow, source: DoujinSource) => void;
 }) {
-  const navigate = useNavigate();
   const [open, setOpen] = React.useState(false);
   const root = React.useRef<HTMLDivElement>(null);
   const trigger = React.useRef<HTMLButtonElement>(null);
@@ -321,15 +318,8 @@ function CardActionMenu({
   }, [open]);
 
   const searchArtist = (source: DoujinSource) => {
-    const artist = row.artists?.[0];
-    const fragment = artist
-      ? buildTagSearchFragment(artist, "artist", source)
-      : null;
     setOpen(false);
-    if (fragment)
-      void navigate(
-        `/downloader?source=${source}&q=${encodeURIComponent(fragment)}`
-      );
+    onSearchArtist(row, source);
   };
 
   const menuKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -619,7 +609,7 @@ interface SeriesCardProps {
   selectMode: boolean;
   checked: boolean;
   flashed: boolean;
-  query: string;
+  matchingTags: readonly string[];
   priority?: boolean;
   onOpen: (row: SeriesRow) => void;
   onToggle: (id: number) => void;
@@ -628,6 +618,21 @@ interface SeriesCardProps {
   onUnmatch: (row: SeriesRow) => void;
   onDelete: (row: SeriesRow) => void;
   onFindBetterEditions: (row: SeriesRow) => void;
+  onSearchArtist: (row: SeriesRow, source: DoujinSource) => void;
+}
+
+/** Tag lists are rebuilt on every search keystroke; an equal list keeps the card memoized. */
+function sameSeriesCardProps(a: SeriesCardProps, b: SeriesCardProps) {
+  const entries = Object.entries(a);
+  return (
+    entries.length === Object.keys(b).length &&
+    entries.every(
+      ([key, value]) =>
+        key === "matchingTags" || Object.is(value, Reflect.get(b, key))
+    ) &&
+    a.matchingTags.length === b.matchingTags.length &&
+    a.matchingTags.every((tag, i) => tag === b.matchingTags[i])
+  );
 }
 
 /** Memoized: polls keep unchanged rows referentially equal, and checking one card re-renders only that card. */
@@ -638,7 +643,7 @@ const SeriesCard = React.memo(function SeriesCard({
   selectMode,
   checked,
   flashed,
-  query,
+  matchingTags,
   priority = false,
   onOpen,
   onToggle,
@@ -647,6 +652,7 @@ const SeriesCard = React.memo(function SeriesCard({
   onUnmatch,
   onDelete,
   onFindBetterEditions,
+  onSearchArtist,
 }: SeriesCardProps) {
   const action = cardAction(r, bucket);
   return (
@@ -753,7 +759,7 @@ const SeriesCard = React.memo(function SeriesCard({
             {r.artists.join(", ")}
           </p>
         )}
-        <MatchingTags tags={r.tags} query={query} />
+        <MatchingTags matches={matchingTags} />
         {review && <p className="text-xs text-muted">{r.libraryName}</p>}
         {!selectMode && (
           <Button
@@ -792,11 +798,12 @@ const SeriesCard = React.memo(function SeriesCard({
           onUnmatch={() => onUnmatch(r)}
           onDelete={() => onDelete(r)}
           onFindBetterEditions={() => onFindBetterEditions(r)}
+          onSearchArtist={onSearchArtist}
         />
       )}
     </Card>
   );
-});
+}, sameSeriesCardProps);
 
 const STATUS_CHIPS: readonly { id: LibraryStatusFilter; label: string }[] = [
   { id: "all", label: "All" },
@@ -1216,13 +1223,13 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const rows = series.data ?? EMPTY_SERIES;
   const threshold = reviewCount.data?.threshold ?? DEFAULT_REVIEW_THRESHOLD;
   const thresholdPercent = Math.round(threshold * 100);
-  const shelf = React.useMemo(
-    () => prepareLibraryRows(rows, sortBy, threshold),
-    [rows, sortBy, threshold]
+  const shelfIndex = React.useMemo(
+    () => indexLibraryRows(rows, threshold),
+    [rows, threshold]
   );
-  const bucketById = React.useMemo(
-    () => new Map(shelf.entries.map((entry) => [entry.row.id, entry.bucket])),
-    [shelf]
+  const shelf = React.useMemo(
+    () => sortLibraryRows(shelfIndex, sortBy),
+    [shelfIndex, sortBy]
   );
   const deferredQuery = React.useDeferredValue(query);
   const filtered = React.useMemo(
@@ -1233,7 +1240,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const openIdentify = (row: SeriesRow, queue?: readonly SeriesRow[]) => {
     browseScroll.current = document.querySelector("main")?.scrollTop ?? 0;
     setReviewQueue(
-      queue ? [...queue] : review || statusFilter !== "all" ? [...filtered] : []
+      queue
+        ? [...queue]
+        : review || statusFilter !== "all"
+          ? filtered.map((entry) => entry.row)
+          : []
     );
     setIdentify({
       id: row.id,
@@ -1291,7 +1302,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     currentPage * SERIES_PAGE_SIZE
   );
   const motionRef = useLibraryMotion(
-    `${review}:${selected}:${currentPage}:${visibleRows.map((row) => row.id).join(",")}:${selectMode}`,
+    `${review}:${selected}:${currentPage}:${visibleRows.map(({ row }) => row.id).join(",")}:${selectMode}`,
     deferredQuery
   );
   React.useEffect(() => {
@@ -1545,6 +1556,18 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const findBetterEditionsCard = useStableCallback((row: SeriesRow) =>
     findBetterEditions.mutate({ seriesId: row.id })
   );
+  const searchArtistCard = useStableCallback(
+    (row: SeriesRow, source: DoujinSource) => {
+      const artist = row.artists?.[0];
+      const fragment = artist
+        ? buildTagSearchFragment(artist, "artist", source)
+        : null;
+      if (fragment)
+        void navigate(
+          `/downloader?source=${source}&q=${encodeURIComponent(fragment)}`
+        );
+    }
+  );
 
   const hasSeries = series.data !== undefined;
   React.useEffect(() => {
@@ -1762,7 +1785,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
         {!review && (
           <LibraryActivity
             libraryId={selected}
-            shelfIds={shelf.ids}
+            shelfIds={shelfIndex.byId}
             rows={rows}
             threshold={threshold}
             lastQueuedJob={lastQueuedJob}
@@ -1917,14 +1940,17 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   <Button
                     size="sm"
                     className="max-lg:min-h-11 pointer-coarse:min-h-11"
-                    onClick={() => openIdentify(filtered[0])}
+                    onClick={() => openIdentify(filtered[0].row)}
                   >
                     <ListChecks className="h-3.5 w-3.5" /> Review these{" "}
                     {filtered.length}
                   </Button>
                 )}
                 {review && filtered.length > 0 && (
-                  <Button size="sm" onClick={() => openIdentify(filtered[0])}>
+                  <Button
+                    size="sm"
+                    onClick={() => openIdentify(filtered[0].row)}
+                  >
                     Start review
                   </Button>
                 )}
@@ -2137,16 +2163,16 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 onKeyDown={gridKeys}
                 className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
               >
-                {visibleRows.map((r, index) => (
+                {visibleRows.map(({ row: r, bucket, matchingTags }, index) => (
                   <SeriesCard
                     key={r.id}
                     row={r}
-                    bucket={bucketById.get(r.id) ?? "other"}
+                    bucket={bucket}
                     review={review}
                     selectMode={selectMode}
                     checked={checked.has(r.id)}
                     flashed={flashIds.has(r.id)}
-                    query={deferredQuery}
+                    matchingTags={matchingTags}
                     priority={index < 6}
                     onOpen={openCard}
                     onToggle={toggleCheck}
@@ -2155,6 +2181,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     onUnmatch={setUnmatchTarget}
                     onDelete={deleteCard}
                     onFindBetterEditions={findBetterEditionsCard}
+                    onSearchArtist={searchArtistCard}
                   />
                 ))}
               </div>

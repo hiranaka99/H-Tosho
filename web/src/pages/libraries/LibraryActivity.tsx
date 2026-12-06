@@ -26,7 +26,7 @@ export interface LibraryActivityProps {
   /** The library whose shelf is open. */
   libraryId: number | null;
   /** The series on that shelf: Tasks naming one of them belong to it. */
-  shelfIds: ReadonlySet<number>;
+  shelfIds: ShelfIds;
   rows: readonly SeriesRow[];
   threshold: number;
   lastQueuedJob: QueuedLibraryJob | null;
@@ -35,6 +35,9 @@ export interface LibraryActivityProps {
   /** The books a finished match run changed, while they flash; empty after. */
   onFlash: (ids: ReadonlySet<number>) => void;
 }
+
+/** Which series are on the shelf: a set of ids, or the shelf index keyed by id. */
+type ShelfIds = Pick<ReadonlySet<number>, "has">;
 
 type Activity = Pick<
   Job,
@@ -108,7 +111,7 @@ const statusLabel = (status: string) =>
  */
 function useShelfTasks(
   libraryId: number | null,
-  shelfIds: ReadonlySet<number>,
+  shelfIds: ShelfIds,
   lastQueuedJob: QueuedLibraryJob | null
 ) {
   const lastQueuedJobId =

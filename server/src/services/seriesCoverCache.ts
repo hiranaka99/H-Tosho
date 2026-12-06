@@ -1,3 +1,5 @@
+import { invalidateLibrarySeriesListings } from "./librarySeriesListings.js";
+
 const COVER_CACHE_MAX_ENTRIES = 200;
 const COVER_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 
@@ -51,7 +53,12 @@ export function setSeriesCoverEntry(
   seriesCoverCacheBytes += entry.data.length;
 }
 
+/** Forget a series' cover (every cover when no id is given), along with the
+ *  cached library listings whose cover links point at it. */
 export function invalidateSeriesCoverCache(seriesId?: number): void {
+  invalidateLibrarySeriesListings(
+    seriesId === undefined ? undefined : [seriesId]
+  );
   if (seriesId === undefined) {
     seriesCoverCache.clear();
     seriesCoverCacheBytes = 0;
