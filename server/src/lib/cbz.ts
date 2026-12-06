@@ -1522,8 +1522,10 @@ async function rewriteSeriesTitles(
   files: string[],
   seriesTitle: string
 ): Promise<SeriesTitleRewriteResult> {
-  const originals = new Map<string, string | null>();
-  for (const file of files) originals.set(file, await readComicInfo(file));
+  const scanned = await mapLimit(files, 8, readComicInfo);
+  const originals = new Map<string, string | null>(
+    files.map((file, index) => [file, scanned[index]])
+  );
 
   const changed: string[] = [];
   try {
