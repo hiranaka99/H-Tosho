@@ -8,7 +8,7 @@ import {
   parseHitomiSearch,
 } from "./hitomiSearch.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
-import { fetchBuffer, mapLimit } from "../lib/http.js";
+import { fetchBuffer } from "../lib/http.js";
 import { getDownloaderSettings } from "../services/settings.js";
 import { stripTags, toIsoDate } from "./util.js";
 import { hitomiDescriptor } from "../contracts/doujinProviders/hitomi.js";
@@ -1672,28 +1672,53 @@ async function hydrateSearchIds(
   for (const type of opts?.excludeTypes ?? [])
     excludedTypes.add(normalizeGalleryType(type));
   const out: DoujinSearchResult[] = [];
-  let ggPromise: ReturnType<typeof loadGG> | null = null;
-  const getGG = () => (ggPromise ??= loadGG());
-  for (let index = 0; index < scanLimit && out.length < target;) {
-    signal?.throwIfAborted();
-    const waveSize = Math.min(
-      scanLimit - index,
-      Math.min(25, Math.max(4, Math.ceil((target - out.length) * 1.25)))
-    );
-    const batch = ids.slice(start + index, start + index + waveSize);
-    index += waveSize;
-    await mapLimit(batch, HITOMI_HYDRATE_CONCURRENCY, async (id) => {
-      if (signal?.aborted) return;
-      try {
-        const detail = await loadSearchDetail(id, signal);
-        if (excludedTypes.has(detail.type)) return;
-        out.push(searchResultFrom(id, detail, await getGG()));
-      } catch (error) {
-        if (signal?.aborted || requireMetadata) throw error;
-        /* Preserve partial results when an individual metadata lookup fails. */
+  if (scanLimit <= 0) return out;
+  // Routing is needed for every cover, so it loads alongside the first lookups.
+  const ggPromise = loadGG();
+  ggPromise.catch(() => {
+    /* Each lookup that needs it reports the failure. */
+  });
+  const failures: unknown[] = [];
+  const hydrate = async (id: number) => {
+    try {
+      const detail = await loadSearchDetail(id, signal);
+      if (excludedTypes.has(detail.type)) return;
+      out.push(searchResultFrom(id, detail, await ggPromise));
+    } catch (error) {
+      if (signal?.aborted || requireMetadata) failures.push(error);
+      /* Otherwise keep partial results when an individual lookup fails. */
+    }
+  };
+  // A continuous pool: a new lookup starts as each one settles, so one slow
+  // gallery holds back only itself. It narrows as results near the target so
+  // a small search does not look up far more galleries than it keeps.
+  await new Promise<void>((done) => {
+    let next = 0;
+    let inFlight = 0;
+    const canStart = () =>
+      !failures.length &&
+      !signal?.aborted &&
+      out.length < target &&
+      next < scanLimit &&
+      inFlight <
+        Math.min(
+          HITOMI_HYDRATE_CONCURRENCY,
+          Math.max(4, Math.ceil((target - out.length) * 1.25))
+        );
+    const pump = () => {
+      while (canStart()) {
+        inFlight++;
+        void hydrate(ids[start + next++]).finally(() => {
+          inFlight--;
+          pump();
+        });
       }
-    });
-  }
+      if (inFlight === 0) done();
+    };
+    pump();
+  });
+  signal?.throwIfAborted();
+  if (failures.length) throw failures[0];
   const byId = new Map(out.map((result) => [result.galleryId, result]));
   return ids
     .slice(start, start + scanLimit)

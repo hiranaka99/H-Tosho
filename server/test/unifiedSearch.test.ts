@@ -55,6 +55,8 @@ function item(
 let hitomiItems: DoujinSearchResult[] = [];
 /** Every query the Hitomi lane was asked to search, in order. */
 const hitomiQueries: string[] = [];
+/** How many items each Hitomi lane request asked for, in order. */
+const hitomiLimits: number[] = [];
 let nhentaiItems: DoujinSearchResult[] = [];
 /** Every query the nHentai lane sent, in order. */
 const nhentaiQueries: string[] = [];
@@ -64,6 +66,7 @@ let nhentaiGate: Promise<void> | null = null;
 
 hitomi.searchPage = async (query: string, offset: number, limit: number) => {
   hitomiQueries.push(query);
+  hitomiLimits.push(limit);
   return {
     items: hitomiItems.slice(offset, offset + limit),
     total: hitomiItems.length,
@@ -868,8 +871,8 @@ test("a streamed search reports each provider as it answers, without waiting for
   assert.equal(status(hitomiEvent, "nhentai"), "searching");
   assert.equal(
     hitomiEvent.items.length,
-    13,
-    "an even share of the page per running lane"
+    12,
+    "Hitomi's share of the page, capped at one 12-item wave"
   );
   assert.ok(hitomiEvent.items.every((e) => e.primary.source === "hitomi"));
 
@@ -908,6 +911,93 @@ test("a streamed search reports each provider as it answers, without waiting for
   assert.ok(
     next.items.every((e) => !page.items.some((p) => p.entryId === e.entryId))
   );
+});
+
+test("a streamed first page asks Hitomi for one 12-item wave; later pages ask for a full page", async () => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  hitomiItems = Array.from({ length: 80 }, (_, i) =>
+    item("hitomi", String(5000 + i))
+  );
+  nhentaiItems = Array.from({ length: 80 }, (_, i) =>
+    item("nhentai", String(5500 + i), { title: `Only nh ${i}` })
+  );
+  hitomiLimits.length = 0;
+  const page = await runUnifiedSearch(
+    { query: "capped wave", principal: PRINCIPAL },
+    new AbortController().signal,
+    () => {}
+  );
+  assert.ok(hitomiLimits.length > 0, "the Hitomi lane ran");
+  assert.ok(
+    hitomiLimits.every((limit) => limit <= 12),
+    `streamed page 1 asked Hitomi for ${hitomiLimits.join(", ")} items`
+  );
+  assert.equal(page.items.length, 25, "the first page still fills");
+
+  hitomiLimits.length = 0;
+  let next = page;
+  for (let i = 0; i < 4 && next.nextCursor; i += 1) {
+    next = await runUnifiedSearch(
+      { cursor: next.nextCursor, principal: PRINCIPAL },
+      new AbortController().signal
+    );
+  }
+  assert.ok(hitomiLimits.length > 0, "later pages reach Hitomi again");
+  assert.ok(
+    hitomiLimits.every((limit) => limit === 25),
+    `later pages asked Hitomi for ${hitomiLimits.join(", ")} items`
+  );
+});
+
+/** Lets pending promise work run; setImmediate is not a mocked timer. */
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test("a lane that misses the ~10–12s deadline is reported retryable, and its retry delivers", async (t) => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  hitomiItems = [item("hitomi", "6000")];
+  nhentaiItems = [item("nhentai", "6500", { title: "late nh" })];
+  const release = slowNhentai();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let page: UnifiedSearchPage | null = null;
+  const work = fresh("deadline lane").then((p) => (page = p));
+  try {
+    await flush();
+    t.mock.timers.tick(9_900);
+    await flush();
+    assert.equal(page, null, "a lane still answering at 9.9s is waited for");
+
+    t.mock.timers.tick(2_100);
+    await flush();
+    assert.ok(page, "the page settles by 12s without the stalled lane");
+    const first: UnifiedSearchPage = await work;
+    const nh = first.providers.find((p) => p.source === "nhentai");
+    assert.equal(nh?.status, "unavailable");
+    assert.equal(nh?.retryable, true);
+    assert.deepEqual(
+      first.items.map((e) => e.primary.galleryId),
+      ["6000"],
+      "the lanes that answered still deliver"
+    );
+
+    release();
+    const retried = await runUnifiedSearch(
+      { cursor: first.nextCursor!, retry: "nhentai", principal: PRINCIPAL },
+      new AbortController().signal
+    );
+    assert.deepEqual(
+      retried.items.map((e) => e.primary.galleryId),
+      ["6500"],
+      "the retry delivers the late lane"
+    );
+    assert.equal(
+      retried.providers.find((p) => p.source === "nhentai")?.status,
+      "exhausted"
+    );
+  } finally {
+    release();
+    t.mock.timers.tick(20_000);
+    await work;
+  }
 });
 
 test("the unified route streams NDJSON events and keeps JSON errors for bad queries", async () => {
