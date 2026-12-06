@@ -699,6 +699,13 @@ export const betterEditionFinds = sqliteTable(
       table.source,
       table.galleryId
     ),
+    // Each view of the finds, filtered and in its listed order, without a sort.
+    index("idx_better_edition_finds_listing").on(
+      table.connectionKey,
+      table.dismissedAt,
+      sql`"found_at" DESC`,
+      sql`"id" DESC`
+    ),
   ]
 );
 
@@ -731,6 +738,13 @@ export const betterEditionSearched = sqliteTable(
       table.archivePath,
       table.artist
     ),
+    // The memory that still counts on one Kavita server.
+    index("idx_better_edition_searched_recent").on(
+      table.connectionKey,
+      table.searchedAt
+    ),
+    // Forgetting the copies that no longer exist, on any Kavita server.
+    index("idx_better_edition_searched_archive").on(table.archivePath),
   ]
 );
 

@@ -161,10 +161,8 @@ const logged = (taskId: number, level: string) =>
 
 const downloadStatus = (id: number) => downloadQueue.get(id)?.status ?? "";
 
-const found = () =>
-  listBetterEditionFinds()
-    .map((find) => find.galleryId)
-    .toSorted();
+const found = async () =>
+  (await listBetterEditionFinds()).map((find) => find.galleryId).toSorted();
 
 beforeEach(() => {
   for (const table of [
@@ -275,12 +273,14 @@ test("with an account saved, E-Hentai is sent one query per artist and language,
   });
   assert.equal(needsAttention(task), false);
   assert.deepEqual(
-    listBetterEditionFinds().map(({ source, galleryId, url, ownedCopies }) => ({
-      source,
-      galleryId,
-      url,
-      improvesOn: ownedCopies.map((copy) => copy.title),
-    })),
+    (await listBetterEditionFinds()).map(
+      ({ source, galleryId, url, ownedCopies }) => ({
+        source,
+        galleryId,
+        url,
+        improvesOn: ownedCopies.map((copy) => copy.title),
+      })
+    ),
     [
       {
         source: "ehentai",
@@ -480,7 +480,7 @@ test("the search after E-Hentai stopped queries the artists it left, and only th
   };
   const first = await run();
   assert.equal(first.providers[2].stopped?.artistsLeft, 2);
-  assert.deepEqual(found(), ["ehentai-A"]);
+  assert.deepEqual(await found(), ["ehentai-A"]);
   received = { hitomi: [], nhentai: [], ehentai: [] };
   answers.ehentai = (query) => [uncensoredEdition("ehentai", query)];
 
@@ -497,7 +497,7 @@ test("the search after E-Hentai stopped queries the artists it left, and only th
     artistsRecentlySearched: 1,
     limitReached: [],
   });
-  assert.deepEqual(found(), ["ehentai-A", "ehentai-B", "ehentai-C"]);
+  assert.deepEqual(await found(), ["ehentai-A", "ehentai-B", "ehentai-C"]);
 });
 
 test("cancelling while an E-Hentai query waits on the request gate stops the Task promptly, after Hitomi and nHentai finished", async () => {
@@ -513,11 +513,11 @@ test("cancelling while an E-Hentai query waits on the request gate stops the Tas
 
   const taskId = await startedTaskId();
   await until(
-    () =>
+    async () =>
       received.ehentai.length === 2 &&
       received.hitomi.length === 2 &&
       received.nhentai.length === 2 &&
-      found().length === 2,
+      (await found()).length === 2,
     "Hitomi and nHentai to finish while E-Hentai waits"
   );
   assert.equal(jobQueue.get(taskId)?.status, "running");
@@ -531,7 +531,7 @@ test("cancelling while an E-Hentai query waits on the request gate stops the Tas
   assert.equal(task.status, "cancelled", task.errorMessage ?? "");
   assert.ok(Date.now() - cancelledAt < 2000, "the Task did not wait its turn");
   assert.deepEqual(logged(taskId, "warn"), []);
-  assert.deepEqual(found(), ["hitomi-A", "hitomi-B"]);
+  assert.deepEqual(await found(), ["hitomi-A", "hitomi-B"]);
 });
 
 test("an ExHentai find is listed with its own link and a cover from the cover proxy, and its download resolves that link after the account switches to E-Hentai", async () => {

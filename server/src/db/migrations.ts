@@ -334,6 +334,10 @@ export function migrateSchema(sqlite: Database.Database): void {
       createSchemaTables(sqlite);
       createIndexes(sqlite, true);
     },
+    () => {
+      // 27: indexes for listing Better Edition finds and reading the search memory.
+      createIndexes(sqlite, true);
+    },
   ];
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1;

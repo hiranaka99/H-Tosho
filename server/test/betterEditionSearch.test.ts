@@ -237,7 +237,7 @@ test("a Better Edition of a copy in the series is stored with that copy", async 
 
   const summary = await run();
 
-  const finds = listBetterEditionFinds();
+  const finds = await listBetterEditionFinds();
   assert.deepEqual(
     finds.map(({ foundAt: _foundAt, ...find }) => find),
     [
@@ -356,7 +356,7 @@ test("a work already owned uncensored produces no find", async () => {
   const summary = await run();
 
   assert.equal(received.nhentai.length, 1);
-  assert.deepEqual(listBetterEditionFinds(), []);
+  assert.deepEqual(await listBetterEditionFinds(), []);
   assert.equal(summary.newFinds, 0);
 });
 
@@ -376,7 +376,7 @@ test("a Better Edition of a copy outside the series is not a find", async () => 
 
   await run();
 
-  assert.deepEqual(listBetterEditionFinds(), []);
+  assert.deepEqual(await listBetterEditionFinds(), []);
 });
 
 test("an artist with more than 100 results is read up to 100 and named in the summary", async () => {
@@ -408,7 +408,7 @@ test("an artist with more than 100 results is read up to 100 and named in the su
   const summary = await run();
 
   assert.deepEqual(
-    listBetterEditionFinds().map((find) => find.galleryId),
+    (await listBetterEditionFinds()).map((find) => find.galleryId),
     ["1099"]
   );
   assert.deepEqual(summary.providers, [
@@ -461,8 +461,8 @@ function failingFor(source: DoujinSource, failing: readonly string[] = []) {
 }
 
 /** The stored finds, as `provider:artist letter`. */
-const found = () =>
-  listBetterEditionFinds()
+const found = async () =>
+  (await listBetterEditionFinds())
     .map((find) => `${find.source}:${find.galleryId}`)
     .toSorted();
 
@@ -477,7 +477,7 @@ test("one failed query is a warning, and that Doujin Provider goes on to its nex
     'artist:"Artist B" uncensored language:"english"',
     'artist:"Artist C" uncensored language:"english"',
   ]);
-  assert.deepEqual(found(), ["nhentai:B", "nhentai:C"]);
+  assert.deepEqual(await found(), ["nhentai:B", "nhentai:C"]);
   assert.deepEqual(warnings, [
     "nHentai: the search for Artist A (english) failed: The search host did not answer",
   ]);
@@ -502,7 +502,7 @@ test("three failed queries in a row stop that Doujin Provider, and the other one
     'artist:"Artist D" uncensored language:"english"',
   ]);
   assert.equal(received.hitomi.length, 6);
-  assert.deepEqual(found(), [
+  assert.deepEqual(await found(), [
     "hitomi:A",
     "hitomi:B",
     "hitomi:C",
@@ -539,7 +539,7 @@ test("a query that succeeds after failures starts the count of failures in a row
   const { summary } = await runKeepingWarnings();
 
   assert.equal(received.nhentai.length, 6, "every artist was searched");
-  assert.deepEqual(found(), ["nhentai:C", "nhentai:F"]);
+  assert.deepEqual(await found(), ["nhentai:C", "nhentai:F"]);
   assert.deepEqual(summary.providers[1], {
     source: "nhentai",
     artistsSearched: 2,
@@ -556,7 +556,7 @@ test("the search after a Doujin Provider stopped searches the artists it left", 
     reason: "3 queries in a row failed",
     artistsLeft: 5,
   });
-  assert.deepEqual(found(), []);
+  assert.deepEqual(await found(), []);
   received.nhentai = [];
   answers.nhentai = failingFor("nhentai");
 
@@ -569,7 +569,7 @@ test("the search after a Doujin Provider stopped searches the artists it left", 
     'artist:"Artist D" uncensored language:"english"',
     'artist:"Artist E" uncensored language:"english"',
   ]);
-  assert.deepEqual(found(), [
+  assert.deepEqual(await found(), [
     "nhentai:A",
     "nhentai:B",
     "nhentai:C",
@@ -618,7 +618,7 @@ test("a Task whose search had a failed query completes with warnings, and one wi
   assert.equal(clean.status, "completed", clean.errorMessage ?? "");
   assert.equal(needsAttention(clean), false);
   assert.deepEqual(warningsOf(cleanId), []);
-  assert.deepEqual(found(), ["nhentai:A", "nhentai:B"]);
+  assert.deepEqual(await found(), ["nhentai:A", "nhentai:B"]);
 });
 
 test("a Task whose search had a Doujin Provider stop completes with warnings and says what was left", async () => {
@@ -672,7 +672,7 @@ test("no outcome of the Task sends a Discord message", async () => {
     ]);
     const withFindsAndWarnings = await settled(await startedTaskId());
     assert.equal(withFindsAndWarnings.status, "completed");
-    assert.equal(found().length, 5);
+    assert.equal((await found()).length, 5);
 
     const release = Promise.withResolvers<DoujinSearchResult[]>();
     answers.hitomi = () => release.promise;
@@ -706,7 +706,7 @@ test("seeing a stored find again updates it and does not count it as new", async
     gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
   ];
   assert.equal((await run()).newFinds, 1);
-  const [first] = listBetterEditionFinds();
+  const [first] = await listBetterEditionFinds();
   answers.hitomi = () => [
     gallery("hitomi", "501", "The Lantern Keeper [Decensored] [Digital]", {
       pageCount: 21,
@@ -715,7 +715,7 @@ test("seeing a stored find again updates it and does not count it as new", async
 
   const summary = await run();
 
-  const finds = listBetterEditionFinds();
+  const finds = await listBetterEditionFinds();
   assert.equal(summary.newFinds, 0);
   assert.equal(finds.length, 1);
   assert.equal(finds[0].title, "The Lantern Keeper [Decensored] [Digital]");
@@ -724,10 +724,8 @@ test("seeing a stored find again updates it and does not count it as new", async
 });
 
 /** The gallery IDs listed in a view, in a fixed order. */
-const idsIn = (view?: "waiting" | "dismissed") =>
-  listBetterEditionFinds(view)
-    .map((find) => find.galleryId)
-    .toSorted();
+const idsIn = async (view?: "waiting" | "dismissed") =>
+  (await listBetterEditionFinds(view)).map((find) => find.galleryId).toSorted();
 
 /** Dismiss a Hitomi find at a time of its own: dismissals are told apart by their time. */
 async function dismissLater(galleryId: string): Promise<void> {
@@ -746,18 +744,18 @@ test("a dismissed find leaves the waiting list and is listed as dismissed", asyn
     gallery("hitomi", "502", "Harbour Lights [Uncensored]"),
   ];
   await run();
-  assert.deepEqual(idsIn("waiting"), ["501", "502"]);
-  assert.deepEqual(idsIn("dismissed"), []);
+  assert.deepEqual(await idsIn("waiting"), ["501", "502"]);
+  assert.deepEqual(await idsIn("dismissed"), []);
 
   const dismissed = dismissBetterEditionFinds([
     { source: "hitomi", galleryId: "501" },
   ]);
 
   assert.equal(dismissed, 1);
-  assert.deepEqual(idsIn("waiting"), ["502"]);
-  assert.deepEqual(idsIn("dismissed"), ["501"]);
+  assert.deepEqual(await idsIn("waiting"), ["502"]);
+  assert.deepEqual(await idsIn("dismissed"), ["501"]);
   // The waiting list is what a caller gets when it names no view.
-  assert.deepEqual(idsIn(), ["502"]);
+  assert.deepEqual(await idsIn(), ["502"]);
 });
 
 test("a dismissed find stays dismissed when a later search finds it again, and restoring it brings it back", async () => {
@@ -777,10 +775,10 @@ test("a dismissed find stays dismissed when a later search finds it again, and r
   const again = await run();
 
   assert.equal(again.newFinds, 0);
-  assert.deepEqual(idsIn("waiting"), []);
+  assert.deepEqual(await idsIn("waiting"), []);
   // The search still updates what it stored for the dismissed find.
   assert.deepEqual(
-    listBetterEditionFinds("dismissed").map((find) => find.title),
+    (await listBetterEditionFinds("dismissed")).map((find) => find.title),
     ["The Lantern Keeper [Decensored] [Digital]"]
   );
 
@@ -789,11 +787,11 @@ test("a dismissed find stays dismissed when a later search finds it again, and r
   ]);
 
   assert.equal(restored, 1);
-  assert.deepEqual(idsIn("waiting"), ["501"]);
-  assert.deepEqual(idsIn("dismissed"), []);
+  assert.deepEqual(await idsIn("waiting"), ["501"]);
+  assert.deepEqual(await idsIn("dismissed"), []);
   // A restored find is an ordinary waiting find again: a search leaves it there.
   await run();
-  assert.deepEqual(idsIn("waiting"), ["501"]);
+  assert.deepEqual(await idsIn("waiting"), ["501"]);
 });
 
 test("the finds dismissed last are listed first, and dismissing one again does not move it", async () => {
@@ -813,7 +811,7 @@ test("the finds dismissed last are listed first, and dismissing one again does n
   await dismissLater("701");
 
   assert.deepEqual(
-    listBetterEditionFinds("dismissed").map((find) => find.galleryId),
+    (await listBetterEditionFinds("dismissed")).map((find) => find.galleryId),
     ["702", "700", "701"]
   );
 });
@@ -840,8 +838,8 @@ test("dismissing or restoring a gallery that is not a stored find changes nothin
     restoreBetterEditionFinds([{ source: "hitomi", galleryId: "999" }]),
     0
   );
-  assert.deepEqual(idsIn("waiting"), ["501"]);
-  assert.deepEqual(idsIn("dismissed"), []);
+  assert.deepEqual(await idsIn("waiting"), ["501"]);
+  assert.deepEqual(await idsIn("dismissed"), []);
 
   // A dismissal belongs to the Kavita server the find was found on.
   setKavitaConnection({ baseUrl: "https://other.example", apiKey: "secret" });
@@ -850,7 +848,7 @@ test("dismissing or restoring a gallery that is not a stored find changes nothin
     0
   );
   setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
-  assert.deepEqual(idsIn("waiting"), ["501"]);
+  assert.deepEqual(await idsIn("waiting"), ["501"]);
 });
 
 test("a dismissed find is not listed once its gallery is downloaded or its Owned Copy is gone", async () => {
@@ -875,7 +873,7 @@ test("a dismissed find is not listed once its gallery is downloaded or its Owned
       galleryId,
     }))
   );
-  assert.deepEqual(idsIn("dismissed"), ["501", "502", "503"]);
+  assert.deepEqual(await idsIn("dismissed"), ["501", "502", "503"]);
 
   // 501 was downloaded after all, and the copy 502 improves on was deleted.
   getDb()
@@ -884,8 +882,8 @@ test("a dismissed find is not listed once its gallery is downloaded or its Owned
     .run();
   fs.rmSync(harbour);
 
-  assert.deepEqual(idsIn("dismissed"), ["503"]);
-  assert.deepEqual(idsIn("waiting"), []);
+  assert.deepEqual(await idsIn("dismissed"), ["503"]);
+  assert.deepEqual(await idsIn("waiting"), []);
 });
 
 test("finds belong to the Kavita server they were found on", async () => {
@@ -897,11 +895,11 @@ test("finds belong to the Kavita server they were found on", async () => {
     gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
   ];
   await run();
-  assert.equal(listBetterEditionFinds().length, 1);
+  assert.equal((await listBetterEditionFinds()).length, 1);
 
   setKavitaConnection({ baseUrl: "https://other.example", apiKey: "secret" });
 
-  assert.deepEqual(listBetterEditionFinds(), []);
+  assert.deepEqual(await listBetterEditionFinds(), []);
 });
 
 test("the search fails with a plain reason when Kavita is unreachable", async () => {
@@ -966,7 +964,7 @@ test("a series search discovers Owned Copies for a secondary root in the shared 
   });
   assert.deepEqual(
     Object.fromEntries(
-      listBetterEditionFinds().map((find) => [
+      (await listBetterEditionFinds()).map((find) => [
         find.galleryId,
         find.ownedCopies.map((copy) => copy.path),
       ])
@@ -1013,7 +1011,7 @@ test("a series search uses the Owned Copy at the mapped location", async () => {
     "artist:sample_artist uncensored or decensored language:english",
   ]);
   assert.deepEqual(
-    listBetterEditionFinds().map((find) =>
+    (await listBetterEditionFinds()).map((find) =>
       find.ownedCopies.map((owned) => owned.path)
     ),
     [[copy]]
@@ -1098,7 +1096,7 @@ test("started through the Task route, the search settles as completed with its s
     { id: SERIES_ID, name: "Sample Series" },
   ]);
   assert.deepEqual(
-    listBetterEditionFinds().map((find) => find.galleryId),
+    (await listBetterEditionFinds()).map((find) => find.galleryId),
     ["701"]
   );
 });
@@ -1167,7 +1165,7 @@ test("cancelling stops the Task and keeps what it has found", async () => {
   assert.equal(received.hitomi.length, 1, "the second artist was not searched");
   assert.equal(received.nhentai.length, 1);
   assert.deepEqual(
-    listBetterEditionFinds().map((find) => find.galleryId),
+    (await listBetterEditionFinds()).map((find) => find.galleryId),
     ["501"]
   );
 });
@@ -1215,7 +1213,7 @@ test("a search that fails keeps the finds it has stored", async () => {
 
   await assert.rejects(run(), /^Error: nHentai has no paged search$/);
 
-  assert.deepEqual(found(), ["hitomi:A"]);
+  assert.deepEqual(await found(), ["hitomi:A"]);
 });
 
 test("the Task takes no library ownership", async () => {
@@ -1287,7 +1285,7 @@ test("a copy whose language is a regional code, or a code beyond the common few,
     "artist:artist_d uncensored or decensored language:portuguese",
   ]);
   assert.deepEqual(
-    listBetterEditionFinds().map((find) => find.galleryId),
+    (await listBetterEditionFinds()).map((find) => find.galleryId),
     ["511"],
     "the English result is the same language as the en-US copy"
   );
@@ -1317,12 +1315,15 @@ test("a work already owned uncensored produces no find when the uncensored editi
 
   const summary = await run();
 
-  assert.deepEqual(listBetterEditionFinds(), []);
+  assert.deepEqual(await listBetterEditionFinds(), []);
   assert.equal(summary.newFinds, 0);
 });
 
 /** Both lists' gallery IDs. */
-const listed = () => ({ waiting: idsIn(), dismissed: idsIn("dismissed") });
+const listed = async () => ({
+  waiting: await idsIn(),
+  dismissed: await idsIn("dismissed"),
+});
 
 /** Record a gallery as downloaded through H-Tosho, the way a completed download leaves it. */
 function downloaded(result: DoujinSearchResult): void {
@@ -1360,7 +1361,7 @@ test("once one uncensored edition of a work is downloaded, the finds for the sam
   ];
   await run();
   dismissBetterEditionFinds([{ source: "nhentai", galleryId: "902" }]);
-  assert.deepEqual(listed(), {
+  assert.deepEqual(await listed(), {
     waiting: ["501", "901", "903"],
     dismissed: ["902"],
   });
@@ -1368,7 +1369,7 @@ test("once one uncensored edition of a work is downloaded, the finds for the sam
   downloaded(onHitomi);
 
   // The other work's find stays; the copy it improves on has no better edition yet.
-  assert.deepEqual(listed(), { waiting: ["903"], dismissed: [] });
+  assert.deepEqual(await listed(), { waiting: ["903"], dismissed: [] });
   const count = await api.request("/doujin/better-editions/count");
   assert.deepEqual(await count.json(), { count: 1 });
 });
@@ -1385,16 +1386,14 @@ test("a find comes back when the download that hid it is no longer owned", async
   ];
   await run();
   downloaded(onHitomi);
-  assert.deepEqual(listBetterEditionFinds(), []);
+  assert.deepEqual(await listBetterEditionFinds(), []);
 
   getDb().delete(schema.ownedGalleries).run();
   // Reopening drops the ownership held in memory, as a restart would.
   closeDb();
 
   assert.deepEqual(
-    listBetterEditionFinds()
-      .map((find) => find.galleryId)
-      .toSorted(),
+    (await listBetterEditionFinds()).map((find) => find.galleryId).toSorted(),
     ["501", "901"]
   );
 });
@@ -1413,9 +1412,9 @@ test("listing looks for a copy on disk once, however many finds improve on it", 
     gallery("nhentai", "902", "The Lantern Keeper [Decensored]"),
   ];
   await run();
-  const looked = t.mock.method(fs, "existsSync");
+  const looked = t.mock.method(fs.promises, "access");
 
-  assert.equal(listBetterEditionFinds().length, 4);
+  assert.equal((await listBetterEditionFinds()).length, 4);
 
   assert.equal(
     looked.mock.calls.filter((call) => call.arguments[0] === copy).length,
@@ -1447,9 +1446,9 @@ test("a queued download of one edition hides the same work's other finds, and th
     .run();
 
   // The queued find itself stays until its download completes.
-  assert.deepEqual(idsIn(), ["501"]);
+  assert.deepEqual(await idsIn(), ["501"]);
 
   getDb().update(schema.downloadQueue).set({ status: "failed" }).run();
 
-  assert.deepEqual(idsIn(), ["501", "901"]);
+  assert.deepEqual(await idsIn(), ["501", "901"]);
 });

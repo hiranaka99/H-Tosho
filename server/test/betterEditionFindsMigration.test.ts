@@ -27,6 +27,6 @@ const { listBetterEditionFinds } =
 initDb();
 setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
 
-test("upgrading starts with no Better Edition finds, ready to store them", () => {
-  assert.deepEqual(listBetterEditionFinds(), []);
+test("upgrading starts with no Better Edition finds, ready to store them", async () => {
+  assert.deepEqual(await listBetterEditionFinds(), []);
 });

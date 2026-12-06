@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getDb, schema } from "../db/index.js";
 import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
+import { invalidateBetterEditionFinds } from "./betterEditionFindsCache.js";
 import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { OwnedCopyRef } from "../contracts/betterEditionSearch.js";
 import type { KavitaLibrary } from "../kavita/types.js";
@@ -840,6 +841,7 @@ const untaggedStamps = new Map<string, string>();
 export function invalidateDuplicateLibrary(): void {
   scannedAt = 0;
   storedStale = true;
+  invalidateBetterEditionFinds();
 }
 
 /** Incrementally record a newly completed archive without forcing a full library directory rescan. */
@@ -1131,6 +1133,8 @@ async function scanLibrary(): Promise<void> {
         : problems;
     rootsKey = key;
     scannedAt = Date.now();
+    // What the library holds decides which Better Edition finds are listed.
+    invalidateBetterEditionFinds();
   })();
   try {
     await scan;
@@ -1404,6 +1408,8 @@ export function noteGalleryTagsRecorded(
   const db = heldDb();
   const key = identityKey({ source, galleryId });
   if (owned) ownedKeys?.add(key);
+  // An owned gallery, or a held copy of its work, is never listed as a find.
+  invalidateBetterEditionFinds();
   if (!tagProfiles) return;
   const row = db
     .select(TAG_ROW)
@@ -1467,6 +1473,68 @@ export function diskLookup(): (filePath: string) => boolean {
       known.set(filePath, hit);
     }
     return hit;
+  };
+}
+
+/** Archive lookups on disk in flight at once, across every caller. */
+const DISK_LOOKUPS_AT_ONCE = 16;
+let diskLookupsInFlight = 0;
+const waitingDiskLookups: (() => void)[] = [];
+
+/**
+ * Whether a file is on disk, without blocking the event loop. A slow or
+ * unmounted share holds up only the lookups waiting on it: at most
+ * `DISK_LOOKUPS_AT_ONCE` are in flight, so the rest of the server keeps its
+ * share of the I/O threads.
+ */
+async function fileOnDisk(filePath: string): Promise<boolean> {
+  if (diskLookupsInFlight < DISK_LOOKUPS_AT_ONCE) diskLookupsInFlight++;
+  else await new Promise<void>((resolve) => waitingDiskLookups.push(resolve));
+  try {
+    await fs.promises.access(filePath);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    // The slot passes straight to the next waiting lookup.
+    const next = waitingDiskLookups.shift();
+    if (next) next();
+    else diskLookupsInFlight--;
+  }
+}
+
+/**
+ * Whether files are on disk, looked up asynchronously, each path once:
+ * `lookUp()` looks up the paths not known yet, and `known()` answers from
+ * what was looked up.
+ */
+export interface AsyncDiskLookup {
+  lookUp(paths: Iterable<string>): Promise<void>;
+  /** Whether a file is on disk, or undefined when it was not looked up. */
+  known(filePath: string): boolean | undefined;
+}
+
+export function asyncDiskLookup(): AsyncDiskLookup {
+  const known = new Map<string, Promise<boolean> | boolean>();
+  return {
+    async lookUp(paths) {
+      const pending: Promise<boolean>[] = [];
+      for (const filePath of paths) {
+        const hit = known.get(filePath);
+        if (hit instanceof Promise) pending.push(hit);
+        if (hit !== undefined) continue;
+        const lookup = fileOnDisk(filePath);
+        known.set(filePath, lookup);
+        pending.push(
+          lookup.then((found) => (known.set(filePath, found), found))
+        );
+      }
+      await Promise.all(pending);
+    },
+    known(filePath) {
+      const hit = known.get(filePath);
+      return typeof hit === "boolean" ? hit : undefined;
+    },
   };
 }
 
@@ -1699,17 +1767,32 @@ function inspectLibrary(
  * not the gallery itself, or with an owned uncensored edition of its work.
  * These are the galleries `findBetterEditions()` would not report, though an
  * earlier edition of them is owned too. No scan runs here, so a copy H-Tosho
- * has not read yet is not counted: the answer errs towards "not held". A
- * caller that looks archives up on disk itself passes its `diskLookup()`, so
- * no archive is looked up twice.
+ * has not read yet is not counted: the answer errs towards "not held".
+ * Archives are looked up asynchronously; a caller that looks archives up
+ * itself passes its `asyncDiskLookup()`, so no archive is looked up twice.
  */
-export function heldEditionKeys(
+export async function heldEditionKeys(
   items: GalleryIdentity[],
-  pathExists?: (filePath: string) => boolean
-): Set<string> {
+  disk: AsyncDiskLookup = asyncDiskLookup()
+): Promise<Set<string>> {
   const held = new Set<string>();
   if (!items.length) return held;
-  const { reports, ownedUncensored } = inspectLibrary(items, pathExists);
+  // The check asks about archives as it meets them. Those it asked about and
+  // were not known are looked up, and the check runs again, until it has
+  // asked about nothing new. Until then, an unknown archive counts as on disk.
+  let inspection: LibraryInspection;
+  for (;;) {
+    const unknown = new Set<string>();
+    inspection = inspectLibrary(items, (filePath) => {
+      const found = disk.known(filePath);
+      if (found !== undefined) return found;
+      unknown.add(filePath);
+      return true;
+    });
+    if (!unknown.size) break;
+    await disk.lookUp(unknown);
+  }
+  const { reports, ownedUncensored } = inspection;
   for (const report of reports) {
     const key = identityKey(report);
     if (

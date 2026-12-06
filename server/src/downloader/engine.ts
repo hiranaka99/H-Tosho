@@ -25,6 +25,7 @@ import {
 } from "../contracts/downloads.js";
 export type { DownloadTask, DownloadStatus } from "../contracts/downloads.js";
 import { queueDownloadedMatchDiscovery } from "../services/downloadDiscovery.js";
+import { invalidateBetterEditionFinds } from "../services/betterEditionFindsCache.js";
 import {
   recordGalleryIdentity,
   invalidateDuplicateLibrary,
@@ -1646,6 +1647,8 @@ export class DownloadQueue {
             .returning()
             .get();
           finalTask = completedRow ? rowToTask(completedRow) : null;
+          // A downloaded gallery is no longer a Better Edition find to review.
+          invalidateBetterEditionFinds();
           this.syncLive(row.id, false, finalTask);
           // Only completed downloads are taste signals. Failed or cancelled work
           // must not permanently bias the recommendation profile.
