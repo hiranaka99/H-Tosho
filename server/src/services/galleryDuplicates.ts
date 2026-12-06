@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
-import { getDb, schema } from "../db/index.js";
+import { getDb, isDbInTransaction, schema } from "../db/index.js";
+import { topicRevision, trackTopic } from "../db/revisions.js";
 import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
-import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lt } from "drizzle-orm";
 import type { OwnedCopyRef } from "../contracts/betterEditionSearch.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { getDoujinProvider } from "../downloader/providers.js";
+import { duplicateTasksByGallery } from "../downloader/duplicateTasks.js";
 import type { DoujinGallery } from "../downloader/types.js";
 import {
   type DoujinSource,
@@ -619,7 +621,6 @@ export function scannedArchivePaths(): Set<string> {
     .all();
   return new Set(rows.map((row) => row.key.slice(FILE_KEY_PREFIX.length)));
 }
-const ACTIVE_TASK_STATUSES = ["completed", "queued", "downloading", "paused"];
 
 export function recordGalleryIdentity(gallery: DoujinGallery): GalleryIdentity {
   const edition = tagEdition(gallery.tags);
@@ -641,8 +642,8 @@ export function recordGalleryIdentity(gallery: DoujinGallery): GalleryIdentity {
  * In-memory index of the stored `duplicate-*` identities.
  *
  * Every write in this module (saveIdentity, scan pruning) updates the index in
- * place. A cheap index-only row count catches inserts and deletes made outside
- * this module, and invalidateDuplicateLibrary() forces a reload. A reload
+ * place. The database revision picks up writes made outside this module,
+ * and invalidateDuplicateLibrary() forces a reload. A reload
  * reuses the previous object for every unchanged row, so JSON parsing and
  * title-key normalization only run for rows that actually changed.
  * ------------------------------------------------------------------------- */
@@ -650,21 +651,36 @@ const DUPLICATE_KEY_RANGE = and(
   gte(schema.keyValueStore.key, "duplicate-"),
   lt(schema.keyValueStore.key, "duplicate.")
 );
+const STORED_IDENTITIES = "module:duplicate_identities";
+const duplicateKeyRange = (row: "OLD" | "NEW") =>
+  `${row}.key >= 'duplicate-' AND ${row}.key < 'duplicate.'`;
+trackTopic(STORED_IDENTITIES, [
+  { table: "key_value_store", event: "INSERT", when: duplicateKeyRange("NEW") },
+  {
+    table: "key_value_store",
+    event: "UPDATE",
+    columns: ["key", "value_json"],
+    when: `(${duplicateKeyRange("OLD")}) OR (${duplicateKeyRange("NEW")})`,
+  },
+  { table: "key_value_store", event: "DELETE", when: duplicateKeyRange("OLD") },
+]);
 interface StoredEntry {
   json: string;
   identity: GalleryIdentity;
 }
-interface StoredIndex {
-  rowCount: number;
-  entries: Map<string, StoredEntry>;
-  rowKeys: WeakMap<GalleryIdentity, string>;
+interface CandidateIndex {
   byTitle: Map<string, Set<GalleryIdentity>>;
   bySourceKey: Map<string, Set<GalleryIdentity>>;
   byGallery: Map<string, Set<GalleryIdentity>>;
+}
+interface StoredIndex extends CandidateIndex {
+  entries: Map<string, StoredEntry>;
+  rowKeys: WeakMap<GalleryIdentity, string>;
   byStoreKey: Map<string, Set<GalleryIdentity>>;
 }
 let storedIndex: StoredIndex | null = null;
 let storedStale = true;
+let storedRevision = 0;
 
 function bucketAdd(
   map: Map<string, Set<GalleryIdentity>>,
@@ -683,6 +699,19 @@ function bucketDelete(
   const bucket = map.get(key);
   if (bucket?.delete(identity) && !bucket.size) map.delete(key);
 }
+function indexCandidate(
+  index: CandidateIndex,
+  identity: GalleryIdentity,
+  add: boolean
+): void {
+  const apply = add ? bucketAdd : bucketDelete;
+  for (const title of indexTitleKeys(identity))
+    apply(index.byTitle, title, identity);
+  for (const key of identity.sourceKeys ?? [])
+    apply(index.bySourceKey, key, identity);
+  apply(index.byGallery, identityKey(identity), identity);
+}
+
 function indexEntry(
   index: StoredIndex,
   rowKey: string,
@@ -690,24 +719,16 @@ function indexEntry(
   add: boolean
 ): void {
   const { identity } = entry;
-  const apply = add ? bucketAdd : bucketDelete;
-  for (const title of indexTitleKeys(identity))
-    apply(index.byTitle, title, identity);
-  for (const key of identity.sourceKeys ?? [])
-    apply(index.bySourceKey, key, identity);
-  apply(index.byGallery, identityKey(identity), identity);
-  apply(index.byStoreKey, storeKey(identity), identity);
+  indexCandidate(index, identity, add);
   if (add) {
+    bucketAdd(index.byStoreKey, storeKey(identity), identity);
     index.entries.set(rowKey, entry);
     index.rowKeys.set(identity, rowKey);
-  } else index.entries.delete(rowKey);
+  } else {
+    bucketDelete(index.byStoreKey, storeKey(identity), identity);
+    index.entries.delete(rowKey);
+  }
 }
-const storedRowCount = (): number =>
-  getDb()
-    .select({ n: sql<number>`count(*)` })
-    .from(schema.keyValueStore)
-    .where(DUPLICATE_KEY_RANGE)
-    .get()?.n ?? 0;
 function loadStoredIndex(previous: StoredIndex | null): StoredIndex {
   const rows = getDb()
     .select({
@@ -718,7 +739,6 @@ function loadStoredIndex(previous: StoredIndex | null): StoredIndex {
     .where(DUPLICATE_KEY_RANGE)
     .all();
   const index: StoredIndex = {
-    rowCount: rows.length,
     entries: new Map(),
     rowKeys: new WeakMap(),
     byTitle: new Map(),
@@ -750,13 +770,13 @@ function loadStoredIndex(previous: StoredIndex | null): StoredIndex {
 }
 /** The current stored identities, refreshed only when they may have changed. */
 function getStoredIndex(): StoredIndex {
-  if (
-    !storedIndex ||
-    storedStale ||
-    storedIndex.rowCount !== storedRowCount()
-  ) {
+  getDb();
+  if (isDbInTransaction()) return loadStoredIndex(storedIndex);
+  const revision = topicRevision(STORED_IDENTITIES);
+  if (!storedIndex || storedStale || storedRevision !== revision) {
     storedIndex = loadStoredIndex(storedIndex);
     storedStale = false;
+    storedRevision = revision;
   }
   return storedIndex;
 }
@@ -785,9 +805,7 @@ function saveIdentity(identity: GalleryIdentity): void {
   const key = storeKey(identity);
   const valueJson = JSON.stringify(identity);
   if (!identity.path) noteRecorded(key);
-  // A loaded index is current for this module's own writes; skipping the row
-  // count here keeps a large library scan from re-counting once per archive.
-  const index = storedIndex && !storedStale ? storedIndex : getStoredIndex();
+  const index = getStoredIndex();
   const previous = index.entries.get(key);
   // Re-previewing a gallery usually yields identical metadata: skip the write.
   if (previous?.json === valueJson) return;
@@ -799,16 +817,15 @@ function saveIdentity(identity: GalleryIdentity): void {
       set: { valueJson },
     })
     .run();
+  if (isDbInTransaction()) return;
   if (previous) indexEntry(index, key, previous, false);
-  // A row that existed but could not be parsed is not in `entries`; the next
-  // count check then disagrees and reloads, which is always safe.
-  else index.rowCount++;
   indexEntry(
     index,
     key,
     { json: valueJson, identity: parseGalleryIdentity(valueJson) },
     true
   );
+  storedRevision = topicRevision(STORED_IDENTITIES);
 }
 function deleteStoredRows(keys: string[]): void {
   if (!keys.length) return;
@@ -820,13 +837,12 @@ function deleteStoredRows(keys: string[]): void {
         .where(inArray(schema.keyValueStore.key, keys.slice(i, i + 500)))
         .run();
   });
+  if (isDbInTransaction()) return;
   for (const key of keys) {
     const entry = index.entries.get(key);
-    if (entry) {
-      indexEntry(index, key, entry, false);
-      index.rowCount--;
-    }
+    if (entry) indexEntry(index, key, entry, false);
   }
+  storedRevision = topicRevision(STORED_IDENTITIES);
 }
 
 let scan: Promise<void> | null = null;
@@ -1020,8 +1036,6 @@ async function scanLibrary(): Promise<void> {
       });
       wave = nextWave;
     }
-    // Pick up rows written outside this module since the last check.
-    storedStale = true;
     const previous = new Map<string, GalleryIdentity>();
     for (const { identity } of getStoredIndex().entries.values())
       if (identity.path) previous.set(identity.path, identity);
@@ -1225,7 +1239,10 @@ export async function findBetterEditions(
   const out = new Map<string, BetterEditionOf>();
   if (!items.length) return out;
   await scanLibrary();
-  const { reports, ownedUncensored } = inspectLibrary(items);
+  const { reports, ownedUncensored } = await withDiskChecks((pathExists) => {
+    const inspection = inspectLibrary(items, pathExists);
+    return () => inspection;
+  });
   for (const report of reports) {
     if (
       !report.matches.length ||
@@ -1322,7 +1339,10 @@ interface TagRow {
 }
 let heldFor: ReturnType<typeof getDb> | null = null;
 let ownedKeys: Set<string> | null = null;
-let tagProfiles: Map<string, GalleryIdentity | null> | null = null;
+interface TagIndex extends CandidateIndex {
+  profiles: Map<string, { identity: GalleryIdentity | null; order: number }>;
+}
+let tagIndex: TagIndex | null = null;
 
 /** Drop the held copies when the database handle changed since they were loaded. */
 function heldDb(): ReturnType<typeof getDb> {
@@ -1330,7 +1350,7 @@ function heldDb(): ReturnType<typeof getDb> {
   if (db !== heldFor) {
     heldFor = db;
     ownedKeys = null;
-    tagProfiles = null;
+    tagIndex = null;
   }
   return db;
 }
@@ -1375,20 +1395,43 @@ function tagProfile(row: TagRow): GalleryIdentity | null {
     return null;
   }
 }
-function galleryTagProfiles(): Map<string, GalleryIdentity | null> {
-  const db = heldDb();
-  if (!tagProfiles) {
-    tagProfiles = new Map();
-    for (const row of db.select(TAG_ROW).from(schema.galleryTags).all())
-      tagProfiles.set(identityKey(row), tagProfile(row));
-  }
-  return tagProfiles;
+function setTagProfile(index: TagIndex, row: TagRow): void {
+  const key = identityKey(row);
+  const previous = index.profiles.get(key);
+  if (previous?.identity) indexCandidate(index, previous.identity, false);
+  const identity = tagProfile(row);
+  // An upsert keeps the existing row's position in a fresh read.
+  index.profiles.set(key, {
+    identity,
+    order: previous?.order ?? index.profiles.size,
+  });
+  if (identity) indexCandidate(index, identity, true);
 }
-function tagIdentities(): { key: string; identity: GalleryIdentity }[] {
-  const out: { key: string; identity: GalleryIdentity }[] = [];
-  for (const [key, identity] of galleryTagProfiles())
-    if (identity) out.push({ key, identity });
-  return out;
+
+function galleryTagIndex(): TagIndex {
+  const db = heldDb();
+  if (!tagIndex) {
+    tagIndex = {
+      byTitle: new Map(),
+      bySourceKey: new Map(),
+      byGallery: new Map(),
+      profiles: new Map(),
+    };
+    for (const row of db.select(TAG_ROW).from(schema.galleryTags).all())
+      setTagProfile(tagIndex, row);
+  }
+  return tagIndex;
+}
+
+function tagCandidates(
+  index: TagIndex,
+  bucket: Set<GalleryIdentity> | undefined,
+  eligible: (candidate: GalleryIdentity) => boolean
+): GalleryIdentity[] {
+  const candidates = [...(bucket ?? [])].filter(eligible);
+  const order = (candidate: GalleryIdentity) =>
+    index.profiles.get(identityKey(candidate))?.order ?? 0;
+  return candidates.toSorted((a, b) => order(a) - order(b));
 }
 
 /**
@@ -1404,7 +1447,7 @@ export function noteGalleryTagsRecorded(
   const db = heldDb();
   const key = identityKey({ source, galleryId });
   if (owned) ownedKeys?.add(key);
-  if (!tagProfiles) return;
+  if (!tagIndex) return;
   const row = db
     .select(TAG_ROW)
     .from(schema.galleryTags)
@@ -1415,36 +1458,11 @@ export function noteGalleryTagsRecorded(
       )
     )
     .get();
-  // An upsert keeps an existing row's position; a new row is appended.
-  if (row) tagProfiles.set(key, tagProfile(row));
+  if (row) setTagProfile(tagIndex, row);
 }
 
-interface TaskRef {
-  id: number;
-  status: string;
-  outputPath: string | null;
-}
-export interface DuplicateChecker {
-  /** Same result as findDuplicateReports(incoming, excludedPaths) against the checker's snapshot. */
-  check(incoming: GalleryIdentity[]): {
-    reports: DuplicateReport[];
-    warnings: string[];
-  };
-  /** Record a task enqueued after the snapshot (by id), so later checks see it as a fresh check would. */
-  noteQueued(identity: GalleryIdentity, taskId: number): void;
-}
-
-/**
- * Build the candidate set (stored identities, ownership, active tasks and tag
- * profiles) once. A batch that checks and enqueues items one at a time shares
- * one checker instead of reloading everything per item.
- */
-export function createDuplicateChecker(
-  excludedPaths: string[] = []
-): DuplicateChecker {
-  // The checker outlives this call: it keeps its own copy of ownership.
-  return buildChecker(excludedPaths, false, [], new Set(ownedGalleryKeys()));
-}
+type DuplicateCheck = Pick<LibraryInspection, "reports" | "warnings">;
+export type DuplicateChecker = (incoming: GalleryIdentity[]) => DuplicateCheck;
 
 /** What one check found, beyond the matches a duplicate report lists. */
 interface LibraryInspection {
@@ -1457,17 +1475,33 @@ interface LibraryInspection {
   ownedUncensored: Set<string>;
 }
 
-/** Whether a file is on disk, each path asked about once. */
-export function diskLookup(): (filePath: string) => boolean {
+type PathExists = (filePath: string) => boolean;
+
+/** Probe only paths the check needs, once per operation, with bounded I/O. */
+async function withDiskChecks<T>(
+  inspect: (pathExists: PathExists) => () => T
+): Promise<T> {
   const known = new Map<string, boolean>();
-  return (filePath) => {
-    let hit = known.get(filePath);
-    if (hit === undefined) {
-      hit = fs.existsSync(filePath);
-      known.set(filePath, hit);
-    }
-    return hit;
+  const pending = new Set<string>();
+  const pathExists: PathExists = (filePath) => {
+    const exists = known.get(filePath);
+    if (exists !== undefined) return exists;
+    pending.add(filePath);
+    return false;
   };
+  for (;;) {
+    const finish = inspect(pathExists);
+    if (!pending.size) return finish();
+    const paths = [...pending];
+    pending.clear();
+    await mapLimit(paths, 32, async (filePath) => {
+      const exists = await fs.promises.access(filePath).then(
+        () => true,
+        () => false
+      );
+      known.set(filePath, exists);
+    });
+  }
 }
 
 function buildChecker(
@@ -1475,25 +1509,11 @@ function buildChecker(
   includeOwned: boolean,
   ownedIncoming: GalleryIdentity[],
   owned: ReadonlySet<string>,
-  pathExists = diskLookup()
-): DuplicateChecker & {
+  pathExists: PathExists
+): {
   inspect(incoming: GalleryIdentity[]): LibraryInspection;
 } {
-  const db = getDb();
-  const tasksByGallery = new Map<string, TaskRef>(
-    db
-      .select({
-        id: schema.downloadQueue.id,
-        source: schema.downloadQueue.source,
-        galleryId: schema.downloadQueue.galleryId,
-        status: schema.downloadQueue.status,
-        outputPath: schema.downloadQueue.outputPath,
-      })
-      .from(schema.downloadQueue)
-      .where(inArray(schema.downloadQueue.status, ACTIVE_TASK_STATUSES))
-      .all()
-      .map((task) => [identityKey(task), task])
-  );
+  const tasksByGallery = duplicateTasksByGallery();
   const excluded = new Set(excludedPaths.map((file) => path.resolve(file)));
   const index = getStoredIndex();
   const tracked = (key: string) => owned.has(key) || tasksByGallery.has(key);
@@ -1503,19 +1523,10 @@ function buildChecker(
       : tracked(identityKey(candidate));
   const known = (key: string) =>
     [...(index.byStoreKey.get(key) ?? [])].some(eligible);
-  // Older downloads already have title/artist/language profiles; no provider backfill is needed.
-  const extras: GalleryIdentity[] = [];
-  if (includeOwned)
-    for (const item of ownedIncoming) {
-      if (tracked(identityKey(item)) && !known(storeKey(item)))
-        extras.push({ ...item });
-    }
-  const tags: GalleryIdentity[] = [];
-  for (const { key, identity } of tagIdentities()) {
-    if (tracked(key) && !known(`duplicate-gallery:${key}`)) tags.push(identity);
-  }
-  // Extras and tag profiles are few or cheap to index per check; stored
-  // identities use the shared index and are filtered by eligibility on read.
+  const tags = galleryTagIndex();
+  const eligibleTag = (candidate: GalleryIdentity) =>
+    tracked(identityKey(candidate)) && !known(storeKey(candidate));
+  // Only the current request's fallback identities need a temporary index.
   const local = new Map<string, GalleryIdentity[]>();
   const localDirect = new Map<string, GalleryIdentity[]>();
   const push = (
@@ -1527,13 +1538,16 @@ function buildChecker(
     if (list) list.push(identity);
     else map.set(key, [identity]);
   };
-  for (const candidate of [...extras, ...tags]) {
-    for (const title of indexTitleKeys(candidate))
-      push(local, title, candidate);
-    for (const key of candidate.sourceKeys ?? [])
-      push(localDirect, key, candidate);
-    if (includeOwned) push(localDirect, identityKey(candidate), candidate);
-  }
+  if (includeOwned)
+    for (const item of ownedIncoming) {
+      if (!tracked(identityKey(item)) || known(storeKey(item))) continue;
+      const candidate = { ...item };
+      for (const title of indexTitleKeys(candidate))
+        push(local, title, candidate);
+      for (const key of candidate.sourceKeys ?? [])
+        push(localDirect, key, candidate);
+      push(localDirect, identityKey(candidate), candidate);
+    }
 
   const inspect = (incoming: GalleryIdentity[]): LibraryInspection => {
     const incomingSet = new Set(incoming);
@@ -1569,11 +1583,30 @@ function buildChecker(
         for (const title of itemTitleKeys) {
           for (const candidate of local.get(title) ?? [])
             titleMatches.add(candidate);
+          for (const candidate of tagCandidates(
+            tags,
+            tags.byTitle.get(title),
+            eligibleTag
+          ))
+            titleMatches.add(candidate);
           for (const candidate of incomingByTitle.get(title) ?? [])
             titleMatches.add(candidate);
         }
         for (const candidate of localDirect.get(itemKey) ?? [])
           titleMatches.add(candidate);
+        for (const candidate of tagCandidates(
+          tags,
+          tags.bySourceKey.get(itemKey),
+          eligibleTag
+        ))
+          titleMatches.add(candidate);
+        if (includeOwned)
+          for (const candidate of tagCandidates(
+            tags,
+            tags.byGallery.get(itemKey),
+            eligibleTag
+          ))
+            titleMatches.add(candidate);
         for (const candidate of titleMatches) {
           const confirmed =
             !incomingSet.has(candidate) &&
@@ -1654,27 +1687,7 @@ function buildChecker(
   };
 
   return {
-    check(incoming) {
-      const { reports, warnings: found } = inspect(incoming);
-      return { reports, warnings: found };
-    },
     inspect,
-    noteQueued(identity, taskId) {
-      // The enqueued gallery's identity is already stored (prepareDuplicateCheck
-      // recorded it); its task is what makes it a candidate. Enqueueing may
-      // already have claimed the task, so read its current status.
-      const task = db
-        .select({
-          id: schema.downloadQueue.id,
-          status: schema.downloadQueue.status,
-          outputPath: schema.downloadQueue.outputPath,
-        })
-        .from(schema.downloadQueue)
-        .where(eq(schema.downloadQueue.id, taskId))
-        .get();
-      if (task && ACTIVE_TASK_STATUSES.includes(task.status))
-        tasksByGallery.set(identityKey(identity), task);
-    },
   };
 }
 
@@ -1686,7 +1699,7 @@ function buildChecker(
  */
 function inspectLibrary(
   items: GalleryIdentity[],
-  pathExists?: (filePath: string) => boolean
+  pathExists: PathExists
 ): LibraryInspection {
   return buildChecker([], true, items, ownedGalleryKeys(), pathExists).inspect(
     items
@@ -1700,12 +1713,11 @@ function inspectLibrary(
  * These are the galleries `findBetterEditions()` would not report, though an
  * earlier edition of them is owned too. No scan runs here, so a copy H-Tosho
  * has not read yet is not counted: the answer errs towards "not held". A
- * caller that looks archives up on disk itself passes its `diskLookup()`, so
- * no archive is looked up twice.
+ * caller supplies its archive lookup so each path is checked once.
  */
 export function heldEditionKeys(
   items: GalleryIdentity[],
-  pathExists?: (filePath: string) => boolean
+  pathExists: PathExists
 ): Set<string> {
   const held = new Set<string>();
   if (!items.length) return held;
@@ -1721,74 +1733,77 @@ export function heldEditionKeys(
   return held;
 }
 
-/** Synchronous check immediately before enqueue closes races with other requests. */
-export function findDuplicateReports(
+function duplicateReports(
   incoming: GalleryIdentity[],
-  excludedPaths: string[] = [],
-  includeOwned = false
-): { reports: DuplicateReport[]; warnings: string[] } {
-  return buildChecker(
+  excludedPaths: string[],
+  includeOwned: boolean,
+  pathExists: PathExists
+): DuplicateCheck {
+  const { reports, warnings: found } = buildChecker(
     excludedPaths,
     includeOwned,
     incoming,
-    ownedGalleryKeys()
-  ).check(incoming);
+    ownedGalleryKeys(),
+    pathExists
+  ).inspect(incoming);
+  return { reports, warnings: found };
 }
 
-export interface KnownLibraryDuplicateState {
-  index: StoredIndex;
-  owned: Set<string>;
-  tasks: Set<string>;
+export async function findDuplicateReports(
+  incoming: GalleryIdentity[],
+  excludedPaths: string[] = [],
+  includeOwned = false
+): Promise<DuplicateCheck> {
+  return withDiskChecks((pathExists) => {
+    const result = duplicateReports(
+      incoming,
+      excludedPaths,
+      includeOwned,
+      pathExists
+    );
+    return () => result;
+  });
 }
 
-/** Snapshot stored duplicate index + ownership + active tasks once across batches. */
-export function createKnownLibraryDuplicateState(): KnownLibraryDuplicateState | null {
-  const index = getStoredIndex();
-  if (!index.entries.size) return null;
-  const db = getDb();
-  const owned = new Set(ownedGalleryKeys());
-  const tasks = new Set(
-    db
-      .select({
-        source: schema.downloadQueue.source,
-        galleryId: schema.downloadQueue.galleryId,
-      })
-      .from(schema.downloadQueue)
-      .where(inArray(schema.downloadQueue.status, ACTIVE_TASK_STATUSES))
-      .all()
-      .map(identityKey)
-  );
-  return { index, owned, tasks };
+/** Keep checking and enqueueing in one turn once all possible archive matches have been probed. */
+export async function withDuplicateChecker<T>(
+  incoming: GalleryIdentity[][],
+  use: (check: DuplicateChecker) => T
+): Promise<T> {
+  return withDiskChecks((pathExists) => {
+    const check: DuplicateChecker = (items) =>
+      duplicateReports(items, [], false, pathExists);
+    for (const items of incoming) check(items);
+    return () => use(check);
+  });
 }
 
 /**
- * Fast synchronous check against already-indexed local library archives and
+ * Fast check against already-indexed local library archives and
  * cross-source download identities — never scans directories or contacts Kavita.
  */
-export function findKnownLibraryDuplicateKeys(
-  incoming: GalleryIdentity[],
-  preloadedState?: KnownLibraryDuplicateState | null
-): Set<string> {
+export async function findKnownLibraryDuplicateKeys(
+  incoming: GalleryIdentity[]
+): Promise<Set<string>> {
   if (!incoming.length) return new Set();
-  const state =
-    preloadedState !== undefined
-      ? preloadedState
-      : createKnownLibraryDuplicateState();
-  if (!state) return new Set();
-  const { index, owned, tasks } = state;
+  return withDiskChecks((pathExists) => {
+    const duplicates = knownDuplicateKeys(incoming, pathExists);
+    return () => duplicates;
+  });
+}
+
+function knownDuplicateKeys(
+  incoming: GalleryIdentity[],
+  pathExists: PathExists
+): Set<string> {
+  const index = getStoredIndex();
+  if (!index.entries.size) return new Set();
+  const owned = ownedGalleryKeys();
+  const tasks = duplicateTasksByGallery();
   const eligible = (candidate: GalleryIdentity) =>
     candidate.path
       ? true
       : owned.has(identityKey(candidate)) || tasks.has(identityKey(candidate));
-  const existsCache = new Map<string, boolean>();
-  const pathExists = (filePath: string): boolean => {
-    let hit = existsCache.get(filePath);
-    if (hit === undefined) {
-      hit = fs.existsSync(filePath);
-      existsCache.set(filePath, hit);
-    }
-    return hit;
-  };
   const duplicates = new Set<string>();
   for (const item of incoming) {
     const key = identityKey(item);

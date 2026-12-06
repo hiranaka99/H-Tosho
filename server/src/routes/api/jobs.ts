@@ -52,7 +52,7 @@ api.post("/jobs", async (c) => {
   if (command.type === "merge-series" && downloads?.length) {
     try {
       const identities = await prepareDuplicateCheck(downloads);
-      const check = findDuplicateReports(identities, payload.sourceFiles);
+      const check = await findDuplicateReports(identities, payload.sourceFiles);
       if (
         check.reports.some(
           (report) =>

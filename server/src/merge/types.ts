@@ -44,6 +44,11 @@ export type SyncOnly<T> = T extends PromiseLike<unknown> ? never : T;
 export interface MergedDownloadRegistration<TPrepared, TResult> {
   /** Async preflight (metadata / duplicate preparation) run between initial review and post-prepare recheck. */
   prepare: () => Promise<TPrepared>;
+  /** Finish asynchronous duplicate checks after recheck, then commit in the same turn. */
+  withEnqueue?: (
+    prepared: TPrepared,
+    commit: (ready: TPrepared) => SyncOnly<TResult>
+  ) => Promise<SyncOnly<TResult>>;
   /**
    * Synchronous commit step. Enqueues downloads and calls `attach(...)` for each accepted download
    * without awaiting; Protected Merge links the merge job and `merge_job_id` in the same turn.

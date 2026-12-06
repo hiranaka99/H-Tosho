@@ -60,6 +60,10 @@ export type Db = BetterSQLite3Database<typeof schema>;
 let db: Db | null = null;
 let sqliteHandle: Database.Database | null = null;
 
+export function isDbInTransaction(): boolean {
+  return sqliteHandle?.inTransaction ?? false;
+}
+
 export function initDb(): Db {
   if (db) return db;
   fs.mkdirSync(DATA_DIR, { recursive: true });

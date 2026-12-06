@@ -2,8 +2,9 @@ import {
   prepareDuplicateCheck,
   findDuplicateReports,
   lookupLibraryMatches,
-  createDuplicateChecker,
+  withDuplicateChecker,
   type DuplicateChecker,
+  type GalleryIdentity,
 } from "../../services/galleryDuplicates.js";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -157,7 +158,7 @@ api.post("/downloads/duplicates", async (c) => {
   }
   try {
     return c.json(
-      findDuplicateReports(
+      await findDuplicateReports(
         await prepareDuplicateCheck(items, body.refreshLibrary === true)
       )
     );
@@ -176,17 +177,21 @@ const readJsonResponse = (value: unknown): Record<string, unknown> =>
 const respond = (value: unknown, status: number) =>
   Response.json(value, { status });
 
+type PreparedDownload =
+  | Response
+  | {
+      identities: GalleryIdentity[];
+      enqueue: (
+        checkDuplicates: DuplicateChecker,
+        attach?: (entry: AttachedMergeDownload) => void
+      ) => Response;
+    };
+
 /** Resolve and validate before starting workers, so a batch is registered together. */
 async function prepareDownload(
   body: Record<string, unknown>,
   managedByProtectedMerge = false
-): Promise<
-  | Response
-  | ((
-      checker?: DuplicateChecker,
-      attach?: (entry: AttachedMergeDownload) => void
-    ) => Response)
-> {
+): Promise<PreparedDownload> {
   const { source: requestedSource, galleryId, url } = body;
   if (
     typeof requestedSource !== "string" ||
@@ -309,10 +314,9 @@ async function prepareDownload(
         ...(sourceUrl ? { url: sourceUrl } : {}),
       },
     ]);
-    // A batch passes one checker shared by all of its items (see /downloads/merged).
-    return (
-      checker?: DuplicateChecker,
-      attach?: (entry: AttachedMergeDownload) => void
+    const enqueue: Exclude<PreparedDownload, Response>["enqueue"] = (
+      checkDuplicates,
+      attach
     ) => {
       // Another request can finish its preflight while the batch is resolving.
       if (
@@ -331,14 +335,11 @@ async function prepareDownload(
         return respond({ error: "already-downloaded" }, 409);
       if (downloadQueue.findActive(source, galleryId))
         return respond({ error: "already-queued" }, 409);
-      const check = checker
-        ? checker.check(identities)
-        : findDuplicateReports(identities);
-      if (
-        allowDuplicate !== true &&
-        check.reports.some((report) => report.matches.length)
-      )
-        return respond({ error: "possible-duplicate", ...check }, 409);
+      if (allowDuplicate !== true) {
+        const check = checkDuplicates(identities);
+        if (check.reports.some((report) => report.matches.length))
+          return respond({ error: "possible-duplicate", ...check }, 409);
+      }
       const id = downloadQueue.enqueue(
         source,
         galleryId,
@@ -361,15 +362,40 @@ async function prepareDownload(
         allowDuplicate: allowDuplicate === true,
         url: sourceUrl,
       });
-      checker?.noteQueued(identities[0], id);
       return respond({ id, status: "queued" }, 202);
     };
+    return { identities: allowDuplicate === true ? [] : identities, enqueue };
   } catch (error) {
     return respond(
       { error: "Could not check for duplicates", message: errMsg(error) },
       502
     );
   }
+}
+
+function registerMergedDownloads(
+  folder: string,
+  prepare: () => Promise<PreparedDownload[]>
+): Promise<Response[]> {
+  return protectedMerge.registerMergedDownloads<
+    { downloads: PreparedDownload[]; check?: DuplicateChecker },
+    Response[]
+  >(folder, {
+    prepare: async () => ({ downloads: await prepare() }),
+    withEnqueue: ({ downloads }, commit) =>
+      withDuplicateChecker(
+        downloads.flatMap((item) =>
+          item instanceof Response ? [] : [item.identities]
+        ),
+        (check) => commit({ downloads, check })
+      ),
+    enqueue: ({ downloads, check }, attach) => {
+      if (!check) throw new Error("Duplicate checks must run before enqueue");
+      return downloads.map((item) =>
+        item instanceof Response ? item : item.enqueue(check, attach)
+      );
+    },
+  });
 }
 
 /** Enqueue a gallery download. */
@@ -386,13 +412,14 @@ api.post("/downloads", async (c) => {
       typeof body.mergeFolder === "string" ? body.mergeFolder.trim() : "";
     if (!mergeFolder) {
       const prepared = await prepareDownload(body);
-      return typeof prepared === "function" ? prepared() : prepared;
+      return prepared instanceof Response
+        ? prepared
+        : await withDuplicateChecker([prepared.identities], prepared.enqueue);
     }
-    return await protectedMerge.registerMergedDownloads(mergeFolder, {
-      prepare: () => prepareDownload(body, true),
-      enqueue: (prepared, attach) =>
-        typeof prepared === "function" ? prepared(undefined, attach) : prepared,
-    });
+    const [response] = await registerMergedDownloads(mergeFolder, async () => [
+      await prepareDownload(body, true),
+    ]);
+    return response;
   } catch (error) {
     return c.json(
       { error: errMsg(error) },
@@ -436,22 +463,10 @@ api.post("/downloads/merged", async (c) => {
   )
     return c.json({ error: "Provide 1–100 distinct galleries." }, 400);
   try {
-    const responses = await protectedMerge.registerMergedDownloads(
-      mergeFolder.trim(),
-      {
-        prepare: () =>
-          mapLimit(validItems, 3, (item) =>
-            prepareDownload({ ...item, format: "cbz", mergeFolder }, true)
-          ),
-        enqueue: (prepared, attach) => {
-          const checker = prepared.some((item) => typeof item === "function")
-            ? createDuplicateChecker()
-            : undefined;
-          return prepared.map((item) =>
-            typeof item === "function" ? item(checker, attach) : item
-          );
-        },
-      }
+    const responses = await registerMergedDownloads(mergeFolder.trim(), () =>
+      mapLimit(validItems, 3, (item) =>
+        prepareDownload({ ...item, format: "cbz", mergeFolder }, true)
+      )
     );
     const items = await Promise.all(
       responses.map(async (response, index) => ({
