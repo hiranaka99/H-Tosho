@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 import type {
   DoujinSearchResult,
   RecommendationItem,
@@ -43,6 +43,85 @@ export function withRestoredRecommendation(
   };
 }
 
+interface LayeredWrite<V, T> {
+  /** How the cached value looks while the request is in flight. */
+  optimistic?: (value: V) => V;
+  request: () => Promise<T>;
+  /** The value the server answered with. */
+  saved: (result: T) => V;
+}
+
+/**
+ * Overlapping optimistic writes to one cached query. Each in-flight write
+ * keeps its optimistic change; a response replaces the server's value and the
+ * changes still in flight are laid over it again, so an earlier response
+ * never undoes a change a later write is still showing. The server answers
+ * writes in order, so a response older than one already applied is ignored.
+ * A failed write drops only its own change.
+ */
+export function useLayeredWrites<V extends object>(queryKey: QueryKey) {
+  const qc = useQueryClient();
+  const state = React.useRef({
+    issued: 0,
+    applied: 0,
+    /** The server's value under the changes in flight. */
+    base: undefined as V | undefined,
+    changes: new Map<number, (value: V) => V>(),
+  });
+  const key = React.useRef(queryKey);
+
+  return React.useCallback(
+    async <T>({ optimistic, request, saved }: LayeredWrite<V, T>) => {
+      const writes = state.current;
+      const show = () => {
+        if (writes.base === undefined) return;
+        let shown = writes.base;
+        for (const change of writes.changes.values()) shown = change(shown);
+        qc.setQueryData(key.current, shown);
+      };
+      if (writes.changes.size === 0)
+        writes.base = qc.getQueryData<V>(key.current);
+      const seq = ++writes.issued;
+      writes.changes.set(seq, optimistic ?? ((value) => value));
+      show();
+      try {
+        const result = await request();
+        writes.changes.delete(seq);
+        if (seq > writes.applied) {
+          writes.applied = seq;
+          writes.base = saved(result);
+        }
+        show();
+        return result;
+      } catch (error) {
+        writes.changes.delete(seq);
+        show();
+        throw error;
+      }
+    },
+    [qc]
+  );
+}
+
+/** Keys of the things with a request in flight; one stable empty set when idle. */
+export function usePendingSet<K>() {
+  const [idle] = React.useState<ReadonlySet<K>>(() => new Set());
+  const [pending, setPending] = React.useState(idle);
+  const mark = React.useCallback(
+    (key: K, isPending: boolean) => {
+      setPending((current) => {
+        if (current.has(key) === isPending) return current;
+        const next = new Set(current);
+        if (isPending) next.add(key);
+        else next.delete(key);
+        return next.size ? next : idle;
+      });
+    },
+    [idle]
+  );
+  return [pending, mark] as const;
+}
+
 interface RecommendationWrite<T> {
   /** The gallery the request acts on; its card shows as pending until it settles. */
   key: string;
@@ -53,38 +132,16 @@ interface RecommendationWrite<T> {
   picks: (result: T) => RecommendationSet;
 }
 
-const NO_KEYS: ReadonlySet<string> = new Set();
-const KEY = recommendationQuery.queryKey;
-
 /**
- * Writes to the shared recommendation picks that can overlap. Each in-flight
- * write keeps its optimistic change; a response replaces the server's picks
- * and the changes still in flight are laid over them again, so an earlier
- * response never brings back a card that a later write is hiding. The server
- * answers writes in order, so a response older than one already applied is
- * ignored. A failed write drops only its own change.
+ * Writes to the shared recommendation picks that can overlap (see
+ * `useLayeredWrites`). The card a write acts on shows as pending until its
+ * request settles.
  */
 export function useRecommendationWrites() {
-  const qc = useQueryClient();
-  const [pendingKeys, setPendingKeys] =
-    React.useState<ReadonlySet<string>>(NO_KEYS);
-  const state = React.useRef({
-    issued: 0,
-    applied: 0,
-    /** The server's picks under the changes in flight. */
-    base: undefined as RecommendationSet | undefined,
-    changes: new Map<number, (set: RecommendationSet) => RecommendationSet>(),
-  });
-
-  const markPending = React.useCallback((key: string, pending: boolean) => {
-    setPendingKeys((current) => {
-      if (current.has(key) === pending) return current;
-      const next = new Set(current);
-      if (pending) next.add(key);
-      else next.delete(key);
-      return next.size ? next : NO_KEYS;
-    });
-  }, []);
+  const [pendingKeys, markPending] = usePendingSet<string>();
+  const layered = useLayeredWrites<RecommendationSet>(
+    recommendationQuery.queryKey
+  );
 
   const write = React.useCallback(
     async <T>({
@@ -93,37 +150,14 @@ export function useRecommendationWrites() {
       request,
       picks,
     }: RecommendationWrite<T>): Promise<T> => {
-      const writes = state.current;
-      const show = () => {
-        if (!writes.base) return;
-        let shown = writes.base;
-        for (const change of writes.changes.values()) shown = change(shown);
-        qc.setQueryData(KEY, shown);
-      };
-      if (writes.changes.size === 0)
-        writes.base = qc.getQueryData<RecommendationSet>(KEY);
-      const seq = ++writes.issued;
-      writes.changes.set(seq, optimistic ?? ((set) => set));
       markPending(key, true);
-      show();
       try {
-        const result = await request();
-        writes.changes.delete(seq);
-        if (seq > writes.applied) {
-          writes.applied = seq;
-          writes.base = picks(result);
-        }
-        show();
-        return result;
-      } catch (error) {
-        writes.changes.delete(seq);
-        show();
-        throw error;
+        return await layered({ optimistic, request, saved: picks });
       } finally {
         markPending(key, false);
       }
     },
-    [qc, markPending]
+    [layered, markPending]
   );
 
   return { pendingKeys, write };
