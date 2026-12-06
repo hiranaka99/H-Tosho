@@ -7,6 +7,7 @@
 import type { SeriesTitleChoices } from "../contracts/providerResults.js";
 import type { SeriesMetadata } from "../providers/types.js";
 import type { KavitaClient } from "../kavita/client.js";
+import type { KavitaSeriesMetadataDto } from "../kavita/types.js";
 import { editionLabels, labelProviderTitle } from "./unifiedTitle.js";
 
 export type { SeriesTitleChoices };
@@ -93,6 +94,12 @@ export async function currentSeriesTags(
   client: KavitaClient,
   seriesId: number
 ): Promise<string[]> {
-  const { tags } = await client.getSeriesMetadata(seriesId);
-  return (tags ?? []).flatMap((tag) => (tag.title ? [tag.title] : []));
+  return seriesTagTitles(await client.getSeriesMetadata(seriesId));
+}
+
+/** The tag titles in Kavita series metadata that was already read. */
+export function seriesTagTitles(
+  metadata: Pick<KavitaSeriesMetadataDto, "tags">
+): string[] {
+  return (metadata.tags ?? []).flatMap((tag) => (tag.title ? [tag.title] : []));
 }

@@ -124,6 +124,28 @@ const SCAN_TASK_METHODS = [
 /** Hangfire queues that can hold scan jobs — 0.9.1 runs scans on a dedicated "scan" queue. */
 const SCAN_TASK_QUEUES = ["default", "scan"] as const;
 
+/** The H-Tosho view of a Kavita series DTO (GET /api/Series/{id}). */
+export function kavitaSeriesFromDto(series: KavitaSeriesDto): KavitaSeries {
+  return {
+    id: series.id,
+    libraryId: series.libraryId,
+    name: series.name?.trim() || `Series ${series.id}`,
+    slug: String(series.id),
+    bookCount: 0,
+    pages: series.pages ?? undefined,
+    pagesRead: series.pagesRead ?? undefined,
+    totalReads: series.totalReads ?? undefined,
+    userRating: series.userRating ?? undefined,
+    hasUserRated: series.hasUserRated ?? undefined,
+    totalChapterCount: 0,
+    lastAdded: series.lastChapterAddedUtc ?? series.lastChapterAdded,
+    created: series.created ?? undefined,
+    // The filename is not a public URL; its presence enables our proxy.
+    cover: series.coverImage ?? undefined,
+    folderPath: series.folderPath ?? undefined,
+  };
+}
+
 /**
  * Mirror of Kavita's series-name normalization (0.9.x, StringExtensions.ToNormalized):
  * strip everything except letters, digits and +! (ASCII plus fullwidth), then case-fold.
@@ -524,33 +546,12 @@ export class KavitaClient {
       path,
       arrayOf(isKavitaSeriesDto),
       reply
-    ).map((item) => this.mapSeries(item));
-  }
-
-  private mapSeries(series: KavitaSeriesDto): KavitaSeries {
-    return {
-      id: series.id,
-      libraryId: series.libraryId,
-      name: series.name?.trim() || `Series ${series.id}`,
-      slug: String(series.id),
-      bookCount: 0,
-      pages: series.pages ?? undefined,
-      pagesRead: series.pagesRead ?? undefined,
-      totalReads: series.totalReads ?? undefined,
-      userRating: series.userRating ?? undefined,
-      hasUserRated: series.hasUserRated ?? undefined,
-      totalChapterCount: 0,
-      lastAdded: series.lastChapterAddedUtc ?? series.lastChapterAdded,
-      created: series.created ?? undefined,
-      // The filename is not a public URL; its presence enables our proxy.
-      cover: series.coverImage ?? undefined,
-      folderPath: series.folderPath ?? undefined,
-    };
+    ).map((item) => kavitaSeriesFromDto(item));
   }
 
   /** GET /api/Series/{seriesId} */
   async getSeriesById(seriesId: number): Promise<KavitaSeries> {
-    return this.mapSeries(await this.getSeriesDto(seriesId));
+    return kavitaSeriesFromDto(await this.getSeriesDto(seriesId));
   }
 
   /**
@@ -573,7 +574,7 @@ export class KavitaClient {
     if (res.status === 204 || res.status === 404) return null;
     if (res.status !== 200)
       throw this.requestError(action, path, res.status, res.data);
-    return this.mapSeries(
+    return kavitaSeriesFromDto(
       this.checked(action, path, isKavitaSeriesDto, res.data)
     );
   }
@@ -692,6 +693,22 @@ export class KavitaClient {
     opts: UpdateMetadataOptions = {}
   ): Promise<void> {
     const lock = opts.lockMetadata !== false;
+    // Kavita resolves people by person id and silently drops unknown ids, so names
+    // must be resolved through the Person endpoints before the metadata write.
+    // Resolution is independent of the series read, title update and metadata
+    // read, so it starts first and runs alongside them.
+    const resolvingPeople = this.hasMetadataPatch(patch)
+      ? Promise.all([
+          patch.writers !== undefined
+            ? this.resolvePeople(patch.writers)
+            : undefined,
+          patch.artists !== undefined
+            ? this.resolvePeople(patch.artists)
+            : undefined,
+        ]).then(([writers, artists]) => ({ writers, artists }))
+      : undefined;
+    // A failed title write ends the update before the people are awaited.
+    resolvingPeople?.catch(() => undefined);
     if (patch.name !== undefined) {
       const current = await this.getSeriesDto(seriesId);
       const update: KavitaUpdateSeriesDto = {
@@ -722,23 +739,13 @@ export class KavitaClient {
       );
     }
 
-    if (this.hasMetadataPatch(patch)) {
-      // Kavita resolves people by person id and silently drops unknown ids, so names
-      // must be resolved through the Person endpoints before the write. Person
-      // resolution is independent of the metadata read — run both concurrently;
-      // a caller-supplied pre-read skips the GET entirely.
+    if (resolvingPeople) {
+      // A caller-supplied pre-read skips the metadata GET entirely.
       const [read, people] = await Promise.all([
         opts.metadata !== undefined
           ? Promise.resolve(opts.metadata)
           : this.getSeriesMetadata(seriesId),
-        Promise.all([
-          patch.writers !== undefined
-            ? this.resolvePeople(patch.writers)
-            : undefined,
-          patch.artists !== undefined
-            ? this.resolvePeople(patch.artists)
-            : undefined,
-        ]).then(([writers, artists]) => ({ writers, artists })),
+        resolvingPeople,
       ]);
       const metadata = this.normalizeMetadata(read, seriesId);
       // Kavita skips a field's value whenever its lock flag is set in the payload, so
