@@ -26,6 +26,7 @@ import {
   galleryActionLabel,
   type GalleryOwnership,
 } from "./ownership";
+import { isDetailIntentPress, useGalleryDetailPrefetch } from "./galleryDetail";
 /** Source is named in text; the dot is the only colour so the label never fights the brand rose. */
 export function SourceBadge({ source }: { source: DoujinSource }) {
   return (
@@ -402,6 +403,11 @@ export const GalleryCard = React.memo(function GalleryCard({
   const taskLabel = taskPhase && DOWNLOAD_PHASE_LOOK[taskPhase].label;
   // In an inbox, Download and Dismiss are the two triage verbs and carry equal weight.
   const triage = Boolean(onReview);
+  const detail = useGalleryDetailPrefetch();
+  const openDetails = () => {
+    detail.warm(item);
+    onOpen(item);
+  };
   const originText = origin
     ? `via ${origin.label}${origin.removed ? " · removed watch" : ""} · ${timeAgo(origin.foundAt)}`
     : "";
@@ -417,7 +423,11 @@ export const GalleryCard = React.memo(function GalleryCard({
     >
       <button
         type="button"
-        onClick={() => (selectMode ? onToggleSelect?.(item) : onOpen(item))}
+        onPointerDown={(event) => {
+          // A press in selection mode selects; it never opens Gallery Detail.
+          if (!selectMode && isDetailIntentPress(event)) detail.prefetch(item);
+        }}
+        onClick={() => (selectMode ? onToggleSelect?.(item) : openDetails())}
         className={cn(
           "min-w-0 text-left",
           compact
@@ -613,7 +623,7 @@ export const GalleryCard = React.memo(function GalleryCard({
                 size="sm"
                 variant="outline"
                 className="min-w-0 flex-1 px-2"
-                onClick={() => onOpen(item)}
+                onClick={openDetails}
                 aria-label={`View details for ${item.title}`}
               >
                 Details
@@ -627,7 +637,7 @@ export const GalleryCard = React.memo(function GalleryCard({
               size="sm"
               variant="outline"
               className="max-lg:min-h-11 pointer-coarse:min-h-11 min-w-0 flex-1 px-2"
-              onClick={() => onOpen(item)}
+              onClick={openDetails}
               aria-label={`Open details for ${item.title}`}
             >
               View details
