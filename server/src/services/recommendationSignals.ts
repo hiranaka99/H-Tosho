@@ -4,7 +4,9 @@ import { mapLimit } from "../lib/http.js";
 import {
   clearCachedSeriesMetadataForSignals,
   getCachedSeriesMetadataForSignals,
+  loadSavedSignalMetadata,
   setCachedSeriesMetadataForSignals,
+  signalGenres,
 } from "./seriesMetadataCache.js";
 import {
   getKavitaConnection,
@@ -165,6 +167,25 @@ export async function buildKavitaSignals(): Promise<KavitaSeriesSignal[]> {
       return [];
     }
   }
+  const remembered = (series: KavitaSeries) => {
+    const cached = metadata.get(series.id);
+    return cached &&
+      Date.now() - cached.at < TTL_MS &&
+      cached.signal.name === series.name
+      ? cached
+      : undefined;
+  };
+  // Start from the series search metadata saved by library browsing, so a
+  // restart or an expired signal does not read every series from Kavita again.
+  const saved = loadSavedSignalMetadata(
+    listing.series
+      .filter(
+        (series) =>
+          !remembered(series) &&
+          !getCachedSeriesMetadataForSignals(series.id, TTL_MS)
+      )
+      .map((series) => series.id)
+  );
   return mapLimit(listing.series, 8, async (series) => {
     const engagement = {
       id: series.id,
@@ -177,21 +198,27 @@ export async function buildKavitaSignals(): Promise<KavitaSeriesSignal[]> {
       created: series.created,
       lastAdded: series.lastAdded,
     };
+    const fresh = remembered(series);
+    if (fresh) return { ...fresh.signal, ...engagement };
     const cached = metadata.get(series.id);
-    if (
-      cached &&
-      Date.now() - cached.at < TTL_MS &&
-      cached.signal.name === series.name
-    ) {
-      return { ...cached.signal, ...engagement };
+    const savedMeta = saved.get(series.id);
+    if (savedMeta) {
+      const signal: KavitaSeriesSignal = {
+        ...engagement,
+        name: series.name,
+        tags: [...savedMeta.genres, ...savedMeta.tags],
+        genres: savedMeta.genres,
+        artists: savedMeta.artists,
+        webLinks: savedMeta.webLinks,
+      };
+      metadata.set(series.id, { at: Date.now(), signal });
+      return signal;
     }
     try {
       const preloaded = getCachedSeriesMetadataForSignals(series.id, TTL_MS);
       const meta = preloaded ?? (await client.getSeriesMetadata(series.id));
       if (!preloaded) setCachedSeriesMetadataForSignals(series.id, meta);
-      const genres = (meta.genres ?? [])
-        .map((tag) => tag.title?.trim() ?? "")
-        .filter(Boolean);
+      const genres = signalGenres(meta);
       const rawTags = (meta.tags ?? [])
         .map((tag) => tag.title?.trim() ?? "")
         .filter(Boolean);

@@ -332,38 +332,70 @@ function fragmentFor(
   return ns ? `${ns}:${encoded}` : encoded;
 }
 
+/** Each resolved tag name (lowercased) mapped to its info, or null when the provider knows no such tag. */
+type TagResolutions = Map<string, ResolvedTagInfo | null>;
+
+/** Tag lookups in flight at once while resolving a profile's tags. */
+const TAG_RESOLVE_CONCURRENCY = 8;
+
 /**
  * Resolve Hitomi namespaces & catalog counts for top profile tags (especially
  * un-namespaced tags from Kavita, nHentai, and liked galleries). Cached in the
  * provider; gracefully no-ops when the provider stub lacks `resolveTagInfo`.
+ * Names already in `known` are not looked up again. A failed lookup is left
+ * out, so a later call retries it.
  */
-async function resolveProfileTags(
+async function resolveTagNames(
   profile: TasteProfile,
-  provider: DoujinProvider | null | undefined
-): Promise<Map<string, ResolvedTagInfo>> {
-  const out = new Map<string, ResolvedTagInfo>();
+  provider: DoujinProvider | null | undefined,
+  known: TagResolutions = new Map()
+): Promise<TagResolutions> {
+  const out: TagResolutions = new Map();
   const resolveTagInfo = provider?.resolveTagInfo?.bind(provider);
   if (!resolveTagInfo) return out;
-  const tagTerms = profile.terms
-    .filter(
-      (t) =>
-        t.kind === "tag" &&
-        (t.nsBySource.hitomi ?? null) !== "language" &&
-        !isBoilerplateTag(t.name)
-    )
-    .slice(0, TAG_QUERY_POOL);
-  const results = await mapLimit(tagTerms, 4, async (term) => {
-    try {
-      const info = await resolveTagInfo(term.name);
-      return info ? { key: term.name.toLowerCase(), info } : null;
-    } catch {
-      return null;
+  const names = [
+    ...new Set(
+      profile.terms
+        .filter(
+          (t) =>
+            t.kind === "tag" &&
+            (t.nsBySource.hitomi ?? null) !== "language" &&
+            !isBoilerplateTag(t.name)
+        )
+        .slice(0, TAG_QUERY_POOL)
+        .map((t) => t.name)
+    ),
+  ];
+  const results = await mapLimit(
+    names,
+    TAG_RESOLVE_CONCURRENCY,
+    async (name) => {
+      const key = name.toLowerCase();
+      if (known.has(key)) return { key, info: known.get(key) ?? null };
+      try {
+        const info = await resolveTagInfo(name);
+        return {
+          key,
+          info: info ? { ns: info.ns, count: info.count } : null,
+        };
+      } catch {
+        return null;
+      }
     }
-  });
-  for (const entry of results) {
-    if (entry)
-      out.set(entry.key, { ns: entry.info.ns, count: entry.info.count });
-  }
+  );
+  for (const entry of results) if (entry) out.set(entry.key, entry.info);
+  return out;
+}
+
+/** The profile's resolved top tags; tags the provider does not know are left out. */
+async function resolveProfileTags(
+  profile: TasteProfile,
+  provider: DoujinProvider | null | undefined,
+  known?: TagResolutions
+): Promise<Map<string, ResolvedTagInfo>> {
+  const out = new Map<string, ResolvedTagInfo>();
+  for (const [key, info] of await resolveTagNames(profile, provider, known))
+    if (info) out.set(key, info);
   return out;
 }
 
@@ -1024,6 +1056,16 @@ function termsFromPicks(items: RecommendationItem[]): {
     series: top(byKind.series),
   };
 }
+/** Whether the candidate pool is missing, too old, or was fetched from other Doujin Providers. */
+function candidatePoolExpired(providers: (DoujinProvider | null)[]): boolean {
+  return (
+    !candidatePool ||
+    candidatePool.providers.length !== providers.length ||
+    candidatePool.providers.some((p, i) => p !== providers[i]) ||
+    Date.now() - candidatePool.at >= CANDIDATE_POOL_TTL_MS
+  );
+}
+
 async function doGenerate(
   date: string,
   nonce: number
@@ -1032,7 +1074,17 @@ async function doGenerate(
   // Legacy downloads without tags are scraped in the background; this roll
   // uses the tags that exist now and later rolls pick up what it finds.
   startTagBackfill(persistGalleryTags);
-  const kavitaSignals = await buildKavitaSignals();
+  // The recommending Doujin Providers; a swapped provider invalidates the pool.
+  const providers = SOURCES.map((source) => getDoujinProvider(source));
+  const tagProvider = providers.find((p) => p?.resolveTagInfo !== undefined);
+  const kavitaSignalsBuilt = buildKavitaSignals();
+  // A cold pool always searches, so resolve the tags that need no Kavita
+  // signals (downloads, likes, watches) while those signals load. The full
+  // profile below reuses these and resolves only what Kavita adds.
+  const earlyTags: Promise<TagResolutions> = candidatePoolExpired(providers)
+    ? resolveTagNames(buildProfile([]), tagProvider)
+    : Promise.resolve(new Map());
+  const kavitaSignals = await kavitaSignalsBuilt;
   const profile = buildProfile(kavitaSignals);
   // Downloaded, queued, owned, dismissed, and unreviewed Following items are
   // hard exclusions. History is initially a freshness exclusion, then becomes
@@ -1063,15 +1115,7 @@ async function doGenerate(
     profile,
     getDownloaderSettings().hitomiBannedTags,
   ]);
-  // The recommending Doujin Providers; a swapped provider invalidates the pool.
-  const providers = SOURCES.map((source) => getDoujinProvider(source));
-  if (
-    !candidatePool ||
-    candidatePool.key !== poolKey ||
-    candidatePool.providers.length !== providers.length ||
-    candidatePool.providers.some((p, i) => p !== providers[i]) ||
-    Date.now() - candidatePool.at >= CANDIDATE_POOL_TTL_MS
-  ) {
+  if (candidatePoolExpired(providers) || candidatePool?.key !== poolKey) {
     candidatePool = {
       key: poolKey,
       at: Date.now(),
@@ -1111,30 +1155,36 @@ async function doGenerate(
     });
     return { candidates, popular };
   };
-  let { candidates, popular } = await readFreshPool();
-  let resolvedTags = new Map<string, ResolvedTagInfo>();
   // Count picks under the same gallery/work/artist constraints as selection,
   // rather than treating many galleries from one artist as a full pool. This
   // probe leaves the roll's RNG untouched and fetching stays bounded to one batch.
-  const usable = selectRecommendations(
-    [
-      ...[...candidates.values()].map((candidate) => ({
-        ...candidate,
-        score: 1,
-      })),
-      ...popular.map(asCandidate),
-    ],
-    TOTAL_PICKS + RESERVE_PICKS,
-    () => 0
-  );
-  if (usable.length < TOTAL_PICKS + RESERVE_PICKS) {
+  const fillsPicksAndReserves = (
+    library: Map<string, Candidate>,
+    fallback: RecommendationItem[]
+  ) =>
+    selectRecommendations(
+      [
+        ...[...library.values()].map((candidate) => ({
+          ...candidate,
+          score: 1,
+        })),
+        ...fallback.map(asCandidate),
+      ],
+      TOTAL_PICKS + RESERVE_PICKS,
+      () => 0
+    ).length >=
+    TOTAL_PICKS + RESERVE_PICKS;
+  let { candidates, popular } = await readFreshPool();
+  let resolvedTags = new Map<string, ResolvedTagInfo>();
+  if (!fillsPicksAndReserves(candidates, popular)) {
     if (
       profile.terms.length >= MIN_PROFILE_TERMS ||
       getRecommendationFeedback().liked.length > 0
     ) {
       resolvedTags = await resolveProfileTags(
         profile,
-        providers.find((p) => p?.resolveTagInfo !== undefined)
+        tagProvider,
+        await earlyTags
       );
       const termIndex = new Map(
         profile.terms.map((term) => [
@@ -1151,20 +1201,24 @@ async function doGenerate(
       );
       for (const [key, candidate] of fetched)
         pool.candidates.set(key, candidate);
+      pool.candidates = new Map([...pool.candidates].slice(-480));
+      ({ candidates, popular } = await readFreshPool());
     }
-    const fetchedPopular = await gatherPopular(
-      hardExcluded,
-      rng,
-      excludeIds,
-      queryLanguage
-    );
-    const popularByKey = new Map(
-      pool.popular.map((item) => [keyOf(item), item])
-    );
-    for (const item of fetchedPopular) popularByKey.set(keyOf(item), item);
-    pool.popular = [...popularByKey.values()].slice(-240);
-    pool.candidates = new Map([...pool.candidates].slice(-480));
-    ({ candidates, popular } = await readFreshPool());
+    // The popular fallback only tops up what library candidates cannot fill.
+    if (!fillsPicksAndReserves(candidates, [])) {
+      const fetchedPopular = await gatherPopular(
+        hardExcluded,
+        rng,
+        excludeIds,
+        queryLanguage
+      );
+      const popularByKey = new Map(
+        pool.popular.map((item) => [keyOf(item), item])
+      );
+      for (const item of fetchedPopular) popularByKey.set(keyOf(item), item);
+      pool.popular = [...popularByKey.values()].slice(-240);
+      ({ candidates, popular } = await readFreshPool());
+    }
   }
   candidateCount = candidates.size;
   const globalTagCounts = new Map<string, number>();
