@@ -616,7 +616,10 @@ test("Following organizes watches, recovers revisions, checks paused watches and
     .getByRole("button", { name: "Delete folder", exact: true })
     .click();
   await expect(dialog).toHaveCount(0);
-  expect((await watchByQuery(page, query)).folderId).toBeNull();
+  // The folder goes at once; its delete saves behind it.
+  await expect
+    .poll(async () => (await watchByQuery(page, query)).folderId)
+    .toBeNull();
   await closeManage();
   await folderFilter.selectOption("unfiled");
   await page

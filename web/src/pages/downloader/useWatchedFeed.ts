@@ -42,7 +42,7 @@ export function useWatchedFeed(
   const [feedWatch, setFeedWatch] = React.useState("");
   const [feedFolder, setFeedFolder] = React.useState("");
   const foldersQuery = useQuery({
-    queryKey: ["watched-search-folders"],
+    queryKey: queryKeys.watchedSearchFolders(),
     queryFn: api.watchedSearchFolders,
     enabled: tab === "watched",
     staleTime: 30_000,
