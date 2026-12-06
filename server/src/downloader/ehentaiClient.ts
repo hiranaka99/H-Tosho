@@ -178,13 +178,25 @@ export function isPublicAddress(ip: string): boolean {
 
 /** Resolve + validate a hostname once, returning a pinned public address.
  *  Every returned address must be public; the first is pinned for the
- *  connection. */
+ *  connection. Concurrent callers for one hostname share the resolution in
+ *  flight, and its outcome. */
 function resolvePinnedAddress(hostname: string): Promise<string> {
   const key = hostname.toLowerCase();
   const cached = pinnedAddressCache.get(key);
   if (cached && cached.expiresAt > Date.now())
     return Promise.resolve(cached.address);
   if (cached) pinnedAddressCache.delete(key);
+  const inFlight = pinnedAddressLookups.get(key);
+  if (inFlight) return inFlight;
+  const lookup = lookupPinnedAddress(hostname, key).finally(() => {
+    if (pinnedAddressLookups.get(key) === lookup)
+      pinnedAddressLookups.delete(key);
+  });
+  pinnedAddressLookups.set(key, lookup);
+  return lookup;
+}
+
+function lookupPinnedAddress(hostname: string, key: string): Promise<string> {
   return new Promise((resolve, reject) => {
     dns.lookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
       if (error)
@@ -233,6 +245,8 @@ const pinnedAddressCache = new Map<
   string,
   { address: string; expiresAt: number }
 >();
+/** Resolutions in flight, by lowercased hostname. */
+const pinnedAddressLookups = new Map<string, Promise<string>>();
 
 /** Coalesce streamed body chunks into writes of about this size. */
 const WRITE_COALESCE_BYTES = 256 * 1024;
