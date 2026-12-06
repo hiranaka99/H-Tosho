@@ -9,6 +9,7 @@ import {
   clearCachedSeriesMetadataForSignals,
   getCachedSeriesMetadataForSignals,
   setCachedSeriesMetadataForSignals,
+  signalGenres,
   type CachedKavitaMetadata,
 } from "./seriesMetadataCache.js";
 
@@ -18,7 +19,7 @@ export interface MetadataSource {
     seriesId: number
   ): Promise<
     Pick<KavitaSeriesMetadataDto, "pencillers" | "inkers" | "writers"> &
-      Partial<Pick<KavitaSeriesMetadataDto, "tags">>
+      Partial<Pick<KavitaSeriesMetadataDto, "tags" | "genres" | "webLinks">>
   >;
 }
 
@@ -61,6 +62,9 @@ interface Flight {
 interface Save extends Entry {
   id: number;
   generation: number;
+  /** Saved alongside so recommendation taste signals can start from the row. */
+  genres: string[];
+  webLinks: string | null;
 }
 
 const cache = new Map<number, Entry>();
@@ -217,6 +221,8 @@ function persist(connectionKey: string, epoch: number, saves: Save[]): void {
         const values = {
           artistsJson: JSON.stringify(row.artists),
           tagsJson: row.tags === null ? null : JSON.stringify(row.tags),
+          genresJson: JSON.stringify(row.genres),
+          webLinks: row.webLinks,
           readAt: row.at,
         };
         tx.insert(table)
@@ -255,7 +261,14 @@ async function readOne(
       const now = Date.now();
       setCacheEntry(id, { ...entry, at: now });
       if (rawMeta) setCachedSeriesMetadataForSignals(id, rawMeta, now);
-      saves.push({ ...entry, at: now, id, generation });
+      saves.push({
+        ...entry,
+        at: now,
+        id,
+        generation,
+        genres: signalGenres(rawMeta),
+        webLinks: rawMeta?.webLinks ?? null,
+      });
     }
   };
   try {
