@@ -30,7 +30,12 @@ import {
 } from "../../services/seriesCoverCache.js";
 
 import { errMsg } from "../../lib/errors.js";
-import { connectedClient, intParam, kavitaCoverUrl } from "./helpers.js";
+import {
+  connectedClient,
+  etagMatches,
+  intParam,
+  kavitaCoverUrl,
+} from "./helpers.js";
 export { invalidateSeriesCoverCache };
 export const api = new Hono();
 
@@ -99,15 +104,6 @@ onSettingChange("kavita-connection", () => {
   invalidateSeriesCoverCache();
   kavitaStatusTest = null;
 });
-
-function etagMatches(header: string | undefined, tag: string): boolean {
-  if (!header) return false;
-  const bare = tag.replace(/^W\//, "");
-  return header.split(",").some((candidate) => {
-    const value = candidate.trim();
-    return value === "*" || value.replace(/^W\//, "") === bare;
-  });
-}
 
 const stringList = (values: unknown): string[] =>
   Array.isArray(values)

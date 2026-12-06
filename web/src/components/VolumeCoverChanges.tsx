@@ -17,6 +17,30 @@ const VOLUME_COVER_PAGE_SIZE = 20;
 const plural = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`;
 
+function volumeCoverSummary(
+  entries: VolumeCoverReviewEntry[],
+  changed: VolumeCoverReviewEntry[],
+  rest: VolumeCoverReviewEntry[],
+  compared: boolean
+): string {
+  const added = changed.filter((e) => e.change === "new").length;
+  const updated = changed.length - added;
+  const missing = entries.filter((e) => e.volumeId === null).length;
+  const parts = compared
+    ? [
+        updated ? `${updated} updated` : null,
+        added ? `${added} new` : null,
+        changed.length === 0 ? "No changes since the last apply" : null,
+        rest.length ? `${rest.length} unchanged` : null,
+        missing ? `${missing} with no matching Kavita volume` : null,
+      ]
+    : [
+        plural(entries.length, "cover"),
+        missing ? `${missing} with no matching Kavita volume` : null,
+      ];
+  return parts.filter(Boolean).join(" · ");
+}
+
 /** Small volume cover; tap to enlarge, like the series covers above it. */
 function VolumeThumb({
   src,
@@ -203,21 +227,7 @@ export const VolumeCoverChanges = React.memo(function VolumeCoverChanges({
     ? entries.filter((e) => e.change === "new" || e.change === "updated")
     : [];
   const rest = compared ? entries.filter((e) => e.change === "same") : entries;
-  const added = changed.filter((e) => e.change === "new").length;
-  const updated = changed.length - added;
-  const missing = entries.filter((e) => e.volumeId === null).length;
-  const summary = compared
-    ? [
-        updated ? `${updated} updated` : null,
-        added ? `${added} new` : null,
-        changed.length === 0 ? "No changes since the last apply" : null,
-        rest.length ? `${rest.length} unchanged` : null,
-        missing ? `${missing} with no matching Kavita volume` : null,
-      ]
-    : [
-        plural(entries.length, "cover"),
-        missing ? `${missing} with no matching Kavita volume` : null,
-      ];
+  const summaryText = volumeCoverSummary(entries, changed, rest, compared);
 
   return (
     <section
@@ -230,7 +240,7 @@ export const VolumeCoverChanges = React.memo(function VolumeCoverChanges({
         </h3>
         {current.isSuccess && (
           <p className="text-sm text-muted">
-            {summary.filter(Boolean).join(" · ")}
+            {summaryText}
             {skipReason && ` · Not synced: ${skipReason}`}
           </p>
         )}

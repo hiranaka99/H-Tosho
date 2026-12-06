@@ -28,7 +28,7 @@ import {
 } from "../../services/metadataCoverRestore.js";
 import { protectedMerge } from "../../merge/index.js";
 import { parseJobCommand, type JobPayloads } from "../../contracts/jobs.js";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
 import { getProvider } from "../../providers/registry.js";
@@ -61,33 +61,22 @@ import type { SeriesVolumeCovers } from "../../contracts/volumeCovers.js";
 import { errMsg } from "../../lib/errors.js";
 import {
   connectedClient,
+  etagMatches,
   resolveJobContext,
   intParam,
   kavitaCoverUrl,
 } from "./helpers.js";
 export const api = new Hono();
-function etagMatches(header: string | undefined, tag: string): boolean {
-  if (!header) return false;
-  const bare = tag.replace(/^W\//, "");
-  return header.split(",").some((candidate) => {
-    const value = candidate.trim();
-    return value === "*" || value.replace(/^W\//, "") === bare;
-  });
-}
-
-api.get("/series/:id/metadata-history/:operationId/assets/:assetId", (c) => {
-  const id = intParam(c.req.param("id"));
-  if (id === null || id <= 0)
-    return c.json({ error: "Invalid series id" }, 400);
-  const operationId = c.req.param("operationId");
-  const assetId = c.req.param("assetId");
+function serveRetainedCoverAsset(
+  c: Context,
+  assetId: string,
+  notFoundError: string,
+  hasAsset: () => boolean,
+  loadAsset: () => { data: Buffer; mediaType: string } | null
+) {
   const etag = `"${assetId}"`;
   if (etagMatches(c.req.header("If-None-Match"), etag)) {
-    if (!hasRetainedCoverAsset(id, operationId, assetId))
-      return c.json(
-        { error: "Retained cover image not found for this operation" },
-        404
-      );
+    if (!hasAsset()) return c.json({ error: notFoundError }, 404);
     return new Response(null, {
       status: 304,
       headers: {
@@ -98,12 +87,8 @@ api.get("/series/:id/metadata-history/:operationId/assets/:assetId", (c) => {
       },
     });
   }
-  const asset = retainedCoverAsset(id, operationId, assetId);
-  if (!asset)
-    return c.json(
-      { error: "Retained cover image not found for this operation" },
-      404
-    );
+  const asset = loadAsset();
+  if (!asset) return c.json({ error: notFoundError }, 404);
   c.header("Cache-Control", "private, no-cache");
   c.header("ETag", etag);
   c.header("X-Content-Type-Options", "nosniff");
@@ -115,6 +100,21 @@ api.get("/series/:id/metadata-history/:operationId/assets/:assetId", (c) => {
       ? new Uint8Array(buffer, asset.data.byteOffset, asset.data.byteLength)
       : Uint8Array.from(asset.data);
   return c.body(bytes);
+}
+
+api.get("/series/:id/metadata-history/:operationId/assets/:assetId", (c) => {
+  const id = intParam(c.req.param("id"));
+  if (id === null || id <= 0)
+    return c.json({ error: "Invalid series id" }, 400);
+  const operationId = c.req.param("operationId");
+  const assetId = c.req.param("assetId");
+  return serveRetainedCoverAsset(
+    c,
+    assetId,
+    "Retained cover image not found for this operation",
+    () => hasRetainedCoverAsset(id, operationId, assetId),
+    () => retainedCoverAsset(id, operationId, assetId)
+  );
 });
 api.get(
   "/series/:id/metadata-restore-previews/:previewId/assets/:assetId",
@@ -124,40 +124,13 @@ api.get(
       return c.json({ error: "Invalid series id" }, 400);
     const previewId = c.req.param("previewId");
     const assetId = c.req.param("assetId");
-    const etag = `"${assetId}"`;
-    if (etagMatches(c.req.header("If-None-Match"), etag)) {
-      if (!hasRetainedPreviewCoverAsset(id, previewId, assetId))
-        return c.json(
-          { error: "Current preview image not found for this series" },
-          404
-        );
-      return new Response(null, {
-        status: 304,
-        headers: {
-          "Cache-Control": "private, no-cache",
-          ETag: etag,
-          "X-Content-Type-Options": "nosniff",
-          "Content-Security-Policy": "default-src 'none'; sandbox",
-        },
-      });
-    }
-    const asset = retainedPreviewCoverAsset(id, previewId, assetId);
-    if (!asset)
-      return c.json(
-        { error: "Current preview image not found for this series" },
-        404
-      );
-    c.header("Cache-Control", "private, no-cache");
-    c.header("ETag", etag);
-    c.header("X-Content-Type-Options", "nosniff");
-    c.header("Content-Security-Policy", "default-src 'none'; sandbox");
-    c.header("Content-Type", asset.mediaType);
-    const buffer = asset.data.buffer;
-    const bytes =
-      buffer instanceof ArrayBuffer
-        ? new Uint8Array(buffer, asset.data.byteOffset, asset.data.byteLength)
-        : Uint8Array.from(asset.data);
-    return c.body(bytes);
+    return serveRetainedCoverAsset(
+      c,
+      assetId,
+      "Current preview image not found for this series",
+      () => hasRetainedPreviewCoverAsset(id, previewId, assetId),
+      () => retainedPreviewCoverAsset(id, previewId, assetId)
+    );
   }
 );
 api.get("/series/:id/metadata-history", (c) => {
