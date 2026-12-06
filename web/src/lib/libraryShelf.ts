@@ -65,6 +65,8 @@ const NAME_COLLATOR = new Intl.Collator();
 /** One series with its search text lowercased and its date parsed once per library update. */
 export interface LibraryEntry {
   row: SeriesRow;
+  /** Where the series stands in the library as listed, before any sort. */
+  position: number;
   bucket: LibraryBucket;
   name: string;
   artists: string[];
@@ -85,11 +87,12 @@ export function indexLibraryRows(
 ): LibraryIndex {
   const byId = new Map<number, LibraryEntry>();
   const counts = { matched: 0, review: 0, unmatched: 0, failed: 0 };
-  const entries = rows.map((row) => {
+  const entries = rows.map((row, position) => {
     const bucket = rowBucket(row, threshold);
     if (bucket !== "other") counts[bucket]++;
     const entry: LibraryEntry = {
       row,
+      position,
       bucket,
       name: row.name.toLowerCase(),
       artists: (row.artists ?? []).map((artist) => artist.toLowerCase()),

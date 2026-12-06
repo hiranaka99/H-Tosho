@@ -34,17 +34,22 @@ export function toggleShelfSelection(
   return next;
 }
 
-/** Looks each selected series up by ID, in the order they were picked, instead of scanning the library. */
+/**
+ * The selected series in the library's order, whatever order they were picked
+ * in: each is looked up by ID instead of scanning the library.
+ */
 export function selectedShelfRows(
   byId: ReadonlyMap<number, LibraryEntry>,
   selected: ReadonlySet<number>
 ): SeriesRow[] {
-  const rows: SeriesRow[] = [];
+  const entries: LibraryEntry[] = [];
   for (const id of selected) {
     const entry = byId.get(id);
-    if (entry) rows.push(entry.row);
+    if (entry) entries.push(entry);
   }
-  return rows;
+  return entries
+    .toSorted((a, b) => a.position - b.position)
+    .map((entry) => entry.row);
 }
 
 export interface BulkUnmatchResult {
