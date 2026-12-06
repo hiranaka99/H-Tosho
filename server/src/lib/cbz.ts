@@ -2,6 +2,7 @@ export { lastSegment, pathContains } from "./paths.js";
 import { errnoCode } from "../contracts/guards.js";
 import { randomUUID, createHash } from "node:crypto";
 import { archiveMutations, archiveResourceAsync } from "./mutations.js";
+import { pathExists } from "./paths.js";
 import { mapLimit } from "./http.js";
 import { deflateRaw, inflateRaw, inflateRawSync } from "node:zlib";
 import { promisify } from "node:util";
@@ -1292,12 +1293,6 @@ export interface MergeCbzOutcome {
   chaptered: string[];
   failed: { file: string; error: string }[];
 }
-
-const pathExists = (p: string) =>
-  fs.promises.access(p).then(
-    () => true,
-    () => false
-  );
 
 /**
  * Move a set of .cbz files into one folder and stamp the given chapter numbers

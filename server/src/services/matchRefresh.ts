@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { and, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { seriesRevision } from "../db/revisions.js";
+import type { JobLogEntry, LogFn } from "../jobs/queue.js";
 import { KavitaClient } from "../kavita/client.js";
 import { mapLimit } from "../lib/http.js";
 import {
@@ -354,16 +355,12 @@ export interface MatchRefreshResult {
   skipped: number;
 }
 
-type RefreshLogLevel = "info" | "warn" | "success";
-
 export async function refreshMatchedSeries(options: {
   checkCancelled: () => void;
   progress: (current: number, total: number) => void;
-  log: (level: RefreshLogLevel, message: string) => void;
+  log: LogFn;
   /** Writes one chunk's log lines together, in order; defaults to `log` per line. */
-  logBatch?: (
-    entries: readonly { level: RefreshLogLevel; message: string }[]
-  ) => void;
+  logBatch?: (entries: readonly JobLogEntry[]) => void;
   signal?: AbortSignal;
 }): Promise<MatchRefreshResult> {
   const connection = getKavitaConnection(),
@@ -435,7 +432,7 @@ export async function refreshMatchedSeries(options: {
   options.progress(0, matches.length);
   const logChunk =
     options.logBatch ??
-    ((entries: readonly { level: RefreshLogLevel; message: string }[]) => {
+    ((entries: readonly JobLogEntry[]) => {
       for (const { level, message } of entries) options.log(level, message);
     });
   /** Count a finished chunk; progress is written once per chunk. */
@@ -549,7 +546,7 @@ export async function refreshMatchedSeries(options: {
 
       const latestBySeriesId = new Map<number, SeriesMetadata>();
       const failedInChunk = new Set<number>();
-      const chunkLogs: { level: RefreshLogLevel; message: string }[] = [];
+      const chunkLogs: JobLogEntry[] = [];
       for (const match of chunk) {
         const latest =
           batch?.get(match.providerSeriesId) ??
@@ -662,7 +659,7 @@ export async function refreshMatchedSeries(options: {
 /** One Discord message per refresh, only for provider states not announced before. */
 async function notifyNewUpdates(
   connectionKey: string,
-  log: (level: "info" | "warn" | "success", message: string) => void
+  log: LogFn
 ): Promise<void> {
   const table = schema.matchUpdates,
     db = getDb();

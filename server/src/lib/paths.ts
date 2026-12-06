@@ -65,10 +65,23 @@ export function canonicalPath(value: string): string {
   }
 }
 
-// fs.promises.realpath is the native resolver (realpathSync.native); the
-// callback fs.realpath is the JS resolver safeRealpath uses. Each fallback
-// step mirrors canonicalPath so both variants spell paths identically.
-const realpathJs = promisify(fs.realpath);
+/**
+ * The JS realpath resolver (callback `fs.realpath`, as `fs.realpathSync` and
+ * `safeRealpath` use), promisified. `fs.promises.realpath` is the native
+ * resolver (`realpathSync.native`) and can spell Windows paths differently
+ * from identities stored so far, so the two are never mixed for one identity.
+ */
+export const realpathJs = promisify(fs.realpath);
+
+/** Whether `file` exists, without throwing. */
+export const pathExists = (file: string): Promise<boolean> =>
+  fs.promises.access(file).then(
+    () => true,
+    () => false
+  );
+
+// canonicalPathAsync: each fallback step mirrors canonicalPath so both
+// variants spell paths identically.
 
 /** Non-blocking canonicalPath: a network-drive realpath never blocks the event loop. */
 export async function canonicalPathAsync(value: string): Promise<string> {

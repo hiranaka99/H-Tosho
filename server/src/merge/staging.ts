@@ -1,4 +1,4 @@
-import fs from "node:fs";
+import { pathExists } from "../lib/paths.js";
 import { JobCancelled } from "../jobs/lifecycle.js";
 import type { Job, LogFn } from "../jobs/queue.js";
 import { persistMergeState } from "./stateStore.js";
@@ -46,10 +46,7 @@ export async function stageMergeDownloads(
   ): Promise<string | null> => {
     const output = task?.outputPath;
     if (!output?.toLowerCase().endsWith(".cbz")) return null;
-    return fs.promises.access(output).then(
-      () => output,
-      () => null
-    );
+    return (await pathExists(output)) ? output : null;
   };
   const archiveExists = async (task: ReturnType<typeof queue.get>) =>
     (await archivePath(task)) !== null;

@@ -1,6 +1,12 @@
 import { sleep } from "../lib/http.js";
 
 export type ScanOutcome = "completed" | "timed-out" | "status-unavailable";
+
+/**
+ * How long after a wait begins an idle Kavita task status may be trusted
+ * (with a caller's `verify`) rather than read as a task not yet visible.
+ */
+export const DEFAULT_SCAN_SETTLE_MS = 1_000;
 interface ScanClient {
   isTaskRunning(): Promise<boolean>;
 }
@@ -44,7 +50,7 @@ export async function waitForScan(
   const wait = options.sleep ?? sleep;
   const startedAt = now();
   const graceUntil = startedAt + (options.graceMs ?? 15_000);
-  const settledAt = startedAt + (options.settleMs ?? 1_000);
+  const settledAt = startedAt + (options.settleMs ?? DEFAULT_SCAN_SETTLE_MS);
   const basePollMs = options.pollMs ?? 5_000;
   let observed = false;
   let pollsAfterGrace = 0;

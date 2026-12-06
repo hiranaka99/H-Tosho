@@ -1,6 +1,4 @@
-import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import { inArray } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { JobCancelled } from "../jobs/lifecycle.js";
@@ -11,7 +9,12 @@ import { waitForScan } from "../kavita/scans.js";
 import type { KavitaChapterDto } from "../kavita/types.js";
 import { mapLimit } from "../lib/http.js";
 import { archiveResourceAsync } from "../lib/mutations.js";
-import { lastSegment, pathContains } from "../lib/paths.js";
+import {
+  lastSegment,
+  pathContains,
+  pathExists,
+  realpathJs,
+} from "../lib/paths.js";
 import type {
   KavitaMergeClient,
   MergeJobPort,
@@ -19,10 +22,9 @@ import type {
   ResolvedMergeTiming,
 } from "./types.js";
 
-const realpathAsync = promisify(fs.realpath);
 async function safeRealpathAsync(targetPath: string): Promise<string> {
   try {
-    return await realpathAsync(targetPath);
+    return await realpathJs(targetPath);
   } catch {
     return path.resolve(targetPath);
   }
@@ -52,12 +54,8 @@ export async function removeVacantSourceSeries(
         for (const file of chapter.files ?? []) {
           if (!file.filePath) continue;
           const local = paths.toHost(file.filePath);
-          const exists = await fs.promises.access(local).then(
-            () => true,
-            () => false
-          );
           if (
-            exists &&
+            (await pathExists(local)) &&
             !pathContains(targetKey, await archiveResourceAsync(local))
           ) {
             remaining = true;

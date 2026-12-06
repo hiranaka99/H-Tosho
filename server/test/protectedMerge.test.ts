@@ -596,7 +596,7 @@ function makeFixture(
   label: string,
   opts?: {
     mappings?: { kavitaPath: string; localPath: string }[];
-    chapterCacheTtlMs?: number;
+    kavitaCacheTtlMs?: number;
     /** Kavita scan polling; the defaults keep tests fast. */
     scan?: { pollMs: number; graceMs: number };
   }
@@ -716,7 +716,7 @@ function makeFixture(
       },
     },
     {
-      chapterCacheTtlMs: opts?.chapterCacheTtlMs ?? 5_000,
+      kavitaCacheTtlMs: opts?.kavitaCacheTtlMs ?? 5_000,
       downloadFallbackPollMs: 50,
       scanPollMs: opts?.scan?.pollMs ?? 10,
       scanGraceMs: opts?.scan?.graceMs ?? 20,
@@ -2093,7 +2093,7 @@ test("registerMergedDownloads reviews, rechecks, rejects async enqueue, and link
 });
 
 test("registerMergedDownloads reuses chapter listings for its recheck only within the cache lifetime", async () => {
-  const f = makeFixture("register-chapter-cache", { chapterCacheTtlMs: 1_000 });
+  const f = makeFixture("register-chapter-cache", { kavitaCacheTtlMs: 1_000 });
   const register = (prepare: () => Promise<number>) =>
     f.merge.registerMergedDownloads("Target", {
       prepare,
