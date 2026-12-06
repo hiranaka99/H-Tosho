@@ -696,14 +696,6 @@ export function Downloader() {
       ),
     [completed]
   );
-  const downloadedResetKey = React.useMemo(() => {
-    if (!completed) return null;
-    let latest = "";
-    for (const item of completed)
-      if ((item.finishedAt ?? "") > latest) latest = item.finishedAt ?? "";
-    return `${completed.length}:${latest}`;
-  }, [completed]);
-
   // Saved watches correspond to the committed search represented by the visible
   // results, never to edits that have not been submitted yet.
   const { data: watches, refetch: refetchWatches } = useQuery({
@@ -845,6 +837,11 @@ export function Downloader() {
     selectedItems = selectionView.items,
     reviewableSelectedItems = selectionView.reviewable;
   const toggleGallerySelect = selection.toggle;
+  const { remove: removeSelection } = selection;
+  const removeSelectedGallery = React.useCallback(
+    (key: string) => removeSelection(new Set([key])),
+    [removeSelection]
+  );
   const {
     recs,
     recsLoading,
@@ -1036,7 +1033,7 @@ export function Downloader() {
       destination: selectionDestination,
       onMerge: mergeSelected,
       onMergeInto: mergeSelectedInto,
-      onRemove: toggleGallerySelect,
+      onRemove: removeSelectedGallery,
       onClear: clearSelection,
       onCancel: cancelSelection,
       // Following is a triage queue: dismissing a batch sits with the other batch actions.
@@ -1062,7 +1059,7 @@ export function Downloader() {
       selectionDestination,
       mergeSelected,
       mergeSelectedInto,
-      toggleGallerySelect,
+      removeSelectedGallery,
       clearSelection,
       cancelSelection,
       tab,
@@ -1253,7 +1250,7 @@ export function Downloader() {
   );
   // Incremental per-gallery check: cached galleries (including 0-match results) skip network calls within TTL.
   const reportsByKey = useLibraryMatchReports(matchItems, {
-    resetKey: downloadedResetKey,
+    completed,
     ttlMs: 60_000,
   });
   const libraryMatches = React.useMemo(() => {

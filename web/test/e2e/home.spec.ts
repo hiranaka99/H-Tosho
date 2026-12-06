@@ -3508,4 +3508,100 @@ test.describe("Home answers before the server does", () => {
     await page.waitForTimeout(300);
     expect(checks).toEqual([titles.length + discoveries.length]);
   });
+
+  test("a download completion refreshes only its own library badge", async ({
+    page,
+  }) => {
+    const [gallery, other] = items;
+    const downloading = downloadTask({ id: 41, galleryId: gallery.galleryId });
+    const finishedAt = "2026-11-15T09:05:00Z";
+    const downloaded = downloadTask({
+      ...downloading,
+      status: "completed",
+      state: { type: "completed" },
+      revision: 2,
+      finishedAt,
+    });
+    const history = downloadTask({
+      id: 40,
+      galleryId: other.galleryId,
+      status: "completed",
+      finishedAt: "2026-11-15T09:04:00Z",
+    });
+    let completed = false;
+    await page.route("**/api/downloads/completed", (route) =>
+      route.fulfill({ json: completed ? [downloaded, history] : [history] })
+    );
+    await page.addInitScript(() => {
+      window.EventSource = class extends EventSource {
+        constructor(_url: string | URL, options?: EventSourceInit) {
+          super("data:text/event-stream,", options);
+          super.close();
+          window.addEventListener("test-download-event", (event) =>
+            this.onmessage?.(
+              new MessageEvent("message", {
+                data: (event as CustomEvent<string>).detail,
+              })
+            )
+          );
+        }
+      };
+    });
+    const send = (frame: unknown) =>
+      page.evaluate((data) => {
+        window.dispatchEvent(
+          new CustomEvent("test-download-event", { detail: data })
+        );
+      }, JSON.stringify(frame));
+    const checks: string[][] = [];
+    await page.route("**/api/downloads/library-matches", (route) => {
+      const body: { items: { galleryId: string }[] } = route
+        .request()
+        .postDataJSON();
+      const keys = body.items.map((item) => item.galleryId);
+      checks.push(keys);
+      return route.fulfill({
+        json: {
+          reports: keys.includes(gallery.galleryId)
+            ? [
+                {
+                  ...gallery,
+                  matches: [
+                    {
+                      ...gallery,
+                      status: completed ? "In library" : "Possible duplicate",
+                      reasons: ["Same title"],
+                      confirmed: completed,
+                    },
+                  ],
+                },
+              ]
+            : [],
+          warnings: [],
+        },
+      });
+    });
+
+    await page.reload();
+    const card = page.locator(
+      `[data-gallery-motion-id="hitomi:${gallery.galleryId}"]`
+    );
+    await expect(
+      card
+        .getByText("Possible duplicate", { exact: true })
+        .filter({ visible: true })
+        .first()
+    ).toBeVisible();
+    await send({ type: "snapshot", tasks: [downloading, history] });
+    completed = true;
+    checks.length = 0;
+    await send({ type: "task", task: downloaded });
+    await expect(
+      card
+        .getByText("In library", { exact: true })
+        .filter({ visible: true })
+        .first()
+    ).toBeVisible();
+    expect(checks).toEqual([[gallery.galleryId]]);
+  });
 });
