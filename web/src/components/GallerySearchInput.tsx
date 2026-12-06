@@ -1,9 +1,31 @@
 import * as React from "react";
+import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Search, X } from "lucide-react";
 import { api, type DoujinSource, type DoujinSuggestion } from "../lib/api";
+import { queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
 import { useDepsChanged } from "../lib/useDepsChanged";
 import { Input, Spinner } from "./ui";
+
+/** Typing must pause this long before an unanswered term is looked up. */
+const SUGGESTION_DEBOUNCE_MS = 200;
+/** Answers stay fresh this long, so backspaces and refocuses reuse them. */
+const SUGGESTION_STALE_MS = 5 * 60_000;
+const NO_SUGGESTIONS: DoujinSuggestion[] = [];
+
+type SuggestionKey = ReturnType<
+  typeof queryKeys.doujinSuggestions<DoujinSource | "unified">
+>;
+
+/** The same source, with one lookup a prefix of the other (typing or backspacing). */
+function sameTerm(previous: readonly unknown[], next: SuggestionKey) {
+  const [, source, lookup] = previous;
+  return (
+    source === next[1] &&
+    typeof lookup === "string" &&
+    (lookup.startsWith(next[2]) || next[2].startsWith(lookup))
+  );
+}
 
 /** Whitespace inside quoted filters belongs to the same search term. */
 function activeTermBounds(full: string, caret: number) {
@@ -26,6 +48,68 @@ function activeTermBounds(full: string, caret: number) {
     } else if (char === '"') quoted = !quoted;
   }
   return { start, end: full.length };
+}
+
+/**
+ * Debounced, cached suggestions for the active term (`null` when the term is
+ * too short to look up). `loading` holds while the debounce or lookup runs.
+ */
+function useSuggestions(termKey: SuggestionKey | null, active: boolean) {
+  const queryClient = useQueryClient();
+  const termHash = termKey && hashKey(termKey);
+  // A term answered in the last few minutes skips the debounce, as does an
+  // empty term; anything else waits for typing to pause.
+  const cached =
+    termKey &&
+    queryClient.getQueryCache().find({ queryKey: termKey, exact: true });
+  const immediate =
+    !termKey ||
+    (cached?.state.data !== undefined &&
+      !cached.isStaleByTime(SUGGESTION_STALE_MS));
+  const [settledKey, setSettledKey] = React.useState(termKey);
+  const settledHash = settledKey && hashKey(settledKey);
+  if (immediate && settledHash !== termHash) setSettledKey(termKey);
+  React.useEffect(() => {
+    if (settledHash === termHash) return undefined;
+    const timer = window.setTimeout(
+      () => setSettledKey(termKey),
+      SUGGESTION_DEBOUNCE_MS
+    );
+    return () => window.clearTimeout(timer);
+  }, [termKey, termHash, settledHash]);
+  const lookupKey = immediate ? termKey : settledKey;
+
+  const query = useQuery({
+    queryKey: lookupKey ?? queryKeys.doujinSuggestions("unified", "", null),
+    queryFn: async ({
+      queryKey: [, keySource, keyLookup, keyContext],
+      signal,
+    }) => {
+      const result = await api.doujinSuggestions(
+        keySource,
+        keyLookup,
+        keyContext ?? undefined,
+        signal
+      );
+      return Array.isArray(result) ? result : NO_SUGGESTIONS;
+    },
+    enabled: active && lookupKey !== null,
+    staleTime: SUGGESTION_STALE_MS,
+    retry: false,
+    // The list for a longer or shorter form of the same term stays up until
+    // this term's answer arrives, so the dropdown neither empties nor jumps.
+    placeholderData: (previous, previousQuery) =>
+      lookupKey && previousQuery && sameTerm(previousQuery.queryKey, lookupKey)
+        ? previous
+        : undefined,
+  });
+  const suggestions =
+    active && lookupKey ? (query.data ?? NO_SUGGESTIONS) : NO_SUGGESTIONS;
+  const loading =
+    active &&
+    termHash !== null &&
+    (termHash !== (lookupKey && hashKey(lookupKey)) || query.isFetching);
+  return { suggestions, loading };
 }
 
 interface GallerySearchInputProps {
@@ -60,17 +144,7 @@ export function GallerySearchInput({
   const [focused, setFocused] = React.useState(false);
   const [closed, setClosed] = React.useState(false);
   const [caret, setCaret] = React.useState(value.length);
-  const [suggestions, setSuggestions] = React.useState<DoujinSuggestion[]>([]);
-  const [loading, setLoading] = React.useState(false);
   const [highlight, setHighlight] = React.useState(-1);
-  React.useEffect(() => {
-    const input = inputRef.current;
-    if (!input) return undefined;
-    const updateCaret = () =>
-      setCaret(input.selectionStart ?? input.value.length);
-    input.addEventListener("select", updateCaret);
-    return () => input.removeEventListener("select", updateCaret);
-  }, []);
   const position = Math.min(caret, value.length);
   const bounds = activeTermBounds(value, position);
   let seed = value.slice(bounds.start, position);
@@ -82,55 +156,30 @@ export function GallerySearchInput({
       ? value
       : undefined;
 
-  const idle =
-    !focused ||
-    closed ||
-    disabled ||
-    (source === "hitomi" ? !lookup : seed.length < 2 && !lookup.includes(":"));
-  // Each new term drops the old list; a term worth looking up starts loading.
-  const termChanged = useDepsChanged([
+  const worthLookingUp =
+    source === "hitomi" ? !!lookup : seed.length >= 2 || lookup.includes(":");
+  const termKey = React.useMemo(
+    () =>
+      worthLookingUp
+        ? queryKeys.doujinSuggestions(source, lookup, context ?? null)
+        : null,
+    [worthLookingUp, source, lookup, context]
+  );
+  const active = focused && !closed && !disabled;
+  const { suggestions, loading } = useSuggestions(termKey, active);
+  // A new term or a new list starts without a highlighted option.
+  const listChanged = useDepsChanged([
     source,
-    seed,
     lookup,
     context,
     focused,
     closed,
     disabled,
+    suggestions,
   ]);
-  if (termChanged) {
-    if (suggestions.length) setSuggestions([]);
-    if (highlight !== -1) setHighlight(-1);
-    if (loading === idle) setLoading(!idle);
-  }
-  React.useEffect(() => {
-    if (idle) return undefined;
-    let cancelled = false;
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      try {
-        const result = await api.doujinSuggestions(
-          source,
-          lookup,
-          context,
-          controller.signal
-        );
-        if (!cancelled) setSuggestions(Array.isArray(result) ? result : []);
-      } catch {
-        if (!cancelled) setSuggestions([]);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }, 200);
-    return () => {
-      cancelled = true;
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-    // The same inputs as termChanged, so every reset above gets its lookup.
-  }, [source, seed, lookup, context, focused, closed, disabled, idle]);
+  if (listChanged && highlight !== -1) setHighlight(-1);
 
-  const showDropdown =
-    focused && !closed && (loading || suggestions.length > 0);
+  const showDropdown = active && (loading || suggestions.length > 0);
   function selectSuggestion(suggestion: DoujinSuggestion) {
     const input = inputRef.current;
     const full = input?.value ?? value;

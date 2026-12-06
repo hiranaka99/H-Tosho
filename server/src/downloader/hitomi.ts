@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import vm from "node:vm";
 import {
+  foldHitomiLanguage,
   hitomiNozomiPath,
   hitomiStateForTerm,
   normalizeHitomiQuery,
@@ -580,11 +581,20 @@ function cmp(a: Uint8Array, b: Uint8Array): number {
   return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
 }
 
+/**
+ * How long the galleriesindex version is trusted. A new version only adds the
+ * latest galleries to keyword searches, so a few minutes' lag is worth sparing
+ * every search its version round-trip.
+ */
+const INDEX_VERSION_TTL_MS = 4 * 60_000;
 let galleriesIndexVersion: { value: string; at: number } | null = null;
 let versionInflight: Promise<string> | null = null;
 
 async function getGalleriesIndexVersion(signal?: AbortSignal): Promise<string> {
-  if (galleriesIndexVersion && Date.now() - galleriesIndexVersion.at < 30_000)
+  if (
+    galleriesIndexVersion &&
+    Date.now() - galleriesIndexVersion.at < INDEX_VERSION_TTL_MS
+  )
     return galleriesIndexVersion.value;
   if (!versionInflight) {
     versionInflight = fetchText(
@@ -819,7 +829,7 @@ async function fetchNozomiIds(
  * the same index. Entries are bounded by total id count, and the returned
  * arrays are shared: callers must never mutate them.
  */
-const NOZOMI_CACHE_TTL_MS = 60_000;
+const NOZOMI_CACHE_TTL_MS = 4 * 60_000;
 const NOZOMI_CACHE_MAX_IDS = 3_000_000;
 const nozomiCache = new Map<
   string,
@@ -1058,13 +1068,25 @@ async function searchGalleryIds(
   // The first positive namespace determines the ranking index on the website.
   // May be a shared cached array: never reorder it in place (the filter loop
   // always builds a fresh array, which is what gets reversed/shuffled).
+  const folded = foldHitomiLanguage({ state, positive, negative, groups });
   const useIndexRanking =
-    !positive.length ||
-    (!positive[0].includes(":") && state.orderbykey !== "added");
-  const basePromise = useIndexRanking
-    ? fetchNozomiUrl(`${API_BASE}${hitomiNozomiPath(state)}`, false, signal)
-    : resolveList(positive[0]);
-  const remainingPositive = useIndexRanking ? positive : positive.slice(1);
+    !folded &&
+    (!positive.length ||
+      (!positive[0].includes(":") && state.orderbykey !== "added"));
+  const basePromise = folded
+    ? fetchNozomiUrl(
+        `${API_BASE}${hitomiNozomiPath(folded.primary)}`,
+        false,
+        signal
+      )
+    : useIndexRanking
+      ? fetchNozomiUrl(`${API_BASE}${hitomiNozomiPath(state)}`, false, signal)
+      : resolveList(positive[0]);
+  const remainingPositive = folded
+    ? folded.rest
+    : useIndexRanking
+      ? positive
+      : positive.slice(1);
   const [ids, allowed, alternativeSets, excludedSets, banned] =
     await Promise.all([
       basePromise,
