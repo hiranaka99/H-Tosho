@@ -55,7 +55,10 @@ import {
   type EhentaiFailureKind,
 } from "../downloader/ehentaiClient.js";
 import { doujinProviders } from "../downloader/providers.js";
-import type { DoujinSearchResult } from "../downloader/types.js";
+import type {
+  DoujinProvider,
+  DoujinSearchResult,
+} from "../downloader/types.js";
 import type { LogFn } from "../jobs/queue.js";
 import { KavitaClient } from "../kavita/client.js";
 import { owningLibraryMatcher } from "../kavita/libraryPaths.js";
@@ -120,10 +123,18 @@ export interface BetterEditionSearchOptions {
 
 /**
  * The Doujin Providers searched: every one, each in its own lane. The lanes
- * run side by side; inside a lane the queries go out one after another, at
- * whatever pace that Doujin Provider's adapter keeps.
+ * run side by side; inside a lane the queries go out in planned order, at
+ * whatever pace that Doujin Provider's adapter keeps, up to
+ * `QUERIES_AT_ONCE` of them at a time.
  */
 const LANES: readonly DoujinSource[] = DOUJIN_SOURCES;
+
+/**
+ * How many of a lane's queries may wait for an answer at once; one unless
+ * named. Hitomi answers from static files it serves quickly, so a few overlap.
+ * nHentai and E-Hentai pace every request, so overlapping only queues them.
+ */
+const QUERIES_AT_ONCE: Partial<Record<DoujinSource, number>> = { hitomi: 3 };
 
 /**
  * Why a Doujin Provider cannot be searched at all (one of
@@ -682,11 +693,59 @@ function endLane(
   search.reportProgress();
 }
 
+/** A Doujin Provider's paged search, ready to call. */
+type PagedSearch = NonNullable<DoujinProvider["searchPage"]>;
+
+/** A Doujin Provider's paged search; a provider without one is a fault, not a failed query. */
+function pagedSearch(provider: DoujinProvider): PagedSearch {
+  if (!provider.searchPage)
+    throw new Error(`${provider.name} has no paged search`);
+  return provider.searchPage.bind(provider);
+}
+
+/** How a query sent to a Doujin Provider ended. */
+type QueryAnswer =
+  | { ok: true; page: { items: DoujinSearchResult[]; total: number } }
+  | { ok: false; error: unknown };
+
+/** Send one query; however it ends, the answer says how instead of throwing. */
+function sendQuery(
+  searchPage: PagedSearch,
+  planned: ArtistQuery,
+  signal: AbortSignal | undefined
+): Promise<QueryAnswer> {
+  return new Promise<Awaited<ReturnType<PagedSearch>>>((resolve) =>
+    resolve(
+      searchPage(
+        planned.query,
+        0,
+        BETTER_EDITION_RESULT_LIMIT,
+        undefined,
+        // A result read without its artists can never be a find, so a query
+        // that returned one has not covered its copies: it fails instead.
+        // Only whether the artist has more than the limit matters, so no
+        // page is read just to count the results exactly.
+        { signal, requireMetadata: true, exactTotal: false }
+      )
+    )
+  ).then(
+    (page) => ({ ok: true, page }),
+    (error: unknown) => ({ ok: false, error })
+  );
+}
+
 /**
- * One Doujin Provider's lane: its queries, one after another. A failed query
- * is a warning and the lane goes on; a lane that stops early says so in its
- * summary and leaves the other lanes running. The lane throws only for
- * cancellation and for faults that are not the Doujin Provider's.
+ * One Doujin Provider's lane: its queries in planned order, up to
+ * `QUERIES_AT_ONCE` waiting for an answer at a time. Answers may arrive in
+ * any order, but the lane accepts them in planned order: only then is a query
+ * stored, remembered, counted as a failure in a row, and reported. A query
+ * answered past the point where the lane stopped is never accepted, so the
+ * next search sends it again.
+ *
+ * A failed query is a warning and the lane goes on; a lane that stops early
+ * says so in its summary and leaves the other lanes running. The lane throws
+ * only for cancellation and for faults that are not the Doujin Provider's,
+ * and never before every query it sent has settled.
  */
 async function runLane(
   source: DoujinSource,
@@ -695,6 +754,7 @@ async function runLane(
   search: SharedSearch
 ): Promise<BetterEditionSearchProviderSummary> {
   const provider = doujinProviders[source];
+  const searchPage = queries.length ? pagedSearch(provider) : null;
   const searched = new Set<string>();
   const limitReached = new Map<string, string>();
   let failed = 0;
@@ -709,57 +769,81 @@ async function runLane(
     progress.artistsDone++;
     search.reportProgress();
   };
+
+  // The queries sent and not yet accepted, by planned index. They are sent in
+  // planned order, and no more are waiting at once than the lane allows.
+  const waiting = new Map<number, Promise<QueryAnswer>>();
+  const atOnce = QUERIES_AT_ONCE[source] ?? 1;
+  let sent = 0;
+  const sendMore = () => {
+    if (!searchPage) return;
+    while (!search.stopped && sent < queries.length && waiting.size < atOnce) {
+      try {
+        search.checkCancelled();
+      } catch {
+        // Cancelled: nothing more is sent, and the lane throws once it has
+        // accepted what it can.
+        return;
+      }
+      waiting.set(sent, sendQuery(searchPage, queries[sent], search.signal));
+      sent++;
+    }
+  };
+
   // Set when another lane's fault ended this one before its last query.
   let interrupted = false;
-  for (const [index, planned] of queries.entries()) {
-    interrupted = search.stopped;
-    if (interrupted) break;
-    search.checkCancelled();
-    if (!provider.searchPage)
-      throw new Error(`${provider.name} has no paged search`);
-    let page: { items: DoujinSearchResult[]; total: number };
-    try {
-      page = await provider.searchPage(
-        planned.query,
-        0,
-        BETTER_EDITION_RESULT_LIMIT,
-        undefined,
-        // A result read without its artists can never be a find, so a query
-        // that returned one has not covered its copies: it fails instead.
-        // Only whether the artist has more than the limit matters, so no
-        // page is read just to count the results exactly.
-        { signal: search.signal, requireMetadata: true, exactTotal: false }
+  try {
+    for (const [index, planned] of queries.entries()) {
+      sendMore();
+      const answer = waiting.get(index);
+      if (!answer) {
+        // Nothing more was sent: the search was cancelled, or another lane's
+        // fault ended it.
+        search.checkCancelled();
+        interrupted = true;
+        break;
+      }
+      const outcome = await answer;
+      waiting.delete(index);
+      if (!outcome.ok) {
+        // A query interrupted by cancellation fails in the adapter's own way.
+        search.checkCancelled();
+        if (search.signal?.aborted) throw outcome.error;
+        // A failed query is this Doujin Provider's trouble, not the search's:
+        // nothing is stored or remembered for it, and the lane goes on.
+        failed++;
+        search.log(
+          "warn",
+          `${provider.name}: the search for ${planned.artist} (${planned.language}) failed: ${outcome.error instanceof Error ? outcome.error.message : String(outcome.error)}`
+        );
+        markQuerySent(index);
+        stopReason = stopReasonAfter(++failedInARow, outcome.error);
+        if (stopReason) break;
+        continue;
+      }
+      failedInARow = 0;
+      const { page } = outcome;
+      commitQuery(
+        source,
+        planned,
+        page.items.slice(0, BETTER_EDITION_RESULT_LIMIT),
+        search
       );
-    } catch (error) {
-      // A query interrupted by cancellation fails in the adapter's own way.
-      search.checkCancelled();
-      if (search.signal?.aborted) throw error;
-      // A failed query is this Doujin Provider's trouble, not the search's:
-      // nothing is stored or remembered for it, and the lane goes on.
-      failed++;
-      search.log(
-        "warn",
-        `${provider.name}: the search for ${planned.artist} (${planned.language}) failed: ${error instanceof Error ? error.message : String(error)}`
-      );
+      const artist = artistKey(planned.artist);
+      searched.add(artist);
       markQuerySent(index);
-      stopReason = stopReasonAfter(++failedInARow, error);
-      if (stopReason) break;
-      continue;
+      if (
+        page.total > BETTER_EDITION_RESULT_LIMIT &&
+        !limitReached.has(artist)
+      ) {
+        limitReached.set(artist, planned.artist);
+        search.log("info", describeLimitReached(source, [planned.artist]));
+      }
     }
-    failedInARow = 0;
-    commitQuery(
-      source,
-      planned,
-      page.items.slice(0, BETTER_EDITION_RESULT_LIMIT),
-      search
-    );
-    const artist = artistKey(planned.artist);
-    searched.add(artist);
-    markQuerySent(index);
-    if (page.total > BETTER_EDITION_RESULT_LIMIT && !limitReached.has(artist)) {
-      limitReached.set(artist, planned.artist);
-      search.log("info", describeLimitReached(source, [planned.artist]));
-    }
+  } finally {
+    // Whatever ended the lane, nothing it sent is still out when it ends.
+    // What these queries answer is not accepted.
+    await Promise.all(waiting.values());
   }
   search.log(
     "info",
