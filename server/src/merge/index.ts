@@ -174,7 +174,7 @@ const productionJobs: MergeJobPort = {
 const productionLibraryIndex: MergeLibraryIndexPort = {
   checkDownloadDuplicates: async (plans, sourceFiles) => {
     const identities = await prepareDuplicateCheck(plans);
-    const check = findDuplicateReports(identities, sourceFiles);
+    const check = await findDuplicateReports(identities, sourceFiles);
     return new Set(
       check.reports
         .filter((report) => report.matches.length)
