@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import type { MergeProtectionPreview } from "../../../server/src/contracts/mergeProtection";
+import type { FieldPolicy } from "../../../server/src/contracts/metadata";
 import { seriesDetail } from "./fixtures";
 
 test.beforeEach(async ({ page }) => {
@@ -21,6 +23,9 @@ test.beforeEach(async ({ page }) => {
   );
   await page.route("**/api/downloads/duplicates", (route) =>
     route.fulfill({ json: { reports: [], warnings: [] } })
+  );
+  await page.route("**/api/kavita/status", (route) =>
+    route.fulfill({ json: { configured: true, version: "0.9.1" } })
   );
   await page.route("**/api/kavita/libraries", (route) =>
     route.fulfill({ json: [{ id: 7, name: "Collection" }] })
@@ -403,48 +408,61 @@ test("changing targets resets rename drafts and leaving rename off keeps the exi
   expect(submission).not.toHaveProperty("seriesName");
 });
 
-test("renaming requires a real revision-safe unlock and refreshed protection approval", async ({
+function gardenStoriesPreview(
+  policy: FieldPolicy,
+  titleChange = true
+): MergeProtectionPreview {
+  return {
+    series: [
+      {
+        ...policy,
+        seriesId: 50,
+        libraryId: 7,
+        name: "Garden Stories 01",
+        role: "target",
+        titleChange,
+      },
+    ],
+    inheritedFields: policy.lockedFields,
+    unassociatedArchives: 0,
+    canQueue: !titleChange || !policy.lockedFields.includes("title"),
+    warnings: [],
+  };
+}
+
+test("unlocking a title saves the reviewed policy without reading it again", async ({
   page,
 }) => {
-  let fields = ["title", "cover"];
-  let revision = 4;
+  let policy: FieldPolicy = {
+    lockedFields: ["title", "summary", "cover"],
+    revision: 4,
+  };
+  const policyRequests: string[] = [];
   const policyWrites: unknown[] = [];
+  let renamePreviews = 0;
   await page.route("**/api/series/50/field-locks", (route) => {
-    if (route.request().method() === "PUT") {
+    const method = route.request().method();
+    policyRequests.push(method);
+    if (method === "PUT") {
       const body = route.request().postDataJSON();
       policyWrites.push(body);
-      if (body.expectedRevision !== revision)
+      if (body.expectedRevision !== policy.revision)
         return route.fulfill({
           status: 409,
           json: { error: "Protection settings changed" },
         });
-      fields = body.lockedFields;
-      revision++;
+      policy = {
+        lockedFields: body.lockedFields,
+        revision: policy.revision + 1,
+      };
     }
-    return route.fulfill({ json: { lockedFields: fields, revision } });
+    return route.fulfill({ json: policy });
   });
   await page.route("**/api/merge-protection/preview", (route) => {
     const body = route.request().postDataJSON();
+    if (body.seriesName === "Protected rename") renamePreviews++;
     const changing = body.seriesName && body.seriesName !== "Garden Stories 01";
-    return route.fulfill({
-      json: {
-        series: [
-          {
-            seriesId: 50,
-            libraryId: 7,
-            name: "Garden Stories 01",
-            role: "target",
-            lockedFields: fields,
-            revision,
-            titleChange: !!changing,
-          },
-        ],
-        inheritedFields: fields,
-        unassociatedArchives: 0,
-        canQueue: !changing || !fields.includes("title"),
-        warnings: [],
-      },
-    });
+    return route.fulfill({ json: gardenStoriesPreview(policy, !!changing) });
   });
   const dialog = page.getByRole("dialog", { name: "Merge into series" });
   await dialog
@@ -475,8 +493,14 @@ test("renaming requires a real revision-safe unlock and refreshed protection app
     })
   ).toBeEnabled();
   await expect(queue).toBeDisabled();
+  await expect(dialog.getByText("· target · revision 5")).toBeVisible();
+  await expect(dialog.getByText(/^Protected fields:/)).toContainText(
+    "Protected fields: summary, cover."
+  );
+  expect(policyRequests).toEqual(["PUT"]);
+  expect(renamePreviews).toBe(2);
   expect(policyWrites).toEqual([
-    { lockedFields: ["cover"], expectedRevision: 4 },
+    { lockedFields: ["summary", "cover"], expectedRevision: 4 },
   ]);
   await dialog
     .getByRole("checkbox", {
@@ -493,6 +517,151 @@ test("renaming requires a real revision-safe unlock and refreshed protection app
       name: "I reviewed current protection and lock inheritance.",
     })
   ).not.toBeChecked();
+
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  const archive = "/library/50/Chapter 01.cbz";
+  await page.route("**/api/cbz/comicinfo?**", (route) =>
+    route.fulfill({
+      json: {
+        path: archive,
+        hasEntry: false,
+        fields: {},
+        order: [],
+        raw: null,
+      },
+    })
+  );
+  const navigation = page.getByRole("button", { name: "Open navigation" });
+  if (await navigation.isVisible()) await navigation.click();
+  await page.getByRole("link", { name: "Libraries", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Actions for Garden Stories 01" })
+    .click();
+  await page.getByRole("menuitem", { name: "Edit ComicInfo.xml" }).click();
+  const editor = page.getByRole("dialog", { name: "Edit ComicInfo" });
+  const openArchive = editor.getByRole("button", { name: `Open ${archive}` });
+  const savedFields = editor
+    .getByRole("region", { name: "ComicInfo protection scope" })
+    .getByText(
+      "Protected from H-Tosho sync and automated merge changes: summary, cover."
+    );
+  await expect(openArchive.or(savedFields).first()).toBeVisible();
+  if (await openArchive.isVisible()) await openArchive.click();
+  await expect(savedFields).toBeVisible();
+  expect(policyRequests).toEqual(["PUT"]);
+});
+
+for (const { status, error } of [
+  { status: 409, error: "Protection settings changed; reload and try again" },
+  { status: 500, error: "Could not save field protection" },
+]) {
+  test(`an unlock failure (${status}) leaves the merge unapproved`, async ({
+    page,
+  }) => {
+    const policyRequests: string[] = [];
+    const policyWrites: unknown[] = [];
+    const reviewedPolicy: FieldPolicy = {
+      lockedFields: ["title", "cover"],
+      revision: 4,
+    };
+    await page.route("**/api/series/50/field-locks", (route) => {
+      const method = route.request().method();
+      policyRequests.push(method);
+      if (method === "GET")
+        return route.fulfill({
+          json: { ...reviewedPolicy, revision: status === 409 ? 5 : 4 },
+        });
+      policyWrites.push(route.request().postDataJSON());
+      return route.fulfill({ status, json: { error } });
+    });
+    await page.route("**/api/merge-protection/preview", (route) => {
+      if (route.request().postDataJSON().seriesName !== "Blocked rename")
+        return route.fallback();
+      return route.fulfill({ json: gardenStoriesPreview(reviewedPolicy) });
+    });
+    const dialog = page.getByRole("dialog", { name: "Merge into series" });
+    await dialog.getByRole("switch", { name: "Rename series" }).click();
+    await dialog.getByLabel("New series name").fill("Blocked rename");
+    await dialog
+      .getByRole("button", { name: "Unlock title for Garden Stories 01" })
+      .click();
+
+    await expect(dialog.getByRole("alert")).toHaveText(error);
+    await expect(dialog.getByText("· target · revision 4")).toBeVisible();
+    const review = dialog.getByRole("checkbox", {
+      name: "I reviewed current protection and lock inheritance.",
+    });
+    await expect(review).not.toBeChecked();
+    await expect(review).toBeDisabled();
+    await expect(
+      dialog.getByRole("button", {
+        name: "Queue merge (1 gallery)",
+        exact: true,
+      })
+    ).toBeDisabled();
+    expect(policyRequests).toEqual(["PUT"]);
+    expect(policyWrites).toEqual([
+      { lockedFields: ["cover"], expectedRevision: 4 },
+    ]);
+  });
+}
+
+test("changed queue-time protection appears from the recheck and needs fresh approval", async ({
+  page,
+}) => {
+  let previews = 0;
+  await page.route("**/api/merge-protection/preview", (route) => {
+    if (route.request().postDataJSON().seriesName !== "Queue-time review")
+      return route.fallback();
+    previews++;
+    const changed = previews > 1;
+    return route.fulfill({
+      json: gardenStoriesPreview({
+        lockedFields: changed ? ["summary", "cover"] : ["cover"],
+        revision: changed ? 12 : 11,
+      }),
+    });
+  });
+  let queues = 0;
+  await page.route("**/api/jobs", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    queues++;
+    return route.fulfill({ json: { id: 9003 } });
+  });
+  const dialog = page.getByRole("dialog", { name: "Merge into series" });
+  const queue = dialog.getByRole("button", {
+    name: "Queue merge (1 gallery)",
+    exact: true,
+  });
+  const review = dialog.getByRole("checkbox", {
+    name: "I reviewed current protection and lock inheritance.",
+  });
+  await dialog.getByRole("switch", { name: "Rename series" }).click();
+  await dialog.getByLabel("New series name").fill("Queue-time review");
+  await expect(dialog.getByText("· target · revision 11")).toBeVisible();
+  await review.check();
+  await queue.click();
+
+  await expect(
+    dialog.getByText(
+      "Merge protection changed. Review the refreshed protection before queueing.",
+      { exact: true }
+    )
+  ).toBeVisible();
+  await expect(dialog.getByText("· target · revision 12")).toBeVisible();
+  await expect(dialog.getByText(/^Protected fields:/)).toContainText(
+    "Protected fields: summary, cover."
+  );
+  await expect(review).not.toBeChecked();
+  await expect(queue).toBeDisabled();
+  expect(previews).toBe(2);
+  expect(queues).toBe(0);
+
+  await review.check();
+  await queue.click();
+  await expect(dialog).toHaveCount(0);
+  expect(previews).toBe(3);
+  expect(queues).toBe(1);
 });
 
 test("ComicInfo authoring explains protection, keeps manual editing enabled, and does not silently unlock", async ({
