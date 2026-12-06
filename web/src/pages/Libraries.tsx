@@ -50,6 +50,12 @@ import {
   useStartBetterEditionSearch,
 } from "../lib/betterEditions";
 import { currentKavita } from "../lib/identifyCurrent";
+import {
+  LIBRARY_STALE_TIME,
+  nextPageCovers,
+  prefetchLibrary,
+  warmCovers,
+} from "../lib/libraryPrefetch";
 const ConfirmDialog = React.lazy(() =>
   import("../components/dialog").then((m) => ({ default: m.ConfirmDialog }))
 );
@@ -82,6 +88,8 @@ import {
   parseJsonRecord,
 } from "../../../server/src/contracts/guards";
 const SERIES_PAGE_SIZE = 40;
+/** Cards from this index on start below the fold at every grid width, so they render lazily. */
+const SERIES_CONTAINED_FROM = 12;
 const EMPTY_SERIES: SeriesRow[] = [];
 const EMPTY_JOBS: Job[] = [];
 const BULK_UNMATCH_CONCURRENCY = 4;
@@ -618,6 +626,8 @@ interface SeriesCardProps {
   flashed: boolean;
   query: string;
   priority?: boolean;
+  /** Below the fold: the browser may skip rendering it until it nears the viewport. */
+  contained?: boolean;
   onOpen: (row: SeriesRow) => void;
   onToggle: (id: number) => void;
   onPreview: (row: SeriesRow) => void;
@@ -637,6 +647,7 @@ const SeriesCard = React.memo(function SeriesCard({
   flashed,
   query,
   priority = false,
+  contained = false,
   onOpen,
   onToggle,
   onPreview,
@@ -654,7 +665,8 @@ const SeriesCard = React.memo(function SeriesCard({
         checked
           ? "border-primary bg-primary/10 ring-2 ring-primary"
           : "hover:border-border-2",
-        flashed && "library-card-changed"
+        flashed && "library-card-changed",
+        contained && "library-card-contained"
       )}
     >
       <button
@@ -807,21 +819,22 @@ const STATUS_CHIPS: readonly { id: LibraryStatusFilter; label: string }[] = [
 const MOTION_MAX_ITEMS = 50;
 
 /** Follow visible books through shelf changes; never measure on idle job polls.
- * Changes driven by the text filter (`filterKey`) re-measure but don't animate,
- * so typing in the search box never starts dozens of animations per keystroke. */
-function useLibraryMotion(state: string, filterKey: string) {
+ * Changes of `quietKey` (the text filter, the library, the page) neither measure
+ * nor animate: typing in the search box never starts dozens of animations per
+ * keystroke, and switching library or page swaps the shelf in a single frame. */
+function useLibraryMotion(state: string, quietKey: string) {
   const ref = React.useRef<HTMLDivElement>(null);
   const previous = React.useRef<Map<string, { x: number; y: number }> | null>(
     null
   );
-  const previousFilter = React.useRef(filterKey);
+  const previousQuiet = React.useRef(quietKey);
   React.useLayoutEffect(() => {
-    const filterChanged = previousFilter.current !== filterKey;
-    previousFilter.current = filterKey;
+    const quietChanged = previousQuiet.current !== quietKey;
+    previousQuiet.current = quietKey;
     const container = ref.current;
     if (!container) return undefined;
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
-    if (filterChanged || preference.matches || document.hidden) {
+    if (quietChanged || preference.matches || document.hidden) {
       previous.current = null;
       return undefined;
     }
@@ -900,7 +913,7 @@ function useLibraryMotion(state: string, filterKey: string) {
       preference.removeEventListener("change", onPreferenceChange);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [state, filterKey]);
+  }, [state, quietKey]);
   return ref;
 }
 
@@ -1086,23 +1099,27 @@ export function Libraries({ review = false }: { review?: boolean }) {
     }
   }
 
-  // Moving to another library's route opens it on its remembered page, with nothing selected.
+  // Moving to another library's route opens it on its remembered page, with
+  // nothing selected. Picking a library only navigates, so the switch is this
+  // one render; unchanged state is left alone rather than set again.
   const [routeLibraryId, setRouteLibraryId] = React.useState(libraryId);
   if (libraryId !== routeLibraryId) {
     setRouteLibraryId(libraryId);
     if (libraryId) {
-      setSelected(Number(libraryId));
-      setPage(readLibraryState().pages?.[libraryId] ?? 1);
-      setChecked(new Set());
-      setMergeOpen(false);
+      const nextPage = readLibraryState().pages?.[libraryId] ?? 1;
+      if (selected !== Number(libraryId)) setSelected(Number(libraryId));
+      if (page !== nextPage) setPage(nextPage);
+      if (checked.size > 0) setChecked(new Set());
+      if (mergeOpen) setMergeOpen(false);
     }
   }
 
   const pickLibrary = (id: number) => {
-    setSelected(id);
-    setPage(readLibraryState().pages?.[String(id)] ?? 1);
-    setChecked(new Set());
-    void navigate(`/libraries/${id}`);
+    if (String(id) !== libraryId) void navigate(`/libraries/${id}`);
+    else if (id !== selected) setSelected(id);
+  };
+  const prefetchLibraryTab = (id: number) => {
+    if (id !== selected && !needsConnection) void prefetchLibrary(qc, id);
   };
 
   const connection = useQuery({
@@ -1115,6 +1132,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     queryKey: queryKeys.libraries(),
     queryFn: api.libraries,
     enabled: !needsConnection,
+    staleTime: LIBRARY_STALE_TIME,
   });
   // The sidebar's LowConfidenceBadge already polls this key every minute; a
   // second interval here would only double the requests.
@@ -1163,6 +1181,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
         ? ({ signal }) => api.librarySeries(selected, { signal })
         : skipToken,
     enabled: !needsConnection && (review || selected !== null),
+    // Mutations and Settles refresh shelves explicitly, so they stay fresh for a while.
+    ...(review ? {} : { staleTime: LIBRARY_STALE_TIME }),
     refetchInterval: hasRelevantActiveJob && !identify ? 15_000 : false,
   });
   const currentMeta = useQuery({
@@ -1180,6 +1200,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
         ? ({ signal }) => api.libraryOverride(selected, { signal })
         : skipToken,
     enabled: !review && selected !== null,
+    staleTime: LIBRARY_STALE_TIME,
   });
 
   // Land on the last visited library (or first available) once libraries load.
@@ -1269,8 +1290,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
     currentPage * SERIES_PAGE_SIZE
   );
   const motionRef = useLibraryMotion(
-    `${review}:${selected}:${currentPage}:${visibleRows.map((row) => row.id).join(",")}:${selectMode}`,
-    deferredQuery
+    `${visibleRows.map((row) => row.id).join(",")}:${selectMode}`,
+    `${review}:${selected}:${currentPage}:${deferredQuery}`
   );
   React.useEffect(() => {
     if (review) return;
@@ -1730,6 +1751,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   }))}
                   value={selected}
                   onChange={pickLibrary}
+                  onItemIntent={prefetchLibraryTab}
                   label="Kavita library"
                   className="hidden sm:flex"
                 />
@@ -2212,8 +2234,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
         </div>
       )}
 
+      {/* Only a shelf that has to load fades in: cached data swaps in place. */}
       <TabPanel
-        value={`${review ? "review" : selected}:${series.isLoading ? "loading" : "ready"}`}
+        value={series.isLoading ? `${review ? "review" : selected}` : "ready"}
         role="region"
         aria-label="Library series"
         className="flex-1 gap-3"
@@ -2311,6 +2334,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     flashed={flashIds.has(r.id)}
                     query={deferredQuery}
                     priority={index < 6}
+                    contained={index >= SERIES_CONTAINED_FROM}
                     onOpen={openCard}
                     onToggle={toggleCheck}
                     onPreview={previewCard}
@@ -2328,6 +2352,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
                   page={currentPage}
                   count={pageCount}
                   onPageChange={changePage}
+                  onNextIntent={() =>
+                    warmCovers(
+                      nextPageCovers(filtered, currentPage, SERIES_PAGE_SIZE)
+                    )
+                  }
                 />
               </div>
             )}
