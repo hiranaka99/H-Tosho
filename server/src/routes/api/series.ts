@@ -48,6 +48,7 @@ import type { SeriesMetadata } from "../../providers/types.js";
 import type { SeriesVolumeCovers } from "../../contracts/volumeCovers.js";
 
 import { errMsg } from "../../lib/errors.js";
+import { invalidateLibrarySeriesListings } from "../../services/librarySeriesListings.js";
 import {
   connectedClient,
   resolveJobContext,
@@ -455,6 +456,7 @@ api.get("/series/:id/identify", async (c) => {
           .set({ matchScore: current.score })
           .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
           .run();
+        invalidateLibrarySeriesListings([seriesId]);
       }
     }
     // MangaDex search thumbnails resolve the main cover_art, but Apply & Sync

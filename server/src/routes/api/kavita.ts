@@ -26,6 +26,13 @@ import {
 } from "../../services/seriesCoverCache.js";
 
 import { errMsg } from "../../lib/errors.js";
+import { etagMatches } from "../../lib/httpCompress.js";
+import type { JobType } from "../../contracts/jobs.js";
+import {
+  invalidateLibrarySeriesListings,
+  librarySeriesListingResponse,
+  type BuiltListing,
+} from "../../services/librarySeriesListings.js";
 import { connectedClient, intParam, kavitaCoverUrl } from "./helpers.js";
 export { invalidateSeriesCoverCache };
 export const api = new Hono();
@@ -90,20 +97,22 @@ function testKavitaStatus(
   return entry.result;
 }
 
+/** Task types that never change what a library listing shows. */
+const LISTING_NEUTRAL_TASKS: ReadonlySet<JobType> = new Set([
+  "check-watched-searches",
+  "find-better-editions",
+]);
+// Scans, matches, syncs, merges and deletes rewrite series in Kavita and in
+// match rows, so their settling drops every cached listing.
+jobQueue.onSettled(({ type }) => {
+  if (!LISTING_NEUTRAL_TASKS.has(type)) invalidateLibrarySeriesListings();
+});
+
 onSettingChange("kavita-connection", () => {
   matchMetaCache.clear();
   invalidateSeriesCoverCache();
   kavitaStatusTest = null;
 });
-
-function etagMatches(header: string | undefined, tag: string): boolean {
-  if (!header) return false;
-  const bare = tag.replace(/^W\//, "");
-  return header.split(",").some((candidate) => {
-    const value = candidate.trim();
-    return value === "*" || value.replace(/^W\//, "") === bare;
-  });
-}
 
 const stringList = (values: unknown): string[] =>
   Array.isArray(values)
@@ -326,127 +335,132 @@ api.get("/kavita/libraries/:id/series", async (c) => {
   try {
     const libraryId = intParam(c.req.param("id"));
     if (libraryId === null) return c.json({ error: "Invalid library id" }, 400);
-    const series = await client.getSeries(libraryId);
-    const seriesIds = series.map((s) => s.id);
-    const db = getDb();
-    const matchColumns = {
-      rowId: schema.seriesMatches.id,
-      kavitaSeriesId: schema.seriesMatches.kavitaSeriesId,
-      status: schema.seriesMatches.status,
-      providerId: schema.seriesMatches.providerId,
-      matchScore: schema.seriesMatches.matchScore,
-      confirmed: schema.seriesMatches.confirmed,
-      lastSyncedAt: schema.seriesMatches.lastSyncedAt,
-      errorMessage: schema.seriesMatches.errorMessage,
-    };
-    const selectMatches = (ids: number[]) =>
-      db
-        .select(matchColumns)
-        .from(schema.seriesMatches)
-        .where(inArray(schema.seriesMatches.kavitaSeriesId, ids))
-        .all();
-    const byId = new Map<
-      number,
+    return await librarySeriesListingResponse(
+      `${kavitaConnectionKey(getKavitaConnection().baseUrl)}\0${libraryId}`,
       {
-        row: ReturnType<typeof selectMatches>[number];
-        meta: { artists: string[]; tags: string[] };
-      }
-    >();
-    const misses: { seriesId: number; stamp: string }[] = [];
-    for (let i = 0; i < seriesIds.length; i += 400) {
-      for (const row of selectMatches(seriesIds.slice(i, i + 400))) {
-        const stamp = `${row.rowId}:${row.lastSyncedAt ?? ""}`;
-        const cached = matchMetaCache.get(row.kavitaSeriesId);
-        if (cached?.stamp === stamp) {
-          rememberMatchMeta(row.kavitaSeriesId, cached);
-          byId.set(row.kavitaSeriesId, { row, meta: cached });
-        } else {
-          byId.set(row.kavitaSeriesId, {
-            row,
-            meta: { artists: [], tags: [] },
-          });
-          misses.push({ seriesId: row.kavitaSeriesId, stamp });
-        }
-      }
-    }
-    // Only changed or unseen rows load their metadata blob (same synchronous read, so no write can interleave).
-    for (let i = 0; i < misses.length; i += 400) {
-      const batch = misses.slice(i, i + 400);
-      const blobs = new Map(
-        db
-          .select({
-            kavitaSeriesId: schema.seriesMatches.kavitaSeriesId,
-            metadataJson: schema.seriesMatches.metadataJson,
-          })
-          .from(schema.seriesMatches)
-          .where(
-            inArray(
-              schema.seriesMatches.kavitaSeriesId,
-              batch.map((miss) => miss.seriesId)
-            )
-          )
-          .all()
-          .map((row) => [row.kavitaSeriesId, row.metadataJson])
-      );
-      for (const { seriesId, stamp } of batch) {
-        const meta = parseMatchMeta(blobs.get(seriesId) ?? null);
-        rememberMatchMeta(seriesId, { stamp, ...meta });
-        const entry = byId.get(seriesId);
-        if (entry) entry.meta = meta;
-      }
-    }
-    // Series without match-derived artists fall back to Kavita's own people
-    // (pencillers/inkers/writers), so unmatched entries can also be searched by artist.
-    // Read tags for every series, sharing the existing bounded metadata/artist
-    // cache. Live Kavita tags take precedence over older provider match data.
-    const searchMetadata = await kavitaSeriesSearchMetadata(client, seriesIds);
-    const json = JSON.stringify(
-      series.map((s) => {
-        const match = byId.get(s.id);
-        const m = match?.row;
-        const liveMeta = searchMetadata.get(s.id);
-        const matchArtists = match?.meta.artists ?? [];
-        return {
-          id: s.id,
-          name: s.name,
-          dateAdded: s.created ?? null,
-          slug: s.slug,
-          bookCount: s.bookCount,
-          pageCount: s.pages ?? null,
-          cover: s.cover
-            ? kavitaCoverUrl(s.id, s.cover, m?.lastSyncedAt)
-            : null,
-          status: m?.status ?? "unmatched",
-          providerId: m?.providerId ?? null,
-          matchScore: m?.matchScore ?? null,
-          confirmed: m?.confirmed ?? false,
-          lastSyncedAt: m?.lastSyncedAt ?? null,
-          errorMessage: m?.errorMessage ?? null,
-          artists:
-            matchArtists.length > 0 ? matchArtists : (liveMeta?.artists ?? []),
-          tags: liveMeta?.tags ?? match?.meta.tags ?? [],
-        };
-      })
-    );
-    const etag = `W/"${Buffer.byteLength(json).toString(36)}-${createHash("sha1").update(json).digest("base64url").slice(0, 22)}"`;
-    if (etagMatches(c.req.header("If-None-Match"), etag)) {
-      return new Response(null, {
-        status: 304,
-        headers: { ETag: etag, "Cache-Control": "no-cache" },
-      });
-    }
-    return new Response(json, {
-      status: 200,
-      headers: {
-        "Content-Type": "application/json; charset=UTF-8",
-        ETag: etag,
-        "Cache-Control": "no-cache",
+        acceptEncoding: c.req.header("Accept-Encoding"),
+        ifNoneMatch: c.req.header("If-None-Match"),
       },
-    });
+      () => buildLibrarySeriesListing(client, libraryId)
+    );
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
 });
+
+/** One library's series as the Libraries shelf shows them, with match state and search metadata. */
+async function buildLibrarySeriesListing(
+  client: KavitaClient,
+  libraryId: number
+): Promise<BuiltListing> {
+  const series = await client.getSeries(libraryId);
+  const seriesIds = series.map((s) => s.id);
+  const db = getDb();
+  const matchColumns = {
+    rowId: schema.seriesMatches.id,
+    kavitaSeriesId: schema.seriesMatches.kavitaSeriesId,
+    status: schema.seriesMatches.status,
+    providerId: schema.seriesMatches.providerId,
+    matchScore: schema.seriesMatches.matchScore,
+    confirmed: schema.seriesMatches.confirmed,
+    lastSyncedAt: schema.seriesMatches.lastSyncedAt,
+    errorMessage: schema.seriesMatches.errorMessage,
+  };
+  const selectMatches = (ids: number[]) =>
+    db
+      .select(matchColumns)
+      .from(schema.seriesMatches)
+      .where(inArray(schema.seriesMatches.kavitaSeriesId, ids))
+      .all();
+  const byId = new Map<
+    number,
+    {
+      row: ReturnType<typeof selectMatches>[number];
+      meta: { artists: string[]; tags: string[] };
+    }
+  >();
+  const misses: { seriesId: number; stamp: string }[] = [];
+  for (let i = 0; i < seriesIds.length; i += 400) {
+    for (const row of selectMatches(seriesIds.slice(i, i + 400))) {
+      const stamp = `${row.rowId}:${row.lastSyncedAt ?? ""}`;
+      const cached = matchMetaCache.get(row.kavitaSeriesId);
+      if (cached?.stamp === stamp) {
+        rememberMatchMeta(row.kavitaSeriesId, cached);
+        byId.set(row.kavitaSeriesId, { row, meta: cached });
+      } else {
+        byId.set(row.kavitaSeriesId, {
+          row,
+          meta: { artists: [], tags: [] },
+        });
+        misses.push({ seriesId: row.kavitaSeriesId, stamp });
+      }
+    }
+  }
+  // Only changed or unseen rows load their metadata blob (same synchronous read, so no write can interleave).
+  for (let i = 0; i < misses.length; i += 400) {
+    const batch = misses.slice(i, i + 400);
+    const blobs = new Map(
+      db
+        .select({
+          kavitaSeriesId: schema.seriesMatches.kavitaSeriesId,
+          metadataJson: schema.seriesMatches.metadataJson,
+        })
+        .from(schema.seriesMatches)
+        .where(
+          inArray(
+            schema.seriesMatches.kavitaSeriesId,
+            batch.map((miss) => miss.seriesId)
+          )
+        )
+        .all()
+        .map((row) => [row.kavitaSeriesId, row.metadataJson])
+    );
+    for (const { seriesId, stamp } of batch) {
+      const meta = parseMatchMeta(blobs.get(seriesId) ?? null);
+      rememberMatchMeta(seriesId, { stamp, ...meta });
+      const entry = byId.get(seriesId);
+      if (entry) entry.meta = meta;
+    }
+  }
+  // Series without match-derived artists fall back to Kavita's own people
+  // (pencillers/inkers/writers), so unmatched entries can also be searched by artist.
+  // Read tags for every series, sharing the existing bounded metadata/artist
+  // cache. Live Kavita tags take precedence over older provider match data.
+  const searchMetadata = await kavitaSeriesSearchMetadata(client, seriesIds);
+  const json = JSON.stringify(
+    series.map((s) => {
+      const match = byId.get(s.id);
+      const m = match?.row;
+      const liveMeta = searchMetadata.get(s.id);
+      const matchArtists = match?.meta.artists ?? [];
+      return {
+        id: s.id,
+        name: s.name,
+        dateAdded: s.created ?? null,
+        slug: s.slug,
+        bookCount: s.bookCount,
+        pageCount: s.pages ?? null,
+        cover: s.cover ? kavitaCoverUrl(s.id, s.cover, m?.lastSyncedAt) : null,
+        status: m?.status ?? "unmatched",
+        providerId: m?.providerId ?? null,
+        matchScore: m?.matchScore ?? null,
+        confirmed: m?.confirmed ?? false,
+        lastSyncedAt: m?.lastSyncedAt ?? null,
+        errorMessage: m?.errorMessage ?? null,
+        artists:
+          matchArtists.length > 0 ? matchArtists : (liveMeta?.artists ?? []),
+        tags: liveMeta?.tags ?? match?.meta.tags ?? [],
+      };
+    })
+  );
+  return {
+    json,
+    seriesIds,
+    // Tags Kavita could not read fall back to the match row; keeping that
+    // listing would hold back the retry the next request makes.
+    complete: seriesIds.every((id) => searchMetadata.get(id)?.tags !== null),
+  };
+}
 
 api.get("/kavita/series/:id/cover", async (c) => {
   const client = connectedClient();
