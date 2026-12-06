@@ -270,6 +270,8 @@ function inMemoryCoverClient(state: FakeKavitaState, port: KavitaMergePort) {
     getVolumeForCoverHistory: async () => {
       throw new Error("A series cover repair reads no volume cover");
     },
+    // Kavita's cover task finishes as soon as the refresh is requested.
+    isTaskRunning: async () => false,
     refreshSeriesMetadata: async (_libraryId: number, seriesId: number) => {
       state.coverRefreshes.push(seriesId);
       state.onRefreshMetadata?.(seriesId);
