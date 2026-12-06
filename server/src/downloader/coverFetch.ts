@@ -40,8 +40,12 @@ const cache = new Map<
 let cacheBytes = 0;
 const inflight = new Map<string, Promise<MediaResult>>();
 const CACHE_TTL_MS = 60 * 60_000; // covers are stable once a gallery exists
+/**
+ * Enough entries for several pages of cover grids across tabs; the total byte
+ * budget still bounds memory when covers are large.
+ */
+const CACHE_MAX = 500;
 /** Cache holds realistic cover sizes only (a few MB at most per file). */
-const CACHE_MAX = 100;
 const CACHE_MAX_BYTES = 2 * 1024 * 1024;
 const CACHE_TOTAL_MAX_BYTES = 64 * 1024 * 1024;
 /** Hard cap on any single proxied response (covers never approach this). */
@@ -266,26 +270,26 @@ async function getFromDisk(
       return null;
     }
     const raw = await fs.readFile(file);
-    let type: string;
-    let buf: Buffer;
     if (raw.length >= 7 && raw.subarray(0, 5).equals(MEDIA_MAGIC)) {
       const typeLen = raw.readUInt16BE(5);
       if (7 + typeLen > raw.length) return null;
-      type = raw.toString("utf8", 7, 7 + typeLen) || "image/jpeg";
-      buf = raw.subarray(7 + typeLen);
-    } else {
-      const typeRaw = await fs.readFile(file + ".type", "utf8").catch(() => "");
-      type = typeRaw.trim() || "image/jpeg";
-      buf = raw;
+      // Record the access (atime only: mtime stays the write time that drives
+      // the TTL) so eviction drops the least recently used entries, not merely
+      // the oldest written. Fire-and-forget; explicit utimes works even on
+      // noatime mounts.
+      if (Date.now() - st.atimeMs > DISK_TOUCH_INTERVAL_MS) {
+        inBackground(fs.utimes(file, new Date(), st.mtime));
+      }
+      return {
+        type: raw.toString("utf8", 7, 7 + typeLen) || "image/jpeg",
+        buf: raw.subarray(7 + typeLen),
+      };
     }
-    // Record the access (atime only: mtime stays the write time that drives
-    // the TTL) so eviction drops the least recently used entries, not merely
-    // the oldest written. Fire-and-forget; explicit utimes works even on
-    // noatime mounts.
-    if (Date.now() - st.atimeMs > DISK_TOUCH_INTERVAL_MS) {
-      inBackground(fs.utimes(file, new Date(), st.mtime));
-    }
-    return { type, buf };
+    const typeRaw = await fs.readFile(file + ".type", "utf8").catch(() => "");
+    const type = typeRaw.trim() || "image/jpeg";
+    // The rewrite records this access too.
+    inBackground(migrateLegacyEntry(file, type, raw, st.mtime));
+    return { type, buf: raw };
   } catch {
     return null;
   }
@@ -321,6 +325,10 @@ async function evictDiskCache(): Promise<void> {
       const dataFiles = entries.filter(
         (e) => !e.endsWith(".type") && !e.endsWith(".tmp")
       );
+      // Legacy `.type` sidecars (from older builds), keyed by their entry.
+      const sidecars = new Set(
+        entries.filter((e) => e.endsWith(".type")).map((e) => e.slice(0, -5))
+      );
       const stamped = (
         await mapLimit(dataFiles, 16, async (name) => {
           try {
@@ -352,7 +360,15 @@ async function evictDiskCache(): Promise<void> {
       }
       await mapLimit(doomed, 16, async (old) => {
         await fs.rm(path.join(MEDIA_CACHE_DIR, old.name), { force: true });
-        await fs.rm(path.join(MEDIA_CACHE_DIR, old.name + ".type"), {
+      });
+      // Sidecars go with their evicted entry, and orphans (no entry) always.
+      const stampedNames = new Set(stamped.map((e) => e.name));
+      const doomedSidecars = [
+        ...doomed.map((e) => e.name).filter((name) => sidecars.has(name)),
+        ...[...sidecars].filter((name) => !stampedNames.has(name)),
+      ];
+      await mapLimit(doomedSidecars, 16, async (name) => {
+        await fs.rm(path.join(MEDIA_CACHE_DIR, name + ".type"), {
           force: true,
         });
       });
@@ -370,6 +386,76 @@ async function evictDiskCache(): Promise<void> {
   return diskEvictRunning;
 }
 
+/**
+ * Atomically write one packed entry (header, content type, bytes), recording
+ * an access now and `writtenAt` as the write time the TTL counts from.
+ * Returns the bytes written.
+ */
+async function writePacked(
+  file: string,
+  type: string,
+  buf: Buffer,
+  writtenAt: Date
+): Promise<number> {
+  const suffix = `.${randomUUID()}.tmp`;
+  const typeBuf = Buffer.from(type, "utf8");
+  const header = Buffer.allocUnsafe(7);
+  MEDIA_MAGIC.copy(header, 0);
+  header.writeUInt16BE(typeBuf.length, 5);
+  const packed = Buffer.concat([header, typeBuf, buf]);
+  try {
+    await fs.writeFile(file + suffix, packed);
+    await fs.utimes(file + suffix, new Date(), writtenAt);
+    await fs.rename(file + suffix, file);
+  } catch (error) {
+    await fs.rm(file + suffix, { force: true });
+    throw error;
+  }
+  return packed.length;
+}
+
+/**
+ * Fold a legacy entry (raw bytes plus a `.type` sidecar, from older builds)
+ * into the packed format and drop its sidecar. The write time is kept, so the
+ * entry expires when it would have.
+ */
+async function migrateLegacyEntry(
+  file: string,
+  type: string,
+  buf: Buffer,
+  writtenAt: Date
+): Promise<void> {
+  await writePacked(file, type, buf, writtenAt);
+  await fs.rm(file + ".type", { force: true });
+}
+
+/**
+ * How long after boot the first disk sweep waits, so its full directory scan
+ * does not compete with the first cover grids being served.
+ */
+const STARTUP_SWEEP_DELAY_MS = 45_000;
+/** Set while the deferred startup sweep is scheduled: writes leave sweeping to it. */
+let startupSweepPending = false;
+
+/**
+ * Schedule the disk cache's first sweep for shortly after boot. Until it runs,
+ * cover writes do not start a sweep of their own. Returns a cancel function.
+ */
+export function scheduleCoverCacheSweep(
+  delayMs = STARTUP_SWEEP_DELAY_MS
+): () => void {
+  startupSweepPending = true;
+  const timer = setTimeout(() => {
+    startupSweepPending = false;
+    inBackground(evictDiskCache());
+  }, delayMs);
+  timer.unref?.();
+  return () => {
+    clearTimeout(timer);
+    startupSweepPending = false;
+  };
+}
+
 /** L2 store (best-effort): write bytes + content-type atomically, sweep once over budget. */
 async function setDisk(key: string, type: string, buf: Buffer): Promise<void> {
   if (buf.length > CACHE_MAX_BYTES) return;
@@ -378,26 +464,18 @@ async function setDisk(key: string, type: string, buf: Buffer): Promise<void> {
       await fs.mkdir(MEDIA_CACHE_DIR, { recursive: true });
       mediaCacheDirReady = true;
     }
-    const file = diskFile(key);
-    const suffix = `.${randomUUID()}.tmp`;
-    const typeBuf = Buffer.from(type, "utf8");
-    const header = Buffer.allocUnsafe(7);
-    MEDIA_MAGIC.copy(header, 0);
-    header.writeUInt16BE(typeBuf.length, 5);
-    const packed = Buffer.concat([header, typeBuf, buf]);
-    await fs.writeFile(file + suffix, packed);
     // Stamp write and access with the clock the TTL and eviction compare
-    // against, so every entry is aged on one clock.
+    // against, so every entry is aged on one clock. A legacy `.type` sidecar
+    // left for this key is not removed here: eviction removes it with the entry.
     const now = new Date();
-    await fs.utimes(file + suffix, now, now);
-    await fs.rename(file + suffix, file);
-    inBackground(fs.rm(file + ".type", { force: true }));
-    if (diskBytes !== null) diskBytes += packed.length;
-    if (diskEvictRunning) diskBytesDuringSweep += packed.length;
+    const written = await writePacked(diskFile(key), type, buf, now);
+    if (diskBytes !== null) diskBytes += written;
+    if (diskEvictRunning) diskBytesDuringSweep += written;
     else if (
-      diskBytes === null ||
-      diskBytes > diskMaxBytes() ||
-      Date.now() - lastDiskEvictAt >= DISK_SWEEP_INTERVAL_MS
+      !startupSweepPending &&
+      (diskBytes === null ||
+        diskBytes > diskMaxBytes() ||
+        Date.now() - lastDiskEvictAt >= DISK_SWEEP_INTERVAL_MS)
     ) {
       inBackground(evictDiskCache());
     }

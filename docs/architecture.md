@@ -533,13 +533,17 @@ behaviour is documented in the [README](../README.md) and the
   one way: no service, downloader or other inner module imports a route
   module; only `app.ts` and `index.ts` wire routes in, and
   `test/publicCovers.test.ts` checks this.
-- Cover cache: `fetchCover` serves covers from memory (1 hour, 64 MB), then
-  from disk under `<data dir>/media-cache` (7 days from the write), then from
-  the CDN. The disk layer has a 256 MB total byte budget
-  (`HTOSHO_COVER_CACHE_MAX_BYTES` overrides it; tests set it small). Once
-  writes take it over budget, a background sweep removes expired entries,
-  then the least recently accessed ones until it is back under. Disk hits
-  record the access. Browsers keep proxied covers for a day
+- Cover cache: `fetchCover` serves covers from memory (1 hour, up to 500
+  entries within 64 MB), then from disk under `<data dir>/media-cache` (7 days
+  from the write), then from the CDN. The disk layer has a 256 MB total byte
+  budget (`HTOSHO_COVER_CACHE_MAX_BYTES` overrides it; tests set it small).
+  Once writes take it over budget, a background sweep removes expired entries,
+  then the least recently accessed ones until it is back under. Boot defers
+  the first sweep by 45 seconds (`scheduleCoverCacheSweep`), so it does not
+  compete with the first cover grids. Disk hits record the access. Entries
+  from older builds kept their type in a `.type` sidecar: a read folds it into
+  the entry, and sweeps remove sidecars with their entry or once orphaned.
+  Browsers keep proxied covers for a day
   (`Cache-Control: private, max-age=86400`) and revalidate them by ETag.
 - E-Hentai gallery resolution follows only the same gallery's numbered
   thumbnail continuations and requires a complete, contiguous image list.
@@ -554,8 +558,10 @@ behaviour is documented in the [README](../README.md) and the
   pieces never wildcard), bounded interleaved pages over replayable cursors,
   one-time scoped lane retries, and invalidation on account/settings/principal
   change. A new query can stream NDJSON events so each provider's cards appear
-  as it answers. `services/unifiedQuery.ts` compiles the shared query syntax per
-  provider.
+  as it answers. On that streamed first page Hitomi is asked for one 12-item
+  hydration wave per chunk, and any lane slower than the 12-second lane
+  deadline is reported unavailable and retryable while the others settle.
+  `services/unifiedQuery.ts` compiles the shared query syntax per provider.
 - `services/unifiedTitle.ts` builds comparison-only title keys from recognized
   author/event, language and digital annotations. `censorshipEdition()` reads
   the censorship edition from title labels and source tags; it keeps unmarked,
