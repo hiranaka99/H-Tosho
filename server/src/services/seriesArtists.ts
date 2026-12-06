@@ -2,6 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import type { KavitaSeriesMetadataDto } from "../kavita/types.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
+import { invalidateLibrarySeriesListings } from "./librarySeriesListings.js";
 import { invalidateRecommendationSeries } from "./recommendationSignals.js";
 import { getKavitaConnection, onSettingChange } from "./settings.js";
 import { invalidateSeriesCoverCache } from "./seriesCoverCache.js";
@@ -106,6 +107,7 @@ export function invalidateSeriesArtists(seriesId: number): void {
   generations.set(seriesId, (generations.get(seriesId) ?? 0) + 1);
   invalidateRecommendationSeries(seriesId);
   invalidateSeriesCoverCache(seriesId);
+  invalidateLibrarySeriesListings([seriesId]);
 }
 
 function summarizeSeriesMetadata(

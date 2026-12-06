@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
+import { invalidateLibrarySeriesListings } from "./librarySeriesListings.js";
 
 export function upsertMatch(r: {
   kavitaSeriesId: number;
@@ -58,6 +59,7 @@ export function upsertMatch(r: {
       },
     })
     .run();
+  invalidateLibrarySeriesListings([r.kavitaSeriesId]);
 }
 
 export function recordHistory(
