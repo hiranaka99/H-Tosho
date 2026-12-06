@@ -231,3 +231,5 @@ export function useRecommendations(tab: DownloaderTab) {
     toggleRecLibrary,
   };
 }
+
+export type RecommendationsValue = ReturnType<typeof useRecommendations>;

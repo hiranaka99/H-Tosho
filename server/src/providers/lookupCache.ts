@@ -1,11 +1,12 @@
 /**
- * Short-lived bounded LRU TTL cache with inflight deduplication for Metadata
- * Provider reads (search and series metadata).
+ * Short-lived bounded LRU TTL cache with inflight deduplication for upstream
+ * reads from Metadata Providers (search and series metadata) and Doujin
+ * Providers (E-Hentai tag suggestions).
  *
  * - Bounded by `maxEntries` (Map insertion order = LRU order).
  * - Concurrent identical reads share one upstream request while each caller
  *   observes its own `AbortSignal`; the shared upstream request aborts only if
- *   every subscriber cancels.
+ *   every subscriber cancels, and a later caller then starts a fresh read.
  * - `bypassCache: true` skips cached and inflight reads so scheduled refreshes
  *   always observe fresh upstream data, then updates the cache with the fresh
  *   result.
@@ -28,10 +29,12 @@ function abortError(reason: unknown): Error {
   return new Error(typeof reason === "string" && reason ? reason : "Aborted");
 }
 
-function awaitWithSignal<V>(
+/** Await `promise`, or reject as soon as `signal` aborts (calling `onAbort`
+ *  first); the promise itself keeps running for its other awaiters. */
+export function awaitWithSignal<V>(
   promise: Promise<V>,
   signal: AbortSignal | undefined,
-  onAbort: () => void
+  onAbort: () => void = () => undefined
 ): Promise<V> {
   if (!signal) return promise;
   if (signal.aborted) {
@@ -127,7 +130,11 @@ export class ProviderLookupCache<V> {
       if (decremented) return;
       decremented = true;
       active.subscribers--;
-      if (active.subscribers <= 0) active.controller.abort();
+      if (active.subscribers > 0) return;
+      active.controller.abort();
+      // A caller arriving before the aborted load settles starts afresh
+      // rather than inheriting the cancellation.
+      if (this.inflight.get(key) === active) this.inflight.delete(key);
     };
     try {
       const result = await awaitWithSignal(active.promise, opts?.signal, () => {
@@ -140,6 +147,16 @@ export class ProviderLookupCache<V> {
         active.subscribers--;
       }
     }
+  }
+
+  /** Whether `getOrLoad(key)` would answer without starting a new load:
+   * a fresh entry or a read already in flight. */
+  has(key: string): boolean {
+    const hit = this.entries.get(key);
+    return (
+      (hit !== undefined && Date.now() - hit.at < this.options.ttlMs) ||
+      this.inflight.has(key)
+    );
   }
 
   set(key: string, value: V): void {

@@ -491,6 +491,13 @@ behaviour is documented in the [README](../README.md) and the
   since that routing rotates. Failed detail requests are not remembered.
   Downloads bypass the cache: `getGallery` always fetches fresh details and
   pages (and refreshes the remembered entry).
+- Stored Hitomi covers: covers kept for longer than the `gg.js` routing lasts
+  (Recommendations, Following, Better Editions) carry a stale base path. The
+  cover proxy rebuilds such a URL against the routing table before fetching
+  while that table is warm (`routeHitomiImageUrl`), and after a CDN 404
+  (`refreshHitomiImageUrl`) tries the cached table first, reloading `gg.js`
+  only when that gives the same URL and the table is over 5 seconds old, so a
+  grid of 404s reloads it at most once.
 - Paged-search caches: single-source search pages (`POST /doujin/search` with
   an offset or limit) always go through the Doujin Provider's `searchPage`; a
   provider without it answers 400, never a slice of one capped search. Hitomi
@@ -506,6 +513,13 @@ behaviour is documented in the [README](../README.md) and the
   carries the signal of the request that started it, so cancelling that
   request ends its wait on the request gate; a request that shares the read is
   not failed by that cancellation and reads the page itself.
+- E-Hentai tag suggestions: `suggest` answers repeated lookups for five
+  minutes from a `providers/lookupCache.ts` cache of the 256 most recent,
+  keyed by site, account revision and the lookup text. Concurrent identical
+  lookups share one request on the API gate, each caller keeping its own
+  signal: the request is cancelled only when every caller has cancelled, and
+  a lookup arriving after that starts a fresh request. Failed or cancelled
+  lookups (including an API `error` answer) are never remembered.
 - E-Hentai search failures: every search entry point reads its list pages
   through `fetchListPage()` in `downloader/ehentai.ts`, which keeps what
   E-Hentai reported as the kind of the `EhentaiUpstreamError` it throws:
@@ -533,13 +547,17 @@ behaviour is documented in the [README](../README.md) and the
   one way: no service, downloader or other inner module imports a route
   module; only `app.ts` and `index.ts` wire routes in, and
   `test/publicCovers.test.ts` checks this.
-- Cover cache: `fetchCover` serves covers from memory (1 hour, 64 MB), then
-  from disk under `<data dir>/media-cache` (7 days from the write), then from
-  the CDN. The disk layer has a 256 MB total byte budget
-  (`HTOSHO_COVER_CACHE_MAX_BYTES` overrides it; tests set it small). Once
-  writes take it over budget, a background sweep removes expired entries,
-  then the least recently accessed ones until it is back under. Disk hits
-  record the access. Browsers keep proxied covers for a day
+- Cover cache: `fetchCover` serves covers from memory (1 hour, up to 500
+  entries within 64 MB), then from disk under `<data dir>/media-cache` (7 days
+  from the write), then from the CDN. The disk layer has a 256 MB total byte
+  budget (`HTOSHO_COVER_CACHE_MAX_BYTES` overrides it; tests set it small).
+  Once writes take it over budget, a background sweep removes expired entries,
+  then the least recently accessed ones until it is back under. Boot defers
+  the first sweep by 45 seconds (`scheduleCoverCacheSweep`), so it does not
+  compete with the first cover grids. Disk hits record the access. Entries
+  from older builds kept their type in a `.type` sidecar: a read folds it into
+  the entry, and sweeps remove sidecars with their entry or once orphaned.
+  Browsers keep proxied covers for a day
   (`Cache-Control: private, max-age=86400`) and revalidate them by ETag.
 - E-Hentai gallery resolution follows only the same gallery's numbered
   thumbnail continuations and requires a complete, contiguous image list.
@@ -554,8 +572,10 @@ behaviour is documented in the [README](../README.md) and the
   pieces never wildcard), bounded interleaved pages over replayable cursors,
   one-time scoped lane retries, and invalidation on account/settings/principal
   change. A new query can stream NDJSON events so each provider's cards appear
-  as it answers. `services/unifiedQuery.ts` compiles the shared query syntax per
-  provider.
+  as it answers. On that streamed first page Hitomi is asked for one 12-item
+  hydration wave per chunk, and any lane slower than the 12-second lane
+  deadline is reported unavailable and retryable while the others settle.
+  `services/unifiedQuery.ts` compiles the shared query syntax per provider.
 - `services/unifiedTitle.ts` builds comparison-only title keys from recognized
   author/event, language and digital annotations. `censorshipEdition()` reads
   the censorship edition from title labels and source tags; it keeps unmarked,
@@ -567,10 +587,16 @@ behaviour is documented in the [README](../README.md) and the
   as written) and builds the Edition-Labelled provider title written to Kavita
   (`labelProviderTitle()`, from the current title's label or, without one, the
   series' censorship tags).
-- `services/unifiedSuggestions.ts` merges provider autocomplete into
-  deduplicated shared filters, with individual provider deadlines and
-  partial-failure handling. Both search bars use `GallerySearchInput` for
-  keyboard selection, caret-aware insertion, and cancellation of stale lookups.
+- `services/unifiedSuggestions.ts` merges Doujin Provider autocomplete into
+  deduplicated shared filters. Every source is asked at once under one shared
+  2-second deadline, passed to each as its `waitBudgetMs`: a throttled source
+  that could not start within it skips at once (`SuggestionsSkipped`) instead
+  of queueing. The first real answer, even an empty one, opens a 350ms grace
+  window for the others (never past 800ms after the lookup started); skipped,
+  failed and late sources contribute nothing, and lanes cut off keep running
+  to warm their caches until the deadline aborts them. Both search bars use
+  `GallerySearchInput` for keyboard selection, caret-aware insertion, and
+  cancellation of stale lookups.
 
 ## Downloads, duplicates and better editions
 
