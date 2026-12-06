@@ -153,6 +153,30 @@ test("queued restore cancellation prevents writes and invalidates its approved p
   assert.equal(writes, beforeWrites);
 });
 
+// The Settle tracker refreshes only the shelf of the library a Task names.
+test("a restore approved through the API names its series' library", async () => {
+  const operationId = await source(40);
+  const preview = await createMetadataRestorePreview(client, 40, operationId, {
+    snapshot: "before",
+    fields: ["summary"],
+  });
+  const response = await api.request("/series/40/metadata-restore", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      previewId: preview.id,
+      idempotencyKey: "library-context-restore",
+    }),
+  });
+  assert.equal(response.status, 202);
+  const { id } = (await response.json()) as { id: number };
+  const context = jobQueue.get(id)!.context;
+  assert.equal(context?.libraryId, 7);
+  assert.equal(context?.libraryName, "Library");
+  assert.deepEqual(context?.series, [{ id: 40, name: "Series 40" }]);
+  assert.equal(jobQueue.cancel(id), true);
+});
+
 test("reviewed restore runs through the real Task executor with exact clears and linked history", async () => {
   const operationId = await source(2);
   const preview = await createMetadataRestorePreview(client, 2, operationId, {

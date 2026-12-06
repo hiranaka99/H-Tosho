@@ -180,13 +180,22 @@ api.post("/series/:id/metadata-restore", async (c) => {
   ) {
     return c.json({ error: "Invalid restore approval request" }, 400);
   }
+  // The library the series is in, so its Settle refreshes only that shelf.
+  // Resolved before approval, whose transaction must not wait on Kavita.
+  const target: JobPayload = { seriesId: id };
+  const context = await resolveJobContext(target);
   try {
     return c.json(
       enqueueMetadataRestore(
         id,
         body.previewId,
         body.idempotencyKey,
-        (command) => jobQueue.enqueue("restore-metadata", command),
+        (command) =>
+          jobQueue.enqueue("restore-metadata", {
+            ...command,
+            context,
+            contextPendingSeriesIds: target.contextPendingSeriesIds,
+          }),
         "acceptCoverConversion" in body && body.acceptCoverConversion === true
       ),
       202
