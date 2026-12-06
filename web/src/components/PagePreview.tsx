@@ -13,22 +13,29 @@ import { cn } from "../lib/utils";
 import { usePagePreviewFrame, type DecodedPage } from "./usePagePreviewFrame";
 
 type Fit = "page" | "width";
+type MemoryScope = "gallery" | "series";
 const ZOOM_STEPS = [1, 1.5, 2, 3, 4] as const;
 /** Keys the reader never steals from fields, radios, or modified shortcuts. */
 const KEY_EXEMPT =
   'input, select, textarea, [contenteditable], [role="radio"], [role="slider"], [role="listbox"]';
 
 /** Last page viewed per gallery for this session, so closing and reopening resumes. */
-const pageMemory = new Map<string, number>();
+const galleryPageMemory = new Map<string, number>();
+/** Local chapter positions last until the app reloads. */
+const seriesPageMemory = new Map<string, number>();
 /** Last fit mode, so a reader who prefers fit-width keeps it from gallery to gallery. */
 let preferredFit: Fit = "page";
 
-function rememberPage(key: string, page: number) {
-  pageMemory.delete(key);
-  pageMemory.set(key, page);
-  if (pageMemory.size > 200) {
-    const oldest = pageMemory.keys().next();
-    if (!oldest.done) pageMemory.delete(oldest.value);
+function rememberPage(scope: MemoryScope, key: string, page: number) {
+  if (scope === "series") {
+    seriesPageMemory.set(key, page);
+    return;
+  }
+  galleryPageMemory.delete(key);
+  galleryPageMemory.set(key, page);
+  if (galleryPageMemory.size > 200) {
+    const oldest = galleryPageMemory.keys().next();
+    if (!oldest.done) galleryPageMemory.delete(oldest.value);
   }
 }
 
@@ -56,6 +63,7 @@ export const PagePreview = React.memo(function PagePreview({
   fallbacks,
   name,
   memoryKey,
+  memoryScope = "gallery",
   sourceLabel,
   failureNote,
   ref,
@@ -65,6 +73,7 @@ export const PagePreview = React.memo(function PagePreview({
   name: string;
   /** Remember the current page under this key for the session. */
   memoryKey?: string;
+  memoryScope?: MemoryScope;
   /** Where pages come from, named in the failed-page message. */
   sourceLabel?: string;
   /** Extra reassurance under a failed page. */
@@ -72,9 +81,11 @@ export const PagePreview = React.memo(function PagePreview({
   ref?: React.Ref<PagePreviewHandle>;
 }) {
   const lastPage = Math.max(0, pages.length - 1);
-  const [page, setPage] = React.useState(() =>
-    memoryKey ? (pageMemory.get(memoryKey) ?? 0) : 0
-  );
+  const [page, setPage] = React.useState(() => {
+    const memory =
+      memoryScope === "series" ? seriesPageMemory : galleryPageMemory;
+    return memoryKey ? (memory.get(memoryKey) ?? 0) : 0;
+  });
   const currentPage = Math.min(page, lastPage);
   const { frame, displayedPage, failed, pending, showLoading, retry } =
     usePagePreviewFrame(pages, fallbacks, currentPage);
@@ -145,8 +156,8 @@ export const PagePreview = React.memo(function PagePreview({
   );
 
   React.useEffect(() => {
-    if (memoryKey) rememberPage(memoryKey, currentPage);
-  }, [memoryKey, currentPage]);
+    if (memoryKey) rememberPage(memoryScope, memoryKey, currentPage);
+  }, [memoryScope, memoryKey, currentPage]);
 
   // Measure the visible stage so fit-width and zoom can size the image in pixels.
   React.useLayoutEffect(() => {

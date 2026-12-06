@@ -19,7 +19,7 @@ export const NEXT_PAGE_WARM_COVERS = 6;
 /** The preview listing includes the first archive's pages. */
 export function seriesPreviewQuery(seriesId: number) {
   return queryOptions({
-    queryKey: [...queryKeys.cbzSeriesFiles(seriesId), "preview"] as const,
+    queryKey: queryKeys.cbzSeriesPreview(seriesId),
     queryFn: ({ signal }) =>
       api.cbzSeriesFiles(seriesId, {
         chapters: false,
@@ -33,8 +33,8 @@ export function seriesPreviewQuery(seriesId: number) {
 type LibraryLoaders = Pick<typeof api, "librarySeries" | "libraryOverride">;
 
 /**
- * One library's shelf, shared by the shelf itself and its tab prefetch. With
- * no library picked yet, there is nothing to load.
+ * One library's shelf, shared by Libraries, its tab prefetch, and the merge
+ * picker. With no library picked yet, there is nothing to load.
  */
 export function librarySeriesQuery(
   libraryId: number | null,

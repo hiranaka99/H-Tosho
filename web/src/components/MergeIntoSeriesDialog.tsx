@@ -35,7 +35,7 @@ import { Switch } from "./switch";
 import { toast } from "../lib/toast";
 import { useMergeProtectionReview } from "./MergeProtectionReview";
 import { queryKeys } from "../lib/queryKeys";
-import { LIBRARY_STALE_TIME } from "../lib/libraryPrefetch";
+import { LIBRARY_STALE_TIME, librarySeriesQuery } from "../lib/libraryPrefetch";
 
 interface TargetOption {
   id: number;
@@ -328,20 +328,16 @@ export function MergeIntoSeriesDialog({
     retry: false,
     // Same keys and fetchers as the Libraries page, so recently loaded shelves
     // come from the cache instead of a full Kavita fan-out on every open.
-    queryFn: async ({ signal }) => {
+    queryFn: async () => {
       const libraries = await qc.fetchQuery({
         queryKey: queryKeys.libraries(),
-        queryFn: () => api.libraries({ signal }),
+        queryFn: ({ signal }) => api.libraries({ signal }),
         staleTime: LIBRARY_STALE_TIME,
       });
       const results = await Promise.all(
         libraries.map(async (library) => {
           try {
-            const rows = await qc.fetchQuery({
-              queryKey: queryKeys.librarySeries(library.id),
-              queryFn: () => api.librarySeries(library.id, { signal }),
-              staleTime: LIBRARY_STALE_TIME,
-            });
+            const rows = await qc.fetchQuery(librarySeriesQuery(library.id));
             return {
               options: rows.map(
                 (row) =>

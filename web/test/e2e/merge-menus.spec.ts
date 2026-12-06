@@ -150,6 +150,7 @@ test.beforeEach(async ({ page }) => {
 test("reopening ComicInfo after a save Task settles shows the updated chapter", async ({
   page,
 }) => {
+  await page.clock.install();
   const file = "/library/50/Chapter 01.cbz";
   let number = "1";
   let status: "running" | "completed" | undefined;
@@ -220,7 +221,8 @@ test("reopening ComicInfo after a save Task settles shows the updated chapter", 
   await expect(activity).toContainText("In progress");
   number = "4.5";
   status = "completed";
-  await expect(activity).toBeHidden({ timeout: 8_000 });
+  await page.clock.fastForward(2_500);
+  await expect(activity).toBeHidden();
 
   await openEditor();
   await expect(chapter).toHaveValue("4.5");
@@ -228,6 +230,83 @@ test("reopening ComicInfo after a save Task settles shows the updated chapter", 
   await expect(
     editor.getByRole("button", { name: `Open ${file}` })
   ).toContainText("4.5");
+});
+
+test("ComicInfo auto-selects from the refreshed archive listing", async ({
+  page,
+}) => {
+  const now = new Date("2026-10-29T10:00:00Z").getTime();
+  await page.clock.setFixedTime(now);
+  const oldFile = "/library/50/Old.cbz";
+  const newFile = "/library/50/New.cbz";
+  let file = oldFile;
+  const refresh = Promise.withResolvers<void>();
+  await page.route("**/api/cbz/series/50", async (route) => {
+    if (file === newFile) await refresh.promise;
+    return route.fulfill({
+      json: {
+        seriesId: 50,
+        name: "Garden Stories 01",
+        dir: "/library/50",
+        reason: null,
+        files: [file],
+        chapterNumbers: {},
+      },
+    });
+  });
+  await page.route("**/api/series/50/field-locks", (route) =>
+    route.fulfill({ json: { lockedFields: ["title"], revision: 1 } })
+  );
+  const opened: string[] = [];
+  await page.route("**/api/cbz/comicinfo?**", (route) => {
+    const archive =
+      new URL(route.request().url()).searchParams.get("path") ?? "";
+    opened.push(archive);
+    const title = archive === oldFile ? "Old chapter" : "New chapter";
+    return route.fulfill({
+      json: {
+        path: archive,
+        hasEntry: true,
+        fields: { Title: title },
+        order: ["Title"],
+        raw: `<ComicInfo><Title>${title}</Title></ComicInfo>`,
+      },
+    });
+  });
+
+  await page.goto("/libraries/7");
+  const openEditor = async () => {
+    await page
+      .getByRole("button", { name: "Actions for Garden Stories 01" })
+      .click();
+    await page.getByRole("menuitem", { name: "Edit ComicInfo.xml" }).click();
+  };
+  const editor = page.getByRole("dialog", { name: "Edit ComicInfo" });
+  const title = editor.getByRole("textbox", { name: /^Title/ });
+  await openEditor();
+  await expect(title).toHaveValue("Old chapter");
+  await editor
+    .getByRole("button", { name: "Close", exact: true })
+    .filter({ hasText: "Close" })
+    .click();
+  await expect(editor).toHaveCount(0);
+
+  await page.clock.setFixedTime(now + 31_000);
+  file = newFile;
+  try {
+    const listing = page.waitForRequest("**/api/cbz/series/50");
+    const policy = page.waitForResponse("**/api/series/50/field-locks");
+    await openEditor();
+    await listing;
+    await policy;
+    await expect(
+      editor.getByRole("textbox", { name: "CBZ file path" })
+    ).toHaveValue("", { timeout: 1_000 });
+  } finally {
+    refresh.resolve();
+  }
+  await expect(title).toHaveValue("New chapter");
+  expect(opened).toEqual([oldFile, newFile]);
 });
 
 test("the ComicInfo picker preserves series drafts while browsing for an outside archive", async ({
@@ -445,6 +524,111 @@ test("library merge waits for every source before reviewing chapter edits", asyn
       "/library/51/Chapter 02.cbz": "12.5",
     },
   });
+});
+
+test("library merge waits for invalidated sources and refreshes untouched chapter numbers", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const first = "/library/50/Chapter 01.cbz";
+  const second = "/library/51/Chapter 02.cbz";
+  let task = jobFixture({
+    id: 9903,
+    type: "edit-comicinfo",
+    status: "running",
+    payload: { path: second, seriesId: 51 },
+  });
+  await page.route("**/api/jobs", (route) => route.fulfill({ json: [task] }));
+  let firstNumber = "1";
+  let secondNumber = "2";
+  const refresh = Promise.withResolvers<void>();
+  await page.route("**/api/cbz/series/50", (route) =>
+    route.fulfill({
+      json: {
+        seriesId: 50,
+        name: "Garden Stories 01",
+        dir: "/library/50",
+        reason: null,
+        files: [first],
+        chapterNumbers: { [first]: firstNumber },
+      },
+    })
+  );
+  await page.route("**/api/cbz/series/51", async (route) => {
+    if (secondNumber === "3") await refresh.promise;
+    return route.fulfill({
+      json: {
+        seriesId: 51,
+        name: "Seasonal Stories",
+        dir: "/library/51",
+        reason: null,
+        files: [second],
+        chapterNumbers: { [second]: secondNumber },
+      },
+    });
+  });
+  await page.goto("/libraries/7");
+  await page
+    .getByRole("button", { name: "Select to merge", exact: true })
+    .click();
+  for (const name of ["Garden Stories 01", "Seasonal Stories"])
+    await page
+      .getByRole("button", { name: `Select ${name}`, exact: true })
+      .click();
+  const open = page
+    .getByRole("region", { name: "Series selection" })
+    .getByRole("button", { name: /^Merge/ });
+  const dialog = page.getByRole("dialog", {
+    name: "Merge series",
+    exact: true,
+  });
+  const firstChapter = dialog.getByLabel("Chapter number for Chapter 01.cbz");
+  const secondChapter = dialog.getByLabel("Chapter number for Chapter 02.cbz");
+  const approval = dialog.getByRole("checkbox", {
+    name: "I reviewed current protection and lock inheritance.",
+  });
+  const queue = dialog.getByRole("button", {
+    name: "Queue merge",
+    exact: true,
+  });
+
+  await open.click();
+  await expect(firstChapter).toHaveValue("1");
+  await expect(secondChapter).toHaveValue("2");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  const activity = page.getByLabel("Library activity", { exact: true });
+  await expect(activity).toContainText("In progress");
+  secondNumber = "3";
+  task = { ...task, status: "completed" };
+  await page.clock.fastForward(2_500);
+  await expect(activity).toBeHidden();
+
+  try {
+    const request = page.waitForRequest("**/api/cbz/series/51");
+    await open.click();
+    await request;
+    await expect(dialog.getByText("Collecting files…")).toBeVisible({
+      timeout: 1_000,
+    });
+    await expect(firstChapter).toHaveCount(0);
+    await expect(queue).toBeDisabled();
+  } finally {
+    refresh.resolve();
+  }
+  await expect(secondChapter).toHaveValue("3");
+
+  await firstChapter.fill("");
+  await approval.check();
+  await expect(queue).toBeEnabled();
+  firstNumber = "4";
+  secondNumber = "5";
+  task = { ...task, id: 9904, payload: { path: second } };
+  await page.clock.fastForward(15_000);
+
+  await expect(secondChapter).toHaveValue("5");
+  await expect(firstChapter).toHaveValue("");
+  await expect(approval).not.toBeChecked();
+  await expect(queue).toBeDisabled();
 });
 
 test("library merges apply the chosen name independently of a custom folder", async ({

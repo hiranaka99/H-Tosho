@@ -84,6 +84,8 @@ interface Staleness {
    * keys say which shelves.
    */
   shelves?: "named";
+  /** Refresh the edited archive's ComicInfo and the affected series listings. */
+  comicInfo?: true;
 }
 
 /** Kavita metadata or stored matches changed somewhere in a library. */
@@ -127,15 +129,7 @@ const TASK_STALENESS: Record<JobType, Staleness> = {
   "sync-series": seriesScoped,
   "apply-series": seriesScoped,
   "restore-metadata": seriesScoped,
-  "edit-comicinfo": {
-    ...seriesScoped,
-    // Path-only edits can change a series listing without naming the series.
-    keys: [
-      ...SERIES_CHANGE,
-      queryKeys.cbzSeriesFiles(),
-      queryKeys.cbzComicInfo(),
-    ],
-  },
+  "edit-comicinfo": { ...seriesScoped, comicInfo: true },
   "merge-series": { keys: LIBRARY_CHANGE, series: "named" },
   "delete-series": seriesScoped,
   // Writes only match suggestions.
@@ -169,15 +163,12 @@ interface TaskMemory {
   type: string;
   seriesIds: readonly number[];
   libraryId: number | null;
+  comicInfoPath: string | null;
 }
 
 /** A Task that settled since the previous observation. */
-interface TaskSettle {
+interface TaskSettle extends Omit<TaskMemory, "status"> {
   id: number;
-  type: string;
-  seriesIds: readonly number[];
-  /** The library the Task's payload or context names, if any. */
-  libraryId: number | null;
 }
 
 /** The series a Task's payload names: its target and any sources. */
@@ -208,6 +199,10 @@ const remember = (job: Job): TaskMemory => ({
   type: job.type,
   seriesIds: namedSeries(job),
   libraryId: namedLibrary(job),
+  comicInfoPath:
+    job.type === "edit-comicinfo" && typeof job.payload.path === "string"
+      ? job.payload.path
+      : null,
 });
 
 /**
@@ -242,6 +237,8 @@ function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
   const add = (key: QueryKey) => keys.set(JSON.stringify(key), key);
   let allSeries = false;
   const seriesIds = new Set<number>();
+  let allArchiveListings = false;
+  const archiveSeriesIds = new Set<number>();
   for (const settle of settles) {
     const staleness = isJobType(settle.type)
       ? TASK_STALENESS[settle.type]
@@ -256,7 +253,16 @@ function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
       if (settle.seriesIds.length === 0) allSeries = true;
       settle.seriesIds.forEach((id) => seriesIds.add(id));
     }
+    if (staleness.comicInfo) {
+      if (settle.comicInfoPath)
+        add(queryKeys.cbzComicInfo(settle.comicInfoPath));
+      // Path-only edits can change a series listing without naming the series.
+      if (settle.seriesIds.length === 0) allArchiveListings = true;
+      settle.seriesIds.forEach((id) => archiveSeriesIds.add(id));
+    }
   }
+  if (allArchiveListings) add(queryKeys.cbzSeriesFiles());
+  else archiveSeriesIds.forEach((id) => add(queryKeys.cbzSeriesFiles(id)));
   if (allSeries) {
     add(queryKeys.series());
     add(queryKeys.appliedCover());
