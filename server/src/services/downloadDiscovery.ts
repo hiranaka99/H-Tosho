@@ -107,7 +107,21 @@ export async function runDownloadedMatchDiscovery(
   await Promise.all(paths.hostRoots().map(realpathAsync));
   const targetDir = stripTrailing(await realpathAsync(outputDir));
   const targetFile = stripTrailing(await realpathAsync(job.payload.path));
-  const normalize = async (value: string): Promise<string> => {
+  const targetFolderName = path.posix.basename(targetDir);
+  const matchesFolder = async (value: string): Promise<boolean> => {
+    const mapped = path.resolve(paths.toHost(value));
+    const cached = realpathCache.get(mapped);
+    if (cached !== undefined) return stripTrailing(cached) === targetDir;
+    const pure = stripTrailing(mapped);
+    // Alternate mount paths can preserve the folder name. ComicInfo grouping
+    // into a differently named folder is checked against its files below.
+    return (
+      pure === targetDir ||
+      (path.posix.basename(pure) === targetFolderName &&
+        stripTrailing(await realpathAsync(mapped)) === targetDir)
+    );
+  };
+  const normalizeFile = async (value: string): Promise<string> => {
     const mapped = paths.toHost(value);
     const pure = stripTrailing(path.resolve(mapped));
     if (pure === targetDir || pure === targetFile) return pure;
@@ -136,8 +150,7 @@ export async function runDownloadedMatchDiscovery(
     check();
     const targets = [];
     for (const item of series) {
-      let found =
-        !!item.folderPath && (await normalize(item.folderPath)) === targetDir;
+      let found = !!item.folderPath && (await matchesFolder(item.folderPath));
       // ComicInfo.Series can group this download into a series in another folder.
       // Verify its files rather than trusting an equal title or guessing by folder name.
       if (
@@ -151,7 +164,7 @@ export async function runDownloadedMatchDiscovery(
         for (const chapter of chapters) {
           for (const file of chapter.files ?? []) {
             if (!file.filePath) continue;
-            const normPath = await normalize(file.filePath);
+            const normPath = await normalizeFile(file.filePath);
             if (
               isArchive
                 ? normPath === targetFile
@@ -190,6 +203,6 @@ export async function runDownloadedMatchDiscovery(
       throw new Error(
         "Kavita has not indexed this downloaded gallery yet. Check its library and retry this discovery job."
       );
-    await sleep(Math.min(5_000, deadline - Date.now()));
+    await sleep(Math.min(5_000, deadline - Date.now()), signal);
   }
 }
