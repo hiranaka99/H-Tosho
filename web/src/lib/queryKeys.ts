@@ -106,6 +106,11 @@ export const queryKeys = {
     lookup: string,
     context: string | null
   ) => ["doujin-suggestions", source, lookup, context] as const,
+  /** One Doujin Provider gallery's details (Gallery Detail). No Task changes them. */
+  doujinGallery: <const Source extends string>(
+    source: Source,
+    galleryId: string
+  ) => ["doujin-gallery", source, galleryId] as const,
 };
 
 /** `[root]` without a scope (the prefix of every scope), else `[root, scope]`. */
