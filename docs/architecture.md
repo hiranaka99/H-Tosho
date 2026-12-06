@@ -14,6 +14,12 @@ behaviour is documented in the [README](../README.md) and the
   immutable command JSON separately from execution state. Read APIs project
   legacy history without writing it. `jobs/storage.ts` keeps invalid saved
   commands inspectable and prevents execution.
+- `jobs/revision.ts` is Task change tracking: a `trackTopic()` revision bumped
+  by every write to a Task row, whether the queue, a job-type module writing
+  recorded state (Protected Merge) or the Kavita connection swap makes it.
+  `GET /jobs` tags the Task list with it and answers an idle poll `304` before
+  reading any Task row; reuse `taskRevision()` for anything else built from
+  Task rows.
 - `jobs/executor.ts` dispatches validated commands to focused handlers.
   Read-only jobs (`scan-matchable`, `refresh-matched`, `check-watched-searches`,
   `clear-overrides`, `find-better-editions`) take no library ownership and do

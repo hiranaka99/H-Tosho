@@ -19,6 +19,7 @@ import {
   setMatchRefreshIntervalDays,
   MAX_MATCH_REFRESH_INTERVAL_DAYS,
   NotificationSettingsConflict,
+  type ProviderSetting,
 } from "../../services/settings.js";
 import { testNotification } from "../../notify/dispatcher.js";
 import {
@@ -67,27 +68,27 @@ function accountErrorMessage(error: unknown): string {
   return "The E-Hentai account could not be updated. Try again.";
 }
 export const api = new Hono();
+/** One Metadata Provider as the Settings page shows it. */
+function providerView(id: string, s: ProviderSetting) {
+  const p = getProvider(id);
+  return {
+    id,
+    name: p?.name ?? id,
+    color: p?.color ?? "#888888",
+    helpUrl: p?.helpUrl ?? null,
+    supportedTypes: p?.supportedTypes ?? [],
+    requiresCredentials: p?.requiresCredentials ?? false,
+    providesFields: p?.providesFields ?? [],
+    credentialFields: CREDENTIAL_FIELDS[id] ?? [],
+    enabled: s.enabled,
+    hasCredentials: Object.values(s.credentials).some((v) => v && v.length > 0),
+    credentials: s.credentials,
+  };
+}
+
 api.get("/providers", (c) => {
   const settings = getProviderSettings();
-  const out = Object.entries(settings).map(([id, s]) => {
-    const p = getProvider(id);
-    return {
-      id,
-      name: p?.name ?? id,
-      color: p?.color ?? "#888888",
-      helpUrl: p?.helpUrl ?? null,
-      supportedTypes: p?.supportedTypes ?? [],
-      requiresCredentials: p?.requiresCredentials ?? false,
-      providesFields: p?.providesFields ?? [],
-      credentialFields: CREDENTIAL_FIELDS[id] ?? [],
-      enabled: s.enabled,
-      hasCredentials: Object.values(s.credentials).some(
-        (v) => v && v.length > 0
-      ),
-      credentials: s.credentials,
-    };
-  });
-  return c.json(out);
+  return c.json(Object.entries(settings).map(([id, s]) => providerView(id, s)));
 });
 
 api.put("/providers/:id", async (c) => {
@@ -106,7 +107,11 @@ api.put("/providers/:id", async (c) => {
     );
   }
   setProviderSetting(id, { enabled, credentials });
-  return c.json({ ok: true });
+  // The saved entry lets the client update its providers list without a refetch.
+  return c.json({
+    ok: true,
+    provider: providerView(id, getProviderSettings()[id]),
+  });
 });
 
 api.post("/providers/:id/test", async (c) => {
