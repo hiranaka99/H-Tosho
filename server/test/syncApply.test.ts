@@ -212,6 +212,57 @@ describe("cover locking", () => {
     assert.equal(locked, true);
   });
 
+  it("uploads the series cover while volume covers are being updated", async () => {
+    // Each upload waits for the other to start; run one after the other they time out.
+    const started = (() => {
+      const signals = new Map<string, () => void>();
+      const waits = new Map<string, Promise<void>>();
+      for (const name of ["series", "volume"])
+        waits.set(
+          name,
+          new Promise<void>((resolve) => signals.set(name, resolve))
+        );
+      return {
+        mark: (name: string) => signals.get(name)?.(),
+        waitFor: (name: string) =>
+          Promise.race([
+            waits.get(name),
+            new Promise<never>((_, reject) =>
+              setTimeout(
+                () => reject(new Error(`${name} upload never started`)),
+                200
+              )
+            ),
+          ]),
+      };
+    })();
+    const client = {
+      getSeriesMetadata: async () => ({ tags: [] }),
+      getSeriesById: async () => ({ name: "Test Series" }),
+      updateSeriesMetadata: async () => undefined,
+      updateSeriesCover: async () => {
+        started.mark("series");
+        await started.waitFor("volume");
+      },
+      getVolumes: async () => [{ id: 71, number: 1 }],
+      updateVolumeCoverFromUrl: async () => {
+        started.mark("volume");
+        await started.waitFor("series");
+      },
+    } as unknown as KavitaClient;
+
+    const result = await applyToKavita(client, 5, metadata, {
+      cover: Buffer.from("cover"),
+      volumeCovers: [{ number: 1, url: "https://cdn.example/vol-1.jpg" }],
+      title: "Test Series",
+    });
+
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.coverUpdated, true);
+    assert.equal(result.volumeCoversUpdated, 1);
+    assert.deepEqual(result.pushed.slice(-2), ["cover", "volumeCovers:1"]);
+  });
+
   it("locks matched volume covers so later chapter additions cannot replace them", async () => {
     const locks: boolean[] = [];
     const client = {
