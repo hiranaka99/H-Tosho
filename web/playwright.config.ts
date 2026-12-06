@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { E2E_ORIGIN } from "./test/e2ePort.ts";
 
 export default defineConfig({
   testDir: "./test/e2e",
@@ -6,7 +7,7 @@ export default defineConfig({
   workers: 1,
   reporter: "list",
   use: {
-    baseURL: "http://127.0.0.1:18787",
+    baseURL: E2E_ORIGIN,
     trace: "retain-on-failure",
   },
   projects: [
@@ -15,7 +16,7 @@ export default defineConfig({
   ],
   webServer: {
     command: "node --import tsx test/e2e-server.ts",
-    url: "http://127.0.0.1:18787/api/auth/status",
+    url: `${E2E_ORIGIN}/api/auth/status`,
     reuseExistingServer: false,
   },
 });

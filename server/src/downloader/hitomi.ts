@@ -1,13 +1,14 @@
 import crypto from "node:crypto";
 import vm from "node:vm";
 import {
+  foldHitomiLanguage,
   hitomiNozomiPath,
   hitomiStateForTerm,
   normalizeHitomiQuery,
   parseHitomiSearch,
 } from "./hitomiSearch.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
-import { fetchBuffer, mapLimit } from "../lib/http.js";
+import { fetchBuffer } from "../lib/http.js";
 import { getDownloaderSettings } from "../services/settings.js";
 import { stripTags, toIsoDate } from "./util.js";
 import { hitomiDescriptor } from "../contracts/doujinProviders/hitomi.js";
@@ -56,8 +57,9 @@ import { hasFields, isRecord, readField } from "../contracts/guards.js";
  */
 
 const BASE = "https://hitomi.la";
-const CDN = "gold-usergeneratedcontent.net";
-const API_BASE = `https://ltn.${CDN}`;
+/** Hitomi's CDN domain: the API, tag index and every image host live under it. */
+export const HITOMI_CDN = "gold-usergeneratedcontent.net";
+const API_BASE = `https://ltn.${HITOMI_CDN}`;
 // Tag-autocomplete index. GET {TAG_INDEX}/{field}/{c1}/{c2}...json returns an
 // array of [name, count, namespace] triples for the character-prefix query — this
 // is exactly what powers the live site's search dropdown (see search.js).
@@ -79,6 +81,9 @@ const B = 16;
 // CDN answers 404 for any base path older than the current one, so this must be
 // well under the rotation cadence (~1-2 min observed).
 const GG_CACHE_TTL_MS = 20 * 1000;
+// A table fetched this recently is as fresh as a forced reload would get, so a
+// cover 404 against it does not reload gg.js again (see refreshHitomiImageUrl).
+const GG_RELOAD_COOLDOWN_MS = 5 * 1000;
 
 function headers(): Record<string, string> {
   return {
@@ -101,10 +106,17 @@ interface GG {
 let ggCache: { value: GG; at: number } | null = null;
 let ggLoading: Promise<GG> | null = null;
 
+/** The cached routing table while it is still inside its short TTL. */
+function warmGG(): GG | null {
+  return ggCache && Date.now() - ggCache.at < GG_CACHE_TTL_MS
+    ? ggCache.value
+    : null;
+}
+
 /** Load the live CDN routing table, honoring a short cache unless `force`. */
 async function loadGG(force = false): Promise<GG> {
-  if (!force && ggCache && Date.now() - ggCache.at < GG_CACHE_TTL_MS)
-    return ggCache.value;
+  const warm = force ? null : warmGG();
+  if (warm) return warm;
   if (ggLoading) return ggLoading;
   ggLoading = loadFreshGG();
   try {
@@ -180,7 +192,7 @@ function subdomainPrefix(gg: GG, hash: string, dir: "avif" | "webp"): string {
 
 function imageUrl(gg: GG, hash: string, ext: "avif" | "webp"): string {
   const prefix = subdomainPrefix(gg, hash, ext);
-  return `https://${prefix}.${CDN}/${gg.b}${gg.s(hash)}/${hash}.${ext}`;
+  return `https://${prefix}.${HITOMI_CDN}/${gg.b}${gg.s(hash)}/${hash}.${ext}`;
 }
 
 /**
@@ -191,7 +203,7 @@ function imageUrl(gg: GG, hash: string, ext: "avif" | "webp"): string {
 function originalUrl(gg: GG, hash: string, ext: string): string {
   const n = subdomainNumber(gg, hash);
   const host = n === null ? "a" : String(n);
-  return `https://${host}.${CDN}/${gg.b}${gg.s(hash)}/${hash}.${ext}`;
+  return `https://${host}.${HITOMI_CDN}/${gg.b}${gg.s(hash)}/${hash}.${ext}`;
 }
 
 /** Per-page source metadata needed to rebuild a fresh image URL on demand. */
@@ -221,26 +233,55 @@ export async function buildHitomiPageUrl(
   return originalUrl(gg, ref.hash, ref.origExt ?? "jpg");
 }
 
-/** Rebuild a cached Hitomi image URL against the current rotating CDN route. */
-export async function refreshHitomiImageUrl(
-  url: string
-): Promise<string | null> {
+/** The page ref inside a Hitomi compressed-image URL; null for any other URL. */
+function hitomiImageRef(url: string): HitomiPageRef | null {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
     return null;
   }
-  if (!parsed.hostname.endsWith(".gold-usergeneratedcontent.net")) return null;
+  if (!parsed.hostname.endsWith(`.${HITOMI_CDN}`)) return null;
   const match = /\/([0-9a-f]{64})\.(avif|webp)$/i.exec(parsed.pathname);
   if (!match) return null;
-  return buildHitomiPageUrl(
-    {
-      hash: match[1].toLowerCase(),
-      ext: match[2].toLowerCase() === "avif" ? "avif" : "webp",
-    },
-    { forceGgRefresh: true }
-  );
+  return {
+    hash: match[1].toLowerCase(),
+    ext: match[2].toLowerCase() === "avif" ? "avif" : "webp",
+  };
+}
+
+/**
+ * Route a stored Hitomi image URL before fetching it. Stored URLs (cached
+ * Recommendations, Following, Better Editions) embed a gg.js base path that
+ * rotates every few minutes, so while the routing table is warm the URL is
+ * rebuilt against it, saving a guaranteed 404. A cold table gives null, as
+ * does a URL that is not a Hitomi image: loading gg.js here would cost as much
+ * as the 404 it might save.
+ */
+export function routeHitomiImageUrl(url: string): string | null {
+  const ref = hitomiImageRef(url);
+  const gg = warmGG();
+  return ref?.ext && gg ? imageUrl(gg, ref.hash, ref.ext) : null;
+}
+
+/**
+ * Rebuild a Hitomi image URL that the CDN refused. The cached routing is
+ * tried first; gg.js is reloaded only when that yields the same URL and the
+ * table is more than a few seconds old, so a grid of concurrent 404s reloads
+ * gg.js at most once. Returns the URL unchanged when no newer routing exists,
+ * and null for URLs that are not Hitomi images.
+ */
+export async function refreshHitomiImageUrl(
+  url: string
+): Promise<string | null> {
+  const ref = hitomiImageRef(url);
+  if (!ref) return null;
+  const cached = await buildHitomiPageUrl(ref);
+  if (cached !== url) return cached;
+  // A reload already in flight is joined below: the table above predates it.
+  if (!ggLoading && ggCache && Date.now() - ggCache.at < GG_RELOAD_COOLDOWN_MS)
+    return cached;
+  return buildHitomiPageUrl(ref, { forceGgRefresh: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -541,11 +582,20 @@ function cmp(a: Uint8Array, b: Uint8Array): number {
   return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
 }
 
+/**
+ * How long the galleriesindex version is trusted. A new version only adds the
+ * latest galleries to keyword searches, so a few minutes' lag is worth sparing
+ * every search its version round-trip.
+ */
+const INDEX_VERSION_TTL_MS = 4 * 60_000;
 let galleriesIndexVersion: { value: string; at: number } | null = null;
 let versionInflight: Promise<string> | null = null;
 
 async function getGalleriesIndexVersion(signal?: AbortSignal): Promise<string> {
-  if (galleriesIndexVersion && Date.now() - galleriesIndexVersion.at < 30_000)
+  if (
+    galleriesIndexVersion &&
+    Date.now() - galleriesIndexVersion.at < INDEX_VERSION_TTL_MS
+  )
     return galleriesIndexVersion.value;
   if (!versionInflight) {
     versionInflight = fetchText(
@@ -620,12 +670,16 @@ async function loadBTreeNode(
  * hundreds of kilobytes. A read is therefore kept for a while, and concurrent
  * searches share the one in flight. A new index version misses every entry.
  * Empty and failed reads are not kept, so a transient failure is retried. The
- * lists are shared: callers must never change them.
+ * lists are shared: callers must never change them. An entry builds its
+ * membership `set` the first time a search probes it, and drops it with the
+ * entry.
  */
-const keywordIdsCache = new BoundedTtlCache<{
+interface KeywordIdsEntry {
   ids: Promise<number[]>;
   count: number;
-}>({
+  set?: Set<number>;
+}
+const keywordIdsCache = new BoundedTtlCache<KeywordIdsEntry>({
   ttlMs: 15 * 60_000,
   maxEntries: 16,
   maxWeight: 2_000_000,
@@ -641,11 +695,30 @@ function getGalleryIdsForTerm(
   version: string,
   signal?: AbortSignal
 ): Promise<number[]> {
+  return raceAbort(keywordIdsEntry(term, version).ids, signal);
+}
+
+/** The gallery ids of a single keyword term as a shared set (never change it). */
+async function getGalleryIdSetForTerm(
+  term: string,
+  version: string,
+  signal?: AbortSignal
+): Promise<Set<number>> {
+  const entry = keywordIdsEntry(term, version);
+  const ids = await raceAbort(entry.ids, signal);
+  return (entry.set ??= new Set(ids));
+}
+
+/** The cached read of a keyword term's ids, started when missing. */
+function keywordIdsEntry(term: string, version: string): KeywordIdsEntry {
   const cacheKey = `${version}:${term}`;
   const cached = keywordIdsCache.get(cacheKey);
-  if (cached) return raceAbort(cached.ids, signal);
+  if (cached) return cached;
   // The read is shared, so it does not end with the request that started it.
-  const entry = { ids: readGalleryIdsForTerm(term, version), count: 0 };
+  const entry: KeywordIdsEntry = {
+    ids: readGalleryIdsForTerm(term, version),
+    count: 0,
+  };
   keywordIdsCache.set(cacheKey, entry);
   void entry.ids.then(
     (ids) => {
@@ -657,7 +730,7 @@ function getGalleryIdsForTerm(
     },
     () => keywordIdsCache.delete(cacheKey, entry)
   );
-  return raceAbort(entry.ids, signal);
+  return entry;
 }
 
 /** Read a keyword term's gallery ids from the galleries index. */
@@ -757,7 +830,7 @@ async function fetchNozomiIds(
  * the same index. Entries are bounded by total id count, and the returned
  * arrays are shared: callers must never mutate them.
  */
-const NOZOMI_CACHE_TTL_MS = 60_000;
+const NOZOMI_CACHE_TTL_MS = 4 * 60_000;
 const NOZOMI_CACHE_MAX_IDS = 3_000_000;
 const nozomiCache = new Map<
   string,
@@ -886,27 +959,31 @@ function nozomiFilterFromTerm(term: string): NozomiFilter | null {
   return { area, tag: val, language: "all" };
 }
 
-/** AND-intersect a list of id sets (empty result if any set is empty). */
 /**
- * The ids of `lists` taken together, as far as they matter to a search over
- * `within`. A keyword list can hold hundreds of thousands of ids where the
- * search's own list holds a few dozen, so when `within` is the shorter read
- * only its ids are collected.
+ * The ids of `branches` (an OR group) taken together, as far as they matter
+ * to a search over `within`. A keyword list can hold hundreds of thousands of
+ * ids where the search's own list holds a few dozen, so when `within` is the
+ * shorter its ids probe the branch sets (shared, and memoized with their
+ * cached lists) instead of the branches being walked.
  */
-function unionWithin(lists: number[][], within: number[]): Set<number> {
+function unionWithin(branches: Set<number>[], within: number[]): Set<number> {
   let total = 0;
-  for (const list of lists) total += list.length;
+  for (const branch of branches) total += branch.size;
   const union = new Set<number>();
   if (within.length < total) {
-    const wanted = new Set(within);
-    for (const list of lists)
-      for (const id of list) if (wanted.has(id)) union.add(id);
+    for (const id of within)
+      for (const branch of branches)
+        if (branch.has(id)) {
+          union.add(id);
+          break;
+        }
   } else {
-    for (const list of lists) for (const id of list) union.add(id);
+    for (const branch of branches) for (const id of branch) union.add(id);
   }
   return union;
 }
 
+/** AND-intersect a list of id sets (empty result if any set is empty). */
 function intersectIds(sets: number[][]): number[] {
   if (!sets.length) return [];
   const ordered = [...sets].toSorted((a, b) => a.length - b.length);
@@ -988,24 +1065,42 @@ async function searchGalleryIds(
           false,
           signal
         )
-      : getGalleryIdsForTerm(term, version, signal).then(
-          (list) => new Set(list)
-        );
+      : getGalleryIdSetForTerm(term, version, signal);
   // The first positive namespace determines the ranking index on the website.
   // May be a shared cached array: never reorder it in place (the filter loop
   // always builds a fresh array, which is what gets reversed/shuffled).
+  const folded = foldHitomiLanguage({ state, positive, negative, groups });
   const useIndexRanking =
     !positive.length ||
     (!positive[0].includes(":") && state.orderbykey !== "added");
-  const basePromise = useIndexRanking
-    ? fetchNozomiUrl(`${API_BASE}${hitomiNozomiPath(state)}`, false, signal)
-    : resolveList(positive[0]);
-  const remainingPositive = useIndexRanking ? positive : positive.slice(1);
-  const [ids, allowed, alternativeLists, excludedSets, banned] =
+  // The ranked base list, and the positive terms left to intersect with it.
+  const [basePromise, remainingPositive]: [
+    ReturnType<typeof resolveList>,
+    string[],
+  ] = folded
+    ? [
+        fetchNozomiUrl(
+          `${API_BASE}${hitomiNozomiPath(folded.primary)}`,
+          false,
+          signal
+        ),
+        folded.rest,
+      ]
+    : useIndexRanking
+      ? [
+          fetchNozomiUrl(
+            `${API_BASE}${hitomiNozomiPath(state)}`,
+            false,
+            signal
+          ),
+          positive,
+        ]
+      : [resolveList(positive[0]), positive.slice(1)];
+  const [ids, allowed, alternativeSets, excludedSets, banned] =
     await Promise.all([
       basePromise,
       Promise.all(remainingPositive.map(resolveSet)),
-      Promise.all(groups.map((group) => Promise.all(group.map(resolveList)))),
+      Promise.all(groups.map((group) => Promise.all(group.map(resolveSet)))),
       Promise.all(negative.map(resolveSet)),
       raceAbort(
         bannedIdSet(strictExclusions ? "" : query, version, strictExclusions),
@@ -1014,7 +1109,7 @@ async function searchGalleryIds(
     ]);
   if (!ids.length) return [];
   for (let i = 0; i < allowed.length; i++) if (!allowed[i].size) return [];
-  const alternatives = alternativeLists.map((lists) => unionWithin(lists, ids));
+  const alternatives = alternativeSets.map((sets) => unionWithin(sets, ids));
   for (let i = 0; i < alternatives.length; i++)
     if (!alternatives[i].size) return [];
 
@@ -1586,28 +1681,53 @@ async function hydrateSearchIds(
   for (const type of opts?.excludeTypes ?? [])
     excludedTypes.add(normalizeGalleryType(type));
   const out: DoujinSearchResult[] = [];
-  let ggPromise: ReturnType<typeof loadGG> | null = null;
-  const getGG = () => (ggPromise ??= loadGG());
-  for (let index = 0; index < scanLimit && out.length < target;) {
-    signal?.throwIfAborted();
-    const waveSize = Math.min(
-      scanLimit - index,
-      Math.min(25, Math.max(4, Math.ceil((target - out.length) * 1.25)))
-    );
-    const batch = ids.slice(start + index, start + index + waveSize);
-    index += waveSize;
-    await mapLimit(batch, HITOMI_HYDRATE_CONCURRENCY, async (id) => {
-      if (signal?.aborted) return;
-      try {
-        const detail = await loadSearchDetail(id, signal);
-        if (excludedTypes.has(detail.type)) return;
-        out.push(searchResultFrom(id, detail, await getGG()));
-      } catch (error) {
-        if (signal?.aborted || requireMetadata) throw error;
-        /* Preserve partial results when an individual metadata lookup fails. */
+  if (scanLimit <= 0) return out;
+  // Routing is needed for every cover, so it loads alongside the first lookups.
+  const ggPromise = loadGG();
+  ggPromise.catch(() => {
+    /* Each lookup that needs it reports the failure. */
+  });
+  const failures: unknown[] = [];
+  const hydrate = async (id: number) => {
+    try {
+      const detail = await loadSearchDetail(id, signal);
+      if (excludedTypes.has(detail.type)) return;
+      out.push(searchResultFrom(id, detail, await ggPromise));
+    } catch (error) {
+      if (signal?.aborted || requireMetadata) failures.push(error);
+      /* Otherwise keep partial results when an individual lookup fails. */
+    }
+  };
+  // A continuous pool: a new lookup starts as each one settles, so one slow
+  // gallery holds back only itself. It narrows as results near the target so
+  // a small search does not look up far more galleries than it keeps.
+  await new Promise<void>((done) => {
+    let next = 0;
+    let inFlight = 0;
+    const canStart = () =>
+      !failures.length &&
+      !signal?.aborted &&
+      out.length < target &&
+      next < scanLimit &&
+      inFlight <
+        Math.min(
+          HITOMI_HYDRATE_CONCURRENCY,
+          Math.max(4, Math.ceil((target - out.length) * 1.25))
+        );
+    const pump = () => {
+      while (canStart()) {
+        inFlight++;
+        void hydrate(ids[start + next++]).finally(() => {
+          inFlight--;
+          pump();
+        });
       }
-    });
-  }
+      if (inFlight === 0) done();
+    };
+    pump();
+  });
+  signal?.throwIfAborted();
+  if (failures.length) throw failures[0];
   const byId = new Map(out.map((result) => [result.galleryId, result]));
   return ids
     .slice(start, start + scanLimit)

@@ -119,6 +119,73 @@ test("unified and E-Hentai autocomplete replace the active term without submitti
   });
 });
 
+test("autocomplete keeps the previous suggestions while typing and answers backspaces from cache", async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  let release: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const names: Record<string, string> = {
+    "artist:sam": "Sam Early",
+    "artist:samp": "Sampo Later",
+  };
+  await page.route("**/api/doujin/suggestions", async (route) => {
+    const { query } = route.request().postDataJSON() as { query: string };
+    requests.push(query);
+    if (query === "artist:samp") await held;
+    const name = names[query] ?? "Unrelated";
+    await route.fulfill({
+      json: [
+        { source: "hitomi", type: "artist", name, filter: `artist:"${name}"` },
+      ],
+    });
+  });
+  await openUnifiedTab(page);
+  const input = page.getByRole("combobox", {
+    name: "Search galleries",
+    exact: true,
+  });
+  const early = page.getByRole("option", { name: /Sam Early/ });
+  const later = page.getByRole("option", { name: /Sampo Later/ });
+  const searching = page.getByText("Searching tags…", { exact: true });
+
+  // A burst of keystrokes is one debounced lookup.
+  await input.click();
+  await input.pressSequentially("artist:sam");
+  await expect(early).toBeVisible();
+  expect(requests).toEqual(["artist:sam"]);
+
+  // While the next lookup is pending the previous list stays put.
+  await input.press("p");
+  await expect.poll(() => requests).toEqual(["artist:sam", "artist:samp"]);
+  await expect(early).toBeVisible();
+  await expect(searching).toBeHidden();
+  release?.();
+  await expect(later).toBeVisible();
+  await expect(early).toBeHidden();
+
+  // Backspacing to a prefix fetched moments ago needs no request.
+  await input.press("Backspace");
+  await expect(early).toBeVisible();
+  await expect(searching).toBeHidden();
+  // Longer than the debounce, so a lookup would have been sent by now.
+  await page.waitForTimeout(500);
+  expect(requests).toEqual(["artist:sam", "artist:samp"]);
+
+  // Refocusing shows the cached list straight away, too.
+  await input.blur();
+  await expect(early).toBeHidden();
+  await input.focus();
+  await expect(early).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(requests).toEqual(["artist:sam", "artist:samp"]);
+
+  // Cached suggestions select from the keyboard as before.
+  await input.press("ArrowDown");
+  await input.press("Enter");
+  await expect(input).toHaveValue('artist:"Sam Early" ');
+});
+
 test("unified search groups the same work across providers with variant provenance", async ({
   page,
 }, testInfo) => {
@@ -219,3 +286,170 @@ test("a failed lane keeps the other lanes visible and retries once", async ({
 
   expect(errors).toEqual([]);
 });
+
+// ---------------- Back navigation ----------------
+
+const UNIFIED_SEARCH_URL = "**/api/doujin/search/unified";
+
+async function leaveForHome(page: Page) {
+  const toggle = page.getByRole("button", {
+    name: "Open navigation",
+    exact: true,
+  });
+  if (await toggle.isVisible()) await toggle.click();
+  await page
+    .getByRole("navigation", { name: "Primary navigation" })
+    .getByRole("link", { name: "Home", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Home", exact: true })
+  ).toBeVisible();
+}
+
+function recordUnifiedSearches(page: Page) {
+  const bodies: Record<string, unknown>[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/doujin/search/unified")
+      bodies.push(request.postDataJSON());
+  });
+  return bodies;
+}
+
+test("Back to an All sources search shows its cards at once without searching again", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const searches = recordUnifiedSearches(page);
+
+  await openUnifiedTab(page);
+  await runUnifiedQuery(page, "artist:e2e-unified");
+  const status = page.locator('p[role="status"]');
+  await expect(status).toHaveText("2 galleries across sources");
+  expect(searches).toHaveLength(1);
+
+  await leaveForHome(page);
+  await page.goBack();
+
+  await expect(status).toHaveText("2 galleries across sources");
+  await expect(page.getByRole("article")).toHaveCount(2);
+  await expect(
+    page.getByRole("article").filter({ hasText: "Unified Fixture Work" })
+  ).toContainText("Also on:");
+  await expect(
+    page.getByRole("combobox", { name: "Search galleries", exact: true })
+  ).toHaveValue("artist:e2e-unified");
+  // Longer than any restart would take to send its request.
+  await page.waitForTimeout(500);
+  expect(searches).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+// A routed page 1 with a continuation, so Load more can follow a restore.
+const routedQuery = "artist:e2e-back-continue";
+function routedEntry(id: string) {
+  const title = `Back Fixture ${id}`;
+  const result = {
+    source: "hitomi",
+    galleryId: id,
+    title,
+    coverUrl: null,
+    language: "english",
+    tags: [],
+    artists: ["e2e-back-continue"],
+    pageCount: 20,
+    url: `https://hitomi.la/doujinshi/${id}.html`,
+    uploadedAt: "2026-10-01T00:00:00.000Z",
+  };
+  return {
+    entryId: `hitomi:${id}`,
+    primary: result,
+    variants: [
+      {
+        source: "hitomi",
+        galleryId: id,
+        title,
+        coverUrl: null,
+        url: result.url,
+        artists: result.artists,
+        language: result.language,
+        pageCount: result.pageCount,
+        uploadedAt: result.uploadedAt,
+        providerPosition: 1,
+      },
+    ],
+  };
+}
+function routedPage(ids: string[], nextCursor: string | null) {
+  return {
+    items: ids.map(routedEntry),
+    updates: [],
+    nextCursor,
+    hasMore: nextCursor !== null,
+    loadedUniqueCount: ids.length,
+    providers: [{ source: "hitomi", status: "success", retryable: false }],
+  };
+}
+
+for (const sessionLost of [false, true]) {
+  test(
+    sessionLost
+      ? "Load more on a restored search whose session expired starts the search again"
+      : "Load more continues a search restored by Back",
+    async ({ page }) => {
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      const searches = recordUnifiedSearches(page);
+      await page.route(UNIFIED_SEARCH_URL, (route) => {
+        const body = route.request().postDataJSON() as { cursor?: string };
+        if (!body.cursor)
+          return route.fulfill({ json: routedPage(["b1", "b2"], "c1") });
+        if (sessionLost)
+          return route.fulfill({
+            status: 410,
+            json: {
+              error:
+                "This search session has expired. Your query is kept — start the search again.",
+              kind: "expired",
+            },
+          });
+        return route.fulfill({ json: routedPage(["b3"], null) });
+      });
+
+      await openUnifiedTab(page);
+      await runUnifiedQuery(page, routedQuery);
+      const articles = page.getByRole("article");
+      await expect(articles).toHaveCount(2);
+
+      await leaveForHome(page);
+      await page.goBack();
+      await expect(articles).toHaveCount(2);
+      expect(searches).toHaveLength(1);
+
+      await page
+        .getByRole("button", { name: "Load more", exact: true })
+        .click();
+      if (sessionLost) {
+        // The query searches afresh: page 1 again, no dead-end error.
+        await expect.poll(() => searches.length).toBe(3);
+        expect(searches[1]).toMatchObject({ cursor: "c1" });
+        expect(searches[2]).toMatchObject({ query: routedQuery });
+        await expect(articles).toHaveCount(2);
+        await expect(
+          page.getByText("This search needs to start again", { exact: true })
+        ).toHaveCount(0);
+        await expect(
+          page.getByRole("button", { name: "Load more", exact: true })
+        ).toBeEnabled();
+      } else {
+        await expect(articles).toHaveCount(3);
+        await expect(
+          articles.filter({ hasText: "Back Fixture b3" })
+        ).toBeVisible();
+        expect(searches).toHaveLength(2);
+        expect(searches[1]).toMatchObject({ cursor: "c1" });
+      }
+      expect(errors).toEqual([]);
+    }
+  );
+}

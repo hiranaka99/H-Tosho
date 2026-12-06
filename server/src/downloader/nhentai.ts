@@ -14,12 +14,14 @@ import {
 } from "./nhentaiSearch.js";
 import {
   descriptorIdentity,
+  ensureStartsWithinBudget,
   type DoujinGallery,
   type DoujinProvider,
   type DoujinSearchPageOptions,
   type DoujinSearchResult,
   type DoujinSort,
   type DoujinSuggestion,
+  type DoujinSuggestOptions,
 } from "./types.js";
 import { deleteOldest } from "../lib/collections.js";
 import {
@@ -118,11 +120,36 @@ let last429At = 0;
 /** After this long without a 429, the adaptive slowdown decays back to 1x. */
 const THROTTLE_DECAY_MS = 5 * 60_000;
 const THROTTLE_MULTIPLIER_MAX = 6;
+/** Callers queued for (or sleeping until) their slot, per RateClass. */
+const waitingByClass = new Map<RateClass, number>();
+
+/** This RateClass's minimum interval for the current key tier, before slowdown. */
+function classIntervalMs(cls: RateClass): number {
+  return getApiKey()
+    ? nhentaiRateLimits.intervalMs[cls]
+    : Math.max(
+        nhentaiRateLimits.intervalMs[cls],
+        nhentaiRateLimits.anonIntervalMs[cls]
+      );
+}
+
+/** Approximate wait (ms) before a new `acquireSlot(cls)` call would get its slot. */
+function estimatedSlotWaitMs(cls: RateClass): number {
+  const now = Date.now();
+  const intervalMs = classIntervalMs(cls) * throttleMultiplier;
+  const next = Math.max(
+    lastAnyAt + nhentaiRateLimits.minAnyGapMs - now,
+    (lastByClass.get(cls) ?? 0) + intervalMs - now,
+    0
+  );
+  return next + (waitingByClass.get(cls) ?? 0) * intervalMs;
+}
 
 async function acquireSlot(
   cls: RateClass,
   signal?: AbortSignal
 ): Promise<void> {
+  waitingByClass.set(cls, (waitingByClass.get(cls) ?? 0) + 1);
   const run = (throttleTails.get(cls) ?? Promise.resolve()).then(async () => {
     // A caller that gave up while queued must not consume a slot.
     signal?.throwIfAborted();
@@ -137,12 +164,7 @@ async function acquireSlot(
         throttleMultiplier = 1;
       }
       const now = Date.now();
-      const intervalMs = getApiKey()
-        ? nhentaiRateLimits.intervalMs[cls]
-        : Math.max(
-            nhentaiRateLimits.intervalMs[cls],
-            nhentaiRateLimits.anonIntervalMs[cls]
-          );
+      const intervalMs = classIntervalMs(cls);
       const waitMs = Math.max(
         lastAnyAt + nhentaiRateLimits.minAnyGapMs - now,
         (lastByClass.get(cls) ?? 0) + intervalMs * throttleMultiplier - now
@@ -162,7 +184,11 @@ async function acquireSlot(
       () => undefined
     )
   );
-  await run;
+  try {
+    await run;
+  } finally {
+    waitingByClass.set(cls, (waitingByClass.get(cls) ?? 1) - 1);
+  }
 }
 
 /**
@@ -278,7 +304,10 @@ interface CdnConfig {
 let cdnCache: CdnConfig | null = null;
 let cdnCacheAt = 0;
 let cdnLoading: Promise<CdnConfig> | null = null;
-const CDN_TTL_MS = 10 * 60_000;
+// The server list rarely changes, and reloading it spends a throttled
+// gallery slot. A page URL that 404s forces a refresh (resolvePageUrl), so a
+// long reuse never strands a download on a retired server.
+const CDN_TTL_MS = 3 * 60 * 60_000;
 
 async function getCdn(forceRefresh = false): Promise<CdnConfig> {
   if (!forceRefresh && cdnCache && Date.now() - cdnCacheAt < CDN_TTL_MS)
@@ -531,9 +560,9 @@ function detectLanguage(langTags: string[], title: string): string | undefined {
  * directly to fetch tag autocomplete; returns a parsed tag array or null.
  */
 async function fetchTagsViaCurl(
-  body: string,
+  request: TagSearchRequest,
   signal?: AbortSignal
-): Promise<ApiTag[] | null> {
+): Promise<TagSearchAnswer | null> {
   const bin = process.platform === "win32" ? "curl.exe" : "curl";
   for (let attempt = 0; attempt < 2; attempt++) {
     // The server counts subprocess requests the same as in-process ones, so
@@ -555,13 +584,13 @@ async function fetchTagsViaCurl(
           "Accept: application/json",
           ...curlAuthArgs(),
           "--data",
-          body,
+          JSON.stringify(request),
         ],
         // `signal` kills the subprocess when the caller (a superseded
         // keystroke) gives up.
         { timeout: 8_000, signal }
       );
-      const parsed = parseTagList(JSON.parse(stdout));
+      const parsed = parseTagSearch(JSON.parse(stdout), request.limit);
       if (parsed) return parsed;
     } catch {
       // curl missing / non-zero exit / non-JSON (Cloudflare challenge) -> retry.
@@ -578,20 +607,33 @@ async function fetchTagsViaCurl(
  * the endpoint is unreachable/challenged — callers fall back to curl.
  */
 async function postTagSearch(
-  body: string,
+  request: TagSearchRequest,
   signal?: AbortSignal
-): Promise<ApiTag[] | null> {
+): Promise<TagSearchAnswer | null> {
   const res = await throttledFetchJson(
     "suggest",
     `${BASE}/api/v2/tags/search`,
     {
       method: "POST",
       headers: { ...headers(), "Content-Type": "application/json" },
-      body,
+      body: JSON.stringify(request),
       ...(signal ? { signal } : {}),
     }
   );
-  return res.status === 200 ? parseTagList(res.data) : null;
+  return res.status === 200 ? parseTagSearch(res.data, request.limit) : null;
+}
+
+/** A `POST /api/v2/tags/search` request body. */
+interface TagSearchRequest {
+  query: string;
+  type?: string;
+  limit: number;
+}
+
+/** nHentai's tags for a prefix; `exhaustive` when it listed fewer than the limit. */
+interface TagSearchAnswer {
+  tags: ApiTag[];
+  exhaustive: boolean;
 }
 
 /**
@@ -601,7 +643,11 @@ async function postTagSearch(
  */
 const SUGGEST_CACHE_TTL_MS = 5 * 60_000;
 const SUGGEST_CACHE_MAX = 256;
-const suggestCache = new Map<string, { at: number; tags: ApiTag[] }>();
+interface SuggestCacheEntry extends TagSearchAnswer {
+  at: number;
+  request: TagSearchRequest;
+}
+const suggestCache = new Map<string, SuggestCacheEntry>();
 interface SuggestInflight {
   promise: Promise<ApiTag[] | null>;
   ac: AbortController;
@@ -651,18 +697,64 @@ function awaitInflightSuggest(
   });
 }
 
+/** nHentai matches a tag when its name starts with the trimmed query, ignoring case. */
+const tagPrefix = (query: string) => query.trim().toLowerCase();
+
+/**
+ * Answer `request` from a fresh cached answer that listed every tag for a
+ * prefix of its query (in its namespace or across all of them), filtered and
+ * ranked the way nHentai would: exact names first, then the cached
+ * most-galleries-first order. Null when no cached answer covers it.
+ */
+function narrowCachedTags(request: TagSearchRequest): ApiTag[] | null {
+  const prefix = tagPrefix(request.query);
+  const now = Date.now();
+  for (const [key, cached] of suggestCache) {
+    if (
+      !cached.exhaustive ||
+      now - cached.at >= SUGGEST_CACHE_TTL_MS ||
+      (cached.request.type && cached.request.type !== request.type) ||
+      !prefix.startsWith(tagPrefix(cached.request.query))
+    )
+      continue;
+    suggestCache.delete(key);
+    suggestCache.set(key, cached);
+    const matches = cached.tags.filter(
+      (t) =>
+        t.name.toLowerCase().startsWith(prefix) &&
+        (!request.type || t.type === request.type)
+    );
+    const exact = (t: ApiTag) => t.name.toLowerCase() === prefix;
+    return [
+      ...matches.filter(exact),
+      ...matches.filter((t) => !exact(t)),
+    ].slice(0, request.limit);
+  }
+  return null;
+}
+
 async function searchTagsCached(
-  body: string,
-  signal?: AbortSignal
+  request: TagSearchRequest,
+  signal?: AbortSignal,
+  waitBudgetMs?: number
 ): Promise<ApiTag[] | null> {
   signal?.throwIfAborted();
+  const body = JSON.stringify(request);
   const hit = suggestCache.get(body);
   if (hit && Date.now() - hit.at < SUGGEST_CACHE_TTL_MS) {
     suggestCache.delete(body);
     suggestCache.set(body, hit);
     return hit.tags;
   }
+  const narrowed = narrowCachedTags(request);
+  if (narrowed) return narrowed;
   let entry = suggestInflight.get(body);
+  // A caller with a deadline skips a lookup it could not start in time,
+  // without queueing for (and so delaying the next) suggestion slot.
+  if (!entry)
+    ensureStartsWithinBudget(waitBudgetMs, () =>
+      estimatedSlotWaitMs("suggest")
+    );
   if (!entry) {
     const ac = new AbortController();
     const promise = (async () => {
@@ -670,18 +762,19 @@ async function searchTagsCached(
       // (authenticated requests are usually waved through Cloudflare); without
       // one, Node's fetch() on POST endpoints gets challenged, so curl goes
       // first and the in-process POST is only the last resort.
-      const tags: ApiTag[] | null = getApiKey()
-        ? ((await postTagSearch(body, ac.signal)) ??
-          (await fetchTagsViaCurl(body, ac.signal)))
-        : ((await fetchTagsViaCurl(body, ac.signal)) ??
-          (await postTagSearch(body, ac.signal)));
-      if (tags)
+      const answer: TagSearchAnswer | null = getApiKey()
+        ? ((await postTagSearch(request, ac.signal)) ??
+          (await fetchTagsViaCurl(request, ac.signal)))
+        : ((await fetchTagsViaCurl(request, ac.signal)) ??
+          (await postTagSearch(request, ac.signal)));
+      if (answer)
         boundedSet(suggestCache, SUGGEST_CACHE_MAX, body, {
           at: Date.now(),
-          tags,
+          request,
+          ...answer,
         });
       else suggestCache.delete(body);
-      return tags;
+      return answer?.tags ?? null;
     })().finally(() => {
       if (suggestInflight.get(body) === entry) suggestInflight.delete(body);
     });
@@ -786,6 +879,14 @@ function parseTagList(value: unknown): ApiTag[] | null {
   return (value as unknown[])
     .map(parseTag)
     .filter((tag): tag is ApiTag => tag !== null);
+}
+
+/** A tag search answer; exhaustive when nHentai listed fewer entries than `limit`. */
+function parseTagSearch(value: unknown, limit: number): TagSearchAnswer | null {
+  const tags = parseTagList(value);
+  return tags && Array.isArray(value)
+    ? { tags, exhaustive: value.length < limit }
+    : null;
 }
 
 function parseListItem(value: unknown): ApiGalleryListItem | null {
@@ -978,8 +1079,9 @@ async function tagBySlug(
 
 // Artist pages have no language/exclusion parameters. Cache their native rows
 // briefly, then filter before slicing so page offsets and totals stay exact.
-// Pages are fetched lazily: a capped search() stops as soon as it has enough
-// rows, while searchPage() (which reports an exact total) reads to the end.
+// Pages are fetched lazily: a capped search() and a searchPage() without
+// exactTotal stop as soon as they have enough rows; only a searchPage() that
+// asks for an exact total reads to the end.
 interface ArtistListing {
   until: number;
   rows: ArtistRow[];
@@ -1433,15 +1535,16 @@ export const nhentaiProvider: DoujinProvider = {
     query: string,
     limit = 10,
     _context?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: DoujinSuggestOptions
   ): Promise<DoujinSuggestion[]> {
     const lookup = nhentaiAutocompleteQuery(query);
     if (!lookup) return [];
-    const body = JSON.stringify({
-      ...lookup,
-      limit: Math.min(Math.max(limit, 1), 50),
-    });
-    const data = await searchTagsCached(body, signal);
+    const data = await searchTagsCached(
+      { ...lookup, limit: Math.min(Math.max(limit, 1), 50) },
+      signal,
+      options?.waitBudgetMs
+    );
     if (!data) return [];
 
     const out: DoujinSuggestion[] = [];
