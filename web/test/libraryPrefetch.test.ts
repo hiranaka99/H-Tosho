@@ -4,6 +4,8 @@ import { QueryClient } from "@tanstack/react-query";
 import { nextPageCovers, prefetchLibrary } from "../src/lib/libraryPrefetch.js";
 import { queryKeys } from "../src/lib/queryKeys.js";
 
+const coverOf = (row: { cover?: string | null }) => row.cover;
+
 const rows = Array.from({ length: 95 }, (_, index) => ({
   id: index + 1,
   name: `Series ${index + 1}`,
@@ -12,7 +14,7 @@ const rows = Array.from({ length: 95 }, (_, index) => ({
 }));
 
 test("nextPageCovers lists the first six covers of the following page", () => {
-  assert.deepEqual(nextPageCovers(rows, 1, 40), [
+  assert.deepEqual(nextPageCovers(rows, 1, 40, coverOf), [
     "/api/kavita/series/41/cover",
     "/api/kavita/series/42/cover",
     "/api/kavita/series/43/cover",
@@ -20,7 +22,7 @@ test("nextPageCovers lists the first six covers of the following page", () => {
     "/api/kavita/series/45/cover",
     "/api/kavita/series/46/cover",
   ]);
-  assert.deepEqual(nextPageCovers(rows, 2, 40), [
+  assert.deepEqual(nextPageCovers(rows, 2, 40, coverOf), [
     "/api/kavita/series/81/cover",
     "/api/kavita/series/82/cover",
     "/api/kavita/series/83/cover",
@@ -31,7 +33,7 @@ test("nextPageCovers lists the first six covers of the following page", () => {
 });
 
 test("nextPageCovers is empty on the last page and skips books without a loadable cover", () => {
-  assert.deepEqual(nextPageCovers(rows, 3, 40), []);
+  assert.deepEqual(nextPageCovers(rows, 3, 40, coverOf), []);
   const sparse = [
     ...rows.slice(0, 40),
     { id: 900, name: "No cover", status: "matched", cover: null },
@@ -39,7 +41,9 @@ test("nextPageCovers is empty on the last page and skips books without a loadabl
     { id: 902, name: "Data URI", status: "matched", cover: "data:x" },
     { id: 903, name: "Remote", status: "matched", cover: "https://a.test/c" },
   ];
-  assert.deepEqual(nextPageCovers(sparse, 1, 40), ["https://a.test/c"]);
+  assert.deepEqual(nextPageCovers(sparse, 1, 40, coverOf), [
+    "https://a.test/c",
+  ]);
 });
 
 test("prefetchLibrary loads a library's series and auto-match settings once while they are fresh", async () => {

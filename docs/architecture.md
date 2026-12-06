@@ -100,8 +100,8 @@ behaviour is documented in the [README](../README.md) and the
   series-scoped Better Edition Search) use `listSeriesArchives()`, which may
   also discover the folder under the library root or the shared download
   directory when no mapping applies. Both take the Kavita libraries the caller
-  holds (`cachedKavitaLibraries(client)`, the 30-second cached fetch, for a
-  caller holding only a client) and an explicit depth. The scan reads up to 3
+  holds (`client.getLibraries()`, cached for 30 seconds per Kavita connection,
+  for a caller holding only a client) and an explicit depth. The scan reads up to 3
   levels of subfolders either way; depth decides which unreadable folders make
   the series unavailable: `root` only the series folder, skipping unreadable
   subfolders, `recursive` (series sync) any of them. When a folder is

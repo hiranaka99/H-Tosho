@@ -92,8 +92,23 @@ const legacyTaskHosts = new Map<string, boolean>();
 
 /** GET /api/Person?name= answers the person, or null when Kavita has none by that name. */
 const isPersonLookup = maybe(isKavitaPersonDto);
-onSettingChange("kavita-connection", () => legacyTaskHosts.clear());
-const inflightLibraries = new Map<string, Promise<KavitaLibrary[]>>();
+/**
+ * Kavita's library list, shared by every client of one connection: requests and
+ * Tasks each build short-lived clients, so a per-client cache never hit. Keyed
+ * by `${baseUrl}\0${apiKey}`; an entry holds its request from the start, so
+ * concurrent callers share it, and its age counts from when Kavita answered.
+ * Failures are dropped, and a connection change clears every entry.
+ */
+const LIBRARY_CACHE_TTL_MS = 30_000;
+type LibraryCacheEntry = {
+  libraries: Promise<KavitaLibrary[]>;
+  settledAt: number | null;
+};
+const libraryCache = new Map<string, LibraryCacheEntry>();
+onSettingChange("kavita-connection", () => {
+  legacyTaskHosts.clear();
+  libraryCache.clear();
+});
 const inflightPeople = new Map<string, Promise<KavitaPersonDto>>();
 /** Scan task methods reported by /Server/is-task-running?methodName= (ScannerService, as enqueued by TaskScheduler). */
 const SCAN_TASK_METHODS = [
@@ -421,36 +436,58 @@ export class KavitaClient {
     return running;
   }
 
-  /** GET /api/Library/libraries */
-  async getLibraries(): Promise<KavitaLibrary[]> {
+  /**
+   * GET /api/Library/libraries, answered from the connection's 30-second cache.
+   * `fresh` asks Kavita regardless (for a caller whose writes trust the library
+   * roots) and refreshes the cache with the answer.
+   */
+  async getLibraries(
+    options: { fresh?: boolean } = {}
+  ): Promise<KavitaLibrary[]> {
     const key = `${this.baseUrl}\0${this.apiKey}`;
-    const existing = inflightLibraries.get(key);
-    if (existing) return existing;
-    const promise = this.getJson(
+    const cached = libraryCache.get(key);
+    if (
+      !options.fresh &&
+      cached &&
+      (cached.settledAt === null ||
+        Date.now() - cached.settledAt < LIBRARY_CACHE_TTL_MS)
+    )
+      return cached.libraries;
+    const entry: LibraryCacheEntry = {
+      libraries: this.fetchLibraries().then(
+        (libraries) => {
+          entry.settledAt = Date.now();
+          return libraries;
+        },
+        (error: unknown) => {
+          if (libraryCache.get(key) === entry) libraryCache.delete(key);
+          throw error;
+        }
+      ),
+      settledAt: null,
+    };
+    libraryCache.set(key, entry);
+    return entry.libraries;
+  }
+
+  private async fetchLibraries(): Promise<KavitaLibrary[]> {
+    const libraries = await this.getJson(
       "/Library/libraries",
       "Get libraries",
       arrayOf(isKavitaLibraryDto)
-    )
-      .then((libraries) =>
-        libraries.map((library) => ({
-          id: library.id,
-          name: library.name?.trim() || `Library ${library.id}`,
-          path: library.folders?.[0] ?? undefined,
-          paths: library.folders ?? [],
-          monitor: library.folderWatching ?? false,
-          mediaFormat:
-            library.type === undefined
-              ? "other"
-              : (LIBRARY_MEDIA_FORMATS[library.type] ?? "other"),
-          lastModified: library.lastScanned,
-        }))
-      )
-      .finally(() => {
-        if (inflightLibraries.get(key) === promise)
-          inflightLibraries.delete(key);
-      });
-    inflightLibraries.set(key, promise);
-    return promise;
+    );
+    return libraries.map((library) => ({
+      id: library.id,
+      name: library.name?.trim() || `Library ${library.id}`,
+      path: library.folders?.[0] ?? undefined,
+      paths: library.folders ?? [],
+      monitor: library.folderWatching ?? false,
+      mediaFormat:
+        library.type === undefined
+          ? "other"
+          : (LIBRARY_MEDIA_FORMATS[library.type] ?? "other"),
+      lastModified: library.lastScanned,
+    }));
   }
 
   /** POST /api/Series/all-v2, filtered to one library. */
@@ -502,6 +539,31 @@ export class KavitaClient {
   /** GET /api/Series/{seriesId} */
   async getSeriesById(seriesId: number): Promise<KavitaSeries> {
     return this.mapSeries(await this.getSeriesDto(seriesId));
+  }
+
+  /**
+   * GET /api/Series/{seriesId}, or null when Kavita no longer has the series:
+   * Kavita answers a deleted (or inaccessible) series with an empty 204, and
+   * some versions with a 404.
+   */
+  async findSeries(
+    seriesId: number,
+    signal?: AbortSignal
+  ): Promise<KavitaSeries | null> {
+    const path = `/Series/${seriesId}`;
+    const action = `Get series ${seriesId}`;
+    const res = await fetchJsonRetry(
+      this.url(path),
+      { headers: this.headers, signal },
+      15_000,
+      { raw: true }
+    );
+    if (res.status === 204 || res.status === 404) return null;
+    if (res.status !== 200)
+      throw this.requestError(action, path, res.status, res.data);
+    return this.mapSeries(
+      this.checked(action, path, isKavitaSeriesDto, res.data)
+    );
   }
 
   async getSeriesDto(

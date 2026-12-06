@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { api, type SeriesRow } from "./api";
+import { api } from "./api";
 import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
 
 /**
@@ -62,16 +62,17 @@ export function isLoadableCover(src: string | null | undefined): src is string {
 }
 
 /** The first covers of the page after `page`, for warming before the user turns to it. */
-export function nextPageCovers(
-  rows: readonly Pick<SeriesRow, "cover">[],
+export function nextPageCovers<T>(
+  items: readonly T[],
   page: number,
   pageSize: number,
+  coverOf: (item: T) => string | null | undefined,
   count = NEXT_PAGE_WARM_COVERS
 ): string[] {
   const start = page * pageSize;
-  return rows
+  return items
     .slice(start, start + count)
-    .map((row) => row.cover)
+    .map(coverOf)
     .filter(isLoadableCover);
 }
 
