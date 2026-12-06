@@ -4,6 +4,7 @@ import type { JobExecutionState, JobPayload } from "../contracts/jobs.js";
 import type { MergeProtectionState } from "../contracts/mergeProtection.js";
 import { PROTECTABLE_FIELDS } from "../contracts/metadata.js";
 import { getDb, schema } from "../db/index.js";
+import { topicRevision } from "../db/revisions.js";
 import type { Job } from "../jobs/queue.js";
 import {
   readJobPayload,
@@ -245,7 +246,30 @@ export function persistMergeState(
   invalidateCache?.(touched);
 }
 
-export function queryIncompleteMergeRows(connectionKey: string) {
+type IncompleteMergeRow = ReturnType<typeof scanIncompleteMergeRows>[number];
+
+/**
+ * Incomplete merge rows per connection, as of a `merge_state` revision. Every
+ * write to a merge row bumps the revision, so a cached list is never stale.
+ */
+const incompleteRowsCache = new Map<
+  string,
+  { revision: number; rows: readonly IncompleteMergeRow[] }
+>();
+
+/** Unfinished merge rows of a connection; scans `jobs` only after a merge row was written. */
+export function queryIncompleteMergeRows(
+  connectionKey: string
+): IncompleteMergeRow[] {
+  const revision = topicRevision("merge_state");
+  const cached = incompleteRowsCache.get(connectionKey);
+  if (cached?.revision === revision) return [...cached.rows];
+  const rows = scanIncompleteMergeRows(connectionKey);
+  incompleteRowsCache.set(connectionKey, { revision, rows });
+  return [...rows];
+}
+
+function scanIncompleteMergeRows(connectionKey: string) {
   const stateColumn = schema.jobs.stateJson;
   const retained = (field: string) =>
     sql`(case when json_valid(${stateColumn}) then json_extract(${stateColumn}, ${`$.mergeProtection.${field}`}) end)`;
@@ -268,7 +292,8 @@ export function queryIncompleteMergeRows(connectionKey: string) {
     .all();
 }
 
-export function hasPublishedOnDisk(protection: MergeProtectionState): boolean {
+/** Synchronous: failed-row cleanup checks and deletes rows with no await in between. */
+function hasPublishedOnDisk(protection: MergeProtectionState): boolean {
   const targetKey = archiveResource(protection.targetDir);
   return (
     protection.archives.some(
@@ -278,26 +303,6 @@ export function hasPublishedOnDisk(protection: MergeProtectionState): boolean {
     ) ||
     (protection.moves ?? []).some((move) => fs.existsSync(move.destination))
   );
-}
-
-/** Fast read-only probe so unlocked recovery callers skip library locks when nothing is pending. */
-export function hasPendingMergeRecovery(connectionKey: string): boolean {
-  if (!connectionKey) return false;
-  const rows = queryIncompleteMergeRows(connectionKey);
-  if (!rows.length) return false;
-  return rows.some((row) => {
-    const state = readJobPayload(
-      row.type,
-      row.payloadJson,
-      row.stateJson,
-      hydrateMergeState
-    ).payload.mergeProtection;
-    return (
-      !!state &&
-      state.connectionKey === connectionKey &&
-      hasPublishedOnDisk(state)
-    );
-  });
 }
 
 /** Failed merges with corrupt retained state or unrecovered published archives must never be cleared. */

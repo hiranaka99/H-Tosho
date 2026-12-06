@@ -64,8 +64,7 @@ const originalProvider = doujinProviders.hitomi;
  * A blocking disk call stalls every other request while a NAS answers, so
  * Protected Merge review, staging, execution and Move Intent recovery must
  * only use async filesystem calls. Every test below runs under this watch.
- * The recovery probe in stateStore is exempt: failed-row cleanup reads it
- * synchronously.
+ * stateStore is exempt: failed-row cleanup checks the disk synchronously.
  */
 const blockingFsCalls: string[] = [];
 const syncFsHelpers = new Set([
@@ -2898,4 +2897,196 @@ test("a merge completed by late-index recovery gets its one cover check once the
   await run(jobQueue.retryJob(id)!);
   assert.deepEqual(f.kavita.coverRefreshes, [f.targetId]);
   assert.equal(f.kavita.coverUploads.length, 1);
+});
+
+/** SQL statements run while `action` runs that scan retained merge state. */
+async function mergeStateScans(action: () => Promise<unknown>) {
+  const Database = (await import("better-sqlite3")).default;
+  const prepare = Database.prototype.prepare;
+  const scans: string[] = [];
+  Database.prototype.prepare = function (this: unknown, source: string) {
+    if (/json_extract/.test(source) && /"jobs"/.test(source))
+      scans.push(source);
+    return prepare.call(this, source);
+  } as typeof prepare;
+  try {
+    await action();
+  } finally {
+    Database.prototype.prepare = prepare;
+  }
+  return scans;
+}
+
+test("a Field Policy read runs no merge-state scan while no Protected Merge is incomplete", async () => {
+  const f = makeFixture("field-policy-no-pending");
+  getDb().delete(schema.jobs).where(eq(schema.jobs.type, "merge-series")).run();
+  await f.merge.recoverSeries(f.sourceId);
+
+  const scans = await mergeStateScans(async () => {
+    await f.merge.recoverSeries(f.sourceId);
+    await f.merge.recoverSeries(f.targetId);
+  });
+  assert.deepEqual(scans, []);
+  assert.deepEqual(f.kavita.chapterCalls, []);
+});
+
+/**
+ * A failed merge of `f.source` into `f.targetDir` whose archive was moved
+ * before its Move Intent was checkpointed, left for late-index recovery.
+ */
+async function pendingPublishedMerge(f: ReturnType<typeof makeFixture>) {
+  await saveFieldPolicy(
+    f.sourceId,
+    ["summary"],
+    getFieldPolicy(f.sourceId).revision
+  );
+  const destination = path.join(f.targetDir, path.basename(f.source));
+  const sha256 = await hashArchiveFile(f.source);
+  const jobId = jobQueue.enqueue("merge-series", {
+    targetDir: f.targetDir,
+    sourceFiles: [f.source],
+  });
+  const state = {
+    connectionKey: f.kavita.connectionKey,
+    sourceSeriesIds: [f.sourceId],
+    targetSeriesId: f.targetId,
+    policies: [
+      { seriesId: f.sourceId, revision: 1, lockedFields: ["summary"] },
+    ],
+    inheritedFields: ["summary"],
+    seriesName: "Target",
+    targetDir: f.targetDir,
+    libraryId: 7,
+    archives: [{ path: f.source, seriesId: f.sourceId }],
+    identities: [
+      {
+        seriesId: f.sourceId,
+        libraryId: 7,
+        folderPath: path.dirname(f.source),
+      },
+    ],
+    rootJobId: jobId,
+    moves: [{ source: f.source, destination, sha256, status: "pending" }],
+  };
+  getDb()
+    .update(schema.jobs)
+    .set({
+      status: "failed",
+      stateJson: JSON.stringify({
+        mergeProtection: state,
+        sourceFiles: [f.source],
+      }),
+    })
+    .where(eq(schema.jobs.id, jobId))
+    .run();
+  fs.renameSync(f.source, destination);
+  return { jobId, destination };
+}
+
+test("a merge left incomplete after a Field Policy read is recovered on the next read", async () => {
+  const f = makeFixture("field-policy-cache-invalidation");
+  getDb().delete(schema.jobs).where(eq(schema.jobs.type, "merge-series")).run();
+  await f.merge.recoverSeries(f.targetId);
+
+  const { jobId, destination } = await pendingPublishedMerge(f);
+  f.kavita.files.set(f.targetId, [f.targetFile, destination]);
+  await f.merge.recoverSeries(f.targetId);
+
+  assert.deepEqual(getFieldPolicy(f.targetId).lockedFields, ["summary"]);
+  assert.equal(
+    jobQueue.get(jobId)!.payload.mergeProtection!.completedTargetSeriesId,
+    f.targetId
+  );
+});
+
+/** Disk calls made while `action` runs, sync or async. */
+async function diskCalls(action: () => Promise<unknown>) {
+  const calls: string[] = [];
+  const restore: (() => void)[] = [];
+  const spy = (owner: object, label: string, names: string[]) => {
+    for (const name of names) {
+      const record = owner as Record<string, unknown>;
+      const original = record[name] as (...args: unknown[]) => unknown;
+      record[name] = Object.assign(function (
+        this: unknown,
+        ...args: unknown[]
+      ) {
+        calls.push(`${label}.${name}(${String(args[0])})`);
+        return original.apply(this, args);
+      }, original);
+      restore.push(() => {
+        record[name] = original;
+      });
+    }
+  };
+  spy(fs, "fs", [
+    "existsSync",
+    "statSync",
+    "realpathSync",
+    "realpath",
+    "access",
+    "stat",
+  ]);
+  spy(fs.promises, "fs.promises", [
+    "access",
+    "stat",
+    "lstat",
+    "realpath",
+    "readdir",
+  ]);
+  try {
+    await action();
+  } finally {
+    restore.toReversed().forEach((undo) => undo());
+  }
+  return calls;
+}
+
+test("reading an unrelated series' Field Policy does no recovery disk or Kavita chapter work while another merge is incomplete", async () => {
+  const f = makeFixture("field-policy-unrelated");
+  getDb().delete(schema.jobs).where(eq(schema.jobs.type, "merge-series")).run();
+  const { destination } = await pendingPublishedMerge(f);
+  const unrelatedId = nextId++;
+  f.kavita.series.push(
+    kavitaSeries({
+      id: unrelatedId,
+      libraryId: 7,
+      name: "Unrelated",
+      folderPath: path.join(f.root, "Unrelated"),
+    })
+  );
+  f.kavita.chapterCalls.length = 0;
+
+  const calls = await diskCalls(() => f.merge.recoverSeries(unrelatedId));
+  assert.deepEqual(calls, []);
+  assert.deepEqual(f.kavita.chapterCalls, []);
+  assert.deepEqual(getFieldPolicy(unrelatedId).lockedFields, []);
+  assert.equal(fs.existsSync(destination), true);
+});
+
+test("a Field Policy read recovers a merge whose target folder Kavita regrouped under a new series, with async disk checks only", async () => {
+  const f = makeFixture("field-policy-folder-match");
+  getDb().delete(schema.jobs).where(eq(schema.jobs.type, "merge-series")).run();
+  const { jobId, destination } = await pendingPublishedMerge(f);
+  const regrouped = nextId++;
+  f.kavita.series = [
+    kavitaSeries({
+      id: regrouped,
+      libraryId: 7,
+      name: "Target",
+      folderPath: f.targetDir,
+    }),
+  ];
+  f.kavita.files = new Map([[regrouped, [f.targetFile, destination]]]);
+
+  const calls = await diskCalls(() => f.merge.recoverSeries(regrouped));
+  assert.deepEqual(
+    calls.filter((call) => /Sync\(/.test(call)),
+    []
+  );
+  assert.deepEqual(getFieldPolicy(regrouped).lockedFields, ["summary"]);
+  assert.equal(
+    jobQueue.get(jobId)!.payload.mergeProtection!.completedTargetSeriesId,
+    regrouped
+  );
 });
