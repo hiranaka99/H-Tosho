@@ -794,6 +794,11 @@ export function isStaleUpload(
   return !Number.isNaN(t) && now - t > STALE_UPLOAD_MAX_AGE_MS;
 }
 
+/** Watches a provider lane checks at once; only Hitomi tolerates parallel searches. */
+const HITOMI_CHECK_CONCURRENCY = 3;
+const laneConcurrency = (source: string) =>
+  source === "hitomi" ? HITOMI_CHECK_CONCURRENCY : 1;
+
 interface CheckResult {
   checked: number;
   notified: number;
@@ -839,8 +844,11 @@ export async function checkWatchedSearches(
     notificationUnknown: 0,
     betterEditions: 0,
   };
-  /** Every fresh find, for one better-edition check against the library after all lanes finish. */
-  const freshFinds = new Map<string, DoujinSearchResult>();
+  /** Per-target fresh finds, merged in target order for one better-edition check once every lane finishes. */
+  const freshByTarget = new Map<
+    number,
+    { source: string; finds: DoujinSearchResult[] }
+  >();
   const notifications = new Map<
     string,
     {
@@ -1049,42 +1057,46 @@ export async function checkWatchedSearches(
             .onConflictDoNothing()
             .run();
         }
-        // Only metadata already present in search results is used; never hydrate galleries.
+        // Only metadata already present in search results is used; never hydrate
+        // galleries. Only finds still missing artists or language are touched,
+        // and only their missing fields are filled.
         const enrichableIds = [...byId.values()]
           .filter((g) => g.artists?.length || g.language)
           .map((g) => g.galleryId);
         if (enrichableIds.length) {
-          const existingIds = new Set(
-            tx
-              .select({ galleryId: schema.watchedSearchNew.galleryId })
-              .from(schema.watchedSearchNew)
-              .where(
-                and(
-                  eq(schema.watchedSearchNew.source, latest.source),
-                  inArray(schema.watchedSearchNew.galleryId, enrichableIds)
-                )
+          const discoveries = schema.watchedSearchNew;
+          const missing = tx
+            .selectDistinct({
+              galleryId: discoveries.galleryId,
+              missingArtists: sql<number>`${discoveries.artistsJson} = '[]'`,
+              missingLanguage: sql<number>`${discoveries.language} IS NULL`,
+            })
+            .from(discoveries)
+            .where(
+              and(
+                eq(discoveries.source, latest.source),
+                inArray(discoveries.galleryId, enrichableIds),
+                sql`(${discoveries.artistsJson} = '[]' OR ${discoveries.language} IS NULL)`
               )
-              .all()
-              .map((row) => row.galleryId)
-          );
-          for (const galleryId of existingIds) {
-            const gallery = byId.get(galleryId);
-            if (!gallery || (!gallery.artists?.length && !gallery.language))
-              continue;
-            tx.update(schema.watchedSearchNew)
-              .set({
-                ...(gallery.artists?.length
-                  ? { artistsJson: JSON.stringify(gallery.artists) }
-                  : {}),
-                ...(gallery.language ? { language: gallery.language } : {}),
-              })
-              .where(
-                and(
-                  eq(schema.watchedSearchNew.source, latest.source),
-                  eq(schema.watchedSearchNew.galleryId, gallery.galleryId)
-                )
-              )
-              .run();
+            )
+            .all();
+          for (const row of missing) {
+            const gallery = byId.get(row.galleryId);
+            if (!gallery) continue;
+            const identity = and(
+              eq(discoveries.source, latest.source),
+              eq(discoveries.galleryId, row.galleryId)
+            );
+            if (row.missingArtists && gallery.artists?.length)
+              tx.update(discoveries)
+                .set({ artistsJson: JSON.stringify(gallery.artists) })
+                .where(and(identity, sql`${discoveries.artistsJson} = '[]'`))
+                .run();
+            if (row.missingLanguage && gallery.language)
+              tx.update(discoveries)
+                .set({ language: gallery.language })
+                .where(and(identity, sql`${discoveries.language} IS NULL`))
+                .run();
           }
         }
         tx.update(table)
@@ -1108,11 +1120,7 @@ export async function checkWatchedSearches(
       });
       result.checked++;
       result.newGalleries += freshIds.length;
-      for (const gallery of fresh)
-        freshFinds.set(
-          JSON.stringify([latest.source, gallery.galleryId]),
-          gallery
-        );
+      freshByTarget.set(id, { source: latest.source, finds: fresh });
       if (
         latest.pausedAt === null &&
         latest.notificationMode === "immediate" &&
@@ -1142,8 +1150,9 @@ export async function checkWatchedSearches(
       ownedWatches.delete(id);
     }
   };
-  // Providers rate-limit independently, so each source runs as its own serial
-  // lane and lanes run concurrently (target order is kept within a lane).
+  // Providers rate-limit independently, so each source runs as its own lane and
+  // lanes run concurrently. A lane starts its targets in order; Hitomi checks a
+  // few at a time, every other provider one at a time.
   const sources = new Map<number, string>();
   for (let i = 0; i < targets.length; i += 500) {
     const chunk = targets.slice(i, i + 500);
@@ -1164,17 +1173,25 @@ export async function checkWatchedSearches(
   let laneFailed = false;
   try {
     const settled = await Promise.allSettled(
-      [...lanes.values()].map(async (lane) => {
-        for (const id of lane) {
-          // One lane's failure or cancellation stops the others at their next target.
-          if (laneFailed) return;
-          try {
-            await checkTarget(id);
-          } catch (error) {
-            laneFailed = true;
-            throw error;
+      [...lanes].flatMap(([source, lane]) => {
+        let next = 0;
+        const worker = async () => {
+          while (next < lane.length) {
+            // One failure or cancellation stops every worker at its next target.
+            if (laneFailed) return;
+            const id = lane[next++];
+            try {
+              await checkTarget(id);
+            } catch (error) {
+              laneFailed = true;
+              throw error;
+            }
           }
-        }
+        };
+        return Array.from(
+          { length: Math.min(laneConcurrency(source), lane.length) },
+          worker
+        );
       })
     );
     const failure = settled.find(
@@ -1182,7 +1199,16 @@ export async function checkWatchedSearches(
         outcome.status === "rejected"
     );
     if (failure) throw failure.reason;
+    /** Every fresh find, for one better-edition check against the library. */
+    const freshFinds = new Map<string, DoujinSearchResult>();
     for (const id of targets) {
+      const fresh = freshByTarget.get(id);
+      if (fresh)
+        for (const gallery of fresh.finds)
+          freshFinds.set(
+            JSON.stringify([fresh.source, gallery.galleryId]),
+            gallery
+          );
       for (const found of foundByTarget.get(id) ?? []) {
         const candidate = notifications.get(found.key) ?? {
           gallery: found.gallery,
@@ -1203,38 +1229,44 @@ export async function checkWatchedSearches(
     result.betterEditions = betterEditions.size;
     // Discoveries and check results are committed before Discord is contacted.
     // The normal Task records outcomes; there is no delivery queue or backlog replay.
+    // Watches are re-checked once, after every lane finishes, so a pause or
+    // edit made during the check run still suppresses its notifications.
+    const notifyingIds = [
+      ...new Set(
+        [...notifications.values()].flatMap((candidate) =>
+          candidate.watches.map((snapshot) => snapshot.id)
+        )
+      ),
+    ];
+    const watchesById = new Map<
+      number,
+      {
+        id: number;
+        revision: number;
+        pausedAt: string | null;
+        notificationMode: string;
+        displayName: string | null;
+        query: string;
+      }
+    >();
+    for (let i = 0; i < notifyingIds.length; i += 500) {
+      for (const watch of db
+        .select({
+          id: table.id,
+          revision: table.revision,
+          pausedAt: table.pausedAt,
+          notificationMode: table.notificationMode,
+          displayName: table.displayName,
+          query: table.query,
+        })
+        .from(table)
+        .where(inArray(table.id, notifyingIds.slice(i, i + 500)))
+        .all()) {
+        watchesById.set(watch.id, watch);
+      }
+    }
     for (const candidate of notifications.values()) {
       if (isCancelled?.()) throw new JobCancelled();
-      const watchIds = [
-        ...new Set(candidate.watches.map((snapshot) => snapshot.id)),
-      ];
-      const watchesById = new Map<
-        number,
-        {
-          id: number;
-          revision: number;
-          pausedAt: string | null;
-          notificationMode: string;
-          displayName: string | null;
-          query: string;
-        }
-      >();
-      for (let i = 0; i < watchIds.length; i += 500) {
-        for (const watch of db
-          .select({
-            id: table.id,
-            revision: table.revision,
-            pausedAt: table.pausedAt,
-            notificationMode: table.notificationMode,
-            displayName: table.displayName,
-            query: table.query,
-          })
-          .from(table)
-          .where(inArray(table.id, watchIds.slice(i, i + 500)))
-          .all()) {
-          watchesById.set(watch.id, watch);
-        }
-      }
       const current = candidate.watches.flatMap((snapshot) => {
         const watch = watchesById.get(snapshot.id);
         return watch &&

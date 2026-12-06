@@ -182,6 +182,8 @@ async function postDiscord(
     );
   }
   if (!res.ok) {
+    // The body is never read; cancelling it releases the connection.
+    await res.body?.cancel().catch(() => {});
     // A missing or blank header must reach the 5s fallback; Number(null) is 0.
     const retryAfterHeader = res.headers.get("retry-after")?.trim();
     const retryAfter = retryAfterHeader ? Number(retryAfterHeader) : Number.NaN;
