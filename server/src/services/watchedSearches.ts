@@ -1634,30 +1634,30 @@ export function setGalleriesReviewed(
   reviewed: boolean
 ): boolean {
   const table = schema.watchedSearchNew;
+  // One existence check and one update per Doujin Provider, however many finds.
+  const byProvider = new Map<DoujinSource, Set<string>>();
+  for (const item of items) {
+    const ids = byProvider.get(item.source) ?? new Set<string>();
+    ids.add(item.galleryId);
+    byProvider.set(item.source, ids);
+  }
   return getDb().transaction((tx) => {
-    for (const item of items)
-      if (
-        !tx
-          .select({ id: table.id })
-          .from(table)
-          .where(
-            and(
-              eq(table.source, item.source),
-              eq(table.galleryId, item.galleryId)
-            )
-          )
-          .get()
-      )
-        return false;
+    for (const [source, ids] of byProvider) {
+      const found = tx
+        .select({ count: sql<number>`count(distinct ${table.galleryId})` })
+        .from(table)
+        .where(
+          and(eq(table.source, source), inArray(table.galleryId, [...ids]))
+        )
+        .get();
+      if (found?.count !== ids.size) return false;
+    }
     const reviewedAt = reviewed ? new Date().toISOString() : null;
-    for (const item of items)
+    for (const [source, ids] of byProvider)
       tx.update(table)
         .set({ reviewedAt })
         .where(
-          and(
-            eq(table.source, item.source),
-            eq(table.galleryId, item.galleryId)
-          )
+          and(eq(table.source, source), inArray(table.galleryId, [...ids]))
         )
         .run();
     return true;
