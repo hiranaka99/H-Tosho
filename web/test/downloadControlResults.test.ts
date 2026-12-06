@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   afterAction,
-  rollBackTask,
+  rollBackDownload,
   withoutCompletedGalleries,
   withoutHistory,
-} from "../src/lib/downloadOptimistic.js";
+} from "../src/lib/downloadControlResults.js";
 import type { DownloadTask, DownloadedGallery } from "../src/lib/api.js";
 
 const task = (id: number, overrides: Partial<DownloadTask> = {}) =>
@@ -129,7 +129,7 @@ test("a rejected control restores the phase but keeps progress the server sent m
   const optimistic = afterAction(base, "pause");
   assert.ok(optimistic);
   const ticked = { ...optimistic, progressCurrent: 4, revision: 2 };
-  const restored = rollBackTask(ticked, optimistic, base);
+  const restored = rollBackDownload(ticked, optimistic, base);
   assert.equal(restored.state.type, "downloading");
   assert.equal(restored.status, "downloading");
   assert.equal(restored.progressCurrent, 4);
@@ -140,7 +140,7 @@ test("a rejected control restores the phase but keeps progress the server sent m
     state: { type: "failed" },
   });
   assert.equal(
-    rollBackTask(fromServer, optimistic, base),
+    rollBackDownload(fromServer, optimistic, base),
     fromServer,
     "a phase the server reported since stays"
   );

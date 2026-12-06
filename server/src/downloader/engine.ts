@@ -877,15 +877,18 @@ export class DownloadQueue {
     return false;
   }
 
-  /** Pause all queued and non-committing active downloads atomically (queued first so no slot refills mid-sweep). */
-  pauseAll(): number {
+  /**
+   * Pause all queued and non-committing active downloads atomically (queued
+   * first so no slot refills mid-sweep). Returns the ids it paused.
+   */
+  pauseAll(): number[] {
     const db = getDb();
     const queuedRows = db
       .select({ id: schema.downloadQueue.id })
       .from(schema.downloadQueue)
       .where(eq(schema.downloadQueue.status, "queued"))
       .all();
-    let pausedCount = 0;
+    const pausedIds: number[] = [];
     if (queuedRows.length > 0) {
       const ids = queuedRows.map((row) => row.id);
       // RETURNING yields exactly the rows this sweep paused — no per-row re-read.
@@ -913,7 +916,7 @@ export class DownloadQueue {
       }
       for (const row of paused) {
         this.broadcast(rowToTask(row));
-        pausedCount++;
+        pausedIds.push(row.id);
       }
     }
     const downloadingRows = db
@@ -922,20 +925,20 @@ export class DownloadQueue {
       .where(eq(schema.downloadQueue.status, "downloading"))
       .all();
     for (const { id } of downloadingRows) {
-      if (this.pause(id)) pausedCount++;
+      if (this.pause(id)) pausedIds.push(id);
     }
-    return pausedCount;
+    return pausedIds;
   }
 
-  /** Resume every paused download and pump once. */
-  resumeAll(): number {
+  /** Resume every paused download and pump once. Returns the ids it resumed. */
+  resumeAll(): number[] {
     const db = getDb();
     const pausedRows = db
       .select({ id: schema.downloadQueue.id })
       .from(schema.downloadQueue)
       .where(eq(schema.downloadQueue.status, "paused"))
       .all();
-    if (!pausedRows.length) return 0;
+    if (!pausedRows.length) return [];
     const ids = pausedRows.map((row) => row.id);
     const queued = runIdChunks(ids, (chunk) =>
       db
@@ -959,11 +962,15 @@ export class DownloadQueue {
     for (const id of ids) this.live.delete(id);
     for (const row of queued) this.broadcast(rowToTask(row));
     if (queued.length > 0) void this.pump();
-    return queued.length;
+    return queued.map((row) => row.id);
   }
 
-  /** Retry all permanently failed (non-cancelled, non-retry-wait) downloads and pump once. */
-  async retryFailed(): Promise<number> {
+  /**
+   * Retry all permanently failed (non-cancelled, non-retry-wait) downloads and
+   * pump once. Downloads still stopping, with a busy archive or changed while
+   * their paths resolved are skipped. Returns the ids it re-queued.
+   */
+  async retryFailed(): Promise<number[]> {
     const db = getDb();
     const failures = db
       .select({
@@ -984,7 +991,7 @@ export class DownloadQueue {
         )
       );
     const rows = failures.all().filter((row) => !this.activeRuns.has(row.id));
-    if (!rows.length) return 0;
+    if (!rows.length) return [];
     const resources = await mapLimit(rows, 16, async ({ outputPath }) =>
       outputPath ? archiveResourceAsync(outputPath) : null
     );
@@ -1005,7 +1012,7 @@ export class DownloadQueue {
         );
       })
       .map((row) => row.id);
-    if (!ids.length) return 0;
+    if (!ids.length) return [];
     for (const id of ids) {
       const pending = this.retryTimers.get(id);
       if (pending) {
@@ -1036,7 +1043,7 @@ export class DownloadQueue {
     );
     for (const row of requeued) this.broadcast(rowToTask(row));
     void this.pump();
-    return requeued.length;
+    return requeued.map((row) => row.id);
   }
 
   /** Move a queued task ahead of every other queued download. */

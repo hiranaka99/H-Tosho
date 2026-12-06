@@ -1,11 +1,8 @@
 import * as React from "react";
-import type {
-  DownloadActionsApi,
-  DownloadTasksApi,
-  GalleryPhaseStore,
-} from "./DownloadsContext";
+import type { DownloadActionsApi, DownloadTasksApi } from "./DownloadsContext";
+import type { GalleryPhaseStore } from "./galleryPhaseStore";
 import type { AuthContextValue } from "./AuthContext";
-import type { PendingDownloads } from "./downloadOptimistic";
+import type { PendingDownloads } from "./optimisticDownloadCache";
 
 /**
  * Context objects for providers whose modules import app UI or page code

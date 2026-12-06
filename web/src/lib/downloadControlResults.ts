@@ -11,22 +11,12 @@ import {
   type DownloadAction,
 } from "../../../server/src/contracts/downloads";
 import { readField } from "../../../server/src/contracts/guards";
+import { PROGRESS_FIELDS } from "./downloadEventBuffer";
 
 /** The single-download controls the Download Manager offers. */
-export type TaskControl = DownloadAction | "prioritize";
+export type DownloadControl = DownloadAction | "prioritize";
 
 export type DownloadHistoryData = InfiniteData<DownloadHistoryPage, number>;
-
-/** Fields a progress tick moves; a rollback never touches them. */
-const PROGRESS_FIELDS: ReadonlySet<string> = new Set([
-  "progressCurrent",
-  "progressTotal",
-  "speed",
-  "currentFile",
-  "bytesCurrent",
-  "bytesTotal",
-  "revision",
-]);
 
 /** Recompute `state` from the stored fields, the way the server derives it. */
 function withState(task: DownloadTask): DownloadTask {
@@ -41,7 +31,7 @@ function withState(task: DownloadTask): DownloadTask {
  */
 export function afterAction(
   task: DownloadTask,
-  control: TaskControl,
+  control: DownloadControl,
   topPriority = 0
 ): DownloadTask | null {
   const phase = task.state.type;
@@ -90,7 +80,7 @@ export const pausedByPauseAll = (task: DownloadTask) =>
  * frame from the server since then is the truth and stays, as do progress
  * counters that ticked in meanwhile.
  */
-export function rollBackTask(
+export function rollBackDownload(
   current: DownloadTask,
   optimistic: DownloadTask,
   base: DownloadTask
@@ -179,42 +169,4 @@ export function withoutCompletedGalleries(
     next = current.toSpliced(index, 1);
   }
   return next ?? list;
-}
-
-/**
- * Downloads with a control in flight. Claiming is synchronous, so a second
- * click in the same frame is refused before any request starts.
- */
-export interface PendingDownloads {
-  /** Claim the ids that are free; returns the claimed ones. */
-  claim: (ids: readonly number[]) => number[];
-  release: (ids: readonly number[]) => void;
-  isPending: (id: number) => boolean;
-  subscribe: (listener: () => void) => () => void;
-}
-
-export function createPendingDownloads(): PendingDownloads {
-  const pending = new Set<number>();
-  const listeners = new Set<() => void>();
-  const notify = () => listeners.forEach((listener) => listener());
-  return {
-    claim: (ids) => {
-      const claimed = ids.filter((id) => !pending.has(id));
-      for (const id of claimed) pending.add(id);
-      if (claimed.length) notify();
-      return claimed;
-    },
-    release: (ids) => {
-      let changed = false;
-      for (const id of ids) changed = pending.delete(id) || changed;
-      if (changed) notify();
-    },
-    isPending: (id) => pending.has(id),
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
 }

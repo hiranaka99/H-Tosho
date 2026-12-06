@@ -127,6 +127,9 @@ after(() => {
 
 // ---------------- HTTP streaming integrity & Retry-After ----------------
 
+/** Ascending download ids. */
+const byId = (a: number, b: number) => a - b;
+
 test("fetchToFileStreaming rejects empty, truncated, and HTML responses and carries Retry-After on 429", async () => {
   const dir = fs.mkdtempSync(path.join(dataDir, "stream-"));
   const dest = path.join(dir, "page");
@@ -774,7 +777,11 @@ test("prioritize, pauseAll, resumeAll, retryFailed, clearCancelled, onSettingsCh
   );
 
   // 4. pauseAll pauses queued tasks before active tasks so `second` is never claimed mid-sweep.
-  assert.equal(queue.pauseAll(), 3);
+  assert.deepEqual(
+    queue.pauseAll().toSorted(byId),
+    [firstId, secondId, thirdId].toSorted(byId),
+    "pauseAll names every download it paused"
+  );
   gates.get("first")!.resolve();
   gates.get("third")!.resolve();
   await Promise.all([waitForIdle(queue, firstId), waitForIdle(queue, thirdId)]);
@@ -790,7 +797,10 @@ test("prioritize, pauseAll, resumeAll, retryFailed, clearCancelled, onSettingsCh
   // 5. resumeAll resumes every paused task.
   gates.clear();
   reached.clear();
-  assert.equal(queue.resumeAll(), 3);
+  assert.deepEqual(
+    queue.resumeAll().toSorted(byId),
+    [firstId, secondId, thirdId].toSorted(byId)
+  );
   await Promise.all([
     waitForStatus(queue, firstId, "completed"),
     waitForStatus(queue, secondId, "completed"),
@@ -846,7 +856,7 @@ test("prioritize, pauseAll, resumeAll, retryFailed, clearCancelled, onSettingsCh
   fs.mkdirSync(cancelledScratch, { recursive: true });
   fs.writeFileSync(path.join(cancelledScratch, "0"), "partial");
 
-  assert.equal(await queue.retryFailed(), 1);
+  assert.deepEqual(await queue.retryFailed(), [failedPermanent]);
   await waitForStatus(queue, failedPermanent, "completed");
   assert.equal(queue.get(cancelledRow)!.state.type, "cancelled");
   assert.equal(queue.get(retryWaitRow)!.state.type, "retry-wait");
@@ -929,12 +939,12 @@ test("new download API endpoints and cover natural sorting + nosniff work proper
       .run().lastInsertRowid
   );
 
-  // pause-all returns count 0 when nothing queued/downloading; clear-cancelled removes 1.
+  // pause-all returns count 0 (and no ids) when nothing queued/downloading; clear-cancelled removes 1.
   const pauseRes = await api.request("/downloads/pause-all", {
     method: "POST",
   });
   assert.equal(pauseRes.status, 200);
-  assert.deepEqual(await pauseRes.json(), { ok: true, count: 0 });
+  assert.deepEqual(await pauseRes.json(), { ok: true, count: 0, ids: [] });
 
   const clearRes = await api.request("/downloads/clear-cancelled", {
     method: "POST",
@@ -954,7 +964,7 @@ test("new download API endpoints and cover natural sorting + nosniff work proper
     method: "POST",
   });
   assert.equal(retryRes.status, 200);
-  assert.deepEqual(await retryRes.json(), { ok: true, count: 0 });
+  assert.deepEqual(await retryRes.json(), { ok: true, count: 0, ids: [] });
 
   // Cover endpoint: natural order (page 2 before page 10) for BOTH CBZ and folder downloads, with X-Content-Type-Options: nosniff.
   const cbzPath = path.join(outputDir, "natural-order.cbz");

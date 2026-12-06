@@ -101,26 +101,33 @@ async function checkChunk(chunk: MatchCheck[]) {
 const completionKey = (item: DownloadedGallery) =>
   JSON.stringify([galleryKey(item), item.finishedAt]);
 
-/** Use the full history, since a stream snapshot only includes recent completions. */
+/**
+ * Evict the reports of galleries whose completed downloads changed: one that
+ * just completed, or one removed from the download history, may have a
+ * different verdict now. Uses the full history, since a stream snapshot only
+ * includes recent completions.
+ */
 function observeCompleted(completed: readonly DownloadedGallery[] | undefined) {
   if (!completed || completed === lastCompleted) return;
   const previous = lastCompleted;
   lastCompleted = completed;
   if (!previous) return; // Startup history is the baseline.
 
-  const known = new Set(previous.map(completionKey));
+  const before = new Set(previous.map(completionKey));
+  const after = new Set(completed.map(completionKey));
   const evicted = new Set<string>();
+  for (const item of completed)
+    if (!before.has(completionKey(item))) evicted.add(galleryKey(item));
+  for (const item of previous)
+    if (!after.has(completionKey(item))) evicted.add(galleryKey(item));
   let next: Map<string, LibraryMatchCacheEntry> | undefined;
-  for (const item of completed) {
-    if (known.has(completionKey(item))) continue;
-    const key = galleryKey(item);
-    evicted.add(key);
+  for (const key of evicted) {
     if (matchCache.has(key)) {
       next ??= new Map(matchCache);
       next.delete(key);
     }
-    // Checks already sent can return the pre-completion verdict. A check still
-    // in the batching window will see the completion when it is sent.
+    // Checks already sent can return the earlier verdict. A check still in
+    // the batching window will see the change when it is sent.
     if (!queued.has(key)) inflight.delete(key);
   }
   if (next) publish(next);

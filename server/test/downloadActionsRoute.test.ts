@@ -129,7 +129,11 @@ test("Retry failed skips removed downloads and archives under edit", async () =>
     assert.equal((await removal).status, 200);
     const result = await response;
     assert.equal(result.status, 200);
-    assert.deepEqual(await result.json(), { ok: true, count: 1 });
+    assert.deepEqual(await result.json(), {
+      ok: true,
+      count: 1,
+      ids: [eligibleId],
+    });
     assert.equal(downloadQueue.get(removedId), null);
     assert.equal(downloadQueue.get(busyId)!.state.type, "failed");
     assert.equal(downloadQueue.get(eligibleId)!.state.type, "queued");

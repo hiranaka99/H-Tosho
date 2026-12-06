@@ -3,16 +3,52 @@ import type { DownloadTask, DownloadedGallery } from "./api";
 import {
   afterAction,
   clearedHistory,
-  createPendingDownloads,
   pausedByPauseAll,
-  rollBackTask,
+  rollBackDownload,
   withoutCompletedGalleries,
   withoutHistory,
   type DownloadHistoryData,
-  type PendingDownloads,
-  type TaskControl,
-} from "./downloadOptimistic";
+  type DownloadControl,
+} from "./downloadControlResults";
 import { queryKeys } from "./queryKeys";
+
+/**
+ * Downloads with a control in flight. Claiming is synchronous, so a second
+ * click in the same frame is refused before any request starts.
+ */
+export interface PendingDownloads {
+  /** Claim the ids that are free; returns the claimed ones. */
+  claim: (ids: readonly number[]) => number[];
+  release: (ids: readonly number[]) => void;
+  isPending: (id: number) => boolean;
+  subscribe: (listener: () => void) => () => void;
+}
+
+export function createPendingDownloads(): PendingDownloads {
+  const pending = new Set<number>();
+  const listeners = new Set<() => void>();
+  const notify = () => listeners.forEach((listener) => listener());
+  return {
+    claim: (ids) => {
+      const claimed = ids.filter((id) => !pending.has(id));
+      for (const id of claimed) pending.add(id);
+      if (claimed.length) notify();
+      return claimed;
+    },
+    release: (ids) => {
+      let changed = false;
+      for (const id of ids) changed = pending.delete(id) || changed;
+      if (changed) notify();
+    },
+    isPending: (id) => pending.has(id),
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
 
 export type BulkControl =
   | "pauseAll"
@@ -60,7 +96,7 @@ const BULK_TARGETS: Record<BulkControl, (task: DownloadTask) => boolean> = {
   clearCompleted: (task) => task.state.type === "completed",
   clearCancelled: (task) => task.state.type === "cancelled",
 };
-const BULK_CHANGE: Partial<Record<BulkControl, TaskControl>> = {
+const BULK_CHANGE: Partial<Record<BulkControl, DownloadControl>> = {
   pauseAll: "pause",
   resumeAll: "resume",
   retryFailed: "retry",
@@ -82,17 +118,29 @@ export interface OptimisticDownloads {
   /** Claim what a bulk control acts on; null when there is nothing to send. */
   claimBulk: (bulk: BulkControl) => number[] | null;
   /** Show a single-download control's result now. */
-  showControl: (id: number, control: TaskControl) => Optimistic;
+  showControl: (id: number, control: DownloadControl) => Optimistic;
   /** Take one download out of the list and history now. */
   showRemove: (id: number) => Optimistic;
   /** Show a bulk control's result for the downloads it claimed. */
   showBulk: (bulk: BulkControl, ids: readonly number[]) => Optimistic;
   /** Undo what a refused control showed, keeping what the server sent since. */
   rollBack: (shown: Optimistic | undefined) => void;
+  /**
+   * A bulk control was answered: undo what it showed for the downloads the
+   * server left alone, since no frame will ever correct those. Without
+   * `changed` (an older server) every shown download is kept.
+   */
+  keepChanged: (
+    shown: Optimistic | undefined,
+    changed: readonly number[] | null | undefined
+  ) => void;
   /** The server accepted; without the stream no frame will confirm removals. */
   accepted: (shown: Optimistic | undefined, streamLive: boolean) => void;
-  /** The control settled: its downloads take controls again. */
-  finish: (ids: readonly number[]) => void;
+  /**
+   * The control settled: its downloads take controls again. True when Settle
+   * tracking was shown an older view of any of them, so it must look again.
+   */
+  finish: (ids: readonly number[]) => boolean;
   /** Tasks as the server last reported them, for Settle tracking. */
   serverView: (tasks: DownloadTask[]) => DownloadTask[];
   /** Apply a stream `removed` frame to history and the completed galleries. */
@@ -177,6 +225,40 @@ export function createOptimisticDownloads(
     };
   };
 
+  const rollBack = (shown: Optimistic | undefined) => {
+    if (!shown) return;
+    for (const id of shown.removals) expectedRemovals.delete(id);
+    if (shown.tasks.length) {
+      qc.setQueryData<DownloadTask[]>(DOWNLOADS, (prev) => {
+        if (!prev) return prev;
+        let next = prev;
+        for (const { base, next: optimistic, live } of shown.tasks) {
+          const index = next.findIndex((task) => task.id === base.id);
+          if (!optimistic) {
+            if (live && index < 0) next = insertById(next, base);
+            continue;
+          }
+          if (index < 0) continue;
+          const restored = rollBackDownload(next[index], optimistic, base);
+          if (restored === next[index]) continue;
+          next = live ? next.with(index, restored) : next.toSpliced(index, 1);
+        }
+        return next;
+      });
+      onListChange(readTasks());
+    }
+    for (const [key, change] of [
+      [queryKeys.downloadsHistory(), shown.history],
+      [queryKeys.downloadsCompleted(), shown.completed],
+    ] as const) {
+      if (!change) continue;
+      // Restore only what nothing has replaced since; otherwise ask again.
+      if (qc.getQueryData(key) === change.after)
+        qc.setQueryData(key, change.before);
+      else void qc.invalidateQueries({ queryKey: key });
+    }
+  };
+
   return {
     pending,
     claim: (id) => pending.claim([id]).length > 0,
@@ -250,38 +332,13 @@ export function createOptimisticDownloads(
       });
     },
 
-    rollBack: (shown) => {
-      if (!shown) return;
-      for (const id of shown.removals) expectedRemovals.delete(id);
-      if (shown.tasks.length) {
-        qc.setQueryData<DownloadTask[]>(DOWNLOADS, (prev) => {
-          if (!prev) return prev;
-          let next = prev;
-          for (const { base, next: optimistic, live } of shown.tasks) {
-            const index = next.findIndex((task) => task.id === base.id);
-            if (!optimistic) {
-              if (live && index < 0) next = insertById(next, base);
-              continue;
-            }
-            if (index < 0) continue;
-            const restored = rollBackTask(next[index], optimistic, base);
-            if (restored === next[index]) continue;
-            next = live ? next.with(index, restored) : next.toSpliced(index, 1);
-          }
-          return next;
-        });
-        onListChange(readTasks());
-      }
-      for (const [key, change] of [
-        [queryKeys.downloadsHistory(), shown.history],
-        [queryKeys.downloadsCompleted(), shown.completed],
-      ] as const) {
-        if (!change) continue;
-        // Restore only what nothing has replaced since; otherwise ask again.
-        if (qc.getQueryData(key) === change.after)
-          qc.setQueryData(key, change.before);
-        else void qc.invalidateQueries({ queryKey: key });
-      }
+    rollBack,
+
+    keepChanged: (shown, changed) => {
+      if (!shown || !changed) return;
+      const kept = new Set(changed);
+      const skipped = shown.tasks.filter(({ base }) => !kept.has(base.id));
+      if (skipped.length) rollBack({ tasks: skipped, removals: [] });
     },
 
     accepted: (shown, streamLive) => {
@@ -290,8 +347,10 @@ export function createOptimisticDownloads(
     },
 
     finish: (ids) => {
-      for (const id of ids) bases.delete(id);
+      let hidden = false;
+      for (const id of ids) hidden = bases.delete(id) || hidden;
       pending.release(ids);
+      return hidden;
     },
 
     serverView: (tasks) =>

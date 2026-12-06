@@ -3,7 +3,7 @@ import { mergeDownloadPoll, newerDownload } from "./downloadPoll";
 import { readField } from "../../../server/src/contracts/guards";
 
 /** Fields that move on every byte-level SSE tick; nothing else depends on them. */
-const PROGRESS_FIELDS: ReadonlySet<string> = new Set([
+export const PROGRESS_FIELDS: ReadonlySet<string> = new Set([
   "progressCurrent",
   "progressTotal",
   "speed",
@@ -48,16 +48,13 @@ export function isProgressOnlyUpdate(
 
 /** `cached` with the progress counters (and revision) of a progress-only `tick`. */
 function withProgress(cached: DownloadTask, tick: DownloadTask): DownloadTask {
-  return {
-    ...cached,
-    progressCurrent: tick.progressCurrent,
-    progressTotal: tick.progressTotal,
-    speed: tick.speed,
-    currentFile: tick.currentFile,
-    bytesCurrent: tick.bytesCurrent,
-    bytesTotal: tick.bytesTotal,
-    revision: tick.revision,
-  };
+  return Object.assign(
+    {},
+    cached,
+    Object.fromEntries(
+      [...PROGRESS_FIELDS].map((key) => [key, readField(tick, key)])
+    )
+  );
 }
 
 /**

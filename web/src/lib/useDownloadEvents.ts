@@ -9,7 +9,6 @@ import {
   mergeDownloadSnapshot,
 } from "./downloadEventBuffer";
 import { newerDownload } from "./downloadPoll";
-import { queryKeys } from "./queryKeys";
 
 /** Progress-only ticks (the server sends one per task at most every 200ms) are
  * folded into the cache at most this often. */
@@ -34,8 +33,7 @@ export type DownloadStreamState = "connecting" | "live" | "offline";
  *   any other change flushes the buffer immediately along with itself and
  *   triggers `onStateChange`.
  * - `removed`: drops tasks by id, triggers `onStateChange` and hands the ids
- *   and the dropped tasks to `onRemoved` (by default the completed-gallery
- *   index is refetched).
+ *   and the dropped tasks to `onRemoved`, which updates history.
  *
  * Progress-only ticks move just the progress counters of the cached task, so
  * a Download Phase shown ahead of the server (an optimistic control) waits for
@@ -45,8 +43,8 @@ export type DownloadStreamState = "connecting" | "live" | "offline";
  * the state is `offline` so callers can fall back to polling.
  */
 export function useDownloadEvents(
-  onStateChange?: (tasks: DownloadTask[]) => void,
-  onRemoved?: (ids: readonly number[], removed: DownloadTask[]) => void
+  onStateChange: (tasks: DownloadTask[]) => void,
+  onRemoved: (ids: readonly number[], removed: DownloadTask[]) => void
 ): DownloadStreamState {
   const qc = useQueryClient();
   // Without EventSource, rely on the polling fallback from the start.
@@ -54,16 +52,10 @@ export function useDownloadEvents(
     typeof EventSource === "undefined" ? "offline" : "connecting"
   );
   const notifyStateChange = React.useEffectEvent((tasks: DownloadTask[]) =>
-    onStateChange?.(tasks)
+    onStateChange(tasks)
   );
   const notifyRemoved = React.useEffectEvent(
-    (ids: readonly number[], removed: DownloadTask[]) => {
-      if (onRemoved) onRemoved(ids, removed);
-      else
-        void qc.invalidateQueries({
-          queryKey: queryKeys.downloadsCompleted(),
-        });
-    }
+    (ids: readonly number[], removed: DownloadTask[]) => onRemoved(ids, removed)
   );
 
   React.useEffect(() => {

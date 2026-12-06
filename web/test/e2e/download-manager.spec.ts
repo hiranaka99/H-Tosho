@@ -339,21 +339,20 @@ test("bulk controls show their result before the server answers", async ({
     download(6, { status: "failed", errorCode: "cancelled" }),
   ]);
   const active = page.getByRole("region", { name: /^Active/ });
-  const bulk = { json: { ok: true, count: 2 } };
 
   const pauseAll = await holdRequests(page, "**/api/downloads/pause-all");
   await active.getByRole("button", { name: "Pause all" }).click();
   await expect(rowAction(page, "Resume: Gallery 1")).toBeVisible();
   await expect(rowAction(page, "Resume: Gallery 2")).toBeVisible();
   expect(pauseAll.count()).toBe(1);
-  await pauseAll.answer(bulk);
+  await pauseAll.answer({ json: { ok: true, count: 2, ids: [1, 2] } });
 
   const resumeAll = await holdRequests(page, "**/api/downloads/resume-all");
   await active.getByRole("button", { name: "Resume all" }).click();
   await expect(rowAction(page, "Pause: Gallery 1")).toBeVisible();
   await expect(rowAction(page, "Pause: Gallery 2")).toBeVisible();
   expect(resumeAll.count()).toBe(1);
-  await resumeAll.answer(bulk);
+  await resumeAll.answer({ json: { ok: true, count: 2, ids: [1, 2] } });
 
   const retryFailed = await holdRequests(page, "**/api/downloads/retry-failed");
   await page.getByRole("button", { name: "Retry all 2" }).click();
@@ -363,7 +362,7 @@ test("bulk controls show their result before the server answers", async ({
   await expect(active).toContainText("Gallery 3");
   await expect(active).toContainText("Gallery 4");
   expect(retryFailed.count()).toBe(1);
-  await retryFailed.answer(bulk);
+  await retryFailed.answer({ json: { ok: true, count: 2, ids: [3, 4] } });
 
   const clear = await holdRequests(page, "**/api/downloads/clear-completed");
   await page.getByRole("button", { name: "Clear completed" }).click();
@@ -387,6 +386,48 @@ test("bulk controls show their result before the server answers", async ({
   await expect(page.getByRole("region", { name: /^Cancelled/ })).toHaveCount(0);
   expect(clearCancelled.count()).toBe(1);
   await clearCancelled.answer({ json: { ok: true, removed: 1 } });
+});
+
+test("bulk controls put back the downloads the server left alone", async ({
+  page,
+}) => {
+  // The server skips downloads that are still stopping, packing or changed
+  // meanwhile, and names the ones it changed.
+  await openManager(page, [
+    download(1, { status: "downloading", progressCurrent: 3 }),
+    download(2),
+    download(3, { status: "failed", errorMessage: "Gallery not found" }),
+    download(4, { status: "failed", errorMessage: "Gallery not found" }),
+  ]);
+  const active = page.getByRole("region", { name: /^Active/ });
+
+  const retryFailed = await holdRequests(page, "**/api/downloads/retry-failed");
+  await page.getByRole("button", { name: "Retry all 2" }).click();
+  await expect(active).toContainText("Gallery 4");
+  await retryFailed.answer({ json: { ok: true, count: 1, ids: [3] } });
+  await expect(
+    page.getByRole("button", { name: "Retry Gallery 4" })
+  ).toBeVisible();
+  await expect(active).toContainText("Gallery 3");
+
+  const pauseAll = await holdRequests(page, "**/api/downloads/pause-all");
+  await active.getByRole("button", { name: "Pause all" }).click();
+  await expect(rowAction(page, "Resume: Gallery 1")).toBeVisible();
+  await pauseAll.answer({ json: { ok: true, count: 2, ids: [2, 3] } });
+  await expect(rowAction(page, "Pause: Gallery 1")).toBeVisible();
+  await expect(rowAction(page, "Resume: Gallery 2")).toBeVisible();
+  await expect(rowAction(page, "Resume: Gallery 3")).toBeVisible();
+
+  const pause = await holdRequests(page, "**/api/downloads/1/pause");
+  await rowAction(page, "Pause: Gallery 1").click();
+  await pause.answer();
+  const resumeAll = await holdRequests(page, "**/api/downloads/resume-all");
+  await active.getByRole("button", { name: "Resume all" }).click();
+  await expect(rowAction(page, "Pause: Gallery 2")).toBeVisible();
+  await resumeAll.answer({ json: { ok: true, count: 1, ids: [1] } });
+  await expect(rowAction(page, "Pause: Gallery 1")).toBeVisible();
+  await expect(rowAction(page, "Resume: Gallery 2")).toBeVisible();
+  await expect(rowAction(page, "Resume: Gallery 3")).toBeVisible();
 });
 
 test("a rejected control puts the queue and history back and says why", async ({
@@ -425,6 +466,29 @@ test("a rejected control puts the queue and history back and says why", async ({
   await expect(
     page.getByRole("alert").filter({ hasText: "Could not remove download" })
   ).toContainText("still stopping");
+});
+
+test("a download that settles while a control is in flight is reported when the control settles", async ({
+  page,
+}) => {
+  const live = download(1, { status: "downloading", progressCurrent: 19 });
+  await openManager(page, [live]);
+  const pause = await holdRequests(page, "**/api/downloads/1/pause");
+  await rowAction(page, "Pause: Gallery 1").click();
+  await expect(rowAction(page, "Resume: Gallery 1")).toBeVisible();
+
+  // It finished before the server read the pause, which it then refuses.
+  await sendFrame(page, {
+    type: "task",
+    task: { ...completed(1), progressCurrent: 20, revision: 2 },
+  });
+  await pause.answer({
+    status: 409,
+    json: { error: "This download cannot pause right now" },
+  });
+  await expect(
+    page.getByRole("status").filter({ hasText: "Download complete" })
+  ).toContainText("Gallery 1");
 });
 
 test("a download with a control in flight takes no other control until it settles", async ({

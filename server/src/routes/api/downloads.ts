@@ -787,19 +787,20 @@ api.delete("/downloads/:id", (c) => {
   return c.json({ ok: true });
 });
 
+// Bulk actions name the downloads they changed: the rest were left alone.
 api.post("/downloads/pause-all", (c) => {
-  const count = downloadQueue.pauseAll();
-  return c.json({ ok: true, count });
+  const ids = downloadQueue.pauseAll();
+  return c.json({ ok: true, count: ids.length, ids });
 });
 
 api.post("/downloads/resume-all", (c) => {
-  const count = downloadQueue.resumeAll();
-  return c.json({ ok: true, count });
+  const ids = downloadQueue.resumeAll();
+  return c.json({ ok: true, count: ids.length, ids });
 });
 
 api.post("/downloads/retry-failed", async (c) => {
-  const count = await downloadQueue.retryFailed();
-  return c.json({ ok: true, count });
+  const ids = await downloadQueue.retryFailed();
+  return c.json({ ok: true, count: ids.length, ids });
 });
 
 api.post("/downloads/clear-completed", (c) => {

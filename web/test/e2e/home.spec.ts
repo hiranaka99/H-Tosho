@@ -3795,4 +3795,96 @@ test.describe("Home answers before the server does", () => {
     ).toBeVisible();
     expect(checks).toEqual([[gallery.galleryId]]);
   });
+
+  test("a download removed from history refreshes only its own library badge", async ({
+    page,
+  }) => {
+    const [gallery, other] = items;
+    const downloaded = downloadTask({
+      id: 41,
+      galleryId: gallery.galleryId,
+      status: "completed",
+      state: { type: "completed" },
+      finishedAt: "2026-11-15T09:05:00Z",
+    });
+    const history = downloadTask({
+      id: 40,
+      galleryId: other.galleryId,
+      status: "completed",
+      state: { type: "completed" },
+      finishedAt: "2026-11-15T09:04:00Z",
+    });
+    let removed = false;
+    await page.route("**/api/downloads/completed", (route) =>
+      route.fulfill({ json: removed ? [history] : [downloaded, history] })
+    );
+    await page.addInitScript(() => {
+      window.EventSource = class extends EventSource {
+        constructor(_url: string | URL, options?: EventSourceInit) {
+          super("data:text/event-stream,", options);
+          super.close();
+          window.addEventListener("test-download-event", (event) =>
+            this.onmessage?.(
+              new MessageEvent("message", {
+                data: (event as CustomEvent<string>).detail,
+              })
+            )
+          );
+        }
+      };
+    });
+    const send = (frame: unknown) =>
+      page.evaluate((data) => {
+        window.dispatchEvent(
+          new CustomEvent("test-download-event", { detail: data })
+        );
+      }, JSON.stringify(frame));
+    const checks: string[][] = [];
+    await page.route("**/api/downloads/library-matches", (route) => {
+      const body: { items: { galleryId: string }[] } = route
+        .request()
+        .postDataJSON();
+      const keys = body.items.map((item) => item.galleryId);
+      checks.push(keys);
+      return route.fulfill({
+        json: {
+          reports:
+            keys.includes(gallery.galleryId) && !removed
+              ? [
+                  {
+                    ...gallery,
+                    matches: [
+                      {
+                        ...gallery,
+                        status: "In library",
+                        reasons: ["Same title"],
+                        confirmed: true,
+                      },
+                    ],
+                  },
+                ]
+              : [],
+          warnings: [],
+        },
+      });
+    });
+
+    await page.reload();
+    const card = page.locator(
+      `[data-gallery-motion-id="hitomi:${gallery.galleryId}"]`
+    );
+    const owned = card
+      .getByText("In library", { exact: true })
+      .filter({ visible: true });
+    await expect(owned.first()).toBeVisible();
+    await send({ type: "snapshot", tasks: [downloaded, history] });
+    removed = true;
+    checks.length = 0;
+    // Another tab removed it from the download history.
+    await send({ type: "removed", ids: [downloaded.id] });
+    await expect(owned).toHaveCount(0);
+    await expect.poll(() => checks).toEqual([[gallery.galleryId]]);
+    await page.waitForTimeout(200);
+    expect(checks).toEqual([[gallery.galleryId]]);
+  });
 });

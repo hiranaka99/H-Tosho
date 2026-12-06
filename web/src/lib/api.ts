@@ -913,7 +913,12 @@ const isDownloadTaskList = arrayOf(isDownloadTask);
 const isDownloadLibraryRecord = recordOf(isDownloadLibraryState);
 const isDownloadedGalleryList = arrayOf(isDownloadedGallery);
 const isFilesReply = objectOf({ files: isStringArray });
-const isBulkDownloadActionReply = objectOf({ ok: isBoolean, count: isNumber });
+/** `ids`: the downloads the server changed; it leaves the others alone. */
+const isBulkDownloadActionReply = objectOf({
+  ok: isBoolean,
+  count: isNumber,
+  ids: maybe(arrayOf(isNumber)),
+});
 const isClearDownloadsReply = objectOf({ ok: isBoolean, removed: isNumber });
 const isCbzRootsReply = objectOf({ roots: isStringArray });
 const isCbzBrowseReply = objectOf({

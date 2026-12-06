@@ -17,12 +17,12 @@ import { useSettleTracker } from "./SettleTrackerContext";
 import { useStableCallback } from "./useStableCallback";
 import { downloadErrorHelp } from "./downloadErrors";
 import { mergeDownloadSnapshot } from "./downloadEventBuffer";
-import { type TaskControl } from "./downloadOptimistic";
+import { type DownloadControl } from "./downloadControlResults";
 import {
   createOptimisticDownloads,
   type BulkControl,
   type Optimistic,
-} from "./optimisticDownloads";
+} from "./optimisticDownloadCache";
 import { SOURCE_LABELS } from "../pages/downloader/state";
 import {
   DownloadActionsContext as ActionsCtx,
@@ -35,9 +35,11 @@ import {
   downloadNeedsAttention,
   isSettled,
   movesOnItsOwn,
-  type DownloadPhase,
-  type SettledPhase,
 } from "../../../server/src/contracts/downloads";
+import {
+  createGalleryPhaseStore,
+  type GalleryDownloadPhase,
+} from "./galleryPhaseStore";
 
 export interface StartDownloadInput {
   source: DoujinSource;
@@ -96,63 +98,6 @@ function downloadsQueryFn(qc: QueryClient) {
   };
 }
 
-/** The Download Phase of a gallery's Unsettled download. */
-export type GalleryDownloadPhase = Exclude<DownloadPhase, SettledPhase>;
-
-export interface GalleryPhaseStore {
-  subscribe: (key: string, listener: () => void) => () => void;
-  get: (key: string) => GalleryDownloadPhase | undefined;
-  markQueued: (key: string, id: number) => void;
-  sync: (tasks: DownloadTask[]) => void;
-}
-
-function createGalleryPhaseStore(): GalleryPhaseStore {
-  let phases = new Map<string, GalleryDownloadPhase>();
-  const acceptedEnqueues = new Map<string, number>();
-  const listeners = new Map<string, Set<() => void>>();
-  return {
-    subscribe: (key, listener) => {
-      let set = listeners.get(key);
-      if (!set) {
-        set = new Set();
-        listeners.set(key, set);
-      }
-      const entrySet = set;
-      entrySet.add(listener);
-      return () => {
-        entrySet.delete(listener);
-        if (entrySet.size === 0) listeners.delete(key);
-      };
-    },
-    get: (key) => phases.get(key),
-    markQueued: (key, id) => {
-      if (phases.has(key)) return;
-      acceptedEnqueues.set(key, id);
-      phases.set(key, "queued");
-      listeners.get(key)?.forEach((listener) => listener());
-    },
-    sync: (tasks) => {
-      const next = new Map<string, GalleryDownloadPhase>();
-      for (const task of tasks) {
-        const key = `${task.source}:${task.galleryId}`;
-        if (acceptedEnqueues.get(key) === task.id) acceptedEnqueues.delete(key);
-        if (next.has(key)) continue;
-        const phase = task.state.type;
-        if (!isSettled(phase)) next.set(key, phase);
-      }
-      for (const key of acceptedEnqueues.keys())
-        if (!next.has(key)) next.set(key, "queued");
-      const changed = new Set<string>();
-      for (const [key, val] of next)
-        if (phases.get(key) !== val) changed.add(key);
-      for (const key of phases.keys()) if (!next.has(key)) changed.add(key);
-      phases = next;
-      for (const key of changed)
-        listeners.get(key)?.forEach((listener) => listener());
-    },
-  };
-}
-
 function DownloadTasksProvider({
   stream,
   onPollSync,
@@ -205,7 +150,7 @@ const mutationError = (title: string) => (error: unknown) =>
     description: error instanceof Error ? error.message : String(error),
   });
 
-type ControlVars = { id: number; control: TaskControl };
+type ControlVars = { id: number; control: DownloadControl };
 type BulkVars = { ids: number[] };
 
 /**
@@ -280,6 +225,12 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   const accepted = useStableCallback((shown: Optimistic | undefined) =>
     optimistic.accepted(shown, liveConnected)
   );
+  // A frame that arrived while a control was in flight was hidden from Settle
+  // tracking (it saw the download as before the control): show it the list now.
+  const finish = (ids: readonly number[]) => {
+    if (optimistic.finish(ids))
+      handleStateChange(qc.getQueryData<DownloadTask[]>(["downloads"]) ?? []);
+  };
   const historyKeys = [
     queryKeys.downloadsCompleted(),
     queryKeys.downloadsHistory(),
@@ -313,35 +264,43 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
           : "Download action failed"
       )(error);
     },
-    onSettled: (_result, _error, { id }) => optimistic.finish([id]),
+    onSettled: (_result, _error, { id }) => finish([id]),
   });
 
   const bulkMutation = <T,>(
     bulk: BulkControl,
     request: () => Promise<T>,
     errorTitle: string,
-    onDone: (result: T) => void
+    onDone: (result: T, shown: Optimistic | undefined) => void
   ): UseMutationOptions<T, Error, BulkVars, Optimistic> => ({
     mutationFn: () => request(),
     onMutate: ({ ids }) => optimistic.showBulk(bulk, ids),
     onSuccess: (result, _vars, shown) => {
       accepted(shown);
-      onDone(result);
+      onDone(result, shown);
     },
     onError: (error, _vars, shown) => {
       optimistic.rollBack(shown);
       mutationError(errorTitle)(error);
     },
-    onSettled: (_result, _error, { ids }) => optimistic.finish(ids),
+    onSettled: (_result, _error, { ids }) => finish(ids),
   });
-  const refetchQueue = () => void refetchOffline();
+  // The server skips downloads that are stopping or busy and names the ones
+  // it changed; nothing else will ever correct the rest.
+  const settleQueue = (
+    { ids }: { ids?: number[] | null },
+    shown: Optimistic | undefined
+  ) => {
+    optimistic.keepChanged(shown, ids);
+    void refetchOffline();
+  };
 
   const pauseAll = useMutation(
     bulkMutation(
       "pauseAll",
       api.pauseAllDownloads,
       "Could not pause downloads",
-      refetchQueue
+      settleQueue
     )
   );
   const resumeAll = useMutation(
@@ -349,7 +308,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
       "resumeAll",
       api.resumeAllDownloads,
       "Could not resume downloads",
-      refetchQueue
+      settleQueue
     )
   );
   const retryFailed = useMutation(
@@ -357,7 +316,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
       "retryFailed",
       api.retryFailedDownloads,
       "Could not retry failed downloads",
-      refetchQueue
+      settleQueue
     )
   );
   const remove = useMutation({
@@ -376,7 +335,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
       optimistic.rollBack(shown);
       mutationError("Could not remove download")(error);
     },
-    onSettled: (_result, _error, id) => optimistic.finish([id]),
+    onSettled: (_result, _error, id) => finish([id]),
   });
   const clear = useMutation(
     bulkMutation(
@@ -427,7 +386,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   const actionsValue = React.useMemo<DownloadActionsApi>(() => {
     // Claimed synchronously, so a second click before the first request
     // starts is refused too.
-    const one = (id: number, op: TaskControl) => {
+    const one = (id: number, op: DownloadControl) => {
       if (optimistic.claim(id)) controlMutate({ id, control: op });
     };
     const bulk = (kind: BulkControl, mutate: (vars: BulkVars) => void) => {
