@@ -526,6 +526,7 @@ export function Downloader() {
     ensureDownloadReady,
     pendingKeys,
     doStartDownload,
+    downloadEach,
   } = useGalleryDownload();
   // Failures win the Downloads tab count (red); otherwise it shows what is moving.
   const downloadSummary = useDownloadSummary();
@@ -951,20 +952,6 @@ export function Downloader() {
   const showSelection =
     (tab === "search" || tab === "recommend" || tab === "watched") &&
     (selectMode || selectedGalleries.size > 0);
-  // Queue each chosen gallery on its own, one at a time so duplicate reviews never stack up.
-  const downloadingEach = React.useRef(false);
-  async function downloadEach(items: DoujinSearchResult[]) {
-    if (!items.length || downloadingEach.current || !ensureDownloadReady())
-      return;
-    downloadingEach.current = true;
-    try {
-      for (const item of items) await doStartDownload(item);
-      selection.clear();
-      setSelectMode(false);
-    } finally {
-      downloadingEach.current = false;
-    }
-  }
   // All sources selects whole edition groups; a group counts once whichever variant was picked.
   const pageSelectable = React.useMemo<DoujinSearchResult[]>(
     () =>
@@ -991,9 +978,9 @@ export function Downloader() {
   );
   // Stable handlers + a memoized actions object keep the (memoized) selection
   // bars from re-rendering their shortlist on every keystroke or poll.
-  const downloadSelected = useStableHandler(
-    () => void downloadEach(selectedItems)
-  );
+  const downloadSelected = useStableHandler(async () => {
+    if (await downloadEach(selectedItems)) cancelSelection();
+  });
   const selectAllOnPage = useStableHandler(() =>
     selection.addMany(pageSelectable)
   );
