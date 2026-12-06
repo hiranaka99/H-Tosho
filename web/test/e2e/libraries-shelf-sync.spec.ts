@@ -93,6 +93,29 @@ async function signIn(page: Page) {
   ).toBeVisible();
 }
 
+/**
+ * Records every text series `name`'s card shows from now on, so a status it
+ * shows for a moment between two checks is not missed. Returns the reader.
+ */
+async function recordCardText(page: Page, name: string) {
+  await page.evaluate((cardName) => {
+    const seen: string[] = [];
+    (window as unknown as { cardText: string[] }).cardText = seen;
+    new MutationObserver(() => {
+      for (const card of document.querySelectorAll(
+        '[data-library-motion-id^="shelf:"]'
+      ))
+        if (card.textContent?.includes(cardName)) seen.push(card.textContent);
+    }).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+  }, name);
+  return () =>
+    page.evaluate(() => (window as unknown as { cardText: string[] }).cardText);
+}
+
 const card = (page: Page, name: string) =>
   page
     .locator(`[data-library-motion-id^="shelf:"]`)
@@ -447,10 +470,46 @@ test("applying a match from Identify shows the card Syncing at once, until its T
     .toBeGreaterThan(shelfRequests);
   await expect(card(page, "Apply me")).toContainText("Syncing");
 
-  // Once it settles, the refreshed shelf shows the outcome.
+  // Once it settles, the card stays Syncing until the refetch its Settle
+  // started shows the outcome: the shelf polled mid-sync still says Unmatched.
+  const seen = await recordCardText(page, "Apply me");
+  let release!: () => void;
+  shelves.hold = new Promise((resolve) => (release = resolve));
+  const settleRequests = shelves.requests[MANGA];
   shelves.rows[MANGA] = [matched(61, "Apply me")];
   tasks.list = [{ ...running, status: "completed" }];
   await page.clock.fastForward(3_000);
+  await expect
+    .poll(() => shelves.requests[MANGA])
+    .toBeGreaterThan(settleRequests);
+  shelves.hold = null;
+  release();
   await expect(card(page, "Apply me")).toContainText("Matched");
   await expect(card(page, "Apply me")).not.toContainText("Syncing");
+  expect((await seen()).filter((text) => text.includes("Unmatched"))).toEqual(
+    []
+  );
+});
+
+test("a running library sync shows the series it names Syncing", async ({
+  page,
+}) => {
+  await mockShelves(page, {
+    [MANGA]: [series(71, "Synced book"), series(72, "Left alone")],
+  });
+  const tasks = await mockTasks(page);
+  tasks.list = [
+    jobFixture({
+      id: 701,
+      type: "sync-series",
+      status: "running",
+      payload: { seriesIds: [71], libraryId: MANGA },
+      context: { series: [{ id: 71, name: "Synced book" }], libraryId: MANGA },
+    }),
+  ];
+  await signIn(page);
+  await page.goto(`/libraries/${MANGA}`);
+
+  await expect(card(page, "Synced book")).toContainText("Syncing");
+  await expect(card(page, "Left alone")).toContainText("Unmatched");
 });

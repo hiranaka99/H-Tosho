@@ -75,8 +75,10 @@ import {
   patchShelfSeries,
   refreshSeriesShelves,
   showSyncing,
+  syncingSeries as selectSyncingSeries,
   unmatchedRow,
 } from "../lib/shelfCache";
+import { useSettleTracker } from "../lib/SettleTrackerContext";
 import { useStableCallback } from "../lib/useStableCallback";
 import {
   DEFAULT_REVIEW_THRESHOLD,
@@ -103,15 +105,6 @@ const EMPTY_SERIES: SeriesRow[] = [];
 const NO_IDS: ReadonlySet<number> = new Set();
 const NO_SERIES_IDS: readonly number[] = [];
 
-/** Series with an unsettled Task that syncs them, in the Task list's order. */
-const selectSyncingSeries = (all: Job[]): number[] =>
-  all.flatMap((job) =>
-    (job.status === "queued" || job.status === "running") &&
-    (job.type === "apply-series" || job.type === "sync-series") &&
-    typeof job.payload.seriesId === "number"
-      ? [job.payload.seriesId]
-      : []
-  );
 const BULK_UNMATCH_CONCURRENCY = 4;
 /** Chips shown in the selection bar before the rest fold behind "+N more". */
 const SELECTION_CHIP_LIMIT = 12;
@@ -1275,11 +1268,20 @@ export function Libraries({ review = false }: { review?: boolean }) {
   ]);
 
   // Structurally shared: Task progress ticks keep the same list, and the shelf
-  // is only re-derived when a sync starts or settles.
+  // is only re-derived when a sync starts, settles or its Settle refetch lands.
+  const settleTracker = useSettleTracker();
+  const settling = React.useSyncExternalStore(
+    settleTracker.subscribe,
+    settleTracker.settling
+  );
+  const selectSyncing = React.useCallback(
+    (all: Job[]) => selectSyncingSeries(all, settling),
+    [settling]
+  );
   const { data: syncingSeries = NO_SERIES_IDS } = useQuery({
     queryKey: queryKeys.jobs(),
     queryFn: api.jobs,
-    select: selectSyncingSeries,
+    select: selectSyncing,
   });
   const rows = React.useMemo(
     () => showSyncing(series.data ?? EMPTY_SERIES, syncingSeries),
