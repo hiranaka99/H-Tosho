@@ -273,6 +273,88 @@ test("unsaved settings can stay, discard, or save before navigating", async ({
   );
 });
 
+/** The opposite aria-checked value of a switch. */
+function flip(value: string | null) {
+  return value === "true" ? "false" : "true";
+}
+
+test("Metadata Provider switches apply at once, stay independent, and roll back alone", async ({
+  page,
+}) => {
+  let providerReads = 0;
+  page.on("request", (request) => {
+    if (
+      request.method() === "GET" &&
+      new URL(request.url()).pathname === "/api/providers"
+    )
+      providerReads++;
+  });
+  const held = new Map<string, () => void>();
+  const holdPut = (id: string, outcome: "fail" | "save") =>
+    page.route(`**/api/providers/${id}`, async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await new Promise<void>((release) => held.set(id, release));
+      if (outcome === "fail")
+        await route.fulfill({
+          status: 500,
+          json: { error: "Provider settings are locked" },
+        });
+      else await route.continue();
+    });
+  await holdPut("anilist", "fail");
+  await holdPut("mangadex", "save");
+
+  await navigate(page, "Settings");
+  await page.getByRole("tab", { name: "Sources", exact: true }).click();
+  const card = page.locator("#metadata-providers");
+  const anilist = card.getByRole("switch", { name: "Use AniList" });
+  const mangadex = card.getByRole("switch", { name: "Use MangaDex" });
+  await expect(anilist).toBeEnabled();
+  const anilistBefore = await anilist.getAttribute("aria-checked");
+  const mangadexBefore = await mangadex.getAttribute("aria-checked");
+  const readsBefore = providerReads;
+
+  // Each switch moves while its own request is still pending.
+  await anilist.click();
+  await expect(anilist).toHaveAttribute("aria-checked", flip(anilistBefore));
+  await expect(anilist).toBeDisabled();
+  await expect(mangadex).toBeEnabled();
+  await mangadex.click();
+  await expect(mangadex).toHaveAttribute("aria-checked", flip(mangadexBefore));
+  await expect.poll(() => held.size).toBe(2);
+
+  // AniList fails and returns to its saved state; MangaDex keeps its change.
+  held.get("anilist")!();
+  await expect(anilist).toHaveAttribute("aria-checked", anilistBefore!);
+  await expect(anilist).toBeEnabled();
+  await expect(mangadex).toHaveAttribute("aria-checked", flip(mangadexBefore));
+  await expect(page.getByText("Could not update AniList")).toBeVisible();
+  held.get("mangadex")!();
+  await expect(mangadex).toBeEnabled();
+  await expect(mangadex).toHaveAttribute("aria-checked", flip(mangadexBefore));
+
+  // A credential save shows the saved state from its own reply.
+  const clientId = card.getByLabel("Client ID", { exact: true });
+  if (!(await clientId.isVisible()))
+    await card.locator("summary").filter({ hasText: "Credentials" }).click();
+  await clientId.fill("e2e-client-id");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(card.getByText("Needs credentials")).toHaveCount(0);
+  await expect(clientId).toHaveValue("e2e-client-id");
+  expect(providerReads).toBe(readsBefore);
+
+  // Restore the shared server's provider settings for later tests.
+  await page.unroute("**/api/providers/mangadex");
+  await mangadex.click();
+  await expect(mangadex).toHaveAttribute("aria-checked", mangadexBefore!);
+  await expect(mangadex).toBeEnabled();
+  // MyAnimeList requires a Client ID, so only the API can clear it again.
+  const cleared = await page.request.put("/api/providers/myanimelist", {
+    data: { credentials: {} },
+  });
+  expect(cleared.ok()).toBe(true);
+});
+
 test("watched Dismiss marks reviewed beside Download and retains reversible History", async ({
   page,
 }, testInfo) => {
