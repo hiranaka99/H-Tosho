@@ -25,6 +25,9 @@ interface Move {
   revert: () => void;
 }
 
+/** What a dismissal changes: both finds views and Home's count of waiting finds (not the search status). */
+const FIND_SCOPES = ["waiting", "dismissed", "count"] as const;
+
 const keyOf = (find: { source: string; galleryId: string }) =>
   `${find.source}:${find.galleryId}`;
 
@@ -184,7 +187,8 @@ export function useFindDismissal(cards: readonly { key: string }[]) {
         await qc.cancelQueries({
           queryKey: queryKeys.betterEditions(),
           predicate: (query) =>
-            query.queryKey[1] !== "search" && query.state.data !== undefined,
+            FIND_SCOPES.some((scope) => scope === query.queryKey[1]) &&
+            query.state.data !== undefined,
         });
         move.apply();
         afterApply?.();
@@ -215,7 +219,7 @@ export function useFindDismissal(cards: readonly { key: string }[]) {
         // others' cards comes back in between.
         if (inFlight.current === 0)
           void Promise.all(
-            (["waiting", "dismissed", "count"] as const).map((scope) =>
+            FIND_SCOPES.map((scope) =>
               qc.invalidateQueries({
                 queryKey: queryKeys.betterEditions(scope),
               })
