@@ -306,7 +306,7 @@ test("a recapture verifies an unchanged cover identity without downloading it ag
       f.state.image = afterImage;
       await covers.capture();
       assert.equal(f.state.reads, 1);
-      await covers.capture({ kind: "series" }, { verify: true });
+      await covers.capture({ kind: "series" }, { recheck: "image" });
       f.state.writes++;
     }),
     /changed/

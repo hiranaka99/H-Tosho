@@ -175,7 +175,11 @@ export interface MetadataJournal {
   beforeMetadata?: KavitaSeriesMetadataDto;
   captureArchives: (files: string[]) => Promise<void>;
   skipFieldVerification: (field: SyncField) => void;
-  captureSeriesCover: () => Promise<void>;
+  /**
+   * `series`: the series DTO the operation has just read under its lock
+   * (normally the history's before read), so a first capture reuses it.
+   */
+  captureSeriesCover: (series?: KavitaSeriesDto) => Promise<void>;
   captureVolumeCover: (volumeId: number) => Promise<void>;
   beginCoverWrite: (
     target: CoverTarget,
@@ -319,9 +323,9 @@ export async function withMetadataHistory<T>(
   };
   const journal: MetadataJournal = {
     beforeMetadata,
-    captureSeriesCover: async () => {
+    captureSeriesCover: async (series) => {
       recordCoverField();
-      await covers.capture({ kind: "series" });
+      await covers.capture({ kind: "series" }, { series });
     },
     captureVolumeCover: async (volumeId) => {
       recordCoverField();

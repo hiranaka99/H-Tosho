@@ -97,7 +97,8 @@ export async function repairSeriesCoverWithinLock(
     "cover-repair",
     {},
     async (journal): Promise<CoverRepairOutcome> => {
-      await journal.captureSeriesCover();
+      // Nothing has run since the before read, so the capture reuses it.
+      await journal.captureSeriesCover(series);
       await client.refreshSeriesMetadata(series.libraryId, seriesId);
       if (await refreshedCover(client, seriesId, options.signal)) {
         journal.setOrigin("cover-regenerated");
