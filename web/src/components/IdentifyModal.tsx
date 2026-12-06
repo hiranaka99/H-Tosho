@@ -788,6 +788,9 @@ export function IdentifyModal({
     src: string;
     alt: string;
   } | null>(null);
+  const handleZoom = React.useCallback((src: string, alt: string) => {
+    setZoomCover({ src, alt });
+  }, []);
 
   const [confirmUnmatch, setConfirmUnmatch] = React.useState(false);
   // A fresh selection starts with every syncable field opted in.
@@ -1017,6 +1020,7 @@ export function IdentifyModal({
       if (res.status === "repaired") showRepairedCover();
       void qc.invalidateQueries({ queryKey: queryKeys.series(seriesId) });
       void qc.invalidateQueries({ queryKey: queryKeys.appliedCover(seriesId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.volumeCovers(seriesId) });
       void qc.invalidateQueries({ queryKey: queryKeys.librarySeries() });
       void qc.invalidateQueries({
         queryKey: queryKeys.metadataHistory(seriesId),
@@ -1975,9 +1979,7 @@ export function IdentifyModal({
                                 }
                                 alt="Current cover"
                                 priority
-                                onZoom={(s, a) =>
-                                  setZoomCover({ src: s, alt: a })
-                                }
+                                onZoom={handleZoom}
                               />
                               <figcaption className="text-xs text-muted">
                                 Current
@@ -2006,9 +2008,7 @@ export function IdentifyModal({
                                 src={diff.coverCandidate}
                                 alt="Proposed cover"
                                 priority
-                                onZoom={(s, a) =>
-                                  setZoomCover({ src: s, alt: a })
-                                }
+                                onZoom={handleZoom}
                               />
                               <figcaption className="text-xs text-muted">
                                 {coverIncluded
@@ -2126,7 +2126,7 @@ export function IdentifyModal({
                                   ? "the cover checkbox is off."
                                   : null
                             }
-                            onZoom={(s, a) => setZoomCover({ src: s, alt: a })}
+                            onZoom={handleZoom}
                           />
                         )}
 

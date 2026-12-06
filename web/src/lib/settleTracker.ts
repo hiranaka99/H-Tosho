@@ -199,10 +199,12 @@ function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
   if (allSeries) {
     add(queryKeys.series());
     add(queryKeys.appliedCover());
+    add(queryKeys.volumeCovers());
   } else {
     seriesIds.forEach((id) => {
       add(queryKeys.series(id));
       add(queryKeys.appliedCover(id));
+      add(queryKeys.volumeCovers(id));
     });
   }
   return [...keys.values()];

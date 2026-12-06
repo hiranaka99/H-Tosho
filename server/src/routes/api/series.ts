@@ -31,7 +31,13 @@ import { mangaDexProvider } from "../../providers/mangadex.js";
 import type { CandidateMatch } from "../../match/autoMatcher.js";
 import { titleScore } from "../../match/normalize.js";
 import { parseManualProviderUrl } from "../../match/manualMatch.js";
-import { getCredentialMap, providerOrderFor } from "../../services/settings.js";
+import {
+  getCredentialMap,
+  getKavitaConnection,
+  providerOrderFor,
+} from "../../services/settings.js";
+import { kavitaConnectionKey } from "../../services/kavitaState.js";
+import { rememberVolumeSeries } from "../../services/seriesCoverCache.js";
 import { jobQueue, type JobPayload } from "../../jobs/queue.js";
 import { autoMatch, fetchProviderMetadata } from "../../match/autoMatcher.js";
 import { rewriteMangaDexCoverUrl } from "../media.js";
@@ -383,15 +389,33 @@ api.get("/series/:id/volume-covers", async (c) => {
   if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
   try {
     const volumes = await client.getVolumes(seriesId);
-    const row = getDb()
+    for (const v of volumes) rememberVolumeSeries(v.id, seriesId);
+    const db = getDb();
+    const row = db
       .select({
         status: schema.seriesMatches.status,
         providerId: schema.seriesMatches.providerId,
         providerSeriesId: schema.seriesMatches.providerSeriesId,
+        lastSyncedAt: schema.seriesMatches.lastSyncedAt,
         metadataJson: schema.seriesMatches.metadataJson,
       })
       .from(schema.seriesMatches)
       .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
+      .get();
+    const latestOp = db
+      .select({ sequence: schema.metadataOperations.sequence })
+      .from(schema.metadataOperations)
+      .where(
+        and(
+          eq(schema.metadataOperations.seriesId, seriesId),
+          eq(
+            schema.metadataOperations.connectionKey,
+            kavitaConnectionKey(getKavitaConnection().baseUrl)
+          )
+        )
+      )
+      .orderBy(desc(schema.metadataOperations.sequence))
+      .limit(1)
       .get();
     const sameCandidate =
       row?.status === "matched" &&
@@ -400,6 +424,10 @@ api.get("/series/:id/volume-covers", async (c) => {
     const applied = sameCandidate
       ? (parseStoredSeriesMetadata(row.metadataJson)?.volumeCovers ?? [])
       : null;
+    const coverVersion =
+      [row?.lastSyncedAt ?? "", latestOp ? String(latestOp.sequence) : ""]
+        .filter(Boolean)
+        .join("-") || null;
     const body: SeriesVolumeCovers = {
       volumes: volumes.map((v) => ({
         id: v.id,
@@ -411,6 +439,7 @@ api.get("/series/:id/volume-covers", async (c) => {
           number: cover.number,
           url: rewriteMangaDexCoverUrl(cover.url, "512") ?? cover.url,
         })) ?? null,
+      coverVersion,
     };
     return c.json(body);
   } catch (e) {
