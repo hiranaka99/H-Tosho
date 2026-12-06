@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import fs, {
   mkdtempSync,
   writeFileSync,
@@ -12,6 +13,7 @@ import { describe, it } from "node:test";
 
 import {
   pathContains,
+  listCbzImages,
   readCoverImage,
   readZipEntries,
   readZipEntry,
@@ -623,6 +625,83 @@ describe("readCoverImage", () => {
     assert.ok(img);
     assert.equal(img.mime, "image/jpeg");
     assert.ok(img.data.equals(entries["001.jpg"]));
+  });
+
+  it("reuses the image list's ZIP directory across repeated cover reads", async (t) => {
+    const archive = path.join(dir, "cached-cover.cbz");
+    const data = Buffer.alloc(8192, 1);
+    writeFileSync(
+      archive,
+      buildZip([
+        { name: "01.png", data },
+        { name: "02.jpg", data: randomBytes(16384) },
+      ])
+    );
+    assert.deepEqual(await listCbzImages(archive), ["01.png", "02.jpg"]);
+
+    const { open } = fs.promises;
+    const readPositions: number[] = [];
+    t.mock.method(
+      fs.promises,
+      "open",
+      async (...args: Parameters<typeof open>) => {
+        const handle = await open(...args);
+        if (args[0] === archive) {
+          const { read } = handle;
+          t.mock.method(
+            handle,
+            "read",
+            (
+              buffer: Buffer,
+              offset: number,
+              length: number,
+              position: number
+            ) => {
+              readPositions.push(position);
+              return read.call(handle, { buffer, offset, length, position });
+            }
+          );
+        }
+        return handle;
+      }
+    );
+
+    assert.deepEqual(await readCoverImage(archive), {
+      data,
+      mime: "image/png",
+    });
+    assert.deepEqual(await readCoverImage(archive), {
+      data,
+      mime: "image/png",
+    });
+    assert.ok(readPositions.length > 0);
+    assert.ok(readPositions.every((position) => position < data.length));
+  });
+
+  it("refreshes the cover after an archive is replaced with the same size and mtime", async () => {
+    const archive = path.join(dir, "replace-cover.cbz");
+    const replacement = path.join(dir, "replacement-cover.cbz");
+    const mtime = new Date("2026-01-01T12:00:00Z");
+    const oldImage = Buffer.from("old cover");
+    const newImage = Buffer.from("new cover");
+    writeFileSync(archive, buildZip([{ name: "01.jpg", data: oldImage }]));
+    writeFileSync(replacement, buildZip([{ name: "01.png", data: newImage }]));
+    fs.utimesSync(archive, mtime, mtime);
+    fs.utimesSync(replacement, mtime, mtime);
+    const before = fs.statSync(archive);
+    assert.deepEqual(await readCoverImage(archive), {
+      data: oldImage,
+      mime: "image/jpeg",
+    });
+
+    fs.renameSync(replacement, archive);
+    const after = fs.statSync(archive);
+    assert.equal(after.size, before.size);
+    assert.equal(after.mtimeMs, before.mtimeMs);
+    assert.deepEqual(await readCoverImage(archive), {
+      data: newImage,
+      mime: "image/png",
+    });
   });
 
   it("recognizes modern image formats like AVIF (Hitomi galleries)", async () => {
