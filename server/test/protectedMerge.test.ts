@@ -92,6 +92,8 @@ interface FakeKavitaState {
   series: KavitaSeries[];
   files: Map<number, string[]>;
   taskPending: boolean;
+  /** How many times Kavita's task status was read. */
+  statusCalls: number;
   chapterCalls: number[];
   deletedSeries: number[];
   libraryScans: number[];
@@ -132,6 +134,7 @@ function createInMemoryKavita(
     series: initial.series ?? [],
     files: initial.files ?? new Map(),
     taskPending: initial.taskPending ?? false,
+    statusCalls: 0,
     chapterCalls: [],
     deletedSeries: [],
     libraryScans: [],
@@ -186,6 +189,7 @@ function createInMemoryKavita(
           if (hit) hit.name = patch.name;
         },
         isTaskRunning: async () => {
+          state.statusCalls++;
           if (state.taskPending) {
             state.taskPending = false;
             return true;
@@ -508,6 +512,8 @@ function makeFixture(
   opts?: {
     mappings?: { kavitaPath: string; localPath: string }[];
     chapterCacheTtlMs?: number;
+    /** Kavita scan polling; the defaults keep tests fast. */
+    scan?: { pollMs: number; graceMs: number };
   }
 ) {
   const root = path.join(dataDir, label);
@@ -627,9 +633,10 @@ function makeFixture(
     {
       chapterCacheTtlMs: opts?.chapterCacheTtlMs ?? 5_000,
       downloadFallbackPollMs: 50,
-      scanPollMs: 10,
-      scanGraceMs: 20,
-      mergeVerifyTimeoutMs: 500,
+      scanPollMs: opts?.scan?.pollMs ?? 10,
+      scanGraceMs: opts?.scan?.graceMs ?? 20,
+      // Real scan polling needs a real verification budget.
+      mergeVerifyTimeoutMs: opts?.scan ? 25 * 60_000 : 500,
       now: () => clockNow,
       sleep: async (ms) => {
         clockNow += ms;
@@ -657,6 +664,7 @@ function makeFixture(
     advanceClock: (ms: number) => {
       clockNow += ms;
     },
+    clock: () => clockNow,
   };
 }
 
@@ -989,6 +997,50 @@ test("deferred Kavita library scan triggers follow-up series rescan until all mo
     "Chapter 2.cbz",
     "Chapter 3.cbz",
   ]);
+});
+
+test("a fast Kavita scan confirms the merge within seconds instead of the full grace window", async () => {
+  const f = makeFixture("fast-merge-scan", {
+    scan: { pollMs: 5_000, graceMs: 15_000 },
+  });
+  const defaultScan = f.kavita.onScanSeries!;
+  f.kavita.onScanSeries = async (libId, sid) => {
+    await defaultScan(libId, sid);
+    // The scan finishes before the first poll: Kavita never shows it running.
+    f.kavita.taskPending = false;
+  };
+  const id = jobQueue.enqueue("merge-series", {
+    seriesId: f.targetId,
+    sourceFiles: [f.source],
+  });
+  const startedAt = f.clock();
+  const result = await f.merge.executeMergeJob(jobQueue.get(id)!, () => {});
+  assert.deepEqual(result, { processed: 1, matched: 0, failed: 0 });
+  assert.deepEqual(f.kavita.seriesScans, [f.targetId]);
+  const elapsed = f.clock() - startedAt;
+  assert.ok(elapsed >= 1_000 && elapsed <= 3_000, `settled after ${elapsed}ms`);
+  assert.ok(f.kavita.statusCalls <= 3, `${f.kavita.statusCalls} status reads`);
+});
+
+test("a merge the early check cannot confirm still waits out the grace window", async () => {
+  const f = makeFixture("slow-merge-scan", {
+    scan: { pollMs: 5_000, graceMs: 15_000 },
+  });
+  const moved = path.join(f.targetDir, "Chapter.cbz");
+  f.kavita.onScanSeries = (_libId, sid) => {
+    f.kavita.taskPending = false;
+    // A deferred scan: Kavita indexes the moved archive only after the grace window.
+    if (f.kavita.seriesScans.length > 1)
+      f.kavita.files.set(sid, [f.targetFile, moved]);
+  };
+  const id = jobQueue.enqueue("merge-series", {
+    seriesId: f.targetId,
+    sourceFiles: [f.source],
+  });
+  const startedAt = f.clock();
+  const result = await f.merge.executeMergeJob(jobQueue.get(id)!, () => {});
+  assert.deepEqual(result, { processed: 1, matched: 0, failed: 0 });
+  assert.ok(f.clock() - startedAt >= 15_000);
 });
 
 test("merge verification is not satisfied by books already in the target series", async () => {

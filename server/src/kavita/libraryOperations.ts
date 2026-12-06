@@ -158,10 +158,16 @@ const EDIT_RESCAN_RETRY_MS = 10 * 60_000;
  * Kavita task-queue polling cadence. `graceMs`: Kavita enqueues scans
  * asynchronously (Hangfire), so an idle isTaskRunning answer right after the
  * request is not proof the scan finished; allow this much time for the task to
- * appear in the queue before trusting an idle read. Tests shorten both values
- * so scan waits do not sleep for real; production never changes them.
+ * appear in the queue before trusting an idle read. `settleMs`: how long after
+ * the request an idle read may be confirmed early by checking what Kavita has
+ * indexed. Tests shorten these values so scan waits do not sleep for real;
+ * production never changes them.
  */
-export const kavitaScanTiming = { pollMs: 5_000, graceMs: 15_000 };
+export const kavitaScanTiming = {
+  pollMs: 5_000,
+  graceMs: 15_000,
+  settleMs: 1_000,
+};
 
 /** Budget for waiting until a ComicInfo edit shows up in Kavita. Must outlive Kavita's 10-minute deferral of a series scan that arrives while another scan is still in flight, or the wait always times out before the deferred scan can run. */
 function editVerifyTimeoutMs(): number {
@@ -173,20 +179,23 @@ function editVerifyTimeoutMs(): number {
  * Poll Kavita's task queue until no scan task is running or queued. An idle
  * answer right after a scan request is not proof the scan finished — the task
  * may not have appeared yet — so an idle reading only counts once a task was
- * observed, or once the grace window has passed. Returns true when the queue
- * drained (or status is unavailable), false when the deadline hit first.
+ * observed, once the grace window has passed, or once `verify` confirms that
+ * Kavita already shows the expected change.
  */
 export async function waitForKavitaTasksToDrain(
   client: KavitaClient,
   log: LogFn,
   what: string,
   deadline: number,
-  jobId?: number
+  jobId?: number,
+  verify?: () => Promise<boolean>
 ): Promise<ScanOutcome> {
   const outcome = await waitForScan(client, {
     deadline,
     pollMs: kavitaScanTiming.pollMs,
     graceMs: kavitaScanTiming.graceMs,
+    settleMs: kavitaScanTiming.settleMs,
+    verify,
     checkCancelled:
       jobId === undefined ? undefined : () => throwIfJobCancelled(jobId),
   });
@@ -203,6 +212,38 @@ function chapterNumberMatches(actual: string, expected: string): boolean {
   const na = Number(a);
   const ne = Number(e);
   return Number.isFinite(na) && Number.isFinite(ne) && na === ne;
+}
+
+type IndexedChapter =
+  | { kind: "conflict"; entries: string }
+  | { kind: "indexed"; found: string | null };
+
+/** Which chapter Kavita lists `fileName` under, or the conflicting entries when it lists it under several numbers. */
+function indexedChapter(
+  chapters: KavitaChapterDto[],
+  fileName: string
+): IndexedChapter {
+  const matches = chapters.filter((ch) =>
+    (ch.files ?? []).some(
+      (f) => f.filePath && path.basename(f.filePath).toLowerCase() === fileName
+    )
+  );
+  const found = matches.length ? chapterNumberText(matches[0].number) : null;
+  // Kavita can attach a renumbered file to its new chapter without removing
+  // the old chapter's file entry. Check every match so response order cannot
+  // turn that inconsistency into either endless retries or false success.
+  if (
+    found !== null &&
+    matches.some(
+      (ch) => !chapterNumberMatches(chapterNumberText(ch.number), found)
+    )
+  ) {
+    const entries = matches
+      .map((ch) => `chapter ${ch.number ?? ""} (ID ${ch.id})`)
+      .join(", ");
+    return { kind: "conflict", entries };
+  }
+  return { kind: "indexed", found };
 }
 
 /**
@@ -234,6 +275,30 @@ export async function rescanAndVerifyChapter(
     new Error(
       `Kavita did not confirm ${target} within ${timeoutMs / 60_000} minutes. ComicInfo.xml was saved — run a manual scan in Kavita`
     );
+  const indexedAsExpected = (chapters: KavitaChapterDto[]): boolean => {
+    if (expectedNumber === null) return false;
+    const indexed = indexedChapter(chapters, fileName);
+    return (
+      indexed.kind === "indexed" &&
+      indexed.found !== null &&
+      chapterNumberMatches(indexed.found, expectedNumber)
+    );
+  };
+  const confirmed = () =>
+    log(
+      "success",
+      `Kavita has indexed ${fileName} as chapter ${expectedNumber}`
+    );
+  // A fast scan can finish before Kavita ever reports it running; checking the
+  // chapter list once Kavita is idle ends the wait without the grace window.
+  let verifiedEarly = false;
+  const verify =
+    expectedNumber === null
+      ? undefined
+      : async () =>
+          (verifiedEarly = indexedAsExpected(
+            await client.getChaptersBySeries(seriesId)
+          ));
   let nextScanAt = 0;
   for (;;) {
     throwIfJobCancelled(jobId);
@@ -248,9 +313,14 @@ export async function rescanAndVerifyChapter(
         log,
         `series ${seriesId}`,
         deadline,
-        jobId
+        jobId,
+        verify
       );
       throwIfJobCancelled(jobId);
+      if (verifiedEarly) {
+        confirmed();
+        return;
+      }
       if (drained === "timed-out") throw timeoutError();
       if (drained === "status-unavailable" && expectedNumber === null)
         throw new Error(
@@ -272,42 +342,16 @@ export async function rescanAndVerifyChapter(
     }
     throwIfJobCancelled(jobId);
     if (chapters) {
-      const matches = chapters.filter((ch) =>
-        (ch.files ?? []).some(
-          (f) =>
-            f.filePath && path.basename(f.filePath).toLowerCase() === fileName
-        )
-      );
-      const found = matches.length
-        ? chapterNumberText(matches[0].number)
-        : null;
-      // Kavita can attach a renumbered file to its new chapter without removing
-      // the old chapter's file entry. Check every match so response order cannot
-      // turn that inconsistency into either endless retries or false success.
-      if (
-        found !== null &&
-        matches.some(
-          (ch) => !chapterNumberMatches(chapterNumberText(ch.number), found)
-        )
-      ) {
-        const entries = matches
-          .map((ch) => `chapter ${ch.number ?? ""} (ID ${ch.id})`)
-          .join(", ");
+      const indexed = indexedChapter(chapters, fileName);
+      if (indexed.kind === "conflict")
         throw new Error(
-          `Kavita indexes ${fileName} under conflicting chapters: ${entries}. ComicInfo.xml was saved — resolve the duplicate chapter entries in Kavita before retrying`
+          `Kavita indexes ${fileName} under conflicting chapters: ${indexed.entries}. ComicInfo.xml was saved — resolve the duplicate chapter entries in Kavita before retrying`
         );
-      }
-      if (
-        found !== null &&
-        expectedNumber !== null &&
-        chapterNumberMatches(found, expectedNumber)
-      ) {
-        log(
-          "success",
-          `Kavita has indexed ${fileName} as chapter ${expectedNumber}`
-        );
+      if (indexedAsExpected(chapters)) {
+        confirmed();
         return;
       }
+      const { found } = indexed;
       log(
         "info",
         found === null
