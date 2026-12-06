@@ -45,6 +45,8 @@ function isMergeProtectionState(
       !isPositiveId(protection.completedTargetSeriesId)) ||
     (protection.coverCheckedSeriesId !== undefined &&
       !isPositiveId(protection.coverCheckedSeriesId)) ||
+    (protection.seriesIdCeiling !== undefined &&
+      !Number.isSafeInteger(protection.seriesIdCeiling)) ||
     (protection.rootJobId !== undefined &&
       !isPositiveId(protection.rootJobId)) ||
     (protection.moves !== undefined &&

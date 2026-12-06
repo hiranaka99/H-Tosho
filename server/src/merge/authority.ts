@@ -811,6 +811,13 @@ export async function resolveMergeAuthority(
     seriesName,
     targetDir,
     libraryId,
+    // A retry keeps the first claim's ceiling: series Kavita created since
+    // could hold the family's published archives.
+    seriesIdCeiling:
+      previous?.seriesIdCeiling ??
+      (previous
+        ? undefined
+        : all.reduce((highest, item) => Math.max(highest, item.id), 0)),
     archives,
     identities: [...identities.values()],
     completedTargetSeriesId: previous?.completedTargetSeriesId,

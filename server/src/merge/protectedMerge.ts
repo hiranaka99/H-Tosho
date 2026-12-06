@@ -853,8 +853,12 @@ export function createProtectedMerge(
 
   /**
    * The incomplete merges of the connection that `seriesId` takes part in: as
-   * their target or a source, or by its folder. Only a merge not naming the
-   * series costs one Kavita series read; none touches the disk.
+   * their target or a source, or by its folder. A series a merge does not name
+   * can match it by folder only if Kavita created the series after the merge
+   * claimed protection (above its `seriesIdCeiling`); only then does matching
+   * cost one Kavita series read. If Kavita cannot answer, the series is
+   * treated as matching no merge by folder: the read is best effort, and the
+   * merge stays pending for a later read. None touches the disk.
    */
   async function mergesOfSeries(session: KavitaMergeSession, seriesId: number) {
     const key = session.connectionKey;
@@ -865,17 +869,30 @@ export function createProtectedMerge(
     const named = rows.filter(({ state }) =>
       seriesNamedBy(state).includes(seriesId)
     );
-    if (named.length === rows.length) return named;
-    const kavitaFolder = (await session.getSeriesById(seriesId)).folderPath;
+    const byFolder = rows.filter(
+      ({ state }) =>
+        !seriesNamedBy(state).includes(seriesId) &&
+        (state.seriesIdCeiling === undefined ||
+          seriesId > state.seriesIdCeiling)
+    );
+    if (!byFolder.length) return named;
+    let kavitaFolder: string | null | undefined;
+    try {
+      kavitaFolder = (await session.getSeriesById(seriesId)).folderPath;
+    } catch {
+      return named;
+    }
     const folder = kavitaFolder
       ? createPathTranslator(
           () => deps.settings.getDownloaderPaths().libraryPathMappings
         ).toHost(kavitaFolder)
       : undefined;
     return rows.filter(
-      ({ state }) =>
-        seriesNamedBy(state).includes(seriesId) ||
-        (!!folder && sharesMergeFolder(state, folder))
+      (row) =>
+        named.includes(row) ||
+        (!!folder &&
+          byFolder.includes(row) &&
+          sharesMergeFolder(row.state, folder))
     );
   }
 
