@@ -32,6 +32,8 @@ const {
   addWatchedSearch,
   checkWatchedSearches,
   listWatchedSearches,
+  listWatchedSearchSummaries,
+  getWatchedSearch,
   isStaleUpload,
 } = await import("../src/services/watchedSearches.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
@@ -1119,3 +1121,67 @@ function batchFind(searchId: number, source: string, galleryId: string) {
 function inboxTotal(searchId: number): number {
   return listGalleryFeed({ searchId, view: "inbox" }).total;
 }
+
+const hits = (prefix: string, count: number, uploadedAt?: string) =>
+  Array.from({ length: count }, (_, i) => ({
+    source: "hitomi",
+    galleryId: `${prefix}-${i}`,
+    title: `${prefix} ${i}`,
+    tags: [],
+    artists: [],
+    uploadedAt,
+  }));
+/** The watch's seen galleries, counted straight from the seen table. */
+const seenRows = (searchId: number) =>
+  getDb()
+    .select({ n: sql<number>`count(*)` })
+    .from(schema.watchedSearchSeen)
+    .where(eq(schema.watchedSearchSeen.searchId, searchId))
+    .get()!.n;
+const check = (watchId: number) =>
+  checkWatchedSearches(log, undefined, undefined, { watchIds: [watchId] });
+const listedSeenCount = (watchId: number) =>
+  listWatchedSearches().find((w) => w.id === watchId)!.seenCount;
+
+describe("seen counts", () => {
+  it("matches the seen galleries after seeding, new finds, repeats, and pruning", async () => {
+    const watch = addWatchedSearch("hitomi", "artist:seencount");
+    assert.equal(listedSeenCount(watch.id), 0);
+
+    searchResults = hits("seed", 3);
+    await check(watch.id);
+    assert.equal(listedSeenCount(watch.id), 3);
+
+    // Two new galleries alongside one already seen.
+    searchResults = [...hits("seed", 1), ...hits("fresh", 2)];
+    const found = await check(watch.id);
+    assert.equal(found.newGalleries, 2);
+    assert.equal(listedSeenCount(watch.id), 5);
+    assert.equal(seenRows(watch.id), 5);
+
+    // Nothing new: the count holds.
+    await check(watch.id);
+    assert.equal(listedSeenCount(watch.id), 5);
+
+    // A check reads 50 results; 40 checks of unseen ones pass the 2,000
+    // retention cap (5 + 2,000), which prunes the oldest down to 1,500. Old
+    // uploads are seen without becoming finds, so the feed stays as it was.
+    for (let batch = 0; batch < 40; batch++) {
+      searchResults = hits(`bulk${batch}`, 50, "2020-01-01T00:00:00.000Z");
+      await check(watch.id);
+    }
+    assert.equal(seenRows(watch.id), 1500);
+    assert.equal(listedSeenCount(watch.id), 1500);
+    assert.equal(getWatchedSearch(watch.id)!.seenCount, 1500);
+  });
+
+  it("are listed without reading the seen galleries", () => {
+    assert.equal(
+      sqlTouching("watched_search_seen", () => {
+        listWatchedSearches();
+        listWatchedSearchSummaries();
+      }),
+      0
+    );
+  });
+});

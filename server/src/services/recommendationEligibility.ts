@@ -15,6 +15,7 @@ import {
 import {
   createKnownLibraryDuplicateState,
   findKnownLibraryDuplicateKeys,
+  ownedGalleryKeySet,
   type KnownLibraryDuplicateState,
 } from "./galleryDuplicates.js";
 
@@ -26,9 +27,9 @@ type GalleryKey = { source: string; galleryId: string };
  */
 export interface EligibilityContext {
   /** Owned galleries (always complete — the UI badges any search result with it). */
-  owned: Set<string>;
+  owned: ReadonlySet<string>;
   /** Dismissed galleries (always complete). */
-  dismissed: Set<string>;
+  dismissed: ReadonlySet<string>;
   /** Completed or in-flight downloads. Scoped to the requested keys when built with a scope. */
   activeDownloads: Set<string>;
   /** Unreviewed Following finds. Scoped like `activeDownloads`. */
@@ -71,6 +72,34 @@ function scopedKeys(
 
 const ACTIVE_STATUSES = ["completed", "queued", "downloading", "paused"];
 
+/** Dismissed gallery keys, held until a dismissal or undo writes the table. */
+let dismissedKeys: { db: object; keys: ReadonlySet<string> } | null = null;
+
+function dismissedGalleryKeys(
+  db: ReturnType<typeof getDb>
+): ReadonlySet<string> {
+  if (dismissedKeys?.db !== db)
+    dismissedKeys = {
+      db,
+      keys: new Set(
+        db
+          .select({
+            source: schema.dismissedGalleries.source,
+            galleryId: schema.dismissedGalleries.galleryId,
+          })
+          .from(schema.dismissedGalleries)
+          .all()
+          .map(keyOf)
+      ),
+    };
+  return dismissedKeys.keys;
+}
+
+/** The dismissed-galleries table was written: the next context re-reads it. */
+export function invalidateDismissedGalleries(): void {
+  dismissedKeys = null;
+}
+
 /**
  * Snapshot the exclusion inputs. Without `scope`, every table is read in full
  * (generation needs the complete sets for its search exclusions). With `scope`,
@@ -80,26 +109,8 @@ export function buildEligibilityContext(
   scope?: GalleryKey[]
 ): EligibilityContext {
   const db = getDb();
-  const owned = new Set(
-    db
-      .select({
-        source: schema.ownedGalleries.source,
-        galleryId: schema.ownedGalleries.galleryId,
-      })
-      .from(schema.ownedGalleries)
-      .all()
-      .map(keyOf)
-  );
-  const dismissed = new Set(
-    db
-      .select({
-        source: schema.dismissedGalleries.source,
-        galleryId: schema.dismissedGalleries.galleryId,
-      })
-      .from(schema.dismissedGalleries)
-      .all()
-      .map(keyOf)
-  );
+  const owned = ownedGalleryKeySet();
+  const dismissed = dismissedGalleryKeys(db);
   let activeDownloads: Set<string>;
   let unreviewedFollowing: Set<string>;
   let tagged: Set<string>;
@@ -202,31 +213,70 @@ const normalize = (value: string) =>
   value.trim().toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ");
 
 /**
- * Galleries each Doujin Provider kept in its last banned-tag recheck, for one
- * banned-tag list. Rolls and page loads always recheck and refresh these
- * verdicts; feedback on served cards may reuse them instead of waiting on the
- * provider's network lookups again.
+ * Each Doujin Provider's last banned-tag recheck verdict per gallery (true:
+ * kept), for one banned-tag list. Rolls always recheck and refresh these
+ * verdicts; cached page loads and feedback on served cards may reuse them
+ * instead of waiting on the provider's network lookups again.
  */
 const providerVerdicts = new WeakMap<
   object,
-  { banned: string; kept: Set<string> }
+  { banned: string; kept: Map<string, boolean> }
 >();
 const MAX_PROVIDER_VERDICTS = 5000;
 
-function verdictsFor(provider: object, banned: string): Set<string> {
+function verdictsFor(provider: object, banned: string): Map<string, boolean> {
   const current = providerVerdicts.get(provider);
   if (current?.banned === banned) return current.kept;
-  const kept = new Set<string>();
+  const kept = new Map<string, boolean>();
   providerVerdicts.set(provider, { banned, kept });
   return kept;
 }
 
 export interface EligibilityOptions {
   /**
-   * Skip the provider recheck for galleries it already kept under the current
-   * banned-tag list. Only for feedback that reshuffles already-served cards.
+   * Skip the provider recheck for galleries it already judged under the
+   * current banned-tag list. Only for already-served cards and spares.
    */
   reuseProviderVerdicts?: boolean;
+}
+
+/** One provider's banned-tag recheck, adding the galleries it rejects to `rejected`. */
+async function recheckProviderItems(
+  source: string,
+  items: DoujinSearchResult[],
+  banned: string,
+  options: EligibilityOptions,
+  rejected: Set<string>
+): Promise<void> {
+  const provider = getDoujinProvider(source);
+  if (!provider?.filterRecommendations) return;
+  const verdicts = verdictsFor(provider, banned);
+  const own: DoujinSearchResult[] = [];
+  for (const item of items) {
+    const key = galleryKey(item.source, item.galleryId);
+    const verdict = options.reuseProviderVerdicts
+      ? verdicts.get(key)
+      : undefined;
+    if (verdict === undefined) own.push(item);
+    else if (!verdict) rejected.add(key);
+  }
+  if (!own.length) return;
+  const kept = new Set(
+    (await provider.filterRecommendations(own)).map((item) =>
+      galleryKey(item.source, item.galleryId)
+    )
+  );
+  for (const item of own) {
+    const key = galleryKey(item.source, item.galleryId);
+    // Re-adding moves a fresh verdict to the end, so trimming drops the oldest.
+    verdicts.delete(key);
+    verdicts.set(key, kept.has(key));
+    if (!kept.has(key)) rejected.add(key);
+  }
+  for (const key of verdicts.keys()) {
+    if (verdicts.size <= MAX_PROVIDER_VERDICTS) break;
+    verdicts.delete(key);
+  }
 }
 
 /**
@@ -290,7 +340,7 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
   if (passesLocalPolicy.length > 0) {
     if (ctx.duplicateState === undefined)
       ctx.duplicateState = createKnownLibraryDuplicateState();
-    libraryDuplicates = findKnownLibraryDuplicateKeys(
+    libraryDuplicates = await findKnownLibraryDuplicateKeys(
       passesLocalPolicy,
       ctx.duplicateState
     );
@@ -307,36 +357,14 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
     // Each recommending Doujin Provider rechecks its own items.
     const rejected = new Set<string>();
     const banned = JSON.stringify(settings.hitomiBannedTags);
-    for (const source of new Set(allowed.map((item) => item.source))) {
-      const provider = getDoujinProvider(source);
-      if (!provider?.filterRecommendations) continue;
-      const verdicts = verdictsFor(provider, banned);
-      const own = allowed.filter(
-        (item) =>
-          item.source === source &&
-          !(
-            options.reuseProviderVerdicts &&
-            verdicts.has(galleryKey(item.source, item.galleryId))
-          )
+    for (const source of new Set(allowed.map((item) => item.source)))
+      await recheckProviderItems(
+        source,
+        allowed.filter((item) => item.source === source),
+        banned,
+        options,
+        rejected
       );
-      if (!own.length) continue;
-      const kept = new Set(
-        (await provider.filterRecommendations(own)).map((item) =>
-          galleryKey(item.source, item.galleryId)
-        )
-      );
-      for (const item of own) {
-        const key = galleryKey(item.source, item.galleryId);
-        // Re-adding moves a fresh verdict to the end, so trimming drops the oldest.
-        verdicts.delete(key);
-        if (kept.has(key)) verdicts.add(key);
-        else rejected.add(key);
-      }
-      for (const key of verdicts) {
-        if (verdicts.size <= MAX_PROVIDER_VERDICTS) break;
-        verdicts.delete(key);
-      }
-    }
     return allowed.filter(
       (item) => !rejected.has(galleryKey(item.source, item.galleryId))
     );

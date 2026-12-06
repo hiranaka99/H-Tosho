@@ -28,7 +28,7 @@ import {
   type DoujinSearchResult,
   type UnifiedSearchEntry,
 } from "../lib/api";
-import type { WatchedSearch } from "../../../server/src/contracts/following";
+import type { WatchedSearchSummary } from "../../../server/src/contracts/following";
 import {
   sameWatchQuery,
   watchRequestLimitWarning,
@@ -180,7 +180,7 @@ const entryKeys = (entry: UnifiedSearchEntry) => [
 // its language), and older watches may predate that, so both sides are
 // compared normalized.
 const sameWatch = (
-  watch: WatchedSearch,
+  watch: WatchedSearchSummary,
   target: { source: DoujinSource; query: string }
 ) =>
   watch.source === target.source &&
@@ -573,8 +573,9 @@ export function Downloader() {
   // Saved watches correspond to the committed search represented by the visible
   // results, never to edits that have not been submitted yet.
   const { data: watches, refetch: refetchWatches } = useQuery({
-    queryKey: queryKeys.watchedSearches(),
-    queryFn: api.watchedSearches,
+    // Search and Following never show a watch's latest finds.
+    queryKey: queryKeys.watchedSearchSummaries(),
+    queryFn: api.watchedSearchSummaries,
     // toggleWatch refetches after add/remove and the cache survives tab
     // switches — no polling, and no fetch while neither view needs it.
     enabled: tab === "search" || tab === "watched",
@@ -686,7 +687,7 @@ export function Downloader() {
     recsRefreshing,
     ownedKeys,
     visibleRecs,
-    feedbackPending,
+    pendingKeys: recPendingKeys,
     feedbackItem,
     setFeedbackItem,
     feedbackQuery,
@@ -1457,7 +1458,7 @@ export function Downloader() {
               item={feedbackItem}
               feedback={feedbackQuery.data}
               pending={
-                feedbackPending !== null ||
+                recPendingKeys.has(galleryKey(feedbackItem)) ||
                 recsRefreshing ||
                 recLibraryPending !== null ||
                 recsLoading

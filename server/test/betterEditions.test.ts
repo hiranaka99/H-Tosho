@@ -246,7 +246,7 @@ test("library archives report better editions, including ones stated only by Com
   assert.equal(reports[1].matches[0].betterEdition, undefined);
   assert.deepEqual(
     [
-      ...findKnownLibraryDuplicateKeys([
+      ...(await findKnownLibraryDuplicateKeys([
         {
           source: "nhentai",
           galleryId: "10",
@@ -255,7 +255,7 @@ test("library archives report better editions, including ones stated only by Com
           language: "English",
           pageCount: 2,
         },
-      ]),
+      ])),
     ],
     [],
     "A better edition is not a duplicate for recommendation filtering"

@@ -14,7 +14,7 @@ import {
   Settings2,
 } from "lucide-react";
 import type { DoujinSearchResult, DoujinSource } from "../../lib/api";
-import type { WatchedSearch } from "../../../../server/src/contracts/following";
+import type { WatchedSearchSummary } from "../../../../server/src/contracts/following";
 import { eventElement } from "../../lib/utils";
 import { useStableCallback } from "../../lib/useStableCallback";
 import {
@@ -57,7 +57,7 @@ const SuggestedFollows = React.lazy(() =>
 
 interface FollowingTabProps extends GalleryGridProps {
   feed: WatchedFeedValue;
-  watches: WatchedSearch[] | undefined;
+  watches: WatchedSearchSummary[] | undefined;
   /** The Search tab's scopes, offered by suggested follows. */
   searchScopes: { id: SearchScope; label: string }[];
   /** This history entry's key for remembering the Following scroll position. */
