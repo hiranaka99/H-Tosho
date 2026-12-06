@@ -27,6 +27,12 @@ export type TrackedTopic =
   /** One per Task type Home shows: `jobs:<type>`. */
   | `jobs:${HomeJobType}`;
 
+/**
+ * A topic another module tracks with `trackTopic`, which also names the rows
+ * it covers, so this module stays free of that module's tables and types.
+ */
+export type ModuleTopic = `module:${string}`;
+
 type HomeJobType = "scan-matchable" | "scan-downloaded" | "refresh-matched";
 const HOME_JOB_TYPES: readonly HomeJobType[] = [
   "scan-matchable",
@@ -40,6 +46,8 @@ export const PROCESS_REVISION_ID = randomUUID().slice(0, 8);
 let sequence = 0;
 /** The sequence number when tracking was last installed on an open connection. */
 let installedAt = 0;
+/** The connection tracking was last installed on. */
+let trackedConnection: Database.Database | null = null;
 const topicChanges = new Map<string, number>();
 const seriesChanges = new Map<number, number>();
 
@@ -51,9 +59,12 @@ function changed(topic: unknown, seriesId: unknown): null {
   return null;
 }
 
-interface Trigger {
+export interface Trigger {
   table: string;
   event: "INSERT" | "UPDATE" | "DELETE";
+  /** For an UPDATE: only writes to these columns are reported. */
+  columns?: string[];
+  /** SQL condition on `NEW` / `OLD`; without it every write is reported. */
   when?: string;
   /** SQL for the topic; a series column also records a series change. */
   topic: string;
@@ -118,25 +129,63 @@ const TRIGGERS: Trigger[] = [
   }),
 ];
 
+/** Triggers other modules registered with `trackTopic`, by trigger name. */
+const moduleTriggers = new Map<string, Trigger>();
+
+function installTrigger(
+  sqlite: Database.Database,
+  name: string,
+  trigger: Trigger
+): void {
+  sqlite.exec(
+    `CREATE TEMP TRIGGER IF NOT EXISTS ${name}
+     AFTER ${trigger.event}${trigger.columns ? ` OF ${trigger.columns.join(", ")}` : ""} ON main.${trigger.table}
+     ${trigger.when ? `WHEN ${trigger.when}` : ""}
+     BEGIN SELECT htosho_changed(${trigger.topic}, ${trigger.series ?? "NULL"}); END`
+  );
+}
+
 /**
  * Install change tracking on a freshly opened connection. Every revision read
  * afterwards is newer than anything memoized against an earlier connection.
  */
 export function trackChanges(sqlite: Database.Database): void {
   installedAt = ++sequence;
+  trackedConnection = sqlite;
   sqlite.function("htosho_changed", { deterministic: false }, changed);
-  TRIGGERS.forEach((trigger, index) => {
-    sqlite.exec(
-      `CREATE TEMP TRIGGER IF NOT EXISTS htosho_revision_${index}
-       AFTER ${trigger.event} ON main.${trigger.table}
-       ${trigger.when ? `WHEN ${trigger.when}` : ""}
-       BEGIN SELECT htosho_changed(${trigger.topic}, ${trigger.series ?? "NULL"}); END`
-    );
+  TRIGGERS.forEach((trigger, index) =>
+    installTrigger(sqlite, `htosho_revision_${index}`, trigger)
+  );
+  for (const [name, trigger] of moduleTriggers)
+    installTrigger(sqlite, name, trigger);
+}
+
+/**
+ * The seam for a module that memoizes its own rows: report every write
+ * `triggers` match as a change to `topic`, on the open connection and every
+ * later one. Each trigger's `topic` SQL is set to `topic`. Registering bumps
+ * the topic, so nothing memoized before the triggers existed is reused.
+ */
+export function trackTopic(
+  topic: ModuleTopic,
+  triggers: Omit<Trigger, "topic" | "series">[]
+): void {
+  if (!/^module:[a-z_]+$/.test(topic))
+    throw new Error(`Invalid tracked topic: ${topic}`);
+  triggers.forEach((trigger, index) => {
+    const name = `htosho_${topic.slice("module:".length)}_${index}`;
+    const registered: Trigger = { ...trigger, topic: `'${topic}'` };
+    moduleTriggers.set(name, registered);
+    if (trackedConnection?.open)
+      installTrigger(trackedConnection, name, registered);
   });
+  topicChanges.set(topic, ++sequence);
 }
 
 /** The latest write to any of `topics`; equal values mean nothing changed in between. */
-export function topicRevision(...topics: TrackedTopic[]): number {
+export function topicRevision(
+  ...topics: (TrackedTopic | ModuleTopic)[]
+): number {
   let latest = installedAt;
   for (const topic of topics)
     latest = Math.max(latest, topicChanges.get(topic) ?? 0);

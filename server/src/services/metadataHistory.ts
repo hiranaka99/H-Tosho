@@ -3,10 +3,14 @@ import path from "node:path";
 import { and, desc, eq, lt } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import type { KavitaClient } from "../kavita/client.js";
-import type { KavitaSeriesMetadataDto } from "../kavita/types.js";
+import type {
+  KavitaSeriesDto,
+  KavitaSeriesMetadataDto,
+} from "../kavita/types.js";
 import { captureArchiveSnapshot, type ArchiveSnapshot } from "../lib/cbz.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
-import { archiveMutations, archiveResource } from "../lib/mutations.js";
+import { archiveMutations, archiveResourceAsync } from "../lib/mutations.js";
+import { mapLimit } from "../lib/http.js";
 import { EXCLUDABLE_FIELDS, type SyncField } from "../contracts/metadata.js";
 import {
   parseFieldList,
@@ -74,7 +78,11 @@ export async function captureMetadataSnapshotWithRaw(
   client: MetadataSnapshotClient,
   seriesId: number,
   verifyMetadataIdentity = false
-): Promise<{ snapshot: MetadataSnapshot; metadata: KavitaSeriesMetadataDto }> {
+): Promise<{
+  snapshot: MetadataSnapshot;
+  series: KavitaSeriesDto;
+  metadata: KavitaSeriesMetadataDto;
+}> {
   const [series, metadata] = await Promise.all([
     client.getSeriesDto(seriesId),
     client.getSeriesMetadata(seriesId),
@@ -116,8 +124,29 @@ export async function captureMetadataSnapshotWithRaw(
       },
       fields,
     },
+    series,
     metadata,
   };
+}
+/**
+ * The live Kavita series and metadata an operation's history starts from,
+ * read once and reused by the operation itself instead of fetched again.
+ */
+export interface MetadataHistoryBefore {
+  connectionKey: string;
+  snapshot: MetadataSnapshot;
+  series: KavitaSeriesDto;
+  metadata: KavitaSeriesMetadataDto;
+}
+export async function captureMetadataHistoryBefore(
+  client: MetadataSnapshotClient,
+  seriesId: number
+): Promise<MetadataHistoryBefore> {
+  const connectionKey = connection();
+  const captured = await captureMetadataSnapshotWithRaw(client, seriesId);
+  if (connection() !== connectionKey)
+    throw new Error("Kavita connection changed before history capture");
+  return { connectionKey, ...captured };
 }
 export async function captureMetadataSnapshot(
   client: MetadataSnapshotClient,
@@ -132,12 +161,25 @@ export async function captureMetadataSnapshot(
     )
   ).snapshot;
 }
-const archiveSnapshot = captureArchiveSnapshot;
+const MAX_ARCHIVE_SNAPSHOTS = 2000;
+const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
+const SNAPSHOT_CONCURRENCY = 4;
+
+/** Snapshot one archive under its mutation lock, resolving its identity without blocking. */
+async function snapshotArchive(target: string): Promise<ArchiveSnapshot> {
+  return archiveMutations.run([await archiveResourceAsync(target)], () =>
+    captureArchiveSnapshot(target)
+  );
+}
 export interface MetadataJournal {
   beforeMetadata?: KavitaSeriesMetadataDto;
   captureArchives: (files: string[]) => Promise<void>;
   skipFieldVerification: (field: SyncField) => void;
-  captureSeriesCover: () => Promise<void>;
+  /**
+   * `series`: the series DTO the operation has just read under its lock
+   * (normally the history's before read), so a first capture reuses it.
+   */
+  captureSeriesCover: (series?: KavitaSeriesDto) => Promise<void>;
   captureVolumeCover: (volumeId: number) => Promise<void>;
   beginCoverWrite: (
     target: CoverTarget,
@@ -228,13 +270,20 @@ export async function withMetadataHistory<T>(
   origin: string,
   desired: Record<string, unknown>,
   operation: (journal: MetadataJournal) => Promise<T>,
-  jobId?: number
+  jobId?: number,
+  /** The series as the caller already captured it for this operation. */
+  captured?: MetadataHistoryBefore
 ): Promise<T> {
-  const key = connection();
-  const { snapshot: before, metadata: beforeMetadata } =
-    await captureMetadataSnapshotWithRaw(client, seriesId);
-  if (connection() !== key)
+  const reused =
+    captured?.snapshot.series.id === seriesId ? captured : undefined;
+  // A fresh capture checks the connection itself; a reused one may predate a change.
+  if (reused && connection() !== reused.connectionKey)
     throw new Error("Kavita connection changed before history capture");
+  const {
+    connectionKey: key,
+    snapshot: before,
+    metadata: beforeMetadata,
+  } = reused ?? (await captureMetadataHistoryBefore(client, seriesId));
   const id = randomUUID(),
     db = getDb();
   db.insert(schema.metadataOperations)
@@ -275,9 +324,9 @@ export async function withMetadataHistory<T>(
   };
   const journal: MetadataJournal = {
     beforeMetadata,
-    captureSeriesCover: async () => {
+    captureSeriesCover: async (series) => {
       recordCoverField();
-      await covers.capture({ kind: "series" });
+      await covers.capture({ kind: "series" }, { series });
     },
     captureVolumeCover: async (volumeId) => {
       recordCoverField();
@@ -297,25 +346,29 @@ export async function withMetadataHistory<T>(
     },
     captureArchives: async (targets) => {
       // Only record this batch when every before snapshot is ready.
-      const snapshots = new Map<string, ArchiveSnapshot>();
+      const pending = [
+        ...new Set(targets.map((file) => path.resolve(file))),
+      ].filter((target) => !files.has(target));
+      if (pending.length === 0) return;
+      if (files.size + pending.length > MAX_ARCHIVE_SNAPSHOTS)
+        throw new Error("Too many archive snapshots in one operation");
       let bytes = capturedBytes;
-      for (const file of targets) {
-        const target = path.resolve(file);
-        if (files.has(target) || snapshots.has(target)) continue;
-        if (files.size + snapshots.size >= 2000)
-          throw new Error("Too many archive snapshots in one operation");
-        const value = await archiveMutations.run(
-          [archiveResource(target)],
-          () => archiveSnapshot(target)
-        );
-        bytes += Buffer.byteLength(value.xml ?? "", "utf8");
-        if (bytes > 16 * 1024 * 1024)
-          throw new Error(
-            "ComicInfo history snapshot exceeds 16 MiB; no further archive changes were started"
-          );
-        snapshots.set(target, value);
-      }
-      if (snapshots.size === 0) return;
+      const values = await mapLimit(
+        pending,
+        SNAPSHOT_CONCURRENCY,
+        async (target) => {
+          const value = await snapshotArchive(target);
+          bytes += Buffer.byteLength(value.xml ?? "", "utf8");
+          if (bytes > MAX_SNAPSHOT_BYTES)
+            throw new Error(
+              "ComicInfo history snapshot exceeds 16 MiB; no further archive changes were started"
+            );
+          return value;
+        }
+      );
+      const snapshots = new Map<string, ArchiveSnapshot>(
+        pending.map((target, index) => [target, values[index]])
+      );
       db.transaction(() => {
         for (const [target, value] of snapshots)
           db.insert(schema.metadataOperationSteps)
@@ -343,30 +396,48 @@ export async function withMetadataHistory<T>(
   const { failed } = outcome;
   const failure = outcome.failed ? outcome.error : undefined;
   const result = outcome.failed ? undefined : outcome.result;
-  let after: MetadataSnapshot | null = null;
   const problems: string[] = [];
-  const coverResult = await covers.finish();
+  // Cover readback and the metadata snapshot are independent reads.
+  const [coverResult, after] = await Promise.all([
+    covers.finish(),
+    captureMetadataSnapshot(client, seriesId).catch(() => null),
+  ]);
   problems.push(...coverResult.problems);
-  try {
-    after = await captureMetadataSnapshot(client, seriesId);
-  } catch {
+  if (!after)
     problems.push("Could not verify current metadata after the operation");
-  }
   if (after && after.series.libraryId !== before.series.libraryId)
     problems.push(
       "Series library changed during the operation; review target identity"
     );
+  // Read every archive back first, then checkpoint all steps at once.
+  const targets = [...files];
+  const readbacks = await mapLimit(
+    targets,
+    SNAPSHOT_CONCURRENCY,
+    async (target) => {
+      try {
+        return await snapshotArchive(target);
+      } catch {
+        return null;
+      }
+    }
+  );
   let afterBytes = 0;
-  for (const target of files) {
-    try {
-      const value = await archiveMutations.run([archiveResource(target)], () =>
-        archiveSnapshot(target)
-      );
-      afterBytes += Buffer.byteLength(value.xml ?? "", "utf8");
-      if (afterBytes > 16 * 1024 * 1024)
-        throw new Error("Archive readback exceeded the history size limit");
+  const observed = readbacks.map((value) => {
+    if (!value) return null;
+    afterBytes += Buffer.byteLength(value.xml ?? "", "utf8");
+    // Past the history size limit, the remaining archives stay unverified.
+    return afterBytes > MAX_SNAPSHOT_BYTES ? null : value;
+  });
+  db.transaction(() => {
+    for (const [index, target] of targets.entries()) {
+      const value = observed[index];
       db.update(schema.metadataOperationSteps)
-        .set({ afterJson: JSON.stringify(value), status: "observed" })
+        .set(
+          value
+            ? { afterJson: JSON.stringify(value), status: "observed" }
+            : { status: "unverified" }
+        )
         .where(
           and(
             eq(schema.metadataOperationSteps.operationId, id),
@@ -374,21 +445,13 @@ export async function withMetadataHistory<T>(
           )
         )
         .run();
-    } catch {
-      db.update(schema.metadataOperationSteps)
-        .set({ status: "unverified" })
-        .where(
-          and(
-            eq(schema.metadataOperationSteps.operationId, id),
-            eq(schema.metadataOperationSteps.target, target)
-          )
-        )
-        .run();
+    }
+  });
+  for (const [index, target] of targets.entries())
+    if (!observed[index])
       problems.push(
         `Could not capture archive after operation: ${path.basename(target)}`
       );
-    }
-  }
   const resultErrors = readField(result, "errors");
   const failedSteps = readField(result, "failed");
   const warnings = readField(result, "warnings");

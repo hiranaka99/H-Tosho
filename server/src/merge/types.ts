@@ -182,20 +182,23 @@ export interface ProtectedMergeDeps {
 }
 
 export interface ProtectedMergeTiming {
-  chapterCacheTtlMs?: number;
+  kavitaCacheTtlMs?: number;
   downloadFallbackPollMs?: number;
   scanPollMs?: number;
   scanGraceMs?: number;
+  /** How long after a scan request an idle Kavita may be checked for the merged archives. */
+  scanSettleMs?: number;
   mergeVerifyTimeoutMs?: number;
   now?: () => number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 export interface ResolvedMergeTiming {
-  chapterCacheTtlMs: number;
+  kavitaCacheTtlMs: number;
   downloadFallbackPollMs: number;
   scanPollMs: number;
   scanGraceMs: number;
+  scanSettleMs: number;
   mergeVerifyTimeoutMs: number;
   now: () => number;
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>;

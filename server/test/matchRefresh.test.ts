@@ -494,3 +494,168 @@ test("scheduled match refresh bypasses MyAnimeList and MangaDex caches to detect
     ["Status: Ongoing → Completed"]
   );
 });
+
+/** Kavita lists these series ids in one library. */
+function kavitaLists(ids: number[]) {
+  globalThis.fetch = (async (input: unknown) => {
+    const url = String(input);
+    if (url.endsWith("/Library/libraries"))
+      return Response.json([{ id: 1, name: "Manga", type: 0 }]);
+    if (url.includes("/Series/all-v2"))
+      return Response.json(
+        ids.map((id) => ({
+          id,
+          libraryId: 1,
+          name: `Series ${String(id).padStart(3, "0")}`,
+          coverImage: `c${id}.jpg`,
+        }))
+      );
+    throw new Error(`Unexpected fetch: ${url}`);
+  }) as typeof fetch;
+}
+const matchOn = (
+  seriesId: number,
+  providerId: string,
+  providerSeriesId: string
+) =>
+  getDb()
+    .insert(schema.seriesMatches)
+    .values({
+      kavitaSeriesId: seriesId,
+      status: "matched",
+      providerId,
+      providerSeriesId,
+      confirmed: true,
+      matchScore: 1,
+      metadataJson: JSON.stringify(
+        base({ providerId, providerSeriesId, title: `Series ${seriesId}` })
+      ),
+    })
+    .run();
+
+/** Replace each provider's single-item read; restored after the test. */
+function stubReads(
+  t: { after: (fn: () => void) => void },
+  read: (providerId: string, id: string) => Promise<SeriesMetadata>
+) {
+  for (const id of ["anilist", "mangadex", "myanimelist"]) {
+    const instance = getProvider(id)!;
+    const original = instance.getSeriesMetadata;
+    instance.getSeriesMetadata = (seriesId) => read(id, seriesId);
+    t.after(() => {
+      instance.getSeriesMetadata = original;
+    });
+    setProviderSetting(id, { enabled: true });
+  }
+}
+
+test("the three Metadata Providers refresh at the same time", async (t) => {
+  kavitaLists([1, 2, 3]);
+  matchOn(1, "anilist", "10");
+  matchOn(2, "mangadex", "20");
+  matchOn(3, "myanimelist", "30");
+  const started: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  stubReads(t, async (providerId, id) => {
+    started.push(providerId);
+    if (started.length === 3) release();
+    await gate;
+    return base({ providerId, providerSeriesId: id, status: "COMPLETED" });
+  });
+  const outcome = await Promise.race([
+    refresh(),
+    new Promise<never>((_, reject) =>
+      setTimeout(
+        () => reject(new Error(`Only ${started.join(", ")} started`)),
+        2000
+      )
+    ),
+  ]);
+  assert.deepEqual(started.toSorted(), ["anilist", "mangadex", "myanimelist"]);
+  assert.equal(outcome.updates, 3);
+});
+
+test("MyAnimeList entries are read three at a time", async (t) => {
+  const ids = [1, 2, 3, 4, 5, 6, 7];
+  kavitaLists(ids);
+  for (const id of ids) matchOn(id, "myanimelist", String(700 + id));
+  let inFlight = 0,
+    most = 0;
+  stubReads(t, async (providerId, id) => {
+    most = Math.max(most, ++inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    inFlight--;
+    return base({
+      providerId,
+      providerSeriesId: id,
+      title: `Series ${Number(id) - 700}`,
+    });
+  });
+  const outcome = await refresh();
+  assert.equal(most, 3);
+  assert.equal(outcome.processed, 7);
+  assert.equal(outcome.unchanged, 7);
+});
+
+test("progress and log lines are written once per 50-series chunk, in series order", async (t) => {
+  const ids = Array.from({ length: 61 }, (_, index) => index + 1);
+  kavitaLists(ids);
+  for (const id of ids.slice(0, 60)) matchOn(id, "anilist", String(id));
+  matchOn(61, "mangadex", "61");
+  stubReads(t, async (providerId, id) =>
+    Number(id) === 7
+      ? Promise.reject(new Error("gone"))
+      : base({
+          providerId,
+          providerSeriesId: id,
+          title: `Series ${id}`,
+          status: "COMPLETED",
+        })
+  );
+  setProviderSetting("mangadex", { enabled: false });
+  const progress: [number, number][] = [];
+  const batches: { level: string; message: string }[][] = [];
+  const lines: string[] = [];
+  const outcome = await refreshMatchedSeries({
+    checkCancelled() {},
+    progress: (current, total) => progress.push([current, total]),
+    log: (_, message) => lines.push(message),
+    logBatch: (entries) => batches.push([...entries]),
+  });
+  assert.deepEqual(outcome, {
+    processed: 61,
+    updates: 59,
+    unchanged: 0,
+    failed: 1,
+    skipped: 1,
+  });
+  assert.deepEqual(progress, [
+    [0, 61],
+    [1, 61],
+    [51, 61],
+    [61, 61],
+  ]);
+  assert.deepEqual(
+    batches.map((batch) => batch.length),
+    [50, 10]
+  );
+  assert.deepEqual(batches[0][0], {
+    level: "warn",
+    message: "Series 007: could not read AniList entry 7: gone",
+  });
+  assert.deepEqual(
+    batches[0].slice(1, 3).map((entry) => entry.message),
+    [
+      "Series 001: Status: Ongoing → Completed",
+      "Series 002: Status: Ongoing → Completed",
+    ]
+  );
+  assert.equal(
+    batches[1].at(-1)!.message,
+    "Series 060: Status: Ongoing → Completed"
+  );
+  assert.deepEqual(lines, [
+    "Checked 61 matched series; 59 have provider updates; 1 could not be read; 1 skipped (provider disabled).",
+  ]);
+});

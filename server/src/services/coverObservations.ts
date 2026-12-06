@@ -146,17 +146,30 @@ export type CoverObservationClient = Pick<
 const activeConnection = () =>
   kavitaConnectionKey(getKavitaConnection().baseUrl);
 
-export async function observeCover(
+/** The cover's identity as Kavita's DTOs report it: no image is read. */
+interface CoverIdentity {
+  series: Awaited<ReturnType<CoverObservationClient["getSeriesDto"]>>;
+  volume: KavitaVolumeCoverDto | null;
+  rawLock: boolean | undefined;
+  locked: boolean | null;
+  evidence: CoverEvidence;
+}
+
+/** The series DTO as Kavita returned it. */
+export type CoverObservationSeries = CoverIdentity["series"];
+
+async function readCoverIdentity(
   client: CoverObservationClient,
   seriesId: number,
   target: CoverTarget,
   expected: MetadataSnapshot,
-  connectionKey: string
-): Promise<CoverObservation> {
+  connectionKey: string,
+  series?: CoverObservationSeries
+): Promise<CoverIdentity> {
   if (activeConnection() !== connectionKey)
     throw new Error("Kavita connection changed during cover observation");
-  const [series, info, volume] = await Promise.all([
-    client.getSeriesDto(seriesId),
+  const [seriesDto, info, volume] = await Promise.all([
+    series ?? client.getSeriesDto(seriesId),
     typeof client.getServerInfo === "function"
       ? client.getServerInfo()
       : Promise.resolve(undefined),
@@ -164,6 +177,18 @@ export async function observeCover(
       ? client.getVolumeForCoverHistory(target.volumeId)
       : Promise.resolve(null),
   ]);
+  return coverIdentity(seriesDto, info, volume, seriesId, target, expected);
+}
+
+function coverIdentity(
+  series: CoverObservationSeries,
+  info:
+    Awaited<ReturnType<CoverObservationClient["getServerInfo"]>> | undefined,
+  volume: KavitaVolumeCoverDto | null,
+  seriesId: number,
+  target: CoverTarget,
+  expected: MetadataSnapshot
+): CoverIdentity {
   if (
     series.id !== seriesId ||
     series.libraryId !== expected.series.libraryId ||
@@ -193,22 +218,6 @@ export async function observeCover(
   if (!volume && typeof rawLock !== "boolean")
     throw new Error("Kavita did not return the original series-cover lock");
   const locked = typeof rawLock === "boolean" ? rawLock : null;
-  const nativeLockReason =
-    locked === null
-      ? "This Kavita release does not expose the current volume-cover lock. Its value was not inferred."
-      : null;
-  // Kavita answers an image request for a cover it has no file for with an
-  // error, not an empty image, so an empty cover identity is read as absent.
-  const image =
-    token === null || token === ""
-      ? null
-      : volume
-        ? await client.getVolumeCoverForHistory(volume.id)
-        : await client.getSeriesCoverForHistory(seriesId);
-  if (!image && token !== null && token !== "")
-    throw new Error(
-      "Cover image is unreadable; a failed image read is not an absent cover"
-    );
   const evidence: CoverEvidence = {
     seriesId,
     libraryId: series.libraryId,
@@ -228,15 +237,89 @@ export async function observeCover(
         }
       : {}),
   };
-  const [afterSeries, afterVolume] = await Promise.all([
-    client.getSeriesDto(seriesId),
-    volume ? client.getVolumeForCoverHistory(volume.id) : Promise.resolve(null),
-  ]);
+  return { series, volume, rawLock, locked, evidence };
+}
+
+/**
+ * Whether the cover still has an earlier observation's identity: the same
+ * cover token, native lock and indexed series/volume identity. Only Kavita's
+ * DTOs are read, so the image is neither downloaded nor hashed again.
+ */
+export async function coverIdentityUnchanged(
+  client: CoverObservationClient,
+  seriesId: number,
+  target: CoverTarget,
+  expected: MetadataSnapshot,
+  connectionKey: string,
+  previous: Omit<CoverObservation, "data">
+): Promise<boolean> {
+  const { locked, evidence } = await readCoverIdentity(
+    client,
+    seriesId,
+    target,
+    expected,
+    connectionKey
+  );
+  return (
+    locked === previous.locked &&
+    JSON.stringify(evidence) === JSON.stringify(previous.evidence)
+  );
+}
+
+/**
+ * Read the cover and its identity. `series` is a series DTO the caller has
+ * just read under the series lock; it stands in for the first series read,
+ * and when no image has to be read nothing else is read in between, so the
+ * series is not read again.
+ */
+export async function observeCover(
+  client: CoverObservationClient,
+  seriesId: number,
+  target: CoverTarget,
+  expected: MetadataSnapshot,
+  connectionKey: string,
+  series?: CoverObservationSeries
+): Promise<CoverObservation> {
+  const identity = await readCoverIdentity(
+    client,
+    seriesId,
+    target,
+    expected,
+    connectionKey,
+    series
+  );
+  const { volume, rawLock, locked, evidence } = identity;
+  const { token } = evidence;
+  const nativeLockReason =
+    locked === null
+      ? "This Kavita release does not expose the current volume-cover lock. Its value was not inferred."
+      : null;
+  // Kavita answers an image request for a cover it has no file for with an
+  // error, not an empty image, so an empty cover identity is read as absent.
+  const image =
+    token === null || token === ""
+      ? null
+      : volume
+        ? await client.getVolumeCoverForHistory(volume.id)
+        : await client.getSeriesCoverForHistory(seriesId);
+  if (!image && token !== null && token !== "")
+    throw new Error(
+      "Cover image is unreadable; a failed image read is not an absent cover"
+    );
+  const reread = !series || image !== null || volume !== null;
+  const [afterSeries, afterVolume] = reread
+    ? await Promise.all([
+        client.getSeriesDto(seriesId),
+        volume
+          ? client.getVolumeForCoverHistory(volume.id)
+          : Promise.resolve(null),
+      ])
+    : [identity.series, null];
   if (
     activeConnection() !== connectionKey ||
-    afterSeries.id !== series.id ||
-    afterSeries.libraryId !== series.libraryId ||
-    afterSeries.folderPath !== series.folderPath ||
+    afterSeries.id !== identity.series.id ||
+    afterSeries.libraryId !== identity.series.libraryId ||
+    afterSeries.folderPath !== identity.series.folderPath ||
     (volume && afterVolume
       ? afterVolume.coverImage !== token ||
         afterVolume.coverImageLocked !== rawLock ||

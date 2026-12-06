@@ -14,6 +14,7 @@ import type {
 } from "../src/kavita/types.js";
 import type {
   KavitaMergePort,
+  KavitaMergeSession,
   MergeDownloadPort,
   ProtectedMerge,
 } from "../src/merge/types.js";
@@ -59,9 +60,60 @@ initDb();
 Object.assign(coverRepairTiming, { pollMs: 1, timeoutMs: 5 });
 const originalFetch = globalThis.fetch;
 const originalProvider = doujinProviders.hitomi;
+
+/**
+ * A blocking disk call stalls every other request while a NAS answers, so
+ * Protected Merge review, staging, execution and Move Intent recovery must
+ * only use async filesystem calls. Every test below runs under this watch.
+ * stateStore is exempt: failed-row cleanup checks the disk synchronously.
+ */
+const blockingFsCalls: string[] = [];
+const syncFsHelpers = new Set([
+  "archiveResource",
+  "resolveExistingFile",
+  "listCbzFiles",
+  "walk",
+  "safeRealpath",
+  "canonicalPath",
+]);
+function watchSyncFs<T extends object>(owner: T, name: keyof T & string) {
+  const original = owner[name] as (...args: unknown[]) => unknown;
+  const watched = Object.assign(function (this: unknown, ...args: unknown[]) {
+    const caller = (new Error().stack ?? "")
+      .split("\n")
+      .slice(2)
+      .map((line) => line.trim())
+      .find((line) => {
+        const fn = /^at (?:async )?([\w$.]+) /.exec(line)?.[1];
+        return !fn || !syncFsHelpers.has(fn.split(".").pop()!);
+      });
+    if (
+      caller &&
+      /[\\/]src[\\/]merge[\\/]/.test(caller) &&
+      !/[\\/]stateStore\.ts/.test(caller)
+    )
+      blockingFsCalls.push(`fs.${name} from ${caller}`);
+    return original.apply(this, args);
+  }, original);
+  owner[name] = watched as T[keyof T & string];
+}
+for (const name of [
+  "existsSync",
+  "statSync",
+  "lstatSync",
+  "readdirSync",
+  "mkdirSync",
+  "accessSync",
+  "realpathSync",
+] as const)
+  watchSyncFs(fs, name);
+watchSyncFs(fs.realpathSync, "native");
+
 afterEach(() => {
   globalThis.fetch = originalFetch;
   doujinProviders.hitomi = originalProvider;
+  const calls = blockingFsCalls.splice(0);
+  assert.deepEqual(calls, [], "Protected Merge made blocking disk calls");
 });
 after(async () => {
   await downloadQueue.shutdown(500);
@@ -92,7 +144,15 @@ interface FakeKavitaState {
   series: KavitaSeries[];
   files: Map<number, string[]>;
   taskPending: boolean;
+  /** How many times Kavita's task status was read. */
+  statusCalls: number;
   chapterCalls: number[];
+  /** Every Kavita session call, by method name. */
+  calls: string[];
+  /** How many times the library list was read. */
+  libraryCalls: number;
+  /** The library id of every series-list read. */
+  seriesCalls: number[];
   deletedSeries: number[];
   libraryScans: number[];
   seriesScans: number[];
@@ -132,7 +192,11 @@ function createInMemoryKavita(
     series: initial.series ?? [],
     files: initial.files ?? new Map(),
     taskPending: initial.taskPending ?? false,
+    statusCalls: 0,
     chapterCalls: [],
+    calls: [],
+    libraryCalls: 0,
+    seriesCalls: [],
     deletedSeries: [],
     libraryScans: [],
     seriesScans: [],
@@ -146,11 +210,16 @@ function createInMemoryKavita(
     current: () => {
       if (!state.configured) return null;
       const snapshotKey = state.connectionKey;
-      return {
+      return recordCalls(state, {
         connectionKey: snapshotKey,
-        getLibraries: async () => state.libraries,
-        getSeries: async (libraryId) =>
-          state.series.filter((s) => s.libraryId === libraryId),
+        getLibraries: async () => {
+          state.libraryCalls += 1;
+          return state.libraries;
+        },
+        getSeries: async (libraryId) => {
+          state.seriesCalls.push(libraryId);
+          return state.series.filter((s) => s.libraryId === libraryId);
+        },
         getSeriesById: async (seriesId) => {
           const hit = state.series.find((s) => s.id === seriesId);
           if (!hit) throw new Error(`Series ${seriesId} not found`);
@@ -186,6 +255,7 @@ function createInMemoryKavita(
           if (hit) hit.name = patch.name;
         },
         isTaskRunning: async () => {
+          state.statusCalls++;
           if (state.taskPending) {
             state.taskPending = false;
             return true;
@@ -229,10 +299,27 @@ function createInMemoryKavita(
         getVolumeForCoverHistory: async () => {
           throw new Error("Protected Merge must not read cover history");
         },
-      };
+      });
     },
   };
   return { state, port };
+}
+
+/** `session`, recording each Kavita call in `state.calls`. */
+function recordCalls(
+  state: FakeKavitaState,
+  session: KavitaMergeSession
+): KavitaMergeSession {
+  return new Proxy(session, {
+    get(target, property, receiver) {
+      const value: unknown = Reflect.get(target, property, receiver);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        state.calls.push(String(property));
+        return (value as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
 }
 
 /**
@@ -255,6 +342,8 @@ function inMemoryCoverClient(state: FakeKavitaState, port: KavitaMergePort) {
     getVolumeForCoverHistory: async () => {
       throw new Error("A series cover repair reads no volume cover");
     },
+    // Kavita's cover task finishes as soon as the refresh is requested.
+    isTaskRunning: async () => false,
     refreshSeriesMetadata: async (_libraryId: number, seriesId: number) => {
       state.coverRefreshes.push(seriesId);
       state.onRefreshMetadata?.(seriesId);
@@ -507,7 +596,9 @@ function makeFixture(
   label: string,
   opts?: {
     mappings?: { kavitaPath: string; localPath: string }[];
-    chapterCacheTtlMs?: number;
+    kavitaCacheTtlMs?: number;
+    /** Kavita scan polling; the defaults keep tests fast. */
+    scan?: { pollMs: number; graceMs: number };
   }
 ) {
   const root = path.join(dataDir, label);
@@ -625,11 +716,12 @@ function makeFixture(
       },
     },
     {
-      chapterCacheTtlMs: opts?.chapterCacheTtlMs ?? 5_000,
+      kavitaCacheTtlMs: opts?.kavitaCacheTtlMs ?? 5_000,
       downloadFallbackPollMs: 50,
-      scanPollMs: 10,
-      scanGraceMs: 20,
-      mergeVerifyTimeoutMs: 500,
+      scanPollMs: opts?.scan?.pollMs ?? 10,
+      scanGraceMs: opts?.scan?.graceMs ?? 20,
+      // Real scan polling needs a real verification budget.
+      mergeVerifyTimeoutMs: opts?.scan ? 25 * 60_000 : 500,
       now: () => clockNow,
       sleep: async (ms) => {
         clockNow += ms;
@@ -657,6 +749,7 @@ function makeFixture(
     advanceClock: (ms: number) => {
       clockNow += ms;
     },
+    clock: () => clockNow,
   };
 }
 
@@ -991,6 +1084,50 @@ test("deferred Kavita library scan triggers follow-up series rescan until all mo
   ]);
 });
 
+test("a fast Kavita scan confirms the merge within seconds instead of the full grace window", async () => {
+  const f = makeFixture("fast-merge-scan", {
+    scan: { pollMs: 5_000, graceMs: 15_000 },
+  });
+  const defaultScan = f.kavita.onScanSeries!;
+  f.kavita.onScanSeries = async (libId, sid) => {
+    await defaultScan(libId, sid);
+    // The scan finishes before the first poll: Kavita never shows it running.
+    f.kavita.taskPending = false;
+  };
+  const id = jobQueue.enqueue("merge-series", {
+    seriesId: f.targetId,
+    sourceFiles: [f.source],
+  });
+  const startedAt = f.clock();
+  const result = await f.merge.executeMergeJob(jobQueue.get(id)!, () => {});
+  assert.deepEqual(result, { processed: 1, matched: 0, failed: 0 });
+  assert.deepEqual(f.kavita.seriesScans, [f.targetId]);
+  const elapsed = f.clock() - startedAt;
+  assert.ok(elapsed >= 1_000 && elapsed <= 3_000, `settled after ${elapsed}ms`);
+  assert.ok(f.kavita.statusCalls <= 3, `${f.kavita.statusCalls} status reads`);
+});
+
+test("a merge the early check cannot confirm still waits out the grace window", async () => {
+  const f = makeFixture("slow-merge-scan", {
+    scan: { pollMs: 5_000, graceMs: 15_000 },
+  });
+  const moved = path.join(f.targetDir, "Chapter.cbz");
+  f.kavita.onScanSeries = (_libId, sid) => {
+    f.kavita.taskPending = false;
+    // A deferred scan: Kavita indexes the moved archive only after the grace window.
+    if (f.kavita.seriesScans.length > 1)
+      f.kavita.files.set(sid, [f.targetFile, moved]);
+  };
+  const id = jobQueue.enqueue("merge-series", {
+    seriesId: f.targetId,
+    sourceFiles: [f.source],
+  });
+  const startedAt = f.clock();
+  const result = await f.merge.executeMergeJob(jobQueue.get(id)!, () => {});
+  assert.deepEqual(result, { processed: 1, matched: 0, failed: 0 });
+  assert.ok(f.clock() - startedAt >= 15_000);
+});
+
 test("merge verification is not satisfied by books already in the target series", async () => {
   const f = makeFixture("verify-not-skewed");
   const source2 = path.join(path.dirname(f.source), "Chapter 2.cbz");
@@ -1071,6 +1208,127 @@ test("bind-mount path mapping rescans and verifies existing target series", asyn
   assert.equal(
     (await comicFields(path.join(targetDir, "Part 2.cbz"))).Number,
     "2"
+  );
+});
+
+/**
+ * Runs a merge of `sourceCount` archives plus `editCount` existing chapter
+ * edits into a target, beside an unrelated second library, and reports the
+ * Kavita library and series-list reads it made.
+ */
+async function mergeLookupCounts(
+  label: string,
+  sourceCount: number,
+  editCount: number
+) {
+  const f = makeFixture(label);
+  const otherRoot = path.join(f.root, "Other");
+  const otherDir = path.join(otherRoot, "Unrelated");
+  writeCbz(
+    path.join(otherDir, "Book.cbz"),
+    "<ComicInfo><Series>Unrelated</Series></ComicInfo>"
+  );
+  const otherId = nextId++;
+  f.kavita.libraries = [
+    ...f.kavita.libraries,
+    kavitaLibrary({
+      id: 8,
+      name: "Other",
+      path: otherRoot,
+      paths: [otherRoot],
+    }),
+  ];
+  f.kavita.series = [
+    ...f.kavita.series,
+    kavitaSeries({
+      id: otherId,
+      libraryId: 8,
+      name: "Unrelated",
+      folderPath: otherDir,
+    }),
+  ];
+  f.kavita.files.set(otherId, [path.join(otherDir, "Book.cbz")]);
+
+  const sources = [f.source];
+  for (let i = 2; i <= sourceCount; i++) {
+    const file = path.join(path.dirname(f.source), `Chapter ${i}.cbz`);
+    writeCbz(file, "<ComicInfo><Series>Source</Series></ComicInfo>");
+    sources.push(file);
+  }
+  f.kavita.files.set(f.sourceId, sources);
+  const existing = [f.targetFile];
+  for (let i = 2; i <= editCount; i++) {
+    const file = path.join(f.targetDir, `Existing ${i}.cbz`);
+    writeCbz(file, "<ComicInfo><Series>Target</Series></ComicInfo>");
+    existing.push(file);
+  }
+  f.kavita.files.set(f.targetId, existing);
+
+  const counts = () => ({
+    libraries: f.kavita.libraryCalls,
+    series7: f.kavita.seriesCalls.filter((id) => id === 7).length,
+    series8: f.kavita.seriesCalls.filter((id) => id === 8).length,
+  });
+  const atPublish: ReturnType<typeof counts>[] = [];
+  const markPublished = f.downloads.port.markOutputPublished;
+  f.downloads.port.markOutputPublished = (oldPath, newPath) => {
+    markPublished(oldPath, newPath);
+    atPublish.push(counts());
+  };
+  let atFirstScan: ReturnType<typeof counts> | undefined;
+  const scan = f.kavita.onScanSeries!;
+  f.kavita.onScanSeries = (libraryId, seriesId) => {
+    atFirstScan ??= counts();
+    return scan(libraryId, seriesId);
+  };
+
+  const id = jobQueue.enqueue("merge-series", {
+    seriesId: f.targetId,
+    sourceFiles: sources,
+    existingChapters: Object.fromEntries(
+      existing.slice(0, editCount).map((file, i) => [file, String(100 + i)])
+    ),
+  });
+  const result = await f.merge.executeMergeJob(jobQueue.get(id)!, () => {});
+  assert.deepEqual(result, { processed: sourceCount, matched: 0, failed: 0 });
+  for (const [i, file] of existing.slice(0, editCount).entries())
+    assert.equal((await comicFields(file)).Number, String(100 + i));
+  return { atPublish, atFirstScan: atFirstScan!, total: counts() };
+}
+
+test("merge verification reads Kavita libraries and series lists once for the whole recheck loop", async () => {
+  const single = await mergeLookupCounts("lookup-cache-single", 1, 1);
+  const many = await mergeLookupCounts("lookup-cache-many", 4, 3);
+
+  assert.equal(many.atPublish.length, 4);
+  for (const seen of many.atPublish)
+    assert.deepEqual(
+      seen,
+      many.atPublish[0],
+      "moving another archive reads no library or series list"
+    );
+  assert.deepEqual(
+    many.total,
+    single.total,
+    "lookups do not grow with moved or edited archives"
+  );
+});
+
+test("merge verification reads libraries and series lists fresh once the recheck loop ends", async () => {
+  const run = await mergeLookupCounts("lookup-cache-cleared", 2, 2);
+  const lastPublish = run.atPublish[run.atPublish.length - 1];
+
+  assert.ok(
+    run.atFirstScan.libraries > lastPublish.libraries &&
+      run.atFirstScan.series7 > lastPublish.series7 &&
+      run.atFirstScan.series8 > lastPublish.series8,
+    "the recheck after the loop reads every list again"
+  );
+  assert.ok(
+    run.total.libraries > run.atFirstScan.libraries &&
+      run.total.series7 > run.atFirstScan.series7 &&
+      run.total.series8 > run.atFirstScan.series8,
+    "the recheck after verification reads every list again"
   );
 });
 
@@ -1826,11 +2084,16 @@ test("registerMergedDownloads reviews, rechecks, rejects async enqueue, and link
   assert.ok(t1.mergeJobId != null && t1.mergeJobId === t2.mergeJobId);
   const job = jobQueue.get(t1.mergeJobId!)!;
   assert.equal(job.payload.mergeProtection!.targetSeriesId, f.targetId);
+  assert.equal(
+    job.payload.mergeProtection!.seriesIdCeiling,
+    Math.max(...f.kavita.series.map(({ id }) => id)),
+    "the merge records the highest series id Kavita had when it claimed protection"
+  );
   assert.equal(Object.keys(job.payload.mergeDownloadIds!).length, 2);
 });
 
 test("registerMergedDownloads reuses chapter listings for its recheck only within the cache lifetime", async () => {
-  const f = makeFixture("register-chapter-cache", { chapterCacheTtlMs: 1_000 });
+  const f = makeFixture("register-chapter-cache", { kavitaCacheTtlMs: 1_000 });
   const register = (prepare: () => Promise<number>) =>
     f.merge.registerMergedDownloads("Target", {
       prepare,
@@ -2660,4 +2923,256 @@ test("a merge completed by late-index recovery gets its one cover check once the
   await run(jobQueue.retryJob(id)!);
   assert.deepEqual(f.kavita.coverRefreshes, [f.targetId]);
   assert.equal(f.kavita.coverUploads.length, 1);
+});
+
+/** SQL statements run while `action` runs that scan retained merge state. */
+async function mergeStateScans(action: () => Promise<unknown>) {
+  const Database = (await import("better-sqlite3")).default;
+  const prepare = Database.prototype.prepare;
+  const scans: string[] = [];
+  Database.prototype.prepare = function (this: unknown, source: string) {
+    if (/json_extract/.test(source) && /"jobs"/.test(source))
+      scans.push(source);
+    return prepare.call(this, source);
+  } as typeof prepare;
+  try {
+    await action();
+  } finally {
+    Database.prototype.prepare = prepare;
+  }
+  return scans;
+}
+
+test("a Field Policy read runs no merge-state scan while no Protected Merge is incomplete", async () => {
+  const f = makeFixture("field-policy-no-pending");
+  getDb().delete(schema.jobs).where(eq(schema.jobs.type, "merge-series")).run();
+  await f.merge.recoverSeries(f.sourceId);
+
+  const scans = await mergeStateScans(async () => {
+    await f.merge.recoverSeries(f.sourceId);
+    await f.merge.recoverSeries(f.targetId);
+  });
+  assert.deepEqual(scans, []);
+  assert.deepEqual(f.kavita.chapterCalls, []);
+});
+
+/**
+ * A failed merge of `f.source` into `f.targetDir` whose archive was moved
+ * before its Move Intent was checkpointed, left for late-index recovery.
+ */
+async function pendingPublishedMerge(
+  f: ReturnType<typeof makeFixture>,
+  options: { legacyState?: boolean } = {}
+) {
+  await saveFieldPolicy(
+    f.sourceId,
+    ["summary"],
+    getFieldPolicy(f.sourceId).revision
+  );
+  const destination = path.join(f.targetDir, path.basename(f.source));
+  const sha256 = await hashArchiveFile(f.source);
+  const jobId = jobQueue.enqueue("merge-series", {
+    targetDir: f.targetDir,
+    sourceFiles: [f.source],
+  });
+  const state = {
+    connectionKey: f.kavita.connectionKey,
+    sourceSeriesIds: [f.sourceId],
+    targetSeriesId: f.targetId,
+    policies: [
+      { seriesId: f.sourceId, revision: 1, lockedFields: ["summary"] },
+    ],
+    inheritedFields: ["summary"],
+    seriesName: "Target",
+    targetDir: f.targetDir,
+    libraryId: 7,
+    // The highest series id Kavita had when the merge claimed protection;
+    // merges saved before it was recorded have none.
+    ...(options.legacyState
+      ? {}
+      : {
+          seriesIdCeiling: Math.max(...f.kavita.series.map(({ id }) => id)),
+        }),
+    archives: [{ path: f.source, seriesId: f.sourceId }],
+    identities: [
+      {
+        seriesId: f.sourceId,
+        libraryId: 7,
+        folderPath: path.dirname(f.source),
+      },
+    ],
+    rootJobId: jobId,
+    moves: [{ source: f.source, destination, sha256, status: "pending" }],
+  };
+  getDb()
+    .update(schema.jobs)
+    .set({
+      status: "failed",
+      stateJson: JSON.stringify({
+        mergeProtection: state,
+        sourceFiles: [f.source],
+      }),
+    })
+    .where(eq(schema.jobs.id, jobId))
+    .run();
+  fs.renameSync(f.source, destination);
+  return { jobId, destination };
+}
+
+test("a merge left incomplete after a Field Policy read is recovered on the next read", async () => {
+  const f = makeFixture("field-policy-cache-invalidation");
+  getDb().delete(schema.jobs).where(eq(schema.jobs.type, "merge-series")).run();
+  await f.merge.recoverSeries(f.targetId);
+
+  const { jobId, destination } = await pendingPublishedMerge(f);
+  f.kavita.files.set(f.targetId, [f.targetFile, destination]);
+  await f.merge.recoverSeries(f.targetId);
+
+  assert.deepEqual(getFieldPolicy(f.targetId).lockedFields, ["summary"]);
+  assert.equal(
+    jobQueue.get(jobId)!.payload.mergeProtection!.completedTargetSeriesId,
+    f.targetId
+  );
+});
+
+/** Disk calls made while `action` runs, sync or async. */
+async function diskCalls(action: () => Promise<unknown>) {
+  const calls: string[] = [];
+  const restore: (() => void)[] = [];
+  const spy = (owner: object, label: string, names: string[]) => {
+    for (const name of names) {
+      const record = owner as Record<string, unknown>;
+      const original = record[name] as (...args: unknown[]) => unknown;
+      record[name] = Object.assign(function (
+        this: unknown,
+        ...args: unknown[]
+      ) {
+        calls.push(`${label}.${name}(${String(args[0])})`);
+        return original.apply(this, args);
+      }, original);
+      restore.push(() => {
+        record[name] = original;
+      });
+    }
+  };
+  spy(fs, "fs", [
+    "existsSync",
+    "statSync",
+    "realpathSync",
+    "realpath",
+    "access",
+    "stat",
+  ]);
+  spy(fs.promises, "fs.promises", [
+    "access",
+    "stat",
+    "lstat",
+    "realpath",
+    "readdir",
+  ]);
+  try {
+    await action();
+  } finally {
+    restore.toReversed().forEach((undo) => undo());
+  }
+  return calls;
+}
+
+test("reading an unrelated series' Field Policy does no recovery disk work and makes no Kavita call while another merge is incomplete", async () => {
+  const f = makeFixture("field-policy-unrelated");
+  getDb().delete(schema.jobs).where(eq(schema.jobs.type, "merge-series")).run();
+  const unrelatedId = nextId++;
+  f.kavita.series.push(
+    kavitaSeries({
+      id: unrelatedId,
+      libraryId: 7,
+      name: "Unrelated",
+      folderPath: path.join(f.root, "Unrelated"),
+    })
+  );
+  const { destination } = await pendingPublishedMerge(f);
+  f.kavita.calls.length = 0;
+
+  const calls = await diskCalls(() => f.merge.recoverSeries(unrelatedId));
+  assert.deepEqual(calls, []);
+  assert.deepEqual(f.kavita.calls, []);
+  assert.deepEqual(getFieldPolicy(unrelatedId).lockedFields, []);
+  assert.equal(fs.existsSync(destination), true);
+});
+
+test("a write to an incomplete merge's command payload is seen on the next Field Policy read", async () => {
+  const f = makeFixture("field-policy-payload-write");
+  getDb().delete(schema.jobs).where(eq(schema.jobs.type, "merge-series")).run();
+  const unrelatedId = nextId++;
+  f.kavita.series.push(
+    kavitaSeries({
+      id: unrelatedId,
+      libraryId: 7,
+      name: "Unrelated",
+      folderPath: path.join(f.root, "Unrelated"),
+    })
+  );
+  const { jobId } = await pendingPublishedMerge(f);
+  await f.merge.recoverSeries(unrelatedId);
+
+  const unchanged = await mergeStateScans(() =>
+    f.merge.recoverSeries(unrelatedId)
+  );
+  const afterPayloadWrite = await mergeStateScans(async () => {
+    getDb()
+      .update(schema.jobs)
+      .set({
+        payloadJson: JSON.stringify({
+          targetDir: f.targetDir,
+          sourceFiles: [f.source],
+          seriesName: "Renamed",
+        }),
+      })
+      .where(eq(schema.jobs.id, jobId))
+      .run();
+    await f.merge.recoverSeries(unrelatedId);
+  });
+
+  assert.deepEqual(unchanged, []);
+  assert.equal(afterPayloadWrite.length, 1);
+});
+
+test("a Field Policy read still succeeds when Kavita cannot say whether an older incomplete merge matches the series by folder", async () => {
+  const f = makeFixture("field-policy-legacy-unreachable");
+  getDb().delete(schema.jobs).where(eq(schema.jobs.type, "merge-series")).run();
+  await pendingPublishedMerge(f, { legacyState: true });
+  const missingId = nextId++;
+  f.kavita.calls.length = 0;
+
+  await f.merge.recoverSeries(missingId);
+
+  assert.deepEqual(f.kavita.calls, ["getSeriesById"]);
+  assert.deepEqual(getFieldPolicy(missingId).lockedFields, []);
+});
+
+test("a Field Policy read recovers a merge whose target folder Kavita regrouped under a new series, with async disk checks only", async () => {
+  const f = makeFixture("field-policy-folder-match");
+  getDb().delete(schema.jobs).where(eq(schema.jobs.type, "merge-series")).run();
+  const { jobId, destination } = await pendingPublishedMerge(f);
+  const regrouped = nextId++;
+  f.kavita.series = [
+    kavitaSeries({
+      id: regrouped,
+      libraryId: 7,
+      name: "Target",
+      folderPath: f.targetDir,
+    }),
+  ];
+  f.kavita.files = new Map([[regrouped, [f.targetFile, destination]]]);
+
+  const calls = await diskCalls(() => f.merge.recoverSeries(regrouped));
+  assert.deepEqual(
+    calls.filter((call) => /Sync\(/.test(call)),
+    []
+  );
+  assert.deepEqual(getFieldPolicy(regrouped).lockedFields, ["summary"]);
+  assert.equal(
+    jobQueue.get(jobId)!.payload.mergeProtection!.completedTargetSeriesId,
+    regrouped
+  );
 });

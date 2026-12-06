@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { KavitaClient } from "../src/kavita/client.js";
+import {
+  COVER_REFRESH_TASK_METHODS,
+  KavitaClient,
+} from "../src/kavita/client.js";
 import {
   KavitaAgeRating,
   KavitaPublicationStatus,
@@ -252,21 +255,22 @@ describe("KavitaClient", () => {
     });
 
     // No /api/Person/update call: unknown people ride along as id-0 entries and
-    // are created by the metadata write itself.
+    // are created by the metadata write itself. Person lookups start alongside
+    // the series read and title update.
     assert.deepEqual(
       requests.map((request) => new URL(request.url).pathname),
       [
+        "/api/Person",
+        "/api/Person",
         "/api/Series/42",
         "/api/Series/update",
         "/api/Series/metadata",
-        "/api/Person",
-        "/api/Person",
         "/api/Series/metadata",
         "/api/Series/metadata",
       ]
     );
 
-    const identity = JSON.parse(String(requests[1]?.init?.body));
+    const identity = JSON.parse(String(requests[3]?.init?.body));
     assert.equal(identity.name, "New title");
     assert.equal(identity.localizedName, "Localized title");
     assert.equal(identity.aniListId, 123);
@@ -488,6 +492,35 @@ describe("KavitaClient", () => {
         (url) => url === "https://kavita.example/api/Server/is-task-running"
       ),
       "the legacy bare call must be made when every scoped call fails"
+    );
+  });
+
+  it("cannot report other tasks when only the bare is-task-running call is answered", async () => {
+    const requests: string[] = [];
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.includes("methodName="))
+        return new Response("The methodName field is required.", {
+          status: 400,
+        });
+      return new Response("false", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+    const client = new KavitaClient("https://kavita.example", "secret");
+
+    await assert.rejects(client.isTaskRunning(COVER_REFRESH_TASK_METHODS));
+    // Also after the host is known to answer only the bare call.
+    assert.equal(await client.isTaskRunning(), false);
+    await assert.rejects(client.isTaskRunning(COVER_REFRESH_TASK_METHODS));
+    assert.equal(
+      requests.filter(
+        (url) => url === "https://kavita.example/api/Server/is-task-running"
+      ).length,
+      1,
+      "the bare call only knows scan tasks"
     );
   });
 
