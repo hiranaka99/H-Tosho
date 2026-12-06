@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { animationsSettled, pickLibrary, requestsSettled } from "./libraryPage";
 
 /** Library 7 holds two shelf pages (50 series); library 8 holds three. */
 const SHELVES: Record<number, { id: number; name: string; cover: string }[]> = {
@@ -175,7 +176,7 @@ test("hovering or focusing a library tab prefetches its series and auto-match se
   await libraryTabs(page)
     .getByRole("radio", { name: "Other", exact: true })
     .focus();
-  await page.waitForTimeout(300);
+  await requestsSettled(page);
   expect(requests.filter((path) => path.includes("/8/"))).toHaveLength(2);
 
   // The prefetched shelf opens without another round-trip.
@@ -183,27 +184,22 @@ test("hovering or focusing a library tab prefetches its series and auto-match se
     .getByRole("radio", { name: "Other", exact: true })
     .click();
   await expect(page.getByText("Other 1", { exact: true })).toBeVisible();
-  await page.waitForTimeout(300);
+  await requestsSettled(page);
   expect(requests.filter((path) => path.includes("/8/"))).toHaveLength(2);
 });
 
 test("switching to a cached library swaps the shelf in one commit without card or fade-in animations", async ({
   page,
-}, testInfo) => {
-  test.skip(
-    testInfo.project.name === "mobile",
-    "Phones pick a library from a select"
-  );
+}) => {
   const commits = await countCommits(page);
   const animations = await recordAnimations(page);
   await mockLibraries(page);
   await page.goto("/libraries/7");
   await expect(page.getByText("Manga 01", { exact: true })).toBeVisible();
   // Visit library 8 once so both shelves are cached, then come back.
-  const tabs = libraryTabs(page);
-  await tabs.getByRole("radio", { name: "Other", exact: true }).click();
+  await pickLibrary(page, "Other");
   await expect(page.getByText("Other 1", { exact: true })).toBeVisible();
-  await tabs.getByRole("radio", { name: "Manga", exact: true }).click();
+  await pickLibrary(page, "Manga");
   await expect(page.getByText("Manga 01", { exact: true })).toBeVisible();
   // Select a series, so the switch has a selection to drop.
   await page.getByRole("button", { name: "Select to merge" }).click();
@@ -211,14 +207,16 @@ test("switching to a cached library swaps the shelf in one commit without card o
     .getByRole("button", { name: "Select Manga 01", exact: true })
     .click();
   await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
-  await page.waitForTimeout(400);
+  await animationsSettled(page);
+  await requestsSettled(page);
 
   await animations.reset();
   const before = await commits();
-  await tabs.getByRole("radio", { name: "Other", exact: true }).click();
+  await pickLibrary(page, "Other");
   await expect(page.getByText("Other 1", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/libraries\/8$/);
-  await page.waitForTimeout(400);
+  await animationsSettled(page);
+  await requestsSettled(page);
 
   expect((await commits()) - before).toBe(1);
   await expect(

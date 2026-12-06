@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import type { SeriesRow } from "../../src/lib/api";
 import { jobFixture, recommendationSet, seriesDetail } from "./fixtures";
+import { pickLibrary, requestsSettled } from "./libraryPage";
 
 /** Shelf actions update their cards at once instead of waiting for a refetch or a Settle. */
 
@@ -257,15 +258,6 @@ test("Auto-match turns back off with an error when the server refuses the change
   await expect(toggle).toHaveAttribute("aria-checked", "false");
 });
 
-async function pickLibrary(page: Page, name: string) {
-  // A select on narrow screens, a segmented control otherwise.
-  const picker = page.getByRole("combobox", { name: "Kavita library" });
-  const group = page.getByRole("radiogroup", { name: "Kavita library" });
-  await expect(picker.or(group).filter({ visible: true })).toHaveCount(1);
-  if (await picker.isVisible()) await picker.selectOption({ label: name });
-  else await group.getByRole("radio", { name, exact: true }).click();
-}
-
 const confirmButton = (page: Page, name: string) =>
   page
     .getByRole("alertdialog")
@@ -303,7 +295,7 @@ async function expectOtherLibraryUntouched(
   expect(shelves.libraryListRequests).toBe(before.libraryListRequests);
   await pickLibrary(page, "Other");
   await expect(card(page, "Other book")).toBeVisible();
-  await page.waitForTimeout(300);
+  await requestsSettled(page);
   expect(shelves.requests[OTHER]).toBe(before.requests[OTHER]);
 }
 
