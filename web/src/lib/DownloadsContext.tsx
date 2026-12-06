@@ -473,10 +473,14 @@ export function useGalleryDownloadTask(
 export function useDownloadsSelector<T>(
   select: (tasks: DownloadTask[]) => T
 ): T | undefined {
+  return useDownloadsQuery(select).data;
+}
+
+/** A selected view with the query's loading, error and retry state. */
+export function useDownloadsQuery<T>(select: (tasks: DownloadTask[]) => T) {
   const qc = useQueryClient();
   const queryFn = React.useMemo(() => downloadsQueryFn(qc), [qc]);
-  return useQuery({ queryKey: ["downloads"], queryFn, enabled: false, select })
-    .data;
+  return useQuery({ queryKey: ["downloads"], queryFn, enabled: false, select });
 }
 
 const selectDownloadSummary = (tasks: DownloadTask[]) => ({
