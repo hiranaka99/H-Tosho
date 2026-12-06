@@ -187,6 +187,12 @@ test("a tab switch runs one panel animation, measures no cards and writes sessio
     // The debounced search-state writer gets its window too.
     await page.waitForTimeout(400);
     expect((await readProbe(page)).stateWrites, `${name}: writes`).toBe(1);
+    // Nor are the cards measured once the panel's entrance has settled.
+    await page.waitForTimeout(400);
+    expect(
+      (await readProbe(page)).cardReads,
+      `${name}: settled card measurements`
+    ).toBe(0);
   }
 });
 
@@ -295,7 +301,7 @@ test("streaming All sources cards neither animates nor re-measures existing card
 
   const probe = await readProbe(page);
   expect(probe.animations.filter((a) => a.target === "card")).toEqual([]);
-  // At most one settle baseline once streaming ends: never a pass per append.
+  // At most one baseline read, never a pass per append.
   expect(probe.cardReads).toBeLessThanOrEqual(2);
   // Each gallery is asked about once, in batches rather than per append.
   const keys = checked.flat();

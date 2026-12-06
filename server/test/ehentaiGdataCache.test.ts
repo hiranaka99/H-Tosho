@@ -7,8 +7,9 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import { after, test } from "node:test";
 
-// E-Hentai gallery metadata (gdata) is reused briefly per gallery, and
-// concurrent pinned-address DNS lookups for one host share one resolution.
+// E-Hentai gallery metadata (gdata) is reused briefly per gallery and shared
+// between overlapping lookups, and concurrent pinned-address DNS lookups for
+// one host share one resolution.
 // Each test uses its own gallery IDs: the caches live for the whole process.
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-ehentai-gdata-"));
@@ -39,6 +40,8 @@ const requests: Array<{ hostname: string; path: string; body: string | null }> =
 const dnsLookups: string[] = [];
 /** Resolver answer delay, so concurrent lookups overlap. */
 let dnsDelayMs = 0;
+/** API host answer delay, so concurrent gdata lookups overlap. */
+let apiDelayMs = 0;
 
 const realRequest = https.request;
 const realLookup = dns.lookup;
@@ -60,7 +63,8 @@ function fakeRequest(
       const formBody = options.method === "POST" && body ? body : null;
       requests.push({ hostname, path: requestPath, body: formBody });
       const response = route(hostname, requestPath, formBody);
-      process.nextTick(() => {
+      const delayMs = hostname === API_HOST ? apiDelayMs : 0;
+      setTimeout(() => {
         const resEvents = new EventEmitter();
         onResponse({
           statusCode: response.status,
@@ -75,7 +79,7 @@ function fakeRequest(
         });
         resEvents.emit("data", Buffer.from(response.body, "utf8"));
         resEvents.emit("end");
-      });
+      }, delayMs);
       return req;
     },
     destroy(): void {
@@ -304,6 +308,92 @@ test("the cache keeps about 500 galleries, dropping the least recently used", as
 
   await lookUp(galleries[0]);
   assert.deepEqual(requestedGalleries(), [[5600000, "ffff000000"]]);
+});
+
+// ---------------- overlapping lookups ----------------
+
+/** Run `body` while every gdata answer takes `ms` to arrive. */
+async function withSlowApi<T>(ms: number, body: () => Promise<T>): Promise<T> {
+  apiDelayMs = ms;
+  try {
+    return await body();
+  } finally {
+    apiDelayMs = 0;
+  }
+}
+
+test("concurrent lookups of the same gallery share one API call", async () => {
+  resetRequests();
+  const g = { gid: "5800001", token: "acac000001" };
+  serveGdata();
+
+  const [first, second] = await withSlowApi(50, () =>
+    Promise.all([lookUp(g), lookUp(g)])
+  );
+
+  assert.equal(apiRequests().length, 1);
+  assert.equal(first[0].title, "Gallery 5800001");
+  assert.deepEqual(second, first);
+});
+
+test("a search overlapping a lookup in flight asks gdata only for its other galleries", async () => {
+  const inFlight = { gid: "5800011", token: "acac000011" };
+  const fresh = { gid: "5800012", token: "acac000012" };
+  serveGdata();
+  resetRequests();
+  const gdata = route;
+  route = (hostname, requestPath, body) =>
+    hostname === "exhentai.org"
+      ? { status: 200, body: listPageHtml([inFlight, fresh]) }
+      : gdata(hostname, requestPath, body);
+
+  const [lookup, results] = await withSlowApi(80, () =>
+    Promise.all([
+      lookUp(inFlight),
+      ehentaiProvider.search("gdata overlap list", 25),
+    ])
+  );
+
+  assert.deepEqual(requestedGalleries(), [
+    [5800011, "acac000011"],
+    [5800012, "acac000012"],
+  ]);
+  assert.equal(lookup[0].pageCount, 12);
+  assert.deepEqual(
+    results.map((r) => [r.galleryId, r.pageCount, r.artists]),
+    [
+      ["5800011-acac000011", 12, ["konboi"]],
+      ["5800012-acac000012", 12, ["konboi"]],
+    ]
+  );
+});
+
+test("a lookup sharing a cancelled one's API call asks again itself", async () => {
+  resetRequests();
+  const g = { gid: "5800021", token: "acac000021" };
+  serveGdata();
+  const cancelled = new AbortController();
+
+  const [first, second] = await withSlowApi(50, () => {
+    const abandoned = ehentaiProvider.searchChunk!(
+      `${g.gid}-${g.token}`,
+      null,
+      25,
+      undefined,
+      undefined,
+      cancelled.signal
+    );
+    const kept = lookUp(g);
+    setTimeout(() => cancelled.abort(), 10);
+    return Promise.allSettled([abandoned, kept]);
+  });
+
+  assert.equal(first.status, "rejected");
+  assert.equal(second.status, "fulfilled");
+  assert.equal(
+    second.status === "fulfilled" ? second.value[0].galleryId : null,
+    "5800021-acac000021"
+  );
 });
 
 // ---------------- pinned DNS ----------------

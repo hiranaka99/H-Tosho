@@ -49,9 +49,12 @@ import type {
   DoujinSearchOptions,
   DoujinSuggestion,
 } from "./types.js";
-import { descriptorIdentity } from "./types.js";
+import { descriptorIdentity, ensureStartsWithinBudget } from "./types.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
-import { ProviderLookupCache } from "../providers/lookupCache.js";
+import {
+  awaitWithSignal,
+  ProviderLookupCache,
+} from "../providers/lookupCache.js";
 import { decodeHtmlEntities } from "./util.js";
 import type { EhentaiGdataEntry } from "./ehentaiGdata.js";
 import { hasFields, isRecord, readField } from "../contracts/guards.js";
@@ -530,9 +533,9 @@ function hydrateFromGdata(
   };
 }
 
-// A gallery's gdata answer, reused briefly so repeated or overlapping lookups
-// skip the API lane's gap. Only answers for the gallery itself are kept:
-// per-gallery errors and unreadable responses are asked again next time.
+// A gallery's gdata answer, reused briefly so a repeated lookup skips the API
+// lane's gap. Only answers for the gallery itself are kept: per-gallery
+// errors and unreadable responses are asked again next time.
 const gdataCache = new BoundedTtlCache<EhentaiGdataEntry>({
   ttlMs: 5 * 60_000,
   maxEntries: 500,
@@ -541,12 +544,72 @@ const gdataKey = (gid: string, token: string): string =>
   `${gid}:${token.toLowerCase()}`;
 
 /**
+ * One gdata request's outcome for one gallery: the entries the host answered
+ * for it (possibly its own error entry), or the error an unreadable response
+ * stands for. A failed request rejects instead.
+ */
+type GdataAnswer = EhentaiGdataEntry[] | EhentaiUpstreamError;
+
+// Galleries whose gdata request is under way, so an overlapping lookup waits
+// for that answer instead of asking again (and waiting out another API gap).
+const gdataInflight = new Map<string, Promise<GdataAnswer>>();
+
+/** Ask gdata for up to 25 galleries, sharing the answer with every lookup
+ *  that wants one of them while it is in flight. */
+function requestGdata(
+  chunk: Array<{ gid: string; token: string }>,
+  signal?: AbortSignal
+): Array<Promise<GdataAnswer>> {
+  const request = (async (): Promise<
+    EhentaiGdataEntry[] | EhentaiUpstreamError
+  > => {
+    const response = await ehentaiApiPost(
+      {
+        method: "gdata",
+        gidlist: chunk.map((i) => [Number(i.gid), i.token]),
+        namespace: 1,
+      },
+      { signal }
+    );
+    const batch =
+      response.status === 200 ? parseEhentaiGdata(response.body) : null;
+    if (!batch)
+      return (
+        temporaryBan(response.body) ??
+        new EhentaiUpstreamError(
+          "The E-Hentai gallery metadata host returned an unexpected response.",
+          "unavailable",
+          response.status
+        )
+      );
+    for (const entry of batch)
+      if (!entry.error && entry.gid && entry.token)
+        gdataCache.set(gdataKey(entry.gid, entry.token), entry);
+    return batch;
+  })();
+  return chunk.map((item) => {
+    const key = gdataKey(item.gid, item.token);
+    const answer = request.then((batch) =>
+      batch instanceof Error ? batch : batch.filter((e) => e.gid === item.gid)
+    );
+    gdataInflight.set(key, answer);
+    void answer
+      .catch(() => undefined)
+      .finally(() => {
+        if (gdataInflight.get(key) === answer) gdataInflight.delete(key);
+      });
+    return answer;
+  });
+}
+
+/**
  * Bounded gdata batches (namespace=1 = namespaced tags) for the galleries
- * not answered from the cache. Missing or failed entries fall back to
- * list-page metadata without dropping galleries, unless the metadata is
- * required: then a batch the metadata host refused, did not answer or
- * answered unreadably fails the read. An entry the host answered with its own
- * error is an answer either way.
+ * not answered from the cache or by a request already in flight. Missing or
+ * failed entries fall back to list-page metadata without dropping galleries,
+ * unless the metadata is required: then a batch the metadata host refused,
+ * did not answer or answered unreadably fails the read. An entry the host
+ * answered with its own error is an answer either way. A gallery whose shared
+ * request was cancelled by its other caller is asked again here.
  */
 async function fetchGdataBatch(
   items: Array<{ gid: string; token: string }>,
@@ -556,50 +619,57 @@ async function fetchGdataBatch(
   if (!items.length) return null;
   const entries: EhentaiGdataEntry[] = [];
   const missing: typeof items = [];
+  const shared: Array<{
+    item: (typeof items)[number];
+    answer: Promise<GdataAnswer>;
+  }> = [];
   for (const item of items) {
-    const cached = gdataCache.get(gdataKey(item.gid, item.token));
+    const key = gdataKey(item.gid, item.token);
+    const cached = gdataCache.get(key);
+    const inflight = cached ? undefined : gdataInflight.get(key);
     if (cached) entries.push(cached);
+    else if (inflight) shared.push({ item, answer: inflight });
     else missing.push(item);
   }
-  for (let start = 0; start < missing.length; start += 25) {
-    let response: EhentaiTextResponse;
-    try {
-      response = await ehentaiApiPost(
-        {
-          method: "gdata",
-          gidlist: missing
-            .slice(start, start + 25)
-            .map((i) => [Number(i.gid), i.token]),
-          namespace: 1,
-        },
-        { signal }
-      );
-    } catch (error) {
-      if (
-        !required &&
-        error instanceof EhentaiUpstreamError &&
-        ["timeout", "unavailable", "rate-limited"].includes(error.kind)
-      )
-        continue;
+  const take = (answer: GdataAnswer): void => {
+    if (!(answer instanceof Error)) entries.push(...answer);
+    else if (required) throw answer;
+  };
+  const tolerate = (error: unknown): void => {
+    if (
+      required ||
+      !(error instanceof EhentaiUpstreamError) ||
+      !["timeout", "unavailable", "rate-limited"].includes(error.kind)
+    )
       throw error;
+  };
+  for (let start = 0; start < missing.length; start += 25) {
+    const answers = requestGdata(missing.slice(start, start + 25), signal);
+    try {
+      for (const answer of answers) take(await answer);
+    } catch (error) {
+      tolerate(error);
     }
-    const batch =
-      response.status === 200 ? parseEhentaiGdata(response.body) : null;
-    if (batch) {
-      entries.push(...batch);
-      for (const entry of batch)
-        if (!entry.error && entry.gid && entry.token)
-          gdataCache.set(gdataKey(entry.gid, entry.token), entry);
-    } else if (required)
-      throw (
-        temporaryBan(response.body) ??
-        new EhentaiUpstreamError(
-          "The E-Hentai gallery metadata host returned an unexpected response.",
-          "unavailable",
-          response.status
-        )
-      );
   }
+  const askAgain: typeof items = [];
+  for (const { item, answer } of shared) {
+    try {
+      take(await awaitWithSignal(answer, signal));
+    } catch (error) {
+      // The other lookup was cancelled, not this one.
+      if (
+        error instanceof Error &&
+        error.name === "AbortError" &&
+        !signal?.aborted
+      )
+        askAgain.push(item);
+      else tolerate(error);
+    }
+  }
+  if (askAgain.length)
+    entries.push(
+      ...((await fetchGdataBatch(askAgain, signal, required)) ?? [])
+    );
   return entries;
 }
 
@@ -1415,12 +1485,10 @@ export const ehentaiProvider: DoujinProvider = {
     const key = `${site}:${revision}:${text}`;
     // A caller with a deadline skips a lookup it could not start in time,
     // without queueing for (and so delaying the next) API turn.
-    if (
-      options?.waitBudgetMs !== undefined &&
-      !tagSuggestionCache.has(key) &&
-      getEhentaiGate().api.estimatedWaitMs() > options.waitBudgetMs
-    )
-      return [];
+    if (!tagSuggestionCache.has(key))
+      ensureStartsWithinBudget(options?.waitBudgetMs, () =>
+        getEhentaiGate().api.estimatedWaitMs()
+      );
     const suggestions = await tagSuggestionCache.getOrLoad(
       key,
       (shared) => readTagSuggestions(text, namespace, site, session, shared),

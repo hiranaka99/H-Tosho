@@ -4,17 +4,19 @@ import { SHARED_FILTERS } from "./unifiedQuery.js";
 
 /** No Doujin Provider may hold All sources autocomplete up for longer. */
 const SUGGEST_DEADLINE_MS = 2_000;
-/** Once one Doujin Provider has suggestions, slower ones get this long… */
+/** Once one Doujin Provider has answered, slower ones get this long… */
 const SUGGEST_GRACE_MS = 350;
 /** …but never past this point after the lookup started. */
 const SUGGEST_GRACE_CAP_MS = 800;
 
 /**
  * Ask every Doujin Provider at once and collect the answers that arrive in
- * time, one lane per provider (failed or late lanes are empty). Each provider
- * is told the deadline as its wait budget, so a throttled one answers empty
+ * time, one lane per provider (failed, skipped or late lanes are empty). Each
+ * provider is told the deadline as its wait budget, so a throttled one skips
  * at once instead of queueing for a slot it could not use in time. Once a lane
- * answers with suggestions, the others get a short grace window to join in.
+ * really answers (even with no suggestions: "nothing matches" is an answer),
+ * the others get a short grace window to join in; skips and failures say
+ * nothing about the query, so they do not start it.
  * Lanes cut off by the grace window keep running (and fill their provider's
  * caches for the next keystroke) until the deadline aborts them.
  */
@@ -53,7 +55,7 @@ function answeredLanes(
             })) ?? [];
           if (done) return;
           lanes[index] = answer;
-          if (answer.length > 0 && grace === undefined)
+          if (grace === undefined)
             grace = setTimeout(
               finish,
               Math.min(

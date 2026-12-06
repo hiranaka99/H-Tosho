@@ -57,8 +57,9 @@ import { hasFields, isRecord, readField } from "../contracts/guards.js";
  */
 
 const BASE = "https://hitomi.la";
-const CDN = "gold-usergeneratedcontent.net";
-const API_BASE = `https://ltn.${CDN}`;
+/** Hitomi's CDN domain: the API, tag index and every image host live under it. */
+export const HITOMI_CDN = "gold-usergeneratedcontent.net";
+const API_BASE = `https://ltn.${HITOMI_CDN}`;
 // Tag-autocomplete index. GET {TAG_INDEX}/{field}/{c1}/{c2}...json returns an
 // array of [name, count, namespace] triples for the character-prefix query — this
 // is exactly what powers the live site's search dropdown (see search.js).
@@ -191,7 +192,7 @@ function subdomainPrefix(gg: GG, hash: string, dir: "avif" | "webp"): string {
 
 function imageUrl(gg: GG, hash: string, ext: "avif" | "webp"): string {
   const prefix = subdomainPrefix(gg, hash, ext);
-  return `https://${prefix}.${CDN}/${gg.b}${gg.s(hash)}/${hash}.${ext}`;
+  return `https://${prefix}.${HITOMI_CDN}/${gg.b}${gg.s(hash)}/${hash}.${ext}`;
 }
 
 /**
@@ -202,7 +203,7 @@ function imageUrl(gg: GG, hash: string, ext: "avif" | "webp"): string {
 function originalUrl(gg: GG, hash: string, ext: string): string {
   const n = subdomainNumber(gg, hash);
   const host = n === null ? "a" : String(n);
-  return `https://${host}.${CDN}/${gg.b}${gg.s(hash)}/${hash}.${ext}`;
+  return `https://${host}.${HITOMI_CDN}/${gg.b}${gg.s(hash)}/${hash}.${ext}`;
 }
 
 /** Per-page source metadata needed to rebuild a fresh image URL on demand. */
@@ -240,7 +241,7 @@ function hitomiImageRef(url: string): HitomiPageRef | null {
   } catch {
     return null;
   }
-  if (!parsed.hostname.endsWith(`.${CDN}`)) return null;
+  if (!parsed.hostname.endsWith(`.${HITOMI_CDN}`)) return null;
   const match = /\/([0-9a-f]{64})\.(avif|webp)$/i.exec(parsed.pathname);
   if (!match) return null;
   return {
@@ -1070,23 +1071,31 @@ async function searchGalleryIds(
   // always builds a fresh array, which is what gets reversed/shuffled).
   const folded = foldHitomiLanguage({ state, positive, negative, groups });
   const useIndexRanking =
-    !folded &&
-    (!positive.length ||
-      (!positive[0].includes(":") && state.orderbykey !== "added"));
-  const basePromise = folded
-    ? fetchNozomiUrl(
-        `${API_BASE}${hitomiNozomiPath(folded.primary)}`,
-        false,
-        signal
-      )
+    !positive.length ||
+    (!positive[0].includes(":") && state.orderbykey !== "added");
+  // The ranked base list, and the positive terms left to intersect with it.
+  const [basePromise, remainingPositive]: [
+    ReturnType<typeof resolveList>,
+    string[],
+  ] = folded
+    ? [
+        fetchNozomiUrl(
+          `${API_BASE}${hitomiNozomiPath(folded.primary)}`,
+          false,
+          signal
+        ),
+        folded.rest,
+      ]
     : useIndexRanking
-      ? fetchNozomiUrl(`${API_BASE}${hitomiNozomiPath(state)}`, false, signal)
-      : resolveList(positive[0]);
-  const remainingPositive = folded
-    ? folded.rest
-    : useIndexRanking
-      ? positive
-      : positive.slice(1);
+      ? [
+          fetchNozomiUrl(
+            `${API_BASE}${hitomiNozomiPath(state)}`,
+            false,
+            signal
+          ),
+          positive,
+        ]
+      : [resolveList(positive[0]), positive.slice(1)];
   const [ids, allowed, alternativeSets, excludedSets, banned] =
     await Promise.all([
       basePromise,

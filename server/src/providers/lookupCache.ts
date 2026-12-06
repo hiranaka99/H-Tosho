@@ -1,7 +1,7 @@
 /**
- * Short-lived bounded LRU TTL cache with inflight deduplication for provider
- * reads (Metadata Provider search and series metadata, E-Hentai tag
- * suggestions).
+ * Short-lived bounded LRU TTL cache with inflight deduplication for upstream
+ * reads from Metadata Providers (search and series metadata) and Doujin
+ * Providers (E-Hentai tag suggestions).
  *
  * - Bounded by `maxEntries` (Map insertion order = LRU order).
  * - Concurrent identical reads share one upstream request while each caller
@@ -29,10 +29,12 @@ function abortError(reason: unknown): Error {
   return new Error(typeof reason === "string" && reason ? reason : "Aborted");
 }
 
-function awaitWithSignal<V>(
+/** Await `promise`, or reject as soon as `signal` aborts (calling `onAbort`
+ *  first); the promise itself keeps running for its other awaiters. */
+export function awaitWithSignal<V>(
   promise: Promise<V>,
   signal: AbortSignal | undefined,
-  onAbort: () => void
+  onAbort: () => void = () => undefined
 ): Promise<V> {
   if (!signal) return promise;
   if (signal.aborted) {

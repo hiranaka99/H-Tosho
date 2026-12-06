@@ -2,8 +2,8 @@ import * as React from "react";
 
 /** Above this many rows a FLIP pass costs more (a rect read per row) than the motion is worth. */
 const MAX_FLIP_ROWS = 50;
-/** A skipped pass re-reads its baseline once the tab panel's own entrance (130ms) is over. */
-const BASELINE_DELAY_MS = 250;
+/** User input that may rearrange rows: a press, a key, or a changed control. */
+const REARRANGING_INPUT = ["pointerdown", "keydown", "change"] as const;
 
 export const DEFAULT_MOTION_SELECTOR =
   "[data-download-id], [data-gallery-motion-id], [data-gallery-shortlist-id]";
@@ -46,18 +46,30 @@ function measureRows(container: HTMLElement, selector: string) {
   });
 }
 
-/** Run `task` once the page is idle after a short delay; returns its cancel. */
-function whenSettled(task: () => void): () => void {
-  let idle: number | undefined;
-  const timer = window.setTimeout(() => {
-    if (typeof window.requestIdleCallback === "function")
-      idle = window.requestIdleCallback(task, { timeout: 1000 });
-    else task();
-  }, BASELINE_DELAY_MS);
-  return () => {
-    window.clearTimeout(timer);
-    if (idle !== undefined) window.cancelIdleCallback(idle);
-  };
+/**
+ * Run `task` once, just before the first user input in `container` that could
+ * rearrange its rows (captured ahead of React's own handlers, so the layout is
+ * still the old one); returns its cancel. Input on a tab list only switches
+ * context, which never animates, so it reads nothing.
+ */
+function beforeNextInput(container: HTMLElement, task: () => void): () => void {
+  const cancel = () =>
+    REARRANGING_INPUT.forEach((type) =>
+      container.removeEventListener(type, onInput, true)
+    );
+  function onInput(event: Event) {
+    if (
+      event.target instanceof Element &&
+      event.target.closest('[role="tablist"]')
+    )
+      return;
+    cancel();
+    task();
+  }
+  REARRANGING_INPUT.forEach((type) =>
+    container.addEventListener(type, onInput, true)
+  );
+  return cancel;
 }
 
 /**
@@ -66,7 +78,8 @@ function whenSettled(task: () => void): () => void {
  * layout pass entirely: the first render, a new `context` (another tab or
  * scope, which the tab panel animates on its own), and every change while
  * `streaming` (appended results) up to the one that ends it. The next
- * comparison point is then read once the page settles.
+ * comparison point is then read only when the user's next input could
+ * rearrange the rows, so an idle tab never measures its cards.
  */
 export function useDownloaderTransitions(
   state: string,
@@ -95,7 +108,7 @@ export function useDownloaderTransitions(
     if (switched || streaming || settling) {
       previous.current = null;
       if (streaming) return undefined;
-      return whenSettled(() => {
+      return beforeNextInput(container, () => {
         const rows = measureRows(container, selector);
         previous.current = rows
           ? new Map(rows.map(({ id, position }) => [id, position]))

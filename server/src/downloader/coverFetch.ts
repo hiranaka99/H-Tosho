@@ -3,7 +3,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { DATA_DIR } from "../db/index.js";
 import { mapLimit } from "../lib/http.js";
-import { refreshHitomiImageUrl, routeHitomiImageUrl } from "./hitomi.js";
+import {
+  HITOMI_CDN,
+  refreshHitomiImageUrl,
+  routeHitomiImageUrl,
+} from "./hitomi.js";
 import { detectImageFormat } from "./ehentaiClient.js";
 import { EHENTAI_COVER_HOSTS } from "../contracts/doujinProviders/ehentai.js";
 import { ehentaiPreviewBytes, isEhentaiViewerUrl } from "./ehentai.js";
@@ -92,7 +96,7 @@ export async function coverCacheSettled(): Promise<void> {
  * entry or is a subdomain of one. Exact-name matching keeps this a closed set:
  * IP literals, other CDNs, and internal service names all fail.
  */
-const ALLOWED_HOSTS = ["uploads.mangadex.org", "gold-usergeneratedcontent.net"];
+const ALLOWED_HOSTS = ["uploads.mangadex.org", HITOMI_CDN];
 const NHENTAI_CDN_HOST = /^[it]\d+\.nhentai\.net$/i;
 /** E-Hentai cover CDN hosts (hotlink-protected: they need a family Referer). */
 const EH_COVER_HOSTS = new Set(EHENTAI_COVER_HOSTS);
@@ -681,7 +685,7 @@ async function loadMediaUncached(
   let res: Response;
   try {
     res = await fetchWithValidatedRedirects(source);
-    if (!res.ok && source.hostname.endsWith(".gold-usergeneratedcontent.net")) {
+    if (!res.ok && source.hostname.endsWith(`.${HITOMI_CDN}`)) {
       let refreshed: string | null = null;
       try {
         refreshed = await refreshHitomiImageUrl(source.href);

@@ -509,7 +509,7 @@ export function Downloader() {
   /** One page of the current single-source search, shared by the grid and its pager's prefetch. */
   const searchPageQuery = (targetPage: number) =>
     queryOptions({
-      queryKey: ["doujin-search", source, searchKey, sort, targetPage],
+      queryKey: queryKeys.doujinSearchPage(source, searchKey, sort, targetPage),
       queryFn:
         searchKey !== null
           ? () =>
@@ -521,8 +521,7 @@ export function Downloader() {
                 sort
               )
           : skipToken,
-      // Refocusing the window must not re-scrape Hitomi/nHentai.
-      staleTime: 5 * 60_000,
+      staleTime: QUERY_STALE_TIME.DOUJIN_PROVIDER,
     });
   const {
     data: searchResponse,

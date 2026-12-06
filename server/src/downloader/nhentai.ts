@@ -14,6 +14,7 @@ import {
 } from "./nhentaiSearch.js";
 import {
   descriptorIdentity,
+  ensureStartsWithinBudget,
   type DoujinGallery,
   type DoujinProvider,
   type DoujinSearchPageOptions,
@@ -750,12 +751,10 @@ async function searchTagsCached(
   let entry = suggestInflight.get(body);
   // A caller with a deadline skips a lookup it could not start in time,
   // without queueing for (and so delaying the next) suggestion slot.
-  if (
-    !entry &&
-    waitBudgetMs !== undefined &&
-    estimatedSlotWaitMs("suggest") > waitBudgetMs
-  )
-    return null;
+  if (!entry)
+    ensureStartsWithinBudget(waitBudgetMs, () =>
+      estimatedSlotWaitMs("suggest")
+    );
   if (!entry) {
     const ac = new AbortController();
     const promise = (async () => {

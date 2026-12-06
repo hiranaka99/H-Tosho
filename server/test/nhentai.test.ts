@@ -14,6 +14,7 @@ const { nhentaiProvider, nhentaiRateLimits } =
   await import("../src/downloader/nhentai.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
+const { SuggestionsSkipped } = await import("../src/downloader/types.js");
 
 type FetchHandler = (
   url: string,
@@ -1619,7 +1620,7 @@ test("a namespaced prefix never answers an unscoped longer prefix", async () => 
   assert.equal(bodies.length, 3);
 });
 
-test("autocomplete that cannot get a suggestion slot within its wait budget answers empty at once and takes no slot", async () => {
+test("autocomplete that cannot get a suggestion slot within its wait budget is skipped at once and takes no slot", async () => {
   process.env.NHENTAI_API_KEY = "test-key-123";
   // Earlier rate-limit tests may have left nHentai's adaptive slowdown
   // raised, so the effective gap between slots is measured, not assumed.
@@ -1646,14 +1647,12 @@ test("autocomplete that cannot get a suggestion slot within its wait budget answ
   const slotGapMs = Date.now() - at;
   at = Date.now();
 
-  const skipped = await nhentaiProvider.suggest!(
-    "overbudget",
-    5,
-    undefined,
-    undefined,
-    { waitBudgetMs: 100 }
+  await assert.rejects(
+    nhentaiProvider.suggest!("overbudget", 5, undefined, undefined, {
+      waitBudgetMs: 100,
+    }),
+    SuggestionsSkipped
   );
-  assert.deepEqual(skipped, []);
   assert.ok(Date.now() - at < slotGapMs / 2, "skipped without waiting");
   assert.deepEqual(asked, ["slotprimer", "slotgap"]);
 
