@@ -45,9 +45,15 @@ import {
   TabPanel,
   Spinner,
   Pager,
+  ProgressBar,
 } from "../components/ui";
 import { Switch } from "../components/switch";
 import { PageCountPill } from "../components/PageCountPill";
+import {
+  runBulkUnmatch,
+  selectedShelfRows,
+  toggleShelfSelection,
+} from "../lib/shelfSelection";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import {
   BETTER_EDITIONS_TAB,
@@ -107,6 +113,8 @@ const selectSyncingSeries = (all: Job[]): number[] =>
       : []
   );
 const BULK_UNMATCH_CONCURRENCY = 4;
+/** Chips shown in the selection bar before the rest fold behind "+N more". */
+const SELECTION_CHIP_LIMIT = 12;
 
 // Dialogs open on demand, so they stay out of the shelf's first paint and are
 // fetched once the shelf is idle; the first open is then as quick as before.
@@ -639,7 +647,8 @@ interface SeriesCardProps {
   /** Below the fold: the browser may skip rendering it until it nears the viewport. */
   contained?: boolean;
   onOpen: (row: SeriesRow) => void;
-  onToggle: (id: number) => void;
+  /** `range`: Shift+click, toggling every series from the last toggled one. */
+  onToggle: (id: number, range: boolean) => void;
   onPreview: (row: SeriesRow) => void;
   onEdit: (row: SeriesRow) => void;
   onUnmatch: (row: SeriesRow) => void;
@@ -699,9 +708,13 @@ const SeriesCard = React.memo(function SeriesCard({
         type="button"
         data-grid-cell
         className="flex w-full flex-col rounded-xl text-left"
+        onMouseDown={(event) => {
+          // Shift+click would otherwise also highlight the text in between.
+          if (selectMode && event.shiftKey) event.preventDefault();
+        }}
         onClick={(event) => {
           event.stopPropagation();
-          if (selectMode) onToggle(r.id);
+          if (selectMode) onToggle(r.id, event.shiftKey);
           else onOpen(r);
         }}
         title={
@@ -812,7 +825,10 @@ const SeriesCard = React.memo(function SeriesCard({
             variant={checked ? "default" : "outline"}
             aria-pressed={checked}
             aria-label={`${checked ? "Remove" : "Select"} ${r.name} ${checked ? "from" : "for"} merging`}
-            onClick={() => onToggle(r.id)}
+            onMouseDown={(event) => {
+              if (event.shiftKey) event.preventDefault();
+            }}
+            onClick={(event) => onToggle(r.id, event.shiftKey)}
           >
             <CheckSquare className="h-4 w-4" />
             {checked ? "Selected" : "Select"}
@@ -1333,8 +1349,8 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const closeRecovery = React.useCallback(() => setRecoveryFile(null), []);
   const closeMerge = React.useCallback(() => setMergeOpen(false), []);
   const selectedRows = React.useMemo(
-    () => rows.filter((row) => checked.has(row.id)),
-    [rows, checked]
+    () => selectedShelfRows(shelfIndex.byId, checked),
+    [shelfIndex, checked]
   );
   const matchedSelected = React.useMemo(
     () => selectedRows.filter((row) => row.providerId),
@@ -1375,14 +1391,38 @@ export function Libraries({ review = false }: { review?: boolean }) {
     setPage(1);
   };
 
-  const toggleCheck = React.useCallback((id: number) => {
+  /** The series toggled last, where a Shift+click range starts. */
+  const selectionAnchor = React.useRef<number | null>(null);
+  const filteredIds = React.useMemo(
+    () => filtered.map(({ row }) => row.id),
+    [filtered]
+  );
+  const toggleCheck = useStableCallback((id: number, range: boolean) => {
+    const anchor = selectionAnchor.current;
+    selectionAnchor.current = id;
+    setChecked((prev) =>
+      toggleShelfSelection(prev, id, { anchor, range, order: filteredIds })
+    );
+  });
+  const uncheck = React.useCallback((id: number) => {
     setChecked((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      next.delete(id);
       return next;
     });
   }, []);
+  const checkAll = (ids: readonly number[]) =>
+    setChecked((prev) => new Set([...prev, ...ids]));
+  const [chipsExpanded, setChipsExpanded] = React.useState(false);
+  const clearSelection = () => {
+    selectionAnchor.current = null;
+    setChipsExpanded(false);
+    setChecked(new Set());
+  };
+  const [unmatchProgress, setUnmatchProgress] = React.useState<{
+    done: number;
+    total: number;
+  } | null>(null);
 
   const enqueue = useMutation({
     mutationFn: ({
@@ -1490,31 +1530,12 @@ export function Libraries({ review = false }: { review?: boolean }) {
   });
 
   const bulkUnmatch = useMutation({
-    mutationFn: async (targets: SeriesRow[]) => {
-      const unmatched: number[] = [];
-      let failed = 0;
-      let coverFailed = 0;
-      let next = 0;
-      // A few requests in flight at once instead of strictly one after another.
-      const worker = async () => {
-        while (next < targets.length) {
-          const target = targets[next++];
-          try {
-            const res = await api.unmatch(target.id);
-            unmatched.push(target.id);
-            if (res.coverRepair?.status === "failed") coverFailed++;
-          } catch {
-            failed++;
-          }
-        }
-      };
-      await Promise.all(
-        Array.from(
-          { length: Math.min(BULK_UNMATCH_CONCURRENCY, targets.length) },
-          worker
-        )
-      );
-      return { unmatched, failed, coverFailed };
+    mutationFn: (targets: SeriesRow[]) => {
+      setUnmatchProgress({ done: 0, total: targets.length });
+      return runBulkUnmatch(targets, api.unmatch, {
+        concurrency: BULK_UNMATCH_CONCURRENCY,
+        onProgress: (done, total) => setUnmatchProgress({ done, total }),
+      });
     },
     onSuccess: ({ unmatched, failed, coverFailed }) => {
       const ok = unmatched.length;
@@ -1523,14 +1544,15 @@ export function Libraries({ review = false }: { review?: boolean }) {
         patchShelfSeries(qc, unmatched, unmatchedRow)
       );
       setBulkUnmatchOpen(false);
-      setChecked(new Set());
+      // The series that failed stay selected, ready to try again.
+      setChecked(new Set(failed));
       toast(
-        failed
+        failed.length
           ? {
               tone: "danger",
-              title: `Unmatched ${ok}, ${failed} failed`,
+              title: `Unmatched ${ok}, ${failed.length} failed`,
               description:
-                "Check the Tasks page or try the failed series again.",
+                "The series that failed stay selected, so you can try them again.",
             }
           : coverFailed
             ? {
@@ -1548,6 +1570,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
         title: "Unmatch failed",
         description: e instanceof Error ? e.message : String(e),
       }),
+    onSettled: () => setUnmatchProgress(null),
   });
 
   // "Delete files": first resolve the series' on-disk folder (for the
@@ -2031,6 +2054,29 @@ export function Libraries({ review = false }: { review?: boolean }) {
           </span>
           <Button
             size="sm"
+            variant="outline"
+            className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+            onClick={() => checkAll(visibleRows.map(({ row }) => row.id))}
+            disabled={visibleRows.every(({ row }) => checked.has(row.id))}
+            title={`Select the ${visibleRows.length} series on this page`}
+          >
+            <span>Select page</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+            aria-label="Select all matching"
+            onClick={() => checkAll(filteredIds)}
+            disabled={filteredIds.every((id) => checked.has(id))}
+            title={`Select all ${filteredIds.length} series matching the search and filter`}
+          >
+            <span>
+              Select all<span className="hidden sm:inline"> matching</span>
+            </span>
+          </Button>
+          <Button
+            size="sm"
             className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
             onClick={() => setMergeOpen(true)}
             disabled={checked.size < 2}
@@ -2080,7 +2126,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
             variant="ghost"
             className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
             disabled={checked.size === 0}
-            onClick={() => setChecked(new Set())}
+            onClick={clearSelection}
           >
             <span>
               Clear<span className="hidden sm:inline"> selection</span>
@@ -2092,7 +2138,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
             className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
             onClick={() => {
               setSelectMode(false);
-              setChecked(new Set());
+              clearSelection();
             }}
           >
             <span>
@@ -2104,7 +2150,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
               aria-label="Selected series"
               className="grid max-h-28 w-full grid-cols-1 gap-x-4 overflow-y-auto border-t border-border sm:grid-cols-2 xl:grid-cols-3"
             >
-              {selectedRows.map((row) => (
+              {(chipsExpanded
+                ? selectedRows
+                : selectedRows.slice(0, SELECTION_CHIP_LIMIT)
+              ).map((row) => (
                 <li
                   key={row.id}
                   data-library-motion-id={`selection:${row.id}`}
@@ -2121,13 +2170,26 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     variant="ghost"
                     className="shrink-0"
                     aria-label={`Remove ${row.name} from selection`}
-                    onClick={() => toggleCheck(row.id)}
+                    onClick={() => uncheck(row.id)}
                   >
                     <X className="h-4 w-4" />
                   </Button>
                 </li>
               ))}
             </ul>
+          )}
+          {selectedRows.length > SELECTION_CHIP_LIMIT && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="max-lg:min-h-11 pointer-coarse:min-h-11 sm:min-h-9"
+              aria-expanded={chipsExpanded}
+              onClick={() => setChipsExpanded((expanded) => !expanded)}
+            >
+              {chipsExpanded
+                ? "Show fewer"
+                : `+${selectedRows.length - SELECTION_CHIP_LIMIT} more`}
+            </Button>
           )}
         </div>
       )}
@@ -2293,6 +2355,22 @@ export function Libraries({ review = false }: { review?: boolean }) {
               open={bulkUnmatchOpen}
               title={`Unmatch ${matchedSelected.length} series?`}
               description="This removes each match and the metadata and covers previously applied by H-Tosho. Series without a match are skipped."
+              details={
+                unmatchProgress ? (
+                  <>
+                    <ProgressBar
+                      label="Unmatch progress"
+                      value={unmatchProgress.done}
+                      max={unmatchProgress.total}
+                      active
+                    />
+                    <p role="status" className="tabular-nums">
+                      {unmatchProgress.done} of {unmatchProgress.total}{" "}
+                      unmatched
+                    </p>
+                  </>
+                ) : undefined
+              }
               confirmLabel="Unmatch"
               danger
               pending={bulkUnmatch.isPending}
