@@ -504,8 +504,9 @@ api.post("/series/:id/manual-match", async (c) => {
     const seriesId = intParam(c.req.param("id"));
     if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
     const { credentials } = getCredentialMap();
-    const [series, meta] = await Promise.all([
+    const [series, currentTags, meta] = await Promise.all([
       client.getSeriesById(seriesId),
+      currentSeriesTags(client, seriesId),
       fetchProviderMetadata(ref.providerId, ref.providerSeriesId, credentials),
     ]);
     const candidate: CandidateMatch = {
@@ -518,7 +519,10 @@ api.post("/series/:id/manual-match", async (c) => {
       summary: meta.summary,
       score: titleScore(series.name, meta.title),
     };
-    return c.json(candidate);
+    return c.json({
+      candidate,
+      preview: buildCandidatePreview(seriesId, series.name, currentTags, meta),
+    });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
@@ -643,19 +647,30 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
         credentials
       ),
     ]);
-    return c.json({
-      ...previewableMetadata(meta),
-      titleChoices: seriesTitleChoices({
-        currentTitle: series.name,
-        currentTags,
-        meta,
-        plainTitleChosen: hasPlainTitleChoice(seriesId),
-      }),
-    });
+    return c.json(
+      buildCandidatePreview(seriesId, series.name, currentTags, meta)
+    );
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
 });
+
+function buildCandidatePreview(
+  seriesId: number,
+  currentTitle: string,
+  currentTags: string[],
+  meta: SeriesMetadata
+) {
+  return {
+    ...previewableMetadata(meta),
+    titleChoices: seriesTitleChoices({
+      currentTitle,
+      currentTags,
+      meta,
+      plainTitleChosen: hasPlainTitleChoice(seriesId),
+    }),
+  };
+}
 
 /** MangaDex covers go through the same-origin media proxy (see /series/:id/identify). */
 function previewableMetadata(meta: SeriesMetadata): SeriesMetadata {

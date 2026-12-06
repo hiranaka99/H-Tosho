@@ -362,3 +362,129 @@ test("hovering a shelf card and candidate row prefetches metadata without duplic
   expect(counts.get("field-policy:31")).toBe(1);
   expect(counts.get("preview:31")).toBe(1);
 });
+
+test("manual provider URL opens comparison in one round-trip and restores Load button focus on Back", async ({
+  page,
+}) => {
+  let candidateFetches = 0;
+
+  await page.route("**/__test__/cover.svg*", (route) =>
+    route.fulfill({
+      contentType: "image/svg+xml",
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="180"><rect width="120" height="180" fill="#395d65"/></svg>`,
+    })
+  );
+  await page.route("**/api/kavita/status", (route) =>
+    route.fulfill({ json: { configured: true, version: "0.9.0" } })
+  );
+  await page.route("**/api/kavita/libraries", (route) =>
+    route.fulfill({ json: [{ id: 7, name: "Manga" }] })
+  );
+  await page.route("**/api/kavita/libraries/7/series", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 41,
+          name: "Manual URL Series",
+          bookCount: 1,
+          pageCount: 90,
+          cover: null,
+          status: "unmatched",
+          providerId: null,
+          providerSeriesId: null,
+          matchScore: null,
+          confirmed: false,
+          lastSyncedAt: null,
+          dateAdded: null,
+          errorMessage: null,
+          artists: [],
+          tags: [],
+        },
+      ],
+    })
+  );
+  await page.route("**/api/series/41", (route) =>
+    route.fulfill({
+      json: seriesDetail({
+        series: { id: 41, libraryId: 7, name: "Manual URL Series" },
+        kavita: { summary: "Current manual summary" },
+      }),
+    })
+  );
+  await page.route("**/api/series/41/field-locks", (route) =>
+    route.fulfill({
+      json: { seriesId: 41, lockedFields: [], revision: 1, updatedAt: null },
+    })
+  );
+  await page.route("**/api/series/41/applied-cover", (route) =>
+    route.fulfill({ json: { coverUrl: null, volumeCoverUrls: null } })
+  );
+  await page.route("**/api/series/41/identify", (route) =>
+    route.fulfill({
+      json: {
+        matched: false,
+        searchedProviders: ["anilist"],
+        candidates: [],
+        best: null,
+        errors: {},
+      },
+    })
+  );
+  await page.route("**/api/series/41/candidates/**", (route) => {
+    candidateFetches++;
+    return route.fulfill({
+      json: candidatePreview(
+        "anilist",
+        "67890",
+        "Manual URL Target",
+        "Unexpected second fetch"
+      ),
+    });
+  });
+  await page.route("**/api/series/41/manual-match", (route) =>
+    route.fulfill({
+      json: {
+        candidate: {
+          providerId: "anilist",
+          providerSeriesId: "67890",
+          title: "Manual URL Target",
+          type: "MANGA",
+          score: 0.98,
+        },
+        preview: candidatePreview(
+          "anilist",
+          "67890",
+          "Manual URL Target",
+          "Single round-trip manual preview"
+        ),
+      },
+    })
+  );
+
+  await page.goto("/libraries/7");
+  await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
+  await page
+    .getByLabel("Password", { exact: true })
+    .fill("upgrade-test-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+
+  await page
+    .getByRole("button", { name: "Identify Manual URL Series", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Use a provider URL", { exact: true }).click();
+  await dialog
+    .getByLabel("MangaDex, MyAnimeList, or AniList series URL")
+    .fill("https://anilist.co/manga/67890/Manual-URL-Target");
+  await dialog.getByRole("button", { name: "Load", exact: true }).click();
+
+  await expect(
+    dialog.getByText("Single round-trip manual preview")
+  ).toBeVisible();
+  expect(candidateFetches).toBe(0);
+
+  await dialog.getByRole("button", { name: "Back to matches" }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Load", exact: true })
+  ).toBeFocused();
+});

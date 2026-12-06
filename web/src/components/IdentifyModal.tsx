@@ -278,17 +278,17 @@ function ComparisonValue({
 interface FieldRowProps {
   row: DiffRow;
   checked?: boolean;
-  onToggle?: () => void;
+  onToggle?: (field: string) => void;
   /** Protected fields are never overwritten: no checkbox, a visible lock and an inline way out. */
   locked?: boolean;
-  onUnlock?: () => void;
+  onUnlock?: (field: ProtectedField) => void;
   unlockDisabled?: boolean;
   /** Replaces the proposed value (the title chooser). */
   proposedControl?: React.ReactNode;
   note?: React.ReactNode;
 }
 
-function FieldRow({
+const FieldRow = React.memo(function FieldRow({
   row,
   checked,
   onToggle,
@@ -300,9 +300,10 @@ function FieldRow({
 }: FieldRowProps) {
   const labelId = React.useId();
   const merge = row.tagMerge;
+  const field = row.field;
   const showCheckbox =
     !locked &&
-    !!row.field &&
+    !!field &&
     (row.candidate.trim() !== "" || row.clearing) &&
     !!onToggle;
   const skipped = !!locked || (showCheckbox && !checked);
@@ -328,7 +329,7 @@ function FieldRow({
             <input
               type="checkbox"
               checked={!!checked}
-              onChange={onToggle}
+              onChange={() => onToggle(field)}
               className="h-4 w-4 shrink-0 accent-[var(--color-primary)]"
             />
             {row.label}
@@ -347,14 +348,14 @@ function FieldRow({
         {locked && (
           <div className="flex flex-wrap items-center gap-x-1 text-xs text-muted">
             <span>Protected</span>
-            {onUnlock && (
+            {onUnlock && isProtectedField(field) && (
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
                 aria-label={`Unlock ${row.label}`}
                 disabled={unlockDisabled}
-                onClick={onUnlock}
+                onClick={() => onUnlock(field)}
                 className="min-h-9 gap-1 px-1.5 pointer-coarse:min-h-11"
               >
                 <LockOpen aria-hidden="true" className="h-3.5 w-3.5" />
@@ -415,10 +416,10 @@ function FieldRow({
       </ComparisonValue>
     </div>
   );
-}
+});
 
 /** Candidate column for tag rows: existing tags are kept, provider tags are added (highlighted). */
-function MergedTags({
+const MergedTags = React.memo(function MergedTags({
   existing,
   incoming,
   dimmed,
@@ -427,11 +428,17 @@ function MergedTags({
   incoming: string[];
   dimmed?: boolean;
 }) {
+  const { merged, kept } = React.useMemo(() => {
+    if (incoming.length === 0)
+      return { merged: [] as string[], kept: new Set<string>() };
+    return {
+      merged: mergeTagLists(existing, incoming),
+      kept: new Set(
+        existing.map((t) => t.trim().toLowerCase()).filter(Boolean)
+      ),
+    };
+  }, [existing, incoming]);
   if (incoming.length === 0) return <span className="text-muted">—</span>;
-  const merged = mergeTagLists(existing, incoming);
-  const kept = new Set(
-    existing.map((t) => t.trim().toLowerCase()).filter(Boolean)
-  );
   return (
     <span
       className="min-w-0 flex-1"
@@ -456,7 +463,74 @@ function MergedTags({
       )}
     </span>
   );
-}
+});
+
+/**
+ * Isolated manual-URL disclosure so typing a Metadata Provider URL only
+ * re-renders this small form instead of the entire Identify dialog and list.
+ */
+const ManualUrlForm = React.memo(function ManualUrlForm({
+  open,
+  onOpenChange,
+  pending,
+  initialUrl,
+  onSubmit,
+  loadButtonRef,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  pending: boolean;
+  initialUrl: string;
+  onSubmit: (url: string) => void;
+  loadButtonRef: React.RefObject<HTMLButtonElement | null>;
+}) {
+  const [url, setUrl] = React.useState(initialUrl);
+  return (
+    <details
+      className="group"
+      open={open}
+      onToggle={(event) => onOpenChange(event.currentTarget.open)}
+    >
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 py-3 text-sm text-muted sm:min-h-9 sm:py-2 [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          aria-hidden="true"
+          className="h-4 w-4 shrink-0 group-open:rotate-90"
+        />
+        Use a provider URL
+      </summary>
+      <form
+        className="pt-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const trimmed = url.trim();
+          if (trimmed && !pending) onSubmit(trimmed);
+        }}
+      >
+        <Label htmlFor="manual-provider-url">
+          MangaDex, MyAnimeList, or AniList series URL
+        </Label>
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+          <Input
+            id="manual-provider-url"
+            type="url"
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+            placeholder="Paste a series URL"
+            autoComplete="off"
+          />
+          <Button
+            ref={loadButtonRef}
+            type="submit"
+            variant="outline"
+            disabled={!url.trim() || pending}
+          >
+            {pending ? <Spinner /> : <Link2 className="h-4 w-4" />} Load
+          </Button>
+        </div>
+      </form>
+    </details>
+  );
+});
 
 /** Fields that need no decision: they already match, or the provider has nothing to offer. Collapsed by default. */
 function UnchangedFields({ entries }: { entries: RowEntry[] }) {
@@ -640,7 +714,6 @@ export function IdentifyModal({
       ? document.activeElement
       : null
   );
-  const [manualUrl, setManualUrl] = React.useState("");
   const [manualOpen, setManualOpen] = React.useState(false);
   const [manualCandidate, setManualCandidate] =
     React.useState<MatchCandidate | null>(null);
@@ -879,8 +952,16 @@ export function IdentifyModal({
   });
 
   const resolveManual = useMutation({
-    mutationFn: () => api.manualMatch(seriesId, manualUrl),
-    onSuccess: (candidate) => {
+    mutationFn: (url: string) => api.manualMatch(seriesId, url),
+    onSuccess: ({ candidate, preview: previewData }) => {
+      qc.setQueryData(
+        queryKeys.identifyPreview(
+          seriesId,
+          candidate.providerId,
+          candidate.providerSeriesId
+        ),
+        previewData
+      );
       setManualCandidate(candidate);
       reviewCandidate(candidate);
     },
@@ -891,6 +972,15 @@ export function IdentifyModal({
         description: e instanceof Error ? e.message : String(e),
       }),
   });
+  const [submittedManualUrl, setSubmittedManualUrl] = React.useState("");
+  const { mutate: mutateManual } = resolveManual;
+  const submitManualUrl = React.useCallback(
+    (url: string) => {
+      setSubmittedManualUrl(url);
+      mutateManual(url);
+    },
+    [mutateManual]
+  );
 
   const [repairedCover, setRepairedCover] = React.useState<string | null>(null);
   // A cover URL Kavita has not served before, so the repaired cover is fetched afresh.
@@ -1347,16 +1437,21 @@ export function IdentifyModal({
       ? `Apply ${plural(totalChanges, "change")}`
       : "Apply match";
 
-  const toggleField = (field: string) =>
+  const toggleField = React.useCallback((field: string) => {
     setExcluded((prev) => {
       const next = new Set(prev);
       if (next.has(field)) next.delete(field);
       else next.add(field);
       return next;
     });
-  /** A row's include/exclude toggle; rows without a sync field have none. */
-  const fieldToggle = (field: string | undefined) =>
-    field ? () => toggleField(field) : undefined;
+  }, []);
+  const { mutate: mutateProtect } = protect;
+  const unlockField = React.useCallback(
+    (field: ProtectedField) => {
+      mutateProtect(field);
+    },
+    [mutateProtect]
+  );
 
   return (
     <>
@@ -1750,60 +1845,14 @@ export function IdentifyModal({
 
                 {!selected && !browseArtists && (
                   <div className="flex flex-col gap-3 border-t border-border pt-4">
-                    <details
-                      className="group"
+                    <ManualUrlForm
                       open={manualOpen}
-                      onToggle={(event) =>
-                        setManualOpen(event.currentTarget.open)
-                      }
-                    >
-                      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 py-3 text-sm text-muted sm:min-h-9 sm:py-2 [&::-webkit-details-marker]:hidden">
-                        <ChevronRight
-                          aria-hidden="true"
-                          className="h-4 w-4 shrink-0 group-open:rotate-90"
-                        />
-                        Use a provider URL
-                      </summary>
-                      <form
-                        className="pt-2"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          if (manualUrl.trim() && !resolveManual.isPending)
-                            resolveManual.mutate();
-                        }}
-                      >
-                        <Label htmlFor="manual-provider-url">
-                          MangaDex, MyAnimeList, or AniList series URL
-                        </Label>
-                        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-                          <Input
-                            id="manual-provider-url"
-                            type="url"
-                            value={manualUrl}
-                            onChange={(event) =>
-                              setManualUrl(event.target.value)
-                            }
-                            placeholder="Paste a series URL"
-                            autoComplete="off"
-                          />
-                          <Button
-                            ref={manualLoadButton}
-                            type="submit"
-                            variant="outline"
-                            disabled={
-                              !manualUrl.trim() || resolveManual.isPending
-                            }
-                          >
-                            {resolveManual.isPending ? (
-                              <Spinner />
-                            ) : (
-                              <Link2 className="h-4 w-4" />
-                            )}{" "}
-                            Load
-                          </Button>
-                        </div>
-                      </form>
-                    </details>
+                      onOpenChange={setManualOpen}
+                      pending={resolveManual.isPending}
+                      initialUrl={submittedManualUrl}
+                      onSubmit={submitManualUrl}
+                      loadButtonRef={manualLoadButton}
+                    />
                     {outcome?.errors &&
                       Object.keys(outcome.errors).length > 0 && (
                         <details className="group">
@@ -2097,7 +2146,7 @@ export function IdentifyModal({
                                   key={row.label}
                                   row={row}
                                   checked={included}
-                                  onToggle={fieldToggle(row.field)}
+                                  onToggle={toggleField}
                                   proposedControl={
                                     isTitle && hasTitleChoice ? (
                                       <>
@@ -2172,10 +2221,7 @@ export function IdentifyModal({
                                   apply.isPending ||
                                   !protection.isSuccess
                                 }
-                                onUnlock={() => {
-                                  if (isProtectedField(row.field))
-                                    protect.mutate(row.field);
-                                }}
+                                onUnlock={unlockField}
                               />
                             ))}
                           </div>
