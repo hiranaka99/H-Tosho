@@ -196,17 +196,19 @@ api.get("/cbz/series/:id", async (c) => {
   // Prefill chapter numbers (merge dialog) from the archives' existing metadata.
   // Bounded: a large series must not open every archive at once.
   const chapterNumbers: Record<string, string> = {};
-  await mapLimit(files, 8, async (f) => {
-    try {
-      const xml = await readComicInfo(f);
-      if (xml) {
-        const n = parseComicInfo(xml).fields.Number;
-        if (n && n.trim()) chapterNumbers[f] = n.trim();
+  if (c.req.query("chapters") !== "false") {
+    await mapLimit(files, 8, async (f) => {
+      try {
+        const xml = await readComicInfo(f);
+        if (xml) {
+          const n = parseComicInfo(xml).fields.Number;
+          if (n && n.trim()) chapterNumbers[f] = n.trim();
+        }
+      } catch {
+        // unreadable archive — leave the prefill empty
       }
-    } catch {
-      // unreadable archive — leave the prefill empty
-    }
-  });
+    });
+  }
   return c.json({
     seriesId: id,
     name: series.name,

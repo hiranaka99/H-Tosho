@@ -141,22 +141,32 @@ test.beforeEach(async ({ page }) => {
     );
 });
 
-test("deleting a series refreshes the Task list at once instead of at the next idle poll", async ({
+test("Delete files shows which folder it is resolving, then queues deletion from the confirmation", async ({
   page,
 }) => {
-  await mockShelves(page, { [MANGA]: [series(21, "Delete me")] });
+  await mockShelves(page, {
+    [MANGA]: [series(21, "Delete me"), series(22, "Keep me")],
+  });
   const tasks = await mockTasks(page);
-  await page.route("**/api/cbz/series/21", (route) =>
-    route.fulfill({
-      json: {
-        seriesId: 21,
-        name: "Delete me",
-        dir: "C:/Library/Manga/Delete me",
-        reason: null,
-        files: [],
-        chapterNumbers: {},
-      },
-    })
+  const folder = "C:/Library/Manga/Delete me";
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  let chapters: string | null = null;
+  await page.route(
+    (url) => url.pathname === "/api/cbz/series/21",
+    async (route) => {
+      chapters = new URL(route.request().url()).searchParams.get("chapters");
+      await held;
+      await route.fulfill({
+        json: {
+          seriesId: 21,
+          name: "Delete me",
+          dir: folder,
+          reason: null,
+          files: [],
+          chapterNumbers: {},
+        },
+      });
+    }
   );
   await page.route("**/api/jobs", (route) => {
     if (route.request().method() !== "POST") return route.fallback();
@@ -177,13 +187,26 @@ test("deleting a series refreshes the Task list at once instead of at the next i
   // Let the Task list settle into its idle (15 s) poll.
   await expect.poll(() => tasks.reads).toBeGreaterThan(0);
 
-  await cardMenu(page, "Delete me", "Delete files");
+  const dialog = page.getByRole("dialog").or(page.getByRole("alertdialog"));
+  const pending = card(page, "Delete me").getByRole("status");
+  try {
+    await cardMenu(page, "Delete me", "Delete files");
+    await expect(pending).toHaveText("Resolving folder…");
+    await expect(card(page, "Keep me")).not.toContainText("Resolving folder…");
+    await page.getByRole("button", { name: "Actions for Keep me" }).click();
+    await expect(
+      page.getByRole("menuitem", { name: "Delete files" })
+    ).toBeDisabled();
+    await expect(dialog).toBeHidden();
+  } finally {
+    release();
+  }
+  await expect(dialog).toContainText(folder);
+  await expect(pending).toBeHidden();
+  expect(chapters).toBe("false");
+
   const readsBefore = tasks.reads;
-  await page
-    .getByRole("alertdialog")
-    .or(page.getByRole("dialog"))
-    .getByRole("button", { name: "Delete", exact: true })
-    .click();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
   await expect
     .poll(() => tasks.reads, { timeout: 3_000 })
     .toBeGreaterThan(readsBefore);
@@ -191,6 +214,65 @@ test("deleting a series refreshes the Task list at once instead of at the next i
     timeout: 3_000,
   });
 });
+
+for (const { failure, response, title, detail } of [
+  {
+    failure: "the folder is unavailable",
+    response: {
+      json: {
+        seriesId: 21,
+        name: "Delete me",
+        dir: null,
+        reason: "The mapped folder is unavailable",
+        files: [],
+        chapterNumbers: {},
+      },
+    },
+    title: "Cannot locate this series on this machine",
+    detail: "The mapped folder is unavailable",
+  },
+  {
+    failure: "the request fails",
+    response: { status: 500, json: { error: "Could not reach Kavita" } },
+    title: "Could not load the series files",
+    detail: "Could not reach Kavita",
+  },
+]) {
+  test(`Delete files clears pending and gives feedback when ${failure}`, async ({
+    page,
+  }) => {
+    await mockShelves(page, { [MANGA]: [series(21, "Delete me")] });
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    await page.route(
+      (url) => url.pathname === "/api/cbz/series/21",
+      async (route) => {
+        await held;
+        await route.fulfill(response);
+      }
+    );
+    await signIn(page);
+    await page.goto(`/libraries/${MANGA}`);
+
+    const pending = card(page, "Delete me").getByRole("status");
+    try {
+      await cardMenu(page, "Delete me", "Delete files");
+      await expect(pending).toHaveText("Resolving folder…");
+    } finally {
+      release();
+    }
+    await expect(
+      page.getByRole("alert").filter({ hasText: title })
+    ).toContainText(detail);
+    await expect(pending).toBeHidden();
+    await expect(
+      page.getByRole("dialog").or(page.getByRole("alertdialog"))
+    ).toBeHidden();
+    await page.getByRole("button", { name: "Actions for Delete me" }).click();
+    await expect(
+      page.getByRole("menuitem", { name: "Delete files" })
+    ).toBeEnabled();
+  });
+}
 
 /** Library tools' Auto-match switch, with the tools panel open. */
 async function autoMatchSwitch(page: Page) {

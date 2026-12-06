@@ -1227,10 +1227,10 @@ export async function resolveExistingFileAsync(
 }
 
 /**
- * Async listCbzFiles: same traversal, depth bound and ordering, without
- * blocking readdir calls. `directoryErrors` names which unreadable folders
- * throw: none (`ignore`), only `dir` itself (`root`), or any folder walked
- * (`recursive`); the others are skipped.
+ * Async listCbzFiles: same traversal, depth bound and ordering, with up to
+ * four directory reads in flight. `directoryErrors` names which unreadable
+ * folders throw: none (`ignore`), only `dir` itself (`root`), or any folder
+ * walked (`recursive`); the others are skipped.
  */
 export async function listCbzFilesAsync(
   dir: string,
@@ -1238,27 +1238,39 @@ export async function listCbzFilesAsync(
   directoryErrors: "ignore" | "root" | "recursive" = "ignore"
 ): Promise<string[]> {
   const out: string[] = [];
-  const walk = async (d: string, depth: number): Promise<void> => {
-    let entries;
-    try {
-      entries = await fs.promises.readdir(d, { withFileTypes: true });
-    } catch (error) {
-      if (
-        directoryErrors === "recursive" ||
-        (depth === 0 && directoryErrors === "root")
-      )
-        throw error;
-      return;
-    }
-    for (const e of entries) {
-      if (e.isDirectory()) {
-        if (depth < maxDepth) await walk(path.join(d, e.name), depth + 1);
-      } else if (e.isFile() && e.name.toLowerCase().endsWith(".cbz")) {
-        out.push(path.join(d, e.name));
+  let directories = [dir];
+  for (let depth = 0; directories.length > 0; depth++) {
+    const contents = await mapLimit(directories, 4, async (directory) => {
+      try {
+        const entries = await fs.promises.readdir(directory, {
+          withFileTypes: true,
+        });
+        return { directory, entries };
+      } catch (error) {
+        if (
+          directoryErrors === "recursive" ||
+          (depth === 0 && directoryErrors === "root")
+        )
+          throw error;
+        return { directory, entries: [] };
+      }
+    });
+    const nextDirectories: string[] = [];
+    const descend = depth < maxDepth;
+    for (const { directory, entries } of contents) {
+      for (const entry of entries) {
+        if (descend && entry.isDirectory()) {
+          nextDirectories.push(path.join(directory, entry.name));
+        } else if (
+          entry.isFile() &&
+          entry.name.toLowerCase().endsWith(".cbz")
+        ) {
+          out.push(path.join(directory, entry.name));
+        }
       }
     }
-  };
-  await walk(dir, 0);
+    directories = nextDirectories;
+  }
   return out.toSorted((a, b) => a.localeCompare(b));
 }
 
