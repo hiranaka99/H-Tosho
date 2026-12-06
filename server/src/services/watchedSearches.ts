@@ -10,6 +10,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { getDb, schema, type Db } from "../db/index.js";
+import { topicRevision, trackTopic } from "../db/revisions.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import type { DoujinSearchResult } from "../downloader/types.js";
 import { parseDoujinSource, type DoujinSource } from "../contracts/doujin.js";
@@ -312,7 +313,6 @@ export function addWatchedSearch(
     .find((row) => sameWatchQuery(source, row.query, query));
   if (existing) return requireWatchedSearch(existing.id);
   const minutes = getWatchedSearchIntervalMinutes();
-  invalidateFeedCache();
   db.insert(schema.watchedSearches)
     .values({
       source,
@@ -472,7 +472,6 @@ export function updateWatchedSearch(id: number, input: unknown): WatchedSearch {
       )
       .run();
   });
-  invalidateFeedCache();
   if (changedSchedule) notifyWatchedScheduleChanged();
   return requireWatchedSearch(id);
 }
@@ -505,10 +504,7 @@ export function removeWatchedSearch(
       .run();
     return true;
   });
-  if (removed) {
-    invalidateFeedCache();
-    notifyWatchedScheduleChanged();
-  }
+  if (removed) notifyWatchedScheduleChanged();
   return removed;
 }
 
@@ -655,7 +651,6 @@ export function removeWatchedSearchFolder(
     tx.delete(schema.watchedSearchFolders)
       .where(eq(schema.watchedSearchFolders.id, id))
       .run();
-    invalidateFeedCache();
     return true;
   });
 }
@@ -1084,7 +1079,6 @@ export async function checkWatchedSearches(
             )
             .onConflictDoNothing()
             .run();
-          invalidateFeedCache();
         }
         // Only metadata already present in search results is used; never hydrate
         // galleries. Only finds still missing artists or language are touched,
@@ -1543,29 +1537,44 @@ type RetainedWatch = Omit<
 
 /**
  * History counts per feed filter and removed watches that still have retained
- * finds. Every write that can change either clears both: recorded finds,
- * review/restore, and adding, editing, filing or removing watches and folders.
+ * finds, read from the finds a watch recorded and from which watches exist and
+ * how they are filed. Triggers report every write to those columns, whichever
+ * module or statement makes it; a review or enrichment changes neither.
  */
-const feedCache: {
+const FOLLOWING_FEED = "module:following_feed";
+trackTopic(FOLLOWING_FEED, [
+  ...(["INSERT", "DELETE"] as const).flatMap((event) => [
+    { table: "watched_search_new", event },
+    { table: "watched_searches", event },
+  ]),
+  {
+    table: "watched_search_new",
+    event: "UPDATE",
+    columns: ["search_id", "source", "gallery_id", "query", "watch_label"],
+  },
+  { table: "watched_searches", event: "UPDATE", columns: ["id", "folder_id"] },
+]);
+
+let feedCache: {
+  revision: number;
   historyCounts: Map<string, number>;
   retained: RetainedWatch[] | undefined;
-} = { historyCounts: new Map(), retained: undefined };
+} = { revision: -1, historyCounts: new Map(), retained: undefined };
 
-function invalidateFeedCache(): void {
-  feedCache.historyCounts.clear();
-  feedCache.retained = undefined;
-}
-
-/** For writes that bypass this module (tests resetting tables). */
-export function invalidateFollowingFeedCache(): void {
-  invalidateFeedCache();
+/** The feed cache, emptied first when its rows were written since it was filled. */
+function currentFeedCache(): typeof feedCache {
+  const revision = topicRevision(FOLLOWING_FEED);
+  if (feedCache.revision !== revision)
+    feedCache = { revision, historyCounts: new Map(), retained: undefined };
+  return feedCache;
 }
 
 function retainedWatches(db: Db): RetainedWatch[] {
-  if (feedCache.retained) return feedCache.retained;
+  const cache = currentFeedCache();
+  if (cache.retained) return cache.retained;
   const table = schema.watchedSearchNew,
     watch = schema.watchedSearches;
-  feedCache.retained = db
+  cache.retained = db
     .select({
       id: table.searchId,
       query: table.query,
@@ -1584,7 +1593,7 @@ function retainedWatches(db: Db): RetainedWatch[] {
       source: parseDoujinSource(row.source),
       watchLabel: row.watchLabel || row.query,
     }));
-  return feedCache.retained;
+  return cache.retained;
 }
 
 /** Source, watch and folder filters; they apply before winner selection. */
@@ -1615,14 +1624,15 @@ function historyFilterKey(options: FollowingFeedOptions): string {
 /** History count for these filters: distinct galleries ever found, read from the cache when it is current. */
 function cachedHistoryCount(db: Db, options: FollowingFeedOptions): number {
   const key = historyFilterKey(options);
-  const cached = feedCache.historyCounts.get(key);
+  const { historyCounts } = currentFeedCache();
+  const cached = historyCounts.get(key);
   if (cached !== undefined) return cached;
   const filters = feedFilters(options);
   const count =
     db.get<{ n: number }>(
       sql`SELECT count(*) AS n FROM (SELECT 1 FROM watched_search_new ${filters ? sql`WHERE ${filters}` : sql``} GROUP BY source, gallery_id)`
     )?.n ?? 0;
-  feedCache.historyCounts.set(key, count);
+  historyCounts.set(key, count);
   return count;
 }
 
@@ -1693,7 +1703,10 @@ function queryGalleryFeed(
     betterEditionCount: rows[0]?.better_count ?? 0,
   };
   if (!inbox)
-    feedCache.historyCounts.set(historyFilterKey(options), counts.total);
+    currentFeedCache().historyCounts.set(
+      historyFilterKey(options),
+      counts.total
+    );
   const historyCount = inbox ? cachedHistoryCount(db, options) : counts.total;
   // Watch labels only; lastResultsJson blobs are not needed here.
   const current = new Map(
@@ -1792,7 +1805,6 @@ export function setGalleriesReviewed(
       if (found?.count !== ids.size) return false;
     }
     const reviewedAt = reviewed ? new Date().toISOString() : null;
-    invalidateFeedCache();
     for (const [source, ids] of byProvider)
       tx.update(table)
         .set({ reviewedAt })
@@ -1902,7 +1914,6 @@ function replayLegacyLastResults(db: Db): number {
       .onConflictDoNothing()
       .run();
     inserted += res.changes;
-    if (res.changes) invalidateFeedCache();
   }
   return inserted;
 }

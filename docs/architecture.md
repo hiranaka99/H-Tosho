@@ -645,7 +645,11 @@ behaviour is documented in the [README](../README.md) and the
   legacy-database migration start clean. Any other write to these tables must
   go through that writer or a reopen. Active download tasks are few and
   indexed, and are still read on every check. Rule: a check's results are
-  identical to a check that reads everything fresh.
+  identical to a check that reads everything fresh. These copies predate
+  `trackTopic()` and stay hand-maintained on purpose: a recorded download
+  updates one key and one profile in place, where a trigger-driven reload
+  would re-read both tables after every download. Recommendation eligibility
+  shares the same held owned set (`ownedGalleryKeys()`) under the same rule.
 - Better editions are part of the same check. `betterEditionReasons()` reports an
   incoming gallery as an uncensored/decensored edition of an owned copy that is
   censored or not marked either way: same work with censorship labels removed,
@@ -959,6 +963,10 @@ behaviour is documented in the [README](../README.md) and the
   selections with serve history in a transaction. Dismissal, feedback and undo
   share eligibility and reconciliation. Taste aggregation lives in
   `recommendationProfile.ts`.
+- `services/recommendationEligibility.ts` holds the dismissed gallery keys
+  (`dismissed_galleries`) between eligibility passes, against its own
+  `trackTopic()` topic, so any write to that table, by any module or raw SQL,
+  makes the next pass re-read it.
 - Completed Hitomi and nHentai downloads without `gallery_tags` rows (legacy
   downloads, failed captures) get their tags backfilled in the background:
   generation starts the backfill and never awaits it, so a roll uses the tags
@@ -981,6 +989,11 @@ behaviour is documented in the [README](../README.md) and the
   checkpoint on the discovery; outcomes are recorded in the check Task. There
   is no delivery queue, digest or backlog replay, and paused or edited watches
   never notify for obsolete work.
+- The Following feed memoizes each filter's History count and the removed
+  watches that still have retained finds against its `trackTopic()` topic:
+  triggers on `watched_search_new` (finds added, removed or re-attributed) and
+  `watched_searches` (watches added, removed or refiled) report every write,
+  so no write site clears the cache. A review or enrichment changes neither.
 - E-Hentai is watchable like Hitomi and nHentai: Watch on its searches and All
   sources lanes, the add-watch form, Suggested Follows, the feed filter, review
   (alone or in mixed batches), Home and Discord all include it through the

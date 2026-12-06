@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
+import { topicRevision, trackTopic } from "../db/revisions.js";
 import { getDownloaderSettings, type DownloaderSettings } from "./settings.js";
 import { getDoujinProvider } from "../downloader/providers.js";
 import {
@@ -72,15 +73,29 @@ function scopedKeys(
 
 const ACTIVE_STATUSES = ["completed", "queued", "downloading", "paused"];
 
-/** Dismissed gallery keys, held until a dismissal or undo writes the table. */
-let dismissedKeys: { db: object; keys: ReadonlySet<string> } | null = null;
+/**
+ * Dismissed gallery keys, held until the table is written again. Triggers
+ * report every write, whichever module or statement makes it.
+ */
+const DISMISSED_GALLERIES = "module:dismissed_galleries";
+trackTopic(
+  DISMISSED_GALLERIES,
+  (["INSERT", "UPDATE", "DELETE"] as const).map((event) => ({
+    table: "dismissed_galleries",
+    event,
+    ...(event === "UPDATE" ? { columns: ["source", "gallery_id"] } : {}),
+  }))
+);
+let dismissedKeys: { revision: number; keys: ReadonlySet<string> } | null =
+  null;
 
 function dismissedGalleryKeys(
   db: ReturnType<typeof getDb>
 ): ReadonlySet<string> {
-  if (dismissedKeys?.db !== db)
+  const revision = topicRevision(DISMISSED_GALLERIES);
+  if (dismissedKeys?.revision !== revision)
     dismissedKeys = {
-      db,
+      revision,
       keys: new Set(
         db
           .select({
@@ -93,11 +108,6 @@ function dismissedGalleryKeys(
       ),
     };
   return dismissedKeys.keys;
-}
-
-/** The dismissed-galleries table was written: the next context re-reads it. */
-export function invalidateDismissedGalleries(): void {
-  dismissedKeys = null;
 }
 
 /**

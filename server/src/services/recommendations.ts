@@ -37,7 +37,6 @@ import {
 import {
   buildEligibilityContext,
   eligibleRecommendations,
-  invalidateDismissedGalleries,
   type EligibilityContext,
   type EligibilityOptions,
 } from "./recommendationEligibility.js";
@@ -1730,7 +1729,6 @@ export async function dismissAndReplace(
         },
       })
       .run();
-    invalidateDismissedGalleries();
     profileRevision += 1;
     if (!cached) return displayedRecommendations(cached);
     return reconcileAndRespond(cached);
@@ -1861,7 +1859,6 @@ export async function undoDismiss(
       throw new RecommendationTargetError(
         "This gallery isn’t dismissed, so there is nothing to undo."
       );
-    invalidateDismissedGalleries();
     profileRevision += 1;
     return restoreHistoryItem(source, galleryId);
   });
