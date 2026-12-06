@@ -1,11 +1,7 @@
 export { lastSegment, pathContains } from "./paths.js";
 import { errnoCode } from "../contracts/guards.js";
 import { randomUUID, createHash } from "node:crypto";
-import {
-  archiveMutations,
-  archiveResource,
-  archiveResourceAsync,
-} from "./mutations.js";
+import { archiveMutations, archiveResourceAsync } from "./mutations.js";
 import { mapLimit } from "./http.js";
 import { deflateRaw, inflateRaw, inflateRawSync } from "node:zlib";
 import { promisify } from "node:util";
@@ -548,9 +544,12 @@ export async function rewriteZipEntry(
   entryName: string,
   data: Buffer
 ): Promise<void> {
-  return archiveMutations.run([archiveResource(srcPath)], async () => {
-    await rewriteZipEntryUnlocked(srcPath, entryName, data);
-  });
+  return archiveMutations.run(
+    [await archiveResourceAsync(srcPath)],
+    async () => {
+      await rewriteZipEntryUnlocked(srcPath, entryName, data);
+    }
+  );
 }
 
 interface RewriteVerifyResult {
@@ -1452,12 +1451,12 @@ async function moveFileAcross(src: string, dest: string): Promise<void> {
 }
 
 /** Write the given ComicInfo fields into a CBZ, preserving the other fields of any existing entry. */
-export function setComicInfoFields(
+export async function setComicInfoFields(
   file: string,
   fields: Record<string, string>,
   beforeWrite?: () => Promise<void>
 ): Promise<void> {
-  return archiveMutations.run([archiveResource(file)], async () => {
+  return archiveMutations.run([await archiveResourceAsync(file)], async () => {
     await beforeWrite?.();
     return setComicInfoFieldsUnlocked(file, fields);
   });
@@ -1567,13 +1566,13 @@ async function rewriteSeriesTitles(
 }
 
 /** Read, merge and publish one complete editor action under the same archive ownership. */
-export function editComicInfo(
+export async function editComicInfo(
   file: string,
   edit: { xml?: string; fields?: Record<string, string> },
   signal?: AbortSignal
 ): Promise<{ previousSeriesName?: string; xml: string }> {
   return archiveMutations.run(
-    [archiveResource(file)],
+    [await archiveResourceAsync(file)],
     async () => {
       const existing = await readComicInfo(file);
       const doc = existing

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import { errnoCode } from "../contracts/guards.js";
 
 /** Last path segment, tolerant of both separator styles (works cross-platform). */
@@ -61,6 +62,24 @@ export function canonicalPath(value: string): string {
     return fs.realpathSync.native(value);
   } catch {
     return safeRealpath(value);
+  }
+}
+
+// fs.promises.realpath is the native resolver (realpathSync.native); the
+// callback fs.realpath is the JS resolver safeRealpath uses. Each fallback
+// step mirrors canonicalPath so both variants spell paths identically.
+const realpathJs = promisify(fs.realpath);
+
+/** Non-blocking canonicalPath: a network-drive realpath never blocks the event loop. */
+export async function canonicalPathAsync(value: string): Promise<string> {
+  try {
+    return await fs.promises.realpath(value);
+  } catch {
+    try {
+      return await realpathJs(value);
+    } catch {
+      return value;
+    }
   }
 }
 
