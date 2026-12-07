@@ -120,7 +120,7 @@ api.get("/jobs/:id", (c) => {
     return c.json({ error: "Invalid log cursor" }, 400);
   const job = jobQueue.get(id);
   if (!job) return c.json({ error: "Job not found" }, 404);
-  return c.json({ job, logs: jobQueue.logs(job.id, undefined, afterLogId) });
+  return c.json({ job, logs: jobQueue.logs(job.id, { afterLogId }) });
 });
 
 api.post("/jobs/:id/cancel", (c) => {

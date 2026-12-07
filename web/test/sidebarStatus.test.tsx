@@ -58,6 +58,9 @@ async function setJobs(qc: QueryClient, jobs: Job[]) {
   });
 }
 
+/** Let a started mutation reach its request. */
+const settle = () => act(async () => {});
+
 void test("sidebar Cancel sends one request for a Task however often it is clicked", async () => {
   let release!: () => void;
   const cancels: number[] = [];
@@ -75,10 +78,12 @@ void test("sidebar Cancel sends one request for a Task however often it is click
   fireEvent.click(cancel);
   fireEvent.click(cancel);
   fireEvent.click(cancel);
+  await settle();
   assert.deepEqual(cancels, [1]);
 
   await act(async () => release());
   fireEvent.click(cancel);
+  await settle();
   assert.deepEqual(cancels, [1, 1]);
 });
 

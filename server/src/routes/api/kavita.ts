@@ -261,7 +261,16 @@ api.post("/kavita/connection", async (c) => {
       .where(eq(schema.keyValueStore.key, KAVITA_PREVIOUS_KEY))
       .run();
   }
-  return c.json({ saved: true, connected, test, canRestore, version, error });
+  return c.json({
+    saved: true,
+    connected,
+    test,
+    canRestore,
+    version,
+    error,
+    // The address this save replaced, so the client can tell a new server from a new key.
+    previousBaseUrl: previous.baseUrl,
+  });
 });
 
 api.post("/kavita/connection/restore", (c) => {

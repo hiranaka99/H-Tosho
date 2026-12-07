@@ -99,6 +99,7 @@ test("changing Kavita servers clears cached library series before returning to L
         connected: true,
         test: "Connected",
         canRestore: false,
+        previousBaseUrl: "https://a.test",
       },
     });
   });
@@ -153,6 +154,7 @@ test("saving a Kavita connection shows the save's test result without checking K
         canRestore: false,
         version: "0.9.1.0",
         error: null,
+        previousBaseUrl: "https://a.test",
       },
     })
   );

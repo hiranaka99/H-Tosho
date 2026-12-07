@@ -40,9 +40,21 @@ export function SettingsTabs<T extends string>({
  * a render of its own; the record is read when the next tab is shown.
  */
 export function useVisitedTabs<T extends string>(tab: T): (id: T) => boolean {
-  const [visited] = React.useState(() => new Set<T>([tab]));
-  React.useLayoutEffect(() => {
-    visited.add(tab);
-  }, [visited, tab]);
-  return (id: T) => id === tab || visited.has(id);
+  const [visits] = React.useState(() => createVisits(tab));
+  React.useLayoutEffect(() => visits.record(tab), [visits, tab]);
+  return (id: T) => id === tab || visits.has(id);
+}
+
+/**
+ * The tabs shown so far. Recording one swaps in a new set rather than
+ * changing the one earlier renders read.
+ */
+function createVisits<T>(first: T) {
+  let visited: ReadonlySet<T> = new Set([first]);
+  return {
+    has: (id: T) => visited.has(id),
+    record: (id: T) => {
+      if (!visited.has(id)) visited = new Set([...visited, id]);
+    },
+  };
 }

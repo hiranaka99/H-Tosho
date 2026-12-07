@@ -831,10 +831,24 @@ function AccountSettingsCard() {
   );
 }
 
+/**
+ * A draft setter for a section that shows a message about its values (a test
+ * result, say): an edit clears the message, which described the old values.
+ */
+function clearingSetter<T>(
+  setValue: (next: React.SetStateAction<T>) => void,
+  clear: () => void
+): (next: React.SetStateAction<T>) => void {
+  return (next) => {
+    clear();
+    setValue(next);
+  };
+}
+
 function KavitaConnectionCard() {
   const qc = useQueryClient();
   const kavita = useQuery({
-    queryKey: ["kavita-status"],
+    queryKey: queryKeys.kavitaStatus(),
     queryFn: api.kavitaStatus,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
@@ -852,6 +866,7 @@ function KavitaConnectionCard() {
     label: "Kavita connection",
     initial: { baseUrl: "", apiKey: "" },
     source: connectionSource,
+    onDiscard: () => setNotice(null),
     valid: (value) =>
       !httpUrlError(value.baseUrl) &&
       Boolean(value.apiKey.trim() || kavita.data?.hasApiKey),
@@ -878,10 +893,7 @@ function KavitaConnectionCard() {
   });
   const conn = connection.value;
   // A notice describes the values it was shown for, so an edit clears it.
-  const setConn = (next: KavitaConnection) => {
-    setNotice(null);
-    connection.setValue(next);
-  };
+  const setConn = clearingSetter(connection.setValue, () => setNotice(null));
   const connTouched = useFieldTouched();
   const revealed = useRevealed("connection");
   const testKavita = useMutation({
@@ -915,7 +927,7 @@ function KavitaConnectionCard() {
     mutationFn: api.restoreConnection,
     onSuccess: (result) => {
       connection.setValue({ baseUrl: result.baseUrl, apiKey: "" });
-      void qc.invalidateQueries({ queryKey: ["kavita-status"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.kavitaStatus() });
       setNotice({ tone: "success", title: "Previous connection restored." });
     },
     onError: (error) =>
@@ -1134,7 +1146,7 @@ function KavitaLibraryFoldersCard({ connected }: { connected: boolean }) {
       qc.setQueryData<DownloaderSettings>(["downloader-settings"], (current) =>
         current ? { ...current, libraryPathMappings } : current
       );
-      void qc.invalidateQueries({ queryKey: ["cbz-roots"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.cbzRoots() });
       void qc.invalidateQueries({ queryKey: queryKeys.cbzSeriesFiles() });
       return libraryPathMappings;
     },
@@ -1457,7 +1469,7 @@ function AutoScanCard({
 function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
   const qc = useQueryClient();
   const providers = useQuery({
-    queryKey: ["providers"],
+    queryKey: queryKeys.providers(),
     queryFn: api.providers,
   });
   const provs = providers.data ?? [];
@@ -1505,17 +1517,17 @@ function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
       api.saveProvider(v.id, { enabled: v.enabled }),
     onMutate: async (v) => {
       setToggling(v.id, true);
-      await qc.cancelQueries({ queryKey: ["providers"] });
+      await qc.cancelQueries({ queryKey: queryKeys.providers() });
       const previous = qc
-        .getQueryData<ProviderInfo[]>(["providers"])
+        .getQueryData<ProviderInfo[]>(queryKeys.providers())
         ?.find((provider) => provider.id === v.id)?.enabled;
-      qc.setQueryData<ProviderInfo[]>(["providers"], (current) =>
+      qc.setQueryData<ProviderInfo[]>(queryKeys.providers(), (current) =>
         patchProvider(current, v.id, { enabled: v.enabled })
       );
       return { previous };
     },
     onSuccess: (res, v) => {
-      qc.setQueryData<ProviderInfo[]>(["providers"], (current) =>
+      qc.setQueryData<ProviderInfo[]>(queryKeys.providers(), (current) =>
         patchProvider(current, v.id, res.provider)
       );
       toast({
@@ -1525,7 +1537,7 @@ function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
     },
     onError: (error, v, context) => {
       if (context?.previous !== undefined)
-        qc.setQueryData<ProviderInfo[]>(["providers"], (current) =>
+        qc.setQueryData<ProviderInfo[]>(queryKeys.providers(), (current) =>
           patchProvider(current, v.id, { enabled: context.previous })
         );
       toast({
@@ -1660,9 +1672,14 @@ function ProviderRow({
     () => provider.credentials ?? {},
     [provider.credentials]
   );
+  const [testMsg, setTestMsg] = React.useState<{
+    ok: boolean;
+    error?: string;
+  } | null>(null);
   const credentials = useSettingsDraft({
     id: draftId,
     label: `${provider.name} credentials`,
+    onDiscard: () => setTestMsg(null),
     initial: {},
     source: credentialsSource,
     valid: (value) =>
@@ -1674,7 +1691,7 @@ function ProviderRow({
       const saved = await api.saveProvider(provider.id, {
         credentials: value,
       });
-      qc.setQueryData<ProviderInfo[]>(["providers"], (current) =>
+      qc.setQueryData<ProviderInfo[]>(queryKeys.providers(), (current) =>
         patchProvider(current, provider.id, saved.provider)
       );
     },
@@ -1686,10 +1703,6 @@ function ProviderRow({
   const credentialsCheckChanged = useDepsChanged([revealed, credentials.valid]);
   if (credentialsCheckChanged && revealed && !credentials.valid && !open)
     setOpen(true);
-  const [testMsg, setTestMsg] = React.useState<{
-    ok: boolean;
-    error?: string;
-  } | null>(null);
   const test = useMutation({
     mutationFn: () => api.testProvider(provider.id),
     onSuccess: (r) => setTestMsg(r),
@@ -1701,10 +1714,9 @@ function ProviderRow({
   });
   // A test result describes the credentials and switch it ran with, so
   // changing either clears it.
-  const setCredentials: typeof credentials.setValue = (next) => {
-    setTestMsg(null);
-    credentials.setValue(next);
-  };
+  const setCredentials = clearingSetter(credentials.setValue, () =>
+    setTestMsg(null)
+  );
   const hasFields = provider.credentialFields.length > 0;
   const testBlocked = credentials.dirty
     ? "Save changes first to test the new credentials."
@@ -1909,10 +1921,7 @@ function ProviderRow({
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => {
-                    setTestMsg(null);
-                    credentials.discard();
-                  }}
+                  onClick={credentials.discard}
                   aria-label={`Revert ${provider.name} credential changes`}
                 >
                   <RotateCcw className="h-3.5 w-3.5" /> Revert
@@ -2574,7 +2583,7 @@ function EhentaiAccountCard() {
       }
       try {
         const next = await api.saveEhentaiAccount(body);
-        qc.setQueryData(["ehentai-account"], next);
+        qc.setQueryData(queryKeys.ehentaiAccount(), next);
         setConflict(false);
         return {
           site: next.site,
@@ -2634,14 +2643,16 @@ function EhentaiAccountCard() {
       // to the cache instead of fetching the account again. A draft result is
       // shown on its own and leaves the saved view untouched.
       if (result.saved) {
-        qc.setQueryData<EhentaiAccountView>(["ehentai-account"], (current) =>
-          current
-            ? {
-                ...current,
-                eHentai: result.eHentai,
-                exHentai: result.exHentai,
-              }
-            : current
+        qc.setQueryData<EhentaiAccountView>(
+          queryKeys.ehentaiAccount(),
+          (current) =>
+            current
+              ? {
+                  ...current,
+                  eHentai: result.eHentai,
+                  exHentai: result.exHentai,
+                }
+              : current
         );
         setTestResult(null);
       } else setTestResult(result);
@@ -2665,7 +2676,7 @@ function EhentaiAccountCard() {
   const remove = useMutation({
     mutationFn: () => api.removeEhentaiAccount(draft.value.revision),
     onSuccess: (next) => {
-      qc.setQueryData(["ehentai-account"], next);
+      qc.setQueryData(queryKeys.ehentaiAccount(), next);
       setRemoveOpen(false);
       setRemoveError("");
       setTestResult(null);
@@ -3039,11 +3050,15 @@ function NotificationsCard({
 }) {
   const qc = useQueryClient();
   const revealed = useRevealed("notifications");
+  const [notifMsg, setNotifMsg] = React.useState<{ discord: string } | null>(
+    null
+  );
   const notifications = useSettingsDraft({
     id: "notifications",
     label: "Notifications",
     initial: DEFAULT_NOTIFICATION_DRAFT,
     source: saved,
+    onDiscard: () => setNotifMsg(null),
     valid: (value) =>
       !value.discord.enabled || !httpUrlError(value.discord.webhookUrl, true),
     save: async (value) => {
@@ -3066,14 +3081,10 @@ function NotificationsCard({
   });
   const notif = notifications.value;
   const notifTouched = useFieldTouched();
-  const [notifMsg, setNotifMsg] = React.useState<{ discord: string } | null>(
-    null
-  );
   // A test result describes the settings it ran with, so an edit clears it.
-  const setNotif: typeof notifications.setValue = (next) => {
-    setNotifMsg(null);
-    notifications.setValue(next);
-  };
+  const setNotif = clearingSetter(notifications.setValue, () =>
+    setNotifMsg(null)
+  );
   const testNotif = useMutation({
     mutationFn: () => api.testNotifications(notif),
     onSuccess: (r) => setNotifMsg(r),
@@ -3172,10 +3183,7 @@ function NotificationsCard({
               <Button
                 variant="outline"
                 className="min-h-11"
-                onClick={() => {
-                  setNotifMsg(null);
-                  notifications.discard();
-                }}
+                onClick={notifications.discard}
               >
                 Load saved settings
               </Button>
@@ -3233,7 +3241,7 @@ export function Settings() {
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const kavita = useQuery({
-    queryKey: ["kavita-status"],
+    queryKey: queryKeys.kavitaStatus(),
     queryFn: api.kavitaStatus,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });

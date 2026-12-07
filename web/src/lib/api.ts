@@ -821,6 +821,8 @@ const isSaveConnectionReply = objectOf({
   /** The saved server's version and test error; the server's status cache already holds them. */
   version: maybe(isString),
   error: maybe(isString),
+  /** The address the save replaced: blank when none was saved. */
+  previousBaseUrl: isString,
 });
 export type SaveConnectionReply = Guarded<typeof isSaveConnectionReply>;
 const isTestConnectionReply = objectOf({
@@ -1485,7 +1487,10 @@ export const api = {
   jobs: (options?: RequestSignalOption) =>
     requestGet(isJobList, "/jobs", options),
   /** A Task and its logs; with `afterLogId`, only the log lines newer than it. */
-  job: (id: number, options?: RequestSignalOption, afterLogId?: number) =>
+  job: (
+    id: number,
+    { afterLogId, ...options }: GetRequestOptions & { afterLogId?: number } = {}
+  ) =>
     requestGet(
       isJobDetailReply,
       afterLogId === undefined

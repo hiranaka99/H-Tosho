@@ -39,7 +39,7 @@ function fakeServer() {
     tasks,
     calls,
     load: {
-      job: async (id: number, _options?: unknown, afterLogId?: number) => {
+      job: async (id: number, { afterLogId }: { afterLogId?: number } = {}) => {
         calls.push(afterLogId === undefined ? `${id}` : `${id}>${afterLogId}`);
         const stored = tasks.get(id)!;
         return {

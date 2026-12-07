@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useNavigate } from "react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Loader2,
   Clock,
@@ -37,32 +37,36 @@ import { jobLabel } from "../lib/utils";
 import { needsAttention } from "../../../server/src/contracts/jobAttention";
 import { ProgressBar } from "./ui";
 import { queryKeys } from "../lib/queryKeys";
+import {
+  CANCEL_JOB_KEY,
+  isJobMutationPending,
+  usePendingJobIds,
+} from "../lib/jobsQuery";
 import { prefetchRoute } from "../lib/routeChunks";
 
 const JobRow = React.memo(function JobRow({ job }: { job: Job }) {
   const qc = useQueryClient();
   const running = job.status === "running";
-  // One request per Task: repeat clicks while it is in flight do nothing.
-  const cancelling = React.useRef(false);
-  const [cancelPending, setCancelPending] = React.useState(false);
+  // Shares the Tasks page's Stop key: one request per Task, whichever control
+  // sent it, and each shows the other's request as pending.
+  const cancelMutation = useMutation({
+    mutationKey: CANCEL_JOB_KEY,
+    mutationFn: api.cancelJob,
+    onSuccess: (_, id) => {
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
+      void qc.invalidateQueries({ queryKey: queryKeys.job(id) });
+    },
+    onError: (error) =>
+      toast({
+        tone: "danger",
+        title: "Could not cancel task",
+        description: error.message,
+      }),
+  });
+  const cancelPending = usePendingJobIds(CANCEL_JOB_KEY).has(job.id);
   const cancel = () => {
-    if (cancelling.current) return;
-    cancelling.current = true;
-    setCancelPending(true);
-    api
-      .cancelJob(job.id)
-      .then(() => void qc.invalidateQueries({ queryKey: queryKeys.jobs() }))
-      .catch((error: unknown) =>
-        toast({
-          tone: "danger",
-          title: "Could not cancel job",
-          description: error instanceof Error ? error.message : String(error),
-        })
-      )
-      .finally(() => {
-        cancelling.current = false;
-        setCancelPending(false);
-      });
+    if (!isJobMutationPending(qc, CANCEL_JOB_KEY, job.id))
+      cancelMutation.mutate(job.id);
   };
   return (
     <div className="flex flex-col gap-1">

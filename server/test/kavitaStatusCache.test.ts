@@ -157,3 +157,9 @@ test("with Kavita not configured, status answers without any Kavita request", as
   });
   assert.equal(requests, 0);
 });
+
+test("a saved connection reports the address it replaced", async () => {
+  setKavitaConnection({ baseUrl: "https://g.test", apiKey: "key" });
+  const saved = await save({ baseUrl: "https://h.test", apiKey: "other" });
+  assert.equal(saved.previousBaseUrl, "https://g.test");
+});

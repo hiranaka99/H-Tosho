@@ -38,11 +38,6 @@ export function onTaskRowChange(listener: (id: number) => void): () => void {
   };
 }
 
-/** The latest write to any Task row. */
-export function taskRevision(): number {
-  return topicRevision(TASKS);
-}
-
 /**
  * The latest write the Task list reply depends on: Task rows, plus the sync
  * history that names series a Task only knows by id.

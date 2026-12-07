@@ -31,6 +31,7 @@ const connected = {
   canRestore: false,
   version: "0.9.1.0",
   error: null,
+  previousBaseUrl: "https://a.test",
 };
 
 const invalidated = (qc: QueryClient, key: readonly unknown[]) =>
@@ -77,7 +78,6 @@ test("the save result becomes the Kavita status without refetching it", async ()
     baseUrl: "https://b.test",
     hasApiKey: true,
     version: "0.9.1.0",
-    apiVersion: "0.8.9",
     error: null,
   });
   assert.equal(invalidated(qc, ["kavita-status"]), false);
@@ -95,10 +95,46 @@ test("a failed save test becomes the Kavita status error", async () => {
       canRestore: true,
       version: null,
       error: "Unauthorized",
+      previousBaseUrl: "https://a.test",
     },
   });
   const status = qc.getQueryData<KavitaStatus>(["kavita-status"]);
   assert.equal(status?.version, null);
   assert.equal(status?.error, "Unauthorized");
   assert.equal(status?.hasApiKey, true);
+});
+
+test("an Auth Key change saved before the status loaded still keeps Kavita data", async () => {
+  const qc = seeded();
+  qc.removeQueries({ queryKey: ["kavita-status"] });
+  await applyKavitaConnectionSave(qc, {
+    previous: undefined,
+    saved: { baseUrl: "https://a.test", apiKey: "rotated" },
+    result: connected,
+  });
+  assert.deepEqual(qc.getQueryData(["libraries"]), [{ id: 7, name: "Manga" }]);
+  assert.equal(invalidated(qc, ["libraries"]), true);
+});
+
+test("an address the status still shows is not trusted over the one the save replaced", async () => {
+  const qc = seeded();
+  await applyKavitaConnectionSave(qc, {
+    previous: savedStatus,
+    saved: { baseUrl: "https://a.test", apiKey: "rotated" },
+    result: { ...connected, previousBaseUrl: "https://b.test" },
+  });
+  assert.equal(qc.getQueryData(["libraries"]), undefined);
+});
+
+test("an Auth Key change at the same address keeps the status' API version", async () => {
+  const qc = seeded();
+  await applyKavitaConnectionSave(qc, {
+    previous: savedStatus,
+    saved: { baseUrl: "https://a.test", apiKey: "rotated" },
+    result: connected,
+  });
+  assert.equal(
+    qc.getQueryData<KavitaStatus>(["kavita-status"])?.apiVersion,
+    "0.8.9"
+  );
 });

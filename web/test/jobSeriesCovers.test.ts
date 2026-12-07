@@ -103,3 +103,51 @@ test("polls that change nothing about covers return the same lookup", () => {
   const second = covers.observe([{ ...job, progressCurrent: 1 }]);
   assert.equal(second, first);
 });
+
+test("a cover-changing Task with a sampled series list refreshes every series' cover when it Settles", () => {
+  const covers = createSeriesCovers("session-a");
+  const sampled = makeJob({
+    id: 8,
+    type: "match-library",
+    status: "running",
+    finishedAt: null,
+    context: { series: [evening], seriesCount: 40 },
+  });
+  const other = makeJob({ id: 4, context: { series: [anthology] } });
+  const before = covers.observe([sampled, other]);
+  const after = covers.observe([
+    { ...sampled, status: "completed", finishedAt: "2026-11-28 09:30:00" },
+    other,
+  ]);
+  assert.notEqual(after(evening.id), before(evening.id));
+  assert.notEqual(after(anthology.id), before(anthology.id));
+  assert.notEqual(after(99), before(99));
+  assert.equal(
+    covers.observe([
+      { ...sampled, status: "completed", finishedAt: "2026-11-28 09:30:00" },
+    ]),
+    after
+  );
+});
+
+test("a later per-series refresh still wins over an earlier sampled one", () => {
+  const covers = createSeriesCovers("session-a");
+  const library = covers.observe([
+    makeJob({
+      id: 9,
+      type: "match-library",
+      finishedAt: "2026-11-28 09:00:00",
+      context: { series: [evening], seriesCount: 40 },
+    }),
+  ]);
+  const synced = covers.observe([
+    makeJob({
+      id: 10,
+      type: "sync-series",
+      finishedAt: "2026-11-28 10:00:00",
+      context: { series: [anthology] },
+    }),
+  ]);
+  assert.notEqual(synced(anthology.id), library(anthology.id));
+  assert.equal(synced(evening.id), library(evening.id));
+});
