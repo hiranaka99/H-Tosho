@@ -86,6 +86,7 @@ import {
   ACTIVE_JOB_POLL_MS,
   jobDetailsQuery,
   prefetchJobDetails,
+  type JobDetails,
 } from "../lib/jobDetails";
 import { isRecord } from "../../../server/src/contracts/guards";
 import { queryKeys } from "../lib/queryKeys";
