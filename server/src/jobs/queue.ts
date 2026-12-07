@@ -883,12 +883,22 @@ class JobQueue {
       .run();
   }
 
-  /** The newest `limit` log lines of one job, oldest first. */
-  logs(jobId: number, limit = JOB_LOG_LIMIT): JobLog[] {
+  /**
+   * The newest `limit` log lines of one job, oldest first. With `afterLogId`,
+   * only lines newer than that log id, so a watcher can fetch just the tail.
+   */
+  logs(jobId: number, limit = JOB_LOG_LIMIT, afterLogId?: number): JobLog[] {
     return getDb()
       .select()
       .from(schema.jobLogs)
-      .where(eq(schema.jobLogs.jobId, jobId))
+      .where(
+        afterLogId === undefined
+          ? eq(schema.jobLogs.jobId, jobId)
+          : and(
+              eq(schema.jobLogs.jobId, jobId),
+              gt(schema.jobLogs.id, afterLogId)
+            )
+      )
       .orderBy(desc(schema.jobLogs.id))
       .limit(limit)
       .all()
