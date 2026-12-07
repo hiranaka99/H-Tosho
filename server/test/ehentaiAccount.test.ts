@@ -4,8 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { after, test } from "node:test";
-import type { EhentaiAccountView } from "../src/contracts/ehentai.js";
+import dns from "node:dns";
+import { after, test, type TestContext } from "node:test";
+import {
+  isEhentaiSiteAccess,
+  type EhentaiAccountView,
+} from "../src/contracts/ehentai.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-ehentai-account-")
@@ -15,6 +19,7 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 // Dynamic imports: the DB and account modules snapshot HTOSHO_DATA_DIR at load.
 const { initDb, closeDb } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");
+const { resetEhentaiGate } = await import("../src/downloader/ehentaiGate.js");
 
 initDb();
 const app = createApp();
@@ -214,6 +219,74 @@ test("session validation rejects malformed cookie input", async () => {
     json("PUT", { session: SESSION, expectedRevision: 5, evil: true })
   );
   assert.equal(extra.status, 400);
+});
+
+// Name resolution fails, so the access test settles as "unavailable" without
+// contacting a real host. The gate is reset so it does not pace the two checks.
+function stubUnreachableUpstream(t: TestContext): void {
+  resetEhentaiGate({
+    html: { minGapMs: 0, maxConcurrent: 1 },
+    api: { minGapMs: 0, maxConcurrent: 1 },
+  });
+  t.after(() => resetEhentaiGate());
+  t.mock.method(
+    dns,
+    "lookup",
+    (
+      _hostname: string,
+      _options: unknown,
+      callback: (error: Error | null, addresses: unknown[]) => void
+    ) => callback(new Error("getaddrinfo ENOTFOUND"), [])
+  );
+}
+
+test("a saved-account test returns the exact access the account view then reports", async (t) => {
+  stubUnreachableUpstream(t);
+  const response = await app.request(
+    "/api/settings/ehentai/test",
+    json("POST", { mode: "saved" })
+  );
+  assert.equal(response.status, 200);
+  const result = (await response.json()) as {
+    eHentai: unknown;
+    exHentai: unknown;
+    testedAt: string;
+    saved: boolean;
+  };
+  assert.equal(result.saved, true);
+  for (const access of [result.eHentai, result.exHentai]) {
+    assert.ok(isEhentaiSiteAccess(access), "each site is a public site access");
+    assert.equal(access.state, "unavailable");
+    assert.equal(access.testedAt, result.testedAt);
+    assert.equal("detail" in access, false, "no server-log detail leaks");
+  }
+  // The client patches its account cache from this response instead of
+  // fetching the account again, so the stored view must match it exactly.
+  const view = await getAccount();
+  assert.deepEqual(view.eHentai, result.eHentai);
+  assert.deepEqual(view.exHentai, result.exHentai);
+});
+
+test("a draft test returns timestamped access but leaves the saved view alone", async (t) => {
+  stubUnreachableUpstream(t);
+  const before = await getAccount();
+  const response = await app.request(
+    "/api/settings/ehentai/test",
+    json("POST", { mode: "draft", session: SESSION })
+  );
+  assert.equal(response.status, 200);
+  const result = (await response.json()) as {
+    eHentai: unknown;
+    exHentai: unknown;
+    testedAt: string;
+    saved: boolean;
+  };
+  assert.equal(result.saved, false);
+  for (const access of [result.eHentai, result.exHentai]) {
+    assert.ok(isEhentaiSiteAccess(access), "each site is a public site access");
+    assert.equal(access.testedAt, result.testedAt);
+  }
+  assert.deepEqual(await getAccount(), before);
 });
 
 test("delete removes the session, bumps the revision, and requires the current revision", async () => {

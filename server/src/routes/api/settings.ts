@@ -395,26 +395,23 @@ api.post("/settings/ehentai/test", async (c) => {
     const result = await testEhentaiAccess(session, {
       signal: controller.signal,
     });
-    // Record timestamped evidence only for the SAVED account; a draft test
-    // must not alter the saved account's state (nor save the draft).
-    if (body.mode === "saved") {
-      recordAccess({
-        eHentai: {
-          state: result.eHentai.state,
-          testedAt: result.testedAt,
-          message: result.eHentai.message,
-        },
-        exHentai: {
-          state: result.exHentai.state,
-          testedAt: result.testedAt,
-          message: result.exHentai.message,
-        },
-      });
-    }
+    // Public, timestamped evidence (never the server-log detail). For the
+    // SAVED account it is recorded, and the response is exactly what the
+    // account view now reports, so clients can apply it without a refetch.
+    // A draft test must not alter the saved account's state (nor save it).
+    const siteAccess = (evidence: typeof result.eHentai) => ({
+      state: evidence.state,
+      testedAt: result.testedAt,
+      ...(evidence.message === undefined ? {} : { message: evidence.message }),
+    });
+    const access = {
+      eHentai: siteAccess(result.eHentai),
+      exHentai: siteAccess(result.exHentai),
+    };
+    if (body.mode === "saved") recordAccess(access);
     return c.json(
       {
-        eHentai: result.eHentai,
-        exHentai: result.exHentai,
+        ...access,
         testedAt: result.testedAt,
         saved: body.mode === "saved",
       },
