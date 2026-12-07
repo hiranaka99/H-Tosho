@@ -81,6 +81,13 @@ import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useNow, useNowUntil } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
+import {
+  jobSeries,
+  seriesCovers,
+  type SeriesCoverUrl,
+  type SeriesTarget,
+} from "../lib/jobSeries";
+import { useHeldOrder } from "../lib/useHeldOrder";
 import { toast } from "../lib/toast";
 import { optimisticJobMutation, patchJobCaches } from "../lib/jobsQuery";
 import { isRecord } from "../../../server/src/contracts/guards";
@@ -224,41 +231,17 @@ function jobTarget(job: Job): string {
     : "All libraries";
 }
 
-function jobSeries(job: Job): { id: number; name: string }[] {
-  const targets = job.context?.series ?? [];
-  const ids = [
-    job.payload.seriesId,
-    ...(Array.isArray(job.payload.seriesIds)
-      ? (job.payload.seriesIds as unknown[])
-      : []),
-  ];
-  const series = new Map(targets.map((target) => [target.id, target]));
-  for (const id of ids) {
-    if (
-      typeof id === "number" &&
-      Number.isSafeInteger(id) &&
-      id > 0 &&
-      !series.has(id)
-    ) {
-      series.set(id, { id, name: `Series #${id}` });
-    }
-  }
-  return [...series.values()];
-}
-
 /** Reuse Kavita's authenticated image proxy; polling never remounts images. */
 function SeriesCover({
   series,
-  version,
+  coverUrl,
   className,
 }: {
-  series?: { id: number; name: string };
-  version: string;
+  series?: SeriesTarget;
+  coverUrl: SeriesCoverUrl;
   className?: string;
 }) {
-  const src = series
-    ? `/api/kavita/series/${series.id}/cover?v=${encodeURIComponent(version)}`
-    : undefined;
+  const src = series ? coverUrl(series.id) : undefined;
   const [failedSrc, setFailedSrc] = React.useState<string>();
   // Skip leading brackets and punctuation so "[Circle (Artist)] Title" shows a letter, not "[".
   const initial = series
@@ -298,14 +281,17 @@ function SeriesCover({
 /** A cover when the task targets a series; otherwise a glyph for what kind of work it is. */
 function JobCover({
   job,
+  series,
+  coverUrl,
   className,
   chipClassName,
 }: {
   job: Job;
+  series: readonly SeriesTarget[];
+  coverUrl: SeriesCoverUrl;
   className?: string;
   chipClassName?: string;
 }) {
-  const series = jobSeries(job);
   if (!series.length) {
     const Glyph = JOB_GLYPH[job.type] ?? ListChecks;
     return (
@@ -331,7 +317,7 @@ function JobCover({
     >
       <SeriesCover
         series={series[0]}
-        version={job.finishedAt ?? job.startedAt ?? job.createdAt}
+        coverUrl={coverUrl}
         className={cn("w-8 rounded sm:w-10", className)}
       />
       {series.length > 1 && (
@@ -346,8 +332,13 @@ function JobCover({
   );
 }
 
-function AffectedSeries({ job }: { job: Job }) {
-  const series = jobSeries(job);
+function AffectedSeries({
+  series,
+  coverUrl,
+}: {
+  series: readonly SeriesTarget[];
+  coverUrl: SeriesCoverUrl;
+}) {
   if (!series.length) return null;
   return (
     <ul className="space-y-2 py-2 text-sm">
@@ -355,7 +346,7 @@ function AffectedSeries({ job }: { job: Job }) {
         <li key={target.id} className="flex min-w-0 items-center gap-2">
           <SeriesCover
             series={target}
-            version={job.finishedAt ?? job.startedAt ?? job.createdAt}
+            coverUrl={coverUrl}
             className="w-10 rounded sm:w-12"
           />
           <span className="min-w-0 break-words">
@@ -1105,7 +1096,8 @@ function RunningFacts({ job }: { job: Job }) {
     total > 0 &&
     current > 0 &&
     Boolean(job.startedAt);
-  const now = useNow(1000, needsEta);
+  // The estimate is rounded to minutes, so a quarter-minute tick is fresh enough.
+  const now = useNow(15_000, needsEta);
   const percent = total > 0 ? Math.round((current / total) * 100) : null;
   const started = job.startedAt
     ? new Date(toIsoUtc(job.startedAt)).getTime()
@@ -1474,10 +1466,12 @@ function AttentionBanner({
 /** One-click Dismiss on a row, without opening its details. */
 function RowDismiss({
   job,
+  target,
   pending,
   onDismiss,
 }: {
   job: Job;
+  target: string;
   pending: boolean;
   onDismiss: (id: number) => void;
 }) {
@@ -1485,7 +1479,7 @@ function RowDismiss({
   return (
     <DismissButton
       variant="ghost"
-      label={`Dismiss task #${job.id}: ${jobTarget(job)}`}
+      label={`Dismiss task #${job.id}: ${target}`}
       pending={pending}
       onClick={() => onDismiss(job.id)}
     />
@@ -1501,6 +1495,7 @@ const JobListRow = React.memo(function JobListRow({
   retryPending,
   retryDisabled,
   dismissPending,
+  coverUrl,
   actions,
 }: {
   job: Job;
@@ -1510,8 +1505,13 @@ const JobListRow = React.memo(function JobListRow({
   retryPending: boolean;
   retryDisabled: boolean;
   dismissPending: boolean;
+  /** Shared by every row; changes only when a cover-changing Task Settles. */
+  coverUrl: SeriesCoverUrl;
   actions: JobRowActions;
 }) {
+  // Derived once per render; the label, cover, and controls all read them.
+  const target = jobTarget(job);
+  const series = jobSeries(job);
   const summary = jobSummary(job);
   const retryable = job.status === "failed" && job.type !== "restore-metadata";
   return (
@@ -1530,7 +1530,7 @@ const JobListRow = React.memo(function JobListRow({
           actions.open(job.id);
       }}
     >
-      <JobCover job={job} />
+      <JobCover job={job} series={series} coverUrl={coverUrl} />
       <div className="min-w-0">
         <h2 className="font-sans text-sm leading-snug [overflow-wrap:anywhere]">
           <button
@@ -1538,13 +1538,13 @@ const JobListRow = React.memo(function JobListRow({
             id={`task-open-${job.id}`}
             data-task-open={job.id}
             aria-current={selected ? "true" : undefined}
-            aria-label={`View details for task #${job.id}: ${jobTarget(job)}`}
+            aria-label={`View details for task #${job.id}: ${target}`}
             onClick={() => actions.open(job.id)}
             className="rounded text-left font-semibold underline-offset-4 hover:underline"
           >
             {jobLabel(job.type, job.payload)}
           </button>{" "}
-          <span className="text-muted">{jobTarget(job)}</span>
+          <span className="text-muted">{target}</span>
         </h2>
         {summary && (
           <p
@@ -1569,7 +1569,7 @@ const JobListRow = React.memo(function JobListRow({
               value={job.progressCurrent}
               max={job.progressTotal}
               active
-              label={`Progress for ${jobTarget(job)}`}
+              label={`Progress for ${target}`}
               className="h-1.5 max-w-xs"
             />
             {job.progressTotal > 0 && (
@@ -1607,6 +1607,7 @@ const JobListRow = React.memo(function JobListRow({
         )}
         <RowDismiss
           job={job}
+          target={target}
           pending={dismissPending}
           onDismiss={actions.dismiss}
         />
@@ -1615,7 +1616,7 @@ const JobListRow = React.memo(function JobListRow({
             className={cn(controlClass, "hover:bg-danger/10 hover:text-danger")}
             size="sm"
             variant="ghost"
-            aria-label={`Stop task #${job.id}: ${jobTarget(job)}`}
+            aria-label={`Stop task #${job.id}: ${target}`}
             onClick={() => actions.requestStop(job.id)}
           >
             Stop
@@ -1651,6 +1652,8 @@ const priority = (job: Job) =>
         ? 2
         : 3;
 
+const jobId = (job: Job) => job.id;
+
 export function Jobs() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawFilter = searchParams.get("filter");
@@ -1671,8 +1674,6 @@ export function Jobs() {
     null
   );
   const [stopConfirmId, setStopConfirmId] = React.useState<number | null>(null);
-  // While the pointer is over the list, the order it saw on entry.
-  const [frozen, setFrozen] = React.useState<readonly number[] | null>(null);
   const titleRef = React.useRef<HTMLHeadingElement>(null);
   const inspector = useMediaQuery(INSPECTOR_QUERY);
   const qc = useQueryClient();
@@ -1927,16 +1928,12 @@ export function Jobs() {
         }),
     [jobs, filter, type, query]
   );
-  // While the pointer is over the list, rows keep their place instead of re-sorting under it.
-  const visibleJobs = React.useMemo(() => {
-    if (!frozen) return sorted;
-    const position = new Map(frozen.map((id, index) => [id, index]));
-    return [...sorted].toSorted(
-      (a, b) =>
-        (position.get(a.id) ?? Infinity) - (position.get(b.id) ?? Infinity) ||
-        b.id - a.id
-    );
-  }, [sorted, frozen]);
+  // While the pointer is over the list, rows keep their place instead of
+  // re-sorting under it; only a list with active Tasks can re-sort at all.
+  const anyActive = React.useMemo(() => jobs.some(isActive), [jobs]);
+  const heldOrder = useHeldOrder(sorted, jobId, anyActive);
+  const visibleJobs = heldOrder.items;
+  const coverUrl = React.useMemo(() => seriesCovers.observe(jobs), [jobs]);
   const { statusCounts, failedCount, warningCount } = React.useMemo(() => {
     let activeCount = 0;
     let attentionCount = 0;
@@ -2042,6 +2039,7 @@ export function Jobs() {
 
   const renderDetails = (mode: PanelMode) => {
     const job = selectedJob;
+    const series = job ? jobSeries(job) : [];
     const active = job !== undefined && isActive(job);
     const failed = job?.status === "failed";
     return (
@@ -2050,6 +2048,8 @@ export function Jobs() {
           {job && (
             <JobCover
               job={job}
+              series={series}
+              coverUrl={coverUrl}
               className="w-11 sm:w-14"
               chipClassName="h-11 w-11 sm:h-14 sm:w-14"
             />
@@ -2186,7 +2186,7 @@ export function Jobs() {
               {(job.context?.libraryName ||
                 (job.type === "apply-series" &&
                   typeof job.payload.selectedTitle === "string") ||
-                jobSeries(job).length > 1) && (
+                series.length > 1) && (
                 <section className="space-y-2">
                   {job.type === "apply-series" &&
                     typeof job.payload.selectedTitle === "string" && (
@@ -2199,12 +2199,12 @@ export function Jobs() {
                       Library: {job.context.libraryName}
                     </p>
                   )}
-                  {jobSeries(job).length > 1 && (
+                  {series.length > 1 && (
                     <Disclosure
-                      label={`Affected series (${jobSeries(job).length})`}
+                      label={`Affected series (${series.length})`}
                       summaryClassName="px-0"
                     >
-                      <AffectedSeries job={job} />
+                      <AffectedSeries series={series} coverUrl={coverUrl} />
                     </Disclosure>
                   )}
                 </section>
@@ -2410,11 +2410,8 @@ export function Jobs() {
             aria-labelledby={`jobs-panel-tab-${filter}`}
             className="!p-0 divide-y divide-border"
             onKeyDown={onListKeyDown}
-            onPointerEnter={(event) => {
-              if (event.pointerType === "mouse")
-                setFrozen(sorted.map((job) => job.id));
-            }}
-            onPointerLeave={() => setFrozen(null)}
+            onPointerEnter={heldOrder.onPointerEnter}
+            onPointerLeave={heldOrder.onPointerLeave}
           >
             {jobsQuery.isError && (
               <ErrorState
@@ -2497,6 +2494,7 @@ export function Jobs() {
                     retryMutation.isPending || clearMutation.isPending
                   }
                   dismissPending={pendingDismissIds.has(job.id)}
+                  coverUrl={coverUrl}
                   actions={rowActions}
                 />
               ))
