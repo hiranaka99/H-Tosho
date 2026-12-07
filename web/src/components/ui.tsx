@@ -721,13 +721,27 @@ export function Disclosure({
   children,
   className,
   summaryClassName,
+  lazy = false,
+  open,
+  onToggle,
   ...props
 }: React.ComponentPropsWithoutRef<"details"> & {
   label: React.ReactNode;
   summaryClassName?: string;
+  /** Mount the content only once the disclosure is first opened, then keep it (like LazyDetails). */
+  lazy?: boolean;
 }) {
+  const [opened, setOpened] = React.useState(Boolean(open));
   return (
-    <details className={cn("group/disclosure min-w-0", className)} {...props}>
+    <details
+      className={cn("group/disclosure min-w-0", className)}
+      {...props}
+      open={open}
+      onToggle={(event) => {
+        if (lazy && event.currentTarget.open) setOpened(true);
+        onToggle?.(event);
+      }}
+    >
       <summary
         className={cn(
           "flex min-h-9 cursor-pointer list-none items-center justify-between gap-2 rounded-md px-3 py-2 text-sm font-medium text-muted transition-colors duration-150 hover:text-foreground [&::-webkit-details-marker]:hidden",
@@ -740,7 +754,7 @@ export function Disclosure({
           aria-hidden="true"
         />
       </summary>
-      {children}
+      {(!lazy || opened || open) && children}
     </details>
   );
 }

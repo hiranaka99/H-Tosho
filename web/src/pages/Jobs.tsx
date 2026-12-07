@@ -1651,6 +1651,310 @@ const priority = (job: Job) =>
         ? 2
         : 3;
 
+interface JobPanelActions {
+  dismiss: (id: number) => void;
+  restore: (id: number) => void;
+  close: () => void;
+  refetch: () => void;
+  retry: (id: number) => void;
+  requestStop: (id: number) => void;
+  keepRunning: () => void;
+  stop: (id: number) => void;
+  requestClear: (id: number) => void;
+}
+
+/**
+ * Task details for the inspector or the drawer. Memoized with stable actions,
+ * so typing in Task search re-renders the list but not an open Task whose data
+ * stays the same.
+ */
+const JobDetailsPanel = React.memo(function JobDetailsPanel({
+  mode,
+  selectedId,
+  job,
+  details,
+  detailError,
+  detailPending,
+  detailUpdatedAt,
+  titleRef,
+  dismissPending,
+  restorePending,
+  stopConfirmOpen,
+  stopPending,
+  retryPending,
+  retryDisabled,
+  actions,
+}: {
+  mode: PanelMode;
+  selectedId: number;
+  job: Job | undefined;
+  details: JobDetails | undefined;
+  detailError: Error | null;
+  detailPending: boolean;
+  detailUpdatedAt: number;
+  titleRef: React.RefObject<HTMLHeadingElement | null>;
+  dismissPending: boolean;
+  restorePending: boolean;
+  /** The inline Stop confirmation is open for this Task. */
+  stopConfirmOpen: boolean;
+  stopPending: boolean;
+  retryPending: boolean;
+  /** Retry and Remove from history wait while another Task action is in flight. */
+  retryDisabled: boolean;
+  actions: JobPanelActions;
+}) {
+  const active = job !== undefined && isActive(job);
+  const failed = job?.status === "failed";
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
+      <div className="relative flex shrink-0 items-start gap-3 border-b border-border p-4 pr-16 sm:p-5 sm:pr-16">
+        {job && (
+          <JobCover
+            job={job}
+            className="w-11 sm:w-14"
+            chipClassName="h-11 w-11 sm:h-14 sm:w-14"
+          />
+        )}
+        <div className="min-w-0 flex-1">
+          <PanelTitle ref={titleRef} mode={mode}>
+            {job ? jobTarget(job) : "Task details"}
+          </PanelTitle>
+          <PanelDescription mode={mode}>
+            {job ? `${jobLabel(job.type, job.payload)} · ` : ""}Task #
+            {selectedId}
+          </PanelDescription>
+          {job && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <JobStatus job={job} />
+              <AttentionActions
+                job={job}
+                dismiss={{
+                  onDismiss: () => actions.dismiss(job.id),
+                  pending: dismissPending,
+                }}
+                restore={{
+                  onRestore: () => actions.restore(job.id),
+                  pending: restorePending,
+                }}
+              />
+            </div>
+          )}
+        </div>
+        {mode === "inline" && (
+          <button
+            type="button"
+            aria-label="Close task details"
+            onClick={actions.close}
+            className="ui-button ui-button-icon absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+      <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-4 sm:p-5">
+        {detailError && (
+          <ErrorState
+            title="Could not load task details"
+            description={detailError.message}
+            onRetry={actions.refetch}
+          />
+        )}
+        {detailPending && (
+          <div
+            role="status"
+            className="flex items-center gap-2 text-sm text-muted"
+          >
+            <Spinner /> Loading task details…
+          </div>
+        )}
+        {job && (
+          <>
+            {active ? (
+              <>
+                {stopConfirmOpen && (
+                  <StopConfirm
+                    job={job}
+                    pending={stopPending}
+                    onKeep={actions.keepRunning}
+                    onStop={() => actions.stop(job.id)}
+                  />
+                )}
+                <RunningFacts job={job} />
+                <p className="text-sm text-muted">
+                  {JOB_PURPOSE[job.type] ?? jobOutcome(job)}.
+                </p>
+              </>
+            ) : failed ? (
+              <>
+                <FailureCard
+                  job={job}
+                  retry={
+                    job.type === "restore-metadata"
+                      ? undefined
+                      : {
+                          onClick: () => actions.retry(job.id),
+                          pending: retryPending,
+                          disabled: retryDisabled,
+                        }
+                  }
+                />
+                {job.type === "restore-metadata" &&
+                  typeof job.payload.seriesId === "number" && (
+                    <section className="space-y-2">
+                      <h3 className="text-sm font-semibold">
+                        Metadata history
+                      </h3>
+                      <p className="text-sm text-muted">
+                        Inspect the observed before-and-after values. Failed or
+                        interrupted restores require a fresh reviewed preview,
+                        never a blind retry.
+                      </p>
+                      <Button asChild variant="outline" className="min-h-11">
+                        <Link
+                          to={`/libraries?series=${job.payload.seriesId}&action=identify`}
+                        >
+                          Open series metadata history
+                        </Link>
+                      </Button>
+                    </section>
+                  )}
+              </>
+            ) : (
+              <section className="space-y-2">
+                <h3 className="text-sm font-semibold">Summary</h3>
+                <p className="text-sm">{jobOutcome(job)}</p>
+                {JOB_PURPOSE[job.type] && (
+                  <p className="text-sm text-muted">{JOB_PURPOSE[job.type]}.</p>
+                )}
+                {job.type === "restore-metadata" &&
+                  typeof job.payload.seriesId === "number" && (
+                    <div className="pt-2">
+                      <Button asChild variant="outline" className="min-h-11">
+                        <Link
+                          to={`/libraries?series=${job.payload.seriesId}&action=identify`}
+                        >
+                          Open series metadata history
+                        </Link>
+                      </Button>
+                    </div>
+                  )}
+                {/* The summary counts the finds; the tab lists them. */}
+                {job.type === "find-better-editions" && (
+                  <div className="pt-2">
+                    <Button asChild variant="outline" className="min-h-11">
+                      <Link to={BETTER_EDITIONS_TAB}>Open Better editions</Link>
+                    </Button>
+                  </div>
+                )}
+              </section>
+            )}
+            {(job.context?.libraryName ||
+              (job.type === "apply-series" &&
+                typeof job.payload.selectedTitle === "string") ||
+              jobSeries(job).length > 1) && (
+              <section className="space-y-2">
+                {job.type === "apply-series" &&
+                  typeof job.payload.selectedTitle === "string" && (
+                    <p className="text-sm">
+                      Selected title: {job.payload.selectedTitle}
+                    </p>
+                  )}
+                {job.context?.libraryName && (
+                  <p className="text-sm">Library: {job.context.libraryName}</p>
+                )}
+                {jobSeries(job).length > 1 && (
+                  <Disclosure
+                    label={`Affected series (${jobSeries(job).length})`}
+                    summaryClassName="px-0"
+                    lazy
+                  >
+                    <AffectedSeries job={job} />
+                  </Disclosure>
+                )}
+              </section>
+            )}
+            {job.result !== null && job.result !== undefined && (
+              <Disclosure label="Recorded result" summaryClassName="px-0" lazy>
+                <div className="pt-3">
+                  <StructuredValue value={job.result} />
+                </div>
+              </Disclosure>
+            )}
+            <Disclosure label="Timing" summaryClassName="px-0">
+              <p className="mt-2 text-sm">{duration(job)}</p>
+              <dl className="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+                {[
+                  ["Created", job.createdAt],
+                  ["Started", job.startedAt],
+                  ["Finished", job.finishedAt],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="text-xs text-muted">{label}</dt>
+                    <dd className="mt-1 break-words">{timestamp(value)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Disclosure>
+            <Disclosure label="Technical details" summaryClassName="px-0" lazy>
+              <p className="py-3 font-mono text-xs text-muted">
+                {job.type} · Task #{job.id}
+              </p>
+              <StructuredValue value={job.payload} />
+            </Disclosure>
+          </>
+        )}
+        {details && (
+          <Disclosure
+            label={`Logs (${details.logs.length})`}
+            open={active || failed}
+            summaryClassName="px-0"
+            lazy
+          >
+            <div className="pt-3">
+              <LogConsole jobId={details.job.id} logs={details.logs} />
+            </div>
+          </Disclosure>
+        )}
+      </div>
+      {job && (failed || active) && (
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-2 text-xs text-muted sm:px-5">
+          {failed ? (
+            <>
+              <span>Remove this failed task and its logs from history.</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={controlClass}
+                disabled={retryDisabled}
+                onClick={() => actions.requestClear(job.id)}
+              >
+                <Trash2 className="h-4 w-4" /> Remove from history
+              </Button>
+            </>
+          ) : (
+            <>
+              <UpdatedAgo updatedAt={detailUpdatedAt} />
+              {!stopConfirmOpen && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={cn(
+                    controlClass,
+                    "hover:bg-danger/10 hover:text-danger"
+                  )}
+                  onClick={() => actions.requestStop(job.id)}
+                >
+                  Stop task
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
 export function Jobs() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawFilter = searchParams.get("filter");
@@ -1965,27 +2269,6 @@ export function Jobs() {
     !jobsQuery.isPending && !(jobsQuery.isError && !jobsQuery.data);
   const openJob = (id: number, replace = false) =>
     updateUrl({ job: id }, replace);
-  const retryFor = (job: Job): RetryControl | undefined =>
-    job.type === "restore-metadata"
-      ? undefined
-      : {
-          onClick: () => retryMutation.mutate(job.id),
-          pending:
-            retryMutation.isPending && retryMutation.variables === job.id,
-          disabled: retryMutation.isPending || clearMutation.isPending,
-        };
-  const stopConfirm = (job: Job) =>
-    stopConfirmId === job.id &&
-    isActive(job) && (
-      <StopConfirm
-        job={job}
-        pending={
-          cancelMutation.isPending && cancelMutation.variables === job.id
-        }
-        onKeep={() => setStopConfirmId(null)}
-        onStop={() => cancelMutation.mutate(job.id)}
-      />
-    );
   // Rows are memoized, so their callbacks must be stable; they read the latest render through a ref.
   const dismissFromRow = (id: number) => {
     const ids = visibleJobs.map((job) => job.id);
@@ -2040,259 +2323,87 @@ export function Jobs() {
       openJob(Number(next.dataset.taskOpen), true);
   };
 
-  const renderDetails = (mode: PanelMode) => {
-    const job = selectedJob;
-    const active = job !== undefined && isActive(job);
-    const failed = job?.status === "failed";
-    return (
-      <div className="flex h-full min-h-0 min-w-0 flex-col">
-        <div className="relative flex shrink-0 items-start gap-3 border-b border-border p-4 pr-16 sm:p-5 sm:pr-16">
-          {job && (
-            <JobCover
-              job={job}
-              className="w-11 sm:w-14"
-              chipClassName="h-11 w-11 sm:h-14 sm:w-14"
-            />
-          )}
-          <div className="min-w-0 flex-1">
-            <PanelTitle ref={titleRef} mode={mode}>
-              {job ? jobTarget(job) : "Task details"}
-            </PanelTitle>
-            <PanelDescription mode={mode}>
-              {job ? `${jobLabel(job.type, job.payload)} · ` : ""}Task #
-              {selectedId}
-            </PanelDescription>
-            {job && (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <JobStatus job={job} />
-                <AttentionActions
-                  job={job}
-                  dismiss={{
-                    onDismiss: () =>
-                      dismissTask(job.id, () =>
-                        titleRef.current?.focus({ preventScroll: true })
-                      ),
-                    pending: pendingDismissIds.has(job.id),
-                  }}
-                  restore={{
-                    // The Restore control is replaced by Dismiss, so keep focus on the task.
-                    onRestore: () => {
-                      titleRef.current?.focus({ preventScroll: true });
-                      restoreMutation.mutate(job.id);
-                    },
-                    pending: pendingRestoreIds.has(job.id),
-                  }}
-                />
-              </div>
-            )}
-          </div>
-          {mode === "inline" && (
-            <button
-              type="button"
-              aria-label="Close task details"
-              onClick={() => {
-                updateUrl({ job: null });
-                document.getElementById(`task-open-${selectedId}`)?.focus();
-              }}
-              className="ui-button ui-button-icon absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-foreground"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </div>
-        <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-4 sm:p-5">
-          {detailQuery.isError && (
-            <ErrorState
-              title="Could not load task details"
-              description={detailQuery.error.message}
-              onRetry={() => void detailQuery.refetch()}
-            />
-          )}
-          {detailQuery.isPending && (
-            <div
-              role="status"
-              className="flex items-center gap-2 text-sm text-muted"
-            >
-              <Spinner /> Loading task details…
-            </div>
-          )}
-          {job && (
-            <>
-              {active ? (
-                <>
-                  {stopConfirm(job)}
-                  <RunningFacts job={job} />
-                  <p className="text-sm text-muted">
-                    {JOB_PURPOSE[job.type] ?? jobOutcome(job)}.
-                  </p>
-                </>
-              ) : failed ? (
-                <>
-                  <FailureCard job={job} retry={retryFor(job)} />
-                  {job.type === "restore-metadata" &&
-                    typeof job.payload.seriesId === "number" && (
-                      <section className="space-y-2">
-                        <h3 className="text-sm font-semibold">
-                          Metadata history
-                        </h3>
-                        <p className="text-sm text-muted">
-                          Inspect the observed before-and-after values. Failed
-                          or interrupted restores require a fresh reviewed
-                          preview, never a blind retry.
-                        </p>
-                        <Button asChild variant="outline" className="min-h-11">
-                          <Link
-                            to={`/libraries?series=${job.payload.seriesId}&action=identify`}
-                          >
-                            Open series metadata history
-                          </Link>
-                        </Button>
-                      </section>
-                    )}
-                </>
-              ) : (
-                <section className="space-y-2">
-                  <h3 className="text-sm font-semibold">Summary</h3>
-                  <p className="text-sm">{jobOutcome(job)}</p>
-                  {JOB_PURPOSE[job.type] && (
-                    <p className="text-sm text-muted">
-                      {JOB_PURPOSE[job.type]}.
-                    </p>
-                  )}
-                  {job.type === "restore-metadata" &&
-                    typeof job.payload.seriesId === "number" && (
-                      <div className="pt-2">
-                        <Button asChild variant="outline" className="min-h-11">
-                          <Link
-                            to={`/libraries?series=${job.payload.seriesId}&action=identify`}
-                          >
-                            Open series metadata history
-                          </Link>
-                        </Button>
-                      </div>
-                    )}
-                  {/* The summary counts the finds; the tab lists them. */}
-                  {job.type === "find-better-editions" && (
-                    <div className="pt-2">
-                      <Button asChild variant="outline" className="min-h-11">
-                        <Link to={BETTER_EDITIONS_TAB}>
-                          Open Better editions
-                        </Link>
-                      </Button>
-                    </div>
-                  )}
-                </section>
-              )}
-              {(job.context?.libraryName ||
-                (job.type === "apply-series" &&
-                  typeof job.payload.selectedTitle === "string") ||
-                jobSeries(job).length > 1) && (
-                <section className="space-y-2">
-                  {job.type === "apply-series" &&
-                    typeof job.payload.selectedTitle === "string" && (
-                      <p className="text-sm">
-                        Selected title: {job.payload.selectedTitle}
-                      </p>
-                    )}
-                  {job.context?.libraryName && (
-                    <p className="text-sm">
-                      Library: {job.context.libraryName}
-                    </p>
-                  )}
-                  {jobSeries(job).length > 1 && (
-                    <Disclosure
-                      label={`Affected series (${jobSeries(job).length})`}
-                      summaryClassName="px-0"
-                    >
-                      <AffectedSeries job={job} />
-                    </Disclosure>
-                  )}
-                </section>
-              )}
-              {job.result !== null && job.result !== undefined && (
-                <Disclosure label="Recorded result" summaryClassName="px-0">
-                  <div className="pt-3">
-                    <StructuredValue value={job.result} />
-                  </div>
-                </Disclosure>
-              )}
-              <Disclosure label="Timing" summaryClassName="px-0">
-                <p className="mt-2 text-sm">{duration(job)}</p>
-                <dl className="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-                  {[
-                    ["Created", job.createdAt],
-                    ["Started", job.startedAt],
-                    ["Finished", job.finishedAt],
-                  ].map(([label, value]) => (
-                    <div key={label}>
-                      <dt className="text-xs text-muted">{label}</dt>
-                      <dd className="mt-1 break-words">{timestamp(value)}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </Disclosure>
-              <Disclosure label="Technical details" summaryClassName="px-0">
-                <p className="py-3 font-mono text-xs text-muted">
-                  {job.type} · Task #{job.id}
-                </p>
-                <StructuredValue value={job.payload} />
-              </Disclosure>
-            </>
-          )}
-          {detailQuery.data && (
-            <Disclosure
-              key={selectedId}
-              label={`Logs (${detailQuery.data.logs.length})`}
-              open={active || failed}
-              summaryClassName="px-0"
-            >
-              <div className="pt-3">
-                <LogConsole
-                  jobId={detailQuery.data.job.id}
-                  logs={detailQuery.data.logs}
-                />
-              </div>
-            </Disclosure>
-          )}
-        </div>
-        {job && (failed || active) && (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-2 text-xs text-muted sm:px-5">
-            {failed ? (
-              <>
-                <span>Remove this failed task and its logs from history.</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className={controlClass}
-                  disabled={retryMutation.isPending || clearMutation.isPending}
-                  onClick={() => setClearTarget(job.id)}
-                >
-                  <Trash2 className="h-4 w-4" /> Remove from history
-                </Button>
-              </>
-            ) : (
-              <>
-                <UpdatedAgo updatedAt={detailQuery.dataUpdatedAt} />
-                {stopConfirmId !== job.id && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className={cn(
-                      controlClass,
-                      "hover:bg-danger/10 hover:text-danger"
-                    )}
-                    onClick={() => setStopConfirmId(job.id)}
-                  >
-                    Stop task
-                  </Button>
-                )}
-              </>
-            )}
-          </div>
-        )}
-      </div>
+  // The panel is memoized, so its actions must be stable; they read the latest render through a ref.
+  const latestPanelHandlers = React.useRef({
+    dismissTask,
+    updateUrl,
+    restore: (id: number) => restoreMutation.mutate(id),
+    retry: (id: number) => retryMutation.mutate(id),
+    stop: (id: number) => cancelMutation.mutate(id),
+    refetch: () => void detailQuery.refetch(),
+    selectedId,
+  });
+  React.useLayoutEffect(() => {
+    latestPanelHandlers.current = {
+      dismissTask,
+      updateUrl,
+      restore: (id: number) => restoreMutation.mutate(id),
+      retry: (id: number) => retryMutation.mutate(id),
+      stop: (id: number) => cancelMutation.mutate(id),
+      refetch: () => void detailQuery.refetch(),
+      selectedId,
+    };
+  });
+  const panelActions = React.useMemo<JobPanelActions>(
+    () => ({
+      dismiss: (id) =>
+        latestPanelHandlers.current.dismissTask(id, () =>
+          titleRef.current?.focus({ preventScroll: true })
+        ),
+      // The Restore control is replaced by Dismiss, so keep focus on the task.
+      restore: (id) => {
+        titleRef.current?.focus({ preventScroll: true });
+        latestPanelHandlers.current.restore(id);
+      },
+      close: () => {
+        const { selectedId: id, updateUrl: update } =
+          latestPanelHandlers.current;
+        update({ job: null });
+        document.getElementById(`task-open-${id}`)?.focus();
+      },
+      refetch: () => latestPanelHandlers.current.refetch(),
+      retry: (id) => latestPanelHandlers.current.retry(id),
+      requestStop: (id) => setStopConfirmId(id),
+      keepRunning: () => setStopConfirmId(null),
+      stop: (id) => latestPanelHandlers.current.stop(id),
+      requestClear: (id) => setClearTarget(id),
+    }),
+    []
+  );
+  const renderDetails = (mode: PanelMode) =>
+    selectedId !== null && (
+      <JobDetailsPanel
+        // Each Task opens with its collapsed sections closed and unmounted.
+        key={selectedId}
+        mode={mode}
+        selectedId={selectedId}
+        job={selectedJob}
+        details={detailQuery.data}
+        detailError={detailQuery.isError ? detailQuery.error : null}
+        detailPending={detailQuery.isPending}
+        detailUpdatedAt={detailQuery.dataUpdatedAt}
+        titleRef={titleRef}
+        dismissPending={
+          selectedJob !== undefined && pendingDismissIds.has(selectedJob.id)
+        }
+        restorePending={
+          selectedJob !== undefined && pendingRestoreIds.has(selectedJob.id)
+        }
+        stopConfirmOpen={
+          selectedJob !== undefined &&
+          stopConfirmId === selectedJob.id &&
+          isActive(selectedJob)
+        }
+        stopPending={
+          cancelMutation.isPending && cancelMutation.variables === selectedId
+        }
+        retryPending={
+          retryMutation.isPending && retryMutation.variables === selectedId
+        }
+        retryDisabled={retryMutation.isPending || clearMutation.isPending}
+        actions={panelActions}
+      />
     );
-  };
 
   const showInspector = inspector && selectedId !== null;
   return (

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
 const taskPanel = (page: Page) =>
@@ -354,4 +354,130 @@ test("attention tasks sort first under All until dismissed, and offer Dismiss on
   await expect(
     row(page, 301).getByText("Completed with warnings")
   ).toBeVisible();
+});
+
+/** A Settled scan with a long log history, a recorded result and many affected series. */
+async function serveLargeTask(page: Page) {
+  const series = Array.from({ length: 40 }, (_, index) => ({
+    id: 900 + index,
+    name: `Archive volume ${index + 1}`,
+  }));
+  const job = {
+    ...base,
+    id: 410,
+    type: "scan-new",
+    payload: { libraryId: 7, requestedBy: "schedule" },
+    status: "completed",
+    result: { processed: 40, matched: 38, failed: 0, notes: "Batch finished" },
+    errorMessage: null,
+    context: { series, libraryId: 7, libraryName: "Doujinshi" },
+  };
+  const other = {
+    ...base,
+    id: 409,
+    type: "match-series",
+    payload: { seriesId: 12 },
+    status: "completed",
+    result: { processed: 1, matched: 1, failed: 0 },
+    errorMessage: null,
+    context: { series: [{ id: 12, name: "Evening collection" }] },
+  };
+  const logs = Array.from({ length: 400 }, (_, index) => ({
+    id: 5000 + index,
+    jobId: job.id,
+    level: "info",
+    message: `Scanned archive ${index + 1}`,
+    createdAt: "2026-11-28T08:01:00Z",
+  }));
+  await page.route("**/api/jobs", (route) =>
+    route.fulfill({ json: [job, other] })
+  );
+  await page.route("**/api/jobs/*", (route) => {
+    const id = Number(new URL(route.request().url()).pathname.split("/").pop());
+    if (id === job.id) return route.fulfill({ json: { job, logs } });
+    if (id === other.id)
+      return route.fulfill({ json: { job: other, logs: [] } });
+    return route.fulfill({ status: 404, json: {} });
+  });
+}
+
+/** The disclosure in the Task panel whose summary reads `label`. */
+const disclosure = (panel: Locator, label: string | RegExp) =>
+  panel.locator("details").filter({
+    has: panel.page().locator("summary", { hasText: label }),
+  });
+/** Everything a disclosure has mounted besides its summary. */
+const disclosureContent = (details: Locator) =>
+  details.locator(":scope > :not(summary)");
+
+/**
+ * Which props object React last committed to an element. A component that
+ * renders again hands its elements new props objects, so the stamp changes
+ * exactly when the component rendering this element rendered again.
+ */
+function renderStamp(locator: Locator): Promise<number> {
+  return locator.evaluate((element) => {
+    const key = Object.keys(element).find((name) =>
+      name.startsWith("__reactProps$")
+    );
+    if (!key) throw new Error("not rendered by React");
+    const props: unknown = Reflect.get(element, key);
+    const seen = ((window as { renderStamps?: unknown[] }).renderStamps ??= []);
+    if (!seen.includes(props)) seen.push(props);
+    return seen.indexOf(props);
+  });
+}
+
+test("a Settled task with a long history opens without mounting its collapsed sections", async ({
+  page,
+}) => {
+  await serveLargeTask(page);
+  await page.goto("/jobs?filter=all");
+  await openTask(page, 410, "Doujinshi · 40 series").click();
+  const panel = taskPanel(page);
+  await expect(panel.getByText("Logs (400)")).toBeVisible();
+
+  const sections = [
+    { label: "Logs (400)", content: "Scanned archive 400" },
+    { label: "Recorded result", content: "Batch finished" },
+    { label: "Technical details", content: "scan-new · Task #410" },
+    { label: "Affected series (40)", content: "· Series #939" },
+  ];
+  for (const { label } of sections)
+    await expect(disclosureContent(disclosure(panel, label))).toHaveCount(0);
+
+  for (const { label, content } of sections) {
+    const details = disclosure(panel, label);
+    await details.locator("summary").click();
+    await expect(details.getByText(content, { exact: true })).toBeVisible();
+    // Closing keeps what was mounted; reopening shows it straight away.
+    await details.locator("summary").click();
+    await expect(details).not.toHaveAttribute("open");
+    await expect(details.getByText(content, { exact: true })).toBeAttached();
+    await details.locator("summary").click();
+    await expect(details.getByText(content, { exact: true })).toBeVisible();
+  }
+});
+
+test("typing in Task search filters the list without re-rendering the open task", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name === "mobile",
+    "Below 1280px Task details is a modal dialog over the search box."
+  );
+  await serveLargeTask(page);
+  await page.goto("/jobs?filter=all");
+  await openTask(page, 410, "Doujinshi · 40 series").click();
+  const panel = taskPanel(page);
+  const summary = panel.getByRole("heading", { name: "Summary", exact: true });
+  await expect(summary).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  const before = await renderStamp(summary);
+
+  await page.getByLabel("Search tasks", { exact: true }).fill("Doujinshi");
+  await expect(openTask(page, 409, "Evening collection")).toHaveCount(0);
+  await expect(openTask(page, 410, "Doujinshi · 40 series")).toBeVisible();
+
+  expect(await renderStamp(summary)).toBe(before);
 });
