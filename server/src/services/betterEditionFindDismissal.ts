@@ -6,6 +6,7 @@
 import { and, eq } from "drizzle-orm";
 import type { BetterEditionFindRef } from "../contracts/betterEditionSearch.js";
 import { getDb, schema } from "../db/index.js";
+import { invalidateBetterEditionFinds } from "./betterEditionFindsCache.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import { getKavitaConnection } from "./settings.js";
 
@@ -24,6 +25,8 @@ function setDismissed(
 ): number {
   const db = getDb();
   const dismissedAt = dismissed ? new Date().toISOString() : null;
+  // Both views and Home's count change with the finds moved.
+  invalidateBetterEditionFinds();
   return db.transaction((tx) => {
     let stored = 0;
     for (const find of finds) {

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { EyeOff, Sparkles } from "lucide-react";
 import type { BetterEditionFindView } from "../../../../server/src/contracts/betterEditionSearch";
@@ -41,6 +41,35 @@ const FIND_WORDING: ReviewWording = {
   restoreName: (title) => `Restore ${title}`,
 };
 
+/** One page of the finds in a view, as the tab shows it and as Next fetches it ahead. */
+const findsPageQuery = (view: BetterEditionFindView, page: number) =>
+  queryOptions({
+    queryKey: queryKeys.betterEditions(view, page),
+    queryFn: ({ signal }) =>
+      api.betterEditionFinds(
+        { view, offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE },
+        { signal }
+      ),
+  });
+
+/**
+ * The list and page last shown. Kept for as long as the app is open, so a
+ * visit to another Discover tab or page comes back to the same place; a
+ * reload opens on the first page of the waiting list.
+ */
+let rememberedPlace: { view: BetterEditionFindView; page: number } = {
+  view: "waiting",
+  page: 1,
+};
+function useRememberedPlace() {
+  const [view, setView] = React.useState(() => rememberedPlace.view);
+  const [page, setPage] = React.useState(() => rememberedPlace.page);
+  React.useEffect(() => {
+    rememberedPlace = { view, page };
+  }, [view, page]);
+  return { view, setView, page, setPage };
+}
+
 /** A link inside a sentence keeps the line's height. */
 const inlineLinkClass = "text-primary underline underline-offset-4";
 
@@ -50,8 +79,10 @@ const inlineLinkClass = "text-primary underline underline-offset-4";
  * Edition Search stored, each with the Owned Copy it improves on, waiting to
  * be reviewed or dismissed. The lists and the search status share the
  * `queryKeys.betterEditions()` prefix, which the Settle tracker refreshes when
- * a search settles and when a download completes, and this tab when a find is
- * dismissed or restored.
+ * a search settles and when a download completes. Dismissing or restoring a
+ * find changes the cached pages and Home's count at once
+ * (`useFindDismissal()`), then reads only the two views and the count again,
+ * never the search status.
  */
 export function BetterEditionsTab({
   onOpen,
@@ -67,19 +98,10 @@ export function BetterEditionsTab({
   /** Galleries whose download is being checked for duplicates. */
   pendingKeys: ReadonlySet<string>;
 }) {
-  const [view, setView] = React.useState<BetterEditionFindView>("waiting");
-  const [page, setPage] = React.useState(1);
+  const { view, setView, page, setPage } = useRememberedPlace();
+  const qc = useQueryClient();
   const finds = useQuery({
-    queryKey: queryKeys.betterEditions(view, page),
-    queryFn: ({ signal }) =>
-      api.betterEditionFinds(
-        {
-          view,
-          offset: (page - 1) * PAGE_SIZE,
-          limit: PAGE_SIZE,
-        },
-        { signal }
-      ),
+    ...findsPageQuery(view, page),
     // Another page of the same list may stand in while this one loads; the other list may not.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === view ? previous : undefined,
@@ -95,6 +117,12 @@ export function BetterEditionsTab({
   });
   const total = finds.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const shownPage = Math.min(page, pageCount);
+  // Pointing at or focusing Next warms that page, so it shows at once.
+  const prefetchNextPage = () => {
+    if (shownPage < pageCount)
+      void qc.prefetchQuery(findsPageQuery(view, shownPage + 1));
+  };
   // Finds leave the list as they are downloaded: never stay on a page past the last.
   if (finds.data && !finds.isPlaceholderData && page > pageCount)
     setPage(pageCount);
@@ -186,12 +214,13 @@ export function BetterEditionsTab({
             ))}
           </div>
           <Pager
-            page={Math.min(page, pageCount)}
+            page={shownPage}
             count={pageCount}
             onPageChange={(target) => {
               setPage(target);
               document.querySelector("main")?.scrollTo({ top: 0 });
             }}
+            onNextIntent={prefetchNextPage}
           />
         </>
       ) : view === "dismissed" ? (

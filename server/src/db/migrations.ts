@@ -355,6 +355,10 @@ export function migrateSchema(sqlite: Database.Database): void {
       );
       addColumnIfMissing(sqlite, "series_search_metadata", "web_links", "TEXT");
     },
+    () => {
+      // 29: indexes for listing Better Edition finds and reading the search memory.
+      createIndexes(sqlite, true);
+    },
   ];
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1;

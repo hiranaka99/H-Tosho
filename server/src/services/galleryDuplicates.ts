@@ -3,6 +3,7 @@ import path from "node:path";
 import { getDb, isDbInTransaction, schema } from "../db/index.js";
 import { topicRevision, trackTopic } from "../db/revisions.js";
 import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
+import { invalidateBetterEditionFinds } from "./betterEditionFindsCache.js";
 import { and, eq, gte, inArray, lt } from "drizzle-orm";
 import type { OwnedCopyRef } from "../contracts/betterEditionSearch.js";
 import type { KavitaLibrary } from "../kavita/types.js";
@@ -27,6 +28,7 @@ import { readComicInfoAndImageCount } from "../lib/cbz.js";
 import { createPathTranslator } from "../kavita/libraryPaths.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
 import { mapLimit } from "../lib/http.js";
+import { fileOnDisk } from "../lib/storageLookups.js";
 import {
   getEhentaiAccountSite,
   onEhentaiAccountChange,
@@ -731,6 +733,15 @@ function bucketAdd(
   if (bucket) bucket.add(identity);
   else map.set(key, new Set([identity]));
 }
+function listAdd(
+  map: Map<string, GalleryIdentity[]>,
+  key: string,
+  identity: GalleryIdentity
+): void {
+  const list = map.get(key);
+  if (list) list.push(identity);
+  else map.set(key, [identity]);
+}
 function bucketDelete(
   map: Map<string, Set<GalleryIdentity>>,
   key: string,
@@ -917,6 +928,7 @@ export function invalidateDuplicateLibrary(): void {
   scanGeneration++;
   scannedAt = null;
   storedStale = true;
+  invalidateBetterEditionFinds();
 }
 
 /** Incrementally record a newly completed archive without forcing a full library directory rescan. */
@@ -1230,6 +1242,8 @@ async function scanLibrary(allowStale = false): Promise<void> {
         : problems;
     rootsKey = key;
     scannedAt = Date.now();
+    // What the library holds decides which Better Edition finds are listed.
+    invalidateBetterEditionFinds();
   })().finally(() => {
     scan = null;
   });
@@ -1346,13 +1360,22 @@ export interface BetterEditionOf extends OwnedCopyRef {
 export async function findBetterEditions(
   items: GalleryIdentity[]
 ): Promise<Map<string, BetterEditionOf>> {
-  const out = new Map<string, BetterEditionOf>();
-  if (!items.length) return out;
+  if (!items.length) return new Map();
   await scanLibrary();
-  const { reports, ownedUncensored } = await withDiskChecks((pathExists) => {
-    const inspection = inspectLibrary(items, pathExists);
-    return () => inspection;
-  });
+  return betterEditionsIn(
+    await withDiskChecks((pathExists) => {
+      const inspection = inspectLibrary(items, pathExists);
+      return () => inspection;
+    })
+  );
+}
+
+/** The Better Edition verdicts of one check. */
+function betterEditionsIn({
+  reports,
+  ownedUncensored,
+}: LibraryInspection): Map<string, BetterEditionOf> {
+  const out = new Map<string, BetterEditionOf>();
   for (const report of reports) {
     if (
       !report.matches.length ||
@@ -1413,12 +1436,10 @@ export interface LibraryArchives {
 }
 
 /**
- * Run the duplicate-library scan (within its cache window) and report what it
- * holds. Read-only: nothing is invalidated, and the identities are the stored
- * ones, not copies.
+ * The library's archives as the last scan read them. The identities are the
+ * stored ones, not copies.
  */
-export async function scanLibraryArchives(): Promise<LibraryArchives> {
-  await scanLibrary();
+function libraryArchives(): LibraryArchives {
   const copies: GalleryIdentity[] = [];
   for (const { identity } of getStoredIndex().entries.values())
     if (
@@ -1428,6 +1449,79 @@ export async function scanLibraryArchives(): Promise<LibraryArchives> {
     )
       copies.push(identity);
   return { copies, missingMetadata: [...untaggedStamps.keys()] };
+}
+
+/**
+ * Run the duplicate-library scan (within its cache window) and report what it
+ * holds. Read-only: nothing is invalidated, and the identities are the stored
+ * ones, not copies.
+ */
+export async function scanLibraryArchives(): Promise<LibraryArchives> {
+  await scanLibrary();
+  return libraryArchives();
+}
+
+/**
+ * One look at the library for a whole Better Edition Search: the archives the
+ * scan holds, and Better Edition verdicts against what H-Tosho owned and had
+ * queued when it was taken, and the archives on disk when each was first
+ * looked up.
+ */
+export interface LibrarySnapshot extends LibraryArchives {
+  /**
+   * Hand `findBetterEditions()`'s verdicts against the snapshot to `use`, in
+   * the same turn as the check, so what `use` writes from them never
+   * interleaves with another check. No scan runs. The archives the check
+   * asks about are looked up asynchronously first, each once per snapshot
+   * however many checks match it.
+   */
+  withBetterEditions: <T>(
+    items: GalleryIdentity[],
+    use: (verdicts: Map<string, BetterEditionOf>) => T
+  ) => Promise<T>;
+}
+
+/**
+ * Run the duplicate-library scan (within its cache window) once, and build
+ * the checker a Better Edition Search reuses for every query. Read-only:
+ * nothing is invalidated.
+ */
+export async function snapshotLibrary(): Promise<LibrarySnapshot> {
+  await scanLibrary();
+  // The snapshot outlives this call: it keeps its own copy of ownership, and
+  // its own record of which archives are on disk.
+  const disk = asyncDiskLookup();
+  // The archives the check under way asked about that were not looked up
+  // yet. A check runs in one turn, so checks never share it.
+  let unknown = new Set<string>();
+  const checker = buildChecker(
+    [],
+    true,
+    new Set(ownedGalleryKeys()),
+    (filePath) => {
+      const found = disk.known(filePath);
+      if (found !== undefined) return found;
+      unknown.add(filePath);
+      return true;
+    }
+  );
+  return {
+    ...libraryArchives(),
+    withBetterEditions: async (items, use) => {
+      if (!items.length) return use(new Map());
+      // The check asks about archives as it meets them. Those it asked about
+      // and were not known are looked up, and the check runs again, until it
+      // has asked about nothing new. Only that check's verdicts are used: an
+      // archive the check first meets on a later run (one a download just
+      // added, say) is looked up before anything is decided from it.
+      for (;;) {
+        unknown = new Set();
+        const inspection = checker.inspect(items);
+        if (!unknown.size) return use(betterEditionsIn(inspection));
+        await disk.lookUp(unknown);
+      }
+    },
+  };
 }
 
 /* ---------------------------------------------------------------------------
@@ -1561,6 +1655,8 @@ export function noteGalleryTagsRecorded(
   const db = heldDb();
   const key = identityKey({ source, galleryId });
   if (owned) ownedKeys?.add(key);
+  // An owned gallery, or a held copy of its work, is never listed as a find.
+  invalidateBetterEditionFinds();
   if (!tagIndex) return;
   const row = db
     .select(TAG_ROW)
@@ -1608,20 +1704,52 @@ async function withDiskChecks<T>(
     if (!pending.size) return finish();
     const paths = [...pending];
     pending.clear();
-    await mapLimit(paths, 32, async (filePath) => {
-      const exists = await fs.promises.access(filePath).then(
-        () => true,
-        () => false
-      );
-      known.set(filePath, exists);
-    });
+    await Promise.all(
+      paths.map(async (filePath) =>
+        known.set(filePath, await fileOnDisk(filePath))
+      )
+    );
   }
+}
+
+/**
+ * Whether files are on disk, looked up asynchronously, each path once:
+ * `lookUp()` looks up the paths not known yet, and `known()` answers from
+ * what was looked up.
+ */
+export interface AsyncDiskLookup {
+  lookUp(paths: Iterable<string>): Promise<void>;
+  /** Whether a file is on disk, or undefined when it was not looked up. */
+  known(filePath: string): boolean | undefined;
+}
+
+export function asyncDiskLookup(): AsyncDiskLookup {
+  const known = new Map<string, Promise<boolean> | boolean>();
+  return {
+    async lookUp(paths) {
+      const pending: Promise<boolean>[] = [];
+      for (const filePath of paths) {
+        const hit = known.get(filePath);
+        if (hit instanceof Promise) pending.push(hit);
+        if (hit !== undefined) continue;
+        const lookup = fileOnDisk(filePath);
+        known.set(filePath, lookup);
+        pending.push(
+          lookup.then((found) => (known.set(filePath, found), found))
+        );
+      }
+      await Promise.all(pending);
+    },
+    known(filePath) {
+      const hit = known.get(filePath);
+      return typeof hit === "boolean" ? hit : undefined;
+    },
+  };
 }
 
 function buildChecker(
   excludedPaths: string[],
   includeOwned: boolean,
-  ownedIncoming: GalleryIdentity[],
   owned: ReadonlySet<string>,
   pathExists: PathExists
 ): {
@@ -1640,37 +1768,31 @@ function buildChecker(
   const tags = galleryTagIndex();
   const eligibleTag = (candidate: GalleryIdentity) =>
     tracked(identityKey(candidate)) && !known(storeKey(candidate));
-  // Only the current request's fallback identities need a temporary index.
-  const local = new Map<string, GalleryIdentity[]>();
-  const localDirect = new Map<string, GalleryIdentity[]>();
-  const push = (
-    map: Map<string, GalleryIdentity[]>,
-    key: string,
-    identity: GalleryIdentity
-  ) => {
-    const list = map.get(key);
-    if (list) list.push(identity);
-    else map.set(key, [identity]);
-  };
-  if (includeOwned)
-    for (const item of ownedIncoming) {
-      if (!tracked(identityKey(item)) || known(storeKey(item))) continue;
-      const candidate = { ...item };
-      for (const title of indexTitleKeys(candidate))
-        push(local, title, candidate);
-      for (const key of candidate.sourceKeys ?? [])
-        push(localDirect, key, candidate);
-      push(localDirect, identityKey(candidate), candidate);
-    }
 
   const inspect = (incoming: GalleryIdentity[]): LibraryInspection => {
     const incomingSet = new Set(incoming);
+    // The checked galleries' own owned profiles: older downloads already have
+    // title/artist/language profiles, so no provider backfill is needed. They
+    // depend on what is checked, so they are indexed per check, ahead of the
+    // tag profiles as a full scan would order them.
+    const extrasByTitle = new Map<string, GalleryIdentity[]>();
+    const extrasDirect = new Map<string, GalleryIdentity[]>();
+    if (includeOwned)
+      for (const item of incoming) {
+        if (!tracked(identityKey(item)) || known(storeKey(item))) continue;
+        const candidate = { ...item };
+        for (const title of indexTitleKeys(candidate))
+          listAdd(extrasByTitle, title, candidate);
+        for (const key of candidate.sourceKeys ?? [])
+          listAdd(extrasDirect, key, candidate);
+        listAdd(extrasDirect, identityKey(candidate), candidate);
+      }
     const ownedUncensored = new Set<string>();
     const incomingByTitle = new Map<string, GalleryIdentity[]>();
     if (!includeOwned)
       for (const item of incoming)
         for (const title of indexTitleKeys(item))
-          push(incomingByTitle, title, item);
+          listAdd(incomingByTitle, title, item);
     return {
       reports: incoming.map((item) => {
         const matches: DuplicateMatch[] = [];
@@ -1695,7 +1817,7 @@ function buildChecker(
           inKeyOrder(index, storedCandidates)
         );
         for (const title of itemTitleKeys) {
-          for (const candidate of local.get(title) ?? [])
+          for (const candidate of extrasByTitle.get(title) ?? [])
             titleMatches.add(candidate);
           for (const candidate of tagCandidates(
             tags,
@@ -1706,7 +1828,7 @@ function buildChecker(
           for (const candidate of incomingByTitle.get(title) ?? [])
             titleMatches.add(candidate);
         }
-        for (const candidate of localDirect.get(itemKey) ?? [])
+        for (const candidate of extrasDirect.get(itemKey) ?? [])
           titleMatches.add(candidate);
         for (const candidate of tagCandidates(
           tags,
@@ -1815,9 +1937,7 @@ function inspectLibrary(
   items: GalleryIdentity[],
   pathExists: PathExists
 ): LibraryInspection {
-  return buildChecker([], true, items, ownedGalleryKeys(), pathExists).inspect(
-    items
-  );
+  return buildChecker([], true, ownedGalleryKeys(), pathExists).inspect(items);
 }
 
 /**
@@ -1826,16 +1946,32 @@ function inspectLibrary(
  * not the gallery itself, or with an owned uncensored edition of its work.
  * These are the galleries `findBetterEditions()` would not report, though an
  * earlier edition of them is owned too. No scan runs here, so a copy H-Tosho
- * has not read yet is not counted: the answer errs towards "not held". A
- * caller supplies its archive lookup so each path is checked once.
+ * has not read yet is not counted: the answer errs towards "not held".
+ * Archives are looked up asynchronously; a caller that looks archives up
+ * itself passes its `asyncDiskLookup()`, so no archive is looked up twice.
  */
-export function heldEditionKeys(
+export async function heldEditionKeys(
   items: GalleryIdentity[],
-  pathExists: PathExists
-): Set<string> {
+  disk: AsyncDiskLookup = asyncDiskLookup()
+): Promise<Set<string>> {
   const held = new Set<string>();
   if (!items.length) return held;
-  const { reports, ownedUncensored } = inspectLibrary(items, pathExists);
+  // The check asks about archives as it meets them. Those it asked about and
+  // were not known are looked up, and the check runs again, until it has
+  // asked about nothing new. Until then, an unknown archive counts as on disk.
+  let inspection: LibraryInspection;
+  for (;;) {
+    const unknown = new Set<string>();
+    inspection = inspectLibrary(items, (filePath) => {
+      const found = disk.known(filePath);
+      if (found !== undefined) return found;
+      unknown.add(filePath);
+      return true;
+    });
+    if (!unknown.size) break;
+    await disk.lookUp(unknown);
+  }
+  const { reports, ownedUncensored } = inspection;
   for (const report of reports) {
     const key = identityKey(report);
     if (
@@ -1856,7 +1992,6 @@ function duplicateReports(
   const { reports, warnings: found } = buildChecker(
     excludedPaths,
     includeOwned,
-    incoming,
     ownedGalleryKeys(),
     pathExists
   ).inspect(incoming);

@@ -7,11 +7,18 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, afterEach, beforeEach, test } from "node:test";
+import {
+  after,
+  afterEach,
+  beforeEach,
+  test,
+  type TestContext,
+} from "node:test";
 import { eq } from "drizzle-orm";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 import { readJson } from "./helpers/json.js";
+import { until } from "./helpers/waiting.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-better-edition-routes-")
@@ -19,12 +26,13 @@ const dataDir = fs.mkdtempSync(
 process.env.HTOSHO_DATA_DIR = dataDir;
 const { closeDb, getDb, initDb, schema } = await import("../src/db/index.js");
 const {
+  betterEditionFindsCache,
   listBetterEditionFinds,
   pruneBetterEditionSearch,
   runBetterEditionSearch,
   seriesScope,
 } = await import("../src/services/betterEditionSearch.js");
-const { invalidateDuplicateLibrary } =
+const { invalidateDuplicateLibrary, rememberDuplicateLibraryRoots } =
   await import("../src/services/galleryDuplicates.js");
 const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
   await import("../src/services/settings.js");
@@ -188,6 +196,10 @@ beforeEach(() => {
       },
     };
   invalidateDuplicateLibrary();
+  // A change made behind H-Tosho's back (an archive deleted, a row written
+  // directly) shows once the brief cache of the lists lapses. Most tests read
+  // as if it had; those about the cache keep lists as the server does.
+  betterEditionFindsCache.ttlMs = 0;
 });
 afterEach(() => {
   Object.assign(doujinProviders, originalProviders);
@@ -251,7 +263,7 @@ test("the list returns each find with the Owned Copy it improves on and a public
   ]);
   // What the module keeps is raw: only the route's reply is made public.
   assert.deepEqual(
-    new Set(listBetterEditionFinds().map((find) => find.coverUrl)),
+    new Set((await listBetterEditionFinds()).map((find) => find.coverUrl)),
     new Set([HITOMI_COVER, NHENTAI_COVER])
   );
 });
@@ -402,7 +414,7 @@ test("the daily maintenance deletes a find whose only Owned Copy left has no arc
   await search();
   fs.rmSync(copy);
 
-  pruneBetterEditionSearch();
+  await pruneBetterEditionSearch();
 
   // The find does not come back with the archive: its row is gone.
   archive("harbour.cbz", "Quiet Harbour");
@@ -740,7 +752,7 @@ test("the daily maintenance deletes finds that can never be listed again, and no
   fs.rmSync(lantern);
   assert.deepEqual(await listedIds(), ["503"]);
 
-  pruneBetterEditionSearch();
+  await pruneBetterEditionSearch();
 
   // Neither comes back when what hid it is undone: their rows are gone.
   archive("lantern.cbz", "The Lantern Keeper");
@@ -764,9 +776,431 @@ test("the daily maintenance keeps a find whose library folder is not there at th
   fs.rmSync(seriesDir, { recursive: true });
   assert.deepEqual(await listedIds(), []);
 
-  pruneBetterEditionSearch();
+  await pruneBetterEditionSearch();
 
   fs.mkdirSync(seriesDir);
   fs.renameSync(archive("restored.cbz", "The Lantern Keeper"), lantern);
   assert.deepEqual(await listedIds(), ["501"]);
+});
+
+/*
+ * The lists are cached briefly, per Kavita server, for Home's count and every
+ * page of both views; what H-Tosho itself changes shows at once.
+ */
+
+/** Keep computed lists for as long as the server does. */
+const cacheAsTheServerDoes = () => {
+  betterEditionFindsCache.ttlMs = 20_000;
+};
+
+/**
+ * Watch the archive lookups on disk: how many there were, how many were in
+ * flight at once, and, once `hold()` is called, keep each one waiting until
+ * `release()`, as a slow network share would.
+ */
+function watchArchiveLookups(t: TestContext) {
+  const access = fs.promises.access.bind(fs.promises);
+  let held = false;
+  const released = Promise.withResolvers<void>();
+  const watch = {
+    calls: 0,
+    inFlight: 0,
+    most: 0,
+    hold: () => (held = true),
+    release: () => {
+      held = false;
+      released.resolve();
+    },
+    /** Synchronous lookups, which block every other request while the disk answers. */
+    blocking: t.mock.method(fs, "existsSync"),
+  };
+  t.mock.method(
+    fs.promises,
+    "access",
+    async (...args: Parameters<typeof access>) => {
+      watch.calls++;
+      watch.most = Math.max(watch.most, ++watch.inFlight);
+      try {
+        if (held) await released.promise;
+        return await access(...args);
+      } finally {
+        watch.inFlight--;
+      }
+    }
+  );
+  return watch;
+}
+
+/** Twenty works in the series, each with a stored find: 600 to 619. */
+async function twentyFinds() {
+  const titles = Array.from({ length: 20 }, (_, index) => `Work ${index + 1}`);
+  titles.forEach((title, index) => archive(`${index}.cbz`, title));
+  answers.hitomi = titles.map((title, index) =>
+    gallery("hitomi", String(600 + index), `${title} [Uncensored]`)
+  );
+  await search();
+}
+
+test("listing and counting look up at most 16 archives at a time, never blocking, and other requests are answered meanwhile", async (t) => {
+  await twentyFinds();
+  cacheAsTheServerDoes();
+  const lookups = watchArchiveLookups(t);
+  lookups.hold();
+
+  const page = listed("?limit=5");
+  const count = waitingCount();
+  await until(() => lookups.inFlight === 16, "16 archive lookups in flight");
+
+  // The share has not answered, yet an unrelated request is.
+  const status = await api.request("/doujin/better-editions/search");
+  assert.equal(status.status, 200);
+
+  lookups.release();
+  assert.equal((await page).total, 20);
+  assert.deepEqual(await count, { count: 20 });
+  assert.equal(lookups.most, 16);
+  assert.equal(lookups.blocking.mock.callCount(), 0);
+});
+
+test("a search looks up archives without blocking, and other requests are answered while the share is slow", async (t) => {
+  archive("lantern.cbz", "The Lantern Keeper");
+  answers.hitomi = [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+  ];
+  const lookups = watchArchiveLookups(t);
+  lookups.hold();
+
+  const searching = search();
+  await until(() => lookups.inFlight > 0, "an archive lookup in flight");
+
+  // The share has not answered, yet an unrelated request is.
+  const status = await api.request("/doujin/better-editions/search");
+  assert.equal(status.status, 200);
+
+  lookups.release();
+  assert.equal((await searching).newFinds, 1);
+  assert.deepEqual(await listedIds(), ["501"]);
+  assert.equal(lookups.blocking.mock.callCount(), 0);
+});
+
+test("the maintenance and the lists share the limit of 16 archive lookups at a time", async (t) => {
+  await twentyFinds();
+  const lookups = watchArchiveLookups(t);
+  lookups.hold();
+
+  const sweep = pruneBetterEditionSearch();
+  const page = listed("?limit=5");
+  await until(() => lookups.inFlight >= 16, "16 archive lookups in flight");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(lookups.inFlight, 16);
+
+  lookups.release();
+  await sweep;
+  assert.equal((await page).total, 20);
+  assert.equal(lookups.most, 16);
+});
+
+test("Home's count is the waiting total, and turning pages reuses the list in its order without looking at the archives again", async (t) => {
+  await threeFinds();
+  cacheAsTheServerDoes();
+  const lookups = watchArchiveLookups(t);
+
+  const first = await listed("?limit=2");
+  assert.deepEqual(await waitingCount(), { count: first.total });
+  const looked = lookups.calls;
+  const second = await listed("?offset=2&limit=2");
+
+  assert.equal(first.total, 3);
+  assert.equal(second.total, 3);
+  // Newest first; finds stored by one query are listed latest-stored first.
+  assert.deepEqual(
+    [...first.items, ...second.items].map((item) => item.galleryId),
+    ["702", "701", "700"]
+  );
+  assert.ok(looked > 0);
+  assert.equal(lookups.calls, looked, "the second page is the cached list");
+});
+
+test("a page turn or Home's count answers from the cache in under 5 ms", async () => {
+  await twentyFinds();
+  cacheAsTheServerDoes();
+  await listed();
+  const times: number[] = [];
+  for (let read = 0; read < 21; read++) {
+    const started = performance.now();
+    await (read % 2 ? waitingCount() : listed(`?offset=${read % 20}&limit=5`));
+    times.push(performance.now() - started);
+  }
+  const median = times.toSorted((a, b) => a - b)[10];
+  assert.ok(median < 5, `median warm read took ${median.toFixed(2)} ms`);
+});
+
+test("dismissing and restoring change the count and both views at once, and they agree", async () => {
+  await threeFinds();
+  cacheAsTheServerDoes();
+  assert.deepEqual(await waitingCount(), { count: 3 });
+  assert.deepEqual(await listedIds("?view=dismissed"), []);
+
+  await act("dismiss", hitomiFinds("700", "702"));
+
+  assert.deepEqual(await waitingCount(), { count: 1 });
+  assert.equal(await waitingTotal(), 1);
+  assert.deepEqual(await listedIds("?view=dismissed"), ["700", "702"]);
+
+  await act("restore", hitomiFinds("700"));
+
+  assert.deepEqual(await waitingCount(), { count: 2 });
+  assert.equal(await waitingTotal(), 2);
+  assert.deepEqual(await listedIds("?view=dismissed"), ["702"]);
+});
+
+test("a new find is listed and counted at once", async () => {
+  // A fourth work with no find yet: the first search finds nothing for it.
+  archive("3.cbz", "Work Four");
+  await threeFinds();
+  cacheAsTheServerDoes();
+  assert.deepEqual(await waitingCount(), { count: 3 });
+
+  answers.hitomi = [gallery("hitomi", "703", "Work Four [Uncensored]")];
+  await search();
+
+  assert.deepEqual(await waitingCount(), { count: 4 });
+  assert.deepEqual(await listedIds(), ["700", "701", "702", "703"]);
+});
+
+test("a find leaves the list and the count at once when its gallery finishes downloading", async () => {
+  await threeFinds();
+  cacheAsTheServerDoes();
+  assert.deepEqual(await waitingCount(), { count: 3 });
+
+  // What a completed download records about its gallery.
+  const { recordGalleryTags } =
+    await import("../src/services/recommendations.js");
+  recordGalleryTags("hitomi", {
+    source: "hitomi",
+    galleryId: "701",
+    title: "Work Two [Uncensored]",
+    artists: ["Sample Artist"],
+    tags: ["uncensored"],
+    pages: [],
+  });
+
+  assert.deepEqual(await listedIds(), ["700", "702"]);
+  assert.deepEqual(await waitingCount(), { count: 2 });
+});
+
+test("a deleted series, or a change to the library folders, shows in the list and the count at once", async () => {
+  const [first, second] = await threeFinds();
+  cacheAsTheServerDoes();
+  assert.deepEqual(await waitingCount(), { count: 3 });
+
+  // Deleting a series is a Task that changes archives; each such Task tells
+  // the duplicate library when it ends.
+  fs.rmSync(first);
+  invalidateDuplicateLibrary();
+
+  assert.deepEqual(await listedIds(), ["701", "702"]);
+  assert.deepEqual(await waitingCount(), { count: 2 });
+
+  fs.rmSync(second);
+  rememberDuplicateLibraryRoots([
+    {
+      id: 2,
+      name: "Moved",
+      paths: [seriesDir],
+      monitor: false,
+      mediaFormat: "other",
+    },
+  ]);
+
+  assert.deepEqual(await listedIds(), ["702"]);
+  assert.deepEqual(await waitingCount(), { count: 1 });
+});
+
+test("each Kavita server has its own lists, and switching servers shows the other's at once", async () => {
+  await threeFinds();
+  cacheAsTheServerDoes();
+  assert.deepEqual(await waitingCount(), { count: 3 });
+
+  setKavitaConnection({ baseUrl: "https://other.example", apiKey: "secret" });
+
+  assert.deepEqual(await listed(), { items: [], total: 0 });
+  assert.deepEqual(await waitingCount(), { count: 0 });
+  assert.equal((await act("dismiss", hitomiFinds("700"))).status, 404);
+
+  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
+
+  assert.deepEqual(await listedIds(), ["700", "701", "702"]);
+  assert.deepEqual(await waitingCount(), { count: 3 });
+});
+
+test("a list worked out before a dismissal does not come back after it", async (t) => {
+  await threeFinds();
+  cacheAsTheServerDoes();
+  const lookups = watchArchiveLookups(t);
+  lookups.hold();
+  const before = listed();
+  await until(() => lookups.inFlight > 0, "an archive lookup in flight");
+
+  await act("dismiss", hitomiFinds("700"));
+  lookups.release();
+  await before;
+
+  assert.deepEqual(await listedIds(), ["701", "702"]);
+  assert.deepEqual(await waitingCount(), { count: 2 });
+  assert.deepEqual(await listedIds("?view=dismissed"), ["700"]);
+});
+
+/** A path as library storage is asked about it. */
+const key = (target: unknown) => path.resolve(String(target));
+/** Undoes what `watchLibraryStorage()` replaced, after each test. */
+const storageWatches: (() => void)[] = [];
+afterEach(() => {
+  for (const stop of storageWatches.splice(0)) stop();
+});
+
+/**
+ * Library storage as the maintenance meets it, watched at the filesystem
+ * boundary: how often each path is looked up by each kind of call (keyed
+ * `<call> <path>`), and how many lookups inside the
+ * data directory block the event loop. Lookups of `slowPath` read the disk at
+ * once but answer only when `release()` is called, as a slow share does.
+ */
+function watchLibraryStorage(slowPath?: string) {
+  const lookups = new Map<string, number>();
+  const seen = { blocking: 0, waiting: 0 };
+  let release: (() => void) | undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const promises = fs.promises as unknown as Record<
+    string,
+    (...args: unknown[]) => Promise<unknown>
+  >;
+  for (const name of ["access", "stat", "lstat", "readdir", "opendir"]) {
+    const real = promises[name];
+    promises[name] = async (...args) => {
+      const file = key(args[0]);
+      const lookup = `${name} ${file}`;
+      lookups.set(lookup, (lookups.get(lookup) ?? 0) + 1);
+      const answer = real.apply(fs.promises, args).then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error })
+      );
+      if (file === slowPath) {
+        seen.waiting++;
+        await released;
+      }
+      const settled = await answer;
+      if ("error" in settled) throw settled.error;
+      return settled.value;
+    };
+    storageWatches.push(() => {
+      promises[name] = real;
+    });
+  }
+  const sync = fs as unknown as Record<string, (...args: unknown[]) => unknown>;
+  for (const name of ["existsSync", "statSync", "lstatSync", "readdirSync"]) {
+    const real = sync[name];
+    sync[name] = (...args) => {
+      if (key(args[0]).startsWith(dataDir)) seen.blocking++;
+      return real.apply(fs, args);
+    };
+    storageWatches.push(() => {
+      sync[name] = real;
+    });
+  }
+  return { lookups, seen, release: () => release?.() };
+}
+
+test("the maintenance answers requests while it waits on library storage, then deletes the find", async () => {
+  archive("meadow.cbz", "Meadow Song");
+  const copy = archive("harbour.cbz", "Quiet Harbour");
+  answers.hitomi = [gallery("hitomi", "901", "Quiet Harbour [Uncensored]")];
+  await search();
+  fs.rmSync(copy);
+  const storage = watchLibraryStorage(copy);
+
+  const sweep = pruneBetterEditionSearch();
+  assert.equal(storage.seen.waiting, 1);
+  const status = await api.request("/doujin/better-editions/search");
+  assert.equal(status.status, 200);
+  storage.release();
+  await sweep;
+
+  // The find does not come back with the archive: its row is gone.
+  archive("harbour.cbz", "Quiet Harbour");
+  assert.deepEqual(await listedIds(), []);
+});
+
+test("the maintenance keeps a find that a search refreshed while it waited on library storage", async () => {
+  archive("meadow.cbz", "Meadow Song");
+  const copy = archive("harbour.cbz", "Quiet Harbour");
+  answers.hitomi = [gallery("hitomi", "901", "Quiet Harbour [Uncensored]")];
+  await search();
+  fs.rmSync(copy);
+  const storage = watchLibraryStorage(copy);
+  const sweep = pruneBetterEditionSearch();
+  assert.equal(storage.seen.waiting, 1);
+
+  // The work is back under another name, and a search finds it a live Owned Copy.
+  archive("harbour-restored.cbz", "Quiet Harbour");
+  invalidateDuplicateLibrary();
+  await search();
+  storage.release();
+  await sweep;
+
+  assert.deepEqual(await listedIds(), ["901"]);
+});
+
+test("the maintenance looks up each archive and library folder once per sweep, without blocking", async () => {
+  archive("meadow.cbz", "Meadow Song");
+  const harbour = archive("harbour.cbz", "Quiet Harbour");
+  const lantern = archive("lantern.cbz", "The Lantern Keeper");
+  // Two Doujin Providers each find an upgrade of the harbour archive, and
+  // both deleted archives sit in one library folder.
+  answers.hitomi = [
+    gallery("hitomi", "901", "Quiet Harbour [Uncensored]"),
+    gallery("hitomi", "902", "The Lantern Keeper [Uncensored]"),
+  ];
+  answers.nhentai = [gallery("nhentai", "903", "Quiet Harbour [Uncensored]")];
+  await search();
+  fs.rmSync(harbour);
+  fs.rmSync(lantern);
+  const storage = watchLibraryStorage();
+
+  await pruneBetterEditionSearch();
+
+  const looked = [...storage.lookups.keys()];
+  for (const file of [harbour, lantern, path.resolve(seriesDir)])
+    assert.ok(
+      looked.some((lookup) => lookup.endsWith(` ${file}`)),
+      file
+    );
+  assert.deepEqual(
+    [...storage.lookups].filter(([, count]) => count > 1),
+    []
+  );
+  assert.equal(storage.seen.blocking, 0);
+  archive("harbour.cbz", "Quiet Harbour");
+  archive("lantern.cbz", "The Lantern Keeper");
+  assert.deepEqual(await listedIds(), []);
+});
+
+test("a later sweep looks at library storage afresh", async () => {
+  archive("meadow.cbz", "Meadow Song");
+  archive("harbour.cbz", "Quiet Harbour");
+  answers.hitomi = [gallery("hitomi", "901", "Quiet Harbour [Uncensored]")];
+  await search();
+  // The share is unmounted: the library's folder is there but empty.
+  fs.rmSync(seriesDir, { recursive: true });
+  await pruneBetterEditionSearch();
+
+  // The share is back, without the harbour archive.
+  fs.mkdirSync(seriesDir);
+  archive("meadow.cbz", "Meadow Song");
+  await pruneBetterEditionSearch();
+
+  archive("harbour.cbz", "Quiet Harbour");
+  assert.deepEqual(await listedIds(), []);
 });

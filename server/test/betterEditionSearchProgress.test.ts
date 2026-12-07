@@ -471,6 +471,40 @@ test("the search's Task carries each Doujin Provider's progress while it runs, a
   );
 });
 
+test("whenever the Better editions tab reads a running search, its counts and its Doujin Providers' progress come from the same report", async () => {
+  copiesByArtists(3);
+  /** The search's status as the tab read it while a Doujin Provider worked on each query. */
+  const seen: Record<string, unknown>[] = [];
+  for (const source of ["hitomi", "nhentai"] as const) {
+    const answer = failingFor(source);
+    answers[source] = async (query) => {
+      // The Doujin Provider takes a moment to answer, as a real one does.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      seen.push(await searchStatus());
+      return answer(query);
+    };
+  }
+
+  assert.equal((await settled(await startedTaskId())).status, "completed");
+
+  const reported = seen.filter((status) => "progressDetail" in status);
+  assert.ok(reported.length >= 4, `${reported.length} reports read`);
+  for (const status of reported) {
+    const { lanes } = status.progressDetail as BetterEditionSearchProgress;
+    // The Task's counts are every Doujin Provider's artists, done and to do.
+    const sum = (key: "artistsDone" | "artistsTotal") =>
+      lanes.reduce((total, lane) => total + lane[key], 0);
+    assert.deepEqual(
+      [status.progressCurrent, status.progressTotal],
+      [sum("artistsDone"), sum("artistsTotal")]
+    );
+  }
+  assert.ok(
+    new Set(reported.map((status) => status.progressCurrent)).size > 1,
+    "the tab saw the search move on"
+  );
+});
+
 test("a cancelled search's Task keeps the progress it reached and its count of new finds", async () => {
   copiesByArtists(2);
   answers.hitomi = failingFor("hitomi");
@@ -513,25 +547,25 @@ test("a cancelled search's Task keeps the progress it reached and its count of n
 
 test("a failed search's Task keeps the progress it reached and its count of new finds", async () => {
   copiesByArtists(2);
-  answers.hitomi = failingFor("hitomi");
+  answers.nhentai = failingFor("nhentai");
   // Not a failed query: this stand-in cannot be searched at all.
-  doujinProviders.nhentai = {
-    ...doujinProviders.nhentai,
+  doujinProviders.hitomi = {
+    ...doujinProviders.hitomi,
     searchPage: undefined,
   };
 
   const failed = await settled(await startedTaskId());
 
   assert.equal(failed.status, "failed");
-  assert.equal(failed.errorMessage, "nHentai has no paged search");
-  // Hitomi stored one find before the fault stopped it.
+  assert.equal(failed.errorMessage, "Hitomi.la has no paged search");
+  // nHentai stored one find before the fault stopped it.
   assert.deepEqual((await searchStatus()).progressDetail, {
     lanes: [
-      { source: "hitomi", state: "searching", artistsDone: 1, artistsTotal: 2 },
+      { source: "hitomi", state: "searching", artistsDone: 0, artistsTotal: 2 },
       {
         source: "nhentai",
         state: "searching",
-        artistsDone: 0,
+        artistsDone: 1,
         artistsTotal: 2,
       },
       EHENTAI_SKIPPED,
