@@ -4,7 +4,6 @@ import {
   useMutationState,
   useQuery,
   useQueryClient,
-  skipToken,
 } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
@@ -83,11 +82,15 @@ import { useNow, useNowUntil } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
 import { toast } from "../lib/toast";
 import { optimisticJobMutation, patchJobCaches } from "../lib/jobsQuery";
+import {
+  ACTIVE_JOB_POLL_MS,
+  jobDetailsQuery,
+  prefetchJobDetails,
+} from "../lib/jobDetails";
 import { isRecord } from "../../../server/src/contracts/guards";
-import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
+import { queryKeys } from "../lib/queryKeys";
 
 type JobFilter = "active" | "failed" | "done" | "all";
-type JobDetails = { job: Job; logs: JobLog[] };
 type PanelMode = "dialog" | "inline";
 // Filter ids stay stable because the sidebar and saved links use `?filter=failed`.
 const FILTERS: readonly { id: JobFilter; label: string }[] = [
@@ -1397,6 +1400,8 @@ function PanelDescription({
 
 interface JobRowActions {
   open: (id: number) => void;
+  /** Warm the Task's details on hover or focus, so opening it is instant. */
+  prefetch: (job: Job) => void;
   retry: (id: number) => void;
   dismiss: (id: number) => void;
   requestStop: (id: number) => void;
@@ -1519,6 +1524,8 @@ const JobListRow = React.memo(function JobListRow({
         confirmingStop ? "sm:items-start" : "sm:items-center",
         rowTint(job, selected)
       )}
+      onPointerEnter={() => actions.prefetch(job)}
+      onFocus={() => actions.prefetch(job)}
       onClick={(event) => {
         if (
           !eventElement(event.target)?.closest(
@@ -1714,26 +1721,18 @@ export function Jobs() {
     );
   }, [jobsQuery.data]);
   const selectedListJob = jobs.find((job) => job.id === selectedId);
-  const detailQuery = useQuery<JobDetails>({
-    queryKey: queryKeys.job(selectedId),
-    queryFn:
-      selectedId != null
-        ? ({ signal }) => api.job(selectedId, { signal })
-        : skipToken,
+  const detailQuery = useQuery({
+    ...jobDetailsQuery(qc, selectedId, selectedListJob),
     enabled: selectedId !== null,
-    staleTime: (query) => {
-      const job = query.state.data?.job ?? selectedListJob;
-      return job && !isActive(job) ? QUERY_STALE_TIME.CONFIG : 0;
-    },
     refetchInterval: (query) => {
       const job = query.state.data?.job ?? selectedListJob;
       return job
         ? isActive(job)
-          ? 1500
+          ? ACTIVE_JOB_POLL_MS
           : false
         : query.state.status === "error"
           ? false
-          : 1500;
+          : ACTIVE_JOB_POLL_MS;
     },
   });
   const selectedJob = detailQuery.data?.job ?? selectedListJob;
@@ -2036,13 +2035,14 @@ export function Jobs() {
   const rowActions = React.useMemo<JobRowActions>(
     () => ({
       open: (id) => latestRowHandlers.current.openJob(id),
+      prefetch: (job) => void prefetchJobDetails(qc, job),
       retry: (id) => latestRowHandlers.current.retry(id),
       dismiss: (id) => latestRowHandlers.current.dismiss(id),
       requestStop: (id) => setStopConfirmId(id),
       keep: () => setStopConfirmId(null),
       stop: (id) => latestRowHandlers.current.stop(id),
     }),
-    []
+    [qc]
   );
   const onListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;

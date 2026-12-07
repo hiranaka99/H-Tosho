@@ -36,6 +36,7 @@ import {
   type DownloaderSettings,
   type KavitaConnection,
   type LibraryPathMapping,
+  type EhentaiAccountView,
   type EhentaiSite,
   type EhentaiSessionInput,
   type EhentaiSiteAccess,
@@ -1503,22 +1504,52 @@ function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
       return next;
     });
   };
+  // Switches move at once; each provider rolls back alone if its save fails.
+  const [togglingIds, setTogglingIds] = React.useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const setToggling = (id: string, pending: boolean) =>
+    setTogglingIds((current) => {
+      const next = new Set(current);
+      if (pending) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   const providerToggle = useMutation({
     mutationFn: (v: { id: string; name: string; enabled: boolean }) =>
       api.saveProvider(v.id, { enabled: v.enabled }),
-    onSuccess: (_res, v) => {
-      void qc.invalidateQueries({ queryKey: ["providers"] });
+    onMutate: async (v) => {
+      setToggling(v.id, true);
+      await qc.cancelQueries({ queryKey: ["providers"] });
+      const previous = qc
+        .getQueryData<ProviderInfo[]>(["providers"])
+        ?.find((provider) => provider.id === v.id)?.enabled;
+      qc.setQueryData<ProviderInfo[]>(["providers"], (current) =>
+        patchProvider(current, v.id, { enabled: v.enabled })
+      );
+      return { previous };
+    },
+    onSuccess: (res, v) => {
+      qc.setQueryData<ProviderInfo[]>(["providers"], (current) =>
+        patchProvider(current, v.id, res.provider)
+      );
       toast({
         tone: "success",
         title: `${v.name} ${v.enabled ? "turned on" : "turned off"}`,
       });
     },
-    onError: (error, v) =>
+    onError: (error, v, context) => {
+      if (context?.previous !== undefined)
+        qc.setQueryData<ProviderInfo[]>(["providers"], (current) =>
+          patchProvider(current, v.id, { enabled: context.previous })
+        );
       toast({
         tone: "danger",
         title: `Could not update ${v.name}`,
         description: error instanceof Error ? error.message : String(error),
-      }),
+      });
+    },
+    onSettled: (_res, _error, v) => setToggling(v.id, false),
   });
 
   return (
@@ -1575,7 +1606,7 @@ function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
                     index={idx}
                     count={order.length}
                     onMove={move}
-                    toggling={providerToggle.isPending}
+                    toggling={togglingIds.has(p.id)}
                     onToggle={(enabled) =>
                       providerToggle.mutate({ id: p.id, name: p.name, enabled })
                     }
@@ -1600,6 +1631,17 @@ function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** The providers list with one Metadata Provider's entry changed. */
+function patchProvider(
+  current: ProviderInfo[] | undefined,
+  id: string,
+  patch: Partial<ProviderInfo>
+): ProviderInfo[] | undefined {
+  return current?.map((provider) =>
+    provider.id === id ? { ...provider, ...patch } : provider
   );
 }
 
@@ -1644,8 +1686,12 @@ function ProviderRow({
         Boolean(value[field.key]?.trim())
       ),
     save: async (value) => {
-      await api.saveProvider(provider.id, { credentials: value });
-      void qc.invalidateQueries({ queryKey: ["providers"] });
+      const saved = await api.saveProvider(provider.id, {
+        credentials: value,
+      });
+      qc.setQueryData<ProviderInfo[]>(["providers"], (current) =>
+        patchProvider(current, provider.id, saved.provider)
+      );
     },
   });
   const creds = credentials.value;
@@ -2576,8 +2622,21 @@ function EhentaiAccountCard() {
           })
         : api.testEhentaiAccount("saved"),
     onSuccess: (result) => {
-      setTestResult(result);
-      if (result.saved) void account.refetch();
+      // A saved-account result is what the account view now reports: apply it
+      // to the cache instead of fetching the account again. A draft result is
+      // shown on its own and leaves the saved view untouched.
+      if (result.saved) {
+        qc.setQueryData<EhentaiAccountView>(["ehentai-account"], (current) =>
+          current
+            ? {
+                ...current,
+                eHentai: result.eHentai,
+                exHentai: result.exHentai,
+              }
+            : current
+        );
+        setTestResult(null);
+      } else setTestResult(result);
     },
     onError: (error) =>
       setTestResult({
@@ -2839,8 +2898,7 @@ function EhentaiAccountCard() {
         {accessRows.some(({ access }) => access.message) && (
           <p
             role={
-              testResult?.eHentai.state === "verified" &&
-              testResult.exHentai.state === "verified"
+              accessRows.every(({ access }) => access.state === "verified")
                 ? "status"
                 : "alert"
             }
