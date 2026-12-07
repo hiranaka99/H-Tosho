@@ -1440,7 +1440,7 @@ test("a search looks for an Owned Copy on disk once, however many queries find a
   answers.nhentai = () => [
     gallery("nhentai", "901", "The Lantern Keeper [Uncensored]", { artists }),
   ];
-  const looked = t.mock.method(fs, "existsSync");
+  const looked = t.mock.method(fs.promises, "access");
 
   const summary = await run();
 
