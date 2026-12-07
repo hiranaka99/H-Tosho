@@ -28,6 +28,7 @@ import { readComicInfoAndImageCount } from "../lib/cbz.js";
 import { createPathTranslator } from "../kavita/libraryPaths.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
 import { mapLimit } from "../lib/http.js";
+import { fileOnDisk } from "../lib/storageLookups.js";
 import {
   getEhentaiAccountSite,
   onEhentaiAccountChange,
@@ -1462,15 +1463,22 @@ export async function scanLibraryArchives(): Promise<LibraryArchives> {
 
 /**
  * One look at the library for a whole Better Edition Search: the archives the
- * scan holds, and Better Edition verdicts against what H-Tosho owned, had
- * queued and had on disk when it was taken.
+ * scan holds, and Better Edition verdicts against what H-Tosho owned and had
+ * queued when it was taken, and the archives on disk when each was first
+ * looked up.
  */
 export interface LibrarySnapshot extends LibraryArchives {
   /**
-   * `findBetterEditions()` against the snapshot: no scan runs, and each
-   * archive is looked up on disk once however many checks match it.
+   * Hand `findBetterEditions()`'s verdicts against the snapshot to `use`, in
+   * the same turn as the check, so what `use` writes from them never
+   * interleaves with another check. No scan runs. The archives the check
+   * asks about are looked up asynchronously first, each once per snapshot
+   * however many checks match it.
    */
-  betterEditions: (items: GalleryIdentity[]) => Map<string, BetterEditionOf>;
+  withBetterEditions: <T>(
+    items: GalleryIdentity[],
+    use: (verdicts: Map<string, BetterEditionOf>) => T
+  ) => Promise<T>;
 }
 
 /**
@@ -1481,27 +1489,38 @@ export interface LibrarySnapshot extends LibraryArchives {
 export async function snapshotLibrary(): Promise<LibrarySnapshot> {
   await scanLibrary();
   // The snapshot outlives this call: it keeps its own copy of ownership, and
-  // its own record of which archives are on disk. Its checks stay synchronous
-  // so a query's check and commit never interleave with another lane's.
-  const onDisk = new Map<string, boolean>();
-  const pathExists: PathExists = (filePath) => {
-    let exists = onDisk.get(filePath);
-    if (exists === undefined) {
-      exists = fs.existsSync(filePath);
-      onDisk.set(filePath, exists);
-    }
-    return exists;
-  };
+  // its own record of which archives are on disk.
+  const disk = asyncDiskLookup();
+  // The archives the check under way asked about that were not looked up
+  // yet. A check runs in one turn, so checks never share it.
+  let unknown = new Set<string>();
   const checker = buildChecker(
     [],
     true,
     new Set(ownedGalleryKeys()),
-    pathExists
+    (filePath) => {
+      const found = disk.known(filePath);
+      if (found !== undefined) return found;
+      unknown.add(filePath);
+      return true;
+    }
   );
   return {
     ...libraryArchives(),
-    betterEditions: (items) =>
-      items.length ? betterEditionsIn(checker.inspect(items)) : new Map(),
+    withBetterEditions: async (items, use) => {
+      if (!items.length) return use(new Map());
+      // The check asks about archives as it meets them. Those it asked about
+      // and were not known are looked up, and the check runs again, until it
+      // has asked about nothing new. Only that check's verdicts are used: an
+      // archive the check first meets on a later run (one a download just
+      // added, say) is looked up before anything is decided from it.
+      for (;;) {
+        unknown = new Set();
+        const inspection = checker.inspect(items);
+        if (!unknown.size) return use(betterEditionsIn(inspection));
+        await disk.lookUp(unknown);
+      }
+    },
   };
 }
 
@@ -1681,40 +1700,11 @@ async function withDiskChecks<T>(
     if (!pending.size) return finish();
     const paths = [...pending];
     pending.clear();
-    await mapLimit(paths, 32, async (filePath) => {
-      const exists = await fs.promises.access(filePath).then(
-        () => true,
-        () => false
-      );
-      known.set(filePath, exists);
-    });
-  }
-}
-
-/** Archive lookups on disk in flight at once, across every caller. */
-const DISK_LOOKUPS_AT_ONCE = 16;
-let diskLookupsInFlight = 0;
-const waitingDiskLookups: (() => void)[] = [];
-
-/**
- * Whether a file is on disk, without blocking the event loop. A slow or
- * unmounted share holds up only the lookups waiting on it: at most
- * `DISK_LOOKUPS_AT_ONCE` are in flight, so the rest of the server keeps its
- * share of the I/O threads.
- */
-async function fileOnDisk(filePath: string): Promise<boolean> {
-  if (diskLookupsInFlight < DISK_LOOKUPS_AT_ONCE) diskLookupsInFlight++;
-  else await new Promise<void>((resolve) => waitingDiskLookups.push(resolve));
-  try {
-    await fs.promises.access(filePath);
-    return true;
-  } catch {
-    return false;
-  } finally {
-    // The slot passes straight to the next waiting lookup.
-    const next = waitingDiskLookups.shift();
-    if (next) next();
-    else diskLookupsInFlight--;
+    await Promise.all(
+      paths.map(async (filePath) =>
+        known.set(filePath, await fileOnDisk(filePath))
+      )
+    );
   }
 }
 

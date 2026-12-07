@@ -473,11 +473,13 @@ test("the search's Task carries each Doujin Provider's progress while it runs, a
 
 test("whenever the Better editions tab reads a running search, its counts and its Doujin Providers' progress come from the same report", async () => {
   copiesByArtists(3);
-  /** The search's status as the tab read it each time a Doujin Provider was asked. */
+  /** The search's status as the tab read it while a Doujin Provider worked on each query. */
   const seen: Record<string, unknown>[] = [];
   for (const source of ["hitomi", "nhentai"] as const) {
     const answer = failingFor(source);
     answers[source] = async (query) => {
+      // The Doujin Provider takes a moment to answer, as a real one does.
+      await new Promise((resolve) => setTimeout(resolve, 10));
       seen.push(await searchStatus());
       return answer(query);
     };

@@ -10,7 +10,6 @@
  * downloads, replaces and deletes nothing. Between calls it holds only the
  * brief cache of the finds lists (`betterEditionFindsCache.ts`).
  */
-import fs from "node:fs";
 import path from "node:path";
 import { and, desc, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
 import {
@@ -63,6 +62,7 @@ import type { LogFn } from "../jobs/queue.js";
 import { KavitaClient } from "../kavita/client.js";
 import { owningLibraryMatcher } from "../kavita/libraryPaths.js";
 import { mapLimit } from "../lib/http.js";
+import { fileOnDisk, folderHoldsEntries } from "../lib/storageLookups.js";
 import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
 import {
   cachedBetterEditionFinds,
@@ -80,6 +80,7 @@ import {
   type BetterEditionOf,
   type GalleryIdentity,
   type LibraryArchives,
+  type LibrarySnapshot,
 } from "./galleryDuplicates.js";
 import { isAccountConfigured } from "./ehentaiAccount.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
@@ -599,25 +600,36 @@ function storeFind(
 }
 
 /**
- * Settle one completed query: put its results through the Better Edition
+ * Commit one accepted query: put its results through the Better Edition
  * check against the search's library snapshot, then store the finds (Better
  * Editions of at least one Owned Copy in scope) and remember the copies the
  * query covered, in one transaction. A query with no finds is remembered all
  * the same; when any write fails, nothing of the query is kept, so the next
- * search sends it again. Returns how many finds were not stored before.
+ * search sends it again. Resolves to how many finds were not stored before.
  *
- * Synchronous from the check to the commit, so lanes, or queries of one lane,
- * that run side by side never interleave their writes.
+ * The archives the check asks about are looked up on disk first, without
+ * blocking; from the check to the commit it is synchronous, so lanes, or
+ * queries of one lane, that run side by side never interleave their writes.
  */
 function commitQuery(
   source: DoujinSource,
   planned: ArtistQuery,
   results: readonly DoujinSearchResult[],
   search: SharedSearch
+): Promise<number> {
+  return search.withBetterEditions(results.map(identityOf), (better) =>
+    storeQuery(source, planned, results, better, search)
+  );
+}
+
+/** Store what one query found and remember what it covered (`commitQuery()`). */
+function storeQuery(
+  source: DoujinSource,
+  planned: ArtistQuery,
+  results: readonly DoujinSearchResult[],
+  better: ReadonlyMap<string, BetterEditionOf>,
+  search: SharedSearch
 ): number {
-  const better = results.length
-    ? search.betterEditions(results.map(identityOf))
-    : new Map<string, BetterEditionOf>();
   const finds = results.flatMap((result) => {
     const owned = better.get(keyOf(result));
     const searchedFor = owned?.ownedCopies.find(
@@ -644,10 +656,8 @@ function commitQuery(
 /** What one search shares between its lanes. */
 interface SharedSearch {
   inScope: InScope;
-  /** Better Edition verdicts against the library as the search found it when it started. */
-  betterEditions: (
-    items: GalleryIdentity[]
-  ) => ReadonlyMap<string, BetterEditionOf>;
+  /** Better Edition verdicts against the library as the search found it when it started (`LibrarySnapshot`). */
+  withBetterEditions: LibrarySnapshot["withBetterEditions"];
   log: LogFn;
   checkCancelled: () => void;
   signal?: AbortSignal;
@@ -702,7 +712,7 @@ function endLane(
 /** A Doujin Provider's paged search, ready to call. */
 type PagedSearch = NonNullable<DoujinProvider["searchPage"]>;
 
-/** A Doujin Provider's paged search; a provider without one is a fault, not a failed query. */
+/** A Doujin Provider's paged search; a Doujin Provider without one is a fault, not a failed query. */
 function pagedSearch(provider: DoujinProvider): PagedSearch {
   if (!provider.searchPage)
     throw new Error(`${provider.name} has no paged search`);
@@ -741,17 +751,19 @@ function sendQuery(
 }
 
 /**
- * One Doujin Provider's lane: its queries in planned order, up to
- * `QUERIES_AT_ONCE` waiting for an answer at a time. Answers may arrive in
- * any order, but the lane accepts them in planned order: only then is a query
- * stored, remembered, counted as a failure in a row, and reported. A query
- * answered past the point where the lane stopped is never accepted, so the
- * next search sends it again.
+ * One Doujin Provider's lane: its queries sent in planned order, up to
+ * `QUERIES_AT_ONCE` waiting for an answer at a time; whichever of them is
+ * answered, the next is sent, so a slow query holds up no other. Answers may
+ * arrive in any order, but the lane accepts them in planned order: only then
+ * is a query stored, remembered, counted as a failure in a row, and reported.
+ * A query answered past the point where the lane stopped is never accepted,
+ * so the next search sends it again, and no query is sent past a point the
+ * answers already show the lane will stop at.
  *
  * A failed query is a warning and the lane goes on; a lane that stops early
  * says so in its summary and leaves the other lanes running. The lane throws
  * only for cancellation and for faults that are not the Doujin Provider's,
- * and never before every query it sent has settled.
+ * and never before every query it sent has been answered.
  */
 async function runLane(
   source: DoujinSource,
@@ -777,13 +789,45 @@ async function runLane(
   };
 
   // The queries sent and not yet accepted, by planned index. They are sent in
-  // planned order, and no more are waiting at once than the lane allows.
+  // planned order, and no more are waiting for an answer at once than the
+  // lane allows: whichever of them is answered, the next is sent, however
+  // long an earlier one takes.
   const waiting = new Map<number, Promise<QueryAnswer>>();
   const atOnce = QUERIES_AT_ONCE[source] ?? 1;
   let sent = 0;
+  let unanswered = 0;
+  // Set once the lane has ended: nothing more is sent.
+  let ended = false;
+  // Whether each answered query failed, and the last query the lane can get
+  // to whatever the queries still unanswered say: one whose failure stops the
+  // lane on its own, or that ends a run of failures long enough to stop it.
+  // Nothing past it is sent.
+  const failedAt = new Map<number, boolean>();
+  let lastReachable = Infinity;
+  const noteAnswer = (index: number, answer: QueryAnswer) => {
+    failedAt.set(index, !answer.ok);
+    if (answer.ok) return;
+    if (stopReasonAfter(1, answer.error) !== null) {
+      lastReachable = Math.min(lastReachable, index);
+      return;
+    }
+    const run = BETTER_EDITION_FAILURES_TO_STOP;
+    for (let first = index - run + 1; first <= index; first++) {
+      let failedRun = true;
+      for (let at = first; at < first + run; at++)
+        if (failedAt.get(at) !== true) failedRun = false;
+      if (failedRun) lastReachable = Math.min(lastReachable, first + run - 1);
+    }
+  };
+  const maySend = () =>
+    !ended &&
+    !search.stopped &&
+    sent < queries.length &&
+    sent <= lastReachable &&
+    unanswered < atOnce;
   const sendMore = () => {
     if (!searchPage) return;
-    while (!search.stopped && sent < queries.length && waiting.size < atOnce) {
+    while (maySend()) {
       try {
         search.checkCancelled();
       } catch {
@@ -791,9 +835,18 @@ async function runLane(
         // accepted what it can.
         return;
       }
-      waiting.set(sent, sendQuery(searchPage, queries[sent], search.signal));
-      sent++;
+      const index = sent++;
+      unanswered++;
+      const answer = sendQuery(searchPage, queries[index], search.signal);
+      waiting.set(index, answer);
+      void answer.then((outcome) => answered(index, outcome));
     }
+  };
+  // An answer frees its query's place: the next query is sent at once.
+  const answered = (index: number, outcome: QueryAnswer) => {
+    unanswered--;
+    noteAnswer(index, outcome);
+    sendMore();
   };
 
   // Set when another lane's fault ended this one before its last query.
@@ -829,7 +882,7 @@ async function runLane(
       }
       failedInARow = 0;
       const { page } = outcome;
-      commitQuery(
+      await commitQuery(
         source,
         planned,
         page.items.slice(0, BETTER_EDITION_RESULT_LIMIT),
@@ -849,6 +902,7 @@ async function runLane(
   } finally {
     // Whatever ended the lane, nothing it sent is still out when it ends.
     // What these queries answer is not accepted.
+    ended = true;
     await Promise.all(waiting.values());
   }
   search.log(
@@ -919,7 +973,7 @@ export async function runBetterEditionSearch(
   });
   const search: SharedSearch = {
     inScope,
-    betterEditions: library.betterEditions,
+    withBetterEditions: library.withBetterEditions,
     log: options.log,
     checkCancelled: options.checkCancelled ?? (() => {}),
     signal: options.signal,
@@ -1130,10 +1184,10 @@ export async function countWaitingBetterEditionFinds(): Promise<number> {
   return (await cachedView("waiting")).length;
 }
 
-export {
-  betterEditionFindsCache,
-  invalidateBetterEditionFinds,
-} from "./betterEditionFindsCache.js";
+// The cache's lifetime is part of this module's interface. Writers outside
+// the module clear the cache through `betterEditionFindsCache.ts` itself,
+// which depends on nothing of the search.
+export { betterEditionFindsCache } from "./betterEditionFindsCache.js";
 
 // Dismissing and restoring are part of this module's interface.
 export {
@@ -1141,45 +1195,33 @@ export {
   restoreBetterEditionFinds,
 } from "./betterEditionFindDismissal.js";
 
-/** The answer `known` holds for `target`, asked for the first time if need be. */
-function once(
-  known: Map<string, Promise<boolean>>,
-  target: string,
+/** `ask`, with each target asked about once and the answer reused. */
+function askingEachOnce(
   ask: (target: string) => Promise<boolean>
-): Promise<boolean> {
-  let answer = known.get(target);
-  if (!answer) {
-    answer = ask(target);
-    known.set(target, answer);
-  }
-  return answer;
+): (target: string) => Promise<boolean> {
+  const answers = new Map<string, Promise<boolean>>();
+  return (target) => {
+    let answer = answers.get(target);
+    if (!answer) {
+      answer = ask(target);
+      answers.set(target, answer);
+    }
+    return answer;
+  };
 }
 
 /**
  * What one sweep asks library storage, each archive and folder asked about
- * once and without blocking. A later sweep asks again: a share that was
+ * once, without blocking and within the server's limit on storage lookups
+ * (`lib/storageLookups.ts`). A later sweep asks again: a share that was
  * unmounted may be back.
  */
 function storageLookup() {
-  const present = new Map<string, Promise<boolean>>();
-  const holding = new Map<string, Promise<boolean>>();
   return {
     /** Whether a file or folder is there. */
-    exists: (target: string) =>
-      once(present, target, (file) =>
-        fs.promises.access(file).then(
-          () => true,
-          () => false
-        )
-      ),
+    exists: askingEachOnce(fileOnDisk),
     /** Whether a folder holds anything; an unreadable folder holds nothing. */
-    holdsEntries: (dir: string) =>
-      once(holding, dir, (folder) =>
-        fs.promises.readdir(folder).then(
-          (names) => names.length > 0,
-          () => false
-        )
-      ),
+    holdsEntries: askingEachOnce(folderHoldsEntries),
   };
 }
 type StorageLookup = ReturnType<typeof storageLookup>;
@@ -1221,8 +1263,8 @@ function batches<T>(values: readonly T[]): T[][] {
  */
 const sweepsUnderway = new Set<Set<number>>();
 
-/** Library storage lookups in flight at once during a sweep. */
-const SWEEP_LOOKUPS = 16;
+/** Finds a sweep looks at at once; their lookups share the server's limit. */
+const FINDS_AT_ONCE = 16;
 
 /**
  * Delete the stored finds that can never be listed again, on any Kavita
@@ -1246,7 +1288,7 @@ async function pruneFinds(): Promise<void> {
       })
       .from(findsTable)
       .all();
-    const doomed = await mapLimit(rows, SWEEP_LOOKUPS, async (row) => {
+    const doomed = await mapLimit(rows, FINDS_AT_ONCE, async (row) => {
       if (acquired(row)) return true;
       const stored = parseJson(row.ownedCopiesJson);
       const ownedCopies = isOwnedCopyRefs(stored) ? stored : [];

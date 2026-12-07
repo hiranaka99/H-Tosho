@@ -79,8 +79,10 @@ const inlineLinkClass = "text-primary underline underline-offset-4";
  * Edition Search stored, each with the Owned Copy it improves on, waiting to
  * be reviewed or dismissed. The lists and the search status share the
  * `queryKeys.betterEditions()` prefix, which the Settle tracker refreshes when
- * a search settles and when a download completes, and this tab when a find is
- * dismissed or restored.
+ * a search settles and when a download completes. Dismissing or restoring a
+ * find changes the cached pages and Home's count at once
+ * (`useFindDismissal()`), then reads only the two views and the count again,
+ * never the search status.
  */
 export function BetterEditionsTab({
   onOpen,

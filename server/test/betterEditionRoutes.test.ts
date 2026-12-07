@@ -862,6 +862,44 @@ test("listing and counting look up at most 16 archives at a time, never blocking
   assert.equal(lookups.blocking.mock.callCount(), 0);
 });
 
+test("a search looks up archives without blocking, and other requests are answered while the share is slow", async (t) => {
+  archive("lantern.cbz", "The Lantern Keeper");
+  answers.hitomi = [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+  ];
+  const lookups = watchArchiveLookups(t);
+  lookups.hold();
+
+  const searching = search();
+  await until(() => lookups.inFlight > 0, "an archive lookup in flight");
+
+  // The share has not answered, yet an unrelated request is.
+  const status = await api.request("/doujin/better-editions/search");
+  assert.equal(status.status, 200);
+
+  lookups.release();
+  assert.equal((await searching).newFinds, 1);
+  assert.deepEqual(await listedIds(), ["501"]);
+  assert.equal(lookups.blocking.mock.callCount(), 0);
+});
+
+test("the maintenance and the lists share the limit of 16 archive lookups at a time", async (t) => {
+  await twentyFinds();
+  const lookups = watchArchiveLookups(t);
+  lookups.hold();
+
+  const sweep = pruneBetterEditionSearch();
+  const page = listed("?limit=5");
+  await until(() => lookups.inFlight >= 16, "16 archive lookups in flight");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(lookups.inFlight, 16);
+
+  lookups.release();
+  await sweep;
+  assert.equal((await page).total, 20);
+  assert.equal(lookups.most, 16);
+});
+
 test("Home's count is the waiting total, and turning pages reuses the list in its order without looking at the archives again", async (t) => {
   await threeFinds();
   cacheAsTheServerDoes();
