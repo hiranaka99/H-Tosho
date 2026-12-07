@@ -1,6 +1,11 @@
 import * as React from "react";
 import { useLocation, useSearchParams } from "react-router";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  useQuery,
+  useMutation,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import {
   GripVertical,
   Plug,
@@ -36,6 +41,7 @@ import {
   type DownloaderSettings,
   type KavitaConnection,
   type LibraryPathMapping,
+  type EhentaiAccountView,
   type EhentaiSite,
   type EhentaiSessionInput,
   type EhentaiSiteAccess,
@@ -52,7 +58,6 @@ import {
   Badge,
   PageHeader,
   ErrorState,
-  SegmentedTabs,
   SegmentedControl,
   TabPanel,
   Disclosure,
@@ -68,15 +73,19 @@ const AppUpdatesCard = React.lazy(() =>
 );
 import { cn, timeAgo } from "../lib/utils";
 import { toast } from "../lib/toast";
+import { applyKavitaConnectionSave } from "../lib/kavitaConnectionSave";
 import { useDepsChanged } from "../lib/useDepsChanged";
 import { useEhentaiAccount } from "../lib/useEhentaiAccount";
 import { useAuth } from "../lib/AuthContext";
 import { useTheme, type Theme } from "../lib/theme";
 import {
   DraftFeedback,
+  SaveAllError,
   useSettingsDraft,
   useSettingsNavigation,
 } from "../lib/SettingsDrafts";
+import { SettingsTabs, useVisitedTabs } from "../components/SettingsTabs";
+import { onceVisible } from "../lib/onceVisible";
 import { isEhentaiSite } from "../../../server/src/contracts/doujin";
 
 type Notif = SettingsType["notifications"];
@@ -151,6 +160,7 @@ function draftLocation(id: string): { tab: SettingsTab; section: string } {
     return { tab: "notifications", section: "notifications" };
   return { tab: "account", section: "account-security" };
 }
+const draftTab = (id: string) => draftLocation(id).tab;
 
 /** Draft ids whose field errors should show even on untouched fields (after a save attempt). */
 const RevealContext = React.createContext<ReadonlySet<string>>(new Set());
@@ -459,6 +469,8 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
   const [result, setResult] = React.useState<{
     ok: boolean;
     text: string;
+    /** Sections a failed save left unsaved. */
+    unsaved?: string[];
   } | null>(null);
   const isMac =
     typeof navigator !== "undefined" &&
@@ -485,7 +497,8 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
     } catch (cause) {
       setResult({
         ok: false,
-        text: `${cause instanceof Error ? cause.message : String(cause)} Your other changes are kept.`,
+        text: `${cause instanceof Error ? cause.message : String(cause)} Unsaved changes are kept so you can try again.`,
+        unsaved: cause instanceof SaveAllError ? cause.ids : undefined,
       });
     } finally {
       setSaving(false);
@@ -530,7 +543,21 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
         ) : result && !result.ok ? (
           <p className="flex items-start gap-2 break-words text-danger">
             <XCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
-            {result.text}
+            <span className="min-w-0">
+              {result.text}
+              {result.unsaved?.length ? (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    className="font-medium underline underline-offset-2"
+                    onClick={() => onShow(result.unsaved ?? [])}
+                  >
+                    Show me
+                  </button>
+                </>
+              ) : null}
+            </span>
           </p>
         ) : result?.ok && !drafts.dirty ? (
           <p className="flex items-center gap-2 text-success">
@@ -804,10 +831,24 @@ function AccountSettingsCard() {
   );
 }
 
+/**
+ * A draft setter for a section that shows a message about its values (a test
+ * result, say): an edit clears the message, which described the old values.
+ */
+function clearingSetter<T>(
+  setValue: (next: React.SetStateAction<T>) => void,
+  clear: () => void
+): (next: React.SetStateAction<T>) => void {
+  return (next) => {
+    clear();
+    setValue(next);
+  };
+}
+
 function KavitaConnectionCard() {
   const qc = useQueryClient();
   const kavita = useQuery({
-    queryKey: ["kavita-status"],
+    queryKey: queryKeys.kavitaStatus(),
     queryFn: api.kavitaStatus,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
@@ -825,55 +866,18 @@ function KavitaConnectionCard() {
     label: "Kavita connection",
     initial: { baseUrl: "", apiKey: "" },
     source: connectionSource,
+    onDiscard: () => setNotice(null),
     valid: (value) =>
       !httpUrlError(value.baseUrl) &&
       Boolean(value.apiKey.trim() || kavita.data?.hasApiKey),
     save: async (value) => {
       const result = await api.saveConnection(value);
       if (!result.saved) throw new Error(result.test);
-      const connectionQueries = new Set([
-        "libraries",
-        "library-series",
-        "series",
-        "identify",
-        "identify-preview",
-        "applied-cover",
-        "volume-covers",
-        "low-confidence",
-        "review-series",
-        "library-override",
-        "jobs",
-        "job",
-        "logs",
-        "history",
-        "field-policy",
-        "metadata-history",
-        "metadata-history-detail",
-        "cbz-roots",
-        queryKeys.cbzSeriesFiles()[0],
-        queryKeys.recommendationLibraries()[0],
-        "home-matches",
-        "home-activity",
-      ]);
-      await qc.cancelQueries({
-        predicate: (query) => connectionQueries.has(String(query.queryKey[0])),
+      await applyKavitaConnectionSave(qc, {
+        previous: kavita.data,
+        saved: value,
+        result,
       });
-      qc.removeQueries({
-        predicate: (query) =>
-          connectionQueries.has(String(query.queryKey[0])) &&
-          query.getObserversCount() === 0,
-      });
-      void qc.resetQueries({
-        predicate: (query) => connectionQueries.has(String(query.queryKey[0])),
-      });
-      qc.setQueryData(["kavita-status"], {
-        ...kavita.data,
-        baseUrl: value.baseUrl,
-        configured: true,
-        hasApiKey: Boolean(value.apiKey) || kavita.data?.hasApiKey,
-        error: result.connected ? null : result.test,
-      });
-      void qc.invalidateQueries({ queryKey: ["kavita-status"] });
       setNotice(
         result.connected
           ? { tone: "success", title: `Saved. ${sentence(result.test)}` }
@@ -888,7 +892,8 @@ function KavitaConnectionCard() {
     },
   });
   const conn = connection.value;
-  const setConn = connection.setValue;
+  // A notice describes the values it was shown for, so an edit clears it.
+  const setConn = clearingSetter(connection.setValue, () => setNotice(null));
   const connTouched = useFieldTouched();
   const revealed = useRevealed("connection");
   const testKavita = useMutation({
@@ -922,7 +927,7 @@ function KavitaConnectionCard() {
     mutationFn: api.restoreConnection,
     onSuccess: (result) => {
       connection.setValue({ baseUrl: result.baseUrl, apiKey: "" });
-      void qc.invalidateQueries({ queryKey: ["kavita-status"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.kavitaStatus() });
       setNotice({ tone: "success", title: "Previous connection restored." });
     },
     onError: (error) =>
@@ -932,13 +937,6 @@ function KavitaConnectionCard() {
         cause: `${sentence(error instanceof Error ? error.message : String(error))} Try again.`,
       }),
   });
-  const connectionChanged = useDepsChanged([
-    conn.baseUrl,
-    conn.apiKey,
-    connection.dirty,
-  ]);
-  if (connectionChanged && connection.dirty && notice !== null) setNotice(null);
-
   const state = !kavita.data
     ? kavita.isError
       ? "unknown"
@@ -1148,7 +1146,7 @@ function KavitaLibraryFoldersCard({ connected }: { connected: boolean }) {
       qc.setQueryData<DownloaderSettings>(["downloader-settings"], (current) =>
         current ? { ...current, libraryPathMappings } : current
       );
-      void qc.invalidateQueries({ queryKey: ["cbz-roots"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.cbzRoots() });
       void qc.invalidateQueries({ queryKey: queryKeys.cbzSeriesFiles() });
       return libraryPathMappings;
     },
@@ -1471,7 +1469,7 @@ function AutoScanCard({
 function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
   const qc = useQueryClient();
   const providers = useQuery({
-    queryKey: ["providers"],
+    queryKey: queryKeys.providers(),
     queryFn: api.providers,
   });
   const provs = providers.data ?? [];
@@ -1503,22 +1501,52 @@ function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
       return next;
     });
   };
+  // Switches move at once; each provider rolls back alone if its save fails.
+  const [togglingIds, setTogglingIds] = React.useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const setToggling = (id: string, pending: boolean) =>
+    setTogglingIds((current) => {
+      const next = new Set(current);
+      if (pending) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   const providerToggle = useMutation({
     mutationFn: (v: { id: string; name: string; enabled: boolean }) =>
       api.saveProvider(v.id, { enabled: v.enabled }),
-    onSuccess: (_res, v) => {
-      void qc.invalidateQueries({ queryKey: ["providers"] });
+    onMutate: async (v) => {
+      setToggling(v.id, true);
+      await qc.cancelQueries({ queryKey: queryKeys.providers() });
+      const previous = qc
+        .getQueryData<ProviderInfo[]>(queryKeys.providers())
+        ?.find((provider) => provider.id === v.id)?.enabled;
+      qc.setQueryData<ProviderInfo[]>(queryKeys.providers(), (current) =>
+        patchProvider(current, v.id, { enabled: v.enabled })
+      );
+      return { previous };
+    },
+    onSuccess: (res, v) => {
+      qc.setQueryData<ProviderInfo[]>(queryKeys.providers(), (current) =>
+        patchProvider(current, v.id, res.provider)
+      );
       toast({
         tone: "success",
         title: `${v.name} ${v.enabled ? "turned on" : "turned off"}`,
       });
     },
-    onError: (error, v) =>
+    onError: (error, v, context) => {
+      if (context?.previous !== undefined)
+        qc.setQueryData<ProviderInfo[]>(queryKeys.providers(), (current) =>
+          patchProvider(current, v.id, { enabled: context.previous })
+        );
       toast({
         tone: "danger",
         title: `Could not update ${v.name}`,
         description: error instanceof Error ? error.message : String(error),
-      }),
+      });
+    },
+    onSettled: (_res, _error, v) => setToggling(v.id, false),
   });
 
   return (
@@ -1575,7 +1603,7 @@ function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
                     index={idx}
                     count={order.length}
                     onMove={move}
-                    toggling={providerToggle.isPending}
+                    toggling={togglingIds.has(p.id)}
                     onToggle={(enabled) =>
                       providerToggle.mutate({ id: p.id, name: p.name, enabled })
                     }
@@ -1600,6 +1628,17 @@ function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** The providers list with one Metadata Provider's entry changed. */
+function patchProvider(
+  current: ProviderInfo[] | undefined,
+  id: string,
+  patch: Partial<ProviderInfo>
+): ProviderInfo[] | undefined {
+  return current?.map((provider) =>
+    provider.id === id ? { ...provider, ...patch } : provider
   );
 }
 
@@ -1633,9 +1672,14 @@ function ProviderRow({
     () => provider.credentials ?? {},
     [provider.credentials]
   );
+  const [testMsg, setTestMsg] = React.useState<{
+    ok: boolean;
+    error?: string;
+  } | null>(null);
   const credentials = useSettingsDraft({
     id: draftId,
     label: `${provider.name} credentials`,
+    onDiscard: () => setTestMsg(null),
     initial: {},
     source: credentialsSource,
     valid: (value) =>
@@ -1644,8 +1688,12 @@ function ProviderRow({
         Boolean(value[field.key]?.trim())
       ),
     save: async (value) => {
-      await api.saveProvider(provider.id, { credentials: value });
-      void qc.invalidateQueries({ queryKey: ["providers"] });
+      const saved = await api.saveProvider(provider.id, {
+        credentials: value,
+      });
+      qc.setQueryData<ProviderInfo[]>(queryKeys.providers(), (current) =>
+        patchProvider(current, provider.id, saved.provider)
+      );
     },
   });
   const creds = credentials.value;
@@ -1655,10 +1703,6 @@ function ProviderRow({
   const credentialsCheckChanged = useDepsChanged([revealed, credentials.valid]);
   if (credentialsCheckChanged && revealed && !credentials.valid && !open)
     setOpen(true);
-  const [testMsg, setTestMsg] = React.useState<{
-    ok: boolean;
-    error?: string;
-  } | null>(null);
   const test = useMutation({
     mutationFn: () => api.testProvider(provider.id),
     onSuccess: (r) => setTestMsg(r),
@@ -1668,10 +1712,11 @@ function ProviderRow({
         error: `Could not run the test. ${sentence(error instanceof Error ? error.message : String(error))} Try again.`,
       }),
   });
-  const credentialsKey = React.useMemo(() => JSON.stringify(creds), [creds]);
-  // A test result describes the credentials it ran with.
-  const testInputsChanged = useDepsChanged([credentialsKey, provider.enabled]);
-  if (testInputsChanged && testMsg !== null) setTestMsg(null);
+  // A test result describes the credentials and switch it ran with, so
+  // changing either clears it.
+  const setCredentials = clearingSetter(credentials.setValue, () =>
+    setTestMsg(null)
+  );
   const hasFields = provider.credentialFields.length > 0;
   const testBlocked = credentials.dirty
     ? "Save changes first to test the new credentials."
@@ -1804,7 +1849,10 @@ function ProviderRow({
             aria-label={`Use ${provider.name}`}
             checked={provider.enabled}
             disabled={toggling}
-            onCheckedChange={onToggle}
+            onCheckedChange={(enabled) => {
+              setTestMsg(null);
+              onToggle(enabled);
+            }}
           />
         </div>
       </div>
@@ -1837,7 +1885,7 @@ function ProviderRow({
                     value={creds[cf.key] ?? ""}
                     onChange={(e) => {
                       const next = e.target.value;
-                      credentials.setValue((prev) => ({
+                      setCredentials((prev) => ({
                         ...prev,
                         [cf.key]: next,
                       }));
@@ -1983,13 +2031,28 @@ function BannedTagsEditor({
   );
 }
 
+/** The last downloader record write queued for each query client. */
+const downloaderWrites = new WeakMap<QueryClient, Promise<unknown>>();
+
 /**
- * Downloader fields and the nHentai key share one stored record. Each save
- * starts from the latest saved record so one section never overwrites the
- * other's newer value.
+ * Downloader fields and the nHentai key share one stored record that each
+ * save replaces whole. Saves run one at a time, each starting from the record
+ * the previous one saved, so sections saved together keep both changes.
  */
 function saveDownloaderRecord(
-  qc: ReturnType<typeof useQueryClient>,
+  qc: QueryClient,
+  patch: Partial<DownloaderSettings>
+) {
+  const previous = downloaderWrites.get(qc) ?? Promise.resolve();
+  const write = previous
+    .catch(() => undefined)
+    .then(() => writeDownloaderRecord(qc, patch));
+  downloaderWrites.set(qc, write);
+  return write;
+}
+
+function writeDownloaderRecord(
+  qc: QueryClient,
   patch: Partial<DownloaderSettings>
 ) {
   const current = qc.getQueryData<DownloaderSettings>(["downloader-settings"]);
@@ -2520,7 +2583,7 @@ function EhentaiAccountCard() {
       }
       try {
         const next = await api.saveEhentaiAccount(body);
-        qc.setQueryData(["ehentai-account"], next);
+        qc.setQueryData(queryKeys.ehentaiAccount(), next);
         setConflict(false);
         return {
           site: next.site,
@@ -2576,8 +2639,23 @@ function EhentaiAccountCard() {
           })
         : api.testEhentaiAccount("saved"),
     onSuccess: (result) => {
-      setTestResult(result);
-      if (result.saved) void account.refetch();
+      // A saved-account result is what the account view now reports: apply it
+      // to the cache instead of fetching the account again. A draft result is
+      // shown on its own and leaves the saved view untouched.
+      if (result.saved) {
+        qc.setQueryData<EhentaiAccountView>(
+          queryKeys.ehentaiAccount(),
+          (current) =>
+            current
+              ? {
+                  ...current,
+                  eHentai: result.eHentai,
+                  exHentai: result.exHentai,
+                }
+              : current
+        );
+        setTestResult(null);
+      } else setTestResult(result);
     },
     onError: (error) =>
       setTestResult({
@@ -2598,7 +2676,7 @@ function EhentaiAccountCard() {
   const remove = useMutation({
     mutationFn: () => api.removeEhentaiAccount(draft.value.revision),
     onSuccess: (next) => {
-      qc.setQueryData(["ehentai-account"], next);
+      qc.setQueryData(queryKeys.ehentaiAccount(), next);
       setRemoveOpen(false);
       setRemoveError("");
       setTestResult(null);
@@ -2839,8 +2917,7 @@ function EhentaiAccountCard() {
         {accessRows.some(({ access }) => access.message) && (
           <p
             role={
-              testResult?.eHentai.state === "verified" &&
-              testResult.exHentai.state === "verified"
+              accessRows.every(({ access }) => access.state === "verified")
                 ? "status"
                 : "alert"
             }
@@ -2973,11 +3050,15 @@ function NotificationsCard({
 }) {
   const qc = useQueryClient();
   const revealed = useRevealed("notifications");
+  const [notifMsg, setNotifMsg] = React.useState<{ discord: string } | null>(
+    null
+  );
   const notifications = useSettingsDraft({
     id: "notifications",
     label: "Notifications",
     initial: DEFAULT_NOTIFICATION_DRAFT,
     source: saved,
+    onDiscard: () => setNotifMsg(null),
     valid: (value) =>
       !value.discord.enabled || !httpUrlError(value.discord.webhookUrl, true),
     save: async (value) => {
@@ -2999,10 +3080,10 @@ function NotificationsCard({
     },
   });
   const notif = notifications.value;
-  const setNotif = notifications.setValue;
   const notifTouched = useFieldTouched();
-  const [notifMsg, setNotifMsg] = React.useState<{ discord: string } | null>(
-    null
+  // A test result describes the settings it ran with, so an edit clears it.
+  const setNotif = clearingSetter(notifications.setValue, () =>
+    setNotifMsg(null)
   );
   const testNotif = useMutation({
     mutationFn: () => api.testNotifications(notif),
@@ -3012,12 +3093,6 @@ function NotificationsCard({
         discord: `Could not send a test notification. ${sentence(error instanceof Error ? error.message : String(error))} Try again.`,
       }),
   });
-  // A test result describes the settings it ran with.
-  const notifInputsChanged = useDepsChanged([
-    notif.discord.enabled,
-    notif.discord.webhookUrl,
-  ]);
-  if (notifInputsChanged && notifMsg !== null) setNotifMsg(null);
   return (
     <Card id="notifications" className="animate-fade-up scroll-mt-16">
       <SectionHeader icon={<Bell className="h-4 w-4" />} title="Notifications">
@@ -3108,7 +3183,7 @@ function NotificationsCard({
               <Button
                 variant="outline"
                 className="min-h-11"
-                onClick={() => notifications.discard()}
+                onClick={notifications.discard}
               >
                 Load saved settings
               </Button>
@@ -3116,7 +3191,10 @@ function NotificationsCard({
                 variant="outline"
                 className="min-h-11"
                 onClick={() =>
-                  setNotif((value) => ({ ...value, revision: saved.revision }))
+                  notifications.setValue((value) => ({
+                    ...value,
+                    revision: saved.revision,
+                  }))
                 }
               >
                 Replace saved settings with my draft
@@ -3157,14 +3235,13 @@ function NotificationsCard({
 export function Settings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
-  const { dirtyIds } = useSettingsNavigation();
   const settings = useQuery({
     queryKey: ["settings"],
     queryFn: api.settings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const kavita = useQuery({
-    queryKey: ["kavita-status"],
+    queryKey: queryKeys.kavitaStatus(),
     queryFn: api.kavitaStatus,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
@@ -3179,13 +3256,7 @@ export function Settings() {
     legacyTab ??
     SETTINGS_TABS.find((item) => item.id === requestedTab)?.id ??
     "kavita";
-  // Tabs mount on first visit and then stay mounted: a section's draft can only
-  // be saved by the page save bar while that section is mounted.
-  const [visitedTabs, setVisitedTabs] = React.useState<
-    ReadonlySet<SettingsTab>
-  >(() => new Set([tab]));
-  if (!visitedTabs.has(tab)) setVisitedTabs(new Set([...visitedTabs, tab]));
-  const mounted = (id: SettingsTab) => id === tab || visitedTabs.has(id);
+  const mounted = useVisitedTabs(tab);
   const setTab = React.useCallback(
     (next: SettingsTab) =>
       setSearchParams((previous) => {
@@ -3206,22 +3277,24 @@ export function Settings() {
         { replace: true }
       );
   }, [legacyTab, setSearchParams]);
+  // Some sections render only once settings load, so look again then.
+  const settingsLoaded = Boolean(s);
   React.useEffect(() => {
     if (!location.hash) return undefined;
-    const timer = window.setTimeout(() => {
-      const section = document.getElementById(
-        decodeURIComponent(location.hash.slice(1))
-      );
-      // Only sections on the visible tab; hidden panels cannot take focus.
-      if (!section || section.closest("[hidden]")) return;
-      section.scrollIntoView({ block: "start" });
-      section
-        .querySelector<HTMLInputElement>("input")
-        ?.focus({ preventScroll: true });
-    }, 100);
-    return () => window.clearTimeout(timer);
-  }, [s, location.hash, tab]);
+    const id = decodeURIComponent(location.hash.slice(1));
+    return onceVisible(
+      () => document.getElementById(id),
+      (section) => {
+        section.scrollIntoView({ block: "start" });
+        section
+          .querySelector<HTMLInputElement>("input")
+          ?.focus({ preventScroll: true });
+      }
+    );
+  }, [settingsLoaded, location.hash, tab]);
 
+  const cancelJump = React.useRef<() => void>(undefined);
+  React.useEffect(() => () => cancelJump.current?.(), []);
   /** Reveal every invalid field in these sections and take the user to the first one. */
   const showSections = React.useCallback(
     (ids: string[]) => {
@@ -3229,14 +3302,17 @@ export function Settings() {
       setRevealed((current) => new Set([...current, ...ids]));
       const { tab: target, section } = draftLocation(ids[0]);
       setTab(target);
-      window.setTimeout(() => {
-        const element = document.getElementById(section);
-        const field = element?.querySelector<HTMLElement>(
-          '[aria-invalid="true"]'
-        );
-        (field ?? element)?.scrollIntoView({ block: "center" });
-        field?.focus({ preventScroll: true });
-      }, 120);
+      cancelJump.current?.();
+      cancelJump.current = onceVisible(
+        () => document.getElementById(section),
+        (element) => {
+          const field = element.querySelector<HTMLElement>(
+            '[aria-invalid="true"]'
+          );
+          (field ?? element).scrollIntoView({ block: "center" });
+          field?.focus({ preventScroll: true });
+        }
+      );
     },
     [setTab]
   );
@@ -3271,11 +3347,9 @@ export function Settings() {
           title="Settings"
           subtitle="Connect Kavita, choose sources and downloads, and manage notifications and your account."
         />
-        <SegmentedTabs
-          items={SETTINGS_TABS.map((item) => ({
-            ...item,
-            dirty: dirtyIds.some((id) => draftLocation(id).tab === item.id),
-          }))}
+        <SettingsTabs
+          items={SETTINGS_TABS}
+          tabOf={draftTab}
           value={tab}
           onChange={setTab}
           label="Settings sections"

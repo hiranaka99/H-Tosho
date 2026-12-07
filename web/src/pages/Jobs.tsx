@@ -1,11 +1,5 @@
 import * as React from "react";
-import {
-  useMutation,
-  useMutationState,
-  useQuery,
-  useQueryClient,
-  skipToken,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
   Activity,
@@ -81,13 +75,32 @@ import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useNow, useNowUntil } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
+import {
+  jobSeries,
+  jobSeriesCount,
+  seriesCovers,
+  type SeriesCoverUrl,
+  type SeriesTarget,
+} from "../lib/jobSeries";
+import { useHeldOrder } from "../lib/useHeldOrder";
 import { toast } from "../lib/toast";
-import { optimisticJobMutation, patchJobCaches } from "../lib/jobsQuery";
+import {
+  CANCEL_JOB_KEY,
+  isJobMutationPending,
+  optimisticJobMutation,
+  patchJobCaches,
+  usePendingJobIds,
+} from "../lib/jobsQuery";
+import {
+  ACTIVE_JOB_POLL_MS,
+  jobDetailsQuery,
+  prefetchJobDetails,
+  type JobDetails,
+} from "../lib/jobDetails";
 import { isRecord } from "../../../server/src/contracts/guards";
-import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
+import { queryKeys } from "../lib/queryKeys";
 
 type JobFilter = "active" | "failed" | "done" | "all";
-type JobDetails = { job: Job; logs: JobLog[] };
 type PanelMode = "dialog" | "inline";
 // Filter ids stay stable because the sidebar and saved links use `?filter=failed`.
 const FILTERS: readonly { id: JobFilter; label: string }[] = [
@@ -188,9 +201,11 @@ function readableValue(value: unknown): string {
 
 function jobTarget(job: Job): string {
   const series = job.context?.series ?? [];
-  if (series.length === 1) return series[0].name;
-  if (series.length > 1)
-    return `${job.context?.libraryName ? `${job.context.libraryName} · ` : ""}${series.length} series`;
+  // Tasks without a recorded context fall through to their command's targets below.
+  const count = job.context ? jobSeriesCount(job) : 0;
+  if (count === 1 && series.length) return series[0].name;
+  if (count > 1)
+    return `${job.context?.libraryName ? `${job.context.libraryName} · ` : ""}${count} series`;
   if (job.context?.libraryName) return job.context.libraryName;
   const payload = job.payload;
   if (job.type === "scan-downloaded" && typeof payload.seriesName === "string")
@@ -224,41 +239,17 @@ function jobTarget(job: Job): string {
     : "All libraries";
 }
 
-function jobSeries(job: Job): { id: number; name: string }[] {
-  const targets = job.context?.series ?? [];
-  const ids = [
-    job.payload.seriesId,
-    ...(Array.isArray(job.payload.seriesIds)
-      ? (job.payload.seriesIds as unknown[])
-      : []),
-  ];
-  const series = new Map(targets.map((target) => [target.id, target]));
-  for (const id of ids) {
-    if (
-      typeof id === "number" &&
-      Number.isSafeInteger(id) &&
-      id > 0 &&
-      !series.has(id)
-    ) {
-      series.set(id, { id, name: `Series #${id}` });
-    }
-  }
-  return [...series.values()];
-}
-
 /** Reuse Kavita's authenticated image proxy; polling never remounts images. */
 function SeriesCover({
   series,
-  version,
+  coverUrl,
   className,
 }: {
-  series?: { id: number; name: string };
-  version: string;
+  series?: SeriesTarget;
+  coverUrl: SeriesCoverUrl;
   className?: string;
 }) {
-  const src = series
-    ? `/api/kavita/series/${series.id}/cover?v=${encodeURIComponent(version)}`
-    : undefined;
+  const src = series ? coverUrl(series.id) : undefined;
   const [failedSrc, setFailedSrc] = React.useState<string>();
   // Skip leading brackets and punctuation so "[Circle (Artist)] Title" shows a letter, not "[".
   const initial = series
@@ -298,14 +289,18 @@ function SeriesCover({
 /** A cover when the task targets a series; otherwise a glyph for what kind of work it is. */
 function JobCover({
   job,
+  series,
+  coverUrl,
   className,
   chipClassName,
 }: {
   job: Job;
+  series: readonly SeriesTarget[];
+  coverUrl: SeriesCoverUrl;
   className?: string;
   chipClassName?: string;
 }) {
-  const series = jobSeries(job);
+  const count = jobSeriesCount(job);
   if (!series.length) {
     const Glyph = JOB_GLYPH[job.type] ?? ListChecks;
     return (
@@ -325,46 +320,58 @@ function JobCover({
   return (
     <div
       className="relative shrink-0"
-      title={
-        series.length > 1 ? `${series.length} affected series` : series[0]?.name
-      }
+      title={count > 1 ? `${count} affected series` : series[0]?.name}
     >
       <SeriesCover
         series={series[0]}
-        version={job.finishedAt ?? job.startedAt ?? job.createdAt}
+        coverUrl={coverUrl}
         className={cn("w-8 rounded sm:w-10", className)}
       />
-      {series.length > 1 && (
+      {count > 1 && (
         <span
           aria-hidden="true"
           className="absolute -bottom-1 -right-1 rounded bg-black/70 px-1 text-2xs font-medium tabular-nums text-white"
         >
-          +{series.length - 1}
+          +{count - 1}
         </span>
       )}
     </div>
   );
 }
 
-function AffectedSeries({ job }: { job: Job }) {
-  const series = jobSeries(job);
+function AffectedSeries({
+  series,
+  count,
+  coverUrl,
+}: {
+  series: readonly SeriesTarget[];
+  count: number;
+  coverUrl: SeriesCoverUrl;
+}) {
   if (!series.length) return null;
   return (
-    <ul className="space-y-2 py-2 text-sm">
-      {series.map((target) => (
-        <li key={target.id} className="flex min-w-0 items-center gap-2">
-          <SeriesCover
-            series={target}
-            version={job.finishedAt ?? job.startedAt ?? job.createdAt}
-            className="w-10 rounded sm:w-12"
-          />
-          <span className="min-w-0 break-words">
-            {target.name}{" "}
-            <span className="text-xs text-muted">· Series #{target.id}</span>
-          </span>
-        </li>
-      ))}
-    </ul>
+    <>
+      {count > series.length && (
+        <p className="pt-2 text-xs text-muted">
+          Showing {series.length} of {count} affected series.
+        </p>
+      )}
+      <ul className="space-y-2 py-2 text-sm">
+        {series.map((target) => (
+          <li key={target.id} className="flex min-w-0 items-center gap-2">
+            <SeriesCover
+              series={target}
+              coverUrl={coverUrl}
+              className="w-10 rounded sm:w-12"
+            />
+            <span className="min-w-0 break-words">
+              {target.name}{" "}
+              <span className="text-xs text-muted">· Series #{target.id}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 const JOB_PURPOSE: Record<string, string> = {
@@ -623,7 +630,7 @@ function jobSummary(job: Job): string | null {
   }
   const parts: string[] = [];
   const batch =
-    jobSeries(job).length > 1 ||
+    jobSeriesCount(job) > 1 ||
     (typeof result.processed === "number" && result.processed > 1);
   if (batch && typeof result.matched === "number")
     parts.push(`${result.matched} matched`);
@@ -1105,7 +1112,8 @@ function RunningFacts({ job }: { job: Job }) {
     total > 0 &&
     current > 0 &&
     Boolean(job.startedAt);
-  const now = useNow(1000, needsEta);
+  // The estimate is rounded to minutes, so a quarter-minute tick is fresh enough.
+  const now = useNow(15_000, needsEta);
   const percent = total > 0 ? Math.round((current / total) * 100) : null;
   const started = job.startedAt
     ? new Date(toIsoUtc(job.startedAt)).getTime()
@@ -1397,6 +1405,8 @@ function PanelDescription({
 
 interface JobRowActions {
   open: (id: number) => void;
+  /** Warm the Task's details on hover or focus, so opening it is instant. */
+  prefetch: (job: Job) => void;
   retry: (id: number) => void;
   dismiss: (id: number) => void;
   requestStop: (id: number) => void;
@@ -1474,10 +1484,12 @@ function AttentionBanner({
 /** One-click Dismiss on a row, without opening its details. */
 function RowDismiss({
   job,
+  target,
   pending,
   onDismiss,
 }: {
   job: Job;
+  target: string;
   pending: boolean;
   onDismiss: (id: number) => void;
 }) {
@@ -1485,7 +1497,7 @@ function RowDismiss({
   return (
     <DismissButton
       variant="ghost"
-      label={`Dismiss task #${job.id}: ${jobTarget(job)}`}
+      label={`Dismiss task #${job.id}: ${target}`}
       pending={pending}
       onClick={() => onDismiss(job.id)}
     />
@@ -1499,8 +1511,8 @@ const JobListRow = React.memo(function JobListRow({
   confirmingStop,
   stopPending,
   retryPending,
-  retryDisabled,
   dismissPending,
+  coverUrl,
   actions,
 }: {
   job: Job;
@@ -1508,10 +1520,14 @@ const JobListRow = React.memo(function JobListRow({
   confirmingStop: boolean;
   stopPending: boolean;
   retryPending: boolean;
-  retryDisabled: boolean;
   dismissPending: boolean;
+  /** Shared by every row; changes only when a cover-changing Task Settles. */
+  coverUrl: SeriesCoverUrl;
   actions: JobRowActions;
 }) {
+  // Derived once per render; the label, cover, and controls all read them.
+  const target = jobTarget(job);
+  const series = jobSeries(job);
   const summary = jobSummary(job);
   const retryable = job.status === "failed" && job.type !== "restore-metadata";
   return (
@@ -1521,6 +1537,8 @@ const JobListRow = React.memo(function JobListRow({
         confirmingStop ? "sm:items-start" : "sm:items-center",
         rowTint(job, selected)
       )}
+      onPointerEnter={() => actions.prefetch(job)}
+      onFocus={() => actions.prefetch(job)}
       onClick={(event) => {
         if (
           !eventElement(event.target)?.closest(
@@ -1530,7 +1548,7 @@ const JobListRow = React.memo(function JobListRow({
           actions.open(job.id);
       }}
     >
-      <JobCover job={job} />
+      <JobCover job={job} series={series} coverUrl={coverUrl} />
       <div className="min-w-0">
         <h2 className="font-sans text-sm leading-snug [overflow-wrap:anywhere]">
           <button
@@ -1538,13 +1556,13 @@ const JobListRow = React.memo(function JobListRow({
             id={`task-open-${job.id}`}
             data-task-open={job.id}
             aria-current={selected ? "true" : undefined}
-            aria-label={`View details for task #${job.id}: ${jobTarget(job)}`}
+            aria-label={`View details for task #${job.id}: ${target}`}
             onClick={() => actions.open(job.id)}
             className="rounded text-left font-semibold underline-offset-4 hover:underline"
           >
             {jobLabel(job.type, job.payload)}
           </button>{" "}
-          <span className="text-muted">{jobTarget(job)}</span>
+          <span className="text-muted">{target}</span>
         </h2>
         {summary && (
           <p
@@ -1569,7 +1587,7 @@ const JobListRow = React.memo(function JobListRow({
               value={job.progressCurrent}
               max={job.progressTotal}
               active
-              label={`Progress for ${jobTarget(job)}`}
+              label={`Progress for ${target}`}
               className="h-1.5 max-w-xs"
             />
             {job.progressTotal > 0 && (
@@ -1598,7 +1616,7 @@ const JobListRow = React.memo(function JobListRow({
             className={controlClass}
             size="sm"
             variant="outline"
-            disabled={retryDisabled || retryPending}
+            disabled={retryPending}
             onClick={() => actions.retry(job.id)}
           >
             {retryPending ? <Spinner /> : <RotateCcw className="h-4 w-4" />}
@@ -1607,6 +1625,7 @@ const JobListRow = React.memo(function JobListRow({
         )}
         <RowDismiss
           job={job}
+          target={target}
           pending={dismissPending}
           onDismiss={actions.dismiss}
         />
@@ -1615,7 +1634,7 @@ const JobListRow = React.memo(function JobListRow({
             className={cn(controlClass, "hover:bg-danger/10 hover:text-danger")}
             size="sm"
             variant="ghost"
-            aria-label={`Stop task #${job.id}: ${jobTarget(job)}`}
+            aria-label={`Stop task #${job.id}: ${target}`}
             onClick={() => actions.requestStop(job.id)}
           >
             Stop
@@ -1632,15 +1651,7 @@ function buildJobHaystack(job: Job): string {
 
 const DISMISS_KEY = ["jobs", "dismiss"];
 const RESTORE_KEY = ["jobs", "restore"];
-
-/** Ids of the tasks with a request still in flight for this per-task mutation. */
-function usePendingJobIds(mutationKey: readonly unknown[]): Set<number> {
-  const variables = useMutationState({
-    filters: { mutationKey, status: "pending" },
-    select: (mutation) => mutation.state.variables,
-  });
-  return new Set(variables.filter((id) => typeof id === "number"));
-}
+const RETRY_KEY = ["jobs", "retry"];
 
 const priority = (job: Job) =>
   job.status === "running"
@@ -1650,6 +1661,320 @@ const priority = (job: Job) =>
       : needsAttention(job)
         ? 2
         : 3;
+
+interface JobPanelActions {
+  dismiss: (id: number) => void;
+  restore: (id: number) => void;
+  close: () => void;
+  refetch: () => void;
+  retry: (id: number) => void;
+  requestStop: (id: number) => void;
+  keepRunning: () => void;
+  stop: (id: number) => void;
+  requestClear: (id: number) => void;
+}
+
+/**
+ * Task details for the inspector or the drawer. Memoized with stable actions,
+ * so typing in Task search re-renders the list but not an open Task whose data
+ * stays the same.
+ */
+const JobDetailsPanel = React.memo(function JobDetailsPanel({
+  mode,
+  selectedId,
+  job,
+  details,
+  detailError,
+  detailPending,
+  detailUpdatedAt,
+  titleRef,
+  dismissPending,
+  restorePending,
+  stopConfirmOpen,
+  stopPending,
+  retryPending,
+  coverUrl,
+  actions,
+}: {
+  mode: PanelMode;
+  selectedId: number;
+  job: Job | undefined;
+  details: JobDetails | undefined;
+  detailError: Error | null;
+  detailPending: boolean;
+  detailUpdatedAt: number;
+  titleRef: React.RefObject<HTMLHeadingElement | null>;
+  dismissPending: boolean;
+  restorePending: boolean;
+  /** The inline Stop confirmation is open for this Task. */
+  stopConfirmOpen: boolean;
+  stopPending: boolean;
+  /** This Task's Retry is in flight: Retry and Remove from history wait for it. */
+  retryPending: boolean;
+  coverUrl: SeriesCoverUrl;
+  actions: JobPanelActions;
+}) {
+  const series = job ? jobSeries(job) : [];
+  const seriesCount = job ? jobSeriesCount(job) : 0;
+  const active = job !== undefined && isActive(job);
+  const failed = job?.status === "failed";
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
+      <div className="relative flex shrink-0 items-start gap-3 border-b border-border p-4 pr-16 sm:p-5 sm:pr-16">
+        {job && (
+          <JobCover
+            job={job}
+            series={series}
+            coverUrl={coverUrl}
+            className="w-11 sm:w-14"
+            chipClassName="h-11 w-11 sm:h-14 sm:w-14"
+          />
+        )}
+        <div className="min-w-0 flex-1">
+          <PanelTitle ref={titleRef} mode={mode}>
+            {job ? jobTarget(job) : "Task details"}
+          </PanelTitle>
+          <PanelDescription mode={mode}>
+            {job ? `${jobLabel(job.type, job.payload)} · ` : ""}Task #
+            {selectedId}
+          </PanelDescription>
+          {job && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <JobStatus job={job} />
+              <AttentionActions
+                job={job}
+                dismiss={{
+                  onDismiss: () => actions.dismiss(job.id),
+                  pending: dismissPending,
+                }}
+                restore={{
+                  onRestore: () => actions.restore(job.id),
+                  pending: restorePending,
+                }}
+              />
+            </div>
+          )}
+        </div>
+        {mode === "inline" && (
+          <button
+            type="button"
+            aria-label="Close task details"
+            onClick={actions.close}
+            className="ui-button ui-button-icon absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+      <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-4 sm:p-5">
+        {detailError && (
+          <ErrorState
+            title="Could not load task details"
+            description={detailError.message}
+            onRetry={actions.refetch}
+          />
+        )}
+        {detailPending && (
+          <div
+            role="status"
+            className="flex items-center gap-2 text-sm text-muted"
+          >
+            <Spinner /> Loading task details…
+          </div>
+        )}
+        {job && (
+          <>
+            {active ? (
+              <>
+                {stopConfirmOpen && (
+                  <StopConfirm
+                    job={job}
+                    pending={stopPending}
+                    onKeep={actions.keepRunning}
+                    onStop={() => actions.stop(job.id)}
+                  />
+                )}
+                <RunningFacts job={job} />
+                <p className="text-sm text-muted">
+                  {JOB_PURPOSE[job.type] ?? jobOutcome(job)}.
+                </p>
+              </>
+            ) : failed ? (
+              <>
+                <FailureCard
+                  job={job}
+                  retry={
+                    job.type === "restore-metadata"
+                      ? undefined
+                      : {
+                          onClick: () => actions.retry(job.id),
+                          pending: retryPending,
+                          disabled: retryPending,
+                        }
+                  }
+                />
+                {job.type === "restore-metadata" &&
+                  typeof job.payload.seriesId === "number" && (
+                    <section className="space-y-2">
+                      <h3 className="text-sm font-semibold">
+                        Metadata history
+                      </h3>
+                      <p className="text-sm text-muted">
+                        Inspect the observed before-and-after values. Failed or
+                        interrupted restores require a fresh reviewed preview,
+                        never a blind retry.
+                      </p>
+                      <Button asChild variant="outline" className="min-h-11">
+                        <Link
+                          to={`/libraries?series=${job.payload.seriesId}&action=identify`}
+                        >
+                          Open series metadata history
+                        </Link>
+                      </Button>
+                    </section>
+                  )}
+              </>
+            ) : (
+              <section className="space-y-2">
+                <h3 className="text-sm font-semibold">Summary</h3>
+                <p className="text-sm">{jobOutcome(job)}</p>
+                {JOB_PURPOSE[job.type] && (
+                  <p className="text-sm text-muted">{JOB_PURPOSE[job.type]}.</p>
+                )}
+                {job.type === "restore-metadata" &&
+                  typeof job.payload.seriesId === "number" && (
+                    <div className="pt-2">
+                      <Button asChild variant="outline" className="min-h-11">
+                        <Link
+                          to={`/libraries?series=${job.payload.seriesId}&action=identify`}
+                        >
+                          Open series metadata history
+                        </Link>
+                      </Button>
+                    </div>
+                  )}
+                {/* The summary counts the finds; the tab lists them. */}
+                {job.type === "find-better-editions" && (
+                  <div className="pt-2">
+                    <Button asChild variant="outline" className="min-h-11">
+                      <Link to={BETTER_EDITIONS_TAB}>Open Better editions</Link>
+                    </Button>
+                  </div>
+                )}
+              </section>
+            )}
+            {(job.context?.libraryName ||
+              (job.type === "apply-series" &&
+                typeof job.payload.selectedTitle === "string") ||
+              seriesCount > 1) && (
+              <section className="space-y-2">
+                {job.type === "apply-series" &&
+                  typeof job.payload.selectedTitle === "string" && (
+                    <p className="text-sm">
+                      Selected title: {job.payload.selectedTitle}
+                    </p>
+                  )}
+                {job.context?.libraryName && (
+                  <p className="text-sm">Library: {job.context.libraryName}</p>
+                )}
+                {seriesCount > 1 && (
+                  <Disclosure
+                    label={`Affected series (${seriesCount})`}
+                    summaryClassName="px-0"
+                    lazy
+                  >
+                    <AffectedSeries
+                      series={series}
+                      count={seriesCount}
+                      coverUrl={coverUrl}
+                    />
+                  </Disclosure>
+                )}
+              </section>
+            )}
+            {job.result !== null && job.result !== undefined && (
+              <Disclosure label="Recorded result" summaryClassName="px-0" lazy>
+                <div className="pt-3">
+                  <StructuredValue value={job.result} />
+                </div>
+              </Disclosure>
+            )}
+            <Disclosure label="Timing" summaryClassName="px-0">
+              <p className="mt-2 text-sm">{duration(job)}</p>
+              <dl className="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+                {[
+                  ["Created", job.createdAt],
+                  ["Started", job.startedAt],
+                  ["Finished", job.finishedAt],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="text-xs text-muted">{label}</dt>
+                    <dd className="mt-1 break-words">{timestamp(value)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Disclosure>
+            <Disclosure label="Technical details" summaryClassName="px-0" lazy>
+              <p className="py-3 font-mono text-xs text-muted">
+                {job.type} · Task #{job.id}
+              </p>
+              <StructuredValue value={job.payload} />
+            </Disclosure>
+          </>
+        )}
+        {details && (
+          <Disclosure
+            label={`Logs (${details.logs.length})`}
+            open={active || failed}
+            summaryClassName="px-0"
+            lazy
+          >
+            <div className="pt-3">
+              <LogConsole jobId={details.job.id} logs={details.logs} />
+            </div>
+          </Disclosure>
+        )}
+      </div>
+      {job && (failed || active) && (
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-2 text-xs text-muted sm:px-5">
+          {failed ? (
+            <>
+              <span>Remove this failed task and its logs from history.</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={controlClass}
+                disabled={retryPending}
+                onClick={() => actions.requestClear(job.id)}
+              >
+                <Trash2 className="h-4 w-4" /> Remove from history
+              </Button>
+            </>
+          ) : (
+            <>
+              <UpdatedAgo updatedAt={detailUpdatedAt} />
+              {!stopConfirmOpen && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={cn(
+                    controlClass,
+                    "hover:bg-danger/10 hover:text-danger"
+                  )}
+                  onClick={() => actions.requestStop(job.id)}
+                >
+                  Stop task
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
+const jobId = (job: Job) => job.id;
 
 export function Jobs() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1671,8 +1996,6 @@ export function Jobs() {
     null
   );
   const [stopConfirmId, setStopConfirmId] = React.useState<number | null>(null);
-  // While the pointer is over the list, the order it saw on entry.
-  const [frozen, setFrozen] = React.useState<readonly number[] | null>(null);
   const titleRef = React.useRef<HTMLHeadingElement>(null);
   const inspector = useMediaQuery(INSPECTOR_QUERY);
   const qc = useQueryClient();
@@ -1714,26 +2037,18 @@ export function Jobs() {
     );
   }, [jobsQuery.data]);
   const selectedListJob = jobs.find((job) => job.id === selectedId);
-  const detailQuery = useQuery<JobDetails>({
-    queryKey: queryKeys.job(selectedId),
-    queryFn:
-      selectedId != null
-        ? ({ signal }) => api.job(selectedId, { signal })
-        : skipToken,
+  const detailQuery = useQuery({
+    ...jobDetailsQuery(qc, selectedId, selectedListJob),
     enabled: selectedId !== null,
-    staleTime: (query) => {
-      const job = query.state.data?.job ?? selectedListJob;
-      return job && !isActive(job) ? QUERY_STALE_TIME.CONFIG : 0;
-    },
     refetchInterval: (query) => {
       const job = query.state.data?.job ?? selectedListJob;
       return job
         ? isActive(job)
-          ? 1500
+          ? ACTIVE_JOB_POLL_MS
           : false
         : query.state.status === "error"
           ? false
-          : 1500;
+          : ACTIVE_JOB_POLL_MS;
     },
   });
   const selectedJob = detailQuery.data?.job ?? selectedListJob;
@@ -1754,14 +2069,14 @@ export function Jobs() {
       { replace }
     );
   };
+  // Cancel and Retry finish with the request: the refetches run in the background.
   const cancelMutation = useMutation({
+    mutationKey: CANCEL_JOB_KEY,
     mutationFn: api.cancelJob,
-    onSuccess: async (_, id) => {
-      setStopConfirmId(null);
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: queryKeys.jobs() }),
-        qc.invalidateQueries({ queryKey: queryKeys.job(id) }),
-      ]);
+    onSuccess: (_, id) => {
+      setStopConfirmId((current) => (current === id ? null : current));
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
+      void qc.invalidateQueries({ queryKey: queryKeys.job(id) });
       toast({ tone: "success", title: "Stop requested" });
     },
     onError: (error) =>
@@ -1772,16 +2087,13 @@ export function Jobs() {
       }),
   });
   const retryMutation = useMutation({
+    mutationKey: RETRY_KEY,
     mutationFn: api.retryJob,
-    onSuccess: async (result, id) => {
+    onSuccess: (result) => {
       setSearch("");
       setType("all");
       updateUrl({ filter: "active", job: result.id });
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: queryKeys.jobs() }),
-        qc.invalidateQueries({ queryKey: queryKeys.job(id) }),
-        qc.invalidateQueries({ queryKey: queryKeys.job(result.id) }),
-      ]);
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       toast({ tone: "success", title: `Retry queued as task #${result.id}` });
     },
     onError: (error) =>
@@ -1844,10 +2156,21 @@ export function Jobs() {
   // Several tasks can be dismissed or restored at once; each control tracks its own request.
   const pendingDismissIds = usePendingJobIds(DISMISS_KEY);
   const pendingRestoreIds = usePendingJobIds(RESTORE_KEY);
+  const pendingRetryIds = usePendingJobIds(RETRY_KEY);
+  const pendingCancelIds = usePendingJobIds(CANCEL_JOB_KEY);
+  // Repeat clicks on a Task's Retry or Stop while its request is in flight send nothing.
+  const retryTask = (id: number) => {
+    if (!isJobMutationPending(qc, RETRY_KEY, id)) retryMutation.mutate(id);
+  };
+  const stopTask = (id: number) => {
+    if (!isJobMutationPending(qc, CANCEL_JOB_KEY, id))
+      cancelMutation.mutate(id);
+  };
+  // Optimistic: the rows and the dialog go at once, and come back if the request fails.
   const clearMutation = useMutation({
     mutationFn: (target: number | "all") =>
       target === "all" ? api.clearFailedJobs() : api.removeFailedJob(target),
-    onSuccess: async (result, target) => {
+    onMutate: async (target) => {
       setClearTarget(null);
       if (
         selectedId === target ||
@@ -1855,16 +2178,16 @@ export function Jobs() {
       )
         updateUrl({ job: null });
       await qc.cancelQueries({ queryKey: queryKeys.jobs() });
+      const cleared = (job: Job) =>
+        target === "all" ? job.status === "failed" : job.id === target;
+      const removed =
+        qc.getQueryData<Job[]>(queryKeys.jobs())?.filter(cleared) ?? [];
       qc.setQueryData<Job[]>(queryKeys.jobs(), (previous) =>
-        previous?.filter((job) =>
-          target === "all" ? job.status !== "failed" : job.id !== target
-        )
+        previous?.filter((job) => !cleared(job))
       );
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: queryKeys.jobs() }),
-        qc.invalidateQueries({ queryKey: queryKeys.job() }),
-        qc.invalidateQueries({ queryKey: ["logs"] }),
-      ]);
+      return { removed };
+    },
+    onSuccess: (result) => {
       toast({
         tone: "success",
         title:
@@ -1873,12 +2196,25 @@ export function Jobs() {
             : `${result.removed} failed tasks removed`,
       });
     },
-    onError: (error) =>
+    onError: (error, _target, context) => {
+      // Put back only the removed rows, keeping any update made meanwhile.
+      if (context?.removed.length)
+        qc.setQueryData<Job[]>(queryKeys.jobs(), (current = []) => [
+          ...current,
+          ...context.removed.filter(
+            (job) => !current.some((entry) => entry.id === job.id)
+          ),
+        ]);
       toast({
         tone: "danger",
         title: "Could not remove failed tasks",
         description: error.message,
-      }),
+      });
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
+      void qc.invalidateQueries({ queryKey: queryKeys.job() });
+    },
   });
 
   // The open stop confirmation reverts on Escape and times out on its own (InlineConfirm).
@@ -1927,16 +2263,12 @@ export function Jobs() {
         }),
     [jobs, filter, type, query]
   );
-  // While the pointer is over the list, rows keep their place instead of re-sorting under it.
-  const visibleJobs = React.useMemo(() => {
-    if (!frozen) return sorted;
-    const position = new Map(frozen.map((id, index) => [id, index]));
-    return [...sorted].toSorted(
-      (a, b) =>
-        (position.get(a.id) ?? Infinity) - (position.get(b.id) ?? Infinity) ||
-        b.id - a.id
-    );
-  }, [sorted, frozen]);
+  // While the pointer is over the list, rows keep their place instead of
+  // re-sorting under it; only a list with active Tasks can re-sort at all.
+  const anyActive = React.useMemo(() => jobs.some(isActive), [jobs]);
+  const heldOrder = useHeldOrder(sorted, jobId, anyActive);
+  const visibleJobs = heldOrder.items;
+  const coverUrl = React.useMemo(() => seriesCovers.observe(jobs), [jobs]);
   const { statusCounts, failedCount, warningCount } = React.useMemo(() => {
     let activeCount = 0;
     let attentionCount = 0;
@@ -1965,27 +2297,6 @@ export function Jobs() {
     !jobsQuery.isPending && !(jobsQuery.isError && !jobsQuery.data);
   const openJob = (id: number, replace = false) =>
     updateUrl({ job: id }, replace);
-  const retryFor = (job: Job): RetryControl | undefined =>
-    job.type === "restore-metadata"
-      ? undefined
-      : {
-          onClick: () => retryMutation.mutate(job.id),
-          pending:
-            retryMutation.isPending && retryMutation.variables === job.id,
-          disabled: retryMutation.isPending || clearMutation.isPending,
-        };
-  const stopConfirm = (job: Job) =>
-    stopConfirmId === job.id &&
-    isActive(job) && (
-      <StopConfirm
-        job={job}
-        pending={
-          cancelMutation.isPending && cancelMutation.variables === job.id
-        }
-        onKeep={() => setStopConfirmId(null)}
-        onStop={() => cancelMutation.mutate(job.id)}
-      />
-    );
   // Rows are memoized, so their callbacks must be stable; they read the latest render through a ref.
   const dismissFromRow = (id: number) => {
     const ids = visibleJobs.map((job) => job.id);
@@ -1999,28 +2310,29 @@ export function Jobs() {
   };
   const latestRowHandlers = React.useRef({
     openJob,
-    retry: (id: number) => retryMutation.mutate(id),
+    retry: retryTask,
     dismiss: dismissFromRow,
-    stop: (id: number) => cancelMutation.mutate(id),
+    stop: stopTask,
   });
   React.useLayoutEffect(() => {
     latestRowHandlers.current = {
       openJob,
-      retry: (id: number) => retryMutation.mutate(id),
+      retry: retryTask,
       dismiss: dismissFromRow,
-      stop: (id: number) => cancelMutation.mutate(id),
+      stop: stopTask,
     };
   });
   const rowActions = React.useMemo<JobRowActions>(
     () => ({
       open: (id) => latestRowHandlers.current.openJob(id),
+      prefetch: (job) => void prefetchJobDetails(qc, job),
       retry: (id) => latestRowHandlers.current.retry(id),
       dismiss: (id) => latestRowHandlers.current.dismiss(id),
       requestStop: (id) => setStopConfirmId(id),
       keep: () => setStopConfirmId(null),
       stop: (id) => latestRowHandlers.current.stop(id),
     }),
-    []
+    [qc]
   );
   const onListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -2040,259 +2352,76 @@ export function Jobs() {
       openJob(Number(next.dataset.taskOpen), true);
   };
 
-  const renderDetails = (mode: PanelMode) => {
-    const job = selectedJob;
-    const active = job !== undefined && isActive(job);
-    const failed = job?.status === "failed";
-    return (
-      <div className="flex h-full min-h-0 min-w-0 flex-col">
-        <div className="relative flex shrink-0 items-start gap-3 border-b border-border p-4 pr-16 sm:p-5 sm:pr-16">
-          {job && (
-            <JobCover
-              job={job}
-              className="w-11 sm:w-14"
-              chipClassName="h-11 w-11 sm:h-14 sm:w-14"
-            />
-          )}
-          <div className="min-w-0 flex-1">
-            <PanelTitle ref={titleRef} mode={mode}>
-              {job ? jobTarget(job) : "Task details"}
-            </PanelTitle>
-            <PanelDescription mode={mode}>
-              {job ? `${jobLabel(job.type, job.payload)} · ` : ""}Task #
-              {selectedId}
-            </PanelDescription>
-            {job && (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <JobStatus job={job} />
-                <AttentionActions
-                  job={job}
-                  dismiss={{
-                    onDismiss: () =>
-                      dismissTask(job.id, () =>
-                        titleRef.current?.focus({ preventScroll: true })
-                      ),
-                    pending: pendingDismissIds.has(job.id),
-                  }}
-                  restore={{
-                    // The Restore control is replaced by Dismiss, so keep focus on the task.
-                    onRestore: () => {
-                      titleRef.current?.focus({ preventScroll: true });
-                      restoreMutation.mutate(job.id);
-                    },
-                    pending: pendingRestoreIds.has(job.id),
-                  }}
-                />
-              </div>
-            )}
-          </div>
-          {mode === "inline" && (
-            <button
-              type="button"
-              aria-label="Close task details"
-              onClick={() => {
-                updateUrl({ job: null });
-                document.getElementById(`task-open-${selectedId}`)?.focus();
-              }}
-              className="ui-button ui-button-icon absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-foreground"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </div>
-        <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-4 sm:p-5">
-          {detailQuery.isError && (
-            <ErrorState
-              title="Could not load task details"
-              description={detailQuery.error.message}
-              onRetry={() => void detailQuery.refetch()}
-            />
-          )}
-          {detailQuery.isPending && (
-            <div
-              role="status"
-              className="flex items-center gap-2 text-sm text-muted"
-            >
-              <Spinner /> Loading task details…
-            </div>
-          )}
-          {job && (
-            <>
-              {active ? (
-                <>
-                  {stopConfirm(job)}
-                  <RunningFacts job={job} />
-                  <p className="text-sm text-muted">
-                    {JOB_PURPOSE[job.type] ?? jobOutcome(job)}.
-                  </p>
-                </>
-              ) : failed ? (
-                <>
-                  <FailureCard job={job} retry={retryFor(job)} />
-                  {job.type === "restore-metadata" &&
-                    typeof job.payload.seriesId === "number" && (
-                      <section className="space-y-2">
-                        <h3 className="text-sm font-semibold">
-                          Metadata history
-                        </h3>
-                        <p className="text-sm text-muted">
-                          Inspect the observed before-and-after values. Failed
-                          or interrupted restores require a fresh reviewed
-                          preview, never a blind retry.
-                        </p>
-                        <Button asChild variant="outline" className="min-h-11">
-                          <Link
-                            to={`/libraries?series=${job.payload.seriesId}&action=identify`}
-                          >
-                            Open series metadata history
-                          </Link>
-                        </Button>
-                      </section>
-                    )}
-                </>
-              ) : (
-                <section className="space-y-2">
-                  <h3 className="text-sm font-semibold">Summary</h3>
-                  <p className="text-sm">{jobOutcome(job)}</p>
-                  {JOB_PURPOSE[job.type] && (
-                    <p className="text-sm text-muted">
-                      {JOB_PURPOSE[job.type]}.
-                    </p>
-                  )}
-                  {job.type === "restore-metadata" &&
-                    typeof job.payload.seriesId === "number" && (
-                      <div className="pt-2">
-                        <Button asChild variant="outline" className="min-h-11">
-                          <Link
-                            to={`/libraries?series=${job.payload.seriesId}&action=identify`}
-                          >
-                            Open series metadata history
-                          </Link>
-                        </Button>
-                      </div>
-                    )}
-                  {/* The summary counts the finds; the tab lists them. */}
-                  {job.type === "find-better-editions" && (
-                    <div className="pt-2">
-                      <Button asChild variant="outline" className="min-h-11">
-                        <Link to={BETTER_EDITIONS_TAB}>
-                          Open Better editions
-                        </Link>
-                      </Button>
-                    </div>
-                  )}
-                </section>
-              )}
-              {(job.context?.libraryName ||
-                (job.type === "apply-series" &&
-                  typeof job.payload.selectedTitle === "string") ||
-                jobSeries(job).length > 1) && (
-                <section className="space-y-2">
-                  {job.type === "apply-series" &&
-                    typeof job.payload.selectedTitle === "string" && (
-                      <p className="text-sm">
-                        Selected title: {job.payload.selectedTitle}
-                      </p>
-                    )}
-                  {job.context?.libraryName && (
-                    <p className="text-sm">
-                      Library: {job.context.libraryName}
-                    </p>
-                  )}
-                  {jobSeries(job).length > 1 && (
-                    <Disclosure
-                      label={`Affected series (${jobSeries(job).length})`}
-                      summaryClassName="px-0"
-                    >
-                      <AffectedSeries job={job} />
-                    </Disclosure>
-                  )}
-                </section>
-              )}
-              {job.result !== null && job.result !== undefined && (
-                <Disclosure label="Recorded result" summaryClassName="px-0">
-                  <div className="pt-3">
-                    <StructuredValue value={job.result} />
-                  </div>
-                </Disclosure>
-              )}
-              <Disclosure label="Timing" summaryClassName="px-0">
-                <p className="mt-2 text-sm">{duration(job)}</p>
-                <dl className="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-                  {[
-                    ["Created", job.createdAt],
-                    ["Started", job.startedAt],
-                    ["Finished", job.finishedAt],
-                  ].map(([label, value]) => (
-                    <div key={label}>
-                      <dt className="text-xs text-muted">{label}</dt>
-                      <dd className="mt-1 break-words">{timestamp(value)}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </Disclosure>
-              <Disclosure label="Technical details" summaryClassName="px-0">
-                <p className="py-3 font-mono text-xs text-muted">
-                  {job.type} · Task #{job.id}
-                </p>
-                <StructuredValue value={job.payload} />
-              </Disclosure>
-            </>
-          )}
-          {detailQuery.data && (
-            <Disclosure
-              key={selectedId}
-              label={`Logs (${detailQuery.data.logs.length})`}
-              open={active || failed}
-              summaryClassName="px-0"
-            >
-              <div className="pt-3">
-                <LogConsole
-                  jobId={detailQuery.data.job.id}
-                  logs={detailQuery.data.logs}
-                />
-              </div>
-            </Disclosure>
-          )}
-        </div>
-        {job && (failed || active) && (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-2 text-xs text-muted sm:px-5">
-            {failed ? (
-              <>
-                <span>Remove this failed task and its logs from history.</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className={controlClass}
-                  disabled={retryMutation.isPending || clearMutation.isPending}
-                  onClick={() => setClearTarget(job.id)}
-                >
-                  <Trash2 className="h-4 w-4" /> Remove from history
-                </Button>
-              </>
-            ) : (
-              <>
-                <UpdatedAgo updatedAt={detailQuery.dataUpdatedAt} />
-                {stopConfirmId !== job.id && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className={cn(
-                      controlClass,
-                      "hover:bg-danger/10 hover:text-danger"
-                    )}
-                    onClick={() => setStopConfirmId(job.id)}
-                  >
-                    Stop task
-                  </Button>
-                )}
-              </>
-            )}
-          </div>
-        )}
-      </div>
-    );
+  // The panel is memoized, so its actions must be stable; they read the latest render through a ref.
+  const panelHandlers = {
+    dismissTask,
+    updateUrl,
+    restore: (id: number) => restoreMutation.mutate(id),
+    retry: retryTask,
+    stop: stopTask,
+    refetch: () => void detailQuery.refetch(),
+    selectedId,
   };
+  const latestPanelHandlers = React.useRef(panelHandlers);
+  React.useLayoutEffect(() => {
+    latestPanelHandlers.current = panelHandlers;
+  });
+  const panelActions = React.useMemo<JobPanelActions>(
+    () => ({
+      dismiss: (id) =>
+        latestPanelHandlers.current.dismissTask(id, () =>
+          titleRef.current?.focus({ preventScroll: true })
+        ),
+      // The Restore control is replaced by Dismiss, so keep focus on the task.
+      restore: (id) => {
+        titleRef.current?.focus({ preventScroll: true });
+        latestPanelHandlers.current.restore(id);
+      },
+      close: () => {
+        const { selectedId: id, updateUrl: update } =
+          latestPanelHandlers.current;
+        update({ job: null });
+        document.getElementById(`task-open-${id}`)?.focus();
+      },
+      refetch: () => latestPanelHandlers.current.refetch(),
+      retry: (id) => latestPanelHandlers.current.retry(id),
+      requestStop: (id) => setStopConfirmId(id),
+      keepRunning: () => setStopConfirmId(null),
+      stop: (id) => latestPanelHandlers.current.stop(id),
+      requestClear: (id) => setClearTarget(id),
+    }),
+    []
+  );
+  const renderDetails = (mode: PanelMode) =>
+    selectedId !== null && (
+      <JobDetailsPanel
+        // Each Task opens with its collapsed sections closed and unmounted.
+        key={selectedId}
+        mode={mode}
+        selectedId={selectedId}
+        job={selectedJob}
+        details={detailQuery.data}
+        detailError={detailQuery.isError ? detailQuery.error : null}
+        detailPending={detailQuery.isPending}
+        detailUpdatedAt={detailQuery.dataUpdatedAt}
+        titleRef={titleRef}
+        dismissPending={
+          selectedJob !== undefined && pendingDismissIds.has(selectedJob.id)
+        }
+        restorePending={
+          selectedJob !== undefined && pendingRestoreIds.has(selectedJob.id)
+        }
+        stopConfirmOpen={
+          selectedJob !== undefined &&
+          stopConfirmId === selectedJob.id &&
+          isActive(selectedJob)
+        }
+        stopPending={pendingCancelIds.has(selectedId)}
+        retryPending={pendingRetryIds.has(selectedId)}
+        coverUrl={coverUrl}
+        actions={panelActions}
+      />
+    );
 
   const showInspector = inspector && selectedId !== null;
   return (
@@ -2400,7 +2529,9 @@ export function Jobs() {
                   dismissAllMutation.mutate();
                 },
               }}
-              clearDisabled={clearMutation.isPending || retryMutation.isPending}
+              clearDisabled={
+                clearMutation.isPending || pendingRetryIds.size > 0
+              }
               onClearFailed={() => setClearTarget("all")}
             />
           )}
@@ -2410,11 +2541,8 @@ export function Jobs() {
             aria-labelledby={`jobs-panel-tab-${filter}`}
             className="!p-0 divide-y divide-border"
             onKeyDown={onListKeyDown}
-            onPointerEnter={(event) => {
-              if (event.pointerType === "mouse")
-                setFrozen(sorted.map((job) => job.id));
-            }}
-            onPointerLeave={() => setFrozen(null)}
+            onPointerEnter={heldOrder.onPointerEnter}
+            onPointerLeave={heldOrder.onPointerLeave}
           >
             {jobsQuery.isError && (
               <ErrorState
@@ -2485,18 +2613,10 @@ export function Jobs() {
                   job={job}
                   selected={job.id === selectedId}
                   confirmingStop={stopConfirmId === job.id}
-                  stopPending={
-                    cancelMutation.isPending &&
-                    cancelMutation.variables === job.id
-                  }
-                  retryPending={
-                    retryMutation.isPending &&
-                    retryMutation.variables === job.id
-                  }
-                  retryDisabled={
-                    retryMutation.isPending || clearMutation.isPending
-                  }
+                  stopPending={pendingCancelIds.has(job.id)}
+                  retryPending={pendingRetryIds.has(job.id)}
                   dismissPending={pendingDismissIds.has(job.id)}
+                  coverUrl={coverUrl}
                   actions={rowActions}
                 />
               ))
@@ -2542,16 +2662,11 @@ export function Jobs() {
             : "Permanently remove this failed task and its logs from history. This does not change your library or files and cannot be undone."
         }
         confirmLabel={
-          clearMutation.isPending
-            ? "Removing…"
-            : clearTarget === "all"
-              ? "Clear failed tasks"
-              : "Remove task"
+          clearTarget === "all" ? "Clear failed tasks" : "Remove task"
         }
         danger
-        pending={clearMutation.isPending}
         onOpenChange={(open) => {
-          if (!open && !clearMutation.isPending) setClearTarget(null);
+          if (!open) setClearTarget(null);
         }}
         onConfirm={() => {
           if (clearTarget !== null) clearMutation.mutate(clearTarget);

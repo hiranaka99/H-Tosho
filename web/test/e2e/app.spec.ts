@@ -99,6 +99,7 @@ test("changing Kavita servers clears cached library series before returning to L
         connected: true,
         test: "Connected",
         canRestore: false,
+        previousBaseUrl: "https://a.test",
       },
     });
   });
@@ -123,6 +124,58 @@ test("changing Kavita servers clears cached library series before returning to L
   await expect(
     page.getByText("Server B series", { exact: true })
   ).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("saving a Kavita connection shows the save's test result without checking Kavita again", async ({
+  page,
+}) => {
+  let statusChecks = 0;
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/api/kavita/status", (route) => {
+    statusChecks += 1;
+    return route.fulfill({
+      json: {
+        configured: true,
+        baseUrl: "https://a.test",
+        hasApiKey: true,
+        version: "0.8.0.0",
+        error: null,
+      },
+    });
+  });
+  await page.route("**/api/kavita/connection", (route) =>
+    route.fulfill({
+      json: {
+        saved: true,
+        connected: true,
+        test: "Connected (Kavita 0.9.1.0)",
+        canRestore: false,
+        version: "0.9.1.0",
+        error: null,
+        previousBaseUrl: "https://a.test",
+      },
+    })
+  );
+  await page.goto("/settings");
+  const card = page.locator("#kavita-connection");
+  await expect(
+    card.getByText("Connected · Kavita 0.8.0.0", { exact: true })
+  ).toBeVisible();
+  const checksBeforeSave = statusChecks;
+  await page.locator("#kavita-auth-key").fill("rotated-key");
+  const saveBar = page.getByRole("region", { name: "Unsaved settings" });
+  await saveBar
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click();
+  await expect(
+    saveBar.getByText("All changes saved.", { exact: true })
+  ).toBeVisible();
+  await expect(
+    card.getByText("Connected · Kavita 0.9.1.0", { exact: true })
+  ).toBeVisible();
+  expect(statusChecks).toBe(checksBeforeSave);
   expect(errors).toEqual([]);
 });
 
@@ -271,6 +324,295 @@ test("unsaved settings can stay, discard, or save before navigating", async ({
     "aria-checked",
     checked === "true" ? "false" : "true"
   );
+});
+
+/** Holds an intercepted settings write long enough for others to start. */
+const holdWrite = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+test("Save all overlaps independent sections and writes shared downloader settings one at a time", async ({
+  page,
+}) => {
+  await navigate(page, "Settings");
+  let inFlight = 0;
+  let downloaderWrites = 0;
+  let mostDownloaderWrites = 0;
+  let overlapped = false;
+  await page.route("**/api/settings/downloader", async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    inFlight++;
+    downloaderWrites++;
+    mostDownloaderWrites = Math.max(mostDownloaderWrites, downloaderWrites);
+    if (inFlight > 1) overlapped = true;
+    await holdWrite();
+    const response = await route.fetch();
+    inFlight--;
+    downloaderWrites--;
+    await route.fulfill({ response });
+  });
+  await page.route("**/api/settings/poll-interval", async (route) => {
+    inFlight++;
+    if (inFlight > 1) overlapped = true;
+    await holdWrite();
+    const response = await route.fetch();
+    inFlight--;
+    await route.fulfill({ response });
+  });
+  const interval = page.getByLabel("Hours between background scans", {
+    exact: true,
+  });
+  const hours = (await interval.inputValue()) === "15" ? "16" : "15";
+  await interval.fill(hours);
+  await page.getByRole("tab", { name: "Sources", exact: true }).click();
+  const key = page.locator("#nhentai-api-key");
+  await expect(key).toBeEnabled();
+  const originalKey = await key.inputValue();
+  await key.fill("e2e-save-all-key");
+  await page.getByRole("tab", { name: "Downloads", exact: true }).click();
+  const format = page.getByLabel("Output format", { exact: true });
+  await expect(format).toBeEnabled();
+  const originalFormat = await format.inputValue();
+  const changedFormat = originalFormat === "cbz" ? "folder" : "cbz";
+  await format.selectOption(changedFormat);
+
+  const saveBar = page.getByRole("region", { name: "Unsaved settings" });
+  await saveBar
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click();
+  await expect(
+    saveBar.getByText("All changes saved.", { exact: true })
+  ).toBeVisible();
+  expect(overlapped).toBe(true);
+  expect(mostDownloaderWrites).toBe(1);
+
+  // Both downloader sections kept their change in the one stored record.
+  await page.unrouteAll({ behavior: "wait" });
+  await page.reload();
+  await expect(format).toHaveValue(changedFormat);
+  await page.getByRole("tab", { name: "Sources", exact: true }).click();
+  await expect(key).toHaveValue("e2e-save-all-key");
+  await page.getByRole("tab", { name: "Kavita", exact: true }).click();
+  await expect(interval).toHaveValue(hours);
+
+  await page.getByRole("tab", { name: "Sources", exact: true }).click();
+  await key.fill(originalKey);
+  await page.getByRole("tab", { name: "Downloads", exact: true }).click();
+  await format.selectOption(originalFormat);
+  await saveBar
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click();
+  await expect(
+    saveBar.getByText("All changes saved.", { exact: true })
+  ).toBeVisible();
+});
+
+test("Save all reports the sections it saved and keeps a failed section to retry", async ({
+  page,
+}) => {
+  await navigate(page, "Settings");
+  await page.route("**/api/settings/poll-interval", (route) =>
+    route.fulfill({ status: 503, json: { error: "Scans are paused." } })
+  );
+  const interval = page.getByLabel("Hours between background scans", {
+    exact: true,
+  });
+  const hours = (await interval.inputValue()) === "17" ? "18" : "17";
+  await interval.fill(hours);
+  const refresh = page.getByLabel("Days between provider update checks", {
+    exact: true,
+  });
+  const days = (await refresh.inputValue()) === "9" ? "10" : "9";
+  await refresh.fill(days);
+
+  const saveBar = page.getByRole("region", { name: "Unsaved settings" });
+  await saveBar
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click();
+  await expect(
+    saveBar.getByText(
+      "Saved Provider update checks. Auto-scan interval was not saved. Scans are paused.",
+      { exact: false }
+    )
+  ).toBeVisible();
+  await expect(interval).toHaveValue(hours);
+  await expect(refresh).toHaveValue(days);
+
+  await expect(
+    saveBar.getByRole("button", { name: "Show me", exact: true })
+  ).toBeVisible();
+
+  await page.unroute("**/api/settings/poll-interval");
+  await saveBar
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click();
+  await expect(
+    saveBar.getByText("All changes saved.", { exact: true })
+  ).toBeVisible();
+  await page.reload();
+  await expect(interval).toHaveValue(hours);
+  await expect(refresh).toHaveValue(days);
+});
+
+test("Settings tabs mount on first visit, keep drafts, jump to fields across tabs, and clear stale test results on edit", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/api/kavita/connection/test", (route) =>
+    route.fulfill({ json: { connected: true, test: "Connected" } })
+  );
+  await page.route("**/api/settings/notifications/test", (route) =>
+    route.fulfill({ json: { discord: "ok" } })
+  );
+  await navigate(page, "Settings");
+  const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  const baseUrl = page.locator("#kavita-base-url");
+  await expect(baseUrl).toBeVisible();
+  // Other tabs mount on their first visit.
+  await expect(page.locator("#notifications")).toHaveCount(0);
+
+  await page
+    .getByRole("button", { name: "Test connection", exact: true })
+    .click();
+  const kavitaPassed = page.getByText("Test passed. Connected.", {
+    exact: true,
+  });
+  await expect(kavitaPassed).toBeVisible();
+  const savedBaseUrl = await baseUrl.inputValue();
+  await baseUrl.fill("not a server address");
+  await expect(kavitaPassed).toHaveCount(0);
+
+  await tab("Notifications").click();
+  await expect(page.locator("#notifications")).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: /^Kavita\W+unsaved changes$/ })
+  ).toBeVisible();
+  const discord = page.getByRole("switch", {
+    name: "Enable Discord notifications",
+  });
+  const webhook = page.locator("#discord-webhook");
+  if ((await discord.getAttribute("aria-checked")) !== "true")
+    await discord.click();
+  await webhook.fill("https://discord.test/api/webhooks/1/first");
+  await page
+    .getByRole("button", { name: "Send test notification", exact: true })
+    .click();
+  const discordSent = page.getByText("Test notification sent to Discord.", {
+    exact: true,
+  });
+  await expect(discordSent).toBeVisible();
+  await webhook.fill("https://discord.test/api/webhooks/1/second");
+  await expect(discordSent).toHaveCount(0);
+
+  // Saving with an invalid field on another tab takes the user to that field.
+  const saveBar = page.getByRole("region", { name: "Unsaved settings" });
+  await saveBar
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click();
+  await expect(page.getByRole("tab", { name: /^Kavita\b/ })).toHaveAttribute(
+    "aria-selected",
+    "true"
+  );
+  await expect(baseUrl).toBeFocused();
+  await expect(baseUrl).toHaveAttribute("aria-invalid", "true");
+  await expect(baseUrl).toHaveValue("not a server address");
+
+  // The visited Notifications panel kept its draft.
+  await page.getByRole("tab", { name: /^Notifications\b/ }).click();
+  await expect(webhook).toHaveValue(
+    "https://discord.test/api/webhooks/1/second"
+  );
+  await saveBar.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(saveBar).toHaveCount(0);
+
+  // A section link scrolls to and focuses its section once it is visible.
+  await page.goto("/settings?tab=kavita#auto-scan");
+  await expect(
+    page.getByLabel("Hours between background scans", { exact: true })
+  ).toBeFocused();
+  await expect(baseUrl).toHaveValue(savedBaseUrl);
+  expect(errors).toEqual([]);
+});
+
+/** The opposite aria-checked value of a switch. */
+function flip(value: string | null) {
+  return value === "true" ? "false" : "true";
+}
+
+test("Metadata Provider switches apply at once, stay independent, and roll back alone", async ({
+  page,
+}) => {
+  let providerReads = 0;
+  page.on("request", (request) => {
+    if (
+      request.method() === "GET" &&
+      new URL(request.url()).pathname === "/api/providers"
+    )
+      providerReads++;
+  });
+  const held = new Map<string, () => void>();
+  const holdPut = (id: string, outcome: "fail" | "save") =>
+    page.route(`**/api/providers/${id}`, async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      await new Promise<void>((release) => held.set(id, release));
+      if (outcome === "fail")
+        await route.fulfill({
+          status: 500,
+          json: { error: "Provider settings are locked" },
+        });
+      else await route.continue();
+    });
+  await holdPut("anilist", "fail");
+  await holdPut("mangadex", "save");
+
+  await navigate(page, "Settings");
+  await page.getByRole("tab", { name: "Sources", exact: true }).click();
+  const card = page.locator("#metadata-providers");
+  const anilist = card.getByRole("switch", { name: "Use AniList" });
+  const mangadex = card.getByRole("switch", { name: "Use MangaDex" });
+  await expect(anilist).toBeEnabled();
+  const anilistBefore = await anilist.getAttribute("aria-checked");
+  const mangadexBefore = await mangadex.getAttribute("aria-checked");
+  const readsBefore = providerReads;
+
+  // Each switch moves while its own request is still pending.
+  await anilist.click();
+  await expect(anilist).toHaveAttribute("aria-checked", flip(anilistBefore));
+  await expect(anilist).toBeDisabled();
+  await expect(mangadex).toBeEnabled();
+  await mangadex.click();
+  await expect(mangadex).toHaveAttribute("aria-checked", flip(mangadexBefore));
+  await expect.poll(() => held.size).toBe(2);
+
+  // AniList fails and returns to its saved state; MangaDex keeps its change.
+  held.get("anilist")!();
+  await expect(anilist).toHaveAttribute("aria-checked", anilistBefore!);
+  await expect(anilist).toBeEnabled();
+  await expect(mangadex).toHaveAttribute("aria-checked", flip(mangadexBefore));
+  await expect(page.getByText("Could not update AniList")).toBeVisible();
+  held.get("mangadex")!();
+  await expect(mangadex).toBeEnabled();
+  await expect(mangadex).toHaveAttribute("aria-checked", flip(mangadexBefore));
+
+  // A credential save shows the saved state from its own reply.
+  const clientId = card.getByLabel("Client ID", { exact: true });
+  if (!(await clientId.isVisible()))
+    await card.locator("summary").filter({ hasText: "Credentials" }).click();
+  await clientId.fill("e2e-client-id");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(card.getByText("Needs credentials")).toHaveCount(0);
+  await expect(clientId).toHaveValue("e2e-client-id");
+  expect(providerReads).toBe(readsBefore);
+
+  // Restore the shared server's provider settings for later tests.
+  await page.unroute("**/api/providers/mangadex");
+  await mangadex.click();
+  await expect(mangadex).toHaveAttribute("aria-checked", mangadexBefore!);
+  await expect(mangadex).toBeEnabled();
+  // MyAnimeList requires a Client ID, so only the API can clear it again.
+  const cleared = await page.request.put("/api/providers/myanimelist", {
+    data: { credentials: {} },
+  });
+  expect(cleared.ok()).toBe(true);
 });
 
 test("watched Dismiss marks reviewed beside Download and retains reversible History", async ({

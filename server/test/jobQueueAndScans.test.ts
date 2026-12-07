@@ -103,7 +103,7 @@ test("job logs return the newest lines oldest-first, and active-type checks need
   );
   assert.equal(
     jobQueue
-      .logs(id, 3)
+      .logs(id, { limit: 3 })
       .map((log) => log.message)
       .join(","),
     "line 2097,line 2098,line 2099"

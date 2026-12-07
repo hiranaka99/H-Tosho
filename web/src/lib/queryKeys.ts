@@ -28,6 +28,14 @@ export const QUERY_STALE_TIME = {
 } as const;
 
 export const queryKeys = {
+  /** The saved Kavita connection and its last test. */
+  kavitaStatus: () => ["kavita-status"] as const,
+  /** Metadata Providers with their switches and credentials. */
+  providers: () => ["providers"] as const,
+  /** The saved E-Hentai account. */
+  ehentaiAccount: () => ["ehentai-account"] as const,
+  /** The folders Kavita libraries store archives in. */
+  cbzRoots: () => ["cbz-roots"] as const,
   /** The Task list (`GET /jobs`), polled by the Settle tracker. */
   jobs: () => ["jobs"] as const,
   /** One Task's details and logs. */

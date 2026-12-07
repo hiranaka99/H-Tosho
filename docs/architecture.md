@@ -14,6 +14,18 @@ behaviour is documented in the [README](../README.md) and the
   immutable command JSON separately from execution state. Read APIs project
   legacy history without writing it. `jobs/storage.ts` keeps invalid saved
   commands inspectable and prevents execution.
+- `jobs/revision.ts` is Task change tracking: a `trackTopic()` revision bumped
+  by every write to a Task row, whether the queue, a job-type module writing
+  recorded state (Protected Merge) or the Kavita connection swap makes it.
+  `GET /jobs` tags the Task list with it and answers an idle poll `304` before
+  reading any Task row; reuse `taskRevision()` for anything else built from
+  Task rows. `onTaskRowChange()` reports the individual rows written: the
+  queue's bounded cache of hydrated **Settled** Tasks evicts on it, so list
+  polls while other Tasks run reuse them without reading their rows again.
+- A Task's recorded display context keeps a sample of at most 50 affected
+  series plus `seriesCount`, the full count, so library-wide Tasks stay small
+  to read. Execution never reads it: a Task's targets are its command's own.
+  History recorded before the sample stays readable as it was.
 - `jobs/executor.ts` dispatches validated commands to focused handlers.
   Read-only jobs (`scan-matchable`, `refresh-matched`, `check-watched-searches`,
   `clear-overrides`, `find-better-editions`) take no library ownership and do
@@ -171,8 +183,10 @@ behaviour is documented in the [README](../README.md) and the
 - `GET /kavita/status` (`routes/api/kavita.ts`), which the connection
   indicator polls from every open tab, reuses its last connection test for 30
   seconds, errors included, and concurrent polls share one in-flight test.
-  Changing the Kavita connection setting clears it, so a freshly saved
-  connection's real state shows at once.
+  Saving a connection (`POST /kavita/connection`) replaces it with the save's
+  own test and returns that test's version and error, so Settings shows the
+  saved connection's state from the save response and the next poll makes no
+  second outbound test. Any other change to the connection setting clears it.
 - Kavita library cache: `KavitaClient.getLibraries()` (`kavita/client.ts`)
   shares Kavita's library list across every client of one connection (base
   URL and Auth Key), since requests and Tasks each build short-lived clients.

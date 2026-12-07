@@ -1275,7 +1275,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   };
 
   const connection = useQuery({
-    queryKey: ["kavita-status"],
+    queryKey: queryKeys.kavitaStatus(),
     queryFn: api.kavitaStatus,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });

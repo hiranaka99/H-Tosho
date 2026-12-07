@@ -185,7 +185,10 @@ export interface Job {
   type: string;
   payload: Record<string, unknown>;
   context?: {
+    /** The affected series, or a sample of them when `seriesCount` is larger. */
     series: { id: number; name: string }[];
+    /** How many series the Task affects, sent when `series` is only a sample. */
+    seriesCount?: number;
     libraryId?: number;
     libraryName?: string;
   };
@@ -402,6 +405,7 @@ import {
   parseJson,
   recordOf,
   type Guard,
+  type Guarded,
 } from "../../../server/src/contracts/guards";
 import {
   isDoujinSource,
@@ -809,12 +813,19 @@ const isKavitaStatusReply = objectOf({
   apiVersion: optional(isString),
   error: maybe(isString),
 });
+export type KavitaStatus = Guarded<typeof isKavitaStatusReply>;
 const isSaveConnectionReply = objectOf({
   saved: isBoolean,
   connected: isBoolean,
   test: isString,
   canRestore: isBoolean,
+  /** The saved server's version and test error; the server's status cache already holds them. */
+  version: maybe(isString),
+  error: maybe(isString),
+  /** The address the save replaced: blank when none was saved. */
+  previousBaseUrl: isString,
 });
+export type SaveConnectionReply = Guarded<typeof isSaveConnectionReply>;
 const isTestConnectionReply = objectOf({
   connected: isBoolean,
   test: isString,
@@ -868,6 +879,10 @@ const isRecommendationLibraryItem = objectOf({
 });
 const isRecommendationLibraryList = arrayOf(isRecommendationLibraryItem);
 const isProviderInfoList = arrayOf(isProviderInfo);
+const isSaveProviderReply = objectOf({
+  ok: isBoolean,
+  provider: isProviderInfo,
+});
 const isTestProviderReply = objectOf({
   ok: isBoolean,
   error: optional(isString),
@@ -1427,7 +1442,7 @@ export const api = {
     id: string,
     setting: { enabled?: boolean; credentials?: Record<string, string> }
   ) =>
-    request(isOk, `/providers/${id}`, {
+    request(isSaveProviderReply, `/providers/${id}`, {
       method: "PUT",
       body: JSON.stringify(setting),
     }),
@@ -1478,8 +1493,18 @@ export const api = {
     }),
   jobs: (options?: RequestSignalOption) =>
     requestGet(isJobList, "/jobs", options),
-  job: (id: number, options?: RequestSignalOption) =>
-    requestGet(isJobDetailReply, `/jobs/${id}`, options),
+  /** A Task and its logs; with `afterLogId`, only the log lines newer than it. */
+  job: (
+    id: number,
+    { afterLogId, ...options }: GetRequestOptions & { afterLogId?: number } = {}
+  ) =>
+    requestGet(
+      isJobDetailReply,
+      afterLogId === undefined
+        ? `/jobs/${id}`
+        : `/jobs/${id}?afterLogId=${afterLogId}`,
+      options
+    ),
   cancelJob: (id: number) =>
     request(isOk, `/jobs/${id}/cancel`, { method: "POST" }),
   retryJob: (id: number) =>

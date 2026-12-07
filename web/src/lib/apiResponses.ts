@@ -194,6 +194,7 @@ export const isJob: Guard<Job> = objectOf({
   context: optional(
     objectOf({
       series: arrayOf(objectOf({ id: isNumber, name: isString })),
+      seriesCount: optional(isNumber),
       libraryId: optional(isNumber),
       libraryName: optional(isString),
     })

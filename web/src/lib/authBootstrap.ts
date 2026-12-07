@@ -62,7 +62,7 @@ interface RoutePrefetchEntry {
 
 const LIBRARIES_PREFETCH: readonly RoutePrefetchEntry[] = [
   {
-    queryKey: ["kavita-status"],
+    queryKey: queryKeys.kavitaStatus(),
     load: api.kavitaStatus,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   },
@@ -112,11 +112,11 @@ const SETTINGS_PREFETCH: readonly RoutePrefetchEntry[] = [
     staleTime: QUERY_STALE_TIME.CONFIG,
   },
   {
-    queryKey: ["kavita-status"],
+    queryKey: queryKeys.kavitaStatus(),
     load: api.kavitaStatus,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   },
-  { queryKey: ["providers"], load: api.providers },
+  { queryKey: queryKeys.providers(), load: api.providers },
 ];
 
 const HOME_PREFETCH: readonly RoutePrefetchEntry[] = [

@@ -51,7 +51,10 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
     Record<string, string>
   >({});
 
-  const roots = useQuery({ queryKey: ["cbz-roots"], queryFn: api.cbzRoots });
+  const roots = useQuery({
+    queryKey: queryKeys.cbzRoots(),
+    queryFn: api.cbzRoots,
+  });
   // Share chapter metadata with the ComicInfo editor.
   const perSeries = useQueries({
     queries: selected.map((s) => ({

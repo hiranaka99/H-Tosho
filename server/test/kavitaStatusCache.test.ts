@@ -81,21 +81,61 @@ test("an error result is reused within 30 seconds too", async (t) => {
   assert.deepEqual(second, first);
 });
 
-test("saving a new Kavita connection makes the next status request test again", async () => {
-  setKavitaConnection({ baseUrl: "https://d.test", apiKey: "key" });
-  assert.equal((await status()).error, null);
-  failing = true;
-  const saved = await api.request("/kavita/connection", {
+async function save(body: {
+  baseUrl: string;
+  apiKey: string;
+}): Promise<Record<string, unknown>> {
+  const response = await api.request("/kavita/connection", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ baseUrl: "https://d.test", apiKey: "rotated" }),
+    body: JSON.stringify(body),
   });
-  assert.equal(saved.status, 200);
+  assert.equal(response.status, 200);
+  return (await response.json()) as Record<string, unknown>;
+}
+
+test("saving a connection tests Kavita once and the next status request reuses that test", async () => {
+  setKavitaConnection({ baseUrl: "https://d.test", apiKey: "key" });
+  assert.equal((await status()).error, null);
   tests = [];
+  const saved = await save({ baseUrl: "https://d2.test", apiKey: "rotated" });
+  assert.equal(saved.connected, true);
+  assert.equal(saved.version, "0.9.1.0");
+  const after = await status();
+  assert.equal(tests.length, 1);
+  assert.equal(after.baseUrl, "https://d2.test");
+  assert.equal(after.version, "0.9.1.0");
+  assert.equal(after.error, null);
+});
+
+test("a failed save test is what the next status request reports, without testing again", async () => {
+  setKavitaConnection({ baseUrl: "https://e.test", apiKey: "key" });
+  assert.equal((await status()).error, null);
+  tests = [];
+  failing = true;
+  const saved = await save({ baseUrl: "https://e.test", apiKey: "rotated" });
+  assert.equal(saved.connected, false);
+  assert.equal(saved.version, null);
   const after = await status();
   assert.equal(tests.length, 1);
   assert.equal(after.version, null);
   assert.equal(typeof after.error, "string");
+  assert.equal(saved.error, after.error);
+});
+
+test("saving unchanged values still runs a fresh test instead of returning a cached result", async (t) => {
+  setKavitaConnection({ baseUrl: "https://f.test", apiKey: "key" });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  failing = true;
+  assert.equal(typeof (await status()).error, "string");
+  failing = false;
+  tests = [];
+  t.mock.timers.tick(5_000);
+  const saved = await save({ baseUrl: "https://f.test", apiKey: "key" });
+  assert.equal(tests.length, 1);
+  assert.equal(saved.connected, true);
+  assert.equal((await status()).error, null);
+  assert.equal(tests.length, 1);
 });
 
 test("with Kavita not configured, status answers without any Kavita request", async () => {
@@ -116,4 +156,10 @@ test("with Kavita not configured, status answers without any Kavita request", as
     hasApiKey: false,
   });
   assert.equal(requests, 0);
+});
+
+test("a saved connection reports the address it replaced", async () => {
+  setKavitaConnection({ baseUrl: "https://g.test", apiKey: "key" });
+  const saved = await save({ baseUrl: "https://h.test", apiKey: "other" });
+  assert.equal(saved.previousBaseUrl, "https://g.test");
 });

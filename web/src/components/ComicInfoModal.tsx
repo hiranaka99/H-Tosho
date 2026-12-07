@@ -115,7 +115,7 @@ export function ComicInfoEditor({
   };
 
   const roots = useQuery({
-    queryKey: ["cbz-roots"],
+    queryKey: queryKeys.cbzRoots(),
     queryFn: api.cbzRoots,
     enabled: browseOpen,
   });

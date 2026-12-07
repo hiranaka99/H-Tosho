@@ -24,6 +24,8 @@ interface DraftEntry<T> {
   error: string;
   valid: boolean;
   save?: () => Promise<void>;
+  /** Runs when the section's changes are discarded, from the section or the page. */
+  onDiscard?: () => void;
 }
 /**
  * Every registered section's entry, typed by its id. Generic in the registry
@@ -92,6 +94,7 @@ function revertToBaseline<T>(entry: DraftEntry<T>): void {
   entry.isDirty = false;
   entry.error = "";
   entry.saved = false;
+  entry.onDiscard?.();
 }
 
 /** Adopt a newer server value, unless the section has unsaved edits or a save in flight. */
@@ -250,6 +253,7 @@ export function useSettingsDraft<K extends SettingsDraftId>({
   source,
   valid = () => true,
   save,
+  onDiscard,
 }: {
   id: K;
   label: string;
@@ -259,6 +263,11 @@ export function useSettingsDraft<K extends SettingsDraftId>({
   save: (
     value: SettingsDraftValues[K]
   ) => Promise<SettingsDraftValues[K] | void>;
+  /**
+   * Clears what the section shows about its edited values (a test result,
+   * say) when its changes are discarded, here or by the page's Discard.
+   */
+  onDiscard?: () => void;
 }) {
   type T = SettingsDraftValues[K];
   const store = useDraftStore();
@@ -294,6 +303,7 @@ export function useSettingsDraft<K extends SettingsDraftId>({
   const entry = registeredEntry(store, id);
   const latestSave = useStableCallback(save);
   const latestValid = useStableCallback(valid);
+  const latestOnDiscard = useStableCallback(() => onDiscard?.());
   const isValid = valid(entry.value);
   React.useLayoutEffect(() => {
     updateEntry(store, id, (current) => {
@@ -326,13 +336,16 @@ export function useSettingsDraft<K extends SettingsDraftId>({
     // a clean section mounting needs no extra render.
     updateEntry(store, id, (current) => {
       current.save = saveDraft;
+      current.onDiscard = latestOnDiscard;
       return current.isDirty || current.pending;
     });
     return () => {
       const current = store.entries[id];
-      if (current) current.save = undefined;
+      if (!current) return;
+      current.save = undefined;
+      current.onDiscard = undefined;
     };
-  }, [id, saveDraft, store]);
+  }, [id, saveDraft, latestOnDiscard, store]);
   const status: DraftStatus = entry.pending
     ? "pending"
     : entry.error
@@ -397,6 +410,43 @@ export function DraftFeedback({
   );
 }
 
+interface SaveAllFailure {
+  id: SettingsDraftId;
+  label: string;
+  cause: unknown;
+}
+
+/** A changed section Save all skipped; its message follows the section's label. */
+class SectionNotSavedError extends Error {}
+
+const joinLabels = (labels: string[]) =>
+  labels.length <= 2
+    ? labels.join(" and ")
+    : `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+
+/**
+ * Save all finished with some sections unsaved. Their drafts stay in place to
+ * fix and save again; `ids` lists them so the page can point to them.
+ */
+export class SaveAllError extends Error {
+  readonly ids: SettingsDraftId[];
+  constructor(saved: string[], failed: SaveAllFailure[]) {
+    const reasons = failed.map(({ label, cause }) =>
+      cause instanceof SectionNotSavedError
+        ? `${label} ${cause.message}`
+        : `${label} was not saved. ${cause instanceof Error ? cause.message : String(cause)}`
+    );
+    super(
+      [saved.length ? `Saved ${joinLabels(saved)}.` : "", ...reasons]
+        .filter(Boolean)
+        .join(" "),
+      { cause: failed.map(({ cause }) => cause) }
+    );
+    this.name = "SaveAllError";
+    this.ids = failed.map(({ id }) => id);
+  }
+}
+
 export function useSettingsNavigation() {
   const store = useDraftStore();
   React.useSyncExternalStore(
@@ -420,20 +470,28 @@ export function useSettingsNavigation() {
       changed.length > 0 &&
       changed.every((entry) => entry.valid && !entry.pending && entry.save),
     saveAll: async () => {
-      // Sequential saves avoid races between sections sharing settings queries.
-      for (const [, entry] of entryList(store))
-        if (entry.isDirty) {
-          if (!entry.valid || entry.pending || !entry.save)
-            throw new Error(`${entry.label} cannot be saved yet.`);
-          try {
-            await entry.save();
-          } catch (cause) {
-            throw new Error(
-              `${entry.label} was not saved. ${cause instanceof Error ? cause.message : String(cause)}`,
-              { cause }
-            );
-          }
-        }
+      // Sections save at the same time; sections sharing a stored record
+      // serialize their own writes. Every section finishes before this
+      // settles, so the result names both the saved and the failed ones.
+      const toSave = entryList(store).filter(([, entry]) => entry.isDirty);
+      const results = await Promise.allSettled(
+        toSave.map(async ([, entry]) => {
+          if (!entry.valid)
+            throw new SectionNotSavedError("has fields to fix.");
+          if (entry.pending) throw new SectionNotSavedError("is still saving.");
+          if (!entry.save)
+            throw new SectionNotSavedError("cannot be saved yet.");
+          await entry.save();
+        })
+      );
+      const saved: string[] = [];
+      const failed: SaveAllFailure[] = [];
+      results.forEach((result, index) => {
+        const [id, entry] = toSave[index];
+        if (result.status === "fulfilled") saved.push(entry.label);
+        else failed.push({ id, label: entry.label, cause: result.reason });
+      });
+      if (failed.length) throw new SaveAllError(saved, failed);
     },
     discardAll: () => {
       for (const [, entry] of entryList(store)) revertToBaseline(entry);

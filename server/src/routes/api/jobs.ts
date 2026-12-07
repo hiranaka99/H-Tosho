@@ -18,6 +18,8 @@ import {
 import { errMsg } from "../../lib/errors.js";
 import { resolveJobContext, intParam } from "./helpers.js";
 import { readJsonObject } from "../../lib/requestBody.js";
+import { taskListRevision } from "../../jobs/revision.js";
+import { revalidated, revisionTag } from "./revalidation.js";
 export const api = new Hono();
 api.post("/jobs", async (c) => {
   const body = await readJsonObject(c);
@@ -80,7 +82,14 @@ api.post("/jobs", async (c) => {
   return c.json({ id }, 202);
 });
 
-api.get("/jobs", (c) => c.json(jobQueue.list(100)));
+// Idle polls answer 304 from the Task revision before any Task row is read.
+api.get("/jobs", (c) =>
+  revalidated(
+    c,
+    () => revisionTag("tasks", taskListRevision()),
+    () => jobQueue.list(100)
+  )
+);
 
 // Registered before the /jobs/:id routes so "dismiss" is never read as an id.
 api.post("/jobs/dismiss", (c) => c.json({ dismissed: jobQueue.dismissAll() }));
@@ -97,12 +106,21 @@ api.delete("/jobs/:id", (c) => {
   return c.json({ removed });
 });
 
+/**
+ * A Task and its retained logs. `?afterLogId=<id>` returns only the log lines
+ * newer than that id, oldest first, so a client watching an active Task
+ * appends the tail instead of downloading the history again.
+ */
 api.get("/jobs/:id", (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null) return c.json({ error: "Invalid job id" }, 400);
+  const rawCursor = c.req.query("afterLogId");
+  const afterLogId = rawCursor === undefined ? undefined : intParam(rawCursor);
+  if (afterLogId === null || (afterLogId !== undefined && afterLogId < 0))
+    return c.json({ error: "Invalid log cursor" }, 400);
   const job = jobQueue.get(id);
   if (!job) return c.json({ error: "Job not found" }, 404);
-  return c.json({ job, logs: jobQueue.logs(job.id) });
+  return c.json({ job, logs: jobQueue.logs(job.id, { afterLogId }) });
 });
 
 api.post("/jobs/:id/cancel", (c) => {

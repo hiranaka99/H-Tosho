@@ -54,8 +54,9 @@ const matchMetaCache = new Map<
 /**
  * The connection indicator polls /kavita/status from every open tab, so the last
  * connection test (errors included) is reused for 30 seconds and concurrent polls
- * share one in-flight test. Saving a connection drops it, so the indicator shows a
- * freshly saved connection's real state at once.
+ * share one in-flight test. Saving a connection replaces it with the save's own
+ * test, so the indicator shows the saved connection's real state without a second
+ * outbound test.
  */
 const KAVITA_STATUS_TTL_MS = 30_000;
 type KavitaStatusTest = { version: string | null; error: string | null };
@@ -87,6 +88,14 @@ function testKavitaStatus(
       Date.now() - cached.settledAt < KAVITA_STATUS_TTL_MS)
   )
     return cached.result;
+  return startKavitaStatusTest(baseUrl, apiKey);
+}
+
+/** Runs a fresh test and makes it the cached status, replacing any earlier one. */
+function startKavitaStatusTest(
+  baseUrl: string,
+  apiKey: string
+): Promise<KavitaStatusTest> {
   const entry: NonNullable<typeof kavitaStatusTest> = {
     settledAt: null,
     result: runKavitaStatusTest(baseUrl, apiKey),
@@ -226,16 +235,12 @@ api.post("/kavita/connection", async (c) => {
   if (serverSwitchBlocked(baseUrl))
     return c.json({ error: SERVER_SWITCH_BUSY }, 409);
   setKavitaConnection({ baseUrl, apiKey });
-  let test: string;
-  let connected: boolean;
-  try {
-    const info = await new KavitaClient(baseUrl, apiKey).testConnection();
-    test = `Connected (Kavita ${info.version})`;
-    connected = true;
-  } catch (e) {
-    test = "Saved, but connection test failed: " + errMsg(e);
-    connected = false;
-  }
+  // The save's test becomes the cached status, so the next status poll reuses it.
+  const { version, error } = await startKavitaStatusTest(baseUrl, apiKey);
+  const connected = error === null;
+  const test = connected
+    ? `Connected (Kavita ${version})`
+    : "Saved, but connection test failed: " + error;
   // A failed test keeps the previous connection restorable; the key never leaves the server.
   const db = getDb();
   const canRestore = !connected && Boolean(previous.baseUrl && previous.apiKey);
@@ -256,7 +261,16 @@ api.post("/kavita/connection", async (c) => {
       .where(eq(schema.keyValueStore.key, KAVITA_PREVIOUS_KEY))
       .run();
   }
-  return c.json({ saved: true, connected, test, canRestore });
+  return c.json({
+    saved: true,
+    connected,
+    test,
+    canRestore,
+    version,
+    error,
+    // The address this save replaced, so the client can tell a new server from a new key.
+    previousBaseUrl: previous.baseUrl,
+  });
 });
 
 api.post("/kavita/connection/restore", (c) => {
