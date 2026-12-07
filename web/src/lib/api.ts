@@ -185,7 +185,10 @@ export interface Job {
   type: string;
   payload: Record<string, unknown>;
   context?: {
+    /** The affected series, or a sample of them when `seriesCount` is larger. */
     series: { id: number; name: string }[];
+    /** How many series the Task affects, sent when `series` is only a sample. */
+    seriesCount?: number;
     libraryId?: number;
     libraryName?: string;
   };

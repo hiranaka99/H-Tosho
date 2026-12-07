@@ -16,6 +16,8 @@ import {
   type AttentionJob,
 } from "../contracts/jobAttention.js";
 import { deleteOldest } from "../lib/collections.js";
+import { topicRevision } from "../db/revisions.js";
+import { onTaskRowChange } from "./revision.js";
 
 export { JobCancelled };
 
@@ -109,6 +111,45 @@ export type UndismissResult = { ok: true } | AttentionRefusal;
 const CONCURRENCY = 2;
 /** Newest log lines returned for one job; long library jobs can write many thousands. */
 const JOB_LOG_LIMIT = 2000;
+/** Hydrated Settled Tasks kept for list polls: a full Task list plus margin. */
+const SETTLED_CACHE_LIMIT = 300;
+const SETTLED_STATUSES: ReadonlySet<string> = new Set<JobStatus>([
+  "completed",
+  "failed",
+  "cancelled",
+]);
+/** A target whose name was not known when the Task recorded it. */
+const isPlaceholderTarget = (target: { id: number; name: string }) =>
+  !target.name.trim() || target.name === `Series #${target.id}`;
+/**
+ * Affected series a Task records for display. Library-wide Tasks can affect
+ * thousands, which made every Task list read and decode a large blob.
+ */
+const CONTEXT_SERIES_SAMPLE = 50;
+
+/**
+ * A context as newly persisted: a large series list becomes a sample plus the
+ * full count. Pending ids outside the sample are dropped with their names.
+ */
+function sampleContext(
+  context: JobContext,
+  pendingIds: readonly number[] | undefined
+): { context: JobContext; pendingIds: number[] | undefined } {
+  const total = Math.max(context.seriesCount ?? 0, context.series.length);
+  if (total <= CONTEXT_SERIES_SAMPLE)
+    return { context, pendingIds: pendingIds && [...pendingIds] };
+  const series = context.series.slice(0, CONTEXT_SERIES_SAMPLE);
+  const kept = new Set(series.map((target) => target.id));
+  return {
+    context: { ...context, series, seriesCount: total },
+    pendingIds: pendingIds?.filter((id) => kept.has(id)),
+  };
+}
+
+/** Whether a context holds only a sample of the series it affects. */
+const isSampled = (context: JobContext | undefined) =>
+  (context?.seriesCount ?? 0) > (context?.series.length ?? 0);
+
 /** Ids per IN (...) list, well under SQLite's bound-variable limit. */
 const ID_CHUNK = 500;
 const chunks = <T>(values: T[]): T[][] =>
@@ -175,10 +216,62 @@ const parseJobStatus = (status: string): JobStatus =>
  * execute with a bounded concurrency.
  */
 class JobQueue {
+  constructor() {
+    // Any write to a Task row (dismiss, restore, clear, recorded state, ...)
+    // drops its hydrated copy, whichever module makes the write.
+    onTaskRowChange((id) => this.settled.delete(id));
+  }
+
   clearContextCache(): void {
     this.legacyContexts.clear();
     this.historyNames.clear();
     this.historyId = 0;
+    this.settled.clear();
+  }
+
+  /**
+   * Hydrated Settled Tasks by id, so polls while other Tasks run do not decode
+   * their (possibly large) recorded state again. Settled Tasks change only by
+   * a write to their row, which evicts them. A Task that still names a series
+   * by placeholder also depends on sync history, so it is kept only while
+   * that history is unchanged (`historyRevision`).
+   */
+  private settled = new Map<
+    number,
+    { job: Job; dismissedAt: string | null; historyRevision?: number }
+  >();
+  /** The connection the Settled Tasks above were read from. */
+  private settledDb: Db | null = null;
+
+  private cachedSettled(head: {
+    id: number;
+    status: string;
+    dismissedAt: string | null;
+  }): Job | undefined {
+    const entry = this.settled.get(head.id);
+    if (
+      !entry ||
+      entry.job.status !== head.status ||
+      entry.dismissedAt !== head.dismissedAt ||
+      (entry.historyRevision !== undefined &&
+        entry.historyRevision !== topicRevision("sync_history"))
+    )
+      return undefined;
+    return entry.job;
+  }
+
+  private rememberSettled(job: Job): void {
+    if (!SETTLED_STATUSES.has(job.status)) return;
+    const historyRevision = job.context?.series.some(isPlaceholderTarget)
+      ? topicRevision("sync_history")
+      : undefined;
+    this.settled.delete(job.id);
+    this.settled.set(job.id, {
+      job,
+      dismissedAt: job.dismissedAt,
+      historyRevision,
+    });
+    if (this.settled.size > SETTLED_CACHE_LIMIT) deleteOldest(this.settled);
   }
   private handler: JobHandler | null = null;
   private running = 0;
@@ -250,12 +343,15 @@ class JobQueue {
 
   /** Local-only recovery for legacy rows and unresolved explicit targets. */
   contextForPayload(payload: JobPayload): JobContext | undefined {
-    const ids = [
-      ...new Set([
-        ...(payload.seriesId !== undefined ? [payload.seriesId] : []),
-        ...(payload.seriesIds ?? []),
-      ]),
-    ];
+    // A sampled context deliberately leaves most command targets unnamed.
+    const ids = isSampled(payload.context)
+      ? []
+      : [
+          ...new Set([
+            ...(payload.seriesId !== undefined ? [payload.seriesId] : []),
+            ...(payload.seriesIds ?? []),
+          ]),
+        ];
     if (!payload.context && !ids.length && payload.libraryId === undefined)
       return undefined;
     const series = new Map(
@@ -287,33 +383,15 @@ class JobQueue {
     };
   }
 
-  /**
-   * Whether the persisted state column carries a context. Answered from the
-   * already-decoded payload where that is exact, so list polls do not parse
-   * every state column a second time.
-   */
-  private stateHasContext(
-    row: JobRow,
-    decodedContext: JobContext | undefined
-  ): boolean {
-    const stateJson = row.stateJson ?? "{}";
-    // A top-level "context" key always appears literally in the JSON text.
-    if (!stateJson.includes('"context"')) return false;
-    // With no context in the command JSON, a decoded context can only have come
-    // from the state column, and a decoded context is always a truthy object.
-    if (decodedContext && !row.payloadJson.includes('"context"')) return true;
-    return !!readStateObject(stateJson).context;
-  }
-
   private hydrate(row: JobRow): Job {
     const hook = getJobLifecycleHook(row.type);
+    // The state column is decoded once here, for both payload and progress detail.
     const decoded = readJobPayload(
       row.type,
       row.payloadJson,
       row.stateJson,
       hook?.hydrateState
     );
-    const decodedContext = decoded.payload.context;
     const legacy = this.legacyContexts.get(row.id);
     // decoded.payload is freshly parsed for this call; only the shared cached
     // projection needs a private copy before it is handed out and modified.
@@ -332,15 +410,12 @@ class JobQueue {
     if (context) {
       payload.context = context;
       // Projection only: GET/list never write persistent job state.
-      if (!this.stateHasContext(row, decodedContext)) {
+      if (!decoded.state.context) {
         this.legacyContexts.set(row.id, payload);
         if (this.legacyContexts.size > 300) deleteOldest(this.legacyContexts);
       }
     }
-    // The key always appears literally in the JSON text of a state that has it.
-    const progressDetail = row.stateJson?.includes('"progressDetail"')
-      ? readStateObject(row.stateJson).progressDetail
-      : undefined;
+    const progressDetail = decoded.state.progressDetail;
     return {
       ...rowToJob(row, payload),
       ...(progressDetail === undefined ? {} : { progressDetail }),
@@ -361,9 +436,11 @@ class JobQueue {
       .where(eq(schema.jobs.id, jobId))
       .get();
     if (!row) return undefined;
-    const stateJson = row.stateJson ?? "{}";
-    const parsedState = readStateObject(stateJson);
-    const { payload } = readJobPayload(row.type, row.payloadJson, stateJson);
+    const { payload, state: parsedState } = readJobPayload(
+      row.type,
+      row.payloadJson,
+      row.stateJson ?? "{}"
+    );
     const previous = payload.context;
     const series = new Map(
       (previous?.series ?? []).map((target) => [target.id, target])
@@ -381,17 +458,21 @@ class JobQueue {
     }
     const libraryId =
       previous?.libraryId ?? context.libraryId ?? payload.libraryId;
-    payload.context = this.contextForPayload({
+    const merged = this.contextForPayload({
       ...payload,
       context: {
         series: [...series.values()],
+        // A sampled list cannot tell which new targets were already counted.
+        seriesCount: previous?.seriesCount,
         libraryId,
         libraryName:
           previous?.libraryName ??
           (libraryId === context.libraryId ? context.libraryName : undefined),
       },
     });
-    payload.contextPendingSeriesIds = [...pendingIds];
+    const sampled = merged && sampleContext(merged, [...pendingIds]);
+    payload.context = sampled?.context;
+    payload.contextPendingSeriesIds = sampled?.pendingIds ?? [];
     this.legacyContexts.delete(jobId);
     const state = {
       ...parsedState,
@@ -448,14 +529,17 @@ class JobQueue {
           .filter((target) => target.name !== `Series #${target.id}`)
           .map((target) => target.id)
       );
-      payload = {
-        ...payload,
+      const sampled = sampleContext(
         context,
-        contextPendingSeriesIds:
-          payload.contextPendingSeriesIds ??
+        payload.contextPendingSeriesIds ??
           context.series
             .filter((target) => !knownIds.has(target.id))
-            .map((target) => target.id),
+            .map((target) => target.id)
+      );
+      payload = {
+        ...payload,
+        context: sampled.context,
+        contextPendingSeriesIds: sampled.pendingIds,
       };
     }
     const hookInitial = getJobLifecycleHook(type)?.initialState?.(payload);
@@ -502,14 +586,44 @@ class JobQueue {
     return row ? this.hydrate(row) : null;
   }
 
+  /**
+   * The newest `limit` Tasks. Settled Tasks hydrated by an earlier call are
+   * reused without reading their row again, so treat the result as read-only.
+   */
   list(limit = 100): Job[] {
-    const rows = getDb()
-      .select()
+    const db = getDb();
+    if (this.settledDb !== db) {
+      this.settledDb = db;
+      this.settled.clear();
+    }
+    const heads = db
+      .select({
+        id: schema.jobs.id,
+        status: schema.jobs.status,
+        dismissedAt: schema.jobs.dismissedAt,
+      })
       .from(schema.jobs)
       .orderBy(desc(schema.jobs.id))
       .limit(limit)
       .all();
-    return rows.map((row) => this.hydrate(row));
+    const jobs = new Map<number, Job>();
+    const missing: number[] = [];
+    for (const head of heads) {
+      const cached = this.cachedSettled(head);
+      if (cached) jobs.set(head.id, cached);
+      else missing.push(head.id);
+    }
+    for (const chunk of chunks(missing))
+      for (const row of db
+        .select()
+        .from(schema.jobs)
+        .where(inArray(schema.jobs.id, chunk))
+        .all()) {
+        const job = this.hydrate(row);
+        this.rememberSettled(job);
+        jobs.set(row.id, job);
+      }
+    return heads.flatMap((head) => jobs.get(head.id) ?? []);
   }
 
   latest(type: JobType): Job | null {
