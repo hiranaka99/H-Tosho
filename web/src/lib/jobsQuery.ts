@@ -1,13 +1,43 @@
-import type {
-  MutationKey,
-  QueryClient,
-  UseMutationOptions,
+import {
+  useMutationState,
+  type MutationKey,
+  type QueryClient,
+  type UseMutationOptions,
 } from "@tanstack/react-query";
 import type { Job, JobLog } from "./api";
 import { toast } from "./toast";
 import { queryKeys } from "./queryKeys";
 
 type JobDetails = { job: Job; logs: JobLog[] };
+
+/**
+ * Stopping a Task, from the Tasks page or the sidebar. Both send it under this
+ * key, so either one shows a Stop the other started as pending.
+ */
+export const CANCEL_JOB_KEY = ["jobs", "cancel"] as const;
+
+/** Ids of the tasks with a request still in flight for this per-task mutation. */
+export function usePendingJobIds(mutationKey: MutationKey): Set<number> {
+  const variables = useMutationState({
+    filters: { mutationKey, status: "pending" },
+    select: (mutation) => mutation.state.variables,
+  });
+  return new Set(variables.filter((id) => typeof id === "number"));
+}
+
+/** Whether this per-task mutation already has a request in flight for the Task. */
+export function isJobMutationPending(
+  qc: QueryClient,
+  mutationKey: MutationKey,
+  id: number
+): boolean {
+  return (
+    qc.isMutating({
+      mutationKey,
+      predicate: (mutation) => mutation.state.variables === id,
+    }) > 0
+  );
+}
 
 /**
  * Apply a local change to some tasks in both the list (`['jobs']`) and their

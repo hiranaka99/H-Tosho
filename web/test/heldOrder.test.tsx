@@ -78,3 +78,22 @@ void test("touch never holds the order", () => {
   list.update(rows(1, 3, 2));
   assert.deepEqual(list.order(), [1, 3, 2]);
 });
+
+void test("rows start holding their order when a Task becomes active under a pointer already over the list", () => {
+  const list = renderList(rows(3, 2, 1), false);
+  fireEvent.pointerEnter(list.list, { pointerType: "mouse" });
+  list.update(rows(1, 3, 2), true);
+  assert.deepEqual(list.order(), [3, 2, 1]);
+  list.update(rows(2, 1, 3), true);
+  assert.deepEqual(list.order(), [3, 2, 1]);
+  fireEvent.pointerLeave(list.list, { pointerType: "mouse" });
+  assert.deepEqual(list.order(), [2, 1, 3]);
+});
+
+void test("a pointer that left an idle list does not hold it once a Task becomes active", () => {
+  const list = renderList(rows(3, 2, 1), false);
+  fireEvent.pointerEnter(list.list, { pointerType: "mouse" });
+  fireEvent.pointerLeave(list.list, { pointerType: "mouse" });
+  list.update(rows(1, 3, 2), true);
+  assert.deepEqual(list.order(), [1, 3, 2]);
+});

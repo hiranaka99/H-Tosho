@@ -2,7 +2,8 @@
 import "./dom.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, render } from "@testing-library/react";
+import * as React from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import {
   SettingsDraftsProvider,
   useSettingsDraft,
@@ -177,4 +178,45 @@ void test("Save all saves valid sections and leaves an invalid one to fix", asyn
   assert.deepEqual(poll.calls, []);
   assert.equal(page.drafts.poll?.value, "never");
   assert.deepEqual(page.navigation.current?.labels, ["Background scans"]);
+});
+
+void test("discarding every change clears a section's message about its edited values", () => {
+  const navigation: { current: Navigation | null } = { current: null };
+  const draft: { current: Draft | null } = { current: null };
+  function Section() {
+    const [message, setMessage] = React.useState<string | null>(null);
+    draft.current = useSettingsDraft({
+      id: "poll",
+      label: "Polling",
+      initial: "",
+      source: "saved",
+      save: async () => {},
+      onDiscard: () => setMessage(null),
+    });
+    return (
+      <>
+        <button type="button" onClick={() => setMessage("Test passed.")}>
+          Test
+        </button>
+        {message && <p role="status">{message}</p>}
+      </>
+    );
+  }
+  function Bar() {
+    navigation.current = useSettingsNavigation();
+    return null;
+  }
+  render(
+    <SettingsDraftsProvider>
+      <Section />
+      <Bar />
+    </SettingsDraftsProvider>
+  );
+  act(() => draft.current?.setValue("edited"));
+  fireEvent.click(screen.getByRole("button", { name: "Test" }));
+  assert.equal(screen.getByRole("status").textContent, "Test passed.");
+
+  act(() => navigation.current?.discardAll());
+  assert.equal(screen.queryByRole("status")?.textContent, undefined);
+  assert.equal(draft.current?.value, "saved");
 });

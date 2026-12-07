@@ -315,3 +315,42 @@ test("Stop finishes without waiting for the Task list to refresh", async ({
   server.holdList = null;
   refresh.open((route) => route.fulfill({ json: server.jobs }));
 });
+
+test("a Stop requested from the sidebar shows as pending on the Tasks page", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "desktop",
+    "the sidebar sits beside the Tasks page only on wide screens"
+  );
+  const server = await serveTasks(page, [
+    {
+      ...base,
+      id: 306,
+      type: "scan-new",
+      status: "running",
+      progressCurrent: 1,
+      progressTotal: 4,
+      finishedAt: null,
+    },
+  ]);
+  const cancel = gate();
+  server.holds.set("cancel 306", cancel);
+  await page.goto("/jobs?filter=active");
+  await page
+    .getByRole("button", { name: "Cancel Scan new series", exact: true })
+    .click();
+  await row(page, 306)
+    .getByRole("button", { name: "Stop task #306: Doujinshi", exact: true })
+    .click();
+
+  await expect(
+    row(page, 306).getByRole("button", { name: "Stop task", exact: true })
+  ).toBeDisabled();
+  expect(server.requests).toEqual(["cancel 306"]);
+
+  cancel.open((route) => route.fulfill({ json: { ok: true } }));
+  await expect(
+    row(page, 306).getByRole("button", { name: "Stop task", exact: true })
+  ).toBeEnabled();
+});

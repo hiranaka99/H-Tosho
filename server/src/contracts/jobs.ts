@@ -60,6 +60,16 @@ export interface JobContext {
   libraryName?: string;
 }
 
+/** Whether a context holds only a sample of the series it affects. */
+export function isSampledContext(
+  context: Pick<JobContext, "series" | "seriesCount"> | undefined
+): boolean {
+  return (context?.seriesCount ?? 0) > (context?.series.length ?? 0);
+}
+
+/** Newest log lines returned for one job; long library jobs can write many thousands. */
+export const JOB_LOG_LIMIT = 2000;
+
 export interface SeriesTargets {
   libraryId?: number;
   seriesId?: number;

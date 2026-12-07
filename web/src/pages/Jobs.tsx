@@ -1,10 +1,5 @@
 import * as React from "react";
-import {
-  useMutation,
-  useMutationState,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
   Activity,
@@ -89,7 +84,13 @@ import {
 } from "../lib/jobSeries";
 import { useHeldOrder } from "../lib/useHeldOrder";
 import { toast } from "../lib/toast";
-import { optimisticJobMutation, patchJobCaches } from "../lib/jobsQuery";
+import {
+  CANCEL_JOB_KEY,
+  isJobMutationPending,
+  optimisticJobMutation,
+  patchJobCaches,
+  usePendingJobIds,
+} from "../lib/jobsQuery";
 import {
   ACTIVE_JOB_POLL_MS,
   jobDetailsQuery,
@@ -200,7 +201,8 @@ function readableValue(value: unknown): string {
 
 function jobTarget(job: Job): string {
   const series = job.context?.series ?? [];
-  const count = Math.max(job.context?.seriesCount ?? 0, series.length);
+  // Tasks without a recorded context fall through to their command's targets below.
+  const count = job.context ? jobSeriesCount(job) : 0;
   if (count === 1 && series.length) return series[0].name;
   if (count > 1)
     return `${job.context?.libraryName ? `${job.context.libraryName} · ` : ""}${count} series`;
@@ -1650,16 +1652,6 @@ function buildJobHaystack(job: Job): string {
 const DISMISS_KEY = ["jobs", "dismiss"];
 const RESTORE_KEY = ["jobs", "restore"];
 const RETRY_KEY = ["jobs", "retry"];
-const CANCEL_KEY = ["jobs", "cancel"];
-
-/** Ids of the tasks with a request still in flight for this per-task mutation. */
-function usePendingJobIds(mutationKey: readonly unknown[]): Set<number> {
-  const variables = useMutationState({
-    filters: { mutationKey, status: "pending" },
-    select: (mutation) => mutation.state.variables,
-  });
-  return new Set(variables.filter((id) => typeof id === "number"));
-}
 
 const priority = (job: Job) =>
   job.status === "running"
@@ -1701,7 +1693,6 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
   stopConfirmOpen,
   stopPending,
   retryPending,
-  retryDisabled,
   coverUrl,
   actions,
 }: {
@@ -1718,9 +1709,8 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
   /** The inline Stop confirmation is open for this Task. */
   stopConfirmOpen: boolean;
   stopPending: boolean;
+  /** This Task's Retry is in flight: Retry and Remove from history wait for it. */
   retryPending: boolean;
-  /** Retry and Remove from history wait while this Task's Retry is in flight. */
-  retryDisabled: boolean;
   coverUrl: SeriesCoverUrl;
   actions: JobPanelActions;
 }) {
@@ -1819,7 +1809,7 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
                       : {
                           onClick: () => actions.retry(job.id),
                           pending: retryPending,
-                          disabled: retryDisabled,
+                          disabled: retryPending,
                         }
                   }
                 />
@@ -1954,7 +1944,7 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
                 variant="ghost"
                 size="sm"
                 className={controlClass}
-                disabled={retryDisabled}
+                disabled={retryPending}
                 onClick={() => actions.requestClear(job.id)}
               >
                 <Trash2 className="h-4 w-4" /> Remove from history
@@ -2081,7 +2071,7 @@ export function Jobs() {
   };
   // Cancel and Retry finish with the request: the refetches run in the background.
   const cancelMutation = useMutation({
-    mutationKey: CANCEL_KEY,
+    mutationKey: CANCEL_JOB_KEY,
     mutationFn: api.cancelJob,
     onSuccess: (_, id) => {
       setStopConfirmId((current) => (current === id ? null : current));
@@ -2167,18 +2157,14 @@ export function Jobs() {
   const pendingDismissIds = usePendingJobIds(DISMISS_KEY);
   const pendingRestoreIds = usePendingJobIds(RESTORE_KEY);
   const pendingRetryIds = usePendingJobIds(RETRY_KEY);
-  const pendingCancelIds = usePendingJobIds(CANCEL_KEY);
-  /** Repeat clicks on a Task's Retry or Stop while its request is in flight send nothing. */
-  const inFlight = (mutationKey: readonly unknown[], id: number) =>
-    qc.isMutating({
-      mutationKey,
-      predicate: (mutation) => mutation.state.variables === id,
-    }) > 0;
+  const pendingCancelIds = usePendingJobIds(CANCEL_JOB_KEY);
+  // Repeat clicks on a Task's Retry or Stop while its request is in flight send nothing.
   const retryTask = (id: number) => {
-    if (!inFlight(RETRY_KEY, id)) retryMutation.mutate(id);
+    if (!isJobMutationPending(qc, RETRY_KEY, id)) retryMutation.mutate(id);
   };
   const stopTask = (id: number) => {
-    if (!inFlight(CANCEL_KEY, id)) cancelMutation.mutate(id);
+    if (!isJobMutationPending(qc, CANCEL_JOB_KEY, id))
+      cancelMutation.mutate(id);
   };
   // Optimistic: the rows and the dialog go at once, and come back if the request fails.
   const clearMutation = useMutation({
@@ -2367,7 +2353,7 @@ export function Jobs() {
   };
 
   // The panel is memoized, so its actions must be stable; they read the latest render through a ref.
-  const latestPanelHandlers = React.useRef({
+  const panelHandlers = {
     dismissTask,
     updateUrl,
     restore: (id: number) => restoreMutation.mutate(id),
@@ -2375,17 +2361,10 @@ export function Jobs() {
     stop: stopTask,
     refetch: () => void detailQuery.refetch(),
     selectedId,
-  });
+  };
+  const latestPanelHandlers = React.useRef(panelHandlers);
   React.useLayoutEffect(() => {
-    latestPanelHandlers.current = {
-      dismissTask,
-      updateUrl,
-      restore: (id: number) => restoreMutation.mutate(id),
-      retry: retryTask,
-      stop: stopTask,
-      refetch: () => void detailQuery.refetch(),
-      selectedId,
-    };
+    latestPanelHandlers.current = panelHandlers;
   });
   const panelActions = React.useMemo<JobPanelActions>(
     () => ({
@@ -2439,7 +2418,6 @@ export function Jobs() {
         }
         stopPending={pendingCancelIds.has(selectedId)}
         retryPending={pendingRetryIds.has(selectedId)}
-        retryDisabled={pendingRetryIds.has(selectedId)}
         coverUrl={coverUrl}
         actions={panelActions}
       />

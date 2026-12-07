@@ -195,7 +195,7 @@ function UpdateIndicator({ enabled = true }: { enabled?: boolean }) {
 /** Always-visible Kavita connection state — polled so a dead server is obvious from any page. */
 function KavitaIndicator({ enabled = true }: { enabled?: boolean }) {
   const { data } = useQuery({
-    queryKey: ["kavita-status"],
+    queryKey: queryKeys.kavitaStatus(),
     queryFn: api.kavitaStatus,
     enabled,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,

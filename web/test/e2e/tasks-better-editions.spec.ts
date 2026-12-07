@@ -115,6 +115,7 @@ test("a Better Edition Search with failed queries and a stopped Doujin Provider 
   const troubled = {
     ...search,
     id: 411,
+    payload: { seriesId: 43 },
     result: {
       providers: [
         { source: "hitomi", artistsSearched: 3, limitReached: [] },

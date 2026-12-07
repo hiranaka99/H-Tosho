@@ -1,3 +1,4 @@
+import { isSampledContext } from "../../../server/src/contracts/jobs";
 import type { Job } from "./api";
 import { isActive } from "./jobStatus";
 
@@ -20,11 +21,6 @@ export function jobSeries(job: Job): readonly SeriesTarget[] {
   return cached;
 }
 
-/** Whether the Task recorded only a sample of the series it affects. */
-function isSampledContext(job: Job): boolean {
-  return (job.context?.seriesCount ?? 0) > (job.context?.series.length ?? 0);
-}
-
 /** How many series the Task affects, including those outside a sample. */
 export function jobSeriesCount(job: Job): number {
   return Math.max(job.context?.seriesCount ?? 0, jobSeries(job).length);
@@ -32,7 +28,7 @@ export function jobSeriesCount(job: Job): number {
 
 function deriveJobSeries(job: Job): SeriesTarget[] {
   const targets = job.context?.series ?? [];
-  if (isSampledContext(job)) return targets;
+  if (isSampledContext(job.context)) return targets;
   const ids = [
     job.payload.seriesId,
     ...(Array.isArray(job.payload.seriesIds)
@@ -70,14 +66,23 @@ export type SeriesCoverUrl = (seriesId: number) => string;
 /**
  * Cover URLs for Task rows. Every Task naming a series shares one cacheable URL
  * for it, whatever its status; the URL changes only once a cover-changing Task
- * for that series Settles, and never goes back once its Task leaves the list.
+ * for that series Settles (or for every series, when the Task recorded only a
+ * sample of them), and never goes back once its Task leaves the list.
  */
 export function createSeriesCovers(base: string) {
   const versions = new Map<number, string>();
+  // A Task that recorded only a sample of its series may have changed any
+  // cover, so its change applies to every series.
+  let everySeries: string | undefined;
   const lookup = (): SeriesCoverUrl => {
     const snapshot = new Map(versions);
-    return (seriesId) =>
-      `/api/kavita/series/${seriesId}/cover?v=${encodeURIComponent(snapshot.get(seriesId) ?? base)}`;
+    const floor = everySeries;
+    return (seriesId) => {
+      const own = snapshot.get(seriesId);
+      const version =
+        own === undefined || (floor !== undefined && floor > own) ? floor : own;
+      return `/api/kavita/series/${seriesId}/cover?v=${encodeURIComponent(version ?? base)}`;
+    };
   };
   let current = lookup();
   return {
@@ -89,6 +94,12 @@ export function createSeriesCovers(base: string) {
           continue;
         // Finish times share one sortable format, so the newest change compares highest.
         const version = `${job.finishedAt}#${job.id}`;
+        if (isSampledContext(job.context)) {
+          if (everySeries !== undefined && everySeries >= version) continue;
+          everySeries = version;
+          changed = true;
+          continue;
+        }
         for (const { id } of jobSeries(job)) {
           const known = versions.get(id);
           // Keep the newest change: a later Task supersedes an older one's cover.

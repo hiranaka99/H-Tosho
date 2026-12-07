@@ -30,8 +30,10 @@ export type {
   JobCommand,
 } from "../contracts/jobs.js";
 import {
+  JOB_LOG_LIMIT,
   JOB_STATUSES,
   JOB_TYPES,
+  isSampledContext,
   parseJobCommand,
   type JobType,
   type JobStatus,
@@ -109,8 +111,6 @@ export type DismissResult =
 export type UndismissResult = { ok: true } | AttentionRefusal;
 
 const CONCURRENCY = 2;
-/** Newest log lines returned for one job; long library jobs can write many thousands. */
-const JOB_LOG_LIMIT = 2000;
 /** Hydrated Settled Tasks kept for list polls: a full Task list plus margin. */
 const SETTLED_CACHE_LIMIT = 300;
 const SETTLED_STATUSES: ReadonlySet<string> = new Set<JobStatus>([
@@ -145,10 +145,6 @@ function sampleContext(
     pendingIds: pendingIds?.filter((id) => kept.has(id)),
   };
 }
-
-/** Whether a context holds only a sample of the series it affects. */
-const isSampled = (context: JobContext | undefined) =>
-  (context?.seriesCount ?? 0) > (context?.series.length ?? 0);
 
 /** Ids per IN (...) list, well under SQLite's bound-variable limit. */
 const ID_CHUNK = 500;
@@ -344,7 +340,7 @@ class JobQueue {
   /** Local-only recovery for legacy rows and unresolved explicit targets. */
   contextForPayload(payload: JobPayload): JobContext | undefined {
     // A sampled context deliberately leaves most command targets unnamed.
-    const ids = isSampled(payload.context)
+    const ids = isSampledContext(payload.context)
       ? []
       : [
           ...new Set([
@@ -362,15 +358,10 @@ class JobQueue {
     );
     for (const id of ids)
       if (!series.has(id)) series.set(id, { id, name: `Series #${id}` });
-    if (
-      [...series.values()].some(
-        (target) =>
-          !target.name.trim() || target.name === `Series #${target.id}`
-      )
-    ) {
+    if ([...series.values()].some(isPlaceholderTarget)) {
       this.refreshHistoryNames();
       for (const target of series.values()) {
-        if (!target.name.trim() || target.name === `Series #${target.id}`) {
+        if (isPlaceholderTarget(target)) {
           target.name =
             this.historyNames.get(target.id) ?? `Series #${target.id}`;
         }
@@ -1001,7 +992,13 @@ class JobQueue {
    * The newest `limit` log lines of one job, oldest first. With `afterLogId`,
    * only lines newer than that log id, so a watcher can fetch just the tail.
    */
-  logs(jobId: number, limit = JOB_LOG_LIMIT, afterLogId?: number): JobLog[] {
+  logs(
+    jobId: number,
+    {
+      limit = JOB_LOG_LIMIT,
+      afterLogId,
+    }: { limit?: number; afterLogId?: number } = {}
+  ): JobLog[] {
     return getDb()
       .select()
       .from(schema.jobLogs)

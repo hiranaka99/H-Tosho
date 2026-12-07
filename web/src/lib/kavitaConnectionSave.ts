@@ -7,27 +7,27 @@ import { queryKeys } from "./queryKeys";
  * logs are not among them: they live in H-Tosho's own database and stay valid
  * across connection changes.
  */
-const KAVITA_QUERIES = new Set<string>([
-  "libraries",
-  "library-series",
-  "series",
-  "identify",
-  "identify-preview",
-  "applied-cover",
-  "volume-covers",
-  "low-confidence",
-  "review-series",
-  "library-override",
-  "history",
-  "field-policy",
-  "metadata-history",
-  "metadata-history-detail",
-  "cbz-roots",
-  queryKeys.cbzSeriesFiles()[0],
-  queryKeys.recommendationLibraries()[0],
-  "home-matches",
-  "home-activity",
-]);
+const KAVITA_QUERIES = new Set<string>(
+  [
+    queryKeys.libraries(),
+    queryKeys.librarySeries(),
+    queryKeys.series(),
+    queryKeys.identify(),
+    queryKeys.identifyPreview(),
+    queryKeys.appliedCover(),
+    queryKeys.volumeCovers(),
+    queryKeys.lowConfidence(),
+    queryKeys.libraryOverride(),
+    queryKeys.fieldPolicy(),
+    queryKeys.metadataHistory(),
+    queryKeys.metadataHistoryDetail(),
+    queryKeys.cbzRoots(),
+    queryKeys.cbzSeriesFiles(),
+    queryKeys.recommendationLibraries(),
+    queryKeys.homeMatches(),
+    queryKeys.homeActivity(),
+  ].map(([root]) => root)
+);
 
 const kavitaQuery = (query: { queryKey: readonly unknown[] }) =>
   KAVITA_QUERIES.has(String(query.queryKey[0]));
@@ -47,7 +47,8 @@ function serverKey(baseUrl: string): string {
  * already carries the connection test the server cached for `/kavita/status`,
  * so the status is set from it rather than refetched. Kavita data is refreshed
  * in the background when only the Auth Key changed, and reset when the address
- * now points at another server.
+ * now points at another server. The reply names the address the save replaced,
+ * which the status may not have loaded or may show out of date.
  */
 export async function applyKavitaConnectionSave(
   qc: QueryClient,
@@ -61,18 +62,22 @@ export async function applyKavitaConnectionSave(
     result: SaveConnectionReply;
   }
 ): Promise<void> {
-  qc.setQueryData<KavitaStatus>(["kavita-status"], {
+  const sameServer =
+    result.previousBaseUrl.trim() !== "" &&
+    serverKey(result.previousBaseUrl) === serverKey(saved.baseUrl);
+  qc.setQueryData<KavitaStatus>(queryKeys.kavitaStatus(), {
     configured: true,
     baseUrl: saved.baseUrl,
     hasApiKey: true,
     version: result.version ?? null,
-    apiVersion: previous?.apiVersion,
+    // Describes the server the status was read from, so only that one keeps it.
+    ...(previous?.apiVersion !== undefined &&
+    previous.baseUrl !== undefined &&
+    serverKey(previous.baseUrl) === serverKey(saved.baseUrl)
+      ? { apiVersion: previous.apiVersion }
+      : {}),
     error: result.connected ? null : (result.error ?? result.test),
   });
-  const sameServer =
-    previous?.configured === true &&
-    previous.baseUrl !== undefined &&
-    serverKey(previous.baseUrl) === serverKey(saved.baseUrl);
   if (sameServer) {
     void qc.invalidateQueries({ predicate: kavitaQuery });
     return;

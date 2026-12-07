@@ -3,6 +3,7 @@ import {
   skipToken,
   type QueryClient,
 } from "@tanstack/react-query";
+import { JOB_LOG_LIMIT } from "../../../server/src/contracts/jobs";
 import { api, type Job, type JobLog } from "./api";
 import { isActive } from "./jobStatus";
 import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
@@ -10,20 +11,18 @@ import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
 /** A Task as the inspector shows it: the Task and its retained log lines. */
 export type JobDetails = { job: Job; logs: JobLog[] };
 
-/** As many log lines as the server retains for one Task; older ones scroll off. */
-export const JOB_DETAIL_LOG_LIMIT = 2000;
-
 type JobDetailLoader = Pick<typeof api, "job">;
 
 /**
  * Append a tail reply to the lines already held. Only lines newer than the
  * last one held are added, so an overlapping reply never duplicates a line.
+ * Like the server, it keeps only the newest `JOB_LOG_LIMIT` lines.
  */
 function appendTail(held: JobLog[], tail: JobLog[]): JobLog[] {
   const lastId = held.at(-1)?.id ?? 0;
   const fresh = tail.filter((log) => log.id > lastId);
   if (!fresh.length) return held;
-  return [...held, ...fresh].slice(-JOB_DETAIL_LOG_LIMIT);
+  return [...held, ...fresh].slice(-JOB_LOG_LIMIT);
 }
 
 /**
@@ -51,7 +50,7 @@ export function jobDetailsQuery(
             const afterLogId = tailing
               ? (held.logs.at(-1)?.id ?? 0)
               : undefined;
-            const reply = await load.job(id, { signal }, afterLogId);
+            const reply = await load.job(id, { signal, afterLogId });
             if (afterLogId === undefined) return reply;
             // Read the cache again: an optimistic patch may have landed meanwhile.
             const current = qc.getQueryData<JobDetails>(key) ?? held;
