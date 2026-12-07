@@ -49,7 +49,13 @@ export function isJobType(value: unknown): value is JobType {
 }
 
 export interface JobContext {
+  /** The affected series, or a sample of them when `seriesCount` is larger. */
   series: { id: number; name: string }[];
+  /**
+   * How many series the Task affects, recorded when `series` holds only a
+   * sample. Execution never reads it: its targets are the command's own.
+   */
+  seriesCount?: number;
   libraryId?: number;
   libraryName?: string;
 }
