@@ -399,6 +399,87 @@ test("Save all reports the sections it saved and keeps a failed section to retry
   await expect(refresh).toHaveValue(days);
 });
 
+test("Settings tabs mount on first visit, keep drafts, jump to fields across tabs, and clear stale test results on edit", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/api/kavita/connection/test", (route) =>
+    route.fulfill({ json: { connected: true, test: "Connected" } })
+  );
+  await page.route("**/api/settings/notifications/test", (route) =>
+    route.fulfill({ json: { discord: "ok" } })
+  );
+  await navigate(page, "Settings");
+  const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  const baseUrl = page.locator("#kavita-base-url");
+  await expect(baseUrl).toBeVisible();
+  // Other tabs mount on their first visit.
+  await expect(page.locator("#notifications")).toHaveCount(0);
+
+  await page
+    .getByRole("button", { name: "Test connection", exact: true })
+    .click();
+  const kavitaPassed = page.getByText("Test passed. Connected.", {
+    exact: true,
+  });
+  await expect(kavitaPassed).toBeVisible();
+  const savedBaseUrl = await baseUrl.inputValue();
+  await baseUrl.fill("not a server address");
+  await expect(kavitaPassed).toHaveCount(0);
+
+  await tab("Notifications").click();
+  await expect(page.locator("#notifications")).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: /^Kavita\W+unsaved changes$/ })
+  ).toBeVisible();
+  const discord = page.getByRole("switch", {
+    name: "Enable Discord notifications",
+  });
+  const webhook = page.locator("#discord-webhook");
+  if ((await discord.getAttribute("aria-checked")) !== "true")
+    await discord.click();
+  await webhook.fill("https://discord.test/api/webhooks/1/first");
+  await page
+    .getByRole("button", { name: "Send test notification", exact: true })
+    .click();
+  const discordSent = page.getByText("Test notification sent to Discord.", {
+    exact: true,
+  });
+  await expect(discordSent).toBeVisible();
+  await webhook.fill("https://discord.test/api/webhooks/1/second");
+  await expect(discordSent).toHaveCount(0);
+
+  // Saving with an invalid field on another tab takes the user to that field.
+  const saveBar = page.getByRole("region", { name: "Unsaved settings" });
+  await saveBar
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click();
+  await expect(page.getByRole("tab", { name: /^Kavita\b/ })).toHaveAttribute(
+    "aria-selected",
+    "true"
+  );
+  await expect(baseUrl).toBeFocused();
+  await expect(baseUrl).toHaveAttribute("aria-invalid", "true");
+  await expect(baseUrl).toHaveValue("not a server address");
+
+  // The visited Notifications panel kept its draft.
+  await page.getByRole("tab", { name: /^Notifications\b/ }).click();
+  await expect(webhook).toHaveValue(
+    "https://discord.test/api/webhooks/1/second"
+  );
+  await saveBar.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(saveBar).toHaveCount(0);
+
+  // A section link scrolls to and focuses its section once it is visible.
+  await page.goto("/settings?tab=kavita#auto-scan");
+  await expect(
+    page.getByLabel("Hours between background scans", { exact: true })
+  ).toBeFocused();
+  await expect(baseUrl).toHaveValue(savedBaseUrl);
+  expect(errors).toEqual([]);
+});
+
 /** The opposite aria-checked value of a switch. */
 function flip(value: string | null) {
   return value === "true" ? "false" : "true";
