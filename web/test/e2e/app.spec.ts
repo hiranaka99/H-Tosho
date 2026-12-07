@@ -273,6 +273,132 @@ test("unsaved settings can stay, discard, or save before navigating", async ({
   );
 });
 
+/** Holds an intercepted settings write long enough for others to start. */
+const holdWrite = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+test("Save all overlaps independent sections and writes shared downloader settings one at a time", async ({
+  page,
+}) => {
+  await navigate(page, "Settings");
+  let inFlight = 0;
+  let downloaderWrites = 0;
+  let mostDownloaderWrites = 0;
+  let overlapped = false;
+  await page.route("**/api/settings/downloader", async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    inFlight++;
+    downloaderWrites++;
+    mostDownloaderWrites = Math.max(mostDownloaderWrites, downloaderWrites);
+    if (inFlight > 1) overlapped = true;
+    await holdWrite();
+    const response = await route.fetch();
+    inFlight--;
+    downloaderWrites--;
+    await route.fulfill({ response });
+  });
+  await page.route("**/api/settings/poll-interval", async (route) => {
+    inFlight++;
+    if (inFlight > 1) overlapped = true;
+    await holdWrite();
+    const response = await route.fetch();
+    inFlight--;
+    await route.fulfill({ response });
+  });
+  const interval = page.getByLabel("Hours between background scans", {
+    exact: true,
+  });
+  const hours = (await interval.inputValue()) === "15" ? "16" : "15";
+  await interval.fill(hours);
+  await page.getByRole("tab", { name: "Sources", exact: true }).click();
+  const key = page.locator("#nhentai-api-key");
+  await expect(key).toBeEnabled();
+  const originalKey = await key.inputValue();
+  await key.fill("e2e-save-all-key");
+  await page.getByRole("tab", { name: "Downloads", exact: true }).click();
+  const format = page.getByLabel("Output format", { exact: true });
+  await expect(format).toBeEnabled();
+  const originalFormat = await format.inputValue();
+  const changedFormat = originalFormat === "cbz" ? "folder" : "cbz";
+  await format.selectOption(changedFormat);
+
+  const saveBar = page.getByRole("region", { name: "Unsaved settings" });
+  await saveBar
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click();
+  await expect(
+    saveBar.getByText("All changes saved.", { exact: true })
+  ).toBeVisible();
+  expect(overlapped).toBe(true);
+  expect(mostDownloaderWrites).toBe(1);
+
+  // Both downloader sections kept their change in the one stored record.
+  await page.unrouteAll({ behavior: "wait" });
+  await page.reload();
+  await expect(format).toHaveValue(changedFormat);
+  await page.getByRole("tab", { name: "Sources", exact: true }).click();
+  await expect(key).toHaveValue("e2e-save-all-key");
+  await page.getByRole("tab", { name: "Kavita", exact: true }).click();
+  await expect(interval).toHaveValue(hours);
+
+  await page.getByRole("tab", { name: "Sources", exact: true }).click();
+  await key.fill(originalKey);
+  await page.getByRole("tab", { name: "Downloads", exact: true }).click();
+  await format.selectOption(originalFormat);
+  await saveBar
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click();
+  await expect(
+    saveBar.getByText("All changes saved.", { exact: true })
+  ).toBeVisible();
+});
+
+test("Save all reports the sections it saved and keeps a failed section to retry", async ({
+  page,
+}) => {
+  await navigate(page, "Settings");
+  await page.route("**/api/settings/poll-interval", (route) =>
+    route.fulfill({ status: 503, json: { error: "Scans are paused." } })
+  );
+  const interval = page.getByLabel("Hours between background scans", {
+    exact: true,
+  });
+  const hours = (await interval.inputValue()) === "17" ? "18" : "17";
+  await interval.fill(hours);
+  const refresh = page.getByLabel("Days between provider update checks", {
+    exact: true,
+  });
+  const days = (await refresh.inputValue()) === "9" ? "10" : "9";
+  await refresh.fill(days);
+
+  const saveBar = page.getByRole("region", { name: "Unsaved settings" });
+  await saveBar
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click();
+  await expect(
+    saveBar.getByText(
+      "Saved Provider update checks. Auto-scan interval was not saved. Scans are paused.",
+      { exact: false }
+    )
+  ).toBeVisible();
+  await expect(interval).toHaveValue(hours);
+  await expect(refresh).toHaveValue(days);
+
+  await expect(
+    saveBar.getByRole("button", { name: "Show me", exact: true })
+  ).toBeVisible();
+
+  await page.unroute("**/api/settings/poll-interval");
+  await saveBar
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click();
+  await expect(
+    saveBar.getByText("All changes saved.", { exact: true })
+  ).toBeVisible();
+  await page.reload();
+  await expect(interval).toHaveValue(hours);
+  await expect(refresh).toHaveValue(days);
+});
+
 test("watched Dismiss marks reviewed beside Download and retains reversible History", async ({
   page,
 }, testInfo) => {
