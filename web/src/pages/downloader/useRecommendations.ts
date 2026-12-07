@@ -4,12 +4,29 @@ import {
   api,
   type DoujinSearchResult,
   type FeedbackRequest,
+  type RecommendationFeedback,
+  type RecommendationItem,
   type RecommendationSet,
+  type RecommendationSettings,
 } from "../../lib/api";
+import { withFeedback, withoutMuted } from "../../lib/recommendationFeedback";
 import { queryKeys } from "../../lib/queryKeys";
 import { recommendationQuery } from "../../lib/recommendationQuery";
 import { toast } from "../../lib/toast";
 import type { DownloaderTab } from "./state";
+import { galleryKey } from "./ownership";
+import { usePendingSet } from "../../lib/usePendingSet";
+import {
+  useLayeredWrites,
+  useRecommendationWrites,
+  withoutRecommendation,
+  withRestoredRecommendation,
+} from "./recommendationWrites";
+
+/** One empty list, so pages memoized on the picks keep it while none are loaded. */
+const EMPTY_RECS: RecommendationItem[] = [];
+const SETTINGS_KEY = ["recommendation-settings"] as const;
+const FEEDBACK_KEY = ["recommendation-feedback"] as const;
 
 export function useRecommendations(tab: DownloaderTab) {
   const qc = useQueryClient();
@@ -44,28 +61,47 @@ export function useRecommendations(tab: DownloaderTab) {
   }
 
   const ownedKeys = React.useMemo(() => new Set(recs?.ownedKeys ?? []), [recs]);
-  const visibleRecs = recs?.items ?? [];
+  const visibleRecs = recs?.items ?? EMPTY_RECS;
   const [dismissedGalleries, setDismissedGalleries] = React.useState<
     DoujinSearchResult[]
   >([]);
-  const [feedbackPending, setFeedbackPending] = React.useState<string | null>(
-    null
-  );
+  // Each card is pending only while a request about its own gallery is in flight.
+  const { pendingKeys, write } = useRecommendationWrites();
   const [feedbackItem, setFeedbackItem] =
     React.useState<DoujinSearchResult | null>(null);
   const feedbackQuery = useQuery({
-    queryKey: ["recommendation-feedback"],
+    queryKey: FEEDBACK_KEY,
     queryFn: api.recommendationFeedback,
     enabled: tab === "recommend" || feedbackItem !== null,
   });
+  const writeFeedback = useLayeredWrites<RecommendationFeedback>(FEEDBACK_KEY);
   const updateFeedback = React.useCallback(
     async (request: FeedbackRequest) => {
-      setFeedbackPending(`${request.source}:${request.galleryId}`);
+      const key = galleryKey(request);
+      // Liking saves the gallery itself, so find it among the picks or the
+      // gallery whose dialog is open.
+      const gallery =
+        qc
+          .getQueryData<RecommendationSet>(recommendationQuery.queryKey)
+          ?.items.find((item) => galleryKey(item) === key) ??
+        (feedbackItem && galleryKey(feedbackItem) === key
+          ? feedbackItem
+          : undefined);
+      // The choice shows and the dialog closes now; the server's answer
+      // reconciles the feedback and the picks.
+      setFeedbackItem(null);
       try {
-        const result = await api.saveRecommendationFeedback(request);
-        qc.setQueryData(["recommendation-feedback"], result.feedback);
-        qc.setQueryData(["recommendations"], result.recommendations);
-        setFeedbackItem(null);
+        await writeFeedback({
+          optimistic: (feedback) => withFeedback(feedback, request, gallery),
+          request: () =>
+            write({
+              key,
+              optimistic: (set) => withoutMuted(set, request),
+              request: () => api.saveRecommendationFeedback(request),
+              picks: (saved) => saved.recommendations,
+            }),
+          saved: (saved) => saved.feedback,
+        });
         const title = {
           like: "More like this saved",
           unlike: "Preference removed",
@@ -88,83 +124,79 @@ export function useRecommendations(tab: DownloaderTab) {
           title: "Could not save recommendation feedback",
           description: error instanceof Error ? error.message : String(error),
         });
-      } finally {
-        setFeedbackPending(null);
       }
     },
-    [qc]
+    [qc, write, writeFeedback, feedbackItem]
   );
   const doDismissGallery = React.useCallback(
     async (item: DoujinSearchResult) => {
-      const key = `${item.source}:${item.galleryId}`;
+      const key = galleryKey(item);
       const withoutItem = <T extends DoujinSearchResult>(galleries: T[]) =>
-        galleries.filter(
-          (gallery) => `${gallery.source}:${gallery.galleryId}` !== key
-        );
+        galleries.filter((gallery) => galleryKey(gallery) !== key);
       // Hide the card and close the dialog now; the replacement pick arrives
-      // with the response. Other recommendation writes wait on feedbackPending.
-      const previous = qc.getQueryData<RecommendationSet>(["recommendations"]);
-      // Structural sharing stores a copy, so keep what the cache actually holds.
-      const optimistic =
-        previous &&
-        qc.setQueryData<RecommendationSet>(["recommendations"], {
-          ...previous,
-          items: withoutItem(previous.items),
-          dismissedKeys: [...new Set([...previous.dismissedKeys, key])],
-        });
+      // with the response.
       setDismissedGalleries((current) => [...withoutItem(current), item]);
       setFeedbackItem(null);
-      setFeedbackPending(key);
       try {
-        const replacement = await api.dismissGallery({
-          source: item.source,
-          galleryId: item.galleryId,
+        await write({
+          key,
+          optimistic: (set) => withoutRecommendation(set, key),
+          request: () =>
+            api.dismissGallery({
+              source: item.source,
+              galleryId: item.galleryId,
+            }),
+          picks: (replacement) => replacement,
         });
-        qc.setQueryData(["recommendations"], replacement);
       } catch (e) {
-        if (optimistic && qc.getQueryData(["recommendations"]) === optimistic)
-          qc.setQueryData(["recommendations"], previous);
         setDismissedGalleries(withoutItem);
         toast({
           tone: "danger",
           title: "Could not dismiss gallery",
           description: e instanceof Error ? e.message : String(e),
         });
-      } finally {
-        setFeedbackPending(null);
       }
     },
-    [qc]
+    [write]
   );
-  async function undoDismissGallery(item: DoujinSearchResult) {
-    const key = `${item.source}:${item.galleryId}`;
-    setFeedbackPending(key);
-    try {
-      const replacement = await api.undoDismissGallery({
-        source: item.source,
-        galleryId: item.galleryId,
-      });
-      qc.setQueryData(["recommendations"], replacement);
+  const undoDismissGallery = React.useCallback(
+    async (item: DoujinSearchResult) => {
+      const key = galleryKey(item);
+      // Put the card back now; the server confirms where it goes.
       setDismissedGalleries((current) =>
-        current.filter(
-          (gallery) => `${gallery.source}:${gallery.galleryId}` !== key
-        )
+        current.filter((gallery) => galleryKey(gallery) !== key)
       );
-      toast({
-        tone: "success",
-        title: "Dismissal undone",
-        description: "This gallery can be recommended again.",
-      });
-    } catch (e) {
-      toast({
-        tone: "danger",
-        title: "Could not undo dismissal",
-        description: e instanceof Error ? e.message : String(e),
-      });
-    } finally {
-      setFeedbackPending(null);
-    }
-  }
+      try {
+        await write({
+          key,
+          optimistic: (set) => withRestoredRecommendation(set, item),
+          request: () =>
+            api.undoDismissGallery({
+              source: item.source,
+              galleryId: item.galleryId,
+            }),
+          picks: (replacement) => replacement,
+        });
+        toast({
+          tone: "success",
+          title: "Dismissal undone",
+          description: "This gallery can be recommended again.",
+        });
+      } catch (e) {
+        setDismissedGalleries((current) =>
+          current.some((gallery) => galleryKey(gallery) === key)
+            ? current
+            : [...current, item]
+        );
+        toast({
+          tone: "danger",
+          title: "Could not undo dismissal",
+          description: e instanceof Error ? e.message : String(e),
+        });
+      }
+    },
+    [write]
+  );
 
   // Which Kavita libraries feed the recommendation profile (per-library opt-out).
   const { data: recLibs } = useQuery({
@@ -172,40 +204,57 @@ export function useRecommendations(tab: DownloaderTab) {
     queryFn: api.recommendationLibraries,
     enabled: tab === "recommend",
   });
-  const { data: recSettings, refetch: refetchRecSettings } = useQuery({
-    queryKey: ["recommendation-settings"],
+  const { data: recSettings } = useQuery({
+    queryKey: SETTINGS_KEY,
     queryFn: api.recommendationSettings,
     enabled: tab === "recommend",
   });
-  const [recLibraryPending, setRecLibraryPending] = React.useState<
-    number | null
-  >(null);
-  async function toggleRecLibrary(lib: { id: number; name: string }) {
-    setRecLibraryPending(lib.id);
-    const excluded = new Set(recSettings?.excludedLibraryIds ?? []);
-    if (excluded.has(lib.id)) excluded.delete(lib.id);
-    else excluded.add(lib.id);
-    try {
-      await api.saveRecommendationSettings({
-        excludedLibraryIds: [...excluded],
+  // Only the library being saved shows as pending; the saved settings the
+  // server returns go straight into the cache.
+  const [recLibraryPendingIds, markLibraryPending] = usePendingSet<number>();
+  const writeSettings = useLayeredWrites<RecommendationSettings>(SETTINGS_KEY);
+  const toggleRecLibrary = React.useCallback(
+    async (lib: { id: number; name: string }) => {
+      const flip = (settings: RecommendationSettings) => ({
+        ...settings,
+        excludedLibraryIds: settings.excludedLibraryIds.includes(lib.id)
+          ? settings.excludedLibraryIds.filter((id) => id !== lib.id)
+          : [...settings.excludedLibraryIds, lib.id],
       });
-      await refetchRecSettings();
-      toast({
-        tone: "success",
-        title: `“${lib.name}” ${excluded.has(lib.id) ? "excluded from" : "added to"} recommendations`,
-        description:
-          "This applies to your next daily picks or when you choose Refresh picks.",
-      });
-    } catch (e) {
-      toast({
-        tone: "danger",
-        title: "Could not update libraries",
-        description: e instanceof Error ? e.message : String(e),
-      });
-    } finally {
-      setRecLibraryPending(null);
-    }
-  }
+      const excluding = !qc
+        .getQueryData<RecommendationSettings>(SETTINGS_KEY)
+        ?.excludedLibraryIds.includes(lib.id);
+      markLibraryPending(lib.id, true);
+      try {
+        await writeSettings({
+          optimistic: flip,
+          // The cache already shows this change and any still in flight.
+          request: () =>
+            api.saveRecommendationSettings({
+              excludedLibraryIds:
+                qc.getQueryData<RecommendationSettings>(SETTINGS_KEY)
+                  ?.excludedLibraryIds ?? [],
+            }),
+          saved: (settings) => settings,
+        });
+        toast({
+          tone: "success",
+          title: `“${lib.name}” ${excluding ? "excluded from" : "added to"} recommendations`,
+          description:
+            "This applies to your next daily picks or when you choose Refresh picks.",
+        });
+      } catch (e) {
+        toast({
+          tone: "danger",
+          title: "Could not update libraries",
+          description: e instanceof Error ? e.message : String(e),
+        });
+      } finally {
+        markLibraryPending(lib.id, false);
+      }
+    },
+    [qc, writeSettings, markLibraryPending]
+  );
 
   return {
     recs,
@@ -218,7 +267,7 @@ export function useRecommendations(tab: DownloaderTab) {
     ownedKeys,
     visibleRecs,
     dismissedGalleries,
-    feedbackPending,
+    pendingKeys,
     feedbackItem,
     setFeedbackItem,
     feedbackQuery,
@@ -227,7 +276,7 @@ export function useRecommendations(tab: DownloaderTab) {
     undoDismissGallery,
     recLibs,
     recSettings,
-    recLibraryPending,
+    recLibraryPendingIds,
     toggleRecLibrary,
   };
 }

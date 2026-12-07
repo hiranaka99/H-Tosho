@@ -207,6 +207,58 @@ test("dragging saves folder moves, ignores the current folder, and persists afte
   await transfer.dispose();
 });
 
+test("starting a drag and hovering a folder never shifts folders or watch rows", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "Touch users use the folder selector instead of drag.");
+  const handle = page
+    .locator(`[data-watched-search-id="${watchId}"]`)
+    .getByRole("button", { name: /^Move watch/ });
+  const folder = (id: number | string) =>
+    page.locator(`[data-watch-folder-id="${id}"]`);
+  const layout = () =>
+    page.evaluate(() =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          "[data-watch-folder-id], [data-watched-search-id]"
+        ),
+      ].map((element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          id:
+            element.dataset.watchFolderId ??
+            `watch-${element.dataset.watchedSearchId}`,
+          top: rect.top,
+          height: rect.height,
+        };
+      })
+    );
+  const before = await layout();
+  expect(before.length).toBeGreaterThanOrEqual(4);
+  const transfer = await page.evaluateHandle(() => new DataTransfer());
+  await handle.dispatchEvent("dragstart", { dataTransfer: transfer });
+  // Folders that accept the watch say so without growing.
+  await expect(folder(folderIds[0])).toContainText(/Drop/);
+  expect(await layout()).toEqual(before);
+  await expect(folder(folderIds[0])).toContainText("Drop here");
+  await folder(folderIds[0]).dispatchEvent("dragover", {
+    dataTransfer: transfer,
+  });
+  await expect(folder(folderIds[0])).toContainText("Release to move");
+  // The folder under the pointer stands apart from the other ready folders.
+  await expect(folder(folderIds[1])).not.toContainText("Release to move");
+  await expect(folder(folderIds[1])).toContainText("Drop here");
+  // The watch's own folder does not offer itself as a target.
+  await expect(folder("unfiled")).not.toContainText("Drop here");
+  expect(await layout()).toEqual(before);
+  await handle.dispatchEvent("dragend", { dataTransfer: transfer });
+  await expect(folder(folderIds[0])).not.toContainText("Release to move");
+  await expect(folder(folderIds[1])).not.toContainText("Drop here");
+  expect(await layout()).toEqual(before);
+  await transfer.dispose();
+});
+
 test("failed and conflicting drops retain saved organization and recover for another move", async ({
   page,
   isMobile,

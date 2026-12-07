@@ -434,6 +434,7 @@ import {
   isWatchedNewGallery,
   isWatchedSearch,
   isWatchedSearchFolder,
+  isWatchedSearchSummary,
 } from "../../../server/src/contracts/following";
 import { isFieldPolicy } from "../../../server/src/contracts/metadata";
 import {
@@ -848,6 +849,7 @@ const isLowConfidenceReply = objectOf({
   threshold: isNumber,
 });
 const isWatchedSearchList = arrayOf(isWatchedSearch);
+const isWatchedSearchSummaryList = arrayOf(isWatchedSearchSummary);
 const isWatchedSearchFolderList = arrayOf(isWatchedSearchFolder);
 const isWatchedCheckStartReply = objectOf({
   id: isNumber,
@@ -1232,6 +1234,13 @@ export const api = {
     requestGet(isSeriesRowList, "/series/needs-review", options),
   watchedSearches: (options?: RequestSignalOption) =>
     requestGet(isWatchedSearchList, "/watched-searches", options),
+  /** Every watch without its latest finds: a fraction of the full listing's size. */
+  watchedSearchSummaries: (options?: RequestSignalOption) =>
+    requestGet(
+      isWatchedSearchSummaryList,
+      "/watched-searches?includeResults=false",
+      options
+    ),
   addWatchedSearch: (source: DoujinSource, query: string) =>
     request(isWatchedSearch, "/watched-searches", {
       method: "POST",
@@ -1269,8 +1278,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify({}),
     }),
-  watchedCheckStatus: (options?: RequestSignalOption) =>
-    requestGet(isNullableJob, "/watched-searches/check-status", options),
   watchedGalleryFeed: (
     feedOptions: FollowingFeedOptions,
     options?: RequestSignalOption

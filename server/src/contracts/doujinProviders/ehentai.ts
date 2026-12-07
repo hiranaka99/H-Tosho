@@ -159,6 +159,7 @@ export const ehentaiDescriptor: DoujinProviderDescriptor = {
   // E-Hentai watches need a saved E-Hentai account (see watchedSearches);
   // E-Hentai supplies no recommendations.
   capabilities: { watch: true, recommend: false },
+  watchCheckConcurrency: 1,
   proxiedCoverHosts: EHENTAI_COVER_HOSTS,
   defaultLanguage: EHENTAI_DEFAULT_LANGUAGE,
   // Probed 2026-12-02 on e-hentai.org (ExHentai is assumed to search the same

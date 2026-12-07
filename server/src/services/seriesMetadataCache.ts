@@ -47,3 +47,12 @@ export function getCachedSeriesMetadataForSignals(
 export function clearCachedSeriesMetadataForSignals(seriesId: number): void {
   fullMetaCache.delete(seriesId);
 }
+
+/** Genre titles as recommendation taste signals read them. */
+export function signalGenres(
+  meta: Pick<Partial<KavitaSeriesMetadataDto>, "genres"> | undefined
+): string[] {
+  return (meta?.genres ?? [])
+    .map((genre) => genre.title?.trim() ?? "")
+    .filter(Boolean);
+}

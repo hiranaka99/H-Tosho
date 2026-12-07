@@ -1,5 +1,5 @@
 /**
- * Schema version 27: indexes for listing Better Edition finds and for the
+ * Schema version 29: indexes for listing Better Edition finds and for the
  * memory of what a Better Edition Search searched. Upgrading keeps every
  * stored find and memory record, and the listing and memory queries read
  * through the new indexes instead of scanning and sorting the tables.
@@ -17,14 +17,14 @@ const dataDir = fs.mkdtempSync(
 );
 const file = path.join(dataDir, "htosho.db");
 
-// An installation from before these indexes, with finds and memory stored: schema version 26.
+// An installation from before these indexes, with finds and memory stored: schema version 28.
 const legacy = new Database(file);
 migrateSchema(legacy);
 legacy.exec(`
   DROP INDEX IF EXISTS idx_better_edition_finds_listing;
   DROP INDEX IF EXISTS idx_better_edition_searched_recent;
   DROP INDEX IF EXISTS idx_better_edition_searched_archive;
-  DELETE FROM schema_migrations WHERE version >= 27;
+  DELETE FROM schema_migrations WHERE version >= 29;
   INSERT INTO better_edition_finds (connection_key, source, gallery_id, title, found_at, dismissed_at)
     VALUES ('kavita.example', 'hitomi', '700', 'Work One [Uncensored]', '2026-01-01T00:00:00.000Z', NULL),
            ('kavita.example', 'nhentai', '701', 'Work Two [Uncensored]', '2026-01-02T00:00:00.000Z', '2026-01-03T00:00:00.000Z');

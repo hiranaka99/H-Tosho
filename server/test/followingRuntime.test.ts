@@ -6,7 +6,11 @@ import path from "node:path";
 import { after, beforeEach, test, type TestContext } from "node:test";
 import { eq } from "drizzle-orm";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
-import type { WatchedGalleryFeed } from "../src/contracts/following.js";
+import type {
+  FollowingFeedOptions,
+  WatchedGalleryFeed,
+} from "../src/contracts/following.js";
+import { readJson } from "./helpers/json.js";
 
 const dataDir = mkdtempSync(path.join(tmpdir(), "htosho-following-runtime-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -646,6 +650,48 @@ test("folder membership filters before deduplication/paging and retained removed
   assert.equal(listGalleryFeed({ folderId: folderA.id }).total, 17);
 });
 
+test("the slim watch listing leaves out latest finds and keeps every other field", async () => {
+  const quiet = addWatchedSearch("hitomi", "artist:quiet");
+  const busy = addWatchedSearch("hitomi", "artist:busy");
+  respond = async () => [gallery("slim-1")];
+  await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: [busy.id],
+  });
+  respond = async () => [gallery("slim-1"), gallery("slim-2")];
+  await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: [busy.id],
+  });
+  const list = async (query = "") => {
+    const response = await api.request(`/watched-searches${query}`);
+    assert.equal(response.status, 200);
+    return readJson(response);
+  };
+
+  const full = await list();
+  assert.deepEqual(
+    full.map((watch: { id: number }) => watch.id),
+    [quiet.id, busy.id]
+  );
+  assert.deepEqual(
+    full[1].lastResults.map((find: { galleryId: string }) => find.galleryId),
+    ["slim-2"]
+  );
+  assert.deepEqual(await list("?includeResults=true"), full);
+
+  const slim = await list("?includeResults=false");
+  assert.deepEqual(
+    slim,
+    full.map(({ lastResults: _, ...watch }: { lastResults: unknown }) => watch)
+  );
+  assert.equal(slim[1].seenCount, 2);
+  assert.equal(slim[1].lastNewCount, 1);
+
+  assert.equal(
+    (await api.request("/watched-searches?includeResults=no")).status,
+    400
+  );
+});
+
 test("watch/folder HTTP mutations validate shape and reject stale revisions and missing identities", async () => {
   const watch = addWatchedSearch("hitomi", "artist:api");
   const request = (url: string, method: string, body: unknown) =>
@@ -921,20 +967,27 @@ test("legacy last-results replay preserves shared gallery review and the origina
   assert.equal(backfillNewGalleries(), 0);
 });
 
-test("providers check as concurrent lanes while each provider stays serial", async (t) => {
+test("Hitomi watches check up to three at a time while other providers stay serial", async (t) => {
   const originalNhentai = doujinProviders.nhentai;
   t.after(() => {
     doujinProviders.nhentai = originalNhentai;
   });
-  const first = addWatchedSearch("hitomi", "artist:lane-one");
-  const second = addWatchedSearch("hitomi", "artist:lane-two");
-  const nh = addWatchedSearch("nhentai", "artist:lane-nh");
-  const gate = Promise.withResolvers<DoujinSearchResult[]>();
-  const order: string[] = [];
-  respond = async (query) => {
-    order.push(query);
-    return query === first.query ? gate.promise : [];
+  const hitomi = [1, 2, 3, 4, 5].map((n) =>
+    addWatchedSearch("hitomi", `artist:lane-hitomi-${n}`)
+  );
+  const nhentai = [1, 2, 3].map((n) =>
+    addWatchedSearch("nhentai", `artist:lane-nh-${n}`)
+  );
+  const inFlight = { hitomi: 0, nhentai: 0 };
+  const peak = { hitomi: 0, nhentai: 0 };
+  const track = async (lane: "hitomi" | "nhentai") => {
+    peak[lane] = Math.max(peak[lane], ++inFlight[lane]);
+    // Hold every search open long enough for any concurrent start to show.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    inFlight[lane]--;
+    return [];
   };
+  respond = () => track("hitomi");
   doujinProviders.nhentai = {
     id: "nhentai",
     name: "nhentai",
@@ -943,16 +996,382 @@ test("providers check as concurrent lanes while each provider stays serial", asy
     async getGallery() {
       throw new Error("Following must not hydrate or download galleries");
     },
-    async search(query) {
-      order.push(query);
-      // The nHentai lane runs while Hitomi's first search is still pending.
-      gate.resolve([]);
-      return [];
+    async search() {
+      return track("nhentai");
     },
   };
   const result = await checkWatchedSearches(log, undefined, undefined, {
-    watchIds: [first.id, second.id, nh.id],
+    watchIds: [...hitomi, ...nhentai].map((watch) => watch.id),
   });
-  assert.equal(result.checked, 3);
-  assert.deepEqual(order, [first.query, nh.query, second.query]);
+  assert.equal(result.checked, 8);
+  assert.equal(peak.hitomi, 3, "Hitomi checks three watches at a time");
+  assert.equal(peak.nhentai, 1, "other providers keep a serial lane");
+  assert.deepEqual(
+    searches.map((call) => call.query),
+    hitomi.map((watch) => watch.query),
+    "Hitomi starts its watches in target order"
+  );
+});
+
+test("a cancellation stops the remaining concurrent Hitomi checks", async () => {
+  const watches = [1, 2, 3, 4, 5, 6].map((n) =>
+    addWatchedSearch("hitomi", `artist:cancel-lane-${n}`)
+  );
+  let cancelled = false;
+  respond = async () => {
+    cancelled = true;
+    return [];
+  };
+  await assert.rejects(
+    checkWatchedSearches(log, () => cancelled, undefined, {
+      watchIds: watches.map((watch) => watch.id),
+    }),
+    JobCancelled
+  );
+  assert.ok(
+    searches.length <= 3,
+    `only checks already in flight ran (${searches.length})`
+  );
+});
+
+test("concurrent Hitomi checks record the same finds, seen rows and notifications as serial checks", async (t) => {
+  const messages = captureDiscord(t);
+  const watches = [1, 2, 3, 4].map((n) =>
+    addWatchedSearch("hitomi", `artist:same-${n}`)
+  );
+  respond = async () => [];
+  await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: watches.map((watch) => watch.id),
+  });
+  // Later targets finish first; overlapping watches share one find.
+  const delays = [20, 10, 5, 0];
+  respond = async (query) => {
+    const n = Number(query.slice(-1));
+    await new Promise((resolve) => setTimeout(resolve, delays[n - 1]));
+    return n % 2
+      ? [gallery("shared"), gallery(`own-${n}`)]
+      : [gallery("shared")];
+  };
+  const result = await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: watches.map((watch) => watch.id),
+  });
+  assert.equal(result.checked, 4);
+  assert.equal(result.newGalleries, 6);
+  assert.equal(messages.length, 3);
+  assert.match(
+    messages[0],
+    /Gallery shared.*Via artist:same-1, artist:same-2, artist:same-3, artist:same-4/
+  );
+  assert.match(messages[1], /Gallery own-1/);
+  assert.match(messages[2], /Gallery own-3/);
+  assert.deepEqual(
+    watches.map((watch) => getWatchedSearch(watch.id)!.seenCount),
+    [2, 1, 2, 1]
+  );
+  assert.equal(listGalleryFeed({ view: "inbox" }).total, 3);
+});
+
+test("enrichment fills only missing artists or language and leaves complete finds alone", async () => {
+  const watch = addWatchedSearch("hitomi", "artist:enrich");
+  respond = async () => [];
+  await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: [watch.id],
+  });
+  respond = async () => [
+    gallery("bare"),
+    { ...gallery("partial"), artists: ["Known Artist"] },
+    { ...gallery("complete"), artists: ["Original"], language: "Japanese" },
+  ];
+  await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: [watch.id],
+  });
+  respond = async () => [
+    { ...gallery("bare"), artists: ["Late Artist"], language: "English" },
+    { ...gallery("partial"), artists: ["Other Artist"], language: "Korean" },
+    { ...gallery("complete"), artists: ["Changed"], language: "Chinese" },
+  ];
+  await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: [watch.id],
+  });
+  const byId = new Map(
+    listGalleryFeed({ searchId: watch.id }).items.map((item) => [
+      item.galleryId,
+      { artists: item.artists, language: item.language },
+    ])
+  );
+  assert.deepEqual(byId.get("bare"), {
+    artists: ["Late Artist"],
+    language: "English",
+  });
+  assert.deepEqual(byId.get("partial"), {
+    artists: ["Known Artist"],
+    language: "Korean",
+  });
+  assert.deepEqual(byId.get("complete"), {
+    artists: ["Original"],
+    language: "Japanese",
+  });
+});
+
+/** [History count, Inbox count] as the Inbox view reports them. */
+function inboxCounts(options: FollowingFeedOptions = {}): [number, number] {
+  const feed = listGalleryFeed({ ...options, view: "inbox" });
+  return [feed.historyCount, feed.inboxCount];
+}
+
+/** Overlapping watches across folders and providers, a removed watch, and a mix of reviewed finds. */
+function seedOverlappingFeed() {
+  const folder = addWatchedSearchFolder("Overlap");
+  const added = [
+    addWatchedSearch("hitomi", "artist:overlap-a"),
+    addWatchedSearch("hitomi", "artist:overlap-b"),
+    addWatchedSearch("hitomi", "artist:overlap-c"),
+    addWatchedSearch("hitomi", "artist:overlap-gone"),
+  ];
+  const [a, b, c, gone] = added.map((watch, index) =>
+    index < 2
+      ? updateWatchedSearch(watch.id, {
+          expectedRevision: watch.revision,
+          folderId: folder.id,
+        })
+      : watch
+  );
+  // Each watch finds a gallery at a different moment, so the winner varies per gallery.
+  const finders = (i: number) =>
+    [
+      i % 2 === 0 ? { watch: a, offset: 3 } : undefined,
+      i % 3 === 0 ? { watch: b, offset: i % 4 === 0 ? 5 : 1 } : undefined,
+      i % 2 === 1 ? { watch: c, offset: 2 } : undefined,
+      i % 7 === 0 ? { watch: gone, offset: i % 14 === 0 ? 9 : 0 } : undefined,
+    ].filter((finder) => finder !== undefined);
+  const rows = Array.from({ length: 30 }, (_, i) =>
+    finders(i).map(({ watch, offset }) => ({
+      searchId: watch.id,
+      source: i % 5 === 0 ? "nhentai" : "hitomi",
+      query: watch.query,
+      galleryId: `overlap-${i}`,
+      title: `Overlap ${i}`,
+      artistsJson: JSON.stringify([`Artist ${i % 3}`]),
+      ...(i % 4 === 0
+        ? { betterEditionJson: JSON.stringify({ title: `Owned ${i}` }) }
+        : {}),
+      foundAt: new Date(NOW + i * 60_000 + offset * 1000).toISOString(),
+    }))
+  ).flat();
+  getDb().insert(schema.watchedSearchNew).values(rows).run();
+  assert.equal(removeWatchedSearch(gone.id, gone.revision), true);
+  setGalleriesReviewed(
+    Array.from({ length: 30 }, (_, i) => i)
+      .filter((i) => i % 3 === 1 || i === 14)
+      .map((i) => ({
+        source: i % 5 === 0 ? "nhentai" : "hitomi",
+        galleryId: `overlap-${i}`,
+      })),
+    true
+  );
+  return { folder, a, b, c, gone };
+}
+
+test("inbox pages, counts and winners match the all-time history for every filter and offset", () => {
+  const { folder, a, b, c, gone } = seedOverlappingFeed();
+  const filters = [
+    {},
+    { folderId: folder.id },
+    { folderId: "unfiled" as const },
+    { searchId: a.id },
+    { searchId: b.id },
+    { searchId: c.id },
+    { searchId: gone.id },
+    { source: "nhentai" as const },
+    { source: "hitomi" as const, folderId: folder.id },
+  ];
+  let overlappingWinners = 0;
+  for (const filter of filters) {
+    const history = listGalleryFeed({ ...filter, view: "history", limit: 500 });
+    const unreviewed = history.items.filter((item) => item.reviewedAt === null);
+    overlappingWinners += unreviewed.filter(
+      (item) => "searchId" in filter || item.searchId !== a.id
+    ).length;
+    for (const offset of [0, 4, 9, 40]) {
+      const inbox = listGalleryFeed({
+        ...filter,
+        view: "inbox",
+        limit: 5,
+        offset,
+      });
+      const label = `${JSON.stringify(filter)} offset ${offset}`;
+      assert.deepEqual(
+        inbox.items,
+        unreviewed.slice(offset, offset + 5),
+        label
+      );
+      assert.equal(inbox.total, unreviewed.length, label);
+      assert.equal(inbox.inboxCount, unreviewed.length, label);
+      assert.equal(inbox.inboxCount, history.inboxCount, label);
+      assert.equal(
+        inbox.betterEditionCount,
+        unreviewed.filter((item) => item.betterEditionOf).length,
+        label
+      );
+      assert.equal(inbox.betterEditionCount, history.betterEditionCount, label);
+      assert.equal(inbox.historyCount, history.total, label);
+      assert.deepEqual(inbox.watches, history.watches, label);
+    }
+  }
+  const all = listGalleryFeed({ view: "inbox", limit: 500 });
+  assert.equal(all.historyCount, 30);
+  assert.equal(
+    all.inboxCount,
+    19,
+    "galleries 1,4,7,...,28 and 14 are reviewed"
+  );
+  assert.equal(all.betterEditionCount, 5, "galleries 0, 8, 12, 20, 24");
+  assert.equal(
+    new Set(all.items.map((item) => `${item.source}:${item.galleryId}`)).size,
+    all.items.length,
+    "a gallery found by several watches shows once"
+  );
+  assert.deepEqual(
+    all.items
+      .filter((item) =>
+        ["overlap-0", "overlap-6", "overlap-21"].includes(item.galleryId)
+      )
+      .map((item) => [item.galleryId, item.searchId, item.watchRemoved]),
+    [
+      ["overlap-21", c.id, false],
+      ["overlap-6", a.id, false],
+      ["overlap-0", gone.id, true],
+    ],
+    "each gallery shows under its most recent find"
+  );
+  assert.ok(overlappingWinners > 0);
+});
+
+test("better edition data is parsed once per feed row", (t) => {
+  seedOverlappingFeed();
+  const parsed: string[] = [];
+  const parse = JSON.parse;
+  t.mock.method(JSON, "parse", (text: string, reviver?: never) => {
+    parsed.push(text);
+    return parse(text, reviver);
+  });
+  const feed = listGalleryFeed({ view: "history", limit: 500 });
+  const better = feed.items.filter((item) => item.betterEditionOf);
+  assert.equal(better.length, 8);
+  for (const item of better)
+    assert.equal(
+      parsed.filter((text) => text === JSON.stringify(item.betterEditionOf))
+        .length,
+      1,
+      item.galleryId
+    );
+});
+
+test("history count stays correct across checks, reviews, restores and watch removal", async () => {
+  const watch = addWatchedSearch("hitomi", "artist:history-count");
+  const other = addWatchedSearch("hitomi", "artist:history-other");
+  respond = async () => [];
+  await checkWatchedSearches(log);
+  assert.deepEqual(inboxCounts(), [0, 0]);
+  respond = async (query) =>
+    query === watch.query
+      ? [gallery("h-1"), gallery("h-2")]
+      : [gallery("h-2"), gallery("h-3")];
+  now += 60_000;
+  await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: [watch.id, other.id],
+  });
+  assert.deepEqual(inboxCounts(), [3, 3]);
+  assert.deepEqual(inboxCounts({ searchId: watch.id }), [2, 2]);
+  setGalleriesReviewed([{ source: "hitomi", galleryId: "h-2" }], true);
+  assert.deepEqual(inboxCounts(), [3, 2]);
+  assert.deepEqual(inboxCounts({ searchId: other.id }), [2, 1]);
+  setGalleriesReviewed([{ source: "hitomi", galleryId: "h-2" }], false);
+  assert.deepEqual(inboxCounts(), [3, 3]);
+  respond = async (query) =>
+    query === watch.query
+      ? [gallery("h-1"), gallery("h-2"), gallery("h-4")]
+      : [gallery("h-2"), gallery("h-3")];
+  now += 60_000;
+  await checkWatchedSearches(log, undefined, undefined, {
+    watchIds: [watch.id],
+  });
+  assert.deepEqual(inboxCounts(), [4, 4]);
+  assert.deepEqual(inboxCounts({ searchId: watch.id }), [3, 3]);
+  removeWatchedSearch(watch.id, getWatchedSearch(watch.id)!.revision);
+  assert.deepEqual(inboxCounts(), [4, 4]);
+  assert.deepEqual(inboxCounts({ folderId: "unfiled" }), [4, 4]);
+  const folder = addWatchedSearchFolder("Later");
+  updateWatchedSearch(other.id, {
+    expectedRevision: getWatchedSearch(other.id)!.revision,
+    folderId: folder.id,
+  });
+  assert.deepEqual(inboxCounts({ folderId: folder.id }), [2, 2]);
+  assert.deepEqual(inboxCounts({ folderId: "unfiled" }), [3, 3]);
+  removeWatchedSearchFolder(folder.id, listWatchedSearchFolders()[0].revision);
+  assert.deepEqual(inboxCounts({ folderId: "unfiled" }), [4, 4]);
+});
+
+test("a removed watch is listed as removed right after removal", async () => {
+  const watch = addWatchedSearch("hitomi", "artist:removed-now");
+  respond = async () => [];
+  await checkWatchedSearches(log);
+  respond = async () => [gallery("removed-1")];
+  now += 60_000;
+  await checkWatchedSearches(log);
+  const before = listGalleryFeed({ view: "inbox" });
+  assert.deepEqual(
+    before.watches.map((item) => [item.id, item.removed]),
+    [[watch.id, false]]
+  );
+  removeWatchedSearch(watch.id, getWatchedSearch(watch.id)!.revision);
+  const afterRemoval = listGalleryFeed({ view: "inbox" });
+  assert.deepEqual(
+    afterRemoval.watches.map((item) => [item.id, item.removed]),
+    [[watch.id, true]]
+  );
+  assert.equal(afterRemoval.items[0].watchRemoved, true);
+  const replacement = addWatchedSearch("hitomi", "artist:removed-next");
+  assert.deepEqual(
+    listGalleryFeed({ view: "inbox" }).watches.map((item) => [
+      item.id,
+      item.removed,
+    ]),
+    [
+      [watch.id, true],
+      [replacement.id, false],
+    ]
+  );
+});
+
+test("history counts and removed watches follow writes made outside the Following service", () => {
+  const watch = addWatchedSearch("hitomi", "artist:raw-writes");
+  const db = getDb();
+  const find = (galleryId: string) => ({
+    searchId: watch.id,
+    source: "hitomi",
+    query: watch.query,
+    galleryId,
+    title: galleryId,
+    foundAt: new Date(now).toISOString(),
+  });
+  db.insert(schema.watchedSearchNew).values(find("raw-1")).run();
+  assert.deepEqual(inboxCounts(), [1, 1]);
+  assert.deepEqual(
+    listGalleryFeed({ view: "inbox" }).watches.map((w) => w.removed),
+    [false]
+  );
+  // Raw writes: no service call, nothing told the feed about them.
+  db.insert(schema.watchedSearchNew).values(find("raw-2")).run();
+  assert.deepEqual(inboxCounts(), [2, 2]);
+  db.delete(schema.watchedSearches)
+    .where(eq(schema.watchedSearches.id, watch.id))
+    .run();
+  assert.deepEqual(
+    listGalleryFeed({ view: "inbox" }).watches.map((w) => w.removed),
+    [true]
+  );
+  db.delete(schema.watchedSearchNew).run();
+  assert.deepEqual(inboxCounts(), [0, 0]);
+  assert.deepEqual(listGalleryFeed({ view: "inbox" }).watches, []);
 });

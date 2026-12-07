@@ -46,6 +46,7 @@ export const nhentaiDescriptor: DoujinProviderDescriptor = {
   // nHentai no longer supplies recommendations: its rate limits made each
   // refresh take 30+ seconds.
   capabilities: { watch: true, recommend: false },
+  watchCheckConcurrency: 1,
   proxiedCoverHosts: [],
   defaultLanguage: NHENTAI_DEFAULT_LANGUAGE,
   // Probed 2026-12-02: a plain keyword reads titles as well as tags, there is

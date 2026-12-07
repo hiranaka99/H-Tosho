@@ -524,6 +524,7 @@ test("backfills missing metadata after the first ten rows and includes nHentai d
   doujinProviders.hitomi = stubProvider("hitomi", () => []);
 
   await recs.refreshRecommendations();
+  await recs.tagBackfillIdle();
   assert.equal(hydrated, true);
   assert.ok(
     getDb()
@@ -1292,7 +1293,7 @@ test("dismissals reuse provider verdicts until the banned-tag list changes", asy
     assert.deepEqual(checked, [], "dismissal waited on a provider recheck");
 
     await recs.getRecommendations();
-    assert.ok(checked.length > 0, "page loads must still recheck");
+    assert.deepEqual(checked, [], "a cached page load waited on a recheck");
 
     setDownloaderSettings({
       ...previousSettings,
@@ -1310,6 +1311,191 @@ test("dismissals reuse provider verdicts until the banned-tag list changes", asy
   } finally {
     setDownloaderSettings(previousSettings);
   }
+});
+
+/** Today's set, rolled with a stub whose banned-tag recheck keeps everything. */
+async function rollWithBannedTags(
+  t: import("node:test").TestContext,
+  prefix: string
+) {
+  const { getDownloaderSettings } = await import("../src/services/settings.js");
+  const previousSettings = getDownloaderSettings();
+  getDb().delete(schema.recommendationHistory).run();
+  let serial = 0;
+  const checked: string[][] = [];
+  const provider: DoujinProvider = {
+    ...stubProvider("hitomi", () => []),
+    async search(_query, limit = 30) {
+      return Array.from({ length: limit }, () => ({
+        source: "hitomi" as const,
+        galleryId: `${prefix}-${++serial}`,
+        title: `${prefix} ${serial}`,
+        tags: [],
+        artists: [`${prefix} artist ${serial}`],
+      }));
+    },
+    async filterRecommendations(items) {
+      checked.push(items.map((item) => item.galleryId));
+      return items;
+    },
+  };
+  doujinProviders.hitomi = provider;
+  setDownloaderSettings({ ...previousSettings, hitomiBannedTags: ["blocked"] });
+  t.after(() => setDownloaderSettings(previousSettings));
+  const rolled = await recs.refreshRecommendations();
+  assert.equal(rolled.items.length, 12);
+  return { rolled, provider, checked, previousSettings };
+}
+
+test("a cached daily read makes no Hitomi network calls", async (t) => {
+  const { rolled, provider } = await rollWithBannedTags(t, "cached-read");
+  // From here on the recheck goes through Hitomi itself.
+  provider.filterRecommendations = originals.hitomi.filterRecommendations;
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: unknown) => {
+    requests.push(String(input));
+    throw new Error("offline");
+  });
+  const cached = await recs.getRecommendations();
+  assert.deepEqual(requests, []);
+  assert.deepEqual(cached.items, rolled.items);
+});
+
+test("a cached daily read checks library archives without blocking on the disk", async (t) => {
+  const { rolled } = await rollWithBannedTags(t, "disk-read");
+  const [held] = rolled.items;
+  const file = path.join(dataDir, "disk-read-held.cbz");
+  fs.writeFileSync(file, "archive");
+  getDb()
+    .insert(schema.keyValueStore)
+    .values({
+      key: `duplicate-file:${file}`,
+      valueJson: JSON.stringify({
+        source: "library",
+        galleryId: file,
+        path: file,
+        title: held.title,
+        artists: held.artists,
+      }),
+    })
+    .run();
+  t.after(() => {
+    getDb()
+      .delete(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, `duplicate-file:${file}`))
+      .run();
+  });
+  const syncCalls: string[] = [];
+  for (const name of [
+    "existsSync",
+    "statSync",
+    "lstatSync",
+    "accessSync",
+  ] as const) {
+    const original = fs[name] as (...args: unknown[]) => unknown;
+    t.mock.method(fs, name, (...args: unknown[]) => {
+      syncCalls.push(`${name}(${String(args[0])})`);
+      return original(...args);
+    });
+  }
+  const cached = await recs.getRecommendations();
+  t.mock.restoreAll();
+  assert.deepEqual(syncCalls, []);
+  assert.deepEqual(cached.items, rolled.items.slice(1));
+});
+
+const key = (item: { source: string; galleryId: string }) =>
+  `${item.source}:${item.galleryId}`;
+
+test("cached daily reads reflect dismissals, undo and completed downloads at once", async (t) => {
+  const { rolled } = await rollWithBannedTags(t, "reflect-read");
+  const [dismissed, downloaded] = rolled.items;
+  const ownedBefore = (await recs.getRecommendations()).ownedKeys;
+  assert.ok(ownedBefore.includes("hitomi:dl0"), "owned keys are incomplete");
+
+  await recs.dismissAndReplace(dismissed.source, dismissed.galleryId);
+  const afterDismiss = await recs.getRecommendations();
+  assert.ok(!keySet(afterDismiss.items).has(key(dismissed)));
+  assert.ok(afterDismiss.dismissedKeys.includes(key(dismissed)));
+
+  await recs.undoDismiss(dismissed.source, dismissed.galleryId);
+  const afterUndo = await recs.getRecommendations();
+  assert.ok(keySet(afterUndo.items).has(key(dismissed)));
+  assert.ok(!afterUndo.dismissedKeys.includes(key(dismissed)));
+
+  recs.recordGalleryTags(downloaded.source, { ...downloaded, pages: [] });
+  const afterDownload = await recs.getRecommendations();
+  assert.ok(!keySet(afterDownload.items).has(key(downloaded)));
+  assert.deepEqual(
+    afterDownload.ownedKeys.toSorted(),
+    [...ownedBefore, key(downloaded)].toSorted()
+  );
+});
+
+test("startup preloading judges today's cached cards so the first page load needn't", async (t) => {
+  const { provider, checked } = await rollWithBannedTags(t, "restart-read");
+  // A restarted server holds no verdicts: a fresh provider object has none.
+  const restarted: DoujinProvider = { ...provider };
+  doujinProviders.hitomi = restarted;
+  checked.length = 0;
+  const stop = recs.startRecommendationPreloading();
+  t.after(stop);
+  await settle();
+  assert.ok(checked.length > 0, "preloading left the cached cards unjudged");
+  checked.length = 0;
+  await recs.getRecommendations();
+  assert.deepEqual(checked, [], "the first page load waited on a recheck");
+});
+
+test("reading today's cached set does not wait behind a running refresh", async (t) => {
+  const { rolled, provider } = await rollWithBannedTags(t, "locked-read");
+  const rechecking = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  // Rolls always recheck, so the refresh parks inside its recheck.
+  provider.filterRecommendations = async (items) => {
+    rechecking.resolve();
+    await release.promise;
+    return items;
+  };
+  const refresh = recs.refreshRecommendations();
+  t.after(async () => {
+    release.resolve();
+    await refresh.catch(() => {});
+  });
+  await rechecking.promise;
+  const read = await Promise.race([
+    recs.getRecommendations(),
+    new Promise<"blocked">((resolve) =>
+      setTimeout(() => resolve("blocked"), 500)
+    ),
+  ]);
+  assert.notEqual(read, "blocked", "the cached read waited for the refresh");
+  assert.deepEqual(read !== "blocked" && read.items, rolled.items);
+  release.resolve();
+  const refreshed = await refresh;
+  assert.equal(overlap(keySet(rolled.items), keySet(refreshed.items)), 0);
+});
+
+test("a changed banned-tag list rechecks the cached daily set", async (t) => {
+  const { rolled, provider, checked, previousSettings } =
+    await rollWithBannedTags(t, "cached-ban");
+  const newlyBanned = rolled.items[2].galleryId;
+  provider.filterRecommendations = async (items) => {
+    checked.push(items.map((item) => item.galleryId));
+    return items.filter((item) => item.galleryId !== newlyBanned);
+  };
+  setDownloaderSettings({
+    ...previousSettings,
+    hitomiBannedTags: ["blocked", "newly blocked"],
+  });
+  checked.length = 0;
+  const first = await recs.getRecommendations();
+  assert.ok(checked.length > 0, "the new banned-tag list reused old verdicts");
+  assert.ok(!first.items.some((item) => item.galleryId === newlyBanned));
+  checked.length = 0;
+  const second = await recs.getRecommendations();
+  assert.deepEqual(checked, [], "fresh verdicts were not reused");
+  assert.ok(!second.items.some((item) => item.galleryId === newlyBanned));
 });
 
 const settle = async () => {
@@ -1609,6 +1795,10 @@ test("active downloads, unreviewed Following finds, and known library duplicates
     .values({ source: "nhentai", galleryId: "nh-owned-1" })
     .onConflictDoNothing()
     .run();
+  // Ownership writers keep the held owned keys current, as downloads do.
+  const { noteGalleryTagsRecorded } =
+    await import("../src/services/galleryDuplicates.js");
+  noteGalleryTagsRecorded("nhentai", "nh-owned-1", { owned: true });
   db.insert(schema.keyValueStore)
     .values({
       key: "duplicate-gallery:nhentai:nh-owned-1",
@@ -1699,7 +1889,267 @@ test("unreachable galleries back off instead of being re-requested on every refr
   };
   doujinProviders.hitomi = stubProvider("hitomi", () => []);
   await recs.refreshRecommendations();
+  await recs.tagBackfillIdle();
   await recs.refreshRecommendations();
+  await recs.tagBackfillIdle();
   assert.equal(requests, 1);
   doujinProviders.nhentai = originals.nhentai;
+});
+
+/** Insert completed nHentai downloads that have no gallery_tags row. */
+function seedLegacyUntaggedDownloads(prefix: string, count: number): string[] {
+  const db = getDb();
+  db.delete(schema.downloadQueue).run();
+  const ids = Array.from({ length: count }, (_, i) => `${prefix}-${i}`);
+  for (const galleryId of ids)
+    db.insert(schema.downloadQueue)
+      .values({
+        source: "nhentai",
+        galleryId,
+        title: galleryId,
+        status: "completed",
+      })
+      .run();
+  return ids;
+}
+
+function taggedKeys(): Set<string> {
+  return new Set(
+    getDb()
+      .select()
+      .from(schema.galleryTags)
+      .all()
+      .map((row) => `${row.source}:${row.galleryId}`)
+  );
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number
+): Promise<T | "timeout"> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise,
+    new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+test("cold generation with legacy untagged nHentai downloads does not wait for tag backfill", async () => {
+  getDb().delete(schema.recommendationHistory).run();
+  const ids = seedLegacyUntaggedDownloads("slow-legacy", 20);
+  let release!: () => void;
+  const scrapes = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  doujinProviders.nhentai = {
+    ...originals.nhentai,
+    async getGallery(galleryId: string) {
+      await scrapes;
+      return {
+        source: "nhentai",
+        galleryId,
+        title: galleryId,
+        pages: ["page"],
+        artists: ["backfilled artist"],
+        tags: ["backfilled tag"],
+      };
+    },
+  };
+  doujinProviders.hitomi = stubProvider("hitomi", uniquePerQuery);
+
+  const set = await withTimeout(recs.refreshRecommendations(), 2_000);
+  release();
+  await recs.tagBackfillIdle();
+  doujinProviders.nhentai = originals.nhentai;
+
+  assert.ok(set !== "timeout", "generation waited on slow tag scrapes");
+  const tagged = taggedKeys();
+  assert.ok(
+    ids.every((id) => tagged.has(`nhentai:${id}`)),
+    "background backfill did not persist the scraped tags"
+  );
+});
+
+test("only one tag backfill scrapes at a time across overlapping generations", async () => {
+  getDb().delete(schema.recommendationHistory).run();
+  const ids = seedLegacyUntaggedDownloads("single-flight", 5);
+  let release!: () => void;
+  const scrapes = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const requested: string[] = [];
+  doujinProviders.nhentai = {
+    ...originals.nhentai,
+    async getGallery(galleryId: string) {
+      requested.push(galleryId);
+      await scrapes;
+      return {
+        source: "nhentai",
+        galleryId,
+        title: galleryId,
+        pages: ["page"],
+        artists: [],
+        tags: ["single flight"],
+      };
+    },
+  };
+  doujinProviders.hitomi = stubProvider("hitomi", uniquePerQuery);
+
+  await recs.refreshRecommendations();
+  await recs.refreshRecommendations();
+  release();
+  await recs.tagBackfillIdle();
+  doujinProviders.nhentai = originals.nhentai;
+
+  assert.deepEqual(requested.toSorted(), ids.toSorted());
+});
+
+test("a failing tag backfill does not affect generation", async () => {
+  getDb().delete(schema.recommendationHistory).run();
+  seedLegacyUntaggedDownloads("failing-legacy", 3);
+  let release!: () => void;
+  const scrapes = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  doujinProviders.nhentai = {
+    ...originals.nhentai,
+    async getGallery() {
+      await scrapes;
+      throw new Error("HTTP 503");
+    },
+  };
+  doujinProviders.hitomi = stubProvider("hitomi", uniquePerQuery);
+
+  const first = await withTimeout(recs.refreshRecommendations(), 2_000);
+  release();
+  await recs.tagBackfillIdle();
+  const second = await recs.refreshRecommendations();
+  doujinProviders.nhentai = originals.nhentai;
+
+  assert.ok(first !== "timeout", "generation waited on failing scrapes");
+  assert.equal(first.items.length, 12);
+  assert.equal(second.items.length, 12);
+});
+
+/** Reset to a small download-only taste profile (no legacy downloads, no history). */
+function resetColdProfile(): void {
+  const db = getDb();
+  db.delete(schema.recommendationHistory).run();
+  db.delete(schema.downloadQueue).run();
+  db.delete(schema.galleryTags).run();
+  db.delete(schema.watchedSearches).run();
+  for (let i = 0; i < 3; i++) {
+    recs.recordGalleryTags("hitomi", {
+      source: "hitomi",
+      galleryId: `cold-dl${i}`,
+      title: `Cold DL ${i}`,
+      pages: [],
+      artists: ["alpha", "beta"],
+      tags: ["vanilla", "romance"],
+    });
+  }
+}
+
+test("a cold refresh skips the popular fallback when library candidates fill every pick and reserve", async () => {
+  resetColdProfile();
+  const popularQueries: string[] = [];
+  const library = stubProvider("hitomi", uniquePerQuery);
+  doujinProviders.hitomi = {
+    ...library,
+    async search(query, limit, sort, opts) {
+      if (query === "doujinshi") popularQueries.push(query);
+      return library.search(query, limit, sort, opts);
+    },
+  };
+
+  const set = await recs.refreshRecommendations();
+
+  assert.equal(set.items.length, 12);
+  assert.equal(set.mode, "library");
+  assert.deepEqual(popularQueries, [], "popular fallback ran anyway");
+});
+
+test("a cold refresh still fills remaining slots from the popular fallback when library candidates run short", async () => {
+  resetColdProfile();
+  const popularQueries: string[] = [];
+  doujinProviders.hitomi = stubProvider("hitomi", (query) => {
+    if (query === "doujinshi") {
+      popularQueries.push(query);
+      return Array.from({ length: 24 }, (_, i) => `short-popular-${i}`);
+    }
+    // Every profile query returns the same three galleries.
+    return ["short-lib-0", "short-lib-1", "short-lib-2"];
+  });
+
+  const set = await recs.refreshRecommendations();
+
+  assert.equal(popularQueries.length, 1);
+  assert.equal(set.items.length, 12);
+  assert.equal(set.mode, "mixed");
+});
+
+/** A short network-like delay. */
+const later = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+test("a cold refresh resolves profile tags eight at a time while Kavita taste signals are still loading", async () => {
+  resetColdProfile();
+  recs.recordGalleryTags("hitomi", {
+    source: "hitomi",
+    galleryId: "cold-many-tags",
+    title: "Many tags",
+    pages: [],
+    artists: ["gamma"],
+    tags: Array.from({ length: 12 }, (_, i) => `taste tag ${i}`),
+  });
+  const { getKavitaConnection, setKavitaConnection } =
+    await import("../src/services/settings.js");
+  const previousConnection = getKavitaConnection();
+  setKavitaConnection({ baseUrl: "https://kavita.cold", apiKey: "secret" });
+  const originalFetch = globalThis.fetch;
+  const events: string[] = [];
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    await later();
+    if (url.endsWith("/api/Library/libraries"))
+      return Response.json([{ id: 1, name: "Library" }]);
+    if (url.includes("/api/Series/all-v2?"))
+      return Response.json([{ id: 7, name: "Kavita Series", libraryId: 1 }]);
+    if (url.includes("/api/Series/metadata?seriesId=7")) {
+      events.push("kavita-signals-built");
+      return Response.json({
+        tags: [{ id: 1, title: "kavita tag" }],
+        pencillers: [{ id: 2, name: "Kavita Artist" }],
+      });
+    }
+    throw new Error(`Unexpected request ${url}`);
+  };
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const library = stubProvider("hitomi", uniquePerQuery);
+  doujinProviders.hitomi = {
+    ...library,
+    async resolveTagInfo(name: string) {
+      events.push("tag-resolution");
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await later();
+      inFlight -= 1;
+      return { name, ns: "tag", count: 100 };
+    },
+  };
+  try {
+    const set = await recs.refreshRecommendations();
+    assert.equal(set.items.length, 12);
+  } finally {
+    globalThis.fetch = originalFetch;
+    setKavitaConnection(previousConnection);
+  }
+
+  assert.equal(maxInFlight, 8);
+  assert.ok(
+    events.indexOf("tag-resolution") < events.indexOf("kavita-signals-built"),
+    `tag resolution waited for Kavita: ${events.join(", ")}`
+  );
 });

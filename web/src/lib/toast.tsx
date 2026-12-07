@@ -26,9 +26,11 @@ interface ToastItem extends Required<Pick<ToastInput, "title" | "tone">> {
  * component renders the stack and auto-dismisses items.
  */
 let listeners: ((t: ToastItem) => void)[] = [];
+let withdrawListeners: ((id: number) => void)[] = [];
 let seq = 0;
 
-export function toast(input: ToastInput): void {
+/** Shows a toast; the returned function takes it down early, such as an Undo that no longer applies. */
+export function toast(input: ToastInput): () => void {
   const item: ToastItem = {
     id: ++seq,
     title: input.title,
@@ -37,6 +39,9 @@ export function toast(input: ToastInput): void {
     action: input.action,
   };
   for (const l of listeners) l(item);
+  return () => {
+    for (const l of withdrawListeners) l(item.id);
+  };
 }
 
 const TONE_STYLE: Record<ToastTone, { border: string; icon: React.ReactNode }> =
@@ -217,12 +222,14 @@ export function Toaster() {
     onVisibilityChange();
     document.addEventListener("visibilitychange", onVisibilityChange);
     listeners.push(on);
+    withdrawListeners.push(dismiss);
     return () => {
       listeners = listeners.filter((l) => l !== on);
+      withdrawListeners = withdrawListeners.filter((l) => l !== dismiss);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       document.documentElement.removeAttribute("data-motion-paused");
     };
-  }, []);
+  }, [dismiss]);
 
   if (items.length === 0) return null;
 
