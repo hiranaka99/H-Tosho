@@ -1,5 +1,35 @@
 # Changelog
 
+## v4.7.0
+
+Most of this release is about speed. Pages open sooner, clicks take effect at once instead of waiting for the server, and scans, syncs, searches and downloads take less time. Reviewing a provider update now shows which volume covers changed, Libraries gets faster bulk selection, and the app uses new typefaces.
+
+- **Volume covers in update reviews.** When a provider update changes volume covers, the Review update dialog has a **Volume covers** section. Each new or updated volume shows Kavita's current cover beside the proposed one, unchanged volumes fold away, and any cover can be enlarged. Proposed covers that have no matching Kavita volume are marked "no volume to apply to".
+- **Bulk selection on Libraries.** Shift+click selects every series between the last one you clicked and this one. The selection bar has **Select page** and **Select all matching**, long selections fold behind a **+N more** toggle, and bulk unmatch shows its progress as it goes.
+- **Answers before the server does.** Most actions now update the screen at once and roll back with a message if the server refuses. This covers triage on Home, Protected Field toggles in the Identify dialog, auto-match and unmatch on Libraries, download controls, dismissing and restoring finds and Better editions, managing watches and folders on Following, Suggested follows, recommendation feedback and library toggles, clearing failed Tasks, and Metadata Provider switches in Settings.
+- **Faster pages.** The first screen appears sooner after a reload, switching pages and libraries no longer flashes, and hovering a link, library tab, card or Next button loads what it opens ahead of time. Pages that haven't changed are answered from cache, so Home, Libraries, Tasks and Following refresh with far less work. Paging and filters keep the current cards on screen until the next ones arrive, and **Back** returns to a finished search without running it again.
+- **Faster Identify.** Opening a series loads its candidate, applied cover and volume covers together, the next item in the Review Queue loads ahead, and a pasted Manual URL or artist URL takes one round-trip. Metadata Provider lookups are cached for a few minutes, while scheduled refreshes still fetch fresh data.
+- **Faster Kavita work.** Scans finish waiting sooner, and Apply & Sync, Unmatch, cover repair, matched-series refresh and Protected Merges make fewer round-trips and no longer block the server on disk access.
+- **Faster Discover search.** Hitomi, nHentai and E-Hentai searches return sooner, and tag suggestions in the search box arrive faster without holding up the search. Covers load more reliably when Hitomi moves its images.
+- **Faster downloads.** Queuing an E-Hentai gallery takes one request instead of reading every thumbnail page, so it no longer takes 10 to 30 seconds. **Download each** checks for duplicates once for the whole batch. Archives are written in larger blocks, duplicate badges no longer stall while a library is rescanned, and the Download Manager stays smooth with a long history.
+- **Better editions and Following.** The waiting count on Home and the Better editions tab no longer slow the server down. Better Edition Search runs several Hitomi queries at once. Following checks Hitomi watches three at a time, and recommendations load without contacting Hitomi when nothing has changed.
+- **Tasks and Settings.** An active Task's details fetch only new log lines. **Save all** in Settings saves independent sections at the same time and says which sections it couldn't save, keeping their changes. Saving the Kavita connection tests it once.
+- **One name for each download state.** Downloads, the sidebar, Following cards, Home and the gallery details now use the same labels: Queued, Resolving, Downloading, Packing, Paused, Retry scheduled, Failed, Cancelled and Completed. A download that is being packed can no longer be paused or cancelled.
+- **Page previews.** The current page stays visible while the next one loads, and the archive, Edit ComicInfo and Protected Merge dialogs open faster.
+- **New typefaces.** Headings use Rubik and body text uses Figtree, replacing Montserrat and Roboto.
+- **Fixes.**
+  - On Windows, a series whose Kavita folder differs from the disk only in letter case can now be deleted instead of being refused.
+  - Library Path Mappings that name the same Kavita drive in different letter case, such as `Z:\` and `z:\`, are refused when saving. A path that hides `..` behind spaces is refused too.
+  - A library sync shows Syncing until its result arrives, instead of briefly showing the old status.
+  - In-app update status no longer undercounts active downloads once there are more than 100 completed ones.
+
+### Upgrade notes
+
+- **Docker installs must pull the new image.** This release updates the server's runtime dependencies, so **App updates** can't install it in place.
+- The database is updated automatically on the first start (three migrations: watch counts, stored series metadata for recommendations, and indexes for Better editions).
+- **Library Path Mappings:** if your settings hold two mappings for the same Kavita drive in different letter case, only the first is used. Translation already ignored the second, and the next save drops it.
+- New Hitomi galleries can take up to 4 minutes longer to appear in keyword searches, and edits to Kavita tags can take up to an hour to reach recommendations.
+
 ## v4.6.0
 
 H-Tosho can now look for uncensored or decensored editions of galleries you already own. Title syncs keep a series' edition label, series with no cover get one, and Home and Tasks are easier to work through.
