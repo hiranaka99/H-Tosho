@@ -405,6 +405,7 @@ import {
   parseJson,
   recordOf,
   type Guard,
+  type Guarded,
 } from "../../../server/src/contracts/guards";
 import {
   isDoujinSource,
@@ -811,12 +812,17 @@ const isKavitaStatusReply = objectOf({
   apiVersion: optional(isString),
   error: maybe(isString),
 });
+export type KavitaStatus = Guarded<typeof isKavitaStatusReply>;
 const isSaveConnectionReply = objectOf({
   saved: isBoolean,
   connected: isBoolean,
   test: isString,
   canRestore: isBoolean,
+  /** The saved server's version and test error; the server's status cache already holds them. */
+  version: maybe(isString),
+  error: maybe(isString),
 });
+export type SaveConnectionReply = Guarded<typeof isSaveConnectionReply>;
 const isTestConnectionReply = objectOf({
   connected: isBoolean,
   test: isString,

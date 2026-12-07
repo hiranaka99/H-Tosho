@@ -177,8 +177,10 @@ behaviour is documented in the [README](../README.md) and the
 - `GET /kavita/status` (`routes/api/kavita.ts`), which the connection
   indicator polls from every open tab, reuses its last connection test for 30
   seconds, errors included, and concurrent polls share one in-flight test.
-  Changing the Kavita connection setting clears it, so a freshly saved
-  connection's real state shows at once.
+  Saving a connection (`POST /kavita/connection`) replaces it with the save's
+  own test and returns that test's version and error, so Settings shows the
+  saved connection's state from the save response and the next poll makes no
+  second outbound test. Any other change to the connection setting clears it.
 - Kavita library cache: `KavitaClient.getLibraries()` (`kavita/client.ts`)
   shares Kavita's library list across every client of one connection (base
   URL and Auth Key), since requests and Tasks each build short-lived clients.
