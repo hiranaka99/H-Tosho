@@ -204,6 +204,8 @@ test("Following has no delivery log or digest settings while Discord and Task hi
     .getByRole("dialog")
     .or(page.getByRole("complementary", { name: "Task details" }));
   await expect(task).toContainText("1 Discord notifications sent");
+  // Collapsed Logs mount on first open.
+  await task.locator("summary", { hasText: /^Logs \(/ }).click();
   await expect(task).toContainText("Discord notification sent for");
   await expect(task.getByLabel("Following delivery status")).toHaveCount(0);
   await task.screenshot({
