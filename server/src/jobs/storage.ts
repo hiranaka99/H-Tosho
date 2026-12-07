@@ -25,13 +25,21 @@ export type JobStateHydrator = (
   rawPayload: Record<string, unknown>
 ) => JobStateHydration | void;
 
-/** Historical rows stay inspectable, but a malformed command is never made executable by fallback. */
+/**
+ * Historical rows stay inspectable, but a malformed command is never made
+ * executable by fallback. `state` is the persisted state object, decoded once
+ * here so callers never parse the state column again.
+ */
 export function readJobPayload(
   type: unknown,
   json: string,
   stateJson = "{}",
   hydrateState?: JobStateHydrator
-): { payload: JobPayload; validationError?: string } {
+): {
+  payload: JobPayload;
+  validationError?: string;
+  state: Record<string, unknown>;
+} {
   let raw: Record<string, unknown> = {};
   let objectPayload = false;
   try {
@@ -77,6 +85,8 @@ export function readJobPayload(
           ? state.context.libraryName
           : undefined,
     };
+    if (isPositiveId(state.context.seriesCount))
+      context.seriesCount = state.context.seriesCount;
     payload.context = context;
   }
   if (Array.isArray(state.contextPendingSeriesIds))
@@ -85,5 +95,5 @@ export function readJobPayload(
   const hydrated = hydrateState?.(persistedState, raw);
   if (hydrated?.state) Object.assign(payload, hydrated.state);
   if (hydrated?.validationError) validationError = hydrated.validationError;
-  return { payload, validationError };
+  return { payload, validationError, state: persistedState };
 }

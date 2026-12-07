@@ -82,6 +82,7 @@ import { useNow, useNowUntil } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
 import {
   jobSeries,
+  jobSeriesCount,
   seriesCovers,
   type SeriesCoverUrl,
   type SeriesTarget,
@@ -198,9 +199,10 @@ function readableValue(value: unknown): string {
 
 function jobTarget(job: Job): string {
   const series = job.context?.series ?? [];
-  if (series.length === 1) return series[0].name;
-  if (series.length > 1)
-    return `${job.context?.libraryName ? `${job.context.libraryName} · ` : ""}${series.length} series`;
+  const count = Math.max(job.context?.seriesCount ?? 0, series.length);
+  if (count === 1 && series.length) return series[0].name;
+  if (count > 1)
+    return `${job.context?.libraryName ? `${job.context.libraryName} · ` : ""}${count} series`;
   if (job.context?.libraryName) return job.context.libraryName;
   const payload = job.payload;
   if (job.type === "scan-downloaded" && typeof payload.seriesName === "string")
@@ -295,6 +297,7 @@ function JobCover({
   className?: string;
   chipClassName?: string;
 }) {
+  const count = jobSeriesCount(job);
   if (!series.length) {
     const Glyph = JOB_GLYPH[job.type] ?? ListChecks;
     return (
@@ -314,21 +317,19 @@ function JobCover({
   return (
     <div
       className="relative shrink-0"
-      title={
-        series.length > 1 ? `${series.length} affected series` : series[0]?.name
-      }
+      title={count > 1 ? `${count} affected series` : series[0]?.name}
     >
       <SeriesCover
         series={series[0]}
         coverUrl={coverUrl}
         className={cn("w-8 rounded sm:w-10", className)}
       />
-      {series.length > 1 && (
+      {count > 1 && (
         <span
           aria-hidden="true"
           className="absolute -bottom-1 -right-1 rounded bg-black/70 px-1 text-2xs font-medium tabular-nums text-white"
         >
-          +{series.length - 1}
+          +{count - 1}
         </span>
       )}
     </div>
@@ -337,28 +338,37 @@ function JobCover({
 
 function AffectedSeries({
   series,
+  count,
   coverUrl,
 }: {
   series: readonly SeriesTarget[];
+  count: number;
   coverUrl: SeriesCoverUrl;
 }) {
   if (!series.length) return null;
   return (
-    <ul className="space-y-2 py-2 text-sm">
-      {series.map((target) => (
-        <li key={target.id} className="flex min-w-0 items-center gap-2">
-          <SeriesCover
-            series={target}
-            coverUrl={coverUrl}
-            className="w-10 rounded sm:w-12"
-          />
-          <span className="min-w-0 break-words">
-            {target.name}{" "}
-            <span className="text-xs text-muted">· Series #{target.id}</span>
-          </span>
-        </li>
-      ))}
-    </ul>
+    <>
+      {count > series.length && (
+        <p className="pt-2 text-xs text-muted">
+          Showing {series.length} of {count} affected series.
+        </p>
+      )}
+      <ul className="space-y-2 py-2 text-sm">
+        {series.map((target) => (
+          <li key={target.id} className="flex min-w-0 items-center gap-2">
+            <SeriesCover
+              series={target}
+              coverUrl={coverUrl}
+              className="w-10 rounded sm:w-12"
+            />
+            <span className="min-w-0 break-words">
+              {target.name}{" "}
+              <span className="text-xs text-muted">· Series #{target.id}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 const JOB_PURPOSE: Record<string, string> = {
@@ -617,7 +627,7 @@ function jobSummary(job: Job): string | null {
   }
   const parts: string[] = [];
   const batch =
-    jobSeries(job).length > 1 ||
+    jobSeriesCount(job) > 1 ||
     (typeof result.processed === "number" && result.processed > 1);
   if (batch && typeof result.matched === "number")
     parts.push(`${result.matched} matched`);
@@ -1498,7 +1508,6 @@ const JobListRow = React.memo(function JobListRow({
   confirmingStop,
   stopPending,
   retryPending,
-  retryDisabled,
   dismissPending,
   coverUrl,
   actions,
@@ -1508,7 +1517,6 @@ const JobListRow = React.memo(function JobListRow({
   confirmingStop: boolean;
   stopPending: boolean;
   retryPending: boolean;
-  retryDisabled: boolean;
   dismissPending: boolean;
   /** Shared by every row; changes only when a cover-changing Task Settles. */
   coverUrl: SeriesCoverUrl;
@@ -1605,7 +1613,7 @@ const JobListRow = React.memo(function JobListRow({
             className={controlClass}
             size="sm"
             variant="outline"
-            disabled={retryDisabled || retryPending}
+            disabled={retryPending}
             onClick={() => actions.retry(job.id)}
           >
             {retryPending ? <Spinner /> : <RotateCcw className="h-4 w-4" />}
@@ -1640,6 +1648,8 @@ function buildJobHaystack(job: Job): string {
 
 const DISMISS_KEY = ["jobs", "dismiss"];
 const RESTORE_KEY = ["jobs", "restore"];
+const RETRY_KEY = ["jobs", "retry"];
+const CANCEL_KEY = ["jobs", "cancel"];
 
 /** Ids of the tasks with a request still in flight for this per-task mutation. */
 function usePendingJobIds(mutationKey: readonly unknown[]): Set<number> {
@@ -1754,14 +1764,14 @@ export function Jobs() {
       { replace }
     );
   };
+  // Cancel and Retry finish with the request: the refetches run in the background.
   const cancelMutation = useMutation({
+    mutationKey: CANCEL_KEY,
     mutationFn: api.cancelJob,
-    onSuccess: async (_, id) => {
-      setStopConfirmId(null);
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: queryKeys.jobs() }),
-        qc.invalidateQueries({ queryKey: queryKeys.job(id) }),
-      ]);
+    onSuccess: (_, id) => {
+      setStopConfirmId((current) => (current === id ? null : current));
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
+      void qc.invalidateQueries({ queryKey: queryKeys.job(id) });
       toast({ tone: "success", title: "Stop requested" });
     },
     onError: (error) =>
@@ -1772,16 +1782,13 @@ export function Jobs() {
       }),
   });
   const retryMutation = useMutation({
+    mutationKey: RETRY_KEY,
     mutationFn: api.retryJob,
-    onSuccess: async (result, id) => {
+    onSuccess: (result) => {
       setSearch("");
       setType("all");
       updateUrl({ filter: "active", job: result.id });
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: queryKeys.jobs() }),
-        qc.invalidateQueries({ queryKey: queryKeys.job(id) }),
-        qc.invalidateQueries({ queryKey: queryKeys.job(result.id) }),
-      ]);
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       toast({ tone: "success", title: `Retry queued as task #${result.id}` });
     },
     onError: (error) =>
@@ -1844,10 +1851,25 @@ export function Jobs() {
   // Several tasks can be dismissed or restored at once; each control tracks its own request.
   const pendingDismissIds = usePendingJobIds(DISMISS_KEY);
   const pendingRestoreIds = usePendingJobIds(RESTORE_KEY);
+  const pendingRetryIds = usePendingJobIds(RETRY_KEY);
+  const pendingCancelIds = usePendingJobIds(CANCEL_KEY);
+  /** Repeat clicks on a Task's Retry or Stop while its request is in flight send nothing. */
+  const inFlight = (mutationKey: readonly unknown[], id: number) =>
+    qc.isMutating({
+      mutationKey,
+      predicate: (mutation) => mutation.state.variables === id,
+    }) > 0;
+  const retryTask = (id: number) => {
+    if (!inFlight(RETRY_KEY, id)) retryMutation.mutate(id);
+  };
+  const stopTask = (id: number) => {
+    if (!inFlight(CANCEL_KEY, id)) cancelMutation.mutate(id);
+  };
+  // Optimistic: the rows and the dialog go at once, and come back if the request fails.
   const clearMutation = useMutation({
     mutationFn: (target: number | "all") =>
       target === "all" ? api.clearFailedJobs() : api.removeFailedJob(target),
-    onSuccess: async (result, target) => {
+    onMutate: async (target) => {
       setClearTarget(null);
       if (
         selectedId === target ||
@@ -1855,16 +1877,16 @@ export function Jobs() {
       )
         updateUrl({ job: null });
       await qc.cancelQueries({ queryKey: queryKeys.jobs() });
+      const cleared = (job: Job) =>
+        target === "all" ? job.status === "failed" : job.id === target;
+      const removed =
+        qc.getQueryData<Job[]>(queryKeys.jobs())?.filter(cleared) ?? [];
       qc.setQueryData<Job[]>(queryKeys.jobs(), (previous) =>
-        previous?.filter((job) =>
-          target === "all" ? job.status !== "failed" : job.id !== target
-        )
+        previous?.filter((job) => !cleared(job))
       );
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: queryKeys.jobs() }),
-        qc.invalidateQueries({ queryKey: queryKeys.job() }),
-        qc.invalidateQueries({ queryKey: ["logs"] }),
-      ]);
+      return { removed };
+    },
+    onSuccess: (result) => {
       toast({
         tone: "success",
         title:
@@ -1873,12 +1895,25 @@ export function Jobs() {
             : `${result.removed} failed tasks removed`,
       });
     },
-    onError: (error) =>
+    onError: (error, _target, context) => {
+      // Put back only the removed rows, keeping any update made meanwhile.
+      if (context?.removed.length)
+        qc.setQueryData<Job[]>(queryKeys.jobs(), (current = []) => [
+          ...current,
+          ...context.removed.filter(
+            (job) => !current.some((entry) => entry.id === job.id)
+          ),
+        ]);
       toast({
         tone: "danger",
         title: "Could not remove failed tasks",
         description: error.message,
-      }),
+      });
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
+      void qc.invalidateQueries({ queryKey: queryKeys.job() });
+    },
   });
 
   // The open stop confirmation reverts on Escape and times out on its own (InlineConfirm).
@@ -1965,21 +2000,18 @@ export function Jobs() {
     job.type === "restore-metadata"
       ? undefined
       : {
-          onClick: () => retryMutation.mutate(job.id),
-          pending:
-            retryMutation.isPending && retryMutation.variables === job.id,
-          disabled: retryMutation.isPending || clearMutation.isPending,
+          onClick: () => retryTask(job.id),
+          pending: pendingRetryIds.has(job.id),
+          disabled: pendingRetryIds.has(job.id),
         };
   const stopConfirm = (job: Job) =>
     stopConfirmId === job.id &&
     isActive(job) && (
       <StopConfirm
         job={job}
-        pending={
-          cancelMutation.isPending && cancelMutation.variables === job.id
-        }
+        pending={pendingCancelIds.has(job.id)}
         onKeep={() => setStopConfirmId(null)}
-        onStop={() => cancelMutation.mutate(job.id)}
+        onStop={() => stopTask(job.id)}
       />
     );
   // Rows are memoized, so their callbacks must be stable; they read the latest render through a ref.
@@ -1995,16 +2027,16 @@ export function Jobs() {
   };
   const latestRowHandlers = React.useRef({
     openJob,
-    retry: (id: number) => retryMutation.mutate(id),
+    retry: retryTask,
     dismiss: dismissFromRow,
-    stop: (id: number) => cancelMutation.mutate(id),
+    stop: stopTask,
   });
   React.useLayoutEffect(() => {
     latestRowHandlers.current = {
       openJob,
-      retry: (id: number) => retryMutation.mutate(id),
+      retry: retryTask,
       dismiss: dismissFromRow,
-      stop: (id: number) => cancelMutation.mutate(id),
+      stop: stopTask,
     };
   });
   const rowActions = React.useMemo<JobRowActions>(
@@ -2040,6 +2072,7 @@ export function Jobs() {
   const renderDetails = (mode: PanelMode) => {
     const job = selectedJob;
     const series = job ? jobSeries(job) : [];
+    const seriesCount = job ? jobSeriesCount(job) : 0;
     const active = job !== undefined && isActive(job);
     const failed = job?.status === "failed";
     return (
@@ -2186,7 +2219,7 @@ export function Jobs() {
               {(job.context?.libraryName ||
                 (job.type === "apply-series" &&
                   typeof job.payload.selectedTitle === "string") ||
-                series.length > 1) && (
+                seriesCount > 1) && (
                 <section className="space-y-2">
                   {job.type === "apply-series" &&
                     typeof job.payload.selectedTitle === "string" && (
@@ -2199,12 +2232,16 @@ export function Jobs() {
                       Library: {job.context.libraryName}
                     </p>
                   )}
-                  {series.length > 1 && (
+                  {seriesCount > 1 && (
                     <Disclosure
-                      label={`Affected series (${series.length})`}
+                      label={`Affected series (${seriesCount})`}
                       summaryClassName="px-0"
                     >
-                      <AffectedSeries series={series} coverUrl={coverUrl} />
+                      <AffectedSeries
+                        series={series}
+                        count={seriesCount}
+                        coverUrl={coverUrl}
+                      />
                     </Disclosure>
                   )}
                 </section>
@@ -2264,7 +2301,7 @@ export function Jobs() {
                   variant="ghost"
                   size="sm"
                   className={controlClass}
-                  disabled={retryMutation.isPending || clearMutation.isPending}
+                  disabled={pendingRetryIds.has(job.id)}
                   onClick={() => setClearTarget(job.id)}
                 >
                   <Trash2 className="h-4 w-4" /> Remove from history
@@ -2400,7 +2437,9 @@ export function Jobs() {
                   dismissAllMutation.mutate();
                 },
               }}
-              clearDisabled={clearMutation.isPending || retryMutation.isPending}
+              clearDisabled={
+                clearMutation.isPending || pendingRetryIds.size > 0
+              }
               onClearFailed={() => setClearTarget("all")}
             />
           )}
@@ -2482,17 +2521,8 @@ export function Jobs() {
                   job={job}
                   selected={job.id === selectedId}
                   confirmingStop={stopConfirmId === job.id}
-                  stopPending={
-                    cancelMutation.isPending &&
-                    cancelMutation.variables === job.id
-                  }
-                  retryPending={
-                    retryMutation.isPending &&
-                    retryMutation.variables === job.id
-                  }
-                  retryDisabled={
-                    retryMutation.isPending || clearMutation.isPending
-                  }
+                  stopPending={pendingCancelIds.has(job.id)}
+                  retryPending={pendingRetryIds.has(job.id)}
                   dismissPending={pendingDismissIds.has(job.id)}
                   coverUrl={coverUrl}
                   actions={rowActions}
@@ -2540,16 +2570,11 @@ export function Jobs() {
             : "Permanently remove this failed task and its logs from history. This does not change your library or files and cannot be undone."
         }
         confirmLabel={
-          clearMutation.isPending
-            ? "Removing…"
-            : clearTarget === "all"
-              ? "Clear failed tasks"
-              : "Remove task"
+          clearTarget === "all" ? "Clear failed tasks" : "Remove task"
         }
         danger
-        pending={clearMutation.isPending}
         onOpenChange={(open) => {
-          if (!open && !clearMutation.isPending) setClearTarget(null);
+          if (!open) setClearTarget(null);
         }}
         onConfirm={() => {
           if (clearTarget !== null) clearMutation.mutate(clearTarget);

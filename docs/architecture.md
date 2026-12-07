@@ -19,7 +19,13 @@ behaviour is documented in the [README](../README.md) and the
   recorded state (Protected Merge) or the Kavita connection swap makes it.
   `GET /jobs` tags the Task list with it and answers an idle poll `304` before
   reading any Task row; reuse `taskRevision()` for anything else built from
-  Task rows.
+  Task rows. `onTaskRowChange()` reports the individual rows written: the
+  queue's bounded cache of hydrated **Settled** Tasks evicts on it, so list
+  polls while other Tasks run reuse them without reading their rows again.
+- A Task's recorded display context keeps a sample of at most 50 affected
+  series plus `seriesCount`, the full count, so library-wide Tasks stay small
+  to read. Execution never reads it: a Task's targets are its command's own.
+  History recorded before the sample stays readable as it was.
 - `jobs/executor.ts` dispatches validated commands to focused handlers.
   Read-only jobs (`scan-matchable`, `refresh-matched`, `check-watched-searches`,
   `clear-overrides`, `find-better-editions`) take no library ownership and do

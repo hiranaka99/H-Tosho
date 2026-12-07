@@ -42,6 +42,28 @@ import { prefetchRoute } from "../lib/routeChunks";
 const JobRow = React.memo(function JobRow({ job }: { job: Job }) {
   const qc = useQueryClient();
   const running = job.status === "running";
+  // One request per Task: repeat clicks while it is in flight do nothing.
+  const cancelling = React.useRef(false);
+  const [cancelPending, setCancelPending] = React.useState(false);
+  const cancel = () => {
+    if (cancelling.current) return;
+    cancelling.current = true;
+    setCancelPending(true);
+    api
+      .cancelJob(job.id)
+      .then(() => void qc.invalidateQueries({ queryKey: queryKeys.jobs() }))
+      .catch((error: unknown) =>
+        toast({
+          tone: "danger",
+          title: "Could not cancel job",
+          description: error instanceof Error ? error.message : String(error),
+        })
+      )
+      .finally(() => {
+        cancelling.current = false;
+        setCancelPending(false);
+      });
+  };
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-1.5">
@@ -59,23 +81,10 @@ const JobRow = React.memo(function JobRow({ job }: { job: Job }) {
         {running && (
           <button
             type="button"
-            onClick={() =>
-              void api
-                .cancelJob(job.id)
-                .then(() =>
-                  qc.invalidateQueries({ queryKey: queryKeys.jobs() })
-                )
-                .catch((error) =>
-                  toast({
-                    tone: "danger",
-                    title: "Could not cancel job",
-                    description:
-                      error instanceof Error ? error.message : String(error),
-                  })
-                )
-            }
+            onClick={cancel}
+            aria-disabled={cancelPending || undefined}
             aria-label={`Cancel ${jobLabel(job.type, job.payload)}`}
-            className="ui-button-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-danger"
+            className="ui-button-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-danger aria-disabled:opacity-50"
           >
             <Ban className="h-3.5 w-3.5" />
           </button>
@@ -180,6 +189,21 @@ const DownloadRow = React.memo(function DownloadRow({
   );
 });
 
+/**
+ * What the sidebar shows of the Task list. Structurally shared, so edits to
+ * Settled Tasks that keep these the same never re-render the sidebar.
+ */
+const selectSidebarJobs = (jobs: Job[]) => ({
+  activeJobs: jobs.filter(
+    (job) => job.status === "running" || job.status === "queued"
+  ),
+  attentionCount: jobs.filter(needsAttention).length,
+});
+const NO_SIDEBAR_JOBS: ReturnType<typeof selectSidebarJobs> = {
+  activeJobs: [],
+  attentionCount: 0,
+};
+
 const isShownTask = whosePhase((phase) => !isSettled(phase));
 
 /** Counts only: structurally shared, so progress ticks never re-render the sidebar shell. */
@@ -226,25 +250,19 @@ function SidebarDownloadRows() {
 export function SidebarStatus({ live = true }: { live?: boolean }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const { data: jobs = [] } = useQuery({
-    queryKey: queryKeys.jobs(),
-    queryFn: api.jobs,
-    // Polled by the Settle tracker: an interval here would add its own timer.
-  });
+  const { activeJobs, attentionCount } =
+    useQuery({
+      queryKey: queryKeys.jobs(),
+      queryFn: api.jobs,
+      // Polled by the Settle tracker: an interval here would add its own timer.
+      select: selectSidebarJobs,
+    }).data ?? NO_SIDEBAR_JOBS;
   const downloads =
     useDownloadsSelector(selectDownloadCounts) ?? NO_DOWNLOAD_COUNTS;
-  const activeJobs = React.useMemo(
-    () => jobs.filter((j) => j.status === "running" || j.status === "queued"),
-    [jobs]
-  );
-  const attentionJobs = React.useMemo(
-    () => jobs.filter(needsAttention),
-    [jobs]
-  );
   if (
     activeJobs.length === 0 &&
     downloads.shown === 0 &&
-    attentionJobs.length === 0 &&
+    attentionCount === 0 &&
     downloads.failed === 0
   )
     return null;
@@ -265,7 +283,7 @@ export function SidebarStatus({ live = true }: { live?: boolean }) {
             Active tasks · {activeJobs.length}
           </button>
         )}
-        {attentionJobs.length > 0 && (
+        {attentionCount > 0 && (
           <button
             type="button"
             onPointerEnter={() => prefetchRoute("/jobs?filter=failed", qc)}
@@ -275,7 +293,7 @@ export function SidebarStatus({ live = true }: { live?: boolean }) {
             }}
             className="flex items-center justify-between rounded-md px-2 py-2 text-left text-xs font-medium text-danger hover:bg-surface-2"
           >
-            Needs attention · {attentionJobs.length}
+            Needs attention · {attentionCount}
           </button>
         )}
         {downloads.failed > 0 && (

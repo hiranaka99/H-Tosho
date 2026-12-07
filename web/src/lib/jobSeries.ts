@@ -6,9 +6,10 @@ export type SeriesTarget = { id: number; name: string };
 const seriesByJob = new WeakMap<Job, readonly SeriesTarget[]>();
 
 /**
- * The Kavita series a Task works on: its recorded targets plus any ids its
- * payload names. Derived once per Task object, so every row, cover, and
- * summary reading it shares one list.
+ * The affected series to show: the recorded ones, plus unnamed command
+ * targets. A sampled list stays a sample; `jobSeriesCount` has the total.
+ * Derived once per Task object, so every row, cover, and summary reading it
+ * shares one list.
  */
 export function jobSeries(job: Job): readonly SeriesTarget[] {
   let cached = seriesByJob.get(job);
@@ -19,8 +20,19 @@ export function jobSeries(job: Job): readonly SeriesTarget[] {
   return cached;
 }
 
+/** Whether the Task recorded only a sample of the series it affects. */
+function isSampledContext(job: Job): boolean {
+  return (job.context?.seriesCount ?? 0) > (job.context?.series.length ?? 0);
+}
+
+/** How many series the Task affects, including those outside a sample. */
+export function jobSeriesCount(job: Job): number {
+  return Math.max(job.context?.seriesCount ?? 0, jobSeries(job).length);
+}
+
 function deriveJobSeries(job: Job): SeriesTarget[] {
   const targets = job.context?.series ?? [];
+  if (isSampledContext(job)) return targets;
   const ids = [
     job.payload.seriesId,
     ...(Array.isArray(job.payload.seriesIds)
