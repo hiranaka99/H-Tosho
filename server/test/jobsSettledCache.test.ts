@@ -62,8 +62,7 @@ test("polls while an active Task progresses reuse hydrated Settled Tasks", () =>
   const settled = insertTask("completed");
   const active = insertTask("running");
   const first = jobQueue.list(100);
-  jobQueue.setProgress(active, 3, 10);
-  jobQueue.setProgressDetail(active, { phase: "matching" });
+  jobQueue.setProgressWithDetail(active, 3, 10, { phase: "matching" });
   const second = jobQueue.list(100);
   const byId = (jobs: typeof first, id: number) =>
     jobs.find((job) => job.id === id);
@@ -128,7 +127,7 @@ test("recorded-state writes to a Settled Task show in the next poll", async () =
     { id: 5, name: "First name" },
     { id: 6, name: "Discovered later" },
   ]);
-  jobQueue.setProgressDetail(settled, { phase: "verified" });
+  jobQueue.setProgressWithDetail(settled, 0, 0, { phase: "verified" });
   assert.deepEqual((await task(settled))?.progressDetail, {
     phase: "verified",
   });

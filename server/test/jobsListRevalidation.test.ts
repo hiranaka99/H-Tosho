@@ -145,7 +145,7 @@ test("recorded-state writes outside the queue invalidate the Task list", async (
     jobQueue.updateContext(task, { series: [{ id: 5, name: "Sample" }] })
   );
   await assertInvalidates("a progress detail", () =>
-    jobQueue.setProgressDetail(task, { phase: "matching" })
+    jobQueue.setProgressWithDetail(task, 1, 4, { phase: "matching" })
   );
 });
 
