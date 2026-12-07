@@ -1,6 +1,11 @@
 import * as React from "react";
 import { useLocation, useSearchParams } from "react-router";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  useQuery,
+  useMutation,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import {
   GripVertical,
   Plug,
@@ -74,6 +79,7 @@ import { useAuth } from "../lib/AuthContext";
 import { useTheme, type Theme } from "../lib/theme";
 import {
   DraftFeedback,
+  SaveAllError,
   useSettingsDraft,
   useSettingsNavigation,
 } from "../lib/SettingsDrafts";
@@ -462,6 +468,8 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
   const [result, setResult] = React.useState<{
     ok: boolean;
     text: string;
+    /** Sections a failed save left unsaved. */
+    unsaved?: string[];
   } | null>(null);
   const isMac =
     typeof navigator !== "undefined" &&
@@ -488,7 +496,8 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
     } catch (cause) {
       setResult({
         ok: false,
-        text: `${cause instanceof Error ? cause.message : String(cause)} Your other changes are kept.`,
+        text: `${cause instanceof Error ? cause.message : String(cause)} Unsaved changes are kept so you can try again.`,
+        unsaved: cause instanceof SaveAllError ? cause.ids : undefined,
       });
     } finally {
       setSaving(false);
@@ -533,7 +542,21 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
         ) : result && !result.ok ? (
           <p className="flex items-start gap-2 break-words text-danger">
             <XCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
-            {result.text}
+            <span className="min-w-0">
+              {result.text}
+              {result.unsaved?.length ? (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    className="font-medium underline underline-offset-2"
+                    onClick={() => onShow(result.unsaved ?? [])}
+                  >
+                    Show me
+                  </button>
+                </>
+              ) : null}
+            </span>
           </p>
         ) : result?.ok && !drafts.dirty ? (
           <p className="flex items-center gap-2 text-success">
@@ -2036,13 +2059,28 @@ function BannedTagsEditor({
   );
 }
 
+/** The last downloader record write queued for each query client. */
+const downloaderWrites = new WeakMap<QueryClient, Promise<unknown>>();
+
 /**
- * Downloader fields and the nHentai key share one stored record. Each save
- * starts from the latest saved record so one section never overwrites the
- * other's newer value.
+ * Downloader fields and the nHentai key share one stored record that each
+ * save replaces whole. Saves run one at a time, each starting from the record
+ * the previous one saved, so sections saved together keep both changes.
  */
 function saveDownloaderRecord(
-  qc: ReturnType<typeof useQueryClient>,
+  qc: QueryClient,
+  patch: Partial<DownloaderSettings>
+) {
+  const previous = downloaderWrites.get(qc) ?? Promise.resolve();
+  const write = previous
+    .catch(() => undefined)
+    .then(() => writeDownloaderRecord(qc, patch));
+  downloaderWrites.set(qc, write);
+  return write;
+}
+
+function writeDownloaderRecord(
+  qc: QueryClient,
   patch: Partial<DownloaderSettings>
 ) {
   const current = qc.getQueryData<DownloaderSettings>(["downloader-settings"]);
