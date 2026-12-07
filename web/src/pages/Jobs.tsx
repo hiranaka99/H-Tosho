@@ -191,9 +191,10 @@ function readableValue(value: unknown): string {
 
 function jobTarget(job: Job): string {
   const series = job.context?.series ?? [];
-  if (series.length === 1) return series[0].name;
-  if (series.length > 1)
-    return `${job.context?.libraryName ? `${job.context.libraryName} · ` : ""}${series.length} series`;
+  const count = Math.max(job.context?.seriesCount ?? 0, series.length);
+  if (count === 1 && series.length) return series[0].name;
+  if (count > 1)
+    return `${job.context?.libraryName ? `${job.context.libraryName} · ` : ""}${count} series`;
   if (job.context?.libraryName) return job.context.libraryName;
   const payload = job.payload;
   if (job.type === "scan-downloaded" && typeof payload.seriesName === "string")
@@ -227,8 +228,13 @@ function jobTarget(job: Job): string {
     : "All libraries";
 }
 
+/**
+ * The affected series to show: the recorded ones, plus unnamed command
+ * targets. A sampled list stays a sample; `jobSeriesCount` has the total.
+ */
 function jobSeries(job: Job): { id: number; name: string }[] {
   const targets = job.context?.series ?? [];
+  if (isSampledContext(job)) return targets;
   const ids = [
     job.payload.seriesId,
     ...(Array.isArray(job.payload.seriesIds)
@@ -247,6 +253,16 @@ function jobSeries(job: Job): { id: number; name: string }[] {
     }
   }
   return [...series.values()];
+}
+
+/** Whether the Task recorded only a sample of the series it affects. */
+function isSampledContext(job: Job): boolean {
+  return (job.context?.seriesCount ?? 0) > (job.context?.series.length ?? 0);
+}
+
+/** How many series the Task affects, including those outside a sample. */
+function jobSeriesCount(job: Job): number {
+  return Math.max(job.context?.seriesCount ?? 0, jobSeries(job).length);
 }
 
 /** Reuse Kavita's authenticated image proxy; polling never remounts images. */
@@ -309,6 +325,7 @@ function JobCover({
   chipClassName?: string;
 }) {
   const series = jobSeries(job);
+  const count = jobSeriesCount(job);
   if (!series.length) {
     const Glyph = JOB_GLYPH[job.type] ?? ListChecks;
     return (
@@ -328,21 +345,19 @@ function JobCover({
   return (
     <div
       className="relative shrink-0"
-      title={
-        series.length > 1 ? `${series.length} affected series` : series[0]?.name
-      }
+      title={count > 1 ? `${count} affected series` : series[0]?.name}
     >
       <SeriesCover
         series={series[0]}
         version={job.finishedAt ?? job.startedAt ?? job.createdAt}
         className={cn("w-8 rounded sm:w-10", className)}
       />
-      {series.length > 1 && (
+      {count > 1 && (
         <span
           aria-hidden="true"
           className="absolute -bottom-1 -right-1 rounded bg-black/70 px-1 text-2xs font-medium tabular-nums text-white"
         >
-          +{series.length - 1}
+          +{count - 1}
         </span>
       )}
     </div>
@@ -352,22 +367,30 @@ function JobCover({
 function AffectedSeries({ job }: { job: Job }) {
   const series = jobSeries(job);
   if (!series.length) return null;
+  const count = jobSeriesCount(job);
   return (
-    <ul className="space-y-2 py-2 text-sm">
-      {series.map((target) => (
-        <li key={target.id} className="flex min-w-0 items-center gap-2">
-          <SeriesCover
-            series={target}
-            version={job.finishedAt ?? job.startedAt ?? job.createdAt}
-            className="w-10 rounded sm:w-12"
-          />
-          <span className="min-w-0 break-words">
-            {target.name}{" "}
-            <span className="text-xs text-muted">· Series #{target.id}</span>
-          </span>
-        </li>
-      ))}
-    </ul>
+    <>
+      {count > series.length && (
+        <p className="pt-2 text-xs text-muted">
+          Showing {series.length} of {count} affected series.
+        </p>
+      )}
+      <ul className="space-y-2 py-2 text-sm">
+        {series.map((target) => (
+          <li key={target.id} className="flex min-w-0 items-center gap-2">
+            <SeriesCover
+              series={target}
+              version={job.finishedAt ?? job.startedAt ?? job.createdAt}
+              className="w-10 rounded sm:w-12"
+            />
+            <span className="min-w-0 break-words">
+              {target.name}{" "}
+              <span className="text-xs text-muted">· Series #{target.id}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 const JOB_PURPOSE: Record<string, string> = {
@@ -626,7 +649,7 @@ function jobSummary(job: Job): string | null {
   }
   const parts: string[] = [];
   const batch =
-    jobSeries(job).length > 1 ||
+    jobSeriesCount(job) > 1 ||
     (typeof result.processed === "number" && result.processed > 1);
   if (batch && typeof result.matched === "number")
     parts.push(`${result.matched} matched`);
@@ -2186,7 +2209,7 @@ export function Jobs() {
               {(job.context?.libraryName ||
                 (job.type === "apply-series" &&
                   typeof job.payload.selectedTitle === "string") ||
-                jobSeries(job).length > 1) && (
+                jobSeriesCount(job) > 1) && (
                 <section className="space-y-2">
                   {job.type === "apply-series" &&
                     typeof job.payload.selectedTitle === "string" && (
@@ -2199,9 +2222,9 @@ export function Jobs() {
                       Library: {job.context.libraryName}
                     </p>
                   )}
-                  {jobSeries(job).length > 1 && (
+                  {jobSeriesCount(job) > 1 && (
                     <Disclosure
-                      label={`Affected series (${jobSeries(job).length})`}
+                      label={`Affected series (${jobSeriesCount(job)})`}
                       summaryClassName="px-0"
                     >
                       <AffectedSeries job={job} />
