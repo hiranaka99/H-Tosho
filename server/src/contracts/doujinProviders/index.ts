@@ -6,13 +6,12 @@
 import type { DoujinSource } from "../doujin.js";
 import { isOneOf } from "../guards.js";
 import { ehentaiDescriptor } from "./ehentai.js";
-import { hitomiDescriptor } from "./hitomi.js";
-import { nhentaiDescriptor } from "./nhentai.js";
+import { HITOMI_SORTS, hitomiDescriptor } from "./hitomi.js";
+import { NHENTAI_SORTS, nhentaiDescriptor } from "./nhentai.js";
 import { webUrl } from "./reference.js";
 import type {
   DoujinProviderDescriptor,
   DoujinSort,
-  DoujinSortOption,
   GalleryReference,
 } from "./types.js";
 
@@ -49,18 +48,24 @@ export const RECOMMENDING_DOUJIN_SOURCES: readonly DoujinSource[] =
     (d) => d.id
   );
 
+type HitomiSortOption = (typeof HITOMI_SORTS)[number];
+type NhentaiSortValue = (typeof NHENTAI_SORTS)[number]["value"];
+/** A Hitomi sort option that nHentai offers too. */
+type SharedSortOption = Extract<HitomiSortOption, { value: NhentaiSortValue }>;
+
 /**
- * The All sources (unified) search sort menu: only orderings that both Hitomi
- * and nHentai offer natively, under the same sort ids. A lane whose Doujin
- * Provider does not offer the chosen sort is skipped, never reordered.
+ * The All sources (unified) search sort menu, in Hitomi's menu order: the
+ * orderings that both Doujin Providers that sort (Hitomi and nHentai) offer
+ * natively, under the same sort ids, with their descriptors' labels. That is
+ * Newest plus the shared popular periods. A lane whose Doujin Provider does
+ * not offer the chosen sort (E-Hentai offers only Newest) is skipped, never
+ * reordered.
  */
-export const UNIFIED_SORTS = [
-  { value: "default", label: "Newest" },
-  { value: "popular-today", label: "Popular — today" },
-  { value: "popular-week", label: "Popular — this week" },
-  { value: "popular-month", label: "Popular — this month" },
-] as const satisfies readonly DoujinSortOption[];
-export type UnifiedSort = (typeof UNIFIED_SORTS)[number]["value"];
+export const UNIFIED_SORTS: readonly SharedSortOption[] = HITOMI_SORTS.filter(
+  (sort): sort is SharedSortOption =>
+    NHENTAI_SORTS.some((offered) => offered.value === sort.value)
+);
+export type UnifiedSort = SharedSortOption["value"];
 
 /** Whether a value names an All sources sort. */
 export function isUnifiedSort(value: unknown): value is UnifiedSort {

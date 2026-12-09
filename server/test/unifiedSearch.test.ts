@@ -842,7 +842,7 @@ function slowNhentai(): () => void {
 const status = (p: UnifiedSearchProgress, source: string) =>
   p.providers.find((x) => x.source === source)?.status;
 
-test("under a Popular sort a streamed search reports each provider as it answers, without waiting for the slowest", async () => {
+test("under a Popular sort a streamed search reports each Doujin Provider as it answers, without waiting for the slowest", async () => {
   if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
   hitomiItems = Array.from({ length: 30 }, (_, i) =>
     item("hitomi", String(3000 + i))
@@ -1271,7 +1271,7 @@ test("under Newest the cards of every source merge newest-first, each source kee
   hitomiItems = [
     dated("hitomi", "new-h1", "20"),
     // Hitomi lists this one after new-h1 although it is newer: the
-    // provider's order within its lane stands.
+    // Doujin Provider's order within its lane stands.
     dated("hitomi", "new-h2", "22"),
     dated("hitomi", "new-h3", "10"),
   ];

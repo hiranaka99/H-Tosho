@@ -7,6 +7,7 @@
  * Called without an argument, a scoped key is the prefix that matches every
  * scope (React Query matches keys by prefix).
  */
+import type { UnifiedSort } from "../../../server/src/contracts/doujinProviders/index";
 import type { FollowingFeedOptions } from "../../../server/src/contracts/following";
 
 /** What narrows the Following feed, short of the page. */
@@ -166,7 +167,7 @@ export const queryKeys = {
   ) => ["doujin-gallery", source, galleryId] as const,
   /** A finished All sources page 1 for one query and sort, kept so Back
    *  restores it. No Task changes them. */
-  unifiedSearchSnapshot: (query: string, sort: string) =>
+  unifiedSearchSnapshot: (query: string, sort: UnifiedSort) =>
     ["unified-search-snapshot", query, sort] as const,
 };
 

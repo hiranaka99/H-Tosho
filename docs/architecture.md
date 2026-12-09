@@ -415,7 +415,10 @@ behaviour is documented in the [README](../README.md) and the
   value if the Doujin Provider advertises it, and otherwise `default`. The
   search route and the Downloader's search state use it, so a stale or unknown
   sort falls back without an error. Recommendations may still ask an adapter
-  directly for an unadvertised ordering, such as Hitomi `popular`. The contract
+  directly for an unadvertised ordering, such as Hitomi `popular`. The All
+  sources menu, `UNIFIED_SORTS`, is derived from the Hitomi and nHentai menus
+  (the sorts both offer, with their labels), and `isUnifiedSort()` guards it
+  on the route and in the web's saved state. The contract
   suite checks that every advertised sort reaches the site as its own
   ordering.
 - Capabilities: each descriptor declares `capabilities: { watch, recommend }`
@@ -590,16 +593,27 @@ behaviour is documented in the [README](../README.md) and the
   every request and redirect. Session cookies stay on the family site. Artist
   values are quoted in native searches, generated tag links and shared query
   compilation.
-- `services/unifiedSearch.ts` owns the All sources search session: per-provider
-  compiled lanes fetched concurrently with settled-result handling, strict
-  cross-provider grouping (title, first artist, language, page count; missing
-  pieces never wildcard), bounded interleaved pages over replayable cursors,
-  one-time scoped lane retries, and invalidation on account/settings/principal
-  change. A new query can stream NDJSON events so each provider's cards appear
-  as it answers. On that streamed first page Hitomi is asked for one 12-item
-  hydration wave per chunk, and any lane slower than the 12-second lane
-  deadline is reported unavailable and retryable while the others settle.
-  `services/unifiedQuery.ts` compiles the shared query syntax per provider.
+- `services/unifiedSearch.ts` owns the All sources search session: one
+  compiled lane per Doujin Provider, fetched concurrently with settled-result
+  handling, strict cross-provider grouping (title, first artist, language,
+  page count; missing pieces never wildcard), bounded pages over replayable
+  cursors, one-time scoped lane retries, and invalidation on
+  account/settings/principal change. The session keeps the sort it started
+  with (`UNIFIED_SORTS`: Newest plus the popular periods Hitomi and nHentai
+  both offer); a lane whose Doujin Provider does not offer it is skipped, and
+  a continuation naming another sort is stale. Under **Newest** a page is a
+  merge of the lane heads by upload date (an undated card inherits its lane's
+  last date; equal dates take turns), each lane keeping its Doujin Provider's
+  order. A lane that runs dry is fetched again before anything newer can be
+  placed, so a page may end short once the extra-chunk budget is spent, and
+  the first page is not streamed: the listener only hears each lane settle.
+  Under a **Popular** sort pages round-robin across the lanes, and a new query
+  can stream NDJSON events so each Doujin Provider's cards appear as it
+  answers. On that streamed first page Hitomi is asked for one 12-item
+  hydration wave per chunk. Under either sort any lane slower than the
+  12-second lane deadline is reported unavailable and retryable while the
+  others settle. `services/unifiedQuery.ts` compiles the shared query syntax
+  per Doujin Provider.
 - `services/unifiedTitle.ts` builds comparison-only title keys from recognized
   author/event, language and digital annotations. `censorshipEdition()` reads
   the censorship edition from title labels and source tags; it keeps unmarked,

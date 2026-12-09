@@ -41,7 +41,7 @@ import {
 } from "../contracts/doujin.js";
 import {
   canWatchDoujinSource,
-  doujinProviderDescriptors,
+  offeredSort,
   parseGalleryReference,
   type UnifiedSort,
 } from "../contracts/doujinProviders/index.js";
@@ -149,10 +149,21 @@ interface LaneState {
   rank: number;
   /** Date of the lane's latest dated card; an undated card inherits it. */
   lastDate: number;
-  /** When the Newest merge last took from this lane (0 = never); equal
-   *  dates go to the lane that waited longest, so sources take turns. */
-  lastTurn: number;
+  /** The session's `mergedCards` count when the Newest merge last took from
+   *  this lane (0 = never). Equal dates go to the lane that has waited
+   *  longest, so sources take turns. */
+  lastMergedAt: number;
+  /** Skipped only because its Doujin Provider lacks the chosen sort. */
+  sortSkipped: boolean;
   retriesUsed: number;
+}
+
+/** Why a lane does not run (see `laneSkip`). */
+interface LaneSkip {
+  phase: LanePhase;
+  message: string;
+  /** The query could run; only the sort is not offered. */
+  sortOnly?: true;
 }
 
 interface SessionContext {
@@ -178,8 +189,8 @@ interface UnifiedSession {
   delivered: Set<string>;
   pendingUpdates: Set<string>;
   seq: number;
-  /** Cards the Newest merge has taken so far; stamps each lane's turn. */
-  mergeTurns: number;
+  /** Cards the Newest merge has taken so far (see `lastMergedAt`). */
+  mergedCards: number;
   /** Cursor whose response has not been produced yet (null when none). */
   nextCursor: SearchCursor | null;
   /** Cursor whose response was produced and is replayable (null on first page). */
@@ -346,9 +357,10 @@ function makeLane(source: DoujinSource): LaneState {
     bufferHead: 0,
     rank: 0,
     // Until a lane shows a date, its undated cards count as newest, so they
-    // are placed where the provider put them: at the top.
+    // are placed where the Doujin Provider put them: at the top.
     lastDate: Infinity,
-    lastTurn: 0,
+    lastMergedAt: 0,
+    sortSkipped: false,
     retriesUsed: 0,
   };
 }
@@ -393,7 +405,7 @@ function newSession(
     delivered: new Set(),
     pendingUpdates: new Set(),
     seq: 0,
-    mergeTurns: 0,
+    mergedCards: 0,
     nextCursor: null,
     servedCursor: null,
     lastResponse: null,
@@ -595,12 +607,17 @@ const hasContinuation = (lane: LaneState): boolean =>
   lane.continuation.offset !== undefined ||
   lane.continuation.cursor !== undefined;
 
+/** The lane's Doujin Provider answered, so its buffered cards can be placed. */
+const hasAnswered = (lane: LaneState): boolean =>
+  lane.phase === "success" || lane.phase === "exhausted";
+
+/** Newest orders the page by upload date; every other sort takes turns. */
+const isNewest = (session: UnifiedSession): boolean =>
+  session.context.sort === "default";
+
 /** Why a lane cannot reach its provider for this query (null = it can run).
  *  Unconfigured accounts and uncompilable queries never touch the network. */
-function laneSkip(
-  session: UnifiedSession,
-  lane: LaneState
-): { phase: LanePhase; message: string } | null {
+function laneSkip(session: UnifiedSession, lane: LaneState): LaneSkip | null {
   return queryLaneSkip(session, lane) ?? sortLaneSkip(session, lane);
 }
 
@@ -609,20 +626,22 @@ function laneSkip(
 function sortLaneSkip(
   session: UnifiedSession,
   lane: LaneState
-): { phase: LanePhase; message: string } | null {
-  const offered = doujinProviderDescriptors[lane.source].sorts.some(
-    (sort) => sort.value === session.context.sort
-  );
-  return offered
+): LaneSkip | null {
+  const { sort } = session.context;
+  return offeredSort(lane.source, sort) === sort
     ? null
-    : { phase: "not-applicable", message: "Sort not supported" };
+    : {
+        phase: "not-applicable",
+        message: "Sort not supported",
+        sortOnly: true,
+      };
 }
 
 /** The skips that do not depend on the sort. */
 function queryLaneSkip(
   session: UnifiedSession,
   lane: LaneState
-): { phase: LanePhase; message: string } | null {
+): LaneSkip | null {
   const compiled = session.compiled[lane.source];
   if (compiled.unsupported)
     return { phase: "unsupported-query", message: compiled.unsupported };
@@ -659,6 +678,7 @@ async function fetchLane(
     lane.phase = skip.phase;
     lane.message = skip.message;
     lane.retryable = false;
+    lane.sortSkipped = skip.sortOnly === true;
     return;
   }
   const provider = doujinProviders[lane.source];
@@ -825,6 +845,20 @@ function placeCandidate(
   return { entry, fresh: true };
 }
 
+/**
+ * Place one candidate and return its entry when that is a new card to deliver
+ * (now marked delivered), or null when it joined a card already placed.
+ */
+function deliverCandidate(
+  session: UnifiedSession,
+  cand: Candidate
+): UnifiedSearchEntry | null {
+  const { entry, fresh } = placeCandidate(session, cand);
+  if (!fresh || session.delivered.has(entry.entryId)) return null;
+  session.delivered.add(entry.entryId);
+  return entry;
+}
+
 // ---------------- page production ----------------
 
 const TERMINAL_PHASES: readonly string[] = [
@@ -860,9 +894,8 @@ function takeFromLane(
   while (taken.length < quota) {
     const cand = shiftLane(lane);
     if (!cand) break;
-    const { entry, fresh } = placeCandidate(session, cand);
-    if (fresh && !session.delivered.has(entry.entryId)) {
-      session.delivered.add(entry.entryId);
+    const entry = deliverCandidate(session, cand);
+    if (entry) {
       taken.push(entry);
       items.push(entry);
     }
@@ -936,7 +969,7 @@ async function fetchIdleLanes(
   report([]);
   // Newest places nothing until every lane has a head to compare, so its
   // lanes only flip their chips as they answer and fetch a full page.
-  const streamCards = session.context.sort !== "default";
+  const streamCards = !isNewest(session);
   await Promise.all(
     [...running].map(async (lane) => {
       await fetchLane(
@@ -947,7 +980,7 @@ async function fetchIdleLanes(
       );
       running.delete(lane);
       const fresh =
-        streamCards && (lane.phase === "success" || lane.phase === "exhausted")
+        streamCards && hasAnswered(lane)
           ? takeFromLane(
               session,
               lane,
@@ -962,7 +995,7 @@ async function fetchIdleLanes(
 
 /**
  * Newest: a k-way merge on the lane heads, newest upload first. Each lane
- * keeps its provider's order; only the heads are compared. A lane that has
+ * keeps its Doujin Provider's order; only the heads are compared. A lane that has
  * run dry but can continue may hold a newer card than every head, so nothing
  * is placed until it has been fetched; once the extra-chunk budget is spent
  * the page ends short rather than risk placing cards out of order.
@@ -975,9 +1008,7 @@ async function mergeByDate(
 ): Promise<void> {
   let extraChunks = 0;
   while (items.length < limit) {
-    const merging = session.lanes.filter(
-      (l) => l.phase === "success" || l.phase === "exhausted"
-    );
+    const merging = session.lanes.filter(hasAnswered);
     const dry = merging.filter(
       (l) =>
         l.phase === "success" && laneAvailable(l) === 0 && hasContinuation(l)
@@ -997,18 +1028,15 @@ async function mergeByDate(
       if (
         !next ||
         date > laneHeadDate(next) ||
-        (date === laneHeadDate(next) && lane.lastTurn < next.lastTurn)
+        (date === laneHeadDate(next) && lane.lastMergedAt < next.lastMergedAt)
       )
         next = lane;
     }
     const cand = next && shiftLane(next);
     if (!next || !cand) break;
-    next.lastTurn = ++session.mergeTurns;
-    const { entry, fresh } = placeCandidate(session, cand);
-    if (fresh && !session.delivered.has(entry.entryId)) {
-      session.delivered.add(entry.entryId);
-      items.push(entry);
-    }
+    next.lastMergedAt = ++session.mergedCards;
+    const entry = deliverCandidate(session, cand);
+    if (entry) items.push(entry);
   }
 }
 
@@ -1058,9 +1086,8 @@ async function producePage(
     while (taken < limit) {
       const cand = shiftLane(retryLane);
       if (!cand) break;
-      const { entry, fresh } = placeCandidate(session, cand);
-      if (fresh && !session.delivered.has(entry.entryId)) {
-        session.delivered.add(entry.entryId);
+      const entry = deliverCandidate(session, cand);
+      if (entry) {
         items.push(entry);
         taken += 1;
       }
@@ -1072,7 +1099,7 @@ async function producePage(
   const items: UnifiedSearchEntry[] = [];
   await fetchIdleLanes(session, limit, signal, items, onProgress);
 
-  if (session.context.sort === "default") {
+  if (isNewest(session)) {
     await mergeByDate(session, limit, signal, items);
     return finishPage(session, items);
   }
@@ -1082,25 +1109,17 @@ async function producePage(
     let consumed = 0;
     for (const lane of session.lanes) {
       if (items.length >= limit) break;
-      const cand =
-        lane.phase === "success" || lane.phase === "exhausted"
-          ? shiftLane(lane)
-          : undefined;
+      const cand = hasAnswered(lane) ? shiftLane(lane) : undefined;
       if (cand) {
-        const { entry, fresh } = placeCandidate(session, cand);
-        if (fresh && !session.delivered.has(entry.entryId)) {
-          session.delivered.add(entry.entryId);
-          items.push(entry);
-        }
+        const entry = deliverCandidate(session, cand);
+        if (entry) items.push(entry);
         consumed += 1;
       }
     }
     if (items.length >= limit || allLanesSettled(session)) break;
     // Buffers with leftovers are consumed on the next round without fetching.
     const buffered = session.lanes.some(
-      (l) =>
-        (l.phase === "success" || l.phase === "exhausted") &&
-        laneAvailable(l) > 0
+      (l) => hasAnswered(l) && laneAvailable(l) > 0
     );
     if (buffered) continue;
     const needing = session.lanes.filter(
@@ -1156,16 +1175,9 @@ function laneStatuses(
     // Only lanes that actually ran, on a watchable Doujin Provider, can be
     // followed. A lane skipped only for the sort still can: watches check
     // newest-first whatever the search was sorted by.
-    const ran =
-      lane.phase === "idle" ||
-      lane.phase === "success" ||
-      lane.phase === "exhausted";
-    const sortSkipped =
-      lane.phase === "not-applicable" &&
-      queryLaneSkip(session, lane) === null &&
-      sortLaneSkip(session, lane) !== null;
+    const ran = lane.phase === "idle" || hasAnswered(lane);
     const watchQuery =
-      (ran || sortSkipped) && canWatchDoujinSource(lane.source)
+      (ran || lane.sortSkipped) && canWatchDoujinSource(lane.source)
         ? laneWatchQuery(session, lane.source)
         : "";
     return {
@@ -1200,8 +1212,7 @@ function finishPage(
   // Retryable failed lanes are surfaced through their status chips instead.
   const canYieldMore = session.lanes.some(
     (l) =>
-      ((l.phase === "success" || l.phase === "exhausted") &&
-        laneAvailable(l) > 0) ||
+      (hasAnswered(l) && laneAvailable(l) > 0) ||
       (l.phase === "success" && hasContinuation(l))
   );
   const hasMore =

@@ -28,7 +28,10 @@ import {
   type UnifiedSearchEntry,
   type UnifiedSort,
 } from "../../lib/api";
-import { UNIFIED_SORTS } from "../../../../server/src/contracts/doujinProviders/index";
+import {
+  isUnifiedSort,
+  UNIFIED_SORTS,
+} from "../../../../server/src/contracts/doujinProviders/index";
 import { cn } from "../../lib/utils";
 import {
   Button,
@@ -406,10 +409,7 @@ const UnifiedSearchCard = React.memo(function UnifiedSearchCard({
           <Select
             value={sort}
             onChange={(e) => {
-              const chosen = UNIFIED_SORTS.find(
-                (option) => option.value === e.target.value
-              );
-              if (chosen) onSortChange(chosen.value);
+              if (isUnifiedSort(e.target.value)) onSortChange(e.target.value);
             }}
             aria-label="Sort results"
             className="h-11 min-w-0 w-full shrink-0 text-sm sm:w-44"
