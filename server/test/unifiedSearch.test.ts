@@ -22,6 +22,7 @@ import type {
   UnifiedSearchProgress,
   UnifiedSearchStreamEvent,
 } from "../src/contracts/doujin.js";
+import type { UnifiedSort } from "../src/contracts/doujinProviders/index.js";
 
 initDb();
 
@@ -57,16 +58,26 @@ let hitomiItems: DoujinSearchResult[] = [];
 const hitomiQueries: string[] = [];
 /** How many items each Hitomi lane request asked for, in order. */
 const hitomiLimits: number[] = [];
+/** The sort each Hitomi lane request asked for, in order. */
+const hitomiSorts: string[] = [];
 let nhentaiItems: DoujinSearchResult[] = [];
 /** Every query the nHentai lane sent, in order. */
 const nhentaiQueries: string[] = [];
+/** The sort each nHentai lane request asked for, in order. */
+const nhentaiSorts: string[] = [];
 let nhentaiFail = false;
 /** When set, the nHentai lane waits for it: a provider slower than Hitomi. */
 let nhentaiGate: Promise<void> | null = null;
 
-hitomi.searchPage = async (query: string, offset: number, limit: number) => {
+hitomi.searchPage = async (
+  query: string,
+  offset: number,
+  limit: number,
+  sort = "default"
+) => {
   hitomiQueries.push(query);
   hitomiLimits.push(limit);
+  hitomiSorts.push(sort);
   return {
     items: hitomiItems.slice(offset, offset + limit),
     total: hitomiItems.length,
@@ -75,9 +86,11 @@ hitomi.searchPage = async (query: string, offset: number, limit: number) => {
 const stubNhentaiSearchPage = async (
   query: string,
   offset: number,
-  limit: number
+  limit: number,
+  sort = "default"
 ) => {
   nhentaiQueries.push(query);
+  nhentaiSorts.push(sort);
   if (nhentaiGate) await nhentaiGate;
   if (nhentaiFail) throw new Error("upstream down");
   return {
@@ -829,7 +842,7 @@ function slowNhentai(): () => void {
 const status = (p: UnifiedSearchProgress, source: string) =>
   p.providers.find((x) => x.source === source)?.status;
 
-test("a streamed search reports each provider as it answers, without waiting for the slowest", async () => {
+test("under a Popular sort a streamed search reports each Doujin Provider as it answers, without waiting for the slowest", async () => {
   if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
   hitomiItems = Array.from({ length: 30 }, (_, i) =>
     item("hitomi", String(3000 + i))
@@ -847,7 +860,7 @@ test("a streamed search reports each provider as it answers, without waiting for
     hitomiSeen = resolve;
   });
   const work = runUnifiedSearch(
-    { query: "streamed", principal: PRINCIPAL },
+    { query: "streamed", sort: "popular-today", principal: PRINCIPAL },
     new AbortController().signal,
     (p) => {
       progress.push(p);
@@ -913,7 +926,7 @@ test("a streamed search reports each provider as it answers, without waiting for
   );
 });
 
-test("a streamed first page asks Hitomi for one 12-item wave; later pages ask for a full page", async () => {
+test("under a Popular sort a streamed first page asks Hitomi for one 12-item wave; later pages ask for a full page", async () => {
   if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
   hitomiItems = Array.from({ length: 80 }, (_, i) =>
     item("hitomi", String(5000 + i))
@@ -923,7 +936,7 @@ test("a streamed first page asks Hitomi for one 12-item wave; later pages ask fo
   );
   hitomiLimits.length = 0;
   const page = await runUnifiedSearch(
-    { query: "capped wave", principal: PRINCIPAL },
+    { query: "capped wave", sort: "popular-week", principal: PRINCIPAL },
     new AbortController().signal,
     () => {}
   );
@@ -1065,6 +1078,559 @@ test("an E-Hentai lane that meets a temporary ban says so and offers no retry, w
     assert.equal(lane?.status, "rate-limited");
     assert.equal(lane?.message, message);
     assert.equal(lane?.retryable, false);
+  } finally {
+    ehentai.searchChunk = originalChunk;
+    removeEhentaiAccount(getAccountRevision());
+  }
+});
+
+// ---------------- sort ----------------
+
+async function sorted(
+  query: string,
+  sort: UnifiedSort
+): Promise<UnifiedSearchPage> {
+  return runUnifiedSearch(
+    { query, sort, principal: PRINCIPAL },
+    new AbortController().signal
+  );
+}
+
+test("a Popular sort is asked of Hitomi and nHentai natively and their cards interleave", async () => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  hitomiItems = [
+    item("hitomi", "pop-h1", { artists: ["Hit One"] }),
+    item("hitomi", "pop-h2", { artists: ["Hit Two"] }),
+  ];
+  nhentaiItems = [
+    item("nhentai", "pop-n1", { artists: ["Nh One"] }),
+    item("nhentai", "pop-n2", { artists: ["Nh Two"] }),
+  ];
+  hitomiSorts.length = 0;
+  nhentaiSorts.length = 0;
+
+  const page = await sorted("popular pass", "popular-week");
+
+  assert.deepEqual(hitomiSorts, ["popular-week"]);
+  assert.deepEqual(nhentaiSorts, ["popular-week"]);
+  assert.deepEqual(
+    page.items.map((entry) => entry.variants[0]!.galleryId),
+    ["pop-h1", "pop-n1", "pop-h2", "pop-n2"]
+  );
+});
+
+test("a cursor issued under one sort continues only that sort", async () => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  hitomiItems = Array.from({ length: 40 }, (_, i) =>
+    item("hitomi", `cur-h${i}`, { artists: [`Hit ${i}`] })
+  );
+  nhentaiItems = [];
+  const page = await sorted("cursor sort", "popular-month");
+  assert.ok(page.hasMore && page.nextCursor);
+
+  await assert.rejects(
+    runUnifiedSearch(
+      { cursor: page.nextCursor, sort: "default", principal: PRINCIPAL },
+      new AbortController().signal
+    ),
+    (error: unknown) =>
+      error instanceof UnifiedSessionError && error.kind === "stale"
+  );
+
+  hitomiSorts.length = 0;
+  const next = await runUnifiedSearch(
+    { cursor: page.nextCursor, sort: "popular-month", principal: PRINCIPAL },
+    new AbortController().signal
+  );
+  assert.ok(next.items.length > 0);
+  assert.deepEqual(
+    hitomiSorts,
+    ["popular-month"],
+    "the session keeps its sort"
+  );
+});
+
+test("the unified route takes an All sources sort but still refuses typed sort directives", async () => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  hitomiItems = [item("hitomi", "route-sort-h")];
+  nhentaiItems = [];
+  const { api } = await import("../src/routes/api/doujin.js");
+  const post = (body: unknown) =>
+    api.request("/doujin/search/unified", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  hitomiSorts.length = 0;
+  const ok = await post({ query: "route sort", sort: "popular-today" });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(hitomiSorts, ["popular-today"]);
+
+  hitomiSorts.length = 0;
+  await post({ query: "route no sort" });
+  assert.deepEqual(hitomiSorts, ["default"], "no sort means Newest");
+
+  for (const sort of ["popular-year", "random", 7]) {
+    const bad = await post({ query: "route sort", sort });
+    assert.equal(bad.status, 400, `sort ${String(sort)} is not offered`);
+  }
+
+  for (const query of ["cat orderby:popular", "cat sortby:popularity"]) {
+    const typed = await post({ query, sort: "popular-week" });
+    assert.equal(typed.status, 400);
+    assert.match(
+      ((await typed.json()) as { error: string }).error,
+      /not available in unified search/
+    );
+  }
+});
+
+test("under a Popular sort the E-Hentai lane is skipped as Sort not supported, and Follow still watches it", async () => {
+  const originalChunk = ehentai.searchChunk;
+  saveEhentaiAccount({
+    session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+    expectedRevision: getAccountRevision(),
+  });
+  hitomiItems = [item("hitomi", "pop-skip-h", { artists: ["Hit"] })];
+  nhentaiItems = [item("nhentai", "pop-skip-n", { artists: ["Nh"] })];
+  let ehentaiCalls = 0;
+  ehentai.searchChunk = async () => {
+    ehentaiCalls++;
+    return {
+      items: [item("ehentai", "777-abcdef012345", { artists: ["Eh"] })],
+      nextCursor: null,
+      exhausted: true,
+    };
+  };
+  try {
+    const newest = await sorted("artist:foo", "default");
+    assert.equal(ehentaiCalls, 1);
+    assert.ok(
+      newest.providers.find((p) => p.source === "ehentai")?.watchQuery,
+      "Newest watches the E-Hentai lane"
+    );
+
+    const progress: UnifiedSearchProgress[] = [];
+    const page = await runUnifiedSearch(
+      { query: "artist:foo", sort: "popular-today", principal: PRINCIPAL },
+      new AbortController().signal,
+      (p) => progress.push(p)
+    );
+
+    assert.equal(
+      ehentaiCalls,
+      1,
+      "E-Hentai is never asked for its Newest order"
+    );
+    assert.equal(
+      status(progress[0], "ehentai"),
+      "not-applicable",
+      "the skipped lane never shows as searching"
+    );
+    const lane = page.providers.find((p) => p.source === "ehentai")!;
+    assert.equal(lane.status, "not-applicable");
+    assert.equal(lane.message, "Sort not supported");
+    assert.equal(lane.retryable, false);
+    assert.deepEqual(
+      page.items.map((entry) => entry.primary.source),
+      ["hitomi", "nhentai"]
+    );
+    assert.deepEqual(
+      page.providers.map((p) => [p.source, p.watchQuery]),
+      newest.providers.map((p) => [p.source, p.watchQuery]),
+      "every lane's watch query is the one a Newest search saves"
+    );
+  } finally {
+    ehentai.searchChunk = originalChunk;
+    removeEhentaiAccount(getAccountRevision());
+  }
+});
+
+// ---------------- Newest: merge by upload date ----------------
+
+/** Gallery ids of a page's new cards, in delivery order. */
+const ids = (page: { items: UnifiedSearchPage["items"] }) =>
+  page.items.map((entry) => entry.primary.galleryId);
+
+const dated = (source: DoujinSource, galleryId: string, day: string) =>
+  item(source, galleryId, {
+    artists: [`Artist ${galleryId}`],
+    uploadedAt: `2026-05-${day}T00:00:00.000Z`,
+  });
+
+const undated = (source: DoujinSource, galleryId: string) =>
+  item(source, galleryId, { artists: [`Artist ${galleryId}`] });
+
+test("under Newest the cards of every source merge newest-first, each source keeping its own order", async () => {
+  const originalChunk = ehentai.searchChunk;
+  saveEhentaiAccount({
+    session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+    expectedRevision: getAccountRevision(),
+  });
+  hitomiItems = [
+    dated("hitomi", "new-h1", "20"),
+    // Hitomi lists this one after new-h1 although it is newer: the
+    // Doujin Provider's order within its lane stands.
+    dated("hitomi", "new-h2", "22"),
+    dated("hitomi", "new-h3", "10"),
+  ];
+  nhentaiItems = [
+    dated("nhentai", "new-n1", "21"),
+    dated("nhentai", "new-n2", "15"),
+  ];
+  ehentai.searchChunk = async () => ({
+    items: [
+      dated("ehentai", "901-aaaaaaaaaa01", "18"),
+      dated("ehentai", "902-aaaaaaaaaa02", "05"),
+    ],
+    nextCursor: null,
+    exhausted: true,
+  });
+  try {
+    const page = await sorted("newest merge", "default");
+    assert.deepEqual(ids(page), [
+      "new-n1",
+      "new-h1",
+      "new-h2",
+      "901-aaaaaaaaaa01",
+      "new-n2",
+      "new-h3",
+      "902-aaaaaaaaaa02",
+    ]);
+  } finally {
+    ehentai.searchChunk = originalChunk;
+    removeEhentaiAccount(getAccountRevision());
+  }
+});
+
+test("under Newest an undated card takes the previous date in its lane; a lane's undated first card counts as newest", async () => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  hitomiItems = [
+    undated("hitomi", "nodate-h0"),
+    dated("hitomi", "nodate-h1", "19"),
+    dated("hitomi", "nodate-h2", "12"),
+  ];
+  nhentaiItems = [
+    dated("nhentai", "nodate-n1", "20"),
+    undated("nhentai", "nodate-n2"),
+    dated("nhentai", "nodate-n3", "10"),
+  ];
+  const page = await sorted("newest undated", "default");
+  assert.deepEqual(ids(page), [
+    "nodate-h0",
+    "nodate-n1",
+    "nodate-n2",
+    "nodate-h1",
+    "nodate-h2",
+    "nodate-n3",
+  ]);
+});
+
+test("under Newest cards with the same date take turns across sources", async () => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  hitomiItems = [
+    dated("hitomi", "tie-h1", "15"),
+    dated("hitomi", "tie-h2", "15"),
+  ];
+  nhentaiItems = [
+    dated("nhentai", "tie-n1", "15"),
+    dated("nhentai", "tie-n2", "15"),
+  ];
+  const page = await sorted("newest ties", "default");
+  assert.deepEqual(ids(page), ["tie-h1", "tie-n1", "tie-h2", "tie-n2"]);
+});
+
+test("under Newest the first page shows no cards until every running lane has answered", async () => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  hitomiItems = Array.from({ length: 30 }, (_, i) =>
+    dated("hitomi", `wait-h${i}`, String(28 - i).padStart(2, "0"))
+  );
+  nhentaiItems = [dated("nhentai", "wait-n1", "27")];
+  hitomiLimits.length = 0;
+  const release = slowNhentai();
+  const progress: UnifiedSearchProgress[] = [];
+  let hitomiDone!: () => void;
+  const hitomiAnswered = new Promise<void>((resolve) => {
+    hitomiDone = resolve;
+  });
+  const work = runUnifiedSearch(
+    { query: "newest wait", sort: "default", principal: PRINCIPAL },
+    new AbortController().signal,
+    (p) => {
+      progress.push(p);
+      if (status(p, "hitomi") === "success") hitomiDone();
+    }
+  );
+  try {
+    await hitomiAnswered;
+    assert.equal(status(progress[0], "hitomi"), "searching");
+    assert.equal(status(progress[0], "nhentai"), "searching");
+    const hitomiEvent = progress.at(-1)!;
+    assert.equal(status(hitomiEvent, "nhentai"), "searching");
+    assert.deepEqual(
+      progress.flatMap((p) => p.items),
+      [],
+      "no card is shown while a lane is still searching"
+    );
+  } finally {
+    release();
+  }
+  const page = await work;
+  assert.deepEqual(
+    progress.flatMap((p) => p.items),
+    [],
+    "Newest never streams cards"
+  );
+  assert.deepEqual(ids(page).slice(0, 3), ["wait-h0", "wait-n1", "wait-h1"]);
+  assert.deepEqual(hitomiLimits, [25], "Hitomi is asked for a full page");
+});
+
+test("under Newest a page ends short when a lane that can continue runs dry after the extra chunks, and the next page carries on the merge", async () => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  const stubbedSearchPage = hitomi.searchPage;
+  // A Hitomi that hands out one card per request, with more always to come.
+  const hitomiDays = ["28", "27", "26", "25", "20", "18", "16"];
+  hitomi.searchPage = async (_query: string, offset: number) => ({
+    items: hitomiDays
+      .slice(offset, offset + 1)
+      .map((day) => dated("hitomi", `short-h${day}`, day)),
+    total: 1000,
+  });
+  nhentaiItems = ["24", "23", "22", "21", "19", "17"].map((day) =>
+    dated("nhentai", `short-n${day}`, day)
+  );
+  try {
+    const first = await runUnifiedSearch(
+      {
+        query: "newest short",
+        sort: "default",
+        limit: 5,
+        principal: PRINCIPAL,
+      },
+      new AbortController().signal
+    );
+    assert.deepEqual(
+      ids(first),
+      ["short-h28", "short-h27", "short-h26"],
+      "the first chunk and two extra chunks, then the page stops short"
+    );
+    assert.equal(first.hasMore, true);
+    assert.ok(first.nextCursor);
+
+    const second = await runUnifiedSearch(
+      { cursor: first.nextCursor, principal: PRINCIPAL },
+      new AbortController().signal
+    );
+    // A continuation asks for a full page; Hitomi's next two cards come
+    // from this request's two extra chunks, and it stops short again.
+    assert.deepEqual(ids(second), [
+      "short-h25",
+      "short-n24",
+      "short-n23",
+      "short-n22",
+      "short-n21",
+      "short-h20",
+    ]);
+    assert.equal(second.hasMore, true);
+  } finally {
+    hitomi.searchPage = stubbedSearchPage;
+  }
+});
+
+test("under Newest a later variant joins its delivered card without moving it, even when it is newer", async () => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  const work = { title: "Same Work", artists: ["Shared Artist"] };
+  hitomiItems = [
+    dated("hitomi", "grp-h1", "30"),
+    item("hitomi", "grp-hA", {
+      ...work,
+      uploadedAt: "2026-05-24T00:00:00.000Z",
+    }),
+  ];
+  nhentaiItems = [
+    dated("nhentai", "grp-n1", "22"),
+    // nHentai lists its edition of the same work later, with a newer date.
+    item("nhentai", "grp-nA", {
+      ...work,
+      uploadedAt: "2026-05-26T00:00:00.000Z",
+    }),
+    dated("nhentai", "grp-n2", "10"),
+  ];
+  const first = await runUnifiedSearch(
+    {
+      query: "newest grouping",
+      sort: "default",
+      limit: 2,
+      principal: PRINCIPAL,
+    },
+    new AbortController().signal
+  );
+  assert.deepEqual(ids(first), ["grp-h1", "grp-hA"]);
+  const grouped = first.items[1]!;
+
+  const second = await runUnifiedSearch(
+    { cursor: first.nextCursor!, principal: PRINCIPAL },
+    new AbortController().signal
+  );
+  assert.deepEqual(
+    ids(second),
+    ["grp-n1", "grp-n2"],
+    "the newer edition takes no place of its own"
+  );
+  assert.deepEqual(
+    second.updates.map((entry) => entry.entryId),
+    [grouped.entryId],
+    "it joins the card already shown"
+  );
+  assert.deepEqual(
+    second.updates[0]!.variants.map((v) => v.galleryId),
+    ["grp-hA", "grp-nA"]
+  );
+});
+
+/** The next page of four, optionally a scoped retry of one source. */
+const nextOfFour = (cursor: string, retry?: DoujinSource) =>
+  runUnifiedSearch(
+    { cursor, retry, limit: 4, principal: PRINCIPAL },
+    new AbortController().signal
+  );
+
+const datedEhentai = (day: string) =>
+  dated("ehentai", `9${day}-aaaaaaaaaa${day}`, day);
+
+test("under Newest a retried lane catches up as one group in its own date order, then rejoins the merge", async () => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  hitomiItems = ["28", "26", "24", "22", "20", "18", "16"].map((day) =>
+    dated("hitomi", `rejoin-h${day}`, day)
+  );
+  // More cards than one page: the catch-up takes a page, the rest merge later.
+  nhentaiItems = ["27", "25", "23", "21", "19", "17"].map((day) =>
+    dated("nhentai", `rejoin-n${day}`, day)
+  );
+  nhentaiFail = true;
+  try {
+    const first = await runUnifiedSearch(
+      {
+        query: "newest rejoin",
+        sort: "default",
+        limit: 4,
+        principal: PRINCIPAL,
+      },
+      new AbortController().signal
+    );
+    assert.deepEqual(ids(first), [
+      "rejoin-h28",
+      "rejoin-h26",
+      "rejoin-h24",
+      "rejoin-h22",
+    ]);
+    assert.equal(
+      first.providers.find((p) => p.source === "nhentai")?.retryable,
+      true
+    );
+
+    nhentaiFail = false;
+    const retried = await nextOfFour(first.nextCursor!, "nhentai");
+    assert.deepEqual(
+      ids(retried),
+      ["rejoin-n27", "rejoin-n25", "rejoin-n23", "rejoin-n21"],
+      "the missed cards arrive together, newest first, before any other lane's"
+    );
+    assert.equal(retried.hasMore, true);
+
+    const merged = await nextOfFour(retried.nextCursor!);
+    assert.deepEqual(
+      ids(merged),
+      ["rejoin-h20", "rejoin-n19", "rejoin-h18", "rejoin-n17"],
+      "the retried lane merges by date with the others on the next page"
+    );
+    const last = await nextOfFour(merged.nextCursor!);
+    assert.deepEqual(ids(last), ["rejoin-h16"]);
+    assert.equal(last.hasMore, false);
+    assert.equal(
+      last.totalUnique,
+      13,
+      "the same session carried on: every card delivered exactly once"
+    );
+  } finally {
+    nhentaiFail = false;
+  }
+});
+
+test("under Newest a retried lane's cards left over from its catch-up merge by their own dates on the next page", async () => {
+  const originalChunk = ehentai.searchChunk;
+  saveEhentaiAccount({
+    session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+    expectedRevision: getAccountRevision(),
+  });
+  hitomiItems = ["30", "28", "26", "24", "16", "14", "10"].map((day) =>
+    dated("hitomi", `left-h${day}`, day)
+  );
+  nhentaiItems = [];
+  let ehentaiDown = true;
+  // E-Hentai answers with a whole result page, more than the 4 cards asked for.
+  ehentai.searchChunk = async (_query: string, cursor: string | null) => {
+    if (ehentaiDown) throw new Error("upstream down");
+    return cursor === null
+      ? {
+          items: ["29", "25", "22", "20", "18", "15"].map(datedEhentai),
+          nextCursor: "2",
+          exhausted: false,
+        }
+      : {
+          items: ["12", "11"].map(datedEhentai),
+          nextCursor: null,
+          exhausted: true,
+        };
+  };
+  try {
+    const first = await runUnifiedSearch(
+      {
+        query: "newest leftovers",
+        sort: "default",
+        limit: 4,
+        principal: PRINCIPAL,
+      },
+      new AbortController().signal
+    );
+    assert.deepEqual(ids(first), [
+      "left-h30",
+      "left-h28",
+      "left-h26",
+      "left-h24",
+    ]);
+    assert.equal(
+      first.providers.find((p) => p.source === "ehentai")?.retryable,
+      true
+    );
+
+    ehentaiDown = false;
+    const retried = await nextOfFour(first.nextCursor!, "ehentai");
+    assert.deepEqual(
+      ids(retried),
+      [
+        "929-aaaaaaaaaa29",
+        "925-aaaaaaaaaa25",
+        "922-aaaaaaaaaa22",
+        "920-aaaaaaaaaa20",
+      ],
+      "the catch-up fills one page from the retried lane alone"
+    );
+
+    const merged = await nextOfFour(retried.nextCursor!);
+    assert.deepEqual(
+      ids(merged),
+      ["918-aaaaaaaaaa18", "left-h16", "915-aaaaaaaaaa15", "left-h14"],
+      "the buffered leftovers merge with the other lanes by date"
+    );
+    const last = await nextOfFour(merged.nextCursor!);
+    assert.deepEqual(ids(last), [
+      "912-aaaaaaaaaa12",
+      "911-aaaaaaaaaa11",
+      "left-h10",
+    ]);
+    assert.equal(last.hasMore, false);
   } finally {
     ehentai.searchChunk = originalChunk;
     removeEhentaiAccount(getAccountRevision());

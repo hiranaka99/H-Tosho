@@ -1,4 +1,4 @@
-import type { DoujinSource, DoujinSort } from "../../lib/api";
+import type { DoujinSource, DoujinSort, UnifiedSort } from "../../lib/api";
 import type {
   ProviderSearch,
   TranslationLink,
@@ -8,6 +8,7 @@ import {
   DOUJIN_SORTS,
   doujinProviderDescriptors,
   type DoujinProviderDescriptor,
+  isUnifiedSort,
 } from "../../../../server/src/contracts/doujinProviders/index";
 import { isDoujinSource } from "../../../../server/src/contracts/doujin";
 import {
@@ -59,6 +60,8 @@ export interface DownloaderStateCache {
    *  state. Only non-sensitive text; dead server cursors are never persisted. */
   unifiedQuery?: string;
   unifiedSearchKey?: string | null;
+  /** The All sources sort, remembered like a source's own sort. */
+  unifiedSort?: UnifiedSort;
 }
 
 const DOWNLOADER_TABS = [
@@ -134,6 +137,9 @@ export function readDownloaderState(): DownloaderStateCache {
       ? { unifiedQuery: stored.unifiedQuery }
       : {}),
     ...(unifiedSearchKey !== undefined ? { unifiedSearchKey } : {}),
+    ...(isUnifiedSort(stored.unifiedSort)
+      ? { unifiedSort: stored.unifiedSort }
+      : {}),
   };
 }
 

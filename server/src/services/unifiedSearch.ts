@@ -41,7 +41,9 @@ import {
 } from "../contracts/doujin.js";
 import {
   canWatchDoujinSource,
+  offeredSort,
   parseGalleryReference,
+  type UnifiedSort,
 } from "../contracts/doujinProviders/index.js";
 import { normalizeWatchQuery } from "../contracts/watchRules.js";
 import {
@@ -131,6 +133,8 @@ interface Candidate {
   pub: PublicDoujinSearchResult;
   /** 1-based rank within the provider's native result ordering. */
   rank: number;
+  /** Upload time (ms) the Newest merge orders this card by. */
+  date: number;
 }
 
 interface LaneState {
@@ -143,11 +147,29 @@ interface LaneState {
   buffer: Candidate[];
   bufferHead: number;
   rank: number;
+  /** Date of the lane's latest dated card; an undated card inherits it. */
+  lastDate: number;
+  /** The session's `mergedCards` count when the Newest merge last took from
+   *  this lane (0 = never). Equal dates go to the lane that has waited
+   *  longest, so sources take turns. */
+  lastMergedAt: number;
+  /** Skipped only because its Doujin Provider lacks the chosen sort. */
+  sortSkipped: boolean;
   retriesUsed: number;
+}
+
+/** Why a lane does not run (see `laneSkip`). */
+interface LaneSkip {
+  phase: LanePhase;
+  message: string;
+  /** The query could run; only the sort is not offered. */
+  sortOnly?: true;
 }
 
 interface SessionContext {
   query: string;
+  /** The order every lane asks its Doujin Provider for. */
+  sort: UnifiedSort;
   principal: string | null;
   ehentaiSite: string;
   accountRevision: number;
@@ -167,6 +189,8 @@ interface UnifiedSession {
   delivered: Set<string>;
   pendingUpdates: Set<string>;
   seq: number;
+  /** Cards the Newest merge has taken so far (see `lastMergedAt`). */
+  mergedCards: number;
   /** Cursor whose response has not been produced yet (null when none). */
   nextCursor: SearchCursor | null;
   /** Cursor whose response was produced and is replayable (null on first page). */
@@ -332,6 +356,11 @@ function makeLane(source: DoujinSource): LaneState {
     buffer: [],
     bufferHead: 0,
     rank: 0,
+    // Until a lane shows a date, its undated cards count as newest, so they
+    // are placed where the Doujin Provider put them: at the top.
+    lastDate: Infinity,
+    lastMergedAt: 0,
+    sortSkipped: false,
     retriesUsed: 0,
   };
 }
@@ -355,12 +384,14 @@ function shiftLane(lane: LaneState): Candidate | undefined {
 
 function newSession(
   query: string,
+  sort: UnifiedSort,
   principal: string | null,
   compiled: Record<DoujinSource, CompiledLaneQuery>
 ): UnifiedSession {
   const session: UnifiedSession = {
     context: {
       query,
+      sort,
       principal,
       ehentaiSite: getEhentaiAccountSite(),
       accountRevision: getAccountRevision(),
@@ -374,6 +405,7 @@ function newSession(
     delivered: new Set(),
     pendingUpdates: new Set(),
     seq: 0,
+    mergedCards: 0,
     nextCursor: null,
     servedCursor: null,
     lastResponse: null,
@@ -575,12 +607,41 @@ const hasContinuation = (lane: LaneState): boolean =>
   lane.continuation.offset !== undefined ||
   lane.continuation.cursor !== undefined;
 
+/** The lane's Doujin Provider answered, so its buffered cards can be placed. */
+const hasAnswered = (lane: LaneState): boolean =>
+  lane.phase === "success" || lane.phase === "exhausted";
+
+/** Newest orders the page by upload date; every other sort takes turns. */
+const isNewest = (session: UnifiedSession): boolean =>
+  session.context.sort === "default";
+
 /** Why a lane cannot reach its provider for this query (null = it can run).
  *  Unconfigured accounts and uncompilable queries never touch the network. */
-function laneSkip(
+function laneSkip(session: UnifiedSession, lane: LaneState): LaneSkip | null {
+  return queryLaneSkip(session, lane) ?? sortLaneSkip(session, lane);
+}
+
+/** A lane whose Doujin Provider lacks the chosen sort is skipped rather than
+ *  silently searched in another order. */
+function sortLaneSkip(
   session: UnifiedSession,
   lane: LaneState
-): { phase: LanePhase; message: string } | null {
+): LaneSkip | null {
+  const { sort } = session.context;
+  return offeredSort(lane.source, sort) === sort
+    ? null
+    : {
+        phase: "not-applicable",
+        message: "Sort not supported",
+        sortOnly: true,
+      };
+}
+
+/** The skips that do not depend on the sort. */
+function queryLaneSkip(
+  session: UnifiedSession,
+  lane: LaneState
+): LaneSkip | null {
   const compiled = session.compiled[lane.source];
   if (compiled.unsupported)
     return { phase: "unsupported-query", message: compiled.unsupported };
@@ -617,6 +678,7 @@ async function fetchLane(
     lane.phase = skip.phase;
     lane.message = skip.message;
     lane.retryable = false;
+    lane.sortSkipped = skip.sortOnly === true;
     return;
   }
   const provider = doujinProviders[lane.source];
@@ -633,7 +695,7 @@ async function fetchLane(
         compiled.query,
         lane.continuation.cursor ?? null,
         limit,
-        "default",
+        session.context.sort,
         opts,
         laneSignal
       );
@@ -647,7 +709,7 @@ async function fetchLane(
       compiled.query,
       offset,
       limit,
-      "default",
+      session.context.sort,
       { exactTotal: false, signal: laneSignal }
     );
     const exhausted = offset + limit >= page.total || page.items.length === 0;
@@ -663,7 +725,9 @@ async function fetchLane(
     for (const item of chunk.items) {
       const pub = toPublicSearchResult(item);
       if (!pub) continue;
-      lane.buffer.push({ pub, rank: ++lane.rank });
+      const date = Date.parse(pub.uploadedAt ?? "");
+      if (!Number.isNaN(date)) lane.lastDate = date;
+      lane.buffer.push({ pub, rank: ++lane.rank, date: lane.lastDate });
     }
     lane.continuation =
       chunk.nextCursor === null
@@ -781,6 +845,20 @@ function placeCandidate(
   return { entry, fresh: true };
 }
 
+/**
+ * Place one candidate and return its entry when that is a new card to deliver
+ * (now marked delivered), or null when it joined a card already placed.
+ */
+function deliverCandidate(
+  session: UnifiedSession,
+  cand: Candidate
+): UnifiedSearchEntry | null {
+  const { entry, fresh } = placeCandidate(session, cand);
+  if (!fresh || session.delivered.has(entry.entryId)) return null;
+  session.delivered.add(entry.entryId);
+  return entry;
+}
+
 // ---------------- page production ----------------
 
 const TERMINAL_PHASES: readonly string[] = [
@@ -816,9 +894,8 @@ function takeFromLane(
   while (taken.length < quota) {
     const cand = shiftLane(lane);
     if (!cand) break;
-    const { entry, fresh } = placeCandidate(session, cand);
-    if (fresh && !session.delivered.has(entry.entryId)) {
-      session.delivered.add(entry.entryId);
+    const entry = deliverCandidate(session, cand);
+    if (entry) {
       taken.push(entry);
       items.push(entry);
     }
@@ -853,6 +930,8 @@ function drainUpdates(
  * each lane's share of the page (an even split across the lanes that run) is
  * placed and reported the moment that lane answers, so a slow provider never
  * holds back a fast one; the page loop then tops up from the leftovers.
+ * Under Newest the listener only hears each lane settle: the date merge
+ * needs every lane's head, so no card is streamed.
  */
 async function fetchIdleLanes(
   session: UnifiedSession,
@@ -888,12 +967,20 @@ async function fetchIdleLanes(
       .map((lane) => fetchLane(session, lane, signal, limit))
   );
   report([]);
+  // Newest places nothing until every lane has a head to compare, so its
+  // lanes only flip their chips as they answer and fetch a full page.
+  const streamCards = !isNewest(session);
   await Promise.all(
     [...running].map(async (lane) => {
-      await fetchLane(session, lane, signal, laneChunkLimit(lane, limit, true));
+      await fetchLane(
+        session,
+        lane,
+        signal,
+        laneChunkLimit(lane, limit, streamCards)
+      );
       running.delete(lane);
       const fresh =
-        lane.phase === "success" || lane.phase === "exhausted"
+        streamCards && hasAnswered(lane)
           ? takeFromLane(
               session,
               lane,
@@ -904,6 +991,57 @@ async function fetchIdleLanes(
       report(fresh);
     })
   );
+}
+
+/**
+ * Newest: a k-way merge on the lane heads, newest upload first. Each lane
+ * keeps its Doujin Provider's order; only the heads are compared. A lane that has
+ * run dry but can continue may hold a newer card than every head, so nothing
+ * is placed until it has been fetched; once the extra-chunk budget is spent
+ * the page ends short rather than risk placing cards out of order.
+ */
+async function mergeByDate(
+  session: UnifiedSession,
+  limit: number,
+  signal: AbortSignal,
+  items: UnifiedSearchEntry[]
+): Promise<void> {
+  let extraChunks = 0;
+  while (items.length < limit) {
+    const merging = session.lanes.filter(hasAnswered);
+    const dry = merging.filter(
+      (l) =>
+        l.phase === "success" && laneAvailable(l) === 0 && hasContinuation(l)
+    );
+    if (dry.length) {
+      if (extraChunks >= MAX_EXTRA_CHUNKS_PER_REQUEST) break;
+      extraChunks += 1;
+      await Promise.all(
+        dry.map((lane) => fetchLane(session, lane, signal, limit))
+      );
+      continue;
+    }
+    let next: LaneState | undefined;
+    for (const lane of merging) {
+      if (!laneAvailable(lane)) continue;
+      const date = laneHeadDate(lane);
+      if (
+        !next ||
+        date > laneHeadDate(next) ||
+        (date === laneHeadDate(next) && lane.lastMergedAt < next.lastMergedAt)
+      )
+        next = lane;
+    }
+    const cand = next && shiftLane(next);
+    if (!next || !cand) break;
+    next.lastMergedAt = ++session.mergedCards;
+    const entry = deliverCandidate(session, cand);
+    if (entry) items.push(entry);
+  }
+}
+
+function laneHeadDate(lane: LaneState): number {
+  return lane.buffer[lane.bufferHead]?.date ?? -Infinity;
 }
 
 async function producePage(
@@ -948,9 +1086,8 @@ async function producePage(
     while (taken < limit) {
       const cand = shiftLane(retryLane);
       if (!cand) break;
-      const { entry, fresh } = placeCandidate(session, cand);
-      if (fresh && !session.delivered.has(entry.entryId)) {
-        session.delivered.add(entry.entryId);
+      const entry = deliverCandidate(session, cand);
+      if (entry) {
         items.push(entry);
         taken += 1;
       }
@@ -962,30 +1099,27 @@ async function producePage(
   const items: UnifiedSearchEntry[] = [];
   await fetchIdleLanes(session, limit, signal, items, onProgress);
 
+  if (isNewest(session)) {
+    await mergeByDate(session, limit, signal, items);
+    return finishPage(session, items);
+  }
+
   let extraChunks = 0;
   for (;;) {
     let consumed = 0;
     for (const lane of session.lanes) {
       if (items.length >= limit) break;
-      const cand =
-        lane.phase === "success" || lane.phase === "exhausted"
-          ? shiftLane(lane)
-          : undefined;
+      const cand = hasAnswered(lane) ? shiftLane(lane) : undefined;
       if (cand) {
-        const { entry, fresh } = placeCandidate(session, cand);
-        if (fresh && !session.delivered.has(entry.entryId)) {
-          session.delivered.add(entry.entryId);
-          items.push(entry);
-        }
+        const entry = deliverCandidate(session, cand);
+        if (entry) items.push(entry);
         consumed += 1;
       }
     }
     if (items.length >= limit || allLanesSettled(session)) break;
     // Buffers with leftovers are consumed on the next round without fetching.
     const buffered = session.lanes.some(
-      (l) =>
-        (l.phase === "success" || l.phase === "exhausted") &&
-        laneAvailable(l) > 0
+      (l) => hasAnswered(l) && laneAvailable(l) > 0
     );
     if (buffered) continue;
     const needing = session.lanes.filter(
@@ -1038,12 +1172,12 @@ function laneStatuses(
   return session.lanes.map((lane): ProviderSearchStatus => {
     if (searching.has(lane))
       return { source: lane.source, status: "searching", retryable: false };
-    // Only lanes that actually ran, on a watchable Doujin Provider, can be followed.
+    // Only lanes that actually ran, on a watchable Doujin Provider, can be
+    // followed. A lane skipped only for the sort still can: watches check
+    // newest-first whatever the search was sorted by.
+    const ran = lane.phase === "idle" || hasAnswered(lane);
     const watchQuery =
-      (lane.phase === "idle" ||
-        lane.phase === "success" ||
-        lane.phase === "exhausted") &&
-      canWatchDoujinSource(lane.source)
+      (ran || lane.sortSkipped) && canWatchDoujinSource(lane.source)
         ? laneWatchQuery(session, lane.source)
         : "";
     return {
@@ -1078,8 +1212,7 @@ function finishPage(
   // Retryable failed lanes are surfaced through their status chips instead.
   const canYieldMore = session.lanes.some(
     (l) =>
-      ((l.phase === "success" || l.phase === "exhausted") &&
-        laneAvailable(l) > 0) ||
+      (hasAnswered(l) && laneAvailable(l) > 0) ||
       (l.phase === "success" && hasContinuation(l))
   );
   const hasMore =
@@ -1188,6 +1321,9 @@ export interface UnifiedSearchRequest {
   cursor?: string;
   retry?: string;
   limit?: number;
+  /** A new search's order (default: Newest). A continuation's sort, when
+   *  sent, must match the one its session was started with. */
+  sort?: UnifiedSort;
   principal: string | null;
 }
 
@@ -1219,6 +1355,7 @@ export async function runUnifiedSearch(
       throw new UnifiedQueryError(parsed.error ?? "Enter a search query.");
     const session = newSession(
       req.query,
+      req.sort ?? "default",
       req.principal,
       compileLanes(parsed.query)
     );
@@ -1239,6 +1376,12 @@ export async function runUnifiedSearch(
     );
   }
   assertSessionLive(session, req.principal);
+  if (req.sort !== undefined && req.sort !== session.context.sort) {
+    throw new UnifiedSessionError(
+      "This continuation belongs to another sort. Start the search again.",
+      "stale"
+    );
+  }
   if (session.inflight) return session.inflight;
   if (session.servedCursor === req.cursor && session.lastResponse) {
     // Repeating the last served cursor replays the same response.

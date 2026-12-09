@@ -16,6 +16,7 @@ import {
   galleryReferencesInText,
   offeredSort,
   parseGalleryReference,
+  UNIFIED_SORTS,
   type DoujinSort,
   type DoujinProviderCapabilities,
 } from "../src/contracts/doujinProviders/index.js";
@@ -565,3 +566,12 @@ for (const descriptor of descriptors) {
       assert.equal(offeredSort(descriptor.id, stale), "default", String(stale));
   });
 }
+
+test("the All sources sort menu is Newest plus the popular periods every sorting Doujin Provider offers", () => {
+  assert.deepEqual(UNIFIED_SORTS, [
+    { value: "default", label: "Newest" },
+    { value: "popular-today", label: "Popular — today" },
+    { value: "popular-week", label: "Popular — this week" },
+    { value: "popular-month", label: "Popular — this month" },
+  ]);
+});

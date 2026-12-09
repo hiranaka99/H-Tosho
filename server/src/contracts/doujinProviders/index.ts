@@ -6,8 +6,8 @@
 import type { DoujinSource } from "../doujin.js";
 import { isOneOf } from "../guards.js";
 import { ehentaiDescriptor } from "./ehentai.js";
-import { hitomiDescriptor } from "./hitomi.js";
-import { nhentaiDescriptor } from "./nhentai.js";
+import { HITOMI_SORTS, hitomiDescriptor } from "./hitomi.js";
+import { NHENTAI_SORTS, nhentaiDescriptor } from "./nhentai.js";
 import { webUrl } from "./reference.js";
 import type {
   DoujinProviderDescriptor,
@@ -47,6 +47,30 @@ export const RECOMMENDING_DOUJIN_SOURCES: readonly DoujinSource[] =
   DOUJIN_PROVIDER_DESCRIPTORS.filter((d) => d.capabilities.recommend).map(
     (d) => d.id
   );
+
+type HitomiSortOption = (typeof HITOMI_SORTS)[number];
+type NhentaiSortValue = (typeof NHENTAI_SORTS)[number]["value"];
+/** A Hitomi sort option that nHentai offers too. */
+type SharedSortOption = Extract<HitomiSortOption, { value: NhentaiSortValue }>;
+
+/**
+ * The All sources (unified) search sort menu, in Hitomi's menu order: the
+ * orderings that both Doujin Providers that sort (Hitomi and nHentai) offer
+ * natively, under the same sort ids, with their descriptors' labels. That is
+ * Newest plus the shared popular periods. A lane whose Doujin Provider does
+ * not offer the chosen sort (E-Hentai offers only Newest) is skipped, never
+ * reordered.
+ */
+export const UNIFIED_SORTS: readonly SharedSortOption[] = HITOMI_SORTS.filter(
+  (sort): sort is SharedSortOption =>
+    NHENTAI_SORTS.some((offered) => offered.value === sort.value)
+);
+export type UnifiedSort = SharedSortOption["value"];
+
+/** Whether a value names an All sources sort. */
+export function isUnifiedSort(value: unknown): value is UnifiedSort {
+  return UNIFIED_SORTS.some((sort) => sort.value === value);
+}
 
 /** Whether a Doujin Provider id names one whose searches can be watched. */
 export function canWatchDoujinSource(source: unknown): boolean {

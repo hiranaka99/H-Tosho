@@ -6,7 +6,7 @@ import {
   searchLanguage,
   webUrl,
 } from "./reference.js";
-import type { DoujinProviderDescriptor } from "./types.js";
+import type { DoujinProviderDescriptor, DoujinSortOption } from "./types.js";
 
 const HOSTS = new Set(["hitomi.la", "www.hitomi.la"]);
 
@@ -37,21 +37,26 @@ export function hitomiFilterTerm(namespace: string, value: string): string {
   return `${ns}:${namespace === "language" ? lower : lower.replace(/\s+/g, "_")}`;
 }
 
+/**
+ * hitomi.la's own sort menu. `popular` (the yearly index) is still accepted
+ * internally but not offered: it duplicates `popular-year`. Kept literal so
+ * the All sources menu can be typed from it.
+ */
+export const HITOMI_SORTS = [
+  { value: "default", label: "Newest" },
+  { value: "date-published", label: "Date published" },
+  { value: "random", label: "Random" },
+  { value: "popular-today", label: "Popular — today" },
+  { value: "popular-week", label: "Popular — this week" },
+  { value: "popular-month", label: "Popular — this month" },
+  { value: "popular-year", label: "Popular — this year" },
+] as const satisfies readonly DoujinSortOption[];
+
 export const hitomiDescriptor: DoujinProviderDescriptor = {
   id: "hitomi",
   name: "Hitomi.la",
   color: "#ff5722",
-  // hitomi.la's own sort menu. `popular` (the yearly index) is still accepted
-  // internally but not offered: it duplicates `popular-year`.
-  sorts: [
-    { value: "default", label: "Newest" },
-    { value: "date-published", label: "Date published" },
-    { value: "random", label: "Random" },
-    { value: "popular-today", label: "Popular — today" },
-    { value: "popular-week", label: "Popular — this week" },
-    { value: "popular-month", label: "Popular — this month" },
-    { value: "popular-year", label: "Popular — this year" },
-  ],
+  sorts: HITOMI_SORTS,
   capabilities: { watch: true, recommend: true },
   // Hitomi tolerates parallel searches.
   watchCheckConcurrency: 3,

@@ -6,7 +6,7 @@ import {
   searchLanguage,
   webUrl,
 } from "./reference.js";
-import type { DoujinProviderDescriptor } from "./types.js";
+import type { DoujinProviderDescriptor, DoujinSortOption } from "./types.js";
 
 const HOSTS = new Set(["nhentai.net", "www.nhentai.net"]);
 
@@ -31,18 +31,21 @@ export function nhentaiLanguageName(value: string): string {
   return value.toLowerCase().replace(/\s+/g, "");
 }
 
+/** nhentai.net's own sort controls. Kept literal so the All sources menu can
+ *  be typed from them. */
+export const NHENTAI_SORTS = [
+  { value: "default", label: "Newest" },
+  { value: "popular", label: "Popular — all time" },
+  { value: "popular-week", label: "Popular — this week" },
+  { value: "popular-today", label: "Popular — today" },
+  { value: "popular-month", label: "Popular — this month" },
+] as const satisfies readonly DoujinSortOption[];
+
 export const nhentaiDescriptor: DoujinProviderDescriptor = {
   id: "nhentai",
   name: "nHentai",
   color: "#e91e63",
-  // nhentai.net's own sort controls.
-  sorts: [
-    { value: "default", label: "Newest" },
-    { value: "popular", label: "Popular — all time" },
-    { value: "popular-week", label: "Popular — this week" },
-    { value: "popular-today", label: "Popular — today" },
-    { value: "popular-month", label: "Popular — this month" },
-  ],
+  sorts: NHENTAI_SORTS,
   // nHentai no longer supplies recommendations: its rate limits made each
   // refresh take 30+ seconds.
   capabilities: { watch: true, recommend: false },

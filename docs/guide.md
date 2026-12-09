@@ -297,14 +297,35 @@ Punctuation in a pasted title is title text, not syntax: a dash between words
 (`Sword Art - Extra`) excludes nothing, and a colon inside a word (`Re:Zero`)
 is searched as an exact phrase. A filter that only one source offers, such as
 `female:` or `tag:`, is refused with a prompt to search that source on its own.
+The sort menu next to the search box offers **Newest** (the default) and
+**Popular — today**, **Popular — this week** and **Popular — this month**, the
+popular periods both Hitomi.la and nHentai offer. Each source is asked for the
+chosen order itself. Under **Newest** the sources' results are merged into one
+newest-first list, where newest means newest on that source: date added on
+Hitomi.la, upload date on nHentai and posted date on E-Hentai/ExHentai. Each
+source's own order is kept, and a result without a date stays where its
+source listed it. The first page appears once every source has answered (or
+timed out), so the chips show **Searching** until then. A page can end with
+fewer than 25 entries when one source needs more requests before the order is
+certain; **Load more** carries on from there. A card stays where it first appeared even when
+an edition from another source joins it later. Under a Popular sort the
+sources take turns instead, and each source's results appear as soon as it
+answers. E-Hentai/ExHentai has no popular order, so under a
+Popular sort it is skipped and its chip reads **Sort not supported**. Changing
+the sort re-runs the current search from the first page. Typed `sortby:` and
+`orderby:` directives are still refused here; use the sort menu instead.
+Following a sorted search follows the same queries as a Newest one: watched
+searches always check for the newest galleries.
 Results load 25 unique entries at a time with **Load more**. When the same
 work (same title, first artist, language, and page count) appears on several
 sources it shows once, with an **Also on** badge on the card and an
 **Available from** list in the details view; choosing a variant re-targets
 the preview, source link, and download at that concrete gallery. If a source
 fails, the others' results stay visible and a one-time **Retry** re-runs only
-the failed source. E-Hentai/ExHentai is searched only when an account is
-saved, and saving a different account or changing downloader settings
+the failed source. Its results are added together below the cards already
+shown, in that source's own order; under **Newest** the rest of its results
+then merge with the other sources by date as you load more. E-Hentai/ExHentai
+is searched only when an account is saved, and saving a different account or changing downloader settings
 invalidates an in-flight unified search, which then asks you to start again.
 
 H-Tosho prevents duplicate queued downloads and remembers galleries downloaded
