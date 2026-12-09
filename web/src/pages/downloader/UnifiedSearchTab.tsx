@@ -26,7 +26,9 @@ import {
   type DoujinSource,
   type ProviderSearchStatus,
   type UnifiedSearchEntry,
+  type UnifiedSort,
 } from "../../lib/api";
+import { UNIFIED_SORTS } from "../../../../server/src/contracts/doujinProviders/index";
 import { cn } from "../../lib/utils";
 import {
   Button,
@@ -34,6 +36,7 @@ import {
   CardContent,
   EmptyState,
   ErrorState,
+  Select,
 } from "../../components/ui";
 import {
   GallerySelectionBar,
@@ -332,12 +335,16 @@ const UnifiedSearchCard = React.memo(function UnifiedSearchCard({
   scopeControl,
   onDraftChange,
   onStartSearch,
+  sort,
+  onSortChange,
 }: {
   draft: string;
   busy: boolean;
   scopeControl: React.ReactNode;
   onDraftChange: (next: string) => void;
   onStartSearch: (query: string) => void;
+  sort: UnifiedSort;
+  onSortChange: (sort: UnifiedSort) => void;
 }) {
   const [formDraft, setFormDraft] = React.useState(draft);
   const syncedDraftRef = React.useRef(draft);
@@ -369,29 +376,50 @@ const UnifiedSearchCard = React.memo(function UnifiedSearchCard({
     <Card>
       <CardContent className="flex flex-col gap-3">
         {scopeControl}
-        <form onSubmit={submit} className="flex min-w-0 gap-2">
-          <GallerySearchInput
-            value={formDraft}
-            source="unified"
-            onChange={setFormDraft}
-            label="Search galleries"
-            describedBy="unified-search-hint"
-            placeholder="Keyword, tag, artist or gallery URL…"
-            clearLabel="Clear search input"
-            className="h-11"
-          />
-          <Button
-            className="h-11 shrink-0"
-            type="submit"
-            disabled={busy || !formDraft.trim()}
+        <form onSubmit={submit} className="flex flex-col gap-2 sm:flex-row">
+          <div className="flex min-w-0 flex-1 gap-2">
+            <GallerySearchInput
+              value={formDraft}
+              source="unified"
+              onChange={setFormDraft}
+              label="Search galleries"
+              describedBy="unified-search-hint"
+              placeholder="Keyword, tag, artist or gallery URL…"
+              clearLabel="Clear search input"
+              className="h-11"
+            />
+            <Button
+              className="h-11 shrink-0"
+              type="submit"
+              disabled={busy || !formDraft.trim()}
+            >
+              {busy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Search className="h-4 w-4" />
+              )}{" "}
+              Search
+            </Button>
+          </div>
+          {/* Only orderings every sorting source offers natively; a source
+              without the chosen order is skipped, never reordered. */}
+          <Select
+            value={sort}
+            onChange={(e) => {
+              const chosen = UNIFIED_SORTS.find(
+                (option) => option.value === e.target.value
+              );
+              if (chosen) onSortChange(chosen.value);
+            }}
+            aria-label="Sort results"
+            className="h-11 min-w-0 w-full shrink-0 text-sm sm:w-44"
           >
-            {busy ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Search className="h-4 w-4" />
-            )}{" "}
-            Search
-          </Button>
+            {UNIFIED_SORTS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
         </form>
         <SearchHint id="unified-search-hint" />
       </CardContent>
@@ -431,6 +459,8 @@ export function UnifiedSearchTab({
     error,
     retrying,
     setDraft,
+    sort,
+    setSort,
   } = unified;
   const busy = status === "searching" || status === "loading-more";
   const failedProviders = providers.filter(isFailed);
@@ -455,6 +485,8 @@ export function UnifiedSearchTab({
         scopeControl={scopeControl}
         onDraftChange={setDraft}
         onStartSearch={onStartSearch}
+        sort={sort}
+        onSortChange={setSort}
       />
 
       {/* A shortlist carried over from another search stays reachable while this one has no cards. */}

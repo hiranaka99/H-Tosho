@@ -297,6 +297,15 @@ Punctuation in a pasted title is title text, not syntax: a dash between words
 (`Sword Art - Extra`) excludes nothing, and a colon inside a word (`Re:Zero`)
 is searched as an exact phrase. A filter that only one source offers, such as
 `female:` or `tag:`, is refused with a prompt to search that source on its own.
+The sort menu next to the search box offers **Newest** (the default) and
+**Popular — today**, **Popular — this week** and **Popular — this month**, the
+popular periods both Hitomi.la and nHentai offer. Each source is asked for the
+chosen order itself. E-Hentai/ExHentai has no popular order, so under a
+Popular sort it is skipped and its chip reads **Sort not supported**. Changing
+the sort re-runs the current search from the first page. Typed `sortby:` and
+`orderby:` directives are still refused here; use the sort menu instead.
+Following a sorted search follows the same queries as a Newest one: watched
+searches always check for the newest galleries.
 Results load 25 unique entries at a time with **Load more**. When the same
 work (same title, first artist, language, and page count) appears on several
 sources it shows once, with an **Also on** badge on the card and an

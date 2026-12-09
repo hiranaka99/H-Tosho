@@ -12,6 +12,7 @@ type State = Parameters<typeof reducer>[0];
 const idle: State = {
   draft: 'artist:"mana"',
   committed: null,
+  sort: "default",
   status: "idle",
   entries: [],
   cursor: null,
@@ -200,6 +201,38 @@ test("a different query or an old snapshot starts a fresh search", () => {
   assert.equal(old.committed, "x");
   assert.deepEqual(old.entries, []);
   assert.equal(old.cursor, null);
+});
+
+test("Back restores a page 1 only under the sort it was searched with", () => {
+  const queryClient = new QueryClient();
+  saveUnifiedSnapshot(
+    queryClient,
+    { ...page1, sort: "popular-week" },
+    searchedAt
+  );
+
+  const newest = initialUnifiedState(
+    queryClient,
+    { draft: "x", committed: "x", sort: "default" },
+    searchedAt + 1_000
+  );
+  assert.deepEqual(newest.entries, [], "another sort searches again");
+  assert.equal(newest.cursor, null);
+
+  const popular = initialUnifiedState(
+    queryClient,
+    { draft: "x", committed: "x", sort: "popular-week" },
+    searchedAt + 1_000
+  );
+  assert.equal(popular.sort, "popular-week");
+  assert.equal(popular.cursor, "c1");
+});
+
+test("a new search or a cleared one keeps the chosen sort", () => {
+  const popular = reducer(idle, { type: "sort", sort: "popular-today" });
+  const searching = reducer(popular, { type: "start", query: "x" });
+  assert.equal(searching.sort, "popular-today");
+  assert.equal(reducer(searching, { type: "clear" }).sort, "popular-today");
 });
 
 test("a search still running or one that failed is not kept for Back", () => {

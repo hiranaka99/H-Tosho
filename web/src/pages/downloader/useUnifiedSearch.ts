@@ -20,6 +20,7 @@ import {
   type ProviderSearchStatus,
   type PublicDoujinSearchResult,
   type UnifiedSearchEntry,
+  type UnifiedSort,
 } from "../../lib/api";
 import { queryKeys } from "../../lib/queryKeys";
 import { readDownloaderState, writeDownloaderState } from "./state";
@@ -52,6 +53,8 @@ export interface UnifiedSessionError {
 interface UnifiedState {
   draft: string;
   committed: string | null;
+  /** The order the committed search (and the next one) asks for. */
+  sort: UnifiedSort;
   status: UnifiedStatus;
   entries: UnifiedSearchEntry[];
   cursor: string | null;
@@ -66,6 +69,7 @@ interface UnifiedState {
 const INITIAL: UnifiedState = {
   draft: "",
   committed: null,
+  sort: "default",
   status: "idle",
   entries: [],
   cursor: null,
@@ -79,6 +83,7 @@ const INITIAL: UnifiedState = {
 
 type Action =
   | { type: "draft"; value: string }
+  | { type: "sort"; sort: UnifiedSort }
   | { type: "start"; query: string }
   | { type: "clear" }
   | { type: "busy-more" }
@@ -147,16 +152,19 @@ export function reducer(state: UnifiedState, action: Action): UnifiedState {
   switch (action.type) {
     case "draft":
       return { ...state, draft: action.value };
+    case "sort":
+      return { ...state, sort: action.sort };
     case "start":
       return {
         ...INITIAL,
         draft: state.draft,
+        sort: state.sort,
         committed: action.query,
         status: "searching",
         totalUnique: null,
       };
     case "clear":
-      return { ...INITIAL, draft: state.draft };
+      return { ...INITIAL, draft: state.draft, sort: state.sort };
     case "busy-more":
       return { ...state, status: "loading-more" };
     case "progress":
@@ -241,23 +249,28 @@ export function saveUnifiedSnapshot(
     providers: state.providers,
   };
   queryClient.setQueryData(
-    queryKeys.unifiedSearchSnapshot(state.committed),
+    queryKeys.unifiedSearchSnapshot(state.committed, state.sort),
     snapshot,
     { updatedAt: now }
   );
 }
 
-/** The tab's state on mount: the committed query's recent page 1 when one is
- *  cached, otherwise nothing yet (the hook then searches). */
+/** The tab's state on mount: the committed query's recent page 1 under the
+ *  same sort when one is cached, otherwise nothing yet (the hook then
+ *  searches). */
 export function initialUnifiedState(
   queryClient: QueryClient,
-  restored: { draft: string; committed: string | null },
+  restored: { draft: string; committed: string | null; sort?: UnifiedSort },
   now = Date.now()
 ): UnifiedState {
-  const state = { ...INITIAL, ...restored };
+  const state = {
+    ...INITIAL,
+    ...restored,
+    sort: restored.sort ?? INITIAL.sort,
+  };
   if (!state.committed) return state;
   const cached = queryClient.getQueryState<UnifiedSnapshot>(
-    queryKeys.unifiedSearchSnapshot(state.committed)
+    queryKeys.unifiedSearchSnapshot(state.committed, state.sort)
   );
   if (!cached?.data || now - cached.dataUpdatedAt > UNIFIED_SNAPSHOT_TTL_MS)
     return state;
@@ -271,6 +284,7 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
     return initialUnifiedState(queryClient, {
       draft: linkedQuery ?? saved.unifiedQuery ?? "",
       committed: (linkedQuery ?? saved.unifiedSearchKey)?.trim() || null,
+      sort: saved.unifiedSort,
     });
   });
 
@@ -296,18 +310,20 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
   const persistedRef = React.useRef({
     unifiedQuery: state.draft,
     unifiedSearchKey: state.committed,
+    unifiedSort: state.sort,
   });
   React.useEffect(() => {
     persistedRef.current = {
       unifiedQuery: state.draft,
       unifiedSearchKey: state.committed,
+      unifiedSort: state.sort,
     };
     const t = window.setTimeout(
       () => writeDownloaderState(persistedRef.current),
       300
     );
     return () => window.clearTimeout(t);
-  }, [state.draft, state.committed]);
+  }, [state.draft, state.committed, state.sort]);
 
   // Unmounting aborts the request in flight and forgets that a restored
   // query was started. React StrictMode unmounts and remounts every component
@@ -324,10 +340,14 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
     []
   );
 
+  // Only setSort changes the sort; the ref lets `run` read it synchronously.
+  const sortRef = React.useRef(state.sort);
+
   function run(
     body: { query?: string; cursor?: string; retry?: string },
     busy: "start" | "retry" | "more"
   ) {
+    const sort = sortRef.current;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -343,13 +363,14 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
       busy === "start"
         ? api.unifiedSearchStream(
             query,
+            sort,
             (progress) => {
               if (seq === seqRef.current)
                 dispatch({ type: "progress", ...progress });
             },
             controller.signal
           )
-        : api.unifiedSearch(body, controller.signal);
+        : api.unifiedSearch({ ...body, sort }, controller.signal);
     void request
       .then((page) => {
         if (seq !== seqRef.current) return undefined;
@@ -374,7 +395,7 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
         // than strand the cards behind an error.
         if (busy !== "start" && restored && isLostSession(e)) {
           queryClientRef.current.removeQueries({
-            queryKey: queryKeys.unifiedSearchSnapshot(restored),
+            queryKey: queryKeys.unifiedSearchSnapshot(restored, sort),
             exact: true,
           });
           run({ query: restored }, "start");
@@ -419,6 +440,20 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
     (value: string) => dispatch({ type: "draft", value }),
     []
   );
+  // Like a source's own sort: a new order re-runs the committed search as a
+  // new session from page 1; an unsubmitted draft stays a draft.
+  const setSort = React.useCallback(
+    (sort: UnifiedSort) => {
+      if (sort === sortRef.current) return;
+      sortRef.current = sort;
+      dispatch({ type: "sort", sort });
+      if (!state.committed) return;
+      startedRef.current = true;
+      run({ query: state.committed }, "start");
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    },
+    [state.committed]
+  );
   const reset = React.useCallback(() => {
     abortRef.current?.abort();
     seqRef.current += 1;
@@ -451,6 +486,7 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
   return {
     ...state,
     setDraft,
+    setSort,
     startSearch,
     loadMore,
     retrySource,

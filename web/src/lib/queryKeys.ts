@@ -164,9 +164,10 @@ export const queryKeys = {
     source: Source,
     galleryId: string
   ) => ["doujin-gallery", source, galleryId] as const,
-  /** A finished All sources page 1, kept so Back restores it. No Task changes them. */
-  unifiedSearchSnapshot: (query: string) =>
-    ["unified-search-snapshot", query] as const,
+  /** A finished All sources page 1 for one query and sort, kept so Back
+   *  restores it. No Task changes them. */
+  unifiedSearchSnapshot: (query: string, sort: string) =>
+    ["unified-search-snapshot", query, sort] as const,
 };
 
 /**

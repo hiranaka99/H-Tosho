@@ -285,10 +285,11 @@ export interface HomeActivity {
 import type {
   DoujinSort,
   DoujinSortOption,
+  UnifiedSort,
 } from "../../../server/src/contracts/doujinProviders/index";
 // DoujinSort is the result ordering for a source search; each descriptor lists
-// the ones it offers (DoujinSortOption).
-export type { DoujinSort, DoujinSortOption };
+// the ones it offers (DoujinSortOption). UnifiedSort is the All sources menu.
+export type { DoujinSort, DoujinSortOption, UnifiedSort };
 
 export interface DoujinProvider {
   id: DoujinSource;
@@ -634,6 +635,7 @@ const UNIFIED_SEARCH_PATH = "/doujin/search/unified";
  *  The server may answer with a plain JSON page when nothing streamed. */
 async function unifiedSearchStream(
   query: string,
+  sort: UnifiedSort,
   onProgress: (progress: UnifiedSearchProgress) => void,
   signal?: AbortSignal
 ): Promise<UnifiedSearchPage> {
@@ -641,7 +643,7 @@ async function unifiedSearchStream(
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, stream: true }),
+    body: JSON.stringify({ query, sort, stream: true }),
     signal,
   });
   if (res.status === 401)
@@ -1626,7 +1628,12 @@ export const api = {
   /** Unified search across all sources: start with { query }, continue with
    *  { cursor, retry? }. The server replays the last served cursor. */
   unifiedSearch: (
-    body: { query?: string; cursor?: string; retry?: string },
+    body: {
+      query?: string;
+      cursor?: string;
+      retry?: string;
+      sort?: UnifiedSort;
+    },
     signal?: AbortSignal
   ) =>
     request(isUnifiedSearchPage, "/doujin/search/unified", {
