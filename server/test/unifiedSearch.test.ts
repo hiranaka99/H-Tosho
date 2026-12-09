@@ -1488,3 +1488,151 @@ test("under Newest a later variant joins its delivered card without moving it, e
     ["grp-hA", "grp-nA"]
   );
 });
+
+/** The next page of four, optionally a scoped retry of one source. */
+const nextOfFour = (cursor: string, retry?: DoujinSource) =>
+  runUnifiedSearch(
+    { cursor, retry, limit: 4, principal: PRINCIPAL },
+    new AbortController().signal
+  );
+
+const datedEhentai = (day: string) =>
+  dated("ehentai", `9${day}-aaaaaaaaaa${day}`, day);
+
+test("under Newest a retried lane catches up as one group in its own date order, then rejoins the merge", async () => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  hitomiItems = ["28", "26", "24", "22", "20", "18", "16"].map((day) =>
+    dated("hitomi", `rejoin-h${day}`, day)
+  );
+  // More cards than one page: the catch-up takes a page, the rest merge later.
+  nhentaiItems = ["27", "25", "23", "21", "19", "17"].map((day) =>
+    dated("nhentai", `rejoin-n${day}`, day)
+  );
+  nhentaiFail = true;
+  try {
+    const first = await runUnifiedSearch(
+      {
+        query: "newest rejoin",
+        sort: "default",
+        limit: 4,
+        principal: PRINCIPAL,
+      },
+      new AbortController().signal
+    );
+    assert.deepEqual(ids(first), [
+      "rejoin-h28",
+      "rejoin-h26",
+      "rejoin-h24",
+      "rejoin-h22",
+    ]);
+    assert.equal(
+      first.providers.find((p) => p.source === "nhentai")?.retryable,
+      true
+    );
+
+    nhentaiFail = false;
+    const retried = await nextOfFour(first.nextCursor!, "nhentai");
+    assert.deepEqual(
+      ids(retried),
+      ["rejoin-n27", "rejoin-n25", "rejoin-n23", "rejoin-n21"],
+      "the missed cards arrive together, newest first, before any other lane's"
+    );
+    assert.equal(retried.hasMore, true);
+
+    const merged = await nextOfFour(retried.nextCursor!);
+    assert.deepEqual(
+      ids(merged),
+      ["rejoin-h20", "rejoin-n19", "rejoin-h18", "rejoin-n17"],
+      "the retried lane merges by date with the others on the next page"
+    );
+    const last = await nextOfFour(merged.nextCursor!);
+    assert.deepEqual(ids(last), ["rejoin-h16"]);
+    assert.equal(last.hasMore, false);
+    assert.equal(
+      last.totalUnique,
+      13,
+      "the same session carried on: every card delivered exactly once"
+    );
+  } finally {
+    nhentaiFail = false;
+  }
+});
+
+test("under Newest a retried lane's cards left over from its catch-up merge by their own dates on the next page", async () => {
+  const originalChunk = ehentai.searchChunk;
+  saveEhentaiAccount({
+    session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+    expectedRevision: getAccountRevision(),
+  });
+  hitomiItems = ["30", "28", "26", "24", "16", "14", "10"].map((day) =>
+    dated("hitomi", `left-h${day}`, day)
+  );
+  nhentaiItems = [];
+  let ehentaiDown = true;
+  // E-Hentai answers with a whole result page, more than the 4 cards asked for.
+  ehentai.searchChunk = async (_query: string, cursor: string | null) => {
+    if (ehentaiDown) throw new Error("upstream down");
+    return cursor === null
+      ? {
+          items: ["29", "25", "22", "20", "18", "15"].map(datedEhentai),
+          nextCursor: "2",
+          exhausted: false,
+        }
+      : {
+          items: ["12", "11"].map(datedEhentai),
+          nextCursor: null,
+          exhausted: true,
+        };
+  };
+  try {
+    const first = await runUnifiedSearch(
+      {
+        query: "newest leftovers",
+        sort: "default",
+        limit: 4,
+        principal: PRINCIPAL,
+      },
+      new AbortController().signal
+    );
+    assert.deepEqual(ids(first), [
+      "left-h30",
+      "left-h28",
+      "left-h26",
+      "left-h24",
+    ]);
+    assert.equal(
+      first.providers.find((p) => p.source === "ehentai")?.retryable,
+      true
+    );
+
+    ehentaiDown = false;
+    const retried = await nextOfFour(first.nextCursor!, "ehentai");
+    assert.deepEqual(
+      ids(retried),
+      [
+        "929-aaaaaaaaaa29",
+        "925-aaaaaaaaaa25",
+        "922-aaaaaaaaaa22",
+        "920-aaaaaaaaaa20",
+      ],
+      "the catch-up fills one page from the retried lane alone"
+    );
+
+    const merged = await nextOfFour(retried.nextCursor!);
+    assert.deepEqual(
+      ids(merged),
+      ["918-aaaaaaaaaa18", "left-h16", "915-aaaaaaaaaa15", "left-h14"],
+      "the buffered leftovers merge with the other lanes by date"
+    );
+    const last = await nextOfFour(merged.nextCursor!);
+    assert.deepEqual(ids(last), [
+      "912-aaaaaaaaaa12",
+      "911-aaaaaaaaaa11",
+      "left-h10",
+    ]);
+    assert.equal(last.hasMore, false);
+  } finally {
+    ehentai.searchChunk = originalChunk;
+    removeEhentaiAccount(getAccountRevision());
+  }
+});

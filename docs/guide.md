@@ -322,8 +322,10 @@ sources it shows once, with an **Also on** badge on the card and an
 **Available from** list in the details view; choosing a variant re-targets
 the preview, source link, and download at that concrete gallery. If a source
 fails, the others' results stay visible and a one-time **Retry** re-runs only
-the failed source. E-Hentai/ExHentai is searched only when an account is
-saved, and saving a different account or changing downloader settings
+the failed source. Its results are added together below the cards already
+shown, in that source's own order; under **Newest** the rest of its results
+then merge with the other sources by date as you load more. E-Hentai/ExHentai
+is searched only when an account is saved, and saving a different account or changing downloader settings
 invalidates an in-flight unified search, which then asks you to start again.
 
 H-Tosho prevents duplicate queued downloads and remembers galleries downloaded

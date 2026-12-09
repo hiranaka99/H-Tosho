@@ -68,6 +68,39 @@ const providers = (nhentai: "searching" | "success") =>
     { source: "nhentai", status: nhentai, retryable: false },
   ] as State["providers"];
 
+test("a retried source's catch-up cards follow the cards already shown, in the same search", () => {
+  const loaded = {
+    ...idle,
+    committed: "x",
+    entries: [card("e1", ["hitomi"]), card("e2", ["hitomi"])],
+    cursor: "c1",
+    hasMore: true,
+  };
+  const retrying = reducer(loaded, { type: "retry", source: "nhentai" });
+  assert.deepEqual(
+    retrying.entries,
+    loaded.entries,
+    "the cards stay shown while the retry runs"
+  );
+  const caughtUp = reducer(retrying, {
+    type: "page",
+    items: [card("e3", ["nhentai"]), card("e4", ["nhentai"])],
+    updates: [],
+    cursor: "c2",
+    hasMore: true,
+    loadedUniqueCount: 4,
+    totalUnique: null,
+    providers: providers("success"),
+  });
+  assert.deepEqual(
+    caughtUp.entries.map((e) => e.entryId),
+    ["e1", "e2", "e3", "e4"]
+  );
+  assert.equal(caughtUp.committed, "x", "the search was not started again");
+  assert.equal(caughtUp.cursor, "c2");
+  assert.equal(caughtUp.retrying, null);
+});
+
 test("streamed provider results appear while the search keeps running, and the final page does not duplicate them", () => {
   const searching = reducer(idle, { type: "start", query: "x" });
   const hitomi = reducer(searching, {
