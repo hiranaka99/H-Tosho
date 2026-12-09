@@ -300,7 +300,17 @@ is searched as an exact phrase. A filter that only one source offers, such as
 The sort menu next to the search box offers **Newest** (the default) and
 **Popular — today**, **Popular — this week** and **Popular — this month**, the
 popular periods both Hitomi.la and nHentai offer. Each source is asked for the
-chosen order itself. E-Hentai/ExHentai has no popular order, so under a
+chosen order itself. Under **Newest** the sources' results are merged into one
+newest-first list, where newest means newest on that source: date added on
+Hitomi.la, upload date on nHentai and posted date on E-Hentai/ExHentai. Each
+source's own order is kept, and a result without a date stays where its
+source listed it. The first page appears once every source has answered (or
+timed out), so the chips show **Searching** until then. A page can end with
+fewer than 25 entries when one source needs more requests before the order is
+certain; **Load more** carries on from there. A card stays where it first appeared even when
+an edition from another source joins it later. Under a Popular sort the
+sources take turns instead, and each source's results appear as soon as it
+answers. E-Hentai/ExHentai has no popular order, so under a
 Popular sort it is skipped and its chip reads **Sort not supported**. Changing
 the sort re-runs the current search from the first page. Typed `sortby:` and
 `orderby:` directives are still refused here; use the sort menu instead.

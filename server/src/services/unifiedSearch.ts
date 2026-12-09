@@ -133,6 +133,8 @@ interface Candidate {
   pub: PublicDoujinSearchResult;
   /** 1-based rank within the provider's native result ordering. */
   rank: number;
+  /** Upload time (ms) the Newest merge orders this card by. */
+  date: number;
 }
 
 interface LaneState {
@@ -145,6 +147,11 @@ interface LaneState {
   buffer: Candidate[];
   bufferHead: number;
   rank: number;
+  /** Date of the lane's latest dated card; an undated card inherits it. */
+  lastDate: number;
+  /** When the Newest merge last took from this lane (0 = never); equal
+   *  dates go to the lane that waited longest, so sources take turns. */
+  lastTurn: number;
   retriesUsed: number;
 }
 
@@ -171,6 +178,8 @@ interface UnifiedSession {
   delivered: Set<string>;
   pendingUpdates: Set<string>;
   seq: number;
+  /** Cards the Newest merge has taken so far; stamps each lane's turn. */
+  mergeTurns: number;
   /** Cursor whose response has not been produced yet (null when none). */
   nextCursor: SearchCursor | null;
   /** Cursor whose response was produced and is replayable (null on first page). */
@@ -336,6 +345,10 @@ function makeLane(source: DoujinSource): LaneState {
     buffer: [],
     bufferHead: 0,
     rank: 0,
+    // Until a lane shows a date, its undated cards count as newest, so they
+    // are placed where the provider put them: at the top.
+    lastDate: Infinity,
+    lastTurn: 0,
     retriesUsed: 0,
   };
 }
@@ -380,6 +393,7 @@ function newSession(
     delivered: new Set(),
     pendingUpdates: new Set(),
     seq: 0,
+    mergeTurns: 0,
     nextCursor: null,
     servedCursor: null,
     lastResponse: null,
@@ -691,7 +705,9 @@ async function fetchLane(
     for (const item of chunk.items) {
       const pub = toPublicSearchResult(item);
       if (!pub) continue;
-      lane.buffer.push({ pub, rank: ++lane.rank });
+      const date = Date.parse(pub.uploadedAt ?? "");
+      if (!Number.isNaN(date)) lane.lastDate = date;
+      lane.buffer.push({ pub, rank: ++lane.rank, date: lane.lastDate });
     }
     lane.continuation =
       chunk.nextCursor === null
@@ -881,6 +897,8 @@ function drainUpdates(
  * each lane's share of the page (an even split across the lanes that run) is
  * placed and reported the moment that lane answers, so a slow provider never
  * holds back a fast one; the page loop then tops up from the leftovers.
+ * Under Newest the listener only hears each lane settle: the date merge
+ * needs every lane's head, so no card is streamed.
  */
 async function fetchIdleLanes(
   session: UnifiedSession,
@@ -916,12 +934,20 @@ async function fetchIdleLanes(
       .map((lane) => fetchLane(session, lane, signal, limit))
   );
   report([]);
+  // Newest places nothing until every lane has a head to compare, so its
+  // lanes only flip their chips as they answer and fetch a full page.
+  const streamCards = session.context.sort !== "default";
   await Promise.all(
     [...running].map(async (lane) => {
-      await fetchLane(session, lane, signal, laneChunkLimit(lane, limit, true));
+      await fetchLane(
+        session,
+        lane,
+        signal,
+        laneChunkLimit(lane, limit, streamCards)
+      );
       running.delete(lane);
       const fresh =
-        lane.phase === "success" || lane.phase === "exhausted"
+        streamCards && (lane.phase === "success" || lane.phase === "exhausted")
           ? takeFromLane(
               session,
               lane,
@@ -932,6 +958,62 @@ async function fetchIdleLanes(
       report(fresh);
     })
   );
+}
+
+/**
+ * Newest: a k-way merge on the lane heads, newest upload first. Each lane
+ * keeps its provider's order; only the heads are compared. A lane that has
+ * run dry but can continue may hold a newer card than every head, so nothing
+ * is placed until it has been fetched; once the extra-chunk budget is spent
+ * the page ends short rather than risk placing cards out of order.
+ */
+async function mergeByDate(
+  session: UnifiedSession,
+  limit: number,
+  signal: AbortSignal,
+  items: UnifiedSearchEntry[]
+): Promise<void> {
+  let extraChunks = 0;
+  while (items.length < limit) {
+    const merging = session.lanes.filter(
+      (l) => l.phase === "success" || l.phase === "exhausted"
+    );
+    const dry = merging.filter(
+      (l) =>
+        l.phase === "success" && laneAvailable(l) === 0 && hasContinuation(l)
+    );
+    if (dry.length) {
+      if (extraChunks >= MAX_EXTRA_CHUNKS_PER_REQUEST) break;
+      extraChunks += 1;
+      await Promise.all(
+        dry.map((lane) => fetchLane(session, lane, signal, limit))
+      );
+      continue;
+    }
+    let next: LaneState | undefined;
+    for (const lane of merging) {
+      if (!laneAvailable(lane)) continue;
+      const date = laneHeadDate(lane);
+      if (
+        !next ||
+        date > laneHeadDate(next) ||
+        (date === laneHeadDate(next) && lane.lastTurn < next.lastTurn)
+      )
+        next = lane;
+    }
+    const cand = next && shiftLane(next);
+    if (!next || !cand) break;
+    next.lastTurn = ++session.mergeTurns;
+    const { entry, fresh } = placeCandidate(session, cand);
+    if (fresh && !session.delivered.has(entry.entryId)) {
+      session.delivered.add(entry.entryId);
+      items.push(entry);
+    }
+  }
+}
+
+function laneHeadDate(lane: LaneState): number {
+  return lane.buffer[lane.bufferHead]?.date ?? -Infinity;
 }
 
 async function producePage(
@@ -989,6 +1071,11 @@ async function producePage(
   // Settled-result handling: each lane's outcome is recorded independently.
   const items: UnifiedSearchEntry[] = [];
   await fetchIdleLanes(session, limit, signal, items, onProgress);
+
+  if (session.context.sort === "default") {
+    await mergeByDate(session, limit, signal, items);
+    return finishPage(session, items);
+  }
 
   let extraChunks = 0;
   for (;;) {
