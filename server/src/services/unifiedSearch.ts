@@ -41,7 +41,9 @@ import {
 } from "../contracts/doujin.js";
 import {
   canWatchDoujinSource,
+  doujinProviderDescriptors,
   parseGalleryReference,
+  type UnifiedSort,
 } from "../contracts/doujinProviders/index.js";
 import { normalizeWatchQuery } from "../contracts/watchRules.js";
 import {
@@ -148,6 +150,8 @@ interface LaneState {
 
 interface SessionContext {
   query: string;
+  /** The order every lane asks its Doujin Provider for. */
+  sort: UnifiedSort;
   principal: string | null;
   ehentaiSite: string;
   accountRevision: number;
@@ -355,12 +359,14 @@ function shiftLane(lane: LaneState): Candidate | undefined {
 
 function newSession(
   query: string,
+  sort: UnifiedSort,
   principal: string | null,
   compiled: Record<DoujinSource, CompiledLaneQuery>
 ): UnifiedSession {
   const session: UnifiedSession = {
     context: {
       query,
+      sort,
       principal,
       ehentaiSite: getEhentaiAccountSite(),
       accountRevision: getAccountRevision(),
@@ -581,6 +587,28 @@ function laneSkip(
   session: UnifiedSession,
   lane: LaneState
 ): { phase: LanePhase; message: string } | null {
+  return queryLaneSkip(session, lane) ?? sortLaneSkip(session, lane);
+}
+
+/** A lane whose Doujin Provider lacks the chosen sort is skipped rather than
+ *  silently searched in another order. */
+function sortLaneSkip(
+  session: UnifiedSession,
+  lane: LaneState
+): { phase: LanePhase; message: string } | null {
+  const offered = doujinProviderDescriptors[lane.source].sorts.some(
+    (sort) => sort.value === session.context.sort
+  );
+  return offered
+    ? null
+    : { phase: "not-applicable", message: "Sort not supported" };
+}
+
+/** The skips that do not depend on the sort. */
+function queryLaneSkip(
+  session: UnifiedSession,
+  lane: LaneState
+): { phase: LanePhase; message: string } | null {
   const compiled = session.compiled[lane.source];
   if (compiled.unsupported)
     return { phase: "unsupported-query", message: compiled.unsupported };
@@ -633,7 +661,7 @@ async function fetchLane(
         compiled.query,
         lane.continuation.cursor ?? null,
         limit,
-        "default",
+        session.context.sort,
         opts,
         laneSignal
       );
@@ -647,7 +675,7 @@ async function fetchLane(
       compiled.query,
       offset,
       limit,
-      "default",
+      session.context.sort,
       { exactTotal: false, signal: laneSignal }
     );
     const exhausted = offset + limit >= page.total || page.items.length === 0;
@@ -1038,12 +1066,19 @@ function laneStatuses(
   return session.lanes.map((lane): ProviderSearchStatus => {
     if (searching.has(lane))
       return { source: lane.source, status: "searching", retryable: false };
-    // Only lanes that actually ran, on a watchable Doujin Provider, can be followed.
+    // Only lanes that actually ran, on a watchable Doujin Provider, can be
+    // followed. A lane skipped only for the sort still can: watches check
+    // newest-first whatever the search was sorted by.
+    const ran =
+      lane.phase === "idle" ||
+      lane.phase === "success" ||
+      lane.phase === "exhausted";
+    const sortSkipped =
+      lane.phase === "not-applicable" &&
+      queryLaneSkip(session, lane) === null &&
+      sortLaneSkip(session, lane) !== null;
     const watchQuery =
-      (lane.phase === "idle" ||
-        lane.phase === "success" ||
-        lane.phase === "exhausted") &&
-      canWatchDoujinSource(lane.source)
+      (ran || sortSkipped) && canWatchDoujinSource(lane.source)
         ? laneWatchQuery(session, lane.source)
         : "";
     return {
@@ -1188,6 +1223,9 @@ export interface UnifiedSearchRequest {
   cursor?: string;
   retry?: string;
   limit?: number;
+  /** A new search's order (default: Newest). A continuation's sort, when
+   *  sent, must match the one its session was started with. */
+  sort?: UnifiedSort;
   principal: string | null;
 }
 
@@ -1219,6 +1257,7 @@ export async function runUnifiedSearch(
       throw new UnifiedQueryError(parsed.error ?? "Enter a search query.");
     const session = newSession(
       req.query,
+      req.sort ?? "default",
       req.principal,
       compileLanes(parsed.query)
     );
@@ -1239,6 +1278,12 @@ export async function runUnifiedSearch(
     );
   }
   assertSessionLive(session, req.principal);
+  if (req.sort !== undefined && req.sort !== session.context.sort) {
+    throw new UnifiedSessionError(
+      "This continuation belongs to another sort. Start the search again.",
+      "stale"
+    );
+  }
   if (session.inflight) return session.inflight;
   if (session.servedCursor === req.cursor && session.lastResponse) {
     // Repeating the last served cursor replays the same response.

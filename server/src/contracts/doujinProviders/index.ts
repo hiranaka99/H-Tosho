@@ -12,6 +12,7 @@ import { webUrl } from "./reference.js";
 import type {
   DoujinProviderDescriptor,
   DoujinSort,
+  DoujinSortOption,
   GalleryReference,
 } from "./types.js";
 
@@ -47,6 +48,24 @@ export const RECOMMENDING_DOUJIN_SOURCES: readonly DoujinSource[] =
   DOUJIN_PROVIDER_DESCRIPTORS.filter((d) => d.capabilities.recommend).map(
     (d) => d.id
   );
+
+/**
+ * The All sources (unified) search sort menu: only orderings that both Hitomi
+ * and nHentai offer natively, under the same sort ids. A lane whose Doujin
+ * Provider does not offer the chosen sort is skipped, never reordered.
+ */
+export const UNIFIED_SORTS = [
+  { value: "default", label: "Newest" },
+  { value: "popular-today", label: "Popular — today" },
+  { value: "popular-week", label: "Popular — this week" },
+  { value: "popular-month", label: "Popular — this month" },
+] as const satisfies readonly DoujinSortOption[];
+export type UnifiedSort = (typeof UNIFIED_SORTS)[number]["value"];
+
+/** Whether a value names an All sources sort. */
+export function isUnifiedSort(value: unknown): value is UnifiedSort {
+  return UNIFIED_SORTS.some((sort) => sort.value === value);
+}
 
 /** Whether a Doujin Provider id names one whose searches can be watched. */
 export function canWatchDoujinSource(source: unknown): boolean {

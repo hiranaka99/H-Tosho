@@ -22,6 +22,7 @@ import type {
   UnifiedSearchProgress,
   UnifiedSearchStreamEvent,
 } from "../src/contracts/doujin.js";
+import type { UnifiedSort } from "../src/contracts/doujinProviders/index.js";
 
 initDb();
 
@@ -57,16 +58,26 @@ let hitomiItems: DoujinSearchResult[] = [];
 const hitomiQueries: string[] = [];
 /** How many items each Hitomi lane request asked for, in order. */
 const hitomiLimits: number[] = [];
+/** The sort each Hitomi lane request asked for, in order. */
+const hitomiSorts: string[] = [];
 let nhentaiItems: DoujinSearchResult[] = [];
 /** Every query the nHentai lane sent, in order. */
 const nhentaiQueries: string[] = [];
+/** The sort each nHentai lane request asked for, in order. */
+const nhentaiSorts: string[] = [];
 let nhentaiFail = false;
 /** When set, the nHentai lane waits for it: a provider slower than Hitomi. */
 let nhentaiGate: Promise<void> | null = null;
 
-hitomi.searchPage = async (query: string, offset: number, limit: number) => {
+hitomi.searchPage = async (
+  query: string,
+  offset: number,
+  limit: number,
+  sort = "default"
+) => {
   hitomiQueries.push(query);
   hitomiLimits.push(limit);
+  hitomiSorts.push(sort);
   return {
     items: hitomiItems.slice(offset, offset + limit),
     total: hitomiItems.length,
@@ -75,9 +86,11 @@ hitomi.searchPage = async (query: string, offset: number, limit: number) => {
 const stubNhentaiSearchPage = async (
   query: string,
   offset: number,
-  limit: number
+  limit: number,
+  sort = "default"
 ) => {
   nhentaiQueries.push(query);
+  nhentaiSorts.push(sort);
   if (nhentaiGate) await nhentaiGate;
   if (nhentaiFail) throw new Error("upstream down");
   return {
@@ -1065,6 +1078,169 @@ test("an E-Hentai lane that meets a temporary ban says so and offers no retry, w
     assert.equal(lane?.status, "rate-limited");
     assert.equal(lane?.message, message);
     assert.equal(lane?.retryable, false);
+  } finally {
+    ehentai.searchChunk = originalChunk;
+    removeEhentaiAccount(getAccountRevision());
+  }
+});
+
+// ---------------- sort ----------------
+
+async function sorted(
+  query: string,
+  sort: UnifiedSort
+): Promise<UnifiedSearchPage> {
+  return runUnifiedSearch(
+    { query, sort, principal: PRINCIPAL },
+    new AbortController().signal
+  );
+}
+
+test("a Popular sort is asked of Hitomi and nHentai natively and their cards interleave", async () => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  hitomiItems = [
+    item("hitomi", "pop-h1", { artists: ["Hit One"] }),
+    item("hitomi", "pop-h2", { artists: ["Hit Two"] }),
+  ];
+  nhentaiItems = [
+    item("nhentai", "pop-n1", { artists: ["Nh One"] }),
+    item("nhentai", "pop-n2", { artists: ["Nh Two"] }),
+  ];
+  hitomiSorts.length = 0;
+  nhentaiSorts.length = 0;
+
+  const page = await sorted("popular pass", "popular-week");
+
+  assert.deepEqual(hitomiSorts, ["popular-week"]);
+  assert.deepEqual(nhentaiSorts, ["popular-week"]);
+  assert.deepEqual(
+    page.items.map((entry) => entry.variants[0]!.galleryId),
+    ["pop-h1", "pop-n1", "pop-h2", "pop-n2"]
+  );
+});
+
+test("a cursor issued under one sort continues only that sort", async () => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  hitomiItems = Array.from({ length: 40 }, (_, i) =>
+    item("hitomi", `cur-h${i}`, { artists: [`Hit ${i}`] })
+  );
+  nhentaiItems = [];
+  const page = await sorted("cursor sort", "popular-month");
+  assert.ok(page.hasMore && page.nextCursor);
+
+  await assert.rejects(
+    runUnifiedSearch(
+      { cursor: page.nextCursor, sort: "default", principal: PRINCIPAL },
+      new AbortController().signal
+    ),
+    (error: unknown) =>
+      error instanceof UnifiedSessionError && error.kind === "stale"
+  );
+
+  hitomiSorts.length = 0;
+  const next = await runUnifiedSearch(
+    { cursor: page.nextCursor, sort: "popular-month", principal: PRINCIPAL },
+    new AbortController().signal
+  );
+  assert.ok(next.items.length > 0);
+  assert.deepEqual(
+    hitomiSorts,
+    ["popular-month"],
+    "the session keeps its sort"
+  );
+});
+
+test("the unified route takes an All sources sort but still refuses typed sort directives", async () => {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  hitomiItems = [item("hitomi", "route-sort-h")];
+  nhentaiItems = [];
+  const { api } = await import("../src/routes/api/doujin.js");
+  const post = (body: unknown) =>
+    api.request("/doujin/search/unified", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  hitomiSorts.length = 0;
+  const ok = await post({ query: "route sort", sort: "popular-today" });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(hitomiSorts, ["popular-today"]);
+
+  hitomiSorts.length = 0;
+  await post({ query: "route no sort" });
+  assert.deepEqual(hitomiSorts, ["default"], "no sort means Newest");
+
+  for (const sort of ["popular-year", "random", 7]) {
+    const bad = await post({ query: "route sort", sort });
+    assert.equal(bad.status, 400, `sort ${String(sort)} is not offered`);
+  }
+
+  for (const query of ["cat orderby:popular", "cat sortby:popularity"]) {
+    const typed = await post({ query, sort: "popular-week" });
+    assert.equal(typed.status, 400);
+    assert.match(
+      ((await typed.json()) as { error: string }).error,
+      /not available in unified search/
+    );
+  }
+});
+
+test("under a Popular sort the E-Hentai lane is skipped as Sort not supported, and Follow still watches it", async () => {
+  const originalChunk = ehentai.searchChunk;
+  saveEhentaiAccount({
+    session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+    expectedRevision: getAccountRevision(),
+  });
+  hitomiItems = [item("hitomi", "pop-skip-h", { artists: ["Hit"] })];
+  nhentaiItems = [item("nhentai", "pop-skip-n", { artists: ["Nh"] })];
+  let ehentaiCalls = 0;
+  ehentai.searchChunk = async () => {
+    ehentaiCalls++;
+    return {
+      items: [item("ehentai", "777-abcdef012345", { artists: ["Eh"] })],
+      nextCursor: null,
+      exhausted: true,
+    };
+  };
+  try {
+    const newest = await sorted("artist:foo", "default");
+    assert.equal(ehentaiCalls, 1);
+    assert.ok(
+      newest.providers.find((p) => p.source === "ehentai")?.watchQuery,
+      "Newest watches the E-Hentai lane"
+    );
+
+    const progress: UnifiedSearchProgress[] = [];
+    const page = await runUnifiedSearch(
+      { query: "artist:foo", sort: "popular-today", principal: PRINCIPAL },
+      new AbortController().signal,
+      (p) => progress.push(p)
+    );
+
+    assert.equal(
+      ehentaiCalls,
+      1,
+      "E-Hentai is never asked for its Newest order"
+    );
+    assert.equal(
+      status(progress[0], "ehentai"),
+      "not-applicable",
+      "the skipped lane never shows as searching"
+    );
+    const lane = page.providers.find((p) => p.source === "ehentai")!;
+    assert.equal(lane.status, "not-applicable");
+    assert.equal(lane.message, "Sort not supported");
+    assert.equal(lane.retryable, false);
+    assert.deepEqual(
+      page.items.map((entry) => entry.primary.source),
+      ["hitomi", "nhentai"]
+    );
+    assert.deepEqual(
+      page.providers.map((p) => [p.source, p.watchQuery]),
+      newest.providers.map((p) => [p.source, p.watchQuery]),
+      "every lane's watch query is the one a Newest search saves"
+    );
   } finally {
     ehentai.searchChunk = originalChunk;
     removeEhentaiAccount(getAccountRevision());

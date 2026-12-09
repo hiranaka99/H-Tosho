@@ -20,7 +20,10 @@ import {
   publicCover,
   publicUnifiedCovers,
 } from "../../downloader/publicCovers.js";
-import { offeredSort } from "../../contracts/doujinProviders/index.js";
+import {
+  isUnifiedSort,
+  offeredSort,
+} from "../../contracts/doujinProviders/index.js";
 import {
   isDoujinSource,
   type UnifiedSearchStreamEvent,
@@ -126,7 +129,9 @@ function unifiedError(e: unknown): {
 }
 
 /** Unified search across all doujinshi sources with bounded per-source lanes.
- *  Body: { query } to start, or { cursor, retry? } to continue a session.
+ *  Body: { query, sort? } to start, or { cursor, retry?, sort? } to continue a
+ *  session. `sort` is one of UNIFIED_SORTS (default Newest); a continuation
+ *  that names a different sort than its session's is stale.
  *  Responses are cached per cursor server-side; repeat the last cursor to
  *  replay its page. Pages are cached with raw covers; they are made public
  *  here, on the way out.
@@ -139,7 +144,7 @@ function unifiedError(e: unknown): {
 api.post("/doujin/search/unified", async (c) => {
   const body = await readJsonObject(c);
   if (!body) return c.json({ error: "Invalid request body" }, 400);
-  const { query, cursor, limit } = body;
+  const { query, cursor, limit, sort } = body;
   if (
     (query !== undefined && typeof query !== "string") ||
     (cursor !== undefined && typeof cursor !== "string")
@@ -154,6 +159,8 @@ api.post("/doujin/search/unified", async (c) => {
   ) {
     return c.json({ error: "limit must be between 1 and 50" }, 400);
   }
+  if (sort !== undefined && !isUnifiedSort(sort))
+    return c.json({ error: "sort is not an All sources sort" }, 400);
   if (cursor && query)
     return c.json(
       { error: "Send either a new query or a continuation cursor, not both" },
@@ -170,6 +177,7 @@ api.post("/doujin/search/unified", async (c) => {
     cursor,
     retry: typeof body.retry === "string" ? body.retry : undefined,
     limit,
+    sort,
     principal: currentPrincipal(c),
   };
 
