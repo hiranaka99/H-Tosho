@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { coverImage } from "../../../server/test/fixtures/coverImage";
@@ -3665,19 +3665,19 @@ test.describe("Home answers before the server does", () => {
       checks.push(route.request().postDataJSON().items.length);
       return route.fulfill({ json: { reports: [], warnings: [] } });
     });
-    // Both sections answer when the test says, 20ms apart, however late each was asked for.
+    // Each section answers when the test says, however late it was asked for.
     const recommendationsAsked = gate();
     const feedAsked = gate();
-    const answer = gate();
+    const recommendationsAnswer = gate();
+    const feedAnswer = gate();
     await page.route("**/api/recommendations", async (route) => {
       recommendationsAsked.open();
-      await answer.opened;
+      await recommendationsAnswer.opened;
       await route.fulfill({ json: recommendationSet });
     });
     await page.route("**/api/watched-searches/feed?*", async (route) => {
       feedAsked.open();
-      await answer.opened;
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await feedAnswer.opened;
       await route.fulfill({
         json: {
           items: discoveries,
@@ -3689,15 +3689,49 @@ test.describe("Home answers before the server does", () => {
         },
       });
     });
+    await page.clock.install();
     await page.goto("/");
     await Promise.all([recommendationsAsked.opened, feedAsked.opened]);
-    answer.open();
-    await expect(
+
+    // From here the page's time moves only when the test moves it, so the
+    // sections answer 20ms apart in the page's own time, however busy the
+    // machine is, and the grouping window can't close early.
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+    const showWithClockPaused = async (locator: Locator) => {
+      // React Query hands each answer to the page in a zero-delay timeout,
+      // which the paused clock schedules up to 1ms ahead. Step 1ms per poll:
+      // the few polls before the expect timeout stay well inside the window.
+      await expect
+        .poll(async () => {
+          await page.clock.runFor(1);
+          return locator.isVisible();
+        })
+        .toBe(true);
+      // Let that render's effects queue their checks. React runs them in a
+      // posted-message task, which runs before this later one.
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            const channel = new MessageChannel();
+            channel.port1.addEventListener("message", () => resolve());
+            channel.port1.start();
+            channel.port2.postMessage(null);
+          })
+      );
+    };
+    recommendationsAnswer.open();
+    await showWithClockPaused(
+      page.getByText("After the rain", { exact: true })
+    );
+    await page.clock.runFor(20);
+    feedAnswer.open();
+    await showWithClockPaused(
       page.getByRole("button", { name: "Dismiss A new chapter", exact: true })
-    ).toBeVisible();
-    await expect.poll(() => checks.length).toBeGreaterThan(0);
-    await page.waitForTimeout(300);
-    expect(checks).toEqual([titles.length + discoveries.length]);
+    );
+    await page.clock.resume();
+    await expect
+      .poll(() => checks)
+      .toEqual([titles.length + discoveries.length]);
   });
 
   test("a download completion refreshes only its own library badge", async ({
