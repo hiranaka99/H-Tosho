@@ -1,5 +1,17 @@
 # Changelog
 
+## v4.8.0
+
+**All sources** search on the Downloader can now be sorted, with results from every source merged in date order. This release also adds an anonymous daily usage report, which is on by default and can be turned off in Settings.
+
+- **Sort All sources search.** A sort menu next to the search box offers **Newest** (the default), **Popular — today**, **Popular — this week** and **Popular — this month**. Under **Newest**, results from Hitomi.la, nHentai and E-Hentai/ExHentai are merged into one newest-first list by each source's own upload date, so the first page appears once every source has answered. A page can end with fewer than 25 entries when a source needs more requests before the order is certain; **Load more** carries on. Under a Popular sort each source's results appear as soon as it answers. E-Hentai/ExHentai has no popular order, so it is skipped and its chip reads **Sort not supported**. Changing the sort re-runs the search from the first page. A source you **Retry** adds its results below the cards already shown, then joins the date order as you load more. Following a sorted search still checks for the newest galleries.
+- **Anonymous usage data.** Once a day, H-Tosho sends a small anonymous report so its developer can see how many installs there are and which sources and features they use. It holds the app version, how H-Tosho was installed, the platform, which sources and features are set up, and ranges such as how many series are matched, under a random ID created for this install. It never includes addresses, user names, API keys, passwords, cookies, searches, tags, titles, file names, paths or exact counts, and your IP address isn't stored with it. The first report goes out 10 minutes after H-Tosho starts, and each one is noted in the server log. To turn it off, switch off **Send anonymous usage data** under **Settings → Account → Usage data**, which also deletes the ID, or set `DO_NOT_TRACK=1` in H-Tosho's environment. The README's [Anonymous usage data](README.md#anonymous-usage-data) section lists every field.
+
+### Upgrade notes
+
+- **Usage reports are on after upgrading.** Existing installs start sending the anonymous report 10 minutes after they restart on this version. Turn it off as described above if you don't want to send it. Both Compose files now carry a commented `DO_NOT_TRACK=1` line you can uncomment.
+- No database migrations, and no new runtime dependencies, so **App updates** can install this release in place.
+
 ## v4.7.0
 
 Most of this release is about speed. Pages open sooner, clicks take effect at once instead of waiting for the server, and scans, syncs, searches and downloads take less time. Reviewing a provider update now shows which volume covers changed, Libraries gets faster bulk selection, and the app uses new typefaces.
