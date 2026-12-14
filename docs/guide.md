@@ -533,6 +533,18 @@ in the normal **Tasks** history and logs. Following does not maintain a separate
 delivery log, daily digest, or notification retry queue. Notifications never
 download galleries.
 
+## Anonymous usage data
+
+H-Tosho sends a small anonymous report once a day: its version, platform, which
+sources and features are set up, and ranges such as how many series are
+matched, under a random ID for this install. It never sends addresses, names,
+API keys, searches, titles or paths. It is on by default. Switch off **Send
+anonymous usage data** under **Settings → Account → Usage data** to stop the
+reports and delete the ID; setting `DO_NOT_TRACK=1` in H-Tosho's environment
+also stops them. The README's
+[Anonymous usage data](../README.md#anonymous-usage-data) section lists every
+field.
+
 ## How in-app updates work
 
 H-Tosho can check for new GitHub releases and update itself from **Settings → Account → App updates** (a notice also appears in the sidebar when a newer version is available):

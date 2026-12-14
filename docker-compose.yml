@@ -12,6 +12,8 @@ services:
       - PORT=8787
       - HOST=0.0.0.0
       - HTOSHO_DATA_DIR=/data
+      # Uncomment to stop the anonymous daily usage report (see the README).
+      # - DO_NOT_TRACK=1
     volumes:
       - h-tosho-data:/data
     restart: unless-stopped

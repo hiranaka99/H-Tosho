@@ -451,6 +451,21 @@ export class AppUpdateManager {
     return mode;
   }
 
+  /** How this copy was installed: Docker, a git checkout, a standalone build or development source. */
+  getInstallMode(): InstallMode {
+    return this.detectInstallMode();
+  }
+
+  /** The Docker image's own version, which an in-app update does not change; null outside Docker. */
+  getBaseImageVersion(): string | null {
+    if (this.detectInstallMode() !== "docker") return null;
+    return (
+      this.env.HTOSHO_BASE_IMAGE_VERSION ??
+      this.readLocalRuntimeManifest()?.version ??
+      null
+    );
+  }
+
   private readLocalRuntimeManifest(): RuntimeManifest | null {
     if (this.cachedLocalRuntime !== undefined) return this.cachedLocalRuntime;
     this.cachedLocalRuntime = parseRuntimeManifest(

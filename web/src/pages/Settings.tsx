@@ -32,6 +32,7 @@ import {
   Key,
   RotateCcw,
   Save,
+  ChartNoAxesColumn,
 } from "lucide-react";
 import {
   api,
@@ -648,6 +649,66 @@ function AppearanceCard() {
         <p className="mt-2 text-sm text-muted">
           Applies immediately. System follows your device's light or dark
           setting.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** The anonymous usage report's switch. It saves at once and rolls back if the server refuses. */
+function UsageDataCard({ enabled }: { enabled: boolean }) {
+  const qc = useQueryClient();
+  const setSaved = (value: boolean) =>
+    qc.setQueryData<SettingsType>(["settings"], (current) =>
+      current ? { ...current, sendUsageData: value } : current
+    );
+  const toggle = useMutation({
+    mutationFn: (next: boolean) => api.saveUsageData(next),
+    onMutate: async (next) => {
+      await qc.cancelQueries({ queryKey: ["settings"] });
+      setSaved(next);
+      return { previous: !next };
+    },
+    onSuccess: (_reply, next) =>
+      toast({
+        tone: "success",
+        title: next
+          ? "Anonymous usage data turned on"
+          : "Anonymous usage data turned off",
+      }),
+    onError: (error, _next, context) => {
+      if (context) setSaved(context.previous);
+      toast({
+        tone: "danger",
+        title: "Could not update anonymous usage data",
+        description: error instanceof Error ? error.message : String(error),
+      });
+    },
+  });
+  return (
+    <Card id="usage-data" className="animate-fade-up scroll-mt-16">
+      <SectionHeader
+        icon={<ChartNoAxesColumn className="h-4 w-4" />}
+        title="Usage data"
+      />
+      <CardContent className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-3">
+          <Label htmlFor="send-usage-data">Send anonymous usage data</Label>
+          <Switch
+            id="send-usage-data"
+            aria-label="Send anonymous usage data"
+            checked={enabled}
+            disabled={toggle.isPending}
+            onCheckedChange={(next) => toggle.mutate(next)}
+          />
+        </div>
+        <p className="text-sm text-muted">
+          Once a day, sends the app version, platform, which sources and
+          features are set up, and size ranges such as how many series are
+          matched, under a random ID. Never addresses, names, API keys,
+          searches, titles or paths. Turning it off deletes the ID. Setting{" "}
+          <code className="font-mono text-foreground">DO_NOT_TRACK=1</code> also
+          turns it off.
         </p>
       </CardContent>
     </Card>
@@ -3406,6 +3467,9 @@ export function Settings() {
           {mounted("account") && (
             <div hidden={tab !== "account"} className="flex flex-col gap-4">
               <AppearanceCard />
+              {renderSettingsCard((resolved) => (
+                <UsageDataCard enabled={resolved.sendUsageData} />
+              ))}
               <React.Suspense
                 fallback={<Skeleton className="h-40 w-full rounded-xl" />}
               >

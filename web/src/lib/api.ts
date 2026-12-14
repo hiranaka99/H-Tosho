@@ -178,6 +178,8 @@ export interface Settings {
   /** Days between scheduled provider refreshes of matched series; 0 = off. */
   matchRefreshIntervalDays: number;
   watchedSearchIntervalMinutes: number;
+  /** Send the anonymous usage report once a day. On unless the user turns it off. */
+  sendUsageData: boolean;
 }
 
 export interface Job {
@@ -1486,6 +1488,11 @@ export const api = {
     request(isOk, "/settings/watched-search-interval", {
       method: "PUT",
       body: JSON.stringify({ minutes }),
+    }),
+  saveUsageData: (enabled: boolean) =>
+    request(isOk, "/settings/usage-data", {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
     }),
 
   enqueue: <T extends JobType>(type: T, payload: JobPayloads[NoInfer<T>]) =>
