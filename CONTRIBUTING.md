@@ -46,7 +46,10 @@ for how the code is organized and the terms it uses, and the
 
 ## Checks
 
-CI runs these on every pull request, along with the browser tests:
+CI runs these on every pull request, along with the browser tests. A pull
+request that changes only Markdown files, `docs/` or `LICENSE` gets just the
+format check. A pull request must be up to date with `main` before it merges, so
+CI doesn't run again on `main` after the merge.
 
 ```bash
 npm run format:check

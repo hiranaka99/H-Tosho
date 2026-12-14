@@ -1,9 +1,10 @@
 name: CI
 
+# Only pull requests. The "Protect main" ruleset requires a pull request to be
+# up to date with main before it merges, so its checks have already tested
+# exactly what lands on main, and a second run after the merge would repeat them.
 on:
   pull_request:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
@@ -18,8 +19,36 @@ env:
 # The jobs run in parallel. The `check` job at the end is the status check the
 # "Protect main" ruleset requires, so it must keep that name.
 jobs:
+  changes:
+    name: Find what changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check for changes beyond the docs
+        id: diff
+        # The checkout is the pull request merged into main; its first parent is main.
+        # Only Markdown, docs/ and LICENSE count as docs: a pull request that
+        # changes nothing else gets the format check but skips the other checks.
+        run: |
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          echo "$changed"
+          if printf '%s\n' "$changed" | grep -qvE '(\.md$|^docs/|^LICENSE$|^$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only docs changed, so only the format check runs."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   static:
     name: Format, lint, typecheck, build
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -40,17 +69,22 @@ jobs:
         run: npm run format:check
 
       - name: Lint
+        if: needs.changes.outputs.code == 'true'
         # GitHub format turns findings into inline annotations on the PR diff.
         run: npm run lint -- --format github
 
       - name: Typecheck
+        if: needs.changes.outputs.code == 'true'
         run: npm run typecheck
 
       - name: Build
+        if: needs.changes.outputs.code == 'true'
         run: npm run build
 
   test:
     name: Unit tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -72,6 +106,8 @@ jobs:
 
   e2e:
     name: Browser tests (${{ matrix.shard }}/6)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -95,9 +131,33 @@ jobs:
       - name: Install dependencies
         run: npm install -g npm@12 && npm ci
 
+      - name: Find the Playwright version
+        id: playwright
+        run: echo "version=$(npx playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium for Playwright
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
+
       - name: Install Chromium for Playwright
-        # Headless runs only need the headless shell, not the full browser.
-        run: npx playwright install --with-deps --only-shell chromium
+        # Headless runs only need the headless shell, not the full browser. No
+        # --with-deps: it runs apt, which now and then took over ten minutes and
+        # timed the job out, and the runner image already has Chrome's libraries.
+        timeout-minutes: 3
+        run: npx playwright install --only-shell chromium
+
+      - name: Install missing system libraries
+        # Only if a runner image update drops a library the browser needs.
+        timeout-minutes: 5
+        run: |
+          shell=$(find ~/.cache/ms-playwright -type f -name chrome-headless-shell | head -n 1)
+          missing=$(ldd "$shell" | grep "not found" || true)
+          if [ -n "$missing" ]; then
+            echo "$missing"
+            npx playwright install-deps chromium
+          fi
 
       - name: Build
         run: npm run build
@@ -116,7 +176,7 @@ jobs:
           retention-days: 7
 
   check:
-    needs: [static, test, e2e]
+    needs: [changes, static, test, e2e]
     # Run even when a needed job fails, so the required check reports failure
     # instead of being skipped (a skipped required check counts as passing).
     if: always()
@@ -124,12 +184,14 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: Require every CI job to pass
+        # A job may be skipped only because the pull request changes nothing but docs.
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          DOCS_ONLY: ${{ needs.changes.result == 'success' && needs.changes.outputs.code == 'false' }}
         run: |
           for result in $RESULTS; do
-            if [ "$result" != "success" ]; then
-              echo "::error::A CI job did not succeed (results: $RESULTS)"
-              exit 1
-            fi
+            if [ "$result" = "success" ]; then continue; fi
+            if [ "$result" = "skipped" ] && [ "$DOCS_ONLY" = "true" ]; then continue; fi
+            echo "::error::A CI job did not succeed (results: $RESULTS)"
+            exit 1
           done
