@@ -35,6 +35,7 @@ import { interruptMetadataHistory } from "./services/metadataHistory.js";
 import { interruptMetadataRestore } from "./services/metadataRestore.js";
 import { pruneBetterEditionSearch } from "./services/betterEditionSearch.js";
 import { closeDownloadEventStreams } from "./routes/api/downloads.js";
+import { startUsageReports } from "./services/usageReport.js";
 
 const PORT = Number(process.env.PORT ?? 8787);
 // Local-only by default. Set HOST=0.0.0.0 deliberately for remote access;
@@ -202,6 +203,8 @@ function main(): void {
     startRecommendationPreloading(prefetchMedia);
   // The cover cache's first disk sweep waits until the first grids are served.
   const cancelCoverCacheSweep = scheduleCoverCacheSweep();
+  // Only the real server reports usage; tests and the browser-test server never start it.
+  const stopUsageReports = startUsageReports();
 
   const shutdown = (mode: "stop" | "restart" = "stop"): void => {
     if (shuttingDown) return;
@@ -221,6 +224,7 @@ function main(): void {
     clearInterval(matchableTimer);
     stopRecommendationPreloading();
     cancelCoverCacheSweep();
+    stopUsageReports();
     stopDatabaseMaintenance();
     clearImmediate(startupSweep);
     let exited = false;

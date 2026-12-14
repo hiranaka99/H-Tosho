@@ -17,6 +17,8 @@ import {
   setDownloaderSettings,
   getMatchRefreshIntervalDays,
   setMatchRefreshIntervalDays,
+  getSendUsageData,
+  setSendUsageData,
   MAX_MATCH_REFRESH_INTERVAL_DAYS,
   NotificationSettingsConflict,
   type ProviderSetting,
@@ -42,6 +44,7 @@ import {
   EhentaiUpstreamError,
 } from "../../downloader/ehentaiClient.js";
 import { RequestAbortedError } from "../../downloader/ehentaiGate.js";
+import { forgetUsageInstall } from "../../services/usageReport.js";
 
 import { errMsg } from "../../lib/errors.js";
 import { CREDENTIAL_FIELDS } from "./helpers.js";
@@ -135,7 +138,18 @@ api.get("/settings", (c) => {
     pollIntervalHours: getPollIntervalHours(),
     matchRefreshIntervalDays: getMatchRefreshIntervalDays(),
     watchedSearchIntervalMinutes: getWatchedSearchIntervalMinutes(),
+    sendUsageData: getSendUsageData(),
   });
+});
+
+api.put("/settings/usage-data", async (c) => {
+  const enabled = (await readJsonObject(c))?.enabled;
+  if (typeof enabled !== "boolean")
+    return c.json({ error: "enabled must be true or false" }, 400);
+  setSendUsageData(enabled);
+  // Turning reports off deletes the install's ID now, not at the next check.
+  if (!enabled) forgetUsageInstall("turned off in Settings");
+  return c.json({ ok: true, sendUsageData: enabled });
 });
 
 api.put("/settings/priorities", async (c) => {

@@ -1160,6 +1160,39 @@ behaviour is documented in the [README](../README.md) and the
 - No discovery, suggestion, refresh or notification path enqueues downloads.
   Credentials stay only in their settings.
 
+## Usage reports
+
+- `contracts/usageReport.ts` defines the anonymous usage report once: its
+  fields, the rule each value follows (`parseUsageReport`, which refuses a
+  missing or unknown field) and the bands counts are reported in
+  (`sizeBand`, `followBand`). A report holds a random install ID, versions,
+  platform, flags for the sources and features in use, bands and small capped
+  counts; never an address, name, key, query, tag, title, path or exact count.
+  The usage Worker checks H-Tosho's reports with the same rules, so a change to
+  the contract is a change to the Worker's entry for H-Tosho too.
+- `services/usageReport.ts` sends it to `USAGE_REPORT_URL`
+  (`https://usage.hiranet.de/v1/h-tosho/reports`), an address released installs
+  keep using. `startUsageReports()` is started only by `main()` in `index.ts`
+  and stopped at shutdown; `createApp()`, the tests and the browser-test server
+  start nothing. It checks 10 minutes after startup and then hourly.
+- A check (`reportUsage()`) sends nothing while **Send anonymous usage data**
+  (`sendUsageData` in `key_value_store`, on unless saved as `false`) is off or
+  `DO_NOT_TRACK` is set to anything but `0` or `false`, and then deletes
+  `DATA_DIR/usage-report.json`, so reports turned on again come from a new ID.
+  `PUT /settings/usage-data` deletes it at once when the setting is turned off.
+  Otherwise the check makes that file (mode `0600`) with a random UUID v4 when
+  it has none, and posts the report when none was accepted in the last 24
+  hours: JSON, `User-Agent: H-Tosho/<version>`, no redirects followed, a
+  15-second timeout. Only a 2xx answer records `last_report`, so anything else
+  is tried again at the next hourly check. The first failure is logged once
+  until a report gets through; each accepted report is logged. It never
+  throws.
+- Changing the report: the Worker refuses a report with a field it does not
+  know or without one it expects, and installs keep sending the fields of the
+  version they run. To add a field, make H-Tosho's entry in the Worker accept
+  reports with and without it and deploy the Worker first; only then release a
+  version that sends it. Add every new field to the README's list.
+
 ## Frontend
 
 - `lib/settleTracker.ts` is the **Settle** tracker (see the

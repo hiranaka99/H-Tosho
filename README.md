@@ -117,6 +117,7 @@ the rest:
 | `NHENTAI_API_KEY`                | none                                         | nHentai API key for higher rate limits. A key saved in Settings takes precedence.                  |
 | `HTOSHO_GITHUB_TOKEN`            | none                                         | GitHub token for update checks, if you hit GitHub's rate limit.                                    |
 | `HTOSHO_UPDATE_CHECK_DISABLED`   | off                                          | Set to `1` to turn off automatic update checks.                                                    |
+| `DO_NOT_TRACK`                   | unset                                        | Set to `1` to turn off [anonymous usage data](#anonymous-usage-data), whatever the setting says.   |
 
 ## Updating
 
@@ -130,6 +131,47 @@ docker compose pull && docker compose up -d
 
 To back up, stop H-Tosho and copy its data volume or folder. Never run
 `docker compose down -v`: it deletes your data.
+
+## Anonymous usage data
+
+To show how many people use H-Tosho and which features matter to them, H-Tosho
+sends a small anonymous report once a day. It is on by default, including after
+upgrading. To turn it off, switch off **Send anonymous usage data** under
+**Settings → Account → Usage data**, or set `DO_NOT_TRACK=1` in H-Tosho's
+environment, which turns it off whatever the setting says:
+
+```yaml
+environment:
+  - DO_NOT_TRACK=1
+```
+
+Each report contains:
+
+- A random ID created for this install. It isn't derived from your hardware or
+  accounts, and it's deleted when you turn reports off.
+- The H-Tosho version, how it was installed (Docker, git checkout, standalone
+  or development), the Docker image version when it runs in Docker, the CPU
+  architecture, the operating system and the Node.js major version.
+- Whether Kavita is connected, and which of AniList, MangaDex and MyAnimeList
+  are turned on.
+- How many series are matched, as a range such as `200-499`, whether new series
+  are scanned for and matched series refreshed on a schedule, and how many
+  Kavita library folder mappings you have (counted up to 10).
+- Whether a download output folder is set, the download format (CBZ or
+  folder), and how many galleries your download history holds, as a range.
+- Which of Hitomi, nHentai and E-Hentai you have downloads from or follow
+  searches on, how many searches you follow, as a range such as `10-49`, which
+  site a saved E-Hentai account uses, and whether an nHentai API key is set.
+- Whether you ran a Better Edition Search in the last 30 days, have any
+  Protected Fields, have Discord notifications on, keep cover history, and
+  have automatic update checks on.
+
+Reports never include addresses, user names, API keys, passwords, cookies,
+webhook URLs, searches, tags, titles, file names, paths or exact counts. Your IP
+address isn't stored with them either. The first report goes out 10 minutes
+after H-Tosho starts, then at most once a day, and each one is noted in the
+server log. Reports from an install that stops sending them are deleted after
+400 days.
 
 ## Troubleshooting
 

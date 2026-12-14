@@ -457,6 +457,36 @@ export function setWatchedSearchIntervalMinutes(minutes: number): void {
   notifySettingChange("watched-search-interval");
 }
 
+const sendUsageDataSetting = settingCache<boolean>(
+  (v) => v,
+  () => {
+    const row = getDb()
+      .select()
+      .from(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, "sendUsageData"))
+      .get();
+    // On unless the user turned it off, including on installs from before the setting.
+    return parseJson(row?.valueJson) !== false;
+  }
+);
+
+/** Whether the anonymous usage report (`services/usageReport.ts`) may be sent. On by default. */
+export function getSendUsageData(): boolean {
+  return sendUsageDataSetting.get();
+}
+
+export function setSendUsageData(enabled: boolean): void {
+  getDb()
+    .insert(schema.keyValueStore)
+    .values({ key: "sendUsageData", valueJson: JSON.stringify(enabled) })
+    .onConflictDoUpdate({
+      target: schema.keyValueStore.key,
+      set: { valueJson: JSON.stringify(enabled) },
+    })
+    .run();
+  sendUsageDataSetting.clear();
+}
+
 type SettingListener = () => void;
 const settingListeners = new Map<string, Set<SettingListener>>();
 

@@ -185,6 +185,7 @@ export const isSettings: Guard<Settings> = objectOf({
   pollIntervalHours: isNumber,
   matchRefreshIntervalDays: isNumber,
   watchedSearchIntervalMinutes: isNumber,
+  sendUsageData: isBoolean,
 });
 
 export const isJob: Guard<Job> = objectOf({

@@ -34,6 +34,11 @@ changed source files and applies pending migrations at startup, so source
 changes need no build or restart. `npm run build` produces the frontend, the
 backend, and the precompressed Brotli/gzip assets the production server uses.
 
+A server run from source (`npm run dev`, `npm start`) sends the anonymous usage
+report like any install once it has run for 10 minutes. Set `DO_NOT_TRACK=1` in
+its environment to keep development copies out of the numbers. The tests and
+the browser-test server never start the reports.
+
 See [docs/architecture.md](docs/architecture.md) and [GLOSSARY.md](GLOSSARY.md)
 for how the code is organized and the terms it uses, and the
 [user guide](docs/guide.md) for how each feature behaves.
