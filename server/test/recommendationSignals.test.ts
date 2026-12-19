@@ -166,6 +166,30 @@ function forgetKavitaMemory(): void {
   setKavitaConnection(getKavitaConnection());
 }
 
+test("signal generation alone saves search metadata for the next cold start", async (t) => {
+  const baseUrl = "https://kavita.signals";
+  setKavitaConnection({ baseUrl, apiKey: "secret" });
+  const kavita = fakeKavita(baseUrl);
+  t.mock.method(globalThis, "fetch", kavita.fetch);
+  const first = buildProfile(await buildKavitaSignals());
+  assert.equal(kavita.metadataCalls.length, 3);
+
+  forgetKavitaMemory();
+  kavita.metadataCalls.length = 0;
+  const restarted = buildProfile(await buildKavitaSignals());
+  assert.deepEqual(kavita.metadataCalls, []);
+  assert.deepEqual(restarted, first);
+  const library = await kavitaSeriesSearchMetadata(
+    new KavitaClient(baseUrl, "secret"),
+    [1, 2, 3]
+  );
+  assert.deepEqual(library.get(1), {
+    artists: ["Artist 1", "Writer"],
+    tags: ["Glasses", "Tag 1"],
+  });
+  assert.deepEqual(kavita.metadataCalls, []);
+});
+
 test("taste signals start from saved series search metadata and build the same profile as reading Kavita", async () => {
   const baseUrl = "https://kavita.seed";
   setKavitaConnection({ baseUrl, apiKey: "secret" });
@@ -179,7 +203,8 @@ test("taste signals start from saved series search metadata and build the same p
       [1, 2, 3]
     );
 
-    // Browsing the library saves its search metadata; then the app restarts.
+    // Discard the signal batch so only library browsing seeds this restart.
+    for (const id of [1, 2, 3]) invalidateRecommendationSeries(id);
     forgetKavitaMemory();
     await kavitaSeriesSearchMetadata(
       new KavitaClient(baseUrl, "secret"),
@@ -207,6 +232,7 @@ test("series search metadata saved before genres were kept is read from Kavita a
     const { getDb, schema } = await import("../src/db/index.js");
     const { kavitaConnectionKey } =
       await import("../src/services/kavitaState.js");
+    for (const id of [1, 2, 3]) invalidateRecommendationSeries(id);
     for (const seriesId of [1, 2, 3])
       getDb()
         .insert(schema.seriesSearchMetadata)

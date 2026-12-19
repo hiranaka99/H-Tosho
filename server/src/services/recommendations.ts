@@ -1,5 +1,7 @@
 import {
+  buildLocalProfile,
   buildProfile,
+  localProfileTags,
   isBoilerplateTag,
   startTagBackfill,
   type ProfileTerm,
@@ -26,11 +28,13 @@ import { mapLimit } from "../lib/http.js";
 import { noteGalleryTagsRecorded } from "./galleryDuplicates.js";
 import {
   getDownloaderSettings,
+  getRecommendationSettings,
   onSettingChange,
   setRecommendationSettings,
 } from "./settings.js";
 import {
   buildKavitaSignals,
+  startKavitaSignals,
   clearRecommendationSignals,
   onRecommendationSeriesChange,
 } from "./recommendationSignals.js";
@@ -43,6 +47,7 @@ import {
 import {
   rankCandidates,
   selectBalancedRecommendations,
+  selectionExclusions,
   selectRecommendations,
 } from "./recommendationRanking.js";
 import type { Candidate } from "./recommendationRanking.js";
@@ -345,7 +350,7 @@ const TAG_RESOLVE_CONCURRENCY = 8;
  * out, so a later call retries it.
  */
 async function resolveTagNames(
-  profile: TasteProfile,
+  terms: ProfileTerm[],
   provider: DoujinProvider | null | undefined,
   known: TagResolutions = new Map()
 ): Promise<TagResolutions> {
@@ -354,7 +359,7 @@ async function resolveTagNames(
   if (!resolveTagInfo) return out;
   const names = [
     ...new Set(
-      profile.terms
+      terms
         .filter(
           (t) =>
             t.kind === "tag" &&
@@ -393,7 +398,11 @@ async function resolveProfileTags(
   known?: TagResolutions
 ): Promise<Map<string, ResolvedTagInfo>> {
   const out = new Map<string, ResolvedTagInfo>();
-  for (const [key, info] of await resolveTagNames(profile, provider, known))
+  for (const [key, info] of await resolveTagNames(
+    profile.terms,
+    provider,
+    known
+  ))
     if (info) out.set(key, info);
   return out;
 }
@@ -763,6 +772,7 @@ function localDate(d = new Date()): string {
 const HISTORY_KEY = "recommendations-history";
 const HISTORY_DAYS = 30;
 const MAX_HISTORY = 1200;
+const HISTORY_ELIGIBILITY_BATCH = 50;
 /** Rows past `MAX_HISTORY` that feedback writes tolerate before pruning; rolls always prune. */
 const HISTORY_PRUNE_BUFFER = 50;
 
@@ -1088,15 +1098,22 @@ async function doGenerate(
   // The recommending Doujin Providers; swapping one invalidates the pool.
   const providers = SOURCES.map((source) => getDoujinProvider(source));
   const tagProvider = providers.find((p) => p?.resolveTagInfo !== undefined);
-  const kavitaSignalsBuilt = buildKavitaSignals();
+  // Excluded download roots come from the Kavita library listing. Wait for
+  // those paths on a cold start before counting any local downloads.
+  const kavitaSignalsBuilt = getRecommendationSettings().excludedLibraryIds
+    .length
+    ? (await startKavitaSignals()).signals
+    : buildKavitaSignals();
+  const local = buildLocalProfile();
   // A cold pool always searches, so resolve the tags that need no Kavita
   // signals (downloads, likes, watches) while those signals load. The full
   // profile below reuses these and resolves only what Kavita adds.
-  const earlyTags: Promise<TagResolutions> = candidatePoolExpired(providers)
-    ? resolveTagNames(buildProfile([]), tagProvider)
-    : Promise.resolve(new Map());
+  const earlyTags: Promise<TagResolutions> =
+    tagProvider && candidatePoolExpired(providers)
+      ? resolveTagNames(localProfileTags(local), tagProvider)
+      : Promise.resolve(new Map());
   const kavitaSignals = await kavitaSignalsBuilt;
-  const profile = buildProfile(kavitaSignals);
+  const profile = buildProfile(kavitaSignals, local);
   // Downloaded, queued, owned, dismissed, and unreviewed Following items are
   // hard exclusions. History is initially a freshness exclusion, then becomes
   // the least-recent fallback pool.
@@ -1104,7 +1121,7 @@ async function doGenerate(
   // One exclusion snapshot serves every eligibility pass of this roll. Mid-roll
   // taste/feedback changes bump profileRevision and re-run the roll, and the
   // response path (withOwned) revalidates against fresh state.
-  const eligibility = buildEligibilityContext();
+  const eligibility = buildEligibilityContext(undefined, local.feedback);
   const hardExcluded = new Set([
     ...eligibility.activeDownloads,
     ...eligibility.owned,
@@ -1142,30 +1159,32 @@ async function doGenerate(
     reasons: item.reasons,
     matched: new Set(),
   });
-  const readFreshPool = async () => {
-    const combined = new Map<string, DoujinSearchResult>();
-    for (const candidate of pool.candidates.values())
-      combined.set(keyOf(candidate.result), candidate.result);
-    for (const item of pool.popular) {
-      const k = keyOf(item);
-      if (!combined.has(k)) combined.set(k, item);
+  // Recheck the retained pool once per roll. A fresh library result replaces
+  // its old metadata and verdict; popular top-ups defer to library results.
+  const eligibleKeys = new Set<string>();
+  const checkBatch = async (batch: DoujinSearchResult[]) => {
+    const fresh = new Map<string, DoujinSearchResult>();
+    for (const result of batch) {
+      const key = keyOf(result);
+      if (freshExcluded.has(key)) continue;
+      eligibleKeys.delete(key);
+      fresh.set(key, result);
     }
-    const eligible = await eligibleRecommendations(
-      [...combined.values()],
+    if (!fresh.size) return;
+    for (const result of await eligibleRecommendations(
+      [...fresh.values()],
       eligibility
-    );
-    const eligibleKeys = new Set(eligible.map(keyOf));
-    const candidates = new Map(
-      [...pool.candidates].filter(
-        ([key]) => eligibleKeys.has(key) && !freshExcluded.has(key)
-      )
-    );
-    const popular = pool.popular.filter((item) => {
-      const k = keyOf(item);
-      return eligibleKeys.has(k) && !freshExcluded.has(k);
-    });
-    return { candidates, popular };
+    ))
+      eligibleKeys.add(keyOf(result));
   };
+  const eligibleLibrary = () =>
+    new Map([...pool.candidates].filter(([key]) => eligibleKeys.has(key)));
+  const eligiblePopular = () =>
+    pool.popular.filter((item) => eligibleKeys.has(keyOf(item)));
+  await checkBatch([
+    ...pool.popular,
+    ...[...pool.candidates.values()].map((candidate) => candidate.result),
+  ]);
   // Count picks under the same gallery/work/artist constraints as selection,
   // rather than treating many galleries from one artist as a full pool. This
   // probe leaves the roll's RNG untouched and fetching stays bounded to one batch.
@@ -1185,12 +1204,13 @@ async function doGenerate(
       () => 0
     ).length >=
     TOTAL_PICKS + RESERVE_PICKS;
-  let { candidates, popular } = await readFreshPool();
+  let candidates = eligibleLibrary();
+  let popular = eligiblePopular();
   let resolvedTags = new Map<string, ResolvedTagInfo>();
   if (!fillsPicksAndReserves(candidates, popular)) {
     if (
       profile.terms.length >= MIN_PROFILE_TERMS ||
-      getRecommendationFeedback().liked.length > 0
+      local.feedback.liked.length > 0
     ) {
       resolvedTags = await resolveProfileTags(
         profile,
@@ -1213,7 +1233,11 @@ async function doGenerate(
       for (const [key, candidate] of fetched)
         pool.candidates.set(key, candidate);
       pool.candidates = new Map([...pool.candidates].slice(-480));
-      ({ candidates, popular } = await readFreshPool());
+      await checkBatch(
+        [...fetched.values()].map((candidate) => candidate.result)
+      );
+      candidates = eligibleLibrary();
+      popular = eligiblePopular();
     }
     // The popular fallback only tops up what library candidates cannot fill.
     if (!fillsPicksAndReserves(candidates, [])) {
@@ -1228,7 +1252,10 @@ async function doGenerate(
       );
       for (const item of fetchedPopular) popularByKey.set(keyOf(item), item);
       pool.popular = [...popularByKey.values()].slice(-240);
-      ({ candidates, popular } = await readFreshPool());
+      await checkBatch(
+        fetchedPopular.filter((item) => !pool.candidates.has(keyOf(item)))
+      );
+      popular = eligiblePopular();
     }
   }
   candidateCount = candidates.size;
@@ -1272,26 +1299,25 @@ async function doGenerate(
   let repeatedCount = 0;
   let repeatedToday = false;
   if (items.length < TOTAL_PICKS) {
-    const historyDateByKey = new Map(
-      history.map((entry) => [entry.key, entry.date])
-    );
-    const eligibleHistory = await eligibleRecommendations(
-      history.map((entry) => entry.item),
-      eligibility
-    );
-    for (const item of eligibleHistory) {
-      // Preserve least-recent ordering while enforcing artist/work exclusions.
-      const selected = selectRecommendations(
-        [asCandidate(item)],
-        1,
-        rng,
-        items
+    const exclusions = selectionExclusions(items);
+    for (
+      let i = 0;
+      i < history.length && items.length < TOTAL_PICKS;
+      i += HISTORY_ELIGIBILITY_BATCH
+    ) {
+      const batch = history.slice(i, i + HISTORY_ELIGIBILITY_BATCH);
+      const eligible = await eligibleRecommendations(
+        batch.map((entry) => entry.item),
+        eligibility
       );
-      if (!selected.length) continue;
-      items.push(item);
-      repeatedCount += 1;
-      repeatedToday ||= historyDateByKey.get(keyOf(item)) === date;
-      if (items.length >= TOTAL_PICKS) break;
+      const allowed = new Set(eligible);
+      for (const entry of batch) {
+        if (!allowed.has(entry.item) || !exclusions.take(entry.item)) continue;
+        items.push(entry.item);
+        repeatedCount += 1;
+        repeatedToday ||= entry.date === date;
+        if (items.length >= TOTAL_PICKS) break;
+      }
     }
   }
   // Reserves are ordered highest-scored first so card dismissals promote strong spares.
@@ -1570,7 +1596,7 @@ export async function getRecommendations(): Promise<RecommendationResponse> {
     const date = localDate();
     const current = readCached(date);
     if (current) return withOwned(current, undefined, SERVED_ELIGIBILITY);
-    return generateFor(date, 0).then(withOwned);
+    return withOwned(await generateFor(date, 0), undefined, SERVED_ELIGIBILITY);
   });
 }
 
@@ -1581,6 +1607,8 @@ export type CoverWarmer = (
 
 /** Attempts per displayed set before cover warming gives up until the set changes. */
 const COVER_WARM_ATTEMPTS = 5;
+// Changed under the displayed-set lock. Feedback keeps the generation stamp.
+let displayedGeneration: string | undefined;
 
 /**
  * Prepare each day's persisted picks — and their cover images — even when no
@@ -1592,25 +1620,48 @@ export function startRecommendationPreloading(
   let pending = false;
   // Warming is keyed by the displayed set's generation stamp, so a new day, a
   // manual refresh or a settings re-roll each warm their own covers once.
-  let warmed: { generatedAt: string; attempts: number; done: boolean } | null =
-    null;
-  const warm = async (): Promise<void> => {
-    if (!warmCovers) return;
-    const set = readDisplayedSet();
-    if (!set) return;
-    if (warmed?.generatedAt !== set.generatedAt)
-      warmed = { generatedAt: set.generatedAt, attempts: 0, done: false };
-    if (warmed.done || warmed.attempts >= COVER_WARM_ATTEMPTS) return;
-    warmed.attempts += 1;
-    const urls = [...set.items, ...set.reserve]
-      .map((item) => item.coverUrl)
-      .filter(
-        (url): url is string =>
-          typeof url === "string" && url.startsWith("http")
+  let warmed:
+    | {
+        date: string;
+        generatedAt: string;
+        urls: string[];
+        attempts: number;
+      }
+    | undefined;
+  const prepare = async () => {
+    if (
+      warmed?.date !== localDate() ||
+      warmed.generatedAt !== displayedGeneration
+    ) {
+      warmed = await recommendationMutations.run(
+        ["displayed-set"],
+        async () => {
+          const date = localDate();
+          const cached = readCached(date);
+          // A restarted server holds no Doujin Provider verdicts; judging the cached
+          // cards and spares here spares the next page load that recheck.
+          if (cached)
+            await eligibleRecommendations(
+              [...cached.items, ...cached.reserve],
+              undefined,
+              SERVED_ELIGIBILITY
+            );
+          const set = cached ?? (await generateFor(date, 0));
+          displayedGeneration = set.generatedAt;
+          const urls = [...set.items, ...set.reserve]
+            .map((item) => item.coverUrl)
+            .filter(
+              (url): url is string =>
+                typeof url === "string" && url.startsWith("http")
+            );
+          return { date, generatedAt: set.generatedAt, urls, attempts: 0 };
+        }
       );
-    const { failed } = await warmCovers(urls);
-    // Cached covers are disk hits, so retrying only re-fetches the failures.
-    if (failed === 0) warmed.done = true;
+    }
+    if (!warmCovers || warmed.attempts >= COVER_WARM_ATTEMPTS) return;
+    warmed.attempts++;
+    const { failed } = await warmCovers(warmed.urls);
+    if (failed === 0) warmed.attempts = COVER_WARM_ATTEMPTS;
     else
       console.warn(
         `[recommendations] ${failed} cover(s) failed to prefetch; retrying in one minute`
@@ -1619,30 +1670,10 @@ export function startRecommendationPreloading(
   const preload = (): void => {
     if (pending) return;
     pending = true;
-    void recommendationMutations
-      .run(["displayed-set"], async () => {
-        const date = localDate();
-        const cached = readCached(date);
-        if (!cached) await generateFor(date, 0);
-        // A restarted server holds no Doujin Provider verdicts; judging the cached
-        // cards and spares here spares the next page load that recheck.
-        else
-          await eligibleRecommendations(
-            [...cached.items, ...cached.reserve],
-            undefined,
-            SERVED_ELIGIBILITY
-          );
-      })
+    void prepare()
       .catch((error: unknown) => {
         console.warn(
           "[recommendations] daily preload failed; retrying in one minute:",
-          error
-        );
-      })
-      .then(() => warm())
-      .catch((error: unknown) => {
-        console.warn(
-          "[recommendations] cover prefetch failed; retrying in one minute:",
           error
         );
       })
@@ -1672,7 +1703,11 @@ export async function refreshRecommendations(): Promise<RecommendationResponse> 
     // No cache pre-delete: a successful generation overwrites today's row, and
     // keeping the last good set means a failed refresh degrades to stale picks
     // instead of forcing every request into a full regeneration.
-    return withOwned(await generateFor(date, ++refreshNonce));
+    return withOwned(
+      await generateFor(date, ++refreshNonce),
+      undefined,
+      SERVED_ELIGIBILITY
+    );
   });
 }
 /** A dismiss, undo or feedback request names a gallery it may not act on. */
@@ -1835,6 +1870,7 @@ function commitDisplayedSet(
     if (served.length) addHistory(set.date, served);
     writeCached(set);
   });
+  displayedGeneration = set.generatedAt;
 }
 
 /**
