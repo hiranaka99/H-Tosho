@@ -54,17 +54,12 @@ export default defineConfig({
               test: /node_modules[\\/](react-router|@tanstack[\\/]react-query)[\\/]/,
               priority: 3,
             },
-            // Slot (Button asChild) is needed at startup; keep it apart so the dialog and
-            // switch primitives only load with the screens that use them.
+            // Button asChild needs Slot at startup. Let Rolldown split the remaining
+            // Radix modules by usage so Switch never pulls dialog code into Libraries.
             {
               name: "radix-slot",
               test: /node_modules[\\/]@radix-ui[\\/]react-(slot|compose-refs)[\\/]/,
               priority: 2,
-            },
-            {
-              name: "radix-ui",
-              test: /node_modules[\\/]@radix-ui[\\/]/,
-              priority: 1,
             },
           ],
         },

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { loadedChunksMatching } from "./chunks";
 import { recommendationSet, seriesDetail } from "./fixtures";
 
 const mangaDexArtist = "9abe212d-e010-413d-b0de-8c14b96c19e8";
@@ -203,6 +204,23 @@ test.beforeEach(async ({ page }) => {
   await page
     .getByRole("button", { name: "Browse artist works", exact: true })
     .click();
+});
+
+test("Identify and Artist Works render covers without GalleryCard or Downloader ownership helpers", async ({
+  page,
+}) => {
+  await expect(
+    page.getByRole("img", { name: "An unexpected catalogue title" })
+  ).toBeVisible();
+  expect(
+    await loadedChunksMatching(page, /Loading artist results/)
+  ).not.toEqual([]);
+  expect(
+    await loadedChunksMatching(
+      page,
+      /data-watch-origin|data-improves-on|A matching series already exists in your Kavita library/
+    )
+  ).toEqual([]);
 });
 
 test("artist browsing bypasses title matching, preserves provider pages, and reviews before applying", async ({
