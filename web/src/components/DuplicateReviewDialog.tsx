@@ -1,5 +1,5 @@
 import { Copy, Sparkles } from "lucide-react";
-import type { DuplicateCheck } from "../lib/api";
+import type { DuplicateCheck } from "../lib/api/downloads";
 import { sourceDisplayName } from "../lib/utils";
 import { Button, Badge } from "./ui";
 import {

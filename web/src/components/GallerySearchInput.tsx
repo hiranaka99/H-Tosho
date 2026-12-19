@@ -1,7 +1,11 @@
 import * as React from "react";
 import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Search, X } from "lucide-react";
-import { api, type DoujinSource, type DoujinSuggestion } from "../lib/api";
+import {
+  doujinSuggestions,
+  type DoujinSource,
+  type DoujinSuggestion,
+} from "../lib/api/doujin";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
 import { useDepsChanged } from "../lib/useDepsChanged";
@@ -83,7 +87,7 @@ function useSuggestions(termKey: SuggestionKey | null, active: boolean) {
       queryKey: [, keySource, keyLookup, keyContext],
       signal,
     }) => {
-      const result = await api.doujinSuggestions(
+      const result = await doujinSuggestions(
         keySource,
         keyLookup,
         keyContext ?? undefined,

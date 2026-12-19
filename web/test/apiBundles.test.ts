@@ -3,18 +3,23 @@ import { test } from "node:test";
 import { resolve } from "node:path";
 import { build } from "vite";
 
-// Bundle the public API entry points independently of the compatibility facade.
+function bundledContracts(...domains: string[]) {
+  return contractsForEntries(
+    domains.map((domain) =>
+      resolve(import.meta.dirname, "../src/lib/api", domain + ".ts")
+    )
+  );
+}
+
 // Inspect what Vite actually shipped, including transitive contract imports.
-async function bundledContracts(...domains: string[]) {
+async function contractsForEntries(entry: string[]) {
   const result = await build({
     configFile: false,
     logLevel: "silent",
     build: {
       write: false,
       lib: {
-        entry: domains.map((domain) =>
-          resolve(import.meta.dirname, "../src/lib/api", domain + ".ts")
-        ),
+        entry,
         formats: ["es"],
       },
     },
@@ -65,6 +70,16 @@ test("landing route APIs leave lazy feature contracts out of startup", async () 
   ]) {
     assert.ok(!contracts.has(feature), feature);
   }
+});
+
+test("the app updates card ships without other lazy feature contracts", async () => {
+  const contracts = await contractsForEntries([
+    resolve(import.meta.dirname, "../src/components/AppUpdatesCard.tsx"),
+  ]);
+  assert.deepEqual(
+    Object.values(lazyContracts).filter((name) => contracts.has(name)),
+    ["appUpdate.ts"]
+  );
 });
 
 test("each lazy feature can ship its own validators independently", async () => {

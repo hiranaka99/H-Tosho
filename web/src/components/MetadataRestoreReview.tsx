@@ -1,7 +1,9 @@
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { api, ApiError } from "../lib/api";
+import { ApiError } from "../lib/api/core";
+import { fieldPolicy, saveFieldPolicy } from "../lib/api/fieldPolicy";
+import { metadataRestorePreview, restoreMetadata } from "../lib/api/metadata";
 import { withUniqueKeys } from "../lib/utils";
 import { Button, Spinner } from "./ui";
 import { LazyDetails } from "./LazyDetails";
@@ -84,7 +86,7 @@ export function MetadataRestoreReview({
   const qc = useQueryClient();
   const policy = useQuery({
     queryKey: queryKeys.fieldPolicy(seriesId),
-    queryFn: ({ signal }) => api.fieldPolicy(seriesId, { signal }),
+    queryFn: ({ signal }) => fieldPolicy(seriesId, { signal }),
   });
   const [side, setSide] = React.useState<RestoreSnapshotSide>("before");
   const [fields, setFields] = React.useState<RestorableMetadataField[]>([]);
@@ -158,7 +160,7 @@ export function MetadataRestoreReview({
     setReviewed(false);
     setCoverReviewed(false);
     try {
-      const result = await api.metadataRestorePreview(seriesId, detail.id, {
+      const result = await metadataRestorePreview(seriesId, detail.id, {
         snapshot: side,
         fields,
         nativeLockFields: nativeFields,
@@ -187,7 +189,7 @@ export function MetadataRestoreReview({
     invalidate();
     setPending("unlock");
     try {
-      const saved = await api.saveFieldPolicy(seriesId, {
+      const saved = await saveFieldPolicy(seriesId, {
         lockedFields: policy.data.lockedFields.filter((key) => key !== field),
         expectedRevision: policy.data.revision,
       });
@@ -219,7 +221,7 @@ export function MetadataRestoreReview({
     setPending("queue");
     setError(null);
     try {
-      const result = await api.restoreMetadata(seriesId, {
+      const result = await restoreMetadata(seriesId, {
         previewId: preview.id,
         idempotencyKey: approvalKey.current,
         ...(needsCoverReview ? { acceptCoverConversion: coverReviewed } : {}),
