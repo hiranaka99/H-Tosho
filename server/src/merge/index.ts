@@ -12,7 +12,7 @@ import {
 import { queueDownloadedMatchDiscovery } from "../services/downloadDiscovery.js";
 import {
   findDuplicateReports,
-  invalidateDuplicateLibrary,
+  invalidateDuplicateArchive,
   prepareDuplicateCheck,
 } from "../services/galleryDuplicates.js";
 import { kavitaConnectionKey } from "../services/kavitaState.js";
@@ -181,7 +181,7 @@ const productionLibraryIndex: MergeLibraryIndexPort = {
         .map((report) => `${report.source}:${report.galleryId}`)
     );
   },
-  invalidateDuplicateLibrary,
+  invalidateDuplicateArchive,
   queueMatchDiscovery: queueDownloadedMatchDiscovery,
 };
 

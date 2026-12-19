@@ -359,6 +359,10 @@ export function migrateSchema(sqlite: Database.Database): void {
       // 29: indexes for listing Better Edition finds and reading the search memory.
       createIndexes(sqlite, true);
     },
+    () => {
+      // 30: file stamps for archives without comparable ComicInfo metadata.
+      createSchemaTables(sqlite);
+    },
   ];
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1;
