@@ -90,6 +90,19 @@ export function metadataValueKey(
   });
 }
 
+/** Actual changes include native locks and fields outside the intended patch. */
+export function changedMetadataFields(
+  before: MetadataSnapshot | null | undefined,
+  after: MetadataSnapshot | null | undefined
+): string[] {
+  if (!before || !after) return [];
+  return Object.keys(before.fields).filter(
+    (field) =>
+      metadataValueKey(before.fields[field]) !==
+      metadataValueKey(after.fields[field])
+  );
+}
+
 /** Only values representable by Kavita's metadata endpoint can be promised exactly. */
 export function getMetadataRestoreFieldAvailability(
   field: string,

@@ -1098,6 +1098,110 @@ function inboxTotal(searchId: number): number {
   return listGalleryFeed({ searchId, view: "inbox" }).total;
 }
 
+it("Home cards and badge counts can omit watch choices while keeping labels and totals", async (t) => {
+  const { api } = await import("../src/routes/api.js");
+  const watch = addWatchedSearch("hitomi", "artist:slim");
+  const db = getDb();
+  db.insert(schema.watchedSearchNew)
+    .values(batchFind(watch.id, "hitomi", "slim"))
+    .run();
+  const url = `/watched-searches/feed?view=inbox&searchId=${watch.id}&limit=1`;
+  const prepare = t.mock.method(Database.prototype, "prepare");
+  const slim = await api.request(url + "&includeWatches=false");
+  assert.equal(slim.status, 200);
+  const body = await readJson(slim);
+  assert.equal("watches" in body, false);
+  assert.equal(body.items[0].watchLabel, watch.query);
+  assert.equal(body.inboxCount, 1);
+  assert.equal(
+    prepare.mock.calls.some(({ arguments: [query] }) =>
+      /from "watched_searches"/i.test(query)
+    ),
+    false
+  );
+  const full = await api.request(url, {
+    headers: { "If-None-Match": slim.headers.get("etag")! },
+  });
+  assert.equal(full.status, 200);
+  const { watches, ...page } = await readJson(full);
+  assert.ok(watches.length);
+  assert.deepEqual(body, page);
+  assert.equal((await api.request(url + "&includeWatches=bad")).status, 400);
+});
+
+it("History and Recently added stream distinct galleries in index order and Inbox seeks by watch", (t) => {
+  const db = getDb();
+  db.insert(schema.watchedSearchNew)
+    .values(
+      [
+        batchFind(92001, "hitomi", "oldest"),
+        batchFind(92001, "hitomi", "shared"),
+        batchFind(92001, "nhentai", "shared"),
+        batchFind(92002, "hitomi", "shared"),
+      ].map((row) => ({ ...row, foundAt: "2099-01-01" }))
+    )
+    .run();
+  const first = listGalleryFeed({ view: "history", limit: 2 });
+  assert.deepEqual(
+    first.items.map((item) => [item.searchId, item.source]),
+    [
+      [92002, "hitomi"],
+      [92001, "nhentai"],
+    ]
+  );
+  assert.equal(
+    listGalleryFeed({ view: "history", offset: 2, limit: 1 }).items[0]
+      .galleryId,
+    "oldest"
+  );
+  assert.deepEqual(listNewGalleries(2), first.items);
+
+  const sqlite = new Database(
+    path.join(process.env.HTOSHO_DATA_DIR!, "htosho.db"),
+    { readonly: true }
+  );
+  t.after(() => sqlite.close());
+  const prepare = t.mock.method(Database.prototype, "prepare");
+  function plan(read: () => void) {
+    prepare.mock.resetCalls();
+    read();
+    return prepare.mock.calls
+      .map(({ arguments: [query] }) => query)
+      .filter((query) => query.includes("watched_search_new"))
+      .flatMap((query) =>
+        sqlite
+          .prepare<number[], { detail: string }>(`EXPLAIN QUERY PLAN ${query}`)
+          .all(...Array<number>(query.split("?").length - 1).fill(1))
+      )
+      .map((row) => row.detail)
+      .join("\n");
+  }
+  // Cold counts only touch unreviewed finds for review and Better Edition state.
+  db.update(schema.watchedSearchNew)
+    .set({ betterEditionJson: '{"title":"Older"}' })
+    .where(eq(schema.watchedSearchNew.searchId, 92001))
+    .run();
+  const cold = plan(() => listGalleryFeed({ view: "history", limit: 2 }));
+  assert.match(cold, /idx_watched_search_new_unreviewed/);
+  assert.doesNotMatch(cold, /TEMP B-TREE|MATERIALIZE/);
+  assert.equal(
+    listGalleryFeed({ view: "history" }).betterEditionCount,
+    first.betterEditionCount + 2
+  );
+  // The totals and watch choices are already warm. A page only needs winners.
+  for (const read of [
+    () => listGalleryFeed({ view: "history", limit: 2 }),
+    () => listNewGalleries(2),
+  ]) {
+    const steps = plan(read);
+    assert.match(steps, /idx_watched_search_new_history/);
+    assert.doesNotMatch(steps, /idx_watched_search_new_unreviewed/);
+    assert.doesNotMatch(steps, /TEMP B-TREE|MATERIALIZE/);
+  }
+  const inbox = plan(() => listGalleryFeed({ view: "inbox", searchId: 92001 }));
+  assert.match(inbox, /SEARCH .*idx_watched_search_new_watch_inbox/);
+});
+
 const hits = (prefix: string, count: number, uploadedAt?: string) =>
   Array.from({ length: count }, (_, i) => ({
     source: "hitomi",

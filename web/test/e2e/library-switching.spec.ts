@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { animationsSettled, pickLibrary, requestsSettled } from "./libraryPage";
+import { sweepTargets } from "./prefetchIntent";
 
 /** Library 7 holds two shelf pages (50 series); library 8 holds three. */
 const SHELVES: Record<number, { id: number; name: string; cover: string }[]> = {
@@ -156,7 +157,19 @@ test("hovering or focusing a library tab prefetches its series and auto-match se
   const requests = await mockLibraries(page);
   await page.goto("/libraries/7");
   await expect(page.getByText("Manga 01", { exact: true })).toBeVisible();
+  await sweepTargets(libraryTabs(page).getByRole("radio"));
+  const cards = page.getByRole("button", {
+    name: /^Review metadata for Manga/,
+  });
+  await sweepTargets(cards);
+  await cards.first().dispatchEvent("pointerdown", { button: 2 });
+  await requestsSettled(page);
+  expect(requests.filter((path) => /^\/api\/series\/\d/.test(path))).toEqual(
+    []
+  );
   expect(requests).not.toContain("/api/kavita/libraries/8/series");
+  await cards.first().dispatchEvent("pointerdown", { button: 0 });
+  await expect.poll(() => requests).toContain("/api/series/100");
 
   await libraryTabs(page)
     .getByRole("radio", { name: "Other", exact: true })
@@ -275,6 +288,31 @@ test("below-the-fold cards are contained, and an open card menu stays fully visi
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
   }
+});
+
+test("typing on page two never mounts the unfiltered first page", async ({
+  page,
+}) => {
+  await mockLibraries(page);
+  await page.goto("/libraries/7");
+  await page
+    .getByRole("navigation", { name: "Pages" })
+    .getByRole("button", { name: "Next", exact: true })
+    .click();
+  await expect(page.getByText("Manga 41", { exact: true })).toBeVisible();
+  // Inspect inserted nodes even if React replaces them before the next frame.
+  const flash = await page.evaluateHandle(() => {
+    const seen: string[] = [];
+    new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes)
+          if (node.textContent?.includes("Manga 01")) seen.push("Manga 01");
+    }).observe(document.body, { childList: true, subtree: true });
+    return seen;
+  });
+  await page.getByLabel("Filter series, artists or tags").fill("Manga 2");
+  await expect(page.getByText("Manga 20", { exact: true })).toBeVisible();
+  expect(await flash.jsonValue()).toEqual([]);
 });
 
 test("hovering Next warms the next page's first six covers, and Next still works by keyboard and touch", async ({
