@@ -17,6 +17,16 @@ import { xmlSafeSeriesTitle, xmlSafeText } from "./xmlChar.js";
 const deflateRawAsync = promisify(deflateRaw);
 const inflateRawAsync = promisify(inflateRaw);
 
+const archiveListeners = new Set<(file: string) => void>();
+/** Notify indexes at publication, even if a later step of the Task fails. */
+export function onArchiveChange(listener: (file: string) => void): void {
+  archiveListeners.add(listener);
+}
+function archiveChanged(file: string): void {
+  invalidateCdCache(file);
+  for (const listener of archiveListeners) listener(file);
+}
+
 /**
  * Dependency-free ZIP (CBZ) reader + single-entry rewriter.
  *
@@ -696,7 +706,7 @@ async function rewriteZipEntryUnlocked(
       }
     }
     await fs.promises.rename(tmpPath, srcPath);
-    invalidateCdCache(srcPath);
+    archiveChanged(srcPath);
     if (verifySource && outHash) {
       const afterStat = await fs.promises.stat(srcPath);
       if (afterStat.size !== expectedOutSize) {
@@ -1418,6 +1428,8 @@ async function removeEmptiedSourceDir(
 async function moveFileAcross(src: string, dest: string): Promise<void> {
   try {
     await fs.promises.rename(src, dest);
+    archiveChanged(src);
+    archiveChanged(dest);
   } catch (e) {
     if (errnoCode(e) !== "EXDEV") throw e;
     const staging = path.join(
@@ -1429,7 +1441,9 @@ async function moveFileAcross(src: string, dest: string): Promise<void> {
     try {
       await fs.promises.copyFile(src, staging);
       await fs.promises.rename(staging, dest);
+      archiveChanged(dest);
       await fs.promises.unlink(src);
+      archiveChanged(src);
     } catch (error) {
       failed = true;
       primaryError = error;

@@ -716,7 +716,7 @@ function makeFixture(
       },
       libraryIndex: {
         checkDownloadDuplicates: async () => duplicateKeys,
-        invalidateDuplicateLibrary: () => {},
+        invalidateDuplicateArchive: () => {},
         queueMatchDiscovery: (dir, name) => {
           discoveryQueued.push({ targetDir: dir, seriesName: name });
         },
