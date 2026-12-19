@@ -5,6 +5,9 @@ import path from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { Hono } from "hono";
+import { eq } from "drizzle-orm";
+import Database from "better-sqlite3";
+import { readJson } from "./helpers/json.js";
 import { apiCompression } from "../src/lib/httpCompress.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-caching-"));
@@ -17,6 +20,150 @@ initDb();
 after(() => {
   closeDb();
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+const completed = (etag?: string) =>
+  api.request("/downloads/completed", {
+    headers: etag ? { "If-None-Match": etag } : {},
+  });
+
+test("completed gallery badges revalidate until completion, retry or removal", async () => {
+  const initial = await completed();
+  const emptyTag = initial.headers.get("etag");
+  assert.ok(emptyTag);
+  assert.equal(initial.headers.get("cache-control"), "private, no-cache");
+  const baseline = (await initial.json()) as unknown[];
+  const queue = schema.downloadQueue;
+  const db = getDb();
+  const gallery = { source: "hitomi", galleryId: "badge", title: "本" };
+  const { id } = db
+    .insert(queue)
+    .values({
+      ...gallery,
+      status: "queued",
+      outputFormat: "cbz",
+    })
+    .returning({ id: queue.id })
+    .get();
+  const unchanged = await completed(emptyTag);
+  assert.equal(unchanged.status, 304);
+  assert.equal(unchanged.body, null);
+  assert.equal(unchanged.headers.get("etag"), emptyTag);
+
+  const row = eq(queue.id, id);
+  const finishedAt = "2026-01-01T00:00:00Z";
+  const finish = () =>
+    db.update(queue).set({ status: "completed", finishedAt }).where(row).run();
+  finish();
+  const first = await completed(emptyTag);
+  assert.equal(first.status, 200);
+  const tag = first.headers.get("etag");
+  assert.ok(tag && tag !== emptyTag);
+  assert.deepEqual(await first.json(), [
+    { ...gallery, finishedAt },
+    ...baseline,
+  ]);
+  assert.equal((await completed(tag)).status, 304);
+  assert.deepEqual(await (await completed()).json(), [
+    { ...gallery, finishedAt },
+    ...baseline,
+  ]);
+
+  db.update(queue).set({ status: "queued" }).where(row).run();
+  const retry = await completed(tag);
+  assert.equal(retry.status, 200);
+  assert.deepEqual(await retry.json(), baseline);
+
+  finish();
+  const next = await completed();
+  const nextTag = next.headers.get("etag");
+  assert.ok(nextTag);
+  db.delete(queue).where(row).run();
+  const removed = await completed(nextTag);
+  assert.equal(removed.status, 200);
+  assert.deepEqual(await removed.json(), baseline);
+});
+
+test("Following polls skip SQLite reads until a watch, folder or discovery changes", async (t) => {
+  const paths = [
+    "/watched-searches",
+    "/watched-searches?includeResults=false",
+    "/watched-search-folders",
+    "/watched-searches/feed",
+    "/watched-searches/feed?view=history",
+    "/watched-searches/new?limit=1",
+    "/watched-searches/new?limit=2",
+  ];
+  const tags = new Map<string, string>();
+  const prepare = t.mock.method(Database.prototype, "prepare");
+  async function poll() {
+    for (const url of paths) {
+      const previous = tags.get(url);
+      const fresh = await api.request(url, {
+        headers: previous ? { "If-None-Match": previous } : {},
+      });
+      assert.equal(fresh.status, 200, url);
+      const tag = fresh.headers.get("etag");
+      assert.ok(tag?.startsWith("W/"), url);
+      assert.notEqual(tag, previous, url);
+      assert.equal(fresh.headers.get("cache-control"), "no-cache");
+      tags.set(url, tag!);
+      prepare.mock.resetCalls();
+      const idle = await api.request(url, {
+        headers: { "If-None-Match": tag! },
+      });
+      assert.equal(idle.status, 304, url);
+      assert.equal(idle.headers.get("etag"), tag);
+      assert.equal(await idle.text(), "");
+      assert.deepEqual(
+        prepare.mock.calls
+          .map((call) => call.arguments[0])
+          .filter((query) => query.includes("watched_search")),
+        [],
+        url
+      );
+    }
+    assert.equal(new Set(tags.values()).size, paths.length);
+  }
+  const db = getDb();
+  await poll();
+  const watch = { source: "hitomi", query: "artist:cache" };
+  const searchId = Number(
+    db.insert(schema.watchedSearches).values(watch).run().lastInsertRowid
+  );
+  await poll();
+  db.update(schema.watchedSearches).set({ lastResultsJson: "[]" }).run();
+  await poll();
+  db.insert(schema.watchedSearchFolders)
+    .values({ name: "Folder", position: 0 })
+    .run();
+  await poll();
+  db.update(schema.watchedSearchFolders).set({ name: "Renamed" }).run();
+  await poll();
+  db.insert(schema.watchedSearchNew)
+    .values({
+      ...watch,
+      searchId,
+      galleryId: "1",
+      title: "New",
+      foundAt: "2026-01-01",
+    })
+    .run();
+  await poll();
+  db.update(schema.watchedSearchNew)
+    .set({ betterEditionJson: '{"title":"Owned"}' })
+    .run();
+  await poll();
+  const feedUrl = "/watched-searches/feed";
+  const feed = async () => readJson(await api.request(feedUrl));
+  assert.equal((await feed()).betterEditionCount, 1);
+  db.update(schema.watchedSearchNew).set({ reviewedAt: "2026-02-01" }).run();
+  await poll();
+  assert.equal((await feed()).betterEditionCount, 0);
+  db.delete(schema.watchedSearchNew).run();
+  db.delete(schema.watchedSearchFolders).run();
+  db.delete(schema.watchedSearches).run();
+  await poll();
 });
 
 test("download covers revalidate by ETag and repeat requests return identical bytes", async () => {
@@ -685,13 +832,38 @@ test("non-immutable static assets return 304 on matching If-Modified-Since and S
   );
 });
 
-test("apiCompression weakens strong ETags and replaces Content-Length on compressed payloads", async () => {
+test("only the app compresses API replies, leaving identity and known small bodies untouched", async () => {
+  // The nested router must leave even an unknown-length response to the app.
+  const health = await api.request("/health", {
+    headers: { "Accept-Encoding": "br" },
+  });
+  assert.equal(health.headers.get("content-length"), null);
+
+  for (const [encoding, length] of [
+    ["identity", 2048],
+    ["gzip;q=0, br;q=0", 2048],
+    ["gzip, br", 1023],
+  ] as const) {
+    const app = new Hono();
+    const original = new Response("x".repeat(length), {
+      headers: { "Content-Length": String(length) },
+    });
+    app.use("*", apiCompression());
+    app.get("/", () => original);
+    const res = await app.request("/", {
+      headers: { "Accept-Encoding": encoding },
+    });
+    assert.equal(original.bodyUsed, false);
+    assert.equal(res, original);
+    assert.equal(res.headers.get("content-encoding"), null);
+  }
+});
+
+test("apiCompression weakens strong ETags and replaces Content-Length at the 1 KiB threshold", async () => {
   const testApp = new Hono();
   testApp.use("*", apiCompression());
+  const body = JSON.stringify("x".repeat(1022));
   testApp.get("/large-etag", () => {
-    const body = JSON.stringify({
-      items: Array.from({ length: 100 }, (_, i) => `item-value-${i}`),
-    });
     return new Response(body, {
       status: 200,
       headers: {
@@ -710,8 +882,5 @@ test("apiCompression weakens strong ETags and replaces Content-Length on compres
   assert.equal(res.headers.get("etag"), 'W/"strong-1"');
   const buf = Buffer.from(await res.arrayBuffer());
   assert.equal(Number(res.headers.get("content-length")), buf.length);
-  assert.equal(
-    JSON.parse(brotliDecompressSync(buf).toString("utf8")).items.length,
-    100
-  );
+  assert.equal(brotliDecompressSync(buf).toString("utf8"), body);
 });

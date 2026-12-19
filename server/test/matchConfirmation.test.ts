@@ -85,6 +85,34 @@ function job(type: Job["type"], payload: JobPayload): Job {
     dismissedAt: null,
   };
 }
+for (const type of ["match-series", "sync-series"] as const) {
+  test(`${type} resolves the entire batch with at most six simultaneous series lookups on failure`, async () => {
+    const fetch = globalThis.fetch;
+    const seriesIds = Array.from({ length: 15 }, (_, i) => i + 1);
+    const seen: number[] = [];
+    let active = 0;
+    let peak = 0;
+    globalThis.fetch = async (input, init) => {
+      const match = /\/Series\/(\d+)$/.exec(String(input));
+      if (!match) return fetch(input, init);
+      const id = Number(match[1]);
+      seen.push(id);
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setImmediate(resolve));
+      active--;
+      return id === 2
+        ? Response.json({}, { status: 403 })
+        : Response.json({ id, libraryId: 1, name: "Example" });
+    };
+    await assert.rejects(
+      runJob(job(type, { seriesIds }), () => {}),
+      /403/
+    );
+    assert.deepEqual(seen, seriesIds);
+    assert.equal(peak, 6);
+  });
+}
+
 const row = () => getDb().select().from(schema.seriesMatches).get()!;
 const apply = () =>
   runJob(

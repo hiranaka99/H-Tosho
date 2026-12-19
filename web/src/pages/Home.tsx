@@ -277,7 +277,12 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     queryKey: queryKeys.watchedGalleryFeed("home"),
     queryFn: ({ signal }) =>
       api.watchedGalleryFeed(
-        { view: "inbox", offset: 0, limit: HOME_FEED_LIMIT },
+        {
+          view: "inbox",
+          offset: 0,
+          limit: HOME_FEED_LIMIT,
+          includeWatches: false,
+        },
         { signal }
       ),
     refetchInterval: pollEvery,

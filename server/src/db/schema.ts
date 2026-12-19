@@ -672,6 +672,15 @@ export const watchedSearchNew = sqliteTable(
     index("idx_watched_search_new_unreviewed")
       .on(table.source, table.galleryId)
       .where(sql`"reviewed_at" IS NULL`),
+    index("idx_watched_search_new_watch_inbox")
+      .on(table.searchId, table.source, table.galleryId)
+      .where(sql`"reviewed_at" IS NULL`),
+    index("idx_watched_search_new_history").on(
+      sql`"found_at" DESC`,
+      sql`"id" DESC`,
+      table.source,
+      table.galleryId
+    ),
   ]
 );
 

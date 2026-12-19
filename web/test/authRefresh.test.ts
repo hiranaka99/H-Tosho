@@ -138,7 +138,7 @@ test("prefetchLandingRouteData prefetches primary queries per route without disp
       [
         "/api/home/matches",
         "/api/home/updates",
-        "/api/watched-searches/feed?view=inbox&offset=0&limit=4",
+        "/api/watched-searches/feed?view=inbox&offset=0&limit=4&includeWatches=false",
       ],
     ],
     [
