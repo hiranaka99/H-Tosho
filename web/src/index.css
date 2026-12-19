@@ -788,7 +788,8 @@ html[data-motion-paused]
 
 /* Shelf books below the fold render only as they near the viewport. Containment
    clips painting to the card, so a card with its action menu open drops it. */
-.library-card-contained:not(:has([role="menu"])) {
+.library-card-contained:not(:has([role="menu"])),
+.cv-card {
   content-visibility: auto;
   contain-intrinsic-size: auto 26rem;
 }

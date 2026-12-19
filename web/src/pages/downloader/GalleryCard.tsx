@@ -420,6 +420,7 @@ export const GalleryCard = React.memo(function GalleryCard({
       onFocus={preloadGalleryDetailModal}
       className={cn(
         "ui-card ui-card-interactive @container group flex min-w-0 flex-col overflow-hidden rounded-xl border transition-colors duration-200",
+        !priority && "cv-card",
         selected
           ? "border-primary bg-primary/10 ring-2 ring-primary"
           : "border-border bg-surface hover:border-border-2"
