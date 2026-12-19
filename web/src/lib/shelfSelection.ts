@@ -1,4 +1,4 @@
-import type { SeriesRow } from "./api";
+import type { SeriesRow } from "./api/libraries";
 import type { LibraryEntry } from "./libraryShelf";
 
 /** Selecting series on a Libraries shelf for bulk actions. */

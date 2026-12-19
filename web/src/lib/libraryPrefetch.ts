@@ -3,7 +3,8 @@ import {
   skipToken,
   type QueryClient,
 } from "@tanstack/react-query";
-import { api } from "./api";
+import { cbzSeriesFiles } from "./api/cbz";
+import { libraryOverride, librarySeries } from "./api/libraries";
 import { isConstrainedConnection } from "./chunkPreload";
 import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
 
@@ -22,7 +23,7 @@ export function seriesPreviewQuery(seriesId: number) {
   return queryOptions({
     queryKey: queryKeys.cbzSeriesPreview(seriesId),
     queryFn: ({ signal }) =>
-      api.cbzSeriesFiles(seriesId, {
+      cbzSeriesFiles(seriesId, {
         chapters: false,
         includeFirstImages: true,
         signal,
@@ -31,7 +32,7 @@ export function seriesPreviewQuery(seriesId: number) {
   });
 }
 
-type LibraryLoaders = Pick<typeof api, "librarySeries" | "libraryOverride">;
+const libraryLoaders = { librarySeries, libraryOverride };
 
 /**
  * One library's shelf, shared by Libraries, its tab prefetch, and the merge
@@ -39,7 +40,7 @@ type LibraryLoaders = Pick<typeof api, "librarySeries" | "libraryOverride">;
  */
 export function librarySeriesQuery(
   libraryId: number | null,
-  load: LibraryLoaders = api
+  load = libraryLoaders
 ) {
   return queryOptions({
     queryKey: queryKeys.librarySeries(libraryId),
@@ -55,7 +56,7 @@ export function librarySeriesQuery(
 /** One library's auto-match settings; saving them or clearing overrides refreshes them. */
 export function libraryOverrideQuery(
   libraryId: number | null,
-  load: LibraryLoaders = api
+  load = libraryLoaders
 ) {
   return queryOptions({
     queryKey: queryKeys.libraryOverride(libraryId),
@@ -72,7 +73,7 @@ export function libraryOverrideQuery(
 export function prefetchLibrary(
   qc: QueryClient,
   libraryId: number,
-  load: LibraryLoaders = api
+  load = libraryLoaders
 ): Promise<unknown> {
   return Promise.all([
     qc.prefetchQuery(librarySeriesQuery(libraryId, load)),

@@ -4,14 +4,14 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { JOB_LOG_LIMIT } from "../../../server/src/contracts/jobs";
-import { api, type Job, type JobLog } from "./api";
+import { job as fetchJob, type Job, type JobLog } from "./api/jobs";
 import { isActive } from "./jobStatus";
 import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
 
 /** A Task as the inspector shows it: the Task and its retained log lines. */
 export type JobDetails = { job: Job; logs: JobLog[] };
 
-type JobDetailLoader = Pick<typeof api, "job">;
+const jobDetailLoader = { job: fetchJob };
 
 /**
  * Append a tail reply to the lines already held. Only lines newer than the
@@ -36,7 +36,7 @@ export function jobDetailsQuery(
   qc: QueryClient,
   id: number | null,
   listJob?: Job,
-  load: JobDetailLoader = api
+  load = jobDetailLoader
 ) {
   return queryOptions({
     queryKey: queryKeys.job(id),
@@ -77,7 +77,7 @@ export const ACTIVE_JOB_POLL_MS = 1500;
 export function prefetchJobDetails(
   qc: QueryClient,
   job: Job,
-  load: JobDetailLoader = api
+  load = jobDetailLoader
 ): Promise<void> {
   return qc.prefetchQuery({
     ...jobDetailsQuery(qc, job.id, job, load),

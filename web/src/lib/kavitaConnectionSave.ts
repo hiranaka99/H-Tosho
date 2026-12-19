@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { KavitaStatus, SaveConnectionReply } from "./api";
+import type { KavitaStatus, SaveConnectionReply } from "./api/libraries";
 import { queryKeys } from "./queryKeys";
 
 /**

@@ -4,8 +4,9 @@ import {
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
-import type { DownloadTask, Job } from "./api";
-import { isJobType, type JobType } from "../../../server/src/contracts/jobs";
+import type { DownloadTask } from "./api/downloads";
+import type { Job } from "./api/jobs";
+import type { JobType } from "../../../server/src/contracts/jobs";
 import { queryKeys } from "./queryKeys";
 import { seriesShelfKeys } from "./shelfCache";
 import {
@@ -148,6 +149,11 @@ const TASK_STALENESS: Record<JobType, Staleness> = {
   },
 };
 
+// The exhaustive table also identifies known Tasks without loading command validators.
+function hasStalenessRule(type: string): type is JobType {
+  return Object.hasOwn(TASK_STALENESS, type);
+}
+
 /** A Task type this build does not know (a newer server): assume the worst. */
 const UNKNOWN_TASK: Staleness = libraryWide;
 
@@ -240,7 +246,7 @@ function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
   let allArchiveListings = false;
   const archiveSeriesIds = new Set<number>();
   for (const settle of settles) {
-    const staleness = isJobType(settle.type)
+    const staleness = hasStalenessRule(settle.type)
       ? TASK_STALENESS[settle.type]
       : UNKNOWN_TASK;
     staleness.keys.forEach(add);

@@ -4,7 +4,7 @@ import {
   type QueryClient,
   type UseMutationOptions,
 } from "@tanstack/react-query";
-import type { Job, JobLog } from "./api";
+import type { Job, JobLog } from "./api/jobs";
 import { toast } from "./toast";
 import { queryKeys } from "./queryKeys";
 

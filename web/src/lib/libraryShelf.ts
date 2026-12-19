@@ -1,4 +1,4 @@
-import type { SeriesRow } from "./api";
+import type { SeriesRow } from "./api/libraries";
 
 /** Fallback until the server reports its own threshold (`/series/low-confidence`). */
 export const DEFAULT_REVIEW_THRESHOLD = 0.8;
