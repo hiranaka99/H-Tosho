@@ -12,7 +12,7 @@ export function preloadChunk(load: () => Promise<unknown>): void {
   });
 }
 
-function isConstrainedConnection(): boolean {
+export function isConstrainedConnection(): boolean {
   if (typeof navigator === "undefined" || !("connection" in navigator)) {
     return false;
   }
