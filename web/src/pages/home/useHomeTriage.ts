@@ -5,13 +5,16 @@ import {
   useQueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
+import { reviewWatchedGalleries } from "../../lib/api/following";
 import {
-  api,
+  dismissMatchUpdate,
+  rejectMatchCandidate,
+  restoreMatchCandidate,
   type HomeMatches,
   type HomeUpdates,
   type MatchSuggestion,
   type MatchUpdate,
-} from "../../lib/api";
+} from "../../lib/api/home";
 import { queryKeys } from "../../lib/queryKeys";
 import { toast } from "../../lib/toast";
 import type {
@@ -184,9 +187,9 @@ export function useMatchTriage() {
     itemsOf: (data) => data.items,
     remove: matchesWithout,
     add: matchesWith,
-    decide: ([item]) => api.rejectMatchCandidate(item),
+    decide: ([item]) => rejectMatchCandidate(item),
     undo: (items) =>
-      Promise.all(items.map((item) => api.restoreMatchCandidate(item))),
+      Promise.all(items.map((item) => restoreMatchCandidate(item))),
     decidedToast: ([item], undo) =>
       toast({
         tone: "info",
@@ -207,10 +210,10 @@ export function useUpdateTriage() {
     itemsOf: (data) => data.items,
     remove: updatesWithout,
     add: updatesWith,
-    decide: ([item]) => api.dismissMatchUpdate(item.seriesId, true),
+    decide: ([item]) => dismissMatchUpdate(item.seriesId, true),
     undo: (items) =>
       Promise.all(
-        items.map((item) => api.dismissMatchUpdate(item.seriesId, false))
+        items.map((item) => dismissMatchUpdate(item.seriesId, false))
       ),
     decidedToast: ([item], undo) =>
       toast({
@@ -237,8 +240,8 @@ export function useFindTriage() {
     itemsOf: (feed) => feed.items,
     remove: feedWithout,
     add: (feed, items) => feedWith(feed, items, HOME_FEED_LIMIT),
-    decide: (items) => api.reviewWatchedGalleries(refs(items), true),
-    undo: (items) => api.reviewWatchedGalleries(refs(items), false),
+    decide: (items) => reviewWatchedGalleries(refs(items), true),
+    undo: (items) => reviewWatchedGalleries(refs(items), false),
     decidedToast: (items, undo) =>
       toast({
         tone: "info",

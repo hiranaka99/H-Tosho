@@ -1,4 +1,5 @@
-import type { DoujinSearchResult, DuplicateReport } from "../../lib/api";
+import type { DoujinSearchResult } from "../../lib/api/doujin";
+import type { DuplicateReport } from "../../lib/api/downloads";
 import type { DownloadPhase } from "../../../../server/src/contracts/downloads";
 import { DOWNLOAD_PHASE_LOOK } from "../../lib/downloadPhase";
 

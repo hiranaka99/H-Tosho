@@ -15,7 +15,16 @@ import {
   ChevronDown,
   ExternalLink,
 } from "lucide-react";
-import { api, ApiError, type DoujinSource } from "../../lib/api";
+import { ApiError } from "../../lib/api/core";
+import type { DoujinSource } from "../../lib/api/doujin";
+import {
+  addWatchedSearch,
+  removeWatchedSearch,
+  updateWatchedSearch,
+  watchedSearchFolders,
+  watchedSearches,
+} from "../../lib/api/following";
+import { saveWatchedSearchInterval, settings } from "../../lib/api/settings";
 import { cn, eventElement, timeAgo } from "../../lib/utils";
 import { toast } from "../../lib/toast";
 import {
@@ -125,7 +134,7 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
     if (!q || adding || accountReason) return;
     setAdding(true);
     try {
-      await api.addWatchedSearch(source, q);
+      await addWatchedSearch(source, q);
       setQuery("");
       onAdded();
     } catch (e) {
@@ -553,14 +562,14 @@ export function WatchedTab({
   const watchesQuery = useQuery({
     // Manage watches shows each watch's latest finds.
     queryKey: queryKeys.watchedSearchesWithResults(),
-    queryFn: api.watchedSearches,
+    queryFn: watchedSearches,
     staleTime: 30_000,
     refetchInterval: 30_000,
   });
   const watches = watchesQuery.data;
   const foldersQuery = useQuery({
     queryKey: queryKeys.watchedSearchFolders(),
-    queryFn: api.watchedSearchFolders,
+    queryFn: watchedSearchFolders,
     staleTime: 30_000,
     refetchInterval: 30_000,
   });
@@ -599,7 +608,7 @@ export function WatchedTab({
   }, [editingWatch]);
   const settingsQuery = useQuery({
     queryKey: ["settings"],
-    queryFn: api.settings,
+    queryFn: settings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const intervalMinutes =
@@ -626,7 +635,7 @@ export function WatchedTab({
   async function remove(target: WatchedSearch): Promise<boolean> {
     setRemoving(true);
     try {
-      await api.removeWatchedSearch(target.id, target.revision);
+      await removeWatchedSearch(target.id, target.revision);
       await Promise.all([
         qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() }),
         qc.invalidateQueries({ queryKey: queryKeys.watchedGalleryFeed() }),
@@ -688,7 +697,7 @@ export function WatchedTab({
     try {
       writeCachedWatch(
         qc,
-        await api.updateWatchedSearch(watch.id, {
+        await updateWatchedSearch(watch.id, {
           expectedRevision: watch.revision,
           paused,
         })
@@ -720,7 +729,7 @@ export function WatchedTab({
     const undoWatch = editCachedWatch(qc, watch, { folderId });
     const undoFeed = moveFeedWatches(qc, new Map([[watch.id, folderId]]));
     try {
-      const saved = await api.updateWatchedSearch(watch.id, {
+      const saved = await updateWatchedSearch(watch.id, {
         expectedRevision: watch.revision,
         folderId,
       });
@@ -762,7 +771,7 @@ export function WatchedTab({
     if (minutes === intervalMinutes || savingInterval) return;
     setSavingInterval(true);
     try {
-      await api.saveWatchedSearchInterval(minutes);
+      await saveWatchedSearchInterval(minutes);
       void qc.invalidateQueries({ queryKey: ["settings"] });
       void qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() });
       toast({

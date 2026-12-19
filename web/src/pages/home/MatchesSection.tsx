@@ -7,7 +7,8 @@ import {
   ShieldQuestion,
   X,
 } from "lucide-react";
-import type { Job, MatchSuggestion } from "../../lib/api";
+import type { MatchSuggestion } from "../../lib/api/home";
+import type { Job } from "../../lib/api/jobs";
 import { cn, timeAgo } from "../../lib/utils";
 import {
   Badge,

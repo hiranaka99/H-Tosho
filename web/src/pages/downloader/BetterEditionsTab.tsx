@@ -3,7 +3,11 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { EyeOff, Sparkles } from "lucide-react";
 import type { BetterEditionFindView } from "../../../../server/src/contracts/betterEditionSearch";
-import { api, type DoujinSearchResult } from "../../lib/api";
+import {
+  betterEditionFinds,
+  betterEditionSearchStatus,
+} from "../../lib/api/betterEditions";
+import type { DoujinSearchResult } from "../../lib/api/doujin";
 import { isActive } from "../../lib/jobStatus";
 import { queryKeys } from "../../lib/queryKeys";
 import { EmptyState, Pager, SegmentedControl } from "../../components/ui";
@@ -46,7 +50,7 @@ const findsPageQuery = (view: BetterEditionFindView, page: number) =>
   queryOptions({
     queryKey: queryKeys.betterEditions(view, page),
     queryFn: ({ signal }) =>
-      api.betterEditionFinds(
+      betterEditionFinds(
         { view, offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE },
         { signal }
       ),
@@ -108,7 +112,7 @@ export function BetterEditionsTab({
   });
   const search = useQuery({
     queryKey: queryKeys.betterEditions("search"),
-    queryFn: api.betterEditionSearchStatus,
+    queryFn: betterEditionSearchStatus,
     // Follows the Task while it runs; the Settle tracker refreshes it after.
     refetchInterval: (query) =>
       query.state.data && isActive(query.state.data)

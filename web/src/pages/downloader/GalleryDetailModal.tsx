@@ -23,7 +23,7 @@ import {
   Star,
   Tags,
 } from "lucide-react";
-import { type DoujinSource, type DoujinSearchResult } from "../../lib/api";
+import type { DoujinSearchResult, DoujinSource } from "../../lib/api/doujin";
 import {
   useGalleryDownloadPhase,
   useGalleryDownloadTask,

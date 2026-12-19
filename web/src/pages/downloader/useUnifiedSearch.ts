@@ -13,15 +13,16 @@
  */
 import * as React from "react";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { ApiError } from "../../lib/api/core";
 import {
-  api,
-  ApiError,
   type DoujinSearchResult,
   type ProviderSearchStatus,
   type PublicDoujinSearchResult,
   type UnifiedSearchEntry,
   type UnifiedSort,
-} from "../../lib/api";
+  unifiedSearch,
+  unifiedSearchStream,
+} from "../../lib/api/doujin";
 import { queryKeys } from "../../lib/queryKeys";
 import { readDownloaderState, writeDownloaderState } from "./state";
 
@@ -361,7 +362,7 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
     else dispatch({ type: "busy-more" });
     const request =
       busy === "start"
-        ? api.unifiedSearchStream(
+        ? unifiedSearchStream(
             query,
             sort,
             (progress) => {
@@ -370,7 +371,7 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
             },
             controller.signal
           )
-        : api.unifiedSearch({ ...body, sort }, controller.signal);
+        : unifiedSearch({ ...body, sort }, controller.signal);
     void request
       .then((page) => {
         if (seq !== seqRef.current) return undefined;

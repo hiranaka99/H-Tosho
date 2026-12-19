@@ -2,7 +2,8 @@ import * as React from "react";
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
-import { api, type Job, type SeriesRow } from "../../lib/api";
+import { jobs, type Job } from "../../lib/api/jobs";
+import type { SeriesRow } from "../../lib/api/libraries";
 import { Button, ProgressBar, Spinner } from "../../components/ui";
 import { queryKeys } from "../../lib/queryKeys";
 import { cn, jobLabel } from "../../lib/utils";
@@ -131,7 +132,7 @@ function useShelfTasks(
   );
   const data = useQuery({
     queryKey: queryKeys.jobs(),
-    queryFn: api.jobs,
+    queryFn: jobs,
     select,
   }).data;
   const running = (data?.libraryJobs ?? EMPTY_JOBS).filter((job) =>

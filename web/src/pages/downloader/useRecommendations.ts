@@ -1,14 +1,21 @@
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { DoujinSearchResult } from "../../lib/api/doujin";
 import {
-  api,
-  type DoujinSearchResult,
+  dismissGallery,
+  recommendationFeedback,
+  recommendationLibraries,
+  recommendationSettings,
+  refreshRecommendations,
+  saveRecommendationFeedback,
+  saveRecommendationSettings,
   type FeedbackRequest,
   type RecommendationFeedback,
   type RecommendationItem,
   type RecommendationSet,
   type RecommendationSettings,
-} from "../../lib/api";
+  undoDismissGallery as undoDismissGalleryRequest,
+} from "../../lib/api/recommendations";
 import { withFeedback, withoutMuted } from "../../lib/recommendationFeedback";
 import { queryKeys } from "../../lib/queryKeys";
 import { recommendationQuery } from "../../lib/recommendationQuery";
@@ -46,7 +53,7 @@ export function useRecommendations(tab: DownloaderTab) {
   async function doRefreshRecs() {
     setRecsRefreshing(true);
     try {
-      const refreshed = await api.refreshRecommendations();
+      const refreshed = await refreshRecommendations();
       qc.setQueryData(["recommendations"], refreshed);
       toast({ tone: "success", title: "Fresh picks ready" });
     } catch (e) {
@@ -71,7 +78,7 @@ export function useRecommendations(tab: DownloaderTab) {
     React.useState<DoujinSearchResult | null>(null);
   const feedbackQuery = useQuery({
     queryKey: FEEDBACK_KEY,
-    queryFn: api.recommendationFeedback,
+    queryFn: recommendationFeedback,
     enabled: tab === "recommend" || feedbackItem !== null,
   });
   const writeFeedback = useLayeredWrites<RecommendationFeedback>(FEEDBACK_KEY);
@@ -97,7 +104,7 @@ export function useRecommendations(tab: DownloaderTab) {
             write({
               key,
               optimistic: (set) => withoutMuted(set, request),
-              request: () => api.saveRecommendationFeedback(request),
+              request: () => saveRecommendationFeedback(request),
               picks: (saved) => saved.recommendations,
             }),
           saved: (saved) => saved.feedback,
@@ -142,7 +149,7 @@ export function useRecommendations(tab: DownloaderTab) {
           key,
           optimistic: (set) => withoutRecommendation(set, key),
           request: () =>
-            api.dismissGallery({
+            dismissGallery({
               source: item.source,
               galleryId: item.galleryId,
             }),
@@ -171,7 +178,7 @@ export function useRecommendations(tab: DownloaderTab) {
           key,
           optimistic: (set) => withRestoredRecommendation(set, item),
           request: () =>
-            api.undoDismissGallery({
+            undoDismissGalleryRequest({
               source: item.source,
               galleryId: item.galleryId,
             }),
@@ -201,12 +208,12 @@ export function useRecommendations(tab: DownloaderTab) {
   // Which Kavita libraries feed the recommendation profile (per-library opt-out).
   const { data: recLibs } = useQuery({
     queryKey: queryKeys.recommendationLibraries(),
-    queryFn: api.recommendationLibraries,
+    queryFn: recommendationLibraries,
     enabled: tab === "recommend",
   });
   const { data: recSettings } = useQuery({
     queryKey: SETTINGS_KEY,
-    queryFn: api.recommendationSettings,
+    queryFn: recommendationSettings,
     enabled: tab === "recommend",
   });
   // Only the library being saved shows as pending; the saved settings the
@@ -230,7 +237,7 @@ export function useRecommendations(tab: DownloaderTab) {
           optimistic: flip,
           // The cache already shows this change and any still in flight.
           request: () =>
-            api.saveRecommendationSettings({
+            saveRecommendationSettings({
               excludedLibraryIds:
                 qc.getQueryData<RecommendationSettings>(SETTINGS_KEY)
                   ?.excludedLibraryIds ?? [],

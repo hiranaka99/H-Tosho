@@ -1,4 +1,4 @@
-import type { DoujinSearchResult } from "../../lib/api";
+import type { DoujinSearchResult } from "../../lib/api/doujin";
 import type { GallerySelectionActions } from "../../components/GallerySelectionBar";
 import type { DownloadSetup } from "./state";
 import type { GalleryOwnership } from "./ownership";

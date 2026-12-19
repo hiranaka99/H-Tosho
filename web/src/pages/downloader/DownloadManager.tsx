@@ -34,10 +34,11 @@ import {
   working,
 } from "../../lib/downloadPhase";
 import {
-  api,
-  type DownloadTask,
+  downloadHistory,
+  downloadsCompleted,
   type DownloadLibraryState,
-} from "../../lib/api";
+  type DownloadTask,
+} from "../../lib/api/downloads";
 import {
   useDownloadActions,
   useDownloadControlPending,
@@ -1118,7 +1119,7 @@ export function ManagerTab() {
   // Every completed gallery (also powers Discover's Downloaded badges): its length is the true history size.
   const completedIndex = useQuery({
     queryKey: queryKeys.downloadsCompleted(),
-    queryFn: api.downloadsCompleted,
+    queryFn: downloadsCompleted,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const completedTotal = Math.max(
@@ -1128,7 +1129,7 @@ export function ManagerTab() {
   const older = useInfiniteQuery({
     queryKey: queryKeys.downloadsHistory(),
     queryFn: ({ pageParam, signal }) =>
-      api.downloadHistory(pageParam, HISTORY_PAGE, { signal }),
+      downloadHistory(pageParam, HISTORY_PAGE, { signal }),
     initialPageParam: liveCompleted.length,
     getNextPageParam: (last, _pages, lastParam) =>
       lastParam + last.items.length < last.total && last.items.length > 0

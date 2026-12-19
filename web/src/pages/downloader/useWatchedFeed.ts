@@ -4,7 +4,12 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { api, type DoujinSearchResult } from "../../lib/api";
+import type { DoujinSearchResult } from "../../lib/api/doujin";
+import {
+  reviewWatchedGalleries,
+  watchedGalleryFeed,
+  watchedSearchFolders,
+} from "../../lib/api/following";
 import { toast } from "../../lib/toast";
 import type { DownloaderTab } from "./state";
 import { useStableCallback } from "../../lib/useStableCallback";
@@ -62,7 +67,7 @@ function feedPageQuery(filters: FollowingFeedFilters, page: number) {
   return {
     queryKey: queryKeys.followingFeed(filters, page),
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      api.watchedGalleryFeed(
+      watchedGalleryFeed(
         {
           ...filters,
           offset: (page - 1) * WATCH_PAGE_SIZE,
@@ -85,7 +90,7 @@ export function useWatchedFeed(
   const [feedFolder, setFeedFolder] = React.useState("");
   const foldersQuery = useQuery({
     queryKey: queryKeys.watchedSearchFolders(),
-    queryFn: api.watchedSearchFolders,
+    queryFn: watchedSearchFolders,
     enabled: tab === "watched",
     staleTime: 30_000,
   });
@@ -272,7 +277,7 @@ export function useWatchedFeed(
 
       reviewsInFlight.current++;
       const request = reviewQueue.current.then(() =>
-        api.reviewWatchedGalleries(
+        reviewWatchedGalleries(
           items.map(({ source, galleryId }) => ({ source, galleryId })),
           reviewed
         )

@@ -18,15 +18,29 @@ import {
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
+import type { DoujinSearchResult } from "../lib/api/doujin";
+import { downloadsCompleted } from "../lib/api/downloads";
+import { watchedGalleryFeed } from "../lib/api/following";
 import {
-  api,
-  type DoujinSearchResult,
+  betterEditionWaitingCount,
+  homeActivity,
+  homeMatches,
+  homeUpdates,
+  refreshMatchedSeries,
+  scanMatchable,
   type HomeMatches,
   type HomeUpdates,
-  type Job,
   type MatchSuggestion,
   type MatchUpdate,
-} from "../lib/api";
+} from "../lib/api/home";
+import {
+  cancelJob,
+  enqueue,
+  jobs as fetchJobs,
+  type Job,
+} from "../lib/api/jobs";
+import { lowConfidenceCount } from "../lib/api/libraries";
+import { series } from "../lib/api/series";
 import { cn, timeAgo, toIsoUtc } from "../lib/utils";
 import { toast } from "../lib/toast";
 import { useNowUntil } from "../lib/useNow";
@@ -126,7 +140,7 @@ function CandidateReview({
 }) {
   const current = useQuery({
     queryKey: queryKeys.series(item.seriesId),
-    queryFn: ({ signal }) => api.series(item.seriesId, { signal }),
+    queryFn: ({ signal }) => series(item.seriesId, { signal }),
   });
   return (
     <IdentifyModal
@@ -159,7 +173,7 @@ function UpdateReview({
 }) {
   const current = useQuery({
     queryKey: queryKeys.series(item.seriesId),
-    queryFn: ({ signal }) => api.series(item.seriesId, { signal }),
+    queryFn: ({ signal }) => series(item.seriesId, { signal }),
   });
   const candidate = React.useMemo(
     () => ({
@@ -207,7 +221,7 @@ function useLiveTask(
   );
   const { data } = useQuery({
     queryKey: queryKeys.jobs(),
-    queryFn: api.jobs,
+    queryFn: fetchJobs,
     // Polled by the Settle tracker: an interval here would add its own timer.
     select,
   });
@@ -267,7 +281,7 @@ export function Home() {
 
   const matches = useQuery({
     queryKey: queryKeys.homeMatches(),
-    queryFn: api.homeMatches,
+    queryFn: homeMatches,
     refetchInterval: pollEvery,
   });
   const configured = !!matches.data?.configured;
@@ -275,7 +289,7 @@ export function Home() {
   const feed = useQuery({
     queryKey: queryKeys.watchedGalleryFeed("home"),
     queryFn: ({ signal }) =>
-      api.watchedGalleryFeed(
+      watchedGalleryFeed(
         { view: "inbox", offset: 0, limit: HOME_FEED_LIMIT },
         { signal }
       ),
@@ -283,17 +297,17 @@ export function Home() {
   });
   const activity = useQuery({
     queryKey: queryKeys.homeActivity(),
-    queryFn: api.homeActivity,
+    queryFn: homeActivity,
     refetchInterval: 120_000,
   });
   const updates = useQuery({
     queryKey: queryKeys.homeUpdates(),
-    queryFn: api.homeUpdates,
+    queryFn: homeUpdates,
     refetchInterval: pollEvery,
   });
   const completed = useQuery({
     queryKey: queryKeys.downloadsCompleted(),
-    queryFn: api.downloadsCompleted,
+    queryFn: downloadsCompleted,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const recommendationItems = React.useMemo(
@@ -395,7 +409,7 @@ export function Home() {
     [scan, scanning, scanFailed, scanStale, scanPartial]
   );
   const scanNow = useMutation({
-    mutationFn: api.scanMatchable,
+    mutationFn: scanMatchable,
     onSuccess: async ({ id }) => {
       // The card shows the queued Task at once; its progress then comes from
       // the Task list, and the Settle tracker refreshes the suggestions when
@@ -411,7 +425,7 @@ export function Home() {
     onError: notifyError("Could not start matching scan"),
   });
   const cancelScan = useMutation({
-    mutationFn: (jobId: number) => api.cancelJob(jobId),
+    mutationFn: (jobId: number) => cancelJob(jobId),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
@@ -428,7 +442,7 @@ export function Home() {
   const refresh = useLiveTask(REFRESH_TYPES, updates.data?.refresh);
   const refreshing = isActive(refresh);
   const refreshNow = useMutation({
-    mutationFn: api.refreshMatchedSeries,
+    mutationFn: refreshMatchedSeries,
     onSuccess: async ({ id }) => {
       // As for the scan: the card shows the refresh Task's own status.
       await qc.cancelQueries({ queryKey: queryKeys.homeUpdates() });
@@ -509,7 +523,7 @@ export function Home() {
     async (seriesId: number, title: string) => {
       setRetryingSeriesIds((current) => new Set(current).add(seriesId));
       try {
-        await api.enqueue("sync-series", { seriesIds: [seriesId] });
+        await enqueue("sync-series", { seriesIds: [seriesId] });
         // Only the Task list shows the queued sync; the Settle tracker
         // refreshes activity once it settles. Nothing here waits for either.
         void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
@@ -536,7 +550,7 @@ export function Home() {
   // Polled every minute by the sidebar's LowConfidenceBadge.
   const uncertain = useQuery({
     queryKey: queryKeys.lowConfidence(),
-    queryFn: api.lowConfidenceCount,
+    queryFn: lowConfidenceCount,
     enabled: configured,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
@@ -547,7 +561,7 @@ export function Home() {
   // when a download completes. Following's own finds are a separate count.
   const betterEditions = useQuery({
     queryKey: queryKeys.betterEditions("count"),
-    queryFn: api.betterEditionWaitingCount,
+    queryFn: betterEditionWaitingCount,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const waitingBetterEditions = betterEditions.data?.count ?? 0;

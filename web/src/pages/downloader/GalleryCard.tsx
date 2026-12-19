@@ -12,7 +12,7 @@ import {
   EyeOff,
   Sparkles,
 } from "lucide-react";
-import { type DoujinSource, type DoujinSearchResult } from "../../lib/api";
+import type { DoujinSearchResult, DoujinSource } from "../../lib/api/doujin";
 import { useGalleryDownloadPhase } from "../../lib/DownloadsContext";
 import { DOWNLOAD_PHASE_LOOK, PhaseIcon } from "../../lib/downloadPhase";
 import type { DownloadPhase } from "../../../../server/src/contracts/downloads";

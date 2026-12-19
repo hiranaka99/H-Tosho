@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import { newFindsLabel } from "../../../../server/src/contracts/betterEditionSearch";
 import { readBetterEditionSearchProgress } from "../../../../server/src/contracts/betterEditionSearchProgress";
 import { hasWarnings } from "../../../../server/src/contracts/jobAttention";
-import type { Job } from "../../lib/api";
+import type { Job } from "../../lib/api/jobs";
 import { isActive } from "../../lib/jobStatus";
 import { cn, timeAgo, toIsoUtc } from "../../lib/utils";
 import { BetterEditionSearchLanes } from "../../components/BetterEditionSearchLanes";

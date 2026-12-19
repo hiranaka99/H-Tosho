@@ -1,4 +1,8 @@
-import type { DoujinSource, DoujinSort, UnifiedSort } from "../../lib/api";
+import type {
+  DoujinSort,
+  DoujinSource,
+  UnifiedSort,
+} from "../../lib/api/doujin";
 import type {
   ProviderSearch,
   TranslationLink,

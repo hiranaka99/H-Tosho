@@ -3,18 +3,23 @@ import { test } from "node:test";
 import { resolve } from "node:path";
 import { build } from "vite";
 
-// Bundle the public API entry points independently of the compatibility facade.
+function bundledContracts(...domains: string[]) {
+  return contractsForEntries(
+    domains.map((domain) =>
+      resolve(import.meta.dirname, "../src/lib/api", domain + ".ts")
+    )
+  );
+}
+
 // Inspect what Vite actually shipped, including transitive contract imports.
-async function bundledContracts(...domains: string[]) {
+async function contractsForEntries(entry: string[]) {
   const result = await build({
     configFile: false,
     logLevel: "silent",
     build: {
       write: false,
       lib: {
-        entry: domains.map((domain) =>
-          resolve(import.meta.dirname, "../src/lib/api", domain + ".ts")
-        ),
+        entry,
         formats: ["es"],
       },
     },
@@ -48,6 +53,17 @@ const lazyContracts = {
   betterEditions: "betterEditionSearch.ts",
   ehentai: "ehentai.ts",
 };
+
+test("Discover search and gallery prefetch ship without unrelated feature contracts", async () => {
+  const contracts = await contractsForEntries([
+    resolve(import.meta.dirname, "../src/pages/downloader/useUnifiedSearch.ts"),
+    resolve(import.meta.dirname, "../src/pages/downloader/galleryDetail.ts"),
+  ]);
+  assert.ok(contracts.has("doujin.ts"));
+  for (const feature of Object.values(lazyContracts)) {
+    assert.ok(!contracts.has(feature), feature);
+  }
+});
 
 test("landing route APIs leave lazy feature contracts out of startup", async () => {
   const contracts = await bundledContracts(
