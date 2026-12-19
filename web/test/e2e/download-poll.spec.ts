@@ -1,5 +1,8 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import type { DownloadEvent, DownloadLibraryState } from "../../src/lib/api";
+import type {
+  DownloadEvent,
+  DownloadLibraryState,
+} from "../../src/lib/api/downloads";
 import { downloadTask } from "./fixtures";
 
 const manager = "/downloader?tab=downloads";

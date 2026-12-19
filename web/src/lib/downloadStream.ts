@@ -1,7 +1,7 @@
 /* oxlint-disable unicorn/require-post-message-target-origin -- BroadcastChannel is origin-scoped and takes one argument. */
 import { isRecord, parseJson } from "../../../server/src/contracts/guards";
-import type { DownloadEvent, DownloadTask } from "./api";
-import { isDownloadEvent } from "./apiResponses";
+import type { DownloadEvent, DownloadTask } from "./api/downloads";
+import { isDownloadEvent } from "./api/responses/downloads";
 
 const CHANNEL = "h-tosho:download-events";
 const CONNECT_TIMEOUT_MS = 1_350;
