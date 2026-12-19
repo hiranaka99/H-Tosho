@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import type { SeriesRow } from "../../src/lib/api";
 import { jobFixture, recommendationSet, seriesDetail } from "./fixtures";
 import { pickLibrary, requestsSettled } from "./libraryPage";
+import { loadedChunksMatching, saveData } from "./chunks";
 
 /** Shelf actions update their cards at once instead of waiting for a refetch or a Settle. */
 
@@ -281,6 +282,36 @@ async function autoMatchSwitch(page: Page) {
     .click();
   return page.getByRole("switch", { name: "Automatically match new series" });
 }
+
+test("Libraries supports keyboard toggling without fetching dialog, focus or scroll lock code", async ({
+  page,
+}) => {
+  await page.addInitScript(saveData);
+  await mockShelves(page, { [MANGA]: [series(31, "Any book")] });
+  await page.route(`**/api/libraries/${MANGA}/override`, (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({ json: { ok: true } })
+      : route.fallback()
+  );
+  await signIn(page);
+  await page.goto("/libraries");
+  const toggle = await autoMatchSwitch(page);
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.press("Space");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await toggle.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+
+  expect(
+    await loadedChunksMatching(page, /Automatically match new series/)
+  ).not.toEqual([]);
+  expect(
+    await loadedChunksMatching(
+      page,
+      /DialogOverlay|focusScope\.autoFocusOnMount|data-radix-focus-guard|data-scroll-locked/
+    )
+  ).toEqual([]);
+});
 
 test("Auto-match turns on at once, stays on while the server saves, and needs no second round-trip", async ({
   page,
