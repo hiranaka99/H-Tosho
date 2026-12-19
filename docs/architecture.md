@@ -251,11 +251,13 @@ behaviour is documented in the [README](../README.md) and the
   updates every attempt in a **Retry Family** together; archive hashes reconcile
   unfinished moves after restart. `staging.ts` waits for downloads outside
   library ownership, then the commit runs under exclusive ownership.
-  `verification.ts` rescans until every moved archive is indexed. Within one
-  merge step, back-to-back rechecks reuse Kavita's library list, each
-  library's series list and chapter listings for 5 seconds
-  (`MergeKavitaCache` in `authority.ts`); local files, ComicInfo and Field
-  Policies are always read fresh. Verified
+  `verification.ts` rescans until every moved archive is indexed.
+  `MergeAuthorityCache` in `authority.ts` reuses Kavita library, series and
+  chapter listings for five seconds during preparation. During exclusive
+  publication it keeps them until explicit refreshes at cleanup and scan
+  checkpoints. Each recheck reads Field Policies and verifies local paths.
+  ComicInfo can be reused only while the archive's file identity, size and
+  modification and change times still match. Verified
   regrouping transfers current source/target protection before later sync;
   late-index recovery is idempotent and does not resurrect a deliberate later
   unlock. Merge name confirmation uses actual post-write readback. ComicInfo
@@ -578,10 +580,11 @@ behaviour is documented in the [README](../README.md) and the
   entries within 64 MB), then from disk under `<data dir>/media-cache` (7 days
   from the write), then from the CDN. The disk layer has a 256 MB total byte
   budget (`HTOSHO_COVER_CACHE_MAX_BYTES` overrides it; tests set it small).
-  Once writes take it over budget, a background sweep removes expired entries,
-  then the least recently accessed ones until it is back under. Boot defers
-  the first sweep by 45 seconds (`scheduleCoverCacheSweep`), so it does not
-  compete with the first cover grids. Disk hits record the access. Entries
+  Boot defers indexing sizes and timestamps by 45 seconds
+  (`scheduleCoverCacheSweep`). Reads and writes maintain that index. Over
+  budget, eviction removes expired entries first. If still over budget, it
+  removes the least recently used covers until usage falls to 80% or less.
+  Packed entries store the digest for ETag revalidation. Entries
   from older builds kept their type in a `.type` sidecar: a read folds it into
   the entry, and sweeps remove sidecars with their entry or once orphaned.
   Browsers keep proxied covers for a day
@@ -671,6 +674,10 @@ behaviour is documented in the [README](../README.md) and the
   local CBZ ComicInfo (title, artist, language, page count, source links and
   filename IDs). These are metadata matches, never image comparisons. Archive
   identities are cached per file stamp and pruned when archives disappear.
+  SQLite also retains stamps for untagged archives across restarts. Interactive
+  checks share disk probes for ten seconds. Archive writes, moves and deletes
+  invalidate affected paths immediately, so only external changes can take
+  that long to appear. Better Edition lists have a separate 60-second cache.
 - Duplicate checks keep the owned-gallery set (`owned_galleries`) and the
   downloaded galleries' tag profiles (title, artists and language from
   `gallery_tags`) in memory, loaded on first use. Both tables have one writer,
@@ -1199,6 +1206,16 @@ behaviour is documented in the [README](../README.md) and the
 
 ## Frontend
 
+- `lib/downloadStream.ts` shares a download event stream across tabs on the
+  same origin. The Web Lock holder opens EventSource and relays updates over
+  BroadcastChannel. A new leader's snapshot resynchronizes the remaining tabs.
+  Browsers without either API open a stream per tab. The server limits streams
+  to 32, coalesces pending progress per download and drops stalled connections
+  after 30 seconds. The Download Manager windows histories over 100 rows and
+  requests import state for mounted rows, including overscan and pinned rows.
+- A localStorage hint lets a new tab start landing queries alongside the
+  session check. Logout and unauthorized responses clear the hint. The server
+  still authenticates each request.
 - `lib/settleTracker.ts` is the **Settle** tracker (see the
   [glossary](../GLOSSARY.md)), mounted once at the app root by
   `SettleTrackerProvider`. It runs the only Task list poll and receives every
