@@ -28,6 +28,18 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 // Cover repairs record their before and after images in Metadata history.
 process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB = "256";
 
+// The path helpers capture fs.realpath via promisify at module load.
+let observeRealpath: ((file: string) => void) | undefined;
+const originalRealpath = fs.realpath;
+fs.realpath = new Proxy(originalRealpath, {
+  apply(target, receiver, args) {
+    observeRealpath?.(String(args[0]));
+    return Reflect.apply(target, receiver, args);
+  },
+});
+await import("../src/lib/paths.js");
+fs.realpath = originalRealpath;
+
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { createProtectedMerge, protectedMerge, ProtectedMergeError } =
   await import("../src/merge/index.js");
@@ -920,6 +932,28 @@ test("invalid requests, escaping symlinks, ambiguous ownership, unmapped sources
   );
 });
 
+test("a missing native folder under a mapped host root cannot rule out chapter ownership", async () => {
+  const label = "missing-native-folder";
+  const f = makeFixture(label, {
+    mappings: [
+      { kavitaPath: "/remote-books", localPath: path.join(dataDir, label) },
+    ],
+  });
+  f.kavita.libraries = [
+    kavitaLibrary({ id: 7, name: "Remote", paths: ["/remote-books"] }),
+  ];
+  const source = f.kavita.series.find((item) => item.id === f.sourceId)!;
+  source.folderPath = path.join(f.root, "Missing");
+  source.name = "Different name";
+  await saveFieldPolicy(f.sourceId, ["title"], 0);
+  const preview = await f.merge.preview({
+    targetDir: f.targetDir,
+    sourceFiles: [f.source],
+  });
+  assert.equal(preview.canQueue, false);
+  assert.deepEqual(preview.inheritedFields, ["title"]);
+});
+
 test("preview skips unrelated mapped series chapters and still inspects unmapped series", async () => {
   const f = makeFixture("scoped-chapters");
   const unrelatedId = nextId++;
@@ -1253,10 +1287,21 @@ test("a library reached through a link merges, stamps the chosen chapter numbers
   assert.equal((await comicFields(download.outputPath!)).Number, "14");
 });
 
+function sourceChapters(f: ReturnType<typeof makeFixture>, count: number) {
+  const sources = [f.source];
+  for (let i = 2; i <= count; i++) {
+    const file = path.join(path.dirname(f.source), `Chapter ${i}.cbz`);
+    writeCbz(file, "<ComicInfo><Series>Source</Series></ComicInfo>");
+    sources.push(file);
+  }
+  f.kavita.files.set(f.sourceId, sources);
+  return sources;
+}
+
 /**
  * Runs a merge of `sourceCount` archives plus `editCount` existing chapter
  * edits into a target, beside an unrelated second library, and reports the
- * Kavita library and series-list reads it made.
+ * Kavita library, series and chapter reads it made.
  */
 async function mergeLookupCounts(
   label: string,
@@ -1291,13 +1336,7 @@ async function mergeLookupCounts(
   ];
   f.kavita.files.set(otherId, [path.join(otherDir, "Book.cbz")]);
 
-  const sources = [f.source];
-  for (let i = 2; i <= sourceCount; i++) {
-    const file = path.join(path.dirname(f.source), `Chapter ${i}.cbz`);
-    writeCbz(file, "<ComicInfo><Series>Source</Series></ComicInfo>");
-    sources.push(file);
-  }
-  f.kavita.files.set(f.sourceId, sources);
+  const sources = sourceChapters(f, sourceCount);
   const existing = [f.targetFile];
   for (let i = 2; i <= editCount; i++) {
     const file = path.join(f.targetDir, `Existing ${i}.cbz`);
@@ -1310,12 +1349,15 @@ async function mergeLookupCounts(
     libraries: f.kavita.libraryCalls,
     series7: f.kavita.seriesCalls.filter((id) => id === 7).length,
     series8: f.kavita.seriesCalls.filter((id) => id === 8).length,
+    chapters: f.kavita.chapterCalls.length,
   });
   const atPublish: ReturnType<typeof counts>[] = [];
   const markPublished = f.downloads.port.markOutputPublished;
   f.downloads.port.markOutputPublished = (oldPath, newPath) => {
     markPublished(oldPath, newPath);
     atPublish.push(counts());
+    // A slow share can take longer than the ordinary review cache lifetime per move.
+    f.advanceClock(6_000);
   };
   let atFirstScan: ReturnType<typeof counts> | undefined;
   const scan = f.kavita.onScanSeries!;
@@ -1338,7 +1380,7 @@ async function mergeLookupCounts(
   return { atPublish, atFirstScan: atFirstScan!, total: counts() };
 }
 
-test("merge verification reads Kavita libraries and series lists once for the whole recheck loop", async () => {
+test("a slow merge reuses Kavita libraries, series and chapters throughout publication", async () => {
   const single = await mergeLookupCounts("lookup-cache-single", 1, 1);
   const many = await mergeLookupCounts("lookup-cache-many", 4, 3);
 
@@ -1347,13 +1389,98 @@ test("merge verification reads Kavita libraries and series lists once for the wh
     assert.deepEqual(
       seen,
       many.atPublish[0],
-      "moving another archive reads no library or series list"
+      "moving another archive reads no library, series or chapter list"
     );
   assert.deepEqual(
     many.total,
     single.total,
     "lookups do not grow with moved or edited archives"
   );
+});
+
+test("a multi-chapter merge skips canonical lookups for unrelated series but discovers a linked source", async () => {
+  const label = "merge-folder-lookups";
+  const f = makeFixture(label, {
+    mappings: [{ kavitaPath: "/books", localPath: path.join(dataDir, label) }],
+  });
+  const alias = path.join(f.root, "Alias");
+  fs.symlinkSync(
+    path.dirname(f.source),
+    alias,
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  const owner = f.kavita.series.find((s) => s.id === f.sourceId)!;
+  owner.folderPath = alias;
+  owner.name = "Different name";
+  // Keep the link valid after the last requested chapter moves.
+  const remaining = path.join(path.dirname(f.source), "Remaining.cbz");
+  writeCbz(remaining, "<ComicInfo><Series>Source</Series></ComicInfo>");
+  await saveFieldPolicy(f.sourceId, ["summary"], 0);
+  const sources = sourceChapters(f, 4);
+  f.kavita.files.set(f.sourceId, [...sources, remaining]);
+  for (let i = 0; i < 36; i++) {
+    const name = `Unrelated ${i}`;
+    const local = path.join(f.root, name);
+    fs.mkdirSync(local);
+    f.kavita.series.push(
+      kavitaSeries({
+        id: nextId++,
+        libraryId: 7,
+        name,
+        folderPath: [local, name, `/books/${name}`][i % 3],
+      })
+    );
+  }
+  const id = jobQueue.enqueue("merge-series", {
+    targetDir: f.targetDir,
+    sourceFiles: sources,
+    existingChapters: { [f.targetFile]: "10" },
+  });
+  const resolved: string[] = [];
+  observeRealpath = (file) => resolved.push(file);
+  try {
+    await f.merge.executeMergeJob(jobQueue.get(id)!, () => {});
+  } finally {
+    observeRealpath = undefined;
+  }
+  assert.ok(resolved.includes(f.targetDir));
+  assert.equal(
+    resolved.filter((file) => file.includes("Unrelated ")).length,
+    0
+  );
+  assert.deepEqual(getFieldPolicy(f.targetId).lockedFields, ["summary"]);
+});
+
+test("publication reopens only archives whose stamps change between moves", async (t) => {
+  const f = makeFixture("merge-archive-reads");
+  const sources = sourceChapters(f, 4);
+  const open = t.mock.method(fs.promises, "open");
+  const reads = (file: string) =>
+    open.mock.calls.filter((call) => call.arguments[0] === file).length;
+  const observations: number[][] = [];
+  const publish = f.downloads.port.markOutputPublished;
+  f.downloads.port.markOutputPublished = (from, to) => {
+    publish(from, to);
+    // Neither the target nor the last source is being edited during these moves.
+    if (from !== sources[3])
+      observations.push([reads(f.targetFile), reads(sources[3])]);
+    if (from === sources[1]) {
+      const later = new Date(Date.now() + 10_000);
+      fs.utimesSync(f.targetFile, later, later);
+    }
+  };
+  const id = jobQueue.enqueue("merge-series", {
+    seriesId: f.targetId,
+    sourceFiles: sources,
+  });
+  await f.merge.executeMergeJob(jobQueue.get(id)!, () => {});
+  const [target, source] = observations[0];
+  assert.ok(target > 0 && source > 0);
+  assert.deepEqual(observations, [
+    [target, source],
+    [target, source],
+    [target + 1, source],
+  ]);
 });
 
 test("merge verification reads libraries and series lists fresh once the recheck loop ends", async () => {
@@ -1363,13 +1490,15 @@ test("merge verification reads libraries and series lists fresh once the recheck
   assert.ok(
     run.atFirstScan.libraries > lastPublish.libraries &&
       run.atFirstScan.series7 > lastPublish.series7 &&
-      run.atFirstScan.series8 > lastPublish.series8,
+      run.atFirstScan.series8 > lastPublish.series8 &&
+      run.atFirstScan.chapters > lastPublish.chapters,
     "the recheck after the loop reads every list again"
   );
   assert.ok(
     run.total.libraries > run.atFirstScan.libraries &&
       run.total.series7 > run.atFirstScan.series7 &&
-      run.total.series8 > run.atFirstScan.series8,
+      run.total.series8 > run.atFirstScan.series8 &&
+      run.total.chapters > run.atFirstScan.chapters,
     "the recheck after verification reads every list again"
   );
 });
