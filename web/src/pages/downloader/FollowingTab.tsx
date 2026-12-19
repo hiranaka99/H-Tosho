@@ -380,7 +380,7 @@ export function FollowingTab({
             )}
           </div>
         )}
-        {foldersQuery.isError && (
+        {foldersQuery.error && (
           <ErrorState
             title="Could not load folder filters"
             description={foldersQuery.error.message}

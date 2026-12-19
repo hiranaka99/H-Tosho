@@ -234,7 +234,7 @@ export function RecommendationsTab({
           )}
       </Card>
 
-      {feedbackQuery.isError && (
+      {feedbackQuery.error && (
         <ErrorState
           title="Could not load recommendation feedback"
           description={feedbackQuery.error.message}

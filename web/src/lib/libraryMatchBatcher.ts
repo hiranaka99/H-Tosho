@@ -17,7 +17,7 @@ export function selectUncheckedGalleries(
   items: readonly DoujinSearchResult[],
   cache: ReadonlyMap<string, LibraryMatchCacheEntry>,
   now: number,
-  ttlMs: number
+  ttlMs = 5 * 60_000
 ): DoujinSearchResult[][] {
   const seen = new Set<string>();
   const missing: DoujinSearchResult[] = [];

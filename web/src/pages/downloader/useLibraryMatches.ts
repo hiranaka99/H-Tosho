@@ -153,7 +153,7 @@ export function useLibraryMatchReports(
   options?: { completed?: readonly DownloadedGallery[]; ttlMs?: number }
 ): ReadonlyMap<string, DuplicateReport> {
   const completed = options?.completed;
-  const ttlMs = options?.ttlMs ?? 60_000;
+  const ttlMs = options?.ttlMs;
   const cache = React.useSyncExternalStore(subscribe, getMatchCache);
 
   const itemsKey = React.useMemo(() => {
