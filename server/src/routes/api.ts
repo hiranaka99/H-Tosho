@@ -4,7 +4,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readField } from "../contracts/guards.js";
-import { apiCompression } from "../lib/httpCompress.js";
 import { api as kavita } from "./api/kavita.js";
 import { api as series } from "./api/series.js";
 import { api as settings } from "./api/settings.js";
@@ -31,7 +30,6 @@ api.onError((error, c) => {
   console.error("[h-tosho] API request failed:", error);
   return c.json({ error: "Internal server error" }, 500);
 });
-api.use("*", apiCompression({ skipPaths: ["/downloads/events"] }));
 
 api.get("/health", (c) =>
   c.json({ ok: true, name: "h-tosho", time: new Date().toISOString() })

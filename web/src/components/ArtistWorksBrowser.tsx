@@ -23,7 +23,7 @@ import {
 import type { MatchCandidate } from "../lib/api/series";
 import { PROVIDER_NAMES, cn } from "../lib/utils";
 import { Button, Input, Label, SegmentedTabs, Skeleton, Spinner } from "./ui";
-import { Cover } from "../pages/downloader/GalleryCard";
+import { Cover } from "./Cover";
 
 const ARTIST_STALE_TIME_MS = 5 * 60_000;
 

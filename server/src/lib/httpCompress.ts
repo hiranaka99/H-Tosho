@@ -12,8 +12,6 @@ const COMPRESSIBLE_CONTENT_TYPE =
 
 const NO_TRANSFORM_CACHE_CONTROL = /(?:^|,)\s*no-transform(?:\s*,|$)/i;
 
-const processedResponses = new WeakSet<Response>();
-
 export function toUint8Array(buf: Buffer): Uint8Array<ArrayBuffer> {
   if (buf.buffer instanceof ArrayBuffer) {
     return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -132,7 +130,6 @@ function replaceResponse(
     statusText: res.statusText,
     headers,
   });
-  processedResponses.add(out);
   c.res = undefined;
   c.res = out;
 }
@@ -148,17 +145,14 @@ export function apiCompression(
 ): MiddlewareHandler {
   const skipPaths = options.skipPaths ? new Set(options.skipPaths) : null;
   return async (c, next): Promise<void> => {
-    if (skipPaths?.has(c.req.path)) {
-      await next();
-      return;
-    }
     await next();
+    if (c.req.method === "HEAD" || skipPaths?.has(c.req.path)) return;
+    const encoding = negotiateEncoding(c.req.header("Accept-Encoding"));
+    if (!encoding) return;
     const res = c.res;
-    if (!res || processedResponses.has(res)) return;
-    if (c.req.method === "HEAD" || isBypassedResponse(res)) {
-      processedResponses.add(res);
-      return;
-    }
+    const length = res.headers.get("Content-Length");
+    if (length !== null && Number(length) < COMPRESS_THRESHOLD_BYTES) return;
+    if (isBypassedResponse(res)) return;
 
     const raw = Buffer.from(await res.arrayBuffer());
     const headers = new Headers(res.headers);
@@ -168,12 +162,6 @@ export function apiCompression(
     }
 
     ensureVaryAcceptEncoding(headers);
-    const encoding = negotiateEncoding(c.req.header("Accept-Encoding"));
-    if (!encoding) {
-      replaceResponse(c, res, headers, raw);
-      return;
-    }
-
     const compressed = await compressBody(raw, encoding);
 
     headers.set("Content-Encoding", encoding);

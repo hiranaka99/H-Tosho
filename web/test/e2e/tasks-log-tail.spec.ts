@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { sweepTargets } from "./prefetchIntent";
 
 // At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
 const taskPanel = (page: Page) =>
@@ -105,6 +106,7 @@ test("hovering or focusing a Task row loads its details before it is opened", as
   page,
 }) => {
   const requests = await serveTasks(page, [
+    { job: task(503, "Books", "completed"), logs: [] },
     {
       job: task(502, "Magazines", "completed"),
       logs: [line(20, 502, "Scanned Magazines")],
@@ -116,6 +118,7 @@ test("hovering or focusing a Task row loads its details before it is opened", as
   ]);
   await page.goto("/jobs?filter=all");
   await expect(openTask(page, 502, "Magazines")).toBeVisible();
+  await sweepTargets(page.locator("[data-task-open]"));
   expect(requests).toEqual([]);
 
   await row(page, 502).hover();
@@ -123,12 +126,18 @@ test("hovering or focusing a Task row loads its details before it is opened", as
   await openTask(page, 501, "Doujinshi").focus();
   await expect.poll(() => requests).toEqual(["502", "501"]);
 
+  // A press alone is sufficient, without a preceding hover or a click.
+  await openTask(page, 503, "Books").dispatchEvent("pointerdown", {
+    button: 0,
+  });
+  await expect.poll(() => requests).toEqual(["502", "501", "503"]);
+
   // Opening a warmed Task reads the prefetched details without asking again.
   await openTask(page, 502, "Magazines").click();
   const panel = taskPanel(page);
   await expect(panel.getByText("Logs (1)")).toBeVisible();
   await page.waitForTimeout(300);
-  expect(requests).toEqual(["502", "501"]);
+  expect(requests).toEqual(["502", "501", "503"]);
 });
 
 test("watching an active Task appends only new log lines, and keeps them once it Settles", async ({
