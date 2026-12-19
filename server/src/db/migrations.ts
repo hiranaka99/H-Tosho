@@ -418,6 +418,10 @@ export function migrateSchema(sqlite: Database.Database): void {
           AND htosho_has_warnings(result_json)`);
       createIndexes(sqlite, true);
     },
+    () => {
+      // 33: file stamps for archives without comparable ComicInfo metadata.
+      createSchemaTables(sqlite);
+    },
   ];
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1;

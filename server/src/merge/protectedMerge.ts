@@ -86,7 +86,7 @@ const DEFAULT_TIMING: ResolvedMergeTiming = {
 
 const DEFAULT_LIBRARY_INDEX: MergeLibraryIndexPort = {
   checkDownloadDuplicates: async () => new Set(),
-  invalidateDuplicateLibrary: () => {},
+  invalidateDuplicateArchive: () => {},
   queueMatchDiscovery: () => {},
 };
 
@@ -445,6 +445,7 @@ export function createProtectedMerge(
             if (source) {
               // Cross-volume copy finished before source removal; original survives, discard exact duplicate.
               await fs.promises.unlink(destination);
+              libraryIndex.invalidateDuplicateArchive(destination);
             } else {
               job.payload.sourceFiles = proposedFiles;
               state.archives = proposedArchives;
@@ -1419,71 +1420,61 @@ export function createProtectedMerge(
         ["*"],
         async () => {
           checkCancelled(job.id, signal);
-          libraryIndex.invalidateDuplicateLibrary();
-          try {
-            const command = parseJobCommand(job.type, job.payload);
-            if (command.type !== "merge-series")
-              throw new Error("Invalid merge command");
-            job.payload = { ...job.payload, ...command.payload };
-            const session = requireSession(
-              "Kavita is not configured; protection cannot be verified"
-            );
-            // The global lock covers publication. Only the explicit rechecks
-            // before cleanup/scan and after verification need fresh Kavita data.
-            const authorityCache = new MergeAuthorityCache(
-              Infinity,
-              timing.now
-            );
-            const current = await resolveMergeAuthority(
-              session,
-              deps.kavita,
-              deps.settings,
-              reviewRequestForJob(job),
-              job.payload.mergeProtection,
-              authorityCache
-            );
-            requireMergeAuthority(current.preview);
-            job.payload.mergeProtection = current.state;
-            persistMergeState(
-              job.id,
-              { mergeProtection: current.state },
-              invalidateCache
-            );
-            const targetId = current.state.targetSeriesId;
-            const result = targetId
-              ? await withMetadataHistory(
-                  session,
-                  targetId,
-                  "merge-metadata",
-                  job.payload.seriesName
-                    ? { title: job.payload.seriesName }
-                    : {},
-                  (journal) =>
-                    runFinalMerge(
-                      session,
-                      job,
-                      log,
-                      signal,
-                      journal,
-                      current,
-                      authorityCache
-                    ),
-                  job.id
-                )
-              : await runFinalMerge(
-                  session,
-                  job,
-                  log,
-                  signal,
-                  undefined,
-                  current,
-                  authorityCache
-                );
-            // After the merge's own history entry: the repair records its own.
-            return await repairMergedCover(job, result, log, signal);
-          } finally {
-            libraryIndex.invalidateDuplicateLibrary();
-          }
+          const command = parseJobCommand(job.type, job.payload);
+          if (command.type !== "merge-series")
+            throw new Error("Invalid merge command");
+          job.payload = { ...job.payload, ...command.payload };
+          const session = requireSession(
+            "Kavita is not configured; protection cannot be verified"
+          );
+          // The global lock covers publication. Only the explicit rechecks
+          // before cleanup/scan and after verification need fresh Kavita data.
+          const authorityCache = new MergeAuthorityCache(Infinity, timing.now);
+          const current = await resolveMergeAuthority(
+            session,
+            deps.kavita,
+            deps.settings,
+            reviewRequestForJob(job),
+            job.payload.mergeProtection,
+            authorityCache
+          );
+          requireMergeAuthority(current.preview);
+          job.payload.mergeProtection = current.state;
+          persistMergeState(
+            job.id,
+            { mergeProtection: current.state },
+            invalidateCache
+          );
+          const targetId = current.state.targetSeriesId;
+          const result = targetId
+            ? await withMetadataHistory(
+                session,
+                targetId,
+                "merge-metadata",
+                job.payload.seriesName ? { title: job.payload.seriesName } : {},
+                (journal) =>
+                  runFinalMerge(
+                    session,
+                    job,
+                    log,
+                    signal,
+                    journal,
+                    current,
+                    authorityCache
+                  ),
+                job.id
+              )
+            : await runFinalMerge(
+                session,
+                job,
+                log,
+                signal,
+                undefined,
+                current,
+                authorityCache
+              );
+          // After the merge's own history entry: the repair records its own.
+          return repairMergedCover(job, result, log, signal);
         },
         signal
       );

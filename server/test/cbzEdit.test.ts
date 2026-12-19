@@ -20,7 +20,10 @@ const { runJob } = await import("../src/jobs/executor.js");
 const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
 // Poll Kavita's task queue every few milliseconds instead of every 5 s.
 Object.assign(kavitaScanTiming, { pollMs: 5, graceMs: 50 });
-const { setKavitaConnection } = await import("../src/services/settings.js");
+const { setKavitaConnection, DEFAULT_DOWNLOADER, setDownloaderSettings } =
+  await import("../src/services/settings.js");
+const { scanLibraryArchives } =
+  await import("../src/services/galleryDuplicates.js");
 
 initDb();
 setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
@@ -30,7 +33,7 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-test("editing ComicInfo.Series updates Kavita and forces a targeted series scan", async () => {
+test("editing ComicInfo.Series updates Kavita and refreshes only the edited archive", async (t) => {
   const file = path.join(dataDir, "Atashi.cbz");
   fs.writeFileSync(
     file,
@@ -39,7 +42,7 @@ test("editing ComicInfo.Series updates Kavita and forces a targeted series scan"
       {
         name: "ComicInfo.xml",
         data: Buffer.from(
-          "<ComicInfo><Series>Atashi ga Nuite Ageyo kka?</Series></ComicInfo>"
+          "<ComicInfo><Series>Atashi ga Nuite Ageyo kka?</Series><Artist>Sample</Artist></ComicInfo>"
         ),
       },
     ])
@@ -77,7 +80,18 @@ test("editing ComicInfo.Series updates Kavita and forces a targeted series scan"
     finishedAt: null,
     dismissedAt: null,
   };
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: dataDir });
+  assert.equal(
+    (await scanLibraryArchives()).copies[0].title,
+    "Atashi ga Nuite Ageyo kka?"
+  );
+  const listing = t.mock.method(fs.promises, "readdir");
   await runJob(job, () => {});
+  assert.equal(
+    (await scanLibraryArchives()).copies[0].title,
+    "Atashi ga Nuite Ageyokka?"
+  );
+  assert.ok(!listing.mock.calls.some((call) => call.arguments[0] === dataDir));
 
   assert.equal(
     parseComicInfo((await readComicInfo(file))!).fields.Series,

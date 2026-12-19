@@ -28,7 +28,6 @@ import { queueDownloadedMatchDiscovery } from "../services/downloadDiscovery.js"
 import { invalidateBetterEditionFinds } from "../services/betterEditionFindsCache.js";
 import {
   recordGalleryIdentity,
-  invalidateDuplicateLibrary,
   noteDownloadedArchive,
   resolveDuplicateGallery,
 } from "../services/galleryDuplicates.js";
@@ -1670,9 +1669,6 @@ export class DownloadQueue {
         // observes a completed task whose scratch dir is still on disk.
         await fs.promises.rm(tmpDir, { recursive: true, force: true });
 
-        if (row.outputFormat !== "folder")
-          await noteDownloadedArchive(outputPath, gallery);
-        else invalidateDuplicateLibrary();
         const finalBytes = this.live.get(row.id)?.bytesCurrent ?? 0;
         const completedRow = getDb()
           .update(schema.downloadQueue)
@@ -1948,6 +1944,7 @@ export class DownloadQueue {
       return await publish(async () => {
         await fs.promises.mkdir(dir, { recursive: true });
         await replacePublishedFile(stagedFile, file);
+        await noteDownloadedArchive(file, gallery);
         return file;
       });
     } finally {

@@ -803,6 +803,11 @@ export const galleryTags = sqliteTable(
   ]
 );
 
+export const untaggedArchives = sqliteTable("untagged_archives", {
+  path: text("path").primaryKey(),
+  stamp: text("stamp").notNull(),
+});
+
 export const keyValueStore = sqliteTable("key_value_store", {
   key: text("key").primaryKey(),
   valueJson: text("value_json").notNull(),
