@@ -23,7 +23,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "./lib/api";
+import { kavitaStatus, lowConfidenceCount } from "./lib/api/libraries";
 import {
   loadDownloader,
   loadHome,
@@ -124,7 +124,7 @@ function LowConfidenceBadge({ enabled = true }: { enabled?: boolean }) {
   const qc = useQueryClient();
   const { data } = useQuery({
     queryKey: queryKeys.lowConfidence(),
-    queryFn: api.lowConfidenceCount,
+    queryFn: lowConfidenceCount,
     enabled,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
     refetchInterval: 60_000,
@@ -152,7 +152,10 @@ function UpdateIndicator({ enabled = true }: { enabled?: boolean }) {
   const qc = useQueryClient();
   const { data } = useQuery({
     queryKey: ["app-update-status"],
-    queryFn: api.appUpdateStatus,
+    queryFn: async ({ signal }) => {
+      const { appUpdateStatus } = await import("./lib/api/appUpdates");
+      return appUpdateStatus({ signal });
+    },
     enabled,
     staleTime: QUERY_STALE_TIME.CONFIG,
     refetchInterval: 6 * 3_600_000,
@@ -196,7 +199,7 @@ function UpdateIndicator({ enabled = true }: { enabled?: boolean }) {
 function KavitaIndicator({ enabled = true }: { enabled?: boolean }) {
   const { data } = useQuery({
     queryKey: queryKeys.kavitaStatus(),
-    queryFn: api.kavitaStatus,
+    queryFn: kavitaStatus,
     enabled,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
     refetchInterval: 60_000,

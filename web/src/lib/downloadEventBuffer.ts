@@ -1,4 +1,4 @@
-import type { DownloadTask } from "./api";
+import type { DownloadTask } from "./api/downloads";
 import { mergeDownloadPoll, newerDownload } from "./downloadPoll";
 import { readField } from "../../../server/src/contracts/guards";
 

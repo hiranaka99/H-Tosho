@@ -1,4 +1,4 @@
-import type { DoujinSort, DoujinSource } from "./api";
+import type { DoujinSort, DoujinSource } from "./api/doujin";
 import {
   DOUJIN_PROVIDER_DESCRIPTORS,
   doujinProviderDescriptors,
