@@ -30,16 +30,26 @@ import {
   LockOpen,
 } from "lucide-react";
 import { Link } from "react-router";
+import { fieldPolicy, saveFieldPolicy } from "../lib/api/fieldPolicy";
+import { lowConfidenceCount, type SeriesRow } from "../lib/api/libraries";
+import { metadataHistory } from "../lib/api/metadata";
 import {
-  api,
+  appliedCover as getAppliedCover,
+  apply as applyMatch,
+  identify as identifySeries,
+  manualMatch,
+  repairSeriesCover,
+  series as getSeries,
+  seriesCandidateMetadata,
+  unmatch as unmatchSeries,
+  volumeCovers,
+  type KavitaPerson,
+  type KavitaTag,
   type MatchCandidate,
   type MatchOutcome,
-  type SeriesMetadata,
-  type KavitaTag,
-  type KavitaPerson,
   type SeriesMatch,
-  type SeriesRow,
-} from "../lib/api";
+  type SeriesMetadata,
+} from "../lib/api/series";
 import { PROVIDER_NAMES, cn, errorMessage, withUniqueKeys } from "../lib/utils";
 import { toast } from "../lib/toast";
 import { Button, Input, Label, ProviderBadge, Spinner } from "./ui";
@@ -727,12 +737,12 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const [coverChoice, setCoverChoice] = React.useState<boolean | null>(null);
   const protection = useQuery({
     queryKey: queryKeys.fieldPolicy(seriesId),
-    queryFn: ({ signal }) => api.fieldPolicy(seriesId, { signal }),
+    queryFn: ({ signal }) => fieldPolicy(seriesId, { signal }),
   });
   // Shares the sidebar badge's query, so the review threshold costs no extra request.
   const threshold = useQuery({
     queryKey: queryKeys.lowConfidence(),
-    queryFn: api.lowConfidenceCount,
+    queryFn: lowConfidenceCount,
     staleTime: 60_000,
   }).data?.threshold;
   const lockedFields = protection.data?.lockedFields;
@@ -753,7 +763,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
           qc.setQueryData(queryKeys.fieldPolicy(seriesId), policy);
         },
         save: (nextLocked, expectedRevision) =>
-          api.saveFieldPolicy(seriesId, {
+          saveFieldPolicy(seriesId, {
             lockedFields: nextLocked,
             expectedRevision,
           }),
@@ -851,7 +861,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
     (hasMatch && currentLoading);
   const identify = useQuery({
     queryKey: queryKeys.identify(seriesId),
-    queryFn: ({ signal }) => api.identify(seriesId, { signal }),
+    queryFn: ({ signal }) => identifySeries(seriesId, { signal }),
     // Skip fetching candidates when reviewing an existing match or provided candidate until user asks for matches.
     enabled: shouldEnableIdentify({
       browseArtists,
@@ -878,7 +888,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
       const detail = await qc
         .ensureQueryData({
           queryKey: queryKeys.series(seriesId),
-          queryFn: ({ signal }) => api.series(seriesId, { signal }),
+          queryFn: ({ signal }) => getSeries(seriesId, { signal }),
         })
         .catch(() => null);
       const storedMatch = detail?.match;
@@ -896,7 +906,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
       if (!storedCandidate || storedCandidate.score === storedMatch.matchScore)
         return;
       const score = storedCandidate.score;
-      qc.setQueryData<Awaited<ReturnType<typeof api.series>>>(
+      qc.setQueryData<Awaited<ReturnType<typeof getSeries>>>(
         queryKeys.series(seriesId),
         (prev) =>
           prev?.match
@@ -948,7 +958,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
       const finalExcluded = [
         ...new Set([...(p.excludedFields ?? []), ...latestLocked]),
       ];
-      return api.apply(seriesId, p.providerId, p.providerSeriesId, {
+      return applyMatch(seriesId, p.providerId, p.providerSeriesId, {
         selectedTitle: p.selectedTitle,
         excludedFields: finalExcluded,
         cover: Boolean(p.cover) && !latestLocked.has("cover"),
@@ -979,7 +989,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   });
 
   const resolveManual = useMutation({
-    mutationFn: (url: string) => api.manualMatch(seriesId, url),
+    mutationFn: (url: string) => manualMatch(seriesId, url),
     onSuccess: ({ candidate, preview: previewData }) => {
       qc.setQueryData(
         queryKeys.identifyPreview(
@@ -1017,7 +1027,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
     return cover;
   };
   const repairCover = useMutation({
-    mutationFn: () => api.repairSeriesCover(seriesId),
+    mutationFn: () => repairSeriesCover(seriesId),
     onSuccess: (res) => {
       // Only the cover changed: its cards take the new cover straight away.
       if (res.status === "repaired")
@@ -1049,7 +1059,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const coverMissing = current.hasCover === false && !repairedCover;
 
   const unmatch = useMutation({
-    mutationFn: () => api.unmatch(seriesId),
+    mutationFn: () => unmatchSeries(seriesId),
     onSuccess: (res) => {
       const cover =
         res.coverRepair?.status === "repaired" ? showRepairedCover() : null;
@@ -1187,7 +1197,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
     ),
     queryFn: selected
       ? ({ signal }) =>
-          api.seriesCandidateMetadata(
+          seriesCandidateMetadata(
             seriesId,
             selected.providerId,
             selected.providerSeriesId,
@@ -1205,14 +1215,14 @@ export const IdentifyModal = React.memo(function IdentifyModal({
     void qc.prefetchQuery({
       queryKey: queryKeys.volumeCovers(seriesId, "mangadex", mangaDexId),
       queryFn: ({ signal }) =>
-        api.volumeCovers(seriesId, "mangadex", mangaDexId, { signal }),
+        volumeCovers(seriesId, "mangadex", mangaDexId, { signal }),
       staleTime: QUERY_STALE_TIME.SHORT,
     });
   }, [qc, seriesId, mangaDexId]);
   // Covers from an earlier apply; invalidated on Settle, unmatch, and cover repair.
   const appliedCover = useQuery({
     queryKey: queryKeys.appliedCover(seriesId),
-    queryFn: ({ signal }) => api.appliedCover(seriesId, { signal }),
+    queryFn: ({ signal }) => getAppliedCover(seriesId, { signal }),
     enabled: Boolean(selected) || effectiveHasMatch,
     staleTime: QUERY_STALE_TIME.SHORT,
   });
@@ -1225,7 +1235,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
           candidate.providerSeriesId
         ),
         queryFn: ({ signal }) =>
-          api.seriesCandidateMetadata(
+          seriesCandidateMetadata(
             seriesId,
             candidate.providerId,
             candidate.providerSeriesId,
@@ -1483,8 +1493,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
     void loadMetadataHistory();
     void qc.prefetchQuery({
       queryKey: queryKeys.metadataHistory(seriesId),
-      queryFn: ({ signal }) =>
-        api.metadataHistory(seriesId, undefined, { signal }),
+      queryFn: ({ signal }) => metadataHistory(seriesId, undefined, { signal }),
       staleTime: QUERY_STALE_TIME.SHORT,
     });
   }, [qc, seriesId]);

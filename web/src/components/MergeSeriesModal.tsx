@@ -6,7 +6,9 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { Combine, FolderInput } from "lucide-react";
-import { api, type SeriesRow } from "../lib/api";
+import { cbzRoots, cbzSeriesFiles } from "../lib/api/cbz";
+import { enqueue } from "../lib/api/jobs";
+import type { SeriesRow } from "../lib/api/libraries";
 import { Button, Input, Label, Spinner, EmptyState } from "./ui";
 import {
   Dialog,
@@ -53,13 +55,13 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
 
   const roots = useQuery({
     queryKey: queryKeys.cbzRoots(),
-    queryFn: api.cbzRoots,
+    queryFn: cbzRoots,
   });
   // Share chapter metadata with the ComicInfo editor.
   const perSeries = useQueries({
     queries: selected.map((s) => ({
       queryKey: queryKeys.cbzSeriesFiles(s.id),
-      queryFn: ({ signal }) => api.cbzSeriesFiles(s.id, { signal }),
+      queryFn: ({ signal }) => cbzSeriesFiles(s.id, { signal }),
       retry: false,
     })),
     combine: (results) => ({
@@ -147,7 +149,7 @@ export function MergeSeriesModal({ selected, onClose }: MergeSeriesModalProps) {
       const chapters: Record<string, string> = {};
       for (const f of files)
         if (f.chapter.trim()) chapters[f.path] = f.chapter.trim();
-      return api.enqueue("merge-series", {
+      return enqueue("merge-series", {
         sourceFiles: files.map((f) => f.path),
         sourceSeriesIds: selected.map((series) => series.id),
         targetDir,
