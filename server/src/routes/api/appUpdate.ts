@@ -44,8 +44,8 @@ export function createAppUpdateRoutes(
     }
   });
 
-  router.post("/app-update/dismiss-rollback", (c) => {
-    manager.dismissRollbackNotice();
+  router.post("/app-update/dismiss-rollback", async (c) => {
+    await manager.dismissRollbackNotice();
     return c.json({ ok: true }, 200, { "Cache-Control": "private, no-store" });
   });
 
