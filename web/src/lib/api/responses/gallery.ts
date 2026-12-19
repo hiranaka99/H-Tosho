@@ -1,0 +1,27 @@
+import { isDoujinSource } from "../../../../../server/src/contracts/doujin";
+import {
+  isNumber,
+  isString,
+  isStringArray,
+  maybe,
+  objectOf,
+  optional,
+  type Guard,
+} from "../../../../../server/src/contracts/guards";
+import type { DoujinSearchResult } from "../doujin";
+
+export const doujinSearchResultFields = {
+  source: isDoujinSource,
+  galleryId: isString,
+  title: isString,
+  coverUrl: maybe(isString),
+  tags: isStringArray,
+  artists: isStringArray,
+  language: maybe(isString),
+  pageCount: maybe(isNumber),
+  uploadedAt: maybe(isString),
+  url: optional(isString),
+};
+export const isDoujinSearchResult: Guard<DoujinSearchResult> = objectOf(
+  doujinSearchResultFields
+);
