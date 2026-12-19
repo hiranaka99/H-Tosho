@@ -13,7 +13,7 @@ test("upgrading existing finds indexes History in page order and Inbox by watch"
     sqlite.exec(`
       DROP INDEX IF EXISTS idx_watched_search_new_history;
       DROP INDEX IF EXISTS idx_watched_search_new_watch_inbox;
-      DELETE FROM schema_migrations WHERE version >= 30;
+      DELETE FROM schema_migrations WHERE version = 30;
       INSERT INTO watched_search_new (search_id, source, query, gallery_id, title, found_at, reviewed_at)
         VALUES (7, 'hitomi', 'artist:a', '1', 'First', '2026-01-01', '2026-01-02'),
                (7, 'hitomi', 'artist:a', '2', 'Second', '2026-01-02', NULL);

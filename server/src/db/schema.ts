@@ -35,6 +35,7 @@ export const metadataOperations = sqliteTable(
     status: text("status").notNull().default("running"),
     version: integer("version").notNull().default(1),
     fieldsJson: text("fields_json").notNull(),
+    changedFieldsJson: text("changed_fields_json").notNull().default("[]"),
     desiredJson: text("desired_json").notNull(),
     policyRevision: integer("policy_revision").notNull(),
     beforeJson: text("before_json").notNull(),
@@ -47,7 +48,7 @@ export const metadataOperations = sqliteTable(
     index("idx_metadata_operations_series").on(
       table.connectionKey,
       table.seriesId,
-      table.sequence
+      sql`"sequence" DESC`
     ),
     index("idx_metadata_operations_finished")
       .on(table.finishedAt)

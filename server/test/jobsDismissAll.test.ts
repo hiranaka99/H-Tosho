@@ -23,7 +23,7 @@ test("upgrading Task history indexes only undismissed failures and completed war
   legacy.exec(`
     DROP INDEX IF EXISTS idx_jobs_attention;
     ALTER TABLE jobs DROP COLUMN has_warnings;
-    DELETE FROM schema_migrations WHERE version >= 31;
+    DELETE FROM schema_migrations WHERE version = 32;
     INSERT INTO jobs (type, status, result_json, dismissed_at) VALUES
       ('scan-new', 'completed', '{"apply":{"sync":{"errors":["failed"]}}}', NULL),
       ('scan-new', 'failed', NULL, NULL),
