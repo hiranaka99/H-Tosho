@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import type {
   MergeProtectionPreview,
@@ -30,7 +31,7 @@ import {
   type KavitaMergeSession,
   type MergeSettingsPort,
 } from "./types.js";
-import { isPositiveId, isRecord } from "../contracts/guards.js";
+import { errnoCode, isPositiveId, isRecord } from "../contracts/guards.js";
 
 /** Resolve existing ancestors too: a not-yet-created child can still escape through a symlink. */
 export async function canonicalMergePath(file: string): Promise<string> {
@@ -51,7 +52,7 @@ export async function canonicalMergePath(file: string): Promise<string> {
   return path.join(real, ...suffix);
 }
 
-/** One resolution's memo of an async path lookup: each path is asked about once. */
+/** Memoize an async path lookup for the lifetime of the returned function. */
 function memoize<T>(
   lookup: (file: string) => Promise<T>
 ): (file: string) => Promise<T> {
@@ -153,26 +154,75 @@ type MergeLibraries = Awaited<ReturnType<KavitaMergeSession["getLibraries"]>>;
 type MergeSeriesList = Awaited<ReturnType<KavitaMergeSession["getSeries"]>>;
 
 /**
- * Internal short-lived reuse of Kavita lookups across back-to-back rechecks of
- * one merge step: the library list, each library's series list, and chapter
- * listings. Local files, ComicInfo, and Field Policies are re-read fresh on
- * every resolution; clearing the cache makes the next resolution re-read
- * Kavita too.
+ * Scoped to one merge step. Field Policies and archive paths are checked on each
+ * resolution. ComicInfo reuse depends on the archive, independent of Kavita.
  */
-export class MergeKavitaCache {
+export class MergeAuthorityCache {
+  private plainFolder = isPlainFolder;
+  private readonly archives = new Map<
+    string,
+    { stat: fs.Stats; xml: string | null }
+  >();
   private readonly librariesStore: ReuseStore<MergeLibraries>;
   private readonly seriesStore: ReuseStore<MergeSeriesList>;
   private readonly chaptersStore: ReuseStore<KavitaChapterDto[]>;
-  constructor(
-    readonly ttlMs = 5_000,
-    now: () => number = Date.now
-  ) {
+  constructor(ttlMs = 5_000, now: () => number = Date.now) {
+    // Outside the locked commit, links can change while preparing downloads.
+    if (ttlMs === Infinity) this.plainFolder = memoize(isPlainFolder);
     this.librariesStore = new ReuseStore(ttlMs, now);
     this.seriesStore = new ReuseStore(ttlMs, now);
     this.chaptersStore = new ReuseStore(ttlMs, now);
   }
 
-  clear(): void {
+  /** A lexical mismatch can rule out a folder only if no component is a link. */
+  async plainDirectoryKey(
+    folder: string,
+    roots: ReadonlyMap<string, string>
+  ): Promise<string | null> {
+    const tail: string[] = [];
+    let dir = folder;
+    let root = roots.get(dir);
+    while (root === undefined) {
+      const parent = path.dirname(dir);
+      if (parent === dir) return null;
+      tail.push(dir);
+      dir = parent;
+      root = roots.get(dir);
+    }
+    for (const component of tail) {
+      if (!(await this.plainFolder(component))) return null;
+    }
+    const local = path.join(root, path.relative(dir, folder));
+    return process.platform === "win32" ? local.toLowerCase() : local;
+  }
+
+  async comicInfo(file: string): Promise<string | null> {
+    const hit = this.archives.get(file);
+    if (hit) {
+      const current = await fs.promises.stat(file);
+      if (
+        current.mtimeMs === hit.stat.mtimeMs &&
+        current.size === hit.stat.size &&
+        current.ctimeMs === hit.stat.ctimeMs &&
+        current.dev === hit.stat.dev &&
+        current.ino === hit.stat.ino
+      )
+        return hit.xml;
+    }
+    // Take the stamp from the handle being read, even if the path is replaced.
+    const handle = await fs.promises.open(file, "r");
+    try {
+      const stat = await handle.stat();
+      const xml = await readComicInfo({ path: file, handle, stat });
+      this.archives.set(file, { stat, xml });
+      return xml;
+    } finally {
+      await handle.close();
+    }
+  }
+
+  clearKavita(): void {
+    this.plainFolder = memoize(isPlainFolder);
     this.librariesStore.clear();
     this.seriesStore.clear();
     this.chaptersStore.clear();
@@ -199,6 +249,15 @@ export class MergeKavitaCache {
     fetch: () => Promise<MergeSeriesList>
   ): Promise<MergeSeriesList> {
     return this.seriesStore.reuse(libraryId, connection, fetch);
+  }
+}
+
+async function isPlainFolder(dir: string): Promise<boolean> {
+  try {
+    return !(await fs.promises.lstat(dir)).isSymbolicLink();
+  } catch (error) {
+    // Missing descendants use their nearest existing ancestor's identity.
+    return errnoCode(error) === "ENOENT";
   }
 }
 
@@ -248,7 +307,7 @@ export async function resolveMergeAuthority(
   settings: MergeSettingsPort,
   request: MergeProtectionRequest,
   previous?: MergeProtectionState,
-  kavitaCache?: MergeKavitaCache
+  authorityCache = new MergeAuthorityCache()
 ): Promise<ResolvedMergeAuthority> {
   const key = session.connectionKey;
   if (!key || (previous && previous.connectionKey !== key)) {
@@ -261,23 +320,23 @@ export async function resolveMergeAuthority(
   const exists = memoize(pathExists);
   const canonical = memoize(canonicalMergePath);
   const cachedResource = memoize(archiveResourceAsync);
-  const libraries = await (kavitaCache
-    ? kavitaCache.libraries(key, () => session.getLibraries())
-    : session.getLibraries());
+  const libraries = await authorityCache.libraries(key, () =>
+    session.getLibraries()
+  );
   const downloadKey = dl.downloadDirectory
     ? await cachedResource(path.resolve(dl.downloadDirectory))
     : undefined;
-  const nativeRoots = await Promise.all(
-    (
-      await filterAsync(
-        libraries.flatMap(libraryFolders),
-        async (root) =>
-          path.isAbsolute(root) &&
-          ((await exists(root)) ||
-            (downloadKey !== undefined &&
-              (await cachedResource(root)) === downloadKey))
-      )
-    ).map(canonical)
+  const nativeFolders = await filterAsync(
+    libraries.flatMap(libraryFolders),
+    async (root) =>
+      path.isAbsolute(root) &&
+      ((await exists(root)) ||
+        (downloadKey !== undefined &&
+          (await cachedResource(root)) === downloadKey))
+  );
+  const nativeRoots = await Promise.all(nativeFolders.map(canonical));
+  const canonicalNativeRoots = new Map(
+    nativeFolders.map((folder, i) => [path.resolve(folder), nativeRoots[i]])
   );
   const map = async (file: string): Promise<string | null> => {
     const mapped = paths.toHostOrNull(file);
@@ -292,13 +351,14 @@ export async function resolveMergeAuthority(
   const libraryRoots = (
     await mapLimit(libraries.flatMap(libraryFolders), 16, map)
   ).filter((root): root is string => !!root);
-  const roots = await Promise.all(
-    [
-      ...libraryRoots,
-      ...paths.hostRoots(),
-      ...(dl.downloadDirectory ? [dl.downloadDirectory] : []),
-    ].map(canonical)
+  const rootFolders = [...libraryRoots, ...paths.hostRoots()].map((root) =>
+    path.resolve(root)
   );
+  const roots = await Promise.all(rootFolders.map(canonical));
+  const canonicalRoots = new Map(
+    rootFolders.map((folder, i) => [folder, roots[i]])
+  );
+  if (dl.downloadDirectory) roots.push(await canonical(dl.downloadDirectory));
   const allowed = async (file: string) => {
     const resolved = await canonical(file);
     return roots.some((root) => pathContains(root, resolved));
@@ -307,11 +367,9 @@ export async function resolveMergeAuthority(
     await Promise.all(
       libraries.map(async (library) =>
         (
-          await (kavitaCache
-            ? kavitaCache.series(key, library.id, () =>
-                session.getSeries(library.id)
-              )
-            : session.getSeries(library.id))
+          await authorityCache.series(key, library.id, () =>
+            session.getSeries(library.id)
+          )
         ).map((series) => ({
           ...series,
           libraryId: library.id,
@@ -361,7 +419,7 @@ export async function resolveMergeAuthority(
     const resourceKey = await cachedResource(file);
     const cached = xmlCache.get(resourceKey);
     if (cached !== undefined) return cached;
-    const xml = await readComicInfo(file);
+    const xml = await authorityCache.comicInfo(file);
     xmlCache.set(resourceKey, xml);
     return xml;
   };
@@ -447,12 +505,6 @@ export async function resolveMergeAuthority(
       identity.folderPath ? [identity.folderPath] : []
     ) ?? []),
   ]);
-  const dirs = await mapLimit(all, 16, seriesDirectory);
-  all.forEach((item, index) => {
-    const dir = dirs[index];
-    seriesDirs.set(item, dir);
-    if (dir) pathsToResolve.add(dir);
-  });
   await mapLimit([...pathsToResolve], 16, cachedResource);
 
   const targetValues = new Set<string>();
@@ -517,28 +569,51 @@ export async function resolveMergeAuthority(
       .map(kavitaNormalizeName)
       .filter(Boolean)
   );
+  const overlaps = (dir: string) =>
+    relevantDirResources.some(
+      (rel) => pathContains(rel, dir) || pathContains(dir, rel)
+    );
+  const folderHint = async (item: (typeof all)[number]) => {
+    const folder = item.folderPath;
+    if (!folder) return null;
+    const mapped = paths.toHostOrNull(folder);
+    if (mapped) return authorityCache.plainDirectoryKey(mapped, canonicalRoots);
+    // As in map(), a missing absolute path is usable only under a native root.
+    if (path.isAbsolute(folder))
+      return authorityCache.plainDirectoryKey(
+        path.resolve(folder),
+        canonicalNativeRoots
+      );
+    const folders = libraryFolders(
+      libraries.find((lib) => lib.id === item.libraryId)
+    );
+    if (folders.length !== 1) return null;
+    const root = paths.toHost(folders[0]);
+    if (!canonicalRoots.has(path.resolve(root))) return null;
+    return authorityCache.plainDirectoryKey(
+      path.resolve(root, ...folder.split(/[\\/]/)),
+      canonicalRoots
+    );
+  };
   const candidateSeries = await filterAsync(all, async (item) => {
-    if (explicitIds.has(item.id)) return true;
-    const dir = seriesDirs.get(item) ?? null;
-    if (!dir) return true;
-    const dirRes = await cachedResource(dir);
-    if (
-      relevantDirResources.some(
-        (rel) => pathContains(rel, dirRes) || pathContains(dirRes, rel)
-      )
-    )
-      return true;
-    return candidateNames.has(kavitaNormalizeName(item.name));
+    const known =
+      explicitIds.has(item.id) ||
+      candidateNames.has(kavitaNormalizeName(item.name));
+    if (!known) {
+      const dirKey = await folderHint(item);
+      if (dirKey && !overlaps(dirKey)) return false;
+    }
+    const dir = await seriesDirectory(item);
+    seriesDirs.set(item, dir);
+    return known || !dir || overlaps(await cachedResource(dir));
   });
 
   const indexed = new Map<string, number>();
   const chapterBatches = await mapLimit(candidateSeries, 8, async (series) => ({
     seriesId: series.id,
-    chapters: await (kavitaCache
-      ? kavitaCache.load(key, series.id, () =>
-          session.getChaptersBySeries(series.id)
-        )
-      : session.getChaptersBySeries(series.id)),
+    chapters: await authorityCache.load(key, series.id, () =>
+      session.getChaptersBySeries(series.id)
+    ),
   }));
   const indexedFiles: { seriesId: number; local: string }[] = [];
   for (const { seriesId, chapters } of chapterBatches) {
@@ -587,7 +662,7 @@ export async function resolveMergeAuthority(
     target = all.find((series) => series.id === [...targetOwners][0]);
   if (!target) {
     const targetKey = await cachedResource(targetDir);
-    const candidates = await filterAsync(all, async (series) => {
+    const candidates = await filterAsync(candidateSeries, async (series) => {
       const local = seriesDirs.get(series) ?? null;
       return local !== null && (await cachedResource(local)) === targetKey;
     });

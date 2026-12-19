@@ -125,7 +125,10 @@ const HOME_PREFETCH: readonly RoutePrefetchEntry[] = [
   {
     queryKey: queryKeys.watchedGalleryFeed("home"),
     load: (opts) =>
-      api.watchedGalleryFeed({ view: "inbox", offset: 0, limit: 4 }, opts),
+      api.watchedGalleryFeed(
+        { view: "inbox", offset: 0, limit: 4, includeWatches: false },
+        opts
+      ),
     landingOnly: true,
   },
   {

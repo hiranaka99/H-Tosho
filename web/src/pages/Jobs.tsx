@@ -83,6 +83,7 @@ import {
   type SeriesTarget,
 } from "../lib/jobSeries";
 import { useHeldOrder } from "../lib/useHeldOrder";
+import { usePrefetchIntent } from "../lib/usePrefetchIntent";
 import { toast } from "../lib/toast";
 import {
   CANCEL_JOB_KEY,
@@ -1526,6 +1527,7 @@ const JobListRow = React.memo(function JobListRow({
   actions: JobRowActions;
 }) {
   // Derived once per render; the label, cover, and controls all read them.
+  const intent = usePrefetchIntent(actions.prefetch);
   const target = jobTarget(job);
   const series = jobSeries(job);
   const summary = jobSummary(job);
@@ -1537,8 +1539,7 @@ const JobListRow = React.memo(function JobListRow({
         confirmingStop ? "sm:items-start" : "sm:items-center",
         rowTint(job, selected)
       )}
-      onPointerEnter={() => actions.prefetch(job)}
-      onFocus={() => actions.prefetch(job)}
+      {...intent(job)}
       onClick={(event) => {
         if (
           !eventElement(event.target)?.closest(

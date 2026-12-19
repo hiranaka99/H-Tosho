@@ -245,6 +245,42 @@ test("hovering or focusing Next prefetches that page so clicking shows it at onc
   expect(offsets.filter((offset) => offset === PAGE_SIZE)).toHaveLength(1);
 });
 
+test("the gallery shortlist reveals large selections in batches without motion tracking", async ({
+  page,
+}, testInfo) => {
+  await routeSearch(page);
+  await page.goto("/downloader?source=hitomi&q=motion");
+  await page
+    .getByRole("button", { name: "Select galleries", exact: true })
+    .click();
+  const bar = page.getByRole("region", { name: "Gallery selection" });
+  for (const first of [1, 26, 51]) {
+    if (first > 1)
+      await page.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(page.getByRole("article").first()).toContainText(
+      `Motion result ${first}`
+    );
+    await bar.getByRole("button", { name: "Select all on page" }).click();
+  }
+  await expect(
+    bar.getByRole("button", { name: "Download each (60)" })
+  ).toBeVisible();
+  if (testInfo.project.name === "mobile")
+    await bar.getByRole("button", { name: "Show list" }).click();
+  const rows = bar.getByRole("listitem");
+  await expect(rows).toHaveCount(50);
+  await expect(bar.locator("[data-gallery-shortlist-id]")).toHaveCount(0);
+  await bar.getByRole("button", { name: "Show more" }).click();
+  await expect(rows).toHaveCount(60);
+  await rows
+    .last()
+    .getByRole("button", { name: /Remove/ })
+    .click();
+  await expect(
+    bar.getByRole("button", { name: "Download each (59)" })
+  ).toBeVisible();
+});
+
 test("streaming All sources cards neither animates nor re-measures existing cards, and ownership still shows", async ({
   page,
 }) => {
