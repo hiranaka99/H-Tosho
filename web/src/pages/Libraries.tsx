@@ -1296,7 +1296,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   });
   // The full series list is expensive server-side (Kavita fan-out per request),
   // so only refresh it while a job that can touch this shelf is running — the
-  // sidebar's always-on ['jobs'] poll drives this. `select` reduces each poll to
+  // Settle tracker's ['jobs'] poll drives this. `select` reduces each poll to
   // one boolean, so job progress ticks don't re-render the page through it.
   // When the last active job finishes, one explicit refresh captures the outcome.
   const selectHasRelevantActiveJob = React.useCallback(
@@ -1322,6 +1322,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const { data: hasRelevantActiveJob = false } = useQuery({
     queryKey: queryKeys.jobs(),
     queryFn: api.jobs,
+    enabled: false,
     select: selectHasRelevantActiveJob,
   });
 
@@ -1393,6 +1394,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const { data: syncingSeries = NO_SERIES_IDS } = useQuery({
     queryKey: queryKeys.jobs(),
     queryFn: api.jobs,
+    enabled: false,
     select: selectSyncing,
   });
   const rows = React.useMemo(

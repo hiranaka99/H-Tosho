@@ -53,6 +53,52 @@ test.beforeEach(async ({ page }) => {
   await navigate(page, "Libraries");
 });
 
+test("a new Home tab starts primary requests during auth and defers secondary reads", async ({
+  context,
+}) => {
+  const tab = await context.newPage();
+  const now = Date.now();
+  await tab.clock.install({ time: now });
+  await tab.clock.pauseAt(now + 1000);
+  const requests: string[] = [];
+  tab.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/")) requests.push(path);
+  });
+  const auth = Promise.withResolvers<void>();
+  await tab.route("**/api/auth/status", async (route) => {
+    await auth.promise;
+    await route.continue();
+  });
+  await tab.route("**/api/home/matches", (route) =>
+    route.fulfill({ json: { configured: true, items: [], scan: null } })
+  );
+  await tab.route("**/api/recommendations", (route) => route.abort());
+  try {
+    await tab.goto("/");
+    await expect
+      .poll(() => requests.toSorted())
+      .toEqual([
+        "/api/auth/status",
+        "/api/home/matches",
+        "/api/home/updates",
+        "/api/watched-searches/feed",
+      ]);
+  } finally {
+    auth.resolve();
+  }
+  await expect(
+    tab.getByRole("heading", { name: "Home", exact: true })
+  ).toBeVisible();
+  await tab.clock.runFor(149);
+  expect(requests).not.toContain("/api/jobs");
+  expect(requests).not.toContain("/api/series/low-confidence");
+  await tab.clock.runFor(500);
+  await expect.poll(() => requests).toContain("/api/jobs");
+  await expect.poll(() => requests).toContain("/api/series/low-confidence");
+  await tab.close();
+});
+
 test("changing Kavita servers clears cached library series before returning to Libraries", async ({
   page,
 }) => {
@@ -224,6 +270,9 @@ test("login, lazy page navigation, deep links, theme and logout work", async ({
   await expect(
     page.getByRole("button", { name: "Sign in", exact: true })
   ).toBeVisible();
+  expect(
+    await page.evaluate(() => localStorage.getItem("h-tosho:auth-hint"))
+  ).toBeNull();
   expect(errors).toEqual([]);
 });
 

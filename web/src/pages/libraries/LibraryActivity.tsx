@@ -132,6 +132,7 @@ function useShelfTasks(
   const data = useQuery({
     queryKey: queryKeys.jobs(),
     queryFn: api.jobs,
+    enabled: false,
     select,
   }).data;
   const running = (data?.libraryJobs ?? EMPTY_JOBS).filter((job) =>

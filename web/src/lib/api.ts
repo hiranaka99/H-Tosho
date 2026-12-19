@@ -1,3 +1,4 @@
+import { writeAuthSessionHint } from "./authSessionHint";
 import type {
   JobType,
   JobPayloads,
@@ -648,8 +649,10 @@ async function unifiedSearchStream(
     body: JSON.stringify({ query, sort, stream: true }),
     signal,
   });
-  if (res.status === 401)
+  if (res.status === 401) {
+    writeAuthSessionHint(false);
     window.dispatchEvent(new Event("htosho:unauthorized"));
+  }
   if (!res.ok) throw await apiError(res);
   if (!res.headers.get("content-type")?.includes("ndjson") || !res.body) {
     const body: unknown = await res.json();
@@ -751,6 +754,8 @@ function parseJsonReply<T>(
   res: Response,
   suppressUnauthorized?: boolean
 ): Promise<T> {
+  // Silent startup probes still tell other tabs that the cookie has expired.
+  if (res.status === 401) writeAuthSessionHint(false);
   if (
     res.status === 401 &&
     !suppressUnauthorized &&

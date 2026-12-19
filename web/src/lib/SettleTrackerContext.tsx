@@ -16,7 +16,19 @@ export function SettleTrackerProvider({
 }) {
   const qc = useQueryClient();
   const [tracker] = React.useState(() => createSettleTracker(qc, api.jobs));
-  React.useEffect(() => tracker.start(), [tracker]);
+  React.useEffect(() => {
+    if (window.location.pathname === "/jobs") return tracker.start();
+    // Leave the first connections to the landing route. Other pages and the
+    // sidebar subscribe to the cache without starting their own requests.
+    let stop: (() => void) | undefined;
+    const timer = window.setTimeout(() => {
+      stop = tracker.start();
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      stop?.();
+    };
+  }, [tracker]);
   return (
     <SettleTrackerContext.Provider value={tracker}>
       {children}

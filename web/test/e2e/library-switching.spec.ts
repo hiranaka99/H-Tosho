@@ -146,6 +146,61 @@ async function recordAnimations(page: Page) {
 const libraryTabs = (page: Page) =>
   page.getByRole("radiogroup", { name: "Kavita library", exact: true });
 
+for (const [shelf, expected] of [
+  ["7", ["/api/kavita/libraries/7/series", "/api/libraries/7/override"]],
+  ["review", ["/api/series/needs-review"]],
+] as const) {
+  test(`opening the ${shelf} shelf warms its data before auth resolves`, async ({
+    page,
+  }) => {
+    const requests = await mockLibraries(page);
+    const auth = Promise.withResolvers<void>();
+    await page.route("**/api/auth/status", async (route) => {
+      await auth.promise;
+      await route.continue();
+    });
+    await page.route("**/api/series/needs-review", (route) =>
+      route.fulfill({ json: [] })
+    );
+    try {
+      await page.goto(`/libraries/${shelf}`);
+      for (const path of expected)
+        await expect.poll(() => requests).toContain(path);
+    } finally {
+      auth.resolve();
+    }
+    await expect(
+      shelf === "review"
+        ? page.getByRole("heading", { name: "Review queue", exact: true })
+        : page.getByText("Manga 01", { exact: true })
+    ).toBeVisible();
+    await requestsSettled(page);
+    for (const path of expected)
+      expect(requests.filter((request) => request === path)).toHaveLength(1);
+  });
+}
+
+for (const intent of ["hover", "focus"] as const) {
+  test(`review badge ${intent} warms the Review Queue without navigating`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name === "mobile", "Desktop sidebar intent");
+    await page.route("**/api/series/low-confidence", (route) =>
+      route.fulfill({ json: { count: 3, threshold: 0.8 } })
+    );
+    await page.route("**/api/series/needs-review", (route) =>
+      route.fulfill({ json: [] })
+    );
+    const requests = await mockLibraries(page);
+    const badge = page.getByRole("link", { name: "Review queue · 3" });
+    await expect(badge).toBeVisible();
+    expect(requests).not.toContain("/api/series/needs-review");
+    await badge[intent]();
+    await expect.poll(() => requests).toContain("/api/series/needs-review");
+    await expect(page).toHaveURL("/");
+  });
+}
+
 test("hovering or focusing a library tab prefetches its series and auto-match settings", async ({
   page,
 }, testInfo) => {
