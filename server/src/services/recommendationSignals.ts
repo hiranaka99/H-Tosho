@@ -1,15 +1,12 @@
 import { KavitaClient } from "../kavita/client.js";
 import type { KavitaSeries } from "../kavita/types.js";
 import { mapLimit } from "../lib/http.js";
+import { getCachedSeriesMetadataForSignals } from "./seriesMetadataCache.js";
 import {
-  clearCachedSeriesMetadataForSignals,
-  getCachedSeriesMetadataForSignals,
-  setCachedSeriesMetadataForSignals,
-  signalGenres,
-} from "./seriesMetadataCache.js";
-import {
+  beginSignalMetadataBatch,
   loadSavedSignalMetadata,
   onSeriesArtistsInvalidated,
+  type SavedSignalMetadata,
 } from "./seriesArtists.js";
 import {
   getKavitaConnection,
@@ -58,15 +55,14 @@ export function onRecommendationSeriesChange(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export function invalidateRecommendationSeries(seriesId: number): void {
+export { invalidateSeriesArtists as invalidateRecommendationSeries } from "./seriesArtists.js";
+
+onSeriesArtistsInvalidated((seriesId) => {
   metadata.delete(seriesId);
-  clearCachedSeriesMetadataForSignals(seriesId);
   // One series' sync can rename it, but leaves the rest of the listing valid.
   if (listing) staleListingSeries.add(seriesId);
   for (const listener of listeners) listener();
-}
-
-onSeriesArtistsInvalidated(invalidateRecommendationSeries);
+});
 
 export function clearRecommendationSignals(): void {
   listing = null;
@@ -126,9 +122,13 @@ export function balancedSeries(
   return result;
 }
 
-export async function buildKavitaSignals(): Promise<KavitaSeriesSignal[]> {
+/** Once the listing is ready local downloads can honor excluded library paths
+ * while the slower series metadata requests continue in parallel. */
+export async function startKavitaSignals(): Promise<{
+  signals: Promise<KavitaSeriesSignal[]>;
+}> {
   const conn = getKavitaConnection();
-  if (!conn.baseUrl || !conn.apiKey) return [];
+  if (!conn.baseUrl || !conn.apiKey) return { signals: Promise.resolve([]) };
   const excluded = new Set(getRecommendationSettings().excludedLibraryIds);
   const key = JSON.stringify([
     conn.baseUrl,
@@ -141,6 +141,7 @@ export async function buildKavitaSignals(): Promise<KavitaSeriesSignal[]> {
   }
   const client = new KavitaClient(conn.baseUrl, conn.apiKey);
   await refreshStaleListingSeries(client);
+  if (connectionKey !== key) return { signals: Promise.resolve([]) };
   if (!listing || Date.now() - listing.at >= TTL_MS) {
     staleListingSeries.clear();
     try {
@@ -163,27 +164,40 @@ export async function buildKavitaSignals(): Promise<KavitaSeriesSignal[]> {
         }
       });
       const series = balancedSeries(lists);
+      if (connectionKey !== key) return { signals: Promise.resolve([]) };
       listing = { at: failed ? 0 : Date.now(), series, excludedLibraryPaths };
       const retained = new Set(series.map((item) => item.id));
       for (const id of metadata.keys())
         if (!retained.has(id)) metadata.delete(id);
     } catch (error) {
       console.warn("[recommendations] Kavita library scan skipped:", error);
-      return [];
+      return { signals: Promise.resolve([]) };
     }
   }
-  const remembered = (series: KavitaSeries) => {
-    const cached = metadata.get(series.id);
-    return cached &&
-      Date.now() - cached.at < TTL_MS &&
-      cached.signal.name === series.name
-      ? cached
-      : undefined;
-  };
+  return { signals: readSignals(client, listing.series) };
+}
+
+export async function buildKavitaSignals(): Promise<KavitaSeriesSignal[]> {
+  return (await startKavitaSignals()).signals;
+}
+
+const remembered = (series: KavitaSeries) => {
+  const cached = metadata.get(series.id);
+  return cached &&
+    Date.now() - cached.at < TTL_MS &&
+    cached.signal.name === series.name
+    ? cached
+    : undefined;
+};
+
+async function readSignals(
+  client: KavitaClient,
+  sample: KavitaSeries[]
+): Promise<KavitaSeriesSignal[]> {
   // Start from the series search metadata saved by library browsing, so a
   // restart or an expired signal does not read every series from Kavita again.
   const saved = loadSavedSignalMetadata(
-    listing.series
+    sample
       .filter(
         (series) =>
           !remembered(series) &&
@@ -191,7 +205,8 @@ export async function buildKavitaSignals(): Promise<KavitaSeriesSignal[]> {
       )
       .map((series) => series.id)
   );
-  return mapLimit(listing.series, 8, async (series) => {
+  const batch = beginSignalMetadataBatch(client);
+  const signals = await mapLimit(sample, 8, async (series) => {
     const engagement = {
       id: series.id,
       libraryId: series.libraryId,
@@ -206,50 +221,33 @@ export async function buildKavitaSignals(): Promise<KavitaSeriesSignal[]> {
     const fresh = remembered(series);
     if (fresh) return { ...fresh.signal, ...engagement };
     const cached = metadata.get(series.id);
-    const savedMeta = saved.get(series.id);
-    if (savedMeta) {
+    try {
+      const loaded:
+        (SavedSignalMetadata & { language?: string | null }) | null =
+        saved.get(series.id) ??
+        (await batch.read(
+          series.id,
+          getCachedSeriesMetadataForSignals(series.id, TTL_MS)
+        ));
+      if (!loaded)
+        return {
+          ...engagement,
+          name: series.name,
+          tags: [],
+          genres: [],
+          artists: [],
+        };
       const signal: KavitaSeriesSignal = {
         ...engagement,
         name: series.name,
-        tags: [...savedMeta.genres, ...savedMeta.tags],
-        genres: savedMeta.genres,
-        artists: savedMeta.artists,
-        webLinks: savedMeta.webLinks,
+        tags: [...loaded.genres, ...loaded.tags],
+        genres: loaded.genres,
+        artists: loaded.artists,
+        language: loaded.language ?? null,
+        webLinks: loaded.webLinks,
       };
       // As fresh as the Kavita read behind the row, not the seeding.
-      metadata.set(series.id, { at: savedMeta.readAt, signal });
-      return signal;
-    }
-    try {
-      const preloaded = getCachedSeriesMetadataForSignals(series.id, TTL_MS);
-      const meta = preloaded ?? (await client.getSeriesMetadata(series.id));
-      if (!preloaded) setCachedSeriesMetadataForSignals(series.id, meta);
-      const genres = signalGenres(meta);
-      const rawTags = (meta.tags ?? [])
-        .map((tag) => tag.title?.trim() ?? "")
-        .filter(Boolean);
-      const seenArtists = new Set<string>();
-      const artists: string[] = [];
-      for (const person of [
-        ...(meta.pencillers ?? []),
-        ...(meta.inkers ?? []),
-        ...(meta.writers ?? []),
-      ]) {
-        const name = person.name?.trim() ?? "";
-        if (!name || seenArtists.has(name.toLowerCase())) continue;
-        seenArtists.add(name.toLowerCase());
-        artists.push(name);
-      }
-      const signal: KavitaSeriesSignal = {
-        ...engagement,
-        name: series.name,
-        tags: [...genres, ...rawTags],
-        genres,
-        artists,
-        language: meta.language ?? null,
-        webLinks: meta.webLinks ?? null,
-      };
-      metadata.set(series.id, { at: Date.now(), signal });
+      metadata.set(series.id, { at: loaded.readAt, signal });
       return signal;
     } catch {
       return cached?.signal
@@ -263,4 +261,6 @@ export async function buildKavitaSignals(): Promise<KavitaSeriesSignal[]> {
           };
     }
   });
+  batch.persist();
+  return signals;
 }

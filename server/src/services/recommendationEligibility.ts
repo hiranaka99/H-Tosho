@@ -112,7 +112,8 @@ function dismissedGalleryKeys(
  * download/Following/tag exclusions are looked up only for those galleries.
  */
 export function buildEligibilityContext(
-  scope?: GalleryKey[]
+  scope?: GalleryKey[],
+  feedback = getRecommendationFeedback()
 ): EligibilityContext {
   const db = getDb();
   const owned = ownedGalleryKeys();
@@ -202,7 +203,6 @@ export function buildEligibilityContext(
         .map(keyOf)
     );
   }
-  const feedback = getRecommendationFeedback();
   return {
     owned,
     dismissed,
