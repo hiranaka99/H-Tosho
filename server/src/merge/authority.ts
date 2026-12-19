@@ -816,6 +816,7 @@ export async function resolveMergeAuthority(
     completedTargetSeriesId: previous?.completedTargetSeriesId,
     coverCheckedSeriesId: previous?.coverCheckedSeriesId,
     rootJobId: previous?.rootJobId,
+    sourceAliases: previous?.sourceAliases,
     moves: previous?.moves,
   };
   return {

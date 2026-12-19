@@ -70,6 +70,10 @@ const TITLE_SEARCH_STOP_WORDS: Record<string, true> = {
   your: true,
 };
 
+/** The language of a MangaDex code: `ko-ro` and `zh-hk` are forms of `ko` and `zh`. */
+const baseLanguage = (code: string | undefined): string =>
+  (code ?? "").toLowerCase().split("-")[0];
+
 function fallbackTitleQuery(query: string): string | null {
   const words = query.match(/[\p{L}\p{N}]+/gu) ?? [];
   const meaningful = words.filter(
@@ -102,6 +106,7 @@ interface MangaListItem {
     title?: MangaDexLocalizedMap;
     altTitles?: MangaDexLocalizedMap[];
     description?: { en?: string };
+    originalLanguage?: string;
   };
   /** With `includes[]=cover_art`, cover_art relationships carry their fileName. */
   relationships?: Array<{
@@ -257,6 +262,7 @@ const isMangaListItem: Guard<MangaListItem> = objectOf({
       title: optional(isLocalizedMap),
       altTitles: optional(arrayOf(isLocalizedMap)),
       description: optional(isLocalizedMap),
+      originalLanguage: optional(isString),
     })
   ),
   relationships: optional(arrayOf(isRelationship)),
@@ -447,19 +453,25 @@ class MangaDexProvider extends BaseProvider {
       t["ja-ro"] ||
       t.romaji ||
       alt[0]?.original ||
+      // The main title is under whichever language it was entered in
+      // (`ko-ro`, `zh-ro`, `ko`, ...), and can be the only title there is.
+      Object.values(t).find((value) => value?.trim()) ||
       "Unknown"
     );
   }
 
   /**
-   * Every known title of a manga (main + alternates, all languages) as plain
-   * strings — the matcher scores the series name against each so a folder
-   * named after a romanized or alternate title still matches. The display
-   * title from pickTitle is only one of these.
+   * The titles of a manga itself as plain strings: its main title, and the
+   * alternates in English or in the work's own language, native or romanized
+   * (`ja` and `ja-ro`, `ko` and `ko-ro`, `zh`, `zh-hk` and `zh-ro`). The
+   * matcher scores the series name against each so a folder named after a
+   * romanized or alternate title still matches. Translations into other
+   * languages are left out. The display title from pickTitle is one of these.
    */
   private titleVariants(a: MangaDexAttributes | undefined): string[] {
     const t = a?.title ?? {};
     const alts = Array.isArray(a?.altTitles) ? a.altTitles : [];
+    const own = baseLanguage(a?.originalLanguage);
     const out: string[] = [];
     const push = (v: unknown) => {
       if (typeof v === "string" && v.trim()) out.push(v.trim());
@@ -469,11 +481,17 @@ class MangaDexProvider extends BaseProvider {
     push(t.original);
     push(t["ja-ro"]);
     push(t.romaji);
+    for (const value of Object.values(t)) push(value);
     for (const alt of alts) {
       push(alt.en);
       push(alt.original);
-      push(alt["ja-ro"]);
-      push(alt.ja);
+      // Older records may omit originalLanguage. Preserve their Japanese alternatives.
+      if (!own || own === "ja") {
+        push(alt["ja-ro"]);
+        push(alt.ja);
+      }
+      for (const [language, value] of Object.entries(alt))
+        if (own && baseLanguage(language) === own) push(value);
     }
     return [...new Set(out)];
   }

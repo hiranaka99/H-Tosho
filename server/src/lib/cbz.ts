@@ -12,6 +12,7 @@ import { crc32 } from "./crc.js";
 import { BufferedWriter } from "./bufferedWriter.js";
 import { parseComicInfo, renderComicInfoXml } from "../downloader/comicinfo.js";
 import { fitFilename } from "../downloader/util.js";
+import { xmlSafeSeriesTitle, xmlSafeText } from "./xmlChar.js";
 
 const deflateRawAsync = promisify(deflateRaw);
 const inflateRawAsync = promisify(inflateRaw);
@@ -1455,7 +1456,7 @@ async function setComicInfoFieldsUnlocked(
     const body = Object.entries(fields)
       .map(
         ([k, v]) =>
-          `  <${k}>${v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</${k}>`
+          `  <${k}>${xmlSafeText(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</${k}>`
       )
       .join("\n");
     xml =
@@ -1482,10 +1483,13 @@ export async function setSeriesTitleInCbzFiles(
   signal?: AbortSignal
 ): Promise<SeriesTitleRewriteResult> {
   if (!files.length) return { changed: 0, verified: 0 };
+  // The title as an archive can hold it, which is what each write is then
+  // checked against.
+  const title = xmlSafeSeriesTitle(seriesTitle);
   const resources = await mapLimit(files, 16, archiveResourceAsync);
   return archiveMutations.run(
     resources,
-    () => rewriteSeriesTitles(files, seriesTitle),
+    () => rewriteSeriesTitles(files, title),
     signal
   );
 }

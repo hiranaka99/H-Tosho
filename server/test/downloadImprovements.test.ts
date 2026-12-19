@@ -237,6 +237,15 @@ test("error classification and transience separate quota, disk-full, pause, shut
     isTransientError(new EhentaiUpstreamError("blocked", "blocked")),
     false
   );
+  // A ban lasts longer than any retry waits.
+  assert.equal(
+    isTransientError(new EhentaiUpstreamError("banned", "banned")),
+    false
+  );
+  assert.equal(
+    isRouteRefreshableError(new EhentaiUpstreamError("banned", "banned")),
+    false
+  );
 
   assert.equal(
     isTransientError(
@@ -317,7 +326,79 @@ test("error classification and transience separate quota, disk-full, pause, shut
     ),
     "rate-limit"
   );
+  assert.equal(
+    classifyDownloadError(new EhentaiUpstreamError("banned", "banned")),
+    "rate-limit"
+  );
   assert.equal(classifyDownloadError(new Error("anything"), true), "cancelled");
+});
+
+test("a failure is classified by the status it states, not by digits in an id or address", () => {
+  // The gallery was removed: its id holds the digits of a refusal.
+  assert.equal(
+    classifyDownloadError(
+      new Error("HTTP 404 from https://ltn.example.test/galleries/3403129.js")
+    ),
+    "download-failed"
+  );
+  assert.equal(
+    classifyDownloadError(
+      new Error("Could not find any images for Hitomi gallery 3429017.")
+    ),
+    "download-failed"
+  );
+  assert.equal(
+    classifyDownloadError(
+      new Error("HTTP 503 from https://ltn.example.test/galleries/1509222.js")
+    ),
+    "upstream"
+  );
+  assert.equal(
+    classifyDownloadError(
+      new Error("HTTP 500 from https://ltn.example.test/galleries/2401766.js")
+    ),
+    "upstream"
+  );
+
+  // A stated status still decides.
+  assert.equal(
+    classifyDownloadError(new HttpStatusError("Gallery 403", 429)),
+    "rate-limit"
+  );
+  assert.equal(
+    classifyDownloadError(
+      new Error("HTTP 404 from https://example.test/403.js")
+    ),
+    "download-failed"
+  );
+  assert.equal(
+    classifyDownloadError(new Error("nHentai gallery fetch failed (HTTP 403)")),
+    "access-denied"
+  );
+  assert.equal(
+    classifyDownloadError(
+      new Error("HTTP 401 from https://ltn.example.test/galleries/12.js")
+    ),
+    "access-denied"
+  );
+  assert.equal(
+    classifyDownloadError(
+      new HttpStatusError("Download failed: HTTP 429", 429)
+    ),
+    "rate-limit"
+  );
+  assert.equal(
+    classifyDownloadError(new Error("Hitomi range request failed (HTTP 509)")),
+    "quota"
+  );
+  assert.equal(
+    classifyDownloadError(new Error("Too many requests, slow down")),
+    "rate-limit"
+  );
+  assert.equal(
+    classifyDownloadError(new Error("The API key was rejected")),
+    "access-denied"
+  );
 });
 
 // ---------------- Transfer smart refresh, multi-server failover, immediate resume progress ----------------

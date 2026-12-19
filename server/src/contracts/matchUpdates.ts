@@ -165,7 +165,13 @@ export function diffMatchedMetadata(
     text(latest.url) !== text(applied.url)
   )
     changes.push({ field: "url", summary: "New provider link" });
-  if (allowed("cover")) {
+  // A provider that lists volume covers takes the series cover from that list
+  // (Volume 1 before the entry's own cover), so a reading that came without the
+  // list says nothing about covers: the list could not be read, or was left
+  // out while the cover was protected.
+  const coversRead =
+    latest.volumeCovers !== undefined || applied.volumeCovers === undefined;
+  if (allowed("cover") && coversRead) {
     if (
       text(latest.coverUrl) &&
       text(latest.coverUrl) !== text(applied.coverUrl)

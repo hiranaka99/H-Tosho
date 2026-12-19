@@ -871,7 +871,21 @@ export class AppUpdateManager {
     ) {
       throw new AppUpdateError("An update is already in progress.", 409);
     }
+    // Claimed before the first await: a second request that arrives while this
+    // one is still being checked must not start another update beside it.
+    this.applyRunning = true;
+    try {
+      return await this.startCheckedUpdate(requestedVersion);
+    } catch (error) {
+      this.applyRunning = false;
+      throw error;
+    }
+  }
 
+  /** Starts the update once it is allowed; the caller holds `applyRunning`. */
+  private async startCheckedUpdate(
+    requestedVersion?: string
+  ): Promise<AppUpdateStatus> {
     const status = await this.getStatus({ force: !this.cache });
     if (!status.updateAvailable || !status.latestRelease) {
       throw new AppUpdateError("H-Tosho is already up to date.", 409);
@@ -915,7 +929,6 @@ export class AppUpdateManager {
       );
     }
 
-    this.applyRunning = true;
     this.progress = {
       phase: status.installMode === "git" ? "fetching-git" : "downloading",
       message:

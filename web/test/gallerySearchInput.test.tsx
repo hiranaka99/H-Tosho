@@ -20,7 +20,7 @@ function renderSearchInput(value: string) {
     }
   );
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
   render(
     <QueryClientProvider client={queryClient}>

@@ -100,6 +100,31 @@ export const DOWNLOAD_ERROR_CODES = [
 ] as const;
 export type DownloadErrorCode = (typeof DOWNLOAD_ERROR_CODES)[number];
 
+/** Prefer a stated HTTP status. A bare code is valid only as the whole message,
+ * since gallery IDs and URL segments can also be three digits. */
+export function downloadSourceError(
+  message: string,
+  status?: number
+): DownloadErrorCode | null {
+  const http =
+    status ??
+    Number(
+      /\bHTTP\s+(\d{3})\b/i.exec(message)?.[1] ??
+        /^\s*(\d{3})\s*$/.exec(message)?.[1]
+    );
+  if (http === 509) return "quota";
+  if (http === 401 || http === 403) return "access-denied";
+  if (http === 429) return "rate-limit";
+  if (http >= 500 && http < 600) return "upstream";
+  if (http >= 400 && http < 500)
+    return http === 408 ? "network" : "download-failed";
+  if (/quota/i.test(message)) return "quota";
+  if (/api.?key|unauthorized|forbidden/i.test(message)) return "access-denied";
+  if (/rate.?limit|too many requests/i.test(message)) return "rate-limit";
+  if (/unavailable|bad gateway/i.test(message)) return "upstream";
+  return null;
+}
+
 /** A persisted task status; a value outside the known statuses is corrupt data and throws. */
 export function parseDownloadStatus(status: string): DownloadStatus {
   return oneOf(DOWNLOAD_STATUSES, status, "download status");

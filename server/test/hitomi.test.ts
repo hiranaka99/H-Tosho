@@ -216,6 +216,13 @@ let galleryHold: {
   released: Promise<void>;
 } | null = null;
 
+/** While set, keyword list (`.data`) requests wait for it, then answer 500. */
+let keywordListFailure: Promise<void> | null = null;
+/** `.nozomi` paths that currently fail: with this status, or (0) with no answer at all. */
+const failingIndexes = new Map<string, number>();
+/** While set, what the tag index answers instead of its one suggestion. */
+let tagIndexAnswer: (() => Response) | null = null;
+
 let fetchedUrls: string[] = [];
 let servedVersion = VERSION;
 const NOZOMI: Record<string, number[]> = {
@@ -248,18 +255,31 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     return new Response(servedVersion);
   if (url.endsWith(".index")) return new Response(rootNodeBuffer);
   if (url.endsWith(".data")) {
+    if (keywordListFailure) {
+      await keywordListFailure;
+      return new Response(null, { status: 500 });
+    }
     const range = new Headers(init?.headers).get("Range") ?? "";
     const offset = Number(range.replace(/^bytes=/, "").split("-")[0]);
     return new Response(DATA_BY_OFFSET[offset] ?? Buffer.alloc(4));
   }
+  // Matched before the `/n/` lists: the tag index spells a term one letter
+  // per path segment.
+  if (url.startsWith("https://tagindex.hitomi.la/"))
+    return (
+      tagIndexAnswer?.() ??
+      new Response(JSON.stringify([["Sample Group", 42, "artist"]]))
+    );
   if (url.includes("/n/")) {
-    const ids = NOZOMI[decodeURI(new URL(url).pathname)];
+    const nozomiPath = decodeURI(new URL(url).pathname);
+    const failure = failingIndexes.get(nozomiPath);
+    if (failure === 0) throw new TypeError("fetch failed");
+    if (failure) return new Response(null, { status: failure });
+    const ids = NOZOMI[nozomiPath];
     return ids
       ? new Response(idsBuffer(ids).subarray(4))
       : new Response(null, { status: 404 });
   }
-  if (url.startsWith("https://tagindex.hitomi.la/"))
-    return new Response(JSON.stringify([["Sample Group", 42, "artist"]]));
   const gallery = /\/galleries\/(\d+)\.js$/.exec(url);
   if (gallery) {
     const id = Number(gallery[1]);
@@ -283,6 +303,9 @@ beforeEach(() => {
   failingGalleries.clear();
   titleOverrides.clear();
   galleryHold = null;
+  keywordListFailure = null;
+  failingIndexes.clear();
+  tagIndexAnswer = null;
   setDownloaderSettings({ ...DEFAULT_DOWNLOADER });
   clockOffset += 24 * 60 * 60_000;
   mock.method(Date, "now", () => realNow() + clockOffset);
@@ -922,6 +945,26 @@ test("a repeat or overlapping search fetches no gallery details already seen", a
 const cover = (base: string) =>
   `https://w1.gold-usergeneratedcontent.net/${base}/p//${"ab".repeat(32)}.webp`;
 
+test("the image routing script cannot reach the server's own globals", async () => {
+  // What a script reaches through an object: this side's `process` when the
+  // object was made on this side, nothing when it is the script's own.
+  servedGgJs = `'use strict';
+    var reach = function (from) {
+      try {
+        return typeof from.constructor.constructor("return process")();
+      } catch (e) {
+        return "nothing";
+      }
+    };
+    gg = {
+      m: function (g) { return 0; },
+      s: function (h) { return "/p/"; },
+      b: reach(gg) + "-" + reach(this) + "/"
+    };`;
+  const gallery = await hitomiProvider.getGallery("101");
+  assert.match(gallery.pages[0], /\/nothing-nothing\//);
+});
+
 test("remembered galleries get cover URLs from the current image routing", async (t) => {
   const first = await hitomiProvider.search("cat", 3);
   assert.ok(first.every((r) => r.coverUrl === cover("base/")));
@@ -1214,4 +1257,96 @@ test("aborting a search page stops it from starting more gallery lookups", async
   }
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(detailRequests().length, started);
+});
+
+test("a search page read that fails after its request was given up is read again by the next search", async () => {
+  let fail!: () => void;
+  keywordListFailure = new Promise<void>((resolve) => (fail = resolve));
+  const controller = new AbortController();
+  const givenUp = hitomiProvider.searchPage!("cat", 0, 3, undefined, {
+    signal: controller.signal,
+  });
+  // The keyword list is being read when the request is given up; the read
+  // goes on without it, and then fails.
+  const deadline = realNow() + 1_000;
+  while (
+    !fetchedUrls.some((url) => url.endsWith(".data")) &&
+    realNow() < deadline
+  )
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  controller.abort();
+  await assert.rejects(givenUp);
+  fail();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  keywordListFailure = null;
+
+  const page = await hitomiProvider.searchPage!("cat", 0, 3);
+  assert.deepEqual(
+    page.items.map((item) => Number(item.galleryId)),
+    [101, 103, 104]
+  );
+});
+
+for (const { name, status } of [
+  { name: "answers with an error", status: 503 },
+  { name: "does not answer", status: 0 },
+]) {
+  test(`a search fails, instead of finding nothing, when a list it reads ${name}`, async () => {
+    // The list the search ranks by.
+    failingIndexes.set("/n/artist/sample group-english.nozomi", status);
+    await assert.rejects(hitomiProvider.search("artist:sample_group", 10));
+    await assert.rejects(
+      hitomiProvider.searchPage!("artist:sample_group", 0, 10)
+    );
+    failingIndexes.clear();
+    const page = await hitomiProvider.searchPage!("artist:sample_group", 0, 10);
+    assert.deepEqual(
+      page.items.map((item) => Number(item.galleryId)),
+      [104, 101, 108]
+    );
+
+    // A list it narrows by, and one it leaves out.
+    failingIndexes.set("/n/index-english.nozomi", status);
+    await assert.rejects(hitomiProvider.search("cat", 10));
+    failingIndexes.clear();
+    failingIndexes.set("/n/artist/evil-all.nozomi", status);
+    await assert.rejects(hitomiProvider.search("cat -artist:evil", 10));
+    await assert.rejects(hitomiProvider.search("cat artist:evil or moon", 10));
+  });
+}
+
+test("a list the site does not have still matches nothing", async () => {
+  assert.deepEqual(await hitomiProvider.search("artist:nobody", 10), []);
+  assert.deepEqual(await hitomiProvider.search("cat -artist:nobody", 3), [
+    ...(await hitomiProvider.search("cat", 3)),
+  ]);
+});
+
+test("a tag lookup that fails is not remembered as a tag the site does not have", async () => {
+  tagIndexAnswer = () => new Response(null, { status: 503 });
+  await assert.rejects(hitomiProvider.resolveTagInfo!("stockings"));
+  tagIndexAnswer = () => {
+    throw new TypeError("fetch failed");
+  };
+  await assert.rejects(hitomiProvider.resolveTagInfo!("stockings"));
+
+  tagIndexAnswer = () =>
+    new Response(
+      JSON.stringify([
+        ["stockings", 7, "male"],
+        ["stockings", 90, "female"],
+      ])
+    );
+  assert.deepEqual(await hitomiProvider.resolveTagInfo!("stockings"), {
+    name: "stockings",
+    ns: "female",
+    count: 90,
+  });
+
+  // A name the site has no tag for is an answer, and is remembered.
+  tagIndexAnswer = () => new Response(null, { status: 404 });
+  assert.equal(await hitomiProvider.resolveTagInfo!("no such tag"), null);
+  fetchedUrls = [];
+  assert.equal(await hitomiProvider.resolveTagInfo!("no such tag"), null);
+  assert.equal(fetchedUrls.length, 0);
 });

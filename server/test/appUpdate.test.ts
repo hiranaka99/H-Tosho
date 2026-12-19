@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { promisify } from "node:util";
 import {
   compareSemver,
   evaluateDockerCompatibility,
@@ -250,6 +252,46 @@ test("selectBootTarget boots valid newer bundles and cleans up superseded or inc
     false
   );
   assert.equal(fs.existsSync(bundleDir), false);
+});
+
+test("the bootstrapper starts when its own path goes through a link", async () => {
+  const root = makeTempDir("htosho-bootstrap-link-");
+  const serverDir = path.resolve(import.meta.dirname, "..");
+  const linkedSource = path.join(root, "linked-src");
+  fs.symlinkSync(
+    path.join(serverDir, "src"),
+    linkedSource,
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  // A staged bundle newer than this checkout, whose server only says it ran.
+  const dataDir = path.join(root, "data");
+  const bundleDir = path.join(dataDir, "updates", "v999.0.0");
+  fs.mkdirSync(path.join(bundleDir, "server", "dist"), { recursive: true });
+  fs.mkdirSync(path.join(bundleDir, "web", "dist"), { recursive: true });
+  fs.writeFileSync(
+    path.join(bundleDir, "server", "dist", "index.js"),
+    'console.log("staged bundle ran");\n'
+  );
+  fs.writeFileSync(path.join(bundleDir, "web", "dist", "index.html"), "");
+  const pointer: ActiveBundlePointer = {
+    version: "999.0.0",
+    bundleDir,
+    installedAt: new Date().toISOString(),
+    baseImageVersion: null,
+    baseDockerfileSha256: null,
+    baseRuntimeDepsSha256: null,
+  };
+  fs.writeFileSync(
+    path.join(dataDir, "updates", "active.json"),
+    JSON.stringify(pointer)
+  );
+
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ["--import", "tsx", path.join(linkedSource, "bootstrap.ts")],
+    { cwd: serverDir, env: { ...process.env, HTOSHO_DATA_DIR: dataDir } }
+  );
+  assert.match(stdout, /staged bundle ran/);
 });
 
 test("extractUpdateBundleZip extracts valid archives and rejects zip-slip entries", async () => {
@@ -656,6 +698,59 @@ test("Git checkout updates cleanly, blocks on active work, and rolls back on bui
   assert.equal((await manager.getStatus()).progress.phase, "restarting");
   await new Promise((r) => setTimeout(r, 25));
   assert.equal(restarted, true);
+});
+
+test("two update requests at once start a single update", async () => {
+  const root = makeTempDir("htosho-git-twice-");
+  const appRoot = path.join(root, "repo");
+  fs.mkdirSync(path.join(appRoot, ".git"), { recursive: true });
+  fs.writeFileSync(
+    path.join(appRoot, "package.json"),
+    JSON.stringify({ version: "4.2.0", engines: { node: ">=22.22.0" } })
+  );
+  const commands: string[] = [];
+  const execFn = async (cmd: string, args: string[]) => {
+    commands.push(`${cmd} ${args.join(" ")}`);
+    // Every command takes a moment, as a real git or npm does.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (cmd === "git" && args[0] === "rev-parse" && args[1] === "--abbrev-ref")
+      return { stdout: "main\n", stderr: "" };
+    return { stdout: "", stderr: "" };
+  };
+  const manager = new AppUpdateManager({
+    appRoot,
+    dataDir: path.join(root, "data"),
+    currentVersion: "4.2.0",
+    nodeVersion: "22.22.0",
+    env: { HTOSHO_IN_DOCKER: "0" },
+    isDevelopment: false,
+    fetchFn,
+    execFn,
+    getActiveWork: () => ({ jobs: 0, downloads: 0 }),
+    onRestartRequested: () => {},
+    restartDelayMs: 5,
+  });
+
+  const results = await Promise.allSettled([
+    manager.startUpdate("4.3.0"),
+    manager.startUpdate("4.3.0"),
+  ]);
+  assert.deepEqual(results.map((result) => result.status).toSorted(), [
+    "fulfilled",
+    "rejected",
+  ]);
+  const refused = results.find((result) => result.status === "rejected");
+  assert.match(String(refused?.reason), /already in progress/);
+  for (let i = 0; i < 100; i++) {
+    if ((await manager.getStatus()).progress.phase === "restarting") break;
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  assert.equal((await manager.getStatus()).progress.phase, "restarting");
+  assert.equal(
+    commands.filter((command) => command === "git fetch --tags origin").length,
+    1,
+    "the release is fetched and built once"
+  );
 });
 
 test("rollback notice is surfaced in status and cleared via dismiss endpoint", async () => {

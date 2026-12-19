@@ -51,6 +51,7 @@ import {
   ConfirmDialog,
 } from "./dialog";
 import { shouldEnableIdentify } from "../lib/identifyGating";
+import { listsDiffer } from "../lib/identifyLists";
 import { createFieldPolicyQueue } from "../lib/fieldPolicyQueue";
 import { VolumeCoverChanges } from "./VolumeCoverChanges";
 import type { CurrentKavita } from "../lib/identifyCurrent";
@@ -165,22 +166,12 @@ interface DiffRow {
   link?: boolean;
 }
 
-/** List fields compare order-insensitively, ignoring punctuation placement ("Girl's Love" vs "Girls' Love"). */
-const listKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
-const listParts = (s: string) => s.split(",").map(listKey).filter(Boolean);
-
 function computeDiffers(row: DiffRow): boolean {
   const a = row.current.trim();
   const b = row.candidate.trim();
   if (row.clearing) return !!a;
   if (!a || !b) return false;
-  if (row.list) {
-    const pa = listParts(a);
-    const pb = listParts(b);
-    if (pa.length !== pb.length) return true;
-    const sa = new Set(pa);
-    return !pb.every((p) => sa.has(p));
-  }
+  if (row.list) return listsDiffer(a, b);
   return a.toLowerCase() !== b.toLowerCase();
 }
 

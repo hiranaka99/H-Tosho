@@ -192,7 +192,7 @@ export function kavitaSeriesFromDto(series: KavitaSeriesDto): KavitaSeries {
  */
 export function kavitaNormalizeName(name: string): string {
   return name
-    .replace(/[^\p{L}0-9+＊！＋]/gu, "")
+    .replace(/[^\p{L}0-9+!＊！＋]/gu, "")
     .trim()
     .toLowerCase();
 }

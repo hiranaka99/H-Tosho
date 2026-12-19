@@ -1704,6 +1704,8 @@ export const ehentaiProvider: DoujinProvider = {
           "unavailable",
           response.status
         );
+      const ban = temporaryBan(response.body);
+      if (ban) throw ban;
       return parseEhentaiGalleryPage(response.body, pageUrl, thumbsOnly);
     };
 
@@ -1815,6 +1817,8 @@ export const ehentaiProvider: DoujinProvider = {
           "unavailable",
           viewer.status
         );
+      const ban = temporaryBan(viewer.body);
+      if (ban) throw ban;
       const imageUrl = parseEhentaiViewerImage(viewer.body, viewerUrl);
       const nextNl = parseEhentaiReloadToken(viewer.body);
       if (nextNl) reloadTokens.set(index, nextNl);
@@ -1989,6 +1993,8 @@ export async function ehentaiPreviewBytes(
       "unavailable",
       viewer.status
     );
+  const ban = temporaryBan(viewer.body);
+  if (ban) throw ban;
   const imageUrl = parseEhentaiViewerImage(viewer.body, viewerUrl);
   const galleryKey = `${site}/${gid}-${token}`;
   approveGalleryImageRefs(galleryKey, [imageUrl]);

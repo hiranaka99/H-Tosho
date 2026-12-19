@@ -128,11 +128,17 @@ async function loadGG(force = false): Promise<GG> {
 
 async function loadFreshGG(): Promise<GG> {
   const code = await fetchText(`${API_BASE}/gg.js`);
-  // gg.js begins with 'use strict'; and assigns to a bare `gg`. Run in an
-  // isolated VM context with `gg` pre-defined so Node globals stay unreachable.
-  const context = vm.createContext({ gg: {} as Partial<GG> });
+  // gg.js begins with 'use strict'; and assigns to a bare `gg`, so `gg` is
+  // defined before it runs. The script gets its own VM context and nothing
+  // made on this side: the context object has no prototype and `gg` is created
+  // inside the context. An ordinary object in either place hands the script
+  // this side's `Function` (through `constructor.constructor`), and with it
+  // `process`.
+  const sandbox: Record<string, unknown> = { __proto__: null };
+  const context = vm.createContext(sandbox);
+  vm.runInContext("var gg = {};", context);
   vm.runInContext(code, context, { timeout: 500 });
-  const loaded: unknown = context.gg;
+  const loaded = sandbox.gg;
   const m = readField(loaded, "m"),
     s = readField(loaded, "s"),
     b = readField(loaded, "b");
@@ -896,7 +902,11 @@ async function loadNozomi(
   return raceAbort(pending, signal);
 }
 
-/** The ids of one `.nozomi` index (a shared cached array — never mutate it). */
+/**
+ * The ids of one `.nozomi` index (a shared cached array — never mutate it).
+ * An index the site does not have (404) is empty. One that cannot be read is
+ * an error when `strict`, and otherwise empty too.
+ */
 async function fetchNozomiUrl(
   url: string,
   strict = false,
@@ -906,7 +916,7 @@ async function fetchNozomiUrl(
     const { status, ids } = await loadNozomi(url, signal);
     if (status !== 200) {
       if (strict && status !== 404)
-        throw new Error(`Hitomi exclusion index HTTP ${status}`);
+        throw new Error(`Hitomi index request failed (HTTP ${status})`);
       return [];
     }
     return ids;
@@ -1050,11 +1060,15 @@ async function searchGalleryIds(
     sort,
     defaultLanguage
   );
+  // The search's own lists are read strictly: one that cannot be read fails
+  // the search. Answering from the lists that could be read would pass a
+  // failed read off as "nothing matches" (or as nothing left out), and a
+  // caller that remembers its answers would remember that one.
   const resolveList = (term: string) =>
     term.includes(":")
       ? fetchNozomiUrl(
           `${API_BASE}${hitomiNozomiPath(hitomiStateForTerm(term, state))}`,
-          false,
+          true,
           signal
         )
       : getGalleryIdsForTerm(term, version, signal);
@@ -1062,7 +1076,7 @@ async function searchGalleryIds(
     term.includes(":")
       ? getNozomiSet(
           `${API_BASE}${hitomiNozomiPath(hitomiStateForTerm(term, state))}`,
-          false,
+          true,
           signal
         )
       : getGalleryIdSetForTerm(term, version, signal);
@@ -1081,18 +1095,14 @@ async function searchGalleryIds(
     ? [
         fetchNozomiUrl(
           `${API_BASE}${hitomiNozomiPath(folded.primary)}`,
-          false,
+          true,
           signal
         ),
         folded.rest,
       ]
     : useIndexRanking
       ? [
-          fetchNozomiUrl(
-            `${API_BASE}${hitomiNozomiPath(state)}`,
-            false,
-            signal
-          ),
+          fetchNozomiUrl(`${API_BASE}${hitomiNozomiPath(state)}`, true, signal),
           positive,
         ]
       : [resolveList(positive[0]), positive.slice(1)];
@@ -1312,16 +1322,31 @@ const tagSuggestCache = new Map<
 >();
 const tagSuggestInflight = new Map<string, Promise<TagSuggestion[] | null>>();
 
-/**
- * Fetch tag suggestions from the tag index. Mirrors the live site's
- * `get_suggestions_for_query`: each character of the (lowercased) term becomes a
- * path segment under `{field}`, yielding `[name, count, namespace]` triples.
- */
+/** Tag suggestions for autocomplete: a lookup that fails suggests nothing. */
 async function fetchTagSuggestions(
   field: string,
   term: string,
   signal?: AbortSignal
 ): Promise<TagSuggestion[]> {
+  try {
+    return (await readTagSuggestions(field, term, signal)) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Read tag suggestions from the tag index. Mirrors the live site's
+ * `get_suggestions_for_query`: each character of the (lowercased) term becomes a
+ * path segment under `{field}`, yielding `[name, count, namespace]` triples.
+ * A prefix the index has nothing under (404) is an empty list; `null` means
+ * the lookup failed, so the caller does not take it for an answer.
+ */
+async function readTagSuggestions(
+  field: string,
+  term: string,
+  signal?: AbortSignal
+): Promise<TagSuggestion[] | null> {
   const encoded = term.toLowerCase().replace(/_/g, " ");
   const chars = encoded
     .split("")
@@ -1351,7 +1376,7 @@ async function fetchTagSuggestions(
         });
         if (r.status !== 200) {
           discardBody(r);
-          return null;
+          return r.status === 404 ? [] : null;
         }
         const data: unknown = await r.json();
         if (!Array.isArray(data)) return null;
@@ -1382,11 +1407,7 @@ async function fetchTagSuggestions(
     });
     tagSuggestInflight.set(url, pending);
   }
-  try {
-    return (await raceAbort(pending, signal)) ?? [];
-  } catch {
-    return [];
-  }
+  return raceAbort(pending, signal);
 }
 
 // ---------------------------------------------------------------------------
@@ -1445,15 +1466,18 @@ async function pagedSearchIds(
   })();
   const entry = { ids, count: 0 };
   searchPageCache.set(key, entry);
-  try {
-    const result = await raceAbort(ids, signal);
-    entry.count = result.length;
-    searchPageCache.trim(entry);
-    return result;
-  } catch (error) {
-    if (!signal?.aborted) searchPageCache.delete(key, entry);
-    throw error;
-  }
+  // The read is shared, so it does not end with the request that started it:
+  // a request that gives up leaves it to the next one, and a read that fails
+  // is dropped whoever was still waiting for it.
+  void ids.then(
+    (result) => {
+      entry.count = result.length;
+      searchPageCache.trim(entry);
+      return undefined;
+    },
+    () => searchPageCache.delete(key, entry)
+  );
+  return raceAbort(ids, signal);
 }
 
 const tagInfoCache = new Map<
@@ -1472,7 +1496,9 @@ async function resolveHitomiTagInfo(
     .replace(/\s+/g, " ");
   if (!key) return null;
   if (tagInfoCache.has(key)) return tagInfoCache.get(key) ?? null;
-  const suggestions = await fetchTagSuggestions("global", key);
+  const suggestions = await readTagSuggestions("global", key);
+  // Not an answer: remembering it would hide the tag until a restart.
+  if (!suggestions) throw new Error("Hitomi tag lookup failed.");
   const tagMatches = suggestions.filter(
     (s) =>
       s.name.trim().toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ") ===

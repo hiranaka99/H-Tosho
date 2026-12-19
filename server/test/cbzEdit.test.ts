@@ -199,6 +199,30 @@ for (const [index, title] of ["Love & Peace", "A <3 B", "A > B"].entries()) {
   });
 }
 
+test("a series title is written without the characters XML cannot hold", async () => {
+  const bare = archive("control-bare.cbz");
+  const tagged = archive(
+    "control-tagged.cbz",
+    "<ComicInfo><Series>Old Name</Series></ComicInfo>"
+  );
+  const title = "New\u0001 Name\u0008";
+
+  assert.deepEqual(await setSeriesTitleInCbzFiles([bare, tagged], title), {
+    changed: 2,
+    verified: 2,
+  });
+  for (const file of [bare, tagged]) {
+    const xml = await readComicInfo(file);
+    assert.doesNotMatch(xml!, /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/);
+    assert.equal(parseComicInfo(xml!).fields.Series, "New Name");
+    assert.equal(comicInfoSeries(xml), "New Name");
+  }
+  assert.deepEqual(await setSeriesTitleInCbzFiles([bare, tagged], title), {
+    changed: 0,
+    verified: 2,
+  });
+});
+
 test("leaves an entity-escaped ComicInfo.Series alone when it already holds the title", async () => {
   const original =
     "<ComicInfo><Series>Tom &amp; Jerry</Series><Number>1</Number></ComicInfo>";
