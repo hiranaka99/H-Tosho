@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { type DownloadTask } from "./api";
+import type { DownloadTask } from "./api/downloads";
 import { isDownloadEvent } from "./apiResponses";
 import { parseJson } from "../../../server/src/contracts/guards";
 import {

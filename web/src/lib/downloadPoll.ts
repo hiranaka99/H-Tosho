@@ -1,4 +1,4 @@
-import type { DownloadTask } from "./api";
+import type { DownloadTask } from "./api/downloads";
 
 /** Attempt + revision order every snapshot; display labels never control freshness. */
 export function newerDownload(
