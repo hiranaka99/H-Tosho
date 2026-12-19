@@ -55,6 +55,7 @@ const globals = globalThis as { EventSource?: unknown };
 const browserStream = globals.EventSource;
 
 beforeEach(() => {
+  window.history.replaceState(null, "", "/downloader?tab=downloads");
   FakeStream.opened = [];
   globals.EventSource = FakeStream;
   mock.timers.enable({ apis: ["setTimeout"] });

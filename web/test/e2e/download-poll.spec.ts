@@ -1,20 +1,141 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import type { DownloadLibraryState } from "../../src/lib/api";
+import type {
+  DownloadEvent,
+  DownloadLibraryState,
+} from "../../src/lib/api/downloads";
 import { downloadTask } from "./fixtures";
 
 const manager = "/downloader?tab=downloads";
 
-async function signIn(page: Page) {
-  await page.goto("/");
+async function signIn(page: Page, path = "/") {
+  await page.goto(path);
   await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
   await page
     .getByLabel("Password", { exact: true })
     .fill("upgrade-test-password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
+    page.getByRole("link", { name: "Skip to content" })
+  ).toBeAttached();
 }
+
+test("Home leaves the first 150ms for landing requests before opening download events", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  let streams = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/downloads/events") streams++;
+  });
+  await signIn(page);
+  await page.clock.runFor(150);
+  expect(streams).toBe(0);
+  await page.clock.runFor(100);
+  await expect.poll(() => streams).toBe(1);
+});
+
+async function sendFrame(page: Page, frame: DownloadEvent) {
+  await page.waitForFunction(
+    () => Reflect.get(window, "downloadStream") instanceof EventSource
+  );
+  await page.evaluate((data) => {
+    const stream = Reflect.get(window, "downloadStream");
+    stream.dispatchEvent(new MessageEvent("message", { data }));
+  }, JSON.stringify(frame));
+}
+
+const progress = (tab: Page) =>
+  tab.getByRole("progressbar", {
+    name: "Download progress for Shared gallery",
+  });
+
+test("six tabs share one download stream and stay live when its tab closes", async ({
+  context,
+  page,
+}) => {
+  const connections: Page[] = [];
+  context.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/downloads/events")
+      connections.push(request.frame().page());
+  });
+  // Keep the real HTTP stream and its initial snapshot. The isolated server
+  // runs no download workers, so inject subsequent frames at the browser edge.
+  await context.addInitScript(() => {
+    window.EventSource = class extends EventSource {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options);
+        this.addEventListener(
+          "message",
+          () => Reflect.set(window, "downloadStream", this),
+          { once: true }
+        );
+      }
+    };
+  });
+  await signIn(page, manager);
+  const task = downloadTask({
+    id: 76,
+    galleryId: "76",
+    title: "Shared gallery",
+  });
+  await expect.poll(() => connections.length).toBe(1);
+  await sendFrame(page, { type: "task", task });
+  await expect(progress(page)).toHaveAttribute("aria-valuenow", "0");
+
+  const followers = await Promise.all(
+    Array.from({ length: 5 }, async () => {
+      const tab = await context.newPage();
+      await tab.goto(manager);
+      return tab;
+    })
+  );
+  const tabs = [page, ...followers];
+  await Promise.all(
+    tabs.map((tab) =>
+      expect(progress(tab)).toHaveAttribute("aria-valuenow", "0")
+    )
+  );
+  expect(connections).toHaveLength(1);
+  await sendFrame(page, {
+    type: "task",
+    task: { ...task, revision: 2, progressCurrent: 7 },
+  });
+  await Promise.all(
+    tabs.map((tab) =>
+      expect(progress(tab)).toHaveAttribute("aria-valuenow", "7")
+    )
+  );
+  await page.close();
+  await expect.poll(() => connections.length).toBe(2);
+  // The replacement stream's fresh, empty server snapshot clears the old task.
+  await Promise.all(
+    followers.map((tab) => expect(progress(tab)).toHaveCount(0))
+  );
+  const leader = connections[1];
+  await sendFrame(leader, { type: "task", task });
+  await Promise.all(
+    followers.map((tab) => expect(progress(tab)).toBeVisible())
+  );
+  await sendFrame(leader, {
+    type: "task",
+    task: { ...completed(76), revision: 3, title: task.title },
+  });
+  await Promise.all(
+    followers.map((tab) =>
+      expect(
+        tab.getByRole("status").filter({ hasText: "Download complete" })
+      ).toContainText("Shared gallery")
+    )
+  );
+  await sendFrame(leader, { type: "removed", ids: [76] });
+  await Promise.all(
+    followers.map((tab) =>
+      expect(tab.getByRole("region", { name: /^Completed/ })).toHaveCount(0)
+    )
+  );
+  expect(connections).toHaveLength(2);
+});
 
 const completed = (id: number) =>
   downloadTask({
