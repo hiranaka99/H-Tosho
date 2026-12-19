@@ -65,7 +65,6 @@ const originalProvider = doujinProviders.hitomi;
  * A blocking disk call stalls every other request while a NAS answers, so
  * Protected Merge review, staging, execution and Move Intent recovery must
  * only use async filesystem calls. Every test below runs under this watch.
- * stateStore is exempt: failed-row cleanup checks the disk synchronously.
  */
 const blockingFsCalls: string[] = [];
 const syncFsHelpers = new Set([
@@ -87,11 +86,7 @@ function watchSyncFs<T extends object>(owner: T, name: keyof T & string) {
         const fn = /^at (?:async )?([\w$.]+) /.exec(line)?.[1];
         return !fn || !syncFsHelpers.has(fn.split(".").pop()!);
       });
-    if (
-      caller &&
-      /[\\/]src[\\/]merge[\\/]/.test(caller) &&
-      !/[\\/]stateStore\.ts/.test(caller)
-    )
+    if (caller && /[\\/]src[\\/]merge[\\/]/.test(caller))
       blockingFsCalls.push(`fs.${name} from ${caller}`);
     return original.apply(this, args);
   }, original);
@@ -1676,10 +1671,16 @@ test("Move Intent crash recovery preserves evidence, blocks clearFailed, and com
     "pending"
   );
   assert.equal(
-    jobQueue.clearFailed(id),
+    await jobQueue.clearFailed(id),
     0,
     "uncheckpointed Move Intent blocks clearing failed merge evidence"
   );
+
+  for (const route of [`/jobs/${id}`, "/jobs/failed"]) {
+    const response = await rootApi.request(route, { method: "DELETE" });
+    assert.equal(response.status, route === "/jobs/failed" ? 200 : 409);
+    assert.ok(jobQueue.get(id), "published evidence survives both routes");
+  }
 
   // Lock source title and regroup target under a new Kavita series ID.
   await saveFieldPolicy(
@@ -1727,7 +1728,7 @@ test("Move Intent crash recovery preserves evidence, blocks clearFailed, and com
     newTargetId
   );
   assert.equal(
-    jobQueue.clearFailed(id),
+    await jobQueue.clearFailed(id),
     1,
     "completed Retry Family releases failed row for cleanup"
   );
@@ -1736,6 +1737,70 @@ test("Move Intent crash recovery preserves evidence, blocks clearFailed, and com
   await saveFieldPolicy(newTargetId, [], getFieldPolicy(newTargetId).revision);
   await f.merge.recoverSeries(newTargetId);
   assert.deepEqual(getFieldPolicy(newTargetId).lockedFields, []);
+});
+
+test("failed Task cleanup preserves published, corrupt and concurrently updated merge evidence", async (t) => {
+  const f = makeFixture("failed-cleanup");
+  const retained = (file: string) =>
+    JSON.stringify({
+      mergeProtection: {
+        connectionKey: f.kavita.connectionKey,
+        sourceSeriesIds: [f.sourceId],
+        policies: [],
+        inheritedFields: [],
+        seriesName: "Target",
+        targetDir: f.targetDir,
+        archives: [{ path: file }],
+        identities: [],
+      },
+    });
+  const failed = (stateJson: string) => {
+    const id = jobQueue.enqueue("merge-series", {
+      targetDir: f.targetDir,
+      sourceFiles: [f.source],
+    });
+    getDb()
+      .update(schema.jobs)
+      .set({ status: "failed", stateJson })
+      .where(eq(schema.jobs.id, id))
+      .run();
+    return id;
+  };
+  const published = retained(f.targetFile);
+  const missing = retained(path.join(f.targetDir, "missing.cbz"));
+  const active = failed(missing);
+  const clearing = jobQueue.clearFailed(active);
+  getDb()
+    .update(schema.jobs)
+    .set({ status: "running" })
+    .where(eq(schema.jobs.id, active))
+    .run();
+  assert.equal(await clearing, 0);
+  assert.equal(jobQueue.get(active)?.status, "running");
+  const changed = failed(missing);
+  const cleanup = jobQueue.clearFailed(changed);
+  getDb()
+    .update(schema.jobs)
+    .set({ stateJson: published })
+    .where(eq(schema.jobs.id, changed))
+    .run();
+  assert.equal(await cleanup, 0);
+
+  const protectedIds = [changed, failed('{"mergeProtection":{}}'), failed("{")];
+  const disposable = failed(missing);
+  for (const id of protectedIds) {
+    const response = await rootApi.request(`/jobs/${id}`, { method: "DELETE" });
+    assert.equal(response.status, 409);
+  }
+  const bulk = await rootApi.request("/jobs/failed", { method: "DELETE" });
+  assert.equal(bulk.status, 200);
+  assert.equal(jobQueue.get(disposable), null);
+  for (const id of protectedIds) assert.ok(jobQueue.get(id));
+
+  t.mock.method(fs.promises, "access", async () => {
+    throw Object.assign(new Error("storage offline"), { code: "EIO" });
+  });
+  assert.equal(await jobQueue.clearFailed(changed), 0);
 });
 
 test("late-index recovery skips Kavita when no pending merge exists and runs safely inside held archive locks", async () => {

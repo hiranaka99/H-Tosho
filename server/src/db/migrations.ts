@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import { getTableName, SQL } from "drizzle-orm";
 import { getTableConfig, SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import * as schema from "./schema.js";
+import { registerWarningCheck } from "./jobAttention.js";
 import {
   migrateDownloadQueueColumns,
   migrateWatchedSearchColumns,
@@ -357,6 +358,21 @@ export function migrateSchema(sqlite: Database.Database): void {
     },
     () => {
       // 29: indexes for listing Better Edition finds and reading the search memory.
+      createIndexes(sqlite, true);
+    },
+    () => {
+      // 30: classify retained results once, including dismissed Tasks that
+      // can later be restored. SQLite streams one result at a time.
+      addColumnIfMissing(
+        sqlite,
+        "jobs",
+        "has_warnings",
+        "INTEGER NOT NULL DEFAULT 0"
+      );
+      registerWarningCheck(sqlite);
+      sqlite.exec(`UPDATE jobs SET has_warnings = 1
+        WHERE status = 'completed' AND result_json IS NOT NULL
+          AND htosho_has_warnings(result_json)`);
       createIndexes(sqlite, true);
     },
   ];
