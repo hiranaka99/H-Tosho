@@ -6,7 +6,7 @@ import { cn, errorMessage } from "../../lib/utils";
 import { prefetchRoute } from "../../lib/routeChunks";
 import { toast } from "../../lib/toast";
 import { Badge, Button, Skeleton, Spinner } from "../../components/ui";
-import { Cover } from "../downloader/GalleryCard";
+import { Cover } from "../../components/Cover";
 
 /** Building blocks shared by Home's sections. */
 
