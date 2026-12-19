@@ -1,5 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, type DownloadLibraryState } from "../../lib/api";
+import {
+  downloadLibrary,
+  type DownloadLibraryState,
+} from "../../lib/api/downloads";
 import { queryKeys } from "../../lib/queryKeys";
 
 /** GET /downloads/library accepts at most this many IDs at a time. */
@@ -17,7 +20,7 @@ function createBatchLoader() {
 
   async function load(batch: typeof pending) {
     try {
-      const states = await api.downloadLibrary(batch.map(({ id }) => id));
+      const states = await downloadLibrary(batch.map(({ id }) => id));
       for (const { id, resolve } of batch) resolve(states[id] ?? null);
     } catch (error) {
       for (const { reject } of batch) reject(error);
