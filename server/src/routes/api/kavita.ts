@@ -493,7 +493,8 @@ api.get("/kavita/series/:id/cover", async (c) => {
               contentType: cover.contentType,
               etag,
             };
-            setSeriesCoverEntry(cacheKey, built);
+            if (seriesCoverInflight.get(cacheKey) === pending)
+              setSeriesCoverEntry(cacheKey, built);
             return built;
           })
           .finally(() => {
@@ -507,7 +508,7 @@ api.get("/kavita/series/:id/cover", async (c) => {
     const versioned = Boolean(c.req.query("v"));
     const cacheControl = versioned
       ? "private, max-age=86400"
-      : "private, no-store";
+      : "private, no-cache";
     if (etagMatches(c.req.header("If-None-Match"), entry.etag)) {
       return new Response(null, {
         status: 304,

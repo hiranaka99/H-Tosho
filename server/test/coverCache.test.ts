@@ -6,11 +6,12 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, describe, it, type TestContext } from "node:test";
 
 // The cover cache writes under DATA_DIR: keep test covers out of the real one.
 const dataDir = mkdtempSync(path.join(tmpdir(), "htosho-cover-cache-"));
@@ -18,11 +19,12 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 
 /** Every cover in these tests is this many bytes. */
 const COVER_BYTES = 4096;
-// Room for three covers on disk (each stored with a small type header), not four.
-process.env.HTOSHO_COVER_CACHE_MAX_BYTES = String(3.5 * COVER_BYTES);
+// The 80% low watermark has room for three covers including their headers.
+process.env.HTOSHO_COVER_CACHE_MAX_BYTES = String(3.9 * COVER_BYTES);
 
 const { mediaRouter } = await import("../src/routes/media.js");
-const { coverCacheSettled } = await import("../src/downloader/coverFetch.js");
+const { coverCacheSettled, scheduleCoverCacheSweep } =
+  await import("../src/downloader/coverFetch.js");
 
 const originalFetch = globalThis.fetch;
 
@@ -100,6 +102,14 @@ function writeLegacyEntry(
   return file;
 }
 
+/** Reconcile the cache after a test has removed files externally. */
+async function startupSweep(t: TestContext): Promise<void> {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  scheduleCoverCacheSweep(1);
+  t.mock.timers.tick(1);
+  await coverCacheSettled();
+}
+
 describe("cover memory cache", () => {
   afterEach(async () => {
     await coverCacheSettled();
@@ -146,14 +156,48 @@ describe("cover memory cache", () => {
   });
 });
 
-describe("legacy cover sidecars", () => {
+describe("legacy disk covers", () => {
   afterEach(async () => {
     await coverCacheSettled();
     wipeDiskCache();
   });
 
+  it("upgrades a packed v1 cover without extending its seven-day lifetime", async (t) => {
+    const url = coverUrl("legacy-packed");
+    const file = path.join(CACHE_DIR, entryName(url));
+    const bytes = jpeg(COVER_BYTES, 7);
+    mkdirSync(CACHE_DIR, { recursive: true });
+    writeFileSync(
+      file,
+      Buffer.concat([Buffer.from("HTMC\x01\x00\x09image/png"), bytes])
+    );
+    const written = new Date(Date.now() - 6 * 24 * HOUR_MS);
+    utimesSync(file, written, written);
+    await startupSweep(t);
+    const requested = stubCdn({ "legacy-packed": jpeg(COVER_BYTES, 8) });
+    const app = mediaRouter();
+    const first = await app.request(proxyRequest(url));
+    assert.equal(first.headers.get("content-type"), "image/png");
+    assert.deepEqual(new Uint8Array(await first.arrayBuffer()), bytes);
+    await coverCacheSettled();
+    const headers = { "If-None-Match": first.headers.get("etag")! };
+    t.mock.timers.tick(2 * HOUR_MS);
+    assert.equal(
+      (await app.request(proxyRequest(url), { headers })).status,
+      304
+    );
+    await coverCacheSettled();
+    assert.deepEqual(requested, []);
+    t.mock.timers.tick(24 * HOUR_MS);
+    assert.equal(
+      (await app.request(proxyRequest(url), { headers })).status,
+      200
+    );
+    assert.deepEqual(requested, ["legacy-packed"]);
+  });
+
   it("serves a legacy cover with its sidecar's type, then drops the sidecar", async (t) => {
-    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    await startupSweep(t);
     const bytes = jpeg(COVER_BYTES, 9);
     const file = writeLegacyEntry("legacy-read", bytes, "image/png");
     const requested = stubCdn({});
@@ -209,24 +253,10 @@ describe("legacy cover sidecars", () => {
     assert.equal(existsSync(stale + ".type"), false);
   });
 
-  it("removes a sidecar whose cover is gone when the disk cache is swept", async () => {
+  it("removes a sidecar whose cover is gone when the disk cache is swept", async (t) => {
     const orphan = writeLegacyEntry("orphan", jpeg(COVER_BYTES, 15), "x");
     rmSync(orphan);
-    const covers = {
-      l: jpeg(COVER_BYTES, 16),
-      m: jpeg(COVER_BYTES, 17),
-      n: jpeg(COVER_BYTES, 18),
-      o: jpeg(COVER_BYTES, 19),
-    };
-    stubCdn(covers);
-    const app = mediaRouter();
-    // Four covers overflow the three-cover budget, which forces a sweep.
-    for (const name of Object.keys(covers)) {
-      const res = await app.request(proxyRequest(coverUrl(name)));
-      assert.equal(res.status, 200);
-      await res.arrayBuffer();
-      await coverCacheSettled();
-    }
+    await startupSweep(t);
     assert.equal(existsSync(orphan + ".type"), false);
   });
 });
@@ -239,7 +269,7 @@ describe("cover cache byte budget", () => {
   });
 
   it("evicts the least recently accessed covers until the disk cache is under budget", async (t) => {
-    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    await startupSweep(t);
     const covers = {
       a: jpeg(COVER_BYTES, 1),
       b: jpeg(COVER_BYTES, 2),
@@ -284,7 +314,7 @@ describe("cover cache byte budget", () => {
   });
 
   it("counts a cover served from memory as an access, so it outlives covers not shown since", async (t) => {
-    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    await startupSweep(t);
     const covers = {
       e: jpeg(COVER_BYTES, 5),
       f: jpeg(COVER_BYTES, 6),
@@ -303,8 +333,8 @@ describe("cover cache byte budget", () => {
     await show("e");
     await show("f");
     await show("g");
-    // Still within the memory cache's lifetime: E is served from memory.
-    t.mock.timers.tick(2 * 60_000);
+    // Even inside the disk timestamp throttle, this memory hit counts.
+    t.mock.timers.tick(30_000);
     await show("e");
     assert.deepEqual(requested, ["e", "f", "g"]);
 
