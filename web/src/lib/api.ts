@@ -10,6 +10,7 @@ import { isSeriesVolumeCovers } from "../../../server/src/contracts/volumeCovers
 import type { RestorePreviewRequest } from "../../../server/src/contracts/metadataRestore";
 import type {
   FollowingFeedOptions,
+  WatchedGalleryFeed,
   SuggestedFollow,
   WatchedSearchPatch,
   WatchedSearchFolderPatch,
@@ -438,6 +439,7 @@ import {
 import {
   isSuggestedFollow,
   isWatchedGalleryFeed,
+  isWatchedGalleryPage,
   isWatchedNewGallery,
   isWatchedSearch,
   isWatchedSearchFolder,
@@ -1298,7 +1300,7 @@ export const api = {
       body: JSON.stringify({}),
     }),
   watchedGalleryFeed: (
-    feedOptions: FollowingFeedOptions,
+    feedOptions: FollowingFeedOptions & { includeWatches?: boolean },
     options?: RequestSignalOption
   ) => {
     const params = new URLSearchParams();
@@ -1312,11 +1314,15 @@ export const api = {
       params.set("searchId", String(feedOptions.searchId));
     if (feedOptions.folderId !== undefined)
       params.set("folderId", String(feedOptions.folderId));
-    return requestGet(
-      isWatchedGalleryFeed,
-      `/watched-searches/feed?${params}`,
-      options
-    );
+    if (feedOptions.includeWatches === false)
+      params.set("includeWatches", "false");
+    const path = `/watched-searches/feed?${params}`;
+    // Optimistic reviews and folder moves share one cache shape across feeds.
+    if (feedOptions.includeWatches === false)
+      return requestGet(isWatchedGalleryPage, path, options).then(
+        (page): WatchedGalleryFeed => ({ ...page, watches: [] })
+      );
+    return requestGet(isWatchedGalleryFeed, path, options);
   },
   reviewWatchedGalleries: (
     items: { source: DoujinSource; galleryId: string }[],

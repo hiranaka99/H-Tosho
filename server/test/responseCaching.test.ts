@@ -5,6 +5,8 @@ import path from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { Hono } from "hono";
+import Database from "better-sqlite3";
+import { readJson } from "./helpers/json.js";
 import { apiCompression } from "../src/lib/httpCompress.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-caching-"));
@@ -17,6 +19,88 @@ initDb();
 after(() => {
   closeDb();
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("Following polls skip SQLite reads until a watch, folder or discovery changes", async (t) => {
+  const paths = [
+    "/watched-searches",
+    "/watched-searches?includeResults=false",
+    "/watched-search-folders",
+    "/watched-searches/feed",
+    "/watched-searches/feed?view=history",
+    "/watched-searches/new?limit=1",
+    "/watched-searches/new?limit=2",
+  ];
+  const tags = new Map<string, string>();
+  const prepare = t.mock.method(Database.prototype, "prepare");
+  async function poll() {
+    for (const url of paths) {
+      const previous = tags.get(url);
+      const fresh = await api.request(url, {
+        headers: previous ? { "If-None-Match": previous } : {},
+      });
+      assert.equal(fresh.status, 200, url);
+      const tag = fresh.headers.get("etag");
+      assert.ok(tag?.startsWith("W/"), url);
+      assert.notEqual(tag, previous, url);
+      assert.equal(fresh.headers.get("cache-control"), "no-cache");
+      tags.set(url, tag!);
+      prepare.mock.resetCalls();
+      const idle = await api.request(url, {
+        headers: { "If-None-Match": tag! },
+      });
+      assert.equal(idle.status, 304, url);
+      assert.equal(idle.headers.get("etag"), tag);
+      assert.equal(await idle.text(), "");
+      assert.deepEqual(
+        prepare.mock.calls
+          .map((call) => call.arguments[0])
+          .filter((query) => query.includes("watched_search")),
+        [],
+        url
+      );
+    }
+    assert.equal(new Set(tags.values()).size, paths.length);
+  }
+  const db = getDb();
+  await poll();
+  const watch = { source: "hitomi", query: "artist:cache" };
+  const searchId = Number(
+    db.insert(schema.watchedSearches).values(watch).run().lastInsertRowid
+  );
+  await poll();
+  db.update(schema.watchedSearches).set({ lastResultsJson: "[]" }).run();
+  await poll();
+  db.insert(schema.watchedSearchFolders)
+    .values({ name: "Folder", position: 0 })
+    .run();
+  await poll();
+  db.update(schema.watchedSearchFolders).set({ name: "Renamed" }).run();
+  await poll();
+  db.insert(schema.watchedSearchNew)
+    .values({
+      ...watch,
+      searchId,
+      galleryId: "1",
+      title: "New",
+      foundAt: "2026-01-01",
+    })
+    .run();
+  await poll();
+  db.update(schema.watchedSearchNew)
+    .set({ betterEditionJson: '{"title":"Owned"}' })
+    .run();
+  await poll();
+  const feedUrl = "/watched-searches/feed";
+  const feed = async () => readJson(await api.request(feedUrl));
+  assert.equal((await feed()).betterEditionCount, 1);
+  db.update(schema.watchedSearchNew).set({ reviewedAt: "2026-02-01" }).run();
+  await poll();
+  assert.equal((await feed()).betterEditionCount, 0);
+  db.delete(schema.watchedSearchNew).run();
+  db.delete(schema.watchedSearchFolders).run();
+  db.delete(schema.watchedSearches).run();
+  await poll();
 });
 
 test("download covers revalidate by ETag and repeat requests return identical bytes", async () => {
