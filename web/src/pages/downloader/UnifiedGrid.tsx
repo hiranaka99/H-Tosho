@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useMediaQuery } from "../../lib/useMediaQuery";
-import type { UnifiedSearchEntry } from "../../lib/api";
+import type { UnifiedSearchEntry } from "../../lib/api/doujin";
 import { GallerySkeletonCard } from "./GallerySkeletons";
 
 const WINDOW_AFTER = 100;
