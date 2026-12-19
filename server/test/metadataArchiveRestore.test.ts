@@ -39,8 +39,14 @@ const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { setKavitaConnection, setDownloaderSettings, getDownloaderSettings } =
   await import("../src/services/settings.js");
 const { saveFieldPolicy } = await import("../src/services/fieldPolicies.js");
-const { withMetadataHistory, listMetadataHistory, metadataHistoryDetail } =
-  await import("../src/services/metadataHistory.js");
+const { resolveRestoreArchiveTargets } =
+  await import("../src/services/metadataArchiveRestore.js");
+const {
+  captureMetadataSnapshot,
+  withMetadataHistory,
+  listMetadataHistory,
+  metadataHistoryDetail,
+} = await import("../src/services/metadataHistory.js");
 const {
   createMetadataRestorePreview,
   enqueueMetadataRestore,
@@ -547,6 +553,45 @@ for (const change of [
     assert.equal(f.series.name, "Renamed");
     assert.deepEqual(fs.readFileSync(f.files[1]), remaining);
   });
+
+test("archive target resolution canonicalizes each distinct indexed path once, up to 16 at a time", async (t) => {
+  const f = await fixture({ files: 20 });
+  f.state.indexed.push(...f.files);
+  const snapshot = await captureMetadataSnapshot(f.client, f.id);
+  const realpath = fs.promises.realpath;
+  const calls: string[] = [];
+  let active = 0;
+  let peak = 0;
+  t.mock.method(fs.promises, "realpath", async (file: string) => {
+    if (!file.endsWith(".cbz")) return realpath(file);
+    calls.push(file);
+    peak = Math.max(peak, ++active);
+    try {
+      return await realpath(file);
+    } finally {
+      active--;
+    }
+  });
+  const targets = await resolveRestoreArchiveTargets(f.client, snapshot);
+  assert.deepEqual(
+    new Set(targets),
+    new Set(await Promise.all(f.files.map((file) => realpath(file))))
+  );
+  assert.deepEqual(calls.toSorted(), f.files.toSorted());
+  assert.equal(peak, 16);
+});
+
+test("archive target resolution refuses a symlink inside a series folder", async () => {
+  const f = await fixture();
+  const snapshot = await captureMetadataSnapshot(f.client, f.id);
+  const outside = path.join(f.root, "outside");
+  fs.mkdirSync(outside, { recursive: true });
+  fs.symlinkSync(outside, path.join(f.folder, "link"), "junction");
+  await assert.rejects(
+    resolveRestoreArchiveTargets(f.client, snapshot),
+    /Symlinked/
+  );
+});
 
 test("unindexed files, unavailable mounts and replaced source content make previews non-restorable", async () => {
   for (const kind of ["extra", "mount", "content"]) {

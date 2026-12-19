@@ -1095,63 +1095,59 @@ export class KavitaClient {
     const prepared = new Map<RestorableMetadataField, unknown>();
 
     options.checkCancelled?.();
-    await Promise.all(
-      selected.map(async (field) => {
-        const value = values[field]?.value;
-        const names: string[] | undefined = Array.isArray(value)
-          ? (value as unknown[]).map((item) => {
-              if (typeof item === "string") return item;
-              // Availability validation above has already proved this historical entry.
-              const name = readField(
-                item,
-                field === "genres" || field === "tags" ? "title" : "name"
-              );
-              if (typeof name !== "string")
-                throw new Error(
-                  `Cannot restore ${field}: an entry has no name`
-                );
-              return name;
-            })
-          : undefined;
-        const listed = (): string[] => {
-          if (!names) throw new Error(`Cannot restore ${field}: not a list`);
-          return names;
-        };
-        if (field === "writers" || field === "artists") {
-          // Do not reuse provider caches or historical ids: resolve against this
-          // connection now, and never turn a lookup failure into person creation.
-          const people = await Promise.all(
-            listed().map(async (name) => {
-              const found = await this.getJson(
-                `/Person?name=${encodeURIComponent(name)}`,
-                `Resolve restore person ${name}`,
-                isPersonLookup
-              );
-              if (found === null) return { id: 0, name };
-              if (
-                !found ||
-                !Number.isSafeInteger(found.id) ||
-                found.id <= 0 ||
-                found.name !== name
-              ) {
-                throw new Error(
-                  `Cannot resolve the captured person name exactly: ${name}`
-                );
-              }
-              return { id: found.id, name: found.name };
-            })
+    // Process roles in turn so writers and artists share one limit.
+    for (const field of selected) {
+      const value = values[field]?.value;
+      const names: string[] | undefined = Array.isArray(value)
+        ? (value as unknown[]).map((item) => {
+            if (typeof item === "string") return item;
+            // Availability validation above has already proved this historical entry.
+            const name = readField(
+              item,
+              field === "genres" || field === "tags" ? "title" : "name"
+            );
+            if (typeof name !== "string")
+              throw new Error(`Cannot restore ${field}: an entry has no name`);
+            return name;
+          })
+        : undefined;
+      const listed = (): string[] => {
+        if (!names) throw new Error(`Cannot restore ${field}: not a list`);
+        return names;
+      };
+      if (field === "writers" || field === "artists") {
+        // Do not reuse provider caches or historical ids: resolve against this
+        // connection now, and never turn a lookup failure into person creation.
+        const people = await mapLimit(listed(), 6, async (name) => {
+          options.checkCancelled?.();
+          const found = await this.getJson(
+            `/Person?name=${encodeURIComponent(name)}`,
+            `Resolve restore person ${name}`,
+            isPersonLookup
           );
-          prepared.set(field, people);
-        } else if (field === "genres" || field === "tags") {
-          prepared.set(
-            field,
-            listed().map((title) => ({ id: 0, title }))
-          );
-        } else {
-          prepared.set(field, value);
-        }
-      })
-    );
+          if (found === null) return { id: 0, name };
+          if (
+            !found ||
+            !Number.isSafeInteger(found.id) ||
+            found.id <= 0 ||
+            found.name !== name
+          ) {
+            throw new Error(
+              `Cannot resolve the captured person name exactly: ${name}`
+            );
+          }
+          return { id: found.id, name: found.name };
+        });
+        prepared.set(field, people);
+      } else if (field === "genres" || field === "tags") {
+        prepared.set(
+          field,
+          listed().map((title) => ({ id: 0, title }))
+        );
+      } else {
+        prepared.set(field, value);
+      }
+    }
 
     const readCurrent = async (): Promise<KavitaSeriesMetadataDto> => {
       const [series, metadata, serverInfo] = await Promise.all([

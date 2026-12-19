@@ -181,7 +181,8 @@ export async function resolveRestoreArchiveTargets(
       const target = path.join(folder, entry.name);
       if (entry.isDirectory()) await walk(target, depth + 1);
       else if (entry.isFile() && /\.cbz$/i.test(entry.name)) {
-        files.push(await fs.realpath(target));
+        // The walk starts at a canonical folder and rejects every symlink.
+        files.push(target);
         if (files.length > 2000)
           throw new Error(
             "More than 2,000 archives cannot be restored in one operation"
@@ -190,28 +191,33 @@ export async function resolveRestoreArchiveTargets(
     }
   };
   await walk(realDirectory, 0);
-  const indexed = new Set<string>();
+  const indexedPaths = new Set<string>();
   for (const chapter of chapters) {
     if (!Array.isArray(chapter.files) || !chapter.files.length)
       throw new Error("Indexed chapter file coverage is incomplete");
     for (const file of chapter.files) {
-      if (
-        !file.filePath ||
-        !/\.cbz$/i.test(file.filePath) ||
-        !path.isAbsolute(paths.toHost(file.filePath))
-      )
+      const mapped =
+        file.filePath && /\.cbz$/i.test(file.filePath)
+          ? paths.toHost(file.filePath)
+          : null;
+      if (!mapped || !path.isAbsolute(mapped))
         throw new Error(
           "Only fully indexed CBZ series support archive restoration"
         );
-      const target = await fs.realpath(paths.toHost(file.filePath));
+      indexedPaths.add(mapped);
+    }
+  }
+  // Several chapters may point to the same archive. Resolve it only once.
+  const indexed = new Set(
+    await mapLimit([...indexedPaths], 16, async (file) => {
+      const target = await fs.realpath(file);
       if (!pathContains(realDirectory, target))
         throw new Error(
           "Indexed archive lies outside the current series folder"
         );
-      indexed.add(realpathResourceKey(target));
-    }
-  }
-  // All paths above already come from fs.realpath; normalize case cleanly without sync syscalls.
+      return realpathResourceKey(target);
+    })
+  );
   const keyed = files.map((file) => ({ file, key: realpathResourceKey(file) }));
   const actual = new Set(keyed.map((item) => item.key));
   if (
