@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { readField } from "../contracts/guards.js";
+import { errnoCode, readField } from "../contracts/guards.js";
 import path from "node:path";
 import {
   parseJobCommand,
@@ -46,7 +46,6 @@ import {
 } from "./authority.js";
 import { stageMergeDownloads } from "./staging.js";
 import {
-  canClearFailedMergeRow,
   hydrateMergeState,
   initialMergeState,
   persistMergeState,
@@ -175,28 +174,63 @@ function sharesMergeFolder(state: RetainedMergeState, folder: string): boolean {
 }
 
 /** Retained archives already published inside the merge target folder. */
-async function publishedArchives(state: RetainedMergeState) {
+async function publishedArchives(
+  state: RetainedMergeState,
+  exists = pathExists
+) {
   const targetKey = await archiveResourceAsync(state.targetDir);
   const inTarget = await mapLimit(
     state.archives,
     16,
     async (archive) =>
       pathContains(targetKey, await archiveResourceAsync(archive.path)) &&
-      (await pathExists(archive.path))
+      (await exists(archive.path))
   );
   return state.archives.filter((_, index) => inTarget[index]);
 }
 
 /** True once any archive of the merge is published in its target, or any move landed. */
-async function hasPublishedArchive(state: RetainedMergeState) {
+async function hasPublishedArchive(
+  state: RetainedMergeState,
+  exists = pathExists
+) {
   return (
-    (await publishedArchives(state)).length > 0 ||
+    (await publishedArchives(state, exists)).length > 0 ||
     (
-      await mapLimit(state.moves ?? [], 16, (move) =>
-        pathExists(move.destination)
-      )
+      await mapLimit(state.moves ?? [], 16, (move) => exists(move.destination))
     ).includes(true)
   );
+}
+
+/** Preserve corrupt evidence and any publication that still needs recovery. */
+async function canClearFailedMergeRow(row: {
+  payloadJson: string;
+  stateJson: string;
+}): Promise<boolean> {
+  const decoded = readJobPayload(
+    "merge-series",
+    row.payloadJson,
+    row.stateJson,
+    hydrateMergeState
+  );
+  if (
+    decoded.invalidState ||
+    (decoded.validationError && "mergeProtection" in decoded.state)
+  )
+    return false;
+  const protection = decoded.payload.mergeProtection;
+  if (!protection || protection.completedTargetSeriesId !== undefined)
+    return true;
+  // An inaccessible share is not proof that the archive is gone.
+  return !(await hasPublishedArchive(protection, async (file) => {
+    try {
+      await fs.promises.access(file);
+      return true;
+    } catch (error) {
+      const code = errnoCode(error);
+      return code !== "ENOENT" && code !== "ENOTDIR";
+    }
+  }));
 }
 
 /** Rows of a merge into `seriesId` that completed without its cover check. */

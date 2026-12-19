@@ -23,7 +23,7 @@ export interface JobTypeLifecycleHook {
     id: number;
     payloadJson: string;
     stateJson: string;
-  }): boolean;
+  }): Promise<boolean>;
   onStopped?(jobId: number, reason: JobStopReason): void;
   onSettled?(
     jobId: number,

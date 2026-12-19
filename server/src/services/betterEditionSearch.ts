@@ -89,6 +89,9 @@ import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 
 /** Whether an archive path belongs to the Owned Copies being searched for. */
 type InScope = (archivePath: string) => boolean;
+interface FolderScope {
+  includesFolder(folder: string): Promise<boolean>;
+}
 
 /**
  * The Owned Copies a Better Edition Search starts from: one series
@@ -100,7 +103,7 @@ export interface BetterEditionSearchScope {
    * duplicate-library scan covers their folders. Throws a plain reason when
    * they cannot be found. `log` writes to the Task's log.
    */
-  resolve(log: LogFn): Promise<InScope>;
+  resolve(log: LogFn): Promise<InScope | FolderScope>;
   /**
    * Whether a search over this scope skips what the memory says was searched
    * recently. Either way the search records what it covered.
@@ -229,7 +232,7 @@ export function libraryScope(
 async function resolveLibraries(
   libraryIds: readonly number[],
   log: LogFn
-): Promise<InScope> {
+): Promise<FolderScope> {
   const client = kavitaClient();
   let libraries: KavitaLibrary[];
   try {
@@ -256,24 +259,34 @@ async function resolveLibraries(
     );
   // Every library is matched, not only the ticked ones: an archive in an
   // unticked library whose folder lies inside a ticked one's is out of scope.
-  const libraryOf = owningLibraryMatcher(
+  const libraryOf = await owningLibraryMatcher(
     libraries,
     getDownloaderSettings().libraryPathMappings ?? []
   );
-  // The scan lists files, never links to them, so an archive lies where its
-  // folder does. Archives are placed folder by folder: a library of thousands
-  // costs one look at each folder instead of several at each archive.
-  const known = new Map<string, boolean>();
-  return (archivePath) => {
-    const folder = path.dirname(archivePath);
-    let inside = known.get(folder);
-    if (inside === undefined) {
-      const library = libraryOf(folder);
-      inside = library !== undefined && ticked.includes(library);
-      known.set(folder, inside);
-    }
-    return inside;
+  return {
+    async includesFolder(folder) {
+      const library = await libraryOf(folder);
+      return library !== undefined && ticked.includes(library);
+    },
   };
+}
+
+/** The scan lists files, never links to them. Place each parent folder once
+ * before filtering copies and committing finds synchronously. */
+async function archiveScope(
+  library: LibraryArchives,
+  scope: FolderScope
+): Promise<InScope> {
+  const folders = new Set(
+    library.missingMetadata.map((file) => path.dirname(file))
+  );
+  for (const copy of library.copies)
+    if (copy.path) folders.add(path.dirname(copy.path));
+  const inside = new Set<string>();
+  await mapLimit([...folders], 16, async (folder) => {
+    if (await scope.includesFolder(folder)) inside.add(folder);
+  });
+  return (file) => inside.has(path.dirname(file));
 }
 
 interface OwnedCopies {
@@ -946,8 +959,10 @@ async function runLane(
 export async function runBetterEditionSearch(
   options: BetterEditionSearchOptions
 ): Promise<BetterEditionSearchSummary> {
-  const inScope = await options.scope.resolve(options.log);
+  const scope = await options.scope.resolve(options.log);
   const library = await snapshotLibrary();
+  const inScope =
+    typeof scope === "function" ? scope : await archiveScope(library, scope);
   const { eligible, missingMetadata } = ownedCopiesIn(library, inScope);
   options.log(
     "info",
