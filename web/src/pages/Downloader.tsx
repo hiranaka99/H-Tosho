@@ -22,12 +22,20 @@ import {
 } from "react-router";
 import { Compass } from "lucide-react";
 import {
-  api,
-  type DoujinSource,
-  type DoujinSort,
+  doujinProviders,
+  doujinSearchPage,
   type DoujinSearchResult,
+  type DoujinSort,
+  type DoujinSource,
   type UnifiedSearchEntry,
-} from "../lib/api";
+} from "../lib/api/doujin";
+import { downloadsCompleted, startMergedDownloads } from "../lib/api/downloads";
+import {
+  addWatchedSearch,
+  removeWatchedSearch,
+  watchedGalleryFeed,
+  watchedSearchSummaries,
+} from "../lib/api/following";
 import type { WatchedSearchSummary } from "../../../server/src/contracts/following";
 import {
   sameWatchQuery,
@@ -276,7 +284,7 @@ export function Downloader() {
   // it so new sources appear without UI changes (static fallback while loading).
   const { data: providerList } = useQuery({
     queryKey: ["doujin-providers"],
-    queryFn: api.doujinProviders,
+    queryFn: doujinProviders,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const sources = React.useMemo(
@@ -514,7 +522,7 @@ export function Downloader() {
       queryFn:
         searchKey !== null
           ? () =>
-              api.doujinSearchPage(
+              doujinSearchPage(
                 source,
                 searchKey,
                 (targetPage - 1) * RESULTS_PAGE_SIZE,
@@ -550,7 +558,7 @@ export function Downloader() {
   // The downloads context invalidates this key when a task completes.
   const { data: completed } = useQuery({
     queryKey: queryKeys.downloadsCompleted(),
-    queryFn: api.downloadsCompleted,
+    queryFn: downloadsCompleted,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const downloadedAt = React.useMemo(
@@ -568,7 +576,7 @@ export function Downloader() {
   const { data: watches, refetch: refetchWatches } = useQuery({
     // Search and Following never show a watch's latest finds.
     queryKey: queryKeys.watchedSearchSummaries(),
-    queryFn: api.watchedSearchSummaries,
+    queryFn: watchedSearchSummaries,
     // toggleWatch refetches after add/remove and the cache survives tab
     // switches — no polling, and no fetch while neither view needs it.
     enabled: tab === "search" || tab === "watched",
@@ -599,7 +607,7 @@ export function Downloader() {
       if (watchingAll) {
         await settleAll(
           existing.flatMap((watch) =>
-            watch ? [api.removeWatchedSearch(watch.id, watch.revision)] : []
+            watch ? [removeWatchedSearch(watch.id, watch.revision)] : []
           )
         );
         toast({
@@ -610,9 +618,7 @@ export function Downloader() {
       } else {
         await settleAll(
           targets.flatMap((target, i) =>
-            existing[i]
-              ? []
-              : [api.addWatchedSearch(target.source, target.query)]
+            existing[i] ? [] : [addWatchedSearch(target.source, target.query)]
           )
         );
         toast({
@@ -639,7 +645,7 @@ export function Downloader() {
   const { data: inboxCount } = useQuery({
     queryKey: queryKeys.watchedGalleryFeed("inbox-count"),
     queryFn: ({ signal }) =>
-      api.watchedGalleryFeed(
+      watchedGalleryFeed(
         { view: "inbox", offset: 0, limit: 1, includeWatches: false },
         { signal }
       ),
@@ -923,7 +929,7 @@ export function Downloader() {
               },
             ];
       });
-      const result = await api.startMergedDownloads({
+      const result = await startMergedDownloads({
         mergeFolder: folder,
         items,
       });

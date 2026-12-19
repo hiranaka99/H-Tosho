@@ -1,23 +1,23 @@
 // oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
+import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
-import { afterEach, mock, test } from "node:test";
+import { afterEach, test } from "node:test";
 import * as React from "react";
 import { act, renderHook, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  api,
-  type RecommendationFeedback,
-  type RecommendationItem,
-  type RecommendationSet,
-  type RecommendationSettings,
-} from "../src/lib/api.ts";
+import type {
+  RecommendationFeedback,
+  RecommendationItem,
+  RecommendationSet,
+  RecommendationSettings,
+} from "../src/lib/api/recommendations.ts";
 import { Toaster } from "../src/lib/toast.tsx";
 import { useRecommendations } from "../src/pages/downloader/useRecommendations.ts";
 
+const { serve } = mockPageApi();
 const clients: QueryClient[] = [];
 afterEach(() => {
-  mock.restoreAll();
   for (const client of clients.splice(0)) client.clear();
 });
 
@@ -77,13 +77,13 @@ function renderRecommendations({
   qc.setQueryData(["recommendations"], picks);
   qc.setQueryData(["recommendation-settings"], settings);
   qc.setQueryData(["recommendation-feedback"], feedback);
-  const settingsReads = mock.method(api, "recommendationSettings", async () =>
+  const settingsReads = serve("GET /api/recommendations/settings", async () =>
     qc.getQueryData(["recommendation-settings"])
   );
-  mock.method(api, "recommendationFeedback", async () =>
+  serve("GET /api/recommendations/feedback", async () =>
     qc.getQueryData(["recommendation-feedback"])
   );
-  mock.method(api, "recommendationLibraries", async () => []);
+  serve("GET /api/recommendations/libraries", async () => []);
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={qc}>
       {children}
@@ -100,7 +100,7 @@ const library = { id: 7, name: "Manga" };
 
 void test("a library toggle shows at once and keeps the saved settings without reading them again", async () => {
   const save = deferred<RecommendationSettings>();
-  mock.method(api, "saveRecommendationSettings", () => save.promise);
+  serve("POST /api/recommendations/settings", () => save.promise);
   const { hook, settingsReads } = renderRecommendations();
   const readsBefore = settingsReads.mock.callCount();
 
@@ -120,7 +120,7 @@ void test("a library toggle shows at once and keeps the saved settings without r
 
 void test("a failed library toggle restores the settings and shows the error", async () => {
   const save = deferred<RecommendationSettings>();
-  mock.method(api, "saveRecommendationSettings", () => save.promise);
+  serve("POST /api/recommendations/settings", () => save.promise);
   const { hook } = renderRecommendations({
     settings: { excludedLibraryIds: [3] },
   });
@@ -142,7 +142,7 @@ type FeedbackReply = {
 
 void test("liking a pick saves it and closes the dialog before the server answers", async () => {
   const reply = deferred<FeedbackReply>();
-  mock.method(api, "saveRecommendationFeedback", () => reply.promise);
+  serve("POST /api/recommendations/feedback", () => reply.promise);
   const a = pick("a"),
     b = pick("b");
   const { hook } = renderRecommendations({ picks: set([a, b]) });
@@ -179,7 +179,7 @@ void test("liking a pick saves it and closes the dialog before the server answer
 
 void test("unliking removes the saved preference before the server answers", async () => {
   const reply = deferred<FeedbackReply>();
-  mock.method(api, "saveRecommendationFeedback", () => reply.promise);
+  serve("POST /api/recommendations/feedback", () => reply.promise);
   const a = pick("a");
   const { hook } = renderRecommendations({
     picks: set([a]),
@@ -204,7 +204,7 @@ void test("unliking removes the saved preference before the server answers", asy
 
 void test("muting an artist hides their picks at once and the server fills the gaps", async () => {
   const reply = deferred<FeedbackReply>();
-  mock.method(api, "saveRecommendationFeedback", () => reply.promise);
+  serve("POST /api/recommendations/feedback", () => reply.promise);
   const a = pick("a", { artists: ["Mizu_Iro"] }),
     b = pick("b", { artists: ["mizu iro", "Other"] }),
     c = pick("c", { artists: ["Other"] });
@@ -237,7 +237,7 @@ void test("muting an artist hides their picks at once and the server fills the g
 
 void test("muting a tag hides the picks that carry it at once", async () => {
   const reply = deferred<FeedbackReply>();
-  mock.method(api, "saveRecommendationFeedback", () => reply.promise);
+  serve("POST /api/recommendations/feedback", () => reply.promise);
   const a = pick("a", { tags: ["female:big_breasts"] }),
     b = pick("b", { tags: ["big breasts"] }),
     c = pick("c", { tags: ["glasses"] });
@@ -267,7 +267,7 @@ void test("muting a tag hides the picks that carry it at once", async () => {
 
 void test("a failed mute brings back the picks and the feedback and shows the error", async () => {
   const reply = deferred<FeedbackReply>();
-  mock.method(api, "saveRecommendationFeedback", () => reply.promise);
+  serve("POST /api/recommendations/feedback", () => reply.promise);
   const a = pick("a", { artists: ["Mizu"] }),
     c = pick("c");
   const { hook, ids } = renderRecommendations({
@@ -298,7 +298,7 @@ void test("a failed mute brings back the picks and the feedback and shows the er
 
 void test("unmuting from the feedback manager marks no pick as pending", async () => {
   const reply = deferred<FeedbackReply>();
-  mock.method(api, "saveRecommendationFeedback", () => reply.promise);
+  serve("POST /api/recommendations/feedback", () => reply.promise);
   const { hook } = renderRecommendations({
     picks: set([pick("a"), pick("b")]),
     feedback: { ...noFeedback, mutedArtists: ["mizu"] },

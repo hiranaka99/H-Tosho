@@ -21,13 +21,13 @@ import {
   Minus,
   RotateCcw,
 } from "lucide-react";
-import {
-  type DoujinSearchResult,
-  type DoujinSource,
-  type ProviderSearchStatus,
-  type UnifiedSearchEntry,
-  type UnifiedSort,
-} from "../../lib/api";
+import type {
+  DoujinSearchResult,
+  DoujinSource,
+  ProviderSearchStatus,
+  UnifiedSearchEntry,
+  UnifiedSort,
+} from "../../lib/api/doujin";
 import {
   isUnifiedSort,
   UNIFIED_SORTS,

@@ -24,7 +24,27 @@ import {
   ListChecks,
   Sparkles,
 } from "lucide-react";
-import { api, type SeriesRow, type DoujinSource, type Job } from "../lib/api";
+import { cbzSeriesFiles } from "../lib/api/cbz";
+import type { DoujinSource } from "../lib/api/doujin";
+import { fieldPolicy } from "../lib/api/fieldPolicy";
+import { enqueue as enqueueJob, jobs, type Job } from "../lib/api/jobs";
+import {
+  kavitaStatus,
+  libraries,
+  libraryOverride,
+  lowConfidenceCount,
+  reviewSeries,
+  saveLibraryOverride,
+  type SeriesRow,
+} from "../lib/api/libraries";
+import {
+  appliedCover,
+  identify as identifySeries,
+  series as fetchSeries,
+  seriesCandidateMetadata,
+  unmatch as unmatchSeries,
+  volumeCovers,
+} from "../lib/api/series";
 import {
   LibraryActivity,
   type MatchBaseline,
@@ -115,7 +135,7 @@ const NO_SERIES_IDS: readonly number[] = [];
 /** The Review Queue: low-confidence matches across every library. */
 const REVIEW_SHELF_QUERY = {
   queryKey: queryKeys.librarySeries("review"),
-  queryFn: api.reviewSeries,
+  queryFn: reviewSeries,
 };
 
 /** The series Identify is open on, with what it shows before the series loads. */
@@ -1117,17 +1137,17 @@ export function Libraries({ review = false }: { review?: boolean }) {
     const nextId = nextReview.id;
     void qc.prefetchQuery({
       queryKey: queryKeys.series(nextId),
-      queryFn: ({ signal }) => api.series(nextId, { signal }),
+      queryFn: ({ signal }) => fetchSeries(nextId, { signal }),
       staleTime: QUERY_STALE_TIME.SHORT,
     });
     void qc.prefetchQuery({
       queryKey: queryKeys.fieldPolicy(nextId),
-      queryFn: ({ signal }) => api.fieldPolicy(nextId, { signal }),
+      queryFn: ({ signal }) => fieldPolicy(nextId, { signal }),
       staleTime: QUERY_STALE_TIME.SHORT,
     });
     void qc.prefetchQuery({
       queryKey: queryKeys.appliedCover(nextId),
-      queryFn: ({ signal }) => api.appliedCover(nextId, { signal }),
+      queryFn: ({ signal }) => appliedCover(nextId, { signal }),
       staleTime: QUERY_STALE_TIME.SHORT,
     });
     if (nextReview.providerId && nextReview.providerSeriesId) {
@@ -1140,7 +1160,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
           providerSeriesId
         ),
         queryFn: ({ signal }) =>
-          api.seriesCandidateMetadata(nextId, providerId, providerSeriesId, {
+          seriesCandidateMetadata(nextId, providerId, providerSeriesId, {
             signal,
           }),
         staleTime: QUERY_STALE_TIME.SHORT,
@@ -1153,14 +1173,14 @@ export function Libraries({ review = false }: { review?: boolean }) {
             providerSeriesId
           ),
           queryFn: ({ signal }) =>
-            api.volumeCovers(nextId, providerId, providerSeriesId, { signal }),
+            volumeCovers(nextId, providerId, providerSeriesId, { signal }),
           staleTime: QUERY_STALE_TIME.SHORT,
         });
       }
     } else {
       void qc.prefetchQuery({
         queryKey: queryKeys.identify(nextId),
-        queryFn: ({ signal }) => api.identify(nextId, { signal }),
+        queryFn: ({ signal }) => identifySeries(nextId, { signal }),
         staleTime: 60_000,
       });
     }
@@ -1209,7 +1229,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     queryKey: queryKeys.series(linkedSeriesId),
     queryFn:
       linkedSeriesId != null
-        ? ({ signal }) => api.series(linkedSeriesId, { signal })
+        ? ({ signal }) => fetchSeries(linkedSeriesId, { signal })
         : skipToken,
     enabled: linkedSeriesId !== null,
   });
@@ -1279,13 +1299,13 @@ export function Libraries({ review = false }: { review?: boolean }) {
 
   const connection = useQuery({
     queryKey: queryKeys.kavitaStatus(),
-    queryFn: api.kavitaStatus,
+    queryFn: kavitaStatus,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
   const needsConnection = connection.data?.configured === false;
   const libs = useQuery({
     queryKey: queryKeys.libraries(),
-    queryFn: api.libraries,
+    queryFn: libraries,
     enabled: !needsConnection,
     staleTime: LIBRARY_STALE_TIME,
   });
@@ -1293,7 +1313,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   // second interval here would only double the requests.
   const reviewCount = useQuery({
     queryKey: queryKeys.lowConfidence(),
-    queryFn: api.lowConfidenceCount,
+    queryFn: lowConfidenceCount,
     enabled: !needsConnection,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
@@ -1324,7 +1344,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   );
   const { data: hasRelevantActiveJob = false } = useQuery({
     queryKey: queryKeys.jobs(),
-    queryFn: api.jobs,
+    queryFn: jobs,
     enabled: false,
     select: selectHasRelevantActiveJob,
   });
@@ -1340,7 +1360,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     queryKey: queryKeys.series(identify?.id),
     queryFn:
       identify != null
-        ? ({ signal }) => api.series(identify.id, { signal })
+        ? ({ signal }) => fetchSeries(identify.id, { signal })
         : skipToken,
     enabled: identify !== null,
   });
@@ -1396,7 +1416,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   );
   const { data: syncingSeries = NO_SERIES_IDS } = useQuery({
     queryKey: queryKeys.jobs(),
-    queryFn: api.jobs,
+    queryFn: jobs,
     enabled: false,
     select: selectSyncing,
   });
@@ -1527,12 +1547,12 @@ export function Libraries({ review = false }: { review?: boolean }) {
     (row: SeriesRow) => {
       void qc.prefetchQuery({
         queryKey: queryKeys.series(row.id),
-        queryFn: ({ signal }) => api.series(row.id, { signal }),
+        queryFn: ({ signal }) => fetchSeries(row.id, { signal }),
         staleTime: QUERY_STALE_TIME.SHORT,
       });
       void qc.prefetchQuery({
         queryKey: queryKeys.fieldPolicy(row.id),
-        queryFn: ({ signal }) => api.fieldPolicy(row.id, { signal }),
+        queryFn: ({ signal }) => fieldPolicy(row.id, { signal }),
         staleTime: QUERY_STALE_TIME.SHORT,
       });
     },
@@ -1557,7 +1577,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     }: {
       type: "scan-new" | "match-unmatched";
       libraryId: number;
-    }) => api.enqueue(type, { libraryId: targetLibraryId }),
+    }) => enqueueJob(type, { libraryId: targetLibraryId }),
     onSuccess: (result, variables) => {
       setLastQueuedJob({ id: result.id, ...variables });
       if (variables.type === "match-unmatched") {
@@ -1603,7 +1623,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     }: {
       libraryId: number;
       autoMatch: boolean;
-    }) => api.saveLibraryOverride(targetLibraryId, { autoMatch }),
+    }) => saveLibraryOverride(targetLibraryId, { autoMatch }),
     // One save at a time, so a quick second toggle cannot be overtaken by the first.
     scope: { id: "library-auto-match" },
     // The switch flips in the cache at once; a refused save puts it back.
@@ -1611,7 +1631,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
       const key = queryKeys.libraryOverride(targetLibraryId);
       await qc.cancelQueries({ queryKey: key });
       const previous =
-        qc.getQueryData<Awaited<ReturnType<typeof api.libraryOverride>>>(key);
+        qc.getQueryData<Awaited<ReturnType<typeof libraryOverride>>>(key);
       if (previous) qc.setQueryData(key, { ...previous, autoMatch });
       return { previous };
     },
@@ -1630,7 +1650,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   });
 
   const unmatch = useMutation({
-    mutationFn: (row: SeriesRow) => api.unmatch(row.id),
+    mutationFn: (row: SeriesRow) => unmatchSeries(row.id),
     onSuccess: (res, row) => {
       void refreshSeriesShelves(
         qc,
@@ -1658,7 +1678,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   const bulkUnmatch = useMutation({
     mutationFn: (targets: SeriesRow[]) => {
       setUnmatchProgress({ done: 0, total: targets.length });
-      return runBulkUnmatch(targets, api.unmatch, {
+      return runBulkUnmatch(targets, unmatchSeries, {
         concurrency: BULK_UNMATCH_CONCURRENCY,
         onProgress: (done, total) => setUnmatchProgress({ done, total }),
       });
@@ -1703,8 +1723,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
   // confirmation dialog), then queue the deletion as a background job — the
   // server re-resolves and validates the path itself.
   const prepareDelete = useMutation({
-    mutationFn: (row: SeriesRow) =>
-      api.cbzSeriesFiles(row.id, { chapters: false }),
+    mutationFn: (row: SeriesRow) => cbzSeriesFiles(row.id, { chapters: false }),
     onSuccess: (res, row) => {
       if (!res.dir)
         toast({
@@ -1726,7 +1745,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     : null;
   const deleteSeries = useMutation({
     mutationFn: (target: { id: number; name: string }) =>
-      api.enqueue("delete-series", { seriesId: target.id }),
+      enqueueJob("delete-series", { seriesId: target.id }),
     onSuccess: (_res, target) => {
       // The activity banner and, once the Task settles, the shelf follow the
       // Task list: refresh it now instead of at the next idle poll.

@@ -34,19 +34,45 @@ import {
   Save,
   ChartNoAxesColumn,
 } from "lucide-react";
+import { changeCredentials } from "../lib/api/auth";
+import { ApiError } from "../lib/api/core";
+import type { EhentaiSite } from "../lib/api/doujin";
 import {
-  api,
-  ApiError,
-  type Settings as SettingsType,
-  type ProviderInfo,
-  type DownloaderSettings,
-  type KavitaConnection,
-  type LibraryPathMapping,
+  removeEhentaiAccount,
+  saveEhentaiAccount,
+  testEhentaiAccount,
   type EhentaiAccountView,
-  type EhentaiSite,
   type EhentaiSessionInput,
   type EhentaiSiteAccess,
-} from "../lib/api";
+} from "../lib/api/ehentai";
+import { refreshMatchedSeries } from "../lib/api/home";
+import {
+  kavitaStatus,
+  libraries,
+  restoreConnection,
+  saveConnection,
+  testConnection,
+  type KavitaConnection,
+} from "../lib/api/libraries";
+import {
+  downloaderSettings,
+  providers as fetchProviders,
+  saveDownloaderSettings,
+  saveLibraryPathMappings,
+  saveMatchRefreshInterval,
+  saveNotifications,
+  savePollInterval,
+  savePriorities,
+  saveProvider,
+  saveUsageData,
+  settings as fetchSettings,
+  testNotifications,
+  testProvider,
+  type DownloaderSettings,
+  type LibraryPathMapping,
+  type ProviderInfo,
+  type Settings as SettingsType,
+} from "../lib/api/settings";
 import {
   Button,
   Card,
@@ -663,7 +689,7 @@ function UsageDataCard({ enabled }: { enabled: boolean }) {
       current ? { ...current, sendUsageData: value } : current
     );
   const toggle = useMutation({
-    mutationFn: (next: boolean) => api.saveUsageData(next),
+    mutationFn: (next: boolean) => saveUsageData(next),
     onMutate: async (next) => {
       await qc.cancelQueries({ queryKey: ["settings"] });
       setSaved(next);
@@ -742,7 +768,7 @@ function AccountSettingsCard() {
         value.password === value.confirmPassword
       ),
     save: async (value) => {
-      await api.changeCredentials(
+      await changeCredentials(
         value.currentPassword,
         value.username,
         value.password
@@ -910,7 +936,7 @@ function KavitaConnectionCard() {
   const qc = useQueryClient();
   const kavita = useQuery({
     queryKey: queryKeys.kavitaStatus(),
-    queryFn: api.kavitaStatus,
+    queryFn: kavitaStatus,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
   const [notice, setNotice] = React.useState<Notice | null>(null);
@@ -932,7 +958,7 @@ function KavitaConnectionCard() {
       !httpUrlError(value.baseUrl) &&
       Boolean(value.apiKey.trim() || kavita.data?.hasApiKey),
     save: async (value) => {
-      const result = await api.saveConnection(value);
+      const result = await saveConnection(value);
       if (!result.saved) throw new Error(result.test);
       await applyKavitaConnectionSave(qc, {
         previous: kavita.data,
@@ -960,7 +986,7 @@ function KavitaConnectionCard() {
   const testKavita = useMutation({
     // Tests the entered values (or the saved ones when the fields are blank) without persisting anything.
     mutationFn: () =>
-      api.testConnection({ baseUrl: conn.baseUrl, apiKey: conn.apiKey }),
+      testConnection({ baseUrl: conn.baseUrl, apiKey: conn.apiKey }),
     onSuccess: (result) =>
       setNotice(
         result.connected
@@ -985,7 +1011,7 @@ function KavitaConnectionCard() {
       }),
   });
   const revertConnection = useMutation({
-    mutationFn: api.restoreConnection,
+    mutationFn: restoreConnection,
     onSuccess: (result) => {
       connection.setValue({ baseUrl: result.baseUrl, apiKey: "" });
       void qc.invalidateQueries({ queryKey: queryKeys.kavitaStatus() });
@@ -1179,12 +1205,12 @@ function KavitaLibraryFoldersCard({ connected }: { connected: boolean }) {
   const qc = useQueryClient();
   const libs = useQuery({
     queryKey: queryKeys.libraries(),
-    queryFn: api.libraries,
+    queryFn: libraries,
     enabled: connected,
   });
   const dl = useQuery({
     queryKey: ["downloader-settings"],
-    queryFn: api.downloaderSettings,
+    queryFn: downloaderSettings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const revealed = useRevealed("library-folders");
@@ -1203,7 +1229,7 @@ function KavitaLibraryFoldersCard({ connected }: { connected: boolean }) {
           !folderError(mapping.kavitaPath) && !folderError(mapping.localPath)
       ),
     save: async (value) => {
-      const { libraryPathMappings } = await api.saveLibraryPathMappings(value);
+      const { libraryPathMappings } = await saveLibraryPathMappings(value);
       qc.setQueryData<DownloaderSettings>(["downloader-settings"], (current) =>
         current ? { ...current, libraryPathMappings } : current
       );
@@ -1417,7 +1443,7 @@ function AutoScanCard({
     source: String(refreshDays),
     valid: (value) => !numberError(value, 0, 60, true),
     save: async (value) => {
-      await api.saveMatchRefreshInterval(Number(value));
+      await saveMatchRefreshInterval(Number(value));
       qc.setQueryData<SettingsType>(["settings"], (current) =>
         current
           ? { ...current, matchRefreshIntervalDays: Number(value) }
@@ -1427,7 +1453,7 @@ function AutoScanCard({
     },
   });
   const checkNow = useMutation({
-    mutationFn: api.refreshMatchedSeries,
+    mutationFn: refreshMatchedSeries,
     onSuccess: (result) => {
       void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
       toast({
@@ -1453,7 +1479,7 @@ function AutoScanCard({
     source: String(hours),
     valid: (value) => !numberError(value, 0, 576),
     save: async (value) => {
-      await api.savePollInterval(Number(value));
+      await savePollInterval(Number(value));
       qc.setQueryData<SettingsType>(["settings"], (current) =>
         current ? { ...current, pollIntervalHours: Number(value) } : current
       );
@@ -1531,7 +1557,7 @@ function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
   const qc = useQueryClient();
   const providers = useQuery({
     queryKey: queryKeys.providers(),
-    queryFn: api.providers,
+    queryFn: fetchProviders,
   });
   const provs = providers.data ?? [];
   const priorities = useSettingsDraft({
@@ -1540,7 +1566,7 @@ function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
     initial: [],
     source: savedOrder,
     save: async (value) => {
-      await api.savePriorities(value);
+      await savePriorities(value);
       qc.setQueryData<SettingsType>(["settings"], (current) =>
         current ? { ...current, priorities: value } : current
       );
@@ -1575,7 +1601,7 @@ function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
     });
   const providerToggle = useMutation({
     mutationFn: (v: { id: string; name: string; enabled: boolean }) =>
-      api.saveProvider(v.id, { enabled: v.enabled }),
+      saveProvider(v.id, { enabled: v.enabled }),
     onMutate: async (v) => {
       setToggling(v.id, true);
       await qc.cancelQueries({ queryKey: queryKeys.providers() });
@@ -1749,7 +1775,7 @@ function ProviderRow({
         Boolean(value[field.key]?.trim())
       ),
     save: async (value) => {
-      const saved = await api.saveProvider(provider.id, {
+      const saved = await saveProvider(provider.id, {
         credentials: value,
       });
       qc.setQueryData<ProviderInfo[]>(queryKeys.providers(), (current) =>
@@ -1765,7 +1791,7 @@ function ProviderRow({
   if (credentialsCheckChanged && revealed && !credentials.valid && !open)
     setOpen(true);
   const test = useMutation({
-    mutationFn: () => api.testProvider(provider.id),
+    mutationFn: () => testProvider(provider.id),
     onSuccess: (r) => setTestMsg(r),
     onError: (error) =>
       setTestMsg({
@@ -2121,7 +2147,7 @@ function writeDownloaderRecord(
     throw new Error(
       "Downloader settings have not loaded. Reload the page and try again."
     );
-  return api.saveDownloaderSettings({ ...current, ...patch }).then((result) => {
+  return saveDownloaderSettings({ ...current, ...patch }).then((result) => {
     qc.setQueryData<DownloaderSettings>(["downloader-settings"], (cached) => ({
       ...result.settings,
       libraryPathMappings:
@@ -2175,7 +2201,7 @@ function DownloaderSettingsCard() {
   const qc = useQueryClient();
   const dl = useQuery({
     queryKey: ["downloader-settings"],
-    queryFn: api.downloaderSettings,
+    queryFn: downloaderSettings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const source = React.useMemo(
@@ -2543,7 +2569,7 @@ function NhentaiCard() {
   const qc = useQueryClient();
   const dl = useQuery({
     queryKey: ["downloader-settings"],
-    queryFn: api.downloaderSettings,
+    queryFn: downloaderSettings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const key = useSettingsDraft({
@@ -2643,7 +2669,7 @@ function EhentaiAccountCard() {
         };
       }
       try {
-        const next = await api.saveEhentaiAccount(body);
+        const next = await saveEhentaiAccount(body);
         qc.setQueryData(queryKeys.ehentaiAccount(), next);
         setConflict(false);
         return {
@@ -2686,19 +2712,19 @@ function EhentaiAccountCard() {
   )
     setConnectOpen(true);
   const [testResult, setTestResult] = React.useState<Awaited<
-    ReturnType<typeof api.testEhentaiAccount>
+    ReturnType<typeof testEhentaiAccount>
   > | null>(null);
   const test = useMutation({
     mutationFn: () =>
       hasDraftSession
-        ? api.testEhentaiAccount("draft", {
+        ? testEhentaiAccount("draft", {
             ipb_member_id: draft.value.memberId.trim(),
             ipb_pass_hash: draft.value.passHash.trim(),
             ...(draft.value.igneous.trim()
               ? { igneous: draft.value.igneous.trim() }
               : {}),
           })
-        : api.testEhentaiAccount("saved"),
+        : testEhentaiAccount("saved"),
     onSuccess: (result) => {
       // A saved-account result is what the account view now reports: apply it
       // to the cache instead of fetching the account again. A draft result is
@@ -2735,7 +2761,7 @@ function EhentaiAccountCard() {
       }),
   });
   const remove = useMutation({
-    mutationFn: () => api.removeEhentaiAccount(draft.value.revision),
+    mutationFn: () => removeEhentaiAccount(draft.value.revision),
     onSuccess: (next) => {
       qc.setQueryData(queryKeys.ehentaiAccount(), next);
       setRemoveOpen(false);
@@ -3129,7 +3155,7 @@ function NotificationsCard({
         );
       let result;
       try {
-        result = await api.saveNotifications(value);
+        result = await saveNotifications(value);
       } catch (error) {
         if (error instanceof ApiError && error.status === 409) await refetch();
         throw error;
@@ -3147,7 +3173,7 @@ function NotificationsCard({
     setNotifMsg(null)
   );
   const testNotif = useMutation({
-    mutationFn: () => api.testNotifications(notif),
+    mutationFn: () => testNotifications(notif),
     onSuccess: (r) => setNotifMsg(r),
     onError: (error) =>
       setNotifMsg({
@@ -3298,12 +3324,12 @@ export function Settings() {
   const location = useLocation();
   const settings = useQuery({
     queryKey: ["settings"],
-    queryFn: api.settings,
+    queryFn: fetchSettings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const kavita = useQuery({
     queryKey: queryKeys.kavitaStatus(),
-    queryFn: api.kavitaStatus,
+    queryFn: kavitaStatus,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
   const s = settings.data;

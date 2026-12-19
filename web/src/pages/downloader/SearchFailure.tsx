@@ -1,4 +1,4 @@
-import { ApiError } from "../../lib/api";
+import { ApiError } from "../../lib/api/core";
 import { Disclosure, ErrorState } from "../../components/ui";
 
 /** Names the problem and the recovery; the raw server message stays one click away. */

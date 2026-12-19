@@ -21,7 +21,13 @@ import {
   type WatchedSearch,
   type WatchedSearchFolder,
 } from "../../../../server/src/contracts/following";
-import { api, ApiError } from "../../lib/api";
+import { ApiError } from "../../lib/api/core";
+import {
+  addWatchedSearchFolder,
+  removeWatchedSearchFolder,
+  updateWatchedSearch,
+  updateWatchedSearchFolder,
+} from "../../lib/api/following";
 import { Button, Input, Select } from "../../components/ui";
 import { ConfirmDialog } from "../../components/dialog";
 import { cn } from "../../lib/utils";
@@ -409,7 +415,7 @@ export function WatchEditor({
     setPending(true);
     setError("");
     try {
-      const saved = await api.updateWatchedSearch(watch.id, {
+      const saved = await updateWatchedSearch(watch.id, {
         expectedRevision: watch.revision,
         displayName: name.trim() || null,
         folderId: folder ? Number(folder) : null,
@@ -722,11 +728,7 @@ export function FollowingFolders({
       [draftId],
       () => showNewFolder(qc, draftId, folderName),
       async () =>
-        writeCachedFolder(
-          qc,
-          await api.addWatchedSearchFolder(folderName),
-          draftId
-        )
+        writeCachedFolder(qc, await addWatchedSearchFolder(folderName), draftId)
     ).then((saved) => {
       // A failed create reopens the form with its name.
       if (!saved) {
@@ -750,7 +752,7 @@ export function FollowingFolders({
       async () =>
         writeCachedFolder(
           qc,
-          await api.updateWatchedSearchFolder(folder.id, {
+          await updateWatchedSearchFolder(folder.id, {
             expectedRevision: folder.revision,
             position: index + direction,
           })
@@ -764,7 +766,7 @@ export function FollowingFolders({
       [folder.id],
       () => showFolderRemoved(qc, folder.id, watches),
       async () => {
-        await api.removeWatchedSearchFolder(folder.id, folder.revision);
+        await removeWatchedSearchFolder(folder.id, folder.revision);
         void refreshFolderFeeds(qc);
       },
       folder
@@ -793,7 +795,7 @@ export function FollowingFolders({
       async () =>
         writeCachedFolder(
           qc,
-          await api.updateWatchedSearchFolder(folder.id, {
+          await updateWatchedSearchFolder(folder.id, {
             expectedRevision: folder.revision,
             name: draft,
           })

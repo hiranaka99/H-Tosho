@@ -1,4 +1,4 @@
-import type { DoujinSource, DoujinSort } from "../../lib/api";
+import type { DoujinSort, DoujinSource } from "../../lib/api/doujin";
 import { offeredSort } from "../../../../server/src/contracts/doujinProviders/index";
 export interface GallerySearchState {
   source: DoujinSource;

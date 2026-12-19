@@ -13,7 +13,7 @@ import {
   Plus,
   Settings2,
 } from "lucide-react";
-import type { DoujinSearchResult, DoujinSource } from "../../lib/api";
+import type { DoujinSearchResult, DoujinSource } from "../../lib/api/doujin";
 import type { WatchedSearchSummary } from "../../../../server/src/contracts/following";
 import { eventElement } from "../../lib/utils";
 import { useStableCallback } from "../../lib/useStableCallback";

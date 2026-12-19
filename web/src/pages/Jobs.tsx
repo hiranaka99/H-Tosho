@@ -27,7 +27,18 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
-import { api, type Job, type JobLog } from "../lib/api";
+import {
+  cancelJob,
+  clearFailedJobs,
+  dismissAllJobs,
+  dismissJob,
+  jobs as fetchJobs,
+  removeFailedJob,
+  retryJob,
+  type Job,
+  type JobLog,
+  undismissJob,
+} from "../lib/api/jobs";
 import {
   Badge,
   Button,
@@ -2002,7 +2013,7 @@ export function Jobs() {
   const qc = useQueryClient();
   const jobsQuery = useQuery({
     queryKey: queryKeys.jobs(),
-    queryFn: api.jobs,
+    queryFn: fetchJobs,
     // Polled by the Settle tracker; a second interval here would run its own
     // timer and double the requests.
   });
@@ -2073,7 +2084,7 @@ export function Jobs() {
   // Cancel and Retry finish with the request: the refetches run in the background.
   const cancelMutation = useMutation({
     mutationKey: CANCEL_JOB_KEY,
-    mutationFn: api.cancelJob,
+    mutationFn: cancelJob,
     onSuccess: (_, id) => {
       setStopConfirmId((current) => (current === id ? null : current));
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
@@ -2089,7 +2100,7 @@ export function Jobs() {
   });
   const retryMutation = useMutation({
     mutationKey: RETRY_KEY,
-    mutationFn: api.retryJob,
+    mutationFn: retryJob,
     onSuccess: (result) => {
       setSearch("");
       setType("all");
@@ -2107,7 +2118,7 @@ export function Jobs() {
   const dismissMutation = useMutation(
     optimisticJobMutation(qc, {
       mutationKey: DISMISS_KEY,
-      mutationFn: api.dismissJob,
+      mutationFn: dismissJob,
       targets: (id) => [id],
       patch: () => ({ dismissedAt: new Date().toISOString() }),
       onSuccess: (result, id) => {
@@ -2125,7 +2136,7 @@ export function Jobs() {
   const dismissAllMutation = useMutation(
     optimisticJobMutation(qc, {
       mutationKey: ["jobs", "dismiss-all"],
-      mutationFn: api.dismissAllJobs,
+      mutationFn: dismissAllJobs,
       targets: (_variables: void, cachedJobs) =>
         cachedJobs.filter(needsAttention).map((job) => job.id),
       patch: () => ({ dismissedAt: new Date().toISOString() }),
@@ -2143,7 +2154,7 @@ export function Jobs() {
   const restoreMutation = useMutation(
     optimisticJobMutation(qc, {
       mutationKey: RESTORE_KEY,
-      mutationFn: api.undismissJob,
+      mutationFn: undismissJob,
       targets: (id) => [id],
       patch: () => ({ dismissedAt: null }),
       onSuccess: (_result, id) =>
@@ -2170,7 +2181,7 @@ export function Jobs() {
   // Optimistic: the rows and the dialog go at once, and come back if the request fails.
   const clearMutation = useMutation({
     mutationFn: (target: number | "all") =>
-      target === "all" ? api.clearFailedJobs() : api.removeFailedJob(target),
+      target === "all" ? clearFailedJobs() : removeFailedJob(target),
     onMutate: async (target) => {
       setClearTarget(null);
       if (

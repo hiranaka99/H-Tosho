@@ -1,6 +1,7 @@
 import * as React from "react";
 import { AlertTriangle, ArrowRight, RefreshCw, X } from "lucide-react";
-import type { Job, MatchUpdate } from "../../lib/api";
+import type { MatchUpdate } from "../../lib/api/home";
+import type { Job } from "../../lib/api/jobs";
 import { timeAgo } from "../../lib/utils";
 import {
   Badge,

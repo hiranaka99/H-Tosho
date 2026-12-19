@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Download, Inbox, X } from "lucide-react";
 import { PhaseIcon } from "../../lib/downloadPhase";
-import type { DoujinSearchResult } from "../../lib/api";
+import type { DoujinSearchResult } from "../../lib/api/doujin";
 import { useGalleryDownloadPhase } from "../../lib/DownloadsContext";
 import { Button, ErrorState, Spinner } from "../../components/ui";
 import { Cover } from "../../components/Cover";

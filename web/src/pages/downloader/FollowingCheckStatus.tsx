@@ -2,7 +2,8 @@ import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { RefreshCw } from "lucide-react";
-import { api, type Job } from "../../lib/api";
+import { checkWatchedSearches } from "../../lib/api/following";
+import { jobs as fetchJobs, type Job } from "../../lib/api/jobs";
 import { isActive } from "../../lib/jobStatus";
 import { cn, timeAgo } from "../../lib/utils";
 import { toast } from "../../lib/toast";
@@ -62,7 +63,7 @@ export function FollowingCheckStatus({
   const [checking, setChecking] = React.useState(false);
   const jobsQuery = useQuery({
     queryKey: queryKeys.jobs(),
-    queryFn: api.jobs,
+    queryFn: fetchJobs,
     enabled: false,
     // Polled by the Settle tracker, fast while a check runs, and the tracker
     // refreshes the feed and watch list once the check settles: an interval
@@ -75,7 +76,7 @@ export function FollowingCheckStatus({
     if (checkActive) return;
     setChecking(true);
     try {
-      await api.checkWatchedSearches();
+      await checkWatchedSearches();
       // The Task list then shows the queued check, and the tracker polls it.
       await qc.invalidateQueries({ queryKey: queryKeys.jobs() });
     } catch (e) {
