@@ -430,6 +430,9 @@ test("All sources keeps the focused control across windowing and column changes"
 test("Load more checks only new galleries after a minute and keeps large grids windowed", async ({
   page,
 }) => {
+  // Home also checks its Following previews against the library. Finish
+  // navigating away before recording requests from the search grid.
+  await openUnifiedTab(page);
   const checked: string[][] = [];
   await page.route("**/api/downloads/library-matches", (route) => {
     const { items } = route.request().postDataJSON() as {
@@ -450,7 +453,6 @@ test("Load more checks only new galleries after a minute and keeps large grids w
       },
     });
   });
-  await openUnifiedTab(page);
   const now = Date.now();
   await page.clock.setFixedTime(now);
   await runUnifiedQuery(page, routedQuery);
