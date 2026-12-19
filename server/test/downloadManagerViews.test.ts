@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, test } from "node:test";
+import { eq } from "drizzle-orm";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-download-views-")
@@ -203,4 +204,82 @@ test("library state follows the newest import task for each completed download",
     undefined,
     "no import task means no claim about Kavita"
   );
+  db.delete(schema.matchSuggestions).run();
+  assert.deepEqual(downloadLibraryStates([imported])[imported], {
+    ...states[imported],
+    review: false,
+  });
+  db.update(schema.jobs)
+    .set({
+      payloadJson: JSON.stringify({ path: path.join(out, "D/D.cbz") }),
+    })
+    .where(eq(schema.jobs.id, importedJob))
+    .run();
+  const moved = downloadLibraryStates([imported, untracked]);
+  assert.equal(moved[imported]?.state, "failed");
+  assert.equal(moved[untracked]?.jobId, importedJob);
+});
+
+test("settled imports share decoded targets until their Task or sync history changes", (t) => {
+  const db = getDb();
+  const payloadJson = JSON.stringify({ libraryId: 7, seriesId: 744 });
+  const stateJson = JSON.stringify({
+    context: { series: [{ id: 744, name: "Series #744" }] },
+  });
+  const { id: jobId } = db
+    .insert(schema.jobs)
+    .values({
+      type: "merge-series",
+      status: "completed",
+      payloadJson,
+      stateJson,
+    })
+    .returning({ id: schema.jobs.id })
+    .get();
+  const ids = ["one", "two"].map((file) =>
+    insertTask({
+      status: "completed",
+      outputPath: path.join(dataDir, file + ".cbz"),
+      mergeJobId: jobId,
+    })
+  );
+  const parse = JSON.parse;
+  const decoded: string[] = [];
+  t.mock.method(JSON, "parse", (text: string, reviver?: never) => {
+    if (text === payloadJson || text === stateJson) decoded.push(text);
+    return parse(text, reviver);
+  });
+  const check = (name: string) => {
+    const states = downloadLibraryStates(ids);
+    for (const id of ids)
+      assert.deepEqual(states[id], {
+        state: "imported",
+        jobId,
+        series: [{ id: 744, name }],
+        review: false,
+      });
+  };
+  check("Series #744");
+  db.insert(schema.jobs)
+    .values({ type: "scan-new", status: "running", payloadJson: "{}" })
+    .run();
+  check("Series #744");
+  assert.deepEqual(decoded.toSorted(), [payloadJson, stateJson].toSorted());
+  db.insert(schema.syncHistory)
+    .values({
+      kavitaSeriesId: 744,
+      seriesTitle: "Recovered title",
+      action: "updated",
+    })
+    .run();
+  check("Recovered title");
+  db.update(schema.jobs)
+    .set({
+      stateJson: JSON.stringify({
+        context: { series: [{ id: 744, name: "Corrected title" }] },
+      }),
+    })
+    .where(eq(schema.jobs.id, jobId))
+    .run();
+  check("Corrected title");
 });

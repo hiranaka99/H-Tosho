@@ -118,6 +118,7 @@ function DownloadTasksProvider({
     queryKey: ["downloads"],
     queryFn,
     enabled: stream !== "connecting",
+    ...(liveConnected && { staleTime: Infinity, refetchOnReconnect: false }),
     refetchInterval: liveConnected ? false : 5000,
   });
   const data = downloadsQuery.data;
