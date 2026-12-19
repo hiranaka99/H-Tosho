@@ -158,6 +158,72 @@ test("a series Task that names no series refreshes every series", async () => {
   assert.ok(stale().includes('["series",7]'));
 });
 
+test("library scans and matches refresh only their shelf and the Review Queue", async () => {
+  for (const type of [
+    "match-library",
+    "match-unmatched",
+    "scan-new",
+    "scan-downloaded",
+  ]) {
+    const running = task(18, type, "running");
+    if (type === "scan-downloaded")
+      running.context = { series: [], libraryId: 4 };
+    else running.payload.libraryId = 4;
+    const { poll, stale } = await harness([running]);
+    await poll([{ ...running, status: "completed" }]);
+    assert.ok(stale().includes('["library-series",4]'), type);
+    assert.ok(stale().includes('["library-series","review"]'), type);
+    assert.ok(stale().includes('["low-confidence"]'), type);
+    assert.ok(!stale().includes('["library-series",9]'), type);
+  }
+});
+
+test("metadata matches leave libraries and download import states cached even without a library ID", async () => {
+  for (const type of ["match-library", "match-unmatched", "match-series"]) {
+    const { poll, stale } = await harness([]);
+    await poll([task(19, type, "completed")]);
+    assert.ok(stale().includes('["library-series",4]'), type);
+    assert.ok(stale().includes('["library-series",9]'), type);
+    assert.ok(!stale().includes('["libraries"]'), type);
+    assert.ok(!stale().includes('["downloads-library",1]'), type);
+  }
+});
+
+test("scans refresh importing and unresolved downloads, preserving imported and failed results", async () => {
+  for (const type of ["scan-downloaded", "scan-new"]) {
+    const { qc, poll } = await harness([]);
+    qc.setQueryData(queryKeys.downloadsLibrary(1), {
+      state: "imported",
+      jobId: 10,
+      series: [],
+      review: false,
+    });
+    qc.setQueryData(queryKeys.downloadsLibrary(2), {
+      state: "failed",
+      jobId: 11,
+      message: null,
+    });
+    qc.setQueryData(queryKeys.downloadsLibrary(3), {
+      state: "importing",
+      jobId: 20,
+    });
+    qc.setQueryData(queryKeys.downloadsLibrary(4), null);
+    await poll([task(20, type, "completed", { libraryId: 4 })]);
+    for (const [id, refresh] of [
+      [1, false],
+      [2, false],
+      [3, true],
+      [4, true],
+    ] as const) {
+      assert.equal(
+        qc.getQueryState(queryKeys.downloadsLibrary(id))?.isInvalidated,
+        refresh,
+        `${type} download ${id}`
+      );
+    }
+  }
+});
+
 /** The series-scoped Task types: each touches series in one library. */
 const SERIES_SCOPED = [
   "apply-series",

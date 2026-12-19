@@ -3,18 +3,24 @@ import type { RequestSignalOption } from "./api/core";
 import { doujinProviders } from "./api/doujin";
 import { downloadsCompleted } from "./api/downloads";
 import { watchedGalleryFeed, watchedSearchSummaries } from "./api/following";
-import {
-  betterEditionWaitingCount,
-  homeActivity,
-  homeMatches,
-  homeUpdates,
-} from "./api/home";
+import { homeMatches, homeUpdates } from "./api/home";
 import { jobs } from "./api/jobs";
-import { kavitaStatus, libraries, lowConfidenceCount } from "./api/libraries";
+import {
+  kavitaStatus,
+  libraries,
+  lowConfidenceCount,
+  librarySeries,
+  libraryOverride,
+  reviewSeries,
+} from "./api/libraries";
 import { downloaderSettings, providers, settings } from "./api/settings";
 import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
 
-export const AUTH_SESSION_HINT_KEY = "h-tosho:auth-hint";
+export {
+  AUTH_SESSION_HINT_KEY,
+  readAuthSessionHint,
+  writeAuthSessionHint,
+} from "./authSessionHint";
 
 /**
  * Coalesces concurrent calls to an async operation onto a single in-flight
@@ -28,41 +34,6 @@ export function createSingleFlight<T>(fn: () => Promise<T>): () => Promise<T> {
     });
     return inFlight;
   };
-}
-
-function defaultSessionStorage(): Storage | null {
-  try {
-    return typeof sessionStorage !== "undefined" ? sessionStorage : null;
-  } catch {
-    return null;
-  }
-}
-
-export function readAuthSessionHint(
-  storage: Storage | null = defaultSessionStorage()
-): boolean {
-  if (!storage) return false;
-  try {
-    return storage.getItem(AUTH_SESSION_HINT_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-export function writeAuthSessionHint(
-  authenticated: boolean,
-  storage: Storage | null = defaultSessionStorage()
-): void {
-  if (!storage) return;
-  try {
-    if (authenticated) {
-      storage.setItem(AUTH_SESSION_HINT_KEY, "1");
-    } else {
-      storage.removeItem(AUTH_SESSION_HINT_KEY);
-    }
-  } catch {
-    /* ignore quota or storage-restricted environments */
-  }
 }
 
 interface RoutePrefetchEntry {
@@ -143,29 +114,6 @@ const HOME_PREFETCH: readonly RoutePrefetchEntry[] = [
       ),
     landingOnly: true,
   },
-  {
-    queryKey: queryKeys.homeActivity(),
-    load: homeActivity,
-    landingOnly: true,
-  },
-  {
-    queryKey: queryKeys.downloadsCompleted(),
-    load: downloadsCompleted,
-    staleTime: QUERY_STALE_TIME.CONFIG,
-    landingOnly: true,
-  },
-  {
-    queryKey: queryKeys.lowConfidence(),
-    load: lowConfidenceCount,
-    staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
-    landingOnly: true,
-  },
-  {
-    queryKey: queryKeys.betterEditions("count"),
-    load: betterEditionWaitingCount,
-    staleTime: QUERY_STALE_TIME.CONFIG,
-    landingOnly: true,
-  },
 ];
 
 /** Strip query string and hash fragment from a route string before matching. */
@@ -175,6 +123,27 @@ export function stripRouteQuery(to: string): string {
 }
 
 function entriesForPath(path: string): readonly RoutePrefetchEntry[] {
+  const shelf = /^\/libraries\/(review|\d+)\/?$/.exec(path)?.[1];
+  if (shelf === "review")
+    return [
+      ...LIBRARIES_PREFETCH,
+      { queryKey: queryKeys.librarySeries("review"), load: reviewSeries },
+    ];
+  const libraryId = Number(shelf);
+  if (Number.isSafeInteger(libraryId) && libraryId > 0)
+    return [
+      ...LIBRARIES_PREFETCH,
+      {
+        queryKey: queryKeys.librarySeries(libraryId),
+        load: (opts) => librarySeries(libraryId, opts),
+        staleTime: QUERY_STALE_TIME.CONFIG,
+      },
+      {
+        queryKey: queryKeys.libraryOverride(libraryId),
+        load: (opts) => libraryOverride(libraryId, opts),
+        staleTime: QUERY_STALE_TIME.CONFIG,
+      },
+    ];
   if (path === "/libraries" || path.startsWith("/libraries/"))
     return LIBRARIES_PREFETCH;
   if (path === "/jobs") return JOBS_PREFETCH;
@@ -212,7 +181,7 @@ export function prefetchRouteQueries(
 
 /**
  * Speculatively warm primary React Query caches for the initial landing route
- * when `sessionStorage` indicates an active session, without firing
+ * when `localStorage` indicates an active session, without firing
  * `htosho:unauthorized` if the cookie expired server-side.
  */
 export function prefetchLandingRouteData(

@@ -681,7 +681,10 @@ export default function App() {
           <PageErrorBoundary resetKey={location.pathname}>
             <React.Suspense fallback={<PageSkeleton />}>
               <Routes>
-                <Route path="/" element={<Home />} />
+                <Route
+                  path="/"
+                  element={<Home startupReady={startupReady} />}
+                />
                 <Route path="/libraries" element={<Libraries key="shelf" />} />
                 <Route
                   path="/libraries/review"
