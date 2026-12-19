@@ -1,5 +1,5 @@
 import { useDownloaderTransitions } from "./motion";
-import { Cover } from "./GalleryCard";
+import { Cover } from "../../components/Cover";
 import { GallerySearchInput } from "../../components/GallerySearchInput";
 import { WatchedReveal } from "../../components/WatchedMotion";
 import * as React from "react";
