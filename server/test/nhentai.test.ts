@@ -1440,6 +1440,108 @@ test("the query for an artist's uncensored-marked galleries is answered by the s
   ]);
 });
 
+/** Hold the first tag request open while another search reads its rows. */
+function overlappingLookups(first: number[], second = first) {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const batches: number[][] = [];
+  let status = 200;
+  handler = async (url, init) => {
+    if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
+    if (url.includes("/api/v2/search"))
+      return jsonResponse({
+        result: [
+          searchRow(601, "Harbour", url.includes("second") ? second : first),
+        ],
+        num_pages: 1,
+        per_page: 25,
+        total: 1,
+      });
+    if (!url.includes("/api/v2/tags/ids")) return jsonResponse({}, 404);
+    const ids = new URL(url).searchParams.get("ids")!.split(",").map(Number);
+    batches.push(ids);
+    started.resolve();
+    await release.promise;
+    init?.signal?.throwIfAborted();
+    return jsonResponse(
+      ids.map((id) => ({ id, type: "tag", name: `tag ${id}` })),
+      status
+    );
+  };
+  return {
+    batches,
+    started: started.promise,
+    release: release.resolve,
+    setStatus: (value: number) => {
+      status = value;
+    },
+  };
+}
+
+test("overlapping tag IDs are fetched once and returned in each search's own order", async () => {
+  const lookup = overlappingLookups([9501, 9502], [9503, 9502]);
+  const first = nhentaiProvider.searchPage!("first", 0, 1);
+  await lookup.started;
+  const second = nhentaiProvider.searchPage!("second", 0, 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  lookup.release();
+  assert.deepEqual((await first).items[0].tags, ["tag 9501", "tag 9502"]);
+  assert.deepEqual((await second).items[0].tags, ["tag 9503", "tag 9502"]);
+  assert.deepEqual(lookup.batches, [[9501, 9502], [9503]]);
+});
+
+test("aborting the first search leaves its shared tag lookup available to the second", async () => {
+  const lookup = overlappingLookups([9504]);
+  const controller = new AbortController();
+  const first = nhentaiProvider.searchPage!("first", 0, 1, undefined, {
+    signal: controller.signal,
+  });
+  await lookup.started;
+  const second = nhentaiProvider.searchPage!("second", 0, 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.abort(new Error("Search cancelled"));
+  await assert.rejects(first, /Search cancelled/);
+  lookup.release();
+  assert.deepEqual((await second).items[0].tags, ["tag 9504"]);
+  assert.deepEqual(lookup.batches, [[9504]]);
+});
+
+test("the last tag waiter cancels the upstream read and a retry starts a fresh batch", async () => {
+  const lookup = overlappingLookups([9506]);
+  const controller = new AbortController();
+  const first = nhentaiProvider.searchPage!("first", 0, 1, undefined, {
+    signal: controller.signal,
+  });
+  await lookup.started;
+  controller.abort();
+  await assert.rejects(first, { name: "AbortError" });
+  const upstream = requests.find(({ url }) => url.includes("/api/v2/tags/ids"));
+  assert.ok(upstream?.init?.signal?.aborted);
+  const retry = nhentaiProvider.searchPage!("second", 0, 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  lookup.release();
+  assert.deepEqual((await retry).items[0].tags, ["tag 9506"]);
+  assert.deepEqual(lookup.batches, [[9506], [9506]]);
+});
+
+test("a shared tag failure only rejects callers requiring metadata and can be retried", async () => {
+  const lookup = overlappingLookups([9505]);
+  lookup.setStatus(403);
+  const optional = nhentaiProvider.searchPage!("first", 0, 1);
+  await lookup.started;
+  const required = nhentaiProvider.searchPage!("second", 0, 1, undefined, {
+    requireMetadata: true,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  lookup.release();
+  await assert.rejects(required, /tag lookup failed \(HTTP 403\)/);
+  assert.deepEqual((await optional).items[0].tags, []);
+  assert.deepEqual(lookup.batches, [[9505]]);
+  lookup.setStatus(200);
+  const retry = await nhentaiProvider.searchPage!("second", 0, 1);
+  assert.deepEqual(retry.items[0].tags, ["tag 9505"]);
+});
+
 test("a paged search that requires metadata fails when the tags of its results cannot be looked up, and one that does not returns the results without them", async () => {
   handler = (url) => {
     if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
