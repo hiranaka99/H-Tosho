@@ -565,6 +565,46 @@ test("applying a match from Identify shows the card Syncing at once, until its T
   );
 });
 
+for (const type of ["match-library", "scan-downloaded"] as const) {
+  test(`settling ${type} refreshes its shelf and keeps the other library cached`, async ({
+    page,
+  }) => {
+    const shelves = await mockShelves(page, {
+      [MANGA]: [series(81, "Before")],
+      [OTHER]: [series(82, "Unchanged", { libraryId: OTHER })],
+    });
+    const tasks = await mockTasks(page);
+    await signIn(page);
+    await page.clock.install();
+    const running = jobFixture({
+      id: 801,
+      type,
+      status: "running",
+      payload: type === "match-library" ? { libraryId: MANGA } : {},
+      context: { series: [], libraryId: MANGA },
+    });
+    tasks.list = [running];
+    tasks.reads = 0;
+    await page.goto(`/libraries/${OTHER}`);
+    await expect(card(page, "Unchanged")).toBeVisible();
+    await expect.poll(() => tasks.reads).toBeGreaterThan(0);
+    await pickLibrary(page, "Manga");
+    await expect(card(page, "Before")).toBeVisible();
+    const listReads = shelves.libraryListRequests;
+    const otherReads = shelves.requests[OTHER];
+    shelves.rows[MANGA] = [matched(81, "After")];
+    tasks.list = [{ ...running, status: "completed" }];
+    await page.clock.fastForward(3000);
+    await expect(card(page, "After")).toBeVisible();
+    await pickLibrary(page, "Other");
+    await expect(card(page, "Unchanged")).toBeVisible();
+    await requestsSettled(page);
+    expect(shelves.requests[OTHER]).toBe(otherReads);
+    if (type === "match-library")
+      expect(shelves.libraryListRequests).toBe(listReads);
+  });
+}
+
 test("a running library sync shows the series it names Syncing", async ({
   page,
 }) => {
