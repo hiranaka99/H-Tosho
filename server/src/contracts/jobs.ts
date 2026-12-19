@@ -34,15 +34,7 @@ export const JOB_TYPES = [
 
 export type JobType = (typeof JOB_TYPES)[number];
 
-/** Where a job is in its lifecycle. */
-export const JOB_STATUSES = [
-  "queued",
-  "running",
-  "completed",
-  "failed",
-  "cancelled",
-] as const;
-export type JobStatus = (typeof JOB_STATUSES)[number];
+export { JOB_STATUSES, type JobStatus } from "./jobStatus.js";
 
 export function isJobType(value: unknown): value is JobType {
   return typeof value === "string" && JOB_TYPES.some((type) => type === value);
