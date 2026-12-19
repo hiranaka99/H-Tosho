@@ -1022,10 +1022,14 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
-  mergeProtectionPreview: (body: MergeProtectionRequest) =>
+  mergeProtectionPreview: (
+    body: MergeProtectionRequest,
+    signal?: AbortSignal
+  ) =>
     request(isMergeProtectionPreview, "/merge-protection/preview", {
       method: "POST",
       body: JSON.stringify(body),
+      signal,
     }),
   homeMatches: (options?: RequestSignalOption) =>
     requestGet(isHomeMatches, "/home/matches", options),

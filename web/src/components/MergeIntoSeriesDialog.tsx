@@ -20,6 +20,8 @@ import {
   type DoujinSearchResult,
   type DoujinSource,
   type DownloadTask,
+  type KavitaLibrary,
+  type SeriesRow,
   duplicateCheckOf,
 } from "../lib/api";
 import { chapterErrors, chapterNumber } from "../lib/chapterNumbers";
@@ -81,6 +83,11 @@ const NO_GALLERY_TASKS: readonly (
   { phase: DownloadPhase; outputPath: string | null } | undefined
 )[] = [];
 const NO_FILES: readonly string[] = [];
+// Keep the first task within the best available phase for each gallery.
+function taskPriority(phase: DownloadPhase) {
+  if (!isSettled(phase)) return 2;
+  return phase === "completed" ? 1 : 0;
+}
 /** The gallery has a download that has not Settled yet. */
 function unsettled(task: (typeof NO_GALLERY_TASKS)[number]): boolean {
   return task !== undefined && !isSettled(task.phase);
@@ -98,6 +105,43 @@ const normalizeArtist = (name: string) =>
     .trim()
     .replace(/\s+/g, " ")
     .toLowerCase();
+
+interface IndexedTarget extends TargetOption {
+  haystack: string;
+  normalizedArtists: string[];
+}
+const NO_TARGETS: readonly IndexedTarget[] = [];
+
+// Query data survives dialog unmounts. Reuse its sorted index until the
+// library list or any structurally shared shelf changes.
+const targetIndexes = new WeakMap<
+  KavitaLibrary[],
+  { shelves: (SeriesRow[] | undefined)[]; targets: IndexedTarget[] }
+>();
+function targetIndex(
+  libraries: KavitaLibrary[],
+  shelves: (SeriesRow[] | undefined)[]
+) {
+  const cached = targetIndexes.get(libraries);
+  if (cached && shelves.every((rows, i) => cached.shelves[i] === rows))
+    return cached.targets;
+
+  const targets = shelves.flatMap((rows, i) => {
+    const library = libraries[i].name;
+    return (rows ?? []).map(({ id, name, artists = [], cover }) => ({
+      id,
+      name,
+      library,
+      artists,
+      cover: cover ?? null,
+      haystack: normalizeArtist(`${name} ${library} ${artists.join(" ")}`),
+      normalizedArtists: artists.map(normalizeArtist),
+    }));
+  });
+  targets.sort((a, b) => NAME_COLLATOR.compare(a.name, b.name));
+  targetIndexes.set(libraries, { shelves, targets });
+  return targets;
+}
 
 function TargetCover({
   option,
@@ -226,24 +270,29 @@ export function MergeIntoSeriesDialog({
   // Only the phase and outputPath of these galleries' tasks: structurally shared, so
   // byte-level progress ticks don't re-render the dialog.
   const itemsKey = items.map(galleryKey).join("\0");
-  const selectGalleryTasks = React.useCallback(
-    (tasks: DownloadTask[]) =>
-      itemsKey.split("\0").map((key) => {
-        const forGallery = tasks.filter(
-          (task) => `${task.source}:${task.galleryId}` === key
-        );
-        const task =
-          forGallery.find((candidate) => !isSettled(candidate.state.type)) ??
-          forGallery.find(
-            (candidate) => candidate.state.type === "completed"
-          ) ??
-          forGallery[0];
+  const selectGalleryTasks = React.useMemo(() => {
+    const keys = itemsKey.split("\0");
+    const selected = new Set(keys);
+    return (tasks: DownloadTask[]) => {
+      const best = new Map<string, DownloadTask>();
+      for (const task of tasks) {
+        const key = `${task.source}:${task.galleryId}`;
+        if (!selected.has(key)) continue;
+        const current = best.get(key);
+        if (
+          !current ||
+          taskPriority(task.state.type) > taskPriority(current.state.type)
+        )
+          best.set(key, task);
+      }
+      return keys.map((key) => {
+        const task = best.get(key);
         return task
           ? { phase: task.state.type, outputPath: task.outputPath }
           : undefined;
-      }),
-    [itemsKey]
-  );
+      });
+    };
+  }, [itemsKey]);
   const galleryTasks =
     useDownloadsSelector(selectGalleryTasks) ?? NO_GALLERY_TASKS;
   const id = React.useId();
@@ -321,54 +370,35 @@ export function MergeIntoSeriesDialog({
     combine: combineEntries,
   });
 
-  const options = useQuery({
-    queryKey: ["merge-into-series-options", "artist-covers"],
-    // Recheck each shelf's own freshness when the picker opens.
-    staleTime: 0,
+  const libraries = useQuery({
+    queryKey: queryKeys.libraries(),
+    queryFn: ({ signal }) => api.libraries({ signal }),
+    staleTime: LIBRARY_STALE_TIME,
     retry: false,
-    // Same keys and fetchers as the Libraries page, so recently loaded shelves
-    // come from the cache instead of a full Kavita fan-out on every open.
-    queryFn: async () => {
-      const libraries = await qc.fetchQuery({
-        queryKey: queryKeys.libraries(),
-        queryFn: ({ signal }) => api.libraries({ signal }),
-        staleTime: LIBRARY_STALE_TIME,
-      });
-      const results = await Promise.all(
-        libraries.map(async (library) => {
-          try {
-            const rows = await qc.fetchQuery(librarySeriesQuery(library.id));
-            return {
-              options: rows.map(
-                (row) =>
-                  ({
-                    id: row.id,
-                    name: row.name,
-                    library: library.name,
-                    artists: row.artists ?? [],
-                    cover: row.cover ?? null,
-                  }) satisfies TargetOption
-              ),
-              failed: null,
-            };
-          } catch {
-            return { options: [] as TargetOption[], failed: library.name };
-          }
-        })
-      );
-      return {
-        options: results
-          .flatMap((result) => result.options)
-          .toSorted((a, b) => NAME_COLLATOR.compare(a.name, b.name)),
-        failedLibraries: results.flatMap((result) =>
-          result.failed ? [result.failed] : []
-        ),
-      };
-    },
   });
+  const shelves = useQueries({
+    queries: (libraries.data ?? []).map((library) => ({
+      ...librarySeriesQuery(library.id),
+      retry: false,
+    })),
+  });
+  const loading =
+    libraries.isPending || shelves.some((shelf) => shelf.isPending);
+  const failedLibraries =
+    libraries.data?.filter((_, i) => shelves[i].isError) ?? [];
+  const searchIndex =
+    libraries.data && !loading
+      ? targetIndex(
+          libraries.data,
+          shelves.map((shelf) => (shelf.isError ? undefined : shelf.data))
+        )
+      : NO_TARGETS;
   const target = React.useMemo(
-    () => options.data?.options.find((option) => option.id === targetId),
-    [options.data, targetId]
+    () =>
+      targetId === null
+        ? undefined
+        : searchIndex.find((option) => option.id === targetId),
+    [searchIndex, targetId]
   );
   const nameError =
     rename && !seriesName.trim()
@@ -500,12 +530,16 @@ export function MergeIntoSeriesDialog({
     downloadReady &&
     !hasErrors &&
     !nameError;
-  const protection = useMergeProtectionReview(
-    {
+  const protectionRequest = React.useMemo(
+    () => ({
       seriesId: targetId ?? undefined,
       sourceFiles,
       ...(rename && seriesName.trim() ? { seriesName: seriesName.trim() } : {}),
-    },
+    }),
+    [targetId, sourceFiles, rename, seriesName]
+  );
+  const protection = useMergeProtectionReview(
+    protectionRequest,
     canQueue,
     draftKey
   );
@@ -618,30 +652,17 @@ export function MergeIntoSeriesDialog({
     () => new Set(selectedArtists.map(normalizeArtist)),
     [selectedArtists]
   );
-  // Normalize every option once per dataset, not once per keystroke.
-  const searchIndex = React.useMemo(
-    () =>
-      (options.data?.options ?? []).map((option) => ({
-        option,
-        haystack: normalizeArtist(
-          `${option.name} ${option.library} ${option.artists.join(" ")}`
-        ),
-        artists: option.artists.map(normalizeArtist),
-      })),
-    [options.data]
-  );
+
   const deferredFilter = React.useDeferredValue(filter);
   const search = normalizeArtist(deferredFilter);
   const visible = React.useMemo(
     () =>
-      searchIndex
-        .filter((entry) =>
-          search
-            ? entry.haystack.includes(search)
-            : !artistNames.size ||
-              entry.artists.some((artist) => artistNames.has(artist))
-        )
-        .map((entry) => entry.option),
+      searchIndex.filter((entry) =>
+        search
+          ? entry.haystack.includes(search)
+          : !artistNames.size ||
+            entry.normalizedArtists.some((artist) => artistNames.has(artist))
+      ),
     [searchIndex, search, artistNames]
   );
   const busy = save.isPending;
@@ -683,11 +704,11 @@ export function MergeIntoSeriesDialog({
 
             <section className="flex min-w-0 flex-col gap-2">
               <Label htmlFor={`${id}-target`}>Target series</Label>
-              {options.isPending ? (
+              {loading ? (
                 <p className="flex items-center gap-2 text-sm text-muted">
                   <Spinner /> Loading Kavita series…
                 </p>
-              ) : options.isError ? (
+              ) : libraries.isError ? (
                 <div role="alert" className="space-y-2 text-sm">
                   <p className="text-danger">
                     Could not load Kavita series. Check the connection and
@@ -696,26 +717,33 @@ export function MergeIntoSeriesDialog({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={options.isFetching || busy}
-                    onClick={() => void options.refetch()}
+                    disabled={libraries.isFetching || busy}
+                    onClick={() => void libraries.refetch()}
                   >
                     <RotateCcw className="h-3.5 w-3.5" /> Retry series list
                   </Button>
                 </div>
               ) : (
                 <>
-                  {!!options.data?.failedLibraries.length && (
+                  {!!failedLibraries.length && (
                     <div role="alert" className="space-y-2 text-xs">
                       <p className="break-words text-danger">
                         Could not load series from{" "}
-                        {options.data.failedLibraries.join(", ")}. Other
-                        libraries are available.
+                        {failedLibraries
+                          .map((library) => library.name)
+                          .join(", ")}
+                        . Other libraries are available.
                       </p>
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={options.isFetching || busy}
-                        onClick={() => void options.refetch()}
+                        disabled={
+                          shelves.some((shelf) => shelf.isFetching) || busy
+                        }
+                        onClick={() => {
+                          for (const shelf of shelves)
+                            if (shelf.isError) void shelf.refetch();
+                        }}
                       >
                         Retry missing libraries
                       </Button>
