@@ -111,6 +111,46 @@ export async function fetchJson(
   return { status: res.status, data, headers: res.headers };
 }
 
+/** Read a response body into a Buffer, throwing once the byte cap is exceeded. */
+export async function readBodyWithCap(
+  res: Response,
+  maxBytes: number
+): Promise<Buffer> {
+  if (Number(res.headers.get("content-length")) > maxBytes) {
+    void res.body?.cancel().catch(() => undefined);
+    throw new Error("Response exceeds size cap");
+  }
+  // Test doubles and some fetch polyfills hand back a body without a reader.
+  const body = res.body;
+  if (body && typeof body.getReader === "function") {
+    const reader = body.getReader();
+    const chunks: Buffer[] = [];
+    let received = 0;
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      const value: unknown = chunk.value;
+      if (value instanceof Uint8Array) {
+        received += value.byteLength;
+        if (received > maxBytes) {
+          void reader.cancel?.().catch(() => undefined);
+          throw new Error("Response exceeds size cap");
+        }
+        // Zero-copy view; the single concat below is the only copy.
+        chunks.push(
+          Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+        );
+      }
+    }
+    // Always concat (even a single chunk) so a cached entry never pins a
+    // larger pooled upstream ArrayBuffer.
+    return Buffer.concat(chunks, received);
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > maxBytes) throw new Error("Response exceeds size cap");
+  return buf;
+}
+
 export async function fetchBuffer(
   url: string,
   init: RequestInit = {},

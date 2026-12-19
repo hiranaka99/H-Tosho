@@ -3,6 +3,7 @@ import {
   fetchJson,
   fetchJsonRetry,
   mapLimit,
+  readBodyWithCap,
 } from "../lib/http.js";
 import { onSettingChange } from "../services/settings.js";
 import {
@@ -1787,7 +1788,7 @@ export class KavitaClient {
       );
     }
     return {
-      data: Buffer.from(await response.arrayBuffer()),
+      data: await readBodyWithCap(response, 20 * 1024 * 1024),
       contentType:
         response.headers.get("content-type") ?? "application/octet-stream",
     };

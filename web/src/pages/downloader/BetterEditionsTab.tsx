@@ -8,14 +8,16 @@ import {
   betterEditionSearchStatus,
 } from "../../lib/api/betterEditions";
 import type { DoujinSearchResult } from "../../lib/api/doujin";
-import { isActive } from "../../lib/jobStatus";
 import { queryKeys } from "../../lib/queryKeys";
 import { EmptyState, Pager, SegmentedControl } from "../../components/ui";
 import {
   BetterEditionSearchControls,
   useBetterEditionLibraries,
 } from "./BetterEditionSearchControls";
-import { BetterEditionSearchStatus } from "./BetterEditionSearchStatus";
+import {
+  BetterEditionSearchStatus,
+  useSearchState,
+} from "./BetterEditionSearchStatus";
 import {
   GalleryCard,
   PRIORITY_COVERS,
@@ -28,8 +30,6 @@ import type { DownloadSetup } from "./state";
 import { useFindDismissal } from "./useFindDismissal";
 
 const PAGE_SIZE = 12;
-/** How often the tab reads its search's status while the Task is queued or running. */
-const SEARCH_STATUS_POLL_MS = 2500;
 /** Every find is a Better Edition by construction: the search stored nothing else. */
 const BETTER_EDITION: GalleryOwnership = { type: "better-edition" };
 
@@ -81,8 +81,7 @@ const inlineLinkClass = "text-primary underline underline-offset-4";
  * Discover's Better editions tab: the libraries to search and the buttons that
  * start a search, the search's progress or outcome, then the finds a Better
  * Edition Search stored, each with the Owned Copy it improves on, waiting to
- * be reviewed or dismissed. The lists and the search status share the
- * `queryKeys.betterEditions()` prefix, which the Settle tracker refreshes when
+ * be reviewed or dismissed. The Settle tracker refreshes the lists when
  * a search settles and when a download completes. Dismissing or restoring a
  * find changes the cached pages and Home's count at once
  * (`useFindDismissal()`), then reads only the two views and the count again,
@@ -111,13 +110,11 @@ export function BetterEditionsTab({
       previousQuery?.queryKey[1] === view ? previous : undefined,
   });
   const search = useQuery({
-    queryKey: queryKeys.betterEditions("search"),
+    queryKey: queryKeys.betterEditionSearch(),
     queryFn: betterEditionSearchStatus,
-    // Follows the Task while it runs; the Settle tracker refreshes it after.
-    refetchInterval: (query) =>
-      query.state.data && isActive(query.state.data)
-        ? SEARCH_STATUS_POLL_MS
-        : false,
+    refetchOnMount: "always",
+    refetchOnReconnect: false,
+    retry: false,
   });
   const total = finds.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -150,8 +147,9 @@ export function BetterEditionsTab({
       })),
     [finds.data]
   );
-  const task = search.data ?? null;
-  const searching = task !== null && isActive(task);
+  const initial = search.data ?? null;
+  const state = useSearchState(initial);
+  const searching = state === "searching";
   const { ticked } = useBetterEditionLibraries();
 
   const { changing, setDismissed, rootRef } = useFindDismissal(cards);
@@ -159,7 +157,7 @@ export function BetterEditionsTab({
   return (
     <div ref={rootRef} className="flex flex-col gap-4">
       <BetterEditionSearchControls searching={searching} />
-      {task && <BetterEditionSearchStatus task={task} />}
+      <BetterEditionSearchStatus initial={initial} />
       <SegmentedControl
         items={VIEWS}
         value={view}
@@ -239,7 +237,7 @@ export function BetterEditionsTab({
           title="Nothing listed yet"
           description="What the search finds is listed here once it settles."
         />
-      ) : !task && ticked?.length === 0 ? (
+      ) : !state && ticked?.length === 0 ? (
         <EmptyState
           icon={<Sparkles className="h-8 w-8" />}
           title="No libraries ticked"
@@ -254,7 +252,7 @@ export function BetterEditionsTab({
             </>
           }
         />
-      ) : !task ? (
+      ) : !state ? (
         <EmptyState
           icon={<Sparkles className="h-8 w-8" />}
           title="No search yet"
@@ -265,9 +263,9 @@ export function BetterEditionsTab({
           icon={<Sparkles className="h-8 w-8" />}
           title="No better editions waiting"
           description={
-            task.status === "completed"
+            state === "completed"
               ? "The last search left nothing to review."
-              : `The last search ${task.status === "cancelled" ? "was cancelled" : "failed"} before it had searched everything.`
+              : `The last search ${state === "cancelled" ? "was cancelled" : "failed"} before it had searched everything.`
           }
         />
       )}

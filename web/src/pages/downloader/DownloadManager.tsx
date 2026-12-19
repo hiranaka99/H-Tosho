@@ -36,7 +36,6 @@ import {
 import {
   downloadHistory,
   downloadsCompleted,
-  type DownloadLibraryState,
   type DownloadTask,
 } from "../../lib/api/downloads";
 import {
@@ -219,7 +218,9 @@ function RetryCountdown({ at }: { at: string }) {
   );
 }
 
-function LibraryLine({ state }: { state: DownloadLibraryState }) {
+function LibraryLine({ taskId }: { taskId: number }) {
+  const state = useDownloadLibrary(taskId);
+  if (!state) return null;
   if (state.state === "importing") {
     return (
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
@@ -303,8 +304,8 @@ function copyPath(value: string) {
 }
 
 interface RowProps {
+  rowRef?: React.RefCallback<HTMLLIElement>;
   task: DownloadTask;
-  library?: DownloadLibraryState;
   /** "Next up" / "3rd in queue" for queued rows. */
   queueLabel?: string;
   canPrioritize?: boolean;
@@ -317,8 +318,8 @@ interface RowProps {
 }
 
 const DownloadRow = React.memo(function DownloadRow({
+  rowRef,
   task,
-  library,
   queueLabel,
   canPrioritize,
   confirming,
@@ -372,12 +373,15 @@ const DownloadRow = React.memo(function DownloadRow({
 
   return (
     <li
+      ref={rowRef}
+      data-history-id={rowRef ? task.id : undefined}
       data-download-id={completed || cancelled ? undefined : task.id}
       aria-busy={busy || undefined}
       className={cn(
         "flex min-w-0 gap-3 p-3 sm:p-4",
         cancelled && "bg-surface-2/40",
-        (completed || cancelled) && "cv-row"
+        (completed || cancelled || phase === "queued" || phase === "paused") &&
+          "cv-row"
       )}
     >
       {completed && (
@@ -563,7 +567,7 @@ const DownloadRow = React.memo(function DownloadRow({
 
         {outputPath && (
           <div className="flex flex-col gap-1">
-            {library && <LibraryLine state={library} />}
+            <LibraryLine taskId={task.id} />
             <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
               {task.outputFormat === "cbz" ? (
                 <FileArchive
@@ -755,12 +759,17 @@ function scrollParent(element: HTMLElement): HTMLElement | null {
   return null;
 }
 
-/** The mounted rows of a windowed list, in order, without its gaps. */
-function rowElements(list: Element): HTMLElement[] {
-  return [...list.children].filter(
-    (child): child is HTMLElement =>
-      child instanceof HTMLElement && !("windowGap" in child.dataset)
-  );
+/** First offset at or beyond a viewport boundary (strictly beyond at the top). */
+function offsetIndex(offsets: number[], position: number, strict: boolean) {
+  let low = 0;
+  let high = offsets.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (offsets[mid] < position || (strict && offsets[mid] === position))
+      low = mid + 1;
+    else high = mid;
+  }
+  return low;
 }
 
 /** Spacer standing in for rows outside the window, so the scroll height stays true. */
@@ -782,31 +791,22 @@ function WindowGap({ height }: { height: number }) {
  * WINDOW_AFTER rows. The focused row and the row being confirmed stay mounted
  * so keyboard focus and inline confirmations survive scrolling.
  */
-function HistoryRows({
+const HistoryRows = React.memo(function HistoryRows({
   tasks,
   pinnedId,
-  renderRow,
+  controls,
 }: {
   tasks: DownloadTask[];
   pinnedId: number | null;
-  renderRow: (task: DownloadTask) => React.ReactNode;
+  controls: RowControls;
 }) {
   const windowed = tasks.length > WINDOW_AFTER;
   const listRef = React.useRef<HTMLUListElement>(null);
   const [heights, setHeights] = React.useState<ReadonlyMap<number, number>>(
     () => new Map()
   );
-  const [range, setRange] = React.useState({ start: 0, end: 40 });
+  const [range, setRange] = React.useState({ start: 0, end: 0 });
   const [focusedId, setFocusedId] = React.useState<number | null>(null);
-  // Whether the list's end was in view at the last update, and the scroll
-  // position and rows then: estimated rows that turn out taller must not push
-  // it away, while newly loaded rows may.
-  const endInView = React.useRef<{
-    atEnd: boolean;
-    scrollTop: number;
-    tasks: DownloadTask[] | null;
-  }>({ atEnd: false, scrollTop: -1, tasks: null });
-
   // Offsets use measured heights, falling back to the measured average.
   const offsets = React.useMemo(() => {
     let known = 0;
@@ -821,41 +821,71 @@ function HistoryRows({
     return result;
   }, [tasks, heights]);
 
+  const observer = React.useRef<ResizeObserver | null>(null);
+  const observeRow = React.useCallback((row: HTMLLIElement | null) => {
+    if (!row) return undefined;
+    observer.current?.observe(row, { box: "border-box" });
+    return () => observer.current?.unobserve(row);
+  }, []);
+
+  const layout = React.useRef({ tasks, offsets });
+  const updateWindow = React.useRef<(() => void) | null>(null);
   React.useLayoutEffect(() => {
+    if (!windowed || !listRef.current) return undefined;
     const list = listRef.current;
-    if (!windowed || !list) return undefined;
+    const measurements = new ResizeObserver((entries) => {
+      setHeights((current) => {
+        let next: Map<number, number> | undefined;
+        for (const entry of entries) {
+          const id = Number(entry.target.getAttribute("data-history-id"));
+          const height = entry.borderBoxSize[0]?.blockSize;
+          if (!height || !id || current.get(id) === height) continue;
+          next ??= new Map(current);
+          next.set(id, height);
+        }
+        return next ?? current;
+      });
+    });
+    observer.current = measurements;
+    // Re-entering windowed mode can mount rows before this effect runs.
+    list
+      .querySelectorAll("[data-history-id]")
+      .forEach((row) => measurements.observe(row, { box: "border-box" }));
+
     const scroller = scrollParent(list);
+    let viewTop = scroller?.getBoundingClientRect().top ?? 0;
+    let endAnchor: { tasks: DownloadTask[]; scrollTop: number } | null = null;
     const update = () => {
-      const viewTop = scroller ? scroller.getBoundingClientRect().top : 0;
-      const viewHeight = scroller ? scroller.clientHeight : window.innerHeight;
-      const scrollTop = () => (scroller ? scroller.scrollTop : window.scrollY);
-      const overshoot = () =>
-        list.getBoundingClientRect().bottom - (viewTop + viewHeight);
-      const last = endInView.current;
-      if (
-        last.atEnd &&
-        last.tasks === tasks &&
-        last.scrollTop === scrollTop() &&
-        overshoot() > 1
-      ) {
-        // Only layout moved since the end was in view, not the reader: keep it there.
-        if (scroller) scroller.scrollTop += overshoot();
-        else window.scrollBy(0, overshoot());
+      const currentLayout = layout.current;
+      const viewHeight = scroller?.clientHeight ?? window.innerHeight;
+      const scrollTop = scroller?.scrollTop ?? window.scrollY;
+      const rect = list.getBoundingClientRect();
+      const overshoot = rect.bottom - viewTop - viewHeight;
+      // Preserve the end when measurements change, but allow scrolling away
+      // and leave newly appended history below the reader.
+      const adjustment =
+        endAnchor?.tasks === currentLayout.tasks &&
+        endAnchor.scrollTop === scrollTop &&
+        overshoot > 1
+          ? overshoot
+          : 0;
+      if (adjustment) {
+        if (scroller) scroller.scrollTop = scrollTop + adjustment;
+        else window.scrollBy(0, adjustment);
       }
-      endInView.current = {
-        atEnd: overshoot() <= 1,
-        scrollTop: scrollTop(),
-        tasks,
-      };
-      const top = viewTop - list.getBoundingClientRect().top;
-      const bottom = top + viewHeight;
-      let start = 0;
-      while (start < tasks.length && (offsets[start + 1] ?? 0) <= top) start++;
-      let end = start;
-      while (end < tasks.length && (offsets[end] ?? 0) < bottom) end++;
+      endAnchor =
+        overshoot - adjustment <= 1
+          ? {
+              tasks: currentLayout.tasks,
+              scrollTop: Math.round(scrollTop + adjustment),
+            }
+          : null;
+      const top = viewTop - rect.top + adjustment;
+      const start = offsetIndex(currentLayout.offsets, top, true) - 1;
+      const end = offsetIndex(currentLayout.offsets, top + viewHeight, false);
       const next = {
         start: Math.max(0, start - WINDOW_OVERSCAN),
-        end: Math.min(tasks.length, end + WINDOW_OVERSCAN),
+        end: Math.min(currentLayout.tasks.length, end + WINDOW_OVERSCAN),
       };
       setRange((current) =>
         current.start === next.start && current.end === next.end
@@ -863,21 +893,36 @@ function HistoryRows({
           : next
       );
     };
-    update();
+    updateWindow.current = update;
     const target: HTMLElement | Window = scroller ?? window;
     let frame = 0;
     const schedule = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(update);
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        update();
+      });
+    };
+    const resize = () => {
+      viewTop = scroller?.getBoundingClientRect().top ?? 0;
+      schedule();
     };
     target.addEventListener("scroll", schedule, { passive: true });
-    window.addEventListener("resize", schedule);
+    window.addEventListener("resize", resize);
     return () => {
+      measurements.disconnect();
+      observer.current = null;
+      updateWindow.current = null;
       cancelAnimationFrame(frame);
       target.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
+      window.removeEventListener("resize", resize);
     };
-  }, [windowed, tasks, offsets]);
+  }, [windowed]);
+
+  React.useLayoutEffect(() => {
+    layout.current = { tasks, offsets };
+    updateWindow.current?.();
+  }, [tasks, offsets]);
 
   const indexOf = React.useMemo(
     () => new Map(tasks.map((task, index) => [task.id, index])),
@@ -896,40 +941,18 @@ function HistoryRows({
         ]),
       ].toSorted((a, b) => a - b)
     : [];
-  const shownTasks = shown.flatMap((index) => tasks[index] ?? []);
-
-  // Record row heights after each window change so offsets converge on reality.
-  React.useLayoutEffect(() => {
-    const list = listRef.current;
-    if (!windowed || !list) return undefined;
-    const rows = rowElements(list);
-    const measure = () =>
-      setHeights((current) => {
-        let next: Map<number, number> | null = null;
-        rows.forEach((row, position) => {
-          const task = shownTasks[position];
-          const height = row.getBoundingClientRect().height;
-          if (!task || !height || current.get(task.id) === height) return;
-          next ??= new Map(current);
-          next.set(task.id, height);
-        });
-        return next ?? current;
-      });
-    measure();
-    const observer = new ResizeObserver(measure);
-    rows.forEach((row) => observer.observe(row));
-    return () => observer.disconnect();
-  });
-
+  const renderRow = (task: DownloadTask) => (
+    <DownloadRow
+      key={task.id}
+      task={task}
+      rowRef={windowed ? observeRow : undefined}
+      confirming={pinnedId === task.id ? "remove" : null}
+      {...controls}
+    />
+  );
   const onFocus = (event: React.FocusEvent<HTMLUListElement>) => {
-    let row: HTMLElement | null =
-      event.target instanceof HTMLElement ? event.target : null;
-    while (row && row.parentElement !== event.currentTarget)
-      row = row.parentElement;
-    const task = row
-      ? shownTasks[rowElements(event.currentTarget).indexOf(row)]
-      : undefined;
-    if (task) setFocusedId(task.id);
+    const row = event.target.closest<HTMLElement>("[data-history-id]");
+    if (row) setFocusedId(Number(row.dataset.historyId));
   };
   const onBlur = (event: React.FocusEvent<HTMLUListElement>) => {
     if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(null);
@@ -939,13 +962,13 @@ function HistoryRows({
 
   const children: React.ReactNode[] = [];
   let cursor = 0;
-  shown.forEach((index, position) => {
+  shown.forEach((index) => {
     children.push(
       <WindowGap
         key={`gap-${cursor}`}
         height={(offsets[index] ?? 0) - (offsets[cursor] ?? 0)}
       />,
-      renderRow(shownTasks[position])
+      renderRow(tasks[index])
     );
     cursor = index + 1;
   });
@@ -960,7 +983,7 @@ function HistoryRows({
       {children}
     </RowList>
   );
-}
+});
 
 function ordinal(n: number): string {
   const suffix =
@@ -1153,12 +1176,6 @@ export function ManagerTab() {
   );
   const moreToLoad = fullHistory && completed.length < completedTotal;
 
-  const libraryIds = React.useMemo(
-    () => shownCompleted.map((task) => task.id),
-    [shownCompleted]
-  );
-  const library = useDownloadLibrary(libraryIds);
-
   const queueMotionRef = useDownloaderTransitions(
     `${filter}:${fullHistory}:${selectedTasks.motionKey}`
   );
@@ -1201,16 +1218,6 @@ export function ManagerTab() {
       onEditComicInfo: openComicInfo,
     }),
     [act, request, keep, confirmAction, openComicInfo]
-  );
-
-  const renderRow = (task: DownloadTask) => (
-    <DownloadRow
-      key={task.id}
-      task={task}
-      library={library[task.id]}
-      confirming={confirm?.id === task.id ? confirm.action : null}
-      {...controls}
-    />
   );
 
   const filters = [
@@ -1327,8 +1334,8 @@ export function ManagerTab() {
                 >
                   <HistoryRows
                     tasks={attention}
-                    pinnedId={confirm?.id ?? null}
-                    renderRow={renderRow}
+                    pinnedId={confirm?.action === "remove" ? confirm.id : null}
+                    controls={controls}
                   />
                 </Section>
               )}
@@ -1391,8 +1398,8 @@ export function ManagerTab() {
                   )}
                   <HistoryRows
                     tasks={shownCompleted}
-                    pinnedId={confirm?.id ?? null}
-                    renderRow={renderRow}
+                    pinnedId={confirm?.action === "remove" ? confirm.id : null}
+                    controls={controls}
                   />
                   {(filter === "all" && completed.length > HISTORY_PREVIEW) ||
                   moreToLoad ? (
@@ -1484,8 +1491,8 @@ export function ManagerTab() {
                 )}
                 <HistoryRows
                   tasks={cancelledTasks}
-                  pinnedId={confirm?.id ?? null}
-                  renderRow={renderRow}
+                  pinnedId={confirm?.action === "remove" ? confirm.id : null}
+                  controls={controls}
                 />
               </Section>
             )}

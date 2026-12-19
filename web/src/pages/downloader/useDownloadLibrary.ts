@@ -1,9 +1,4 @@
-import * as React from "react";
-import {
-  queryOptions,
-  useQueries,
-  type UseQueryResult,
-} from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   downloadLibrary,
   type DownloadLibraryState,
@@ -44,34 +39,16 @@ function createBatchLoader() {
     });
 }
 
-export function useDownloadLibrary(ids: readonly number[]) {
-  const [load] = React.useState(createBatchLoader);
-  const queries = React.useMemo(
-    () =>
-      ids.map((id) =>
-        queryOptions({
-          queryKey: queryKeys.downloadsLibrary(id),
-          queryFn: () => load(id),
-          // Keep even absent import states across history expansion and remounts.
-          // The Settle tracker invalidates them when relevant data changes.
-          staleTime: Infinity,
-          gcTime: Infinity,
-          refetchInterval: (query) =>
-            query.state.data?.state === "importing" ? 4_000 : false,
-        })
-      ),
-    [ids, load]
-  );
-  const combine = React.useCallback(
-    (results: UseQueryResult<LibraryState>[]) => {
-      const library: Partial<Record<number, DownloadLibraryState>> = {};
-      for (const [index, id] of ids.entries()) {
-        const state = results[index].data;
-        if (state) library[id] = state;
-      }
-      return library;
-    },
-    [ids]
-  );
-  return useQueries({ queries, combine });
+const load = createBatchLoader();
+
+export function useDownloadLibrary(id: number) {
+  return useQuery({
+    queryKey: queryKeys.downloadsLibrary(id),
+    queryFn: () => load(id),
+    // Keep even absent states when scrolling back. Settle invalidates changes.
+    staleTime: Infinity,
+    gcTime: 10 * 60_000,
+    refetchInterval: (query) =>
+      query.state.data?.state === "importing" ? 4_000 : false,
+  }).data;
 }

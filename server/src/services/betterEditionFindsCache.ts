@@ -5,7 +5,7 @@
  * turn does not look up every archive again.
  *
  * What H-Tosho itself changes clears the cache at once, through
- * `invalidateBetterEditionFinds()`: storing or pruning finds, dismissing and
+ * `invalidateBetterEditionFinds()`: a search settling with writes, pruning, dismissing and
  * restoring them, a completed download, a Task that changes archives, the
  * duplicate library's folders or scan, and the Kavita connection. A change
  * made behind its back, such as an archive deleted by hand, shows once the
@@ -15,7 +15,7 @@ import type { BetterEditionFind } from "../contracts/betterEditionSearch.js";
 import { onSettingChange } from "./settings.js";
 
 /** How long a computed list is reused. Tests shorten it. */
-export const betterEditionFindsCache = { ttlMs: 20_000 };
+export const betterEditionFindsCache = { ttlMs: 60_000 };
 
 interface Entry {
   list: Promise<BetterEditionFind[]>;
