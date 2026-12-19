@@ -87,7 +87,7 @@ interface Staleness {
    * keys say which shelves.
    */
   shelves?: "named";
-  /** A scan can resolve pending imports without changing past outcomes. */
+  /** A scan can resolve pending imports or supersede a failed attempt. */
   pendingImports?: true;
   /** Refresh the edited archive's ComicInfo and the affected series listings. */
   comicInfo?: true;
@@ -175,7 +175,7 @@ interface TaskMemory {
   type: string;
   seriesIds: readonly number[];
   libraryId: number | null;
-  comicInfoPath: string | null;
+  path: string | null;
 }
 
 /** A Task that settled since the previous observation. */
@@ -211,10 +211,7 @@ const remember = (job: Job): TaskMemory => ({
   type: job.type,
   seriesIds: namedSeries(job),
   libraryId: namedLibrary(job),
-  comicInfoPath:
-    job.type === "edit-comicinfo" && typeof job.payload.path === "string"
-      ? job.payload.path
-      : null,
+  path: typeof job.payload.path === "string" ? job.payload.path : null,
 });
 
 /**
@@ -248,6 +245,7 @@ function staleQueries(settles: readonly TaskSettle[]): QueryFilters[] {
   const keys = new Map<string, QueryKey>();
   const add = (key: QueryKey) => keys.set(JSON.stringify(key), key);
   let pendingImports = false;
+  const scannedPaths = new Set<string>();
   let allSeries = false;
   const seriesIds = new Set<number>();
   let allArchiveListings = false;
@@ -258,6 +256,8 @@ function staleQueries(settles: readonly TaskSettle[]): QueryFilters[] {
       : UNKNOWN_TASK;
     staleness.keys.forEach(add);
     if (staleness.pendingImports) pendingImports = true;
+    if (settle.type === "scan-downloaded" && settle.path)
+      scannedPaths.add(settle.path);
     if (staleness.shelves === "named")
       seriesShelfKeys(
         settle.libraryId === null ? [] : [settle.libraryId]
@@ -268,8 +268,7 @@ function staleQueries(settles: readonly TaskSettle[]): QueryFilters[] {
       settle.seriesIds.forEach((id) => seriesIds.add(id));
     }
     if (staleness.comicInfo) {
-      if (settle.comicInfoPath)
-        add(queryKeys.cbzComicInfo(settle.comicInfoPath));
+      if (settle.path) add(queryKeys.cbzComicInfo(settle.path));
       // Path-only edits can change a series listing without naming the series.
       if (settle.seriesIds.length === 0) allArchiveListings = true;
       settle.seriesIds.forEach((id) => archiveSeriesIds.add(id));
@@ -300,8 +299,16 @@ function staleQueries(settles: readonly TaskSettle[]): QueryFilters[] {
   if (pendingImports && !keys.has(JSON.stringify(imports))) {
     filters.push({
       queryKey: imports,
-      predicate: ({ state }) =>
-        state.data == null || readField(state.data, "state") === "importing",
+      predicate: ({ state }) => {
+        const status = readField(state.data, "state");
+        if (state.data == null || status === "importing") return true;
+        const path = readField(state.data, "scanPath");
+        return (
+          status === "failed" &&
+          typeof path === "string" &&
+          scannedPaths.has(path)
+        );
+      },
     });
   }
   return filters;

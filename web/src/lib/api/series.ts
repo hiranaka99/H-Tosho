@@ -1,3 +1,4 @@
+import type { SeriesMatchFields } from "./responses/seriesMatchFields";
 import { isCoverRepairOutcome } from "../../../../server/src/contracts/coverRepair";
 import { isSeriesCandidateMetadata } from "../../../../server/src/contracts/providerResults";
 import { isUnmatchResponse } from "../../../../server/src/contracts/unmatch";
@@ -12,19 +13,10 @@ import {
 } from "./responses/series";
 
 /** Local match row for a Kavita series (server `series_matches` table). */
-export interface SeriesMatch {
+export interface SeriesMatch extends SeriesMatchFields {
   id?: number;
   kavitaSeriesId: number;
-  /** unmatched | matched | syncing | failed */
-  status: string;
-  providerId?: string | null;
-  providerSeriesId?: string | null;
-  matchScore?: number | null;
-  /** A user explicitly accepted this candidate. */
-  confirmed?: boolean;
   metadataJson?: string | null;
-  errorMessage?: string | null;
-  lastSyncedAt?: string | null;
 }
 
 export interface KavitaTag {

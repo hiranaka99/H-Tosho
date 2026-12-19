@@ -218,7 +218,47 @@ function stubBurstThenStall(stallMs: number): void {
 const BURST_BYTES = 5 * CHUNK.length;
 
 test(
-  "a slow SSE reader gets the snapshot then only the latest update per download",
+  "a download queued and completed before the next pull still delivers its transitions",
+  { timeout: 5000 },
+  async (t) => {
+    const settings = getDownloaderSettings();
+    setDownloaderSettings({
+      ...settings,
+      downloadDirectory: outputDir,
+      requestDelayMs: 0,
+    });
+    stubSinglePageGallery();
+    stubStreamingPage(async ({ push, end }) => {
+      push();
+      end();
+    });
+    const stream = await api.request("/downloads/events");
+    const reader = stream.body!.getReader();
+    t.after(async () => {
+      await reader.cancel();
+      setDownloaderSettings(settings);
+    });
+    const complete = waitFor(
+      downloadQueue,
+      (task) => task.galleryId === "fast-sse" && task.status === "completed"
+    );
+    const id = downloadQueue.enqueue("hitomi", "fast-sse", null, "folder");
+    await complete;
+    await reader.read(); // Initial snapshot.
+    const phases: string[] = [];
+    do {
+      const text = new TextDecoder().decode((await reader.read()).value);
+      const { task } = JSON.parse(text.slice(6)) as { task: DownloadTask };
+      assert.equal(task.id, id);
+      phases.push(task.state.type);
+    } while (phases.at(-1) !== "completed");
+    assert.equal(phases[0], "queued");
+    assert.ok(phases.includes("downloading"));
+  }
+);
+
+test(
+  "a slow SSE reader gets the snapshot, transitions and only the latest progress per download",
   { timeout: 5000 },
   async (t) => {
     const settings = getDownloaderSettings();
@@ -259,12 +299,19 @@ test(
       (task) => task.id === id && task.bytesCurrent === BURST_BYTES
     );
     assert.equal((await read()).type, "snapshot");
-    const updates = [(await read()).task, (await read()).task];
+    const updates: DownloadTask[] = [];
+    do {
+      updates.push((await read()).task);
+    } while (updates.at(-1)?.bytesCurrent !== BURST_BYTES);
     assert.deepEqual(
-      updates.find((task) => task.id === id),
-      latest
+      updates.filter((task) => task.id === other).map((task) => task.status),
+      ["queued", "paused"]
     );
-    assert.equal(updates.find((task) => task.id === other)?.status, "paused");
+    const progress = updates.filter(
+      (task) => task.id === id && task.state.type === "downloading"
+    );
+    assert.equal(progress.length, 1);
+    assert.deepEqual(progress[0], latest);
 
     downloadQueue.cancel(other);
     assert.equal(downloadQueue.remove(other), true);

@@ -324,18 +324,41 @@ export class KavitaClient {
     );
   }
 
+  // All targets of a batch use this client. Acquire only at the HTTP boundary:
+  // a caller awaiting a shared person lookup never occupies one of its slots.
+  private availableRequests = 6;
+  private readonly waitingRequests: (() => void)[] = [];
+
+  private async requestJson(
+    path: string,
+    init: RequestInit,
+    { retry = true } = {}
+  ) {
+    const send = () =>
+      (retry ? fetchJsonRetry : fetchJson)(this.url(path), init, 15_000, {
+        raw: true,
+      });
+    if (!path.startsWith("/Series/") && !path.startsWith("/Person?"))
+      return send();
+    if (this.availableRequests) this.availableRequests--;
+    else
+      await new Promise<void>((resolve) => this.waitingRequests.push(resolve));
+    try {
+      return await send();
+    } finally {
+      const next = this.waitingRequests.shift();
+      if (next) next();
+      else this.availableRequests++;
+    }
+  }
+
   private async getJson<T>(
     path: string,
     action: string,
     guard: Guard<T>,
     signal?: AbortSignal
   ): Promise<T> {
-    const res = await fetchJsonRetry(
-      this.url(path),
-      { headers: this.headers, signal },
-      15_000,
-      { raw: true }
-    );
+    const res = await this.requestJson(path, { headers: this.headers, signal });
     if (res.status !== 200)
       throw this.requestError(action, path, res.status, res.data);
     return this.checked(action, path, guard, res.data);
@@ -348,17 +371,12 @@ export class KavitaClient {
     action: string,
     signal?: AbortSignal
   ): Promise<unknown> {
-    const res = await fetchJsonRetry(
-      this.url(path),
-      {
-        method: "POST",
-        headers: { ...this.headers, "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        signal,
-      },
-      15_000,
-      { raw: true }
-    );
+    const res = await this.requestJson(path, {
+      method: "POST",
+      headers: { ...this.headers, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
     if (res.status < 200 || res.status >= 300) {
       throw this.requestError(action, path, res.status, res.data);
     }
@@ -366,12 +384,10 @@ export class KavitaClient {
   }
 
   private async deleteJson(path: string, action: string): Promise<void> {
-    const res = await fetchJsonRetry(
-      this.url(path),
-      { method: "DELETE", headers: this.headers },
-      15_000,
-      { raw: true }
-    );
+    const res = await this.requestJson(path, {
+      method: "DELETE",
+      headers: this.headers,
+    });
     if (res.status < 200 || res.status >= 300) {
       throw this.requestError(action, path, res.status, res.data);
     }
@@ -644,12 +660,7 @@ export class KavitaClient {
   ): Promise<KavitaSeries | null> {
     const path = `/Series/${seriesId}`;
     const action = `Get series ${seriesId}`;
-    const res = await fetchJsonRetry(
-      this.url(path),
-      { headers: this.headers, signal },
-      15_000,
-      { raw: true }
-    );
+    const res = await this.requestJson(path, { headers: this.headers, signal });
     if (res.status === 204 || res.status === 404) return null;
     if (res.status !== 200)
       throw this.requestError(action, path, res.status, res.data);
@@ -933,15 +944,14 @@ export class KavitaClient {
       const stageSortLock =
         current.name !== title.value && !current.sortNameLocked;
       const post = async (body: KavitaSeriesDto) => {
-        const response = await fetchJson(
-          this.url("/Series/update"),
+        const response = await this.requestJson(
+          "/Series/update",
           {
             method: "POST",
             headers: { ...this.headers, "Content-Type": "application/json" },
             body: JSON.stringify(body),
           },
-          15_000,
-          { raw: true }
+          { retry: false }
         );
         if (response.status < 200 || response.status >= 300)
           throw this.requestError(
@@ -1267,15 +1277,14 @@ export class KavitaClient {
       action: string
     ): Promise<void> => {
       // An ambiguous mutation must not be blindly replayed by the retry helper.
-      const response = await fetchJson(
-        this.url("/Series/metadata"),
+      const response = await this.requestJson(
+        "/Series/metadata",
         {
           method: "POST",
           headers: { ...this.headers, "Content-Type": "application/json" },
           body: JSON.stringify({ seriesMetadata: metadata }),
         },
-        15_000,
-        { raw: true }
+        { retry: false }
       );
       if (response.status < 200 || response.status >= 300) {
         throw this.requestError(

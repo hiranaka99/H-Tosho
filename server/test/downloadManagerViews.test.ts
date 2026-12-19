@@ -197,6 +197,7 @@ test("library state follows the newest import task for each completed download",
   assert.deepEqual(states[failed], {
     state: "failed",
     jobId: failedJob,
+    scanPath: path.join(out, "C", "C.cbz"),
     message: "Could not locate the Kavita library folder",
   });
   assert.equal(

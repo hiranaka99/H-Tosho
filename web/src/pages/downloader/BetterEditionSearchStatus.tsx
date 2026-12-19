@@ -11,8 +11,8 @@ import { cn, timeAgo, toIsoUtc } from "../../lib/utils";
 import { BetterEditionSearchLanes } from "../../components/BetterEditionSearchLanes";
 import { DATE_TIME_FMT } from "./FollowingCheckStatus";
 
-// The jobs list is newest first and bounded. Keep the one-shot read for an
-// older search outside that list, and never regress a settled Task to active.
+// The shared list includes the latest search even beyond its usual window.
+// Keep the one-shot read until the poll catches up with it.
 function latestSearch(jobs: Job[], initial: Job | null): Job | null {
   const live = jobs.find((job) => job.type === "find-better-editions");
   if (!live || (initial && live.id < initial.id)) return initial;

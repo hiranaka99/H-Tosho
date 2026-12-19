@@ -1,3 +1,4 @@
+import { seriesMatchFields } from "./seriesMatchFields";
 import {
   arrayOf,
   isBoolean,
@@ -28,14 +29,8 @@ import { isMatchCandidate } from "./matchCandidate";
 export const isSeriesMatch: Guard<SeriesMatch> = objectOf({
   id: optional(isNumber),
   kavitaSeriesId: isNumber,
-  status: isString,
-  providerId: maybe(isString),
-  providerSeriesId: maybe(isString),
-  matchScore: maybe(isNumber),
-  confirmed: optional(isBoolean),
+  ...seriesMatchFields,
   metadataJson: maybe(isString),
-  errorMessage: maybe(isString),
-  lastSyncedAt: maybe(isString),
 });
 
 const isKavitaTag: Guard<KavitaTag> = objectOf({

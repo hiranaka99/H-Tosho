@@ -1,3 +1,4 @@
+import { seriesMatchFields } from "./seriesMatchFields";
 import {
   arrayOf,
   isBoolean,
@@ -29,14 +30,8 @@ export const isSeriesRow: Guard<SeriesRow> = objectOf({
   bookCount: optional(isNumber),
   pageCount: maybe(isNumber),
   cover: maybe(isString),
-  status: isString,
-  providerId: maybe(isString),
-  providerSeriesId: maybe(isString),
-  matchScore: maybe(isNumber),
-  confirmed: optional(isBoolean),
-  lastSyncedAt: maybe(isString),
+  ...seriesMatchFields,
   dateAdded: maybe(isString),
-  errorMessage: maybe(isString),
   artists: optional(isStringArray),
   tags: optional(isStringArray),
 });

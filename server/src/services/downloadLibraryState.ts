@@ -8,7 +8,7 @@ import { deleteOldest } from "../lib/collections.js";
 import { jobQueue } from "../jobs/queue.js";
 import { readJobPayload } from "../jobs/storage.js";
 import { pendingMatchSuggestionSeriesIds } from "./matchSuggestions.js";
-import { readField } from "../contracts/guards.js";
+import { parseJson, readField } from "../contracts/guards.js";
 
 /** Recent import jobs are enough: older downloads settled long ago and keep their newest job. */
 const JOB_SCAN_LIMIT = 2000;
@@ -67,8 +67,15 @@ function importTargets(ids: Set<number>) {
         series: jobQueue.contextForPayload(payload)?.series ?? [],
       };
     } else {
+      // Retrying creates a new Task with the same path. The original Task
+      // may already have fallen out of the browser's polling window.
+      const scanPath =
+        job.type === "scan-downloaded"
+          ? readField(parseJson(job.payloadJson), "path")
+          : undefined;
       target = {
         state: "failed",
+        ...(typeof scanPath === "string" ? { scanPath } : {}),
         jobId,
         message:
           job.status === "cancelled"

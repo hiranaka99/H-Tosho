@@ -20,6 +20,8 @@ import { downloadQueue } from "../../downloader/engine.js";
 import {
   DOWNLOAD_ACTIONS,
   downloadActions,
+  type DownloadTask,
+  isProgressOnlyUpdate,
   isSettled,
 } from "../../contracts/downloads.js";
 import { getDoujinProvider } from "../../downloader/providers.js";
@@ -594,7 +596,7 @@ export function closeDownloadEventStreams(): void {
 
 /**
  * Server-Sent Events stream of live download-task updates. The client receives
- * a manager snapshot, then the latest update per task. If a reader falls
+ * a manager snapshot, then transitions and the latest progress. If a reader falls
  * too far behind, reconnecting gives it a fresh snapshot.
  */
 api.get("/downloads/events", (c) => {
@@ -605,13 +607,14 @@ api.get("/downloads/events", (c) => {
   const signal = c.req.raw.signal;
   const outgoing = readField(c.env, "outgoing");
   const encoder = new TextEncoder();
-  // One slot per task. The snapshot and removals get distinct slots so they
-  // cannot be overwritten by progress. Map preserves first-pending order.
-  const pending = new Map<number | symbol, string>();
-  pending.set(
-    Symbol(),
-    `data: ${JSON.stringify({ type: "snapshot", tasks: downloadQueue.listForManager() })}\n\n`
-  );
+  // Keep the position of the first pending tick within each phase. A phase
+  // change seals that slot so even a short-lived download has an active frame.
+  type Frame = { text: string; task?: DownloadTask };
+  const pending = new Set<Frame>();
+  const progress = new Map<number, Frame>();
+  pending.add({
+    text: `data: ${JSON.stringify({ type: "snapshot", tasks: downloadQueue.listForManager() })}\n\n`,
+  });
   let ready = false;
   let deadline = writeDeadline();
   let controller: ReadableStreamDefaultController<Uint8Array>;
@@ -649,30 +652,44 @@ api.get("/downloads/events", (c) => {
   function flush() {
     if (pending.size > MAX_PENDING_FRAMES) return evict();
     if (!ready) return;
-    const next = pending.entries().next();
+    const next = pending.values().next();
     if (next.done) return;
     ready = false;
-    const [key, frame] = next.value;
-    pending.delete(key);
-    controller.enqueue(encoder.encode(frame));
+    const frame = next.value;
+    pending.delete(frame);
+    if (frame.task && progress.get(frame.task.id) === frame)
+      progress.delete(frame.task.id);
+    controller.enqueue(encoder.encode(frame.text));
     deadline = writeDeadline();
   }
 
   const unsubscribe = downloadQueue.subscribe((task, serialized) => {
-    pending.set(task.id, `data: {"type":"task","task":${serialized()}}\n\n`);
+    const { id } = task;
+    const text = `data: {"type":"task","task":${serialized()}}\n\n`;
+    const previous = progress.get(id);
+    if (previous && isProgressOnlyUpdate(previous.task, task))
+      previous.text = text;
+    else {
+      const frame = { task, text };
+      pending.add(frame);
+      if (task.status === "downloading") progress.set(id, frame);
+      else progress.delete(id);
+    }
     flush();
   });
   const unsubscribeRemovals = downloadQueue.subscribeRemovals((ids) => {
-    for (const id of ids) pending.delete(id);
-    pending.set(
-      Symbol(),
-      `data: ${JSON.stringify({ type: "removed", ids })}\n\n`
-    );
+    const removed = new Set(ids);
+    for (const id of ids) progress.delete(id);
+    for (const frame of pending)
+      if (frame.task && removed.has(frame.task.id)) pending.delete(frame);
+    pending.add({
+      text: `data: ${JSON.stringify({ type: "removed", ids })}\n\n`,
+    });
     flush();
   });
   const heartbeat = setInterval(() => {
     if (ready) {
-      pending.set(Symbol(), ": ping\n\n");
+      pending.add({ text: ": ping\n\n" });
       flush();
     }
   }, 15_000);
@@ -686,6 +703,7 @@ api.get("/downloads/events", (c) => {
     unsubscribe();
     unsubscribeRemovals();
     pending.clear();
+    progress.clear();
   }
   function close() {
     cleanup();

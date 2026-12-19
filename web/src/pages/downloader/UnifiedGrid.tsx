@@ -1,58 +1,45 @@
 import * as React from "react";
-import { useMediaQuery } from "../../lib/useMediaQuery";
 import type { UnifiedSearchEntry } from "../../lib/api/doujin";
 import { GallerySkeletonCard } from "./GallerySkeletons";
 
 const WINDOW_AFTER = 100;
-const ROWS_PER_GROUP = 3;
 
-/** Same breakpoints as the native grid. A window always starts on a row boundary. */
-function useColumns() {
-  const two = useMediaQuery("(min-width: 420px)");
-  const three = useMediaQuery("(min-width: 48rem)");
-  const four = useMediaQuery("(min-width: 64rem)");
-  const five = useMediaQuery("(min-width: 80rem)");
-  const six = useMediaQuery("(min-width: 96rem)");
-  return six ? 6 : five ? 5 : four ? 4 : three ? 3 : two ? 2 : 1;
-}
+type Observe = (
+  node: HTMLElement,
+  measure: (entry: IntersectionObserverEntry) => void
+) => () => void;
 
-/** Leave a spacer the size of the rows as they exit the overscan area.
- * A focused card stays mounted until keyboard focus leaves the group. */
-function GalleryRows({
+/** Keep the same grid cell and DOM ancestry across breakpoints and appends.
+ * Only unmount its contents outside the overscan area, never while focused. */
+function GalleryCell({
   children,
-  initialRows,
+  observe,
+  initialSpacer,
 }: {
   children: () => React.ReactNode;
-  initialRows: number;
+  observe?: Observe;
+  initialSpacer: boolean;
 }) {
-  const ref = React.useRef<HTMLDivElement>(null);
-  // Keep the first hundred cards in place on the transition to windowing.
-  // On tab re-entry, later groups start as spacers using .cv-card's estimate.
   const [height, setHeight] = React.useState<number | string | undefined>(
-    initialRows && typeof IntersectionObserver !== "undefined"
-      ? 26 * initialRows + "rem"
-      : undefined
+    initialSpacer && observe ? "26rem" : undefined
   );
   const [focused, setFocused] = React.useState(false);
-  React.useEffect(() => {
-    const node = ref.current;
-    if (!node || typeof IntersectionObserver === "undefined") return undefined;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
+  const ref = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node || !observe) return undefined;
+      return observe(node, (entry) => {
         setHeight(
           entry.isIntersecting ? undefined : entry.boundingClientRect.height
         );
-      },
-      { root: node.closest("main"), rootMargin: "900px 0px" }
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-  const hidden = height !== undefined && !focused;
+      });
+    },
+    [observe]
+  );
+  const hidden = observe && height !== undefined && !focused;
   return (
     <div
       ref={ref}
-      className="grid gap-3 [grid-template-columns:var(--gallery-columns)]"
+      className="flex min-w-0 flex-col [&>article]:flex-1"
       style={hidden ? { height } : undefined}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
@@ -60,6 +47,29 @@ function GalleryRows({
       {!hidden && children()}
     </div>
   );
+}
+
+function createCellObserver(): Observe {
+  const cells = new Map<Element, (entry: IntersectionObserverEntry) => void>();
+  let observer: IntersectionObserver | undefined;
+  return (node, measure) => {
+    observer ??= new IntersectionObserver(
+      (changes) => {
+        for (const change of changes) cells.get(change.target)?.(change);
+      },
+      { root: node.closest("main"), rootMargin: "900px 0px" }
+    );
+    cells.set(node, measure);
+    observer.observe(node);
+    return () => {
+      cells.delete(node);
+      observer?.unobserve(node);
+      if (!cells.size) {
+        observer?.disconnect();
+        observer = undefined;
+      }
+    };
+  };
 }
 
 export function UnifiedGrid({
@@ -71,48 +81,25 @@ export function UnifiedGrid({
   renderCard: (entry: UnifiedSearchEntry, index: number) => React.ReactNode;
   pending: boolean;
 }) {
-  const columns = useColumns();
-  const groupSize = columns * ROWS_PER_GROUP;
-  const style: React.CSSProperties & { "--gallery-columns": string } = {
-    "--gallery-columns": `repeat(${columns}, minmax(0, 1fr))`,
-  };
-  const skeletons =
-    pending &&
-    Array.from({ length: 4 }, (_, i) => (
-      <GallerySkeletonCard key={`pending-${i}`} />
-    ));
-  if (entries.length <= WINDOW_AFTER)
-    return (
-      <div
-        className="grid gap-3 [grid-template-columns:var(--gallery-columns)]"
-        style={style}
-      >
-        {entries.map(renderCard)}
-        {skeletons}
-      </div>
-    );
+  const observe = React.useMemo(() => createCellObserver(), []);
+  const windowed =
+    entries.length > WINDOW_AFTER &&
+    typeof IntersectionObserver !== "undefined";
   return (
-    <div className="flex flex-col gap-3" style={style}>
-      {Array.from({ length: Math.ceil(entries.length / groupSize) }, (_, i) => {
-        const start = i * groupSize;
-        const end = Math.min(start + groupSize, entries.length);
-        const rows = Math.ceil((end - start) / columns);
-        return (
-          <GalleryRows
-            key={`${columns}:${entries[start].entryId}:${rows}`}
-            initialRows={start < WINDOW_AFTER ? 0 : rows}
-          >
-            {() => (
-              <>
-                {entries
-                  .slice(start, end)
-                  .map((entry, j) => renderCard(entry, start + j))}
-                {end >= entries.length && skeletons}
-              </>
-            )}
-          </GalleryRows>
-        );
-      })}
+    <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+      {entries.map((entry, index) => (
+        <GalleryCell
+          key={entry.entryId}
+          observe={windowed ? observe : undefined}
+          initialSpacer={index >= WINDOW_AFTER}
+        >
+          {() => renderCard(entry, index)}
+        </GalleryCell>
+      ))}
+      {pending &&
+        Array.from({ length: 4 }, (_, i) => (
+          <GallerySkeletonCard key={`pending-${i}`} />
+        ))}
     </div>
   );
 }

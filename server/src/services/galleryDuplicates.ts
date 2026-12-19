@@ -25,7 +25,7 @@ import {
   parseGalleryReference,
 } from "../contracts/doujinProviders/index.js";
 import { onArchiveChange, readComicInfoAndImageCount } from "../lib/cbz.js";
-import { pathContains } from "../lib/paths.js";
+import { canonicalPathAsync, pathContains } from "../lib/paths.js";
 import { createPathTranslator } from "../kavita/libraryPaths.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
 import { mapLimit } from "../lib/http.js";
@@ -951,8 +951,29 @@ let untaggedStamps = new Map<string, string>();
 let scannedDb: ReturnType<typeof getDb> | undefined;
 const changedArchives = new Set<string>();
 
+// Walk each physical root once. Keep its configured spelling for synchronous
+// change notifications, including files that no longer exist after a move.
+let rootAliases: { configured: string; physical: string }[] = [];
+function relativeToRoot(root: string, file: string): string | undefined {
+  const relative = path.relative(root, file);
+  return relative === ".." ||
+    relative.startsWith(".." + path.sep) ||
+    path.isAbsolute(relative)
+    ? undefined
+    : relative;
+}
+
+function indexedPath(file: string): string {
+  const absolute = path.resolve(file);
+  for (const { configured, physical } of rootAliases) {
+    const relative = relativeToRoot(configured, absolute);
+    if (relative !== undefined) return path.join(physical, relative);
+  }
+  return absolute;
+}
+
 export function invalidateDuplicateArchive(file: string): void {
-  const abs = path.resolve(file);
+  const abs = indexedPath(file);
   diskProbes.delete(abs);
   availableFiles.delete(abs);
   changedArchives.add(abs);
@@ -966,7 +987,7 @@ export function invalidateDuplicateFolder(dir: string): void {
   // An in-flight first scan may have seen files we haven't indexed yet.
   scanGeneration++;
   invalidateBetterEditionFinds();
-  const root = path.resolve(dir);
+  const root = indexedPath(dir);
   for (const paths of [
     availableFiles,
     untaggedStamps.keys(),
@@ -990,7 +1011,7 @@ export async function noteDownloadedArchive(
   filePath: string,
   gallery: DoujinGallery
 ): Promise<void> {
-  const abs = path.resolve(filePath);
+  const abs = await canonicalPathAsync(path.resolve(filePath));
   diskProbes.delete(abs);
   invalidateBetterEditionFinds();
   if (untaggedStamps.delete(abs) || scannedDb !== getDb())
@@ -1108,7 +1129,6 @@ async function scanLibrary(
   const done = (async () => {
     const paths = createPathTranslator(() => settings.libraryPathMappings);
     const problems: string[] = [];
-    const affected = warm || changesOnly ? new Set(changedArchives) : undefined;
     const roots = [settings.downloadDirectory, ...paths.hostRoots()].filter(
       Boolean
     );
@@ -1147,13 +1167,28 @@ async function scanLibrary(
     // their cached identities are kept rather than pruned.
     const unreadable: string[] = [];
     let wave: string[] = [];
-    for (const root of roots) {
-      const absolute = path.resolve(root);
+    const resolvedRoots = await mapLimit(
+      [...new Set(roots.map((root) => path.resolve(root)))],
+      16,
+      async (configured) => ({
+        configured,
+        physical: await canonicalPathAsync(configured),
+      })
+    );
+    if (generation !== scanGeneration) return;
+    rootAliases = resolvedRoots
+      .filter(({ configured, physical }) => configured !== physical)
+      .toSorted((a, b) => b.configured.length - a.configured.length);
+    const affected =
+      warm || changesOnly
+        ? new Set([...changedArchives].map(indexedPath))
+        : undefined;
+    for (const { physical: absolute } of resolvedRoots) {
       if (visited.has(absolute)) continue;
       visited.add(absolute);
       if (affected) {
         for (const file of affected)
-          if (pathContains(absolute, file)) files.add(file);
+          if (relativeToRoot(absolute, file) !== undefined) files.add(file);
       } else wave.push(absolute);
     }
     while (wave.length) {
@@ -1181,7 +1216,7 @@ async function scanLibrary(
             problems.push(`Could not check folder: ${absolute}`);
             unreadable.push(absolute);
           } else if (
-            absolute !== path.resolve(settings.downloadDirectory || ".")
+            absolute !== indexedPath(settings.downloadDirectory || ".")
           ) {
             problems.push(`Library folder unavailable: ${absolute}`);
             unreadable.push(absolute);
@@ -1201,6 +1236,14 @@ async function scanLibrary(
     const seenArchiveFiles = new Set(files);
     const changed = await mapLimit([...seenArchiveFiles], 48, async (file) => {
       try {
+        // A targeted update must not follow child links skipped by a walk.
+        if (
+          affected &&
+          path.relative(file, await fs.promises.realpath(file)) !== ""
+        ) {
+          files.delete(file);
+          return null;
+        }
         const stat = await fs.promises.stat(file);
         // v5 also reads the censorship edition stated by ComicInfo Tags.
         const stamp = `v5:${stat.mtimeMs}:${stat.size}`;
@@ -1215,7 +1258,7 @@ async function scanLibrary(
         return { file, stamp };
       } catch (error) {
         files.delete(file);
-        if (changedArchives.has(file) && errnoCode(error) === "ENOENT") {
+        if (affected?.has(file) && errnoCode(error) === "ENOENT") {
           nextUntagged.delete(file);
           return null;
         }
@@ -1315,7 +1358,10 @@ async function scanLibrary(
       affected
     );
     if (affected) {
-      for (const file of affected) untaggedStamps.delete(file);
+      for (const file of affected) {
+        untaggedStamps.delete(file);
+        availableFiles.delete(file);
+      }
       for (const [file, stamp] of nextUntagged) untaggedStamps.set(file, stamp);
       for (const file of files) availableFiles.add(file);
     } else {
@@ -1506,7 +1552,7 @@ function ownedCopiesOf(matches: DuplicateMatch[]): OwnedCopyRef[] {
   );
   const archivesBySourceKey = getStoredIndex().bySourceKey;
   const isMatchedArchive = (match: DuplicateMatch): boolean => {
-    if (match.path && archives.has(path.resolve(match.path))) return true;
+    if (match.path && archives.has(indexedPath(match.path))) return true;
     for (const archive of archivesBySourceKey.get(identityKey(match)) ?? [])
       if (archive.path && archives.has(archive.path)) return true;
     return false;
@@ -1849,7 +1895,7 @@ function buildChecker(
   inspect(incoming: GalleryIdentity[], verify: Verify): LibraryInspection;
 } {
   const tasksByGallery = duplicateTasksByGallery();
-  const excluded = new Set(excludedPaths.map((file) => path.resolve(file)));
+  const excluded = new Set(excludedPaths.map(indexedPath));
   const index = getStoredIndex();
   const tracked = (key: string) => owned.has(key) || tasksByGallery.has(key);
   const eligible = (candidate: GalleryIdentity) =>

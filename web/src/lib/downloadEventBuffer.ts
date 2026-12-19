@@ -1,50 +1,12 @@
 import type { DownloadTask } from "./api/downloads";
 import { mergeDownloadPoll, newerDownload } from "./downloadPoll";
 import { readField } from "../../../server/src/contracts/guards";
+import { PROGRESS_FIELDS } from "../../../server/src/contracts/downloads";
 
-/** Fields that move on every byte-level SSE tick; nothing else depends on them. */
-export const PROGRESS_FIELDS: ReadonlySet<string> = new Set([
-  "progressCurrent",
-  "progressTotal",
-  "speed",
-  "currentFile",
-  "bytesCurrent",
-  "bytesTotal",
-  "revision",
-]);
-
-function sameState(
-  a: DownloadTask["state"] | undefined,
-  b: DownloadTask["state"] | undefined
-): boolean {
-  if (a === b) return true;
-  if (!a || !b || a.type !== b.type) return false;
-  if (a.type === "retry-wait" && b.type === "retry-wait")
-    return a.retryAt === b.retryAt && a.retryCount === b.retryCount;
-  return true;
-}
-
-/**
- * True when `next` differs from `previous` only in progress counters, so the
- * update can be coalesced. Anything else (status, phase, state, errors, new
- * tasks) is a state change that must reach the UI immediately.
- */
-export function isProgressOnlyUpdate(
-  previous: DownloadTask | undefined,
-  next: DownloadTask
-): boolean {
-  if (!previous) return false;
-  for (const key of Object.keys(next)) {
-    if (
-      PROGRESS_FIELDS.has(key) ||
-      readField(previous, key) === readField(next, key)
-    )
-      continue;
-    if (key === "state" && sameState(previous.state, next.state)) continue;
-    return false;
-  }
-  return true;
-}
+export {
+  PROGRESS_FIELDS,
+  isProgressOnlyUpdate,
+} from "../../../server/src/contracts/downloads";
 
 /** `cached` with the progress counters (and revision) of a progress-only `tick`. */
 function withProgress(cached: DownloadTask, tick: DownloadTask): DownloadTask {

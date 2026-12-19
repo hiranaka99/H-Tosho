@@ -58,6 +58,34 @@ async function listTasks(): Promise<ListedTask[]> {
 const task = async (id: number) =>
   (await listTasks()).find((listed) => listed.id === id);
 
+test("the shared Task poll retains the latest Better Edition Search through settlement beyond page one", async () => {
+  const search = { type: "find-better-editions", payload: { seriesId: 5 } };
+  insertTask("completed", search);
+  const id = insertTask("running", search);
+  const newer = Array.from({ length: 100 }, () =>
+    insertTask("completed")
+  ).toReversed();
+  jobQueue.setProgressWithDetail(id, 3, 10, { phase: "searching" });
+  const running = await listTasks();
+  assert.deepEqual(
+    running.map((row) => row.id),
+    [...newer, id]
+  );
+  assert.equal(running.at(-1)?.progressCurrent, 3);
+  getDb()
+    .update(schema.jobs)
+    .set({ status: "completed" })
+    .where(eq(schema.jobs.id, id))
+    .run();
+  assert.equal((await task(id))?.status, "completed");
+  const next = insertTask("queued", search);
+  const latest = await listTasks();
+  assert.deepEqual(
+    latest.map((row) => row.id),
+    [next, ...newer.slice(0, 99)]
+  );
+});
+
 test("polls while an active Task progresses reuse hydrated Settled Tasks", () => {
   const settled = insertTask("completed");
   const active = insertTask("running");

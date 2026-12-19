@@ -87,7 +87,7 @@ api.get("/jobs", (c) =>
   revalidated(
     c,
     () => revisionTag("tasks", taskListRevision()),
-    () => jobQueue.list(100)
+    () => jobQueue.list(100, "find-better-editions")
   )
 );
 

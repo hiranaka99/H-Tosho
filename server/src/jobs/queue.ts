@@ -578,25 +578,40 @@ class JobQueue {
   }
 
   /**
-   * The newest `limit` Tasks. Settled Tasks hydrated by an earlier call are
+   * The newest `limit` Tasks, optionally retaining the latest of a given type.
+   * Settled Tasks hydrated by an earlier call are
    * reused without reading their row again, so treat the result as read-only.
    */
-  list(limit = 100): Job[] {
+  list(limit = 100, includeLatest?: JobType): Job[] {
     const db = getDb();
     if (this.settledDb !== db) {
       this.settledDb = db;
       this.settled.clear();
     }
+    const columns = {
+      id: schema.jobs.id,
+      status: schema.jobs.status,
+      dismissedAt: schema.jobs.dismissedAt,
+    };
     const heads = db
-      .select({
-        id: schema.jobs.id,
-        status: schema.jobs.status,
-        dismissedAt: schema.jobs.dismissedAt,
-      })
+      .select(columns)
       .from(schema.jobs)
       .orderBy(desc(schema.jobs.id))
       .limit(limit)
       .all();
+    // The shared poll also carries the latest search through settlement.
+    // Only append it when it fell outside the normal newest-first window.
+    const oldest = heads.at(-1);
+    if (includeLatest && oldest && heads.length === limit) {
+      const latest = db
+        .select(columns)
+        .from(schema.jobs)
+        .where(eq(schema.jobs.type, includeLatest))
+        .orderBy(desc(schema.jobs.id))
+        .limit(1)
+        .get();
+      if (latest && latest.id < oldest.id) heads.push(latest);
+    }
     const jobs = new Map<number, Job>();
     const missing: number[] = [];
     for (const head of heads) {

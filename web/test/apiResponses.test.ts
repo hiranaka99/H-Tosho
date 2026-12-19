@@ -6,6 +6,7 @@ import { duplicateCheckOf, startDownload } from "../src/lib/api/downloads.js";
 import { watchedSearchSummaries } from "../src/lib/api/following.js";
 import { jobs } from "../src/lib/api/jobs.js";
 import { librarySeries } from "../src/lib/api/libraries.js";
+import { series } from "../src/lib/api/series.js";
 
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;
@@ -18,6 +19,36 @@ afterEach(() => {
     globalThis.window = originalWindow;
   }
   Reflect.deleteProperty(globalThis, "htoshoAuthPromise");
+});
+
+test("shelves and detailed matches validate the same match fields with distinct IDs", async () => {
+  const identity = {
+    id: 5,
+    name: "Books",
+    libraryId: 7,
+    slug: "books",
+    bookCount: 1,
+  };
+  const fields = {
+    status: "matched",
+    confirmed: true,
+    providerId: null,
+    matchScore: 0.9,
+  };
+  const shelf = { ...identity, ...fields };
+  const match = { kavitaSeriesId: 5, ...fields };
+  const detail = { series: identity, match, metadata: null, kavita: null };
+  globalThis.fetch = async () => Response.json([shelf]);
+  assert.deepEqual(await librarySeries(7), [shelf]);
+  globalThis.fetch = async () => Response.json(detail);
+  assert.deepEqual(await series(5), detail);
+  for (const invalid of [{ confirmed: null }, { matchScore: "0.9" }]) {
+    globalThis.fetch = async () => Response.json([{ ...shelf, ...invalid }]);
+    await assert.rejects(librarySeries(7), ApiError);
+    globalThis.fetch = async () =>
+      Response.json({ ...detail, match: { ...match, ...invalid } });
+    await assert.rejects(series(5), ApiError);
+  }
 });
 
 test("a reply that matches its contract reaches the caller", async () => {

@@ -834,6 +834,8 @@ const HistoryRows = React.memo(function HistoryRows({
     if (!windowed || !listRef.current) return undefined;
     const list = listRef.current;
     const measurements = new ResizeObserver((entries) => {
+      // Recheck the end even when only the list (spacers or layout) grew.
+      if (entries.some((entry) => entry.target === list)) schedule();
       setHeights((current) => {
         let next: Map<number, number> | undefined;
         for (const entry of entries) {
@@ -865,7 +867,9 @@ const HistoryRows = React.memo(function HistoryRows({
       // and leave newly appended history below the reader.
       const adjustment =
         endAnchor?.tasks === currentLayout.tasks &&
-        endAnchor.scrollTop === scrollTop &&
+        // Native scroll anchoring may follow part of the expansion. Only
+        // moving back up beyond rounding error releases the end.
+        scrollTop >= endAnchor.scrollTop - 1 &&
         overshoot > 1
           ? overshoot
           : 0;
@@ -873,13 +877,12 @@ const HistoryRows = React.memo(function HistoryRows({
         if (scroller) scroller.scrollTop = scrollTop + adjustment;
         else window.scrollBy(0, adjustment);
       }
-      endAnchor =
-        overshoot - adjustment <= 1
-          ? {
-              tasks: currentLayout.tasks,
-              scrollTop: Math.round(scrollTop + adjustment),
-            }
-          : null;
+      // Remember where the end was even before reaching it. A jump to the
+      // bottom can race a size change before the scheduled scroll frame.
+      endAnchor = {
+        tasks: currentLayout.tasks,
+        scrollTop: scrollTop + Math.max(0, overshoot),
+      };
       const top = viewTop - rect.top + adjustment;
       const start = offsetIndex(currentLayout.offsets, top, true) - 1;
       const end = offsetIndex(currentLayout.offsets, top + viewHeight, false);
@@ -908,6 +911,7 @@ const HistoryRows = React.memo(function HistoryRows({
       schedule();
     };
     target.addEventListener("scroll", schedule, { passive: true });
+    measurements.observe(list, { box: "border-box" });
     window.addEventListener("resize", resize);
     return () => {
       measurements.disconnect();

@@ -391,6 +391,42 @@ function routedPage(ids: string[], nextCursor: string | null) {
   };
 }
 
+test("All sources keeps the focused control across windowing and column changes", async ({
+  page,
+}) => {
+  const append = Promise.withResolvers<void>();
+  await page.route(UNIFIED_SEARCH_URL, async (route) => {
+    const more = !!route.request().postDataJSON().cursor;
+    if (more) await append.promise;
+    const ids = Array.from({ length: more ? 50 : 100 }, (_, i) =>
+      String(i + (more ? 101 : 1))
+    );
+    await route.fulfill({
+      json: {
+        ...routedPage(ids, more ? null : "next"),
+        loadedUniqueCount: more ? 150 : 100,
+      },
+    });
+  });
+  await openUnifiedTab(page);
+  await runUnifiedQuery(page, routedQuery);
+  await page.getByRole("button", { name: "Load more", exact: true }).click();
+  const details = page.getByRole("button", {
+    name: "View details for Back Fixture 99",
+    exact: true,
+  });
+  await details.focus();
+  append.resolve();
+  await expect(page.locator('p[role="status"]')).toContainText("150 galleries");
+  await expect(details).toBeFocused();
+  const width = () =>
+    details.evaluate((el) => el.closest("article")!.clientWidth);
+  const previousWidth = await width();
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect.poll(width).not.toBe(previousWidth);
+  await expect(details).toBeFocused();
+});
+
 test("Load more checks only new galleries after a minute and keeps large grids windowed", async ({
   page,
 }) => {

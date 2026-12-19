@@ -19,6 +19,8 @@ const {
   noteDownloadedArchive,
   withDuplicateChecker,
   invalidateDuplicateLibrary,
+  invalidateDuplicateArchive,
+  invalidateDuplicateFolder,
   resolveDuplicateGallery,
   rememberDuplicateLibraryRoots,
   lookupLibraryMatches,
@@ -665,6 +667,54 @@ test("a merge replaces the old path immediately and keeps unrelated disk probes 
   );
   assert.ok(!access.mock.calls.some((call) => call.arguments[0] === retained));
   assert.ok(!listing.mock.calls.some((call) => call.arguments[0] === folder));
+});
+
+test("canonical merge writes and configured root aliases share a single live archive identity", async (t) => {
+  const alias = folder + "-link";
+  try {
+    fs.symlinkSync(folder, alias, "junction");
+  } catch {
+    t.skip("directory links unavailable");
+    return;
+  }
+  const source = archive("Moving.cbz");
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: alias });
+  const items = [gallery("nhentai", "2")];
+  const matches = async () =>
+    (await lookupLibraryMatches(items)).reports[0].matches;
+  assert.equal((await matches()).length, 1);
+  const listing = t.mock.method(fs.promises, "readdir");
+  const target = path.join(folder, "Series");
+  const merge = await mergeCbzFiles([source], target);
+  assert.deepEqual(merge.failed, []);
+  assert.deepEqual(
+    (await matches()).map((m) => m.path),
+    merge.moved
+  );
+  const linked = path.join(alias, "Series", path.basename(merge.moved[0]));
+  invalidateDuplicateArchive(linked);
+  assert.deepEqual(
+    (await matches()).map((m) => m.path),
+    merge.moved
+  );
+  assert.equal(
+    (await findDuplicateReports(items, [linked])).reports[0].matches.length,
+    0
+  );
+  assert.equal(listing.mock.callCount(), 0);
+  rememberDuplicateLibraryRoots([
+    kavitaLibrary({ id: 1, name: "Library", paths: [folder] }),
+  ]);
+  assert.equal((await scanLibraryArchives()).copies.length, 1);
+  // Only the configured root is a trusted alias, not arbitrary child links.
+  const outside = fs.mkdtempSync(path.join(dataDir, "other-"));
+  fs.copyFileSync(linked, path.join(outside, "Other.cbz"));
+  fs.symlinkSync(outside, path.join(folder, "child"), "junction");
+  invalidateDuplicateArchive(path.join(alias, "child", "Other.cbz"));
+  assert.equal((await scanLibraryArchives()).copies.length, 1);
+  fs.unlinkSync(linked);
+  invalidateDuplicateFolder(target);
+  assert.deepEqual(await matches(), []);
 });
 
 test("upgrading a library adds untagged stamps and keeps existing duplicate identities", async () => {

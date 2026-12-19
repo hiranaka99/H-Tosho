@@ -190,6 +190,29 @@ test("metadata matches leave libraries and download import states cached even wi
   }
 });
 
+test("a retried download scan refreshes only the failed badge for its path even after the original Task aged out", async () => {
+  const { qc, poll } = await harness([]);
+  for (const id of [1, 2]) {
+    qc.setQueryData(queryKeys.downloadsLibrary(id), {
+      state: "failed",
+      jobId: id,
+      scanPath: `/out/${id}.cbz`,
+      message: "Failed",
+    });
+  }
+  await poll([
+    task(120, "scan-downloaded", "completed", { path: "/out/2.cbz" }),
+  ]);
+  assert.equal(
+    qc.getQueryState(queryKeys.downloadsLibrary(2))?.isInvalidated,
+    true
+  );
+  assert.equal(
+    qc.getQueryState(queryKeys.downloadsLibrary(1))?.isInvalidated,
+    false
+  );
+});
+
 test("scans refresh importing and unresolved downloads, preserving imported and failed results", async () => {
   for (const type of ["scan-downloaded", "scan-new"]) {
     const { qc, poll } = await harness([]);

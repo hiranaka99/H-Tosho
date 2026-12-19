@@ -249,6 +249,30 @@ test("Completed requests import states only for mounted rows as the window moves
   ).toBeInViewport();
 });
 
+test("the end stays visible when the windowed list grows between row measurements", async ({
+  page,
+}) => {
+  await openManager(
+    page,
+    Array.from({ length: 200 }, (_, index) => completed(200 - index))
+  );
+  await page.getByRole("radio", { name: /^Completed/ }).click();
+  const list = page.locator("[data-windowed]");
+  // Jump as soon as the window is mounted, before waiting for row sizes.
+  await expect(list).toBeAttached();
+  await page.getByRole("main").evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  const last = list.getByText("Gallery 1", { exact: true }).first();
+  await expect(last).toBeInViewport();
+  // A list layout change can move the end without resizing any measured row.
+  await list.evaluate((el) => {
+    el.style.paddingTop = "100vh";
+    el.style.overflowAnchor = "none";
+  });
+  await expect(last).toBeInViewport();
+});
+
 test("expanded completed history mounts a window and keeps keyboard actions available", async ({
   page,
 }) => {

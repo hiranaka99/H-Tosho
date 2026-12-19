@@ -92,12 +92,17 @@ export function SuggestedFollows({
   const sectionRef = React.useRef<HTMLElement>(null);
   const hasItems = items.length > 0;
   React.useLayoutEffect(() => {
-    if (hasItems && restoreScrollTop !== undefined) {
-      sectionRef.current?.closest("main")?.scrollTo({
-        top: restoreScrollTop,
-        behavior: "instant",
-      });
-    }
+    const main = sectionRef.current?.closest("main");
+    if (!hasItems || restoreScrollTop === undefined || !main) return undefined;
+    const restore = () =>
+      main.scrollTo({ top: restoreScrollTop, behavior: "instant" });
+    restore();
+    // Scrolling into the feed replaces intrinsic card estimates with measured
+    // heights. Reapply the saved offset after that first layout and anchoring.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(restore);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [hasItems, restoreScrollTop]);
   if (!items.length) return null;
 

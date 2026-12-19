@@ -1,3 +1,4 @@
+import type { SeriesMatchFields } from "./responses/seriesMatchFields";
 import type { Guarded } from "../../../../server/src/contracts/guards";
 import { type RequestSignalOption, request, requestGet } from "./core";
 import { isOk } from "./responses/common";
@@ -26,7 +27,7 @@ export interface KavitaLibrary {
   monitor?: boolean;
 }
 
-export interface SeriesRow {
+export interface SeriesRow extends SeriesMatchFields {
   id: number;
   libraryId?: number;
   libraryName?: string;
@@ -36,16 +37,8 @@ export interface SeriesRow {
   /** Total page count across the series' chapters (Kavita-tracked). */
   pageCount?: number | null;
   cover?: string | null;
-  status: string;
-  providerId?: string | null;
-  providerSeriesId?: string | null;
-  matchScore?: number | null;
-  /** A user explicitly accepted this candidate. */
-  confirmed?: boolean;
-  lastSyncedAt?: string | null;
   /** When the series was added to Kavita (Kavita's series creation date). */
   dateAdded?: string | null;
-  errorMessage?: string | null;
   /** Provider artist names from the stored match metadata (empty when unmatched or unknown). */
   artists?: string[];
   /** Saved Kavita tags, with stored match tags as a fallback if metadata is unavailable. */
