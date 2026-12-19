@@ -3,7 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { createHash } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
+import crypto, { createHash } from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
 import { spawnSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
@@ -197,6 +199,221 @@ async function runApproved(f: CoverFixture, previewId: string) {
   );
   return { queued, result };
 }
+
+async function volumeFixture(count = 6) {
+  const f = fixture();
+  const selections = Array.from({ length: count }, (_, i) => ({
+    kind: "volume" as const,
+    volumeId: f.volumeId + i,
+    nativeLock: "saved" as const,
+  }));
+  const images = new Map(
+    selections.map(({ volumeId }) => [volumeId, original])
+  );
+  const uploaded = new Set<number>();
+  const volume = await f.client.getVolumeForCoverHistory(f.volumeId);
+  const stats = { reads: 0, peakReads: 0, peakUploads: 0 };
+  let reading = 0,
+    uploading = 0;
+  f.client.getVolumeForCoverHistory = async (id) => ({
+    ...volume,
+    id,
+    coverImageLocked: !uploaded.has(id) && images.get(id) !== original,
+    coverImage: uploaded.has(id) ? "converted.png" : volume.coverImage,
+  });
+  f.client.getVolumeCoverForHistory = async (id) => {
+    stats.reads++;
+    stats.peakReads = Math.max(stats.peakReads, ++reading);
+    await setImmediate();
+    reading--;
+    return { data: images.get(id)!, contentType: "image/png" };
+  };
+  f.client.updateVolumeCover = async (id, image, lock) => {
+    stats.peakUploads = Math.max(stats.peakUploads, ++uploading);
+    await setImmediate();
+    uploading--;
+    assert.deepEqual(image, original);
+    assert.equal(lock, false);
+    uploaded.add(id);
+    images.set(id, converted);
+  };
+  await libraryMutations.run([`series:${f.id}`], () =>
+    withMetadataHistory(
+      f.client,
+      f.id,
+      "provider-apply",
+      {},
+      async (journal) => {
+        for (const { volumeId } of selections) {
+          await journal.captureVolumeCover(volumeId);
+          images.set(volumeId, coverImage(volumeId % 255, 35, 91));
+        }
+      }
+    )
+  );
+  const operationId = listMetadataHistory(f.id).items[0].id;
+  stats.peakReads = stats.reads = 0;
+  const preview = () =>
+    createMetadataRestorePreview(f.client, f.id, operationId, {
+      snapshot: "before",
+      fields: [],
+      covers: selections,
+    });
+  return { f, selections, images, uploaded, stats, preview };
+}
+
+test("preview observes four covers at a time and publishes one ordered preview", async (t) => {
+  const { preview, selections, stats } = await volumeFixture();
+  const prepare = t.mock.method(Database.prototype, "prepare");
+  const result = await preview();
+  assert.equal(result.canRestore, true);
+  assert.equal(stats.peakReads, 4);
+  assert.deepEqual(
+    result.covers!.map((c) => c.target),
+    selections.map(({ volumeId }) => ({ kind: "volume", volumeId }))
+  );
+  const writes = prepare.mock.calls.filter(({ arguments: [sql] }) =>
+    /^(insert into|update) "metadata_restore_previews".*"preview_json"/i.test(
+      sql
+    )
+  );
+  assert.equal(writes.length, 1);
+});
+
+test("cleanup between preview reads keeps already inspected images pinned", async () => {
+  const { f, images, preview } = await volumeFixture();
+  images.set(f.volumeId, external);
+  const read = f.client.getVolumeCoverForHistory;
+  f.client.getVolumeCoverForHistory = async (id) => {
+    if (id === f.volumeId + 4) pruneUnusedCoverAssets();
+    return read(id);
+  };
+  const result = await preview();
+  assert.deepEqual(
+    retainedPreviewCoverAsset(f.id, result.id, hash(external))?.data,
+    external
+  );
+});
+
+test("execution rechecks four images at once, uploads three at once and only downloads again for readback", async () => {
+  const { f, preview, selections, stats, uploaded } = await volumeFixture();
+  const result = await preview();
+  stats.peakReads = stats.reads = 0;
+  const readPeaks: number[] = [];
+  const upload = f.client.updateVolumeCover;
+  f.client.updateVolumeCover = async (...args) => {
+    readPeaks.push(stats.peakReads);
+    await upload(...args);
+  };
+  await runApproved(f, result.id);
+  assert.equal(readPeaks[0], 4);
+  assert.equal(stats.peakUploads, 3);
+  assert.equal(stats.reads, selections.length * 2);
+  assert.equal(uploaded.size, selections.length);
+});
+
+test("a changed image with the same token blocks every upload before execution", async () => {
+  const { f, preview, selections, images, uploaded } = await volumeFixture();
+  const result = await preview();
+  images.set(selections.at(-1)!.volumeId, external);
+  await assert.rejects(runApproved(f, result.id), /changed after preview/);
+  assert.equal(uploaded.size, 0);
+});
+
+test("a native lock changed while earlier volumes upload blocks that volume", async () => {
+  const { f, preview, selections, uploaded } = await volumeFixture();
+  const result = await preview();
+  const last = selections.at(-1)!.volumeId;
+  const read = f.client.getVolumeForCoverHistory;
+  f.client.getVolumeForCoverHistory = async (id) => {
+    const volume = await read(id);
+    if (uploaded.size && id === last) volume.coverImageLocked = false;
+    return volume;
+  };
+  await assert.rejects(runApproved(f, result.id), /changed after preparation/);
+  assert.equal(uploaded.has(last), false);
+  assert.ok(uploaded.size > 0);
+});
+
+test("a burst of retained images reads a live preview once and reuses only verified assets", async (t) => {
+  process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB = "160";
+  t.after(() => {
+    process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB = "40";
+  });
+  const { f, preview, images } = await volumeFixture(21);
+  const result = await preview();
+  const assets = [...images.values()].map((data) => ({ id: hash(data), data }));
+  const prepare = t.mock.method(Database.prototype, "prepare");
+  const hashes = t.mock.method(crypto, "createHash");
+  syncBuiltinESMExports();
+  try {
+    for (let pass = 0; pass < 2; pass++) {
+      for (const { id, data } of assets) {
+        assert.deepEqual(
+          retainedPreviewCoverAsset(f.id, result.id, id)?.data,
+          data
+        );
+      }
+    }
+    assert.equal(hashes.mock.callCount(), assets.length);
+  } finally {
+    hashes.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const statements = prepare.mock.calls.map(({ arguments: [sql] }) => sql);
+  assert.equal(
+    statements.filter((sql) => /from "metadata_restore_plans"/i.test(sql))
+      .length,
+    0
+  );
+  assert.equal(
+    statements.filter((sql) =>
+      /"preview_json".*from "metadata_restore_previews"/i.test(sql)
+    ).length,
+    1
+  );
+  assert.equal(
+    statements.filter((sql) => /"data".*from "metadata_assets"/i.test(sql))
+      .length,
+    images.size
+  );
+
+  const id = hash(images.get(f.volumeId)!);
+  getDb()
+    .update(schema.metadataAssets)
+    .set({ data: external })
+    .where(eq(schema.metadataAssets.id, id))
+    .run();
+  assert.equal(retainedPreviewCoverAsset(f.id, result.id, id), null);
+  getDb()
+    .delete(schema.metadataRestorePreviews)
+    .where(eq(schema.metadataRestorePreviews.id, result.id))
+    .run();
+  assert.equal(
+    retainedPreviewCoverAsset(
+      f.id,
+      result.id,
+      hash(images.get(f.volumeId + 1)!)
+    ),
+    null
+  );
+});
+
+test("a cached image loses preview authorization at expiry even without a database write", async (t) => {
+  const f = fixture();
+  const operationId = await sourceSnapshot(f, "series");
+  const preview = await createMetadataRestorePreview(
+    f.client,
+    f.id,
+    operationId,
+    { snapshot: "before", fields: [], covers: [{ kind: "series" }] }
+  );
+  const read = () =>
+    retainedPreviewCoverAsset(f.id, preview.id, hash(replaced));
+  assert.ok(read());
+  t.mock.method(Date, "now", () => Date.parse(preview.expiresAt));
+  assert.equal(read(), null);
+});
 
 for (const kind of ["series", "volume"] as const)
   test(`${kind} restores retained input through the supported API and journals actual re-encoded output and native lock`, async () => {

@@ -1,6 +1,18 @@
 import type Database from "better-sqlite3";
 import { rowsOf } from "../contracts/guards.js";
 
+// Until the single preview INSERT, maintenance must keep both the source
+// operation and the images already inspected. Never hold image bytes here.
+const preparing = new Map<Set<string>, string>();
+export function pinPreparingPreview(operationId: string) {
+  const assets = new Set<string>();
+  preparing.set(assets, operationId);
+  return { assets, release: () => preparing.delete(assets) };
+}
+export function preparingAssetsJson(): string {
+  return JSON.stringify([...preparing.keys()].flatMap((ids) => [...ids]));
+}
+
 /** Both history checkpoints and durable preview/approval evidence own image assets. */
 export const PRUNE_UNUSED_COVER_ASSETS_SQL = `WITH plan_covers AS (
   SELECT cover.value AS val FROM metadata_restore_plans plan, json_each(plan.covers_json) cover WHERE plan.covers_json <> '[]'
@@ -40,12 +52,15 @@ export function pruneMetadataHistory(
     sqlite
       .prepare("DELETE FROM metadata_restore_previews WHERE expires_at <= ?")
       .run(nowIso);
+    const pinned = new Set(preparing.values());
     const expiredIds = rowsOf(
       sqlite.prepare(expiredQuery).all(cutoff, nowIso),
       {
         id: "string",
       }
-    ).map((row) => row.id);
+    )
+      .map((row) => row.id)
+      .filter((id) => !pinned.has(id));
     for (let i = 0; i < expiredIds.length; i += 400) {
       const batch = expiredIds.slice(i, i + 400);
       const placeholders = batch.map(() => "?").join(",");
@@ -82,6 +97,10 @@ export function pruneMetadataHistory(
         WHERE operation.id = plan.source_operation_id OR operation.id = plan.operation_id)`
       )
       .run(cutoff);
-    sqlite.exec(PRUNE_UNUSED_COVER_ASSETS_SQL);
+    sqlite
+      .prepare(
+        `${PRUNE_UNUSED_COVER_ASSETS_SQL} AND id NOT IN (SELECT value FROM json_each(?))`
+      )
+      .run(preparingAssetsJson());
   })();
 }

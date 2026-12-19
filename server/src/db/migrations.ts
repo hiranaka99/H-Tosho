@@ -10,6 +10,8 @@ import {
   migrateRecommendationHistoryColumns,
 } from "./legacyColumns.js";
 import { addColumnIfMissing, tableColumns } from "./tableInfo.js";
+import { isMetadataSnapshot } from "../contracts/metadataHistory.js";
+import { changedMetadataFields } from "../contracts/metadataRestore.js";
 import {
   isPositiveId,
   isRecord,
@@ -124,6 +126,37 @@ function createIndexes(sqlite: Database.Database, following = false): void {
         `CREATE ${index.config.unique ? "UNIQUE " : ""}INDEX IF NOT EXISTS ${quote(index.config.name)} ON ${quote(table.name)} (${columns.join(", ")})${where}`
       );
     }
+  }
+}
+
+function backfillHistoryChanges(sqlite: Database.Database): void {
+  addColumnIfMissing(
+    sqlite,
+    "metadata_operations",
+    "changed_fields_json",
+    "TEXT NOT NULL DEFAULT '[]'"
+  );
+  // Keep only one pair of snapshots in memory during the upgrade.
+  const next =
+    sqlite.prepare(`SELECT sequence, before_json, after_json FROM metadata_operations
+    WHERE sequence > ? AND after_json IS NOT NULL ORDER BY sequence LIMIT 1`);
+  const update = sqlite.prepare(
+    "UPDATE metadata_operations SET changed_fields_json = ? WHERE sequence = ?"
+  );
+  let sequence = 0;
+  for (;;) {
+    const row = rowOf(next.get(sequence), {
+      sequence: "number",
+      before_json: "string",
+      after_json: "string",
+    });
+    if (!row) break;
+    sequence = row.sequence;
+    const before = parseJson(row.before_json),
+      after = parseJson(row.after_json);
+    if (!isMetadataSnapshot(before) || !isMetadataSnapshot(after)) continue;
+    const fields = changedMetadataFields(before, after);
+    if (fields.length) update.run(JSON.stringify(fields), sequence);
   }
 }
 
@@ -358,6 +391,12 @@ export function migrateSchema(sqlite: Database.Database): void {
     () => {
       // 29: indexes for listing Better Edition finds and reading the search memory.
       createIndexes(sqlite, true);
+    },
+    () => {
+      // 30: match the per-series ordering of both history and retention.
+      sqlite.exec("DROP INDEX IF EXISTS idx_metadata_operations_series");
+      createIndexes(sqlite, true);
+      backfillHistoryChanges(sqlite);
     },
   ];
   for (const [index, migration] of migrations.entries()) {
