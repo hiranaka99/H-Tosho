@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import type { DoujinSource } from "./api";
+import type { DoujinSource } from "./api/doujin";
 import { doujinProviderDescriptors } from "../../../server/src/contracts/doujinProviders/index";
 import { isDoujinSource } from "../../../server/src/contracts/doujin";
 

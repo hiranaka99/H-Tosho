@@ -3,7 +3,7 @@ import type {
   DownloadHistoryPage,
   DownloadTask,
   DownloadedGallery,
-} from "./api";
+} from "./api/downloads";
 import {
   downloadActions,
   downloadState,

@@ -1,9 +1,9 @@
-import { api } from "./api";
+import { recommendations } from "./api/recommendations";
 
 /** Load once when the authenticated app opens; all pages share the same picks. */
 export const recommendationQuery = {
   queryKey: ["recommendations"] as const,
-  queryFn: api.recommendations,
+  queryFn: recommendations,
   staleTime: Infinity,
   gcTime: Infinity,
   refetchOnMount: false,

@@ -1,9 +1,9 @@
+import type { DoujinSearchResult } from "./api/doujin";
 import type {
-  DoujinSearchResult,
   FeedbackRequest,
   RecommendationFeedback,
   RecommendationSet,
-} from "./api";
+} from "./api/recommendations";
 import {
   applyFeedback,
   normalizeArtist,
