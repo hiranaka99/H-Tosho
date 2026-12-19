@@ -259,7 +259,8 @@ export function SidebarStatus({ live = true }: { live?: boolean }) {
     useQuery({
       queryKey: queryKeys.jobs(),
       queryFn: getJobs,
-      // Polled by the Settle tracker: an interval here would add its own timer.
+      // The Settle tracker owns the initial fetch and polling.
+      enabled: false,
       select: selectSidebarJobs,
     }).data ?? NO_SIDEBAR_JOBS;
   const downloads =

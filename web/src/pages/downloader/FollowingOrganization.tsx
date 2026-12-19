@@ -373,7 +373,7 @@ export function WatchEditor({
   globalInterval: number;
   initialFocus?: "name" | "folder";
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (folderId: number | null) => void;
   onRefresh: () => Promise<unknown>;
 }) {
   const qc = useQueryClient();
@@ -409,7 +409,7 @@ export function WatchEditor({
     setPending(true);
     setError("");
     try {
-      await api.updateWatchedSearch(watch.id, {
+      const saved = await api.updateWatchedSearch(watch.id, {
         expectedRevision: watch.revision,
         displayName: name.trim() || null,
         folderId: folder ? Number(folder) : null,
@@ -422,7 +422,7 @@ export function WatchEditor({
         onRefresh(),
         qc.invalidateQueries({ queryKey: queryKeys.watchedGalleryFeed() }),
       ]);
-      onSaved();
+      onSaved(saved.folderId);
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 409) {
         setConflictRevision(watch.revision);

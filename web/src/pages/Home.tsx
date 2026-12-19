@@ -208,13 +208,14 @@ function useLiveTask(
   const { data } = useQuery({
     queryKey: queryKeys.jobs(),
     queryFn: api.jobs,
-    // Polled by the Settle tracker: an interval here would add its own timer.
+    // The Settle tracker owns the initial fetch and polling.
+    enabled: false,
     select,
   });
   return data !== undefined ? data : (known ?? null);
 }
 
-export function Home() {
+export function Home({ startupReady }: { startupReady: boolean }) {
   const qc = useQueryClient(),
     navigate = useNavigate();
   const {
@@ -289,6 +290,7 @@ export function Home() {
   const activity = useQuery({
     queryKey: queryKeys.homeActivity(),
     queryFn: api.homeActivity,
+    enabled: startupReady,
     refetchInterval: 120_000,
   });
   const updates = useQuery({
@@ -299,6 +301,7 @@ export function Home() {
   const completed = useQuery({
     queryKey: queryKeys.downloadsCompleted(),
     queryFn: api.downloadsCompleted,
+    enabled: startupReady,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const recommendationItems = React.useMemo(
@@ -542,7 +545,7 @@ export function Home() {
   const uncertain = useQuery({
     queryKey: queryKeys.lowConfidence(),
     queryFn: api.lowConfidenceCount,
-    enabled: configured,
+    enabled: configured && startupReady,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
   const uncertainCount = configured ? (uncertain.data?.count ?? 0) : 0;
@@ -553,6 +556,7 @@ export function Home() {
   const betterEditions = useQuery({
     queryKey: queryKeys.betterEditions("count"),
     queryFn: api.betterEditionWaitingCount,
+    enabled: startupReady,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const waitingBetterEditions = betterEditions.data?.count ?? 0;

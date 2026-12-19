@@ -65,6 +65,26 @@ test("createSingleFlight coalesces concurrent bursts and resets after completion
   assert.equal(await next, "ok-2");
 });
 
+test("a new tab reuses the hint and even a silent landing 401 clears it", async () => {
+  const map = new Map<string, string>();
+  const localStorage = {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => map.set(key, value),
+    removeItem: (key: string) => map.delete(key),
+  };
+  Reflect.set(globalThis, "window", { localStorage });
+  writeAuthSessionHint(true);
+  assert.equal(map.get(AUTH_SESSION_HINT_KEY), "1");
+  Reflect.set(globalThis, "window", { localStorage });
+  assert.equal(readAuthSessionHint(), true);
+
+  globalThis.fetch = async () => Response.json({}, { status: 401 });
+  const qc = new QueryClient();
+  prefetchLandingRouteData(qc, "/jobs");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(readAuthSessionHint(), false);
+});
+
 test("auth session hint helpers round-trip safely and tolerate failing storage", () => {
   const map = new Map<string, string>();
   const storage = {
@@ -117,18 +137,25 @@ test("prefetchLandingRouteData prefetches primary queries per route without disp
       "/",
       [
         "/api/home/matches",
-        "/api/home/activity",
         "/api/home/updates",
         "/api/watched-searches/feed?view=inbox&offset=0&limit=4&includeWatches=false",
-        "/api/downloads/completed",
-        "/api/series/low-confidence",
-        "/api/doujin/better-editions/count",
       ],
     ],
     [
       "/libraries/4",
       [
         "/api/kavita/libraries",
+        "/api/kavita/libraries/4/series",
+        "/api/libraries/4/override",
+        "/api/series/low-confidence",
+        "/api/kavita/status",
+      ],
+    ],
+    [
+      "/libraries/review?filter=all",
+      [
+        "/api/kavita/libraries",
+        "/api/series/needs-review",
         "/api/series/low-confidence",
         "/api/kavita/status",
       ],
