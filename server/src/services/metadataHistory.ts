@@ -29,7 +29,7 @@ import {
 import {
   RESTORABLE_METADATA_FIELDS,
   getMetadataRestoreFieldAvailability,
-  metadataValueKey,
+  changedMetadataFields,
 } from "../contracts/metadataRestore.js";
 import { getKavitaConnection } from "./settings.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
@@ -476,6 +476,7 @@ export async function withMetadataHistory<T>(
   db.update(schema.metadataOperations)
     .set({
       afterJson: after ? JSON.stringify(after) : null,
+      changedFieldsJson: JSON.stringify(changedMetadataFields(before, after)),
       status,
       message:
         [
@@ -505,21 +506,15 @@ export async function withMetadataHistory<T>(
 
 type Row = Omit<
   typeof schema.metadataOperations.$inferSelect,
-  "desiredJson" | "connectionKey" | "seriesId" | "policyRevision" | "version"
+  | "desiredJson"
+  | "connectionKey"
+  | "seriesId"
+  | "policyRevision"
+  | "version"
+  | "beforeJson"
+  | "afterJson"
 >;
-function summary(
-  row: Row,
-  cover?: CoverHistory,
-  parsedBefore?: MetadataSnapshot,
-  parsedAfter?: MetadataSnapshot | null
-): MetadataHistoryEntry {
-  const before = parsedBefore ?? parseMetadataSnapshot(row.beforeJson);
-  const after =
-    parsedAfter !== undefined
-      ? parsedAfter
-      : row.afterJson
-        ? parseMetadataSnapshot(row.afterJson)
-        : null;
+function summary(row: Row, cover?: CoverHistory): MetadataHistoryEntry {
   return {
     id: row.id,
     sequence: row.sequence,
@@ -529,13 +524,7 @@ function summary(
     finishedAt: row.finishedAt,
     fields: parseFieldList(row.fieldsJson),
     changedFields: [
-      ...(after
-        ? Object.keys(before.fields).filter(
-            (field) =>
-              metadataValueKey(before.fields[field]) !==
-              metadataValueKey(after.fields[field])
-          )
-        : []),
+      ...parseFieldList(row.changedFieldsJson),
       ...(cover?.series?.changed ||
       cover?.volumes.some((volume) => volume.changed)
         ? ["cover"]
@@ -556,8 +545,7 @@ export function listMetadataHistory(seriesId: number, cursor?: number) {
       createdAt: schema.metadataOperations.createdAt,
       finishedAt: schema.metadataOperations.finishedAt,
       fieldsJson: schema.metadataOperations.fieldsJson,
-      beforeJson: schema.metadataOperations.beforeJson,
-      afterJson: schema.metadataOperations.afterJson,
+      changedFieldsJson: schema.metadataOperations.changedFieldsJson,
       message: schema.metadataOperations.message,
       jobId: schema.metadataOperations.jobId,
       restoredFromOperationId:
@@ -635,7 +623,7 @@ export function metadataHistoryDetail(
         : result;
     });
   return {
-    ...summary(row, covers, before, after),
+    ...summary(row, covers),
     before: publicSnapshot(before),
     after: after ? publicSnapshot(after) : null,
     ...(covers ? { covers } : {}),
