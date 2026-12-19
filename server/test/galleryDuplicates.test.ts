@@ -674,7 +674,7 @@ test("upgrading a library adds untagged stamps and keeps existing duplicate iden
     migrateSchema(legacy);
     legacy.exec(`
       DROP TABLE untagged_archives;
-      DELETE FROM schema_migrations WHERE version >= 30;
+      DELETE FROM schema_migrations WHERE version >= 32;
       INSERT INTO key_value_store VALUES ('duplicate-file:kept.cbz', '{}');
     `);
     migrateSchema(legacy);

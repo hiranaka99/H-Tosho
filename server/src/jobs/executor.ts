@@ -477,7 +477,14 @@ async function runMatchingJob(
   };
 
   const resolveIds = async (ids: number[]): Promise<Target[]> => {
-    const resolved = await Promise.allSettled(ids.map((id) => byId(id)));
+    // Keep successful identities in the Task context even if a sibling fails.
+    const resolved = await mapLimit(ids, 6, async (id) => {
+      try {
+        return { status: "fulfilled" as const, value: await byId(id) };
+      } catch (reason) {
+        return { status: "rejected" as const, reason };
+      }
+    });
     const found: Target[] = [];
     for (const result of resolved)
       if (result.status === "fulfilled") found.push(result.value);

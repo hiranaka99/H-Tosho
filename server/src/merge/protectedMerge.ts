@@ -21,7 +21,6 @@ import {
   hashArchiveFile,
   listCbzFilesAsync,
   mergeCbzFiles,
-  readComicInfo,
   resolveExistingFileAsync,
   setComicInfoFields,
 } from "../lib/cbz.js";
@@ -38,7 +37,7 @@ import {
   type MetadataJournal,
 } from "../services/metadataHistory.js";
 import {
-  MergeKavitaCache,
+  MergeAuthorityCache,
   canonicalMergePath,
   parseMergeProtectionRequest,
   requireMergeAuthority,
@@ -543,7 +542,7 @@ export function createProtectedMerge(
     signal: AbortSignal | undefined,
     journal: MetadataJournal | undefined,
     review: ResolvedMergeAuthority,
-    kavitaCache: MergeKavitaCache
+    authorityCache: MergeAuthorityCache
   ): Promise<MergeJobResult> {
     let sourceFiles = job.payload.sourceFiles ?? [];
     validateMergeDownloads(job.payload.downloads);
@@ -600,16 +599,16 @@ export function createProtectedMerge(
       if (!state) throw new Error("Merge protection state is missing");
       return state;
     };
-    const recheck = async (reuseChapters = false) => {
+    const recheck = async (reuseKavita = false) => {
       checkCancelled(job.id, signal);
-      if (!reuseChapters) kavitaCache.clear();
+      if (!reuseKavita) authorityCache.clearKavita();
       const current = await resolveMergeAuthority(
         session,
         deps.kavita,
         deps.settings,
         reviewRequestForJob(job, sourceFiles),
         job.payload.mergeProtection,
-        reuseChapters ? kavitaCache : undefined
+        authorityCache
       );
       requireMergeAuthority(current.preview);
       if (current.state.seriesName !== stampName)
@@ -733,7 +732,7 @@ export function createProtectedMerge(
       for (const file of await listCbzFilesAsync(targetDir)) {
         checkCancelled(job.id, signal);
         if (editedPaths.has(await archiveResourceAsync(file))) continue;
-        const xml = await readComicInfo(file);
+        const xml = await authorityCache.comicInfo(file);
         if (!xml || parseComicInfo(xml).fields.Series !== renamedSeries) {
           await setComicInfoFields(
             file,
@@ -765,6 +764,7 @@ export function createProtectedMerge(
         return currentProtection().targetSeriesId !== id;
       }
     );
+    authorityCache.clearKavita();
     const verified = await rescanAndVerifyMerge(
       session,
       deps.settings,
@@ -1198,7 +1198,7 @@ export function createProtectedMerge(
         path.resolve(dl.downloadDirectory),
         folder
       );
-      const kavitaCache = new MergeKavitaCache(
+      const authorityCache = new MergeAuthorityCache(
         timing.kavitaCacheTtlMs,
         timing.now
       );
@@ -1208,7 +1208,7 @@ export function createProtectedMerge(
         deps.settings,
         { targetDir, seriesName: folder },
         undefined,
-        kavitaCache
+        authorityCache
       );
       requireMergeAuthority(initial.preview);
 
@@ -1227,7 +1227,7 @@ export function createProtectedMerge(
           seriesName: initial.state.seriesName,
         },
         initial.state,
-        kavitaCache
+        authorityCache
       );
       requireMergeAuthority(rechecked.preview);
 
@@ -1393,17 +1393,16 @@ export function createProtectedMerge(
           const session = requireSession(
             "Kavita is not configured; protection cannot be verified"
           );
-          const kavitaCache = new MergeKavitaCache(
-            timing.kavitaCacheTtlMs,
-            timing.now
-          );
+          // The global lock covers publication. Only the explicit rechecks
+          // before cleanup/scan and after verification need fresh Kavita data.
+          const authorityCache = new MergeAuthorityCache(Infinity, timing.now);
           const current = await resolveMergeAuthority(
             session,
             deps.kavita,
             deps.settings,
             reviewRequestForJob(job),
             job.payload.mergeProtection,
-            kavitaCache
+            authorityCache
           );
           requireMergeAuthority(current.preview);
           job.payload.mergeProtection = current.state;
@@ -1427,7 +1426,7 @@ export function createProtectedMerge(
                     signal,
                     journal,
                     current,
-                    kavitaCache
+                    authorityCache
                   ),
                 job.id
               )
@@ -1438,7 +1437,7 @@ export function createProtectedMerge(
                 signal,
                 undefined,
                 current,
-                kavitaCache
+                authorityCache
               );
           // After the merge's own history entry: the repair records its own.
           return repairMergedCover(job, result, log, signal);

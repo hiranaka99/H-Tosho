@@ -181,7 +181,7 @@ async function readFull(
  * for the EOCD, then a central-directory read), so an archive is never loaded
  * into RAM whole — only its directory and the payloads actually consumed.
  */
-async function readZipEntriesFromDisk(
+export async function readZipEntriesFromDisk(
   fh: fs.promises.FileHandle,
   fileSize: number,
   keepCentralRecord = true
@@ -261,6 +261,26 @@ async function readZipDirectoryFromDisk(
     entries: parseCentralDirectory(cd, count, keepCentralRecord),
     comment: Buffer.from(tail.subarray(eocd + 22)),
   };
+}
+
+/** Yield the compressed payload without taking ownership of the shared handle. */
+export async function* readZipPayloadFromDisk(
+  fh: fs.promises.FileHandle,
+  fileSize: number,
+  entry: ZipEntryInfo
+): AsyncGenerator<Buffer> {
+  const start = await payloadStartFromDisk(fh, entry);
+  const end = start + entry.compressedSize;
+  if (end > fileSize)
+    throw new Error(
+      `Corrupt ZIP (entry "${entry.name}" extends past end of file)`
+    );
+  for (let offset = start; offset < end;) {
+    const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, end - offset));
+    await readFull(fh, chunk, offset);
+    yield chunk;
+    offset += chunk.length;
+  }
 }
 
 /** Payload start offset inside a file-open ZIP (reads the entry's local header). */
