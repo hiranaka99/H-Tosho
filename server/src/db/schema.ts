@@ -709,12 +709,12 @@ export const betterEditionFinds = sqliteTable(
       table.galleryId
     ),
     // Each view of the finds, filtered and in its listed order, without a sort.
-    index("idx_better_edition_finds_listing").on(
-      table.connectionKey,
-      table.dismissedAt,
-      sql`"found_at" DESC`,
-      sql`"id" DESC`
-    ),
+    index("idx_better_edition_finds_waiting")
+      .on(table.connectionKey, sql`"found_at" DESC`, sql`"id" DESC`)
+      .where(sql`"dismissed_at" IS NULL`),
+    index("idx_better_edition_finds_dismissed")
+      .on(table.connectionKey, sql`"dismissed_at" DESC`, sql`"id" DESC`)
+      .where(sql`"dismissed_at" IS NOT NULL`),
   ]
 );
 

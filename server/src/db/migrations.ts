@@ -359,6 +359,11 @@ export function migrateSchema(sqlite: Database.Database): void {
       // 29: indexes for listing Better Edition finds and reading the search memory.
       createIndexes(sqlite, true);
     },
+    () => {
+      // 30: each Better Edition view has its own partial index in display order.
+      sqlite.exec("DROP INDEX IF EXISTS idx_better_edition_finds_listing");
+      createIndexes(sqlite, true);
+    },
   ];
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1;

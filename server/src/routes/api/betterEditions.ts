@@ -31,6 +31,7 @@ import {
   restoreBetterEditionFinds,
 } from "../../services/betterEditionSearch.js";
 import { connectedClient, resolveJobContext } from "./helpers.js";
+import { revalidated, revisionTag } from "./revalidation.js";
 
 export const api = new Hono();
 
@@ -52,13 +53,26 @@ api.get("/doujin/better-editions", async (c) => {
       400
     );
   const page = await listBetterEditionFindsPage({ view, offset, limit });
-  return c.json({ ...page, items: page.items.map(publicCover) });
+  // Bind the validator to this page, even if a write invalidated the cache
+  // while its archive lookups were in flight.
+  const tag = revisionTag("better-editions", view, offset, limit, page);
+  return revalidated(
+    c,
+    () => tag,
+    () => ({ ...page, items: page.items.map(publicCover) })
+  );
 });
 
 /** How many finds are waiting, for Home: the total of the waiting list. */
-api.get("/doujin/better-editions/count", async (c) =>
-  c.json({ count: await countWaitingBetterEditionFinds() })
-);
+api.get("/doujin/better-editions/count", async (c) => {
+  const count = await countWaitingBetterEditionFinds();
+  const tag = revisionTag("better-editions-count", count);
+  return revalidated(
+    c,
+    () => tag,
+    () => ({ count })
+  );
+});
 
 /** The finds a dismiss or restore request names, or null when it names them wrongly. */
 async function namedFinds(c: Context): Promise<BetterEditionFindRef[] | null> {
