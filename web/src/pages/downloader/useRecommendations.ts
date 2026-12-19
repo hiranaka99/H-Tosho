@@ -50,7 +50,7 @@ export function useRecommendations(tab: DownloaderTab) {
     enabled: false,
   });
   const [recsRefreshing, setRecsRefreshing] = React.useState(false);
-  async function doRefreshRecs() {
+  const doRefreshRecs = React.useCallback(async () => {
     setRecsRefreshing(true);
     try {
       const refreshed = await refreshRecommendations();
@@ -65,7 +65,7 @@ export function useRecommendations(tab: DownloaderTab) {
     } finally {
       setRecsRefreshing(false);
     }
-  }
+  }, [qc]);
 
   const ownedKeys = React.useMemo(() => new Set(recs?.ownedKeys ?? []), [recs]);
   const visibleRecs = recs?.items ?? EMPTY_RECS;
@@ -263,29 +263,60 @@ export function useRecommendations(tab: DownloaderTab) {
     [qc, writeSettings, markLibraryPending]
   );
 
-  return {
-    recs,
-    recsLoading,
-    recsFailed,
-    recsError,
-    refetchRecs,
-    recsRefreshing,
-    doRefreshRecs,
-    ownedKeys,
-    visibleRecs,
-    dismissedGalleries,
-    pendingKeys,
-    feedbackItem,
-    setFeedbackItem,
-    feedbackQuery,
-    updateFeedback,
-    doDismissGallery,
-    undoDismissGallery,
-    recLibs,
-    recSettings,
-    recLibraryPendingIds,
-    toggleRecLibrary,
-  };
+  return React.useMemo(
+    () => ({
+      recs,
+      recsLoading,
+      recsFailed,
+      recsError,
+      refetchRecs,
+      recsRefreshing,
+      doRefreshRecs,
+      ownedKeys,
+      visibleRecs,
+      dismissedGalleries,
+      pendingKeys,
+      feedbackItem,
+      setFeedbackItem,
+      feedbackQuery: {
+        data: feedbackQuery.data,
+        error: feedbackQuery.error,
+        refetch: feedbackQuery.refetch,
+      },
+      updateFeedback,
+      doDismissGallery,
+      undoDismissGallery,
+      recLibs,
+      recSettings,
+      recLibraryPendingIds,
+      toggleRecLibrary,
+    }),
+    [
+      recs,
+      recsLoading,
+      recsFailed,
+      recsError,
+      refetchRecs,
+      recsRefreshing,
+      doRefreshRecs,
+      ownedKeys,
+      visibleRecs,
+      dismissedGalleries,
+      pendingKeys,
+      feedbackItem,
+      setFeedbackItem,
+      feedbackQuery.data,
+      feedbackQuery.error,
+      feedbackQuery.refetch,
+      updateFeedback,
+      doDismissGallery,
+      undoDismissGallery,
+      recLibs,
+      recSettings,
+      recLibraryPendingIds,
+      toggleRecLibrary,
+    ]
+  );
 }
 
 export type RecommendationsValue = ReturnType<typeof useRecommendations>;

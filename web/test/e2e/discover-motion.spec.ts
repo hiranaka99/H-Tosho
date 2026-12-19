@@ -166,6 +166,10 @@ test("a tab switch runs one panel animation, measures no cards and writes sessio
   await routeSearch(page);
   await page.goto("/downloader?source=hitomi&q=motion");
   await expect(page.getByRole("article")).toHaveCount(PAGE_SIZE);
+  await expect(page.getByRole("article").last()).toHaveCSS(
+    "content-visibility",
+    "auto"
+  );
   await switchTab(page, "For you");
   await expect(page.getByText("Motion pick 6", { exact: true })).toBeVisible();
   // Let the deep link settle before measuring the switches themselves.

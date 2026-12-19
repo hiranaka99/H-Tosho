@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { renderStamp } from "./renderStamp";
 
 async function navigate(page: Page, name: string, blocked = false) {
   const toggle = page.getByRole("button", {
@@ -87,16 +88,41 @@ test("a new Home tab starts primary requests during auth and defers secondary re
   } finally {
     auth.resolve();
   }
-  await expect(
-    tab.getByRole("heading", { name: "Home", exact: true })
-  ).toBeVisible();
+  // The shell starts the defer timers. Suspense can keep the skeleton
+  // visible until the clock advances even after Home has downloaded.
+  await expect(tab.getByRole("main")).toBeVisible();
   await tab.clock.runFor(149);
   expect(requests).not.toContain("/api/jobs");
   expect(requests).not.toContain("/api/series/low-confidence");
   await tab.clock.runFor(500);
+  await expect(
+    tab.getByRole("heading", { name: "Home", exact: true })
+  ).toBeVisible();
   await expect.poll(() => requests).toContain("/api/jobs");
   await expect.poll(() => requests).toContain("/api/series/low-confidence");
   await tab.close();
+});
+
+test("Settings keeps hidden drafts mounted without rendering them on tab switches", async ({
+  page,
+}) => {
+  await page.goto("/settings");
+  const url = page.locator("#kavita-base-url");
+  await url.fill("https://draft.test");
+  await expect(
+    page.getByRole("region", { name: "Unsaved settings" })
+  ).toBeVisible();
+  await page.getByRole("tab", { name: "Downloads" }).click();
+  await expect(url).toBeHidden();
+  const before = await renderStamp(url);
+  await page.getByRole("tab", { name: "Notifications" }).click();
+  await expect(
+    page.getByRole("tab", { name: "Notifications" })
+  ).toHaveAttribute("aria-selected", "true");
+  expect(await renderStamp(url)).toBe(before);
+  await page.getByRole("tab", { name: /Kavita/ }).click();
+  await expect(url).toBeVisible();
+  await expect(url).toHaveValue("https://draft.test");
 });
 
 test("changing Kavita servers clears cached library series before returning to Libraries", async ({

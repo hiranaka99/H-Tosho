@@ -30,6 +30,7 @@ import {
   type RecentTriage,
 } from "./parts";
 import { isEditableTarget } from "./helpers";
+import { SCAN_TYPES, useLiveTask } from "./useLiveTask";
 
 const PAGE_SIZE = 4;
 
@@ -113,7 +114,7 @@ export const MatchesSection = React.memo(function MatchesSection({
   loading,
   error,
   onRetry,
-  scan: { scan, scanning, failed, stale, partial },
+  scan: { scan: knownScan, scanning, failed, stale, partial },
   scanBusy,
   onScan,
   cancelling,
@@ -126,6 +127,7 @@ export const MatchesSection = React.memo(function MatchesSection({
   uncertainCount,
   keyboard,
 }: MatchesSectionProps) {
+  const scan = useLiveTask(SCAN_TYPES, knownScan);
   const [page, setPage] = React.useState(1);
   const [focusedSeriesId, setFocusedSeriesId] = React.useState<number | null>(
     null

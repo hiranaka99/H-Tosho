@@ -5,10 +5,11 @@ import type { MatchSuggestion, MatchUpdate } from "../../lib/api/home";
 import { series } from "../../lib/api/series";
 import { currentKavita } from "../../lib/identifyCurrent";
 import { isIdentifyCurrentLoading } from "../../lib/identifyGating";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { queryKeys } from "../../lib/queryKeys";
 
 /** Open Identify on the suggested candidate or the series' existing match. */
-export function SeriesReview({
+export const SeriesReview = React.memo(function SeriesReview({
   item,
   onClose,
 }: {
@@ -19,6 +20,11 @@ export function SeriesReview({
     queryKey: queryKeys.series(item.seriesId),
     queryFn: ({ signal }) => series(item.seriesId, { signal }),
   });
+  const details = React.useMemo(
+    () => currentKavita(current.data, item.name),
+    [current.data, item.name]
+  );
+  const retry = useStableCallback(() => void current.refetch());
   const candidate = React.useMemo(
     () =>
       "candidate" in item
@@ -39,19 +45,17 @@ export function SeriesReview({
     <IdentifyModal
       seriesId={item.seriesId}
       initialCandidate={candidate}
-      current={currentKavita(current.data, item.name)}
+      current={details}
       currentLoading={isIdentifyCurrentLoading({
         isPending: current.isPending,
         isFetching: current.isFetching,
         hasData: current.data !== undefined,
       })}
       currentError={current.isError ? current.error.message : null}
-      onRetryCurrent={() => {
-        void current.refetch();
-      }}
+      onRetryCurrent={retry}
       match={current.data?.match ?? null}
       currentCover={item.cover}
       onClose={onClose}
     />
   );
-}
+});

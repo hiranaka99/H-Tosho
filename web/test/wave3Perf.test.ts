@@ -222,6 +222,22 @@ test("selectUncheckedGalleries deduplicates, respects TTL, and chunks to LIBRARY
   assert.equal(batched[1].length, 5);
 });
 
+test("Load more skips earlier hits and misses after a minute but rechecks evicted galleries", () => {
+  const cache = new Map<string, LibraryMatchCacheEntry>([
+    ["hitomi:1", { report: null, fetchedAt: 0 }],
+    ["hitomi:2", { report: makeReport(2), fetchedAt: 0 }],
+  ]);
+  const items = [makeGallery(1), makeGallery(2), makeGallery(3)];
+  assert.deepEqual(selectUncheckedGalleries(items, cache, 61_000), [
+    [items[2]],
+  ]);
+  cache.delete("hitomi:1");
+  assert.deepEqual(selectUncheckedGalleries(items, cache, 62_000), [
+    [items[0], items[2]],
+  ]);
+  assert.deepEqual(selectUncheckedGalleries(items, cache, 300_000), [items]);
+});
+
 test("pruneLibraryMatchCache evicts oldest entries first", () => {
   const cache = new Map<string, LibraryMatchCacheEntry>([
     ["hitomi:1", { report: null, fetchedAt: 10 }],

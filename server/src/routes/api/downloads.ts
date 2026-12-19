@@ -13,7 +13,7 @@ import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
 import { topicRevision } from "../../db/revisions.js";
-import { etagMatches } from "../../lib/httpCompress.js";
+import { etagMatches, toUint8Array } from "../../lib/httpCompress.js";
 import { revisionTag } from "./revalidation.js";
 import { getDownloaderSettings } from "../../services/settings.js";
 import { downloadQueue } from "../../downloader/engine.js";
@@ -32,7 +32,6 @@ import {
 import { isDoujinSource, type DoujinSource } from "../../contracts/doujin.js";
 import { listCbzFilesAsync, readCoverImage } from "../../lib/cbz.js";
 import { galleryFolderCandidates } from "../../downloader/util.js";
-import { toUint8Array } from "../../lib/httpCompress.js";
 import { mapLimit } from "../../lib/http.js";
 import {
   protectedMerge,

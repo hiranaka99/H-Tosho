@@ -12,6 +12,7 @@ import {
   Spinner,
 } from "../../components/ui";
 import { Cover } from "../../components/Cover";
+import { REFRESH_TYPES, useLiveTask } from "./useLiveTask";
 import {
   PrefetchLink,
   SectionHeading,
@@ -43,7 +44,7 @@ interface UpdatesSectionProps {
 /** Provider changes to the exact candidates matched series are matched to. */
 export const UpdatesSection = React.memo(function UpdatesSection({
   items,
-  refresh,
+  refresh: knownRefresh,
   refreshing,
   requesting,
   onRefresh,
@@ -53,6 +54,7 @@ export const UpdatesSection = React.memo(function UpdatesSection({
   onDismiss,
   dismissed,
 }: UpdatesSectionProps) {
+  const refresh = useLiveTask(REFRESH_TYPES, knownRefresh);
   const [page, setPage] = React.useState(1);
   const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
