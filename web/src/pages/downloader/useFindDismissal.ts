@@ -5,7 +5,11 @@ import type {
   BetterEditionFindPage,
   BetterEditionFindView,
 } from "../../../../server/src/contracts/betterEditionSearch";
-import { api, type DoujinSearchResult } from "../../lib/api";
+import {
+  dismissBetterEditionFinds,
+  restoreBetterEditionFinds,
+} from "../../lib/api/betterEditions";
+import type { DoujinSearchResult } from "../../lib/api/doujin";
 import { queryKeys } from "../../lib/queryKeys";
 import { toast } from "../../lib/toast";
 import { useStableCallback } from "../../lib/useStableCallback";
@@ -175,8 +179,8 @@ export function useFindDismissal(cards: readonly { key: string }[]) {
         .catch(() => {})
         .then(() =>
           dismissed
-            ? api.dismissBetterEditionFinds(find)
-            : api.restoreBetterEditionFinds(find)
+            ? dismissBetterEditionFinds(find)
+            : restoreBetterEditionFinds(find)
         );
       const entry = { dismissed, sent };
       latest.current.set(key, entry);

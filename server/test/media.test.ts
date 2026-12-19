@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { mkdtempSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it, type TestContext } from "node:test";
@@ -401,6 +403,47 @@ describe("media proxy caching", () => {
       headers: { "If-None-Match": 'W/"other"' },
     });
     assert.equal(changed.status, 200);
+  });
+
+  it("reuses the media ETag on a disk hit without hashing the image again", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const upstream = t.mock.method(
+      globalThis,
+      "fetch",
+      async () =>
+        new Response(new Uint8Array([0xff, 0xd8, 0xff, 1]), {
+          headers: { "Content-Type": "image/jpeg" },
+        })
+    );
+    const app = mediaRouter();
+    const url = proxyRequest(
+      "https://uploads.mangadex.org/covers/disk-tag/cover.jpg"
+    );
+    const tag = (await app.request(url)).headers.get("etag");
+    assert.ok(tag);
+    await coverCacheSettled();
+    t.mock.timers.tick(2 * 60 * 60_000);
+    const digest = t.mock.method(globalThis.crypto.subtle, "digest");
+    const hash = t.mock.method(crypto, "createHash");
+    syncBuiltinESMExports();
+    try {
+      const response = await app.request(url, {
+        headers: { "If-None-Match": tag },
+      });
+      assert.equal(response.status, 304);
+      assert.equal(response.headers.get("etag"), tag);
+      assert.equal(upstream.mock.callCount(), 1);
+      assert.equal(digest.mock.callCount(), 0);
+      assert.equal(
+        hash.mock.calls.filter(
+          ({ arguments: [algorithm] }) => algorithm === "sha1"
+        ).length,
+        0
+      );
+    } finally {
+      hash.mock.restore();
+      syncBuiltinESMExports();
+    }
   });
 
   it("serves covers from disk for up to 7 days, then fetches them again", async (t) => {

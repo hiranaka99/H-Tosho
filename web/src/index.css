@@ -658,12 +658,13 @@ select {
       visibility 0s;
   }
 
+  .app-nav-drawer:not(.app-nav-open) .progress-stripes::after,
   .app-nav-drawer:not(.app-nav-open)
     :is(
       .animate-spin,
       .animate-indeterminate,
       .ui-progress-indeterminate,
-      .progress-stripes
+      .animate-pulse-soft
     ) {
     animation-play-state: paused;
   }
@@ -788,7 +789,8 @@ html[data-motion-paused]
 
 /* Shelf books below the fold render only as they near the viewport. Containment
    clips painting to the card, so a card with its action menu open drops it. */
-.library-card-contained:not(:has([role="menu"])) {
+.library-card-contained:not(:has([role="menu"])),
+.cv-card {
   content-visibility: auto;
   contain-intrinsic-size: auto 26rem;
 }

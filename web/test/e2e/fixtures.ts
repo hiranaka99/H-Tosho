@@ -4,15 +4,15 @@
  * are typed by the web's response types, and each test overrides only what it
  * exercises.
  */
+import type { DownloadTask } from "../../src/lib/api/downloads";
+import type { Job } from "../../src/lib/api/jobs";
+import type { RecommendationSet } from "../../src/lib/api/recommendations";
 import type {
-  DownloaderSettings,
-  DownloadTask,
-  Job,
   KavitaSeriesMetadata,
-  RecommendationSet,
   SeriesMatch,
   SeriesMetadata,
-} from "../../src/lib/api";
+} from "../../src/lib/api/series";
+import type { DownloaderSettings } from "../../src/lib/api/settings";
 import { downloadState } from "../../../server/src/contracts/downloads";
 
 export function downloaderSettings(

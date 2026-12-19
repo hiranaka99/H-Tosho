@@ -152,7 +152,7 @@ export interface MergeLibraryIndexPort {
     plans: { source: DoujinSource; galleryId: string; url?: string }[],
     sourceFiles?: string[]
   ): Promise<Set<string>>;
-  invalidateDuplicateLibrary(): void;
+  invalidateDuplicateArchive(file: string): void;
   queueMatchDiscovery(targetDir: string, seriesName?: string): void;
 }
 

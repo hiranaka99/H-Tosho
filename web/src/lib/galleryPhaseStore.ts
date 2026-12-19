@@ -1,4 +1,4 @@
-import type { DownloadTask } from "./api";
+import type { DownloadTask } from "./api/downloads";
 import {
   isSettled,
   type DownloadPhase,

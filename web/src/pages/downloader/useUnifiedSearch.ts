@@ -13,20 +13,21 @@
  */
 import * as React from "react";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { ApiError } from "../../lib/api/core";
 import {
-  api,
-  ApiError,
   type DoujinSearchResult,
   type ProviderSearchStatus,
   type PublicDoujinSearchResult,
   type UnifiedSearchEntry,
   type UnifiedSort,
-} from "../../lib/api";
+  unifiedSearch,
+  unifiedSearchStream,
+} from "../../lib/api/doujin";
 import { queryKeys } from "../../lib/queryKeys";
 import { readDownloaderState, writeDownloaderState } from "./state";
 
 /** Map the server's public DTO onto the web result type the cards consume. */
-export function toWebResult(pub: PublicDoujinSearchResult): DoujinSearchResult {
+function toWebResult(pub: PublicDoujinSearchResult): DoujinSearchResult {
   return {
     source: pub.source,
     galleryId: pub.galleryId,
@@ -43,6 +44,33 @@ export function toWebResult(pub: PublicDoujinSearchResult): DoujinSearchResult {
 
 const variantKey = (e: { source: string; galleryId: string }) =>
   `${e.source}:${e.galleryId}`;
+
+function mapEdition(entry: UnifiedSearchEntry) {
+  const primary = toWebResult(entry.primary);
+  const variants = entry.variants.map((variant) => ({
+    item: toWebResult({ ...variant, tags: [] }),
+    position: variant.providerPosition,
+  }));
+  const items = variants.map(({ item }) => item);
+  const byKey = new Map(items.map((item) => [variantKey(item), item]));
+  const keys = [...new Set([variantKey(primary), ...byKey.keys()])];
+  return { primary, variants, items, byKey, keys, first: items[0] ?? primary };
+}
+
+// applyEntries preserves unchanged entries and replaces a group when a new
+// variant arrives. Selection, matching, cards and details share that lifetime.
+const editions = new WeakMap<
+  UnifiedSearchEntry,
+  ReturnType<typeof mapEdition>
+>();
+export function editionFor(entry: UnifiedSearchEntry) {
+  let edition = editions.get(entry);
+  if (!edition) {
+    edition = mapEdition(entry);
+    editions.set(entry, edition);
+  }
+  return edition;
+}
 
 export type UnifiedStatus = "idle" | "searching" | "loading-more";
 export interface UnifiedSessionError {
@@ -361,7 +389,7 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
     else dispatch({ type: "busy-more" });
     const request =
       busy === "start"
-        ? api.unifiedSearchStream(
+        ? unifiedSearchStream(
             query,
             sort,
             (progress) => {
@@ -370,7 +398,7 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
             },
             controller.signal
           )
-        : api.unifiedSearch({ ...body, sort }, controller.signal);
+        : unifiedSearch({ ...body, sort }, controller.signal);
     void request
       .then((page) => {
         if (seq !== seqRef.current) return undefined;
@@ -483,15 +511,18 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
     state.error,
   ]);
 
-  return {
-    ...state,
-    setDraft,
-    setSort,
-    startSearch,
-    loadMore,
-    retrySource,
-    reset,
-  };
+  return React.useMemo(
+    () => ({
+      ...state,
+      setDraft,
+      setSort,
+      startSearch,
+      loadMore,
+      retrySource,
+      reset,
+    }),
+    [state, setDraft, setSort, startSearch, loadMore, retrySource, reset]
+  );
 }
 
 export type UnifiedSearchValue = ReturnType<typeof useUnifiedSearch>;

@@ -17,6 +17,16 @@ import { xmlSafeSeriesTitle, xmlSafeText } from "./xmlChar.js";
 const deflateRawAsync = promisify(deflateRaw);
 const inflateRawAsync = promisify(inflateRaw);
 
+const archiveListeners = new Set<(file: string) => void>();
+/** Notify indexes at publication, even if a later step of the Task fails. */
+export function onArchiveChange(listener: (file: string) => void): void {
+  archiveListeners.add(listener);
+}
+function archiveChanged(file: string): void {
+  invalidateCdCache(file);
+  for (const listener of archiveListeners) listener(file);
+}
+
 /**
  * Dependency-free ZIP (CBZ) reader + single-entry rewriter.
  *
@@ -171,7 +181,7 @@ async function readFull(
  * for the EOCD, then a central-directory read), so an archive is never loaded
  * into RAM whole — only its directory and the payloads actually consumed.
  */
-async function readZipEntriesFromDisk(
+export async function readZipEntriesFromDisk(
   fh: fs.promises.FileHandle,
   fileSize: number,
   keepCentralRecord = true
@@ -251,6 +261,26 @@ async function readZipDirectoryFromDisk(
     entries: parseCentralDirectory(cd, count, keepCentralRecord),
     comment: Buffer.from(tail.subarray(eocd + 22)),
   };
+}
+
+/** Yield the compressed payload without taking ownership of the shared handle. */
+export async function* readZipPayloadFromDisk(
+  fh: fs.promises.FileHandle,
+  fileSize: number,
+  entry: ZipEntryInfo
+): AsyncGenerator<Buffer> {
+  const start = await payloadStartFromDisk(fh, entry);
+  const end = start + entry.compressedSize;
+  if (end > fileSize)
+    throw new Error(
+      `Corrupt ZIP (entry "${entry.name}" extends past end of file)`
+    );
+  for (let offset = start; offset < end;) {
+    const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, end - offset));
+    await readFull(fh, chunk, offset);
+    yield chunk;
+    offset += chunk.length;
+  }
 }
 
 /** Payload start offset inside a file-open ZIP (reads the entry's local header). */
@@ -676,7 +706,7 @@ async function rewriteZipEntryUnlocked(
       }
     }
     await fs.promises.rename(tmpPath, srcPath);
-    invalidateCdCache(srcPath);
+    archiveChanged(srcPath);
     if (verifySource && outHash) {
       const afterStat = await fs.promises.stat(srcPath);
       if (afterStat.size !== expectedOutSize) {
@@ -1398,6 +1428,8 @@ async function removeEmptiedSourceDir(
 async function moveFileAcross(src: string, dest: string): Promise<void> {
   try {
     await fs.promises.rename(src, dest);
+    archiveChanged(src);
+    archiveChanged(dest);
   } catch (e) {
     if (errnoCode(e) !== "EXDEV") throw e;
     const staging = path.join(
@@ -1409,7 +1441,9 @@ async function moveFileAcross(src: string, dest: string): Promise<void> {
     try {
       await fs.promises.copyFile(src, staging);
       await fs.promises.rename(staging, dest);
+      archiveChanged(dest);
       await fs.promises.unlink(src);
+      archiveChanged(src);
     } catch (error) {
       failed = true;
       primaryError = error;

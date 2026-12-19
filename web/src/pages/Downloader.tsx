@@ -22,12 +22,20 @@ import {
 } from "react-router";
 import { Compass } from "lucide-react";
 import {
-  api,
-  type DoujinSource,
-  type DoujinSort,
+  doujinProviders,
+  doujinSearchPage,
   type DoujinSearchResult,
+  type DoujinSort,
+  type DoujinSource,
   type UnifiedSearchEntry,
-} from "../lib/api";
+} from "../lib/api/doujin";
+import { downloadsCompleted, startMergedDownloads } from "../lib/api/downloads";
+import {
+  addWatchedSearch,
+  removeWatchedSearch,
+  watchedGalleryFeed,
+  watchedSearchSummaries,
+} from "../lib/api/following";
 import type { WatchedSearchSummary } from "../../../server/src/contracts/following";
 import {
   sameWatchQuery,
@@ -40,6 +48,7 @@ import {
 import { buildTagSearchFragment, cn } from "../lib/utils";
 import { downloadErrorHelp } from "../lib/downloadErrors";
 import { toast } from "../lib/toast";
+import { useStableCallback } from "../lib/useStableCallback";
 import { useDownloadSummary } from "../lib/DownloadsContext";
 import {
   PageHeader,
@@ -94,21 +103,21 @@ const GalleryDetailModal = React.lazy(() =>
 );
 const ManagerTab = React.lazy(() =>
   loadDownloadManager().then((m) => ({
-    default: m.ManagerTab,
+    default: React.memo(m.ManagerTab),
   }))
 );
-import { UnifiedSearchTab } from "./downloader/UnifiedSearchTab";
-import { BetterEditionsTab } from "./downloader/BetterEditionsTab";
+import { UnifiedSearchTab as UnifiedSearchTabView } from "./downloader/UnifiedSearchTab";
+import { BetterEditionsTab as BetterEditionsTabView } from "./downloader/BetterEditionsTab";
 import {
-  NativeSearchSection,
+  NativeSearchSection as NativeSearchSectionView,
   RESULTS_PAGE_SIZE,
   type TranslationNotice,
 } from "./downloader/NativeSearchSection";
-import { RecommendationsTab } from "./downloader/RecommendationsTab";
-import { FollowingTab } from "./downloader/FollowingTab";
+import { RecommendationsTab as RecommendationsTabView } from "./downloader/RecommendationsTab";
+import { FollowingTab as FollowingTabView } from "./downloader/FollowingTab";
 import type { GalleryGridProps } from "./downloader/galleryGrid";
 import { WatchSearchButton } from "./downloader/SearchResultsHeader";
-import { useUnifiedSearch, toWebResult } from "./downloader/useUnifiedSearch";
+import { useUnifiedSearch, editionFor } from "./downloader/useUnifiedSearch";
 import { useLibraryMatchReports } from "./downloader/useLibraryMatches";
 import {
   galleryKey,
@@ -128,54 +137,13 @@ import {
   offeredSort,
 } from "../../../server/src/contracts/doujinProviders/index";
 import { isDoujinSource } from "../../../server/src/contracts/doujin";
+const NativeSearchSection = React.memo(NativeSearchSectionView);
+const UnifiedSearchTab = React.memo(UnifiedSearchTabView);
+const FollowingTab = React.memo(FollowingTabView);
+const RecommendationsTab = React.memo(RecommendationsTabView);
+const BetterEditionsTab = React.memo(BetterEditionsTabView);
 const EMPTY_GALLERIES: DoujinSearchResult[] = [];
 
-/** Inline style exposing the selection tray's height to the page's CSS. */
-function selectionTrayStyle(
-  height: number
-): React.CSSProperties & { "--selection-tray-height": string } {
-  return { "--selection-tray-height": `${height}px` };
-}
-
-/** A handler whose identity never changes but always runs the latest closure. */
-function useStableHandler<A extends unknown[], R>(
-  handler: (...args: A) => R
-): (...args: A) => R {
-  const ref = React.useRef(handler);
-  React.useLayoutEffect(() => {
-    ref.current = handler;
-  });
-  return React.useCallback((...args: A) => ref.current(...args), []);
-}
-
-/** One edition group's selectable variant (the stable primary unless `key` names another). */
-function webVariant(
-  entry: UnifiedSearchEntry,
-  key: string | null
-): DoujinSearchResult {
-  const variant =
-    (key
-      ? entry.variants.find((v) => `${v.source}:${v.galleryId}` === key)
-      : undefined) ?? entry.variants[0];
-  if (!variant) return toWebResult(entry.primary);
-  return {
-    source: variant.source,
-    galleryId: variant.galleryId,
-    title: variant.title,
-    coverUrl: variant.coverUrl,
-    tags: [],
-    artists: variant.artists,
-    language: variant.language,
-    pageCount: variant.pageCount,
-    uploadedAt: variant.uploadedAt,
-    url: variant.url ?? undefined,
-  };
-}
-/** Every gallery key an edition group can be selected by. */
-const entryKeys = (entry: UnifiedSearchEntry) => [
-  `${entry.primary.source}:${entry.primary.galleryId}`,
-  ...entry.variants.map((v) => `${v.source}:${v.galleryId}`),
-];
 // The server saves a watch's query normalized (an E-Hentai query always names
 // its language), and older watches may predate that, so both sides are
 // compared normalized.
@@ -194,6 +162,65 @@ const settleAll = async (requests: Promise<unknown>[]) => {
   );
   if (failed) throw failed.reason;
 };
+
+const DiscoverTabs = React.memo(function DiscoverTabs({
+  tab,
+  setTab,
+  feedCount,
+}: {
+  tab: DownloaderTab;
+  setTab: (tab: DownloaderTab) => void;
+  feedCount?: number;
+}) {
+  // Failures win the Downloads tab count (red); otherwise it shows what is moving.
+  const downloadSummary = useDownloadSummary();
+  // The Following tab label carries the unreviewed count while another tab is open.
+  const { data: inboxCount } = useQuery({
+    queryKey: queryKeys.watchedGalleryFeed("inbox-count"),
+    queryFn: ({ signal }) =>
+      watchedGalleryFeed(
+        { view: "inbox", offset: 0, limit: 1, includeWatches: false },
+        { signal }
+      ),
+    select: (feed) => feed.inboxCount,
+    enabled: tab !== "watched",
+    staleTime: 60_000,
+    refetchInterval: 120_000,
+  });
+
+  const displayInboxCount =
+    tab === "watched" ? (feedCount ?? inboxCount) : inboxCount;
+  return (
+    <SegmentedTabs
+      items={[
+        { id: "search" as const, label: "Search" },
+        { id: "recommend" as const, label: "For you" },
+        {
+          id: "watched" as const,
+          label: displayInboxCount
+            ? `Following (${displayInboxCount})`
+            : "Following",
+        },
+        { id: "better-editions" as const, label: "Better editions" },
+        {
+          id: "manager" as const,
+          label: "Downloads",
+          count:
+            downloadSummary.failed || downloadSummary.inProgress || undefined,
+          alert: downloadSummary.failed > 0,
+        },
+      ]}
+      value={tab}
+      onChange={setTab}
+      onItemIntent={(id) => {
+        if (id === "manager") preloadDownloadManager();
+      }}
+      label="Discover sections"
+      panelId="downloader-panel"
+      className="sticky top-0 z-10 self-start bg-background"
+    />
+  );
+});
 
 export function Downloader() {
   const qc = useQueryClient();
@@ -276,7 +303,7 @@ export function Downloader() {
   // it so new sources appear without UI changes (static fallback while loading).
   const { data: providerList } = useQuery({
     queryKey: ["doujin-providers"],
-    queryFn: api.doujinProviders,
+    queryFn: doujinProviders,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const sources = React.useMemo(
@@ -379,7 +406,6 @@ export function Downloader() {
   const [mergeItems, setMergeItems] = React.useState<DoujinSearchResult[]>([]);
   const [mergeResult, setMergeResult] =
     React.useState<MergeDownloadResult | null>(null);
-  const [selectionHeight, setSelectionHeight] = React.useState(0);
   const [mergeIntoOpen, setMergeIntoOpen] = React.useState(false);
 
   const {
@@ -391,8 +417,6 @@ export function Downloader() {
     doStartDownload,
     downloadEach,
   } = useGalleryDownload();
-  // Failures win the Downloads tab count (red); otherwise it shows what is moving.
-  const downloadSummary = useDownloadSummary();
   const downloadStatus = setup.status;
   // Top-of-page view tabs: search results vs. the download manager queue.
   const [rememberedTab, setRememberedTab] = React.useState<DownloaderTab>(() =>
@@ -443,7 +467,7 @@ export function Downloader() {
   React.useEffect(() => {
     writeDownloaderState({ scope });
   }, [scope]);
-  const setTab = (next: DownloaderTab) => {
+  const setTab = useStableCallback((next: DownloaderTab) => {
     setRememberedTab(next);
     setSearchParams(
       (current) => {
@@ -458,7 +482,7 @@ export function Downloader() {
       },
       { replace: true }
     );
-  };
+  });
   const searchIdentity = JSON.stringify([source, searchKey, sort]);
   const [pagination, setPagination] = React.useState(() => ({
     identity: searchIdentity,
@@ -514,7 +538,7 @@ export function Downloader() {
       queryFn:
         searchKey !== null
           ? () =>
-              api.doujinSearchPage(
+              doujinSearchPage(
                 source,
                 searchKey,
                 (targetPage - 1) * RESULTS_PAGE_SIZE,
@@ -550,7 +574,7 @@ export function Downloader() {
   // The downloads context invalidates this key when a task completes.
   const { data: completed } = useQuery({
     queryKey: queryKeys.downloadsCompleted(),
-    queryFn: api.downloadsCompleted,
+    queryFn: downloadsCompleted,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const downloadedAt = React.useMemo(
@@ -568,7 +592,7 @@ export function Downloader() {
   const { data: watches, refetch: refetchWatches } = useQuery({
     // Search and Following never show a watch's latest finds.
     queryKey: queryKeys.watchedSearchSummaries(),
-    queryFn: api.watchedSearchSummaries,
+    queryFn: watchedSearchSummaries,
     // toggleWatch refetches after add/remove and the cache survives tab
     // switches — no polling, and no fetch while neither view needs it.
     enabled: tab === "search" || tab === "watched",
@@ -599,7 +623,7 @@ export function Downloader() {
       if (watchingAll) {
         await settleAll(
           existing.flatMap((watch) =>
-            watch ? [api.removeWatchedSearch(watch.id, watch.revision)] : []
+            watch ? [removeWatchedSearch(watch.id, watch.revision)] : []
           )
         );
         toast({
@@ -610,9 +634,7 @@ export function Downloader() {
       } else {
         await settleAll(
           targets.flatMap((target, i) =>
-            existing[i]
-              ? []
-              : [api.addWatchedSearch(target.source, target.query)]
+            existing[i] ? [] : [addWatchedSearch(target.source, target.query)]
           )
         );
         toast({
@@ -635,19 +657,6 @@ export function Downloader() {
     }
   }
 
-  // The Following tab label carries the unreviewed count while another tab is open.
-  const { data: inboxCount } = useQuery({
-    queryKey: queryKeys.watchedGalleryFeed("inbox-count"),
-    queryFn: ({ signal }) =>
-      api.watchedGalleryFeed(
-        { view: "inbox", offset: 0, limit: 1 },
-        { signal }
-      ),
-    select: (feed) => feed.inboxCount,
-    enabled: tab !== "watched",
-    staleTime: 60_000,
-    refetchInterval: 120_000,
-  });
   const selection = useGallerySelection();
   const watchedFeed = useWatchedFeed(tab, selection.remove);
   const {
@@ -657,8 +666,6 @@ export function Downloader() {
     feedPageItems,
     reviewDiscoveries,
   } = watchedFeed;
-  const displayInboxCount =
-    tab === "watched" ? (galleryFeed?.inboxCount ?? inboxCount) : inboxCount;
   const selectionView = React.useMemo(
     () =>
       resolveGallerySelection(
@@ -754,14 +761,14 @@ export function Downloader() {
   const toggleGroupSelection = selection.toggleGroup;
   const toggleUnifiedGroup = React.useCallback(
     (entry: UnifiedSearchEntry) =>
-      toggleGroupSelection(entryKeys(entry), webVariant(entry, null)),
+      toggleGroupSelection(editionFor(entry).keys, editionFor(entry).first),
     [toggleGroupSelection]
   );
   const unifiedSelectedIds = React.useMemo(
     () =>
       new Set(
         unified.entries
-          .filter((e) => entryKeys(e).some((k) => selection.keys.has(k)))
+          .filter((e) => editionFor(e).keys.some((k) => selection.keys.has(k)))
           .map((e) => e.entryId)
       ),
     [unified.entries, selection.keys]
@@ -787,7 +794,7 @@ export function Downloader() {
       searchAll
         ? unified.entries
             .filter((e) => !unifiedSelectedIds.has(e.entryId))
-            .map((e) => webVariant(e, null))
+            .map((e) => editionFor(e).first)
         : tab === "search"
           ? pageItems
           : tab === "recommend"
@@ -807,18 +814,18 @@ export function Downloader() {
   );
   // Stable handlers + a memoized actions object keep the (memoized) selection
   // bars from re-rendering their shortlist on every keystroke or poll.
-  const downloadSelected = useStableHandler(() => {
+  const downloadSelected = useStableCallback(() => {
     void (async () => {
       if (await downloadEach(selectedItems)) cancelSelection();
     })();
   });
-  const selectAllOnPage = useStableHandler(() =>
+  const selectAllOnPage = useStableCallback(() =>
     selection.addMany(pageSelectable)
   );
-  const mergeSelected = useStableHandler(() =>
+  const mergeSelected = useStableCallback(() =>
     openMergedDownload(selectedItems)
   );
-  const mergeSelectedInto = useStableHandler(() =>
+  const mergeSelectedInto = useStableCallback(() =>
     openMergeInto(selectedItems)
   );
   const hasPageSelectable = pageSelectable.length > 0;
@@ -835,7 +842,7 @@ export function Downloader() {
     () => <DownloadDestination setup={setup} />,
     [setup]
   );
-  const dismissSelected = useStableHandler(
+  const dismissSelected = useStableCallback(
     () => void reviewDiscoveries(reviewableSelectedItems, true)
   );
   const reviewableCount = reviewableSelectedItems.length;
@@ -923,7 +930,7 @@ export function Downloader() {
               },
             ];
       });
-      const result = await api.startMergedDownloads({
+      const result = await startMergedDownloads({
         mergeFolder: folder,
         items,
       });
@@ -979,21 +986,20 @@ export function Downloader() {
    * details card also opens from the For you tab, where the active source
    * may be the other one.
    */
-  function searchTagFragment(
-    fragment: string,
-    nextScope: SearchScope = source
-  ) {
-    const trimmed = fragment.trim();
-    if (!trimmed) return;
-    if (nextScope === "all") {
-      // A shared filter from an All-sources result keeps searching every source.
-      startUnifiedSearch(trimmed);
-      setUnifiedSelectedEntry(null);
-    } else replaceNativeSearch(nextScope, trimmed);
-    setScope(nextScope);
-    setTab("search");
-    setSelected(null);
-  }
+  const searchTagFragment = useStableCallback(
+    (fragment: string, nextScope: SearchScope = source) => {
+      const trimmed = fragment.trim();
+      if (!trimmed) return;
+      if (nextScope === "all") {
+        // A shared filter from an All-sources result keeps searching every source.
+        startUnifiedSearch(trimmed);
+        setUnifiedSelectedEntry(null);
+      } else replaceNativeSearch(nextScope, trimmed);
+      setScope(nextScope);
+      setTab("search");
+      setSelected(null);
+    }
+  );
 
   // Translate the active query on every switch; review losses before searching.
   function switchSource(next: DoujinSource) {
@@ -1017,7 +1023,7 @@ export function Downloader() {
   }
 
   /** Moving between scopes carries a typed-but-unsent query along instead of dropping it. */
-  const changeScope = useStableHandler((next: SearchScope) => {
+  const changeScope = useStableCallback((next: SearchScope) => {
     if (next === scope) return;
     // A consumed deep link must not overwrite a later scope on refresh.
     clearSearchLink();
@@ -1047,21 +1053,20 @@ export function Downloader() {
   const curPage = Math.min(page, pageCount);
 
   // Hovering or focusing Next warms that page, so clicking it shows results at once.
-  const prefetchNextPage = () => {
+  const retryNativeSearch = useStableCallback(() => void retrySearch());
+  const prefetchNextPage = useStableCallback(() => {
     if (curPage >= pageCount || searchKey === null || !searchKey.trim()) return;
     void qc.prefetchQuery(searchPageQuery(curPage + 1));
-  };
+  });
 
-  function changePage(nextPage: number) {
+  const changePage = useStableCallback((nextPage: number) => {
     setPage(nextPage);
     document.querySelector("main")?.scrollTo({ top: 0 });
-  }
+  });
   const matchItems = React.useMemo(
     () =>
       searchAll
-        ? unified.entries.flatMap((e) =>
-            e.variants.map((v) => webVariant(e, `${v.source}:${v.galleryId}`))
-          )
+        ? unified.entries.flatMap((e) => editionFor(e).items)
         : tab === "search"
           ? pageItems
           : tab === "recommend"
@@ -1074,7 +1079,6 @@ export function Downloader() {
   // Incremental per-gallery check: cached galleries (including 0-match results) skip network calls within TTL.
   const reportsByKey = useLibraryMatchReports(matchItems, {
     completed,
-    ttlMs: 60_000,
   });
   const libraryMatches = React.useMemo(() => {
     const verdicts = new Map<string, ReturnType<typeof libraryMatchFor>>(
@@ -1092,27 +1096,26 @@ export function Downloader() {
     }
     return verdicts;
   }, [reportsByKey, galleryFeed]);
-  function unifiedOwnership(entry: UnifiedSearchEntry) {
-    // Every variant is inspected, but only exact source+galleryId matches claim ownership.
-    const primaryKey = `${entry.primary.source}:${entry.primary.galleryId}`;
-    const variantKeys = entry.variants
-      .map((v) => `${v.source}:${v.galleryId}`)
-      .filter((k) => k !== primaryKey);
-    return galleryOwnership(
-      [primaryKey, ...variantKeys],
-      libraryMatches,
-      downloadedAt,
-      ownedKeys
-    );
-  }
-
-  const ownershipFor = (item: DoujinSearchResult) =>
-    galleryOwnership(
-      [galleryKey(item)],
-      libraryMatches,
-      downloadedAt,
-      ownedKeys
-    );
+  const unifiedOwnership = React.useCallback(
+    (entry: UnifiedSearchEntry) =>
+      galleryOwnership(
+        editionFor(entry).keys,
+        libraryMatches,
+        downloadedAt,
+        ownedKeys
+      ),
+    [libraryMatches, downloadedAt, ownedKeys]
+  );
+  const ownershipFor = React.useCallback(
+    (item: DoujinSearchResult) =>
+      galleryOwnership(
+        [galleryKey(item)],
+        libraryMatches,
+        downloadedAt,
+        ownedKeys
+      ),
+    [libraryMatches, downloadedAt, ownedKeys]
+  );
   /** The confirmed library copy behind an "In library" gallery, for the detail modal. */
   const libraryCopyFor = (key: string) =>
     reportsByKey
@@ -1151,6 +1154,16 @@ export function Downloader() {
     }
   );
 
+  const setSelectionHeight = React.useCallback(
+    (height: number) => {
+      galleryMotionRef.current?.style.setProperty(
+        "--selection-tray-height",
+        height + "px"
+      );
+    },
+    [galleryMotionRef]
+  );
+
   // Watch targets: the single source, or every lane of an All-sources search
   // that ran and can be followed (only Doujin Providers declaring `watch`).
   const nativeWatchTargets =
@@ -1175,6 +1188,54 @@ export function Downloader() {
   const unifiedWatchNames = unifiedWatchTargets
     .map((t) => SOURCE_LABELS[t.source])
     .join(" and ");
+  const toggleCurrentWatch = useStableCallback(() => {
+    if (searchAll)
+      void toggleWatches(unifiedWatchTargets, unified.committed ?? "");
+    else void toggleWatches(nativeWatchTargets, watchedQuery);
+  });
+  const watching = searchAll ? unifiedWatching : !!currentWatch;
+  const watchBusy = watchPending || (searchAll && unified.status !== "idle");
+  const watchDisabledReason = searchAll
+    ? unified.status === "idle" &&
+      unified.providers.length > 0 &&
+      unifiedWatchTargets.length === 0
+      ? "None of these sources' searches ran, so there's nothing to watch."
+      : undefined
+    : !canWatchDoujinSource(source)
+      ? `Watching isn’t available for ${SOURCE_LABELS[source]}.`
+      : currentWatch
+        ? undefined
+        : watchAccountReason(source);
+  const watchNote = searchAll
+    ? unifiedWatchTargets
+        .map((t) => watchRequestLimitWarning(t.source))
+        .find(Boolean)
+    : watchRequestLimitWarning(source);
+  const watchLabel = searchAll ? unified.committed : watchedQuery;
+  const watchSources = searchAll ? unifiedWatchNames : SOURCE_LABELS[source];
+  const watchTitle = watching
+    ? `Stop watching “${watchLabel}”${searchAll ? " on " + watchSources : ""}`
+    : `Watch “${watchLabel}” on ${watchSources}; new finds land in Following`;
+  const watchControl = React.useMemo(
+    () => (
+      <WatchSearchButton
+        watching={watching}
+        pending={watchBusy}
+        disabledReason={watchDisabledReason}
+        note={watchNote}
+        title={watchTitle}
+        onToggle={toggleCurrentWatch}
+      />
+    ),
+    [
+      watching,
+      watchBusy,
+      watchDisabledReason,
+      watchNote,
+      watchTitle,
+      toggleCurrentWatch,
+    ]
+  );
   const searchInControl = React.useMemo(
     () => (
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
@@ -1193,20 +1254,55 @@ export function Downloader() {
     ),
     [scopeItems, scope, changeScope]
   );
+  const openWatchedSearch = useStableCallback((src: DoujinSource, q: string) =>
+    searchTagFragment(q, src)
+  );
+  const edition = unifiedSelectedEntry && editionFor(unifiedSelectedEntry);
+  const detail = edition
+    ? (edition.byKey.get(unifiedVariantKey ?? "") ?? edition.first)
+    : selected;
+  const detailKey = detail && galleryKey(detail);
+  const closeDetail = React.useCallback(() => {
+    setSelected(null);
+    setUnifiedSelectedEntry(null);
+  }, []);
+  const downloadDetail = useStableCallback(() => {
+    if (detail) handleStartDownload(detail);
+  });
+  const selectVariant = useStableCallback((item: DoujinSearchResult) => {
+    if (!edition) return;
+    setUnifiedVariantKey(galleryKey(item));
+    selection.replaceGroup(edition.keys, item);
+  });
+
   // Every gallery grid tab shares the page's downloads, ownership and selection.
-  const galleryGrid: GalleryGridProps = {
-    onOpen: setSelected,
-    onDownload: handleStartDownload,
-    downloadStatus,
-    startingKeys: pendingKeys,
-    ownershipFor,
-    selectMode,
-    onToggleSelectMode: toggleSelectMode,
-    selectedKeys: selectedGalleries,
-    onToggleSelect: toggleGallerySelect,
-    selectionActions,
-    showSelection,
-  };
+  const galleryGrid = React.useMemo<GalleryGridProps>(
+    () => ({
+      onOpen: setSelected,
+      onDownload: handleStartDownload,
+      downloadStatus,
+      startingKeys: pendingKeys,
+      ownershipFor,
+      selectMode,
+      onToggleSelectMode: toggleSelectMode,
+      selectedKeys: selectedGalleries,
+      onToggleSelect: toggleGallerySelect,
+      selectionActions,
+      showSelection,
+    }),
+    [
+      handleStartDownload,
+      downloadStatus,
+      pendingKeys,
+      ownershipFor,
+      selectMode,
+      toggleSelectMode,
+      selectedGalleries,
+      toggleGallerySelect,
+      selectionActions,
+      showSelection,
+    ]
+  );
 
   return (
     <div
@@ -1216,7 +1312,6 @@ export function Downloader() {
         showSelection &&
           "pb-[calc(var(--selection-tray-height,0px)+1rem)] lg:pb-0"
       )}
-      style={selectionTrayStyle(selectionHeight)}
     >
       <PageHeader
         icon={<Compass className="h-5 w-5" />}
@@ -1234,33 +1329,10 @@ export function Downloader() {
           <DownloadDestination setup={setup} />
         )}
 
-      <SegmentedTabs
-        items={[
-          { id: "search" as const, label: "Search" },
-          { id: "recommend" as const, label: "For you" },
-          {
-            id: "watched" as const,
-            label: displayInboxCount
-              ? `Following (${displayInboxCount})`
-              : "Following",
-          },
-          { id: "better-editions" as const, label: "Better editions" },
-          {
-            id: "manager" as const,
-            label: "Downloads",
-            count:
-              downloadSummary.failed || downloadSummary.inProgress || undefined,
-            alert: downloadSummary.failed > 0,
-          },
-        ]}
-        value={tab}
-        onChange={setTab}
-        onItemIntent={(id) => {
-          if (id === "manager") preloadDownloadManager();
-        }}
-        label="Discover sections"
-        panelId="downloader-panel"
-        className="sticky top-0 z-10 self-start bg-background"
+      <DiscoverTabs
+        tab={tab}
+        setTab={setTab}
+        feedCount={galleryFeed?.inboxCount}
       />
       <TabPanel
         value={tab}
@@ -1275,33 +1347,7 @@ export function Downloader() {
                 unified={unified}
                 onStartSearch={onUnifiedCommit}
                 scopeControl={searchInControl}
-                watchControl={
-                  <WatchSearchButton
-                    watching={unifiedWatching}
-                    pending={watchPending || unified.status !== "idle"}
-                    disabledReason={
-                      unified.status === "idle" &&
-                      unified.providers.length > 0 &&
-                      unifiedWatchTargets.length === 0
-                        ? "None of these sources' searches ran, so there's nothing to watch."
-                        : undefined
-                    }
-                    note={unifiedWatchTargets
-                      .map((t) => watchRequestLimitWarning(t.source))
-                      .find(Boolean)}
-                    title={
-                      unifiedWatching
-                        ? `Stop watching “${unified.committed}” on ${unifiedWatchNames}`
-                        : `Watch “${unified.committed}” on ${unifiedWatchNames}; new finds land in Following`
-                    }
-                    onToggle={() =>
-                      void toggleWatches(
-                        unifiedWatchTargets,
-                        unified.committed ?? ""
-                      )
-                    }
-                  />
-                }
+                watchControl={watchControl}
                 onOpenEntry={openUnifiedEntry}
                 onDownload={handleStartDownload}
                 downloadStatus={downloadStatus}
@@ -1333,33 +1379,12 @@ export function Downloader() {
                 showingStaleResults={showingStaleResults}
                 searchFailed={searchFailed}
                 searchError={searchError}
-                onRetry={() => void retrySearch()}
+                onRetry={retryNativeSearch}
                 page={curPage}
                 pageCount={pageCount}
                 onPageChange={changePage}
                 onNextPageIntent={prefetchNextPage}
-                watchControl={
-                  <WatchSearchButton
-                    watching={!!currentWatch}
-                    pending={watchPending}
-                    disabledReason={
-                      !canWatchDoujinSource(source)
-                        ? `Watching isn’t available for ${SOURCE_LABELS[source]}.`
-                        : currentWatch
-                          ? undefined
-                          : watchAccountReason(source)
-                    }
-                    note={watchRequestLimitWarning(source)}
-                    title={
-                      currentWatch
-                        ? `Stop watching “${watchedQuery}”`
-                        : `Watch “${watchedQuery}” on ${SOURCE_LABELS[source]}; new finds land in Following`
-                    }
-                    onToggle={() =>
-                      void toggleWatches(nativeWatchTargets, watchedQuery)
-                    }
-                  />
-                }
+                watchControl={watchControl}
               />
             )}
           </>
@@ -1382,7 +1407,7 @@ export function Downloader() {
             searchScopes={scopeItems}
             followingEntry={followingEntry}
             followingScrollTop={followingScrollTop}
-            onOpenSearch={(src, q) => searchTagFragment(q, src)}
+            onOpenSearch={openWatchedSearch}
           />
         )}
         {tab === "better-editions" && (
@@ -1454,84 +1479,31 @@ export function Downloader() {
 
         {/* Gallery detail modal */}
         <React.Suspense fallback={null}>
-          {selected && (
+          {detail && detailKey && (
             <GalleryDetailModal
-              item={selected}
-              onClose={() => setSelected(null)}
-              checking={pendingKeys.has(
-                `${selected.source}:${selected.galleryId}`
-              )}
-
+              item={detail}
+              variants={
+                edition && edition.variants.length > 1
+                  ? edition.variants
+                  : undefined
+              }
+              selectedVariantKey={edition ? detailKey : undefined}
+              onSelectVariant={edition ? selectVariant : undefined}
+              onClose={closeDetail}
+              checking={pendingKeys.has(detailKey)}
               downloaded={
-                downloadedAt.has(`${selected.source}:${selected.galleryId}`) ||
-                libraryMatches.get(
-                  `${selected.source}:${selected.galleryId}`
-                ) === "owned" ||
-                ownedKeys.has(`${selected.source}:${selected.galleryId}`)
+                downloadedAt.has(detailKey) ||
+                libraryMatches.get(detailKey) === "owned" ||
+                ownedKeys.has(detailKey)
               }
-              inLibrary={
-                libraryMatches.get(
-                  `${selected.source}:${selected.galleryId}`
-                ) === "owned"
-              }
-              libraryMatch={libraryCopyFor(
-                `${selected.source}:${selected.galleryId}`
-              )}
+              inLibrary={libraryMatches.get(detailKey) === "owned"}
+              libraryMatch={libraryCopyFor(detailKey)}
               setup={setup}
-              onDownload={() => {
-                void doStartDownload(selected);
-              }}
+              onDownload={downloadDetail}
               onSearchTag={searchTagFragment}
+              searchAcrossSources={!!edition}
             />
           )}
-        </React.Suspense>
-
-        {/* Unified search detail: one entry, a selectable real source per variant */}
-        <React.Suspense fallback={null}>
-          {unifiedSelectedEntry &&
-            (() => {
-              const key =
-                unifiedVariantKey ??
-                `${unifiedSelectedEntry.primary.source}:${unifiedSelectedEntry.primary.galleryId}`;
-              const item = webVariant(unifiedSelectedEntry, key);
-              const variants =
-                unifiedSelectedEntry.variants.length > 1
-                  ? unifiedSelectedEntry.variants.map((v) => ({
-                      item: webVariant(
-                        unifiedSelectedEntry,
-                        `${v.source}:${v.galleryId}`
-                      ),
-                      position: v.providerPosition,
-                    }))
-                  : undefined;
-              return (
-                <GalleryDetailModal
-                  item={item}
-                  variants={variants}
-                  selectedVariantKey={key}
-                  onSelectVariant={(v) => {
-                    setUnifiedVariantKey(`${v.source}:${v.galleryId}`);
-                    // Re-point the group's download target; never queues both copies.
-                    selection.replaceGroup(entryKeys(unifiedSelectedEntry), v);
-                  }}
-                  onClose={() => setUnifiedSelectedEntry(null)}
-                  checking={pendingKeys.has(key)}
-                  downloaded={
-                    downloadedAt.has(key) ||
-                    libraryMatches.get(key) === "owned" ||
-                    ownedKeys.has(key)
-                  }
-                  inLibrary={libraryMatches.get(key) === "owned"}
-                  libraryMatch={libraryCopyFor(key)}
-                  setup={setup}
-                  onDownload={() => {
-                    void doStartDownload(item);
-                  }}
-                  onSearchTag={searchTagFragment}
-                  searchAcrossSources
-                />
-              );
-            })()}
         </React.Suspense>
       </TabPanel>
       {showSelection && (

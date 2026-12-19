@@ -11,11 +11,9 @@ import {
   type LibraryMatchCacheEntry,
 } from "../src/lib/libraryMatchBatcher.js";
 import { createdAgoIntervalMs, getJobHaystack } from "../src/lib/jobsPerf.js";
-import type {
-  DoujinSearchResult,
-  DuplicateReport,
-  Job,
-} from "../src/lib/api.js";
+import type { DoujinSearchResult } from "../src/lib/api/doujin.js";
+import type { DuplicateReport } from "../src/lib/api/downloads.js";
+import type { Job } from "../src/lib/api/jobs.js";
 
 function makeGallery(id: number): DoujinSearchResult {
   return {
@@ -222,6 +220,22 @@ test("selectUncheckedGalleries deduplicates, respects TTL, and chunks to LIBRARY
   assert.equal(batched.length, 2);
   assert.equal(batched[0].length, LIBRARY_MATCH_CHUNK);
   assert.equal(batched[1].length, 5);
+});
+
+test("Load more skips earlier hits and misses after a minute but rechecks evicted galleries", () => {
+  const cache = new Map<string, LibraryMatchCacheEntry>([
+    ["hitomi:1", { report: null, fetchedAt: 0 }],
+    ["hitomi:2", { report: makeReport(2), fetchedAt: 0 }],
+  ]);
+  const items = [makeGallery(1), makeGallery(2), makeGallery(3)];
+  assert.deepEqual(selectUncheckedGalleries(items, cache, 61_000), [
+    [items[2]],
+  ]);
+  cache.delete("hitomi:1");
+  assert.deepEqual(selectUncheckedGalleries(items, cache, 62_000), [
+    [items[0], items[2]],
+  ]);
+  assert.deepEqual(selectUncheckedGalleries(items, cache, 300_000), [items]);
 });
 
 test("pruneLibraryMatchCache evicts oldest entries first", () => {

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { jobFixture } from "./fixtures";
+import { downloadTask, jobFixture } from "./fixtures";
 
 const gallery = {
   source: "hitomi",
@@ -714,6 +714,68 @@ test("library merges apply the chosen name independently of a custom folder", as
   });
 });
 
+test("the merge picker prefers an unsettled download over earlier completed or failed attempts", async ({
+  page,
+}) => {
+  const { galleryId } = gallery;
+  await page.route("**/api/downloads/events", (route) => route.abort());
+  await page.route("**/api/downloads", (route) =>
+    route.fulfill({
+      json: [
+        downloadTask({ id: 5, galleryId, source: "nhentai" }),
+        downloadTask({ id: 4, galleryId, status: "failed" }),
+        downloadTask({ id: 3, galleryId, status: "completed" }),
+        downloadTask({ id: 2, galleryId, status: "paused" }),
+        downloadTask({ id: 1, galleryId, status: "queued" }),
+      ],
+    })
+  );
+  await page.goto("/downloader?tab=search&q=garden");
+  await selectGardenGallery(page);
+  await page
+    .getByRole("button", { name: "Add to existing series", exact: true })
+    .filter({ visible: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Merge into series" });
+  await expect(dialog.getByText("Paused · resume in Downloads")).toBeVisible();
+});
+
+test("closing the merge target picker aborts a pending shelf and reopening retries it", async ({
+  page,
+}) => {
+  await page.goto("/downloader?tab=search&q=garden");
+  await selectGardenGallery(page);
+  const open = page
+    .getByRole("button", { name: "Add to existing series", exact: true })
+    .filter({ visible: true });
+  const dialog = page.getByRole("dialog", { name: "Merge into series" });
+  const shelf = "**/api/kavita/libraries/7/series";
+  const gate = Promise.withResolvers<void>();
+  await page.route(
+    shelf,
+    async (route) => {
+      await gate.promise;
+      await route.fallback();
+    },
+    { times: 1 }
+  );
+  try {
+    const pending = page.waitForRequest(shelf);
+    await open.click();
+    const request = await pending;
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect.poll(() => request.failure()?.errorText).toContain("ABORTED");
+  } finally {
+    gate.resolve();
+  }
+  await open.click();
+  await expect(
+    dialog.getByRole("button", {
+      name: "Select Garden Stories 01 as merge target",
+    })
+  ).toBeVisible();
+});
+
 test("the merge target picker reuses fresh shelves and refreshes stale ones", async ({
   page,
 }) => {
@@ -730,6 +792,13 @@ test("the merge target picker reuses fresh shelves and refreshes stale ones", as
           name: targetName,
           status: "unmatched",
           artists: gallery.artists,
+          bookCount: 1,
+        },
+        {
+          id: 51,
+          name: "Seasonal Stories",
+          status: "unmatched",
+          artists: ["Ｓｅｃｏｎｄ_Artist"],
           bookCount: 1,
         },
       ],
@@ -763,6 +832,19 @@ test("the merge target picker reuses fresh shelves and refreshes stale ones", as
   await openPicker.click();
   await expect(
     dialog.getByRole("button", { name: `Select ${targetName} as merge target` })
+  ).toBeVisible();
+  expect(shelfRequests).toBe(1);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await openPicker.click();
+  await dialog
+    .getByLabel("Target series", { exact: true })
+    .fill("second artist");
+  await expect(
+    dialog.getByRole("button", {
+      name: "Select Seasonal Stories as merge target",
+    })
   ).toBeVisible();
   expect(shelfRequests).toBe(1);
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();

@@ -7,7 +7,7 @@ import {
   findDuplicateReports,
 } from "../../services/galleryDuplicates.js";
 import { Hono, type Context } from "hono";
-import { desc } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
 import {
   jobQueue,
@@ -87,23 +87,29 @@ api.get("/jobs", (c) =>
   revalidated(
     c,
     () => revisionTag("tasks", taskListRevision()),
-    () => jobQueue.list(100)
+    () => jobQueue.list(100, "find-better-editions")
   )
 );
 
 // Registered before the /jobs/:id routes so "dismiss" is never read as an id.
 api.post("/jobs/dismiss", (c) => c.json({ dismissed: jobQueue.dismissAll() }));
 
-api.delete("/jobs/failed", (c) => c.json({ removed: jobQueue.clearFailed() }));
+api.delete("/jobs/failed", async (c) =>
+  c.json({ removed: await jobQueue.clearFailed() })
+);
 
-api.delete("/jobs/:id", (c) => {
+api.delete("/jobs/:id", async (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null || id <= 0) return c.json({ error: "Invalid job id" }, 400);
-  if (!jobQueue.get(id)) return c.json({ error: "Job not found" }, 404);
-  const removed = jobQueue.clearFailed(id);
-  if (!removed)
-    return c.json({ error: "Only failed jobs can be cleared" }, 409);
-  return c.json({ removed });
+  const removed = await jobQueue.clearFailed(id);
+  if (removed) return c.json({ removed });
+  const found = getDb()
+    .select({ id: schema.jobs.id })
+    .from(schema.jobs)
+    .where(eq(schema.jobs.id, id))
+    .get();
+  if (!found) return c.json({ error: "Job not found" }, 404);
+  return c.json({ error: "Only failed jobs can be cleared" }, 409);
 });
 
 /**

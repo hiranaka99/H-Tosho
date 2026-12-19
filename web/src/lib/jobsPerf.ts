@@ -1,4 +1,4 @@
-import type { Job } from "./api";
+import type { Job } from "./api/jobs";
 import { toIsoUtc } from "./utils";
 
 const MINUTE_MS = 60_000;

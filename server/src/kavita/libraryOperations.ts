@@ -5,11 +5,11 @@ import {
 } from "./scans.js";
 import path from "node:path";
 import { KavitaClient } from "./client.js";
-import type { KavitaChapterDto } from "./types.js";
+import type { KavitaChapterDto, KavitaSeries } from "./types.js";
 import { getKavitaConnection } from "../services/settings.js";
 import { lastSegment, pathContains, realpathJs } from "../lib/paths.js";
 import { createPathTranslator } from "./libraryPaths.js";
-import { sleep } from "../lib/http.js";
+import { mapLimit, sleep } from "../lib/http.js";
 import { type LogFn } from "../jobs/queue.js";
 import { throwIfJobCancelled } from "../jobs/context.js";
 async function safeRealpathAsync(targetPath: string): Promise<string> {
@@ -49,6 +49,9 @@ export async function rescanLibraryContainingDir(
     const libraries = await client.getLibraries();
     const realDir = await safeRealpathAsync(dir);
     const normDir = normLocalPath(dir);
+    const folderNames = new Set(
+      [dir, realDir].map((p) => lastSegment(p).toLowerCase())
+    );
     const candidates = new Set<string>();
     // Walk both the literal path and its realpath: symlinked mount points resolve to one real path.
     for (const start of [dir, realDir]) {
@@ -101,28 +104,31 @@ export async function rescanLibraryContainingDir(
       } catch {
         continue;
       }
-      let hit: (typeof series)[number] | undefined;
+      // Only a matching leaf needs a filesystem check. Preserve Kavita's
+      // ordering, including the fallback for unmapped libraries.
+      const checks: { series: KavitaSeries; mapped: string }[] = [];
+      let direct: KavitaSeries | undefined;
       for (const s of series) {
         if (!s.folderPath) continue;
         const mapped = paths.toHostOrNull(s.folderPath);
-        if (!mapped) {
-          if (
-            !inMappedRoot &&
-            candidates.has(lastSegment(s.folderPath).toLowerCase())
-          ) {
-            hit = s;
-            break;
-          }
-          continue;
-        }
         if (
-          normLocalPath(mapped) === normDir ||
-          (await safeRealpathAsync(mapped)) === realDir
-        ) {
-          hit = s;
+          !mapped &&
+          (inMappedRoot ||
+            !candidates.has(lastSegment(s.folderPath).toLowerCase()))
+        )
+          continue;
+        if (!mapped || normLocalPath(mapped) === normDir) {
+          direct = s;
           break;
         }
+        if (folderNames.has(lastSegment(mapped).toLowerCase()))
+          checks.push({ series: s, mapped });
       }
+      const resolved = await mapLimit(checks, 16, ({ mapped }) =>
+        safeRealpathAsync(mapped)
+      );
+      const hit =
+        checks.find((_, i) => resolved[i] === realDir)?.series ?? direct;
       if (hit) {
         if (seriesName) {
           await client.updateSeriesMetadata(hit.id, { name: seriesName });

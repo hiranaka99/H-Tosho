@@ -18,15 +18,28 @@ import {
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
+import type { DoujinSearchResult, DoujinSource } from "../lib/api/doujin";
+import { downloadsCompleted } from "../lib/api/downloads";
+import { watchedGalleryFeed } from "../lib/api/following";
 import {
-  api,
-  type DoujinSearchResult,
+  betterEditionWaitingCount,
+  homeActivity,
+  homeMatches,
+  homeUpdates,
+  refreshMatchedSeries,
+  scanMatchable,
   type HomeMatches,
   type HomeUpdates,
-  type Job,
   type MatchSuggestion,
   type MatchUpdate,
-} from "../lib/api";
+} from "../lib/api/home";
+import {
+  cancelJob,
+  enqueue,
+  jobs as fetchJobs,
+  type Job,
+} from "../lib/api/jobs";
+import { lowConfidenceCount } from "../lib/api/libraries";
 import { cn, timeAgo, toIsoUtc } from "../lib/utils";
 import { toast } from "../lib/toast";
 import { useNowUntil } from "../lib/useNow";
@@ -35,13 +48,9 @@ import { useDownloadSummary } from "../lib/DownloadsContext";
 import { Button, PageHeader, Spinner } from "../components/ui";
 import { libraryMatchFor, type GalleryOwnership } from "./downloader/ownership";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
-import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
-import { currentKavita } from "../lib/identifyCurrent";
-import { isIdentifyCurrentLoading } from "../lib/identifyGating";
-const IdentifyModal = React.lazy(() =>
-  import("../components/IdentifyModal").then((m) => ({
-    default: m.IdentifyModal,
-  }))
+import { BETTER_EDITIONS_TAB } from "./downloader/state";
+const SeriesReview = React.lazy(() =>
+  import("./home/SeriesReview").then((m) => ({ default: m.SeriesReview }))
 );
 const GalleryDetailModal = React.lazy(() =>
   import("./downloader/GalleryDetailModal").then((m) => ({
@@ -62,7 +71,7 @@ import {
   liveTask,
   queuedTask,
 } from "./home/helpers";
-import type { JobType } from "../../../server/src/contracts/jobs";
+import { SCAN_TYPES, REFRESH_TYPES } from "./home/useLiveTask";
 import { readField } from "../../../server/src/contracts/guards";
 import { findKey } from "./downloader/followingFeedCache";
 import {
@@ -103,8 +112,6 @@ const STALE_SCAN_MS = 36 * 3_600_000;
 const HOME_POLL_MS = 60_000;
 /** Library checks for Home's galleries stay fresh this long; a completed download resets them. */
 const LIBRARY_MATCH_TTL_MS = 5 * 60_000;
-const SCAN_TYPES: readonly JobType[] = ["scan-matchable", "scan-downloaded"];
-const REFRESH_TYPES: readonly JobType[] = ["refresh-matched"];
 const NONE: readonly never[] = [];
 
 type WaitingItem = {
@@ -117,104 +124,36 @@ type WaitingItem = {
   spin?: boolean;
 };
 
-function CandidateReview({
-  item,
-  onClose,
-}: {
-  item: MatchSuggestion;
-  onClose: () => void;
-}) {
-  const current = useQuery({
-    queryKey: queryKeys.series(item.seriesId),
-    queryFn: ({ signal }) => api.series(item.seriesId, { signal }),
-  });
-  return (
-    <IdentifyModal
-      seriesId={item.seriesId}
-      initialCandidate={item.candidate}
-      current={currentKavita(current.data, item.name)}
-      currentLoading={isIdentifyCurrentLoading({
-        isPending: current.isPending,
-        isFetching: current.isFetching,
-        hasData: current.data !== undefined,
-      })}
-      currentError={current.isError ? current.error.message : null}
-      onRetryCurrent={() => {
-        void current.refetch();
-      }}
-      match={current.data?.match ?? null}
-      currentCover={item.cover}
-      onClose={onClose}
-    />
-  );
-}
-
-/** Opens the comparison on the exact candidate the series is already matched to. */
-function UpdateReview({
-  item,
-  onClose,
-}: {
-  item: MatchUpdate;
-  onClose: () => void;
-}) {
-  const current = useQuery({
-    queryKey: queryKeys.series(item.seriesId),
-    queryFn: ({ signal }) => api.series(item.seriesId, { signal }),
-  });
-  const candidate = React.useMemo(
-    () => ({
-      providerId: item.providerId,
-      providerSeriesId: item.providerSeriesId,
-      title: item.candidateTitle,
-      type: "MANGA",
-      score: item.score ?? 1,
-      ...(item.candidateCoverUrl ? { coverUrl: item.candidateCoverUrl } : {}),
-    }),
-    [item]
-  );
-  return (
-    <IdentifyModal
-      seriesId={item.seriesId}
-      initialCandidate={candidate}
-      current={currentKavita(current.data, item.name)}
-      currentLoading={isIdentifyCurrentLoading({
-        isPending: current.isPending,
-        isFetching: current.isFetching,
-        hasData: current.data !== undefined,
-      })}
-      currentError={current.isError ? current.error.message : null}
-      onRetryCurrent={() => {
-        void current.refetch();
-      }}
-      match={current.data?.match ?? null}
-      currentCover={item.cover}
-      onClose={onClose}
-    />
-  );
-}
-
-/**
- * The Task Home shows for one kind of background work: the one its own reply
- * named, followed through the Task list for live progress.
- */
-function useLiveTask(
-  types: readonly JobType[],
-  known: Job | null | undefined
-): Job | null {
+// Home's layout needs status transitions only. The sections follow progress.
+function useTaskStatus(
+  knownScan: Job | null | undefined,
+  knownRefresh: Job | null | undefined
+) {
   const select = React.useCallback(
-    (jobs: Job[]) => liveTask(jobs, types, known),
-    [types, known]
+    (jobs: Job[]) => {
+      const scan = liveTask(jobs, SCAN_TYPES, knownScan);
+      return {
+        scanning: isActive(scan),
+        scanFailed: scan?.status === "failed",
+        scanPartial:
+          scan?.status === "completed" && !!readField(scan.result, "failed"),
+        scanFinishedAt: scan?.status === "completed" ? scan.finishedAt : null,
+        refreshing: isActive(liveTask(jobs, REFRESH_TYPES, knownRefresh)),
+      };
+    },
+    [knownScan, knownRefresh]
   );
   const { data } = useQuery({
     queryKey: queryKeys.jobs(),
-    queryFn: api.jobs,
-    // Polled by the Settle tracker: an interval here would add its own timer.
+    queryFn: fetchJobs,
+    // The Settle tracker owns the initial fetch and polling.
+    enabled: false,
     select,
   });
-  return data !== undefined ? data : (known ?? null);
+  return data ?? select([]);
 }
 
-export function Home() {
+export function Home({ startupReady }: { startupReady: boolean }) {
   const qc = useQueryClient(),
     navigate = useNavigate();
   const {
@@ -267,7 +206,7 @@ export function Home() {
 
   const matches = useQuery({
     queryKey: queryKeys.homeMatches(),
-    queryFn: api.homeMatches,
+    queryFn: homeMatches,
     refetchInterval: pollEvery,
   });
   const configured = !!matches.data?.configured;
@@ -275,25 +214,32 @@ export function Home() {
   const feed = useQuery({
     queryKey: queryKeys.watchedGalleryFeed("home"),
     queryFn: ({ signal }) =>
-      api.watchedGalleryFeed(
-        { view: "inbox", offset: 0, limit: HOME_FEED_LIMIT },
+      watchedGalleryFeed(
+        {
+          view: "inbox",
+          offset: 0,
+          limit: HOME_FEED_LIMIT,
+          includeWatches: false,
+        },
         { signal }
       ),
     refetchInterval: pollEvery,
   });
   const activity = useQuery({
     queryKey: queryKeys.homeActivity(),
-    queryFn: api.homeActivity,
+    queryFn: homeActivity,
+    enabled: startupReady,
     refetchInterval: 120_000,
   });
   const updates = useQuery({
     queryKey: queryKeys.homeUpdates(),
-    queryFn: api.homeUpdates,
+    queryFn: homeUpdates,
     refetchInterval: pollEvery,
   });
   const completed = useQuery({
     queryKey: queryKeys.downloadsCompleted(),
-    queryFn: api.downloadsCompleted,
+    queryFn: downloadsCompleted,
+    enabled: startupReady,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const recommendationItems = React.useMemo(
@@ -369,33 +315,26 @@ export function Home() {
     [inLibrary, owned, possible, better]
   );
 
-  const scan = useLiveTask(SCAN_TYPES, matches.data?.scan);
-  const scanning = isActive(scan);
-  const scanFinishedMs = scan?.finishedAt
-    ? new Date(toIsoUtc(scan.finishedAt)).getTime()
-    : null;
+  const { scanning, scanFailed, scanPartial, scanFinishedAt, refreshing } =
+    useTaskStatus(matches.data?.scan, updates.data?.refresh);
   // An hourly clock is precise enough for a day-and-a-half threshold.
-  const staleAt =
-    scan?.status === "completed" && scanFinishedMs !== null
-      ? scanFinishedMs + STALE_SCAN_MS
-      : null;
+  const staleAt = scanFinishedAt
+    ? new Date(toIsoUtc(scanFinishedAt)).getTime() + STALE_SCAN_MS
+    : null;
   const now = useNowUntil(3_600_000, staleAt);
   const scanStale = staleAt !== null && now >= staleAt;
-  const scanFailed = scan?.status === "failed";
-  const scanPartial =
-    scan?.status === "completed" && !!readField(scan.result, "failed");
   const scanState = React.useMemo<ScanState>(
     () => ({
-      scan,
+      scan: matches.data?.scan ?? null,
       scanning,
       failed: scanFailed,
       stale: scanStale,
       partial: scanPartial,
     }),
-    [scan, scanning, scanFailed, scanStale, scanPartial]
+    [matches.data?.scan, scanning, scanFailed, scanStale, scanPartial]
   );
   const scanNow = useMutation({
-    mutationFn: api.scanMatchable,
+    mutationFn: scanMatchable,
     onSuccess: async ({ id }) => {
       // The card shows the queued Task at once; its progress then comes from
       // the Task list, and the Settle tracker refreshes the suggestions when
@@ -411,7 +350,7 @@ export function Home() {
     onError: notifyError("Could not start matching scan"),
   });
   const cancelScan = useMutation({
-    mutationFn: (jobId: number) => api.cancelJob(jobId),
+    mutationFn: (jobId: number) => cancelJob(jobId),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
@@ -425,10 +364,8 @@ export function Home() {
     cancelScan.mutate(jobId)
   );
 
-  const refresh = useLiveTask(REFRESH_TYPES, updates.data?.refresh);
-  const refreshing = isActive(refresh);
   const refreshNow = useMutation({
-    mutationFn: api.refreshMatchedSeries,
+    mutationFn: refreshMatchedSeries,
     onSuccess: async ({ id }) => {
       // As for the scan: the card shows the refresh Task's own status.
       await qc.cancelQueries({ queryKey: queryKeys.homeUpdates() });
@@ -498,6 +435,18 @@ export function Home() {
     },
     [doStartDownload]
   );
+  const closeGallery = React.useCallback(() => setSelected(null), []);
+  const downloadGallery = useStableCallback(() => {
+    if (selected) void doStartDownload(selected);
+  });
+  const searchTag = useStableCallback(
+    (fragment: string, source?: DoujinSource | "all") => {
+      if (selected)
+        void navigate(
+          `/downloader?tab=search&source=${source ?? selected.source}&q=${encodeURIComponent(fragment)}`
+        );
+    }
+  );
   const handleDismissRecommendation = React.useCallback(
     async (item: DoujinSearchResult) => {
       setRecUndoHidden(false);
@@ -509,7 +458,7 @@ export function Home() {
     async (seriesId: number, title: string) => {
       setRetryingSeriesIds((current) => new Set(current).add(seriesId));
       try {
-        await api.enqueue("sync-series", { seriesIds: [seriesId] });
+        await enqueue("sync-series", { seriesIds: [seriesId] });
         // Only the Task list shows the queued sync; the Settle tracker
         // refreshes activity once it settles. Nothing here waits for either.
         void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
@@ -536,8 +485,8 @@ export function Home() {
   // Polled every minute by the sidebar's LowConfidenceBadge.
   const uncertain = useQuery({
     queryKey: queryKeys.lowConfidence(),
-    queryFn: api.lowConfidenceCount,
-    enabled: configured,
+    queryFn: lowConfidenceCount,
+    enabled: configured && startupReady,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
   const uncertainCount = configured ? (uncertain.data?.count ?? 0) : 0;
@@ -547,7 +496,8 @@ export function Home() {
   // when a download completes. Following's own finds are a separate count.
   const betterEditions = useQuery({
     queryKey: queryKeys.betterEditions("count"),
-    queryFn: api.betterEditionWaitingCount,
+    queryFn: betterEditionWaitingCount,
+    enabled: startupReady,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const waitingBetterEditions = betterEditions.data?.count ?? 0;
@@ -686,7 +636,7 @@ export function Home() {
             </h2>
             <p className="mt-0.5 text-pretty text-sm text-muted">
               No matches, provider updates, or Following finds waiting.
-              {scan?.finishedAt ? ` Checked ${timeAgo(scan.finishedAt)}.` : ""}
+              {scanFinishedAt ? ` Checked ${timeAgo(scanFinishedAt)}.` : ""}
             </p>
             {failedActivityCount > 0 && (
               <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-danger">
@@ -803,7 +753,7 @@ export function Home() {
         />
         <UpdatesSection
           items={updateItems}
-          refresh={refresh}
+          refresh={updates.data?.refresh ?? null}
           refreshing={refreshing}
           requesting={refreshNow.isPending}
           onRefresh={startRefresh}
@@ -913,14 +863,14 @@ export function Home() {
           />
         )}
         {review && (
-          <CandidateReview
+          <SeriesReview
             key={review.seriesId}
             item={review}
             onClose={closeReview}
           />
         )}
         {updateReview && (
-          <UpdateReview
+          <SeriesReview
             key={updateReview.seriesId}
             item={updateReview}
             onClose={closeUpdateReview}
@@ -929,8 +879,8 @@ export function Home() {
         {selected && (
           <GalleryDetailModal
             item={selected}
-            onClose={() => setSelected(null)}
-            onDownload={() => void doStartDownload(selected)}
+            onClose={closeGallery}
+            onDownload={downloadGallery}
             checking={pendingKeys.has(
               `${selected.source}:${selected.galleryId}`
             )}
@@ -947,11 +897,7 @@ export function Home() {
                 (match) => match.confirmed && match.status === "In library"
               )}
             setup={setup}
-            onSearchTag={(fragment, source) => {
-              void navigate(
-                `/downloader?tab=search&source=${source ?? selected.source}&q=${encodeURIComponent(fragment)}`
-              );
-            }}
+            onSearchTag={searchTag}
           />
         )}
       </React.Suspense>

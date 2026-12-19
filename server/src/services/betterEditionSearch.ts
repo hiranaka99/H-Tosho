@@ -53,6 +53,7 @@ import {
   EhentaiUpstreamError,
   type EhentaiFailureKind,
 } from "../downloader/ehentaiClient.js";
+import { completedGalleryKeys } from "../downloader/duplicateTasks.js";
 import { doujinProviders } from "../downloader/providers.js";
 import type {
   DoujinProvider,
@@ -74,6 +75,7 @@ import {
   galleryEdition,
   heldEditionKeys,
   languageKey,
+  ownedGalleryKeys,
   rememberDuplicateLibraryRoots,
   scannedArchivePaths,
   snapshotLibrary,
@@ -89,6 +91,9 @@ import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 
 /** Whether an archive path belongs to the Owned Copies being searched for. */
 type InScope = (archivePath: string) => boolean;
+interface FolderScope {
+  includesFolder(folder: string): Promise<boolean>;
+}
 
 /**
  * The Owned Copies a Better Edition Search starts from: one series
@@ -100,7 +105,7 @@ export interface BetterEditionSearchScope {
    * duplicate-library scan covers their folders. Throws a plain reason when
    * they cannot be found. `log` writes to the Task's log.
    */
-  resolve(log: LogFn): Promise<InScope>;
+  resolve(log: LogFn): Promise<InScope | FolderScope>;
   /**
    * Whether a search over this scope skips what the memory says was searched
    * recently. Either way the search records what it covered.
@@ -229,7 +234,7 @@ export function libraryScope(
 async function resolveLibraries(
   libraryIds: readonly number[],
   log: LogFn
-): Promise<InScope> {
+): Promise<FolderScope> {
   const client = kavitaClient();
   let libraries: KavitaLibrary[];
   try {
@@ -256,24 +261,34 @@ async function resolveLibraries(
     );
   // Every library is matched, not only the ticked ones: an archive in an
   // unticked library whose folder lies inside a ticked one's is out of scope.
-  const libraryOf = owningLibraryMatcher(
+  const libraryOf = await owningLibraryMatcher(
     libraries,
     getDownloaderSettings().libraryPathMappings ?? []
   );
-  // The scan lists files, never links to them, so an archive lies where its
-  // folder does. Archives are placed folder by folder: a library of thousands
-  // costs one look at each folder instead of several at each archive.
-  const known = new Map<string, boolean>();
-  return (archivePath) => {
-    const folder = path.dirname(archivePath);
-    let inside = known.get(folder);
-    if (inside === undefined) {
-      const library = libraryOf(folder);
-      inside = library !== undefined && ticked.includes(library);
-      known.set(folder, inside);
-    }
-    return inside;
+  return {
+    async includesFolder(folder) {
+      const library = await libraryOf(folder);
+      return library !== undefined && ticked.includes(library);
+    },
   };
+}
+
+/** The scan lists files, never links to them. Place each parent folder once
+ * before filtering copies and committing finds synchronously. */
+async function archiveScope(
+  library: LibraryArchives,
+  scope: FolderScope
+): Promise<InScope> {
+  const folders = new Set(
+    library.missingMetadata.map((file) => path.dirname(file))
+  );
+  for (const copy of library.copies)
+    if (copy.path) folders.add(path.dirname(copy.path));
+  const inside = new Set<string>();
+  await mapLimit([...folders], 16, async (folder) => {
+    if (await scope.includesFolder(folder)) inside.add(folder);
+  });
+  return (file) => inside.has(path.dirname(file));
 }
 
 interface OwnedCopies {
@@ -579,8 +594,6 @@ function storeFind(
       )
     ),
   };
-  // The Owned Copies a stored find names decide whether it is listed.
-  invalidateBetterEditionFinds();
   if (stored) {
     tx.update(findsTable).set(seen).where(eq(findsTable.id, stored.id)).run();
     // Marked before the commit: should it roll back, a sweep at worst keeps the find.
@@ -644,6 +657,7 @@ function storeQuery(
     rememberSearched(tx, source, planned);
     return stored;
   });
+  if (finds.length) search.wroteFinds = true;
   for (const { result, searchedFor } of added)
     search.log(
       "success",
@@ -662,6 +676,8 @@ interface SharedSearch {
   checkCancelled: () => void;
   signal?: AbortSignal;
   newFinds: number;
+  /** Includes refreshes of existing finds that may change the copies they name. */
+  wroteFinds: boolean;
   /** Report every lane's progress as it stands; a lane calls it after changing its own. */
   reportProgress: () => void;
   /** Set when a lane threw, which fails the search: the other lanes stop before their next query. */
@@ -946,8 +962,10 @@ async function runLane(
 export async function runBetterEditionSearch(
   options: BetterEditionSearchOptions
 ): Promise<BetterEditionSearchSummary> {
-  const inScope = await options.scope.resolve(options.log);
+  const scope = await options.scope.resolve(options.log);
   const library = await snapshotLibrary();
+  const inScope =
+    typeof scope === "function" ? scope : await archiveScope(library, scope);
   const { eligible, missingMetadata } = ownedCopiesIn(library, inScope);
   options.log(
     "info",
@@ -978,6 +996,7 @@ export async function runBetterEditionSearch(
     checkCancelled: options.checkCancelled ?? (() => {}),
     signal: options.signal,
     newFinds: 0,
+    wroteFinds: false,
     reportProgress: () =>
       options.onProgress?.({
         lanes: planned.map(({ progress }) => ({ ...progress })),
@@ -1007,6 +1026,9 @@ export async function runBetterEditionSearch(
         }
       })
   );
+  // Publish committed changes once, including partial results on cancellation
+  // or failure. Dismissals and other independent writes still clear immediately.
+  if (search.wroteFinds) invalidateBetterEditionFinds();
   const providers: BetterEditionSearchProviderSummary[] = [];
   for (const lane of lanes) {
     if (lane.status === "fulfilled") {
@@ -1033,29 +1055,12 @@ function acquiredRule(): (find: {
   source: string;
   galleryId: string;
 }) => boolean {
-  const db = getDb();
-  const owned = new Set(
-    db
-      .select({
-        source: schema.ownedGalleries.source,
-        galleryId: schema.ownedGalleries.galleryId,
-      })
-      .from(schema.ownedGalleries)
-      .all()
-      .map(keyOf)
-  );
-  const downloaded = new Set(
-    db
-      .select({
-        source: schema.downloadQueue.source,
-        galleryId: schema.downloadQueue.galleryId,
-      })
-      .from(schema.downloadQueue)
-      .where(eq(schema.downloadQueue.status, "completed"))
-      .all()
-      .map(keyOf)
-  );
-  return (find) => owned.has(keyOf(find)) || downloaded.has(keyOf(find));
+  const owned = ownedGalleryKeys();
+  const downloaded = completedGalleryKeys();
+  return (find) => {
+    const key = keyOf(find);
+    return owned.has(key) || downloaded.has(key);
+  };
 }
 
 /**

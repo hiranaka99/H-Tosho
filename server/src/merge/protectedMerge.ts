@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { readField } from "../contracts/guards.js";
+import { errnoCode, readField } from "../contracts/guards.js";
 import path from "node:path";
 import {
   parseJobCommand,
@@ -21,7 +21,6 @@ import {
   hashArchiveFile,
   listCbzFilesAsync,
   mergeCbzFiles,
-  readComicInfo,
   resolveExistingFileAsync,
   setComicInfoFields,
 } from "../lib/cbz.js";
@@ -38,7 +37,7 @@ import {
   type MetadataJournal,
 } from "../services/metadataHistory.js";
 import {
-  MergeKavitaCache,
+  MergeAuthorityCache,
   canonicalMergePath,
   parseMergeProtectionRequest,
   requireMergeAuthority,
@@ -47,7 +46,6 @@ import {
 } from "./authority.js";
 import { stageMergeDownloads } from "./staging.js";
 import {
-  canClearFailedMergeRow,
   hydrateMergeState,
   initialMergeState,
   persistMergeState,
@@ -88,7 +86,7 @@ const DEFAULT_TIMING: ResolvedMergeTiming = {
 
 const DEFAULT_LIBRARY_INDEX: MergeLibraryIndexPort = {
   checkDownloadDuplicates: async () => new Set(),
-  invalidateDuplicateLibrary: () => {},
+  invalidateDuplicateArchive: () => {},
   queueMatchDiscovery: () => {},
 };
 
@@ -176,28 +174,63 @@ function sharesMergeFolder(state: RetainedMergeState, folder: string): boolean {
 }
 
 /** Retained archives already published inside the merge target folder. */
-async function publishedArchives(state: RetainedMergeState) {
+async function publishedArchives(
+  state: RetainedMergeState,
+  exists = pathExists
+) {
   const targetKey = await archiveResourceAsync(state.targetDir);
   const inTarget = await mapLimit(
     state.archives,
     16,
     async (archive) =>
       pathContains(targetKey, await archiveResourceAsync(archive.path)) &&
-      (await pathExists(archive.path))
+      (await exists(archive.path))
   );
   return state.archives.filter((_, index) => inTarget[index]);
 }
 
 /** True once any archive of the merge is published in its target, or any move landed. */
-async function hasPublishedArchive(state: RetainedMergeState) {
+async function hasPublishedArchive(
+  state: RetainedMergeState,
+  exists = pathExists
+) {
   return (
-    (await publishedArchives(state)).length > 0 ||
+    (await publishedArchives(state, exists)).length > 0 ||
     (
-      await mapLimit(state.moves ?? [], 16, (move) =>
-        pathExists(move.destination)
-      )
+      await mapLimit(state.moves ?? [], 16, (move) => exists(move.destination))
     ).includes(true)
   );
+}
+
+/** Preserve corrupt evidence and any publication that still needs recovery. */
+async function canClearFailedMergeRow(row: {
+  payloadJson: string;
+  stateJson: string;
+}): Promise<boolean> {
+  const decoded = readJobPayload(
+    "merge-series",
+    row.payloadJson,
+    row.stateJson,
+    hydrateMergeState
+  );
+  if (
+    decoded.invalidState ||
+    (decoded.validationError && "mergeProtection" in decoded.state)
+  )
+    return false;
+  const protection = decoded.payload.mergeProtection;
+  if (!protection || protection.completedTargetSeriesId !== undefined)
+    return true;
+  // An inaccessible share is not proof that the archive is gone.
+  return !(await hasPublishedArchive(protection, async (file) => {
+    try {
+      await fs.promises.access(file);
+      return true;
+    } catch (error) {
+      const code = errnoCode(error);
+      return code !== "ENOENT" && code !== "ENOTDIR";
+    }
+  }));
 }
 
 /** Rows of a merge into `seriesId` that completed without its cover check. */
@@ -412,6 +445,7 @@ export function createProtectedMerge(
             if (source) {
               // Cross-volume copy finished before source removal; original survives, discard exact duplicate.
               await fs.promises.unlink(destination);
+              libraryIndex.invalidateDuplicateArchive(destination);
             } else {
               job.payload.sourceFiles = proposedFiles;
               state.archives = proposedArchives;
@@ -542,7 +576,7 @@ export function createProtectedMerge(
     signal: AbortSignal | undefined,
     journal: MetadataJournal | undefined,
     review: ResolvedMergeAuthority,
-    kavitaCache: MergeKavitaCache
+    authorityCache: MergeAuthorityCache
   ): Promise<MergeJobResult> {
     let sourceFiles = job.payload.sourceFiles ?? [];
     validateMergeDownloads(job.payload.downloads);
@@ -599,16 +633,16 @@ export function createProtectedMerge(
       if (!state) throw new Error("Merge protection state is missing");
       return state;
     };
-    const recheck = async (reuseChapters = false) => {
+    const recheck = async (reuseKavita = false) => {
       checkCancelled(job.id, signal);
-      if (!reuseChapters) kavitaCache.clear();
+      if (!reuseKavita) authorityCache.clearKavita();
       const current = await resolveMergeAuthority(
         session,
         deps.kavita,
         deps.settings,
         reviewRequestForJob(job, sourceFiles),
         job.payload.mergeProtection,
-        reuseChapters ? kavitaCache : undefined
+        authorityCache
       );
       requireMergeAuthority(current.preview);
       if (current.state.seriesName !== stampName)
@@ -732,7 +766,7 @@ export function createProtectedMerge(
       for (const file of await listCbzFilesAsync(targetDir)) {
         checkCancelled(job.id, signal);
         if (editedPaths.has(await archiveResourceAsync(file))) continue;
-        const xml = await readComicInfo(file);
+        const xml = await authorityCache.comicInfo(file);
         if (!xml || parseComicInfo(xml).fields.Series !== renamedSeries) {
           await setComicInfoFields(
             file,
@@ -764,6 +798,7 @@ export function createProtectedMerge(
         return currentProtection().targetSeriesId !== id;
       }
     );
+    authorityCache.clearKavita();
     const verified = await rescanAndVerifyMerge(
       session,
       deps.settings,
@@ -1197,7 +1232,7 @@ export function createProtectedMerge(
         path.resolve(dl.downloadDirectory),
         folder
       );
-      const kavitaCache = new MergeKavitaCache(
+      const authorityCache = new MergeAuthorityCache(
         timing.kavitaCacheTtlMs,
         timing.now
       );
@@ -1207,7 +1242,7 @@ export function createProtectedMerge(
         deps.settings,
         { targetDir, seriesName: folder },
         undefined,
-        kavitaCache
+        authorityCache
       );
       requireMergeAuthority(initial.preview);
 
@@ -1226,7 +1261,7 @@ export function createProtectedMerge(
           seriesName: initial.state.seriesName,
         },
         initial.state,
-        kavitaCache
+        authorityCache
       );
       requireMergeAuthority(rechecked.preview);
 
@@ -1385,69 +1420,61 @@ export function createProtectedMerge(
         ["*"],
         async () => {
           checkCancelled(job.id, signal);
-          libraryIndex.invalidateDuplicateLibrary();
-          try {
-            const command = parseJobCommand(job.type, job.payload);
-            if (command.type !== "merge-series")
-              throw new Error("Invalid merge command");
-            job.payload = { ...job.payload, ...command.payload };
-            const session = requireSession(
-              "Kavita is not configured; protection cannot be verified"
-            );
-            const kavitaCache = new MergeKavitaCache(
-              timing.kavitaCacheTtlMs,
-              timing.now
-            );
-            const current = await resolveMergeAuthority(
-              session,
-              deps.kavita,
-              deps.settings,
-              reviewRequestForJob(job),
-              job.payload.mergeProtection,
-              kavitaCache
-            );
-            requireMergeAuthority(current.preview);
-            job.payload.mergeProtection = current.state;
-            persistMergeState(
-              job.id,
-              { mergeProtection: current.state },
-              invalidateCache
-            );
-            const targetId = current.state.targetSeriesId;
-            const result = targetId
-              ? await withMetadataHistory(
-                  session,
-                  targetId,
-                  "merge-metadata",
-                  job.payload.seriesName
-                    ? { title: job.payload.seriesName }
-                    : {},
-                  (journal) =>
-                    runFinalMerge(
-                      session,
-                      job,
-                      log,
-                      signal,
-                      journal,
-                      current,
-                      kavitaCache
-                    ),
-                  job.id
-                )
-              : await runFinalMerge(
-                  session,
-                  job,
-                  log,
-                  signal,
-                  undefined,
-                  current,
-                  kavitaCache
-                );
-            // After the merge's own history entry: the repair records its own.
-            return await repairMergedCover(job, result, log, signal);
-          } finally {
-            libraryIndex.invalidateDuplicateLibrary();
-          }
+          const command = parseJobCommand(job.type, job.payload);
+          if (command.type !== "merge-series")
+            throw new Error("Invalid merge command");
+          job.payload = { ...job.payload, ...command.payload };
+          const session = requireSession(
+            "Kavita is not configured; protection cannot be verified"
+          );
+          // The global lock covers publication. Only the explicit rechecks
+          // before cleanup/scan and after verification need fresh Kavita data.
+          const authorityCache = new MergeAuthorityCache(Infinity, timing.now);
+          const current = await resolveMergeAuthority(
+            session,
+            deps.kavita,
+            deps.settings,
+            reviewRequestForJob(job),
+            job.payload.mergeProtection,
+            authorityCache
+          );
+          requireMergeAuthority(current.preview);
+          job.payload.mergeProtection = current.state;
+          persistMergeState(
+            job.id,
+            { mergeProtection: current.state },
+            invalidateCache
+          );
+          const targetId = current.state.targetSeriesId;
+          const result = targetId
+            ? await withMetadataHistory(
+                session,
+                targetId,
+                "merge-metadata",
+                job.payload.seriesName ? { title: job.payload.seriesName } : {},
+                (journal) =>
+                  runFinalMerge(
+                    session,
+                    job,
+                    log,
+                    signal,
+                    journal,
+                    current,
+                    authorityCache
+                  ),
+                job.id
+              )
+            : await runFinalMerge(
+                session,
+                job,
+                log,
+                signal,
+                undefined,
+                current,
+                authorityCache
+              );
+          // After the merge's own history entry: the repair records its own.
+          return repairMergedCover(job, result, log, signal);
         },
         signal
       );

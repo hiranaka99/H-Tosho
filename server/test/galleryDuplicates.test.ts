@@ -5,6 +5,7 @@ import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import { eq, sql } from "drizzle-orm";
+import Database from "better-sqlite3";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-duplicates-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -14,8 +15,12 @@ const {
   recordGalleryIdentity,
   prepareDuplicateCheck,
   findDuplicateReports,
+  findBetterEditions,
+  noteDownloadedArchive,
   withDuplicateChecker,
   invalidateDuplicateLibrary,
+  invalidateDuplicateArchive,
+  invalidateDuplicateFolder,
   resolveDuplicateGallery,
   rememberDuplicateLibraryRoots,
   lookupLibraryMatches,
@@ -47,7 +52,7 @@ import { readJson } from "./helpers/json.js";
 import { kavitaLibrary, kavitaSeries } from "./helpers/kavita.js";
 import { stubEhentaiTransport } from "./helpers/ehentaiTransport.js";
 import { until } from "./helpers/waiting.js";
-import { readComicInfoAndImageCount } from "../src/lib/cbz.js";
+import { mergeCbzFiles, readComicInfoAndImageCount } from "../src/lib/cbz.js";
 initDb();
 const originalProviders = { ...doujinProviders };
 const originalEnqueue = downloadQueue.enqueue;
@@ -481,12 +486,14 @@ test("a renamed library archive is a possible duplicate and keeps the gallery ou
   );
 });
 
-test("duplicate reports, library matches, and recommendation checks see a deleted archive without synchronous disk reads", async (t) => {
+test("duplicate reports, library matches, and recommendation checks share probes until external deletion expires", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const file = archive("Owned.cbz");
   const [incoming] = await prepareDuplicateCheck([
     { source: "nhentai", galleryId: "2" },
   ]);
   const existsSync = fs.existsSync;
+  const probes = t.mock.method(fs.promises, "access");
   t.mock.method(fs, "existsSync", (candidate: fs.PathLike) => {
     assert.notEqual(candidate, file, "Owned Copy checks must not block");
     return existsSync(candidate);
@@ -506,6 +513,13 @@ test("duplicate reports, library matches, and recommendation checks see a delete
   );
 
   await fs.promises.unlink(file);
+  t.mock.timers.tick(4_999);
+  assert.equal(
+    (await findDuplicateReports([incoming])).reports[0].matches.length,
+    1
+  );
+  assert.equal(probes.mock.callCount(), 1);
+  t.mock.timers.tick(10_001);
   assert.deepEqual(
     (await findDuplicateReports([incoming])).reports[0].matches,
     []
@@ -515,6 +529,30 @@ test("duplicate reports, library matches, and recommendation checks see a delete
     []
   );
   assert.deepEqual(await findKnownLibraryDuplicateKeys([incoming]), new Set());
+  assert.equal(probes.mock.callCount(), 2);
+});
+
+test("disk verification filters one inspection of the supplied metadata for duplicates and Better Editions", async (t) => {
+  const kept = archive("Kept.cbz");
+  const gone = archive("Gone.cbz", "The Lantern Keeper [Uncensored]");
+  await scanLibraryArchives();
+  fs.unlinkSync(gone);
+  const incoming = gallery("nhentai", "2", { pageCount: 2 });
+  const access = fs.promises.access;
+  t.mock.method(fs.promises, "access", (file: string) => {
+    // The caller can change its search metadata while the NAS answers.
+    incoming.title = "An unrelated work";
+    return access(file);
+  });
+  const reports = await findDuplicateReports([incoming]);
+  assert.deepEqual(
+    reports.reports[0].matches.map((match) => match.path),
+    [kept]
+  );
+  invalidateDuplicateLibrary();
+  incoming.title = "The Lantern Keeper [Uncensored]";
+  const verdicts = await findBetterEditions([incoming]);
+  assert.equal(verdicts.get("nhentai:2")?.path, kept);
 });
 
 test("preview metadata alone does not make a gallery owned; paused work does, failed work does not", async () => {
@@ -584,10 +622,179 @@ test("local CBZ ComicInfo and actual page counts match independently of download
     0
   );
   fs.unlinkSync(file);
+  invalidateDuplicateLibrary();
   assert.equal(
     (await findDuplicateReports(input)).reports[0].matches.length,
     0
   );
+});
+
+test("publishing a download clears a missing-file probe without a library walk", async (t) => {
+  const file = archive("Downloaded.cbz");
+  await scanLibraryArchives();
+  fs.unlinkSync(file);
+  const items = [gallery("nhentai", "2")];
+  assert.deepEqual(await findKnownLibraryDuplicateKeys(items), new Set());
+  const listing = t.mock.method(fs.promises, "readdir");
+  archive("Downloaded.cbz");
+  await noteDownloadedArchive(file, gallery("hitomi"));
+  assert.equal(
+    (await lookupLibraryMatches(items)).reports[0].matches[0].path,
+    file
+  );
+  assert.equal(listing.mock.callCount(), 0);
+});
+
+test("a merge replaces the old path immediately and keeps unrelated disk probes warm", async (t) => {
+  const file = archive("Moving.cbz");
+  const retained = archive("Retained.cbz");
+  fs.writeFileSync(path.join(folder, "Unreadable.cbz"), "bad zip");
+  const target = path.join(folder, "Series");
+  const items = [gallery("nhentai", "2")];
+  assert.equal(
+    (await lookupLibraryMatches(items)).reports[0].matches.length,
+    2
+  );
+  const access = t.mock.method(fs.promises, "access");
+  const listing = t.mock.method(fs.promises, "readdir");
+  const merge = await mergeCbzFiles([file], target);
+  assert.deepEqual(merge.failed, []);
+  const { reports, warnings } = await lookupLibraryMatches(items);
+  assert.ok(warnings.some((warning) => warning.includes("Unreadable.cbz")));
+  assert.deepEqual(
+    new Set(reports[0].matches.map((match) => match.path)),
+    new Set([retained, merge.moved[0]])
+  );
+  assert.ok(!access.mock.calls.some((call) => call.arguments[0] === retained));
+  assert.ok(!listing.mock.calls.some((call) => call.arguments[0] === folder));
+});
+
+test("canonical merge writes and configured root aliases share a single live archive identity", async (t) => {
+  const alias = folder + "-link";
+  try {
+    fs.symlinkSync(folder, alias, "junction");
+  } catch {
+    t.skip("directory links unavailable");
+    return;
+  }
+  const source = archive("Moving.cbz");
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: alias });
+  const items = [gallery("nhentai", "2")];
+  const matches = async () =>
+    (await lookupLibraryMatches(items)).reports[0].matches;
+  assert.equal((await matches()).length, 1);
+  const listing = t.mock.method(fs.promises, "readdir");
+  const target = path.join(folder, "Series");
+  const merge = await mergeCbzFiles([source], target);
+  assert.deepEqual(merge.failed, []);
+  assert.deepEqual(
+    (await matches()).map((m) => m.path),
+    merge.moved
+  );
+  const linked = path.join(alias, "Series", path.basename(merge.moved[0]));
+  invalidateDuplicateArchive(linked);
+  assert.deepEqual(
+    (await matches()).map((m) => m.path),
+    merge.moved
+  );
+  assert.equal(
+    (await findDuplicateReports(items, [linked])).reports[0].matches.length,
+    0
+  );
+  assert.equal(listing.mock.callCount(), 0);
+  rememberDuplicateLibraryRoots([
+    kavitaLibrary({ id: 1, name: "Library", paths: [folder] }),
+  ]);
+  assert.equal((await scanLibraryArchives()).copies.length, 1);
+  // Only the configured root is a trusted alias, not arbitrary child links.
+  const outside = fs.mkdtempSync(path.join(dataDir, "other-"));
+  fs.copyFileSync(linked, path.join(outside, "Other.cbz"));
+  fs.symlinkSync(outside, path.join(folder, "child"), "junction");
+  invalidateDuplicateArchive(path.join(alias, "child", "Other.cbz"));
+  assert.equal((await scanLibraryArchives()).copies.length, 1);
+  fs.unlinkSync(linked);
+  invalidateDuplicateFolder(target);
+  assert.deepEqual(await matches(), []);
+});
+
+test("upgrading a library adds untagged stamps and keeps existing duplicate identities", async () => {
+  const { migrateSchema } = await import("../src/db/migrations.js");
+  const legacy = new Database(":memory:");
+  try {
+    migrateSchema(legacy);
+    legacy.exec(`
+      DROP TABLE untagged_archives;
+      DELETE FROM schema_migrations WHERE version >= 33;
+      INSERT INTO key_value_store VALUES ('duplicate-file:kept.cbz', '{}');
+    `);
+    migrateSchema(legacy);
+    legacy.exec(
+      "INSERT INTO untagged_archives (path, stamp) VALUES ('missing.cbz', 'v5:100:1000')"
+    );
+    migrateSchema(legacy);
+    assert.deepEqual(
+      legacy.prepare("SELECT stamp FROM untagged_archives").get(),
+      { stamp: "v5:100:1000" }
+    );
+    assert.deepEqual(
+      legacy
+        .prepare(
+          "SELECT value_json FROM key_value_store WHERE key = 'duplicate-file:kept.cbz'"
+        )
+        .get(),
+      { value_json: "{}" }
+    );
+  } finally {
+    legacy.close();
+  }
+});
+
+test("a forced filesystem refresh reuses stored identities until SQLite reports a write", async (t) => {
+  archive("Cached.cbz");
+  const { copies } = await scanLibraryArchives();
+  const prepare = t.mock.method(Database.prototype, "prepare");
+  invalidateDuplicateLibrary();
+  assert.deepEqual((await scanLibraryArchives()).copies, copies);
+  assert.ok(
+    !prepare.mock.calls.some(({ arguments: [query] }) =>
+      /^select\b.*\bvalue_json\b.*\bkey_value_store\b.*>=/i.test(query)
+    )
+  );
+  getDb().delete(schema.keyValueStore).run();
+  assert.deepEqual((await scanLibraryArchives()).copies, []);
+});
+
+test("untagged stamps survive restart, refresh on change and are pruned on disappearance", async (t) => {
+  const file = archive("Missing.cbz", "", "en", "");
+  const restart = async () => {
+    closeDb();
+    initDb();
+    const restarted: typeof import("../src/services/galleryDuplicates.js") =
+      await import(
+        `../src/services/galleryDuplicates.js?restart=${++instance}`
+      );
+    return restarted.scanLibraryArchives();
+  };
+  let instance = 0;
+  assert.deepEqual((await scanLibraryArchives()).missingMetadata, [file]);
+  const open = t.mock.method(fs.promises, "open");
+  assert.deepEqual((await restart()).missingMetadata, [file]);
+  assert.equal(open.mock.callCount(), 0);
+
+  archive("Missing.cbz", "Changed title", "en", "");
+  assert.deepEqual((await restart()).missingMetadata, [file]);
+  assert.equal(open.mock.callCount(), 1);
+  assert.deepEqual((await restart()).missingMetadata, [file]);
+  assert.equal(open.mock.callCount(), 1);
+
+  // Move it back with exactly the old stamp. A pruned file must be read again.
+  fs.renameSync(file, file + ".away");
+  assert.deepEqual((await restart()).missingMetadata, []);
+  fs.renameSync(file + ".away", file);
+  assert.deepEqual((await restart()).missingMetadata, [file]);
+  assert.equal(open.mock.callCount(), 2);
+  archive("Missing.cbz");
+  assert.equal((await restart()).copies[0].path, file);
 });
 
 test("warm library copies and badges match what a restarted server reads back", async () => {
@@ -1367,6 +1574,23 @@ test("normal library browsing supplies persistent local roots without querying K
   assert.equal(other.reports[0].matches.length, 0);
   assert.ok(
     other.warnings.some((warning) => warning.includes("not indexed yet"))
+  );
+});
+
+test("enqueue verifies a download published while another candidate is being probed", async (t) => {
+  const first = archive("First.cbz");
+  const items = [gallery("nhentai", "2")];
+  await scanLibraryArchives();
+  const access = fs.promises.access;
+  const second = archive("Second.cbz");
+  t.mock.method(fs.promises, "access", async (file: string) => {
+    if (file === first) await noteDownloadedArchive(second, gallery("hitomi"));
+    return access(file);
+  });
+  const checked = await withDuplicateChecker([items], (check) => check(items));
+  assert.deepEqual(
+    checked.reports[0].matches.map((match) => match.path),
+    [first, second]
   );
 });
 

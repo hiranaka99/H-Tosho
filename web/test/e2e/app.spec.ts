@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { renderStamp } from "./renderStamp";
 
 async function navigate(page: Page, name: string, blocked = false) {
   const toggle = page.getByRole("button", {
@@ -51,6 +52,77 @@ test.beforeEach(async ({ page }) => {
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();
   await navigate(page, "Libraries");
+});
+
+test("a new Home tab starts primary requests during auth and defers secondary reads", async ({
+  context,
+}) => {
+  const tab = await context.newPage();
+  const now = Date.now();
+  await tab.clock.install({ time: now });
+  await tab.clock.pauseAt(now + 1000);
+  const requests: string[] = [];
+  tab.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/")) requests.push(path);
+  });
+  const auth = Promise.withResolvers<void>();
+  await tab.route("**/api/auth/status", async (route) => {
+    await auth.promise;
+    await route.continue();
+  });
+  await tab.route("**/api/home/matches", (route) =>
+    route.fulfill({ json: { configured: true, items: [], scan: null } })
+  );
+  await tab.route("**/api/recommendations", (route) => route.abort());
+  try {
+    await tab.goto("/");
+    await expect
+      .poll(() => requests.toSorted())
+      .toEqual([
+        "/api/auth/status",
+        "/api/home/matches",
+        "/api/home/updates",
+        "/api/watched-searches/feed",
+      ]);
+  } finally {
+    auth.resolve();
+  }
+  // The shell starts the defer timers. Suspense can keep the skeleton
+  // visible until the clock advances even after Home has downloaded.
+  await expect(tab.getByRole("main")).toBeVisible();
+  await tab.clock.runFor(149);
+  expect(requests).not.toContain("/api/jobs");
+  expect(requests).not.toContain("/api/series/low-confidence");
+  await tab.clock.runFor(500);
+  await expect(
+    tab.getByRole("heading", { name: "Home", exact: true })
+  ).toBeVisible();
+  await expect.poll(() => requests).toContain("/api/jobs");
+  await expect.poll(() => requests).toContain("/api/series/low-confidence");
+  await tab.close();
+});
+
+test("Settings keeps hidden drafts mounted without rendering them on tab switches", async ({
+  page,
+}) => {
+  await page.goto("/settings");
+  const url = page.locator("#kavita-base-url");
+  await url.fill("https://draft.test");
+  await expect(
+    page.getByRole("region", { name: "Unsaved settings" })
+  ).toBeVisible();
+  await page.getByRole("tab", { name: "Downloads" }).click();
+  await expect(url).toBeHidden();
+  const before = await renderStamp(url);
+  await page.getByRole("tab", { name: "Notifications" }).click();
+  await expect(
+    page.getByRole("tab", { name: "Notifications" })
+  ).toHaveAttribute("aria-selected", "true");
+  expect(await renderStamp(url)).toBe(before);
+  await page.getByRole("tab", { name: /Kavita/ }).click();
+  await expect(url).toBeVisible();
+  await expect(url).toHaveValue("https://draft.test");
 });
 
 test("changing Kavita servers clears cached library series before returning to Libraries", async ({
@@ -224,6 +296,9 @@ test("login, lazy page navigation, deep links, theme and logout work", async ({
   await expect(
     page.getByRole("button", { name: "Sign in", exact: true })
   ).toBeVisible();
+  expect(
+    await page.evaluate(() => localStorage.getItem("h-tosho:auth-hint"))
+  ).toBeNull();
   expect(errors).toEqual([]);
 });
 

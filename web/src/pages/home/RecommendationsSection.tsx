@@ -1,6 +1,6 @@
 import * as React from "react";
 import { RefreshCw, Sparkles } from "lucide-react";
-import type { DoujinSearchResult } from "../../lib/api";
+import type { DoujinSearchResult } from "../../lib/api/doujin";
 import { cn } from "../../lib/utils";
 import { Button, EmptyState, ErrorState, Skeleton } from "../../components/ui";
 import { GalleryCard, PRIORITY_COVERS } from "../downloader/GalleryCard";

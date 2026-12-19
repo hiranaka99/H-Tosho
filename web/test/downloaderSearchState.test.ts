@@ -1,5 +1,5 @@
 import { resolveGallerySelection } from "../src/pages/downloader/useGallerySelection.js";
-import type { DoujinSearchResult } from "../src/lib/api.js";
+import type { DoujinSearchResult } from "../src/lib/api/doujin.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { gallerySearchReducer } from "../src/pages/downloader/searchState.js";

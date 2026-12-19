@@ -1,15 +1,15 @@
 // oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
+import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
-import { afterEach, mock, test } from "node:test";
+import { afterEach, test } from "node:test";
 import { act, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  api,
-  type RecommendationItem,
-  type RecommendationSet,
-} from "../src/lib/api.ts";
+import type {
+  RecommendationItem,
+  RecommendationSet,
+} from "../src/lib/api/recommendations.ts";
 import { RecommendationsSection } from "../src/pages/home/RecommendationsSection.tsx";
 import { RecommendationsTab } from "../src/pages/downloader/RecommendationsTab.tsx";
 import {
@@ -20,9 +20,9 @@ import {
 const NO_KEYS: ReadonlySet<string> = new Set();
 const noop = () => undefined;
 
+const { serve } = mockPageApi();
 const clients: QueryClient[] = [];
 afterEach(() => {
-  mock.restoreAll();
   for (const client of clients.splice(0)) client.clear();
 });
 function queryClient() {
@@ -138,13 +138,13 @@ const picks: RecommendationSet = {
 function renderDiscoverTab(libraries: { id: number; name: string }[] = []) {
   const qc = queryClient();
   qc.setQueryData(["recommendations"], picks);
-  mock.method(api, "recommendationFeedback", async () => ({
+  serve("GET /api/recommendations/feedback", async () => ({
     liked: [],
     mutedArtists: [],
     mutedTags: [],
   }));
-  mock.method(api, "recommendationLibraries", async () => libraries);
-  mock.method(api, "recommendationSettings", async () => ({
+  serve("GET /api/recommendations/libraries", async () => libraries);
+  serve("GET /api/recommendations/settings", async () => ({
     excludedLibraryIds: [],
   }));
   const current: { value?: RecommendationsValue } = {};
@@ -191,7 +191,7 @@ void test("on Discover, acting on one card leaves the other cards usable and unr
     feedback: { liked: []; mutedArtists: []; mutedTags: [] };
     recommendations: RecommendationSet;
   }>();
-  mock.method(api, "saveRecommendationFeedback", () => request.promise);
+  serve("POST /api/recommendations/feedback", () => request.promise);
   const recommendations = renderDiscoverTab();
   const readsBefore = b.counter.reads;
 
@@ -218,7 +218,7 @@ void test("on Discover, acting on one card leaves the other cards usable and unr
 
 void test("on Discover, a refresh disables every card's actions", async () => {
   const request = deferred<RecommendationSet>();
-  mock.method(api, "refreshRecommendations", () => request.promise);
+  serve("POST /api/recommendations/refresh", () => request.promise);
   const recommendations = renderDiscoverTab();
 
   act(() => void recommendations().doRefreshRecs());
@@ -231,7 +231,7 @@ void test("on Discover, a refresh disables every card's actions", async () => {
 
 void test("on Discover, toggling a library holds only that library, not the cards", async () => {
   const save = deferred<{ excludedLibraryIds: number[] }>();
-  mock.method(api, "saveRecommendationSettings", () => save.promise);
+  serve("POST /api/recommendations/settings", () => save.promise);
   renderDiscoverTab([
     { id: 1, name: "Manga" },
     { id: 2, name: "Doujinshi" },

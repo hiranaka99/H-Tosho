@@ -73,6 +73,14 @@ export function canonicalPath(value: string): string {
  */
 export const realpathJs = promisify(fs.realpath);
 
+export async function safeRealpathAsync(value: string): Promise<string> {
+  try {
+    return await realpathJs(value);
+  } catch {
+    return value;
+  }
+}
+
 /** Whether `file` exists, without throwing. */
 export const pathExists = (file: string): Promise<boolean> =>
   fs.promises.access(file).then(
@@ -88,16 +96,12 @@ export async function canonicalPathAsync(value: string): Promise<string> {
   try {
     return await fs.promises.realpath(value);
   } catch {
-    try {
-      return await realpathJs(value);
-    } catch {
-      return value;
-    }
+    return safeRealpathAsync(value);
   }
 }
 
 /**
- * `safeRealpath()` for many paths that share folders, such as the archives
+ * `safeRealpathAsync()` for many paths that share folders, such as the archives
  * of a library. Resolving a path asks the disk about every folder above it, so
  * resolving each archive on its own repeats the same questions thousands of
  * times. Here each path, and each folder above it, is looked at once: one that
@@ -105,26 +109,26 @@ export async function canonicalPathAsync(value: string): Promise<string> {
  * only links are resolved. The answers are remembered for as long as the
  * returned function is kept; keep it no longer than they can be trusted.
  */
-export function realpathMemo(): (value: string) => string {
-  const known = new Map<string, string>();
-  const resolve = (value: string): string => {
-    const seen = known.get(value);
-    if (seen !== undefined) return seen;
+export function realpathMemo(): (value: string) => Promise<string> {
+  const known = new Map<string, Promise<string>>();
+  const inspect = async (value: string): Promise<string> => {
     const parent = path.dirname(value);
-    // A filesystem root, and a path that cannot be examined, are resolved whole.
-    let link = true;
     if (parent !== value) {
       try {
-        link = fs.lstatSync(value).isSymbolicLink();
+        if (!(await fs.promises.lstat(value)).isSymbolicLink())
+          return path.join(await resolve(parent), path.basename(value));
       } catch {
         /* missing or unreadable */
       }
     }
-    const real = link
-      ? safeRealpath(value)
-      : path.join(resolve(parent), path.basename(value));
-    known.set(value, real);
-    return real;
+    return safeRealpathAsync(value);
+  };
+  const resolve = (value: string): Promise<string> => {
+    const seen = known.get(value);
+    if (seen) return seen;
+    const pending = inspect(value);
+    known.set(value, pending);
+    return pending;
   };
   return (value) => resolve(path.resolve(value));
 }

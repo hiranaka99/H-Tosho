@@ -1,10 +1,10 @@
 import * as React from "react";
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
+import type { DoujinSearchResult } from "../../lib/api/doujin";
 import type {
-  DoujinSearchResult,
   RecommendationItem,
   RecommendationSet,
-} from "../../lib/api";
+} from "../../lib/api/recommendations";
 import { recommendationQuery } from "../../lib/recommendationQuery";
 import { galleryKey } from "./ownership";
 import { usePendingSet } from "../../lib/usePendingSet";

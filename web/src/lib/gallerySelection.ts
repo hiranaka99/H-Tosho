@@ -1,4 +1,4 @@
-import type { DoujinSearchResult } from "./api";
+import type { DoujinSearchResult } from "./api/doujin";
 
 /** Search metadata takes precedence over the smaller watched-feed records. */
 export function indexSelectableGalleries(

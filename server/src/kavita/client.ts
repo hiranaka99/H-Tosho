@@ -3,6 +3,7 @@ import {
   fetchJson,
   fetchJsonRetry,
   mapLimit,
+  readBodyWithCap,
 } from "../lib/http.js";
 import { onSettingChange } from "../services/settings.js";
 import {
@@ -323,18 +324,41 @@ export class KavitaClient {
     );
   }
 
+  // All targets of a batch use this client. Acquire only at the HTTP boundary:
+  // a caller awaiting a shared person lookup never occupies one of its slots.
+  private availableRequests = 6;
+  private readonly waitingRequests: (() => void)[] = [];
+
+  private async requestJson(
+    path: string,
+    init: RequestInit,
+    { retry = true } = {}
+  ) {
+    const send = () =>
+      (retry ? fetchJsonRetry : fetchJson)(this.url(path), init, 15_000, {
+        raw: true,
+      });
+    if (!path.startsWith("/Series/") && !path.startsWith("/Person?"))
+      return send();
+    if (this.availableRequests) this.availableRequests--;
+    else
+      await new Promise<void>((resolve) => this.waitingRequests.push(resolve));
+    try {
+      return await send();
+    } finally {
+      const next = this.waitingRequests.shift();
+      if (next) next();
+      else this.availableRequests++;
+    }
+  }
+
   private async getJson<T>(
     path: string,
     action: string,
     guard: Guard<T>,
     signal?: AbortSignal
   ): Promise<T> {
-    const res = await fetchJsonRetry(
-      this.url(path),
-      { headers: this.headers, signal },
-      15_000,
-      { raw: true }
-    );
+    const res = await this.requestJson(path, { headers: this.headers, signal });
     if (res.status !== 200)
       throw this.requestError(action, path, res.status, res.data);
     return this.checked(action, path, guard, res.data);
@@ -347,17 +371,12 @@ export class KavitaClient {
     action: string,
     signal?: AbortSignal
   ): Promise<unknown> {
-    const res = await fetchJsonRetry(
-      this.url(path),
-      {
-        method: "POST",
-        headers: { ...this.headers, "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        signal,
-      },
-      15_000,
-      { raw: true }
-    );
+    const res = await this.requestJson(path, {
+      method: "POST",
+      headers: { ...this.headers, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
     if (res.status < 200 || res.status >= 300) {
       throw this.requestError(action, path, res.status, res.data);
     }
@@ -365,12 +384,10 @@ export class KavitaClient {
   }
 
   private async deleteJson(path: string, action: string): Promise<void> {
-    const res = await fetchJsonRetry(
-      this.url(path),
-      { method: "DELETE", headers: this.headers },
-      15_000,
-      { raw: true }
-    );
+    const res = await this.requestJson(path, {
+      method: "DELETE",
+      headers: this.headers,
+    });
     if (res.status < 200 || res.status >= 300) {
       throw this.requestError(action, path, res.status, res.data);
     }
@@ -643,12 +660,7 @@ export class KavitaClient {
   ): Promise<KavitaSeries | null> {
     const path = `/Series/${seriesId}`;
     const action = `Get series ${seriesId}`;
-    const res = await fetchJsonRetry(
-      this.url(path),
-      { headers: this.headers, signal },
-      15_000,
-      { raw: true }
-    );
+    const res = await this.requestJson(path, { headers: this.headers, signal });
     if (res.status === 204 || res.status === 404) return null;
     if (res.status !== 200)
       throw this.requestError(action, path, res.status, res.data);
@@ -932,15 +944,14 @@ export class KavitaClient {
       const stageSortLock =
         current.name !== title.value && !current.sortNameLocked;
       const post = async (body: KavitaSeriesDto) => {
-        const response = await fetchJson(
-          this.url("/Series/update"),
+        const response = await this.requestJson(
+          "/Series/update",
           {
             method: "POST",
             headers: { ...this.headers, "Content-Type": "application/json" },
             body: JSON.stringify(body),
           },
-          15_000,
-          { raw: true }
+          { retry: false }
         );
         if (response.status < 200 || response.status >= 300)
           throw this.requestError(
@@ -1095,63 +1106,59 @@ export class KavitaClient {
     const prepared = new Map<RestorableMetadataField, unknown>();
 
     options.checkCancelled?.();
-    await Promise.all(
-      selected.map(async (field) => {
-        const value = values[field]?.value;
-        const names: string[] | undefined = Array.isArray(value)
-          ? (value as unknown[]).map((item) => {
-              if (typeof item === "string") return item;
-              // Availability validation above has already proved this historical entry.
-              const name = readField(
-                item,
-                field === "genres" || field === "tags" ? "title" : "name"
-              );
-              if (typeof name !== "string")
-                throw new Error(
-                  `Cannot restore ${field}: an entry has no name`
-                );
-              return name;
-            })
-          : undefined;
-        const listed = (): string[] => {
-          if (!names) throw new Error(`Cannot restore ${field}: not a list`);
-          return names;
-        };
-        if (field === "writers" || field === "artists") {
-          // Do not reuse provider caches or historical ids: resolve against this
-          // connection now, and never turn a lookup failure into person creation.
-          const people = await Promise.all(
-            listed().map(async (name) => {
-              const found = await this.getJson(
-                `/Person?name=${encodeURIComponent(name)}`,
-                `Resolve restore person ${name}`,
-                isPersonLookup
-              );
-              if (found === null) return { id: 0, name };
-              if (
-                !found ||
-                !Number.isSafeInteger(found.id) ||
-                found.id <= 0 ||
-                found.name !== name
-              ) {
-                throw new Error(
-                  `Cannot resolve the captured person name exactly: ${name}`
-                );
-              }
-              return { id: found.id, name: found.name };
-            })
+    // Process roles in turn so writers and artists share one limit.
+    for (const field of selected) {
+      const value = values[field]?.value;
+      const names: string[] | undefined = Array.isArray(value)
+        ? (value as unknown[]).map((item) => {
+            if (typeof item === "string") return item;
+            // Availability validation above has already proved this historical entry.
+            const name = readField(
+              item,
+              field === "genres" || field === "tags" ? "title" : "name"
+            );
+            if (typeof name !== "string")
+              throw new Error(`Cannot restore ${field}: an entry has no name`);
+            return name;
+          })
+        : undefined;
+      const listed = (): string[] => {
+        if (!names) throw new Error(`Cannot restore ${field}: not a list`);
+        return names;
+      };
+      if (field === "writers" || field === "artists") {
+        // Do not reuse provider caches or historical ids: resolve against this
+        // connection now, and never turn a lookup failure into person creation.
+        const people = await mapLimit(listed(), 6, async (name) => {
+          options.checkCancelled?.();
+          const found = await this.getJson(
+            `/Person?name=${encodeURIComponent(name)}`,
+            `Resolve restore person ${name}`,
+            isPersonLookup
           );
-          prepared.set(field, people);
-        } else if (field === "genres" || field === "tags") {
-          prepared.set(
-            field,
-            listed().map((title) => ({ id: 0, title }))
-          );
-        } else {
-          prepared.set(field, value);
-        }
-      })
-    );
+          if (found === null) return { id: 0, name };
+          if (
+            !found ||
+            !Number.isSafeInteger(found.id) ||
+            found.id <= 0 ||
+            found.name !== name
+          ) {
+            throw new Error(
+              `Cannot resolve the captured person name exactly: ${name}`
+            );
+          }
+          return { id: found.id, name: found.name };
+        });
+        prepared.set(field, people);
+      } else if (field === "genres" || field === "tags") {
+        prepared.set(
+          field,
+          listed().map((title) => ({ id: 0, title }))
+        );
+      } else {
+        prepared.set(field, value);
+      }
+    }
 
     const readCurrent = async (): Promise<KavitaSeriesMetadataDto> => {
       const [series, metadata, serverInfo] = await Promise.all([
@@ -1270,15 +1277,14 @@ export class KavitaClient {
       action: string
     ): Promise<void> => {
       // An ambiguous mutation must not be blindly replayed by the retry helper.
-      const response = await fetchJson(
-        this.url("/Series/metadata"),
+      const response = await this.requestJson(
+        "/Series/metadata",
         {
           method: "POST",
           headers: { ...this.headers, "Content-Type": "application/json" },
           body: JSON.stringify({ seriesMetadata: metadata }),
         },
-        15_000,
-        { raw: true }
+        { retry: false }
       );
       if (response.status < 200 || response.status >= 300) {
         throw this.requestError(
@@ -1791,7 +1797,7 @@ export class KavitaClient {
       );
     }
     return {
-      data: Buffer.from(await response.arrayBuffer()),
+      data: await readBodyWithCap(response, 20 * 1024 * 1024),
       contentType:
         response.headers.get("content-type") ?? "application/octet-stream",
     };

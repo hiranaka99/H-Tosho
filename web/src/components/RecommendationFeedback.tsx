@@ -7,11 +7,11 @@ import {
   ThumbsUp,
   VolumeX,
 } from "lucide-react";
+import type { DoujinSearchResult } from "../lib/api/doujin";
 import type {
-  DoujinSearchResult,
   FeedbackRequest,
   RecommendationFeedback,
-} from "../lib/api";
+} from "../lib/api/recommendations";
 import { artistKey, tagKey } from "../lib/recommendationFeedback";
 import { Badge, Button } from "./ui";
 import {

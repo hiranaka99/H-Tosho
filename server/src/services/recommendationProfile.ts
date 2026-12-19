@@ -276,7 +276,16 @@ function looksLikeSearchableSeriesName(
   return true;
 }
 
-function addWatchedSearchSignals(terms: Map<string, ProfileTerm>): void {
+type PreferenceVote = [
+  kind: ProfileTerm["kind"],
+  name: string,
+  source: DoujinSource | null,
+  namespace: string | null,
+  weight: number,
+];
+
+function watchedSearchVotes(): PreferenceVote[] {
+  const votes: PreferenceVote[] = [];
   const watches = getDb()
     .select({
       source: schema.watchedSearches.source,
@@ -306,15 +315,15 @@ function addWatchedSearchSignals(terms: Map<string, ProfileTerm>): void {
         .replace(/^["']|["']$/g, "")
         .trim();
       if (!value) continue;
-      if (ns === "artist")
-        bumpTerm(terms, "artist", value, source, "artist", 2);
+      if (ns === "artist") votes.push(["artist", value, source, "artist", 2]);
       else if (ns === "series" || ns === "parody")
-        bumpTerm(terms, "series", value, source, "series", 2);
+        votes.push(["series", value, source, "series", 2]);
       else if (ns === "female" || ns === "male")
-        bumpTerm(terms, "tag", value, source, ns, 1.5);
-      else if (ns === "tag") bumpTerm(terms, "tag", value, source, null, 1.5);
+        votes.push(["tag", value, source, ns, 1.5]);
+      else if (ns === "tag") votes.push(["tag", value, source, null, 1.5]);
     }
   }
+  return votes;
 }
 
 const entryText = (value: unknown) =>
@@ -421,10 +430,22 @@ function buildDislikedTerms(): Record<string, number> {
   return disliked;
 }
 
-/** Aggregate per-gallery tag rows, Kavita library signals, watched searches, and feedback into a taste profile. */
-export function buildProfile(signals: KavitaSeriesSignal[]): TasteProfile {
-  const db = getDb();
-  const rows = db.select().from(schema.galleryTags).all();
+/** Parse downloads, watches and feedback once, before Kavita metadata arrives. */
+export function buildLocalProfile() {
+  const gallery = schema.galleryTags;
+  const rows = getDb()
+    .select({
+      source: gallery.source,
+      galleryId: gallery.galleryId,
+      title: gallery.title,
+      tagsJson: gallery.tagsJson,
+      artistsJson: gallery.artistsJson,
+      parodiesJson: gallery.parodiesJson,
+      language: gallery.language,
+      fetchedAt: gallery.fetchedAt,
+    })
+    .from(gallery)
+    .all();
   const excludedDownloads = excludedDownloadKeys();
   const terms = new Map<string, ProfileTerm>();
   const langCounts = new Map<string, number>();
@@ -538,6 +559,104 @@ export function buildProfile(signals: KavitaSeriesSignal[]): TasteProfile {
     }
   }
 
+  // Keep the parsed votes separate so Kavita still precedes watches and
+  // likes for equal-weight terms, display names and namespace precedence.
+  const preferences = watchedSearchVotes();
+
+  const feedback = getRecommendationFeedback();
+  const mutedArtists = new Set(feedback.mutedArtists.map(normalizeArtist));
+  const mutedTags = new Set(feedback.mutedTags.map(normalizeTag));
+  for (const item of feedback.liked) {
+    // A positive signal strengthens similar work without marking this gallery owned.
+    for (const artist of new Set(item.artists))
+      preferences.push(["artist", artist, item.source, "artist", 3]);
+    const distinctiveLikedTags: string[] = [];
+    for (let i = 0; i < item.tags.length; i++) {
+      const tag = item.tags[i];
+      const ns = item.tagNamespaces?.[i] ?? null;
+      preferences.push(["tag", tag, item.source, ns, 2]);
+      if (!isBoilerplateTag(tag))
+        distinctiveLikedTags.push(`tag:${tag.trim().toLowerCase()}`);
+    }
+    recordPairs(distinctiveLikedTags, 2);
+    for (const parody of new Set(item.parodies ?? [])) {
+      const lower = parody.trim().toLowerCase();
+      if (lower && lower !== "original" && lower !== "n/a")
+        preferences.push(["series", parody, item.source, "series", 2.5]);
+    }
+  }
+
+  const dislikedTerms = buildDislikedTerms();
+  let language: string | null = null;
+  let multiLanguage = false;
+  if (taggedWithLang >= 5) {
+    let best: [string, number] | null = null;
+    for (const [l, n] of langCounts) if (!best || n > best[1]) best = [l, n];
+    if (best && best[1] / taggedWithLang >= 0.6) language = best[0];
+    else if (langCounts.size >= 2) multiLanguage = true;
+  }
+
+  return {
+    terms,
+    preferences,
+    countedDownloadKeys,
+    downloadedTitles,
+    mutedArtists,
+    mutedTags,
+    pairCounts,
+    tagDocCounts,
+    dislikedTerms,
+    language,
+    multiLanguage,
+    feedback,
+  };
+}
+
+/** Resolve likely search tags while Kavita loads, without changing their final weights. */
+export function localProfileTags(
+  local: ReturnType<typeof buildLocalProfile>
+): ProfileTerm[] {
+  const tags = new Map<string, ProfileTerm>();
+  for (const [key, term] of local.terms) {
+    if (term.kind === "tag")
+      tags.set(key, { ...term, nsBySource: { ...term.nsBySource } });
+  }
+  for (const vote of local.preferences)
+    if (vote[0] === "tag") bumpTerm(tags, ...vote);
+  applyDislikes(tags, local.dislikedTerms);
+  return [...tags.values()]
+    .filter((term) => !local.mutedTags.has(normalizeTag(term.name)))
+    .toSorted((a, b) => b.weight - a.weight);
+}
+
+function applyDislikes(
+  terms: Map<string, ProfileTerm>,
+  dislikedTerms: Record<string, number>
+) {
+  for (const [key, penalty] of Object.entries(dislikedTerms)) {
+    const term = terms.get(key);
+    if (term) term.weight = Math.max(0.1, term.weight - penalty * 0.4);
+  }
+}
+
+/** Finish a roll's local accumulators with the Kavita votes before applying penalties. */
+export function buildProfile(
+  signals: KavitaSeriesSignal[],
+  local = buildLocalProfile()
+): TasteProfile {
+  const {
+    terms,
+    preferences,
+    countedDownloadKeys,
+    downloadedTitles,
+    mutedArtists,
+    mutedTags,
+    pairCounts,
+    tagDocCounts,
+    dislikedTerms,
+    language,
+    multiLanguage,
+  } = local;
   // Existing-library signals: engagement-weighted vote per series, skipping
   // duplicate full counts when the series links back to an already-counted download.
   const pageCounts: number[] = [];
@@ -587,39 +706,8 @@ export function buildProfile(signals: KavitaSeriesSignal[]): TasteProfile {
     }
   }
 
-  // Active watched searches represent explicit, ongoing user interest.
-  addWatchedSearchSignals(terms);
-
-  const feedback = getRecommendationFeedback();
-  const mutedArtists = new Set(feedback.mutedArtists.map(normalizeArtist));
-  const mutedTags = new Set(feedback.mutedTags.map(normalizeTag));
-  for (const item of feedback.liked) {
-    // A positive signal strengthens similar work without marking this gallery owned.
-    for (const artist of new Set(item.artists))
-      bumpTerm(terms, "artist", artist, item.source, "artist", 3);
-    const distinctiveLikedTags: string[] = [];
-    for (let i = 0; i < item.tags.length; i++) {
-      const tag = item.tags[i];
-      const ns = item.tagNamespaces?.[i] ?? null;
-      bumpTerm(terms, "tag", tag, item.source, ns, 2);
-      if (!isBoilerplateTag(tag))
-        distinctiveLikedTags.push(`tag:${tag.trim().toLowerCase()}`);
-    }
-    recordPairs(distinctiveLikedTags, 2);
-    for (const parody of new Set(item.parodies ?? [])) {
-      const lower = parody.trim().toLowerCase();
-      if (lower && lower !== "original" && lower !== "n/a")
-        bumpTerm(terms, "series", parody, item.source, "series", 2.5);
-    }
-  }
-
-  const dislikedTerms = buildDislikedTerms();
-  // Gently dampen terms the user repeatedly dismisses so they stop winning query slots.
-  for (const [key, penalty] of Object.entries(dislikedTerms)) {
-    const term = terms.get(key);
-    if (!term) continue;
-    term.weight = Math.max(0.1, term.weight - penalty * 0.4);
-  }
+  for (const vote of preferences) bumpTerm(terms, ...vote);
+  applyDislikes(terms, dislikedTerms);
 
   for (const [key, term] of terms) {
     if (term.kind === "artist" && mutedArtists.has(normalizeArtist(term.name)))
@@ -647,15 +735,6 @@ export function buildProfile(signals: KavitaSeriesSignal[]): TasteProfile {
     tagPairs.push({ a, b, count: entry.count, score });
   }
   tagPairs.sort((x, y) => y.score - x.score || y.count - x.count);
-
-  let language: string | null = null;
-  let multiLanguage = false;
-  if (taggedWithLang >= 5) {
-    let best: [string, number] | null = null;
-    for (const [l, n] of langCounts) if (!best || n > best[1]) best = [l, n];
-    if (best && best[1] / taggedWithLang >= 0.6) language = best[0];
-    else if (langCounts.size >= 2) multiLanguage = true;
-  }
 
   let preferredPageCount: number | null = null;
   if (pageCounts.length >= 5) {

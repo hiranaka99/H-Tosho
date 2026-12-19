@@ -157,7 +157,7 @@ test("DELETE /jobs/:id removes only a failed job and its logs", async () => {
 test("failed-job clearing rejects queued, running, completed, warning, and cancelled rows", async () => {
   for (const status of ["queued", "running", "completed", "cancelled"]) {
     const id = historyJob(status, { warnings: ["Keep this warning"] });
-    assert.equal(jobQueue.clearFailed(id), 0);
+    assert.equal(await jobQueue.clearFailed(id), 0);
     assert.equal(
       (await api.request(`/jobs/${id}`, { method: "DELETE" })).status,
       409
@@ -204,14 +204,14 @@ test("bulk clearing includes failed jobs beyond loaded history and preserves oth
   );
 });
 
-test("failed-job clearing rolls log removal back if history deletion fails", () => {
+test("failed-job clearing rolls log removal back if history deletion fails", async () => {
   const id = historyJob("failed");
   const db = getDb();
   db.run(
     sql`CREATE TRIGGER reject_job_delete BEFORE DELETE ON jobs BEGIN SELECT RAISE(ABORT, 'test rollback'); END`
   );
   try {
-    assert.throws(() => jobQueue.clearFailed(id), /test rollback/);
+    await assert.rejects(jobQueue.clearFailed(id), /test rollback/);
     assert.equal(jobQueue.get(id)?.status, "failed");
     assert.equal(jobQueue.logs(id).length, 1);
   } finally {

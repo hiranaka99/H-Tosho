@@ -4,7 +4,7 @@ import {
   ACCEPTED_ENQUEUE_TTL_MS,
   createGalleryPhaseStore,
 } from "../src/lib/galleryPhaseStore.js";
-import type { DownloadTask } from "../src/lib/api.js";
+import type { DownloadTask } from "../src/lib/api/downloads.js";
 
 const download = (
   id: number,

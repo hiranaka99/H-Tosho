@@ -672,9 +672,18 @@ test("Docker folder mappings identify the output and translate only its scan fol
     downloadDirectory: output,
     libraryPathMappings: [{ kavitaPath: remoteRoot, localPath: output }],
   });
+  const resolved = t.mock.method(fs, "realpathSync");
+  const examined = t.mock.method(fs, "lstatSync");
+  const exists = t.mock.method(fs, "existsSync");
   const result = await clock(t, () => runJob(queued(), () => {}));
   assert.equal(result.matchable, 1);
   assert.equal(scanBodies[0].folderPath, reportedFolder);
+  assert.equal(
+    resolved.mock.callCount() +
+      examined.mock.callCount() +
+      exists.mock.callCount(),
+    0
+  );
 });
 
 test("discovery finds the imported series without resolving unrelated folder names", async (t) => {

@@ -5,7 +5,8 @@ import type {
   MergeProtectionRequest,
   MergeProtectionSeries,
 } from "../../../server/src/contracts/mergeProtection";
-import { api } from "../lib/api";
+import { saveFieldPolicy } from "../lib/api/fieldPolicy";
+import { mergeProtectionPreview } from "../lib/api/mergeProtection";
 import { queryKeys } from "../lib/queryKeys";
 import { Button, Spinner } from "./ui";
 
@@ -17,11 +18,8 @@ export function useMergeProtectionReview(
 ) {
   const qc = useQueryClient();
   const id = React.useId();
-  const requestKey = JSON.stringify(request);
-  const [debounced, setDebounced] = React.useState<{
-    key: string;
-    value: MergeProtectionRequest;
-  }>(() => ({ key: requestKey, value: request }));
+  const requestKey = React.useMemo(() => JSON.stringify(request), [request]);
+  const [debouncedKey, setDebouncedKey] = React.useState(requestKey);
   const wasEnabled = React.useRef(enabled);
   React.useEffect(() => {
     if (!enabled) {
@@ -30,30 +28,32 @@ export function useMergeProtectionReview(
     }
     if (!wasEnabled.current) {
       wasEnabled.current = true;
-      setDebounced({ key: requestKey, value: request });
+      setDebouncedKey(requestKey);
       return undefined;
     }
-    if (debounced.key === requestKey) return undefined;
-    const timer = window.setTimeout(
-      () => setDebounced({ key: requestKey, value: request }),
-      250
-    );
+    if (debouncedKey === requestKey) return undefined;
+    const timer = window.setTimeout(() => setDebouncedKey(requestKey), 250);
     return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestKey, enabled]);
+  }, [requestKey, debouncedKey, enabled]);
   const [reviewed, setReviewed] = React.useState<string | null>(null);
   const [reviewError, setReviewError] = React.useState<string | null>(null);
-  const queryKey = ["merge-protection", debounced.key] as const;
+  // Detach from obsolete previews immediately, even during the debounce
+  // or while a new target's archives are still being inspected.
+  const isDebouncing = enabled && debouncedKey !== requestKey;
+  const active = enabled && !isDebouncing;
+  const queryKey = ["merge-protection", active ? requestKey : null] as const;
   const query = useQuery({
     queryKey,
-    queryFn: () => api.mergeProtectionPreview(debounced.value),
-    enabled,
+    queryFn: ({ signal }) => mergeProtectionPreview(request, signal),
+    enabled: active,
     retry: false,
     staleTime: 0,
   });
-  const evidence = query.data ? JSON.stringify(query.data) : "";
+  const evidence = React.useMemo(
+    () => (query.data ? JSON.stringify(query.data) : ""),
+    [query.data]
+  );
   const reviewKey = `${requestKey}:${draftKey}:${evidence}`;
-  const isDebouncing = enabled && debounced.key !== requestKey;
   const unlock = useMutation({
     mutationFn: async ({
       seriesId,
@@ -61,19 +61,22 @@ export function useMergeProtectionReview(
       revision,
     }: MergeProtectionSeries) => {
       setReviewed(null);
-      const saved = await api.saveFieldPolicy(seriesId, {
+      const saved = await saveFieldPolicy(seriesId, {
         lockedFields: lockedFields.filter((field) => field !== "title"),
         expectedRevision: revision,
       });
       const policyKey = queryKeys.fieldPolicy(seriesId);
       await qc.cancelQueries({ queryKey: policyKey, exact: true });
       qc.setQueryData(policyKey, saved);
-      await query.refetch();
+      // The target may have changed during the save. Only refresh live reviews.
+      await qc.refetchQueries({
+        queryKey: ["merge-protection"],
+        type: "active",
+      });
     },
   });
   const ready =
-    enabled &&
-    !isDebouncing &&
+    active &&
     query.isSuccess &&
     !query.isFetching &&
     query.data.canQueue &&
@@ -83,7 +86,7 @@ export function useMergeProtectionReview(
     if (!ready)
       throw new Error("Review current merge protection before queueing.");
     try {
-      const current = await api.mergeProtectionPreview(request);
+      const current = await mergeProtectionPreview(request);
       if (!current.canQueue || JSON.stringify(current) !== evidence) {
         setReviewed(null);
         await qc.cancelQueries({ queryKey, exact: true });
@@ -111,7 +114,7 @@ export function useMergeProtectionReview(
         <LockKeyhole className="h-4 w-4 text-primary" aria-hidden="true" />{" "}
         Merge protection
       </h3>
-      {query.isFetching ? (
+      {isDebouncing || query.isFetching ? (
         <p role="status" className="flex items-center gap-2 text-sm text-muted">
           <Spinner /> Checking current series and archive protection…
         </p>
@@ -219,7 +222,7 @@ export function useMergeProtectionReview(
         variant="outline"
         size="sm"
         className="min-h-11"
-        disabled={query.isFetching || unlock.isPending}
+        disabled={isDebouncing || query.isFetching || unlock.isPending}
         onClick={() => {
           setReviewed(null);
           unlock.reset();

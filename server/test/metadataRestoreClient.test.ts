@@ -428,6 +428,81 @@ for (const kind of ["no-op", "lost-response", "partial-error"] as const)
     );
   });
 
+test(
+  "three concurrent series updates share six requests across series, writers and artists",
+  { timeout: 5000 },
+  async (t) => {
+    const f = await fixture(t);
+    const fetch = globalThis.fetch;
+    let active = 0;
+    let peak = 0;
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (input: string | URL | Request, init?: RequestInit) => {
+        peak = Math.max(peak, ++active);
+        try {
+          return await fetch(input, init);
+        } finally {
+          active--;
+        }
+      }
+    );
+    await Promise.all(
+      [41, 42, 43].map((id) =>
+        f.client.updateSeriesMetadata(id, {
+          writers: [
+            "Shared",
+            ...Array.from({ length: 7 }, (_, i) => `Writer ${id}-${i}`),
+          ],
+          artists: [
+            "Shared",
+            ...Array.from({ length: 7 }, (_, i) => `Artist ${id}-${i}`),
+          ],
+        })
+      )
+    );
+    assert.equal(f.requests.filter((r) => r.path === "/api/Person").length, 43);
+    assert.equal(peak, 6);
+  }
+);
+
+test("exact restore shares six person lookups across writers and artists", async (t) => {
+  const f = await fixture(t);
+  const fetch = globalThis.fetch;
+  let active = 0;
+  let peak = 0;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: string | URL | Request, init?: RequestInit) => {
+      if (!String(input).includes("/Person?")) return fetch(input, init);
+      peak = Math.max(peak, ++active);
+      try {
+        return await fetch(input, init);
+      } finally {
+        active--;
+      }
+    }
+  );
+  await f.client.restoreSeriesMetadataExact(
+    42,
+    {
+      writers: {
+        present: true,
+        value: Array.from({ length: 8 }, (_, id) => ({ name: "Writer" + id })),
+      },
+      artists: {
+        present: true,
+        value: Array.from({ length: 8 }, (_, id) => ({ name: "Artist" + id })),
+      },
+    },
+    { expected: f.snapshot(), nativeLockFields: [] }
+  );
+  assert.equal(f.requests.filter((r) => r.path === "/api/Person").length, 16);
+  assert.equal(peak, 6);
+});
+
 test("exact lists replace existing entries and old person ids are resolved from names on the current server", async (t) => {
   const f = await fixture(t, {
     people: {

@@ -394,6 +394,10 @@ test("muting an artist removes their picks and promotes a spare", async () => {
 });
 
 test("each feedback, dismiss or undo request evaluates eligibility once", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: new Date().setHours(12, 0, 0, 0),
+  });
   const { items } = seedFullSet();
   // A library archive that looks like a shown card but is no longer on disk:
   // every eligibility pass checks the disk for it once, and keeps the card.
@@ -417,10 +421,20 @@ test("each feedback, dismiss or undo request evaluates eligibility once", async 
     .run();
   let checks = 0;
   const access = fs.promises.access;
-  t.mock.method(fs.promises, "access", (file: fs.PathLike, mode?: number) => {
-    if (String(file) === missing) checks += 1;
-    return access(file, mode);
-  });
+  t.mock.method(
+    fs.promises,
+    "access",
+    async (file: fs.PathLike, mode?: number) => {
+      if (String(file) !== missing) return access(file, mode);
+      checks += 1;
+      try {
+        await access(file, mode);
+      } finally {
+        // Expire the probe before a second eligibility pass could reuse it.
+        t.mock.timers.tick(16_000);
+      }
+    }
+  );
   const requests: [string, Record<string, string>][] = [
     ["/recommendations/feedback", { action: "like", galleryId: "full-2" }],
     ["/recommendations/feedback", { action: "unlike", galleryId: "full-2" }],

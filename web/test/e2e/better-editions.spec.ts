@@ -409,11 +409,17 @@ test("a Doujin Provider that is not searched shows as skipped, progress advances
     finishedAt: "2026-12-03T08:10:00Z",
   });
   let reply = running(3);
-  await page.route("**/api/doujin/better-editions/search", (route) =>
-    route.request().method() === "GET"
-      ? route.fulfill({ json: reply })
-      : route.fallback()
-  );
+  let statusReads = 0;
+  let jobsReads = 0;
+  await page.route("**/api/doujin/better-editions/search", (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    statusReads++;
+    return route.fulfill({ json: reply });
+  });
+  await page.route("**/api/jobs", (route) => {
+    jobsReads++;
+    return route.fulfill({ json: [reply] });
+  });
   await signIn(page);
   await page.emulateMedia({ reducedMotion: "reduce" });
   const panel = page.getByRole("tabpanel");
@@ -445,7 +451,13 @@ test("a Doujin Provider that is not searched shows as skipped, progress advances
     )
     .toBe(0);
 
-  // The lines follow the Task while it runs.
+  // Only the shared Tasks poll should be driving the lanes.
+  const jobsBefore = jobsReads;
+  const start = panel.getByRole("button", {
+    name: "Find better editions",
+    exact: true,
+  });
+  await expect(start).toBeDisabled();
   reply = running(4);
   await expect(lane(page, "Hitomi.la")).toContainText("4 of 12 artists", {
     timeout: 10_000,
@@ -453,6 +465,14 @@ test("a Doujin Provider that is not searched shows as skipped, progress advances
   await expect(
     lane(page, "Hitomi.la").getByRole("progressbar")
   ).toHaveAttribute("aria-valuenow", "4");
+
+  reply = running(5);
+  await expect(lane(page, "Hitomi.la")).toContainText("5 of 12 artists", {
+    timeout: 10_000,
+  });
+  expect(jobsReads).toBeGreaterThanOrEqual(jobsBefore + 2);
+  expect(statusReads).toBe(1);
+  await expect(start).toBeDisabled();
 
   // Cancelled: what it stored before it stopped still counts.
   reply = settled("cancelled");
@@ -965,10 +985,8 @@ test("starting a search refreshes its status and the Tasks list, and leaves the 
   );
   const started = seen.indexOf("POST /api/doujin/better-editions/search");
   expect(started).toBeGreaterThanOrEqual(0);
-  // The search's status and the Tasks list are read again at once.
-  await expect
-    .poll(() => count("/api/doujin/better-editions/search", started))
-    .toBeGreaterThan(0);
+  // The shared Tasks list supplies the new search immediately.
+  expect(count("/api/doujin/better-editions/search", started)).toBe(0);
   await expect.poll(() => count("/api/jobs", started)).toBeGreaterThan(0);
   // Nothing new is stored yet, so the finds are not read again.
   expect(count(LIST)).toBe(listed);

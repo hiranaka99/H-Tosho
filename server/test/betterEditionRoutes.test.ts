@@ -14,6 +14,7 @@ import {
   test,
   type TestContext,
 } from "node:test";
+import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type { DoujinSearchResult } from "../src/downloader/types.js";
@@ -41,6 +42,7 @@ const { buildZip } = await import("../src/downloader/zip.js");
 const { api } = await import("../src/routes/api.js");
 initDb();
 
+const defaultCacheTtl = betterEditionFindsCache.ttlMs;
 const SERIES_ID = 42;
 const HITOMI_COVER =
   "https://a1.gold-usergeneratedcontent.net/webpbigtn/1/23/abc.webp";
@@ -101,7 +103,10 @@ function gallery(
 const search = () =>
   runBetterEditionSearch({ scope: seriesScope(SERIES_ID), log: () => {} });
 
-const list = (query = "") => api.request(`/doujin/better-editions${query}`);
+const list = (query = "", tag?: string) =>
+  api.request(`/doujin/better-editions${query}`, {
+    headers: tag ? { "If-None-Match": tag } : {},
+  });
 
 interface ListedFind {
   source: string;
@@ -790,7 +795,7 @@ test("the daily maintenance keeps a find whose library folder is not there at th
 
 /** Keep computed lists for as long as the server does. */
 const cacheAsTheServerDoes = () => {
-  betterEditionFindsCache.ttlMs = 20_000;
+  betterEditionFindsCache.ttlMs = defaultCacheTtl;
 };
 
 /**
@@ -919,6 +924,133 @@ test("Home's count is the waiting total, and turning pages reuses the list in it
   );
   assert.ok(looked > 0);
   assert.equal(lookups.calls, looked, "the second page is the cached list");
+});
+
+test("uncached pages reuse ownership and track completed copies even alongside queued retries", async (t) => {
+  const searchPage = doujinProviders.hitomi.searchPage;
+  assert.ok(searchPage);
+  const hitomi = t.mock.fn(searchPage);
+  doujinProviders.hitomi.searchPage = hitomi;
+  await threeFinds();
+  assert.deepEqual(
+    hitomi.mock.calls.map(({ arguments: [query] }) => query),
+    ["artist:sample_artist uncensored or decensored language:english"]
+  );
+  assert.equal(await waitingTotal(), 3);
+  const prepare = t.mock.method(Database.prototype, "prepare");
+  getDb()
+    .insert(schema.downloadQueue)
+    .values([
+      { source: "hitomi", galleryId: "700", status: "completed" },
+      { source: "hitomi", galleryId: "700", status: "queued" },
+      { source: "hitomi", galleryId: "701", status: "queued" },
+    ])
+    .run();
+  assert.deepEqual(await listedIds(), ["701", "702"]);
+  getDb()
+    .delete(schema.downloadQueue)
+    .where(eq(schema.downloadQueue.status, "completed"))
+    .run();
+  assert.equal(await waitingTotal(), 3);
+  const reads = prepare.mock.calls
+    .map(({ arguments: [sql] }) => sql)
+    .filter((sql) => /^select /i.test(sql))
+    .filter(
+      (sql) =>
+        /from "?owned_galleries"?/i.test(sql) ||
+        (/from "?download_queue"?/i.test(sql) &&
+          !/where .*"?id"? in/i.test(sql))
+    );
+  assert.deepEqual(reads, []);
+});
+
+test("finds and Home count revalidate independently and change immediately on dismiss and restore", async () => {
+  await threeFinds();
+  cacheAsTheServerDoes();
+  const paths = ["?limit=1", "/count", "?view=dismissed"];
+  const tags = new Map<string, string>();
+  for (const [action, total] of [
+    [null, 3],
+    ["dismiss", 2],
+    ["restore", 3],
+  ] as const) {
+    if (action) await act(action, hitomiFinds("702"));
+    for (const suffix of paths) {
+      const current = await list(suffix, tags.get(suffix));
+      assert.equal(current.status, 200);
+      assert.equal(current.headers.get("cache-control"), "no-cache");
+      const tag = current.headers.get("etag");
+      assert.ok(tag);
+      tags.set(suffix, tag);
+      const body = await readJson(current);
+      assert.equal(
+        body.total ?? body.count,
+        suffix === "?view=dismissed" ? 3 - total : total
+      );
+      const unchanged = await list(suffix, tag);
+      assert.equal(unchanged.status, 304);
+      assert.equal(unchanged.headers.get("etag"), tag);
+      assert.equal(await unchanged.text(), "");
+    }
+    assert.equal(
+      (await list("?offset=1&limit=1", tags.get("?limit=1"))).status,
+      200
+    );
+  }
+});
+
+test("search writes share a cached view until the lanes settle, but dismissals still apply immediately", async () => {
+  archive("3.cbz", "Work Four");
+  await threeFinds();
+  cacheAsTheServerDoes();
+  const hitomi = Promise.withResolvers<void>();
+  const nhentai = Promise.withResolvers<void>();
+  doujinProviders.hitomi.searchPage = async () => {
+    await hitomi.promise;
+    return {
+      items: [gallery("hitomi", "703", "Work Four [Uncensored]")],
+      total: 1,
+    };
+  };
+  doujinProviders.nhentai.searchPage = async () => {
+    await nhentai.promise;
+    return { items: [], total: 0 };
+  };
+  let finds = -1;
+  const pending = runBetterEditionSearch({
+    scope: seriesScope(SERIES_ID),
+    log: () => {},
+    onProgress: (progress) => {
+      finds = progress.newFinds;
+    },
+  });
+  try {
+    await until(() => finds === 0, "search started");
+    assert.equal(await waitingTotal(), 3);
+    await act("dismiss", hitomiFinds("701"));
+    assert.deepEqual(await waitingCount(), { count: 2 });
+    hitomi.resolve();
+    await until(() => finds === 1, "first lane stored a find");
+    assert.deepEqual(await waitingCount(), { count: 2 });
+  } finally {
+    hitomi.resolve();
+    nhentai.resolve();
+    await pending;
+  }
+  assert.deepEqual(await listedIds(), ["700", "702", "703"]);
+  assert.deepEqual(await waitingCount(), { count: 3 });
+});
+
+test("an external deletion appears when the minute-long waiting list expires", async (t) => {
+  const [file] = await threeFinds();
+  cacheAsTheServerDoes();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  assert.equal(await waitingTotal(), 3);
+  fs.rmSync(file);
+  t.mock.timers.tick(55_000);
+  assert.deepEqual(await waitingCount(), { count: 3 });
+  t.mock.timers.tick(6_000);
+  assert.deepEqual(await listedIds(), ["701", "702"]);
 });
 
 test("a page turn or Home's count answers from the cache in under 5 ms", async () => {

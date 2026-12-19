@@ -31,7 +31,6 @@ import {
   runKavitaLibraryScan,
 } from "../kavita/libraryOperations.js";
 import { canonicalPathAsync } from "../lib/paths.js";
-import { invalidateDuplicateLibrary } from "../services/galleryDuplicates.js";
 import { eq, inArray } from "drizzle-orm";
 import path from "node:path";
 import fs from "node:fs";
@@ -39,6 +38,7 @@ import { getDb, schema } from "../db/index.js";
 import { KavitaClient } from "../kavita/client.js";
 import { createPathTranslator } from "../kavita/libraryPaths.js";
 import { resolveSeriesArchives } from "../services/seriesFiles.js";
+import { invalidateDuplicateFolder } from "../services/galleryDuplicates.js";
 import {
   getCredentialMap,
   getDownloaderSettings,
@@ -364,20 +364,6 @@ export function runJob(
   );
 }
 
-/**
- * Job types that never write archives or library folders. Every other type can
- * (title stamping, ComicInfo edits/restores, merges, deletes), so the 5-minute
- * duplicate scan is dropped before and after those runs instead of on every job.
- */
-const ARCHIVE_READ_ONLY_JOBS: ReadonlySet<JobType> = new Set<JobType>([
-  "scan-downloaded",
-  "check-watched-searches",
-  "scan-matchable",
-  "refresh-matched",
-  "clear-overrides",
-  "find-better-editions",
-]);
-
 async function executeJob(
   job: Job,
   log: LogFn,
@@ -390,14 +376,7 @@ async function executeJob(
     type: command.type,
     payload: { ...job.payload, ...command.payload },
   } as ExecutableJob;
-  if (ARCHIVE_READ_ONLY_JOBS.has(typed.type))
-    return executeTypedJob(typed, job, log, signal);
-  invalidateDuplicateLibrary();
-  try {
-    return await executeTypedJob(typed, job, log, signal);
-  } finally {
-    invalidateDuplicateLibrary();
-  }
+  return executeTypedJob(typed, job, log, signal);
 }
 
 // oxlint-disable-next-line typescript/consistent-return -- every case of the exhaustive switch returns
@@ -498,7 +477,14 @@ async function runMatchingJob(
   };
 
   const resolveIds = async (ids: number[]): Promise<Target[]> => {
-    const resolved = await Promise.allSettled(ids.map((id) => byId(id)));
+    // Keep successful identities in the Task context even if a sibling fails.
+    const resolved = await mapLimit(ids, 6, async (id) => {
+      try {
+        return { status: "fulfilled" as const, value: await byId(id) };
+      } catch (reason) {
+        return { status: "rejected" as const, reason };
+      }
+    });
     const found: Target[] = [];
     for (const result of resolved)
       if (result.status === "fulfilled") found.push(result.value);
@@ -878,7 +864,12 @@ async function runDeleteSeriesJob(
       // The archives the folder held when it was resolved; the whole folder
       // goes, so this count is only what the delete reports.
       log("info", `Deleting ${dir} (${files.length} archive(s))`);
-      await fs.promises.rm(dir, { recursive: true });
+      try {
+        await fs.promises.rm(dir, { recursive: true });
+      } finally {
+        // Even a failed recursive removal can have deleted some archives.
+        invalidateDuplicateFolder(dir);
+      }
       log("success", `Deleted ${dir}`);
       return files.length;
     },
