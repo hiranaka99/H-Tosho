@@ -422,6 +422,11 @@ export function migrateSchema(sqlite: Database.Database): void {
       // 33: file stamps for archives without comparable ComicInfo metadata.
       createSchemaTables(sqlite);
     },
+    () => {
+      // 34: each Better Edition view has its own partial index in display order.
+      sqlite.exec("DROP INDEX IF EXISTS idx_better_edition_finds_listing");
+      createIndexes(sqlite, true);
+    },
   ];
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1;

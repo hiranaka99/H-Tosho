@@ -143,6 +143,8 @@ export const queryKeys = {
   /** What a Better Edition Search stored: its finds, in any view, and their count. */
   betterEditions: (...scope: unknown[]) =>
     ["better-editions", ...scope] as const,
+  /** Initial Task, independent of changes to the finds and waiting count. */
+  betterEditionSearch: () => ["better-edition-search"] as const,
   /** The Kavita libraries ticked for a Better Edition Search. No Task changes them. */
   betterEditionLibraries: () => ["better-edition-libraries"] as const,
   /** Kavita's libraries by name, as the Discover library pickers list them. */

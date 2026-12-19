@@ -53,6 +53,7 @@ import {
   EhentaiUpstreamError,
   type EhentaiFailureKind,
 } from "../downloader/ehentaiClient.js";
+import { completedGalleryKeys } from "../downloader/duplicateTasks.js";
 import { doujinProviders } from "../downloader/providers.js";
 import type {
   DoujinProvider,
@@ -74,6 +75,7 @@ import {
   galleryEdition,
   heldEditionKeys,
   languageKey,
+  ownedGalleryKeys,
   rememberDuplicateLibraryRoots,
   scannedArchivePaths,
   snapshotLibrary,
@@ -592,8 +594,6 @@ function storeFind(
       )
     ),
   };
-  // The Owned Copies a stored find names decide whether it is listed.
-  invalidateBetterEditionFinds();
   if (stored) {
     tx.update(findsTable).set(seen).where(eq(findsTable.id, stored.id)).run();
     // Marked before the commit: should it roll back, a sweep at worst keeps the find.
@@ -657,6 +657,7 @@ function storeQuery(
     rememberSearched(tx, source, planned);
     return stored;
   });
+  if (finds.length) search.wroteFinds = true;
   for (const { result, searchedFor } of added)
     search.log(
       "success",
@@ -675,6 +676,8 @@ interface SharedSearch {
   checkCancelled: () => void;
   signal?: AbortSignal;
   newFinds: number;
+  /** Includes refreshes of existing finds that may change the copies they name. */
+  wroteFinds: boolean;
   /** Report every lane's progress as it stands; a lane calls it after changing its own. */
   reportProgress: () => void;
   /** Set when a lane threw, which fails the search: the other lanes stop before their next query. */
@@ -993,6 +996,7 @@ export async function runBetterEditionSearch(
     checkCancelled: options.checkCancelled ?? (() => {}),
     signal: options.signal,
     newFinds: 0,
+    wroteFinds: false,
     reportProgress: () =>
       options.onProgress?.({
         lanes: planned.map(({ progress }) => ({ ...progress })),
@@ -1022,6 +1026,9 @@ export async function runBetterEditionSearch(
         }
       })
   );
+  // Publish committed changes once, including partial results on cancellation
+  // or failure. Dismissals and other independent writes still clear immediately.
+  if (search.wroteFinds) invalidateBetterEditionFinds();
   const providers: BetterEditionSearchProviderSummary[] = [];
   for (const lane of lanes) {
     if (lane.status === "fulfilled") {
@@ -1048,29 +1055,12 @@ function acquiredRule(): (find: {
   source: string;
   galleryId: string;
 }) => boolean {
-  const db = getDb();
-  const owned = new Set(
-    db
-      .select({
-        source: schema.ownedGalleries.source,
-        galleryId: schema.ownedGalleries.galleryId,
-      })
-      .from(schema.ownedGalleries)
-      .all()
-      .map(keyOf)
-  );
-  const downloaded = new Set(
-    db
-      .select({
-        source: schema.downloadQueue.source,
-        galleryId: schema.downloadQueue.galleryId,
-      })
-      .from(schema.downloadQueue)
-      .where(eq(schema.downloadQueue.status, "completed"))
-      .all()
-      .map(keyOf)
-  );
-  return (find) => owned.has(keyOf(find)) || downloaded.has(keyOf(find));
+  const owned = ownedGalleryKeys();
+  const downloaded = completedGalleryKeys();
+  return (find) => {
+    const key = keyOf(find);
+    return owned.has(key) || downloaded.has(key);
+  };
 }
 
 /**

@@ -913,8 +913,8 @@ behaviour is documented in the [README](../README.md) and the
     check to the commit of the query's finds and memory nothing else runs,
     so lanes never interleave their writes. A result is a find when it is a Better Edition and at
     least one Owned Copy it improves on is an archive in scope. Finds live in
-    `better_edition_finds` (migration 25; migration 29 adds the index each
-    view is read through), one row per gallery and Kavita
+    `better_edition_finds` (migration 25, with a partial index for each
+    view in display order), one row per gallery and Kavita
     server address (`connection_key`): title, artists, language, page count,
     raw cover URL, the gallery's own link, when it was found, when it was
     dismissed, and the Owned Copies it improves on. Of the copies the check
@@ -971,9 +971,12 @@ behaviour is documented in the [README](../README.md) and the
     `listBetterEditionFindsPage()` is one page of a view with the view's
     total, and `countWaitingBetterEditionFinds()` (Home's count) is the
     waiting view's total. Both read one computed list per Kavita server
-    address and view, kept for 20 seconds (`betterEditionFindsCache.ttlMs`).
+    address and view, kept for 60 seconds (`betterEditionFindsCache.ttlMs`).
+    The ownership set and incremental download index exclude acquired finds.
+    A search clears the cache once after all its lanes settle if it wrote
+    finds, including partial results on cancellation or failure.
     `invalidateBetterEditionFinds()` clears it at once when stored finds are
-    written or pruned, dismissed or restored, a download completes or a
+    pruned, dismissed or restored, a download completes or a
     gallery becomes owned, the duplicate library is invalidated (every Task
     that changes archives, such as deleting a series, and a change of the
     library folders) or rescanned, and when the Kavita connection changes. A
@@ -1021,6 +1024,7 @@ behaviour is documented in the [README](../README.md) and the
     - `GET /doujin/better-editions/count` answers `{ count }`, the total of
       the waiting view (`countWaitingBetterEditionFinds()`, which is the
       length of that list, so the two cannot disagree). Home reads it.
+      Both endpoints return an ETag and answer 304 on unchanged revalidation.
     - `POST /doujin/better-editions/dismiss` and
       `POST /doujin/better-editions/restore` take
       `{ items: [{ source, galleryId }] }` with 1 to 100 finds and answer
@@ -1225,7 +1229,7 @@ behaviour is documented in the [README](../README.md) and the
 - `downloader/BetterEditionsTab.tsx` is Discover's **Better editions** tab
   (`?tab=better-editions`). A **Waiting** / **Dismissed** filter chooses the
   view; the tab pages its finds (`queryKeys.betterEditions(view, page)`) and
-  reads the search status (`queryKeys.betterEditions("search")`) to choose
+  reads the initial search status (`queryKeys.betterEditionSearch()`) to choose
   between its empty states: no libraries ticked, no search yet, a search
   running, nothing waiting, and no dismissed finds.
   `downloader/BetterEditionSearchStatus.tsx` sits under the controls and shows
@@ -1236,8 +1240,9 @@ behaviour is documented in the [README](../README.md) and the
   or "Skipped: …" without one); once it has settled, how it ended (completed,
   completed with warnings, failed or cancelled) and its count of new finds.
   Both link to the Task. Everything shown comes from the Task and its
-  `progressDetail`, so a reload shows the same; the tab polls the status every
-  2.5 seconds while the Task is active. Progress and outcome are a status
+  `progressDetail`, so a reload shows the same. The status component selects
+  live progress from the shared `queryKeys.jobs()` poll. The library controls
+  receive only a searching flag. Progress and outcome are a status
   region (`role="status"`); while the search runs only the line that changed
   is read out. The Task's details on the Tasks page show the same lines, and
   the summary of a completed or cancelled search there links to the tab
@@ -1275,11 +1280,11 @@ behaviour is documented in the [README](../README.md) and the
   dismissal shows a notice with **Undo**, and focus moves from the card that
   left to the next find, or to the filter when none is left.
   The finds lists have no polling of their own: the Settle tracker refreshes
-  them. Only the search status polls, and only while its Task is active. On
+  them. On
   Libraries, a series' ⋮ menu starts the search for that series and its toast
   links to the tab. Both places start a search through
   `useStartBetterEditionSearch()` (`lib/betterEditions.ts`), which refreshes
-  the Task list and the tab's status and shows a refusal.
+  the Task list and shows a refusal.
 - Doujin Provider names, colours and sort menus come from the descriptors
   (`SOURCE_LABELS`, `SOURCE_COLORS`, `sortsFor` in `downloader/state.ts`, and
   `sourceDisplayName`). Do not add per-Doujin-Provider label or sort tables in
