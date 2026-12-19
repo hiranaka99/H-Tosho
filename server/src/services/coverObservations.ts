@@ -11,6 +11,7 @@ import {
 } from "../contracts/metadataCovers.js";
 import { getKavitaConnection } from "./settings.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
+import { retainedCoverCache } from "./retainedCoverCache.js";
 
 export function coverStorageBudget(
   value: string | undefined = process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB
@@ -456,10 +457,23 @@ export function hasCoverAssetMetadata(assetId: string): boolean {
   );
 }
 
+const verifiedAssets = retainedCoverCache<{ data: Buffer; mediaType: string }>(
+  "module:retained_cover_assets",
+  ["metadata_assets"],
+  24 * 1024 * 1024,
+  { weight: (asset) => asset.data.length }
+);
+
 export function loadCoverAsset(
   assetId: string
 ): { data: Buffer; mediaType: string } | null {
   if (!/^[a-f0-9]{64}$/.test(assetId)) return null;
+  const asset = verifiedAssets(assetId, () => readVerifiedAsset(assetId));
+  // Callers receive mutable Buffers. Keep the verified bytes private.
+  return asset && { data: Buffer.from(asset.data), mediaType: asset.mediaType };
+}
+
+function readVerifiedAsset(assetId: string) {
   const asset = getDb()
     .select()
     .from(schema.metadataAssets)
