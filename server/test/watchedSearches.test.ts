@@ -1134,10 +1134,10 @@ it("History and Recently added stream distinct galleries in index order and Inbo
   db.insert(schema.watchedSearchNew)
     .values(
       [
-        batchFind(91001, "hitomi", "oldest"),
-        batchFind(91001, "hitomi", "shared"),
-        batchFind(91001, "nhentai", "shared"),
-        batchFind(91002, "hitomi", "shared"),
+        batchFind(92001, "hitomi", "oldest"),
+        batchFind(92001, "hitomi", "shared"),
+        batchFind(92001, "nhentai", "shared"),
+        batchFind(92002, "hitomi", "shared"),
       ].map((row) => ({ ...row, foundAt: "2099-01-01" }))
     )
     .run();
@@ -1145,8 +1145,8 @@ it("History and Recently added stream distinct galleries in index order and Inbo
   assert.deepEqual(
     first.items.map((item) => [item.searchId, item.source]),
     [
-      [91002, "hitomi"],
-      [91001, "nhentai"],
+      [92002, "hitomi"],
+      [92001, "nhentai"],
     ]
   );
   assert.equal(
@@ -1179,7 +1179,7 @@ it("History and Recently added stream distinct galleries in index order and Inbo
   // Cold counts only touch unreviewed finds for review and Better Edition state.
   db.update(schema.watchedSearchNew)
     .set({ betterEditionJson: '{"title":"Older"}' })
-    .where(eq(schema.watchedSearchNew.searchId, 91001))
+    .where(eq(schema.watchedSearchNew.searchId, 92001))
     .run();
   const cold = plan(() => listGalleryFeed({ view: "history", limit: 2 }));
   assert.match(cold, /idx_watched_search_new_unreviewed/);
@@ -1198,7 +1198,7 @@ it("History and Recently added stream distinct galleries in index order and Inbo
     assert.doesNotMatch(steps, /idx_watched_search_new_unreviewed/);
     assert.doesNotMatch(steps, /TEMP B-TREE|MATERIALIZE/);
   }
-  const inbox = plan(() => listGalleryFeed({ view: "inbox", searchId: 91001 }));
+  const inbox = plan(() => listGalleryFeed({ view: "inbox", searchId: 92001 }));
   assert.match(inbox, /SEARCH .*idx_watched_search_new_watch_inbox/);
 });
 
