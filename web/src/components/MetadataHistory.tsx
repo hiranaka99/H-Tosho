@@ -10,7 +10,7 @@ import { Link } from "react-router";
 import { MetadataRestoreReview } from "./MetadataRestoreReview";
 import { MetadataCoverHistory } from "./MetadataCoverHistory";
 import { LazyDetails } from "./LazyDetails";
-import { api } from "../lib/api";
+import { metadataHistoryDetail, metadataHistory } from "../lib/api/metadata";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
 import { Button, Spinner } from "./ui";
@@ -99,7 +99,7 @@ export function MetadataHistory({
   const cursor = cursors[cursors.length - 1];
   const list = useQuery({
     queryKey: queryKeys.metadataHistory(seriesId, cursor),
-    queryFn: ({ signal }) => api.metadataHistory(seriesId, cursor, { signal }),
+    queryFn: ({ signal }) => metadataHistory(seriesId, cursor, { signal }),
     enabled: open,
     placeholderData: keepPreviousData,
     staleTime: QUERY_STALE_TIME.SHORT,
@@ -108,8 +108,7 @@ export function MetadataHistory({
     queryKey: queryKeys.metadataHistoryDetail(seriesId, selected),
     queryFn:
       selected != null
-        ? ({ signal }) =>
-            api.metadataHistoryDetail(seriesId, selected, { signal })
+        ? ({ signal }) => metadataHistoryDetail(seriesId, selected, { signal })
         : skipToken,
     enabled: open && !!selected,
     staleTime: QUERY_STALE_TIME.SHORT,
@@ -119,7 +118,7 @@ export function MetadataHistory({
       void qc.prefetchQuery({
         queryKey: queryKeys.metadataHistoryDetail(seriesId, operationId),
         queryFn: ({ signal }) =>
-          api.metadataHistoryDetail(seriesId, operationId, { signal }),
+          metadataHistoryDetail(seriesId, operationId, { signal }),
         staleTime: QUERY_STALE_TIME.SHORT,
       });
     },
@@ -130,7 +129,7 @@ export function MetadataHistory({
       void qc.prefetchQuery({
         queryKey: queryKeys.metadataHistory(seriesId, nextCursor),
         queryFn: ({ signal }) =>
-          api.metadataHistory(seriesId, nextCursor, { signal }),
+          metadataHistory(seriesId, nextCursor, { signal }),
         staleTime: QUERY_STALE_TIME.SHORT,
       });
     },

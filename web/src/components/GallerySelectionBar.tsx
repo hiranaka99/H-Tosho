@@ -9,7 +9,7 @@ import {
   Merge,
   X,
 } from "lucide-react";
-import type { DoujinSearchResult } from "../lib/api";
+import type { DoujinSearchResult } from "../lib/api/doujin";
 import { cn, sourceDisplayName } from "../lib/utils";
 import { Button } from "./ui";
 import { useMediaQuery } from "../lib/useMediaQuery";

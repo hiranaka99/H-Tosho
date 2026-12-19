@@ -5,7 +5,8 @@ import type {
   MergeProtectionRequest,
   MergeProtectionSeries,
 } from "../../../server/src/contracts/mergeProtection";
-import { api } from "../lib/api";
+import { saveFieldPolicy } from "../lib/api/fieldPolicy";
+import { mergeProtectionPreview } from "../lib/api/mergeProtection";
 import { queryKeys } from "../lib/queryKeys";
 import { Button, Spinner } from "./ui";
 
@@ -46,7 +47,7 @@ export function useMergeProtectionReview(
   const queryKey = ["merge-protection", debounced.key] as const;
   const query = useQuery({
     queryKey,
-    queryFn: () => api.mergeProtectionPreview(debounced.value),
+    queryFn: () => mergeProtectionPreview(debounced.value),
     enabled,
     retry: false,
     staleTime: 0,
@@ -61,7 +62,7 @@ export function useMergeProtectionReview(
       revision,
     }: MergeProtectionSeries) => {
       setReviewed(null);
-      const saved = await api.saveFieldPolicy(seriesId, {
+      const saved = await saveFieldPolicy(seriesId, {
         lockedFields: lockedFields.filter((field) => field !== "title"),
         expectedRevision: revision,
       });
@@ -83,7 +84,7 @@ export function useMergeProtectionReview(
     if (!ready)
       throw new Error("Review current merge protection before queueing.");
     try {
-      const current = await api.mergeProtectionPreview(request);
+      const current = await mergeProtectionPreview(request);
       if (!current.canQueue || JSON.stringify(current) !== evidence) {
         setReviewed(null);
         await qc.cancelQueries({ queryKey, exact: true });

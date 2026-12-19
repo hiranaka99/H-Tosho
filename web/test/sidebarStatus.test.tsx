@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { SidebarStatus } from "../src/components/SidebarStatus.tsx";
-import { api, type Job } from "../src/lib/api.ts";
+import type { Job } from "../src/lib/api/jobs.ts";
 
 afterEach(() => mock.restoreAll());
 
@@ -35,8 +35,6 @@ function renderSidebar(jobs: Job[]) {
     },
   });
   qc.setQueryData<Job[]>(["jobs"], jobs);
-  // Refetches after a cancel read the cache back instead of the network.
-  mock.method(api, "jobs", async () => qc.getQueryData<Job[]>(["jobs"]) ?? []);
   let commits = 0;
   render(
     <QueryClientProvider client={qc}>
@@ -63,28 +61,34 @@ const settle = () => act(async () => {});
 
 void test("sidebar Cancel sends one request for a Task however often it is clicked", async () => {
   let release!: () => void;
-  const cancels: number[] = [];
-  mock.method(api, "cancelJob", (id: number) => {
-    cancels.push(id);
-    return new Promise<{ ok: true }>((resolve) => {
-      release = () => resolve({ ok: true });
-    });
-  });
-  renderSidebar([
+  const cancels: string[] = [];
+  const { qc } = renderSidebar([
     task(1, { status: "running", startedAt: null, finishedAt: null }),
   ]);
+  // Happy DOM would keep the refetch timeout alive after the mocked reply.
+  mock.method(AbortSignal, "timeout", () => new AbortController().signal);
+  mock.method(globalThis, "fetch", (url: string, init: RequestInit) => {
+    if (url === "/api/jobs") {
+      return Promise.resolve(Response.json(qc.getQueryData(["jobs"])));
+    }
+    assert.equal(init.method, "POST");
+    cancels.push(url);
+    return new Promise<Response>((resolve) => {
+      release = () => resolve(Response.json({ ok: true }));
+    });
+  });
   const cancel = screen.getByRole("button", { name: /^Cancel / });
 
   fireEvent.click(cancel);
   fireEvent.click(cancel);
   fireEvent.click(cancel);
   await settle();
-  assert.deepEqual(cancels, [1]);
+  assert.deepEqual(cancels, ["/api/jobs/1/cancel"]);
 
   await act(async () => release());
   fireEvent.click(cancel);
   await settle();
-  assert.deepEqual(cancels, [1, 1]);
+  assert.deepEqual(cancels, ["/api/jobs/1/cancel", "/api/jobs/1/cancel"]);
 });
 
 void test("edits to Settled Tasks that keep the active summaries and attention count leave the sidebar steady", async () => {
