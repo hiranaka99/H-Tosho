@@ -18,7 +18,7 @@ import {
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
-import type { DoujinSearchResult } from "../lib/api/doujin";
+import type { DoujinSearchResult, DoujinSource } from "../lib/api/doujin";
 import { downloadsCompleted } from "../lib/api/downloads";
 import { watchedGalleryFeed } from "../lib/api/following";
 import {
@@ -76,7 +76,7 @@ import {
   liveTask,
   queuedTask,
 } from "./home/helpers";
-import type { JobType } from "../../../server/src/contracts/jobs";
+import { SCAN_TYPES, REFRESH_TYPES } from "./home/useLiveTask";
 import { readField } from "../../../server/src/contracts/guards";
 import { findKey } from "./downloader/followingFeedCache";
 import {
@@ -117,8 +117,6 @@ const STALE_SCAN_MS = 36 * 3_600_000;
 const HOME_POLL_MS = 60_000;
 /** Library checks for Home's galleries stay fresh this long; a completed download resets them. */
 const LIBRARY_MATCH_TTL_MS = 5 * 60_000;
-const SCAN_TYPES: readonly JobType[] = ["scan-matchable", "scan-downloaded"];
-const REFRESH_TYPES: readonly JobType[] = ["refresh-matched"];
 const NONE: readonly never[] = [];
 
 type WaitingItem = {
@@ -131,93 +129,84 @@ type WaitingItem = {
   spin?: boolean;
 };
 
-function CandidateReview({
+const CandidateReview = React.memo(function CandidateReview({
   item,
   onClose,
 }: {
-  item: MatchSuggestion;
+  item: Pick<MatchSuggestion, "seriesId" | "name" | "cover" | "candidate">;
   onClose: () => void;
 }) {
   const current = useQuery({
     queryKey: queryKeys.series(item.seriesId),
     queryFn: ({ signal }) => series(item.seriesId, { signal }),
   });
+  const details = React.useMemo(
+    () => currentKavita(current.data, item.name),
+    [current.data, item.name]
+  );
+  const retry = useStableCallback(() => void current.refetch());
   return (
     <IdentifyModal
       seriesId={item.seriesId}
       initialCandidate={item.candidate}
-      current={currentKavita(current.data, item.name)}
+      current={details}
       currentLoading={isIdentifyCurrentLoading({
         isPending: current.isPending,
         isFetching: current.isFetching,
         hasData: current.data !== undefined,
       })}
       currentError={current.isError ? current.error.message : null}
-      onRetryCurrent={() => {
-        void current.refetch();
-      }}
+      onRetryCurrent={retry}
       match={current.data?.match ?? null}
       currentCover={item.cover}
       onClose={onClose}
     />
   );
-}
+});
 
 /** Opens the comparison on the exact candidate the series is already matched to. */
-function UpdateReview({
+const UpdateReview = React.memo(function UpdateReview({
   item,
   onClose,
 }: {
   item: MatchUpdate;
   onClose: () => void;
 }) {
-  const current = useQuery({
-    queryKey: queryKeys.series(item.seriesId),
-    queryFn: ({ signal }) => series(item.seriesId, { signal }),
-  });
-  const candidate = React.useMemo(
+  const suggestion = React.useMemo(
     () => ({
-      providerId: item.providerId,
-      providerSeriesId: item.providerSeriesId,
-      title: item.candidateTitle,
-      type: "MANGA",
-      score: item.score ?? 1,
-      ...(item.candidateCoverUrl ? { coverUrl: item.candidateCoverUrl } : {}),
+      ...item,
+      candidate: {
+        providerId: item.providerId,
+        providerSeriesId: item.providerSeriesId,
+        title: item.candidateTitle,
+        type: "MANGA",
+        score: item.score ?? 1,
+        ...(item.candidateCoverUrl ? { coverUrl: item.candidateCoverUrl } : {}),
+      },
     }),
     [item]
   );
-  return (
-    <IdentifyModal
-      seriesId={item.seriesId}
-      initialCandidate={candidate}
-      current={currentKavita(current.data, item.name)}
-      currentLoading={isIdentifyCurrentLoading({
-        isPending: current.isPending,
-        isFetching: current.isFetching,
-        hasData: current.data !== undefined,
-      })}
-      currentError={current.isError ? current.error.message : null}
-      onRetryCurrent={() => {
-        void current.refetch();
-      }}
-      match={current.data?.match ?? null}
-      currentCover={item.cover}
-      onClose={onClose}
-    />
-  );
-}
+  return <CandidateReview item={suggestion} onClose={onClose} />;
+});
 
-/**
- * The Task Home shows for one kind of background work: the one its own reply
- * named, followed through the Task list for live progress.
- */
-function useLiveTask(
-  types: readonly JobType[],
-  known: Job | null | undefined
-): Job | null {
+// Home's layout needs status transitions only. The sections follow progress.
+function useTaskStatus(
+  knownScan: Job | null | undefined,
+  knownRefresh: Job | null | undefined
+) {
   const select = React.useCallback(
-    (jobs: Job[]) => liveTask(jobs, types, known),
-    [types, known]
+    (jobs: Job[]) => {
+      const scan = liveTask(jobs, SCAN_TYPES, knownScan);
+      return {
+        scanning: isActive(scan),
+        scanFailed: scan?.status === "failed",
+        scanPartial:
+          scan?.status === "completed" && !!readField(scan.result, "failed"),
+        scanFinishedAt: scan?.status === "completed" ? scan.finishedAt : null,
+        refreshing: isActive(liveTask(jobs, REFRESH_TYPES, knownRefresh)),
+      };
+    },
+    [knownScan, knownRefresh]
   );
   const { data } = useQuery({
     queryKey: queryKeys.jobs(),
@@ -226,7 +215,7 @@ function useLiveTask(
     enabled: false,
     select,
   });
-  return data !== undefined ? data : (known ?? null);
+  return data ?? select([]);
 }
 
 export function Home({ startupReady }: { startupReady: boolean }) {
@@ -391,30 +380,23 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     [inLibrary, owned, possible, better]
   );
 
-  const scan = useLiveTask(SCAN_TYPES, matches.data?.scan);
-  const scanning = isActive(scan);
-  const scanFinishedMs = scan?.finishedAt
-    ? new Date(toIsoUtc(scan.finishedAt)).getTime()
-    : null;
+  const { scanning, scanFailed, scanPartial, scanFinishedAt, refreshing } =
+    useTaskStatus(matches.data?.scan, updates.data?.refresh);
   // An hourly clock is precise enough for a day-and-a-half threshold.
-  const staleAt =
-    scan?.status === "completed" && scanFinishedMs !== null
-      ? scanFinishedMs + STALE_SCAN_MS
-      : null;
+  const staleAt = scanFinishedAt
+    ? new Date(toIsoUtc(scanFinishedAt)).getTime() + STALE_SCAN_MS
+    : null;
   const now = useNowUntil(3_600_000, staleAt);
   const scanStale = staleAt !== null && now >= staleAt;
-  const scanFailed = scan?.status === "failed";
-  const scanPartial =
-    scan?.status === "completed" && !!readField(scan.result, "failed");
   const scanState = React.useMemo<ScanState>(
     () => ({
-      scan,
+      scan: matches.data?.scan ?? null,
       scanning,
       failed: scanFailed,
       stale: scanStale,
       partial: scanPartial,
     }),
-    [scan, scanning, scanFailed, scanStale, scanPartial]
+    [matches.data?.scan, scanning, scanFailed, scanStale, scanPartial]
   );
   const scanNow = useMutation({
     mutationFn: scanMatchable,
@@ -447,8 +429,6 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     cancelScan.mutate(jobId)
   );
 
-  const refresh = useLiveTask(REFRESH_TYPES, updates.data?.refresh);
-  const refreshing = isActive(refresh);
   const refreshNow = useMutation({
     mutationFn: refreshMatchedSeries,
     onSuccess: async ({ id }) => {
@@ -519,6 +499,18 @@ export function Home({ startupReady }: { startupReady: boolean }) {
       void doStartDownload(item);
     },
     [doStartDownload]
+  );
+  const closeGallery = React.useCallback(() => setSelected(null), []);
+  const downloadGallery = useStableCallback(() => {
+    if (selected) void doStartDownload(selected);
+  });
+  const searchTag = useStableCallback(
+    (fragment: string, source?: DoujinSource | "all") => {
+      if (selected)
+        void navigate(
+          `/downloader?tab=search&source=${source ?? selected.source}&q=${encodeURIComponent(fragment)}`
+        );
+    }
   );
   const handleDismissRecommendation = React.useCallback(
     async (item: DoujinSearchResult) => {
@@ -709,7 +701,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
             </h2>
             <p className="mt-0.5 text-pretty text-sm text-muted">
               No matches, provider updates, or Following finds waiting.
-              {scan?.finishedAt ? ` Checked ${timeAgo(scan.finishedAt)}.` : ""}
+              {scanFinishedAt ? ` Checked ${timeAgo(scanFinishedAt)}.` : ""}
             </p>
             {failedActivityCount > 0 && (
               <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-danger">
@@ -826,7 +818,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
         />
         <UpdatesSection
           items={updateItems}
-          refresh={refresh}
+          refresh={updates.data?.refresh ?? null}
           refreshing={refreshing}
           requesting={refreshNow.isPending}
           onRefresh={startRefresh}
@@ -952,8 +944,8 @@ export function Home({ startupReady }: { startupReady: boolean }) {
         {selected && (
           <GalleryDetailModal
             item={selected}
-            onClose={() => setSelected(null)}
-            onDownload={() => void doStartDownload(selected)}
+            onClose={closeGallery}
+            onDownload={downloadGallery}
             checking={pendingKeys.has(
               `${selected.source}:${selected.galleryId}`
             )}
@@ -970,11 +962,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
                 (match) => match.confirmed && match.status === "In library"
               )}
             setup={setup}
-            onSearchTag={(fragment, source) => {
-              void navigate(
-                `/downloader?tab=search&source=${source ?? selected.source}&q=${encodeURIComponent(fragment)}`
-              );
-            }}
+            onSearchTag={searchTag}
           />
         )}
       </React.Suspense>

@@ -27,6 +27,15 @@ function candidateKey(
 
 type SuggestionRow = typeof schema.matchSuggestions.$inferSelect;
 
+type ParsedSuggestion = Pick<
+  SuggestionRow,
+  "connectionKey" | "checkedAt" | "candidatesJson"
+> & {
+  candidates: CandidateMatch[];
+};
+// Only retain the last listing. Rejections and match status are checked afresh.
+let parsedSuggestions = new Map<number, ParsedSuggestion>();
+
 /**
  * For the series that have suggestions: which are already matched (or being
  * synced), and which candidates were rejected. Reads only those series' rows,
@@ -76,10 +85,11 @@ function suggestionState(
 /** The first candidate the user has not rejected, unless the series is already matched. */
 function pendingCandidate(
   row: Pick<SuggestionRow, "seriesId" | "candidatesJson">,
-  state: ReturnType<typeof suggestionState>
+  state: ReturnType<typeof suggestionState>,
+  candidates = () => parseCandidateMatches(row.candidatesJson)
 ): CandidateMatch | undefined {
   if (state.settled.has(row.seriesId)) return undefined;
-  return parseCandidateMatches(row.candidatesJson).find(
+  return candidates().find(
     (item) => !state.rejected.has(`${row.seriesId}:${candidateKey(item)}`)
   );
 }
@@ -137,6 +147,31 @@ export function pendingMatchSuggestionSeriesIds(
   );
 }
 
+function candidatesForListing(
+  row: SuggestionRow,
+  previous: Map<number, ParsedSuggestion>
+) {
+  const cached = previous.get(row.seriesId);
+  const { connectionKey, checkedAt, candidatesJson } = row;
+  // Two writes can share a millisecond, so verify the text on a timestamp hit.
+  const parsed =
+    cached?.connectionKey === connectionKey &&
+    cached.checkedAt === checkedAt &&
+    cached.candidatesJson === candidatesJson
+      ? cached
+      : {
+          connectionKey,
+          checkedAt,
+          candidatesJson,
+          candidates: parseCandidateMatches(candidatesJson).map((candidate) =>
+            Object.freeze(candidate)
+          ),
+        };
+  parsedSuggestions.set(row.seriesId, parsed);
+
+  return parsed.candidates;
+}
+
 export function listMatchSuggestions() {
   const connectionKey = currentMatchConnection();
   const rows = getDb()
@@ -144,6 +179,8 @@ export function listMatchSuggestions() {
     .from(schema.matchSuggestions)
     .where(eq(schema.matchSuggestions.connectionKey, connectionKey))
     .all();
+  const previous = parsedSuggestions;
+  parsedSuggestions = new Map();
   if (!rows.length) return [];
   const state = suggestionState(
     rows.map((row) => row.seriesId),
@@ -151,7 +188,9 @@ export function listMatchSuggestions() {
   );
   return rows
     .flatMap((row) => {
-      const candidate = pendingCandidate(row, state);
+      const candidate = pendingCandidate(row, state, () =>
+        candidatesForListing(row, previous)
+      );
       if (!candidate) return [];
       const { candidatesJson: _, ...identity } = row;
       return [{ ...identity, candidate }];
@@ -328,6 +367,15 @@ export async function scanMatchSuggestions(options: {
     failed = 0,
     checked = 0;
   options.progress(0, targets.length);
+  let lastProgress = Date.now();
+  const completeSeries = () => {
+    processed++;
+    const now = Date.now();
+    if (processed === targets.length || now - lastProgress >= 500) {
+      lastProgress = now;
+      options.progress(processed, targets.length);
+    }
+  };
   // Run up to 2 series concurrently so fast Metadata Providers (MangaDex/MAL)
   // overlap AniList's serialized rate limiter without exceeding its pacing.
   await mapLimit(targets, 2, async (series) => {
@@ -335,7 +383,7 @@ export async function scanMatchSuggestions(options: {
     const providerOrder = providerOrderFor(series.libraryId, enabledProviders);
     if (!providerOrder.length) {
       failed++;
-      options.progress(++processed, targets.length);
+      completeSeries();
       return;
     }
     const outcome = await autoMatch(series, {
@@ -387,7 +435,7 @@ export async function scanMatchSuggestions(options: {
     } else if (!Object.keys(outcome.errors).length) {
       db.delete(schema.matchSuggestions).where(where).run();
     }
-    options.progress(++processed, targets.length);
+    completeSeries();
   });
   const matchable = listMatchSuggestions().filter(
     (item) => !scopedIds || scopedIds.has(item.seriesId)
