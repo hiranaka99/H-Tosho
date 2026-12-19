@@ -1211,6 +1211,48 @@ test("bind-mount path mapping rescans and verifies existing target series", asyn
   );
 });
 
+test("a library reached through a link merges, stamps the chosen chapter numbers and keeps its download rows", async () => {
+  const real = path.join(dataDir, "linked-library-real");
+  fs.mkdirSync(real, { recursive: true });
+  fs.symlinkSync(
+    real,
+    path.join(dataDir, "linked-library"),
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  // Every fixture path is spelled through the link, as Kavita, the web app
+  // and the download engine report it; the merge works on the real paths.
+  const f = makeFixture("linked-library");
+  const id = jobQueue.enqueue("merge-series", {
+    seriesId: f.targetId,
+    sourceFiles: [f.source],
+    chapters: { [f.source]: "13" },
+    downloads: [
+      {
+        source: "hitomi",
+        galleryId: "linked-dl",
+        title: "Linked",
+        chapter: "14",
+      },
+    ],
+  });
+  // The source folder is emptied and removed, and its series is still merged.
+  const result = await f.merge.executeMergeJob(jobQueue.get(id)!, () => {});
+  assert.deepEqual(result, { processed: 2, matched: 0, failed: 0 });
+  assert.equal(fs.existsSync(path.dirname(f.source)), false);
+  assert.deepEqual(f.kavita.deletedSeries, [f.sourceId]);
+  const moved = path.join(f.targetDir, "Chapter.cbz");
+  assert.equal((await comicFields(moved)).Series, "Target");
+  assert.equal((await comicFields(moved)).Number, "13");
+
+  const download = downloadQueue.findCompleted("hitomi", "linked-dl")!;
+  assert.equal(download.mergeJobId, null);
+  assert.equal(
+    archiveResource(path.dirname(download.outputPath!)),
+    archiveResource(f.targetDir)
+  );
+  assert.equal((await comicFields(download.outputPath!)).Number, "14");
+});
+
 /**
  * Runs a merge of `sourceCount` archives plus `editCount` existing chapter
  * edits into a target, beside an unrelated second library, and reports the
@@ -1537,6 +1579,60 @@ test("client-supplied mergeProtection in a merge command is never trusted as ret
   assert.equal(jobQueue.get(stored)!.payload.mergeProtection, undefined);
 });
 
+test("retrying a Move Intent updates a completed download reached through a library link", async () => {
+  const real = path.join(dataDir, "retry-real");
+  fs.mkdirSync(real, { recursive: true });
+  fs.symlinkSync(
+    real,
+    path.join(dataDir, "retry-link"),
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  const f = makeFixture("retry-link");
+  const row = getDb()
+    .insert(schema.downloadQueue)
+    .values({
+      source: "hitomi",
+      galleryId: "linked-existing",
+      title: "Source",
+      status: "completed",
+      outputPath: f.source,
+      outputFormat: "cbz",
+    })
+    .run();
+  const id = jobQueue.enqueue("merge-series", {
+    seriesId: f.targetId,
+    sourceFiles: [f.source],
+    chapters: { [f.source]: "13" },
+  });
+  const source = fs.realpathSync(f.source);
+  const rename = fs.promises.rename;
+  fs.promises.rename = async (from, to) => {
+    await rename(from, to);
+    if (String(from) === source) throw new Error("Crash before checkpoint");
+  };
+  try {
+    await assert.rejects(
+      f.merge.executeMergeJob(jobQueue.get(id)!, () => {}),
+      /No files could be moved/
+    );
+  } finally {
+    fs.promises.rename = rename;
+  }
+  getDb()
+    .update(schema.jobs)
+    .set({ status: "failed" })
+    .where(eq(schema.jobs.id, id))
+    .run();
+  const retry = jobQueue.retryJob(id)!;
+  await f.merge.executeMergeJob(jobQueue.get(retry)!, () => {});
+  const output = downloadQueue.get(Number(row.lastInsertRowid))!.outputPath!;
+  assert.equal(
+    archiveResource(output),
+    archiveResource(path.join(f.targetDir, "Chapter.cbz"))
+  );
+  assert.equal((await comicFields(output)).Number, "13");
+});
+
 test("Move Intent crash recovery preserves evidence, blocks clearFailed, and completes Retry Family on late recovery", async () => {
   const f = makeFixture("move-intent-recovery");
   await saveFieldPolicy(f.sourceId, ["summary", "cover"], 0);
@@ -1663,6 +1759,24 @@ test("late-index recovery skips Kavita when no pending merge exists and runs saf
   await saveFieldPolicy(f.sourceId, ["summary"], 0);
   const destination = path.join(f.targetDir, path.basename(f.source));
   const sha256 = await hashArchiveFile(f.source);
+  const link = path.join(dataDir, "late-download-link");
+  fs.symlinkSync(
+    path.dirname(f.source),
+    link,
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  const originalOutput = path.join(link, path.basename(f.source));
+  const download = getDb()
+    .insert(schema.downloadQueue)
+    .values({
+      source: "hitomi",
+      galleryId: "late-linked",
+      title: "Source",
+      status: "completed",
+      outputPath: originalOutput,
+      outputFormat: "cbz",
+    })
+    .run();
   const jobId = jobQueue.enqueue("merge-series", {
     targetDir: f.targetDir,
     sourceFiles: [f.source],
@@ -1687,6 +1801,7 @@ test("late-index recovery skips Kavita when no pending merge exists and runs saf
       },
     ],
     rootJobId: jobId,
+    sourceAliases: { [f.source]: [originalOutput] },
     moves: [{ source: f.source, destination, sha256, status: "pending" }],
   };
   getDb()
@@ -1718,6 +1833,10 @@ test("late-index recovery skips Kavita when no pending merge exists and runs saf
     )
   );
   assert.deepEqual(getFieldPolicy(newTarget).lockedFields, ["summary"]);
+  assert.equal(
+    downloadQueue.get(Number(download.lastInsertRowid))!.outputPath,
+    destination
+  );
   assert.equal(
     jobQueue.get(jobId)!.payload.mergeProtection!.moves![0].status,
     "published"

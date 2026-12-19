@@ -4,6 +4,8 @@ import {
   doujinProviderDescriptors,
   offeredSort,
 } from "../../../server/src/contracts/doujinProviders/index";
+import { hitomiFilterTerm } from "../../../server/src/contracts/doujinProviders/hitomi";
+import { ehentaiExactTag } from "../../../server/src/contracts/doujinProviders/ehentai";
 
 export interface ProviderSearch {
   query: string;
@@ -101,7 +103,12 @@ function quote(value: string) {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
-/** Convert supported syntax; never guess a gender or silently discard a filter. */
+/**
+ * Convert supported syntax; never guess a gender or silently discard a filter.
+ * Each provider's own marks are read as that provider reads them: Hitomi.la's
+ * `or` and `series:` (its parody filter), E-Hentai's `~` (its OR), `$` (the
+ * exact tag) and trailing wildcard.
+ */
 export function translateSearch(
   query: string,
   from: DoujinSource,
@@ -114,6 +121,11 @@ export function translateSearch(
     if (!issues.includes(issue)) issues.push(issue);
   };
   const sourceName = doujinProviderDescriptors[to].name;
+  // E-Hentai and Hitomi.la each have an OR, written their own way.
+  const orIssue =
+    to === "nhentai"
+      ? "nHentai has no equivalent for OR. The translated terms require all matches."
+      : `OR is written differently in ${sourceName} and was not translated. The translated terms require all matches.`;
   const trimmed = query.trim();
   // Catalog IDs are unrelated: copying one can open a different gallery.
   if (
@@ -165,30 +177,37 @@ export function translateSearch(
 
   for (const raw of terms) {
     if (from === "hitomi" && raw.toLowerCase() === "or") {
+      addIssue(orIssue);
+      continue;
+    }
+    // E-Hentai marks each alternative with a tilde; `or` is a keyword there.
+    const alternative = from === "ehentai" && raw.startsWith("~");
+    if (alternative) addIssue(orIssue);
+    const marked = alternative ? raw.slice(1) : raw;
+    const excluded = marked.startsWith("-");
+    const term = excluded ? marked.slice(1) : marked;
+    const field = /^([a-z_]+):(.*)$/is.exec(term);
+    const named = field
+      ? (aliases[field[1].toLowerCase()] ?? field[1].toLowerCase())
+      : null;
+    // Hitomi.la files a parody under `series`; E-Hentai reads it as `parody`.
+    const namespace =
+      named === "series" && from !== "nhentai" ? "parody" : named;
+    const written = field ? field[2] : term;
+    // `$` asks E-Hentai for the exact tag, in or after the quotes.
+    let value = unquote(
+      from === "ehentai" ? written.replace(/"\$$/, '"') : written
+    );
+    if (from === "ehentai") value = value.replace(/\$$/, "");
+    // An underscore stands for a space on both.
+    if (from !== "nhentai") value = value.replace(/_/g, " ");
+    const prefix = excluded ? "-" : "";
+    if (from === "ehentai" && /[*%]$/.test(value)) {
       addIssue(
-        "nHentai has no equivalent for OR. The translated terms require all matches."
+        `${raw} ends in a wildcard, which ${sourceName} cannot represent, and was left out.`
       );
       continue;
     }
-    if (from === "ehentai" && raw.toLowerCase() === "or") {
-      if (to === "nhentai") {
-        addIssue(
-          "nHentai has no equivalent for OR. The translated terms require all matches."
-        );
-        continue;
-      }
-      out.push("or");
-      continue;
-    }
-    const excluded = raw.startsWith("-");
-    const term = excluded ? raw.slice(1) : raw;
-    const field = /^([a-z_]+):(.*)$/is.exec(term);
-    const namespace = field
-      ? (aliases[field[1].toLowerCase()] ?? field[1].toLowerCase())
-      : null;
-    let value = unquote(field ? field[2] : term);
-    if (from === "hitomi") value = value.replace(/_/g, " ");
-    const prefix = excluded ? "-" : "";
     if (
       from === "hitomi" &&
       namespace !== null &&
@@ -215,6 +234,18 @@ export function translateSearch(
       );
       continue;
     }
+    if (
+      to === "ehentai" &&
+      namespace &&
+      (sharedFields.has(namespace) ||
+        ["male", "female", "mixed", "other"].includes(namespace)) &&
+      /["$]/.test(value)
+    ) {
+      addIssue(
+        `${raw} contains characters E-Hentai cannot represent and was left out.`
+      );
+      continue;
+    }
     if (namespace && sharedFields.has(namespace)) {
       if (
         namespace === "language" &&
@@ -238,7 +269,10 @@ export function translateSearch(
         );
       } else
         out.push(
-          `${prefix}${namespace}:${to === "hitomi" ? value.toLowerCase().replace(/\s+/g, "_") : quote(value)}`
+          prefix +
+            (to === "hitomi"
+              ? hitomiFilterTerm(namespace, value)
+              : `${namespace}:${to === "ehentai" ? ehentaiExactTag(value) : quote(value)}`)
         );
     } else if (
       (from === "hitomi" && namespace === "type") ||
@@ -274,7 +308,7 @@ export function translateSearch(
         addIssue(
           `Tag filters become keywords in ${sourceName}; their scope cannot be preserved.`
         );
-      } else out.push(`${prefix}${namespace}:${value}`);
+      } else out.push(`${prefix}${namespace}:${ehentaiExactTag(value)}`);
     } else if (
       to === "hitomi" &&
       (namespace === "tag" ||
@@ -300,6 +334,9 @@ export function translateSearch(
         addIssue(
           "Hitomi.la has no equivalent for exact quoted phrases. The translated words are separate keywords."
         );
+    } else if (from !== "hitomi" && term.startsWith('"') && /\s/.test(value)) {
+      // nHentai and E-Hentai both read quoted words as one exact phrase.
+      out.push(prefix + quote(value));
     } else {
       // Ordinary keywords stay ordinary: quoting every word changes matching.
       out.push(
@@ -327,7 +364,7 @@ export function translateSearch(
       effectiveSort = orderKey === "published" ? "date-published" : "default";
     if (direction === "asc" || direction === "ascending")
       addIssue(
-        "nHentai does not offer ascending order. Results use descending order."
+        `${sourceName} does not offer ascending order. Results use descending order.`
       );
   }
   // A sort carries over only when the target Doujin Provider offers it too.

@@ -15,6 +15,8 @@ import { newerDownload } from "./downloadPoll";
 const PROGRESS_FLUSH_MS = 200;
 /** Give the stream this long to deliver its snapshot before polling instead. */
 const CONNECT_TIMEOUT_MS = 1_350;
+/** A stream the browser gave up on is opened again this often, like the poll standing in for it. */
+export const STREAM_REOPEN_MS = 5_000;
 
 /**
  * `connecting`: waiting for the stream's first snapshot (no REST fetch yet).
@@ -39,8 +41,10 @@ export type DownloadStreamState = "connecting" | "live" | "offline";
  * a Download Phase shown ahead of the server (an optimistic control) waits for
  * the frame that really changes it.
  *
- * EventSource reconnects automatically on transient errors; while it is down
- * the state is `offline` so callers can fall back to polling.
+ * EventSource reconnects automatically after a dropped connection; while it is
+ * down the state is `offline` so callers can fall back to polling. It gives up
+ * for good on an HTTP error (a proxy answering for a server that is
+ * restarting), so a stream closed that way is opened again.
  */
 export function useDownloadEvents(
   onStateChange: (tasks: DownloadTask[]) => void,
@@ -62,13 +66,7 @@ export function useDownloadEvents(
     if (typeof EventSource === "undefined") return undefined;
     let active = true;
     let es: EventSource | null = null;
-    try {
-      es = new EventSource("/api/downloads/events");
-    } catch {
-      // A stream that cannot open falls back to polling, like one that drops.
-      const fallback = setTimeout(() => setState("offline"));
-      return () => clearTimeout(fallback);
-    }
+    let reopenTimer: ReturnType<typeof setTimeout> | null = null;
 
     /** Buffered frames, and whether each moved only progress counters. */
     const pending = new Map<
@@ -116,17 +114,8 @@ export function useDownloadEvents(
     const onVisibility = () => {
       if (!document.hidden) flush(false);
     };
-    document.addEventListener("visibilitychange", onVisibility);
 
-    const connectTimeout = setTimeout(
-      () =>
-        setState((current) => (current === "connecting" ? "offline" : current)),
-      CONNECT_TIMEOUT_MS
-    );
-
-    es.onerror = () => setState("offline"); // EventSource auto-reconnects.
-
-    es.onmessage = (ev) => {
+    const onMessage = (ev: MessageEvent) => {
       try {
         if (typeof ev.data !== "string") return;
         const msg = parseJson(ev.data);
@@ -182,10 +171,47 @@ export function useDownloadEvents(
       }
     };
 
+    /** Open the stream; false when the browser cannot. */
+    const open = (): boolean => {
+      let stream: EventSource;
+      try {
+        stream = new EventSource("/api/downloads/events");
+      } catch {
+        return false;
+      }
+      es = stream;
+      stream.onmessage = onMessage;
+      stream.onerror = () => {
+        setState("offline");
+        // The browser connects again by itself unless it closed the stream.
+        if (stream.readyState !== EventSource.CLOSED || reopenTimer !== null)
+          return;
+        reopenTimer = setTimeout(() => {
+          reopenTimer = null;
+          if (active) open();
+        }, STREAM_REOPEN_MS);
+      };
+      return true;
+    };
+
+    if (!open()) {
+      // A stream that cannot open falls back to polling, like one that drops.
+      const fallback = setTimeout(() => setState("offline"));
+      return () => clearTimeout(fallback);
+    }
+    document.addEventListener("visibilitychange", onVisibility);
+
+    const connectTimeout = setTimeout(
+      () =>
+        setState((current) => (current === "connecting" ? "offline" : current)),
+      CONNECT_TIMEOUT_MS
+    );
+
     return () => {
       active = false;
       flush(false);
       clearTimeout(connectTimeout);
+      if (reopenTimer !== null) clearTimeout(reopenTimer);
       document.removeEventListener("visibilitychange", onVisibility);
       es?.close();
     };

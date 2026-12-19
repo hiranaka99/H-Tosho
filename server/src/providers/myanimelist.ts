@@ -203,9 +203,7 @@ class MyAnimeListProvider extends BaseProvider {
               ),
             ],
             type: (rawType ? typeMap[rawType] : undefined) ?? "MANGA",
-            year: a.start_date
-              ? new Date(a.start_date).getFullYear()
-              : undefined,
+            year: malYear(a.start_date),
             coverUrl: this.coverUrl(a),
             summary: a.synopsis ?? undefined,
           };
@@ -277,9 +275,7 @@ class MyAnimeListProvider extends BaseProvider {
               )
             ),
           ],
-          year: node.start_date
-            ? new Date(node.start_date).getFullYear()
-            : undefined,
+          year: malYear(node.start_date),
           releaseDate,
           summary: node.synopsis?.trim(),
           coverUrl: this.coverUrl(node),
@@ -306,6 +302,17 @@ class MyAnimeListProvider extends BaseProvider {
       { signal, bypassCache: opts?.bypassCache }
     );
   }
+}
+
+/**
+ * The year of a MAL date (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`). Each parses as
+ * midnight UTC, which west of UTC is still the day before, and on 1 January
+ * the year before.
+ */
+function malYear(date: string | null | undefined): number | undefined {
+  if (!date) return undefined;
+  const year = new Date(date).getUTCFullYear();
+  return Number.isNaN(year) ? undefined : year;
 }
 
 function mapMalStatus(status: string | undefined): SeriesMetadata["status"] {

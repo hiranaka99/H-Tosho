@@ -6,6 +6,7 @@ import { afterEach, describe, it } from "node:test";
 import {
   COVER_REFRESH_TASK_METHODS,
   KavitaClient,
+  kavitaNormalizeName,
 } from "../src/kavita/client.js";
 import {
   KavitaAgeRating,
@@ -624,6 +625,22 @@ describe("KavitaClient", () => {
       requests.some((r) => r.url.includes("/api/Image/cover-upload")),
       false,
       "a failed staging must not leave the flow trying to read a staged upload"
+    );
+  });
+});
+
+describe("kavitaNormalizeName", () => {
+  it("keeps the characters Kavita keeps, so names Kavita tells apart stay apart", () => {
+    assert.equal(kavitaNormalizeName("Q-Lark!"), "qlark!");
+    assert.notEqual(
+      kavitaNormalizeName("Q-Lark!"),
+      kavitaNormalizeName("Q-Lark")
+    );
+    assert.equal(kavitaNormalizeName("Re:Quartz + α"), "requartz+α");
+    assert.equal(kavitaNormalizeName("ネコランプ！ ＋＊"), "ネコランプ！＋＊");
+    assert.equal(
+      kavitaNormalizeName("  Clock x Gull, Vol. 2 "),
+      "clockxgullvol2"
     );
   });
 });

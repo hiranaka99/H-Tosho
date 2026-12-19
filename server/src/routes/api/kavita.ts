@@ -188,18 +188,20 @@ api.get("/kavita/status", async (c) => {
 
 /** Tests candidate values without persisting them, so a working connection is never replaced by a failed guess. */
 api.post("/kavita/connection/test", async (c) => {
-  const raw: unknown = await c.req.json().catch(() => null);
-  const body = (raw && typeof raw === "object" ? raw : {}) as {
-    baseUrl?: string;
-    apiKey?: string;
-  };
+  const body = await readJsonObject(c);
+  const submittedUrl = body?.baseUrl;
+  const submittedKey = body?.apiKey;
+  if (submittedUrl !== undefined && typeof submittedUrl !== "string")
+    return c.json({ error: "baseUrl must be a string" }, 400);
+  if (submittedKey !== undefined && typeof submittedKey !== "string")
+    return c.json({ error: "apiKey must be a string" }, 400);
   const saved = getKavitaConnection();
-  const baseUrl = body.baseUrl?.trim() || saved.baseUrl;
+  const baseUrl = submittedUrl?.trim() || saved.baseUrl;
   if (!baseUrl)
     return c.json({ connected: false, test: "Enter a server address first." });
   // A blank key reuses the stored one only when the address matches the saved server.
   const apiKey =
-    body.apiKey?.trim() ||
+    submittedKey?.trim() ||
     (kavitaConnectionKey(baseUrl) === kavitaConnectionKey(saved.baseUrl)
       ? saved.apiKey
       : "");

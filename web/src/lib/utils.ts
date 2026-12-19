@@ -118,7 +118,8 @@ export function timeAgo(iso: string | null | undefined): string {
   if (!iso) return "—";
   const then = new Date(toIsoUtc(iso)).getTime();
   if (Number.isNaN(then)) return iso;
-  const diff = Date.now() - then;
+  // The server stamps these: its clock can run a little ahead of the browser's.
+  const diff = Math.max(0, Date.now() - then);
   const s = Math.floor(diff / 1000);
   if (s < 60) return s + "s ago";
   const m = Math.floor(s / 60);

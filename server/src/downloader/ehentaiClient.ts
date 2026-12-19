@@ -396,10 +396,24 @@ function pinnedGet(
               );
               return;
             }
+            // The header is the host's to write, and an image host is anyone's
+            // to run: an error thrown here, inside the response callback,
+            // would be an uncaught exception and end the process.
+            let next: string;
+            try {
+              next = new URL(location, url).toString();
+            } catch {
+              fail(
+                new EhentaiUpstreamError(
+                  "Blocked: the E-Hentai host sent a redirect that is not an address.",
+                  "blocked"
+                )
+              );
+              return;
+            }
             settled = true;
             clearTimeout(timeout);
             cleanup();
-            const next = new URL(location, url).toString();
             resolve(doRequest(next, redirectCount + 1));
             return;
           }

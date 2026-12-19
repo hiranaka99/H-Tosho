@@ -49,6 +49,13 @@ function isMergeProtectionState(
       !Number.isSafeInteger(protection.seriesIdCeiling)) ||
     (protection.rootJobId !== undefined &&
       !isPositiveId(protection.rootJobId)) ||
+    (protection.sourceAliases !== undefined &&
+      (!isRecord(protection.sourceAliases) ||
+        !Object.values(protection.sourceAliases).every(
+          (aliases) =>
+            Array.isArray(aliases) &&
+            aliases.every((alias) => typeof alias === "string")
+        ))) ||
     (protection.moves !== undefined &&
       (!Array.isArray(protection.moves) ||
         !protection.moves.every(

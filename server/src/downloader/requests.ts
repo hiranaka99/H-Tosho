@@ -5,7 +5,10 @@ import {
   type StreamProgressHandlers,
 } from "../lib/http.js";
 import type { DoujinGallery } from "./types.js";
-import type { DownloadErrorCode } from "../contracts/downloads.js";
+import {
+  downloadSourceError,
+  type DownloadErrorCode,
+} from "../contracts/downloads.js";
 import { EhentaiUpstreamError } from "./ehentaiClient.js";
 import { RequestAbortedError } from "./ehentaiGate.js";
 import { DownloadPausedError, DownloadShutdownError } from "./runtime.js";
@@ -54,10 +57,12 @@ export function isTransientError(err: unknown): boolean {
     return false;
   if (/Cancelled by user/i.test(err.message)) return false;
   if (err instanceof EhentaiUpstreamError) {
+    // A ban outlasts every wait a retry here would make.
     if (
       err.kind === "quota" ||
       err.kind === "denied" ||
       err.kind === "blocked" ||
+      err.kind === "banned" ||
       err.kind === "parse"
     )
       return false;
@@ -294,7 +299,8 @@ export function classifyDownloadError(
   if (error instanceof EhentaiUpstreamError) {
     if (error.kind === "quota") return "quota";
     if (error.kind === "denied") return "access-denied";
-    if (error.kind === "rate-limited") return "rate-limit";
+    if (error.kind === "rate-limited" || error.kind === "banned")
+      return "rate-limit";
     if (error.kind === "timeout") return "network";
     if (error.kind === "unavailable") {
       if (error.status !== null && error.status >= 500 && error.status < 600)
@@ -312,10 +318,10 @@ export function classifyDownloadError(
     return "permissions";
   if (/download directory|output folder|ENOENT/i.test(message))
     return "output-missing";
-  if (/509|quota/i.test(message)) return "quota";
-  if (/401|403|api.?key|unauthorized|forbidden/i.test(message))
-    return "access-denied";
-  if (/429|rate.?limit|too many requests/i.test(message)) return "rate-limit";
-  if (/HTTP 50\d|unavailable|bad gateway/i.test(message)) return "upstream";
-  return isTransientError(error) ? "network" : "download-failed";
+  return (
+    downloadSourceError(
+      message,
+      error instanceof HttpStatusError ? error.status : undefined
+    ) ?? (isTransientError(error) ? "network" : "download-failed")
+  );
 }

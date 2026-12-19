@@ -249,9 +249,6 @@ function runSupervisor(): void {
   launch();
 }
 
-if (
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
-  runSupervisor();
-}
+// Not a comparison of process.argv[1] with this file's path: the two differ
+// when the app folder is reached through a link, and nothing would start.
+if (import.meta.main) runSupervisor();

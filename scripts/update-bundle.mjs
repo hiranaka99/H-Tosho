@@ -306,9 +306,6 @@ function main() {
   process.exit(1);
 }
 
-if (
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
-  main();
-}
+// Not a comparison of process.argv[1] with this file's path: the two differ
+// when the checkout is reached through a link, and the script would do nothing.
+if (import.meta.main) main();

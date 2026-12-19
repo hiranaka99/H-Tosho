@@ -39,6 +39,7 @@ import {
 } from "../services/metadataHistory.js";
 import {
   MergeKavitaCache,
+  canonicalMergePath,
   parseMergeProtectionRequest,
   requireMergeAuthority,
   resolveMergeAuthority,
@@ -216,6 +217,87 @@ function coverCheckDue(
   });
 }
 
+/**
+ * The authority names every archive by its real path. The merge request,
+ * the chapter numbers chosen for an archive and its download row name it as
+ * the web app or the download engine spelled it, which is another path when
+ * a folder above the archive is a link. Keep these spellings in the same
+ * checkpoint as the real paths so recovery can update the download rows.
+ */
+async function adoptRealPaths(
+  job: Job,
+  files: readonly string[]
+): Promise<Record<string, string[]>> {
+  const aliases = { ...job.payload.mergeProtection?.sourceAliases };
+  const chapters = Object.entries(job.payload.chapters ?? {});
+  const spelled = [...new Set([...files, ...chapters.map(([file]) => file)])];
+  const resolved = await mapLimit(spelled, 16, canonicalMergePath);
+  const realPath = new Map(
+    spelled.map((file, index) => [file, resolved[index]])
+  );
+  for (const [file, real] of realPath) {
+    if (file !== real && !aliases[real]?.includes(file))
+      (aliases[real] ??= []).push(file);
+  }
+  if (chapters.length)
+    job.payload.chapters = Object.fromEntries(
+      chapters.map(([file, number]) => [realPath.get(file) ?? file, number])
+    );
+  return aliases;
+}
+
+/** Verify the indexed destinations before completing a late Protected Merge. */
+async function indexedPublications(
+  state: RetainedMergeState,
+  indexed: ReadonlySet<string>
+) {
+  const published = await publishedArchives(state);
+  const proposedArchives = [...state.archives];
+  const recovered = [];
+  for (const move of state.moves ?? []) {
+    const destinationKey = await archiveResourceAsync(move.destination);
+    if (
+      !indexed.has(destinationKey) ||
+      !(await pathExists(move.destination)) ||
+      (
+        await mapLimit(published, 16, (archive) =>
+          archiveResourceAsync(archive.path)
+        )
+      ).includes(destinationKey)
+    ) {
+      continue;
+    }
+    const sourceKey = await archiveResourceAsync(move.source);
+    const archiveKeys = await mapLimit(state.archives, 16, (archive) =>
+      archiveResourceAsync(archive.path)
+    );
+    const source = state.archives[archiveKeys.indexOf(sourceKey)];
+    if (!source)
+      throw new ProtectedMergeError(
+        "Pending publication has no retained source identity"
+      );
+    // Read-only fingerprint check; caller may already hold archive ownership.
+    if (
+      move.status === "pending" &&
+      (await hashArchiveFile(move.destination)) !== move.sha256
+    ) {
+      throw new ProtectedMergeError(
+        "Pending archive changed before its policy could be inherited; review and retry the merge"
+      );
+    }
+    const archive = { ...source, path: move.destination };
+    published.push(archive);
+    if (!(await pathExists(move.source))) {
+      proposedArchives.splice(proposedArchives.indexOf(source), 1, archive);
+      if (move.status === "pending") recovered.push(move);
+      move.status = "published";
+    } else {
+      proposedArchives.push(archive);
+    }
+  }
+  return { published, proposedArchives, recovered };
+}
+
 /** Construct a deepened Protected Merge module behind explicit remote/collaborator ports. */
 export function createProtectedMerge(
   deps: ProtectedMergeDeps,
@@ -242,6 +324,23 @@ export function createProtectedMerge(
     if (!session) throw new ProtectedMergeError(message, status);
     return session;
   };
+
+  /** Point a published archive's download rows at its destination, however they spell it. */
+  const markPublished = (
+    state: RetainedMergeState,
+    source: string,
+    destination: string
+  ) => {
+    for (const spelled of [source, ...(state.sourceAliases?.[source] ?? [])])
+      deps.downloads.markOutputPublished(spelled, destination);
+  };
+
+  /** Where the merge's own downloads were written, as their rows spell it. */
+  const downloadOutputs = (job: Job): string[] =>
+    Object.values(job.payload.mergeDownloadIds ?? {}).flatMap((id) => {
+      const output = deps.downloads.get(id)?.outputPath;
+      return output ? [output] : [];
+    });
 
   /** Only durable, hash-verified Move Intents can repair the move/checkpoint crash window. */
   async function recoverPendingMoveIntents(
@@ -323,7 +422,7 @@ export function createProtectedMerge(
                 };
                 delete job.payload.chapters[move.source];
               }
-              deps.downloads.markOutputPublished(move.source, move.destination);
+              markPublished(state, move.source, move.destination);
               move.status = "published";
             }
           }
@@ -353,6 +452,12 @@ export function createProtectedMerge(
     if (command.type !== "merge-series")
       throw new Error("Invalid merge command");
     job.payload = { ...job.payload, ...command.payload };
+    const aliases = await adoptRealPaths(job, [
+      ...(job.payload.sourceFiles ?? []),
+      ...downloadOutputs(job),
+    ]);
+    if (job.payload.mergeProtection)
+      job.payload.mergeProtection.sourceAliases = aliases;
     if (
       job.payload.mergeProtection?.moves?.some(
         (move) => move.status === "pending"
@@ -386,13 +491,18 @@ export function createProtectedMerge(
       checked.targetDir
     );
     checked.state.rootJobId ??= job.id;
+    checked.state.sourceAliases = aliases;
     job.payload.mergeProtection = checked.state;
     job.payload.sourceFiles = checked.state.archives.map(
       (archive) => archive.path
     );
     persistMergeState(
       job.id,
-      { mergeProtection: checked.state, sourceFiles: job.payload.sourceFiles },
+      {
+        mergeProtection: checked.state,
+        sourceFiles: job.payload.sourceFiles,
+        chapters: job.payload.chapters,
+      },
       invalidateCache
     );
     const downloaded = await stageMergeDownloads(
@@ -412,9 +522,14 @@ export function createProtectedMerge(
       ...new Set([...job.payload.sourceFiles, ...downloaded.files]),
     ];
     job.payload.chapters = { ...job.payload.chapters, ...downloaded.chapters };
+    checked.state.sourceAliases = await adoptRealPaths(job, downloaded.files);
     persistMergeState(
       job.id,
-      { sourceFiles: job.payload.sourceFiles, chapters: job.payload.chapters },
+      {
+        mergeProtection: checked.state,
+        sourceFiles: job.payload.sourceFiles,
+        chapters: job.payload.chapters,
+      },
       invalidateCache
     );
   }
@@ -531,7 +646,7 @@ export function createProtectedMerge(
       chapters,
       stampName ?? lastSegment(targetDir),
       (source, destination) => {
-        deps.downloads.markOutputPublished(source, destination);
+        markPublished(currentProtection(), source, destination);
         job.payload.sourceFiles = (job.payload.sourceFiles ?? []).map((file) =>
           file === source ? destination : file
         );
@@ -949,48 +1064,8 @@ export function createProtectedMerge(
     const isIndexed = async (file: string) =>
       indexed.has(await archiveResourceAsync(file));
     for (const { row, decoded, state } of intents) {
-      const published = await publishedArchives(state);
-      const proposedArchives = [...state.archives];
-      for (const move of state.moves ?? []) {
-        const destinationKey = await archiveResourceAsync(move.destination);
-        if (
-          !indexed.has(destinationKey) ||
-          !(await pathExists(move.destination)) ||
-          (
-            await mapLimit(published, 16, (archive) =>
-              archiveResourceAsync(archive.path)
-            )
-          ).includes(destinationKey)
-        ) {
-          continue;
-        }
-        const sourceKey = await archiveResourceAsync(move.source);
-        const archiveKeys = await mapLimit(state.archives, 16, (archive) =>
-          archiveResourceAsync(archive.path)
-        );
-        const source = state.archives[archiveKeys.indexOf(sourceKey)];
-        if (!source)
-          throw new ProtectedMergeError(
-            "Pending publication has no retained source identity"
-          );
-        // Read-only fingerprint check; caller may already hold archive ownership.
-        if (
-          move.status === "pending" &&
-          (await hashArchiveFile(move.destination)) !== move.sha256
-        ) {
-          throw new ProtectedMergeError(
-            "Pending archive changed before its policy could be inherited; review and retry the merge"
-          );
-        }
-        const archive = { ...source, path: move.destination };
-        published.push(archive);
-        if (!(await pathExists(move.source))) {
-          proposedArchives.splice(proposedArchives.indexOf(source), 1, archive);
-          move.status = "published";
-        } else {
-          proposedArchives.push(archive);
-        }
-      }
+      const { published, proposedArchives, recovered } =
+        await indexedPublications(state, indexed);
       const publishedIndexed = await mapLimit(published, 16, (archive) =>
         isIndexed(archive.path)
       );
@@ -1042,6 +1117,8 @@ export function createProtectedMerge(
         },
       ];
       checked.state.completedTargetSeriesId = seriesId;
+      for (const move of recovered)
+        markPublished(checked.state, move.source, move.destination);
       const moved = new Map(
         (checked.state.moves ?? [])
           .filter((move) => move.status === "published")

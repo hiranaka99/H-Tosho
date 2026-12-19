@@ -239,6 +239,38 @@ test("a dismissed update stays hidden until the provider changes again", async (
   assert.equal(listMatchUpdates().length, 1, "Undo brings it back");
 });
 
+test("an update dismissed while a refresh is still reading the Metadata Provider stays dismissed", async () => {
+  match(1, base());
+  latest = { 100: base({ status: "HIATUS" }) };
+  await refresh();
+  assert.equal(listMatchUpdates().length, 1);
+
+  const read = provider.getSeriesMetadata;
+  let reached!: () => void;
+  const reading = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  provider.getSeriesMetadata = async (...args) => {
+    reached();
+    await answered;
+    return read(...args);
+  };
+  const running = refresh();
+  await reading;
+  assert.equal(dismissMatchUpdate(1, true), true);
+  answer();
+  await running;
+  assert.equal(
+    listMatchUpdates().length,
+    0,
+    "The provider state is the one that was dismissed"
+  );
+});
+
 test("Discord announces each provider state once", async () => {
   setNotificationSettings({
     discord: { enabled: true, webhookUrl: "https://discord.test/webhook" },
@@ -658,4 +690,137 @@ test("progress and log lines are written once per 50-series chunk, in series ord
   assert.deepEqual(lines, [
     "Checked 61 matched series; 59 have provider updates; 1 could not be read; 1 skipped (provider disabled).",
   ]);
+});
+
+test("a MangaDex cover list that cannot be read is not reported as a new cover", async () => {
+  const mangadex = getProvider("mangadex")!;
+  setProviderSetting("mangadex", { enabled: true });
+  const manga = {
+    id: "manga-1",
+    attributes: {
+      title: { en: "Series One" },
+      status: "ongoing",
+      originalLanguage: "ja",
+    },
+    relationships: [
+      {
+        id: "cover-uuid-1",
+        type: "cover_art",
+        attributes: { fileName: "main.jpg" },
+      },
+    ],
+  };
+  let coverListReadable = true;
+  globalThis.fetch = (async (input: unknown) => {
+    const url = String(input);
+    if (url.endsWith("/Library/libraries"))
+      return Response.json([{ id: 1, name: "Manga", type: 0 }]);
+    if (url.includes("/Series/all-v2"))
+      return Response.json([
+        { id: 1, libraryId: 1, name: "Series One", coverImage: "c1.jpg" },
+      ]);
+    if (url.startsWith("https://api.mangadex.org/manga/manga-1?"))
+      return Response.json({ result: "ok", response: "entity", data: manga });
+    if (url.startsWith("https://api.mangadex.org/manga?"))
+      return Response.json({
+        result: "ok",
+        response: "collection",
+        data: [manga],
+      });
+    if (url.startsWith("https://api.mangadex.org/cover?"))
+      return coverListReadable
+        ? Response.json({
+            result: "ok",
+            response: "collection",
+            data: [
+              {
+                id: "c1",
+                attributes: {
+                  volume: "1",
+                  fileName: "vol1.jpg",
+                  locale: "ja",
+                  updatedAt: "2024-01-01T00:00:00+00:00",
+                },
+              },
+            ],
+          })
+        : new Response("boom", { status: 500 });
+    throw new Error(`Unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  const applied = await mangadex.getSeriesMetadata("manga-1", undefined, {
+    bypassCache: true,
+  });
+  assert.equal(
+    applied.coverUrl,
+    "https://uploads.mangadex.org/covers/manga-1/vol1.jpg"
+  );
+  getDb()
+    .insert(schema.seriesMatches)
+    .values({
+      kavitaSeriesId: 1,
+      status: "matched",
+      providerId: "mangadex",
+      providerSeriesId: "manga-1",
+      confirmed: true,
+      matchScore: 1,
+      metadataJson: JSON.stringify(applied),
+    })
+    .run();
+
+  // Nothing changed upstream; only the list of volume covers is unreadable,
+  // which leaves the reading with the entry's main cover in place of Volume 1.
+  coverListReadable = false;
+  const lines: string[] = [];
+  const outcome = await refreshMatchedSeries({
+    checkCancelled() {},
+    progress() {},
+    log: (level, message) => lines.push(`${level}: ${message}`),
+  });
+  assert.deepEqual(lines.slice(0, -1), [
+    "warn: Series One: could not read the volume covers of MangaDex entry manga-1; this check kept the covers seen last",
+  ]);
+  assert.equal(outcome.failed, 0);
+  assert.deepEqual(
+    listMatchUpdates().map((update) => update.changes),
+    []
+  );
+  assert.equal(outcome.updates, 0);
+  assert.equal(outcome.unchanged, 1);
+
+  // A real change is still reported next to the unreadable list, without a cover.
+  setNotificationSettings({
+    discord: { enabled: true, webhookUrl: "https://discord.test/webhook" },
+  });
+  const posts: string[] = [];
+  const mangadexFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    if (!String(input).startsWith("https://discord.test/"))
+      return mangadexFetch(input as string, init);
+    posts.push(String(init?.body));
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  manga.attributes.status = "completed";
+  await refresh();
+  assert.deepEqual(
+    listMatchUpdates().map((update) =>
+      update.changes.map((change) => change.summary)
+    ),
+    [["Status: Ongoing → Completed"]]
+  );
+  assert.equal(posts.length, 1);
+
+  // The provider state is the same whether or not the list could be read, so
+  // the update stays dismissed and is not announced a second time.
+  assert.equal(dismissMatchUpdate(1, true), true);
+  for (const readable of [true, false, true]) {
+    coverListReadable = readable;
+    await refresh();
+    assert.equal(
+      listMatchUpdates().length,
+      0,
+      `Dismissed with the list ${readable ? "readable" : "unreadable"}`
+    );
+  }
+  assert.equal(posts.length, 1);
 });

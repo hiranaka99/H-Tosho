@@ -1341,9 +1341,17 @@ export async function checkWatchedSearches(
         ...new Set(current.map((watch) => watch.displayName ?? watch.query)),
       ].join(", ");
       const title = escape(gallery.title, 100);
+      // encodeURIComponent leaves brackets as they are, and a closing one
+      // would end the Markdown link early.
       const url =
         gallery.url && /^https?:\/\//i.test(gallery.url)
-          ? gallery.url.replace(/[()\s]/g, encodeURIComponent)
+          ? gallery.url.replace(/[()\s]/g, (char) =>
+              char === "("
+                ? "%28"
+                : char === ")"
+                  ? "%29"
+                  : encodeURIComponent(char)
+            )
           : null;
       const better = betterEditions.get(
         `${candidate.source}:${gallery.galleryId}`

@@ -30,6 +30,7 @@ import type {
 } from "../kavita/types.js";
 import { fetchProviderMetadata } from "../match/autoMatcher.js";
 import { setSeriesTitleInCbzFiles } from "../lib/cbz.js";
+import { xmlSafeSeriesTitle } from "../lib/xmlChar.js";
 import { isPathUnreachable } from "../lib/paths.js";
 import { resolveSeriesArchives } from "./seriesFiles.js";
 import { mapLimit } from "../lib/http.js";
@@ -516,12 +517,16 @@ export async function applyResolvedSeriesMatch(
     meta,
     plainTitleChosen: hasPlainTitleChoice(opts.seriesId),
   });
-  const appliedMeta: SeriesMetadata = {
-    ...meta,
-    title: resolveAppliedTitle(titleChoices, opts.selectedTitle),
-  };
+  const selected = resolveAppliedTitle(titleChoices, opts.selectedTitle);
   // Read once: the caller's series mutation boundary also serializes policy saves.
   const policy = getFieldPolicy(opts.seriesId);
+  const skipTitle =
+    opts.excludedFields?.includes("title") ||
+    policy.lockedFields.includes("title");
+  const appliedMeta: SeriesMetadata = {
+    ...meta,
+    title: skipTitle ? selected : xmlSafeSeriesTitle(selected),
+  };
   const desired = describeMetadataPatch(
     selectMetadataFields(buildSeriesPayload(appliedMeta), [
       ...(opts.excludedFields ?? []),
@@ -546,13 +551,8 @@ export async function applyResolvedSeriesMatch(
     before
   );
   // A title the curator selected and applied sets or clears the plain-title choice.
-  const choice = plainTitleChoiceOf(titleChoices, appliedMeta.title);
-  if (
-    opts.selectedTitle?.trim() &&
-    choice !== "none" &&
-    !opts.excludedFields?.includes("title") &&
-    !policy.lockedFields.includes("title")
-  )
+  const choice = plainTitleChoiceOf(titleChoices, selected);
+  if (opts.selectedTitle?.trim() && choice !== "none" && !skipTitle)
     rememberPlainTitleChoice(opts.seriesId, choice === "plain");
   return result;
 }

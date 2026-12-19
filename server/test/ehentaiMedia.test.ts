@@ -300,6 +300,25 @@ test("image redirects cannot change the approved H@H port", async () => {
   );
 });
 
+test("a redirect that is not an address fails the request", async () => {
+  requests.length = 0;
+  route = (hostname) =>
+    hostname === "exhentai.org"
+      ? {
+          status: 200,
+          body: viewerHtml(
+            "https://images.hath.network:10692/h/unreadable.webp"
+          ),
+        }
+      : { status: 302, body: "", location: "http://" };
+  const res = await mediaGet("https://exhentai.org/s/390551b183/4334312-1");
+  assert.equal(res.status, 502);
+  assert.equal(
+    requests.filter((r) => r.hostname === "images.hath.network").length,
+    1
+  );
+});
+
 test("family-host redirects to another port or with credentials in the URL are not followed", async () => {
   for (const [index, location] of [
     "https://exhentai.org:8443/s/390551b183/4334311-1",
@@ -734,5 +753,73 @@ test("E-Hentai download rejects corrupt/HTML H@H body before atomic rename and f
     viewerHits,
     1,
     "quota exhaustion must fail immediately without retrying"
+  );
+});
+
+// ---------------- temporary bans ----------------
+
+const BAN_NOTICE =
+  "Your IP address has been temporarily banned for excessive pageloads which indicates that you are using automated mirroring/harvesting software. The ban expires in 59 minutes and 36 seconds";
+
+const isBan = (err: unknown): boolean =>
+  err instanceof EhentaiUpstreamError &&
+  err.kind === "banned" &&
+  /The ban ends in 59 minutes and 36 seconds\./.test(err.message);
+
+test("a ban notice in place of a gallery or image page is reported as the ban, once", async () => {
+  requests.length = 0;
+  const gid = "5500003";
+  const gToken = "c1b2c3d4e5";
+  const p1Token = "4444444444";
+  const galleryUrl = `https://exhentai.org/g/${gid}/${gToken}/`;
+
+  // The gallery page itself: not "unavailable or expunged".
+  route = () => ({ status: 200, body: BAN_NOTICE });
+  await assert.rejects(ehentaiProvider.getGallery(galleryUrl), isBan);
+
+  // An image page, once the gallery is open: the download stops at the first
+  // answer instead of asking again while banned.
+  let viewerHits = 0;
+  route = (hostname, reqPath) => {
+    if (hostname === "exhentai.org" && reqPath === `/g/${gid}/${gToken}/`)
+      return {
+        status: 200,
+        body: galleryHtml(gid, [{ token: p1Token, page: 1 }]),
+      };
+    if (hostname === "exhentai.org" && reqPath.startsWith(`/s/${p1Token}/`)) {
+      viewerHits++;
+      return { status: 200, body: BAN_NOTICE };
+    }
+    return { status: 404, body: "no route" };
+  };
+  const gallery = await ehentaiProvider.getGallery(galleryUrl);
+  const ctx = {
+    cancelled: false,
+    stopped: false,
+    committing: false,
+    controller: new AbortController(),
+    pauseSignal: { paused: false, waiters: [] },
+  };
+  await assert.rejects(
+    downloadPages(
+      gallery,
+      8803,
+      { ...getDownloaderSettings(), maxImageConcurrency: 1, requestDelayMs: 0 },
+      ctx,
+      fs.mkdtempSync(path.join(os.tmpdir(), "htosho-eh-ban-")),
+      () => {}
+    ),
+    isBan
+  );
+  assert.equal(viewerHits, 1, "a ban must not be asked about again");
+
+  // A page preview says so too.
+  const res = await mediaGet(
+    `https://exhentai.org${viewerPath(gid, p1Token, 1)}`
+  );
+  assert.equal(res.status, 502);
+  assert.match(
+    ((await res.json()) as { error: string }).error,
+    /temporarily banned this IP address/
   );
 });

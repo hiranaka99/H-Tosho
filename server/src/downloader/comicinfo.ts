@@ -1,5 +1,5 @@
 import type { DoujinGallery } from "./types.js";
-import { isXmlCharCode } from "../lib/xmlChar.js";
+import { isXmlCharCode, xmlSafeText } from "../lib/xmlChar.js";
 
 /**
  * ComicInfo.xml generation (the CBz standard used by Kavita, Calibre-Web, etc).
@@ -8,8 +8,9 @@ import { isXmlCharCode } from "../lib/xmlChar.js";
  */
 
 function cdata(value: string | null | undefined): string {
-  // CDATA cannot contain the closing sequence `]]>`.
-  const safe = (value ?? "").replace(/\]\]>/g, "]] >");
+  // CDATA cannot contain the closing sequence `]]>`, nor a character XML does
+  // not allow; leaving one of those out comes first, as it can join a `]]>`.
+  const safe = xmlSafeText(value ?? "").replace(/\]\]>/g, "]] >");
   return `<![CDATA[${safe}]]>`;
 }
 

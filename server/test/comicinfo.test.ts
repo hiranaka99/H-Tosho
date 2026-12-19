@@ -4,7 +4,9 @@ import {
   buildComicInfoFields,
   generateComicInfoXml,
   parseComicInfo,
+  renderComicInfoXml,
 } from "../src/downloader/comicinfo.js";
+import { isXmlCharCode } from "../src/lib/xmlChar.js";
 import type { DoujinGallery } from "../src/downloader/types.js";
 
 function gallery(overrides: Partial<DoujinGallery> = {}): DoujinGallery {
@@ -112,4 +114,29 @@ test("parseComicInfo decodes entity-escaped text and keeps CDATA literal", () =>
   assert.equal(fields.Tags, "a]]>b");
   // Anything XML does not define stays as written rather than throwing.
   assert.equal(fields.Notes, "&nbsp; &#0; &#xD800; &#99999999; AT&T");
+});
+
+test("a written document leaves out the characters XML cannot hold", () => {
+  // A JSON title can carry any of these: "\u0001" is a legal JSON escape.
+  const title = "Bad\u0001 Ti\u000btle\ufffe \ud800x";
+  const documents = [
+    generateComicInfoXml(gallery({ title, tags: ["a\u0008b", "]]\u0000>"] })),
+    renderComicInfoXml({ values: { Title: title }, edited: ["Title"] }),
+  ];
+  for (const xml of documents) {
+    for (const char of xml) assert.ok(isXmlCharCode(char.codePointAt(0) ?? 0));
+    assert.equal(parseComicInfo(xml).fields.Title, "Bad Title x");
+  }
+  // Leaving a character out cannot close the CDATA section early.
+  assert.equal(parseComicInfo(documents[0]).fields.Tags, "ab, ]] >");
+  // Tabs and line breaks are text XML holds.
+  assert.equal(
+    parseComicInfo(
+      renderComicInfoXml({
+        values: { Summary: "a\tb\nc" },
+        edited: ["Summary"],
+      })
+    ).fields.Summary,
+    "a\tb\nc"
+  );
 });
