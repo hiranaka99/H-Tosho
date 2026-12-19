@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, test } from "node:test";
+import { sql } from "drizzle-orm";
 import type { DownloadTask } from "../src/contracts/downloads.js";
 
 const dataDir = fs.mkdtempSync(
@@ -12,8 +13,12 @@ const outputDir = path.join(dataDir, "output");
 process.env.HTOSHO_DATA_DIR = dataDir;
 
 // Dynamic imports are required here: the DB module snapshots HTOSHO_DATA_DIR at module load.
-const { initDb } = await import("../src/db/index.js");
-const { DownloadQueue } = await import("../src/downloader/engine.js");
+const { initDb, getDb } = await import("../src/db/index.js");
+const { DownloadQueue, downloadQueue } =
+  await import("../src/downloader/engine.js");
+const { api } = await import("../src/routes/api/downloads.js");
+const { getDownloaderSettings, setDownloaderSettings } =
+  await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const originalHitomi = doujinProviders.hitomi;
 const originalFetch = globalThis.fetch;
@@ -211,6 +216,133 @@ function stubBurstThenStall(stallMs: number): void {
 }
 
 const BURST_BYTES = 5 * CHUNK.length;
+
+test(
+  "a slow SSE reader gets the snapshot then only the latest update per download",
+  { timeout: 5000 },
+  async (t) => {
+    const settings = getDownloaderSettings();
+    setDownloaderSettings({
+      ...settings,
+      downloadDirectory: outputDir,
+      maxConcurrentDownloads: 1,
+      requestDelayMs: 0,
+    });
+    stubSinglePageGallery();
+    stubBurstThenStall(10000);
+    const abort = new AbortController();
+    const events = await api.request("/downloads/events", {
+      signal: abort.signal,
+    });
+    const reader = events.body!.getReader();
+    const read = async () => {
+      const text = new TextDecoder().decode((await reader.read()).value);
+      assert.match(text, /^data: .*\n\n$/);
+      return JSON.parse(text.slice(6)) as {
+        type: string;
+        task: DownloadTask;
+        ids: number[];
+      };
+    };
+    const id = downloadQueue.enqueue("hitomi", "slow-sse", null, "folder");
+    const other = downloadQueue.enqueue("hitomi", "other-sse", null, "folder");
+    t.after(async () => {
+      abort.abort();
+      await reader.cancel();
+      downloadQueue.cancel(other);
+      downloadQueue.cancel(id);
+      setDownloaderSettings(settings);
+    });
+    downloadQueue.pause(other);
+    const latest = await waitFor(
+      downloadQueue,
+      (task) => task.id === id && task.bytesCurrent === BURST_BYTES
+    );
+    assert.equal((await read()).type, "snapshot");
+    const updates = [(await read()).task, (await read()).task];
+    assert.deepEqual(
+      updates.find((task) => task.id === id),
+      latest
+    );
+    assert.equal(updates.find((task) => task.id === other)?.status, "paused");
+
+    downloadQueue.cancel(other);
+    assert.equal(downloadQueue.remove(other), true);
+    assert.deepEqual(await read(), { type: "removed", ids: [other] });
+  }
+);
+
+test(
+  "SSE evicts a stalled reader after 30 seconds and keeps a draining peer alive",
+  { timeout: 3000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const open = async () => {
+      const response = await api.request("/downloads/events");
+      const reader = response.body!.getReader();
+      t.after(() => reader.cancel());
+      return reader;
+    };
+    const stalled = await open();
+    const healthy = await open();
+    assert.equal((await healthy.read()).done, false);
+    for (let i = 0; i < 3; i++) {
+      const heartbeat = healthy.read();
+      await Promise.resolve();
+      t.mock.timers.tick(15_000);
+      assert.equal(
+        new TextDecoder().decode((await heartbeat).value),
+        ": ping\n\n"
+      );
+      if (i === 1) assert.equal((await stalled.read()).done, true);
+    }
+    t.mock.timers.tick(30_000);
+    assert.equal((await healthy.read()).done, true);
+  }
+);
+
+test("SSE caps simultaneous clients and releases slots on cancel, abort and timeout", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const abort = new AbortController();
+  const open = async (signal?: AbortSignal) => {
+    const response = await api.request("/downloads/events", { signal });
+    t.after(async () => {
+      if (!response.body?.locked) await response.body?.cancel();
+    });
+    return response;
+  };
+  const first = await open(abort.signal);
+  const second = await open();
+  for (let i = 2; i < 32; i++) assert.equal((await open()).status, 200);
+  assert.equal((await open()).status, 503);
+  abort.abort();
+  assert.equal(await first.text(), "");
+  assert.equal((await open()).status, 200);
+  await second.body!.cancel();
+  assert.equal((await open()).status, 200);
+  assert.equal((await open()).status, 503);
+  t.mock.timers.tick(30_000);
+  assert.equal((await open()).status, 200);
+});
+
+test("SSE closes a reader overwhelmed by distinct downloads even before the deadline", async (t) => {
+  const events = await api.request("/downloads/events");
+  const reader = events.body!.getReader();
+  t.after(async () => {
+    await reader.cancel();
+    getDb().run(
+      sql`DELETE FROM download_queue WHERE gallery_id LIKE 'overload-%'`
+    );
+  });
+  assert.equal((await reader.read()).done, false);
+  getDb().run(sql`
+    WITH RECURSIVE batch(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM batch WHERE n < 4097)
+    INSERT INTO download_queue (source, gallery_id, status, output_format)
+    SELECT 'hitomi', 'overload-' || n, 'queued', 'folder' FROM batch
+  `);
+  assert.equal(downloadQueue.pauseAll().length, 4097);
+  assert.equal((await reader.read()).done, true);
+});
 
 test("the latest progress arrives even when the transfer goes quiet", async () => {
   stubSinglePageGallery();

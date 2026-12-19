@@ -180,6 +180,24 @@ test("the selection bar shows a few chips behind a +N more control, keeping remo
   await expect(chips).toHaveCount(0);
 });
 
+test("a large series selection expands in batches without motion tracking", async ({
+  page,
+}) => {
+  await openShelf(page, books(512));
+  const bar = selectionBar(page);
+  await bar.getByRole("button", { name: "Select all matching" }).click();
+  await expect(selectedCount(page)).toHaveText("512 selected");
+  await bar.getByRole("button", { name: "+500 more" }).click();
+  const chips = bar.getByRole("listitem");
+  await expect(chips).toHaveCount(50);
+  await expect(bar.locator("[data-library-motion-id]")).toHaveCount(0);
+  await bar.getByRole("button", { name: /Show more/ }).click();
+  await expect(chips).toHaveCount(100);
+  await bar.getByRole("button", { name: "Show fewer" }).click();
+  await expect(chips).toHaveCount(12);
+  await expect(selectedCount(page)).toHaveText("512 selected");
+});
+
 test("bulk unmatch shows live progress and keeps the failed series selected", async ({
   page,
 }) => {

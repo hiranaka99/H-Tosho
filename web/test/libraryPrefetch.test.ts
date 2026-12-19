@@ -1,10 +1,45 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { nextPageCovers, prefetchLibrary } from "../src/lib/libraryPrefetch.js";
+import {
+  nextPageCovers,
+  prefetchLibrary,
+  warmCovers,
+} from "../src/lib/libraryPrefetch.js";
 import { queryKeys } from "../src/lib/queryKeys.js";
 
 const coverOf = (row: { cover?: string | null }) => row.cover;
+
+test("warmCovers skips constrained links and only requests recent covers once at low priority", (t) => {
+  const requests: string[] = [];
+  class TestImage {
+    fetchPriority = "auto";
+    set src(url: string) {
+      requests.push(`${url}:${this.fetchPriority}`);
+    }
+  }
+  Reflect.set(globalThis, "Image", TestImage);
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "Image");
+    Reflect.deleteProperty(navigator, "connection");
+  });
+  for (const connection of [
+    { saveData: true },
+    { effectiveType: "2g" },
+    { effectiveType: "slow-2g" },
+  ]) {
+    Reflect.set(navigator, "connection", connection);
+    warmCovers(["/first"]);
+  }
+  assert.deepEqual(requests, []);
+  Reflect.deleteProperty(navigator, "connection");
+  warmCovers(["/first", "/first"]);
+  assert.deepEqual(requests, ["/first:low"]);
+  warmCovers(Array.from({ length: 512 }, (_, i) => `/cover/${i}`));
+  requests.length = 0;
+  warmCovers(["/first", "/cover/511"]);
+  assert.deepEqual(requests, ["/first:low"]);
+});
 
 const rows = Array.from({ length: 95 }, (_, index) => ({
   id: index + 1,

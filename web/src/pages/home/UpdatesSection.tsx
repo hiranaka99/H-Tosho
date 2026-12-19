@@ -10,7 +10,7 @@ import {
   ProviderBadge,
   Spinner,
 } from "../../components/ui";
-import { Cover } from "../downloader/GalleryCard";
+import { Cover } from "../../components/Cover";
 import { REFRESH_TYPES, useLiveTask } from "./useLiveTask";
 import {
   PrefetchLink,

@@ -455,6 +455,95 @@ test("restart marks unfinished operations interrupted and leaves before snapshot
   assert.equal(interrupted.after, null);
 });
 
+test("history pages report actual value and lock changes without reading full snapshots", async (t) => {
+  const { client, metadata } = fixture(245);
+  metadata.tags = [
+    { id: 1, title: "A" },
+    { id: 2, title: "B" },
+  ];
+  metadata.summary = "large".repeat(20000);
+  await withMetadataHistory(client, 245, "provider-apply", {}, async () => {
+    metadata.tags = [
+      { id: 3, title: "B" },
+      { id: 4, title: "A" },
+    ];
+    metadata.summaryLocked = true;
+    metadata.language = "de";
+  });
+  const prepare = t.mock.method(Database.prototype, "prepare");
+  const entry = listMetadataHistory(245).items[0];
+  assert.deepEqual(entry.changedFields, ["summary", "language"]);
+  const statements = prepare.mock.calls.map(({ arguments: [sql] }) => sql);
+  assert.doesNotMatch(statements.join("\n"), /before_json|after_json/i);
+  assert.deepEqual(
+    metadataHistoryDetail(245, entry.id)!.changedFields,
+    entry.changedFields
+  );
+});
+
+test("upgrading history backfills observed changes without altering the snapshots", (t) => {
+  const sqlite = new Database(":memory:");
+  t.after(() => sqlite.close());
+  migrateSchema(sqlite);
+  sqlite.exec(`ALTER TABLE metadata_operations DROP COLUMN changed_fields_json;
+    DELETE FROM schema_migrations WHERE version = 31;`);
+  const series = { id: 1, libraryId: 7, name: "Original" };
+  const snapshot = (locked: boolean) =>
+    JSON.stringify({
+      series,
+      fields: { summary: { present: true, value: "", nativeLocked: locked } },
+    });
+  sqlite
+    .prepare(
+      `INSERT INTO metadata_operations
+    (id, connection_key, series_id, origin, status, fields_json, desired_json, policy_revision, before_json, after_json, created_at)
+    VALUES ('legacy','test',1,'fixture','completed','[]','{}',0,?,?,'2020-01-01')`
+    )
+    .run(snapshot(false), snapshot(true));
+  migrateSchema(sqlite);
+  assert.deepEqual(
+    sqlite
+      .prepare(
+        "SELECT before_json, after_json, changed_fields_json FROM metadata_operations"
+      )
+      .get(),
+    {
+      before_json: snapshot(false),
+      after_json: snapshot(true),
+      changed_fields_json: '["summary"]',
+    }
+  );
+});
+
+test("upgrading a legacy history avoids sorting both listing and retention by sequence", (t) => {
+  const sqlite = new Database(":memory:");
+  t.after(() => sqlite.close());
+  migrateSchema(sqlite);
+  sqlite.exec(`DROP INDEX idx_metadata_operations_series;
+    CREATE INDEX idx_metadata_operations_series ON metadata_operations(connection_key, series_id, sequence);
+    DELETE FROM schema_migrations WHERE version = 31;`);
+  migrateSchema(sqlite);
+  const prepare = t.mock.method(Database.prototype, "prepare");
+  listMetadataHistory(1, 200);
+  pruneMetadataHistory(sqlite);
+  const queries = prepare.mock.calls.map(({ arguments: [sql] }) => sql);
+  for (const [pattern, params] of [
+    [
+      /from "metadata_operations".*order by/i,
+      ["https://history.test", 1, 200, 21],
+    ],
+    [/ROW_NUMBER\(\).*sequence DESC/i, ["2025-01-01", "2026-01-01"]],
+  ] as const) {
+    const query = queries.find((sql) => pattern.test(sql));
+    assert.ok(query);
+    const plan = JSON.stringify(
+      sqlite.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...params)
+    );
+    assert.match(plan, /idx_metadata_operations_series/);
+    assert.doesNotMatch(plan, /TEMP B-TREE/);
+  }
+});
+
 test("migration upgrades existing databases and retention keeps 180 days plus latest 20 per series", () => {
   const sqlite = new Database(":memory:");
   migrateSchema(sqlite);

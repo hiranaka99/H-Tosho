@@ -4,6 +4,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { api } from "./api";
+import { isConstrainedConnection } from "./chunkPreload";
 import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
 
 /**
@@ -102,16 +103,22 @@ export function nextPageCovers<T>(
     .filter(isLoadableCover);
 }
 
+const MAX_WARMED_COVERS = 256;
 const warmed = new Set<string>();
 
-/** Start downloading covers into the HTTP cache, once per URL per session. */
+/** Warm the HTTP cache without competing with visible covers or repeating recent requests. */
 export function warmCovers(urls: readonly string[]): void {
-  if (typeof Image === "undefined") return;
+  if (typeof Image === "undefined" || isConstrainedConnection()) return;
   for (const url of urls) {
     if (warmed.has(url)) continue;
+    if (warmed.size >= MAX_WARMED_COVERS) {
+      const oldest = warmed.values().next();
+      if (!oldest.done) warmed.delete(oldest.value);
+    }
     warmed.add(url);
     const image = new Image();
     image.decoding = "async";
+    image.fetchPriority = "low";
     image.src = url;
   }
 }
