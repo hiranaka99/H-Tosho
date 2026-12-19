@@ -3,6 +3,7 @@ import {
   mismatchPath,
   type Guard,
 } from "../../../../server/src/contracts/guards";
+import { writeAuthSessionHint } from "../authSessionHint";
 
 export class ApiError extends Error {
   constructor(
@@ -15,6 +16,8 @@ export class ApiError extends Error {
 }
 
 export async function apiError(res: Response): Promise<ApiError> {
+  // Even a silent landing probe must clear the shared hint on an expired session.
+  if (res.status === 401) writeAuthSessionHint(false);
   let message = `HTTP ${res.status}`;
   let details: Record<string, unknown> = {};
   try {

@@ -64,6 +64,7 @@ export function FollowingCheckStatus({
   const jobsQuery = useQuery({
     queryKey: queryKeys.jobs(),
     queryFn: fetchJobs,
+    enabled: false,
     // Polled by the Settle tracker, fast while a check runs, and the tracker
     // refreshes the feed and watch list once the check settles: an interval
     // or a refresh here would only repeat its work.
