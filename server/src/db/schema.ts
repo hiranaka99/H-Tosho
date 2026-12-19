@@ -8,6 +8,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
+import { needsAttentionSql } from "./jobAttention.js";
 
 /**
  * Drizzle ORM schema for H-Tosho's local SQLite store.
@@ -409,6 +410,9 @@ export const jobs = sqliteTable(
     progressCurrent: integer("progress_current").notNull().default(0),
     progressTotal: integer("progress_total").notNull().default(0),
     resultJson: text("result_json"),
+    hasWarnings: integer("has_warnings", { mode: "boolean" })
+      .notNull()
+      .default(false),
     errorMessage: text("error_message"),
     errorCode: text("error_code"),
     createdAt: text("created_at")
@@ -423,6 +427,9 @@ export const jobs = sqliteTable(
     index("idx_jobs_status").on(table.status),
     index("idx_jobs_status_finished").on(table.status, table.finishedAt),
     index("idx_jobs_type_id").on(table.type, table.id),
+    index("idx_jobs_attention")
+      .on(table.dismissedAt, table.hasWarnings)
+      .where(needsAttentionSql),
     index("idx_jobs_active")
       .on(table.type, table.id)
       .where(sql`"status" IN ('queued', 'running')`),

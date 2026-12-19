@@ -3,6 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import Database from "better-sqlite3";
+import { migrateSchema } from "../src/db/migrations.js";
+import { settledTask } from "./helpers/waiting.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-jobs-dismiss-all-")
@@ -14,7 +17,62 @@ const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { api } = await import("../src/routes/api.js");
 
-initDb();
+test("upgrading Task history indexes only undismissed failures and completed warnings", async () => {
+  const legacy = new Database(path.join(dataDir, "htosho.db"));
+  migrateSchema(legacy);
+  legacy.exec(`
+    DROP INDEX IF EXISTS idx_jobs_attention;
+    ALTER TABLE jobs DROP COLUMN has_warnings;
+    DELETE FROM schema_migrations WHERE version = 32;
+    INSERT INTO jobs (type, status, result_json, dismissed_at) VALUES
+      ('scan-new', 'completed', '{"apply":{"sync":{"errors":["failed"]}}}', NULL),
+      ('scan-new', 'failed', NULL, NULL),
+      ('scan-new', 'completed', '{"warnings":[],"failed":0}', NULL),
+      ('scan-new', 'completed', 'broken', NULL),
+      ('scan-new', 'cancelled', '{"warnings":1}', NULL),
+      ('scan-new', 'completed', '{"notificationUnknown":true}', 'earlier');
+  `);
+  legacy.close();
+  initDb();
+  assert.deepEqual(await (await dismissAll()).json(), { dismissed: 2 });
+  assert.match(String((await read(1)).job.dismissedAt), ISO_UTC);
+  assert.match(String((await read(2)).job.dismissedAt), ISO_UTC);
+  for (const id of [3, 4, 5])
+    assert.equal((await read(id)).job.dismissedAt, null);
+  assert.equal((await read(6)).job.dismissedAt, "earlier");
+  assert.deepEqual(jobQueue.undismiss(6), { ok: true });
+  assert.deepEqual(await (await dismissAll()).json(), { dismissed: 1 });
+  const db = new Database(path.join(dataDir, "htosho.db"), { readonly: true });
+  try {
+    const steps = db
+      .prepare(
+        `EXPLAIN QUERY PLAN UPDATE jobs SET dismissed_at = ?
+      WHERE dismissed_at IS NULL AND (status = 'failed' OR (status = 'completed' AND has_warnings = 1))`
+      )
+      .all("now");
+    assert.match(JSON.stringify(steps), /idx_jobs_attention/);
+  } finally {
+    db.close();
+  }
+});
+
+test("settling a Task records nested warnings for bulk dismissal", async () => {
+  jobQueue.registerHandler(async (job) =>
+    job.payload.libraryId === 1
+      ? { items: [{ Warning: "Retry" }] }
+      : { errors: [] }
+  );
+  const warning = jobQueue.enqueue("scan-new", { libraryId: 1 });
+  const clean = jobQueue.enqueue("scan-new", { libraryId: 2 });
+  for (const id of [warning, clean])
+    assert.equal(
+      (await settledTask(() => jobQueue.get(id))).status,
+      "completed"
+    );
+  assert.deepEqual(await (await dismissAll()).json(), { dismissed: 1 });
+  assert.match(String((await read(warning)).job.dismissedAt), ISO_UTC);
+  assert.equal((await read(clean)).job.dismissedAt, null);
+});
 
 /** A static history row; it is never pumped, so its status stays as inserted. */
 function historyJob(

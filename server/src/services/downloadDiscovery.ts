@@ -14,7 +14,7 @@ import {
 } from "../kavita/libraryPaths.js";
 import { waitForScan } from "../kavita/scans.js";
 import { pathContains } from "../lib/paths.js";
-import { sleep } from "../lib/http.js";
+import { mapLimit, sleep } from "../lib/http.js";
 import { repairMissingCoverWithinLock } from "./coverRepairWithinLock.js";
 import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 import {
@@ -75,11 +75,12 @@ export async function runDownloadedMatchDiscovery(
   const paths = createPathTranslator(() => dl.libraryPathMappings);
   const libraries = await client.getLibraries();
   check();
-  const library = libraryContainingPath(
+  const library = await libraryContainingPath(
     libraries,
     job.payload.path,
     dl.libraryPathMappings
   );
+  check();
   if (!library)
     throw new Error(
       "Could not locate the Kavita library folder for this download. Check the shared mount and library folder mappings, then retry."
@@ -104,7 +105,7 @@ export async function runDownloadedMatchDiscovery(
     realpathCache.set(resolved, real);
     return real;
   };
-  await Promise.all(paths.hostRoots().map(realpathAsync));
+  await mapLimit(paths.hostRoots(), 16, realpathAsync);
   const targetDir = stripTrailing(await realpathAsync(outputDir));
   const targetFile = stripTrailing(await realpathAsync(job.payload.path));
   const targetFolderName = path.posix.basename(targetDir);
@@ -167,7 +168,9 @@ export async function runDownloadedMatchDiscovery(
     return archiveVerified ? targets : [];
   };
 
-  await client.scanFolder(library.id, paths.toKavita(outputDir));
+  const scanPath = await paths.toKavita(outputDir);
+  check();
+  await client.scanFolder(library.id, scanPath);
   check();
   log("info", `Requested Kavita import of ${outputDir}`);
   const deadline = Date.now() + 20 * 60_000;
