@@ -361,7 +361,11 @@ export function migrateSchema(sqlite: Database.Database): void {
       createIndexes(sqlite, true);
     },
     () => {
-      // 30: classify retained results once, including dismissed Tasks that
+      // 30: chronological Following History and unreviewed finds by watch.
+      createIndexes(sqlite, true);
+    },
+    () => {
+      // 31: classify retained results once, including dismissed Tasks that
       // can later be restored. SQLite streams one result at a time.
       addColumnIfMissing(
         sqlite,

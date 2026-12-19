@@ -1,4 +1,5 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { revalidated, revisionTag } from "./revalidation.js";
 import { jobQueue } from "../../jobs/queue.js";
 import { getDoujinProvider } from "../../downloader/providers.js";
 import {
@@ -7,6 +8,7 @@ import {
 } from "../../downloader/publicCovers.js";
 import {
   addWatchedSearch,
+  followingRevision,
   listNewGalleries,
   listWatchedSearches,
   listWatchedSearchSummaries,
@@ -15,6 +17,7 @@ import {
   updateWatchedSearch,
   removeWatchedSearch,
   listGalleryFeed,
+  listGalleryPage,
   setGalleriesReviewed,
   FollowingError,
   listWatchedSearchFolders,
@@ -45,6 +48,14 @@ import { readJsonObject } from "../../lib/requestBody.js";
 
 const FEED_VIEWS = ["inbox", "history"] as const;
 
+function followingResponse(c: Context, build: () => unknown): Response {
+  return revalidated(
+    c,
+    () => revisionTag(c.req.url, followingRevision()),
+    build
+  );
+}
+
 /** The revision from a body that holds only `expectedRevision`, or null when it holds anything else. */
 function expectedRevisionOnly(
   body: Record<string, unknown> | null
@@ -66,7 +77,7 @@ api.get("/watched-searches", (c) => {
   const includeResults = c.req.query("includeResults") ?? "true";
   if (!isOneOf(["true", "false"], includeResults))
     return c.json({ error: "includeResults must be true or false." }, 400);
-  return c.json(
+  return followingResponse(c, () =>
     includeResults === "false"
       ? listWatchedSearchSummaries()
       : listWatchedSearches().map(publicWatchCovers)
@@ -107,6 +118,7 @@ api.post("/watched-searches/suggestions/dismiss", async (c) => {
 
 api.get("/watched-searches/feed", (c) => {
   const view = c.req.query("view") ?? "inbox";
+  const includeWatches = c.req.query("includeWatches") ?? "true";
   const source = c.req.query("source"),
     watch = c.req.query("searchId"),
     folder = c.req.query("folderId");
@@ -114,6 +126,7 @@ api.get("/watched-searches/feed", (c) => {
     limit = Number(c.req.query("limit") ?? 25);
   if (
     !isOneOf(FEED_VIEWS, view) ||
+    !isOneOf(["true", "false"], includeWatches) ||
     (source && !canWatchDoujinSource(source)) ||
     (watch !== undefined &&
       (!Number.isSafeInteger(Number(watch)) || Number(watch) < 1)) ||
@@ -127,20 +140,23 @@ api.get("/watched-searches/feed", (c) => {
     limit > 100
   )
     return c.json({ error: "Invalid feed filters or page." }, 400);
-  const feed = listGalleryFeed({
-    view,
-    source,
-    searchId: watch ? Number(watch) : undefined,
-    folderId:
-      folder === "unfiled"
-        ? "unfiled"
-        : folder !== undefined
-          ? Number(folder)
-          : undefined,
-    offset,
-    limit,
+  return followingResponse(c, () => {
+    const read = includeWatches === "false" ? listGalleryPage : listGalleryFeed;
+    const feed = read({
+      view,
+      source,
+      searchId: watch ? Number(watch) : undefined,
+      folderId:
+        folder === "unfiled"
+          ? "unfiled"
+          : folder !== undefined
+            ? Number(folder)
+            : undefined,
+      offset,
+      limit,
+    });
+    return { ...feed, items: feed.items.map(publicCover) };
   });
-  return c.json({ ...feed, items: feed.items.map(publicCover) });
 });
 
 api.post("/watched-searches/review", async (c) => {
@@ -179,7 +195,7 @@ api.get("/watched-searches/new", (c) => {
     Number.isFinite(limitParam) && limitParam > 0
       ? Math.min(Math.floor(limitParam), 500)
       : 100;
-  return c.json(listNewGalleries(limit).map(publicCover));
+  return followingResponse(c, () => listNewGalleries(limit).map(publicCover));
 });
 
 api.post("/watched-searches", async (c) => {
@@ -297,7 +313,9 @@ api.patch("/watched-searches/:id", async (c) => {
   return c.json(publicWatchCovers(updateWatchedSearch(id, patch)));
 });
 
-api.get("/watched-search-folders", (c) => c.json(listWatchedSearchFolders()));
+api.get("/watched-search-folders", (c) =>
+  followingResponse(c, listWatchedSearchFolders)
+);
 api.post("/watched-search-folders", async (c) => {
   const body = await readJsonObject(c);
   if (

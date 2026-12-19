@@ -681,9 +681,9 @@ async function loadBTreeNode(
  * entry.
  */
 interface KeywordIdsEntry {
-  ids: Promise<number[]>;
+  ids: Promise<Int32Array>;
   count: number;
-  set?: Set<number>;
+  set?: IdLookup;
 }
 const keywordIdsCache = new BoundedTtlCache<KeywordIdsEntry>({
   ttlMs: 15 * 60_000,
@@ -700,7 +700,7 @@ function getGalleryIdsForTerm(
   term: string,
   version: string,
   signal?: AbortSignal
-): Promise<number[]> {
+): Promise<Int32Array> {
   return raceAbort(keywordIdsEntry(term, version).ids, signal);
 }
 
@@ -709,10 +709,10 @@ async function getGalleryIdSetForTerm(
   term: string,
   version: string,
   signal?: AbortSignal
-): Promise<Set<number>> {
+): Promise<IdLookup> {
   const entry = keywordIdsEntry(term, version);
   const ids = await raceAbort(entry.ids, signal);
-  return (entry.set ??= new Set(ids));
+  return (entry.set ??= idLookup([ids]));
 }
 
 /** The cached read of a keyword term's ids, started when missing. */
@@ -744,7 +744,7 @@ async function readGalleryIdsForTerm(
   term: string,
   version: string,
   signal?: AbortSignal
-): Promise<number[]> {
+): Promise<Int32Array> {
   const key = hashTerm(term);
   const indexUrl = `${API_BASE}/galleriesindex/galleries.${version}.index`;
   const dataUrl = `${API_BASE}/galleriesindex/galleries.${version}.data`;
@@ -752,7 +752,7 @@ async function readGalleryIdsForTerm(
   let addr = 0n;
   for (let depth = 0; depth < 12; depth++) {
     const node = await loadBTreeNode(indexUrl, version, addr, signal);
-    if (!node.keys.length) return [];
+    if (!node.keys.length) return new Int32Array();
 
     let there = false;
     // Default to the final subnode slot: when the key is greater than every
@@ -770,20 +770,20 @@ async function readGalleryIdsForTerm(
 
     if (there) {
       const [offset, length] = node.datas[where];
-      if (!length || length <= 0) return [];
+      if (!length || length <= 0) return new Int32Array();
       const d = await rangeFetch(dataUrl, offset, offset + length - 1, signal);
       const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
       const count = dv.getInt32(0, false);
-      if (count <= 0 || count > 10_000_000) return [];
-      const ids = Array.from<number>({ length: count });
+      if (count <= 0 || count > 10_000_000) return new Int32Array();
+      const ids = new Int32Array(count);
       for (let i = 0; i < count; i++) ids[i] = dv.getInt32(4 + i * 4, false);
       return ids;
     }
 
-    if (node.subnode_addresses[where] === 0n) return [];
+    if (node.subnode_addresses[where] === 0n) return new Int32Array();
     addr = node.subnode_addresses[where];
   }
-  return [];
+  return new Int32Array();
 }
 
 // ---------------------------------------------------------------------------
@@ -813,9 +813,9 @@ function nozomiUrl(f: NozomiFilter): string {
 }
 
 /** Parse a nozomi payload: big-endian int32 gallery-id list. */
-function parseNozomiIds(buf: Buffer): number[] {
+function parseNozomiIds(buf: Buffer): Int32Array {
   const count = Math.floor(buf.byteLength / 4);
-  const ids = Array.from<number>({ length: count });
+  const ids = new Int32Array(count);
   for (let i = 0; i < count; i++) ids[i] = buf.readInt32BE(i * 4);
   return ids;
 }
@@ -825,7 +825,7 @@ async function fetchNozomiIds(
   f: NozomiFilter,
   strict = false,
   signal?: AbortSignal
-): Promise<number[]> {
+): Promise<Int32Array> {
   return fetchNozomiUrl(nozomiUrl(f), strict, signal);
 }
 
@@ -840,15 +840,15 @@ const NOZOMI_CACHE_TTL_MS = 4 * 60_000;
 const NOZOMI_CACHE_MAX_IDS = 3_000_000;
 const nozomiCache = new Map<
   string,
-  { at: number; ids: number[]; set?: Set<number> }
+  { at: number; ids: Int32Array; set?: IdLookup }
 >();
 const nozomiInflight = new Map<
   string,
-  Promise<{ status: number; ids: number[] }>
+  Promise<{ status: number; ids: Int32Array }>
 >();
 let nozomiCacheIds = 0;
 
-function cacheNozomi(url: string, ids: number[]): void {
+function cacheNozomi(url: string, ids: Int32Array): void {
   if (ids.length > NOZOMI_CACHE_MAX_IDS) return;
   const existing = nozomiCache.get(url);
   if (existing) {
@@ -872,12 +872,14 @@ function cacheNozomi(url: string, ids: number[]): void {
 async function loadNozomi(
   url: string,
   signal?: AbortSignal
-): Promise<{ status: number; ids: number[] }> {
+): Promise<{ status: number; ids: Int32Array }> {
   const cached = nozomiCache.get(url);
   if (cached) {
-    if (Date.now() - cached.at < NOZOMI_CACHE_TTL_MS)
-      return { status: 200, ids: cached.ids };
     nozomiCache.delete(url);
+    if (Date.now() - cached.at < NOZOMI_CACHE_TTL_MS) {
+      nozomiCache.set(url, cached);
+      return { status: 200, ids: cached.ids };
+    }
     nozomiCacheIds -= cached.ids.length;
   }
   let pending = nozomiInflight.get(url);
@@ -889,7 +891,7 @@ async function loadNozomi(
       });
       if (r.status !== 200) {
         discardBody(r);
-        return { status: r.status, ids: [] as number[] };
+        return { status: r.status, ids: new Int32Array() };
       }
       const ids = parseNozomiIds(Buffer.from(await r.arrayBuffer()));
       cacheNozomi(url, ids);
@@ -911,18 +913,18 @@ async function fetchNozomiUrl(
   url: string,
   strict = false,
   signal?: AbortSignal
-): Promise<number[]> {
+): Promise<Int32Array> {
   try {
     const { status, ids } = await loadNozomi(url, signal);
     if (status !== 200) {
       if (strict && status !== 404)
         throw new Error(`Hitomi index request failed (HTTP ${status})`);
-      return [];
+      return new Int32Array();
     }
     return ids;
   } catch (error) {
     if (strict || signal?.aborted) throw error;
-    return [];
+    return new Int32Array();
   }
 }
 
@@ -930,17 +932,17 @@ async function getNozomiSet(
   url: string,
   strict = false,
   signal?: AbortSignal
-): Promise<Set<number>> {
+): Promise<IdLookup> {
   const ids = await fetchNozomiUrl(url, strict, signal);
   const entry = nozomiCache.get(url);
   if (entry && entry.ids === ids) {
-    return (entry.set ??= new Set(ids));
+    return (entry.set ??= idLookup([ids]));
   }
-  return new Set(ids);
+  return idLookup([ids]);
 }
 
 /** In-place Fisher-Yates shuffle (non-cryptographic: this is display order only). */
-function shuffleInPlace(ids: number[]): void {
+function shuffleInPlace(ids: Int32Array): void {
   for (let index = ids.length - 1; index > 0; index--) {
     const other = Math.floor(Math.random() * (index + 1));
     const value = ids[index];
@@ -969,45 +971,100 @@ function nozomiFilterFromTerm(term: string): NozomiFilter | null {
   return { area, tag: val, language: "all" };
 }
 
-/**
- * The ids of `branches` (an OR group) taken together, as far as they matter
- * to a search over `within`. A keyword list can hold hundreds of thousands of
- * ids where the search's own list holds a few dozen, so when `within` is the
- * shorter its ids probe the branch sets (shared, and memoized with their
- * cached lists) instead of the branches being walked.
- */
-function unionWithin(branches: Set<number>[], within: number[]): Set<number> {
-  let total = 0;
-  for (const branch of branches) total += branch.size;
-  const union = new Set<number>();
-  if (within.length < total) {
-    for (const id of within)
-      for (const branch of branches)
-        if (branch.has(id)) {
-          union.add(id);
-          break;
-        }
-  } else {
-    for (const branch of branches) for (const id of branch) union.add(id);
-  }
-  return union;
+/** Weight counts input IDs, including overlaps between lists. */
+interface IdLookup {
+  readonly size: number;
+  has(id: number): boolean;
 }
 
-/** AND-intersect a list of id sets (empty result if any set is empty). */
-function intersectIds(sets: number[][]): number[] {
-  if (!sets.length) return [];
-  const ordered = [...sets].toSorted((a, b) => a.length - b.length);
-  if (!ordered[0].length) return [];
-  let current = new Set(ordered[0]);
-  for (let i = 1; i < ordered.length; i++) {
-    const next = new Set<number>();
-    for (const id of ordered[i]) {
-      if (current.has(id)) next.add(id);
+/** One bit per ID for dense ranges. Sparse or outlying IDs must never
+ * force a bitmap larger than a sorted copy of the input. */
+function idLookup(lists: Int32Array[]): IdLookup {
+  let size = 0;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const ids of lists) {
+    size += ids.length;
+    for (let i = 0; i < ids.length; i++) {
+      min = Math.min(min, ids[i]);
+      max = Math.max(max, ids[i]);
     }
-    if (!next.size) return [];
-    current = next;
   }
-  return [...current];
+  if (!size) return { size, has: () => false };
+  const words = Math.ceil((max - min + 1) / 32);
+  if (words <= size) {
+    const bits = new Uint32Array(words);
+    for (const ids of lists) {
+      for (let i = 0; i < ids.length; i++) {
+        const offset = ids[i] - min;
+        bits[offset >>> 5] |= 1 << (offset & 31);
+      }
+    }
+    return {
+      size,
+      has(id) {
+        if (id < min || id > max || !Number.isInteger(id)) return false;
+        const offset = id - min;
+        return (bits[offset >>> 5] & (1 << (offset & 31))) !== 0;
+      },
+    };
+  }
+  const sorted = new Int32Array(size);
+  let offset = 0;
+  for (const ids of lists) {
+    sorted.set(ids, offset);
+    offset += ids.length;
+  }
+  sorted.sort();
+  return {
+    size,
+    has(id) {
+      let low = 0,
+        high = sorted.length;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (sorted[mid] === id) return true;
+        if (sorted[mid] < id) low = mid + 1;
+        else high = mid;
+      }
+      return false;
+    },
+  };
+}
+
+/** Multi-term bans only need membership, so scan the shortest list. */
+function intersectIds(lists: Int32Array[]): Int32Array {
+  lists.sort((a, b) => a.length - b.length);
+  const [first, ...rest] = lists;
+  if (!first.length || !rest.length) return first;
+  const matches = first.slice();
+  let count = matches.length;
+  for (const list of rest) {
+    const lookup = idLookup([list]);
+    let kept = 0;
+    for (let i = 0; i < count; i++)
+      if (lookup.has(matches[i])) matches[kept++] = matches[i];
+    count = kept;
+    if (!count) break;
+  }
+  return count === matches.length ? matches : matches.slice(0, count);
+}
+
+/** Probe OR branches directly without allocating a union per search. */
+function matchesAny(branches: IdLookup[], id: number): boolean {
+  for (const branch of branches) if (branch.has(id)) return true;
+  return false;
+}
+
+/** Compact a private ranking in place and retain only the surviving IDs. */
+function excludeFromRanking(ids: Int32Array, excluded: IdLookup): Int32Array {
+  let count = 0;
+  for (let i = 0; i < ids.length; i++) {
+    if (!excluded.has(ids[i])) ids[count++] = ids[i];
+  }
+  return count * Int32Array.BYTES_PER_ELEMENT === ids.buffer.byteLength
+    ? ids
+    : ids.slice(0, count);
 }
 
 /**
@@ -1054,7 +1111,7 @@ async function searchGalleryIds(
   strictExclusions = false,
   defaultLanguage?: string,
   signal?: AbortSignal
-): Promise<number[]> {
+): Promise<Int32Array> {
   const { state, positive, negative, groups } = parseHitomiSearch(
     query,
     sort,
@@ -1117,25 +1174,23 @@ async function searchGalleryIds(
         signal
       ),
     ]);
-  if (!ids.length) return [];
-  for (let i = 0; i < allowed.length; i++) if (!allowed[i].size) return [];
-  const alternatives = alternativeSets.map((sets) => unionWithin(sets, ids));
-  for (let i = 0; i < alternatives.length; i++)
-    if (!alternatives[i].size) return [];
-
+  if (!ids.length) return new Int32Array();
+  for (let i = 0; i < allowed.length; i++)
+    if (!allowed[i].size) return new Int32Array();
   const nonEmptyExcluded = excludedSets.filter((s) => s.size > 0);
-  const kept: number[] = [];
+  const matches = new Int32Array(ids.length);
+  let count = 0;
   outer: for (let i = 0; i < ids.length; i++) {
     const id = ids[i];
     if (banned?.has(id)) continue;
     for (let j = 0; j < allowed.length; j++)
       if (!allowed[j].has(id)) continue outer;
-    for (let j = 0; j < alternatives.length; j++)
-      if (!alternatives[j].has(id)) continue outer;
-    for (let j = 0; j < nonEmptyExcluded.length; j++)
-      if (nonEmptyExcluded[j].has(id)) continue outer;
-    kept.push(id);
+    for (const group of alternativeSets)
+      if (!matchesAny(group, id)) continue outer;
+    if (matchesAny(nonEmptyExcluded, id)) continue;
+    matches[count++] = id;
   }
+  const kept = matches.subarray(0, count);
   // Order only the survivors: filtering preserves order, so reversing or
   // shuffling afterwards gives the same distribution as doing it on the full
   // index, without touching the (often hundreds of thousands of) discarded ids.
@@ -1163,9 +1218,9 @@ async function resolveBannedEntry(
   entry: string,
   version: string,
   strict = false
-): Promise<number[]> {
+): Promise<Int32Array> {
   const terms = tokenizeQuery(entry);
-  if (!terms.length) return [];
+  if (!terms.length) return new Int32Array();
   const sets = await Promise.all(
     terms.map(async (t) => {
       const f = t.ns ? nozomiFilterFromTerm(`${t.ns}:${t.val}`) : null;
@@ -1189,16 +1244,17 @@ async function resolveBannedEntry(
  * failure must fail open on the next search instead of silently disabling a
  * ban until the index changes.
  */
-let bannedCache: { version: string; entries: Map<string, number[]> } | null =
-  null;
+const BANNED_CACHE_MAX_IDS = 2_000_000;
+let bannedCache: {
+  version: string;
+  entries: BoundedTtlCache<Int32Array>;
+} | null = null;
 /**
  * Merged exclusion sets for the current index version, keyed by the exact list
- * of applicable entries. Rebuilding a Set over up to ~1M ids on every search is
- * expensive, so it is memoized — but only when every applicable entry resolved
- * to a cached (non-empty) id list, so a transient failure is never frozen in.
- * Callers treat the returned set as read-only.
+ * of applicable entries. Only memoize complete, non-empty resolutions so
+ * a transient failure is never frozen in.
  */
-let bannedMerged: { version: string; sets: Map<string, Set<number>> } | null =
+let bannedMerged: { version: string; sets: Map<string, IdLookup> } | null =
   null;
 const BANNED_MERGED_MAX = 2;
 const BANNED_RESOLVE_CONCURRENCY = 4;
@@ -1210,7 +1266,7 @@ async function bannedIdSet(
   query: string,
   version: string,
   strict = false
-): Promise<Set<number> | null> {
+): Promise<IdLookup | null> {
   let rawTags: unknown;
   try {
     rawTags = getDownloaderSettings().hitomiBannedTags;
@@ -1222,14 +1278,22 @@ async function bannedIdSet(
   const queryTerms = new Set(tokenizeQuery(query).map(termKey));
 
   if (!bannedCache || bannedCache.version !== version) {
-    bannedCache = { version, entries: new Map() };
+    bannedCache = {
+      version,
+      entries: new BoundedTtlCache({
+        ttlMs: Infinity,
+        maxEntries: 512,
+        maxWeight: BANNED_CACHE_MAX_IDS,
+        weight: (ids) => ids.length,
+      }),
+    };
   }
   if (!bannedMerged || bannedMerged.version !== version) {
     bannedMerged = { version, sets: new Map() };
   }
   const entries = bannedCache.entries;
   const merged = bannedMerged.sets;
-  const active: string[] = [];
+  const active = new Set<string>();
   for (const raw of rawTags) {
     const entry = String(raw ?? "").trim();
     if (!entry) continue;
@@ -1242,11 +1306,11 @@ async function bannedIdSet(
       terms.every((t) => queryTerms.has(termKey(t)))
     )
       continue;
-    active.push(entry);
+    active.add(entry);
   }
-  if (!active.length) return null;
+  if (!active.size) return null;
 
-  const activeKey = JSON.stringify(active);
+  const activeKey = JSON.stringify([...active]);
   const memo = merged.get(activeKey);
   if (memo) {
     merged.delete(activeKey);
@@ -1256,7 +1320,14 @@ async function bannedIdSet(
 
   // Resolve cold entries with bounded parallelism (each one is a few CDN
   // range reads or a nozomi fetch).
-  const cold = [...new Set(active.filter((entry) => !entries.has(entry)))];
+  // Keep this search's lists even if a later read evicts one of them.
+  const resolved = new Map<string, Int32Array>();
+  const cold: string[] = [];
+  for (const entry of active) {
+    const ids = entries.get(entry);
+    if (ids) resolved.set(entry, ids);
+    else cold.push(entry);
+  }
   let firstError: unknown = null;
   let next = 0;
   await Promise.all(
@@ -1268,7 +1339,12 @@ async function bannedIdSet(
           const entry = cold[next++];
           try {
             const ids = await resolveBannedEntry(entry, version, strict);
-            if (ids.length) entries.set(entry, ids);
+            if (!ids.length) continue;
+            resolved.set(entry, ids);
+            if (ids.length <= BANNED_CACHE_MAX_IDS) {
+              entries.set(entry, ids);
+              entries.trim(ids);
+            }
           } catch (error) {
             // Strict callers fail closed; manual search can still fail open.
             if (strict) firstError ??= error;
@@ -1286,18 +1362,9 @@ async function bannedIdSet(
             : (JSON.stringify(firstError) ?? "Unknown error")
         );
 
-  const banned = new Set<number>();
-  let complete = true;
-  for (const entry of active) {
-    const ids = entries.get(entry);
-    if (!ids) {
-      complete = false;
-      continue;
-    }
-    for (const id of ids) banned.add(id);
-  }
+  const banned = idLookup([...resolved.values()]);
   if (!banned.size) return null;
-  if (complete) {
+  if (resolved.size === active.size && banned.size <= BANNED_CACHE_MAX_IDS) {
     while (merged.size >= BANNED_MERGED_MAX) deleteOldest(merged);
     merged.set(activeKey, banned);
   }
@@ -1417,13 +1484,13 @@ async function readTagSuggestions(
 /** Gallery types omitted from every hitomi search result (hitomi's "image set"). */
 const EXCLUDED_GALLERY_TYPES: Record<string, true> = { imageset: true };
 
-let imageSetIndex: { version: string; ids: Promise<Set<number>> } | null = null;
-async function imageSetIds(version: string): Promise<Set<number>> {
+let imageSetIndex: { version: string; ids: Promise<IdLookup> } | null = null;
+async function imageSetIds(version: string): Promise<IdLookup> {
   if (imageSetIndex?.version === version) return imageSetIndex.ids;
   const ids = fetchNozomiIds(
     { area: "type", tag: "imageset", language: "all" },
     true
-  ).then((list) => new Set(list));
+  ).then((list) => idLookup([list]));
   imageSetIndex = { version, ids };
   try {
     return await ids;
@@ -1436,7 +1503,7 @@ async function imageSetIds(version: string): Promise<Set<number>> {
 // Keep one ranking snapshot across page requests, including a random shuffle.
 // Match the frontend's five-minute search cache and bound retained catalog IDs.
 const searchPageCache = new BoundedTtlCache<{
-  ids: Promise<number[]>;
+  ids: Promise<Int32Array>;
   count: number;
 }>({
   ttlMs: 5 * 60_000,
@@ -1448,7 +1515,7 @@ async function pagedSearchIds(
   query: string,
   sort?: DoujinSort,
   signal?: AbortSignal
-): Promise<number[]> {
+): Promise<Int32Array> {
   const key = JSON.stringify([
     normalizeHitomiQuery(query),
     sort ?? "default",
@@ -1462,7 +1529,7 @@ async function pagedSearchIds(
       searchGalleryIds(query, version, sort),
       imageSetIds(version),
     ]);
-    return ranked.filter((id) => !imageSets.has(id));
+    return excludeFromRanking(ranked, imageSets);
   })();
   const entry = { ids, count: 0 };
   searchPageCache.set(key, entry);
@@ -1688,7 +1755,7 @@ function searchResultFrom(
  * with `requireMetadata` it fails the whole read instead.
  */
 async function hydrateSearchIds(
-  ids: number[],
+  ids: Int32Array,
   limit: number,
   opts?: DoujinSearchOptions,
   signal?: AbortSignal,
@@ -1755,9 +1822,9 @@ async function hydrateSearchIds(
   signal?.throwIfAborted();
   if (failures.length) throw failures[0];
   const byId = new Map(out.map((result) => [result.galleryId, result]));
-  return ids
-    .slice(start, start + scanLimit)
-    .map((id) => byId.get(String(id)))
+  return Array.from(ids.subarray(start, start + scanLimit), (id) =>
+    byId.get(String(id))
+  )
     .filter((result): result is DoujinSearchResult => !!result)
     .slice(0, target);
 }
@@ -1809,7 +1876,7 @@ export const hitomiProvider: DoujinProvider = {
       opts?.language
     );
     const excludeIds = opts?.excludeIds;
-    if (excludeIds?.size) ids = ids.filter((id) => !excludeIds.has(id));
+    if (excludeIds?.size) ids = excludeFromRanking(ids, excludeIds);
     if (!ids.length) return [];
 
     return hydrateSearchIds(ids, limit, opts);
@@ -1828,7 +1895,7 @@ export const hitomiProvider: DoujinProvider = {
     }
     const ids = await pagedSearchIds(query, sort, opts?.signal);
     const items = await hydrateSearchIds(
-      ids.slice(offset, offset + limit),
+      ids.subarray(offset, offset + limit),
       limit,
       undefined,
       opts?.signal,
