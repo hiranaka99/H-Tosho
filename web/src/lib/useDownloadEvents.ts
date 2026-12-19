@@ -1,22 +1,21 @@
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { type DownloadTask } from "./api";
-import { isDownloadEvent } from "./apiResponses";
-import { parseJson } from "../../../server/src/contracts/guards";
+import type { DownloadEvent, DownloadTask } from "./api";
+import { subscribeDownloadStream } from "./downloadStream";
 import {
   applyTaskUpdates,
   isProgressOnlyUpdate,
   mergeDownloadSnapshot,
 } from "./downloadEventBuffer";
 import { newerDownload } from "./downloadPoll";
+export { STREAM_REOPEN_MS } from "./downloadStream";
+
+/** Leave all six HTTP/1.1 connections free during the initial route load. */
+const STARTUP_DELAY_MS = 200;
 
 /** Progress-only ticks (the server sends one per task at most every 200ms) are
  * folded into the cache at most this often. */
 const PROGRESS_FLUSH_MS = 200;
-/** Give the stream this long to deliver its snapshot before polling instead. */
-const CONNECT_TIMEOUT_MS = 1_350;
-/** A stream the browser gave up on is opened again this often, like the poll standing in for it. */
-export const STREAM_REOPEN_MS = 5_000;
 
 /**
  * `connecting`: waiting for the stream's first snapshot (no REST fetch yet).
@@ -65,8 +64,6 @@ export function useDownloadEvents(
   React.useEffect(() => {
     if (typeof EventSource === "undefined") return undefined;
     let active = true;
-    let es: EventSource | null = null;
-    let reopenTimer: ReturnType<typeof setTimeout> | null = null;
 
     /** Buffered frames, and whether each moved only progress counters. */
     const pending = new Map<
@@ -115,11 +112,8 @@ export function useDownloadEvents(
       if (!document.hidden) flush(false);
     };
 
-    const onMessage = (ev: MessageEvent) => {
+    const onMessage = (msg: DownloadEvent) => {
       try {
-        if (typeof ev.data !== "string") return;
-        const msg = parseJson(ev.data);
-        if (!isDownloadEvent(msg)) return; // a frame this bundle cannot read
         if (msg.type === "snapshot") {
           flush(false);
           let nextTasks: DownloadTask[] | undefined;
@@ -171,49 +165,40 @@ export function useDownloadEvents(
       }
     };
 
-    /** Open the stream; false when the browser cannot. */
-    const open = (): boolean => {
-      let stream: EventSource;
-      try {
-        stream = new EventSource("/api/downloads/events");
-      } catch {
-        return false;
-      }
-      es = stream;
-      stream.onmessage = onMessage;
-      stream.onerror = () => {
-        setState("offline");
-        // The browser connects again by itself unless it closed the stream.
-        if (stream.readyState !== EventSource.CLOSED || reopenTimer !== null)
-          return;
-        reopenTimer = setTimeout(() => {
-          reopenTimer = null;
-          if (active) open();
-        }, STREAM_REOPEN_MS);
-      };
-      return true;
+    let unsubscribe: (() => void) | undefined;
+    const subscribe = () => {
+      unsubscribe = subscribeDownloadStream(
+        onMessage,
+        () => [...knownById.values()].toSorted((a, b) => b.id - a.id),
+        () => setState("offline")
+      );
     };
+    const manager =
+      window.location.pathname === "/downloader" &&
+      new URLSearchParams(window.location.search).get("tab") === "downloads";
+    let startup: ReturnType<typeof setTimeout> | undefined;
+    if (manager) subscribe();
+    else startup = setTimeout(subscribe, STARTUP_DELAY_MS);
 
-    if (!open()) {
-      // A stream that cannot open falls back to polling, like one that drops.
-      const fallback = setTimeout(() => setState("offline"));
-      return () => clearTimeout(fallback);
-    }
+    // A cached page must relinquish the lock and rejoin on restoration.
+    const stop = () => {
+      clearTimeout(startup);
+      unsubscribe?.();
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) subscribe();
+    };
+    window.addEventListener("pagehide", stop);
+    window.addEventListener("pageshow", restore);
     document.addEventListener("visibilitychange", onVisibility);
-
-    const connectTimeout = setTimeout(
-      () =>
-        setState((current) => (current === "connecting" ? "offline" : current)),
-      CONNECT_TIMEOUT_MS
-    );
 
     return () => {
       active = false;
       flush(false);
-      clearTimeout(connectTimeout);
-      if (reopenTimer !== null) clearTimeout(reopenTimer);
+      stop();
+      window.removeEventListener("pagehide", stop);
+      window.removeEventListener("pageshow", restore);
       document.removeEventListener("visibilitychange", onVisibility);
-      es?.close();
     };
   }, [qc]);
 
