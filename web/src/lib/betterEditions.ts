@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "./api";
+import { startBetterEditionSearch } from "./api/betterEditions";
 import { queryKeys } from "./queryKeys";
 import { toast } from "./toast";
 
@@ -17,7 +17,7 @@ export const BETTER_EDITIONS_TAB = "/downloader?tab=better-editions";
 export function useStartBetterEditionSearch(onStarted?: () => void) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: api.startBetterEditionSearch,
+    mutationFn: startBetterEditionSearch,
     onSuccess: async () => {
       onStarted?.();
       await qc.invalidateQueries({ queryKey: queryKeys.jobs() });

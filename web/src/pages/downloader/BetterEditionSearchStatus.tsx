@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { newFindsLabel } from "../../../../server/src/contracts/betterEditionSearch";
 import { readBetterEditionSearchProgress } from "../../../../server/src/contracts/betterEditionSearchProgress";
 import { hasWarnings } from "../../../../server/src/contracts/jobAttention";
-import { api, type Job } from "../../lib/api";
+import { jobs as fetchJobs, type Job } from "../../lib/api/jobs";
 import { queryKeys } from "../../lib/queryKeys";
 import { isActive } from "../../lib/jobStatus";
 import { cn, timeAgo, toIsoUtc } from "../../lib/utils";
@@ -28,7 +28,7 @@ function useSearchTask<T>(
   // selection changes, so lane progress never reaches the library controls.
   const { data } = useQuery({
     queryKey: queryKeys.jobs(),
-    queryFn: api.jobs,
+    queryFn: fetchJobs,
     enabled: false,
     select: (jobs) => select(latestSearch(jobs, initial)),
   });
