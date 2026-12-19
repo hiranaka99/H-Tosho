@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api } from "./api";
+import { jobs } from "./api/jobs";
 import { createSettleTracker, type SettleTracker } from "./settleTracker";
 
 const SettleTrackerContext = React.createContext<SettleTracker | null>(null);
@@ -15,7 +15,7 @@ export function SettleTrackerProvider({
   children: React.ReactNode;
 }) {
   const qc = useQueryClient();
-  const [tracker] = React.useState(() => createSettleTracker(qc, api.jobs));
+  const [tracker] = React.useState(() => createSettleTracker(qc, jobs));
   React.useEffect(() => tracker.start(), [tracker]);
   return (
     <SettleTrackerContext.Provider value={tracker}>

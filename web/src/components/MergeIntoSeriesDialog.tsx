@@ -15,13 +15,15 @@ import {
 } from "../../../server/src/contracts/downloads";
 import { DOWNLOAD_PHASE_LOOK } from "../lib/downloadPhase";
 import { Link } from "react-router";
+import { cbzSeriesFiles } from "../lib/api/cbz";
+import type { DoujinSearchResult, DoujinSource } from "../lib/api/doujin";
 import {
-  api,
-  type DoujinSearchResult,
-  type DoujinSource,
-  type DownloadTask,
   duplicateCheckOf,
-} from "../lib/api";
+  galleryFiles,
+  type DownloadTask,
+} from "../lib/api/downloads";
+import { enqueue as enqueueJob } from "../lib/api/jobs";
+import { libraries as getLibraries } from "../lib/api/libraries";
 import { chapterErrors, chapterNumber } from "../lib/chapterNumbers";
 import { useDownloadsSelector } from "../lib/DownloadsContext";
 import { Button, Input, Label, Spinner } from "./ui";
@@ -313,7 +315,7 @@ export function MergeIntoSeriesDialog({
           : null,
       ],
       queryFn: ({ signal }) =>
-        api.galleryFiles(item.source, item.galleryId, item.title, { signal }),
+        galleryFiles(item.source, item.galleryId, item.title, { signal }),
       enabled: !unsettled(galleryTasks[index]),
       retry: false,
       staleTime: Infinity,
@@ -331,7 +333,7 @@ export function MergeIntoSeriesDialog({
     queryFn: async () => {
       const libraries = await qc.fetchQuery({
         queryKey: queryKeys.libraries(),
-        queryFn: ({ signal }) => api.libraries({ signal }),
+        queryFn: ({ signal }) => getLibraries({ signal }),
         staleTime: LIBRARY_STALE_TIME,
       });
       const results = await Promise.all(
@@ -382,7 +384,7 @@ export function MergeIntoSeriesDialog({
     queryKey: queryKeys.cbzSeriesFiles(targetId),
     queryFn:
       targetId != null
-        ? ({ signal }) => api.cbzSeriesFiles(targetId, { signal })
+        ? ({ signal }) => cbzSeriesFiles(targetId, { signal })
         : skipToken,
     enabled: targetId !== null,
     retry: false,
@@ -521,7 +523,7 @@ export function MergeIntoSeriesDialog({
       if (approved === null) return null;
       const enqueue = async (keys: Set<string>) => {
         await protection.ensureCurrent();
-        return api.enqueue("merge-series", {
+        return enqueueJob("merge-series", {
           seriesId: submission.seriesId,
           sourceFiles: submission.sourceFiles,
           chapters: submission.chapters,

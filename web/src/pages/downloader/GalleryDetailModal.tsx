@@ -1,4 +1,5 @@
-import { formatDate, Cover, SourceBadge } from "./GalleryCard";
+import { Cover } from "../../components/Cover";
+import { formatDate, SourceBadge } from "./GalleryCard";
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";

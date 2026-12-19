@@ -290,7 +290,12 @@ export function Home() {
     queryKey: queryKeys.watchedGalleryFeed("home"),
     queryFn: ({ signal }) =>
       watchedGalleryFeed(
-        { view: "inbox", offset: 0, limit: HOME_FEED_LIMIT },
+        {
+          view: "inbox",
+          offset: 0,
+          limit: HOME_FEED_LIMIT,
+          includeWatches: false,
+        },
         { signal }
       ),
     refetchInterval: pollEvery,

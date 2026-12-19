@@ -110,7 +110,7 @@ function btreeNodeBuffer(
 }
 
 /** Big-endian int32 id list (the `.data` / `.nozomi` payload shape). */
-function idsBuffer(ids: number[]): Buffer {
+function idsBuffer(ids: number[] | Int32Array): Buffer {
   const buf = Buffer.alloc(4 + ids.length * 4);
   buf.writeInt32BE(ids.length, 0);
   ids.forEach((id, i) => buf.writeInt32BE(id, 4 + i * 4));
@@ -129,6 +129,12 @@ const loliData = idsBuffer(LOLI_IDS);
 const moonData = idsBuffer(MOON_IDS);
 const blueData = idsBuffer([101, 103]);
 const manyData = idsBuffer(MANY_IDS);
+// Descending, with 103 absent so this keyword narrows the ranked results.
+const broadData = idsBuffer(
+  Int32Array.from({ length: 150_000 }, (_, i) =>
+    i < 102 ? i + 1 : i + 2
+  ).toReversed()
+);
 const UNCENSORED_DATA_OFFSET = 7_000_000;
 const DECENSORED_DATA_OFFSET = 8_000_000;
 // The keyword index lists a tagged gallery under its tag's name too.
@@ -144,6 +150,7 @@ const DATA_BY_OFFSET: Record<number, Buffer> = {
   [MANY_DATA_OFFSET]: manyData,
   [UNCENSORED_DATA_OFFSET]: uncensoredData,
   [DECENSORED_DATA_OFFSET]: decensoredData,
+  [9_000_000]: broadData,
 };
 const rootEntries = [
   { key: hashTerm("cat"), offset: CAT_DATA_OFFSET, data: catData },
@@ -152,6 +159,7 @@ const rootEntries = [
   { key: hashTerm("moon"), offset: MOON_DATA_OFFSET, data: moonData },
   { key: hashTerm("blue sky"), offset: BLUE_DATA_OFFSET, data: blueData },
   { key: hashTerm("many"), offset: MANY_DATA_OFFSET, data: manyData },
+  { key: hashTerm("broad"), offset: 9_000_000, data: broadData },
   {
     key: hashTerm("uncensored"),
     offset: UNCENSORED_DATA_OFFSET,
@@ -225,7 +233,7 @@ let tagIndexAnswer: (() => Response) | null = null;
 
 let fetchedUrls: string[] = [];
 let servedVersion = VERSION;
-const NOZOMI: Record<string, number[]> = {
+const NOZOMI: Record<string, number[] | Int32Array> = {
   "/n/artist/evil-all.nozomi": [104],
   "/n/artist/lantern keeper-all.nozomi": EDITION_IDS,
   "/n/index-english.nozomi": [...CAT_IDS, ...DOG_IDS],
@@ -866,6 +874,90 @@ test("ranking indexes are cached briefly and reordering never mutates the cached
     again.map((r) => r.galleryId),
     first.map((r) => r.galleryId)
   );
+});
+
+test("large keyword and tag intersections preserve ranked pages across OR, exclusions and bans", async (t) => {
+  const sparse = Int32Array.from({ length: 150_000 }, (_, i) => i + 1);
+  sparse[0] = 2_147_483_647;
+  sparse[104] = 2_000_000_000; // no 105
+  NOZOMI["/n/tag/sparse-all.nozomi"] = sparse;
+  NOZOMI["/n/tag/ranked-english.nozomi"] = [
+    108, 104, 102, 105, 107, 103, 40_032, 301, 101, 106,
+  ];
+  NOZOMI["/n/tag/blocked-all.nozomi"] = [107, 200_000];
+  t.after(() => {
+    delete NOZOMI["/n/tag/sparse-all.nozomi"];
+    delete NOZOMI["/n/tag/ranked-english.nozomi"];
+    delete NOZOMI["/n/tag/blocked-all.nozomi"];
+  });
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    hitomiBannedTags: ["broad tag:blocked"],
+  });
+  const query =
+    "tag:ranked broad tag:sparse cat or many -artist:evil language:english";
+  const first = await hitomiProvider.searchPage!(query, 0, 2);
+  const last = await hitomiProvider.searchPage!(query, 2, 2);
+  assert.equal(first.total, 3);
+  assert.deepEqual(
+    first.items.map((row) => row.galleryId),
+    ["108", "40032"]
+  );
+  assert.deepEqual(
+    last.items.map((row) => row.galleryId),
+    ["101"]
+  );
+});
+
+test("a recently reused ranking survives tag index eviction", async (t) => {
+  const transient = Int32Array.from({ length: 1_500_000 }, (_, i) => i + 1);
+  NOZOMI["/n/tag/first-english.nozomi"] = transient;
+  NOZOMI["/n/tag/second-english.nozomi"] = transient;
+  t.after(() => {
+    delete NOZOMI["/n/tag/first-english.nozomi"];
+    delete NOZOMI["/n/tag/second-english.nozomi"];
+  });
+  await hitomiProvider.search("cat");
+  await hitomiProvider.search("tag:first cat");
+  await hitomiProvider.search("moon");
+  await hitomiProvider.search("tag:second cat");
+  await hitomiProvider.search("cat");
+  assert.equal(
+    fetchedUrls.filter((url) => url.endsWith("/n/index-english.nozomi")).length,
+    1
+  );
+});
+
+async function searchWithBans(...hitomiBannedTags: string[]) {
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, hitomiBannedTags });
+  const rows = await hitomiProvider.search("cat");
+  return rows.map((row) => Number(row.galleryId));
+}
+
+test("bans above two million IDs still apply together but evicted lists must be read again", async (t) => {
+  const first = Int32Array.from({ length: 1_000_001 }, (_, i) => i + 10_000);
+  first[0] = 101;
+  const second = first.slice();
+  second[0] = 103;
+  NOZOMI["/n/tag/one-all.nozomi"] = first;
+  NOZOMI["/n/tag/two-all.nozomi"] = second;
+  t.after(() => {
+    delete NOZOMI["/n/tag/one-all.nozomi"];
+    delete NOZOMI["/n/tag/two-all.nozomi"];
+  });
+  await searchWithBans("tag:one");
+  assert.deepEqual(
+    await searchWithBans("tag:one", "tag:two"),
+    [104, 105, 107, 108]
+  );
+  // Expire the upstream list cache without changing the galleries index version.
+  clockOffset += 5 * 60_000;
+  fetchedUrls = [];
+  assert.deepEqual(
+    await searchWithBans("tag:one", "artist:evil"),
+    [103, 105, 107, 108]
+  );
+  assert.ok(fetchedUrls.some((url) => url.endsWith("/n/tag/one-all.nozomi")));
 });
 
 test("merged ban sets are reused across searches without re-resolving entries", async () => {

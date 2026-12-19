@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { cn, PROVIDER_COLORS, PROVIDER_NAMES } from "../lib/utils";
 import { useMediaQuery } from "../lib/useMediaQuery";
+import { usePrefetchIntent } from "../lib/usePrefetchIntent";
 import { useSelectionIndicator } from "../lib/useSelectionIndicator";
 
 const buttonVariants = cva(
@@ -621,6 +622,7 @@ export function SegmentedControl<T extends string | number>({
   onItemIntent?: (id: T) => void;
 }) {
   const selectedIndex = items.findIndex((item) => item.id === value);
+  const intent = usePrefetchIntent(onItemIntent);
   const { ref, indicatorRef, indicatorStyle } = useSelectionIndicator(
     value,
     items
@@ -649,8 +651,7 @@ export function SegmentedControl<T extends string | number>({
           aria-checked={item.id === value}
           tabIndex={index === Math.max(0, selectedIndex) ? 0 : -1}
           onClick={() => onChange(item.id)}
-          onPointerEnter={onItemIntent && (() => onItemIntent(item.id))}
-          onFocus={onItemIntent && (() => onItemIntent(item.id))}
+          {...(onItemIntent && intent(item.id))}
           onKeyDown={(event) => {
             if (
               ![

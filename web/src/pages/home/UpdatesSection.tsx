@@ -11,7 +11,7 @@ import {
   ProviderBadge,
   Spinner,
 } from "../../components/ui";
-import { Cover } from "../downloader/GalleryCard";
+import { Cover } from "../../components/Cover";
 import {
   PrefetchLink,
   SectionHeading,

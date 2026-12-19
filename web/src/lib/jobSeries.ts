@@ -1,5 +1,5 @@
 import { isSampledContext } from "../../../server/src/contracts/jobs";
-import type { Job } from "./api";
+import type { Job } from "./api/jobs";
 import { isActive } from "./jobStatus";
 
 export type SeriesTarget = { id: number; name: string };

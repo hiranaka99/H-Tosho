@@ -6,6 +6,52 @@ import { test } from "node:test";
 import Database from "better-sqlite3";
 import { createSchemaTables, migrateSchema } from "../src/db/migrations.js";
 
+test("upgrading existing finds indexes History in page order and Inbox by watch", () => {
+  const sqlite = new Database(":memory:");
+  try {
+    migrateSchema(sqlite);
+    sqlite.exec(`
+      DROP INDEX IF EXISTS idx_watched_search_new_history;
+      DROP INDEX IF EXISTS idx_watched_search_new_watch_inbox;
+      DELETE FROM schema_migrations WHERE version = 30;
+      INSERT INTO watched_search_new (search_id, source, query, gallery_id, title, found_at, reviewed_at)
+        VALUES (7, 'hitomi', 'artist:a', '1', 'First', '2026-01-01', '2026-01-02'),
+               (7, 'hitomi', 'artist:a', '2', 'Second', '2026-01-02', NULL);
+    `);
+    migrateSchema(sqlite);
+    assert.deepEqual(
+      sqlite
+        .prepare(
+          "SELECT gallery_id, reviewed_at FROM watched_search_new ORDER BY id"
+        )
+        .all(),
+      [
+        { gallery_id: "1", reviewed_at: "2026-01-02" },
+        { gallery_id: "2", reviewed_at: null },
+      ]
+    );
+    const plan = (query: string) =>
+      sqlite
+        .prepare<[], { detail: string }>(`EXPLAIN QUERY PLAN ${query}`)
+        .all()
+        .map((row) => row.detail)
+        .join("\n");
+    const history = plan(
+      "SELECT id, source, gallery_id FROM watched_search_new ORDER BY found_at DESC, id DESC LIMIT 12"
+    );
+    assert.match(history, /COVERING INDEX idx_watched_search_new_history/);
+    assert.doesNotMatch(history, /TEMP B-TREE/);
+    assert.match(
+      plan(
+        "SELECT source, gallery_id FROM watched_search_new WHERE search_id = 7 AND reviewed_at IS NULL"
+      ),
+      /SEARCH .*idx_watched_search_new_watch_inbox/
+    );
+  } finally {
+    sqlite.close();
+  }
+});
+
 function legacyTables(sqlite: Database.Database): void {
   sqlite.exec(`
     CREATE TABLE watched_searches (

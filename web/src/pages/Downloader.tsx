@@ -645,7 +645,10 @@ export function Downloader() {
   const { data: inboxCount } = useQuery({
     queryKey: queryKeys.watchedGalleryFeed("inbox-count"),
     queryFn: ({ signal }) =>
-      watchedGalleryFeed({ view: "inbox", offset: 0, limit: 1 }, { signal }),
+      watchedGalleryFeed(
+        { view: "inbox", offset: 0, limit: 1, includeWatches: false },
+        { signal }
+      ),
     select: (feed) => feed.inboxCount,
     enabled: tab !== "watched",
     staleTime: 60_000,

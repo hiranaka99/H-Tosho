@@ -83,6 +83,16 @@ test("landing route APIs leave lazy feature contracts out of startup", async () 
   }
 });
 
+test("the app updates card ships without other lazy feature contracts", async () => {
+  const contracts = await contractsForEntries([
+    resolve(import.meta.dirname, "../src/components/AppUpdatesCard.tsx"),
+  ]);
+  assert.deepEqual(
+    Object.values(lazyContracts).filter((name) => contracts.has(name)),
+    ["appUpdate.ts"]
+  );
+});
+
 test("each lazy feature can ship its own validators independently", async () => {
   for (const [domain, expected] of Object.entries(lazyContracts)) {
     const contracts = await bundledContracts(domain);
