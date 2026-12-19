@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import type { Job, SeriesRow } from "../../src/lib/api";
+import type { Job } from "../../src/lib/api/jobs";
+import type { SeriesRow } from "../../src/lib/api/libraries";
 import { jobFixture, recommendationSet, seriesDetail } from "./fixtures";
 
 /**

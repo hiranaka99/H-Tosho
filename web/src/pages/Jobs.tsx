@@ -82,7 +82,7 @@ import {
 } from "../../../server/src/contracts/betterEditionSearch";
 import { readBetterEditionSearchProgress } from "../../../server/src/contracts/betterEditionSearchProgress";
 import { BetterEditionSearchLanes } from "../components/BetterEditionSearchLanes";
-import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
+import { BETTER_EDITIONS_TAB } from "./downloader/state";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useNow, useNowUntil } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";

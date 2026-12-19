@@ -7,7 +7,7 @@ import {
   liveTask,
   queuedTask,
 } from "../src/pages/home/helpers.js";
-import type { Job } from "../src/lib/api.js";
+import type { Job } from "../src/lib/api/jobs.js";
 
 test("friendlyActivityError translates technical sync failures into plain language", () => {
   assert.equal(

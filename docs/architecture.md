@@ -1206,6 +1206,12 @@ behaviour is documented in the [README](../README.md) and the
 
 ## Frontend
 
+- Pages and tests import named endpoints and types from `lib/api/<domain>`.
+  Transport and errors live in `lib/api/core.ts`. Each domain imports its
+  response guards from `lib/api/responses/` or the shared server contracts.
+  Home preloads alongside the session check, so its series review loads
+  Identify and the series API only when opened. The sidebar loads the update
+  API after a 1.5-second delay, during idle time when available.
 - `lib/downloadStream.ts` shares a download event stream across tabs on the
   same origin. The Web Lock holder opens EventSource and relays updates over
   BroadcastChannel. A new leader's snapshot resynchronizes the remaining tabs.
@@ -1263,10 +1269,11 @@ behaviour is documented in the [README](../README.md) and the
   region (`role="status"`); while the search runs only the line that changed
   is read out. The Task's details on the Tasks page show the same lines, and
   the summary of a completed or cancelled search there links to the tab
-  (`BETTER_EDITIONS_TAB` in `lib/betterEditions.ts`, the one place the web
+  (`BETTER_EDITIONS_TAB` in `pages/downloader/state.ts`, the one place the web
   spells the tab's address).
   `downloader/BetterEditionSearchControls.tsx` is the top of the tab: the
-  library picker (Kavita's libraries from `api.recommendationLibraries`, the
+  library picker (Kavita's libraries from `recommendationLibraries` in
+  `lib/api/recommendations.ts`, the
   ticked ones from `queryKeys.betterEditionLibraries()`, saved on every
   toggle), **Find better editions** and **Search everything again**. Both
   buttons start one Task for the ticked libraries that Kavita still has. One
@@ -1334,7 +1341,7 @@ behaviour is documented in the [README](../README.md) and the
   download that completed, or one removed from the history) are evicted and
   checked again.
 - Home's **Waiting for you** chips include the count of waiting Better Edition
-  Search finds (`api.betterEditionWaitingCount`, key
+  Search finds (`betterEditionWaitingCount` in `lib/api/home.ts`, key
   `queryKeys.betterEditions("count")`), linking to
   `/downloader?tab=better-editions` and left out at zero. The query has no
   polling: it sits under the `queryKeys.betterEditions()` prefix, so the

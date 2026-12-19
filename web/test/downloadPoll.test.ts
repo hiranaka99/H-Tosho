@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mergeDownloadPoll } from "../src/lib/downloadPoll.js";
-import type { DownloadTask } from "../src/lib/api.js";
+import type { DownloadTask } from "../src/lib/api/downloads.js";
 const task = (attempt: number, revision: number, status = "downloading") =>
   ({
     id: 1,

@@ -68,6 +68,9 @@ export interface DownloaderStateCache {
   unifiedSort?: UnifiedSort;
 }
 
+/** Discover's Better editions tab, where a Better Edition Search's finds are listed. */
+export const BETTER_EDITIONS_TAB = "/downloader?tab=better-editions";
+
 const DOWNLOADER_TABS = [
   "search",
   "recommend",

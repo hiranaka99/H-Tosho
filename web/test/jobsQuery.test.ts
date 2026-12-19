@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MutationObserver, QueryClient } from "@tanstack/react-query";
-import type { Job } from "../src/lib/api.js";
+import type { Job } from "../src/lib/api/jobs.js";
 import { optimisticJobMutation, patchJobCaches } from "../src/lib/jobsQuery.js";
 
 const failedTask = (id: number): Job => ({

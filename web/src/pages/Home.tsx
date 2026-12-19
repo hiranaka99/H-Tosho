@@ -40,7 +40,6 @@ import {
   type Job,
 } from "../lib/api/jobs";
 import { lowConfidenceCount } from "../lib/api/libraries";
-import { series } from "../lib/api/series";
 import { cn, timeAgo, toIsoUtc } from "../lib/utils";
 import { toast } from "../lib/toast";
 import { useNowUntil } from "../lib/useNow";
@@ -49,13 +48,9 @@ import { useDownloadSummary } from "../lib/DownloadsContext";
 import { Button, PageHeader, Spinner } from "../components/ui";
 import { libraryMatchFor, type GalleryOwnership } from "./downloader/ownership";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
-import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
-import { currentKavita } from "../lib/identifyCurrent";
-import { isIdentifyCurrentLoading } from "../lib/identifyGating";
-const IdentifyModal = React.lazy(() =>
-  import("../components/IdentifyModal").then((m) => ({
-    default: m.IdentifyModal,
-  }))
+import { BETTER_EDITIONS_TAB } from "./downloader/state";
+const SeriesReview = React.lazy(() =>
+  import("./home/SeriesReview").then((m) => ({ default: m.SeriesReview }))
 );
 const GalleryDetailModal = React.lazy(() =>
   import("./downloader/GalleryDetailModal").then((m) => ({
@@ -130,82 +125,6 @@ type WaitingItem = {
   mobileOnly?: boolean;
   spin?: boolean;
 };
-
-function CandidateReview({
-  item,
-  onClose,
-}: {
-  item: MatchSuggestion;
-  onClose: () => void;
-}) {
-  const current = useQuery({
-    queryKey: queryKeys.series(item.seriesId),
-    queryFn: ({ signal }) => series(item.seriesId, { signal }),
-  });
-  return (
-    <IdentifyModal
-      seriesId={item.seriesId}
-      initialCandidate={item.candidate}
-      current={currentKavita(current.data, item.name)}
-      currentLoading={isIdentifyCurrentLoading({
-        isPending: current.isPending,
-        isFetching: current.isFetching,
-        hasData: current.data !== undefined,
-      })}
-      currentError={current.isError ? current.error.message : null}
-      onRetryCurrent={() => {
-        void current.refetch();
-      }}
-      match={current.data?.match ?? null}
-      currentCover={item.cover}
-      onClose={onClose}
-    />
-  );
-}
-
-/** Opens the comparison on the exact candidate the series is already matched to. */
-function UpdateReview({
-  item,
-  onClose,
-}: {
-  item: MatchUpdate;
-  onClose: () => void;
-}) {
-  const current = useQuery({
-    queryKey: queryKeys.series(item.seriesId),
-    queryFn: ({ signal }) => series(item.seriesId, { signal }),
-  });
-  const candidate = React.useMemo(
-    () => ({
-      providerId: item.providerId,
-      providerSeriesId: item.providerSeriesId,
-      title: item.candidateTitle,
-      type: "MANGA",
-      score: item.score ?? 1,
-      ...(item.candidateCoverUrl ? { coverUrl: item.candidateCoverUrl } : {}),
-    }),
-    [item]
-  );
-  return (
-    <IdentifyModal
-      seriesId={item.seriesId}
-      initialCandidate={candidate}
-      current={currentKavita(current.data, item.name)}
-      currentLoading={isIdentifyCurrentLoading({
-        isPending: current.isPending,
-        isFetching: current.isFetching,
-        hasData: current.data !== undefined,
-      })}
-      currentError={current.isError ? current.error.message : null}
-      onRetryCurrent={() => {
-        void current.refetch();
-      }}
-      match={current.data?.match ?? null}
-      currentCover={item.cover}
-      onClose={onClose}
-    />
-  );
-}
 
 /**
  * The Task Home shows for one kind of background work: the one its own reply
@@ -936,14 +855,14 @@ export function Home({ startupReady }: { startupReady: boolean }) {
           />
         )}
         {review && (
-          <CandidateReview
+          <SeriesReview
             key={review.seriesId}
             item={review}
             onClose={closeReview}
           />
         )}
         {updateReview && (
-          <UpdateReview
+          <SeriesReview
             key={updateReview.seriesId}
             item={updateReview}
             onClose={closeUpdateReview}

@@ -6,7 +6,10 @@ import {
   withoutCompletedGalleries,
   withoutHistory,
 } from "../src/lib/downloadControlResults.js";
-import type { DownloadTask, DownloadedGallery } from "../src/lib/api.js";
+import type {
+  DownloadTask,
+  DownloadedGallery,
+} from "../src/lib/api/downloads.js";
 
 const task = (id: number, overrides: Partial<DownloadTask> = {}) =>
   ({

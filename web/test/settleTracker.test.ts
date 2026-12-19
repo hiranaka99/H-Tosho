@@ -5,7 +5,8 @@ import {
   QueryObserver,
   type QueryKey,
 } from "@tanstack/react-query";
-import type { DownloadTask, Job } from "../src/lib/api.js";
+import type { DownloadTask } from "../src/lib/api/downloads.js";
+import type { Job } from "../src/lib/api/jobs.js";
 import { downloadState } from "../../server/src/contracts/downloads.js";
 import { JOB_TYPES } from "../../server/src/contracts/jobs.js";
 import { queryKeys } from "../src/lib/queryKeys.js";

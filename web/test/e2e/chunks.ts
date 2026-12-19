@@ -9,6 +9,10 @@ export async function loadedChunksMatching(page: Page, pattern: RegExp) {
       .map((entry) => new URL(entry.name).pathname)
       .filter((path) => /^\/assets\/[\w-]+\.js$/.test(path))
   );
+  return chunksMatching(paths, pattern);
+}
+
+export function chunksMatching(paths: string[], pattern: RegExp) {
   return paths.filter((path) =>
     pattern.test(
       readFileSync(new URL(`../../dist${path}`, import.meta.url), "utf8")

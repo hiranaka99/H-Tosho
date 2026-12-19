@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import type { SeriesRow } from "../../src/lib/api";
+import type { SeriesRow } from "../../src/lib/api/libraries";
 import { jobFixture, recommendationSet, seriesDetail } from "./fixtures";
 import { pickLibrary, requestsSettled } from "./libraryPage";
 import { loadedChunksMatching, saveData } from "./chunks";

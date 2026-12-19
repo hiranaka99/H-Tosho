@@ -11,11 +11,9 @@ import {
   type LibraryMatchCacheEntry,
 } from "../src/lib/libraryMatchBatcher.js";
 import { createdAgoIntervalMs, getJobHaystack } from "../src/lib/jobsPerf.js";
-import type {
-  DoujinSearchResult,
-  DuplicateReport,
-  Job,
-} from "../src/lib/api.js";
+import type { DoujinSearchResult } from "../src/lib/api/doujin.js";
+import type { DuplicateReport } from "../src/lib/api/downloads.js";
+import type { Job } from "../src/lib/api/jobs.js";
 
 function makeGallery(id: number): DoujinSearchResult {
   return {

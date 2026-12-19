@@ -148,7 +148,9 @@ function LowConfidenceBadge({ enabled = true }: { enabled?: boolean }) {
 }
 
 /** Quiet sidebar notice when a newer H-Tosho release is available. */
-function UpdateIndicator({ enabled = true }: { enabled?: boolean }) {
+function UpdateIndicator() {
+  // Load the update contract with idle work, after the landing queries.
+  const enabled = useDeferredStartup(1500);
   const qc = useQueryClient();
   const { data } = useQuery({
     queryKey: ["app-update-status"],
@@ -528,7 +530,7 @@ const AppSidebar = React.memo(function AppSidebar({
           <LogOut className="h-4 w-4" />
         </Button>
       </div>
-      <UpdateIndicator enabled={startupReady} />
+      <UpdateIndicator />
       <KavitaIndicator enabled={startupReady} />
       <SidebarStatus live={isDesktop || navOpen} />
     </aside>

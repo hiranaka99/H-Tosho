@@ -3,7 +3,7 @@ import {
   downloadState,
   type DownloadTask,
 } from "../../../server/src/contracts/downloads";
-import type { DownloadEvent } from "../../src/lib/api";
+import type { DownloadEvent } from "../../src/lib/api/downloads";
 
 function download(
   id: number,

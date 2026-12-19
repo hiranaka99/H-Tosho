@@ -1,6 +1,6 @@
 import { readableWatchLabel } from "../downloader/GalleryCard";
 import type { Job } from "../../lib/api/jobs";
-import { isJobType, type JobType } from "../../../../server/src/contracts/jobs";
+import type { JobType } from "../../../../server/src/contracts/jobs";
 
 const normalize = (value: string) =>
   value
@@ -114,8 +114,7 @@ export function liveTask(
   const newer = jobs
     ?.filter(
       (job) =>
-        isJobType(job.type) &&
-        types.includes(job.type) &&
+        types.some((type) => type === job.type) &&
         isActive(job) &&
         job.id > (known?.id ?? 0)
     )

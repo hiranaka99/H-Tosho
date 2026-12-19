@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import type { KavitaStatus } from "../src/lib/api.js";
+import type { KavitaStatus } from "../src/lib/api/libraries.js";
 import { applyKavitaConnectionSave } from "../src/lib/kavitaConnectionSave.js";
 
 const savedStatus: KavitaStatus = {

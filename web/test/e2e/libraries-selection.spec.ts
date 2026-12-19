@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { SeriesRow } from "../../src/lib/api";
+import type { SeriesRow } from "../../src/lib/api/libraries";
 import { recommendationSet } from "./fixtures";
 
 /** Selecting many series at once, and unmatching them with visible progress. */

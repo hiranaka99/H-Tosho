@@ -54,6 +54,53 @@ const lazyContracts = {
   ehentai: "ehentai.ts",
 };
 
+test("the production entry and Home keep feature validators behind lazy imports", async () => {
+  const result = await build({
+    root: resolve(import.meta.dirname, ".."),
+    logLevel: "silent",
+    build: { write: false },
+  });
+  assert.ok("output" in result);
+  const chunks = result.output.filter((item) => item.type === "chunk");
+  const byName = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
+  const startup = new Set(chunks.filter((chunk) => chunk.isEntry));
+  assert.ok(startup.size);
+  // main.tsx also requests Home on / while AuthScreen checks the session.
+  const home = chunks.find((chunk) => chunk.name === "Home");
+  assert.ok(home);
+  startup.add(home);
+  for (const chunk of startup) {
+    for (const name of chunk.imports) {
+      const dependency = byName.get(name);
+      assert.ok(dependency, name);
+      startup.add(dependency);
+    }
+  }
+  const shipped = Array.from(startup).flatMap((chunk) =>
+    Object.entries(chunk.modules)
+      .filter(([, info]) => info.renderedLength > 0)
+      .map(([id]) => id.replaceAll("\\", "/"))
+  );
+  const contracts = [
+    ...Object.values(lazyContracts),
+    "metadataHistory.ts",
+    "metadataCovers.ts",
+    "coverRepair.ts",
+    "providerResults.ts",
+    "unmatch.ts",
+  ];
+  const domains = [...Object.keys(lazyContracts), "cbz"];
+  const excluded = [
+    ...contracts.map((file) => "/contracts/" + file),
+    ...domains.map((name) => "/api/responses/" + name + ".ts"),
+    ...domains.map((name) => "/lib/api/" + name + ".ts"),
+  ];
+  assert.deepEqual(
+    excluded.filter((file) => shipped.some((id) => id.endsWith(file))),
+    []
+  );
+});
+
 test("Discover search and gallery prefetch ship without unrelated feature contracts", async () => {
   const contracts = await contractsForEntries([
     resolve(import.meta.dirname, "../src/pages/downloader/useUnifiedSearch.ts"),
