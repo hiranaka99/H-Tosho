@@ -248,12 +248,19 @@ export const isWatchedNewGallery: Guard<WatchedNewGallery> = objectOf({
   betterEditionOf: optional(objectOf({ title: isString })),
 });
 
-export const isWatchedGalleryFeed: Guard<WatchedGalleryFeed> = objectOf({
+const galleryPage = {
   items: arrayOf(isWatchedNewGallery),
   total: isNumber,
   inboxCount: isNumber,
   historyCount: isNumber,
   betterEditionCount: isNumber,
+};
+
+export const isWatchedGalleryPage: Guard<Omit<WatchedGalleryFeed, "watches">> =
+  objectOf(galleryPage);
+
+export const isWatchedGalleryFeed: Guard<WatchedGalleryFeed> = objectOf({
+  ...galleryPage,
   watches: arrayOf(
     objectOf({
       id: isNumber,

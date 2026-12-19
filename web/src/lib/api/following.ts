@@ -1,9 +1,11 @@
 import type { DoujinSource } from "../../../../server/src/contracts/doujin";
 import {
   type FollowingFeedOptions,
+  type WatchedGalleryFeed,
   type WatchedSearchPatch,
   type WatchedSearchFolderPatch,
   isWatchedGalleryFeed,
+  isWatchedGalleryPage,
   isWatchedSearch,
   isWatchedSearchFolder,
 } from "../../../../server/src/contracts/following";
@@ -98,7 +100,7 @@ export const checkWatchedSearches = () =>
   });
 
 export const watchedGalleryFeed = (
-  feedOptions: FollowingFeedOptions,
+  feedOptions: FollowingFeedOptions & { includeWatches?: boolean },
   options?: RequestSignalOption
 ) => {
   const params = new URLSearchParams();
@@ -112,11 +114,15 @@ export const watchedGalleryFeed = (
     params.set("searchId", String(feedOptions.searchId));
   if (feedOptions.folderId !== undefined)
     params.set("folderId", String(feedOptions.folderId));
-  return requestGet(
-    isWatchedGalleryFeed,
-    `/watched-searches/feed?${params}`,
-    options
-  );
+  if (feedOptions.includeWatches === false)
+    params.set("includeWatches", "false");
+  const path = `/watched-searches/feed?${params}`;
+  // Optimistic reviews and folder moves share one cache shape across feeds.
+  if (feedOptions.includeWatches === false)
+    return requestGet(isWatchedGalleryPage, path, options).then(
+      (page): WatchedGalleryFeed => ({ ...page, watches: [] })
+    );
+  return requestGet(isWatchedGalleryFeed, path, options);
 };
 
 export const reviewWatchedGalleries = (
