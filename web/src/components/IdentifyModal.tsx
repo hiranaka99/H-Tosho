@@ -636,7 +636,7 @@ function CandidateCover({ src }: { src?: string }) {
     />
   );
 }
-export function IdentifyModal({
+export const IdentifyModal = React.memo(function IdentifyModal({
   seriesId,
   current,
   currentLoading,
@@ -1198,24 +1198,17 @@ export function IdentifyModal({
   });
   // MangaDex is the only Metadata Provider returning volume covers; start the
   // Kavita volumes query concurrently instead of waiting for preview to resolve.
-  useQuery({
-    queryKey: queryKeys.volumeCovers(
-      seriesId,
-      selected?.providerId,
-      selected?.providerSeriesId
-    ),
-    queryFn: selected
-      ? ({ signal }) =>
-          api.volumeCovers(
-            seriesId,
-            selected.providerId,
-            selected.providerSeriesId,
-            { signal }
-          )
-      : skipToken,
-    enabled: selected?.providerId === "mangadex",
-    staleTime: QUERY_STALE_TIME.SHORT,
-  });
+  const mangaDexId =
+    selected?.providerId === "mangadex" ? selected.providerSeriesId : null;
+  React.useEffect(() => {
+    if (!mangaDexId) return;
+    void qc.prefetchQuery({
+      queryKey: queryKeys.volumeCovers(seriesId, "mangadex", mangaDexId),
+      queryFn: ({ signal }) =>
+        api.volumeCovers(seriesId, "mangadex", mangaDexId, { signal }),
+      staleTime: QUERY_STALE_TIME.SHORT,
+    });
+  }, [qc, seriesId, mangaDexId]);
   // Covers from an earlier apply; invalidated on Settle, unmatch, and cover repair.
   const appliedCover = useQuery({
     queryKey: queryKeys.appliedCover(seriesId),
@@ -2451,4 +2444,4 @@ export function IdentifyModal({
       />
     </>
   );
-}
+});

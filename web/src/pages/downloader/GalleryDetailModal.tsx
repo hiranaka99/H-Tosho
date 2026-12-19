@@ -283,7 +283,7 @@ function DownloadProgressNotice({
   );
 }
 
-export function GalleryDetailModal({
+function GalleryDetailModalView({
   item,
   onClose,
   onDownload,
@@ -782,6 +782,8 @@ export function GalleryDetailModal({
     </Dialog>
   );
 }
+
+export const GalleryDetailModal = React.memo(GalleryDetailModalView);
 
 // ---------------- Queue row ----------------
 

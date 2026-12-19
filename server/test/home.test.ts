@@ -97,6 +97,40 @@ test("background scan discovers only unmatched series without accepting or apply
   assert.equal(body.items[0].cover, "/api/kavita/series/1/cover?v=cover.jpg");
 });
 
+test("a fast scan reports initial and final counts without a progress write per series", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const progress: number[][] = [];
+  const result = await scanMatchSuggestions({
+    checkCancelled() {},
+    log() {},
+    progress: (current, total) => progress.push([current, total]),
+    targets: Array.from({ length: 10 }, (_, index) => ({
+      id: index + 10,
+      name: "Sample title",
+      libraryId: 1,
+      libraryName: "Manga",
+    })),
+  });
+  assert.equal(result.processed, 10);
+  assert.deepEqual(progress, [
+    [0, 10],
+    [10, 10],
+  ]);
+});
+
+test("unchanged suggestions reuse candidates but a rescan in the same millisecond can replace them", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  await scan();
+  const [first] = listMatchSuggestions();
+  assert.equal(listMatchSuggestions()[0].candidate, first.candidate);
+  candidates = [{ ...candidates[0], providerSeriesId: "replacement" }];
+  await scan();
+  assert.equal(
+    listMatchSuggestions()[0].candidate.providerSeriesId,
+    "replacement"
+  );
+});
+
 test("a persisted rejection hides the same candidate on repeat scans but allows a different one", async () => {
   await scan();
   assert.equal(rejectMatchCandidate(1, "anilist", "first"), true);

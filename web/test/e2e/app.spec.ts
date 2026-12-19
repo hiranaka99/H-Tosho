@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { renderStamp } from "./renderStamp";
 
 async function navigate(page: Page, name: string, blocked = false) {
   const toggle = page.getByRole("button", {
@@ -51,6 +52,28 @@ test.beforeEach(async ({ page }) => {
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();
   await navigate(page, "Libraries");
+});
+
+test("Settings keeps hidden drafts mounted without rendering them on tab switches", async ({
+  page,
+}) => {
+  await page.goto("/settings");
+  const url = page.locator("#kavita-base-url");
+  await url.fill("https://draft.test");
+  await expect(
+    page.getByRole("region", { name: "Unsaved settings" })
+  ).toBeVisible();
+  await page.getByRole("tab", { name: "Downloads" }).click();
+  await expect(url).toBeHidden();
+  const before = await renderStamp(url);
+  await page.getByRole("tab", { name: "Notifications" }).click();
+  await expect(
+    page.getByRole("tab", { name: "Notifications" })
+  ).toHaveAttribute("aria-selected", "true");
+  expect(await renderStamp(url)).toBe(before);
+  await page.getByRole("tab", { name: /Kavita/ }).click();
+  await expect(url).toBeVisible();
+  await expect(url).toHaveValue("https://draft.test");
 });
 
 test("changing Kavita servers clears cached library series before returning to Libraries", async ({

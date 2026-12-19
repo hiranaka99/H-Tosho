@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { renderStamp } from "./renderStamp";
 import fs from "node:fs";
 import path from "node:path";
 import { coverImage } from "../../../server/test/fixtures/coverImage";
@@ -3570,6 +3571,81 @@ test.describe("Home answers before the server does", () => {
 
     await page.waitForTimeout(500);
     expect(reads).toEqual(before);
+  });
+
+  test("live scan and refresh progress leave open Home dialogs alone", async ({
+    page,
+  }) => {
+    let progress = 1;
+    const refresh = () =>
+      jobFixture({
+        id: 89,
+        type: "refresh-matched",
+        status: "running",
+        progressCurrent: progress,
+        progressTotal: 5,
+      });
+    await page.route("**/api/jobs", (route) =>
+      route.fulfill({ json: [scanJob("running", progress), refresh()] })
+    );
+    await page.route("**/api/home/matches", (route) =>
+      route.fulfill({
+        json: { configured: true, items: [match], scan: scanJob("running", 1) },
+      })
+    );
+    await page.route("**/api/home/updates", (route) =>
+      route.fulfill({
+        json: { configured: true, items: [providerUpdate], refresh: refresh() },
+      })
+    );
+    for (const { seriesId: id, name } of [match, providerUpdate]) {
+      await page.route(`**/api/series/${id}`, (route) =>
+        route.fulfill({
+          json: seriesDetail({ series: { id, libraryId: 7, name } }),
+        })
+      );
+    }
+    await page.route("**/api/series/*/applied-cover", (route) =>
+      route.fulfill({ json: { coverUrl: null, volumeCoverUrls: null } })
+    );
+    await page.route("**/api/series/*/candidates/anilist/*", (route) =>
+      route.fulfill({ status: 404, json: { error: "No preview" } })
+    );
+    await page.route("**/api/doujin/gallery", (route) =>
+      route.fulfill({
+        json: {
+          ...items[0],
+          url: "https://hitomi.la/galleries/100.html",
+          previewPages: [],
+        },
+      })
+    );
+    await page.reload();
+    await expect(page.getByText("Checking 1 of 4 series")).toBeVisible();
+    for (const [button, title] of [
+      ["Review match: Summer anthology", "Identify “Summer anthology”"],
+      ["Review update: Autumn letters", "Identify “Autumn letters”"],
+      ["View details for After the rain", "After the rain"],
+    ]) {
+      await page.getByRole("button", { name: button, exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      const heading = dialog.getByRole("heading", { name: title, exact: true });
+      await expect(heading).toBeVisible();
+      if (title.startsWith("Identify"))
+        await expect(dialog.getByText("Retry preview")).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      const before = await renderStamp(heading);
+      progress++;
+      await expect(
+        page.getByText(`Checking ${progress} of 4 series`)
+      ).toBeVisible({ timeout: 8000 });
+      await expect(
+        page.getByText(`Checking ${progress} of 5 matched series`)
+      ).toBeVisible();
+      expect(await renderStamp(heading), title).toBe(before);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+    }
   });
 
   test("scan progress follows the Task list without polling Home's lists, and the Settle refreshes them once", async ({

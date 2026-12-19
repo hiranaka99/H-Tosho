@@ -171,6 +171,20 @@ test("only a change to the exact matched candidate is reported, and nothing is s
   assert.equal(body.items[0].cover, "/api/kavita/series/1/cover?v=c1.jpg");
 });
 
+test("a fresh AniList cover supersedes stale volume data in a previous update", async () => {
+  match(1, base());
+  latest[100] = base({ volumeCovers: [{ number: 1, url: "old.jpg" }] });
+  await refresh();
+  latest[100] = base({ coverUrl: "https://img.test/new.jpg" });
+  await refresh();
+  const [update] = listMatchUpdates();
+  assert.equal(update.candidateCoverUrl, "https://img.test/new.jpg");
+  assert.deepEqual(
+    update.changes.map((change) => change.field),
+    ["cover"]
+  );
+});
+
 test("an alternative title chosen at apply time is not mistaken for a provider change", async () => {
   match(1, base({ title: "Sanpuru" }));
   latest = { 100: base() };
@@ -711,6 +725,7 @@ test("a MangaDex cover list that cannot be read is not reported as a new cover",
     ],
   };
   let coverListReadable = true;
+  let volumeFile = "vol1.jpg";
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
     if (url.endsWith("/Library/libraries"))
@@ -737,7 +752,7 @@ test("a MangaDex cover list that cannot be read is not reported as a new cover",
                 id: "c1",
                 attributes: {
                   volume: "1",
-                  fileName: "vol1.jpg",
+                  fileName: volumeFile,
                   locale: "ja",
                   updatedAt: "2024-01-01T00:00:00+00:00",
                 },
@@ -823,4 +838,17 @@ test("a MangaDex cover list that cannot be read is not reported as a new cover",
     );
   }
   assert.equal(posts.length, 1);
+
+  // The most recent update can have a newer cover than the applied match.
+  volumeFile = "replacement.jpg";
+  await refresh();
+  assert.equal(
+    listMatchUpdates()[0].candidateCoverUrl,
+    "https://uploads.mangadex.org/covers/manga-1/replacement.jpg"
+  );
+  assert.equal(dismissMatchUpdate(1, true), true);
+  coverListReadable = false;
+  await refresh();
+  assert.deepEqual(listMatchUpdates(), []);
+  assert.equal(posts.length, 2);
 });

@@ -67,10 +67,12 @@ import {
 import { Switch } from "../components/switch";
 import { ConfirmDialog } from "../components/dialog";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
-const AppUpdatesCard = React.lazy(() =>
-  import("../components/AppUpdatesCard").then((m) => ({
-    default: m.AppUpdatesCard,
-  }))
+const AppUpdatesCard = React.memo(
+  React.lazy(() =>
+    import("../components/AppUpdatesCard").then((m) => ({
+      default: m.AppUpdatesCard,
+    }))
+  )
 );
 import { cn, timeAgo } from "../lib/utils";
 import { toast } from "../lib/toast";
@@ -620,7 +622,7 @@ function SettingsSaveBar({ onShow }: { onShow: (ids: string[]) => void }) {
   );
 }
 
-function AppearanceCard() {
+const AppearanceCard = React.memo(function AppearanceCard() {
   const { theme, setTheme } = useTheme();
   const options: { id: Theme; label: string; icon: typeof Monitor }[] = [
     { id: "system", label: "System", icon: Monitor },
@@ -653,10 +655,14 @@ function AppearanceCard() {
       </CardContent>
     </Card>
   );
-}
+});
 
 /** The anonymous usage report's switch. It saves at once and rolls back if the server refuses. */
-function UsageDataCard({ enabled }: { enabled: boolean }) {
+const UsageDataCard = React.memo(function UsageDataCard({
+  enabled,
+}: {
+  enabled: boolean;
+}) {
   const qc = useQueryClient();
   const setSaved = (value: boolean) =>
     qc.setQueryData<SettingsType>(["settings"], (current) =>
@@ -713,9 +719,9 @@ function UsageDataCard({ enabled }: { enabled: boolean }) {
       </CardContent>
     </Card>
   );
-}
+});
 
-function AccountSettingsCard() {
+const AccountSettingsCard = React.memo(function AccountSettingsCard() {
   const auth = useAuth();
   const { touched, onBlur } = useFieldTouched();
   const revealed = useRevealed("account");
@@ -890,7 +896,7 @@ function AccountSettingsCard() {
       </Disclosure>
     </Card>
   );
-}
+});
 
 /**
  * A draft setter for a section that shows a message about its values (a test
@@ -906,7 +912,7 @@ function clearingSetter<T>(
   };
 }
 
-function KavitaConnectionCard() {
+const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
   const qc = useQueryClient();
   const kavita = useQuery({
     queryKey: queryKeys.kavitaStatus(),
@@ -1165,7 +1171,7 @@ function KavitaConnectionCard() {
       </CardContent>
     </Card>
   );
-}
+});
 
 const rootKey = (value: string) => {
   const root = value.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -1175,7 +1181,13 @@ const rootKey = (value: string) => {
 };
 
 /** Kavita reports its own mount paths; local folders are where H-Tosho can actually edit CBZs. */
-function KavitaLibraryFoldersCard({ connected }: { connected: boolean }) {
+const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
+  const { data: connected = false } = useQuery({
+    queryKey: queryKeys.kavitaStatus(),
+    queryFn: api.kavitaStatus,
+    staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
+    select: (status) => status.configured && !status.error,
+  });
   const qc = useQueryClient();
   const libs = useQuery({
     queryKey: queryKeys.libraries(),
@@ -1400,9 +1412,9 @@ function KavitaLibraryFoldersCard({ connected }: { connected: boolean }) {
       </CardContent>
     </Card>
   );
-}
+});
 
-function AutoScanCard({
+const AutoScanCard = React.memo(function AutoScanCard({
   hours,
   refreshDays,
 }: {
@@ -1525,9 +1537,13 @@ function AutoScanCard({
       </CardContent>
     </Card>
   );
-}
+});
 
-function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
+const MetadataProvidersCard = React.memo(function MetadataProvidersCard({
+  savedOrder,
+}: {
+  savedOrder: string[];
+}) {
   const qc = useQueryClient();
   const providers = useQuery({
     queryKey: queryKeys.providers(),
@@ -1690,7 +1706,7 @@ function MetadataProvidersCard({ savedOrder }: { savedOrder: string[] }) {
       </CardContent>
     </Card>
   );
-}
+});
 
 /** The providers list with one Metadata Provider's entry changed. */
 function patchProvider(
@@ -2171,7 +2187,7 @@ const toDraft = (settings: DownloaderSettings): DownloadDraft => {
   };
 };
 
-function DownloaderSettingsCard() {
+const DownloaderSettingsCard = React.memo(function DownloaderSettingsCard() {
   const qc = useQueryClient();
   const dl = useQuery({
     queryKey: ["downloader-settings"],
@@ -2537,9 +2553,9 @@ function DownloaderSettingsCard() {
       </CardContent>
     </Card>
   );
-}
+});
 
-function NhentaiCard() {
+const NhentaiCard = React.memo(function NhentaiCard() {
   const qc = useQueryClient();
   const dl = useQuery({
     queryKey: ["downloader-settings"],
@@ -2587,9 +2603,9 @@ function NhentaiCard() {
       </CardContent>
     </Card>
   );
-}
+});
 
-function EhentaiAccountCard() {
+const EhentaiAccountCard = React.memo(function EhentaiAccountCard() {
   const qc = useQueryClient();
   const account = useEhentaiAccount();
   const view = account.data;
@@ -3100,9 +3116,9 @@ function EhentaiAccountCard() {
       />
     </Card>
   );
-}
+});
 
-function NotificationsCard({
+const NotificationsCard = React.memo(function NotificationsCard({
   saved,
   refetch,
 }: {
@@ -3291,7 +3307,7 @@ function NotificationsCard({
       </CardContent>
     </Card>
   );
-}
+});
 
 export function Settings() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -3300,11 +3316,6 @@ export function Settings() {
     queryKey: ["settings"],
     queryFn: api.settings,
     staleTime: QUERY_STALE_TIME.CONFIG,
-  });
-  const kavita = useQuery({
-    queryKey: queryKeys.kavitaStatus(),
-    queryFn: api.kavitaStatus,
-    staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
   const s = settings.data;
   const [revealed, setRevealed] = React.useState<ReadonlySet<string>>(
@@ -3397,9 +3408,6 @@ export function Settings() {
     return <Skeleton className="h-44 w-full rounded-xl" />;
   };
 
-  const kavitaConnected = Boolean(
-    kavita.data?.configured && !kavita.data.error
-  );
   return (
     <RevealContext.Provider value={revealed}>
       <div className="flex flex-col gap-4">
@@ -3428,7 +3436,7 @@ export function Settings() {
           {mounted("kavita") && (
             <div hidden={tab !== "kavita"} className="flex flex-col gap-4">
               <KavitaConnectionCard />
-              <KavitaLibraryFoldersCard connected={kavitaConnected} />
+              <KavitaLibraryFoldersCard />
               {renderSettingsCard((resolved) => (
                 <AutoScanCard
                   hours={resolved.pollIntervalHours}
