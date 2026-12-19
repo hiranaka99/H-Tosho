@@ -11,6 +11,7 @@ process.env.HTOSHO_DATA_DIR = mkdtempSync(
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
 const { setKavitaConnection } = await import("../src/services/settings.js");
+const { jobQueue } = await import("../src/jobs/queue.js");
 const { api } = await import("../src/routes/api.js");
 
 const realFetch = globalThis.fetch;
@@ -27,6 +28,8 @@ function mockLibraries({
   failSecond = false,
   failLookup = false,
   extraManga = [] as number[],
+  extraLibraries = 0,
+  onListing = async () => {},
 } = {}) {
   const calls: string[] = [];
   const libraryOf = new Map<number, number>([
@@ -51,8 +54,14 @@ function mockLibraries({
       return Response.json([
         { id: 1, name: "Manga", type: 0 },
         { id: 2, name: "Novels", type: 4 },
+        ...Array.from({ length: extraLibraries }, (_, i) => ({
+          id: i + 3,
+          name: "Other",
+          type: 0,
+        })),
       ]);
     if (url.includes("/Series/all-v2")) {
+      await onListing();
       const libraryId = Number(
         JSON.parse(String(init?.body)).statements[0].value
       );
@@ -79,7 +88,87 @@ function mockLibraries({
   return calls;
 }
 
+const getQueue = () => api.request("/series/needs-review");
+
 describe("review queue", () => {
+  it("revalidates without another Kavita read until a match, sync or unmatch changes the queue", async () => {
+    const calls = mockLibraries();
+    const url = "/series/needs-review";
+    const revalidate = (response: Response) => {
+      const tag = response.headers.get("etag");
+      assert.ok(tag);
+      return api.request(url, { headers: { "If-None-Match": tag } });
+    };
+    const empty = await api.request(url);
+    getDb()
+      .insert(schema.seriesMatches)
+      .values({
+        kavitaSeriesId: 1,
+        status: "matched",
+        matchScore: 0.6,
+        metadataJson: JSON.stringify({ artists: [" First "] }),
+      })
+      .run();
+    const added = await revalidate(empty);
+    assert.equal(added.status, 200);
+    assert.deepEqual((await readJson(added))[0].artists, ["First"]);
+    const unchanged = await revalidate(added);
+    assert.equal(unchanged.status, 304);
+    assert.equal(await unchanged.text(), "");
+    assert.equal(calls.length, 2);
+
+    getDb()
+      .update(schema.seriesMatches)
+      .set({
+        metadataJson: JSON.stringify({ artists: ["Second"] }),
+      })
+      .run();
+    const synced = await revalidate(added);
+    assert.equal(synced.status, 200);
+    assert.deepEqual((await readJson(synced))[0].artists, ["Second"]);
+    getDb().delete(schema.seriesMatches).run();
+    const removed = await revalidate(synced);
+    assert.equal(removed.status, 200);
+    assert.deepEqual(await readJson(removed), []);
+  });
+
+  it("shares one pending queue and refreshes it only after a listing-changing Task settles", async () => {
+    const calls = mockLibraries();
+    getDb()
+      .insert(schema.seriesMatches)
+      .values({
+        kavitaSeriesId: 1,
+        status: "matched",
+        matchScore: 0.6,
+      })
+      .run();
+    jobQueue.registerHandler(async () => {});
+    const settle = async (type: "scan-new" | "scan-matchable") => {
+      const settled = Promise.withResolvers<void>();
+      const stop = jobQueue.onSettled(() => {
+        stop();
+        settled.resolve();
+      });
+      jobQueue.enqueue(type, {});
+      await settled.promise;
+    };
+
+    const lookups = () =>
+      calls.filter((url) => url.endsWith("/Series/1")).length;
+    const responses = await Promise.all([getQueue(), getQueue()]);
+    assert.deepEqual(
+      responses.map((response) => response.status),
+      [200, 200]
+    );
+    assert.equal(lookups(), 1);
+    await settle("scan-matchable");
+    assert.equal((await getQueue()).status, 200);
+    assert.equal(lookups(), 1);
+    await settle("scan-new");
+    assert.equal((await getQueue()).status, 200);
+    assert.equal(lookups(), 2);
+  });
+
   it("looks up a small queue series by series, lowest confidence first", async () => {
     const calls = mockLibraries();
     getDb()
@@ -140,7 +229,17 @@ describe("review queue", () => {
   it("lists whole libraries once more than 20 matches need review", async () => {
     // 19 + series 2 + the deleted series 99: 21 matches, one over the limit.
     const extraManga = Array.from({ length: 19 }, (_, i) => 100 + i);
-    const calls = mockLibraries({ extraManga });
+    let active = 0;
+    let peak = 0;
+    const calls = mockLibraries({
+      extraManga,
+      extraLibraries: 7,
+      async onListing() {
+        peak = Math.max(peak, ++active);
+        await new Promise((resolve) => setImmediate(resolve));
+        active--;
+      },
+    });
     getDb()
       .insert(schema.seriesMatches)
       .values([
@@ -163,9 +262,10 @@ describe("review queue", () => {
     const rows = await readJson(response);
     assert.equal(
       calls.filter((url) => url.includes("/Series/all-v2")).length,
-      2,
+      9,
       "one listing per library"
     );
+    assert.equal(peak, 4);
     assert.equal(
       calls.filter((url) => /\/Series\/\d+$/.test(url)).length,
       0,
