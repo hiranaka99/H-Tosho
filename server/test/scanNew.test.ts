@@ -10,7 +10,10 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 
 // The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
 const { initDb, getDb, schema } = await import("../src/db/index.js");
-const { setKavitaConnection } = await import("../src/services/settings.js");
+const { setKavitaConnection, setDownloaderSettings, DEFAULT_DOWNLOADER } =
+  await import("../src/services/settings.js");
+const { scanLibraryArchives } =
+  await import("../src/services/galleryDuplicates.js");
 
 const { runJob } = await import("../src/jobs/executor.js");
 const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
@@ -183,7 +186,10 @@ test("global scan-new triggers a Kavita scan before listing series and skips aut
   );
 });
 
-test("library-scoped scan-new requests a single-library Kavita scan", async () => {
+test("library-scoped scan-new requests a single-library Kavita scan without dropping the duplicate scan", async (t) => {
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: dataDir });
+  await scanLibraryArchives();
+  const listing = t.mock.method(fs.promises, "readdir");
   const requests: string[] = [];
   let libraryCalls = 0;
   let seriesCalls = 0;
@@ -223,6 +229,8 @@ test("library-scoped scan-new requests a single-library Kavita scan", async () =
   }) as typeof fetch;
 
   const summary = await runJob(makeJob(901, { libraryId: 1 }), () => undefined);
+  await scanLibraryArchives();
+  assert.ok(!listing.mock.calls.some((call) => call.arguments[0] === dataDir));
 
   assert.ok(
     requests.some((u) => u.includes("/api/Library/scan?libraryId=1")),

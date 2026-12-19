@@ -493,6 +493,101 @@ test("/cbz/page can revalidate an archive whose metadata is accessible but whose
   assert.equal((await api.request(url)).status, 404);
 });
 
+async function stubSeriesCover(
+  t: TestContext,
+  cover: () => Response | Promise<Response>
+) {
+  const { setKavitaConnection, getKavitaConnection } =
+    await import("../src/services/settings.js");
+  const previous = getKavitaConnection();
+  t.after(() => setKavitaConnection(previous));
+  setKavitaConnection({
+    baseUrl: "https://covers.kavita.local",
+    apiKey: "test",
+  });
+  return t.mock.method(globalThis, "fetch", async () => cover());
+}
+
+test("unversioned Kavita covers revalidate until a cover change", async (t) => {
+  const { invalidateSeriesArtists } =
+    await import("../src/services/seriesArtists.js");
+  let image = "first";
+  const upstream = await stubSeriesCover(t, () => new Response(image));
+  const url = "/kavita/series/78/cover";
+  const first = await api.request(url);
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("cache-control"), "private, no-cache");
+  const tag = first.headers.get("etag");
+  assert.ok(tag);
+  const headers = { "If-None-Match": tag };
+  const same = await api.request(url, { headers });
+  assert.equal(same.status, 304);
+  assert.equal(same.headers.get("cache-control"), "private, no-cache");
+  assert.equal(same.headers.get("etag"), tag);
+  assert.equal(upstream.mock.callCount(), 1);
+
+  image = "other";
+  invalidateSeriesArtists(78);
+  const changed = await api.request(url, { headers });
+  assert.equal(changed.status, 200);
+  assert.notEqual(changed.headers.get("etag"), tag);
+  assert.equal(await changed.text(), image);
+});
+
+test("a late Kavita response cannot restore an invalidated series cover", async (t) => {
+  const { invalidateSeriesArtists } =
+    await import("../src/services/seriesArtists.js");
+  const started = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<Response>();
+  let latest = false;
+  await stubSeriesCover(t, () => {
+    if (latest) return new Response("new");
+    started.resolve();
+    return pending.promise;
+  });
+  const url = "/kavita/series/80/cover";
+  const old = api.request(url);
+  await started.promise;
+  latest = true;
+  invalidateSeriesArtists(80);
+  const fresh = await api.request(url);
+  assert.equal(await fresh.text(), "new");
+  pending.resolve(new Response("old"));
+  await old;
+  const revalidated = await api.request(url, {
+    headers: { "If-None-Match": fresh.headers.get("etag")! },
+  });
+  assert.equal(revalidated.status, 304);
+});
+
+test("Kavita series covers reject declared or streamed bodies over 20 MiB without caching them", async (t) => {
+  const limit = 20 * 1024 * 1024;
+  const url = "/kavita/series/79/cover";
+  let reply = new Response("short", {
+    headers: { "Content-Length": String(limit + 1) },
+  });
+  await stubSeriesCover(t, () => reply);
+  assert.equal((await api.request(url)).status, 502);
+
+  const chunk = new Uint8Array(1024 * 1024);
+  let cancelled = false;
+  reply = new Response(
+    new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < 20; i++) controller.enqueue(chunk);
+        controller.enqueue(new Uint8Array(1));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    })
+  );
+  assert.equal((await api.request(url)).status, 502);
+  assert.equal(cancelled, true);
+  reply = new Response("retry");
+  assert.equal(await (await api.request(url)).text(), "retry");
+});
+
 test("kavita cover LRU + 304 invalidates on invalidateSeriesArtists and library series returns 304", async () => {
   const { setKavitaConnection, getKavitaConnection } =
     await import("../src/services/settings.js");
@@ -541,6 +636,7 @@ test("kavita cover LRU + 304 invalidates on invalidateSeriesArtists and library 
 
     const cover1 = await api.request("/kavita/series/77/cover?v=1");
     assert.equal(cover1.status, 200);
+    assert.equal(cover1.headers.get("cache-control"), "private, max-age=86400");
     assert.equal(coverFetches, 1);
     const coverEtag = cover1.headers.get("etag")!;
     assert.ok(coverEtag);

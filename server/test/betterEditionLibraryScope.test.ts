@@ -630,6 +630,8 @@ test("finding which library each archive is in asks the disk about folders, not 
   });
   const resolved = t.mock.method(fs, "realpathSync");
   const examined = t.mock.method(fs, "lstatSync");
+  const exists = t.mock.method(fs, "existsSync");
+  const asyncStats = t.mock.method(fs.promises, "lstat");
 
   await search([DOUJINSHI]);
 
@@ -638,10 +640,18 @@ test("finding which library each archive is in asks the disk about folders, not 
     sent().nhentai,
     [0, 1, 2, 3].map((n) => nhentai(`Artist ${n}`))
   );
-  const lookups = resolved.mock.callCount() + examined.mock.callCount();
-  assert.ok(
-    lookups < ARCHIVES / 2,
-    `${lookups} disk lookups for ${ARCHIVES} archives in two folders`
+  assert.equal(
+    resolved.mock.callCount() +
+      examined.mock.callCount() +
+      exists.mock.callCount(),
+    0
+  );
+  assert.equal(
+    asyncStats.mock.calls.filter(
+      ({ arguments: [folder] }) =>
+        folder === path.join(folders[DOUJINSHI], "Sample Series")
+    ).length,
+    1
   );
 });
 
@@ -663,15 +673,18 @@ test("an archive in a folder that is a link into a ticked library belongs to tha
   }
   const { owningLibraryMatcher } =
     await import("../src/kavita/libraryPaths.js");
-  const libraryOf = owningLibraryMatcher([
+  const libraryOf = await owningLibraryMatcher([
     { id: DOUJINSHI, name: "Doujinshi", type: 0, paths: [folders[DOUJINSHI]] },
     { id: MANGA, name: "Manga", type: 0, paths: [folders[MANGA]] },
   ] as never);
-  assert.equal(libraryOf(path.join(link, "a.cbz"))?.id, DOUJINSHI);
-  assert.equal(libraryOf(path.join(link, "deeper", "b.cbz"))?.id, DOUJINSHI);
-  assert.equal(libraryOf(path.join(outside, "c.cbz")), undefined);
+  assert.equal((await libraryOf(path.join(link, "a.cbz")))?.id, DOUJINSHI);
   assert.equal(
-    libraryOf(path.join(folders[MANGA], "Sample Series", "d.cbz"))?.id,
+    (await libraryOf(path.join(link, "deeper", "b.cbz")))?.id,
+    DOUJINSHI
+  );
+  assert.equal(await libraryOf(path.join(outside, "c.cbz")), undefined);
+  assert.equal(
+    (await libraryOf(path.join(folders[MANGA], "Sample Series", "d.cbz")))?.id,
     MANGA
   );
 });

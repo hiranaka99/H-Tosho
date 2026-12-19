@@ -32,6 +32,7 @@ import {
 import { isDoujinSource, type DoujinSource } from "../../contracts/doujin.js";
 import { listCbzFilesAsync, readCoverImage } from "../../lib/cbz.js";
 import { galleryFolderCandidates } from "../../downloader/util.js";
+import { toUint8Array } from "../../lib/httpCompress.js";
 import { mapLimit } from "../../lib/http.js";
 import {
   protectedMerge,
@@ -734,9 +735,9 @@ api.get("/downloads/:id/cover", async (c) => {
   }
   const thumbnail = getDownloadThumbnail(id);
   if (thumbnail) {
-    const { etag } = thumbnail;
+    const { etag, data } = thumbnail;
     if (ifNoneMatch(validator, etag)) return coverNotModified(etag);
-    return new Response(thumbnail.data, {
+    return new Response(toUint8Array(data), {
       headers: {
         "Content-Type": thumbnail.contentType,
         ...coverHeaders(etag),
@@ -768,7 +769,7 @@ api.get("/downloads/:id/cover", async (c) => {
   const etag = archiveTag ?? coverTag(cover.data);
   if (!archiveTag && ifNoneMatch(validator, etag))
     return coverNotModified(etag, headers);
-  return new Response(cover.data, {
+  return new Response(toUint8Array(cover.data), {
     headers: { "Content-Type": cover.mime, ...headers(etag) },
   });
 });

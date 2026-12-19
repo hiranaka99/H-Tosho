@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import { and, eq, sql } from "drizzle-orm";
 import type { JobExecutionState, JobPayload } from "../contracts/jobs.js";
 import type { MergeProtectionState } from "../contracts/mergeProtection.js";
@@ -11,8 +10,6 @@ import {
   readStateObject,
   type JobStateHydration,
 } from "../jobs/storage.js";
-import { archiveResource } from "../lib/mutations.js";
-import { pathContains } from "../lib/paths.js";
 import { isPositiveId, isRecord, isStringRecord } from "../contracts/guards.js";
 
 const validFields = (value: unknown): boolean =>
@@ -323,36 +320,4 @@ function scanIncompleteMergeRows(connectionKey: string) {
       )
     )
     .all();
-}
-
-/** Synchronous: failed-row cleanup checks and deletes rows with no await in between. */
-function hasPublishedOnDisk(protection: MergeProtectionState): boolean {
-  const targetKey = archiveResource(protection.targetDir);
-  return (
-    protection.archives.some(
-      (archive) =>
-        pathContains(targetKey, archiveResource(archive.path)) &&
-        fs.existsSync(archive.path)
-    ) ||
-    (protection.moves ?? []).some((move) => fs.existsSync(move.destination))
-  );
-}
-
-/** Failed merges with corrupt retained state or unrecovered published archives must never be cleared. */
-export function canClearFailedMergeRow(row: {
-  payloadJson: string;
-  stateJson: string;
-}): boolean {
-  const decoded = readJobPayload(
-    "merge-series",
-    row.payloadJson,
-    row.stateJson,
-    hydrateMergeState
-  );
-  if (decoded.validationError && /"mergeProtection"\s*:/.test(row.stateJson))
-    return false;
-  const protection = decoded.payload.mergeProtection;
-  if (!protection || protection.completedTargetSeriesId !== undefined)
-    return true;
-  return !hasPublishedOnDisk(protection);
 }

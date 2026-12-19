@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import { getTableName, SQL } from "drizzle-orm";
 import { getTableConfig, SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import * as schema from "./schema.js";
+import { registerWarningCheck } from "./jobAttention.js";
 import {
   migrateDownloadQueueColumns,
   migrateWatchedSearchColumns,
@@ -401,6 +402,30 @@ export function migrateSchema(sqlite: Database.Database): void {
       sqlite.exec("DROP INDEX IF EXISTS idx_metadata_operations_series");
       createIndexes(sqlite, true);
       backfillHistoryChanges(sqlite);
+    },
+    () => {
+      // 32: classify retained results once, including dismissed Tasks that
+      // can later be restored. SQLite streams one result at a time.
+      addColumnIfMissing(
+        sqlite,
+        "jobs",
+        "has_warnings",
+        "INTEGER NOT NULL DEFAULT 0"
+      );
+      registerWarningCheck(sqlite);
+      sqlite.exec(`UPDATE jobs SET has_warnings = 1
+        WHERE status = 'completed' AND result_json IS NOT NULL
+          AND htosho_has_warnings(result_json)`);
+      createIndexes(sqlite, true);
+    },
+    () => {
+      // 33: file stamps for archives without comparable ComicInfo metadata.
+      createSchemaTables(sqlite);
+    },
+    () => {
+      // 34: each Better Edition view has its own partial index in display order.
+      sqlite.exec("DROP INDEX IF EXISTS idx_better_edition_finds_listing");
+      createIndexes(sqlite, true);
     },
   ];
   for (const [index, migration] of migrations.entries()) {

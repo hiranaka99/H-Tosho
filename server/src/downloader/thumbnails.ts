@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
-import { topicRevision, trackTopic } from "../db/revisions.js";
+import { trackTopic } from "../db/revisions.js";
 import { fetchCover, safeMediaType } from "./coverFetch.js";
 
 /**
@@ -15,18 +15,25 @@ import { fetchCover, safeMediaType } from "./coverFetch.js";
 export const MAX_THUMBNAIL_BYTES = 1024 * 1024;
 const THUMBNAIL_TIMEOUT_MS = 30_000;
 
-const THUMBNAILS = "module:download_thumbnails";
-trackTopic(
-  THUMBNAILS,
-  (["INSERT", "UPDATE", "DELETE"] as const).map((event) => ({
-    table: "download_thumbnails",
-    event,
-  }))
-);
-
 const THUMBNAIL_ETAG_CACHE_MAX = 4096;
 const thumbnailEtags = new Map<number, string>();
-let thumbnailEtagsRevision = 0;
+let thumbnailDb: ReturnType<typeof getDb> | undefined;
+trackTopic(
+  "module:download_thumbnails",
+  (
+    [
+      { event: "INSERT", rowId: "NEW.download_id" },
+      { event: "UPDATE", rowId: "NEW.download_id" },
+      {
+        event: "UPDATE",
+        rowId: "OLD.download_id",
+        when: "OLD.download_id != NEW.download_id",
+      },
+      { event: "DELETE", rowId: "OLD.download_id" },
+    ] as const
+  ).map((trigger) => ({ ...trigger, table: "download_thumbnails" })),
+  (id) => thumbnailEtags.delete(id)
+);
 
 export const coverTag = (input: string | Buffer) =>
   `"${createHash("sha1").update(input).digest("base64url")}"`;
@@ -35,11 +42,11 @@ export const coverTag = (input: string | Buffer) =>
 export function getDownloadThumbnailEtag(
   downloadId: number
 ): string | undefined {
-  const revision = topicRevision(THUMBNAILS);
-  if (revision !== thumbnailEtagsRevision) {
-    // This also observes cascaded deletes and database reopens.
+  const db = getDb();
+  if (db !== thumbnailDb) {
+    // The row triggers only observe writes on the open connection.
     thumbnailEtags.clear();
-    thumbnailEtagsRevision = revision;
+    thumbnailDb = db;
   }
   return thumbnailEtags.get(downloadId);
 }

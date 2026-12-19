@@ -8,6 +8,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
+import { needsAttentionSql } from "./jobAttention.js";
 
 /**
  * Drizzle ORM schema for H-Tosho's local SQLite store.
@@ -409,6 +410,9 @@ export const jobs = sqliteTable(
     progressCurrent: integer("progress_current").notNull().default(0),
     progressTotal: integer("progress_total").notNull().default(0),
     resultJson: text("result_json"),
+    hasWarnings: integer("has_warnings", { mode: "boolean" })
+      .notNull()
+      .default(false),
     errorMessage: text("error_message"),
     errorCode: text("error_code"),
     createdAt: text("created_at")
@@ -423,6 +427,9 @@ export const jobs = sqliteTable(
     index("idx_jobs_status").on(table.status),
     index("idx_jobs_status_finished").on(table.status, table.finishedAt),
     index("idx_jobs_type_id").on(table.type, table.id),
+    index("idx_jobs_attention")
+      .on(table.dismissedAt, table.hasWarnings)
+      .where(needsAttentionSql),
     index("idx_jobs_active")
       .on(table.type, table.id)
       .where(sql`"status" IN ('queued', 'running')`),
@@ -719,12 +726,12 @@ export const betterEditionFinds = sqliteTable(
       table.galleryId
     ),
     // Each view of the finds, filtered and in its listed order, without a sort.
-    index("idx_better_edition_finds_listing").on(
-      table.connectionKey,
-      table.dismissedAt,
-      sql`"found_at" DESC`,
-      sql`"id" DESC`
-    ),
+    index("idx_better_edition_finds_waiting")
+      .on(table.connectionKey, sql`"found_at" DESC`, sql`"id" DESC`)
+      .where(sql`"dismissed_at" IS NULL`),
+    index("idx_better_edition_finds_dismissed")
+      .on(table.connectionKey, sql`"dismissed_at" DESC`, sql`"id" DESC`)
+      .where(sql`"dismissed_at" IS NOT NULL`),
   ]
 );
 
@@ -795,6 +802,11 @@ export const galleryTags = sqliteTable(
     uniqueIndex("idx_gallery_tags_unique").on(table.source, table.galleryId),
   ]
 );
+
+export const untaggedArchives = sqliteTable("untagged_archives", {
+  path: text("path").primaryKey(),
+  stamp: text("stamp").notNull(),
+});
 
 export const keyValueStore = sqliteTable("key_value_store", {
   key: text("key").primaryKey(),

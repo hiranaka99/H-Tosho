@@ -312,6 +312,45 @@ function persist(connectionKey: string, epoch: number, saves: Save[]): void {
   }
 }
 
+/** Stage metadata read for recommendations under the same invalidation
+ * rules and transaction as a library load. Never refresh a saved row's age
+ * merely because a signal reused an in-memory result. */
+export function beginSignalMetadataBatch(client: MetadataSource) {
+  const epoch = connectionEpoch;
+  const key = currentConnectionKey();
+  const saves: Save[] = [];
+  return {
+    async read(id: number, preloaded: CachedKavitaMetadata | null) {
+      const generation = generations.get(id) ?? 0;
+      const meta: CachedKavitaMetadata =
+        preloaded ?? (await client.getSeriesMetadata(id));
+      if (
+        epoch !== connectionEpoch ||
+        generation !== (generations.get(id) ?? 0)
+      )
+        return null;
+      const summary = summarizeSeriesMetadata(meta);
+      const genres = signalGenres(meta);
+      const webLinks = meta.webLinks ?? null;
+      const at = Date.now();
+      if (!preloaded) {
+        setCachedSeriesMetadataForSignals(id, meta, at);
+        setCacheEntry(id, { ...summary, at });
+        saves.push({ ...summary, id, generation, at, genres, webLinks });
+      }
+      return {
+        artists: summary.artists,
+        tags: summary.tags ?? [],
+        genres,
+        webLinks,
+        language: meta.language ?? null,
+        readAt: at,
+      };
+    },
+    persist: () => persist(key, epoch, saves),
+  };
+}
+
 /**
  * Read one series' metadata, caching definitive answers in memory unless the
  * connection or series changed meanwhile, and adding them to `saves`. Never throws.

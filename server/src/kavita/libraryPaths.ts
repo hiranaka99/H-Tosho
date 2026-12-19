@@ -4,8 +4,9 @@ import {
   lastSegment,
   pathContains,
   realpathMemo,
-  safeRealpath,
+  safeRealpathAsync,
 } from "../lib/paths.js";
+import { mapLimit } from "../lib/http.js";
 import { getDownloaderSettings } from "../services/settings.js";
 import {
   hasDotSegment,
@@ -47,7 +48,7 @@ export interface PathTranslator {
   /** The mapped host path, or null when no mapping applies. */
   toHostOrNull: (kavitaPath: string) => string | null;
   /** The path as Kavita sees it, or the host path when no mapping applies. */
-  toKavita: (localPath: string) => string;
+  toKavita: (localPath: string) => Promise<string>;
   /** Each mapping's host folder exactly as configured, in mapping order. */
   hostRoots: () => string[];
 }
@@ -111,18 +112,18 @@ function kavitaToHost(
 }
 
 /** Translate a host path back through the most specific mapped host folder. */
-function hostToKavita(
+async function hostToKavita(
   localPath: string,
   mappings: readonly LibraryPathMapping[]
-): string {
-  const target = safeRealpath(path.resolve(localPath));
-  const roots = mappings
-    .map((mapping) => ({
-      mapping,
-      root: safeRealpath(path.resolve(mapping.localPath)),
-    }))
-    .toSorted((a, b) => b.root.length - a.root.length);
-  const matched = roots.find((entry) => pathContains(entry.root, target));
+): Promise<string> {
+  const target = await safeRealpathAsync(path.resolve(localPath));
+  const roots = await mapLimit(mappings, 16, async (mapping) => ({
+    mapping,
+    root: await safeRealpathAsync(path.resolve(mapping.localPath)),
+  }));
+  const matched = roots
+    .toSorted((a, b) => b.root.length - a.root.length)
+    .find((entry) => pathContains(entry.root, target));
   if (!matched) return localPath;
   const base = matched.mapping.kavitaPath.replace(/[\\/]+$/, "");
   const relative = path.relative(matched.root, target).replace(/\\/g, "/");
@@ -236,16 +237,20 @@ export async function discoverSeriesHostDirectory(
   return null;
 }
 
-/** Each library with its folders mapped to this machine and resolved once. */
-function resolvedLibraryRoots(
+/** Resolve mapped roots in library order, bounding I/O across all libraries. */
+async function resolvedLibraryRoots(
   libraries: KavitaLibrary[],
   mappings: LibraryPathMapping[]
-): { library: KavitaLibrary; roots: string[] }[] {
-  return libraries.map((library) => ({
+) {
+  const folders = libraries.flatMap((library) =>
+    (library.paths ?? (library.path ? [library.path] : [])).map((root) => ({
+      library,
+      folder: kavitaToHost(root, mappings) ?? root,
+    }))
+  );
+  return mapLimit(folders, 16, async ({ library, folder }) => ({
     library,
-    roots: (library.paths ?? (library.path ? [library.path] : [])).map((root) =>
-      safeRealpath(kavitaToHost(root, mappings) ?? root)
-    ),
+    root: await safeRealpathAsync(folder),
   }));
 }
 
@@ -254,18 +259,20 @@ function resolvedLibraryRoots(
  * to this machine and resolved once, and the returned function names the first
  * library with a folder that contains the path it is given.
  */
-export function libraryPathMatcher(
+export async function libraryPathMatcher(
   libraries: KavitaLibrary[],
   mappings: LibraryPathMapping[] = []
-): (localPath: string) => KavitaLibrary | undefined {
-  const resolved = resolvedLibraryRoots(libraries, mappings);
-  return (localPath) => {
-    const target = safeRealpath(localPath);
-    return resolved.find(({ roots }) =>
-      roots.some((root) => pathContains(root, target))
-    )?.library;
+) {
+  const resolved = await resolvedLibraryRoots(libraries, mappings);
+  return async (localPath: string) => {
+    const target = await safeRealpathAsync(localPath);
+    return resolved.find(({ root }) => pathContains(root, target))?.library;
   };
 }
+
+// Containing roots are nested, so the longest is innermost. A stable sort
+// preserves library order when multiple libraries share the same root.
+const rootLength = (root: string) => root.replace(/[\\/]+$/, "").length;
 
 /**
  * Like `libraryPathMatcher()`, for the library a path belongs to when library
@@ -275,33 +282,25 @@ export function libraryPathMatcher(
  * archive of a library: where a folder really lies is found out once and
  * remembered for as long as the function is kept.
  */
-export function owningLibraryMatcher(
+export async function owningLibraryMatcher(
   libraries: KavitaLibrary[],
   mappings: LibraryPathMapping[] = []
-): (localPath: string) => KavitaLibrary | undefined {
-  const resolved = resolvedLibraryRoots(libraries, mappings);
+) {
+  const resolved = (await resolvedLibraryRoots(libraries, mappings)).toSorted(
+    (a, b) => rootLength(b.root) - rootLength(a.root)
+  );
   const realpath = realpathMemo();
-  return (localPath) => {
-    const target = realpath(localPath);
-    let owner: KavitaLibrary | undefined;
-    // Folders that contain one path contain each other: the longest is innermost.
-    let innermost = -1;
-    for (const { library, roots } of resolved)
-      for (const root of roots) {
-        const depth = root.replace(/[\\/]+$/, "").length;
-        if (depth > innermost && pathContains(root, target)) {
-          owner = library;
-          innermost = depth;
-        }
-      }
-    return owner;
+  return async (localPath: string) => {
+    const target = await realpath(localPath);
+    return resolved.find(({ root }) => pathContains(root, target))?.library;
   };
 }
 
-export function libraryContainingPath(
+export async function libraryContainingPath(
   libraries: KavitaLibrary[],
   localPath: string,
   mappings: LibraryPathMapping[] = []
-): KavitaLibrary | undefined {
-  return libraryPathMatcher(libraries, mappings)(localPath);
+): Promise<KavitaLibrary | undefined> {
+  const match = await libraryPathMatcher(libraries, mappings);
+  return match(localPath);
 }
