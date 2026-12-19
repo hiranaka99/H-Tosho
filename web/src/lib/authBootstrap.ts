@@ -1,5 +1,17 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { api, type RequestSignalOption } from "./api";
+import type { RequestSignalOption } from "./api/core";
+import { doujinProviders } from "./api/doujin";
+import { downloadsCompleted } from "./api/downloads";
+import { watchedGalleryFeed, watchedSearchSummaries } from "./api/following";
+import {
+  betterEditionWaitingCount,
+  homeActivity,
+  homeMatches,
+  homeUpdates,
+} from "./api/home";
+import { jobs } from "./api/jobs";
+import { kavitaStatus, libraries, lowConfidenceCount } from "./api/libraries";
+import { downloaderSettings, providers, settings } from "./api/settings";
 import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
 
 export const AUTH_SESSION_HINT_KEY = "h-tosho:auth-hint";
@@ -63,39 +75,39 @@ interface RoutePrefetchEntry {
 const LIBRARIES_PREFETCH: readonly RoutePrefetchEntry[] = [
   {
     queryKey: queryKeys.kavitaStatus(),
-    load: api.kavitaStatus,
+    load: kavitaStatus,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   },
   {
     queryKey: queryKeys.libraries(),
-    load: api.libraries,
+    load: libraries,
     staleTime: QUERY_STALE_TIME.CONFIG,
   },
   {
     queryKey: queryKeys.lowConfidence(),
-    load: api.lowConfidenceCount,
+    load: lowConfidenceCount,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   },
 ];
 
 const JOBS_PREFETCH: readonly RoutePrefetchEntry[] = [
-  { queryKey: queryKeys.jobs(), load: api.jobs },
+  { queryKey: queryKeys.jobs(), load: jobs },
 ];
 
 const DOWNLOADER_PREFETCH: readonly RoutePrefetchEntry[] = [
   {
     queryKey: ["doujin-providers"],
-    load: api.doujinProviders,
+    load: doujinProviders,
     staleTime: QUERY_STALE_TIME.CONFIG,
   },
   {
     queryKey: queryKeys.downloadsCompleted(),
-    load: api.downloadsCompleted,
+    load: downloadsCompleted,
     staleTime: QUERY_STALE_TIME.CONFIG,
   },
   {
     queryKey: queryKeys.watchedSearchSummaries(),
-    load: api.watchedSearchSummaries,
+    load: watchedSearchSummaries,
     landingOnly: true,
   },
 ];
@@ -103,29 +115,29 @@ const DOWNLOADER_PREFETCH: readonly RoutePrefetchEntry[] = [
 const SETTINGS_PREFETCH: readonly RoutePrefetchEntry[] = [
   {
     queryKey: ["settings"],
-    load: api.settings,
+    load: settings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   },
   {
     queryKey: ["downloader-settings"],
-    load: api.downloaderSettings,
+    load: downloaderSettings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   },
   {
     queryKey: queryKeys.kavitaStatus(),
-    load: api.kavitaStatus,
+    load: kavitaStatus,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   },
-  { queryKey: queryKeys.providers(), load: api.providers },
+  { queryKey: queryKeys.providers(), load: providers },
 ];
 
 const HOME_PREFETCH: readonly RoutePrefetchEntry[] = [
-  { queryKey: queryKeys.homeMatches(), load: api.homeMatches },
-  { queryKey: queryKeys.homeUpdates(), load: api.homeUpdates },
+  { queryKey: queryKeys.homeMatches(), load: homeMatches },
+  { queryKey: queryKeys.homeUpdates(), load: homeUpdates },
   {
     queryKey: queryKeys.watchedGalleryFeed("home"),
     load: (opts) =>
-      api.watchedGalleryFeed(
+      watchedGalleryFeed(
         { view: "inbox", offset: 0, limit: 4, includeWatches: false },
         opts
       ),
@@ -133,24 +145,24 @@ const HOME_PREFETCH: readonly RoutePrefetchEntry[] = [
   },
   {
     queryKey: queryKeys.homeActivity(),
-    load: api.homeActivity,
+    load: homeActivity,
     landingOnly: true,
   },
   {
     queryKey: queryKeys.downloadsCompleted(),
-    load: api.downloadsCompleted,
+    load: downloadsCompleted,
     staleTime: QUERY_STALE_TIME.CONFIG,
     landingOnly: true,
   },
   {
     queryKey: queryKeys.lowConfidence(),
-    load: api.lowConfidenceCount,
+    load: lowConfidenceCount,
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
     landingOnly: true,
   },
   {
     queryKey: queryKeys.betterEditions("count"),
-    load: api.betterEditionWaitingCount,
+    load: betterEditionWaitingCount,
     staleTime: QUERY_STALE_TIME.CONFIG,
     landingOnly: true,
   },

@@ -6,7 +6,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { ImageOff } from "lucide-react";
-import { api } from "../lib/api";
+import { cbzImages, cbzPageUrl } from "../lib/api/cbz";
 import { seriesPreviewQuery } from "../lib/libraryPrefetch";
 import { QUERY_STALE_TIME } from "../lib/queryKeys";
 import { Select, Spinner, EmptyState, ErrorState } from "./ui";
@@ -19,7 +19,7 @@ const EMPTY_PAGES: string[] = [];
 function chapterImagesQuery(file: string | undefined) {
   return queryOptions({
     queryKey: ["cbz-images", file] as const,
-    queryFn: file ? ({ signal }) => api.cbzImages(file, { signal }) : skipToken,
+    queryFn: file ? ({ signal }) => cbzImages(file, { signal }) : skipToken,
     staleTime: QUERY_STALE_TIME.SHORT,
   });
 }
@@ -60,7 +60,7 @@ export function SeriesPreviewModal({
   const pages = React.useMemo(
     () =>
       chapterFile && imagesList
-        ? imagesList.map((image) => api.cbzPageUrl(chapterFile, image))
+        ? imagesList.map((image) => cbzPageUrl(chapterFile, image))
         : EMPTY_PAGES,
     [chapterFile, imagesList]
   );

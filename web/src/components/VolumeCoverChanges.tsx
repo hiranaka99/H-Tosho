@@ -6,7 +6,7 @@ import {
   type VolumeCoverReviewEntry,
 } from "../../../server/src/contracts/volumeCovers";
 import type { VolumeCover } from "../../../server/src/providers/types";
-import { api } from "../lib/api";
+import { volumeCovers } from "../lib/api/series";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
 import { LazyDetails } from "./LazyDetails";
@@ -214,7 +214,7 @@ export const VolumeCoverChanges = React.memo(function VolumeCoverChanges({
   const current = useQuery({
     queryKey: queryKeys.volumeCovers(seriesId, providerId, providerSeriesId),
     queryFn: ({ signal }) =>
-      api.volumeCovers(seriesId, providerId, providerSeriesId, { signal }),
+      volumeCovers(seriesId, providerId, providerSeriesId, { signal }),
     staleTime: QUERY_STALE_TIME.SHORT,
   });
   const entries = React.useMemo(

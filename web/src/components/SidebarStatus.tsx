@@ -10,7 +10,8 @@ import {
   XCircle,
   Ban,
 } from "lucide-react";
-import { api, type Job, type DownloadTask } from "../lib/api";
+import type { DownloadTask } from "../lib/api/downloads";
+import { cancelJob, jobs as getJobs, type Job } from "../lib/api/jobs";
 import { toast } from "../lib/toast";
 import {
   useDownloadActions,
@@ -51,7 +52,7 @@ const JobRow = React.memo(function JobRow({ job }: { job: Job }) {
   // sent it, and each shows the other's request as pending.
   const cancelMutation = useMutation({
     mutationKey: CANCEL_JOB_KEY,
-    mutationFn: api.cancelJob,
+    mutationFn: cancelJob,
     onSuccess: (_, id) => {
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
       void qc.invalidateQueries({ queryKey: queryKeys.job(id) });
@@ -257,7 +258,7 @@ export function SidebarStatus({ live = true }: { live?: boolean }) {
   const { activeJobs, attentionCount } =
     useQuery({
       queryKey: queryKeys.jobs(),
-      queryFn: api.jobs,
+      queryFn: getJobs,
       // Polled by the Settle tracker: an interval here would add its own timer.
       select: selectSidebarJobs,
     }).data ?? NO_SIDEBAR_JOBS;
