@@ -176,9 +176,102 @@ test("progress ticks leave settled history sections untouched", async ({
   expect(await headingsUnchanged()).toBe(true);
 });
 
+test("live downloads stay on the stream after browser reconnect", async ({
+  page,
+}) => {
+  const tasks = [download(1), download(2, { status: "paused" })];
+  const requests: string[] = [];
+  await page.route("**/api/downloads", (route) => {
+    requests.push(route.request().url());
+    return route.fulfill({ json: tasks });
+  });
+  await openManager(page, tasks);
+  const rows = page
+    .getByRole("region", { name: /^Active/ })
+    .getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  // Advance past the default freshness interval without waiting for a real disconnect.
+  await page.clock.setFixedTime(new Date(Date.now() + 60_000));
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+  });
+  await sendFrame(page, { type: "task", task: download(3) });
+  await expect(rows).toHaveCount(3);
+  expect(requests).toEqual([]);
+  await expect(rows).toHaveClass([/cv-row/, /cv-row/, /cv-row/]);
+});
+
+test("Completed requests import states only for mounted rows as the window moves", async ({
+  page,
+}) => {
+  const history = Array.from({ length: 200 }, (_, index) =>
+    completed(200 - index)
+  );
+  const requested = new Set<number>();
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/downloads/library")
+      for (const id of url.searchParams.get("ids")?.split(",") ?? [])
+        requested.add(Number(id));
+  });
+  await openManager(page, history);
+  await expect.poll(() => requested.size).toBe(5);
+  await page.getByRole("radio", { name: /^Completed/ }).click();
+  await expect.poll(() => requested.size).toBeGreaterThan(5);
+  expect(requested.size).toBeLessThan(51);
+  expect(requested.has(1)).toBe(false);
+  // The last window grows after the reader has reached the end.
+  await page.route("**/api/downloads/library?*", (route) => {
+    const ids =
+      new URL(route.request().url()).searchParams.get("ids")?.split(",") ?? [];
+    return route.fulfill({
+      json: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            state: "imported",
+            jobId: Number(id),
+            review: false,
+            series: [{ id: Number(id), name: `Imported ${id}` }],
+          },
+        ])
+      ),
+    });
+  });
+  await page.getByRole("main").evaluate((scroller) => {
+    scroller.scrollTop = scroller.scrollHeight;
+  });
+  await expect.poll(() => requested.has(1)).toBe(true);
+  expect(requested.has(100)).toBe(false);
+  await expect(
+    page.getByRole("link", { name: "Imported 1", exact: true })
+  ).toBeInViewport();
+});
+
 test("expanded completed history mounts a window and keeps keyboard actions available", async ({
   page,
 }) => {
+  await page.addInitScript(() => {
+    const observers = new WeakSet<ResizeObserver>();
+    const stats = { observers: 0, loops: 0 };
+    Reflect.set(window, "historyMeasurements", stats);
+    window.addEventListener("error", (event) => {
+      if (event.message.includes("ResizeObserver loop")) stats.loops++;
+    });
+    window.ResizeObserver = class extends ResizeObserver {
+      override observe(target: Element, options?: ResizeObserverOptions) {
+        if (
+          target.matches("[data-windowed] > li:not([data-window-gap])") &&
+          !observers.has(this)
+        ) {
+          observers.add(this);
+          stats.observers++;
+        }
+        super.observe(target, options);
+      }
+    };
+  });
   const history = Array.from({ length: 151 }, (_, index) =>
     completed(151 - index)
   );
@@ -223,6 +316,20 @@ test("expanded completed history mounts a window and keeps keyboard actions avai
     name: "Confirm removing this download from history",
   });
   await expect(confirm.getByRole("button", { name: "Keep" })).toBeFocused();
+  const main = page.getByRole("main");
+  for (const fraction of [0.75, 0.5, 0.25, 0, 1]) {
+    await main.evaluate(async (scroller, position) => {
+      scroller.scrollTop = position * scroller.scrollHeight;
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      );
+    }, fraction);
+    await expect(confirm.getByRole("button", { name: "Keep" })).toBeFocused();
+  }
+  await expect(confirm).toBeInViewport();
+  expect(
+    await page.evaluate(() => Reflect.get(window, "historyMeasurements"))
+  ).toEqual({ observers: 1, loops: 0 });
   await page.keyboard.press("Escape");
   await expect(oldest).toBeFocused();
   await page.route("**/api/downloads/1", (route) => {

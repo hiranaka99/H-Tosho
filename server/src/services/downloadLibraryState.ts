@@ -1,7 +1,10 @@
 import path from "node:path";
-import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray } from "drizzle-orm";
 import type { DownloadLibraryState } from "../contracts/downloads.js";
 import { getDb, schema } from "../db/index.js";
+import { topicRevision, trackTopic } from "../db/revisions.js";
+import { onTaskRowChange } from "../jobs/revision.js";
+import { deleteOldest } from "../lib/collections.js";
 import { jobQueue } from "../jobs/queue.js";
 import { readJobPayload } from "../jobs/storage.js";
 import { pendingMatchSuggestionSeriesIds } from "./matchSuggestions.js";
@@ -10,92 +13,134 @@ import { readField } from "../contracts/guards.js";
 /** Recent import jobs are enough: older downloads settled long ago and keep their newest job. */
 const JOB_SCAN_LIMIT = 2000;
 
+// Review status is independent of the import Task and is always read fresh.
+type ImportTarget =
+  | Omit<Extract<DownloadLibraryState, { state: "imported" }>, "review">
+  | Exclude<DownloadLibraryState, { state: "imported" }>;
+const settled = new Map<number, ImportTarget>();
+let historyRevision = 0;
+onTaskRowChange((id) => settled.delete(id));
+
+function importTargets(ids: Set<number>) {
+  const revision = topicRevision("sync_history");
+  if (revision !== historyRevision) {
+    settled.clear();
+    historyRevision = revision;
+  }
+  const targets = new Map<number, ImportTarget>();
+  const missing: number[] = [];
+  for (const id of ids) {
+    const cached = settled.get(id);
+    if (cached) targets.set(id, cached);
+    else missing.push(id);
+  }
+  if (!missing.length) return targets;
+
+  const jobs = getDb()
+    .select({
+      id: schema.jobs.id,
+      type: schema.jobs.type,
+      status: schema.jobs.status,
+      errorMessage: schema.jobs.errorMessage,
+      payloadJson: schema.jobs.payloadJson,
+      stateJson: schema.jobs.stateJson,
+    })
+    .from(schema.jobs)
+    .where(inArray(schema.jobs.id, missing))
+    .all();
+  for (const job of jobs) {
+    const jobId = job.id;
+    if (job.status === "queued" || job.status === "running") {
+      targets.set(jobId, { state: "importing", jobId });
+      continue;
+    }
+    let target: ImportTarget;
+    if (job.status === "completed") {
+      const { payload } = readJobPayload(
+        job.type,
+        job.payloadJson,
+        job.stateJson
+      );
+      target = {
+        state: "imported",
+        jobId,
+        series: jobQueue.contextForPayload(payload)?.series ?? [],
+      };
+    } else {
+      target = {
+        state: "failed",
+        jobId,
+        message:
+          job.status === "cancelled"
+            ? "The import task was cancelled."
+            : job.errorMessage,
+      };
+    }
+    targets.set(jobId, target);
+    settled.set(jobId, target);
+    if (settled.size > JOB_SCAN_LIMIT) deleteOldest(settled);
+  }
+  return targets;
+}
+
 /** Discovery paths compare case-insensitively on Windows, exactly elsewhere. */
 function pathKey(value: string): string {
   return process.platform === "win32" ? value.toLowerCase() : value;
 }
 
+// New scans can extend the index incrementally. A path edit or deletion
+// can uncover an older attempt, so rebuild even if the row count is unchanged.
+const SCAN_PATHS = "module:download_scan_paths";
+trackTopic(SCAN_PATHS, [
+  {
+    table: "jobs",
+    event: "UPDATE",
+    columns: ["payload_json", "type"],
+    when: "OLD.type = 'scan-downloaded' OR NEW.type = 'scan-downloaded'",
+  },
+  { table: "jobs", event: "DELETE", when: "OLD.type = 'scan-downloaded'" },
+]);
 let scanJobCache: {
-  count: number;
+  revision: number;
+  pathsRevision: number;
   maxId: number;
   byPath: Map<string, number>;
 } | null = null;
 
 function getScanDownloadedJobIndex(): Map<string, number> {
-  const db = getDb();
-  const stats = db
-    .select({
-      count: sql<number>`count(*)`,
-      maxId: sql<number>`coalesce(max(${schema.jobs.id}), 0)`,
-    })
-    .from(schema.jobs)
-    .where(eq(schema.jobs.type, "scan-downloaded"))
-    .get();
-  const count = stats?.count ?? 0;
-  const maxId = stats?.maxId ?? 0;
-
-  if (
-    scanJobCache &&
-    scanJobCache.count === count &&
-    scanJobCache.maxId === maxId
-  ) {
-    return scanJobCache.byPath;
-  }
-
-  if (
-    scanJobCache &&
-    count > scanJobCache.count &&
-    maxId > scanJobCache.maxId
-  ) {
-    const added = db
-      .select({ id: schema.jobs.id, payloadJson: schema.jobs.payloadJson })
-      .from(schema.jobs)
-      .where(
-        and(
-          eq(schema.jobs.type, "scan-downloaded"),
-          gt(schema.jobs.id, scanJobCache.maxId)
-        )
-      )
-      .orderBy(desc(schema.jobs.id))
-      .limit(JOB_SCAN_LIMIT)
-      .all();
-    if (added.length === count - scanJobCache.count) {
-      // Iterate oldest-to-newest (reverse) so newer job IDs overwrite older ones, matching full-scan newest-first behavior.
-      for (let i = added.length - 1; i >= 0; i--) {
-        const row = added[i];
-        try {
-          const scanned = readField(JSON.parse(row.payloadJson), "path");
-          if (typeof scanned === "string")
-            scanJobCache.byPath.set(pathKey(scanned), row.id);
-        } catch {
-          /* a malformed payload has no path to match */
-        }
-      }
-      scanJobCache.count = count;
-      scanJobCache.maxId = maxId;
-      return scanJobCache.byPath;
-    }
-  }
-
-  const byPath = new Map<string, number>();
-  const jobRows = db
+  const pathsRevision = topicRevision(SCAN_PATHS);
+  const revision = topicRevision("jobs:scan-downloaded", SCAN_PATHS);
+  if (scanJobCache?.revision === revision) return scanJobCache.byPath;
+  const previous =
+    scanJobCache?.pathsRevision === pathsRevision ? scanJobCache : null;
+  const byPath = previous?.byPath ?? new Map<string, number>();
+  const rows = getDb()
     .select({ id: schema.jobs.id, payloadJson: schema.jobs.payloadJson })
     .from(schema.jobs)
-    .where(eq(schema.jobs.type, "scan-downloaded"))
+    .where(
+      and(
+        eq(schema.jobs.type, "scan-downloaded"),
+        previous ? gt(schema.jobs.id, previous.maxId) : undefined
+      )
+    )
     .orderBy(desc(schema.jobs.id))
     .limit(JOB_SCAN_LIMIT)
     .all();
-  for (const row of jobRows) {
+  // Apply oldest first so the newest attempt wins for each path.
+  for (const row of rows.toReversed()) {
     try {
       const scanned = readField(JSON.parse(row.payloadJson), "path");
-      // Rows arrive newest first; the first job seen for a path wins.
-      if (typeof scanned === "string" && !byPath.has(pathKey(scanned)))
-        byPath.set(pathKey(scanned), row.id);
+      if (typeof scanned === "string") byPath.set(pathKey(scanned), row.id);
     } catch {
       /* a malformed payload has no path to match */
     }
   }
-  scanJobCache = { count, maxId, byPath };
+  scanJobCache = {
+    revision,
+    pathsRevision,
+    maxId: rows[0]?.id ?? previous?.maxId ?? 0,
+    byPath,
+  };
   return byPath;
 }
 
@@ -147,40 +192,11 @@ export function downloadLibraryStates(
     if (jobId !== undefined) jobIdByTask.set(task.id, jobId);
   }
   if (!jobIdByTask.size) return {};
-  // One query for every referenced job, projecting only what the states need.
-  const jobs = new Map(
-    db
-      .select({
-        id: schema.jobs.id,
-        type: schema.jobs.type,
-        status: schema.jobs.status,
-        errorMessage: schema.jobs.errorMessage,
-        payloadJson: schema.jobs.payloadJson,
-        stateJson: schema.jobs.stateJson,
-      })
-      .from(schema.jobs)
-      .where(inArray(schema.jobs.id, [...new Set(jobIdByTask.values())]))
-      .all()
-      .map((row) => [row.id, row])
-  );
-
-  const pendingSeries = new Map<
-    number,
-    Extract<DownloadLibraryState, { state: "imported" }>["series"]
-  >();
+  const targets = importTargets(new Set(jobIdByTask.values()));
   const allSeriesIds: number[] = [];
-  for (const task of tasks) {
-    const jobId = jobIdByTask.get(task.id);
-    const job = jobId !== undefined ? jobs.get(jobId) : undefined;
-    if (!job || job.status !== "completed") continue;
-    const payload = readJobPayload(
-      job.type,
-      job.payloadJson,
-      job.stateJson
-    ).payload;
-    const series = jobQueue.contextForPayload(payload)?.series ?? [];
-    pendingSeries.set(task.id, series);
-    for (const item of series) allSeriesIds.push(item.id);
+  for (const target of targets.values()) {
+    if (target.state === "imported")
+      for (const item of target.series) allSeriesIds.push(item.id);
   }
 
   let reviewIds: Set<number> = new Set();
@@ -193,31 +209,16 @@ export function downloadLibraryStates(
   }
 
   const result: Record<number, DownloadLibraryState> = {};
-  for (const task of tasks) {
-    const jobId = jobIdByTask.get(task.id);
-    if (jobId === undefined) continue;
-    const job = jobs.get(jobId);
-    if (!job) continue;
-    if (job.status === "queued" || job.status === "running") {
-      result[task.id] = { state: "importing", jobId };
-    } else if (job.status === "completed") {
-      const series = pendingSeries.get(task.id) ?? [];
-      result[task.id] = {
-        state: "imported",
-        jobId,
-        series,
-        review: series.some((item) => reviewIds.has(item.id)),
-      };
-    } else {
-      result[task.id] = {
-        state: "failed",
-        jobId,
-        message:
-          job.status === "cancelled"
-            ? "The import task was cancelled."
-            : job.errorMessage,
-      };
-    }
+  for (const [taskId, jobId] of jobIdByTask) {
+    const target = targets.get(jobId);
+    if (!target) continue;
+    result[taskId] =
+      target.state === "imported"
+        ? {
+            ...target,
+            review: target.series.some((item) => reviewIds.has(item.id)),
+          }
+        : target;
   }
   return result;
 }
