@@ -1,5 +1,5 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import type { DownloadTask, DownloadedGallery } from "./api";
+import type { DownloadTask, DownloadedGallery } from "./api/downloads";
 import {
   afterAction,
   clearedHistory,

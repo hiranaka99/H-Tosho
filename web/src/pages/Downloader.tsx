@@ -171,7 +171,7 @@ const DiscoverTabs = React.memo(function DiscoverTabs({
     queryKey: queryKeys.watchedGalleryFeed("inbox-count"),
     queryFn: ({ signal }) =>
       api.watchedGalleryFeed(
-        { view: "inbox", offset: 0, limit: 1 },
+        { view: "inbox", offset: 0, limit: 1, includeWatches: false },
         { signal }
       ),
     select: (feed) => feed.inboxCount,

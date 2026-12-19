@@ -1,4 +1,5 @@
-import type { DoujinSearchResult, DuplicateReport } from "./api";
+import type { DoujinSearchResult } from "./api/doujin";
+import type { DuplicateReport } from "./api/downloads";
 
 /** POST /api/downloads/library-matches accepts at most this many galleries per request. */
 export const LIBRARY_MATCH_CHUNK = 100;

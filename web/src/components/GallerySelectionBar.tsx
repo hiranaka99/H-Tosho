@@ -9,10 +9,12 @@ import {
   Merge,
   X,
 } from "lucide-react";
-import type { DoujinSearchResult } from "../lib/api";
+import type { DoujinSearchResult } from "../lib/api/doujin";
 import { cn, sourceDisplayName } from "../lib/utils";
 import { Button } from "./ui";
 import { useMediaQuery } from "../lib/useMediaQuery";
+import { useShortlist } from "../lib/useShortlist";
+import { MAX_FLIP_ROWS } from "../lib/listMotion";
 
 /** Same breakpoint as the bar's `lg:` classes (and the app shell). */
 const DESKTOP_QUERY = "(min-width: 1024px)";
@@ -50,6 +52,7 @@ interface GallerySelectionBarProps extends GallerySelectionActions {
 
 const ShortlistRow = React.memo(function ShortlistRow({
   galleryKey,
+  trackMotion,
   source,
   galleryId,
   title,
@@ -57,11 +60,12 @@ const ShortlistRow = React.memo(function ShortlistRow({
   onRemove,
 }: Pick<DoujinSearchResult, "source" | "galleryId" | "title" | "coverUrl"> & {
   galleryKey: string;
+  trackMotion: boolean;
   onRemove: GallerySelectionActions["onRemove"];
 }) {
   return (
     <li
-      data-gallery-shortlist-id={galleryKey}
+      data-gallery-shortlist-id={trackMotion ? galleryKey : undefined}
       className="flex min-w-0 items-center gap-2 border-b border-border py-2"
     >
       <span
@@ -127,6 +131,8 @@ export const GallerySelectionBar = React.memo(function GallerySelectionBar({
   // fits the viewport mounts, so the other never builds its list or observers.
   const desktop = useMediaQuery(DESKTOP_QUERY);
   const shown = mobile ? !desktop : desktop;
+  const listVisible = shown && (!mobile || listOpen);
+  const shortlist = useShortlist(listVisible ? items : []);
   React.useLayoutEffect(() => {
     const tray = ref.current;
     if (!shown || !mobile || !tray || !onHeightChange) return undefined;
@@ -219,12 +225,13 @@ export const GallerySelectionBar = React.memo(function GallerySelectionBar({
             aria-label="Selected galleries"
             className="grid max-h-[min(9rem,22dvh)] grid-cols-1 gap-x-6 overflow-y-auto overscroll-contain border-y border-border lg:max-h-48 lg:grid-cols-2 xl:grid-cols-3"
           >
-            {items.map(({ source, galleryId, title, coverUrl }) => {
+            {shortlist.visible.map(({ source, galleryId, title, coverUrl }) => {
               const key = `${source}:${galleryId}`;
               return (
                 <ShortlistRow
                   key={key}
                   galleryKey={key}
+                  trackMotion={items.length <= MAX_FLIP_ROWS}
                   source={source}
                   galleryId={galleryId}
                   title={title}
@@ -234,6 +241,26 @@ export const GallerySelectionBar = React.memo(function GallerySelectionBar({
               );
             })}
           </ol>
+          {shortlist.hasMore && (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-controls={listId}
+              onClick={shortlist.showMore}
+            >
+              Show more
+            </Button>
+          )}
+          {shortlist.expanded && (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-controls={listId}
+              onClick={shortlist.collapse}
+            >
+              Show fewer
+            </Button>
+          )}
         </>
       ) : (
         <p className="text-xs text-muted">
