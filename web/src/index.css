@@ -658,12 +658,13 @@ select {
       visibility 0s;
   }
 
+  .app-nav-drawer:not(.app-nav-open) .progress-stripes::after,
   .app-nav-drawer:not(.app-nav-open)
     :is(
       .animate-spin,
       .animate-indeterminate,
       .ui-progress-indeterminate,
-      .progress-stripes
+      .animate-pulse-soft
     ) {
     animation-play-state: paused;
   }
