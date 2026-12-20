@@ -592,7 +592,7 @@ function runWithDeadline<T>(
           resolve(value);
           return undefined;
         },
-        (error) => {
+        (error: unknown) => {
           if (settled) return;
           settled = true;
           cleanup();

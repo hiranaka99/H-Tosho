@@ -411,7 +411,7 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
         resolve(value);
         return undefined;
       },
-      (error) => {
+      (error: unknown) => {
         signal.removeEventListener("abort", onAbort);
         reject(error instanceof Error ? error : new Error(String(error)));
       }
@@ -713,7 +713,7 @@ function awaitInflight<T>(
         resolve(value);
         return undefined;
       },
-      (error) => {
+      (error: unknown) => {
         if (settled) return;
         settled = true;
         signal?.removeEventListener("abort", onAbort);

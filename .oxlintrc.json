@@ -1,7 +1,8 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "options": {
-    "typeAware": true
+    "typeAware": true,
+    "reportUnusedDisableDirectives": "error"
   },
   "env": {
     "es2022": true,
@@ -42,12 +43,16 @@
     "typescript/ban-ts-comment": "error",
     "typescript/no-unnecessary-type-assertion": "error",
     "typescript/no-unsafe-type-assertion": "error",
+    "typescript/no-unsafe-enum-assignment": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/restrict-plus-operands": "error",
 
     "typescript/no-floating-promises": "error",
     "typescript/no-misused-promises": "error",
     "typescript/await-thenable": "error",
     "typescript/return-await": ["error", "in-try-catch"],
     "typescript/only-throw-error": "error",
+    "typescript/use-unknown-in-catch-callback-variable": "error",
     "typescript/prefer-promise-reject-errors": "error",
     "promise/always-return": "error",
     "preserve-caught-error": "error",
@@ -135,7 +140,6 @@
         "**/*.spec.ts"
       ],
       "rules": {
-        "typescript/no-floating-promises": "off",
         "typescript/no-non-null-assertion": "off",
         "typescript/no-unsafe-assignment": "off",
         "typescript/no-unsafe-call": "off",
@@ -149,6 +153,23 @@
         "max-lines": "off",
         "max-depth": "off",
         "complexity": "off"
+      }
+    },
+    {
+      "files": ["**/test/**/*.{ts,tsx}", "**/*.{test,spec}.{ts,tsx}"],
+      "rules": {
+        "typescript/no-floating-promises": [
+          "error",
+          {
+            "allowForKnownSafeCalls": [
+              {
+                "from": "package",
+                "package": "node",
+                "name": ["test", "describe", "it"]
+              }
+            ]
+          }
+        ]
       }
     },
     {

@@ -555,10 +555,12 @@ async function rewriteZipEntryUnlocked(
   // atomic replacement.
   const tmpPath = path.join(path.dirname(srcPath), `.cbztmp-${randomUUID()}`);
   const src = await fs.promises.open(srcPath, "r");
-  const out = await fs.promises.open(tmpPath, "wx").catch(async (error) => {
-    await src.close();
-    throw error;
-  });
+  const out = await fs.promises
+    .open(tmpPath, "wx")
+    .catch(async (error: unknown) => {
+      await src.close();
+      throw error;
+    });
   let written = false;
   let stat!: fs.Stats;
   let expectedOutSize = 0;

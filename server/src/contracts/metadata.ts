@@ -1,11 +1,19 @@
 /** Pure metadata rules shared by preview and application. No I/O dependencies. */
 import { arrayOf, isNumber, isOneOf, objectOf, type Guard } from "./guards.js";
 
+export enum KavitaPublicationStatus {
+  Ongoing = 0,
+  Hiatus = 1,
+  Completed = 2,
+  Cancelled = 3,
+  Ended = 4,
+}
+
 export const PUBLICATION_STATUS = {
-  ONGOING: 0,
-  HIATUS: 1,
-  COMPLETED: 2,
-  CANCELLED: 3,
+  ONGOING: KavitaPublicationStatus.Ongoing,
+  HIATUS: KavitaPublicationStatus.Hiatus,
+  COMPLETED: KavitaPublicationStatus.Completed,
+  CANCELLED: KavitaPublicationStatus.Cancelled,
   UNKNOWN: undefined,
 } as const;
 export const SYNC_FIELDS = [

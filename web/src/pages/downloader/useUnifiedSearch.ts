@@ -415,7 +415,7 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
         });
         return undefined;
       })
-      .catch((e) => {
+      .catch((e: unknown) => {
         // A newer search or reset bumps the sequence first, so only an abort
         // that nothing replaced (unmount) reaches 'cancel'.
         if (seq !== seqRef.current) return;
@@ -447,19 +447,16 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
     startedRef.current = true;
     if (query !== undefined) dispatch({ type: "draft", value: query });
     run({ query: q }, "start");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const loadMore = React.useCallback(() => {
     if (state.status !== "idle" || !state.cursor || !state.hasMore) return;
     run({ cursor: state.cursor }, "more");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.status, state.cursor, state.hasMore]);
   const retrySource = React.useCallback(
     (source: string) => {
       if (state.status !== "idle" || !state.cursor) return;
       run({ cursor: state.cursor, retry: source }, "retry");
-      // eslint-disable-next-line react-hooks/exhaustive-deps
     },
     [state.status, state.cursor]
   );
@@ -478,7 +475,6 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
       if (!state.committed) return;
       startedRef.current = true;
       run({ query: state.committed }, "start");
-      // eslint-disable-next-line react-hooks/exhaustive-deps
     },
     [state.committed]
   );
@@ -502,7 +498,6 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
       return;
     startedRef.current = true;
     run({ query: state.committed }, "start");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     visible,
     state.committed,

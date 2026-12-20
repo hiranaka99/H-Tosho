@@ -35,7 +35,6 @@ export function useHeldOrder<T>(
   const lastShown = React.useRef(shown);
   React.useLayoutEffect(() => {
     if (holdable && !held && pointerInside.current)
-      // oxlint-disable-next-line react/set-state-in-effect -- the pointer position lives in a ref that render must not read; a layout effect holds the rows before they paint
       setHeld(lastShown.current.map(key));
   }, [holdable, held, key]);
   // After the effect above, so it still sees the rows painted before this render.
