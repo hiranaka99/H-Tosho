@@ -115,6 +115,7 @@ function decodeLastResults(json: string | null): WatchedSearchResultItem[] {
   }
 }
 
+type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type WatchRow = typeof schema.watchedSearches.$inferSelect;
 const ownedWatches = new Set<number>();
 const SCHEDULE_BATCH_SIZE = 20;
@@ -1448,7 +1449,7 @@ async function recordBetterEditions(
  * Keep the seen table bounded: drop the oldest rows beyond the retention cap.
  * Returns how many seen rows the watch keeps, for its stored seen count.
  */
-function pruneSeen(searchId: number, db: Db): number {
+function pruneSeen(searchId: number, db: Transaction): number {
   // COUNT instead of loading every seen row just to call .all().length.
   const counted = db
     .select({ n: sql<number>`count(*)` })
@@ -1893,7 +1894,7 @@ export function backfillNewGalleries(): number {
   });
 }
 
-function replayLegacyLastResults(db: Db): number {
+function replayLegacyLastResults(db: Transaction): number {
   const rows = db
     .select({
       id: schema.watchedSearches.id,

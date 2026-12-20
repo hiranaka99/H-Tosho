@@ -18,12 +18,12 @@ function openStream(deliver: (frame: DownloadEvent | "offline") => void) {
       retry = setTimeout(() => deliver("offline"));
       return;
     }
-    stream.onmessage = ({ data }: MessageEvent<unknown>) => {
+    stream.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
       if (typeof data !== "string") return;
       const frame = parseJson(data);
       if (isDownloadEvent(frame)) deliver(frame);
-    };
-    stream.onerror = () => {
+    });
+    stream.addEventListener("error", () => {
       deliver("offline");
       if (stream?.readyState === EventSource.CLOSED && retry === undefined) {
         retry = setTimeout(() => {
@@ -31,7 +31,7 @@ function openStream(deliver: (frame: DownloadEvent | "offline") => void) {
           open();
         }, STREAM_REOPEN_MS);
       }
-    };
+    });
   };
   open();
   return () => {

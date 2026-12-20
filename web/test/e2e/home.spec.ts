@@ -3839,7 +3839,7 @@ test.describe("Home answers before the server does", () => {
           super("data:text/event-stream,", options);
           super.close();
           window.addEventListener("test-download-event", (event) =>
-            this.onmessage?.(
+            this.dispatchEvent(
               new MessageEvent("message", {
                 data: (event as CustomEvent<string>).detail,
               })
@@ -3934,7 +3934,7 @@ test.describe("Home answers before the server does", () => {
           super("data:text/event-stream,", options);
           super.close();
           window.addEventListener("test-download-event", (event) =>
-            this.onmessage?.(
+            this.dispatchEvent(
               new MessageEvent("message", {
                 data: (event as CustomEvent<string>).detail,
               })
