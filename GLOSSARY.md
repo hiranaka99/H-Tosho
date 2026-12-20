@@ -66,6 +66,9 @@ _Avoid_: Finish, done (they blur whether an automatic retry is still coming)
 Where a gallery download stands: queued, resolving, downloading, packing, paused, retry scheduled, failed, cancelled or completed. Failed, cancelled and completed downloads have **Settled**; a paused one has not, but unlike the others it moves on only when the user resumes it. Every screen names a phase the same way.
 _Avoid_: Download status, active download (it blurred whether paused downloads or scheduled retries count), retrying or waiting to retry (nothing is being retried until the retry starts)
 
+**Page Transfer**:
+The part of a gallery download that retrieves one page from a **Doujin Provider**, including any retries or switches between mirrors for that page. Page retries keep the **Download Phase** at downloading, while a scheduled retry applies to the whole gallery download.
+
 **Retry Family**:
 A **Protected Merge** and all of its subsequent retries, linked together so completing or recovering any attempt updates the retained evidence across every sibling attempt.
 _Avoid_: Root job group, retry siblings

@@ -94,51 +94,6 @@ export function isTransientError(err: unknown): boolean {
 }
 
 /**
- * Stream a URL straight to a file, retrying transient failures (429/5xx/network/truncation)
- * with jittered backoff and Retry-After respect. Non-transient errors are rethrown
- * immediately so the caller can fall through to a per-page fallback or route refresh
- * without needless retries. Pages land complete-or-absent (`.part` + atomic rename),
- * so a crash never leaves a truncated file under the bare name the resume scan stats.
- */
-export async function fetchPageToFileWithRetry(
-  url: string,
-  headers: Record<string, string>,
-  destPath: string,
-  handlers: StreamProgressHandlers,
-  signal?: AbortSignal
-): Promise<number> {
-  const attempts = 5;
-  const delays = [2000, 6000, 15000, 40000];
-  let lastErr: unknown;
-  for (let i = 0; i < attempts; i++) {
-    signal?.throwIfAborted();
-    try {
-      return await fetchToFileStreaming(
-        url,
-        { headers, signal },
-        destPath,
-        handlers,
-        30_000,
-        { rejectHtml: true }
-      );
-    } catch (err) {
-      lastErr = err;
-      signal?.throwIfAborted();
-      if (!isTransientError(err)) throw err;
-      if (i < attempts - 1) {
-        const advised = errorRetryAfterMs(err);
-        const waitMs =
-          advised !== null
-            ? Math.max(advised, 250)
-            : jitterDelay(delays[i] ?? delays[delays.length - 1]);
-        await sleep(waitMs, signal);
-      }
-    }
-  }
-  throw lastErr;
-}
-
-/**
  * Download one page across an ordered list of mirror candidates, rotating
  * through every remaining mirror within each retry round before sleeping.
  * Permanently failing (non-transient) mirrors are dropped after their first
@@ -236,6 +191,10 @@ export async function retryTransient<T>(
   throw lastErr;
 }
 
+function hasUrl(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
 /**
  * Build the ordered list of candidate URLs for a page, re-resolving them against
  * the provider's *current* CDN routing state when it supports a live resolver
@@ -253,22 +212,9 @@ export async function resolvePageCandidates(
   if (gallery.resolvePageUrl) {
     try {
       const r = await gallery.resolvePageUrl(i, { forceRefresh, signal });
-      if (r && typeof r.url === "string" && r.url.length > 0) {
-        const candidates = [r.url];
-        const extras = Array.isArray(r.fallbacks)
-          ? r.fallbacks
-          : typeof r.fallback === "string" && r.fallback
-            ? [r.fallback]
-            : [];
-        for (const extra of extras) {
-          if (
-            typeof extra === "string" &&
-            extra.length > 0 &&
-            !candidates.includes(extra)
-          )
-            candidates.push(extra);
-        }
-        return candidates;
+      if (r && hasUrl(r.url)) {
+        const extras = Array.isArray(r.fallbacks) ? r.fallbacks : [r.fallback];
+        return [...new Set([r.url, ...extras.filter(hasUrl)])];
       }
       // The index is known to the resolver but it returned nothing. For strict
       // providers the static URL is not downloadable (it is HTML), so a null
@@ -285,9 +231,7 @@ export async function resolvePageCandidates(
   }
   const primary = gallery.pages[i];
   const fallback = gallery.pageFallbacks?.[i];
-  return [primary, fallback].filter(
-    (u): u is string => typeof u === "string" && u.length > 0
-  );
+  return [primary, fallback].filter(hasUrl);
 }
 
 /** Classify external errors once for persisted state and client guidance. */
