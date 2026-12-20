@@ -54,19 +54,19 @@ function completed(id: number): DownloadTask {
 async function openManager(page: Page, tasks: DownloadTask[], history = tasks) {
   await page.addInitScript(
     (snapshot: DownloadEvent) => {
-      class DownloadStream {
-        onmessage?: (event: MessageEvent<string>) => void;
+      class DownloadStream extends EventTarget {
         private send = (event: Event) => {
           if (event instanceof CustomEvent) this.receive(event.detail);
         };
 
         constructor() {
+          super();
           window.addEventListener("test-download-frame", this.send);
           queueMicrotask(() => this.receive(snapshot));
         }
 
         private receive(frame: unknown) {
-          this.onmessage?.(
+          this.dispatchEvent(
             new MessageEvent("message", { data: JSON.stringify(frame) })
           );
         }

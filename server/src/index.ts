@@ -9,6 +9,7 @@ import { createApp } from "./app.js";
 import { configureOutboundHttpDispatcher } from "./lib/http.js";
 import { jobQueue } from "./jobs/queue.js";
 import { runJob } from "./jobs/executor.js";
+// oxlint-disable-next-line import/no-unassigned-import -- registers the merge job hook and download publication guard
 import "./merge/index.js";
 import {
   getCredentialMap,

@@ -10,17 +10,16 @@ import {
 } from "../src/lib/useDownloadEvents.ts";
 
 /** The download stream as the browser offers it, driven by the test. */
-class FakeStream {
+class FakeStream extends EventTarget {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
   static readonly CLOSED = 2;
   static opened: FakeStream[] = [];
 
   readyState: number = FakeStream.CONNECTING;
-  onerror: ((event: Event) => void) | null = null;
-  onmessage: ((event: MessageEvent) => void) | null = null;
 
   constructor(readonly url: string) {
+    super();
     FakeStream.opened.push(this);
   }
 
@@ -31,7 +30,7 @@ class FakeStream {
   /** The server answers with the full list, as on every connect. */
   snapshot() {
     this.readyState = FakeStream.OPEN;
-    this.onmessage?.(
+    this.dispatchEvent(
       new MessageEvent("message", {
         data: JSON.stringify({ type: "snapshot", tasks: [] }),
       })
@@ -41,13 +40,13 @@ class FakeStream {
   /** The connection dropped; the browser is connecting again by itself. */
   drop() {
     this.readyState = FakeStream.CONNECTING;
-    this.onerror?.(new Event("error"));
+    this.dispatchEvent(new Event("error"));
   }
 
   /** An HTTP error answered the connection: the browser gives up for good. */
   fail() {
     this.readyState = FakeStream.CLOSED;
-    this.onerror?.(new Event("error"));
+    this.dispatchEvent(new Event("error"));
   }
 }
 

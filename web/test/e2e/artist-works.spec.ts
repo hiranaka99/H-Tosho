@@ -1,7 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { loadedChunksMatching } from "./chunks";
+import { loadedChunksMatching, saveData } from "./chunks";
 import { recommendationSet, seriesDetail } from "./fixtures";
 
 const mangaDexArtist = "9abe212d-e010-413d-b0de-8c14b96c19e8";
@@ -190,6 +190,9 @@ test.beforeEach(async ({ page }) => {
       },
     });
   });
+});
+
+async function openArtistWorks(page: Page) {
   await page.goto("/libraries?series=11&action=identify");
   await page.getByLabel("Username", { exact: true }).fill("upgrade-test");
   await page
@@ -204,11 +207,14 @@ test.beforeEach(async ({ page }) => {
   await page
     .getByRole("button", { name: "Browse artist works", exact: true })
     .click();
-});
+}
 
 test("Identify and Artist Works render covers without GalleryCard or Downloader ownership helpers", async ({
   page,
 }) => {
+  // Exclude idle route preloads so only on-demand dependencies are measured.
+  await page.addInitScript(saveData);
+  await openArtistWorks(page);
   await expect(
     page.getByRole("img", { name: "An unexpected catalogue title" })
   ).toBeVisible();
@@ -226,6 +232,7 @@ test("Identify and Artist Works render covers without GalleryCard or Downloader 
 test("artist browsing bypasses title matching, preserves provider pages, and reviews before applying", async ({
   page,
 }) => {
+  await openArtistWorks(page);
   const dialog = page.getByRole("dialog");
   await expect(
     dialog.getByLabel("Artist name or provider artist URL")
@@ -296,6 +303,7 @@ test("artist browsing bypasses title matching, preserves provider pages, and rev
 test("example URLs select the right provider and artist works survive a recoverable provider error", async ({
   page,
 }) => {
+  await openArtistWorks(page);
   const dialog = page.getByRole("dialog");
   const input = dialog.getByLabel("Artist name or provider artist URL");
   await input.fill(
@@ -338,6 +346,7 @@ test("example URLs select the right provider and artist works survive a recovera
 test("MyAnimeList people links open cover tiles and use MAL metadata review", async ({
   page,
 }, testInfo) => {
+  await openArtistWorks(page);
   const dialog = page.getByRole("dialog");
   await page.route("**/api/providers/myanimelist/artists?*", (route) =>
     route.fulfill({
@@ -403,6 +412,7 @@ test("MyAnimeList people links open cover tiles and use MAL metadata review", as
 test("artist choice, empty states, keyboard tabs and responsive themes stay usable", async ({
   page,
 }, testInfo) => {
+  await openArtistWorks(page);
   const dialog = page.getByRole("dialog");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addStyleTag({
@@ -467,6 +477,7 @@ test("artist choice, empty states, keyboard tabs and responsive themes stay usab
 test("guided review leads with what will change and folds away what needs no decision", async ({
   page,
 }) => {
+  await openArtistWorks(page);
   const dialog = page.getByRole("dialog");
   await dialog
     .getByRole("button", { name: /An unexpected catalogue title/ })
@@ -525,6 +536,7 @@ test("guided review leads with what will change and folds away what needs no dec
 test("a cover H-Tosho already applied is not proposed as a change", async ({
   page,
 }) => {
+  await openArtistWorks(page);
   appliedCoverUrl = work("anilist").coverUrl;
   const dialog = page.getByRole("dialog");
   await dialog
@@ -555,6 +567,7 @@ test("a cover H-Tosho already applied is not proposed as a change", async ({
 test("pasted artist URLs load works immediately without waiting for artist search, and paging keeps previous items visible", async ({
   page,
 }) => {
+  await openArtistWorks(page);
   const dialog = page.getByRole("dialog");
 
   // Hold artist-search lookup open while works returns immediately: works must

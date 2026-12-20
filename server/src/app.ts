@@ -3,7 +3,6 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import path from "node:path";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import type { Context, Env, Next } from "hono";
@@ -23,15 +22,13 @@ import {
   setup,
 } from "./services/auth.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
 /** Locate the built frontend (web/dist). Works from any cwd or staged update bundle. */
 function resolveWebDist(): string | null {
   const candidates = [
     ...(process.env.HTOSHO_WEB_DIST
       ? [path.resolve(process.env.HTOSHO_WEB_DIST)]
       : []),
-    path.resolve(__dirname, "../../web/dist"), // server/dist -> repo root or bundle root
+    path.resolve(import.meta.dirname, "../../web/dist"), // server/dist -> repo root or bundle root
     path.resolve(process.cwd(), "web/dist"), // run from repo root
   ];
   for (const dir of candidates) {

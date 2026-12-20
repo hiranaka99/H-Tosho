@@ -15,13 +15,14 @@ const { getDownloaderSettings, setDownloaderSettings } =
   await import("../src/services/settings.js");
 const { saveEhentaiAccount } =
   await import("../src/services/ehentaiAccount.js");
-const { resetEhentaiGate } = await import("../src/downloader/ehentaiGate.js");
+const { RequestAbortedError, resetEhentaiGate } =
+  await import("../src/downloader/ehentaiGate.js");
 const { mediaRouter } = await import("../src/routes/media.js");
 const { mediaProxyUrl } = await import("../src/downloader/publicCovers.js");
 const { resolvePageCandidates } = await import("../src/downloader/requests.js");
 const { downloadPages } = await import("../src/downloader/transfer.js");
 const { ehentaiProvider } = await import("../src/downloader/ehentai.js");
-const { EhentaiUpstreamError } =
+const { EhentaiUpstreamError, fetchEhentaiImage } =
   await import("../src/downloader/ehentaiClient.js");
 import type { DoujinGallery } from "../src/downloader/types.js";
 
@@ -669,6 +670,32 @@ test("E-Hentai downloads use pinned H@H transport with per-page approval isolati
     fs.readFileSync(path.join(tmpDir, "page-names.json"), "utf8")
   ) as Record<string, string>;
   assert.deepEqual(sidecar, { "0": "01.png", "1": "02.jpg" });
+});
+
+test("aborting an image write cleans up the part file before a retry", async () => {
+  const url = "https://ehgt.org/g/retry.jpg";
+  const destPath = path.join(dataDir, "retry.jpg");
+  const options = {
+    site: "exhentai" as const,
+    galleryKey: "retry",
+    referer: "https://exhentai.org/s/3333333333/5500002-1",
+    destPath,
+  };
+  route = () => ({ status: 200, body: JPEG, contentType: "image/jpeg" });
+  const controller = new AbortController();
+  await assert.rejects(
+    fetchEhentaiImage(url, {
+      ...options,
+      signal: controller.signal,
+      onBytes: () => controller.abort(),
+    }),
+    RequestAbortedError
+  );
+  assert.equal(fs.existsSync(`${destPath}.part`), false);
+  assert.equal(fs.existsSync(destPath), false);
+
+  await fetchEhentaiImage(url, options);
+  assert.deepEqual(fs.readFileSync(destPath), JPEG);
 });
 
 test("E-Hentai download rejects corrupt/HTML H@H body before atomic rename and fails immediately on HTTP 509 quota", async () => {
