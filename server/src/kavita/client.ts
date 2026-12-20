@@ -18,6 +18,7 @@ import {
 import {
   KAVITA_MIN_SERVER_VERSION,
   KavitaLibraryType,
+  KavitaPublicationStatus,
   isKavitaChapterDto,
   isKavitaLibraryDto,
   isKavitaPersonDto,
@@ -1597,7 +1598,7 @@ export class KavitaClient {
         remove.has("publicationStatus") &&
         metadata.publicationStatus === applied.publicationStatus
       )
-        metadata.publicationStatus = 0;
+        metadata.publicationStatus = KavitaPublicationStatus.Ongoing;
       if (remove.has("webLinks") && same(metadata.webLinks, applied.webLinks))
         metadata.webLinks = "";
       if (remove.has("summary")) metadata.summaryLocked = false;

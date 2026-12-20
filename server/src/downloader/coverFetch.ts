@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DATA_DIR } from "../db/index.js";
+import { errnoCode } from "../contracts/guards.js";
 import { toUint8Array } from "../lib/httpCompress.js";
 import { mapLimit, readBodyWithCap } from "../lib/http.js";
 import {
@@ -271,12 +272,10 @@ async function getFromDisk(file: string): Promise<Media | null> {
       await removeDiskEntry(file, entry);
       return null;
     }
-    const raw = await fs
-      .readFile(file)
-      .catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") forgetDiskEntry(file, entry);
-        throw error;
-      });
+    const raw = await fs.readFile(file).catch((error: unknown) => {
+      if (errnoCode(error) === "ENOENT") forgetDiskEntry(file, entry);
+      throw error;
+    });
     const magic = raw.subarray(0, 5);
     let media: Media;
     if (magic.equals(MEDIA_MAGIC) || magic.equals(MEDIA_MAGIC_V1)) {

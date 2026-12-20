@@ -452,7 +452,7 @@ export async function downloadPages(
   };
 
   const workers = Array.from({ length: Math.min(concurrency, total) }, () =>
-    worker().catch((error) => {
+    worker().catch((error: unknown) => {
       ctx.stopped = true;
       ctx.controller.abort(error);
       wakePaused(ctx);

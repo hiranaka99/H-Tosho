@@ -824,7 +824,7 @@ function formatRemaining(seconds: number): string {
 function copyText(text: string, success: string): void {
   navigator.clipboard.writeText(text).then(
     () => toast({ tone: "success", title: success }),
-    (error) =>
+    (error: unknown) =>
       toast({
         tone: "danger",
         title: "Could not copy",

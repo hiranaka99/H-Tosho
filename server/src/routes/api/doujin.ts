@@ -224,7 +224,7 @@ api.post("/doujin/search/unified", async (c) => {
         void work
           .then(
             (page) => write({ type: "page", page: publicUnifiedCovers(page) }),
-            (e) => {
+            (e: unknown) => {
               const { status, body: errorBody } = unifiedError(e);
               write({
                 type: "error",

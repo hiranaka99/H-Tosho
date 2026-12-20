@@ -1394,7 +1394,7 @@ async function scanLibrary(
   });
   scan = { done, downloaded };
   if (serveStale) {
-    void done.catch((error) => {
+    void done.catch((error: unknown) => {
       console.warn("Could not refresh the duplicate library", error);
     });
     return;

@@ -992,7 +992,7 @@ export class AppUpdateManager {
         : this.applyBundleUpdate(targetRelease);
 
     void runPromise
-      .catch((error) => {
+      .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         this.setProgress({
           phase: "failed",

@@ -1320,7 +1320,7 @@ export class DownloadQueue {
         recursive: true,
         force: true,
       })
-      .catch((err) =>
+      .catch((err: unknown) =>
         console.warn("[h-tosho] failed to remove download scratch dir:", err)
       );
     this.broadcastRemovals([id]);
@@ -1377,7 +1377,7 @@ export class DownloadQueue {
           recursive: true,
           force: true,
         })
-        .catch((err) =>
+        .catch((err: unknown) =>
           console.warn("[h-tosho] failed to remove download scratch dir:", err)
         );
     }
@@ -1494,7 +1494,7 @@ export class DownloadQueue {
         if (!next) break;
         this.running++;
         const runPromise = this.process(next)
-          .catch((error) => {
+          .catch((error: unknown) => {
             console.warn(
               `[h-tosho] unexpected error in download worker #${next.id}:`,
               error

@@ -236,7 +236,7 @@ async function fixture(
       }
       res.statusCode = 404;
       res.end(JSON.stringify({ error: "Unexpected fixture request" }));
-    })().catch((err) => {
+    })().catch((err: unknown) => {
       if (!res.headersSent) res.statusCode = 500;
       res.end(err instanceof Error ? err.message : String(err));
     });
