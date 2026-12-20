@@ -2,7 +2,6 @@ import { JobConflict } from "../jobs/queue.js";
 import { Hono } from "hono";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { readField } from "../contracts/guards.js";
 import { api as kavita } from "./api/kavita.js";
 import { api as series } from "./api/series.js";
@@ -34,7 +33,7 @@ api.onError((error, c) => {
 api.get("/health", (c) =>
   c.json({ ok: true, name: "h-tosho", time: new Date().toISOString() })
 );
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
 /** App version shown in the UI; read once at startup (static per deployment). */
 const APP_VERSION: string | null = (() => {
   try {
@@ -42,7 +41,7 @@ const APP_VERSION: string | null = (() => {
     const version = readField(
       JSON.parse(
         fs.readFileSync(
-          path.join(__dirname, "..", "..", "package.json"),
+          path.join(import.meta.dirname, "..", "..", "package.json"),
           "utf8"
         )
       ),

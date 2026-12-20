@@ -325,10 +325,10 @@ function pinnedGet(
       );
     }
     const pinnedIp = await resolvePinnedAddress(parsed.hostname);
-    return new Promise<PinnedResponse>((resolve, reject) => {
+    let streamDone: Promise<void> | undefined;
+    const request = new Promise<PinnedResponse>((resolve, reject) => {
       let settled = false;
       let activeRes: Pick<http.IncomingMessage, "destroy"> | null = null;
-      let streamDone: Promise<void> | null = null;
       const fail = (error: Error): void => {
         if (settled) return;
         settled = true;
@@ -340,13 +340,7 @@ function pinnedGet(
           /* already destroyed */
         }
         cleanup();
-        // Wait for any active .part writer to close and remove its temp file
-        // before rejecting so an immediate retry cannot race on the same path.
-        if (streamDone) {
-          void streamDone.finally(() => reject(error));
-        } else {
-          reject(error);
-        }
+        reject(error);
       };
       const onAbort = (): void => {
         fail(new RequestAbortedError());
@@ -553,8 +547,7 @@ function pinnedGet(
               }
               return { writeError, written };
             })();
-            streamDone = streamTask.then(() => undefined);
-            void streamTask.then(({ writeError, written }) => {
+            streamDone = streamTask.then(({ writeError, written }) => {
               if (writeError) {
                 fail(writeError);
               } else if (!settled) {
@@ -620,6 +613,14 @@ function pinnedGet(
       });
       req.end();
     });
+    try {
+      return await request;
+    } catch (error) {
+      // An abort can settle the request while the .part writer is still active.
+      // Wait for close and cleanup before a retry can reuse the same path.
+      await streamDone;
+      throw error;
+    }
   };
   return doRequest(startUrl, 0);
 }

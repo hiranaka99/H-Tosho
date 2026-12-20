@@ -21,7 +21,7 @@ const appVersion = (() => {
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  define: { __APP_VERSION__: JSON.stringify(appVersion) },
+  define: { HTOSHO_APP_VERSION: JSON.stringify(appVersion) },
   server: {
     port: 5173,
     proxy: {

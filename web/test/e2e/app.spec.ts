@@ -1821,16 +1821,16 @@ test("authenticated download events stream over the upgraded HTTP adapter", asyn
           events.close();
           reject(new Error("No download snapshot received"));
         }, 5000);
-        events.onmessage = (event) => {
+        events.addEventListener("message", (event) => {
           clearTimeout(timer);
           events.close();
           resolve(JSON.parse(event.data));
-        };
-        events.onerror = () => {
+        });
+        events.addEventListener("error", () => {
           clearTimeout(timer);
           events.close();
           reject(new Error("Download stream failed"));
-        };
+        });
       })
   );
   expect(snapshot.type).toBe("snapshot");

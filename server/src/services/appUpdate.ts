@@ -4,7 +4,6 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createInflateRaw, crc32 } from "node:zlib";
 import {
@@ -58,9 +57,8 @@ const ALLOWED_DOWNLOAD_HOSTS = new Set([
   "codeload.github.com",
 ]);
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_APP_ROOT = path.resolve(__dirname, "..", "..", "..");
-const RUNNING_TS_SOURCE = fileURLToPath(import.meta.url).endsWith(".ts");
+const DEFAULT_APP_ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
+const RUNNING_TS_SOURCE = import.meta.filename.endsWith(".ts");
 
 export class AppUpdateError extends Error {
   constructor(
