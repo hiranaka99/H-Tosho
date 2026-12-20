@@ -403,6 +403,96 @@ test("a failure is classified by the status it states, not by digits in an id or
 
 // ---------------- Transfer smart refresh, multi-server failover, immediate resume progress ----------------
 
+test("a retry drops the failed attempt's bytes while another worker reports progress", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const refreshing = Promise.withResolvers<void>();
+  const reported = Promise.withResolvers<void>();
+  const bytes: number[] = [];
+  const gallery: DoujinGallery = {
+    source: "ehentai",
+    galleryId: "progress",
+    title: "Retry progress",
+    tags: [],
+    artists: [],
+    pages: ["https://cdn.test/a.jpg", "https://cdn.test/b.jpg"],
+    async downloadPage(index, dest, opts) {
+      if (index === 0 && !opts.forceRefresh) {
+        opts.onAttemptStart?.();
+        opts.onProgress?.(10, null);
+        throw new EhentaiUpstreamError("Stale node", "unavailable", 404);
+      }
+      if (index === 0) {
+        refreshing.resolve();
+        await reported.promise;
+      } else {
+        await refreshing.promise;
+        t.mock.timers.tick(100);
+      }
+      opts.onAttemptStart?.();
+      opts.onProgress?.(3, 3);
+      if (index === 1) reported.resolve();
+      fs.writeFileSync(dest, "img");
+      return { bytes: 3, ext: "jpg" };
+    },
+  };
+  await downloadPages(
+    gallery,
+    1,
+    makeSettings({ maxImageConcurrency: 2 }),
+    makeCtx(),
+    fs.mkdtempSync(path.join(dataDir, "progress-")),
+    (_id, patch) => {
+      if (typeof patch.bytesCurrent === "number")
+        bytes.push(patch.bytesCurrent);
+    }
+  );
+  assert.deepEqual(bytes.slice(0, 2), [10, 3]);
+  assert.equal(bytes.at(-1), 6);
+});
+
+test("the last failed mirror decides whether a page gets a route refresh", async () => {
+  for (const [first, last] of [
+    [404, 403],
+    [403, 404],
+  ]) {
+    const calls: string[] = [];
+    globalThis.fetch = async (input) => {
+      const { pathname } = new URL(String(input));
+      calls.push(pathname);
+      if (pathname === "/fresh.webp") return new Response("image");
+      return new Response(null, { status: pathname === "/a" ? first : last });
+    };
+    const gallery: DoujinGallery = {
+      source: "nhentai",
+      galleryId: "mixed",
+      title: "Mixed mirror errors",
+      tags: [],
+      artists: [],
+      pages: ["https://cdn.test/static.jpg"],
+      async resolvePageUrl(_index, opts) {
+        return opts?.forceRefresh
+          ? { url: "https://cdn.test/fresh.webp" }
+          : { url: "https://cdn.test/a", fallback: "https://cdn.test/b" };
+      },
+    };
+    const result = downloadPages(
+      gallery,
+      1,
+      makeSettings(),
+      makeCtx(),
+      fs.mkdtempSync(path.join(dataDir, "mixed-")),
+      noop
+    );
+    if (last === 403) {
+      await assert.rejects(result, /HTTP 403/);
+      assert.deepEqual(calls, ["/a", "/b"]);
+    } else {
+      assert.equal((await result)[0].name, "01.webp");
+      assert.deepEqual(calls, ["/a", "/b", "/fresh.webp"]);
+    }
+  }
+});
+
 test("transfer refreshes immediately on HTTP 404, skips refresh on 403, fails over across 3+ servers, and emits resumed progress immediately", async () => {
   const tmpDir = fs.mkdtempSync(path.join(dataDir, "transfer-smart-"));
   let forceCalls = 0;
