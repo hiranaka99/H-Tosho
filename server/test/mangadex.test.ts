@@ -629,6 +629,55 @@ describe("MangaDexProvider cover URLs", () => {
     assert.equal(second.get("batch-manga-c"), first.get("batch-manga-c"));
   });
 
+  it("Identify and full metadata keep the same first Volume 1 winner across pages", async () => {
+    const mangaId = "paged-covers";
+    const cover = (id: string, locale: string) => ({
+      id,
+      attributes: {
+        volume: "1",
+        fileName: `${id}.jpg`,
+        locale,
+        updatedAt: "2025-01-01",
+      },
+      relationships: [{ type: "manga", id: mangaId }],
+    });
+    const offsets: (string | null)[] = [];
+    globalThis.fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === `/manga/${mangaId}`)
+        return Response.json({
+          data: { id: mangaId, attributes: { title: { en: "Paged covers" } } },
+        });
+      if (url.pathname !== "/cover")
+        throw new Error(`Unexpected fetch: ${url.href}`);
+      const offset = url.searchParams.get("offset");
+      offsets.push(offset);
+      const data =
+        offset === "0"
+          ? [
+              ...Array.from({ length: 99 }, (_, i) => cover(`ja-${i}`, "ja")),
+              cover("first-en", "en"),
+            ]
+          : [cover("tied-en", "en")];
+      return Response.json({ response: "collection", data });
+    };
+
+    const preview = await mangaDexProvider.preferredSeriesCoverUrls([
+      mangaId,
+      "no-cover",
+    ]);
+    assert.deepEqual(offsets, ["0", "100"]);
+    offsets.length = 0;
+    const metadata = await mangaDexProvider.getSeriesMetadata(mangaId);
+    assert.deepEqual(offsets, ["0", "100"]);
+    const expected =
+      "https://uploads.mangadex.org/covers/paged-covers/first-en.jpg";
+    assert.equal(preview.get(mangaId), expected);
+    assert.equal(preview.get("no-cover"), undefined);
+    assert.equal(metadata.coverUrl, expected);
+    assert.deepEqual(metadata.volumeCovers, [{ number: 1, url: expected }]);
+  });
+
   it("preferredSeriesCoverUrls does not cache transient errors so retries can succeed", async () => {
     let attempts = 0;
     globalThis.fetch = async (input) => {

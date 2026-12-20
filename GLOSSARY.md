@@ -19,6 +19,9 @@ A recommendation to follow an artist based on downloaded galleries or picks mark
 A catalog H-Tosho matches Kavita series against to obtain their metadata: AniList, MangaDex or MyAnimeList.
 _Avoid_: Provider (on its own), metadata source
 
+**MangaDex Cover Selection**:
+For each volume, H-Tosho prefers English covers, then Japanese, then all other languages, choosing the most recently updated cover in the preferred group and keeping the first result on an exact tie. The series uses the Volume 1 cover when available and MangaDex’s main cover otherwise.
+
 **Protected Merge**:
 An operation that combines local archives and queued downloads into a single Kavita series folder while preserving every affected series' **Field Policy** and blocking unapproved title changes.
 _Avoid_: Merge protection, series merge job, merge group
