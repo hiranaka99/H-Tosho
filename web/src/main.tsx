@@ -12,7 +12,6 @@ import { Toaster } from "./lib/toast";
 import { AuthProvider } from "./lib/AuthContext";
 import { ThemeProvider } from "./lib/theme";
 import { SettingsDraftsProvider } from "./lib/SettingsDrafts";
-import { NavigationGuard } from "./lib/NavigationGuard";
 import { preloadRouteChunk } from "./lib/routeChunks";
 import {
   prefetchLandingRouteData,
@@ -50,7 +49,6 @@ const router = createBrowserRouter([
               <SettleTrackerProvider>
                 <DownloadsProvider>
                   <App />
-                  <NavigationGuard />
                   <Toaster />
                 </DownloadsProvider>
               </SettleTrackerProvider>

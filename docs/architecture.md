@@ -1379,6 +1379,11 @@ behaviour is documented in the [README](../README.md) and the
   restarted the server. It knows by the update status: only a new server process
   goes from an update's phases back to `idle`, since a failed update reports
   `failed`.
+- React Router supports one navigation blocker at a time. Settings mounts
+  `NavigationGuard` on its own page so `ComicInfoModal` can block navigation
+  from Libraries or the Downloader while any archive has unsaved edits. The
+  editor's existing discard dialog resets or resumes the blocked navigation.
+  Reloads and leaving the site still use the browser's `beforeunload` prompt.
 - `lib/settleTracker.ts` is the **Settle** tracker (see the
   [glossary](../GLOSSARY.md)), mounted once at the app root by
   `SettleTrackerProvider`. It runs the only Task list poll and receives every

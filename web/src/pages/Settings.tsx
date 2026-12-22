@@ -114,6 +114,7 @@ import {
 import { useDepsChanged } from "../lib/useDepsChanged";
 import { useEhentaiAccount } from "../lib/useEhentaiAccount";
 import { useAuth } from "../lib/AuthContext";
+import { NavigationGuard } from "../lib/NavigationGuard";
 import { useTheme, type Theme } from "../lib/theme";
 import {
   DraftFeedback,
@@ -3595,6 +3596,7 @@ export function Settings() {
 
   return (
     <RevealContext.Provider value={revealed}>
+      <NavigationGuard />
       <div className="flex flex-col gap-4">
         <PageHeader
           icon={<SlidersHorizontal className="h-5 w-5" />}

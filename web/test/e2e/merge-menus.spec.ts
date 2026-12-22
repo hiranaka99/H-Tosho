@@ -147,6 +147,89 @@ test.beforeEach(async ({ page }) => {
   ).toBeVisible();
 });
 
+async function openComicInfoFromHome(page: Page) {
+  await page.route("**/api/cbz/comicinfo?**", (route) =>
+    route.fulfill({
+      json: {
+        path: "/library/50/Chapter 01.cbz",
+        hasEntry: false,
+        fields: {},
+        order: [],
+        raw: null,
+      },
+    })
+  );
+  const menu = page.getByRole("button", { name: "Open navigation" });
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole("link", { name: "Libraries", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Actions for Garden Stories 01" })
+    .click();
+  await page.getByRole("menuitem", { name: "Edit ComicInfo.xml" }).click();
+  const editor = page.getByRole("dialog", { name: "Edit ComicInfo" });
+  const title = editor.getByRole("textbox", { name: /^Title/ });
+  const prompt = page.getByRole("dialog", { name: "Discard unsaved changes?" });
+  return { editor, title, prompt };
+}
+
+test("Back asks before discarding ComicInfo edits and resumes the same navigation", async ({
+  page,
+}) => {
+  const { editor, title, prompt } = await openComicInfoFromHome(page);
+  await title.fill("Garden draft");
+
+  await page.goBack();
+  await expect(prompt).toBeVisible();
+  await expect(page).toHaveURL(/\/libraries\/7$/);
+  await prompt.getByRole("button", { name: "Keep editing" }).click();
+  await expect(title).toHaveValue("Garden draft");
+
+  await page.goBack();
+  await prompt.getByRole("button", { name: "Discard changes" }).click();
+  await expect(page).toHaveURL("/");
+  await expect(
+    page.getByRole("heading", { name: "Home", exact: true })
+  ).toBeVisible();
+  await expect(editor).toBeHidden();
+});
+
+test("ComicInfo guards app links and lets Back through once edits are reverted", async ({
+  page,
+}) => {
+  const { title, prompt } = await openComicInfoFromHome(page);
+  await title.fill("Garden draft");
+  // The modal covers the sidebar. Activate its link without a pointer.
+  await page.locator('nav a[href="/jobs"]').dispatchEvent("click");
+  await expect(prompt).toBeVisible();
+  await expect(page).toHaveURL(/\/libraries\/7$/);
+  await page.keyboard.press("Escape");
+  await expect(title).toHaveValue("Garden draft");
+  await title.clear();
+  await page.goBack();
+  await expect(page).toHaveURL("/");
+  await expect(prompt).toBeHidden();
+});
+
+test("Back continues once the last ComicInfo draft is queued for saving", async ({
+  page,
+}) => {
+  const { editor, title, prompt } = await openComicInfoFromHome(page);
+  const save = Promise.withResolvers<void>();
+  await page.route("**/api/jobs", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await save.promise;
+    await route.fulfill({ json: { id: 9903 } });
+  });
+  await title.fill("Garden draft");
+  await editor.getByRole("button", { name: "Queue save" }).click();
+  await expect(editor.getByRole("button", { name: /Queueing/ })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/libraries\/7$/);
+  save.resolve();
+  await expect(page).toHaveURL("/");
+  await expect(prompt).toBeHidden();
+});
+
 test("reopening ComicInfo after a save Task settles shows the updated chapter", async ({
   page,
 }) => {
