@@ -1,5 +1,45 @@
 # Changelog
 
+## v5.0.0
+
+Automatic matching is now much more careful: it leaves the series you already had alone and applies only matches it is certain of, and a whole matching Task can be undone. Doujinshi features are now optional, light novels are told apart from manga, you can choose the title language, and Docker images are available for ARM64.
+
+- **Safer automatic matching.** The first time H-Tosho scans a library, it records the series already there and never changes them on its own. Their matches appear under **Matches to review** on Home instead. For series added later, a match is applied without asking only when the titles are the same or nearly the same, the part numbers agree and no other entry fits equally well. Before, a 72% title match was enough. Anything less certain waits for your review. **Auto-match N unmatched** still covers existing series when you ask for it, under the same rule.
+- **Kavita locks are respected.** Automatic matching keeps every field you locked in Kavita, including the title inside CBZ files, and the Task lists them under **Kept protected**. To write a locked field, select it yourself and choose **Apply & Sync**.
+- **Undo a matching Task.** Open a finished matching Task and choose **Preview undo** to see the earlier values, then **Undo this Task** to bring them back. Previous matches return and new ones are cleared. Series you edited since are skipped, and scans won't reapply a cleared match. This works for Tasks that run after the upgrade.
+- **Doujinshi features are optional.** New installs are asked whether to show adult content from gallery sites. While the features are off, Discover, gallery sections and download settings are hidden and H-Tosho contacts no gallery site. Turning them off keeps your files, follows and history. Change it under **Settings → Sources → Doujinshi features**.
+- **Light novels and manga.** H-Tosho follows Kavita's library type, or the **Content type** you choose under **Library tools**. Light-novel libraries are matched only with novels, and in manga libraries a manga wins a tie with a novel. Each candidate now shows its type.
+- **Title language.** Choose English, romaji, native, the provider's default or **Keep current title** under **Settings → Sources → Title language**, and override it for one library in **Library tools**.
+- **Move Kavita to a new address.** H-Tosho recognizes the same Kavita server at a new address and moves your matches, Protected Fields, settings and history with it. When it can't tell, it asks before saving. The Auth Key has to be entered again when the address changes, so a saved key is never sent to another server.
+- **Stay signed in.** Sessions survive restarts and updates, for up to 30 days. Changing your username or password signs out every other browser, and a [forgotten password](README.md#reset-a-forgotten-password) can be reset from the command line.
+- **A database copy before every upgrade.** When a new version has to upgrade the database, H-Tosho first saves a copy in the `backups` folder of its data folder and keeps the last two. The README explains [how to restore one](README.md#restore-a-database-copy).
+- **ARM64 and smaller Docker image.** The image is now published for `linux/arm64` as well as `linux/amd64`. It no longer contains build tools and frontend packages, which makes the amd64 image about 45% smaller.
+- **Age rating on adult downloads.** New adult downloads carry the **Adults Only 18+** rating in ComicInfo.xml, so Kavita's account age restrictions apply to them. Existing files stay as they are.
+- **Notice about usage reports.** Home now explains the anonymous usage report, with a button to turn it off. New installs send nothing until that notice has been shown.
+- **Faster with large libraries.** Libraries on network storage, long download histories and several open tabs put less load on the server. Duplicate checks remember archives they have already read, Following history and Better editions load faster, idle recommendations no longer wake network drives, and all tabs share one download connection.
+- **Everyday use.** A tab left open during an update offers a **Reload** instead of failing. **Back** and **Forward** return to the spot where you left a page. Leaving the ComicInfo editor with unsaved edits asks first, and dismissing a message no longer closes the dialog behind it.
+- **Fixes.**
+  - Discord alerts refused by a rate limit are sent again, up to three times, instead of being lost.
+  - A Protected Merge that is retried after a crash or an interruption records the right file for its downloads, also when the library is reached through a linked folder.
+  - A title with characters that XML can't hold is written the same way to Kavita and to CBZ files.
+  - Titles in Japanese, Korean, Chinese, Cyrillic and other scripts are compared by their own letters when matching.
+  - A provider update you dismissed no longer comes back because its volume covers couldn't be read once.
+  - Switching a search between Hitomi.la, nHentai and E-Hentai keeps its filters and exclusions.
+  - A Hitomi search that couldn't read the site's index reports an error instead of showing incomplete results.
+  - A temporary E-Hentai ban is reported as a ban, and a broken redirect from an image host can no longer stop the server.
+  - Download progress reconnects by itself after the server restarts.
+  - H-Tosho starts when its folder is reached through a link.
+
+### Upgrade notes
+
+- **Docker installs must pull the new image.** The image itself changed, so **App updates** can't install this release in place.
+- **You need to sign in once after upgrading.** After that, sessions survive restarts.
+- **Automatic matching does less on its own.** Series that used to be matched on a similar title now wait under **Matches to review**. Libraries that an earlier scan clearly covered keep matching new series. If H-Tosho can't tell whether a library was scanned before, it treats the series already there as existing ones and leaves them alone.
+- **Scripts that call H-Tosho's API** must now send the header `X-H-Tosho-Web-App: 1` on every request that changes something, including sign-in. A reverse proxy has to let that header through.
+- The database is upgraded on the first start (14 migrations) after a copy is saved. This needs free disk space for the copy. H-Tosho stops without changing anything if it can't write it. To return to an older version, restore that copy.
+- Upgraded installs keep doujinshi features on, the provider's default titles and their usage report setting.
+- Archives deleted outside H-Tosho can take up to 60 seconds to disappear from Better editions.
+
 ## v4.8.0
 
 **All sources** search on the Downloader can now be sorted, with results from every source merged in date order. This release also adds an anonymous daily usage report, which is on by default and can be turned off in Settings.

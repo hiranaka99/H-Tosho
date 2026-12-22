@@ -13,7 +13,7 @@ body:
     attributes:
       label: H-Tosho version
       description: Shown under the H-Tosho name in the sidebar.
-      placeholder: v4.8.0
+      placeholder: v5.0.0
     validations:
       required: true
   - type: dropdown
