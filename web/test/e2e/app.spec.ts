@@ -181,6 +181,7 @@ test("changing Kavita servers clears cached library series before returning to L
   ).toBeVisible();
   await navigate(page, "Settings");
   await page.locator("#kavita-base-url").fill("https://b.test");
+  await page.locator("#kavita-auth-key").fill("key-b");
   const saveBar = page.getByRole("region", { name: "Unsaved settings" });
   await saveBar
     .getByRole("button", { name: "Save changes", exact: true })
@@ -249,6 +250,92 @@ test("saving a Kavita connection shows the save's test result without checking K
   ).toBeVisible();
   expect(statusChecks).toBe(checksBeforeSave);
   expect(errors).toEqual([]);
+});
+
+test("changing the Kavita address asks for the Auth Key again and says why", async ({
+  page,
+}) => {
+  const saves: unknown[] = [];
+  let baseUrl = "https://a.test";
+  let restored = false;
+  let releaseStatus!: () => void;
+  const statusReleased = new Promise<void>((resolve) => {
+    releaseStatus = resolve;
+  });
+  await page.route("**/api/kavita/status", async (route) => {
+    if (restored) await statusReleased;
+    await route.fulfill({
+      json: { configured: true, baseUrl, hasApiKey: true, error: null },
+    });
+  });
+  await page.route("**/api/kavita/connection", async (route) => {
+    saves.push(route.request().postDataJSON());
+    baseUrl = "https://b.test";
+    await route.fulfill({
+      json: {
+        saved: true,
+        connected: false,
+        test: "Unauthorized",
+        error: "Unauthorized",
+        canRestore: true,
+        previousBaseUrl: "https://a.test",
+      },
+    });
+  });
+  await page.route("**/api/kavita/connection/restore", async (route) => {
+    baseUrl = "https://a.test";
+    restored = true;
+    await route.fulfill({ json: { restored: true, baseUrl } });
+  });
+  await page.goto("/settings");
+  const address = page.locator("#kavita-base-url");
+  const key = page.locator("#kavita-auth-key");
+  const keepsKey = page.getByText("A key is saved. Leave blank to keep it.");
+  const asksForKey = page.getByText(
+    "The server address changed, so enter its Auth Key. H-Tosho only sends the saved key to the address it was saved for."
+  );
+  await expect(address).toHaveValue("https://a.test");
+  await expect(keepsKey).toBeVisible();
+
+  // Another spelling of the saved address still uses the saved key.
+  await address.fill("https://a.test/");
+  await expect(keepsKey).toBeVisible();
+  await expect(asksForKey).toHaveCount(0);
+
+  await address.fill("https://b.test");
+  await expect(asksForKey).toBeVisible();
+  await expect(keepsKey).toHaveCount(0);
+  const saveButton = page
+    .getByRole("region", { name: "Unsaved settings" })
+    .getByRole("button", { name: "Save changes", exact: true });
+  await saveButton.click();
+  await expect(key).toBeFocused();
+  await expect(key).toHaveAttribute("aria-invalid", "true");
+  expect(saves).toEqual([]);
+
+  await key.fill("key-b");
+  await saveButton.click();
+  await expect(
+    page.getByText("Saved, but the connection test failed.", { exact: true })
+  ).toBeVisible();
+  expect(saves).toEqual([{ baseUrl: "https://b.test", apiKey: "key-b" }]);
+  await expect(keepsKey).toBeVisible();
+
+  // The previous connection comes back without its key, even before Kavita
+  // answers the status check that follows.
+  await page
+    .getByRole("button", { name: "Revert to previous connection" })
+    .click();
+  await expect(
+    page.getByText("Previous connection restored.", { exact: true })
+  ).toBeVisible();
+  await expect(address).toHaveValue("https://a.test");
+  await expect(key).toHaveValue("");
+  await expect(keepsKey).toBeVisible();
+  await expect(asksForKey).toHaveCount(0);
+  releaseStatus();
+  // Nothing is left to save or discard.
+  await expect(saveButton).toHaveCount(0);
 });
 
 for (const [name, reply, title] of [

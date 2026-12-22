@@ -207,8 +207,11 @@ Kavita metadata; stored match tags are used if that metadata is unavailable.
 
 ### Move Kavita to a new address
 
-When your Kavita server gets a new address, enter it under **Settings → Kavita →
-Kavita connection** and save. H-Tosho compares the installation ID Kavita
+When your Kavita server gets a new address, enter it with its Auth Key under
+**Settings → Kavita → Kavita connection** and save. The key is needed again
+because H-Tosho only sends the saved one to the address it was saved for. If the
+connection test fails, **Revert to previous connection** brings back the earlier
+address and its key. H-Tosho compares the installation ID Kavita
 reports. If it is the same server, your matches, Protected Fields, suggestions,
 library settings, history and Tasks move to the new address, and Settings says
 that the server was recognized. If you had used the new address before, your
