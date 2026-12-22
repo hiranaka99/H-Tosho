@@ -19,6 +19,8 @@ import {
   setMatchRefreshIntervalDays,
   getSendUsageData,
   setSendUsageData,
+  markUsageNoticeShown,
+  dismissUsageNotice,
   setDoujinFeatures,
   getTitleLanguage,
   setTitleLanguage,
@@ -47,7 +49,10 @@ import {
   EhentaiUpstreamError,
 } from "../../downloader/ehentaiClient.js";
 import { RequestAbortedError } from "../../downloader/ehentaiGate.js";
-import { forgetUsageInstall } from "../../services/usageReport.js";
+import {
+  forgetUsageInstall,
+  showUsageNotice,
+} from "../../services/usageReport.js";
 
 import { errMsg } from "../../lib/errors.js";
 import { CREDENTIAL_FIELDS } from "./helpers.js";
@@ -147,7 +152,17 @@ api.get("/settings", (c) => {
     watchedSearchIntervalMinutes: getWatchedSearchIntervalMinutes(),
     titleLanguage: getTitleLanguage(),
     sendUsageData: getSendUsageData(),
+    showUsageNotice: showUsageNotice(),
   });
+});
+
+api.put("/settings/usage-notice", async (c) => {
+  const action = (await readJsonObject(c))?.action;
+  if (action === "shown") {
+    if (showUsageNotice()) markUsageNoticeShown();
+  } else if (action === "dismiss") dismissUsageNotice();
+  else return c.json({ error: "Unknown notice action" }, 400);
+  return c.json({ ok: true });
 });
 
 api.put("/settings/usage-data", async (c) => {

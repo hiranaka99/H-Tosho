@@ -19,6 +19,7 @@ declare global {
 
 export interface AuthStatus {
   setupRequired: boolean;
+  showUsageNotice?: boolean;
   authenticated: boolean;
   username: string | null;
   doujinFeatures: DoujinFeatures | null;

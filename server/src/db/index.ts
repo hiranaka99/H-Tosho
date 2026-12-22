@@ -3,6 +3,7 @@ import { pruneMetadataHistory } from "./metadataRetention.js";
 import {
   hasPendingMigrations,
   keepProviderTitles,
+  keepUsageReporting,
   migrateSchema,
   splitLegacyJobState,
 } from "./migrations.js";
@@ -308,6 +309,7 @@ function migrateLegacyDatabases(canonicalFile: string): void {
         recoverLegacyConfirmations(destination);
         seedUpgradeBaselines(destination);
         keepProviderTitles(destination);
+        keepUsageReporting(destination);
         destination.exec(`INSERT OR IGNORE INTO owned_galleries (source, gallery_id)
           SELECT source, gallery_id FROM gallery_tags UNION SELECT source, gallery_id FROM download_queue WHERE status = 'completed'`);
       });

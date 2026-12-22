@@ -596,15 +596,49 @@ export function getSendUsageData(): boolean {
   return sendUsageDataSetting.get();
 }
 
-export function setSendUsageData(enabled: boolean): void {
+export function usageNoticeState(): "waiting" | "ready" | "dismissed" {
+  const row = getDb()
+    .select()
+    .from(schema.keyValueStore)
+    .where(eq(schema.keyValueStore.key, "usageNotice"))
+    .get();
+  const state = parseJson(row?.valueJson);
+  return state === "ready" || state === "dismissed" ? state : "waiting";
+}
+
+export function markUsageNoticeShown(): void {
   getDb()
     .insert(schema.keyValueStore)
-    .values({ key: "sendUsageData", valueJson: JSON.stringify(enabled) })
+    .values({ key: "usageNotice", valueJson: JSON.stringify("ready") })
+    .onConflictDoNothing()
+    .run();
+}
+
+export function dismissUsageNotice(): void {
+  const valueJson = JSON.stringify("dismissed");
+  getDb()
+    .insert(schema.keyValueStore)
+    .values({ key: "usageNotice", valueJson })
     .onConflictDoUpdate({
       target: schema.keyValueStore.key,
-      set: { valueJson: JSON.stringify(enabled) },
+      set: { valueJson },
     })
     .run();
+}
+
+export function setSendUsageData(enabled: boolean): void {
+  getDb().transaction(() => {
+    const valueJson = JSON.stringify(enabled);
+    getDb()
+      .insert(schema.keyValueStore)
+      .values({ key: "sendUsageData", valueJson })
+      .onConflictDoUpdate({
+        target: schema.keyValueStore.key,
+        set: { valueJson },
+      })
+      .run();
+    if (!enabled) dismissUsageNotice();
+  });
   sendUsageDataSetting.clear();
 }
 
