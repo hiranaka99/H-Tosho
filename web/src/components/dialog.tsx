@@ -2,7 +2,7 @@
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X, AlertTriangle, CheckCircle2 } from "lucide-react";
-import { cn } from "../lib/utils";
+import { cn, eventElement } from "../lib/utils";
 import { Button, Spinner } from "./ui";
 
 export function Dialog({
@@ -24,6 +24,7 @@ export function Dialog({
 export function DialogContent({
   children,
   className,
+  onPointerDownOutside,
   ...props
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>) {
   return (
@@ -36,6 +37,13 @@ export function DialogContent({
           className
         )}
         {...props}
+        onPointerDownOutside={(event) => {
+          if (eventElement(event.target)?.closest("[data-toast]")) {
+            event.preventDefault();
+            return;
+          }
+          onPointerDownOutside?.(event);
+        }}
       >
         {children}
         <DialogPrimitive.Close

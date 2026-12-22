@@ -1369,6 +1369,9 @@ behaviour is documented in the [README](../README.md) and the
 
 ## Frontend
 
+- Shared `DialogContent` in `components/dialog.tsx` ignores outside presses on
+  `[data-toast]` cards from `lib/toast.tsx`, including **Dismiss** and **Undo**.
+  Other outside presses still reach the dialog’s own handler and Radix.
 - Pages and tests import named endpoints and types from `lib/api/<domain>`.
   Transport and errors live in `lib/api/core.ts`. Use its `apiFetch()` for
   changes so they carry the header the server requires. Each domain imports
