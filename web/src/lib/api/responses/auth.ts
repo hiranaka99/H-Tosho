@@ -4,6 +4,7 @@ import {
   literal,
   nullable,
   objectOf,
+  optional,
   type Guard,
 } from "../../../../../server/src/contracts/guards";
 import type { AuthStatus } from "../auth";
@@ -17,6 +18,7 @@ const isDoujinFeatures: Guard<DoujinFeatures> = literal(
 
 export const isAuthStatus: Guard<AuthStatus> = objectOf({
   setupRequired: isBoolean,
+  showUsageNotice: optional(isBoolean),
   authenticated: isBoolean,
   username: nullable(isString),
   doujinFeatures: nullable(isDoujinFeatures),

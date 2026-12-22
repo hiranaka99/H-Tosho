@@ -359,6 +359,7 @@ describe("sending usage reports", () => {
   beforeEach(() => {
     fs.rmSync(USAGE_REPORT_FILE, { force: true });
     settings.setSendUsageData(true);
+    settings.markUsageNoticeShown();
   });
 
   test("sends once a day under one random ID", async (t) => {
@@ -446,6 +447,7 @@ describe("sending usage reports", () => {
 
 describe("the Send anonymous usage data setting", () => {
   test("takes only a boolean, and turned off deletes the ID at once", async (t) => {
+    settings.markUsageNoticeShown();
     t.mock.method(console, "log", () => {});
     for (const enabled of ["no", 0, null, undefined])
       assert.equal((await putUsageData({ enabled })).status, 400);

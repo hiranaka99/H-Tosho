@@ -112,6 +112,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return (
       <AuthScreen
         setupRequired={status.setupRequired}
+        showUsageNotice={status.showUsageNotice}
         onAuthenticated={handleAuthenticated}
       />
     );
@@ -184,9 +185,11 @@ function DoujinFeaturesQuestion() {
 
 function AuthScreen({
   setupRequired,
+  showUsageNotice,
   onAuthenticated,
 }: {
   setupRequired: boolean;
+  showUsageNotice?: boolean;
   onAuthenticated: (status: AuthStatus) => void;
 }) {
   const [username, setUsername] = React.useState("");
@@ -287,6 +290,11 @@ function AuthScreen({
                   onChange={(event) => setConfirmPassword(event.target.value)}
                 />
               </div>
+            )}
+            {setupRequired && showUsageNotice && (
+              <p className="text-sm text-muted">
+                Anonymous usage reports are on. You can turn them off on Home.
+              </p>
             )}
             {error && (
               <p

@@ -36,9 +36,10 @@ backend, and the precompressed Brotli/gzip assets the production server uses.
 
 `npm run dev` loads `server/dev.env`, which sets `DO_NOT_TRACK=1`, so
 development copies send no anonymous usage report; run it with `DO_NOT_TRACK=0`
-to test the reporter. `npm start` sends the report like any install once it has
-run for 10 minutes; set `DO_NOT_TRACK=1` in its environment to keep it out of
-the numbers. The tests and the browser-test server never start the reports.
+to test the reporter. `npm start` first checks for a report after 10 minutes.
+A fresh install waits for the notice on Home. Set `DO_NOT_TRACK=1` in its
+environment to keep it out of the numbers. The tests and the browser-test
+server never start the reports.
 
 See [docs/architecture.md](docs/architecture.md) and [GLOSSARY.md](GLOSSARY.md)
 for how the code is organized and the terms it uses, and the
