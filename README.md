@@ -46,10 +46,8 @@ docker compose up -d
 ```
 
 Open **http://localhost:8787**, or your server's address on port 8787. Your
-data is kept in the `h-tosho-data` volume.
-
-The prebuilt image is for linux/amd64. On ARM, clone the repository, uncomment
-`build: .` in `docker-compose.yml`, and run `docker compose up -d --build`.
+data is kept in the `h-tosho-data` volume. Prebuilt images are published for
+`linux/amd64` and `linux/arm64`.
 
 ### Without Docker
 

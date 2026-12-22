@@ -1,8 +1,8 @@
 services:
   h-tosho:
-    # Prebuilt image for linux/amd64 from the GitHub Container Registry. To build
-    # from a local checkout instead (for example on ARM), uncomment `build: .`
-    # and start with `docker compose up -d --build`.
+    # Prebuilt multi-arch image (linux/amd64, linux/arm64) from the GitHub
+    # Container Registry. To build from a local checkout instead, uncomment
+    # `build: .` and start with `docker compose up -d --build`.
     image: ghcr.io/hiranaka99/h-tosho:latest
     # build: .
     container_name: h-tosho

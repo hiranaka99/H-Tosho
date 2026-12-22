@@ -91,9 +91,10 @@ modules export (`anilistPacing`, `nhentaiRateLimits`, `malPagePacing`,
 
 ### Docker image check
 
-CI checks the image on non-docs pull requests and before publishing any
-release tag. To run the same check locally, build the candidate and pull
-the last stable release under separate names.
+CI checks both `linux/amd64` and `linux/arm64` images on non-docs pull requests
+and before publishing any release tag. To run the same check locally for either
+architecture, build the candidate and pull the last stable release under
+separate names.
 
 ```bash
 docker build --platform linux/amd64 -t h-tosho:check .
@@ -102,11 +103,14 @@ node scripts/check-image.mjs --platform linux/amd64 \
   --image h-tosho:check --previous ghcr.io/hiranaka99/h-tosho:latest
 ```
 
+For ARM64, use `--platform linux/arm64` throughout. If the last stable release
+only supports amd64, keep `docker pull --platform linux/amd64` and add
+`--previous-platform linux/amd64` to the check command.
+
 The script uses local images and disposable volumes. It starts the candidate
 on an empty volume and on one where the previous release created an account.
 Each server must report the expected sign-in status and stop cleanly. The
-containers have only loopback networking and set `DO_NOT_TRACK=1`. If the
-previous release needs a different platform, pass `--previous-platform`.
+containers have only loopback networking and set `DO_NOT_TRACK=1`.
 
 ## Pull requests
 
@@ -123,9 +127,10 @@ previous release needs a different platform, pass `--previous-platform`.
 
 Publishing a GitHub release (not just pushing a tag or saving a draft) runs the
 [release workflow](.github/workflows/docker-release.yml). It builds the tagged
-commit, checks and pushes a linux/amd64 image to `ghcr.io/<owner>/h-tosho`,
-and attaches the in-app update bundle to the release. It signs in with the
-built-in `GITHUB_TOKEN`, so no repository secrets are needed.
+commit and checks the image on both `linux/amd64` and `linux/arm64` before
+pushing that multi-platform image to `ghcr.io/<owner>/h-tosho`. It also attaches
+the in-app update bundle to the release. It signs in with the built-in
+`GITHUB_TOKEN`, so no repository secrets are needed.
 
 A stable release tagged `v2.14.0`, for example, publishes the image tags
 `v2.14.0`, `2.14.0`, and `latest`. Prereleases get their version tags but don't
