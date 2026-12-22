@@ -185,13 +185,16 @@ test("a series' menu starts a Better Edition Search, and its find is listed with
   ).toBe(true);
 
   // The existing preview opens from the card.
-  await card
-    .getByRole("button", { name: `View details for ${fixture.find.title}` })
-    .click();
+  const viewDetails = card.getByRole("button", {
+    name: `View details for ${fixture.find.title}`,
+  });
+  await viewDetails.click();
   const details = page.getByRole("dialog");
   await expect(details.getByText(fixture.find.title).first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(details).toBeHidden();
+  // Focus returns just after the dialog is gone; Enter below must not land here.
+  await expect(viewDetails).toBeFocused();
 
   // Download, from the keyboard, opens the Download better edition review.
   const sent = await acceptEnqueuesAfterReview(page, 4100);

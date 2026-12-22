@@ -80,14 +80,12 @@ test("global scan-new triggers a Kavita scan before listing series and skips aut
   insertMatchRow(102, "matched");
 
   const requests: string[] = [];
-  let libraryCalls = 0;
   let seriesCalls = 0;
   let taskCalls = 0;
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
     requests.push(url);
     if (url.endsWith("/api/Library/libraries")) {
-      libraryCalls += 1;
       return Response.json([
         {
           id: 1,
