@@ -278,6 +278,15 @@ const apply = (selectedTitle?: string, excludedFields?: string[]) =>
     cover: false,
   });
 
+test("an update check proposes a former synonym when it becomes the English title", async () => {
+  titles = { romaji: ROMAJI };
+  library(ROMAJI);
+  await run("match-series", ONE_SERIES);
+  assert.equal(kavita.name, ROMAJI);
+  titles = { romaji: ROMAJI, english: "Frieren at the Funeral" };
+  assert.deepEqual(await proposedTitles(), ["Title: Frieren at the Funeral"]);
+});
+
 test("an update check proposes the title in the chosen language once the provider adds it", async () => {
   titles = { romaji: ROMAJI };
   library("Frieren at the Funeral");

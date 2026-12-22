@@ -907,7 +907,13 @@ class MangaDexProvider extends BaseProvider {
     // The matcher scores every known variant (autoMatch.bestVariant), so the
     // ComicInfo.Series choices must cover the same set — otherwise a candidate
     // whose best-matching name is an alternate title fails apply validation.
-    const titleOptions = [...new Set(this.titleVariants(a))];
+    const titlesByLanguage = this.titlesByLanguage(a);
+    const titleOptions = [
+      ...new Set([
+        ...this.titleVariants(a),
+        ...Object.values(titlesByLanguage),
+      ]),
+    ];
     if (!titleOptions.includes(title)) titleOptions.unshift(title);
 
     let releaseDate: string | undefined;
@@ -1008,7 +1014,7 @@ class MangaDexProvider extends BaseProvider {
       providerSeriesId,
       title: typeof title === "string" ? title : "Unknown",
       titleOptions,
-      titlesByLanguage: this.titlesByLanguage(a),
+      titlesByLanguage,
       year: a.year ? Number(a.year) : undefined,
       releaseDate,
       summary: summaryText,

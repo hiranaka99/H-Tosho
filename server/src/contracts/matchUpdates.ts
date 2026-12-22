@@ -66,8 +66,8 @@ const LIST_LABELS = {
 /** The provider title a check compares (see services/titleChoices). */
 export interface ProposedTitle {
   title: string;
-  /** It is due because the title language changed, even if it was already offered. */
-  languageChanged: boolean;
+  /** A different title is now preferred, even if it was already offered. */
+  defaultChanged: boolean;
 }
 
 function preview(values: string[]): string {
@@ -86,18 +86,18 @@ export function diffMatchedMetadata(
   applied: SeriesMetadata,
   latest: SeriesMetadata,
   protectedFields: readonly string[] = [],
-  proposed: ProposedTitle = { title: latest.title, languageChanged: false }
+  proposed: ProposedTitle = { title: latest.title, defaultChanged: false }
 ): MatchUpdateChange[] {
   const changes: MatchUpdateChange[] = [];
   const allowed = (field: ProtectedField) => !protectedFields.includes(field);
   // The applied title can be any alternative the user chose, so only a
   // provider title outside every option seen at apply time is new, unless the
-  // user has since chosen another title language.
+  // preferred title in the chosen language has changed.
   const latestTitle = text(proposed.title);
   if (
     allowed("title") &&
     latestTitle &&
-    (proposed.languageChanged ||
+    (proposed.defaultChanged ||
       ![applied.title, ...(applied.titleOptions ?? [])].some(
         (title) => key(title) === key(latestTitle)
       ))

@@ -1407,6 +1407,18 @@ describe("MangaDex titles in the work's own language", () => {
       },
       relationships: [],
     },
+    {
+      id: "spelled-out",
+      attributes: {
+        title: { ja: "月路郵便局" },
+        altTitles: [
+          { english: "Moontrail Post Office" },
+          { romaji: "Tsukiji Yuubinkyoku" },
+        ],
+        originalLanguage: "ja",
+      },
+      relationships: [],
+    },
   ];
   const stub = () => {
     globalThis.fetch = async (input) => {
@@ -1441,6 +1453,7 @@ describe("MangaDex titles in the work's own language", () => {
         ["Amber Mailroom", undefined],
         ["Moontrail Post Office", ["Dalgil Ucheguk", "달길 우체국"]],
         ["Yun Deng Zhan", ["雲燈站", "云灯站"]],
+        ["月路郵便局", undefined],
       ]
     );
   });
@@ -1477,6 +1490,14 @@ describe("MangaDex titles in the work's own language", () => {
     assert.deepEqual(await metadataTitles("hong-kong"), [
       "Yun Deng Zhan",
       ["Yun Deng Zhan", "雲燈站", "云灯站"],
+    ]);
+  });
+
+  it("keeps English and romaji alternatives selectable when their keys are spelled out", async () => {
+    stub();
+    assert.deepEqual(await metadataTitles("spelled-out"), [
+      "月路郵便局",
+      ["月路郵便局", "Moontrail Post Office", "Tsukiji Yuubinkyoku"],
     ]);
   });
 });

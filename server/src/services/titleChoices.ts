@@ -125,8 +125,8 @@ export function appliedTitleFrom(
 
 /**
  * The provider title an update check compares with a match, and whether it is
- * due because the title language changed since the match was applied. A title
- * the user picked is never due for that reason, nor one the series already has.
+ * due because the setting or the title in that language changed. A title the
+ * user picked is never due for that reason, nor one the series already has.
  */
 export function proposedTitle(
   applied: SeriesMetadata,
@@ -142,9 +142,10 @@ export function proposedTitle(
     appliedTitleFrom(latest, applied.title, "provider");
   return {
     title,
-    languageChanged:
+    defaultChanged:
       from !== "picked" &&
-      from !== titleLanguage &&
+      // Provider's default keeps the pre-upgrade rule for known alternatives.
+      (from !== titleLanguage || titleLanguage !== "provider") &&
       !carriesTitle(applied.title, title) &&
       !carriesTitle(currentTitle, title),
   };
