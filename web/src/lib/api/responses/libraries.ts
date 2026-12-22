@@ -59,6 +59,7 @@ export const isSaveConnectionReply = objectOf({
   error: maybe(isString),
   /** The new address is the same Kavita server, so its records moved there. */
   recordsMoved: maybe(isBoolean),
+  installationChanged: maybe(isBoolean),
   /** The address the save replaced: blank when none was saved. */
   previousBaseUrl: isString,
 });

@@ -25,6 +25,7 @@ const KAVITA_QUERIES = new Set<string>(
     queryKeys.cbzSeriesFiles(),
     queryKeys.recommendationLibraries(),
     queryKeys.homeMatches(),
+    queryKeys.homeUpdates(),
     queryKeys.homeActivity(),
   ].map(([root]) => root)
 );
@@ -63,6 +64,7 @@ export async function applyKavitaConnectionSave(
   }
 ): Promise<void> {
   const sameServer =
+    !result.installationChanged &&
     result.previousBaseUrl.trim() !== "" &&
     serverKey(result.previousBaseUrl) === serverKey(saved.baseUrl);
   qc.setQueryData<KavitaStatus>(queryKeys.kavitaStatus(), {
@@ -71,7 +73,8 @@ export async function applyKavitaConnectionSave(
     hasApiKey: true,
     version: result.version ?? null,
     // Describes the server the status was read from, so only that one keeps it.
-    ...(previous?.apiVersion !== undefined &&
+    ...(!result.installationChanged &&
+    previous?.apiVersion !== undefined &&
     previous.baseUrl !== undefined &&
     serverKey(previous.baseUrl) === serverKey(saved.baseUrl)
       ? { apiVersion: previous.apiVersion }

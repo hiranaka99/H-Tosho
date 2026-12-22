@@ -645,3 +645,24 @@ test("reusing an address keeps each installation's records through switches and 
   assert.deepEqual(matches(), { 11: "replacement" });
   assert.deepEqual(await protectedFields(11), ["summary"]);
 });
+
+test("a saved address that was offline cannot donate its records when a replacement comes online", async () => {
+  const [a, b] = [newAddress(), newAddress()];
+  serverAt(b, "offline-original");
+  await connect(b);
+  matchSeries(11, "original");
+  await protect(11, "title");
+  serverAt(a, "away-while-offline");
+  await connect(a);
+  network.delete(b);
+  assert.equal((await connect(b, false)).connected, false);
+  serverAt(b, "online-replacement");
+  const result = await connect(b);
+  assert.deepEqual(matches(), {});
+  assert.deepEqual(await protectedFields(11), []);
+  assert.equal(result.installationChanged, true);
+  serverAt(b, "offline-original");
+  await connect(b);
+  assert.deepEqual(matches(), { 11: "original" });
+  assert.deepEqual(await protectedFields(11), ["title"]);
+});

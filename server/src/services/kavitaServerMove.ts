@@ -119,7 +119,7 @@ export function switchKavitaState(
       !next.installId ||
       previous.installId === next.installId)
   )
-    return;
+    return undefined;
   // The first configured server inherits legacy data.
   if (from) stashKavitaState(previous);
   const saved = prepareDestination(to, next.installId);
@@ -127,6 +127,7 @@ export function switchKavitaState(
     if (!from) stashKavitaState(previous);
     restoreConnectionState(saved);
   }
+  return saved?.installId;
 }
 
 /** Move the live installation, merging only compatible destination rows. */

@@ -289,6 +289,9 @@ api.post("/kavita/connection", async (c) => {
     error,
     // The new address is the same Kavita installation, so its records were kept.
     recordsMoved,
+    installationChanged: Boolean(
+      previous.installId && installId && previous.installId !== installId
+    ),
     // The address this save replaced, so the client can tell a new server from a new key.
     previousBaseUrl: previous.baseUrl,
   });

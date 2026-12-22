@@ -138,3 +138,16 @@ test("an Auth Key change at the same address keeps the status' API version", asy
     "0.8.9"
   );
 });
+
+test("a replacement installation at the same address drops cached Kavita records", async () => {
+  const qc = seeded();
+  const result = { ...connected, installationChanged: true };
+  qc.setQueryData(["home-updates"], ["old"]);
+  await applyKavitaConnectionSave(qc, {
+    previous: savedStatus,
+    saved: { baseUrl: "https://a.test", apiKey: "other" },
+    result,
+  });
+  assert.equal(qc.getQueryData(["libraries"]), undefined);
+  assert.equal(qc.getQueryData(["home-updates"]), undefined);
+});

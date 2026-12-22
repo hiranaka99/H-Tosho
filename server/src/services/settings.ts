@@ -204,11 +204,14 @@ export function setKavitaConnection(
     (sameServer ??
       (conn.installId !== undefined && conn.installId === previous.installId));
   // A save that could not ask Kavita keeps the ID this address reported before.
-  const installId =
+  let installId =
     conn.installId ?? (from === to ? previous.installId : undefined);
   getDb().transaction(() => {
     if (moves) moveKavitaServer(from, to, conn.installId ?? previous.installId);
-    else switchKavitaState(previous, conn);
+    else {
+      const restoredId = switchKavitaState(previous, conn);
+      installId ??= restoredId;
+    }
     storeKavitaConnection({
       baseUrl: conn.baseUrl,
       apiKey: conn.apiKey,
