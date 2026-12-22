@@ -330,6 +330,7 @@ test("MAL filters search results to novels for NOVEL searches and reports media 
             node: { id: 2, title: "Autumn Letters", media_type: "light_novel" },
           },
           { node: { id: 3, title: "Autumn Letters", media_type: "novel" } },
+          { node: { id: 4, title: "Autumn Letters", media_type: "one_shot" } },
         ],
       });
     }
@@ -366,7 +367,15 @@ test("MAL filters search results to novels for NOVEL searches and reports media 
     "MANGA"
   );
   assert.equal(searchRequests, 1);
-  assert.equal(mangaResults.length, 3);
+  assert.deepEqual(
+    mangaResults.map((r) => [r.providerSeriesId, r.oneShot]),
+    [
+      ["1", false],
+      ["2", false],
+      ["3", false],
+      ["4", true],
+    ]
+  );
 
   assert.equal(
     (await myAnimeListProvider.getSeriesMetadata("2")).type,

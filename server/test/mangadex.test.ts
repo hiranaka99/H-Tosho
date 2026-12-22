@@ -1502,6 +1502,45 @@ describe("MangaDex titles in the work's own language", () => {
   });
 });
 
+const tag = (name: string) => ({
+  attributes: { name: { en: name }, group: "format" },
+});
+
+describe("MangaDexProvider kinds of entry", () => {
+  it("recognises one-shots and coloured editions by their tags", async () => {
+    const tags = [
+      [tag("Oneshot")],
+      [tag("Official Colored")],
+      [tag("Fan Colored"), tag("Action")],
+      [tag("Full Color")],
+      undefined,
+    ];
+    globalThis.fetch = async (input) =>
+      String(input).startsWith("https://api.mangadex.org/manga?")
+        ? Response.json({
+            data: tags.map((entry, i) => ({
+              id: `manga-${i}`,
+              attributes: { title: { en: "Tagged" }, tags: entry },
+              relationships: [],
+            })),
+          })
+        : Response.json({ data: [] });
+    assert.deepEqual(
+      (await mangaDexProvider.search("tagged")).map((r) => [
+        r.oneShot,
+        r.colored,
+      ]),
+      [
+        [true, false],
+        [false, true],
+        [false, true],
+        [false, false],
+        [false, false],
+      ]
+    );
+  });
+});
+
 describe("MangaDexProvider links to other Metadata Providers", () => {
   it("reads AniList and MyAnimeList ids and tolerates entries without usable links", async () => {
     const links = [

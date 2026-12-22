@@ -141,6 +141,7 @@ interface MatchTarget {
   name: string;
   libraryId: number;
   cover?: string;
+  pages?: number;
 }
 
 const toTarget = ({
@@ -148,7 +149,8 @@ const toTarget = ({
   name,
   libraryId,
   cover,
-}: KavitaSeries): MatchTarget => ({ id, name, libraryId, cover });
+  pages,
+}: KavitaSeries): MatchTarget => ({ id, name, libraryId, cover, pages });
 
 export interface JobResult {
   [key: string]:

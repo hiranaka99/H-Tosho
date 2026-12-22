@@ -235,7 +235,10 @@ number differs or is missing on one side, and no other candidate fits equally
 well. H-Tosho checks every eligible source in order. When sources link their
 entries to each other, as MangaDex does with AniList and MyAnimeList, those
 entries count as one candidate and the first source in your order is used.
-Entries that aren't linked can still tie. A match you rejected on Home is not
+Entries that aren't linked can still tie, with two exceptions. A one-shot, such
+as a pilot chapter, loses to a full series when your copy has more than 150
+pages. A coloured edition on MangaDex loses to the original unless your series'
+name mentions colour. A match you rejected on Home is not
 applied automatically, even if it becomes certain. Opening Identify leaves an existing match’s score
 and review status unchanged. Any other match of 72% or more is only a suggestion: it appears under
 **Matches to review** on Home, and nothing is written to Kavita or to your files

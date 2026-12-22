@@ -29,6 +29,8 @@ export const isSearchResult: Guard<SearchResult> = objectOf({
   coverUrl: optional(isString),
   summary: optional(isString),
   sameWork: optional(isStringRecord),
+  oneShot: optional(isBoolean),
+  colored: optional(isBoolean),
 });
 
 export const isSeriesMetadata: Guard<SeriesMetadata> = objectOf({

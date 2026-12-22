@@ -45,11 +45,18 @@ type Catalog = Record<string, Record<string, string>>;
 let catalog: Catalog = {};
 /** The entries on other Metadata Providers that an entry, "provider:id", links to. */
 let links: Record<string, Record<string, string>> = {};
+/** What kind of entry a provider says "provider:id" is. */
+let kinds: Record<string, Pick<SearchResult, "oneShot" | "colored">> = {};
 
 /** Enable exactly the Metadata Providers in the catalog, searched in its order. */
-function provide(next: Catalog, linked: typeof links = {}) {
+function provide(
+  next: Catalog,
+  linked: typeof links = {},
+  kind: typeof kinds = {}
+) {
   catalog = next;
   links = linked;
+  kinds = kind;
   for (const id of PROVIDERS)
     setProviderSetting(id, { enabled: Object.hasOwn(next, id) });
   setProviderPriorities(Object.keys(next));
@@ -65,6 +72,7 @@ beforeEach(() => {
           title,
           type: "MANGA",
           sameWork: links[`${provider.id}:${providerSeriesId}`],
+          ...kinds[`${provider.id}:${providerSeriesId}`],
         })
       );
     provider.getSeriesMetadata = async (id) => ({
@@ -87,10 +95,11 @@ afterEach(() => {
 
 let servers = 0;
 /** A Kavita whose library was empty when a scan first saw it, then got series 1. */
-async function addSeries(name: string, folder?: string) {
+async function addSeries(name: string, folder?: string, pages?: number) {
   const kavita = fakeKavita({ 1: [] }, undefined, {
     names: { 1: name },
     folder,
+    details: { 1: { series: { pages } } },
   });
   const baseUrl = `https://certain-${++servers}.test`;
   const connect = () => setKavitaConnection({ baseUrl, apiKey: "key" });
@@ -329,6 +338,78 @@ for (const [providerId, providerSeriesId] of [
     provide(titles, { "mangadex:md-7": { anilist: "7" } });
     for (const [, type, payload] of TASKS)
       assert.deepEqual((await kavita.run(type, payload)).written, []);
+  });
+
+for (const [pages, matched] of [
+  [4000, true],
+  [151, true],
+  [150, false],
+  [45, false],
+  [undefined, false],
+] as const)
+  for (const [name, type, payload] of TASKS)
+    test(`${name} ${matched ? "passes over" : "asks about"} a pilot with the same title for a series of ${pages ?? "unknown"} pages`, async () => {
+      provide(
+        {
+          anilist: { 1: "Naruto", 2: "Naruto" },
+          mangadex: { serial: "Naruto", pilot: "Naruto" },
+        },
+        {
+          "mangadex:serial": { anilist: "2" },
+          "mangadex:pilot": { anilist: "1" },
+        },
+        { "anilist:1": { oneShot: true }, "mangadex:pilot": { oneShot: true } }
+      );
+      const kavita = await addSeries("Naruto", undefined, pages);
+      const { written } = await kavita.run(type, payload);
+      assert.deepEqual(written, matched ? [1] : []);
+      if (matched) assert.equal((await match()).providerSeriesId, "2");
+      else assert.equal(suggestions().length, 1);
+    });
+
+test("Identify lists the series before a pilot with the same title", async () => {
+  provide(
+    { anilist: { 1: "Naruto", 2: "Naruto" } },
+    {},
+    { "anilist:1": { oneShot: true } }
+  );
+  await addSeries("Naruto", undefined, 4000);
+  const { candidates } = await readJson(
+    await api.request("/series/1/identify", { headers: webAppHeaders })
+  );
+  assert.deepEqual(
+    candidates.map((c: { providerSeriesId: string }) => c.providerSeriesId),
+    ["2", "1"]
+  );
+});
+
+test("a one-shot that is the only entry with the title is still applied", async () => {
+  provide({ anilist: { 1: "Naruto" } }, {}, { "anilist:1": { oneShot: true } });
+  const kavita = await addSeries("Naruto", undefined, 4000);
+  assert.deepEqual((await kavita.run()).written, [1]);
+});
+
+for (const [name, written, chosen] of [
+  ["Kaiju No. 8", [1], "7"],
+  // The name fits both titles equally once its brackets are ignored.
+  ["Kaiju No. 8 (Digital Colour)", [], undefined],
+  ["Kaiju No. 8 (Fan Colored)", [1], "fan"],
+] as const)
+  test(`"${name}" is ${chosen ? `matched to ${chosen}` : "left to the user"} when a coloured edition fits too`, async () => {
+    provide(
+      {
+        anilist: { 7: "Kaiju No. 8" },
+        mangadex: {
+          "md-7": "Kaiju No. 8",
+          fan: chosen === "fan" ? "Kaiju No. 8 (Fan Colored)" : "Kaiju No. 8",
+        },
+      },
+      { "mangadex:md-7": { anilist: "7" } },
+      { "mangadex:fan": { colored: true } }
+    );
+    const kavita = await addSeries(name);
+    assert.deepEqual((await kavita.run()).written, written);
+    if (chosen) assert.equal((await match()).providerSeriesId, chosen);
   });
 
 test("a candidate the user rejected is not suggested again", async () => {
