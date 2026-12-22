@@ -182,6 +182,22 @@ tag. Matching is case-insensitive and supports partial tag names. Tag searches
 work with the match-status filter and across all result pages. Tags come from
 Kavita metadata; stored match tags are used if that metadata is unavailable.
 
+### Move Kavita to a new address
+
+When your Kavita server gets a new address, enter it under **Settings → Kavita →
+Kavita connection** and save. H-Tosho compares the installation ID Kavita
+reports. If it is the same server, your matches, Protected Fields, suggestions,
+library settings, history and Tasks move to the new address, and Settings says
+that the server was recognized. If you had used the new address before, your
+current records win over the ones saved for it, and fields protected in either
+stay protected.
+
+A different server gets its own records. Switch back to the earlier address to
+return to that server's records. Servers also stay separate when H-Tosho does not
+know the ID of one of them, for example because the new address could not be
+reached when you saved it. After upgrading from a version that did not store
+the ID, open H-Tosho once while Kavita is still at its old address.
+
 ### Provider updates for matched series
 
 H-Tosho re-reads every matched series from the exact provider entry it is
