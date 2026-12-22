@@ -187,7 +187,11 @@ behaviour is documented in the [README](../README.md) and the
   Suggestion** and report the series as `suggested`. An uncertain search never
   replaces a match already in `series_matches`. Providers are searched in
   priority order across all eligible sources. Tied entries from different
-  providers need review, even when their numeric IDs coincide. Identify
+  providers need review, even when their numeric IDs coincide, unless
+  `SearchResult.sameWork` links them: MangaDex names AniList and MyAnimeList
+  ids, and AniList names MyAnimeList's. All tied entries must then be linked to
+  the one from the first provider, which is applied. `matchAndApply()` never
+  applies a work the user rejected on Home. Identify
   returns current scores without changing stored scores. `sync-series` re-applies the recorded
   match instead of searching.
 - `services/titleChoices.ts` resolves every provider-title write (identify

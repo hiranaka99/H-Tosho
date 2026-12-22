@@ -69,9 +69,11 @@ export interface MatchOutcome {
   /**
    * The best candidate may be applied without a person choosing it: its title
    * is exact or near-exact, no part number speaks against it, and no other
-   * candidate fits as well.
+   * work fits as well.
    */
   certain: boolean;
+  /** Other candidates the Metadata Providers link to the best one as the same work. */
+  sameWork: CandidateMatch[];
   best: CandidateMatch | null;
   /** How the best candidate's title compares with the series name. */
   bestTitles: TitleComparison | null;
@@ -105,6 +107,22 @@ export interface AutoMatchOptions {
 interface ScoredCandidate {
   match: CandidateMatch;
   titles: TitleComparison;
+  /** The work's entry on each Metadata Provider, this one's included, as far as it is linked. */
+  entries: Record<string, string>;
+}
+
+/**
+ * Whether two candidates are one work: they name the same entry on at least
+ * one Metadata Provider and different entries on none. Two entries of one
+ * provider, such as a coloured edition, therefore stay apart.
+ */
+function isSameWork(a: ScoredCandidate, b: ScoredCandidate): boolean {
+  const shared = Object.keys(a.entries).filter((id) =>
+    Object.hasOwn(b.entries, id)
+  );
+  return (
+    shared.length > 0 && shared.every((id) => a.entries[id] === b.entries[id])
+  );
 }
 
 /** Best first. Equal scores are compared by the titles as written. */
@@ -165,20 +183,29 @@ function withoutDuplicates(
   return [...deduped.values()];
 }
 
-/** The candidate we may apply without a person choosing it, if any. */
+/**
+ * The candidate we may apply without a person choosing it, if any. Candidates
+ * that fit equally well must all be the same work; the one from the first
+ * Metadata Provider in `providerOrder` then stands for it.
+ */
 function certainMatch(
-  candidates: readonly ScoredCandidate[],
+  [best, ...rest]: readonly ScoredCandidate[],
+  providerOrder: readonly string[],
   preferredType?: MediaType
-): CandidateMatch | undefined {
-  const [top, second] = withoutDuplicates(candidates).toSorted((a, b) =>
-    byTitleAndType(a, b, preferredType)
-  );
-  return top !== undefined &&
-    top.titles.score >= CERTAIN_TITLE_SCORE &&
-    (top.titles.partNumbers === "same" || top.titles.partNumbers === "none") &&
-    (second === undefined || byTitleAndType(second, top, preferredType) !== 0)
-    ? top.match
-    : undefined;
+): ScoredCandidate | undefined {
+  if (
+    best === undefined ||
+    best.titles.score < CERTAIN_TITLE_SCORE ||
+    (best.titles.partNumbers !== "same" && best.titles.partNumbers !== "none")
+  )
+    return undefined;
+  const rank = (c: ScoredCandidate) =>
+    providerOrder.indexOf(c.match.providerId);
+  const [first, ...others] = [
+    best,
+    ...rest.filter((c) => byTitleAndType(c, best, preferredType) === 0),
+  ].toSorted((a, b) => rank(a) - rank(b));
+  return others.every((other) => isSameWork(first, other)) ? first : undefined;
 }
 
 /**
@@ -246,6 +273,7 @@ export async function autoMatch(
             score: titles.score,
           },
           titles,
+          entries: { ...r.sameWork, [provider.id]: r.providerSeriesId },
         });
       }
       return out;
@@ -288,7 +316,7 @@ export async function autoMatch(
       if (bestScore() >= exitBar) break;
     }
   }
-  const merged = withoutDuplicates(candidates);
+  let merged = withoutDuplicates(candidates);
   // Titles that still tie as written are broken by token overlap with the
   // query, so a title sharing more of it wins regardless of provider priority
   // or catalog merge order.
@@ -309,10 +337,20 @@ export async function autoMatch(
       byTitleAndType(a, b, options.type) ||
       sharedTokens(b.match) - sharedTokens(a.match)
   );
+  const certain = certainMatch(
+    merged,
+    providers.map((provider) => provider.id),
+    options.type
+  );
+  if (certain) merged = [certain, ...merged.filter((c) => c !== certain)];
   const top = merged[0];
   return {
     matched: !!top && top.titles.score >= threshold,
-    certain: !!certainMatch(merged, options.type),
+    certain: !!certain,
+    sameWork: merged
+      .slice(1)
+      .filter((c) => isSameWork(top, c))
+      .map((c) => c.match),
     best: top?.match ?? null,
     bestTitles: top?.titles ?? null,
     equallyGood: merged

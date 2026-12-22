@@ -22,6 +22,11 @@ export interface SearchResult {
   year?: number;
   coverUrl?: string;
   summary?: string;
+  /**
+   * The same work's entries on other Metadata Providers, as this provider
+   * links them: provider id to that provider's series id.
+   */
+  sameWork?: Record<string, string>;
 }
 
 /** A single cover image for one volume of a series. */

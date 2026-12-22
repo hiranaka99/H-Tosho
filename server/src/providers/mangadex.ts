@@ -104,6 +104,8 @@ interface MangaListItem {
     altTitles?: MangaDexLocalizedMap[];
     description?: { en?: string };
     originalLanguage?: string;
+    /** Site key ("al", "mal", …) to that site's id or URL; `[]` or null when there are none. */
+    links?: unknown;
   };
   /** With `includes[]=cover_art`, cover_art relationships carry their fileName. */
   relationships?: Array<{
@@ -112,6 +114,23 @@ interface MangaListItem {
     attributes?: { fileName?: string };
   }>;
 }
+/** MangaDex's keys for the other Metadata Providers in an entry's links. */
+const LINKED_PROVIDERS = [
+  ["al", "anilist"],
+  ["mal", "myanimelist"],
+] as const;
+
+/** The AniList and MyAnimeList entries a MangaDex entry links to. */
+function linkedEntries(links: unknown): Record<string, string> | undefined {
+  const entries = LINKED_PROVIDERS.flatMap(([key, providerId]) => {
+    const id = readField(links, key);
+    return typeof id === "string" && /^\d+$/.test(id)
+      ? [[providerId, id] as const]
+      : [];
+  });
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
 /** Namespaces whose description lines carry tag lists (MangaDex's tag taxonomy). */
 const DESCRIPTION_TAG_NAMESPACES = new Set([
   "MALE",
@@ -260,6 +279,7 @@ const isMangaListItem: Guard<MangaListItem> = objectOf({
       altTitles: optional(arrayOf(isLocalizedMap)),
       description: optional(isLocalizedMap),
       originalLanguage: optional(isString),
+      links: isUnknown,
     })
   ),
   relationships: optional(arrayOf(isRelationship)),
@@ -797,6 +817,7 @@ class MangaDexProvider extends BaseProvider {
         coverUrl: inlineFileName
           ? `${this.imageBaseUrl}/covers/${m.id}/${inlineFileName}`
           : (undefined as string | undefined),
+        sameWork: linkedEntries(attrs.links),
       };
     });
 
@@ -827,6 +848,7 @@ class MangaDexProvider extends BaseProvider {
       year: item.year,
       coverUrl: item.coverUrl,
       summary: item.summary,
+      sameWork: item.sameWork,
     }));
   }
 

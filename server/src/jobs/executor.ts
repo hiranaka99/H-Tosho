@@ -81,6 +81,7 @@ import {
 } from "../services/betterEditionSearch.js";
 import {
   currentMatchConnection,
+  hasRejectedCandidate,
   pendingMatchSuggestionSeriesIds,
   saveMatchSuggestion,
   scanMatchSuggestions,
@@ -282,7 +283,12 @@ async function matchAndApply(
       "info",
       `${series.name}: ${outcome.candidates.length} candidate(s) across [${outcome.searchedProviders.join(", ")}]${skippedNote ? `; skipped ${skippedNote}` : ""}`
     );
-    if (!outcome.certain || !outcome.best) {
+    if (
+      !outcome.certain ||
+      !outcome.best ||
+      // However well it fits, a work the user turned down is not applied.
+      hasRejectedCandidate(series.id, [outcome.best, ...outcome.sameWork])
+    ) {
       suggestMatch(library.name, series, outcome, recorded, base, log);
       return base;
     }
