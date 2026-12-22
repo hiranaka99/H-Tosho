@@ -289,6 +289,42 @@ export const seriesMatches = sqliteTable(
   ]
 );
 
+/**
+ * Libraries whose baseline has been recorded, per Kavita server address. The
+ * row with `library_id` 0 is a marker, not a library: see `upgradeBaselines.ts`.
+ */
+export const libraryBaselines = sqliteTable(
+  "library_baselines",
+  {
+    connectionKey: text("connection_key").notNull(),
+    libraryId: integer("library_id").notNull(),
+    recordedAt: text("recorded_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_library_baselines_library").on(
+      table.connectionKey,
+      table.libraryId
+    ),
+  ]
+);
+
+/** The series in a library's baseline: scans never match them automatically. */
+export const libraryBaselineSeries = sqliteTable(
+  "library_baseline_series",
+  {
+    connectionKey: text("connection_key").notNull(),
+    libraryId: integer("library_id").notNull(),
+    seriesId: integer("series_id").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_library_baseline_series").on(
+      table.connectionKey,
+      table.libraryId,
+      table.seriesId
+    ),
+  ]
+);
+
 /** Read-only discovery results, separate from accepted matches and Kavita metadata. */
 export const matchSuggestions = sqliteTable(
   "match_suggestions",
