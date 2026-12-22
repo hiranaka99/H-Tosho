@@ -15,11 +15,20 @@ Until you turn them on, H-Tosho skips background recommendations, cover
 preloading, Following checks and Better Edition Searches. Matching your
 Kavita series against AniList, MangaDex or MyAnimeList works either way.
 
+With the features off, Home shows matches, provider updates and recent
+library activity. Discover, gallery accounts and the Downloads tab in
+Settings are hidden. Old Discover links take you to an explanation with
+a link to the switch. The server also refuses gallery requests.
+
 Turning the features off keeps your files, history and follows. Downloads
 already running finish. Queued downloads wait. Turning the features back on
 resumes the queue and background checks without restarting H-Tosho.
 
 ## Use your library
+
+Opening another page from the navigation menu takes you to the top of that
+page. Use your browser's **Back** and **Forward** buttons to return to the
+spot where you left each page.
 
 ### Identify a series and review the changes
 
@@ -34,6 +43,9 @@ resumes the queue and background checks without restarting H-Tosho.
    offered.
 4. Choose **Apply & Sync**. H-Tosho applies your selection in the background;
    **Tasks** shows its progress and any warnings.
+
+If H-Tosho can’t queue the sync, dismiss the error message to keep reviewing
+with your field choices intact. Clicking outside the review closes it.
 
 ![Dark-theme metadata preview for the sample series Moonlit Courier, showing current and proposed fields, cover art, and apply controls](screenshots/metadata-preview.png)
 

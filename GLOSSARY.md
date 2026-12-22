@@ -19,7 +19,7 @@ _Avoid_: Gallery source, provider (on its own)
 A gallery the **Doujin Provider** classifies as adult. H-Tosho records **Adults Only 18+** in ComicInfo.xml when it saves the gallery so Kavita can apply account age restrictions.
 
 **Doujinshi features**:
-The optional features that use **Doujin Providers** for adult gallery content, including recommendations, Following, downloads and **Better Edition Search**. Matching against **Metadata Providers** works independently.
+The optional features that use **Doujin Providers** for adult gallery content, including Discover, recommendations, Following, downloads and **Better Edition Search**. Turning them off hides gallery features and keeps files, follows and history. Matching against **Metadata Providers** works independently.
 
 **Suggested Follow**:
 A recommendation to follow an artist based on downloaded galleries or picks marked **More like this**. It proposes a **Doujin Provider** for the artist’s watch.

@@ -18,6 +18,7 @@ const { api } = await import("../src/routes/api.js");
 const { createApp, staticCacheControl } = await import("../src/app.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 initDb();
+(await import("../src/services/settings.js")).setDoujinFeatures(true);
 after(() => {
   closeDb();
   fs.rmSync(root, { recursive: true, force: true });

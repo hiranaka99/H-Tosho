@@ -18,7 +18,11 @@ import {
   Label,
 } from "../components/ui";
 import { AuthContext } from "./appContexts";
-import { createSingleFlight, writeAuthSessionHint } from "./authBootstrap";
+import {
+  createSingleFlight,
+  prefetchLandingRouteData,
+  writeAuthSessionHint,
+} from "./authBootstrap";
 
 export interface AuthContextValue extends AuthStatus {
   setDoujinFeatures: (enabled: boolean) => Promise<void>;
@@ -41,6 +45,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (!fresh.authenticated) {
             void qc.cancelQueries();
           }
+          if (fresh.doujinFeatures === "on")
+            prefetchLandingRouteData(qc, window.location.pathname, "gallery");
           setStatus(fresh);
         } catch (cause: unknown) {
           setError(cause instanceof Error ? cause.message : String(cause));

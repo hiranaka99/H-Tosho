@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { etagMatches, toUint8Array } from "../lib/httpCompress.js";
 import { mediaProxyUrl } from "../downloader/publicCovers.js";
-import { fetchCover } from "../downloader/coverFetch.js";
+import { doujinFeaturesOn, DOUJIN_FEATURES_OFF } from "../services/settings.js";
+import { fetchCover, isDoujinMedia } from "../downloader/coverFetch.js";
 
 /**
  * Media proxy for CDN cover images that browsers cannot load directly (see
@@ -29,6 +30,8 @@ export function mediaRouter(): Hono {
   r.get("/media", async (c) => {
     const target = decodeUrlParam(c.req.query("u"));
     if (!target) return c.json({ error: "Invalid media URL" }, 400);
+    if (!doujinFeaturesOn() && isDoujinMedia(target))
+      return c.json({ error: DOUJIN_FEATURES_OFF }, 403);
     const result = await fetchCover(target);
     if (!result.ok)
       return c.json(

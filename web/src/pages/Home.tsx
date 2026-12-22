@@ -5,6 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useAuth } from "../lib/AuthContext";
 import { useNavigate } from "react-router";
 import {
   AlertTriangle,
@@ -162,6 +163,7 @@ function useTaskStatus(
 }
 
 export function Home({ startupReady }: { startupReady: boolean }) {
+  const galleries = useAuth().doujinFeatures === "on";
   const qc = useQueryClient(),
     navigate = useNavigate();
   const {
@@ -184,7 +186,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     undoDismissGallery,
   } = useRecommendations("search");
   const { setup, pendingKeys, doStartDownload, duplicateDialog } =
-    useGalleryDownload();
+    useGalleryDownload(galleries);
   const { inProgress: downloadsInProgress, failed: failedDownloads } =
     useDownloadSummary();
   const [selected, setSelected] = React.useState<DoujinSearchResult | null>(
@@ -220,6 +222,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
   const configured = !!matches.data?.configured;
   const kavitaMissing = matches.data?.configured === false;
   const feed = useQuery({
+    enabled: galleries,
     queryKey: queryKeys.watchedGalleryFeed("home"),
     queryFn: ({ signal }) =>
       watchedGalleryFeed(
@@ -234,7 +237,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     refetchInterval: pollEvery,
   });
   const activity = useQuery({
-    queryKey: queryKeys.homeActivity(),
+    queryKey: [...queryKeys.homeActivity(), galleries],
     queryFn: homeActivity,
     enabled: startupReady,
     refetchInterval: 120_000,
@@ -247,7 +250,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
   const completed = useQuery({
     queryKey: queryKeys.downloadsCompleted(),
     queryFn: downloadsCompleted,
-    enabled: startupReady,
+    enabled: galleries && startupReady,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const recommendationItems = React.useMemo(
@@ -268,8 +271,8 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     [feed.data]
   );
   const visibleGalleries = React.useMemo(
-    () => [...recommendationItems, ...discoveryItems],
-    [recommendationItems, discoveryItems]
+    () => (galleries ? [...recommendationItems, ...discoveryItems] : NONE),
+    [galleries, recommendationItems, discoveryItems]
   );
   const reportsByKey = useLibraryMatchReports(visibleGalleries, {
     completed: completed.data,
@@ -505,7 +508,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
   const betterEditions = useQuery({
     queryKey: queryKeys.betterEditions("count"),
     queryFn: betterEditionWaitingCount,
-    enabled: startupReady,
+    enabled: galleries && startupReady,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const waitingBetterEditions = betterEditions.data?.count ?? 0;
@@ -543,7 +546,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
   }, []);
 
   const waiting: WaitingItem[] = [];
-  if (failedDownloads > 0)
+  if (galleries && failedDownloads > 0)
     waiting.push({
       key: "failed",
       to: "/downloader?tab=downloads&status=failed",
@@ -559,14 +562,14 @@ export function Home({ startupReady }: { startupReady: boolean }) {
       tone: "warning",
       label: `${uncertainCount} uncertain ${uncertainCount === 1 ? "match" : "matches"} in Libraries`,
     });
-  if (waitingBetterEditions > 0)
+  if (galleries && waitingBetterEditions > 0)
     waiting.push({
       key: "better-editions",
       to: BETTER_EDITIONS_TAB,
       icon: Sparkles,
       label: `${waitingBetterEditions} better ${waitingBetterEditions === 1 ? "edition" : "editions"} waiting`,
     });
-  if (downloadsInProgress > 0)
+  if (galleries && downloadsInProgress > 0)
     waiting.push({
       key: "downloading",
       to: "/downloader?tab=downloads",
@@ -577,11 +580,10 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     });
   const caughtUp =
     configured &&
-    !feed.isPending &&
-    !feed.isError &&
+    (!galleries ||
+      (!feed.isPending && !feed.isError && !discoveryItems.length)) &&
     !uncertain.isPending &&
     !matchItems.length &&
-    !discoveryItems.length &&
     !updates.isPending &&
     !updateItems.length &&
     uncertainCount === 0 &&
@@ -598,7 +600,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     ? 0
     : (activity.data ?? []).filter((item) => item.action === "failed").length;
 
-  const recommendations = (
+  const recommendations = galleries && (
     <RecommendationsSection
       popular={recs?.mode === "popular"}
       items={recommendationItems}
@@ -643,7 +645,9 @@ export function Home({ startupReady }: { startupReady: boolean }) {
               You’re all caught up
             </h2>
             <p className="mt-0.5 text-pretty text-sm text-muted">
-              No matches, provider updates, or Following finds waiting.
+              {galleries
+                ? "No matches, provider updates, or Following finds waiting."
+                : "No matches or provider updates waiting."}
               {scanFinishedAt ? ` Checked ${timeAgo(scanFinishedAt)}.` : ""}
             </p>
             {failedActivityCount > 0 && (
@@ -679,7 +683,11 @@ export function Home({ startupReady }: { startupReady: boolean }) {
             )}
             Check updates
           </Button>
-          <SectionLink to="/downloader?tab=watched">Open Following</SectionLink>
+          {galleries && (
+            <SectionLink to="/downloader?tab=watched">
+              Open Following
+            </SectionLink>
+          )}
         </div>
       </div>
       <TriageUndoBar triage={matchTriage} label={rejectedSummary} />
@@ -689,7 +697,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
   );
 
   const queues = (
-    <div className="grid min-w-0 items-start gap-6 lg:grid-cols-2">
+    <div className="grid min-w-0 items-start gap-6 lg:grid-flow-col lg:auto-cols-fr">
       {kavitaMissing ? (
         <section
           aria-labelledby="home-kavita-setup"
@@ -743,22 +751,24 @@ export function Home({ startupReady }: { startupReady: boolean }) {
         />
       )}
 
-      <div className="flex min-w-0 flex-col gap-6">
-        <FollowingSection
-          items={discoveryItems}
-          labels={discoveryLabels}
-          inboxCount={feed.data?.inboxCount}
-          loading={feed.isPending}
-          error={feed.isError ? feed.error : null}
-          onRetry={retryFeed}
-          ownershipFor={ownershipFor}
-          pendingKeys={pendingKeys}
-          setupStatus={setup.status}
-          onOpen={setSelected}
-          onDownload={handleStartDownload}
-          onDismiss={dismissFinds}
-          dismissed={findTriage}
-        />
+      <div className="flex min-w-0 flex-col gap-6 empty:hidden">
+        {galleries && (
+          <FollowingSection
+            items={discoveryItems}
+            labels={discoveryLabels}
+            inboxCount={feed.data?.inboxCount}
+            loading={feed.isPending}
+            error={feed.isError ? feed.error : null}
+            onRetry={retryFeed}
+            ownershipFor={ownershipFor}
+            pendingKeys={pendingKeys}
+            setupStatus={setup.status}
+            onOpen={setSelected}
+            onDownload={handleStartDownload}
+            onDismiss={dismissFinds}
+            dismissed={findTriage}
+          />
+        )}
         <UpdatesSection
           items={updateItems}
           refresh={updates.data?.refresh ?? null}
@@ -846,6 +856,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
       )}
 
       <ActivitySection
+        galleries={galleries}
         items={activity.data}
         loading={activity.isPending}
         error={activity.isError ? activity.error : null}

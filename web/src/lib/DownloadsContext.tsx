@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useAuth } from "./AuthContext";
 import {
   useQuery,
   useMutation,
@@ -130,11 +131,11 @@ function DownloadTasksProvider({
   const downloadsQuery = useQuery({
     queryKey: ["downloads"],
     queryFn,
-    enabled: stream !== "connecting",
+    enabled: stream !== "disabled" && stream !== "connecting",
     ...(liveConnected && { staleTime: Infinity, refetchOnReconnect: false }),
     refetchInterval: liveConnected ? false : 5000,
   });
-  const data = downloadsQuery.data;
+  const data = stream === "disabled" ? undefined : downloadsQuery.data;
   const tasks = React.useMemo(() => (Array.isArray(data) ? data : []), [data]);
   React.useEffect(() => {
     if (!liveConnected && Array.isArray(data)) onPollSync(tasks);
@@ -221,7 +222,12 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
     [phaseStore, settleTracker, optimistic]
   );
 
-  const stream = useDownloadEvents(handleStateChange, optimistic.handleRemoved);
+  const enabled = useAuth().doujinFeatures === "on";
+  const stream = useDownloadEvents(
+    handleStateChange,
+    optimistic.handleRemoved,
+    enabled
+  );
   const liveConnected = stream === "live";
   // Every queue mutation is broadcast on the stream, so refetching after one
   // is only needed while the stream is down. Stable callbacks keep the

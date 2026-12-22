@@ -80,18 +80,15 @@ test("a new Home tab starts primary requests during auth and defers secondary re
     await tab.goto("/");
     await expect
       .poll(() => requests.toSorted())
-      .toEqual([
-        "/api/auth/status",
-        "/api/home/matches",
-        "/api/home/updates",
-        "/api/watched-searches/feed",
-      ]);
+      .toEqual(["/api/auth/status", "/api/home/matches", "/api/home/updates"]);
   } finally {
     auth.resolve();
   }
   // The shell starts the defer timers. Suspense can keep the skeleton
   // visible until the clock advances even after Home has downloaded.
   await expect(tab.getByRole("main")).toBeVisible();
+  // Only the auth reply confirms that gallery features are on.
+  await expect.poll(() => requests).toContain("/api/watched-searches/feed");
   await tab.clock.runFor(149);
   expect(requests).not.toContain("/api/jobs");
   expect(requests).not.toContain("/api/series/low-confidence");

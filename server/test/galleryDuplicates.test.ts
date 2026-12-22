@@ -30,6 +30,7 @@ const {
 const {
   getDownloaderSettings,
   setDownloaderSettings,
+  setDoujinFeatures,
   setKavitaConnection,
   DEFAULT_DOWNLOADER,
 } = await import("../src/services/settings.js");
@@ -1301,6 +1302,7 @@ test("same-source duplicate guards remain authoritative even with an override", 
   assert.equal(queued, 0);
 });
 test("merge API reviews duplicate downloads before queueing and persists per-gallery approval", async () => {
+  setDoujinFeatures(true);
   owned("hitomi");
   const plan = {
     source: "nhentai",

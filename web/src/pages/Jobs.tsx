@@ -1,4 +1,6 @@
 import * as React from "react";
+import { needsDoujinFeatures } from "../../../server/src/contracts/jobs";
+import { useAuth } from "../lib/AuthContext";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
@@ -1552,7 +1554,8 @@ const JobListRow = React.memo(function JobListRow({
   const target = jobTarget(job);
   const series = jobSeries(job);
   const summary = jobSummary(job);
-  const retryable = job.status === "failed" && job.type !== "restore-metadata";
+  const galleries = useAuth().doujinFeatures === "on";
+  const retryable = job.status === "failed" && canRetry(job, galleries);
   return (
     <article
       className={cn(
@@ -1671,6 +1674,13 @@ function buildJobHaystack(job: Job): string {
   return `${job.id} ${jobLabel(job.type, job.payload)} ${job.type} ${jobTarget(job)} ${job.context?.series.map((series) => series.name).join(" ") ?? ""} ${job.context?.libraryName ?? ""} ${JOB_PURPOSE[job.type] ?? ""} ${jobOutcome(job)} ${job.errorMessage ?? ""} ${readableValue(job.result)}`;
 }
 
+function canRetry(job: Job, galleries: boolean) {
+  return (
+    job.type !== "restore-metadata" &&
+    (galleries || !needsDoujinFeatures(job.type, job.payload.downloads))
+  );
+}
+
 const DISMISS_KEY = ["jobs", "dismiss"];
 const RESTORE_KEY = ["jobs", "restore"];
 const RETRY_KEY = ["jobs", "retry"];
@@ -1736,6 +1746,7 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
   coverUrl: SeriesCoverUrl;
   actions: JobPanelActions;
 }) {
+  const galleries = useAuth().doujinFeatures === "on";
   const series = job ? jobSeries(job) : [];
   const seriesCount = job ? jobSeriesCount(job) : 0;
   const active = job !== undefined && isActive(job);
@@ -1826,7 +1837,7 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
                 <FailureCard
                   job={job}
                   retry={
-                    job.type === "restore-metadata"
+                    !canRetry(job, galleries)
                       ? undefined
                       : {
                           onClick: () => actions.retry(job.id),
@@ -1876,7 +1887,7 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
                     </div>
                   )}
                 {/* The summary counts the finds; the tab lists them. */}
-                {job.type === "find-better-editions" && (
+                {galleries && job.type === "find-better-editions" && (
                   <div className="pt-2">
                     <Button asChild variant="outline" className="min-h-11">
                       <Link to={BETTER_EDITIONS_TAB}>Open Better editions</Link>
