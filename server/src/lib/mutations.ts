@@ -97,14 +97,34 @@ export class MutationCoordinator {
   }
 }
 
-export function archiveResource(file: string): string {
-  let absolute = path.resolve(file);
-  try {
-    absolute = fs.realpathSync(absolute);
-  } catch {
-    /* New output is not published yet. */
+/** Try the archive first, then its ancestors if it hasn't been published yet or just moved. */
+function* archiveAncestors(absolute: string) {
+  const missing: string[] = [];
+  for (let current = absolute; ;) {
+    yield { current, missing };
+    const parent = path.dirname(current);
+    if (parent === current) return;
+    missing.unshift(path.basename(current));
+    current = parent;
   }
-  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
+
+function resourceKey(resolved: string, missing: string[] = []): string {
+  const file = path.join(resolved, ...missing);
+  return process.platform === "win32" ? file.toLowerCase() : file;
+}
+
+/** The nearest existing ancestor keeps a missing archive under a link at the same identity. */
+export function archiveResource(file: string): string {
+  const absolute = path.resolve(file);
+  for (const { current, missing } of archiveAncestors(absolute)) {
+    try {
+      return resourceKey(fs.realpathSync(current), missing);
+    } catch {
+      continue;
+    }
+  }
+  return resourceKey(absolute);
 }
 
 // realpathJs is the same JS resolver as fs.realpathSync, so both variants
@@ -112,13 +132,15 @@ export function archiveResource(file: string): string {
 
 /** Non-blocking archiveResource for large batches; identical results. */
 export async function archiveResourceAsync(file: string): Promise<string> {
-  let absolute = path.resolve(file);
-  try {
-    absolute = await realpathJs(absolute);
-  } catch {
-    /* New output is not published yet. */
+  const absolute = path.resolve(file);
+  for (const { current, missing } of archiveAncestors(absolute)) {
+    try {
+      return resourceKey(await realpathJs(current), missing);
+    } catch {
+      continue;
+    }
   }
-  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+  return resourceKey(absolute);
 }
 
 export const libraryMutations = new MutationCoordinator();

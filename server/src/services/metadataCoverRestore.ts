@@ -1,4 +1,6 @@
 import { and, eq } from "drizzle-orm";
+import { retainedCoverCache } from "./retainedCoverCache.js";
+import { mapLimit } from "../lib/http.js";
 import { getDb, schema } from "../db/index.js";
 import type { KavitaClient } from "../kavita/client.js";
 import type { MetadataSnapshot } from "../contracts/metadataHistory.js";
@@ -176,10 +178,7 @@ export async function prepareCoverRestores(
   side: "before" | "after",
   selections: CoverRestoreSelection[],
   lockedFields: readonly string[],
-  retainCurrent?: (
-    preview: CoverRestorePreview,
-    observed: CoverObservation
-  ) => void
+  pinnedAssets: Set<string>
 ): Promise<PreparedCoverRestores> {
   const result: PreparedCoverRestores = { approved: [], previews: [] };
   if (!selections.length) return result;
@@ -203,131 +202,140 @@ export async function prepareCoverRestores(
           .map((row) => [row.volumeId, row] as const)
       : []
   );
-  for (const selection of selections) {
-    const target = selectedTarget(selection);
-    const checkpoint =
-      target.kind === "series"
-        ? history?.series
-        : history?.volumes.find((item) => item.volumeId === target.volumeId);
-    const row =
-      target.kind === "series"
-        ? seriesRow
-        : volumeRowsById.get(target.volumeId);
-    const nativeLock = selection.nativeLock ?? "preserve";
-    const restoreTo: RecordedCover = checkpoint
-      ? checkpoint[side]
-      : {
+  const volumeHistory = new Map(
+    history?.volumes.map((item) => [item.volumeId, item])
+  );
+  const approvals = await mapLimit(
+    selections,
+    4,
+    async (selection, index): Promise<ApprovedCoverRestore | undefined> => {
+      const target = selectedTarget(selection);
+      const checkpoint =
+        target.kind === "series"
+          ? history?.series
+          : volumeHistory.get(target.volumeId);
+      const row =
+        target.kind === "series"
+          ? seriesRow
+          : volumeRowsById.get(target.volumeId);
+      const nativeLock = selection.nativeLock ?? "preserve";
+      const restoreTo: RecordedCover = checkpoint
+        ? checkpoint[side]
+        : {
+            state: "unavailable",
+            assetId: null,
+            mediaType: null,
+            byteSize: null,
+            nativeLocked: null,
+            reason: "No retained image exists for this target",
+          };
+      const preview: CoverRestorePreview = {
+        target,
+        name:
+          checkpoint?.name ??
+          (target.kind === "series"
+            ? "Series cover"
+            : `Volume #${target.volumeId}`),
+        current: {
           state: "unavailable",
           assetId: null,
           mediaType: null,
           byteSize: null,
           nativeLocked: null,
-          reason: "No retained image exists for this target",
-        };
-    const preview: CoverRestorePreview = {
-      target,
-      name:
-        checkpoint?.name ??
-        (target.kind === "series"
-          ? "Series cover"
-          : `Volume #${target.volumeId}`),
-      current: {
-        state: "unavailable",
-        assetId: null,
-        mediaType: null,
-        byteSize: null,
-        nativeLocked: null,
-        reason: "Current cover has not been inspected",
-      },
-      restoreTo,
-      available: false,
-      reason: null,
-      nativeLock,
-      requestedLock: null,
-      nativeLockReadbackAvailable: false,
-      laterEdit: false,
-    };
-    result.previews.push(preview);
-    try {
-      if (
-        !row ||
-        !checkpoint ||
-        !checkpoint.restoreAvailability[side].available
-      )
-        throw new Error(
-          checkpoint?.restoreAvailability[side].reason ??
-            "This cover snapshot is unavailable"
-        );
-      if (
-        !restoreTo.assetId ||
-        !hasRetainedCoverAsset(
-          current.series.id,
-          operationId,
-          restoreTo.assetId
-        )
-      )
-        throw new Error(
-          "The retained source image failed authorization or integrity checks"
-        );
-      const observed = await observeCover(
-        client,
-        current.series.id,
-        target,
-        current,
-        key
-      );
-      preview.current = publicObservation(observed);
-      preview.nativeLockReadbackAvailable = observed.locked !== null;
-      if (retainCurrent) retainCurrent(preview, observed);
-      else retainCoverObservation(observed);
-      if (!historicalIdentityMatches(row, target, side, selected, observed))
-        throw new Error(
-          "Historical cover belongs to a changed series, installation or volume identity"
-        );
-      if (lockedFields.includes("cover"))
-        throw new Error(
-          "Cover is protected from H-Tosho sync; unlock it and refresh the preview"
-        );
-      const requestedLock =
-        nativeLock === "locked"
-          ? true
-          : nativeLock === "unlocked"
-            ? false
-            : nativeLock === "saved"
-              ? restoreTo.nativeLocked
-              : observed.locked;
-      if (requestedLock === null)
-        throw new Error(
-          nativeLock === "saved"
-            ? "The saved native lock was not captured; choose Locked or Unlocked explicitly"
-            : "Kavita does not expose the current volume lock; choose Locked or Unlocked explicitly, then refresh"
-        );
-      preview.requestedLock = requestedLock;
-      preview.available = true;
-      const after = checkpoint.after;
-      preview.laterEdit =
-        after.state !== observed.state ||
-        after.assetId !== observed.assetId ||
-        (after.nativeLocked !== null &&
-          observed.locked !== null &&
-          after.nativeLocked !== observed.locked);
-      const { data: _data, ...expected } = observed;
-      result.approved.push({
-        target,
-        name: preview.name,
-        sourceOperationId: operationId,
-        sourceAssetId: restoreTo.assetId,
-        requestedLock,
+          reason: "Current cover has not been inspected",
+        },
+        restoreTo,
+        available: false,
+        reason: null,
         nativeLock,
-        expected,
-      });
-    } catch (error) {
-      preview.reason =
-        error instanceof Error
-          ? error.message
-          : "Cover restoration is unavailable";
+        requestedLock: null,
+        nativeLockReadbackAvailable: false,
+        laterEdit: false,
+      };
+      result.previews[index] = preview;
+      try {
+        if (
+          !row ||
+          !checkpoint ||
+          !checkpoint.restoreAvailability[side].available
+        )
+          throw new Error(
+            checkpoint?.restoreAvailability[side].reason ??
+              "This cover snapshot is unavailable"
+          );
+        if (
+          !restoreTo.assetId ||
+          !hasRetainedCoverAsset(
+            current.series.id,
+            operationId,
+            restoreTo.assetId
+          )
+        )
+          throw new Error(
+            "The retained source image failed authorization or integrity checks"
+          );
+        const observed = await observeCover(
+          client,
+          current.series.id,
+          target,
+          current,
+          key
+        );
+        preview.current = publicObservation(observed);
+        preview.nativeLockReadbackAvailable = observed.locked !== null;
+        retainCoverObservation(observed);
+        if (observed.assetId) pinnedAssets.add(observed.assetId);
+        if (!historicalIdentityMatches(row, target, side, selected, observed))
+          throw new Error(
+            "Historical cover belongs to a changed series, installation or volume identity"
+          );
+        if (lockedFields.includes("cover"))
+          throw new Error(
+            "Cover is protected from H-Tosho sync; unlock it and refresh the preview"
+          );
+        const requestedLock =
+          nativeLock === "locked"
+            ? true
+            : nativeLock === "unlocked"
+              ? false
+              : nativeLock === "saved"
+                ? restoreTo.nativeLocked
+                : observed.locked;
+        if (requestedLock === null)
+          throw new Error(
+            nativeLock === "saved"
+              ? "The saved native lock was not captured; choose Locked or Unlocked explicitly"
+              : "Kavita does not expose the current volume lock; choose Locked or Unlocked explicitly, then refresh"
+          );
+        preview.requestedLock = requestedLock;
+        preview.available = true;
+        const after = checkpoint.after;
+        preview.laterEdit =
+          after.state !== observed.state ||
+          after.assetId !== observed.assetId ||
+          (after.nativeLocked !== null &&
+            observed.locked !== null &&
+            after.nativeLocked !== observed.locked);
+        const { data: _data, ...expected } = observed;
+        return {
+          target,
+          name: preview.name,
+          sourceOperationId: operationId,
+          sourceAssetId: restoreTo.assetId,
+          requestedLock,
+          nativeLock,
+          expected,
+        };
+      } catch (error) {
+        preview.reason =
+          error instanceof Error
+            ? error.message
+            : "Cover restoration is unavailable";
+        return undefined;
+      }
     }
-  }
+  );
+  result.approved = approvals.filter((cover) => cover !== undefined);
   return result;
 }
 
@@ -339,7 +347,7 @@ export async function recheckCoverRestores(
 ): Promise<Map<string, CoverObservation>> {
   const key = kavitaConnectionKey(getKavitaConnection().baseUrl);
   const observedByKey = new Map<string, CoverObservation>();
-  for (const cover of covers) {
+  await mapLimit(covers, 4, async (cover) => {
     if (
       cover.sourceOperationId !== sourceOperationId ||
       cover.expected.evidence.seriesId !== current.series.id ||
@@ -364,9 +372,19 @@ export async function recheckCoverRestores(
         `${cover.name}: current image, native lock or indexed identity changed after preview; review required`
       );
     observedByKey.set(coverTargetKey(cover.target), observed);
-  }
+  });
   return observedByKey;
 }
+
+const previewAssets = retainedCoverCache<{
+  expiresAt: number;
+  assetIds: Set<string>;
+}>(
+  "module:retained_preview_covers",
+  ["metadata_restore_previews", "metadata_restore_plans"],
+  64,
+  { fresh: (value) => value.expiresAt > Date.now() }
+);
 
 function authorizeRetainedPreviewCoverAsset(
   seriesId: number,
@@ -381,53 +399,65 @@ function authorizeRetainedPreviewCoverAsset(
     return false;
   const db = getDb(),
     key = kavitaConnectionKey(getKavitaConnection().baseUrl);
-  const preview = db
-    .select()
-    .from(schema.metadataRestorePreviews)
-    .where(
-      and(
-        eq(schema.metadataRestorePreviews.id, previewId),
-        eq(schema.metadataRestorePreviews.seriesId, seriesId),
-        eq(schema.metadataRestorePreviews.connectionKey, key)
-      )
-    )
-    .get();
-  const plan = db
-    .select()
-    .from(schema.metadataRestorePlans)
-    .where(
-      and(
-        eq(schema.metadataRestorePlans.previewId, previewId),
-        eq(schema.metadataRestorePlans.seriesId, seriesId),
-        eq(schema.metadataRestorePlans.connectionKey, key)
-      )
-    )
-    .get();
-  try {
-    if (preview && Date.parse(preview.expiresAt) > Date.now()) {
-      const value: unknown = JSON.parse(preview.previewJson);
-      if (
-        !object(value) ||
-        !Array.isArray(value.covers) ||
-        !value.covers.some(
-          (cover) =>
-            object(cover) &&
-            object(cover.current) &&
-            cover.current.assetId === assetId
+  const authorization = previewAssets(
+    JSON.stringify([key, seriesId, previewId]),
+    () => {
+      const previews = schema.metadataRestorePreviews;
+      const preview = db
+        .select({
+          expiresAt: previews.expiresAt,
+          previewJson: previews.previewJson,
+        })
+        .from(previews)
+        .where(
+          and(
+            eq(previews.id, previewId),
+            eq(previews.seriesId, seriesId),
+            eq(previews.connectionKey, key)
+          )
         )
-      )
-        return false;
-    } else if (
-      !plan ||
-      !parseApprovedCoverRestores(plan.coversJson).some(
-        (cover) => cover.expected.assetId === assetId
-      )
-    )
-      return false;
-  } catch {
-    return false;
-  }
-  return true;
+        .get();
+      const expiresAt = preview ? Date.parse(preview.expiresAt) : 0;
+      const assetIds = new Set<string>();
+      if (preview && expiresAt > Date.now()) {
+        try {
+          const value: unknown = JSON.parse(preview.previewJson);
+          if (!object(value) || !Array.isArray(value.covers)) return null;
+          for (const cover of value.covers)
+            if (
+              object(cover) &&
+              object(cover.current) &&
+              assetHash(cover.current.assetId)
+            )
+              assetIds.add(cover.current.assetId);
+          return { expiresAt, assetIds };
+        } catch {
+          return null;
+        }
+      }
+      const plans = schema.metadataRestorePlans;
+      const plan = db
+        .select({ coversJson: plans.coversJson })
+        .from(plans)
+        .where(
+          and(
+            eq(plans.previewId, previewId),
+            eq(plans.seriesId, seriesId),
+            eq(plans.connectionKey, key)
+          )
+        )
+        .get();
+      if (!plan) return null;
+      try {
+        for (const cover of parseApprovedCoverRestores(plan.coversJson))
+          if (cover.expected.assetId) assetIds.add(cover.expected.assetId);
+        return { expiresAt: Infinity, assetIds };
+      } catch {
+        return null;
+      }
+    }
+  );
+  return authorization?.assetIds.has(assetId) ?? false;
 }
 
 /** Light authorization + existence check without loading or hashing the SQLite BLOB. */

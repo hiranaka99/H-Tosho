@@ -5,7 +5,7 @@ import {
   isProgressOnlyUpdate,
   mergeDownloadSnapshot,
 } from "../src/lib/downloadEventBuffer.js";
-import type { DownloadTask } from "../src/lib/api.js";
+import type { DownloadTask } from "../src/lib/api/downloads.js";
 
 const task = (overrides: Partial<DownloadTask> = {}) =>
   ({

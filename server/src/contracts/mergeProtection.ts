@@ -70,6 +70,8 @@ export interface MergeProtectionState {
   coverCheckedSeriesId?: number;
   identities: { seriesId: number; libraryId: number; folderPath?: string }[];
   rootJobId?: number;
+  /** Download row paths keyed by the canonical archive path, retained across retries. */
+  sourceAliases?: Record<string, string[]>;
   moves?: {
     source: string;
     destination: string;

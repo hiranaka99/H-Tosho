@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+import { timeAgo } from "../src/lib/utils.js";
+
+test("relative times count from the browser's clock", (t) => {
+  mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-19T10:00:00Z"),
+  });
+  t.after(() => mock.timers.reset());
+  assert.equal(timeAgo("2026-12-19T09:59:30Z"), "30s ago");
+  assert.equal(timeAgo("2026-12-19T09:15:00Z"), "45m ago");
+  // SQLite's own timestamps are UTC without saying so.
+  assert.equal(timeAgo("2026-12-19 07:00:00"), "3h ago");
+  assert.equal(timeAgo("2026-12-12T10:00:00Z"), "7d ago");
+  assert.equal(timeAgo(null), "—");
+  assert.equal(timeAgo("not a date"), "not a date");
+});
+
+test("a time the server stamped just ahead of the browser's clock is not in the future", (t) => {
+  mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-19T10:00:00Z"),
+  });
+  t.after(() => mock.timers.reset());
+  // The browser's clock runs three seconds behind the server's.
+  assert.equal(timeAgo("2026-12-19T10:00:03Z"), "0s ago");
+  assert.equal(timeAgo("2026-12-19 10:00:03"), "0s ago");
+});

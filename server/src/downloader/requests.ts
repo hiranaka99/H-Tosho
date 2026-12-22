@@ -5,7 +5,10 @@ import {
   type StreamProgressHandlers,
 } from "../lib/http.js";
 import type { DoujinGallery } from "./types.js";
-import type { DownloadErrorCode } from "../contracts/downloads.js";
+import {
+  downloadSourceError,
+  type DownloadErrorCode,
+} from "../contracts/downloads.js";
 import { EhentaiUpstreamError } from "./ehentaiClient.js";
 import { RequestAbortedError } from "./ehentaiGate.js";
 import { DownloadPausedError, DownloadShutdownError } from "./runtime.js";
@@ -54,10 +57,12 @@ export function isTransientError(err: unknown): boolean {
     return false;
   if (/Cancelled by user/i.test(err.message)) return false;
   if (err instanceof EhentaiUpstreamError) {
+    // A ban outlasts every wait a retry here would make.
     if (
       err.kind === "quota" ||
       err.kind === "denied" ||
       err.kind === "blocked" ||
+      err.kind === "banned" ||
       err.kind === "parse"
     )
       return false;
@@ -86,51 +91,6 @@ export function isTransientError(err: unknown): boolean {
   return /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|socket hang up|network|aborted|timed?\s*out|ENOTFOUND|Incomplete download|Empty response|other side closed|terminated/i.test(
     err.message
   );
-}
-
-/**
- * Stream a URL straight to a file, retrying transient failures (429/5xx/network/truncation)
- * with jittered backoff and Retry-After respect. Non-transient errors are rethrown
- * immediately so the caller can fall through to a per-page fallback or route refresh
- * without needless retries. Pages land complete-or-absent (`.part` + atomic rename),
- * so a crash never leaves a truncated file under the bare name the resume scan stats.
- */
-export async function fetchPageToFileWithRetry(
-  url: string,
-  headers: Record<string, string>,
-  destPath: string,
-  handlers: StreamProgressHandlers,
-  signal?: AbortSignal
-): Promise<number> {
-  const attempts = 5;
-  const delays = [2000, 6000, 15000, 40000];
-  let lastErr: unknown;
-  for (let i = 0; i < attempts; i++) {
-    signal?.throwIfAborted();
-    try {
-      return await fetchToFileStreaming(
-        url,
-        { headers, signal },
-        destPath,
-        handlers,
-        30_000,
-        { rejectHtml: true }
-      );
-    } catch (err) {
-      lastErr = err;
-      signal?.throwIfAborted();
-      if (!isTransientError(err)) throw err;
-      if (i < attempts - 1) {
-        const advised = errorRetryAfterMs(err);
-        const waitMs =
-          advised !== null
-            ? Math.max(advised, 250)
-            : jitterDelay(delays[i] ?? delays[delays.length - 1]);
-        await sleep(waitMs, signal);
-      }
-    }
-  }
-  throw lastErr;
 }
 
 /**
@@ -231,6 +191,10 @@ export async function retryTransient<T>(
   throw lastErr;
 }
 
+function hasUrl(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
 /**
  * Build the ordered list of candidate URLs for a page, re-resolving them against
  * the provider's *current* CDN routing state when it supports a live resolver
@@ -248,22 +212,9 @@ export async function resolvePageCandidates(
   if (gallery.resolvePageUrl) {
     try {
       const r = await gallery.resolvePageUrl(i, { forceRefresh, signal });
-      if (r && typeof r.url === "string" && r.url.length > 0) {
-        const candidates = [r.url];
-        const extras = Array.isArray(r.fallbacks)
-          ? r.fallbacks
-          : typeof r.fallback === "string" && r.fallback
-            ? [r.fallback]
-            : [];
-        for (const extra of extras) {
-          if (
-            typeof extra === "string" &&
-            extra.length > 0 &&
-            !candidates.includes(extra)
-          )
-            candidates.push(extra);
-        }
-        return candidates;
+      if (r && hasUrl(r.url)) {
+        const extras = Array.isArray(r.fallbacks) ? r.fallbacks : [r.fallback];
+        return [...new Set([r.url, ...extras.filter(hasUrl)])];
       }
       // The index is known to the resolver but it returned nothing. For strict
       // providers the static URL is not downloadable (it is HTML), so a null
@@ -280,9 +231,7 @@ export async function resolvePageCandidates(
   }
   const primary = gallery.pages[i];
   const fallback = gallery.pageFallbacks?.[i];
-  return [primary, fallback].filter(
-    (u): u is string => typeof u === "string" && u.length > 0
-  );
+  return [primary, fallback].filter(hasUrl);
 }
 
 /** Classify external errors once for persisted state and client guidance. */
@@ -294,7 +243,8 @@ export function classifyDownloadError(
   if (error instanceof EhentaiUpstreamError) {
     if (error.kind === "quota") return "quota";
     if (error.kind === "denied") return "access-denied";
-    if (error.kind === "rate-limited") return "rate-limit";
+    if (error.kind === "rate-limited" || error.kind === "banned")
+      return "rate-limit";
     if (error.kind === "timeout") return "network";
     if (error.kind === "unavailable") {
       if (error.status !== null && error.status >= 500 && error.status < 600)
@@ -312,10 +262,10 @@ export function classifyDownloadError(
     return "permissions";
   if (/download directory|output folder|ENOENT/i.test(message))
     return "output-missing";
-  if (/509|quota/i.test(message)) return "quota";
-  if (/401|403|api.?key|unauthorized|forbidden/i.test(message))
-    return "access-denied";
-  if (/429|rate.?limit|too many requests/i.test(message)) return "rate-limit";
-  if (/HTTP 50\d|unavailable|bad gateway/i.test(message)) return "upstream";
-  return isTransientError(error) ? "network" : "download-failed";
+  return (
+    downloadSourceError(
+      message,
+      error instanceof HttpStatusError ? error.status : undefined
+    ) ?? (isTransientError(error) ? "network" : "download-failed")
+  );
 }

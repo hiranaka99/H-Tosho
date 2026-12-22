@@ -1,20 +1,20 @@
 // oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
+import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
-import { afterEach, mock, test } from "node:test";
+import { afterEach, test } from "node:test";
 import * as React from "react";
 import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  api,
-  type RecommendationItem,
-  type RecommendationSet,
-} from "../src/lib/api.ts";
+import type {
+  RecommendationItem,
+  RecommendationSet,
+} from "../src/lib/api/recommendations.ts";
 import { useRecommendations } from "../src/pages/downloader/useRecommendations.ts";
 
+const { serve } = mockPageApi();
 const clients: QueryClient[] = [];
 afterEach(() => {
-  mock.restoreAll();
   for (const client of clients.splice(0)) client.clear();
 });
 
@@ -55,7 +55,13 @@ function dismissalsByHand() {
     string,
     ReturnType<typeof deferred<RecommendationSet>>
   >();
-  mock.method(api, "dismissGallery", (body: { galleryId: string }) => {
+  serve("POST /api/recommendations/dismiss", ({ body }) => {
+    assert.ok(
+      body &&
+        typeof body === "object" &&
+        "galleryId" in body &&
+        typeof body.galleryId === "string"
+    );
     const request = deferred<RecommendationSet>();
     requests.set(body.galleryId, request);
     return request.promise;
@@ -73,7 +79,7 @@ function renderRecommendations(initial: RecommendationSet) {
   });
   clients.push(qc);
   qc.setQueryData(["recommendations"], initial);
-  mock.method(api, "recommendationFeedback", async () => ({
+  serve("GET /api/recommendations/feedback", async () => ({
     liked: [],
     mutedArtists: [],
     mutedTags: [],
@@ -89,7 +95,7 @@ function renderRecommendations(initial: RecommendationSet) {
 
 void test("dismissing a card marks only that card as pending", async () => {
   const request = deferred<RecommendationSet>();
-  mock.method(api, "dismissGallery", () => request.promise);
+  serve("POST /api/recommendations/dismiss", () => request.promise);
   const { hook } = renderRecommendations(set(["a", "b", "c"]));
 
   act(() => void hook.result.current.doDismissGallery(pick("a")));
@@ -160,7 +166,9 @@ void test("a failed dismissal brings back only its own card", async () => {
 });
 
 async function dismissedA() {
-  mock.method(api, "dismissGallery", async () => set(["b", "c", "d"], ["a"]));
+  serve("POST /api/recommendations/dismiss", async () =>
+    set(["b", "c", "d"], ["a"])
+  );
   const rendered = renderRecommendations(set(["a", "b", "c"]));
   await act(() => rendered.hook.result.current.doDismissGallery(pick("a")));
   assert.deepEqual(rendered.ids(), ["b", "c", "d"]);
@@ -170,7 +178,7 @@ async function dismissedA() {
 void test("undo puts the card back before the server answers", async () => {
   const { hook, ids } = await dismissedA();
   const request = deferred<RecommendationSet>();
-  mock.method(api, "undoDismissGallery", () => request.promise);
+  serve("POST /api/recommendations/undo-dismiss", () => request.promise);
 
   act(() => void hook.result.current.undoDismissGallery(pick("a")));
 
@@ -189,7 +197,7 @@ void test("undo puts the card back before the server answers", async () => {
 void test("a failed undo hides the card again and keeps it undoable", async () => {
   const { hook, ids } = await dismissedA();
   const request = deferred<RecommendationSet>();
-  mock.method(api, "undoDismissGallery", () => request.promise);
+  serve("POST /api/recommendations/undo-dismiss", () => request.promise);
 
   act(() => void hook.result.current.undoDismissGallery(pick("a")));
   await act(async () => request.reject(new Error("offline")));

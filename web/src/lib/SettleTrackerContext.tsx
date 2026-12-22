@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api } from "./api";
+import { jobs } from "./api/jobs";
 import { createSettleTracker, type SettleTracker } from "./settleTracker";
 
 const SettleTrackerContext = React.createContext<SettleTracker | null>(null);
@@ -15,8 +15,20 @@ export function SettleTrackerProvider({
   children: React.ReactNode;
 }) {
   const qc = useQueryClient();
-  const [tracker] = React.useState(() => createSettleTracker(qc, api.jobs));
-  React.useEffect(() => tracker.start(), [tracker]);
+  const [tracker] = React.useState(() => createSettleTracker(qc, jobs));
+  React.useEffect(() => {
+    if (window.location.pathname === "/jobs") return tracker.start();
+    // Leave the first connections to the landing route. Other pages and the
+    // sidebar subscribe to the cache without starting their own requests.
+    let stop: (() => void) | undefined;
+    const timer = window.setTimeout(() => {
+      stop = tracker.start();
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      stop?.();
+    };
+  }, [tracker]);
   return (
     <SettleTrackerContext.Provider value={tracker}>
       {children}

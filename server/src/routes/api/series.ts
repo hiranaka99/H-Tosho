@@ -16,7 +16,12 @@ import {
   enqueueMetadataRestore,
   MetadataRestoreError,
 } from "../../services/metadataRestore.js";
-import { readField } from "../../contracts/guards.js";
+import { topicRevision } from "../../db/revisions.js";
+import {
+  listingMatchMetadata,
+  matchColumns,
+} from "../../services/listingMatches.js";
+import type { KavitaClient } from "../../kavita/client.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import {
   hasRetainedCoverAsset,
@@ -62,7 +67,11 @@ import type { KavitaLibrary, KavitaSeries } from "../../kavita/types.js";
 import { errMsg } from "../../lib/errors.js";
 import { mapLimit } from "../../lib/http.js";
 import { etagMatches } from "../../lib/httpCompress.js";
-import { invalidateLibrarySeriesListings } from "../../services/librarySeriesListings.js";
+import {
+  invalidateLibrarySeriesListings,
+  librarySeriesListingResponse,
+  type BuiltListing,
+} from "../../services/librarySeriesListings.js";
 import {
   connectedClient,
   resolveJobContext,
@@ -281,33 +290,6 @@ api.get("/series/low-confidence", (c) => {
   });
 });
 
-/** Artists and tags of one match from a single metadata parse. */
-function matchArtistsAndTags(metadataJson: string | null): {
-  artists: string[];
-  tags: string[];
-} {
-  if (!metadataJson) return { artists: [], tags: [] };
-  let meta: unknown;
-  try {
-    meta = JSON.parse(metadataJson);
-  } catch {
-    return { artists: [], tags: [] };
-  }
-  // Same rules as stringsFromMatchMetadata: trimmed non-empty strings from an array.
-  const read = (field: "artists" | "tags"): string[] => {
-    const values = readField(meta, field);
-    return Array.isArray(values)
-      ? values
-          .filter(
-            (value): value is string =>
-              typeof value === "string" && value.trim().length > 0
-          )
-          .map((value) => value.trim())
-      : [];
-  };
-  return { artists: read("artists"), tags: read("tags") };
-}
-
 /** Above this many matches to review, listing every library beats one lookup per series. */
 const TARGETED_REVIEW_LOOKUP_LIMIT = 20;
 
@@ -315,8 +297,25 @@ const TARGETED_REVIEW_LOOKUP_LIMIT = 20;
 api.get("/series/needs-review", async (c) => {
   const client = connectedClient();
   if (!client) return c.json({ error: "Kavita not configured" }, 503);
+  try {
+    // The queue can gain a series absent from the last response, so every
+    // match write changes the key, even when the previous queue was empty.
+    return await librarySeriesListingResponse(
+      `review:${topicRevision("series_matches")}`,
+      {
+        acceptEncoding: c.req.header("Accept-Encoding"),
+        ifNoneMatch: c.req.header("If-None-Match"),
+      },
+      () => buildReviewQueue(client)
+    );
+  } catch (e) {
+    return c.json({ error: errMsg(e) }, 502);
+  }
+});
+
+async function buildReviewQueue(client: KavitaClient): Promise<BuiltListing> {
   const matches = getDb()
-    .select()
+    .select(matchColumns)
     .from(schema.seriesMatches)
     .where(
       and(
@@ -326,7 +325,9 @@ api.get("/series/needs-review", async (c) => {
       )
     )
     .all();
-  if (matches.length === 0) return c.json([]);
+  const seriesIds = matches.map((m) => m.kavitaSeriesId);
+  if (!matches.length) return { json: "[]", seriesIds, complete: true };
+  const metadata = listingMatchMetadata(seriesIds);
   type Match = (typeof matches)[number];
   const entry = (
     series: KavitaSeries,
@@ -348,46 +349,43 @@ api.get("/series/needs-review", async (c) => {
     matchScore: match.matchScore,
     confirmed: match.confirmed,
     lastSyncedAt: match.lastSyncedAt,
-    ...matchArtistsAndTags(match.metadataJson),
+    artists:
+      metadata.get(match.kavitaSeriesId)?.artists.map((a) => a.trim()) ?? [],
+    tags: metadata.get(match.kavitaSeriesId)?.tags.map((t) => t.trim()) ?? [],
   });
-  try {
-    const libraries = await client.getLibraries();
-    // Fetch identities only, avoiding the metadata fan-out of the library view.
-    // Fail visibly if any series or library cannot be read rather than report
-    // a partial queue; series Kavita no longer has are left out.
-    let results: ReturnType<typeof entry>[][];
-    if (matches.length <= TARGETED_REVIEW_LOOKUP_LIMIT) {
-      // A small queue looks up only its own series, not every library's.
-      const libraryById = new Map(libraries.map((l) => [l.id, l]));
-      results = await mapLimit(matches, 6, async (match) => {
-        const series = await client.findSeries(match.kavitaSeriesId);
-        const library = series && libraryById.get(series.libraryId);
-        return series && library ? [entry(series, library, match)] : [];
-      });
-    } else {
-      const byId = new Map(matches.map((m) => [m.kavitaSeriesId, m]));
-      results = await Promise.all(
-        libraries.map(async (library) =>
-          (await client.getSeries(library.id)).flatMap((series) => {
-            const match = byId.get(series.id);
-            return match ? [entry(series, library, match)] : [];
-          })
-        )
-      );
-    }
-    return c.json(
-      results
-        .flat()
-        .toSorted(
-          (a, b) =>
-            (a.matchScore ?? 0) - (b.matchScore ?? 0) ||
-            a.name.localeCompare(b.name)
-        )
+  const libraries = await client.getLibraries();
+  // Fetch identities only, avoiding the metadata fan-out of the library view.
+  // Fail visibly if any series or library cannot be read rather than report
+  // a partial queue; series Kavita no longer has are left out.
+  let results: ReturnType<typeof entry>[][];
+  if (matches.length <= TARGETED_REVIEW_LOOKUP_LIMIT) {
+    // A small queue looks up only its own series, not every library's.
+    const libraryById = new Map(libraries.map((l) => [l.id, l]));
+    results = await mapLimit(matches, 6, async (match) => {
+      const series = await client.findSeries(match.kavitaSeriesId);
+      const library = series && libraryById.get(series.libraryId);
+      return series && library ? [entry(series, library, match)] : [];
+    });
+  } else {
+    const byId = new Map(matches.map((m) => [m.kavitaSeriesId, m]));
+    results = await mapLimit(libraries, 4, async (library) =>
+      (await client.getSeries(library.id)).flatMap((series) => {
+        const match = byId.get(series.id);
+        return match ? [entry(series, library, match)] : [];
+      })
     );
-  } catch (e) {
-    return c.json({ error: errMsg(e) }, 502);
   }
-});
+  const json = JSON.stringify(
+    results
+      .flat()
+      .toSorted(
+        (a, b) =>
+          (a.matchScore ?? 0) - (b.matchScore ?? 0) ||
+          a.name.localeCompare(b.name)
+      )
+  );
+  return { json, seriesIds, complete: true };
+}
 
 api.get("/series/:id", async (c) => {
   const client = connectedClient();

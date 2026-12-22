@@ -40,6 +40,15 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   let jobsRequests = 0;
   let active = false;
   let activeRequests = 0;
+  const listings: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (
+      pathname === "/api/watched-searches" ||
+      pathname === "/api/watched-search-folders"
+    )
+      listings.push(pathname);
+  });
   // Following asks for the slim listing; Manage watches for the full one.
   await page.route(
     (url) => url.pathname === "/api/watched-searches",
@@ -90,6 +99,7 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   // Controlled browser workload, not a claim about real-device speed or Web Vitals.
   await session.send("Emulation.setCPUThrottlingRate", { rate: 4 });
   await session.send("Performance.enable");
+  await page.clock.install();
   await page.goto("/downloader?tab=watched");
   const manage = page.getByRole("button", {
     name: "Manage watches (52)",
@@ -146,6 +156,31 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   expect(closed.savedRows).toBe(0);
   expect(expanded.savedFinds).toBe(0);
   expect(idlePolls).toBe(0);
+  const rows = page.locator("[data-watched-search-id]");
+  await expect(rows).toHaveCount(52);
+  const beforeIdle = listings.length;
+  const beforeJobs = jobsRequests;
+  await page.clock.fastForward(31_000);
+  // The Task tracker still polls. Neither of the two listings should.
+  await expect.poll(() => jobsRequests).toBeGreaterThan(beforeJobs);
+  expect(listings.slice(beforeIdle)).toEqual([]);
+  await expect(rows.first()).toHaveCSS("content-visibility", "auto");
+  const siblingChanges = await rows.nth(1).evaluateHandle((sibling) => {
+    const changes: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records)
+        changes.push(record.attributeName ?? record.type);
+    });
+    observer.observe(sibling, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+    });
+    return () => {
+      observer.disconnect();
+      return changes;
+    };
+  });
   const finds = page.getByRole("button", {
     name: "Show 20 latest finds for artist:performance_0",
     exact: true,
@@ -166,6 +201,15 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   await expect(
     page.locator('a[href="https://example.com/gallery"]')
   ).toHaveCount(0);
+  await rows
+    .first()
+    .getByRole("button", { name: /^Edit watch/ })
+    .click();
+  await expect(rows.first().getByLabel("Watch name")).toBeVisible();
+  await rows.first().getByRole("button", { name: "Cancel edit" }).click();
+  expect(await siblingChanges.evaluate((finish) => finish())).toEqual([]);
+  await siblingChanges.dispose();
+  expect(listings.slice(beforeIdle)).toEqual([]);
   await page
     .getByRole("dialog", { name: "Manage watches", exact: true })
     .screenshot({ path: testInfo.outputPath("watched-large-list.png") });
@@ -173,12 +217,16 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   await expect(page.locator("[data-watched-search-id]")).toHaveCount(0);
   await page.getByRole("button", { name: "Check now", exact: true }).click();
   await expect(page.getByText(/Checking \d+ of 52 watches/)).toBeVisible();
+  const beforeSettle = listings.length;
   await expect(page.getByText(/^Checked .+ · 3 new/)).toBeVisible({
     timeout: 10_000,
   });
   await expect(
     page.getByRole("button", { name: "Check now", exact: true })
   ).toBeEnabled();
+  await expect
+    .poll(() => listings.slice(beforeSettle))
+    .toContain("/api/watched-searches");
   await page.getByRole("tab", { name: "Search", exact: true }).click();
   const requestsAfterLeaving = jobsRequests;
   await page.waitForTimeout(3000);

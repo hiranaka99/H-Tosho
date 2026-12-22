@@ -1,12 +1,9 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import {
-  api,
-  type DoujinSearchResult,
-  type DuplicateCheck,
-  duplicateCheckOf,
-} from "../../lib/api";
+import type { DoujinSearchResult } from "../../lib/api/doujin";
+import { duplicateCheckOf, type DuplicateCheck } from "../../lib/api/downloads";
+import { downloaderSettings } from "../../lib/api/settings";
 import { QUERY_STALE_TIME } from "../../lib/queryKeys";
 import { useDownloadActions } from "../../lib/DownloadsContext";
 import { useDuplicateReview } from "../../components/DuplicateReview";
@@ -42,7 +39,7 @@ export function useGalleryDownload() {
   } = useDuplicateReview();
   const settings = useQuery({
     queryKey: ["downloader-settings"],
-    queryFn: api.downloaderSettings,
+    queryFn: downloaderSettings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const {

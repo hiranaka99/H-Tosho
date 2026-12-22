@@ -13,7 +13,7 @@ import type {
   HomeUpdates,
   MatchSuggestion,
   MatchUpdate,
-} from "../src/lib/api.js";
+} from "../src/lib/api/home.js";
 import type {
   WatchedGalleryFeed,
   WatchedNewGallery,

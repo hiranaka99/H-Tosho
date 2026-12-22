@@ -12,6 +12,8 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 const { initDb } = await import("../src/db/index.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { runJob } = await import("../src/jobs/executor.js");
+const { lookupLibraryMatches, findKnownLibraryDuplicateKeys } =
+  await import("../src/services/galleryDuplicates.js");
 const { KavitaClient } = await import("../src/kavita/client.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings, setKavitaConnection } =
   await import("../src/services/settings.js");
@@ -96,7 +98,37 @@ test("delete-series removes the selected series in the secondary root and rescan
   );
   globalThis.fetch = fetchMock;
 
+  setDownloaderSettings({
+    ...DEFAULT_DOWNLOADER,
+    downloadDirectory: SECONDARY_ROOT,
+  });
+  const file = path.join(dir, "Chapter 1.cbz");
+  fs.writeFileSync(
+    file,
+    buildZip([
+      {
+        name: "ComicInfo.xml",
+        data: Buffer.from(
+          "<ComicInfo><Title>Promeia</Title><Artist>Sample</Artist></ComicInfo>"
+        ),
+      },
+    ])
+  );
+  const items = [
+    {
+      source: "nhentai",
+      galleryId: "5",
+      title: "Promeia",
+      artists: ["Sample"],
+    },
+  ];
+  assert.equal(
+    (await lookupLibraryMatches(items)).reports[0].matches[0].path,
+    file
+  );
   const result = await runJob(makeJob(5), () => {});
+  assert.deepEqual(await findKnownLibraryDuplicateKeys(items), new Set());
+  assert.deepEqual((await lookupLibraryMatches(items)).reports[0].matches, []);
   assert.deepEqual(result, { deleted: 3 });
   assert.equal(fs.existsSync(dir), false, "the series folder is gone");
   assert.ok(fs.existsSync(path.join(namesake, "Chapter 1.cbz")));

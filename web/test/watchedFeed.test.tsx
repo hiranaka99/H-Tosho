@@ -1,7 +1,8 @@
 // oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
+import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
-import { afterEach, mock, test } from "node:test";
+import { test } from "node:test";
 import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type {
@@ -9,13 +10,12 @@ import type {
   WatchedGalleryFeed,
   WatchedNewGallery,
 } from "../../server/src/contracts/following.ts";
-import { api } from "../src/lib/api.ts";
 import {
   useWatchedFeed,
   type WatchedFeedValue,
 } from "../src/pages/downloader/useWatchedFeed.ts";
 
-afterEach(() => mock.restoreAll());
+const { serve } = mockPageApi();
 
 const PAGE_SIZE = 12;
 
@@ -59,7 +59,14 @@ function feedPage(options: FollowingFeedOptions, total: number) {
 /** A feed endpoint whose responses the test releases by hand. */
 function controlledFeed(total: number) {
   const requests: { options: FollowingFeedOptions; release: () => void }[] = [];
-  mock.method(api, "watchedGalleryFeed", (options: FollowingFeedOptions) => {
+  serve("GET /api/watched-search-folders", () => []);
+  serve("GET /api/watched-searches/feed", ({ url }) => {
+    const view = url.searchParams.get("view");
+    assert.ok(view === "history" || view === "inbox");
+    const options = {
+      view,
+      offset: Number(url.searchParams.get("offset")),
+    } satisfies FollowingFeedOptions;
     return new Promise<WatchedGalleryFeed>((resolve) => {
       requests.push({
         options,
@@ -67,7 +74,6 @@ function controlledFeed(total: number) {
       });
     });
   });
-  mock.method(api, "watchedSearchFolders", async () => []);
   return {
     requests,
     offsets: () => requests.map((request) => request.options.offset),

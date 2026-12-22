@@ -26,7 +26,10 @@ import {
   type CoverObservationSeries,
 } from "./coverObservations.js";
 import { mapLimit } from "../lib/http.js";
-import { PRUNE_UNUSED_COVER_ASSETS_SQL } from "../db/metadataRetention.js";
+import {
+  PRUNE_UNUSED_COVER_ASSETS_SQL,
+  preparingAssetsJson,
+} from "../db/metadataRetention.js";
 
 export { coverMediaType, coverStorageBudget };
 
@@ -719,5 +722,7 @@ export function interruptCoverHistory(): void {
 }
 
 export function pruneUnusedCoverAssets(): void {
-  getDb().run(sql.raw(PRUNE_UNUSED_COVER_ASSETS_SQL));
+  getDb().run(
+    sql`${sql.raw(PRUNE_UNUSED_COVER_ASSETS_SQL)} AND id NOT IN (SELECT value FROM json_each(${preparingAssetsJson()}))`
+  );
 }

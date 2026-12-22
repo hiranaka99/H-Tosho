@@ -10,8 +10,6 @@ const { initDb } = await import("../src/db/index.js");
 const { DownloadQueue } = await import("../src/downloader/engine.js");
 const { DEFAULT_DOWNLOADER } = await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
-const { fetchPageToFileWithRetry } =
-  await import("../src/downloader/requests.js");
 initDb();
 
 test(
@@ -79,40 +77,6 @@ test(
       doujinProviders.hitomi = original;
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-  }
-);
-
-test(
-  "Cancel interrupts a transient retry backoff without issuing another request",
-  { timeout: 3000 },
-  async () => {
-    const original = globalThis.fetch;
-    const requested = Promise.withResolvers<void>();
-    let calls = 0;
-    globalThis.fetch = async () => {
-      calls++;
-      requested.resolve();
-      return new Response("retry", { status: 503 });
-    };
-    const controller = new AbortController();
-    try {
-      const pending = fetchPageToFileWithRetry(
-        "https://fixture.test/page.jpg",
-        {},
-        path.join(dataDir, "retry-page"),
-        {},
-        controller.signal
-      );
-      const rejected = assert.rejects(pending, /Cancelled by user/);
-      await requested.promise;
-      await new Promise((resolve) => setTimeout(resolve, 25));
-      controller.abort(new Error("Cancelled by user"));
-      await rejected;
-      assert.equal(calls, 1);
-      assert.equal(fs.existsSync(path.join(dataDir, "retry-page.part")), false);
-    } finally {
-      globalThis.fetch = original;
     }
   }
 );

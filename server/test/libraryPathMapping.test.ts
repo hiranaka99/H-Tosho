@@ -118,72 +118,72 @@ describe("host→Kavita translation", () => {
   const manga = host("inverse", "manga");
   fs.mkdirSync(path.join(manga, "Series"), { recursive: true });
 
-  it("puts a host path under its mapping's Kavita root, or keeps it when unmapped", () => {
+  it("puts a host path under its mapping's Kavita root, or keeps it when unmapped", async () => {
     const paths = createPathTranslator(() => [
       { kavitaPath: "/kavita/Manga/", localPath: manga },
     ]);
     assert.equal(
-      paths.toKavita(path.join(manga, "Series")),
+      await paths.toKavita(path.join(manga, "Series")),
       "/kavita/Manga/Series"
     );
     const elsewhere = host("inverse", "elsewhere");
-    assert.equal(paths.toKavita(elsewhere), elsewhere);
+    assert.equal(await paths.toKavita(elsewhere), elsewhere);
   });
 
-  it("gives the Kavita root with no trailing separator for the mapped host folder itself", () => {
+  it("gives the Kavita root with no trailing separator for the mapped host folder itself", async () => {
     const paths = createPathTranslator(() => [
       { kavitaPath: "/kavita/Manga/", localPath: manga },
     ]);
-    assert.equal(paths.toKavita(manga), "/kavita/Manga");
+    assert.equal(await paths.toKavita(manga), "/kavita/Manga");
     for (const [kavitaPath, expected] of [
       ["/", "/"],
       ["Z:\\", "Z:/"],
     ])
       assert.equal(
-        createPathTranslator(() => [{ kavitaPath, localPath: manga }]).toKavita(
-          manga
-        ),
+        await createPathTranslator(() => [
+          { kavitaPath, localPath: manga },
+        ]).toKavita(manga),
         expected
       );
   });
 
-  it("answers with the first mapping in list order when two share a host folder", () => {
+  it("answers with the first mapping in list order when two share a host folder", async () => {
     const paths = createPathTranslator(() => [
       { kavitaPath: "/kavita/A", localPath: manga },
       { kavitaPath: "/kavita/B", localPath: manga },
     ]);
     assert.equal(
-      paths.toKavita(path.join(manga, "Series")),
+      await paths.toKavita(path.join(manga, "Series")),
       "/kavita/A/Series"
     );
     assert.equal(paths.toHost("/kavita/B/Series"), path.join(manga, "Series"));
   });
 
-  it("resolves symlinks on both sides", () => {
+  it("resolves symlinks on both sides", async () => {
     const link = host("inverse", "manga-link");
     fs.symlinkSync(manga, link, "junction");
     const throughLink = createPathTranslator(() => [
       { kavitaPath: "/kavita/Manga", localPath: link },
     ]);
     assert.equal(
-      throughLink.toKavita(path.join(manga, "Series")),
+      await throughLink.toKavita(path.join(manga, "Series")),
       "/kavita/Manga/Series"
     );
     const direct = createPathTranslator(() => [
       { kavitaPath: "/kavita/Manga", localPath: manga },
     ]);
     assert.equal(
-      direct.toKavita(path.join(link, "Series")),
+      await direct.toKavita(path.join(link, "Series")),
       "/kavita/Manga/Series"
     );
   });
 
-  it("joins with `/` and keeps the Kavita root as configured, with no remote case rule", () => {
+  it("joins with `/` and keeps the Kavita root as configured, with no remote case rule", async () => {
     const paths = createPathTranslator(() => [
       { kavitaPath: "Z:\\Manga\\", localPath: manga },
     ]);
     assert.equal(
-      paths.toKavita(path.join(manga, "Series")),
+      await paths.toKavita(path.join(manga, "Series")),
       "Z:\\Manga/Series"
     );
   });

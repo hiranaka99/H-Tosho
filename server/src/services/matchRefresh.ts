@@ -39,6 +39,29 @@ const fingerprint = (meta: SeriesMetadata) =>
 const parseMetadata = (json: string | null | undefined) =>
   parseStoredSeriesMetadata(json, { requireProvider: true });
 
+/**
+ * `latest` with the covers last known for its entry when it came without the
+ * list of volume covers: the list could not be read, or was left out for a
+ * protected cover. A provider that lists them takes the series cover from the
+ * list, so such a reading names another cover while nothing changed. Kept as it
+ * came, it would count as a new provider state each time the list comes and
+ * goes, bringing a dismissed update back and announcing it again.
+ */
+function withKnownCovers(
+  latest: SeriesMetadata,
+  known: () => (SeriesMetadata | null)[]
+): SeriesMetadata {
+  if (latest.volumeCovers !== undefined) return latest;
+  const source = known().find((meta) => meta?.volumeCovers !== undefined);
+  if (!source) return latest;
+  const { coverUrl: _, ...rest } = latest;
+  return {
+    ...rest,
+    ...(source.coverUrl === undefined ? {} : { coverUrl: source.coverUrl }),
+    volumeCovers: source.volumeCovers,
+  };
+}
+
 interface MatchedRow {
   seriesId: number;
   providerId: string;
@@ -398,16 +421,14 @@ export async function refreshMatchedSeries(options: {
     return series ? [{ ...match, series }] : [];
   });
   const table = schema.matchUpdates;
-  const existing = new Map(
-    db
-      .select()
-      .from(table)
-      .where(eq(table.connectionKey, connectionKey))
-      .all()
-      .map((row) => [row.seriesId, row])
-  );
   const matchIds = new Set(matches.map((match) => match.seriesId));
-  const gone = [...existing.keys()].filter((id) => !matchIds.has(id));
+  const gone = db
+    .select({ seriesId: table.seriesId })
+    .from(table)
+    .where(eq(table.connectionKey, connectionKey))
+    .all()
+    .map((row) => row.seriesId)
+    .filter((id) => !matchIds.has(id));
   for (let i = 0; i < gone.length; i += 500) {
     db.delete(table)
       .where(
@@ -564,14 +585,55 @@ export async function refreshMatchedSeries(options: {
         });
       }
 
-      // Re-read the chunk's matches and policies once before committing diffs.
+      // Re-read the chunk's matches, policies and stored rows once before
+      // committing diffs: an update dismissed while the provider was being
+      // read stays dismissed.
       const currentMatches = matchedSeries(chunkIds);
       const currentPolicies = getFieldPolicies(chunkIds);
+      // Only MangaDex derives the series cover from a volume list. If the
+      // list was unavailable, recover just the previous covers in SQLite.
+      const missingCovers =
+        providerId === "mangadex"
+          ? [...latestBySeriesId]
+              .filter(([, latest]) => latest.volumeCovers === undefined)
+              .map(([id]) => id)
+          : [];
+      const coversJson = missingCovers.length
+        ? sql<string | null>`case when ${inArray(table.seriesId, missingCovers)}
+            then case when json_valid(${table.latestJson}) then json_object(
+              'providerId', json_extract(${table.latestJson}, '$.providerId'),
+              'coverUrl', json_extract(${table.latestJson}, '$.coverUrl'),
+              'volumeCovers', json_extract(${table.latestJson}, '$.volumeCovers')
+            ) end end`
+        : sql<null>`null`;
+      const stored = new Map(
+        db
+          .select({
+            seriesId: table.seriesId,
+            providerId: table.providerId,
+            providerSeriesId: table.providerSeriesId,
+            latestHash: table.latestHash,
+            coversJson,
+            detectedAt: table.detectedAt,
+            dismissedHash: table.dismissedHash,
+            notifiedHash: table.notifiedHash,
+          })
+          .from(table)
+          .where(
+            and(
+              eq(table.connectionKey, connectionKey),
+              inArray(table.seriesId, chunkIds)
+            )
+          )
+          .all()
+          .map((row) => [row.seriesId, row])
+      );
+      const updatedDiffs = new Map<number, MemoizedDiff>();
       db.transaction((tx) => {
         for (const match of chunk) {
           if (failedInChunk.has(match.seriesId)) continue;
-          const latest = latestBySeriesId.get(match.seriesId);
-          if (!latest) continue;
+          const read = latestBySeriesId.get(match.seriesId);
+          if (!read) continue;
           const { series } = match;
           const where = and(
             eq(table.connectionKey, connectionKey),
@@ -580,23 +642,35 @@ export async function refreshMatchedSeries(options: {
           const current = currentMatches.get(match.seriesId);
           const lockedFields =
             currentPolicies.get(match.seriesId)?.lockedFields ?? [];
-          const changes =
-            current &&
-            current.providerId === match.providerId &&
-            current.providerSeriesId === match.providerSeriesId
-              ? diffMatchedMetadata(current.applied, latest, lockedFields)
-              : [];
+          const previous = stored.get(match.seriesId);
+          const sameEntry =
+            previous?.providerId === match.providerId &&
+            previous.providerSeriesId === match.providerSeriesId;
+          const matched =
+            current?.providerId === match.providerId &&
+            current.providerSeriesId === match.providerSeriesId;
+          const latest =
+            matched && providerId === "mangadex"
+              ? withKnownCovers(read, () => [
+                  sameEntry ? parseMetadata(previous.coversJson) : null,
+                  current.applied,
+                ])
+              : read;
+          if (latest !== read && !skipVolumeCovers.has(match.providerSeriesId))
+            chunkLogs.push({
+              level: "warn",
+              message: `${series.name}: could not read the volume covers of ${providerName(match.providerId)} entry ${match.providerSeriesId}; this check kept the covers seen last`,
+            });
+          const changes = matched
+            ? diffMatchedMetadata(current.applied, latest, lockedFields)
+            : [];
           if (!changes.length) {
             tx.delete(table).where(where).run();
             result.unchanged++;
           } else {
             const latestHash = fingerprint(latest),
-              now = new Date().toISOString(),
-              previous = existing.get(match.seriesId);
-            const sameState =
-              previous?.latestHash === latestHash &&
-              previous.providerId === match.providerId &&
-              previous.providerSeriesId === match.providerSeriesId;
+              now = new Date().toISOString();
+            const sameState = sameEntry && previous.latestHash === latestHash;
             const value = {
               connectionKey,
               seriesId: match.seriesId,
@@ -620,6 +694,15 @@ export async function refreshMatchedSeries(options: {
                 set: value,
               })
               .run();
+            // The notification pass needs this same diff. Publish it only
+            // after commit so a rollback cannot leave a valid-looking hit.
+            updatedDiffs.set(match.seriesId, {
+              key: diffKey(connectionKey, value),
+              changes,
+              candidateTitle: latest.title,
+              candidateCoverUrl: latest.coverUrl ?? null,
+              score: current?.score ?? null,
+            });
             result.updates++;
             chunkLogs.push({
               level: "info",
@@ -628,6 +711,7 @@ export async function refreshMatchedSeries(options: {
           }
         }
       });
+      for (const [id, diff] of updatedDiffs) memoizedDiffs.set(id, diff);
       logChunk(chunkLogs);
       chunkDone(chunk.length);
     }

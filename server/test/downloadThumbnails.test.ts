@@ -189,6 +189,11 @@ test("a completed download serves its history thumbnail and revalidates it witho
   assert.equal(again.res.headers.get("etag"), etag);
   assert.ok(again.body.equals(thumbnail));
 
+  // A later completion must leave this row's validator warm.
+  const newer = jpeg("newer-thumbnail");
+  const next = await completeDownload("thumb-newer", () => new Response(newer));
+  await waitForCover(next.id, newer);
+
   const prepare = t.mock.method(Database.prototype, "prepare");
   const createHash = t.mock.method(crypto, "createHash");
   syncBuiltinESMExports();

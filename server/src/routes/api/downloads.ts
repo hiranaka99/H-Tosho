@@ -7,16 +7,21 @@ import {
   type GalleryIdentity,
 } from "../../services/galleryDuplicates.js";
 import { Hono } from "hono";
-import { streamSSE } from "hono/streaming";
+import { ServerResponse } from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "../../db/index.js";
+import { topicRevision } from "../../db/revisions.js";
+import { etagMatches, toUint8Array } from "../../lib/httpCompress.js";
+import { revisionTag } from "./revalidation.js";
 import { getDownloaderSettings } from "../../services/settings.js";
 import { downloadQueue } from "../../downloader/engine.js";
 import {
   DOWNLOAD_ACTIONS,
   downloadActions,
+  type DownloadTask,
+  isProgressOnlyUpdate,
   isSettled,
 } from "../../contracts/downloads.js";
 import { getDoujinProvider } from "../../downloader/providers.js";
@@ -510,10 +515,36 @@ api.get("/downloads/library", (c) => {
   return c.json(downloadLibraryStates(ids));
 });
 
-/** Completed galleries (source + galleryId + finish time) for duplicate badges. */
-api.get("/downloads/completed", (c) =>
-  c.json(downloadQueue.completedGalleries())
-);
+let completedCache:
+  | {
+      revision: number;
+      etag: string;
+      body?: Uint8Array<ArrayBuffer>;
+    }
+  | undefined;
+
+/** Completed galleries for duplicate badges. Only materialize the latest revision on a cache miss. */
+api.get("/downloads/completed", (c) => {
+  const revision = topicRevision("completed_downloads");
+  if (completedCache?.revision !== revision) {
+    completedCache = {
+      revision,
+      etag: revisionTag("completed_downloads", revision),
+    };
+  }
+  c.header("Cache-Control", "private, no-cache");
+  c.header("ETag", completedCache.etag);
+  c.header("Vary", "Accept-Encoding");
+  if (etagMatches(c.req.header("If-None-Match"), completedCache.etag))
+    return c.body(null, 304);
+
+  const body = (completedCache.body ??= Buffer.from(
+    JSON.stringify(downloadQueue.completedGalleries())
+  ));
+  c.header("Content-Type", "application/json");
+  c.header("Content-Length", String(body.byteLength));
+  return c.body(body);
+});
 
 /**
  * Resolve the .cbz file(s) on disk for a gallery. Completed task rows win; when
@@ -555,6 +586,8 @@ api.get("/downloads/gallery-files", async (c) => {
   return c.json({ files });
 });
 
+const MAX_EVENT_STREAMS = 32;
+const MAX_PENDING_FRAMES = 4096;
 /** Open SSE streams, ended on server shutdown so the HTTP server can close promptly. */
 const eventStreams = new Set<() => void>();
 export function closeDownloadEventStreams(): void {
@@ -563,56 +596,129 @@ export function closeDownloadEventStreams(): void {
 
 /**
  * Server-Sent Events stream of live download-task updates. The client receives
- * an initial `snapshot` of every task, then a `task` event each time a tracked
- * field changes (throttled server-side). Used for real-time progress without
- * polling; the REST endpoints remain as the fallback/authoritative source.
+ * a manager snapshot, then transitions and the latest progress. If a reader falls
+ * too far behind, reconnecting gives it a fresh snapshot.
  */
 api.get("/downloads/events", (c) => {
-  c.header("X-Accel-Buffering", "no");
-  return streamSSE(c, async (sse) => {
-    // Snapshot and subscription happen in one synchronous step, so no
-    // broadcast can fall between them (the client merges by revision, so an
-    // event repeating snapshot state is harmless). Stream writes are queued in
-    // call order, so the snapshot still reaches the client first.
-    const snapshot = `data: ${JSON.stringify({ type: "snapshot", tasks: downloadQueue.listForManager() })}\n\n`;
-    let closed = false;
-    let resolveClose: (() => void) | undefined;
-    const close = () => {
-      closed = true;
-      resolveClose?.();
-    };
-    // serialized() is computed once per broadcast and shared by every client.
-    const unsubscribe = downloadQueue.subscribe((_task, serialized) => {
-      void sse
-        .write(`data: {"type":"task","task":${serialized()}}\n\n`)
-        .catch(() => close());
-    });
-    const unsubscribeRemovals = downloadQueue.subscribeRemovals((ids) => {
-      void sse
-        .write(`data: ${JSON.stringify({ type: "removed", ids })}\n\n`)
-        .catch(() => close());
-    });
-    // Push the current state immediately so a freshly-opened client is up to date.
-    await sse.write(snapshot).catch(() => close());
+  if (eventStreams.size >= MAX_EVENT_STREAMS) {
+    c.header("Retry-After", "15");
+    return c.json({ error: "Too many download event streams" }, 503);
+  }
+  const signal = c.req.raw.signal;
+  const outgoing = readField(c.env, "outgoing");
+  const encoder = new TextEncoder();
+  // Keep the position of the first pending tick within each phase. A phase
+  // change seals that slot so even a short-lived download has an active frame.
+  type Frame = { text: string; task?: DownloadTask };
+  const pending = new Set<Frame>();
+  const progress = new Map<number, Frame>();
+  pending.add({
+    text: `data: ${JSON.stringify({ type: "snapshot", tasks: downloadQueue.listForManager() })}\n\n`,
+  });
+  let ready = false;
+  let deadline = writeDeadline();
+  let controller: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      start(stream) {
+        controller = stream;
+      },
+      pull() {
+        clearTimeout(deadline);
+        ready = true;
+        flush();
+      },
+      cancel() {
+        cleanup();
+      },
+    },
+    { highWaterMark: 0 }
+  );
 
-    // Keep the connection alive so proxies/clients don't time out during idle.
-    const heartbeat = setInterval(() => {
-      void sse.write(": ping\n\n").catch(() => close());
-    }, 15_000);
-    heartbeat.unref?.();
+  function evict() {
+    close();
+    // The adapter may still be waiting for 'drain' on the last write.
+    if (outgoing instanceof ServerResponse) outgoing.destroy();
+  }
 
-    await new Promise<void>((resolve) => {
-      const signal = c.req.raw.signal;
-      if (closed || signal.aborted) return resolve();
-      resolveClose = resolve;
-      eventStreams.add(close);
-      signal.addEventListener("abort", close, { once: true });
+  function writeDeadline() {
+    const timer = setTimeout(evict, 30_000);
+    timer.unref?.();
+    return timer;
+  }
+
+  // With no stream buffer, each pull authorizes exactly one frame. The Node
+  // adapter won't pull again until a backpressured socket drains.
+  function flush() {
+    if (pending.size > MAX_PENDING_FRAMES) return evict();
+    if (!ready) return;
+    const next = pending.values().next();
+    if (next.done) return;
+    ready = false;
+    const frame = next.value;
+    pending.delete(frame);
+    if (frame.task && progress.get(frame.task.id) === frame)
+      progress.delete(frame.task.id);
+    controller.enqueue(encoder.encode(frame.text));
+    deadline = writeDeadline();
+  }
+
+  const unsubscribe = downloadQueue.subscribe((task, serialized) => {
+    const { id } = task;
+    const text = `data: {"type":"task","task":${serialized()}}\n\n`;
+    const previous = progress.get(id);
+    if (previous && isProgressOnlyUpdate(previous.task, task))
+      previous.text = text;
+    else {
+      const frame = { task, text };
+      pending.add(frame);
+      if (task.status === "downloading") progress.set(id, frame);
+      else progress.delete(id);
+    }
+    flush();
+  });
+  const unsubscribeRemovals = downloadQueue.subscribeRemovals((ids) => {
+    const removed = new Set(ids);
+    for (const id of ids) progress.delete(id);
+    for (const frame of pending)
+      if (frame.task && removed.has(frame.task.id)) pending.delete(frame);
+    pending.add({
+      text: `data: ${JSON.stringify({ type: "removed", ids })}\n\n`,
     });
+    flush();
+  });
+  const heartbeat = setInterval(() => {
+    if (ready) {
+      pending.add({ text: ": ping\n\n" });
+      flush();
+    }
+  }, 15_000);
+  heartbeat.unref?.();
+
+  function cleanup() {
     eventStreams.delete(close);
-
+    signal.removeEventListener("abort", close);
+    clearTimeout(deadline);
     clearInterval(heartbeat);
     unsubscribe();
     unsubscribeRemovals();
+    pending.clear();
+    progress.clear();
+  }
+  function close() {
+    cleanup();
+    controller.close();
+  }
+  eventStreams.add(close);
+  if (signal.aborted) close();
+  else signal.addEventListener("abort", close, { once: true });
+
+  return c.body(body, 200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    "X-Accel-Buffering": "no",
+    "Transfer-Encoding": "chunked",
+    Connection: "keep-alive",
   });
 });
 
@@ -646,9 +752,9 @@ api.get("/downloads/:id/cover", async (c) => {
   }
   const thumbnail = getDownloadThumbnail(id);
   if (thumbnail) {
-    const { etag } = thumbnail;
+    const { etag, data } = thumbnail;
     if (ifNoneMatch(validator, etag)) return coverNotModified(etag);
-    return new Response(thumbnail.data, {
+    return new Response(toUint8Array(data), {
       headers: {
         "Content-Type": thumbnail.contentType,
         ...coverHeaders(etag),
@@ -680,7 +786,7 @@ api.get("/downloads/:id/cover", async (c) => {
   const etag = archiveTag ?? coverTag(cover.data);
   if (!archiveTag && ifNoneMatch(validator, etag))
     return coverNotModified(etag, headers);
-  return new Response(cover.data, {
+  return new Response(toUint8Array(cover.data), {
     headers: { "Content-Type": cover.mime, ...headers(etag) },
   });
 });

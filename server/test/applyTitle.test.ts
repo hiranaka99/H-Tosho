@@ -1372,11 +1372,12 @@ test("a Protected Title is not written, with or without its Edition Label", asyn
 async function applyTitleChoice(
   folder: string,
   selectedTitle: string,
-  excludedFields?: string[]
+  excludedFields?: string[],
+  titleOptions?: string[]
 ): Promise<string[]> {
   const dir = path.join(dataDir, folder);
   labelledSeriesFiles(folder);
-  const restore = await stubAnilist();
+  const restore = await stubAnilist(titleOptions);
   const state = { requests: [] as RequestLog[] };
   globalThis.fetch = kavitaApplyMock(state, dir, DOWNLOADED_NAME);
   try {
@@ -1399,6 +1400,29 @@ async function applyTitleChoice(
     .filter((request) => request.url.endsWith("/api/Series/update"))
     .map((request) => JSON.parse(String(request.init?.body)).name);
 }
+
+test("Apply writes the same XML-safe title to Kavita and every archive", async () => {
+  const title = "Copper\u0001 Lantern";
+  const folder = "XML-safe title";
+  const names = await applyTitleChoice(folder, title, [], [title]);
+  assert.deepEqual(names, ["Copper Lantern"]);
+  for (const chapter of ["Chapter 1.cbz", "Chapter 2.cbz"]) {
+    const xml = await readComicInfo(path.join(dataDir, folder, chapter));
+    assert.equal(parseComicInfo(xml!).fields.Series, "Copper Lantern");
+  }
+});
+
+test("Apply rejects a title with no XML-safe text before editing archives", async () => {
+  const title = "\u0001";
+  await assert.rejects(
+    applyTitleChoice("Invalid title", title, [], [title]),
+    /no valid XML characters/
+  );
+  const xml = await readComicInfo(
+    path.join(dataDir, "Invalid title", "Chapter 1.cbz")
+  );
+  assert.equal(parseComicInfo(xml!).fields.Series, DOWNLOADED_NAME);
+});
 
 async function seriesTitleChoicesFor(name: string) {
   const restore = await stubAnilist();

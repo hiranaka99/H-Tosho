@@ -42,7 +42,8 @@ const { mapLimit } = await import("../src/lib/http.js");
 const { addWatchedSearch, checkWatchedSearches } =
   await import("../src/services/watchedSearches.js");
 const { autoMatch } = await import("../src/match/autoMatcher.js");
-const { titleSearchParts } = await import("../src/match/normalize.js");
+const { AUTO_MATCH_THRESHOLD, titleScore, titleSearchParts } =
+  await import("../src/match/normalize.js");
 const { api, kavitaCoverUrl } = await import("../src/routes/api.js");
 const { anilistPacing } = await import("../src/providers/anilistClient.js");
 // Pace the shared AniList client in milliseconds instead of seconds.
@@ -777,6 +778,99 @@ describe("autoMatch fallback search for compound names", () => {
     assert.equal(low.best?.providerSeriesId, "exact-2");
     assert.ok(lowQueries.includes("First Segment"));
     assert.ok(lowQueries.includes("Second Segment"));
+  });
+});
+
+const mangaDexFinds = (data: unknown[]) => {
+  globalThis.fetch = (async (input: unknown) => {
+    const url = String(input);
+    const covers = emptyMangaDexCovers(url);
+    if (covers) return covers;
+    if (url.startsWith("https://api.mangadex.org/manga?"))
+      return Response.json({ result: "ok", response: "collection", data });
+    throw new Error(`Unexpected fetch: ${url}`);
+  }) as typeof fetch;
+};
+const matchOnMangaDex = (name: string) =>
+  autoMatch(
+    { id: 1, name },
+    {
+      providerOrder: ["mangadex"],
+      credentials: {},
+      enabledProviders: ["mangadex"],
+    }
+  );
+
+describe("autoMatch titles outside the Latin alphabet", () => {
+  it("scores a title by its own letters, whatever the script", () => {
+    for (const title of [
+      "琥珀の郵便局",
+      "ソラギツネ",
+      "주황빛 우체국",
+      "Янтарный почтальон",
+      "琥珀郵局",
+    ])
+      assert.equal(titleScore(title, title), 1, title);
+    // Width and composed forms of the same letters are one title.
+    assert.equal(titleScore("ﾏﾒﾊﾞｽ", "マメバス"), 1);
+    assert.equal(titleScore("琥珀の郵便局　第２巻", "琥珀の郵便局 第2巻"), 1);
+    assert.equal(titleScore("琥珀の郵便局 Vol. 3", "琥珀の郵便局"), 1);
+    for (const [one, other] of [
+      ["琥珀の郵便局", "青空時計"],
+      ["ソラギツネ", "マメバス"],
+      ["주황빛 우체국", "푸른 시계탑"],
+    ])
+      assert.ok(
+        titleScore(one, other) < AUTO_MATCH_THRESHOLD,
+        `${one} / ${other}: ${titleScore(one, other)}`
+      );
+    // Latin titles compare as before.
+    assert.equal(titleScore("Café Story Vol. 2", "Cafe Story (12)"), 1);
+    assert.equal(titleScore("The Girl's Story!", "girls story"), 1);
+  });
+
+  it("matches a series named in its own script to the candidate carrying that title", async () => {
+    mangaDexFinds([
+      {
+        id: "clock",
+        attributes: {
+          title: { en: "Sky Clock" },
+          altTitles: [{ ja: "青空時計" }],
+          originalLanguage: "ja",
+        },
+        relationships: [],
+      },
+      {
+        id: "post",
+        attributes: {
+          title: { en: "Amber Post Office" },
+          altTitles: [{ ja: "琥珀の郵便局" }],
+          originalLanguage: "ja",
+        },
+        relationships: [],
+      },
+    ]);
+    const outcome = await matchOnMangaDex("琥珀の郵便局");
+    assert.equal(outcome.matched, true);
+    assert.equal(outcome.best?.providerSeriesId, "post");
+    assert.equal(outcome.best?.score, 1);
+    assert.equal(outcome.best?.title, "琥珀の郵便局");
+    const other = outcome.candidates.find(
+      (candidate) => candidate.providerSeriesId === "clock"
+    );
+    assert.ok(other && other.score < 0.2, String(other?.score));
+  });
+
+  it("does not match through the few Latin letters such a name also has", async () => {
+    mangaDexFinds([
+      {
+        id: "quartz",
+        attributes: { title: { en: "Re:Quartz" }, originalLanguage: "ja" },
+        relationships: [],
+      },
+    ]);
+    const outcome = await matchOnMangaDex("北風旅団 re");
+    assert.equal(outcome.matched, false);
   });
 });
 

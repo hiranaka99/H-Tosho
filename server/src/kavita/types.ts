@@ -9,6 +9,9 @@ import {
   optional,
   type Guard,
 } from "../contracts/guards.js";
+import { KavitaPublicationStatus } from "../contracts/metadata.js";
+
+export { KavitaPublicationStatus };
 
 /**
  * Kavita v0.9.0.22 REST API DTOs used by H-Tosho.
@@ -32,14 +35,6 @@ export enum KavitaLibraryType {
   Image = 3,
   LightNovel = 4,
   ComicVine = 5,
-}
-
-export enum KavitaPublicationStatus {
-  Ongoing = 0,
-  Hiatus = 1,
-  Completed = 2,
-  Cancelled = 3,
-  Ended = 4,
 }
 
 export enum KavitaAgeRating {

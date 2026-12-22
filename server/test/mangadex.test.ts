@@ -629,6 +629,55 @@ describe("MangaDexProvider cover URLs", () => {
     assert.equal(second.get("batch-manga-c"), first.get("batch-manga-c"));
   });
 
+  it("Identify and full metadata keep the same first Volume 1 winner across pages", async () => {
+    const mangaId = "paged-covers";
+    const cover = (id: string, locale: string) => ({
+      id,
+      attributes: {
+        volume: "1",
+        fileName: `${id}.jpg`,
+        locale,
+        updatedAt: "2025-01-01",
+      },
+      relationships: [{ type: "manga", id: mangaId }],
+    });
+    const offsets: (string | null)[] = [];
+    globalThis.fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === `/manga/${mangaId}`)
+        return Response.json({
+          data: { id: mangaId, attributes: { title: { en: "Paged covers" } } },
+        });
+      if (url.pathname !== "/cover")
+        throw new Error(`Unexpected fetch: ${url.href}`);
+      const offset = url.searchParams.get("offset");
+      offsets.push(offset);
+      const data =
+        offset === "0"
+          ? [
+              ...Array.from({ length: 99 }, (_, i) => cover(`ja-${i}`, "ja")),
+              cover("first-en", "en"),
+            ]
+          : [cover("tied-en", "en")];
+      return Response.json({ response: "collection", data });
+    };
+
+    const preview = await mangaDexProvider.preferredSeriesCoverUrls([
+      mangaId,
+      "no-cover",
+    ]);
+    assert.deepEqual(offsets, ["0", "100"]);
+    offsets.length = 0;
+    const metadata = await mangaDexProvider.getSeriesMetadata(mangaId);
+    assert.deepEqual(offsets, ["0", "100"]);
+    const expected =
+      "https://uploads.mangadex.org/covers/paged-covers/first-en.jpg";
+    assert.equal(preview.get(mangaId), expected);
+    assert.equal(preview.get("no-cover"), undefined);
+    assert.equal(metadata.coverUrl, expected);
+    assert.deepEqual(metadata.volumeCovers, [{ number: 1, url: expected }]);
+  });
+
   it("preferredSeriesCoverUrls does not cache transient errors so retries can succeed", async () => {
     let attempts = 0;
     globalThis.fetch = async (input) => {
@@ -1306,5 +1355,108 @@ describe("MangaDexProvider lookup caching", () => {
     assert.equal(calls, callsBefore);
     await mangaDexProvider.getSeriesMetadata("evict-0");
     assert.equal(calls, callsBefore + 1);
+  });
+});
+
+async function metadataTitles(id: string) {
+  const meta = await mangaDexProvider.getSeriesMetadata(id);
+  return [meta.title, meta.titleOptions];
+}
+
+describe("MangaDex titles in the work's own language", () => {
+  const entries = [
+    // Only a romanized Chinese title: there is no English one to fall back on.
+    {
+      id: "only-zh-ro",
+      attributes: {
+        title: { "zh-ro": "Amber Mailroom" },
+        altTitles: [],
+        originalLanguage: "zh",
+      },
+      relationships: [],
+    },
+    // English is still shown first; the main title and the native one are choices.
+    {
+      id: "korean",
+      attributes: {
+        title: { "ko-ro": "Dalgil Ucheguk" },
+        altTitles: [
+          { en: "Moontrail Post Office" },
+          { ko: "달길 우체국" },
+          { ja: "月路郵便局" },
+          { "ja-ro": "Tsukiji Yuubinkyoku" },
+          { "pt-br": "Correio Lunar" },
+        ],
+        originalLanguage: "ko",
+      },
+      relationships: [],
+    },
+    // A translation into another language is not a title of the work.
+    {
+      id: "hong-kong",
+      attributes: {
+        title: { en: "Yun Deng Zhan" },
+        altTitles: [
+          { "zh-hk": "雲燈站" },
+          { zh: "云灯站" },
+          { fr: "Gare des lanternes" },
+        ],
+        originalLanguage: "zh-hk",
+      },
+      relationships: [],
+    },
+  ];
+  const stub = () => {
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.startsWith("https://api.mangadex.org/cover"))
+        return Response.json({
+          result: "ok",
+          response: "collection",
+          data: [],
+        });
+      if (url.startsWith("https://api.mangadex.org/manga?"))
+        return Response.json({
+          result: "ok",
+          response: "collection",
+          data: entries,
+        });
+      const id = new URL(url).pathname.split("/").at(-1);
+      return Response.json({
+        result: "ok",
+        response: "entity",
+        data: entries.find((entry) => entry.id === id),
+      });
+    };
+  };
+
+  it("search results carry the main title and the native one", async () => {
+    stub();
+    const results = await mangaDexProvider.search("anything");
+    assert.deepEqual(
+      results.map((result) => [result.title, result.altTitles]),
+      [
+        ["Amber Mailroom", undefined],
+        ["Moontrail Post Office", ["Dalgil Ucheguk", "달길 우체국"]],
+        ["Yun Deng Zhan", ["雲燈站", "云灯站"]],
+      ]
+    );
+  });
+
+  it("series metadata offers them as title choices", async () => {
+    stub();
+    assert.deepEqual(await metadataTitles("only-zh-ro"), [
+      "Amber Mailroom",
+      ["Amber Mailroom"],
+    ]);
+    // As with a `ja-ro` main title, the main title leads the choices.
+    assert.deepEqual(await metadataTitles("korean"), [
+      "Moontrail Post Office",
+      ["Dalgil Ucheguk", "Moontrail Post Office", "달길 우체국"],
+    ]);
+    assert.deepEqual(await metadataTitles("hong-kong"), [
+      "Yun Deng Zhan",
+      ["Yun Deng Zhan", "雲燈站", "云灯站"],
+    ]);
   });
 });

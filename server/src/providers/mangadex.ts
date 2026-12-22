@@ -1,5 +1,10 @@
 import { BaseProvider } from "./base.js";
 import { ProviderLookupCache } from "./lookupCache.js";
+import {
+  type CoverListItem,
+  SeriesCoverSelection,
+  VolumeCoverSelection,
+} from "./mangadexCovers.js";
 import type {
   MediaType,
   MetadataFetchOptions,
@@ -70,6 +75,10 @@ const TITLE_SEARCH_STOP_WORDS: Record<string, true> = {
   your: true,
 };
 
+/** The language of a MangaDex code: `ko-ro` and `zh-hk` are forms of `ko` and `zh`. */
+const baseLanguage = (code: string | undefined): string =>
+  (code ?? "").toLowerCase().split("-")[0];
+
 function fallbackTitleQuery(query: string): string | null {
   const words = query.match(/[\p{L}\p{N}]+/gu) ?? [];
   const meaningful = words.filter(
@@ -82,18 +91,6 @@ function fallbackTitleQuery(query: string): string | null {
     : null;
 }
 
-/** Raw cover item as returned by the GET /cover collection (only consumed fields). */
-interface CoverListItem {
-  id: string;
-  attributes?: {
-    volume?: string | number | null;
-    fileName?: string;
-    locale?: string | null;
-    updatedAt?: string;
-  };
-  relationships?: Array<{ id?: string; type?: string }>;
-}
-
 /** Raw manga list item as returned by GET /manga (only the fields search() consumes). */
 interface MangaListItem {
   id: string;
@@ -102,6 +99,7 @@ interface MangaListItem {
     title?: MangaDexLocalizedMap;
     altTitles?: MangaDexLocalizedMap[];
     description?: { en?: string };
+    originalLanguage?: string;
   };
   /** With `includes[]=cover_art`, cover_art relationships carry their fileName. */
   relationships?: Array<{
@@ -257,6 +255,7 @@ const isMangaListItem: Guard<MangaListItem> = objectOf({
       title: optional(isLocalizedMap),
       altTitles: optional(arrayOf(isLocalizedMap)),
       description: optional(isLocalizedMap),
+      originalLanguage: optional(isString),
     })
   ),
   relationships: optional(arrayOf(isRelationship)),
@@ -447,19 +446,25 @@ class MangaDexProvider extends BaseProvider {
       t["ja-ro"] ||
       t.romaji ||
       alt[0]?.original ||
+      // The main title is under whichever language it was entered in
+      // (`ko-ro`, `zh-ro`, `ko`, ...), and can be the only title there is.
+      Object.values(t).find((value) => value?.trim()) ||
       "Unknown"
     );
   }
 
   /**
-   * Every known title of a manga (main + alternates, all languages) as plain
-   * strings — the matcher scores the series name against each so a folder
-   * named after a romanized or alternate title still matches. The display
-   * title from pickTitle is only one of these.
+   * The titles of a manga itself as plain strings: its main title, and the
+   * alternates in English or in the work's own language, native or romanized
+   * (`ja` and `ja-ro`, `ko` and `ko-ro`, `zh`, `zh-hk` and `zh-ro`). The
+   * matcher scores the series name against each so a folder named after a
+   * romanized or alternate title still matches. Translations into other
+   * languages are left out. The display title from pickTitle is one of these.
    */
   private titleVariants(a: MangaDexAttributes | undefined): string[] {
     const t = a?.title ?? {};
     const alts = Array.isArray(a?.altTitles) ? a.altTitles : [];
+    const own = baseLanguage(a?.originalLanguage);
     const out: string[] = [];
     const push = (v: unknown) => {
       if (typeof v === "string" && v.trim()) out.push(v.trim());
@@ -469,11 +474,17 @@ class MangaDexProvider extends BaseProvider {
     push(t.original);
     push(t["ja-ro"]);
     push(t.romaji);
+    for (const value of Object.values(t)) push(value);
     for (const alt of alts) {
       push(alt.en);
       push(alt.original);
-      push(alt["ja-ro"]);
-      push(alt.ja);
+      // Older records may omit originalLanguage. Preserve their Japanese alternatives.
+      if (!own || own === "ja") {
+        push(alt["ja-ro"]);
+        push(alt.ja);
+      }
+      for (const [language, value] of Object.entries(alt))
+        if (own && baseLanguage(language) === own) push(value);
     }
     return [...new Set(out)];
   }
@@ -581,65 +592,35 @@ class MangaDexProvider extends BaseProvider {
     return byManga;
   }
 
-  /**
-   * Fetch every published cover of a manga via the /cover collection and
-   * reduce it to one entry per volume number. Locale preference is English,
-   * then Japanese, then anything else; within a locale the most recently
-   * updated upload wins (MangaDex re-uploads bump `updatedAt`).
-   */
+  /** Fetch the preferred cover of each published volume for Apply & Sync. */
   private async fetchVolumeCovers(
     mangaId: string,
-    opts?: { stopAtVolume1?: boolean; signal?: AbortSignal }
+    signal?: AbortSignal
   ): Promise<VolumeCover[]> {
-    const byVolume = new Map<
-      number,
-      { rank: number; updatedAt: string; fileName: string }
-    >();
+    const covers = new VolumeCoverSelection();
     // Page through the collection (100/page); cap at 5 pages so a runaway
     // catalogue can't stall metadata fetches.
     for (let offset = 0; offset < 500; offset += 100) {
       const res = await this.get(
         `/cover?manga%5B%5D=${mangaId}&limit=100&offset=${offset}&order%5Bvolume%5D=asc`,
         isCoverList,
-        this.init(opts?.signal)
+        this.init(signal)
       );
       const items = res.data ?? [];
-      for (const item of items) {
-        const attrs = item.attributes;
-        if (!attrs?.fileName) continue;
-        const num = Number(attrs.volume);
-        if (!Number.isFinite(num) || num <= 0) continue; // main/series-level covers have no volume
-        const locale = (attrs.locale ?? "").toLowerCase();
-        const rank = locale === "en" ? 0 : locale === "ja" ? 1 : 2;
-        const updatedAt = attrs.updatedAt ?? "";
-        const prev = byVolume.get(num);
-        if (
-          !prev ||
-          rank < prev.rank ||
-          (rank === prev.rank && updatedAt > prev.updatedAt)
-        ) {
-          byVolume.set(num, { rank, updatedAt, fileName: attrs.fileName });
-        }
-      }
+      covers.addPage(items);
       if (res.response !== "collection" || items.length < 100) break;
-      // Volumes arrive in ascending order, so once Volume 1 has been seen the
-      // remaining pages can only add higher volumes — stop paging early.
-      if (opts?.stopAtVolume1 && byVolume.has(1)) break;
     }
-    return [...byVolume.entries()]
-      .toSorted((x, y) => x[0] - y[0])
-      .map(([number, entry]) => ({
-        number,
-        url: `${this.imageBaseUrl}/covers/${mangaId}/${entry.fileName}`,
-      }));
+    return covers.files().map(({ number, fileName }) => ({
+      number,
+      url: `${this.imageBaseUrl}/covers/${mangaId}/${fileName}`,
+    }));
   }
 
   /**
    * Resolve Volume 1 covers for many manga IDs in batched `/cover` collection
    * queries, caching both hits and confirmed `null` misses for 10 minutes.
-   * Matches single-manga `fetchVolumeCovers` ranking (`en` > `ja` > other,
-   * newest `updatedAt` wins within a locale). Transient failures leave those
-   * IDs uncached and undefined so callers keep their main-cover fallback.
+   * Transient failures leave those IDs uncached and undefined so callers
+   * keep their main-cover fallback.
    */
   async preferredSeriesCoverUrls(
     mangaIds: readonly string[],
@@ -662,10 +643,7 @@ class MangaDexProvider extends BaseProvider {
       const query = chunk
         .map((id) => `manga%5B%5D=${encodeURIComponent(id)}`)
         .join("&");
-      const bestByManga = new Map<
-        string,
-        { rank: number; updatedAt: string; fileName: string }
-      >();
+      const covers = new SeriesCoverSelection(chunk);
       let chunkOk = true;
       try {
         for (let offset = 0; offset < 500; offset += 100) {
@@ -675,34 +653,7 @@ class MangaDexProvider extends BaseProvider {
             this.init(signal)
           );
           const items = res.data ?? [];
-          let highestNumericVolume = 0;
-          for (const item of items) {
-            const attrs = item.attributes;
-            if (!attrs?.fileName) continue;
-            const num = Number(attrs.volume);
-            if (!Number.isFinite(num) || num <= 0) continue;
-            if (num > highestNumericVolume) highestNumericVolume = num;
-            if (num !== 1) continue;
-            const mangaId =
-              (item.relationships ?? []).find((rel) => rel.type === "manga")
-                ?.id ?? (chunk.length === 1 ? chunk[0] : undefined);
-            if (!mangaId) continue;
-            const locale = (attrs.locale ?? "").toLowerCase();
-            const rank = locale === "en" ? 0 : locale === "ja" ? 1 : 2;
-            const updatedAt = attrs.updatedAt ?? "";
-            const prev = bestByManga.get(mangaId);
-            if (
-              !prev ||
-              rank < prev.rank ||
-              (rank === prev.rank && updatedAt > prev.updatedAt)
-            ) {
-              bestByManga.set(mangaId, {
-                rank,
-                updatedAt,
-                fileName: attrs.fileName,
-              });
-            }
-          }
+          const highestNumericVolume = covers.addPage(items);
           if (res.response !== "collection" || items.length < 100) break;
           // Ordered ascending by volume: once volume > 1 appears, all volume-1 rows have been seen.
           if (highestNumericVolume > 1) break;
@@ -715,9 +666,9 @@ class MangaDexProvider extends BaseProvider {
       if (chunkOk) {
         const stampedAt = Date.now();
         for (const mangaId of chunk) {
-          const winner = bestByManga.get(mangaId);
-          const url = winner
-            ? `${this.imageBaseUrl}/covers/${mangaId}/${winner.fileName}`
+          const fileName = covers.fileName(mangaId);
+          const url = fileName
+            ? `${this.imageBaseUrl}/covers/${mangaId}/${fileName}`
             : null;
           writePreferredCoverCache(mangaId, url, stampedAt);
           out.set(mangaId, url ?? undefined);
@@ -1053,9 +1004,10 @@ class MangaDexProvider extends BaseProvider {
         // Per-volume covers only need the series id and are independent of the
         // detail fetch — start both together; a cover-collection failure must not
         // sink the whole metadata fetch (series-level data is still usable).
-        const volumeCoversPromise = this.fetchVolumeCovers(providerSeriesId, {
-          signal: fetchSignal,
-        }).catch(() => undefined);
+        const volumeCoversPromise = this.fetchVolumeCovers(
+          providerSeriesId,
+          fetchSignal
+        ).catch(() => undefined);
         // MangaDex v5's relationship type is `cover_art` (not `cover`); including
         // it inlines the main cover's fileName, so no /cover/{id} lookup is needed.
         const data = await this.get(
@@ -1100,7 +1052,7 @@ class MangaDexProvider extends BaseProvider {
         .filter((id) => id && !opts?.skipVolumeCovers?.has(id));
       const volumeCoverEntries = needCovers.length
         ? await mapLimit(needCovers, 4, async (id) => {
-            const covers = await this.fetchVolumeCovers(id, { signal }).catch(
+            const covers = await this.fetchVolumeCovers(id, signal).catch(
               () => undefined
             );
             return [id, covers] as const;

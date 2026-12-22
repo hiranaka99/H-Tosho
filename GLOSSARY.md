@@ -19,6 +19,9 @@ A recommendation to follow an artist based on downloaded galleries or picks mark
 A catalog H-Tosho matches Kavita series against to obtain their metadata: AniList, MangaDex or MyAnimeList.
 _Avoid_: Provider (on its own), metadata source
 
+**MangaDex Cover Selection**:
+For each volume, H-Tosho prefers English covers, then Japanese, then all other languages, choosing the most recently updated cover in the preferred group and keeping the first result on an exact tie. The series uses the Volume 1 cover when available and MangaDex’s main cover otherwise.
+
 **Protected Merge**:
 An operation that combines local archives and queued downloads into a single Kavita series folder while preserving every affected series' **Field Policy** and blocking unapproved title changes.
 _Avoid_: Merge protection, series merge job, merge group
@@ -62,6 +65,9 @@ _Avoid_: Finish, done (they blur whether an automatic retry is still coming)
 **Download Phase**:
 Where a gallery download stands: queued, resolving, downloading, packing, paused, retry scheduled, failed, cancelled or completed. Failed, cancelled and completed downloads have **Settled**; a paused one has not, but unlike the others it moves on only when the user resumes it. Every screen names a phase the same way.
 _Avoid_: Download status, active download (it blurred whether paused downloads or scheduled retries count), retrying or waiting to retry (nothing is being retried until the retry starts)
+
+**Page Transfer**:
+The part of a gallery download that retrieves one page from a **Doujin Provider**, including any retries or switches between mirrors for that page. Page retries keep the **Download Phase** at downloading, while a scheduled retry applies to the whole gallery download.
 
 **Retry Family**:
 A **Protected Merge** and all of its subsequent retries, linked together so completing or recovering any attempt updates the retained evidence across every sibling attempt.

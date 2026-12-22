@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { jobFixture, recommendationSet } from "./fixtures";
-import type { Job } from "../../src/lib/api";
+import type { Job } from "../../src/lib/api/jobs";
 
 const tasksList = (page: Page) => page.locator("#jobs-panel");
 const row = (page: Page, id: number) =>

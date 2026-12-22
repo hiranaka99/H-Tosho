@@ -1,5 +1,9 @@
 import * as React from "react";
-import { api, type DuplicateCheck, type DoujinSource } from "../lib/api";
+import type { DoujinSource } from "../lib/api/doujin";
+import {
+  checkDuplicates as requestDuplicateCheck,
+  type DuplicateCheck,
+} from "../lib/api/downloads";
 import { memoImport } from "../lib/memoImport";
 
 const loadDuplicateReviewDialog = memoImport(() =>
@@ -53,7 +57,7 @@ export function useDuplicateReview() {
       items: { source: DoujinSource; galleryId: string; url?: string }[]
     ) => {
       if (!items.length) return new Set<string>();
-      const check = api.checkDuplicates(
+      const check = requestDuplicateCheck(
         items.map(({ source, galleryId, url }) => ({
           source,
           galleryId,

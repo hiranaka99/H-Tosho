@@ -27,7 +27,18 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
-import { api, type Job, type JobLog } from "../lib/api";
+import {
+  cancelJob,
+  clearFailedJobs,
+  dismissAllJobs,
+  dismissJob,
+  jobs as fetchJobs,
+  removeFailedJob,
+  retryJob,
+  type Job,
+  type JobLog,
+  undismissJob,
+} from "../lib/api/jobs";
 import {
   Badge,
   Button,
@@ -71,7 +82,7 @@ import {
 } from "../../../server/src/contracts/betterEditionSearch";
 import { readBetterEditionSearchProgress } from "../../../server/src/contracts/betterEditionSearchProgress";
 import { BetterEditionSearchLanes } from "../components/BetterEditionSearchLanes";
-import { BETTER_EDITIONS_TAB } from "../lib/betterEditions";
+import { BETTER_EDITIONS_TAB } from "./downloader/state";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useNow, useNowUntil } from "../lib/useNow";
 import { createdAgoIntervalMs, getJobHaystack } from "../lib/jobsPerf";
@@ -83,6 +94,7 @@ import {
   type SeriesTarget,
 } from "../lib/jobSeries";
 import { useHeldOrder } from "../lib/useHeldOrder";
+import { usePrefetchIntent } from "../lib/usePrefetchIntent";
 import { toast } from "../lib/toast";
 import {
   CANCEL_JOB_KEY,
@@ -812,7 +824,7 @@ function formatRemaining(seconds: number): string {
 function copyText(text: string, success: string): void {
   navigator.clipboard.writeText(text).then(
     () => toast({ tone: "success", title: success }),
-    (error) =>
+    (error: unknown) =>
       toast({
         tone: "danger",
         title: "Could not copy",
@@ -1526,6 +1538,7 @@ const JobListRow = React.memo(function JobListRow({
   actions: JobRowActions;
 }) {
   // Derived once per render; the label, cover, and controls all read them.
+  const intent = usePrefetchIntent(actions.prefetch);
   const target = jobTarget(job);
   const series = jobSeries(job);
   const summary = jobSummary(job);
@@ -1537,8 +1550,7 @@ const JobListRow = React.memo(function JobListRow({
         confirmingStop ? "sm:items-start" : "sm:items-center",
         rowTint(job, selected)
       )}
-      onPointerEnter={() => actions.prefetch(job)}
-      onFocus={() => actions.prefetch(job)}
+      {...intent(job)}
       onClick={(event) => {
         if (
           !eventElement(event.target)?.closest(
@@ -2001,7 +2013,7 @@ export function Jobs() {
   const qc = useQueryClient();
   const jobsQuery = useQuery({
     queryKey: queryKeys.jobs(),
-    queryFn: api.jobs,
+    queryFn: fetchJobs,
     // Polled by the Settle tracker; a second interval here would run its own
     // timer and double the requests.
   });
@@ -2072,7 +2084,7 @@ export function Jobs() {
   // Cancel and Retry finish with the request: the refetches run in the background.
   const cancelMutation = useMutation({
     mutationKey: CANCEL_JOB_KEY,
-    mutationFn: api.cancelJob,
+    mutationFn: cancelJob,
     onSuccess: (_, id) => {
       setStopConfirmId((current) => (current === id ? null : current));
       void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
@@ -2088,7 +2100,7 @@ export function Jobs() {
   });
   const retryMutation = useMutation({
     mutationKey: RETRY_KEY,
-    mutationFn: api.retryJob,
+    mutationFn: retryJob,
     onSuccess: (result) => {
       setSearch("");
       setType("all");
@@ -2106,7 +2118,7 @@ export function Jobs() {
   const dismissMutation = useMutation(
     optimisticJobMutation(qc, {
       mutationKey: DISMISS_KEY,
-      mutationFn: api.dismissJob,
+      mutationFn: dismissJob,
       targets: (id) => [id],
       patch: () => ({ dismissedAt: new Date().toISOString() }),
       onSuccess: (result, id) => {
@@ -2124,7 +2136,7 @@ export function Jobs() {
   const dismissAllMutation = useMutation(
     optimisticJobMutation(qc, {
       mutationKey: ["jobs", "dismiss-all"],
-      mutationFn: api.dismissAllJobs,
+      mutationFn: dismissAllJobs,
       targets: (_variables: void, cachedJobs) =>
         cachedJobs.filter(needsAttention).map((job) => job.id),
       patch: () => ({ dismissedAt: new Date().toISOString() }),
@@ -2142,7 +2154,7 @@ export function Jobs() {
   const restoreMutation = useMutation(
     optimisticJobMutation(qc, {
       mutationKey: RESTORE_KEY,
-      mutationFn: api.undismissJob,
+      mutationFn: undismissJob,
       targets: (id) => [id],
       patch: () => ({ dismissedAt: null }),
       onSuccess: (_result, id) =>
@@ -2169,7 +2181,7 @@ export function Jobs() {
   // Optimistic: the rows and the dialog go at once, and come back if the request fails.
   const clearMutation = useMutation({
     mutationFn: (target: number | "all") =>
-      target === "all" ? api.clearFailedJobs() : api.removeFailedJob(target),
+      target === "all" ? clearFailedJobs() : removeFailedJob(target),
     onMutate: async (target) => {
       setClearTarget(null);
       if (

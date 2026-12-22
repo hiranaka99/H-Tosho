@@ -5,22 +5,20 @@ import { afterEach, mock, test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { GallerySearchInput } from "../src/components/GallerySearchInput.tsx";
-import { api } from "../src/lib/api.ts";
 
 afterEach(() => mock.restoreAll());
 
 function renderSearchInput(value: string) {
-  const lookups: string[] = [];
-  mock.method(
-    api,
-    "doujinSuggestions",
-    async (_source: unknown, query: string) => {
-      lookups.push(query);
-      return [];
-    }
-  );
+  const lookups: unknown[] = [];
+  mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "/api/doujin/suggestions");
+    assert.equal(init.method, "POST");
+    assert.ok(typeof init.body === "string");
+    lookups.push(JSON.parse(init.body));
+    return Response.json([]);
+  });
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
   render(
     <QueryClientProvider client={queryClient}>
@@ -46,5 +44,10 @@ void test("autocomplete looks up the term under a caret moved by code", async ()
     input.setSelectionRange(2, 2);
   });
   // Focus may first look up the term at the end; the moved caret's term follows.
-  await waitFor(() => assert.equal(lookups.at(-1), "mi"));
+  await waitFor(() =>
+    assert.partialDeepStrictEqual(lookups.at(-1), {
+      source: "hitomi",
+      query: "mi",
+    })
+  );
 });

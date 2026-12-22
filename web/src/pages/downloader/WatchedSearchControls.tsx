@@ -1,5 +1,5 @@
 import { useDownloaderTransitions } from "./motion";
-import { Cover } from "./GalleryCard";
+import { Cover } from "../../components/Cover";
 import { GallerySearchInput } from "../../components/GallerySearchInput";
 import { WatchedReveal } from "../../components/WatchedMotion";
 import * as React from "react";
@@ -15,7 +15,16 @@ import {
   ChevronDown,
   ExternalLink,
 } from "lucide-react";
-import { api, ApiError, type DoujinSource } from "../../lib/api";
+import { ApiError } from "../../lib/api/core";
+import type { DoujinSource } from "../../lib/api/doujin";
+import {
+  addWatchedSearch,
+  removeWatchedSearch,
+  updateWatchedSearch,
+  watchedSearchFolders,
+  watchedSearches,
+} from "../../lib/api/following";
+import { saveWatchedSearchInterval, settings } from "../../lib/api/settings";
 import { cn, eventElement, timeAgo } from "../../lib/utils";
 import { toast } from "../../lib/toast";
 import {
@@ -64,7 +73,7 @@ import { WATCHABLE_DOUJIN_SOURCES } from "../../../../server/src/contracts/douji
 import { isDoujinSource } from "../../../../server/src/contracts/doujin";
 import { QUERY_STALE_TIME, queryKeys } from "../../lib/queryKeys";
 import { useStableCallback } from "../../lib/useStableCallback";
-import { usePendingSet } from "../../lib/usePendingSet";
+import { createWatchRows, useWatchRow, type WatchRows } from "./watchRowState";
 import {
   editCachedWatch,
   moveFeedWatches,
@@ -125,7 +134,7 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
     if (!q || adding || accountReason) return;
     setAdding(true);
     try {
-      await api.addWatchedSearch(source, q);
+      await addWatchedSearch(source, q);
       setQuery("");
       onAdded();
     } catch (e) {
@@ -229,23 +238,18 @@ function AddWatchForm({ onAdded }: { onAdded: () => void }) {
 
 interface WatchRowActions {
   openSearch: (source: DoujinSource, query: string) => void;
-  openEditor: (id: number, focus?: "name" | "folder") => void;
-  closeEditor: () => void;
-  editorSaved: (session: number) => void;
   togglePause: (watch: WatchedSearch) => void;
   requestRemove: (watch: WatchedSearch) => void;
-  toggleExpanded: (id: number) => void;
+  rows: WatchRows;
   /** Starts dragging `watch` when no other change is in flight; false refuses the drag. */
   startDrag: (watch: WatchedSearch) => boolean;
   endDrag: () => void;
-  registerEditButton: (
-    id: number,
-    button: HTMLButtonElement | null
-  ) => (() => void) | undefined;
   refreshWatches: () => Promise<unknown>;
 }
 
 const NO_FOLDERS: WatchedSearchFolder[] = [];
+// Only an open editor needs to follow changes to the folder options.
+const FolderOptions = React.createContext(NO_FOLDERS);
 
 /**
  * One saved watch in Manage watches. Memoized with row-scoped props, so a
@@ -253,42 +257,33 @@ const NO_FOLDERS: WatchedSearchFolder[] = [];
  */
 const WatchRow = React.memo(function WatchRow({
   watch: w,
-  editing,
-  editorFocus,
-  editSession,
-  pending,
-  anyEditing,
   foldersReady,
   watchesError,
-  expanded,
-  error,
-  folders,
   globalInterval,
   actions,
 }: {
   watch: WatchedSearch;
-  editing: boolean;
-  editorFocus: "name" | "folder";
-  editSession: number;
-  /** A change to this watch is saving; other watches stay usable. */
-  pending: boolean;
-  anyEditing: boolean;
   foldersReady: boolean;
   watchesError: boolean;
-  expanded: boolean;
-  error: string | null;
-  folders: WatchedSearchFolder[];
   globalInterval: number;
   actions: WatchRowActions;
 }) {
+  const { rows } = actions;
+  const { expanded, editor, pending, error } = useWatchRow(rows, w.id);
+  const editButton = React.useRef<HTMLButtonElement>(null);
+  React.useLayoutEffect(() => {
+    // Saving a folder change can remount this row under a new folder.
+    if (!editor && rows.takeFocus(w.id, w.folderId))
+      editButton.current?.focus();
+  }, [editor, rows, w.id, w.folderId]);
   const [dragging, setDragging] = React.useState(false);
-  const canMove = !pending && !anyEditing && foldersReady && !watchesError;
+  const canMove = !pending && !editor && foldersReady && !watchesError;
   return (
     <div
       data-watched-search-id={w.id}
       aria-busy={pending}
       className={cn(
-        "border-b border-border py-3 text-xs last:border-b-0",
+        "cv-row border-b border-border py-3 text-xs last:border-b-0",
         dragging && "opacity-60"
       )}
     >
@@ -302,7 +297,7 @@ const WatchRow = React.memo(function WatchRow({
           title="Drag to a folder, or click to choose a folder"
           disabled={!canMove}
           draggable={canMove}
-          onClick={() => actions.openEditor(w.id, "folder")}
+          onClick={() => rows.openEditor(w.id, "folder")}
           onDragStart={(event) => {
             if (!actions.startDrag(w)) {
               event.preventDefault();
@@ -340,17 +335,19 @@ const WatchRow = React.memo(function WatchRow({
           className="flex shrink-0 items-center sm:gap-1"
         >
           <Button
-            ref={(button) => actions.registerEditButton(w.id, button)}
+            ref={editButton}
             size="icon"
             variant="ghost"
             className="h-11 w-11"
             title="Edit watch"
             aria-label={`Edit watch ${w.displayName ?? w.query}`}
-            aria-expanded={editing}
+            aria-expanded={!!editor}
             aria-controls={`watch-edit-${w.id}`}
             disabled={pending}
             onClick={() =>
-              editing ? actions.closeEditor() : actions.openEditor(w.id)
+              editor
+                ? rows.closeEditor(editor, w.folderId)
+                : rows.openEditor(w.id)
             }
           >
             <Pencil aria-hidden="true" className="h-4 w-4" />
@@ -398,7 +395,7 @@ const WatchRow = React.memo(function WatchRow({
               aria-expanded={expanded}
               aria-controls={`watched-results-${w.id}`}
               aria-label={`${expanded ? "Hide" : "Show"} ${w.lastResults.length} latest finds for ${w.query}`}
-              onClick={() => actions.toggleExpanded(w.id)}
+              onClick={() => rows.toggleExpanded(w.id)}
             >
               {w.lastResults.length}{" "}
               {w.lastResults.length === 1 ? "find" : "finds"}
@@ -471,16 +468,16 @@ const WatchRow = React.memo(function WatchRow({
           {error}
         </p>
       )}
-      {editing && (
+      {editor && (
         <div id={`watch-edit-${w.id}`}>
           <WatchEditor
             watch={w}
-            initialFocus={editorFocus}
-            folders={folders}
+            initialFocus={editor.focus}
+            folders={React.use(FolderOptions)}
             foldersReady={foldersReady}
             globalInterval={globalInterval}
-            onClose={actions.closeEditor}
-            onSaved={() => actions.editorSaved(editSession)}
+            onClose={() => rows.closeEditor(editor, w.folderId)}
+            onSaved={(folderId) => rows.closeEditor(editor, folderId)}
             onRefresh={actions.refreshWatches}
           />
         </div>
@@ -551,55 +548,25 @@ export function WatchedTab({
 }) {
   const qc = useQueryClient();
   const watchesQuery = useQuery({
-    // Manage watches shows each watch's latest finds.
+    // Mutations update the listings. The Settle tracker invalidates watches
+    // when a check completes, including this listing with latest finds.
     queryKey: queryKeys.watchedSearchesWithResults(),
-    queryFn: api.watchedSearches,
+    queryFn: watchedSearches,
     staleTime: 30_000,
-    refetchInterval: 30_000,
   });
   const watches = watchesQuery.data;
   const foldersQuery = useQuery({
     queryKey: queryKeys.watchedSearchFolders(),
-    queryFn: api.watchedSearchFolders,
+    queryFn: watchedSearchFolders,
     staleTime: 30_000,
-    refetchInterval: 30_000,
   });
   const folders = foldersQuery.data ?? NO_FOLDERS;
-  const [editingWatch, setEditingWatch] = React.useState<number | null>(null);
-  const [editorFocus, setEditorFocus] = React.useState<"name" | "folder">(
-    "name"
-  );
-  const [editSession, setEditSession] = React.useState(0);
-  const editButtons = React.useRef(new Map<number, HTMLButtonElement>());
-  const restoreEditFocus = React.useRef<number | null>(null);
   const [draggedWatch, setDraggedWatch] = React.useState<WatchedSearch | null>(
     null
   );
-  // Watches with a change in flight. Each watch saves on its own.
-  const [pendingWatches, markPending, isWatchPending] = usePendingSet<number>();
-  const [watchError, setWatchError] = React.useState<{
-    id: number;
-    message: string;
-  } | null>(null);
-  const openEditor = (id: number, focus: "name" | "folder" = "name") => {
-    setEditSession((session) => session + 1);
-    setEditorFocus(focus);
-    setEditingWatch(id);
-  };
-  const closeEditor = () => {
-    restoreEditFocus.current = editingWatch;
-    setEditSession((session) => session + 1);
-    setEditingWatch(null);
-  };
-  React.useLayoutEffect(() => {
-    if (editingWatch !== null || restoreEditFocus.current === null) return;
-    // A folder change can remount the row; focus its newly attached edit button.
-    editButtons.current.get(restoreEditFocus.current)?.focus();
-    restoreEditFocus.current = null;
-  }, [editingWatch]);
   const settingsQuery = useQuery({
     queryKey: ["settings"],
-    queryFn: api.settings,
+    queryFn: settings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const intervalMinutes =
@@ -610,15 +577,7 @@ export function WatchedTab({
   );
   const [removing, setRemoving] = React.useState(false);
   const intervalId = React.useId();
-  const [expanded, setExpanded] = React.useState<Set<number>>(new Set());
-  const toggleExpanded = React.useCallback((id: number) => {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
+  const [rows] = React.useState(createWatchRows);
   const onWatchAdded = React.useCallback(() => {
     void qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() });
   }, [qc]);
@@ -626,7 +585,7 @@ export function WatchedTab({
   async function remove(target: WatchedSearch): Promise<boolean> {
     setRemoving(true);
     try {
-      await api.removeWatchedSearch(target.id, target.revision);
+      await removeWatchedSearch(target.id, target.revision);
       await Promise.all([
         qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() }),
         qc.invalidateQueries({ queryKey: queryKeys.watchedGalleryFeed() }),
@@ -663,9 +622,8 @@ export function WatchedTab({
     }
   }
   async function togglePause(watch: WatchedSearch) {
-    if (isWatchPending(watch.id)) return;
-    markPending(watch.id, true);
-    setWatchError((current) => (current?.id === watch.id ? null : current));
+    if (!rows.beginChange(watch.id)) return;
+    let error = null;
     const paused = watch.pausedAt === null;
     const undo = editCachedWatch(
       qc,
@@ -688,39 +646,36 @@ export function WatchedTab({
     try {
       writeCachedWatch(
         qc,
-        await api.updateWatchedSearch(watch.id, {
+        await updateWatchedSearch(watch.id, {
           expectedRevision: watch.revision,
           paused,
         })
       );
     } catch (e) {
       undo();
-      setWatchError({
-        id: watch.id,
-        message:
-          e instanceof ApiError && e.status === 409
-            ? "This watch changed elsewhere. The latest version has been requested; review it before trying again."
-            : e instanceof Error
-              ? e.message
-              : String(e),
-      });
+      error =
+        e instanceof ApiError && e.status === 409
+          ? "This watch changed elsewhere. The latest version has been requested; review it before trying again."
+          : e instanceof Error
+            ? e.message
+            : String(e);
       if (e instanceof ApiError && (e.status === 409 || e.status === 404))
         await watchesQuery.refetch();
     } finally {
-      markPending(watch.id, false);
+      rows.finishChange(watch.id, error);
     }
   }
   async function moveWatch(watch: WatchedSearch, folderId: number | null) {
     setDraggedWatch(null);
-    if (isWatchPending(watch.id) || watch.folderId === folderId) return;
+    if (watch.folderId === folderId) return;
     if (folderId !== null && !folders.some((folder) => folder.id === folderId))
       return;
-    markPending(watch.id, true);
-    setWatchError((current) => (current?.id === watch.id ? null : current));
+    if (!rows.beginChange(watch.id)) return;
+    let error = null;
     const undoWatch = editCachedWatch(qc, watch, { folderId });
     const undoFeed = moveFeedWatches(qc, new Map([[watch.id, folderId]]));
     try {
-      const saved = await api.updateWatchedSearch(watch.id, {
+      const saved = await updateWatchedSearch(watch.id, {
         expectedRevision: watch.revision,
         folderId,
       });
@@ -732,7 +687,7 @@ export function WatchedTab({
         description: `“${saved.displayName ?? saved.query}” moved to ${folders.find((folder) => folder.id === folderId)?.name ?? "Unfiled"}.`,
       });
     } catch (failure) {
-      const message =
+      error =
         failure instanceof ApiError && failure.status === 409
           ? "This watch changed elsewhere. The latest version has been requested; review it and drag again."
           : failure instanceof ApiError && failure.status === 404
@@ -742,11 +697,10 @@ export function WatchedTab({
               : String(failure);
       undoWatch();
       undoFeed();
-      setWatchError({ id: watch.id, message });
       toast({
         tone: "danger",
         title: "Could not move watch",
-        description: message,
+        description: error,
       });
       if (
         failure instanceof ApiError &&
@@ -755,14 +709,14 @@ export function WatchedTab({
         await Promise.all([watchesQuery.refetch(), foldersQuery.refetch()]);
       }
     } finally {
-      markPending(watch.id, false);
+      rows.finishChange(watch.id, error);
     }
   }
   async function saveInterval(minutes: number) {
     if (minutes === intervalMinutes || savingInterval) return;
     setSavingInterval(true);
     try {
-      await api.saveWatchedSearchInterval(minutes);
+      await saveWatchedSearchInterval(minutes);
       void qc.invalidateQueries({ queryKey: ["settings"] });
       void qc.invalidateQueries({ queryKey: queryKeys.watchedSearches() });
       toast({
@@ -786,16 +740,13 @@ export function WatchedTab({
   }
 
   const openSearch = useStableCallback(onOpenSearch);
-  const editorSaved = useStableCallback((session: number) => {
-    if (session === editSession) closeEditor();
-  });
   const stableTogglePause = useStableCallback(
     (watch: WatchedSearch) => void togglePause(watch)
   );
   const startDrag = useStableCallback((watch: WatchedSearch) => {
     if (
-      isWatchPending(watch.id) ||
-      editingWatch !== null ||
+      rows.get(watch.id).pending ||
+      rows.isEditing() ||
       !foldersQuery.isSuccess ||
       watchesQuery.isError
     )
@@ -804,39 +755,17 @@ export function WatchedTab({
     return true;
   });
   const refreshWatches = useStableCallback(() => watchesQuery.refetch());
-  const stableOpenEditor = useStableCallback(openEditor);
-  const stableCloseEditor = useStableCallback(closeEditor);
   const rowActions = React.useMemo<WatchRowActions>(
     () => ({
       openSearch,
-      openEditor: stableOpenEditor,
-      closeEditor: stableCloseEditor,
-      editorSaved,
       togglePause: stableTogglePause,
       requestRemove: setRemoveTarget,
-      toggleExpanded,
+      rows,
       startDrag,
       endDrag: () => setDraggedWatch(null),
-      registerEditButton: (id, button) => {
-        if (!button) return undefined;
-        editButtons.current.set(id, button);
-        return () => {
-          if (editButtons.current.get(id) === button)
-            editButtons.current.delete(id);
-        };
-      },
       refreshWatches,
     }),
-    [
-      openSearch,
-      stableOpenEditor,
-      stableCloseEditor,
-      editorSaved,
-      stableTogglePause,
-      toggleExpanded,
-      startDrag,
-      refreshWatches,
-    ]
+    [openSearch, stableTogglePause, rows, startDrag, refreshWatches]
   );
   const foldersReady = foldersQuery.isSuccess;
   const watchesError = watchesQuery.isError;
@@ -847,33 +776,13 @@ export function WatchedTab({
       <WatchRow
         key={w.id}
         watch={w}
-        editing={editingWatch === w.id}
-        editorFocus={editorFocus}
-        editSession={editingWatch === w.id ? editSession : 0}
-        pending={pendingWatches.has(w.id)}
-        anyEditing={editingWatch !== null}
         foldersReady={foldersReady}
         watchesError={watchesError}
-        expanded={expanded.has(w.id)}
-        error={watchError?.id === w.id ? watchError.message : null}
-        folders={editingWatch === w.id ? folders : NO_FOLDERS}
         globalInterval={intervalMinutes}
         actions={rowActions}
       />
     ),
-    [
-      editingWatch,
-      editorFocus,
-      editSession,
-      pendingWatches,
-      foldersReady,
-      watchesError,
-      expanded,
-      watchError,
-      folders,
-      intervalMinutes,
-      rowActions,
-    ]
+    [foldersReady, watchesError, intervalMinutes, rowActions]
   );
   const onMoveWatch = useStableCallback(
     (watch: WatchedSearch, folderId: number | null) =>
@@ -957,7 +866,7 @@ export function WatchedTab({
           onRetry={() => void watchesQuery.refetch()}
         />
       )}
-      {manageBody()}
+      <FolderOptions value={folders}>{manageBody()}</FolderOptions>
       {/* The global default sits last: it is changed rarely and saves the moment it changes. */}
       <section
         aria-labelledby={`${intervalId}-heading`}

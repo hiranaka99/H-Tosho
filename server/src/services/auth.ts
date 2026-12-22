@@ -95,6 +95,24 @@ function tooManyAttempts(c: Context, remainingMs: number) {
   );
 }
 
+/**
+ * Claims one password check for this client or returns a 429 with Retry-After.
+ * The attempt counts as failed from here on and a correct password
+ * clears the record, so guesses sent in parallel cannot all pass the lockout
+ * check before the first of them is counted. Claim only once the request body
+ * has arrived: a claim made earlier could be held open and used later.
+ */
+async function beginPasswordCheck(c: Context) {
+  const key = clientKey(c);
+  const waiting = lockoutRemaining(key);
+  if (waiting > 0) return tooManyAttempts(c, waiting);
+  const body = await readJsonObject(c);
+  const locked = lockoutRemaining(key);
+  if (locked > 0) return tooManyAttempts(c, locked);
+  recordFailure(key);
+  return { key, body };
+}
+
 /** Test hook: forget all failed-attempt state. */
 export function resetLoginThrottle(): void {
   failures.clear();
@@ -150,10 +168,14 @@ function hashPassword(password: string, salt: Buffer): Promise<Buffer> {
 
 async function storeCredentials(
   username: string,
-  password: string
-): Promise<void> {
+  password: string,
+  expected: StoredCredentials | null
+): Promise<boolean> {
   const salt = randomBytes(16);
   const passwordHash = (await hashPassword(password, salt)).toString("base64");
+  // Another request may have replaced the credentials during either hash.
+  // Compare and commit in the same synchronous turn.
+  if (credentials() !== expected) return false;
   const value: StoredCredentials = {
     username,
     salt: salt.toString("base64"),
@@ -168,6 +190,7 @@ async function storeCredentials(
     })
     .run();
   cachedCredentials = value;
+  return true;
 }
 
 async function validPassword(
@@ -288,7 +311,8 @@ export async function setup(c: Context) {
   // while this one is hashing, so only one caller ever receives a session.
   setupInProgress = true;
   try {
-    await storeCredentials(username, input.password);
+    if (!(await storeCredentials(username, input.password, null)))
+      return c.json({ error: "Setup has already been completed" }, 409);
   } finally {
     setupInProgress = false;
   }
@@ -299,17 +323,18 @@ export async function setup(c: Context) {
 export async function login(c: Context) {
   const stored = credentials();
   if (!stored) return c.json({ error: "Setup required" }, 403);
-  const key = clientKey(c);
-  const locked = lockoutRemaining(key);
-  if (locked > 0) return tooManyAttempts(c, locked);
-  const body = await readJsonObject(c);
+  const attempt = await beginPasswordCheck(c);
+  if (attempt instanceof Response) return attempt;
+  const { key, body } = attempt;
   if (
     typeof body?.username !== "string" ||
     typeof body.password !== "string" ||
     body.username.trim() !== stored.username ||
-    !(await validPassword(body.password, stored))
+    !(await validPassword(body.password, stored)) ||
+    // The credentials were replaced while this password was being checked:
+    // it is the old one, and the change has already ended every session.
+    credentials() !== stored
   ) {
-    recordFailure(key);
     return c.json({ error: "Invalid username or password" }, 401);
   }
   failures.delete(key);
@@ -325,15 +350,13 @@ export function logout(c: Context) {
 export async function changeCredentials(c: Context) {
   const stored = credentials();
   if (!stored) return c.json({ error: "Setup required" }, 403);
-  const key = clientKey(c);
-  const locked = lockoutRemaining(key);
-  if (locked > 0) return tooManyAttempts(c, locked);
-  const body = await readJsonObject(c);
+  const attempt = await beginPasswordCheck(c);
+  if (attempt instanceof Response) return attempt;
+  const { key, body } = attempt;
   if (
     typeof body?.currentPassword !== "string" ||
     !(await validPassword(body.currentPassword, stored))
   ) {
-    recordFailure(key);
     return c.json({ error: "Current password is incorrect" }, 401);
   }
   failures.delete(key);
@@ -342,7 +365,8 @@ export async function changeCredentials(c: Context) {
   const input = parseCredentialsInput(username, body.password);
   if ("error" in input) return c.json({ error: input.error }, 400);
   const nextUsername = input.username;
-  await storeCredentials(nextUsername, input.password);
+  if (!(await storeCredentials(nextUsername, input.password, stored)))
+    return c.json({ error: "Credentials changed. Sign in again." }, 409);
   sessions.clear();
   setSession(c, nextUsername);
   return c.json({ authenticated: true, username: nextUsername });

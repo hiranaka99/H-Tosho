@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { api, ApiError, duplicateCheckOf } from "../src/lib/api.js";
+import { authStatus } from "../src/lib/api/auth.js";
+import { ApiError } from "../src/lib/api/core.js";
+import { duplicateCheckOf, startDownload } from "../src/lib/api/downloads.js";
+import { watchedSearchSummaries } from "../src/lib/api/following.js";
+import { jobs } from "../src/lib/api/jobs.js";
+import { librarySeries } from "../src/lib/api/libraries.js";
+import { series } from "../src/lib/api/series.js";
 
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;
@@ -15,10 +21,40 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, "htoshoAuthPromise");
 });
 
+test("shelves and detailed matches validate the same match fields with distinct IDs", async () => {
+  const identity = {
+    id: 5,
+    name: "Books",
+    libraryId: 7,
+    slug: "books",
+    bookCount: 1,
+  };
+  const fields = {
+    status: "matched",
+    confirmed: true,
+    providerId: null,
+    matchScore: 0.9,
+  };
+  const shelf = { ...identity, ...fields };
+  const match = { kavitaSeriesId: 5, ...fields };
+  const detail = { series: identity, match, metadata: null, kavita: null };
+  globalThis.fetch = async () => Response.json([shelf]);
+  assert.deepEqual(await librarySeries(7), [shelf]);
+  globalThis.fetch = async () => Response.json(detail);
+  assert.deepEqual(await series(5), detail);
+  for (const invalid of [{ confirmed: null }, { matchScore: "0.9" }]) {
+    globalThis.fetch = async () => Response.json([{ ...shelf, ...invalid }]);
+    await assert.rejects(librarySeries(7), ApiError);
+    globalThis.fetch = async () =>
+      Response.json({ ...detail, match: { ...match, ...invalid } });
+    await assert.rejects(series(5), ApiError);
+  }
+});
+
 test("a reply that matches its contract reaches the caller", async () => {
   globalThis.fetch = async () =>
     Response.json({ setupRequired: false, authenticated: true, username: "a" });
-  assert.deepEqual(await api.authStatus(), {
+  assert.deepEqual(await authStatus(), {
     setupRequired: false,
     authenticated: true,
     username: "a",
@@ -34,7 +70,7 @@ test("a reply that breaks its contract fails as an ApiError naming the field", a
       username: "a",
     });
   await assert.rejects(
-    () => api.authStatus(),
+    () => authStatus(),
     (error: unknown) =>
       error instanceof ApiError &&
       error.status === 200 &&
@@ -49,7 +85,7 @@ const refusal = (body: unknown) => async () =>
 
 /** The error a download start fails with. */
 const startError = () =>
-  api.startDownload({ source: "hitomi", galleryId: "1" }).then(
+  startDownload({ source: "hitomi", galleryId: "1" }).then(
     () => assert.fail("expected a refusal"),
     (error: unknown) => error
   );
@@ -82,14 +118,14 @@ test("bodyless GET requests omit Content-Type while JSON mutations include it", 
     return Response.json([]);
   };
 
-  await api.jobs();
+  await jobs();
   assert.equal(seenHeaders[0]?.get("content-type"), null);
 
   globalThis.fetch = async (_input, init) => {
     seenHeaders.push(new Headers(init?.headers));
     return Response.json({ id: 1, status: "queued" });
   };
-  await api.startDownload({ source: "hitomi", galleryId: "1" });
+  await startDownload({ source: "hitomi", galleryId: "1" });
   assert.equal(seenHeaders[1]?.get("content-type"), "application/json");
 });
 
@@ -101,19 +137,19 @@ test("GET requests forward AbortSignal directly or via { signal } and compose de
   };
 
   // Default timeout signal attached even when caller omits options.
-  await api.jobs();
+  await jobs();
   assert.ok(signals[0] instanceof AbortSignal);
   assert.equal(signals[0]?.aborted, false);
 
   // Direct AbortSignal and TanStack { signal } both cancel the forwarded signal.
   const directAc = new AbortController();
-  await api.jobs(directAc.signal);
+  await jobs(directAc.signal);
   assert.ok(signals[1] instanceof AbortSignal);
   directAc.abort(new Error("cancelled direct"));
   assert.equal(signals[1]?.aborted, true);
 
   const optsAc = new AbortController();
-  await api.librarySeries(7, { signal: optsAc.signal });
+  await librarySeries(7, { signal: optsAc.signal });
   assert.ok(signals[2] instanceof AbortSignal);
   optsAc.abort(new Error("cancelled opts"));
   assert.equal(signals[2]?.aborted, true);
@@ -131,19 +167,19 @@ test("suppressUnauthorized suppresses htosho:unauthorized on 401 while still rej
     Response.json({ error: "Authentication required" }, { status: 401 });
 
   await assert.rejects(
-    () => api.jobs({ suppressUnauthorized: true }),
+    () => jobs({ suppressUnauthorized: true }),
     (error: unknown) => error instanceof ApiError && error.status === 401
   );
   assert.equal(unauthorizedEvents, 0);
 
   await assert.rejects(
-    () => api.jobs(),
+    () => jobs(),
     (error: unknown) => error instanceof ApiError && error.status === 401
   );
   assert.equal(unauthorizedEvents, 1);
 });
 
-test("api.authStatus consumes window.htoshoAuthPromise once and falls back to fetch after or on error", async () => {
+test("authStatus consumes window.htoshoAuthPromise once and falls back to fetch after or on error", async () => {
   let fetchCalls = 0;
   globalThis.fetch = async () => {
     fetchCalls++;
@@ -162,7 +198,7 @@ test("api.authStatus consumes window.htoshoAuthPromise once and falls back to fe
     })
   );
 
-  const first = await api.authStatus();
+  const first = await authStatus();
   assert.deepEqual(first, {
     setupRequired: false,
     authenticated: true,
@@ -175,7 +211,7 @@ test("api.authStatus consumes window.htoshoAuthPromise once and falls back to fe
   );
 
   // Subsequent call uses normal fetch.
-  const second = await api.authStatus();
+  const second = await authStatus();
   assert.equal(second.authenticated, false);
   assert.equal(fetchCalls, 1);
 
@@ -188,7 +224,7 @@ test("api.authStatus consumes window.htoshoAuthPromise once and falls back to fe
     })
   );
   await assert.rejects(
-    () => api.authStatus(),
+    () => authStatus(),
     (error: unknown) =>
       error instanceof ApiError && error.details.field === "authenticated"
   );
@@ -197,7 +233,7 @@ test("api.authStatus consumes window.htoshoAuthPromise once and falls back to fe
   (globalThis as Record<string, unknown>).htoshoAuthPromise = Promise.reject(
     new Error("network fail")
   );
-  const third = await api.authStatus();
+  const third = await authStatus();
   assert.equal(third.authenticated, false);
   assert.equal(fetchCalls, 2);
 });
@@ -208,6 +244,6 @@ test("the slim watch listing asks the server to leave out latest finds", async (
     requested.push(String(input));
     return Response.json([]);
   };
-  assert.deepEqual(await api.watchedSearchSummaries(), []);
+  assert.deepEqual(await watchedSearchSummaries(), []);
   assert.deepEqual(requested, ["/api/watched-searches?includeResults=false"]);
 });

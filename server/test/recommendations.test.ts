@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
 import type {
   DoujinProvider,
@@ -325,6 +326,55 @@ test("empty daily generation is persisted and changes only on a manual refresh",
 // Twenty-four galleries shared by every query — two fresh sets, then the
 // least-recent first set must be reused to preserve the twelve-card contract.
 const shared = () => Array.from({ length: 24 }, (_, i) => String(i));
+
+test("history stops checking batches once twelve distinct eligible picks are found", async (t) => {
+  const { getDownloaderSettings } = await import("../src/services/settings.js");
+  const previous = getDownloaderSettings();
+  setDownloaderSettings({ ...previous, hitomiBannedTags: ["blocked"] });
+  t.after(() => setDownloaderSettings(previous));
+  const start = Date.now() - 300_000;
+  writeHistoryRows(
+    Array.from({ length: 180 }, (_, i) => {
+      const galleryId = `historic-${i}`;
+      return {
+        key: `hitomi:${galleryId}`,
+        date: localDate(new Date()),
+        servedAt: new Date(start + i * 1000).toISOString(),
+        item: {
+          source: "hitomi",
+          galleryId,
+          title: galleryId,
+          tags: [],
+          reasons: [],
+          artists:
+            i < 50
+              ? ["Same artist"]
+              : i === 51
+                ? ["Other", " same ARTIST "]
+                : [`Artist ${i}`],
+        },
+      };
+    })
+  );
+  const checks: number[] = [];
+  doujinProviders.hitomi = {
+    ...stubProvider("hitomi", () => []),
+    async filterRecommendations(items) {
+      checks.push(items.length);
+      return items.filter((item) => item.galleryId !== "historic-50");
+    },
+  };
+  const set = await recs.refreshRecommendations();
+  assert.equal(set.repeatedCount, 12);
+  assert.deepEqual(
+    set.items.map((item) => item.galleryId),
+    [
+      "historic-0",
+      ...Array.from({ length: 11 }, (_, i) => `historic-${i + 52}`),
+    ]
+  );
+  assert.deepEqual(checks, [50, 50]);
+});
 
 test("same-day exhaustion reuses least-recent picks to keep twelve visible", async () => {
   getDb().delete(schema.recommendationHistory).run();
@@ -1503,6 +1553,39 @@ const settle = async () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
 };
 
+test("idle preloading skips SQLite and disk checks until a new roll needs warming", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date", "setInterval"],
+    now: new Date(2030, 1, 2, 9),
+  });
+  const { provider, checked } = await rollWithBannedTags(t, "idle");
+  doujinProviders.hitomi = { ...provider };
+  let warms = 0;
+  t.after(
+    recs.startRecommendationPreloading(async () => {
+      warms++;
+      return { loaded: 0, failed: 0 };
+    })
+  );
+  await settle();
+  assert.equal(warms, 1);
+  checked.length = 0;
+  const sql = t.mock.method(Database.prototype, "prepare");
+  const access = t.mock.method(fs.promises, "access");
+  for (let i = 0; i < 3; i++) {
+    t.mock.timers.tick(60_000);
+    await settle();
+  }
+  assert.equal(sql.mock.callCount(), 0);
+  assert.equal(access.mock.callCount(), 0);
+  assert.deepEqual(checked, []);
+  assert.equal(warms, 1);
+  await recs.refreshRecommendations();
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.equal(warms, 2);
+});
+
 test("background preloading warms every daily cover once and retries only failed sets", async (t) => {
   t.mock.timers.enable({
     apis: ["Date", "setInterval"],
@@ -2052,6 +2135,49 @@ function resetColdProfile(): void {
   }
 }
 
+test("Kavita retains term order and spelling when watched terms tie or overlap", () => {
+  resetColdProfile();
+  getDb()
+    .insert(schema.watchedSearches)
+    .values({ source: "hitomi", query: "artist:watched_author female:glasses" })
+    .run();
+  const profile = buildProfile(
+    [1, 2].map((id) => ({
+      name: `Series ${id}`,
+      tags: ["Glasses"],
+      artists: ["Kavita Artist"],
+    }))
+  );
+  assert.deepEqual(
+    profile.terms
+      .filter((term) => term.kind === "artist" && term.weight === 2)
+      .map((term) => term.name),
+    ["Kavita Artist", "watched author"]
+  );
+  const glasses = profile.terms.find((term) => term.name === "Glasses");
+  assert.equal(glasses?.nsBySource.hitomi, "female");
+  assert.equal(glasses?.weight, 3.5);
+});
+
+test("a cold refresh reads the local taste profile once without unused gallery metadata", async (t) => {
+  resetColdProfile();
+  doujinProviders.hitomi = stubProvider("hitomi", uniquePerQuery);
+  const prepare = t.mock.method(Database.prototype, "prepare");
+  await recs.refreshRecommendations();
+  const reads = prepare.mock.calls.map(({ arguments: [sql] }) => sql);
+  const galleries = reads.filter((sql) =>
+    /^select\b.*\bparodies_json\b.*\bfrom\s+["`]?gallery_tags\b/i.test(sql)
+  );
+  assert.equal(galleries.length, 1);
+  assert.doesNotMatch(galleries[0], /characters_json|groups_json/i);
+  assert.equal(
+    reads.filter((sql) =>
+      /^select\b.*\bfrom\s+["`]?watched_searches\b/i.test(sql)
+    ).length,
+    1
+  );
+});
+
 test("a cold refresh skips the popular fallback when library candidates fill every pick and reserve", async () => {
   resetColdProfile();
   const popularQueries: string[] = [];
@@ -2069,6 +2195,35 @@ test("a cold refresh skips the popular fallback when library candidates fill eve
   assert.equal(set.items.length, 12);
   assert.equal(set.mode, "library");
   assert.deepEqual(popularQueries, [], "popular fallback ran anyway");
+});
+
+test("a cold refresh checks each new batch once when topping up from popular results", async (t) => {
+  resetColdProfile();
+  const { getDownloaderSettings } = await import("../src/services/settings.js");
+  const previous = getDownloaderSettings();
+  setDownloaderSettings({ ...previous, hitomiBannedTags: ["blocked"] });
+  t.after(() => setDownloaderSettings(previous));
+  const checks: string[][] = [];
+  doujinProviders.hitomi = {
+    ...stubProvider("hitomi", (query) =>
+      query === "doujinshi"
+        ? ["personal", ...Array.from({ length: 20 }, (_, i) => `popular-${i}`)]
+        : ["personal", "excluded"]
+    ),
+    async filterRecommendations(items) {
+      checks.push(items.map((item) => item.galleryId));
+      return items.filter((item) => item.galleryId !== "excluded");
+    },
+  };
+  const set = await recs.refreshRecommendations();
+  assert.equal(set.items.length, 12);
+  assert.equal(set.items[0].galleryId, "personal");
+  assert.ok(!set.items.some((item) => item.galleryId === "excluded"));
+  assert.deepEqual(
+    checks.map((batch) => batch.length),
+    [2, 20]
+  );
+  assert.equal(new Set(checks.flat()).size, 22);
 });
 
 test("a cold refresh still fills remaining slots from the popular fallback when library candidates run short", async () => {

@@ -242,6 +242,41 @@ function overlapTerms(
   return terms;
 }
 
+function selectionKeys(result: DoujinSearchResult) {
+  return {
+    artists: artistKeys(result),
+    gallery: galleryKey(result),
+    work: workKey(result),
+  };
+}
+
+/** The same hard diversity rules apply to weighted draws and ordered history. */
+export function selectionExclusions(selected: RecommendationItem[]) {
+  const artists = new Set<string>();
+  const galleries = new Set<string>();
+  const works = new Set<string>();
+  const add = (keys: ReturnType<typeof selectionKeys>) => {
+    for (const artist of keys.artists) artists.add(artist);
+    galleries.add(keys.gallery);
+    works.add(keys.work);
+  };
+  const allows = (keys: ReturnType<typeof selectionKeys>) =>
+    !galleries.has(keys.gallery) &&
+    !works.has(keys.work) &&
+    !keys.artists.some((artist) => artists.has(artist));
+  for (const item of selected) add(selectionKeys(item));
+  return {
+    add,
+    allows,
+    take(item: RecommendationItem) {
+      const keys = selectionKeys(item);
+      if (!allows(keys)) return false;
+      add(keys);
+      return true;
+    },
+  };
+}
+
 /**
  * Seeded roulette sampling without replacement. Actual artist identities and
  * work identities are hard exclusions across passes; tag/series repetition
@@ -254,34 +289,22 @@ export function selectRecommendations(
   rng: () => number,
   alreadySelected: RecommendationItem[] = []
 ): RecommendationItem[] {
-  const artists = new Set<string>();
-  const galleries = new Set<string>();
-  const works = new Set<string>();
+  const exclusions = selectionExclusions(alreadySelected);
   const termCounts = new Map<string, number>();
-  const consume = (result: DoujinSearchResult, terms: Set<string>): void => {
-    for (const artist of artistKeys(result)) artists.add(artist);
-    galleries.add(galleryKey(result));
-    works.add(workKey(result));
+  const countTerms = (terms: Set<string>): void => {
     for (const term of terms)
       termCounts.set(term, (termCounts.get(term) ?? 0) + 1);
   };
   for (const item of alreadySelected)
-    consume(item, overlapTerms(item, item.reasons));
+    countTerms(overlapTerms(item, item.reasons));
   const pool = candidates.map((candidate) => ({
     candidate,
-    artists: artistKeys(candidate.result),
-    gallery: galleryKey(candidate.result),
-    work: workKey(candidate.result),
+    keys: selectionKeys(candidate.result),
     terms: overlapTerms(candidate.result, candidate.reasons, candidate.matched),
   }));
   const out: RecommendationItem[] = [];
   while (out.length < count) {
-    const eligible = pool.filter(
-      (entry) =>
-        !galleries.has(entry.gallery) &&
-        !works.has(entry.work) &&
-        !entry.artists.some((artist) => artists.has(artist))
-    );
+    const eligible = pool.filter((entry) => exclusions.allows(entry.keys));
     if (!eligible.length) break;
     let total = 0;
     const weights = eligible.map((entry) => {
@@ -303,7 +326,8 @@ export function selectRecommendations(
       }
     } else chosenIndex = Math.floor(rng() * eligible.length);
     const chosen = eligible[chosenIndex];
-    consume(chosen.candidate.result, chosen.terms);
+    exclusions.add(chosen.keys);
+    countTerms(chosen.terms);
     out.push({
       ...chosen.candidate.result,
       reasons: [...chosen.candidate.reasons],

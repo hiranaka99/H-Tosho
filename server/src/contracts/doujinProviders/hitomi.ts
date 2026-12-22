@@ -29,12 +29,11 @@ export const HITOMI_DEFAULT_LANGUAGE = "english";
 /**
  * A Hitomi `namespace:value` filter term. The shared parody filter is
  * Hitomi's `series` namespace, and values are lowercase with underscores for
- * spaces (language names are lowercased as they are).
+ * spaces, including spaces within a language name.
  */
 export function hitomiFilterTerm(namespace: string, value: string): string {
   const ns = namespace === "parody" ? "series" : namespace;
-  const lower = value.toLowerCase();
-  return `${ns}:${namespace === "language" ? lower : lower.replace(/\s+/g, "_")}`;
+  return `${ns}:${value.toLowerCase().replace(/\s+/g, "_")}`;
 }
 
 /**

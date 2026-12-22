@@ -4,7 +4,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
-import { api, type DoujinSearchResult } from "../../lib/api";
+import { doujinGallery, type DoujinSearchResult } from "../../lib/api/doujin";
 import { QUERY_STALE_TIME, queryKeys } from "../../lib/queryKeys";
 
 type GalleryRef = Pick<DoujinSearchResult, "source" | "galleryId">;
@@ -13,7 +13,7 @@ type GalleryRef = Pick<DoujinSearchResult, "source" | "galleryId">;
 export function galleryDetailQuery({ source, galleryId }: GalleryRef) {
   return queryOptions({
     queryKey: queryKeys.doujinGallery(source, galleryId),
-    queryFn: ({ signal }) => api.doujinGallery(source, galleryId, signal),
+    queryFn: ({ signal }) => doujinGallery(source, galleryId, signal),
     staleTime: QUERY_STALE_TIME.DOUJIN_PROVIDER,
   });
 }

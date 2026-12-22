@@ -27,11 +27,38 @@ test("switching to E-Hentai quotes artist names and multi-word shared filters", 
   assert.deepEqual(
     translateSearch("artist:mana -group:other_circle", "hitomi", "ehentai"),
     {
-      query: 'artist:"mana" -group:"other circle"',
+      query: 'artist:"mana$" -group:"other circle$"',
       sort: "default",
       issues: [],
     }
   );
+});
+
+test("language filters and exclusions stay single Hitomi terms", () => {
+  for (const from of ["nhentai", "ehentai"] as const) {
+    assert.deepEqual(
+      translateSearch(
+        'language:"brazilian portuguese" -language:"chinese traditional"',
+        from,
+        "hitomi"
+      ),
+      {
+        query: "language:brazilian_portuguese -language:chinese_traditional",
+        sort: "default",
+        issues: [],
+      }
+    );
+  }
+});
+
+test("switching to E-Hentai flags exact filters whose value cannot be preserved", () => {
+  const translated = translateSearch(
+    'artist:"coin$box" -group:"ink \\"crew\\""',
+    "nhentai",
+    "ehentai"
+  );
+  assert.equal(translated.query, "");
+  assert.equal(translated.issues.length, 2);
 });
 
 test("Hitomi shared fields translate to quoted nHentai fields without quoting ordinary keywords", () => {
@@ -60,7 +87,7 @@ test("nHentai plural namespaces, spaces and exclusions become valid Hitomi terms
     ),
     {
       query:
-        "artist:sample_name -group:other_group parody:example character:a_b language:english type:manga",
+        "artist:sample_name -group:other_group series:example character:a_b language:english type:manga",
       sort: "default",
       issues: [],
     }
@@ -364,4 +391,164 @@ test("edited destination queries always translate the current query rather than 
     searchKey: null,
     sort: "popular-week",
   });
+});
+
+test("Hitomi files a parody under series, which is the shared parody filter", () => {
+  assert.deepEqual(
+    translateSearch("series:clockfin -series:amber_post", "hitomi", "nhentai"),
+    {
+      query: 'parody:"clockfin" -parody:"amber post"',
+      sort: "default",
+      issues: [],
+    }
+  );
+  assert.deepEqual(
+    translateSearch('parody:"Amber Post"', "nhentai", "hitomi"),
+    {
+      query: "series:amber_post",
+      sort: "default",
+      issues: [],
+    }
+  );
+  assert.deepEqual(translateSearch("series:clockfin", "hitomi", "ehentai"), {
+    query: 'parody:"clockfin$"',
+    sort: "default",
+    issues: [],
+  });
+  // E-Hentai reads `series` as another name for its parody tags.
+  assert.deepEqual(translateSearch("series:clockfin", "ehentai", "hitomi"), {
+    query: "series:clockfin",
+    sort: "default",
+    issues: [],
+  });
+  assert.deepEqual(translateSearch('parody:"clockfin"', "ehentai", "nhentai"), {
+    query: 'parody:"clockfin"',
+    sort: "default",
+    issues: [],
+  });
+});
+
+test("a gender tag of several words stays one E-Hentai tag", () => {
+  assert.deepEqual(
+    translateSearch(
+      "female:big_breasts -male:dark_skin female:catgirl",
+      "hitomi",
+      "ehentai"
+    ),
+    {
+      query: 'female:"big breasts$" -male:"dark skin$" female:"catgirl$"',
+      sort: "default",
+      issues: [],
+    }
+  );
+});
+
+test("E-Hentai's exact-tag mark is not copied into another Doujin Provider's query", () => {
+  assert.deepEqual(
+    translateSearch(
+      'artist:"some one$" character:sakura$ group:"a circle"$',
+      "ehentai",
+      "hitomi"
+    ),
+    {
+      query: "artist:some_one character:sakura group:a_circle",
+      sort: "default",
+      issues: [],
+    }
+  );
+  assert.equal(
+    translateSearch(
+      'artist:"some one$" female:"big breasts$"',
+      "ehentai",
+      "nhentai"
+    ).query,
+    'artist:"some one" tag:"big breasts"'
+  );
+  // An underscore stands for a space on E-Hentai, as on Hitomi.
+  assert.equal(
+    translateSearch("artist:some_one$", "ehentai", "nhentai").query,
+    'artist:"some one"'
+  );
+});
+
+test("an E-Hentai wildcard is reported, not searched for as text", () => {
+  const translated = translateSearch(
+    "artist:some* keyword",
+    "ehentai",
+    "hitomi"
+  );
+  assert.equal(translated.query, "keyword");
+  assert.equal(translated.issues.length, 1);
+  assert.match(translated.issues[0], /wildcard/);
+});
+
+test("E-Hentai marks alternatives with a tilde, and reads the word or as a keyword", () => {
+  const toNhentai = translateSearch(
+    "~artist:one ~artist:two",
+    "ehentai",
+    "nhentai"
+  );
+  assert.equal(toNhentai.query, 'artist:"one" artist:"two"');
+  assert.deepEqual(toNhentai.issues, [
+    "nHentai has no equivalent for OR. The translated terms require all matches.",
+  ]);
+  const toHitomi = translateSearch(
+    "~artist:one ~artist:two",
+    "ehentai",
+    "hitomi"
+  );
+  assert.equal(toHitomi.query, "artist:one artist:two");
+  assert.equal(toHitomi.issues.length, 1);
+  assert.match(toHitomi.issues[0], /OR/);
+
+  assert.deepEqual(translateSearch("cat or dog", "ehentai", "nhentai"), {
+    query: "cat or dog",
+    sort: "default",
+    issues: [],
+  });
+  const literal = translateSearch("cat or dog", "ehentai", "hitomi");
+  assert.equal(literal.query, "cat dog");
+  assert.equal(literal.issues.length, 1);
+  assert.match(literal.issues[0], /would become an operator/);
+});
+
+test("a note about what the target lacks names the destination Doujin Provider", () => {
+  const either = translateSearch(
+    "artist:one or artist:two",
+    "hitomi",
+    "ehentai"
+  );
+  assert.equal(either.query, 'artist:"one$" artist:"two$"');
+  assert.equal(either.issues.length, 1);
+  assert.match(either.issues[0], /OR/);
+  assert.match(either.issues[0], /E-Hentai/);
+  assert.doesNotMatch(either.issues[0], /nHentai/);
+
+  const ascending = translateSearch(
+    "keyword orderbydirection:asc",
+    "hitomi",
+    "ehentai"
+  );
+  assert.deepEqual(ascending.issues, [
+    "E-Hentai does not offer ascending order. Results use descending order.",
+  ]);
+});
+
+test("an exact phrase stays exact between Doujin Providers that both have one", () => {
+  assert.deepEqual(
+    translateSearch('"exact phrase" -"left out" other', "nhentai", "ehentai"),
+    {
+      query: '"exact phrase" -"left out" other',
+      sort: "default",
+      issues: [],
+    }
+  );
+  assert.deepEqual(
+    translateSearch('"exact phrase" "single" other', "ehentai", "nhentai"),
+    {
+      query: '"exact phrase" single other',
+      sort: "default",
+      issues: [],
+    }
+  );
 });

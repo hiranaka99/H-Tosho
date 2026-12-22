@@ -109,6 +109,28 @@ test("new finds notify Discord directly once across overlapping watches, with bo
   assert.ok(getWatchedSearch(b.id));
 });
 
+test("a gallery address with brackets or spaces still makes one whole Discord link", async () => {
+  addWatchedSearch("hitomi", "artist:a");
+  await check();
+  galleries = [
+    {
+      ...gallery("new"),
+      url: "https://hitomi.la/doujinshi/title (c99) english-1.html",
+    },
+  ];
+  await check();
+  assert.equal(requests.length, 1);
+  const body = JSON.parse(requests[0].body) as {
+    embeds: { description: string }[];
+  };
+  assert.ok(
+    body.embeds[0].description.includes(
+      "[Gallery new](https://hitomi.la/doujinshi/title%20%28c99%29%20english-1.html)"
+    ),
+    body.embeds[0].description
+  );
+});
+
 test("paused and in-app watches retain discoveries without Discord sends", async () => {
   const a = addWatchedSearch("hitomi", "artist:paused"),
     b = addWatchedSearch("hitomi", "artist:in-app");

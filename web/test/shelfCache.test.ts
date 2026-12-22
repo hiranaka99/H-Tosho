@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, type QueryKey } from "@tanstack/react-query";
-import type { Job, SeriesRow } from "../src/lib/api.js";
+import type { Job } from "../src/lib/api/jobs.js";
+import type { SeriesRow } from "../src/lib/api/libraries.js";
 import { queryKeys } from "../src/lib/queryKeys.js";
 import {
   patchShelfSeries,

@@ -1,4 +1,5 @@
-import type { DoujinSearchResult, DuplicateReport } from "./api";
+import type { DoujinSearchResult } from "./api/doujin";
+import type { DuplicateReport } from "./api/downloads";
 
 /** POST /api/downloads/library-matches accepts at most this many galleries per request. */
 export const LIBRARY_MATCH_CHUNK = 100;
@@ -16,7 +17,7 @@ export function selectUncheckedGalleries(
   items: readonly DoujinSearchResult[],
   cache: ReadonlyMap<string, LibraryMatchCacheEntry>,
   now: number,
-  ttlMs: number
+  ttlMs = 5 * 60_000
 ): DoujinSearchResult[][] {
   const seen = new Set<string>();
   const missing: DoujinSearchResult[] = [];

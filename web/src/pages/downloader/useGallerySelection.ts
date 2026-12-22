@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { DoujinSearchResult } from "../../lib/api";
+import type { DoujinSearchResult } from "../../lib/api/doujin";
 import {
   indexSelectableGalleries,
   selectedGalleryItems,

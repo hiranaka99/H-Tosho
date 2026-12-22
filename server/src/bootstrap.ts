@@ -1,7 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   isNewerVersion,
   parseRuntimeManifest,
@@ -38,9 +37,8 @@ export interface BootTarget {
   baseImageVersion: string | null;
 }
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const APP_ROOT = path.resolve(__dirname, "..", "..");
-const BUILTIN_ENTRY = path.join(__dirname, "index.js");
+const APP_ROOT = path.resolve(import.meta.dirname, "..", "..");
+const BUILTIN_ENTRY = path.join(import.meta.dirname, "index.js");
 
 /** A JSON file's parsed contents, untrusted; a missing or malformed file gives null. */
 function readJsonSafe(filePath: string): unknown {
@@ -249,9 +247,6 @@ function runSupervisor(): void {
   launch();
 }
 
-if (
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
-  runSupervisor();
-}
+// Not a comparison of process.argv[1] with this file's path: the two differ
+// when the app folder is reached through a link, and nothing would start.
+if (import.meta.main) runSupervisor();

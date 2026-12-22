@@ -9,6 +9,7 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 
 const { initDb } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");
+const { resetLoginThrottle } = await import("../src/services/auth.js");
 
 initDb();
 const app = createApp();
@@ -161,4 +162,114 @@ test("authenticated API responses do not opt arbitrary origins into credentialed
   });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("access-control-allow-origin"), null);
+});
+
+test("a login still being checked when the password changes gets no session", async () => {
+  const authenticated = await app.request(
+    "/api/auth/login",
+    json("POST", { username: "owner", password: "new secure password" })
+  );
+  const session = cookie(authenticated);
+
+  const change = Promise.resolve(
+    app.request(
+      "/api/auth/credentials",
+      json(
+        "PUT",
+        { currentPassword: "new secure password", password: "third password" },
+        session
+      )
+    )
+  );
+  // Logins with the old password keep arriving until the change is done, so
+  // some of them are still being checked when the new password is stored.
+  const logins: Promise<Response>[] = [];
+  const tryLogin = () => {
+    resetLoginThrottle();
+    logins.push(
+      Promise.resolve(
+        app.request(
+          "/api/auth/login",
+          json("POST", { username: "owner", password: "new secure password" })
+        )
+      )
+    );
+  };
+  tryLogin();
+  const timer = setInterval(tryLogin, 2);
+  try {
+    assert.equal((await change).status, 200);
+  } finally {
+    clearInterval(timer);
+    resetLoginThrottle();
+  }
+
+  let stillSignedIn = 0;
+  for (const response of await Promise.all(logins)) {
+    const issued = response.headers.get("set-cookie")?.split(";", 1)[0];
+    if (!issued) continue;
+    const health = await app.request("/api/health", {
+      headers: { cookie: issued },
+    });
+    if (health.status === 200) stillSignedIn++;
+  }
+  assert.equal(
+    stillSignedIn,
+    0,
+    "no session from the old password outlives the change"
+  );
+  assert.equal(
+    (
+      await app.request(
+        "/api/auth/login",
+        json("POST", { username: "owner", password: "third password" })
+      )
+    ).status,
+    200
+  );
+});
+
+test("only one concurrent change can replace the same credentials", async () => {
+  const currentPassword = "third password";
+  const session = cookie(
+    await app.request(
+      "/api/auth/login",
+      json("POST", { username: "owner", password: currentPassword })
+    )
+  );
+  const passwords = ["first replacement", "second replacement"];
+  const responses = await Promise.all(
+    passwords.map(async (password) =>
+      app.request(
+        "/api/auth/credentials",
+        json("PUT", { currentPassword, password }, session)
+      )
+    )
+  );
+  assert.deepEqual(
+    responses.map((r) => r.status).toSorted((a, b) => a - b),
+    [200, 409]
+  );
+  const winner = responses.findIndex((r) => r.ok);
+  assert.equal(responses[1 - winner].headers.has("set-cookie"), false);
+  assert.equal(
+    (
+      await app.request("/api/health", {
+        headers: { cookie: cookie(responses[winner]) },
+      })
+    ).status,
+    200
+  );
+  assert.equal(
+    (
+      await app.request(
+        "/api/auth/login",
+        json("POST", {
+          username: "owner",
+          password: passwords[winner],
+        })
+      )
+    ).status,
+    200
+  );
 });

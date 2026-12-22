@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Job } from "../src/lib/api.js";
+import type { Job } from "../src/lib/api/jobs.js";
 import { createSeriesCovers } from "../src/lib/jobSeries.js";
 
 function makeJob(overrides: Partial<Job>): Job {

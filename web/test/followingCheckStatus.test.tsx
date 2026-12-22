@@ -1,7 +1,8 @@
 // oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
+import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
-import { afterEach, mock, test } from "node:test";
+import { afterEach, test } from "node:test";
 import {
   QueryClient,
   QueryClientProvider,
@@ -11,7 +12,7 @@ import { MemoryRouter } from "react-router";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import type { WatchedSearch } from "../../server/src/contracts/following.ts";
 import { FollowingCheckStatus } from "../src/pages/downloader/FollowingCheckStatus.tsx";
-import { api, type Job } from "../src/lib/api.ts";
+import { jobs as fetchJobs, type Job } from "../src/lib/api/jobs.ts";
 import { queryKeys } from "../src/lib/queryKeys.ts";
 import { createSettleTracker } from "../src/lib/settleTracker.ts";
 
@@ -60,31 +61,28 @@ const check = (
   dismissedAt: null,
 });
 
+const { serve, requests: apiRequests } = mockPageApi();
 const stops: (() => void)[] = [];
 afterEach(() => {
   stops.splice(0).forEach((stop) => stop());
-  mock.restoreAll();
 });
 
 /**
  * Following's check status line inside an app whose Settle tracker polls the
  * Task list, with the feed and watch list on screen. Every request the page
- * makes outside the mocked Task list is recorded.
+ * makes is recorded.
  */
 async function following(initial: Job[]) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
   let jobs = initial;
-  const requests: string[] = [];
-  mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-    const url = String(input instanceof Request ? input.url : input);
-    requests.push(url);
-    return Response.json(null);
+  serve("GET /api/jobs", () => jobs);
+  serve("POST /api/watched-searches/check", () => {
+    jobs = [check(9001, "queued")];
+    return { id: 9001 };
   });
-  const fetchJobs = mock.fn(async () => jobs);
-  mock.method(api, "jobs", fetchJobs);
-  const tracker = createSettleTracker(qc, () => api.jobs());
+  const tracker = createSettleTracker(qc, fetchJobs);
   stops.push(tracker.start(), () => qc.clear());
   // The feed (which carries the Inbox and History counts) and the watch list.
   const refetches = { feed: 0, watches: 0 };
@@ -118,12 +116,8 @@ async function following(initial: Job[]) {
   );
   return {
     qc,
-    requests,
+    requests: apiRequests,
     refetches,
-    /** The server's Task list changes; the next read of it sees the change. */
-    serve: (next: Job[]) => {
-      jobs = next;
-    },
     /** The server's Task list changes and the Settle tracker's poll reads it. */
     poll: async (next: Job[]) => {
       jobs = next;
@@ -176,12 +170,8 @@ void test("with no check running, Following makes no check-status requests", asy
 });
 
 void test("Check now shows the queued check from the Task list", async () => {
-  const { poll, serve } = await following([]);
+  const { poll } = await following([]);
   await screen.findByText(/Checked/);
-  mock.method(api, "checkWatchedSearches", async () => {
-    serve([check(9001, "queued")]);
-    return { id: 9001 };
-  });
   await act(async () => {
     screen.getByRole("button", { name: /Check now/ }).click();
   });

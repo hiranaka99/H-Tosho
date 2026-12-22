@@ -2,6 +2,7 @@ import { recoverLegacyConfirmations } from "./legacyColumns.js";
 import { pruneMetadataHistory } from "./metadataRetention.js";
 import { migrateSchema, splitLegacyJobState } from "./migrations.js";
 import { trackChanges } from "./revisions.js";
+import { trackJobWarnings } from "./jobAttention.js";
 import { tableColumns } from "./tableInfo.js";
 import { rowsOf } from "../contracts/guards.js";
 import Database from "better-sqlite3";
@@ -11,15 +12,12 @@ import {
 } from "drizzle-orm/better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import * as schema from "./schema.js";
 
 /**
  * H-Tosho persists state in SQLite via Drizzle ORM using the
  * `better-sqlite3` driver (prebuilt binaries for Node >= 18, Docker-friendly).
  */
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * Canonical directory for all persisted state.
@@ -32,7 +30,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // The module lives in <server>/<src|dist>/db/, so two levels up is the server
 // package root (identical layout for source and compiled output).
 export const DATA_DIR =
-  process.env.HTOSHO_DATA_DIR ?? path.join(__dirname, "..", "..", "data");
+  process.env.HTOSHO_DATA_DIR ??
+  path.join(import.meta.dirname, "..", "..", "data");
 
 /** Canonical database filename (kept in sync across legacy renames). */
 const DB_FILENAME = "htosho.db";
@@ -78,6 +77,7 @@ export function initDb(): Db {
   pruneOldData(sqlite);
   sqlite.pragma("optimize = 0x10002");
   trackChanges(sqlite);
+  trackJobWarnings(sqlite);
   sqliteHandle = sqlite;
   db = drizzle(sqlite, { schema });
   return db;

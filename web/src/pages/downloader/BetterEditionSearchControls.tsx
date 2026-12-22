@@ -10,7 +10,12 @@ import {
   BETTER_EDITION_MEMORY_DAYS,
   type BetterEditionLibraries,
 } from "../../../../server/src/contracts/betterEditionSearch";
-import { api, ApiError } from "../../lib/api";
+import {
+  betterEditionLibraries,
+  saveBetterEditionLibraries,
+} from "../../lib/api/betterEditions";
+import { ApiError } from "../../lib/api/core";
+import { recommendationLibraries } from "../../lib/api/recommendations";
 import { useStartBetterEditionSearch } from "../../lib/betterEditions";
 import { createLibrarySelectionQueue } from "../../lib/librarySelectionQueue";
 import { queryKeys } from "../../lib/queryKeys";
@@ -27,7 +32,7 @@ import { Button, Card } from "../../components/ui";
 export function useBetterEditionLibraries() {
   const saved = useQuery({
     queryKey: queryKeys.betterEditionLibraries(),
-    queryFn: api.betterEditionLibraries,
+    queryFn: betterEditionLibraries,
   });
   return { ticked: saved.data?.libraryIds, saved };
 }
@@ -43,7 +48,7 @@ async function saveKnownLibraries(
   const known = qc.getQueryData<{ id: number }[]>(
     queryKeys.recommendationLibraries()
   );
-  const reply = await api.saveBetterEditionLibraries(
+  const reply = await saveBetterEditionLibraries(
     known
       ? libraryIds.filter((id) => known.some((library) => library.id === id))
       : libraryIds
@@ -78,7 +83,7 @@ export function BetterEditionSearchControls({
   const searchesEhentai = useEhentaiAccount().data?.configured === true;
   const libraries = useQuery({
     queryKey: queryKeys.recommendationLibraries(),
-    queryFn: api.recommendationLibraries,
+    queryFn: recommendationLibraries,
     retry: false,
   });
   const { ticked, saved } = useBetterEditionLibraries();

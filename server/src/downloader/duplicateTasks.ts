@@ -19,6 +19,7 @@ type TaskIndex = {
   byId: Map<number, DuplicateTask>;
   groups: Map<string, Map<number, DuplicateTask>>;
   byGallery: Map<string, DuplicateTask>;
+  completed: Set<string>;
 };
 
 let indexedDb: Db | undefined;
@@ -68,6 +69,7 @@ function addTask(index: TaskIndex, task: DuplicateTask): string {
 
 function updateGallery(index: TaskIndex, key: string): void {
   const group = index.groups.get(key);
+  index.completed.delete(key);
   if (!group?.size) {
     index.groups.delete(key);
     index.byGallery.delete(key);
@@ -76,13 +78,16 @@ function updateGallery(index: TaskIndex, key: string): void {
   // The fresh query traversed the status index in status ASC, id DESC order
   // and kept the last row for each gallery. Keep that precedence on updates.
   let last: DuplicateTask | undefined;
-  for (const task of group.values())
+  for (const task of group.values()) {
+    // A queued retry can take precedence without undoing an earlier completion.
+    if (task.status === "completed") index.completed.add(key);
     if (
       !last ||
       task.status > last.status ||
       (task.status === last.status && task.id < last.id)
     )
       last = task;
+  }
   if (last) index.byGallery.set(key, last);
 }
 
@@ -91,6 +96,7 @@ function loadTasks(db: Db): TaskIndex {
     byId: new Map(),
     groups: new Map(),
     byGallery: new Map(),
+    completed: new Set(),
   };
   for (const task of db
     .select(TASK_ROW)
@@ -103,17 +109,25 @@ function loadTasks(db: Db): TaskIndex {
 }
 
 export function duplicateTasksByGallery(): ReadonlyMap<string, DuplicateTask> {
+  return currentIndex().byGallery;
+}
+
+export function completedGalleryKeys(): ReadonlySet<string> {
+  return currentIndex().completed;
+}
+
+function currentIndex(): TaskIndex {
   const db = getDb();
   // A trigger can run before a transaction rolls back. Keep the shared index
   // based on committed reads and leave its pending IDs intact in a transaction.
-  if (isDbInTransaction()) return loadTasks(db).byGallery;
+  if (isDbInTransaction()) return loadTasks(db);
   if (db !== indexedDb || !taskIndex) {
     taskIndex = loadTasks(db);
     indexedDb = db;
     changedIds.clear();
   }
   const index = taskIndex;
-  if (!changedIds.size) return index.byGallery;
+  if (!changedIds.size) return index;
 
   const ids = [...changedIds];
   const affected = new Set<string>();
@@ -138,5 +152,5 @@ export function duplicateTasksByGallery(): ReadonlyMap<string, DuplicateTask> {
   }
   for (const key of affected) updateGallery(index, key);
   changedIds.clear();
-  return index.byGallery;
+  return index;
 }

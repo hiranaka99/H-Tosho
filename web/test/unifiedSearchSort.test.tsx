@@ -1,12 +1,12 @@
 // oxlint-disable-next-line import/no-unassigned-import -- registers the DOM before React loads
 import "./dom.ts";
+import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, mock, test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { UnifiedSearchPage } from "../../server/src/contracts/doujin.ts";
-import type { UnifiedSort } from "../../server/src/contracts/doujinProviders/index.ts";
-import { api } from "../src/lib/api.ts";
+import { isRecord } from "../../server/src/contracts/guards.ts";
 import { readDownloaderState } from "../src/pages/downloader/state.ts";
 import {
   useUnifiedSearch,
@@ -14,7 +14,7 @@ import {
 } from "../src/pages/downloader/useUnifiedSearch.ts";
 
 beforeEach(() => sessionStorage.clear());
-afterEach(() => mock.restoreAll());
+const { serve } = mockPageApi();
 
 const page = (cursor: string | null): UnifiedSearchPage => ({
   items: [
@@ -44,24 +44,17 @@ const page = (cursor: string | null): UnifiedSearchPage => ({
 
 /** The unified search endpoints, answering at once and recording requests. */
 function stubServer() {
-  const starts: { query: string; sort: UnifiedSort }[] = [];
-  const continuations: { cursor?: string; sort?: UnifiedSort }[] = [];
-  mock.method(
-    api,
-    "unifiedSearchStream",
-    async (query: string, sort: UnifiedSort) => {
-      starts.push({ query, sort });
+  const starts: unknown[] = [];
+  const continuations: unknown[] = [];
+  serve("POST /api/doujin/search/unified", ({ body }) => {
+    assert.ok(isRecord(body));
+    if (body.stream === true) {
+      starts.push({ query: body.query, sort: body.sort });
       return page(`c-${starts.length}`);
     }
-  );
-  mock.method(
-    api,
-    "unifiedSearch",
-    async (body: { cursor?: string; sort?: UnifiedSort }) => {
-      continuations.push({ cursor: body.cursor, sort: body.sort });
-      return page(null);
-    }
-  );
+    continuations.push({ cursor: body.cursor, sort: body.sort });
+    return page(null);
+  });
   return { starts, continuations };
 }
 

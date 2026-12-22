@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import http from "node:http";
-import { after, test } from "node:test";
+import { after, mock, test } from "node:test";
 import {
   configureOutboundHttpDispatcher,
   fetchBuffer,
@@ -78,11 +78,14 @@ test("configureOutboundHttpDispatcher raises keep-alive on plain Agent without c
     const bytes = await fetchBuffer(`${base}/bytes`);
     assert.equal(bytes.toString("utf8"), "payload-bytes");
 
-    class CustomProxyDispatcher {}
+    class CustomProxyDispatcher {
+      dispatch = mock.fn();
+    }
     const custom = new CustomProxyDispatcher();
     Reflect.set(globalThis, sym2, custom);
     assert.equal(configureOutboundHttpDispatcher(30_000, 60_000), false);
     assert.equal(Reflect.get(globalThis, sym2), custom);
+    assert.equal(custom.dispatch.mock.callCount(), 0);
   } finally {
     if (original !== undefined) Reflect.set(globalThis, sym2, original);
   }
