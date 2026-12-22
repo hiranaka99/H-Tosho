@@ -506,7 +506,7 @@ function laneErrorInfo(error: unknown): {
         return {
           phase: "failed",
           message:
-            "The E-Hentai session was rejected. Re-test or re-save the account in Settings → Downloader.",
+            "The E-Hentai session was rejected. Re-test or re-save the account in Settings → Sources.",
           retryable: false,
         };
       case "unavailable":
@@ -649,7 +649,7 @@ function queryLaneSkip(
     return {
       phase: "not-configured",
       message:
-        "Save your E-Hentai/ExHentai account under Settings → Downloader to search it here.",
+        "Save your E-Hentai/ExHentai account under Settings → Sources to search it here.",
     };
   }
   if (

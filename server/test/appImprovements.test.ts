@@ -491,7 +491,7 @@ test("known failures offer relevant safe destinations, unknown failures are not 
   };
   assert.equal(
     jobRecovery(job)?.actions[0].href,
-    "/settings?tab=general#library-folders"
+    "/settings?tab=kavita#library-folders"
   );
   const conflict = jobRecovery({
     ...job,
