@@ -11,6 +11,7 @@ import {
   migrateRecommendationHistoryColumns,
 } from "./legacyColumns.js";
 import { addColumnIfMissing, tableColumns } from "./tableInfo.js";
+import { seedUpgradeBaselines } from "./upgradeBaselines.js";
 import { isMetadataSnapshot } from "../contracts/metadataHistory.js";
 import { changedMetadataFields } from "../contracts/metadataRestore.js";
 import {
@@ -428,7 +429,13 @@ export function migrateSchema(sqlite: Database.Database): void {
       createIndexes(sqlite, true);
     },
     () => {
-      // 35: sessions outlive a restart.
+      // 35: the series each library already held when a scan first saw it.
+      createSchemaTables(sqlite);
+      createIndexes(sqlite, true);
+      seedUpgradeBaselines(sqlite);
+    },
+    () => {
+      // 36: sessions outlive a restart.
       createSchemaTables(sqlite);
     },
   ];
