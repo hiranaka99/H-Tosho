@@ -6,6 +6,10 @@ import {
   parseJson,
   readField,
 } from "../contracts/guards.js";
+import {
+  isLanguageTitles,
+  TITLE_LANGUAGES,
+} from "../contracts/titleLanguage.js";
 import type { SeriesMetadata, VolumeCover } from "./types.js";
 
 const READING_DIRECTIONS = ["LTR", "RTL", "TBR"] as const;
@@ -54,6 +58,8 @@ export function parseStoredSeriesMetadata(
   const seriesId = readField(value, "providerSeriesId");
   const title = readField(value, "title");
   const titleOptions = readField(value, "titleOptions");
+  const titlesByLanguage = readField(value, "titlesByLanguage");
+  const appliedTitleFrom = readField(value, "appliedTitleFrom");
   const year = readField(value, "year");
   const readingDirection = readField(value, "readingDirection");
   const status = readField(value, "status");
@@ -66,6 +72,10 @@ export function parseStoredSeriesMetadata(
         : "",
     title: typeof title === "string" ? title : "",
     ...(isStringArray(titleOptions) ? { titleOptions } : {}),
+    ...(isLanguageTitles(titlesByLanguage) ? { titlesByLanguage } : {}),
+    ...(isOneOf([...TITLE_LANGUAGES, "picked"], appliedTitleFrom)
+      ? { appliedTitleFrom }
+      : {}),
     ...(typeof year === "number" ? { year } : {}),
     ...optionalText(value, "releaseDate"),
     ...optionalText(value, "summary"),

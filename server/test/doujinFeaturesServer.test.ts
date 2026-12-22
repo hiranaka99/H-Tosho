@@ -88,12 +88,12 @@ test("a new install makes no outside request until the doujinshi features are tu
 
 test("upgrading keeps the features on for an install with an account, and asks one without", async () => {
   const dataDir = path.join(root, "upgrade");
-  /** Put the database back to before the setting existed, version 36. */
+  /** Put the database back to before the setting existed, version 37. */
   const downgrade = (alsoRun = "") => {
     const sqlite = new Database(path.join(dataDir, "htosho.db"));
     sqlite.exec(`
       DELETE FROM key_value_store WHERE key = 'doujinFeatures';
-      DELETE FROM schema_migrations WHERE version >= 37;
+      DELETE FROM schema_migrations WHERE version >= 38;
       ${alsoRun}
     `);
     sqlite.close();

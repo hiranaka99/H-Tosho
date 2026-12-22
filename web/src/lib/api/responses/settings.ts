@@ -12,6 +12,7 @@ import {
   type Guard,
 } from "../../../../../server/src/contracts/guards";
 import { isNotificationSettings } from "../../../../../server/src/contracts/notifications";
+import { isTitleLanguage } from "../../../../../server/src/contracts/titleLanguage";
 import type {
   ProviderInfo,
   Settings,
@@ -39,6 +40,7 @@ export const isSettings: Guard<Settings> = objectOf({
   pollIntervalHours: isNumber,
   matchRefreshIntervalDays: isNumber,
   watchedSearchIntervalMinutes: isNumber,
+  titleLanguage: isTitleLanguage,
   sendUsageData: isBoolean,
 });
 

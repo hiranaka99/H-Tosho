@@ -20,6 +20,8 @@ import {
   getSendUsageData,
   setSendUsageData,
   setDoujinFeatures,
+  getTitleLanguage,
+  setTitleLanguage,
   MAX_MATCH_REFRESH_INTERVAL_DAYS,
   NotificationSettingsConflict,
   type ProviderSetting,
@@ -49,6 +51,10 @@ import { forgetUsageInstall } from "../../services/usageReport.js";
 
 import { errMsg } from "../../lib/errors.js";
 import { CREDENTIAL_FIELDS } from "./helpers.js";
+import {
+  isTitleLanguage,
+  TITLE_LANGUAGES,
+} from "../../contracts/titleLanguage.js";
 import {
   isNonNegativeInteger,
   isRecord,
@@ -139,6 +145,7 @@ api.get("/settings", (c) => {
     pollIntervalHours: getPollIntervalHours(),
     matchRefreshIntervalDays: getMatchRefreshIntervalDays(),
     watchedSearchIntervalMinutes: getWatchedSearchIntervalMinutes(),
+    titleLanguage: getTitleLanguage(),
     sendUsageData: getSendUsageData(),
   });
 });
@@ -159,6 +166,17 @@ api.put("/settings/doujin-features", async (c) => {
   if (typeof enabled !== "boolean")
     return c.json({ error: "enabled must be true or false" }, 400);
   return c.json({ ok: true, doujinFeatures: setDoujinFeatures(enabled) });
+});
+
+api.put("/settings/title-language", async (c) => {
+  const titleLanguage = (await readJsonObject(c))?.titleLanguage;
+  if (!isTitleLanguage(titleLanguage))
+    return c.json(
+      { error: `titleLanguage must be one of ${TITLE_LANGUAGES.join(", ")}` },
+      400
+    );
+  setTitleLanguage(titleLanguage);
+  return c.json({ ok: true });
 });
 
 api.put("/settings/priorities", async (c) => {

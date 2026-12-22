@@ -1,4 +1,5 @@
 import type { NotificationSettings } from "../../../../server/src/contracts/notifications";
+import type { TitleLanguage } from "../../../../server/src/contracts/titleLanguage";
 import { type RequestSignalOption, request, requestGet } from "./core";
 import { isOk } from "./responses/common";
 import {
@@ -34,6 +35,8 @@ export interface Settings {
   /** Days between scheduled provider refreshes of matched series; 0 = off. */
   matchRefreshIntervalDays: number;
   watchedSearchIntervalMinutes: number;
+  /** Which provider title H-Tosho proposes and applies. */
+  titleLanguage: TitleLanguage;
   /** Send the anonymous usage report once a day. On unless the user turns it off. */
   sendUsageData: boolean;
 }
@@ -123,6 +126,12 @@ export const saveDoujinFeatures = (enabled: boolean) =>
   request(isOk, "/settings/doujin-features", {
     method: "PUT",
     body: JSON.stringify({ enabled }),
+  });
+
+export const saveTitleLanguage = (titleLanguage: TitleLanguage) =>
+  request(isOk, "/settings/title-language", {
+    method: "PUT",
+    body: JSON.stringify({ titleLanguage }),
   });
 
 export const saveUsageData = (enabled: boolean) =>
