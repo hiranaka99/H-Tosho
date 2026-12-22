@@ -46,6 +46,11 @@ function writeOldDatabase(file: string): void {
       VALUES (?, 'matched', 'anilist', '1', ?)`
   );
   for (const id of [1, 2]) match.run(id, JSON.stringify(applied));
+  old
+    .prepare(
+      "INSERT INTO library_overrides (library_id, priority_json, auto_match) VALUES (1, '[]', 0)"
+    )
+    .run();
   old.close();
 }
 writeOldDatabase(dbFile);
@@ -97,6 +102,12 @@ test("an upgraded install keeps the provider's default title and proposes no tit
   });
   assert.equal(saved.status, 200);
   assert.deepEqual(await proposed(), [[1, `Title: ${ENGLISH}`]]);
+});
+
+test("an upgraded install keeps existing library overrides following the global title language", async () => {
+  const override = await readJson(await api.request("/libraries/1/override"));
+  assert.equal(override.autoMatch, false);
+  assert.equal(override.titleLanguage, null);
 });
 
 test("a database imported from an earlier filename keeps the provider's default title too", () => {

@@ -471,6 +471,10 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       createSchemaTables(sqlite);
       createIndexes(sqlite, true);
     },
+    () => {
+      // 41: Per-library title language override (NULL follows the global setting).
+      addColumnIfMissing(sqlite, "library_overrides", "title_language", "TEXT");
+    },
   ];
 }
 
