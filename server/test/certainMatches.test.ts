@@ -83,7 +83,10 @@ afterEach(() => {
 let servers = 0;
 /** A Kavita whose library was empty when a scan first saw it, then got series 1. */
 async function addSeries(name: string, folder?: string) {
-  const kavita = fakeKavita({ 1: [] }, { names: { 1: name }, folder });
+  const kavita = fakeKavita({ 1: [] }, undefined, {
+    names: { 1: name },
+    folder,
+  });
   const baseUrl = `https://certain-${++servers}.test`;
   const connect = () => setKavitaConnection({ baseUrl, apiKey: "key" });
   getDb().delete(schema.seriesMatches).run();

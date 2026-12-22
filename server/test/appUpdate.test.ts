@@ -5,7 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import Database from "better-sqlite3";
 import {
   compareSemver,
   evaluateDockerCompatibility,
@@ -20,6 +22,7 @@ import {
   selectBootTarget,
   type ActiveBundlePointer,
 } from "../src/bootstrap.js";
+import { migrateSchema } from "../src/db/migrations.js";
 import { buildZip } from "../src/downloader/zip.js";
 
 const dbRoot = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-app-update-db-"));
@@ -935,6 +938,72 @@ test("rollback notice is surfaced in status and cleared asynchronously before di
   ).json()) as { rolledBackVersion: string | null };
   assert.equal(second.rolledBackVersion, null);
 });
+
+for (const pending of [true, false])
+  test(`the notice of a rolled-back update ${pending ? "names the database copy it made" : "names no copy when it made none"}`, async () => {
+    const root = makeTempDir("htosho-rollback-copy-");
+    const serverDir = path.resolve(import.meta.dirname, "..");
+    const dataDir = path.join(root, "data");
+    const backupsDir = path.join(dataDir, "backups");
+    const earlier = path.join(backupsDir, "htosho-2026-01-01T00-00-00-000Z.db");
+    fs.mkdirSync(backupsDir, { recursive: true });
+    fs.writeFileSync(earlier, "");
+    const db = new Database(path.join(dataDir, "htosho.db"));
+    migrateSchema(db);
+    if (pending) db.exec("DELETE FROM schema_migrations WHERE version >= 34");
+    db.close();
+
+    // A staged bundle that opens the database like the real server, then crashes.
+    const bundleDir = path.join(dataDir, "updates", "v999.0.0");
+    fs.mkdirSync(path.join(bundleDir, "server", "dist"), { recursive: true });
+    fs.mkdirSync(path.join(bundleDir, "web", "dist"), { recursive: true });
+    fs.writeFileSync(
+      path.join(bundleDir, "server", "package.json"),
+      '{"type":"module"}'
+    );
+    const dbModule = pathToFileURL(path.join(serverDir, "src/db/index.ts"));
+    fs.writeFileSync(
+      path.join(bundleDir, "server", "dist", "index.js"),
+      `import { register } from ${JSON.stringify(import.meta.resolve("tsx/esm/api"))};
+      register();
+      const { initDb } = await import(${JSON.stringify(dbModule.href)});
+      initDb();
+      process.exit(1);`
+    );
+    fs.writeFileSync(path.join(bundleDir, "web", "dist", "index.html"), "");
+    fs.writeFileSync(
+      path.join(dataDir, "updates", "active.json"),
+      JSON.stringify({ version: "999.0.0", bundleDir })
+    );
+    // The version it goes back to is not built in a checkout, so this fails too.
+    await assert.rejects(
+      promisify(execFile)(
+        process.execPath,
+        ["--import", "tsx", "src/bootstrap.ts"],
+        {
+          cwd: serverDir,
+          env: { ...process.env, HTOSHO_DATA_DIR: dataDir },
+          timeout: 30_000,
+        }
+      ),
+      /rolling back to base image/
+    );
+
+    const status = await new AppUpdateManager({
+      appRoot: path.join(root, "app"),
+      dataDir,
+      currentVersion: "4.2.0",
+      env: { HTOSHO_IN_DOCKER: "1", HTOSHO_UPDATE_CHECK_DISABLED: "1" },
+      getActiveWork: () => ({ jobs: 0, downloads: 0 }),
+    }).getStatus();
+    assert.equal(status.rolledBackVersion, "999.0.0");
+    const made = fs
+      .readdirSync(backupsDir)
+      .map((name) => path.join(backupsDir, name))
+      .filter((file) => file !== earlier);
+    assert.equal(made.length, pending ? 1 : 0);
+    assert.equal(status.rolledBackDatabaseCopy, pending ? made[0] : null);
+  });
 
 test("Docker status skips writability probe when no update is available and flags read-only updates dir when an update exists", async () => {
   const root = makeTempDir("htosho-probe-");
