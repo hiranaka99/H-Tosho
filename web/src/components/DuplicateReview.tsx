@@ -4,6 +4,7 @@ import {
   checkDuplicates as requestDuplicateCheck,
   type DuplicateCheck,
 } from "../lib/api/downloads";
+import { lazyDialog } from "../lib/lazyPart";
 import { memoImport } from "../lib/memoImport";
 
 const loadDuplicateReviewDialog = memoImport(() =>
@@ -11,7 +12,10 @@ const loadDuplicateReviewDialog = memoImport(() =>
     default: m.DuplicateReviewDialog,
   }))
 );
-const DuplicateReviewDialog = React.lazy(loadDuplicateReviewDialog);
+const DuplicateReviewDialog = lazyDialog(
+  loadDuplicateReviewDialog,
+  (props) => () => props.onDecision(false)
+);
 
 export function useDuplicateReview() {
   const [review, setReview] = React.useState<DuplicateCheck | null>(null);
@@ -65,7 +69,7 @@ export function useDuplicateReview() {
         }))
       );
       void loadDuplicateReviewDialog().catch(() => {
-        /* React.lazy handles load failures if review is needed. */
+        /* lazyDialog handles load failures if review is needed. */
       });
       return reviewCheck(await check);
     },

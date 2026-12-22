@@ -57,15 +57,20 @@ import {
   TabPanel,
 } from "../components/ui";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
-const MergeIntoSeriesDialog = React.lazy(() =>
-  import("../components/MergeIntoSeriesDialog").then((m) => ({
-    default: m.MergeIntoSeriesDialog,
-  }))
+import { lazyDialog, lazyPart } from "../lib/lazyPart";
+const MergeIntoSeriesDialog = lazyDialog(
+  () =>
+    import("../components/MergeIntoSeriesDialog").then((m) => ({
+      default: m.MergeIntoSeriesDialog,
+    })),
+  (props) => props.onClose
 );
-const GalleryFeedbackDialog = React.lazy(() =>
-  import("../components/RecommendationFeedback").then((m) => ({
-    default: m.GalleryFeedbackDialog,
-  }))
+const GalleryFeedbackDialog = lazyDialog(
+  () =>
+    import("../components/RecommendationFeedback").then((m) => ({
+      default: m.GalleryFeedbackDialog,
+    })),
+  (props) => props.onClose
 );
 import {
   GallerySelectionBar,
@@ -96,12 +101,14 @@ import {
   scheduleIdleDiscoverPreload,
 } from "./downloader/chunks";
 import { DownloadsSkeleton } from "./downloader/DownloadsSkeleton";
-const GalleryDetailModal = React.lazy(() =>
-  loadGalleryDetailModal().then((m) => ({
-    default: m.GalleryDetailModal,
-  }))
+const GalleryDetailModal = lazyDialog(
+  () =>
+    loadGalleryDetailModal().then((m) => ({
+      default: m.GalleryDetailModal,
+    })),
+  (props) => props.onClose
 );
-const ManagerTab = React.lazy(() =>
+const ManagerTab = lazyPart(() =>
   loadDownloadManager().then((m) => ({
     default: React.memo(m.ManagerTab),
   }))
@@ -126,10 +133,12 @@ import {
 } from "./downloader/ownership";
 import { folderNameFrom } from "../lib/mergeNames";
 import type { MergeDownloadResult } from "./downloader/MergeDownloadDialog";
-const MergeDownloadDialog = React.lazy(() =>
-  import("./downloader/MergeDownloadDialog").then((m) => ({
-    default: m.MergeDownloadDialog,
-  }))
+const MergeDownloadDialog = lazyDialog(
+  () =>
+    import("./downloader/MergeDownloadDialog").then((m) => ({
+      default: m.MergeDownloadDialog,
+    })),
+  (props) => props.onClose
 );
 import { useDownloaderTransitions } from "./downloader/motion";
 import {

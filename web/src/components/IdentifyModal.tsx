@@ -73,15 +73,16 @@ import {
   unmatchedRow,
   withCover,
 } from "../lib/shelfCache";
+import { lazyPart } from "../lib/lazyPart";
 
 const loadArtistWorksBrowser = () => import("./ArtistWorksBrowser");
-const ArtistWorksBrowser = React.lazy(() =>
+const ArtistWorksBrowser = lazyPart(() =>
   loadArtistWorksBrowser().then((m) => ({
     default: m.ArtistWorksBrowser,
   }))
 );
 const loadMetadataHistory = () => import("./MetadataHistory");
-const MetadataHistory = React.lazy(() =>
+const MetadataHistory = lazyPart(() =>
   loadMetadataHistory().then((m) => ({ default: m.MetadataHistory }))
 );
 

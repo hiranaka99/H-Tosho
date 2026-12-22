@@ -35,20 +35,22 @@ import {
 } from "./lib/routeChunks";
 import { APP_VERSION } from "./lib/appVersion";
 import { QUERY_STALE_TIME, queryKeys } from "./lib/queryKeys";
+import { lazyPart } from "./lib/lazyPart";
 // Route-level code splitting: each page (and the modals only it imports) loads
 // on first navigation instead of one upfront bundle.
 // main.tsx preloads the current route's chunk through the same loaders.
-const Libraries = React.lazy(() =>
+const Libraries = lazyPart(() =>
   loadLibraries().then((m) => ({ default: m.Libraries }))
 );
-const Home = React.lazy(() => loadHome().then((m) => ({ default: m.Home })));
-const Downloader = React.lazy(() =>
+const Home = lazyPart(() => loadHome().then((m) => ({ default: m.Home })));
+const Downloader = lazyPart(() =>
   loadDownloader().then((m) => ({ default: m.Downloader }))
 );
-const Jobs = React.lazy(() => loadJobs().then((m) => ({ default: m.Jobs })));
-const Settings = React.lazy(() =>
+const Jobs = lazyPart(() => loadJobs().then((m) => ({ default: m.Jobs })));
+const Settings = lazyPart(() =>
   loadSettings().then((m) => ({ default: m.Settings }))
 );
+import { PageErrorBoundary } from "./components/PageErrorBoundary";
 import { SidebarStatus } from "./components/SidebarStatus";
 import { Button } from "./components/ui";
 import { cn } from "./lib/utils";
@@ -236,48 +238,6 @@ function KavitaIndicator({ enabled = true }: { enabled?: boolean }) {
       </span>
     </div>
   );
-}
-
-/** Catches render errors inside a page so the rest of the app (sidebar etc.) stays intact. */
-class PageErrorBoundary extends React.Component<
-  { children: React.ReactNode; resetKey: string },
-  { error: Error | null; resetKey: string }
-> {
-  state: { error: Error | null; resetKey: string } = {
-    error: null,
-    resetKey: this.props.resetKey,
-  };
-
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-
-  static getDerivedStateFromProps(
-    props: { resetKey: string },
-    state: { error: Error | null; resetKey: string }
-  ) {
-    if (props.resetKey !== state.resetKey) {
-      return { error: null, resetKey: props.resetKey };
-    }
-    return null;
-  }
-
-  render() {
-    if (this.state.error) {
-      return (
-        <div className="flex flex-col items-center justify-center gap-3 py-24 text-center">
-          <p className="font-medium">Something went wrong on this page.</p>
-          <p className="max-w-md break-all text-sm text-muted">
-            {this.state.error.message}
-          </p>
-          <Button size="sm" onClick={() => this.setState({ error: null })}>
-            Try again
-          </Button>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
 }
 
 /** Layout-matched placeholder shown only while a lazy route chunk downloads. */

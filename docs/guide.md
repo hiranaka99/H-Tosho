@@ -551,3 +551,8 @@ H-Tosho can check for new GitHub releases and update itself from **Settings → 
 
 - **Git checkout (source install):** fetches the release tag, runs `npm ci` (or `npm install`) and `npm run build`, and restarts H-Tosho automatically. The working tree must be clean and active tasks/downloads must be idle.
 - **Docker:** when only application code changed (same `Dockerfile`, Node.js requirement, and server runtime dependencies), H-Tosho downloads the verified release bundle into `/data/updates` and restarts automatically, rolling back to the base image if startup fails. Whenever a release changes the `Dockerfile`, Node.js requirement, or server runtime/native dependencies — or ships without a compatible bundle — H-Tosho warns that the **Docker image must be completely replaced**, lists the exact reasons, and provides copyable commands.
+
+A tab that was open during an update may say **H-Tosho was updated** when you
+open a page or dialog it can no longer load. Choose **Reload** to continue.
+The message never reloads the tab by itself, so you can save unsaved changes
+first (**Not now** returns you to the page).

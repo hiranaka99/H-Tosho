@@ -93,8 +93,9 @@ import {
 import { Switch } from "../components/switch";
 import { ConfirmDialog } from "../components/dialog";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
+import { lazyPart } from "../lib/lazyPart";
 const AppUpdatesCard = React.memo(
-  React.lazy(() =>
+  lazyPart(() =>
     import("../components/AppUpdatesCard").then((m) => ({
       default: m.AppUpdatesCard,
     }))
