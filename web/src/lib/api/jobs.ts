@@ -21,6 +21,7 @@ import {
 } from "./responses/jobs";
 
 export interface Job {
+  canPreviewUndo?: boolean;
   id: number;
   type: string;
   payload: Record<string, unknown>;

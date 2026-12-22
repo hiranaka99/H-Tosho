@@ -221,6 +221,9 @@ function pruneOldData(sqlite: Database.Database): void {
         .prepare(`DELETE FROM job_logs WHERE job_id IN (${placeholders})`)
         .run(...chunk);
       sqlite
+        .prepare(`DELETE FROM task_matches WHERE job_id IN (${placeholders})`)
+        .run(...chunk);
+      sqlite
         .prepare(`DELETE FROM jobs WHERE id IN (${placeholders})`)
         .run(...chunk);
     }
