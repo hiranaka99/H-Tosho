@@ -62,6 +62,7 @@ test("a Task with a sampled series list shows its full count beside the sample",
   const panel = taskPanel(page);
   const affected = panel.getByText("Affected series (1234)", { exact: true });
   await expect(affected).toBeVisible();
+  await expect(panel.getByText("Preview undo")).toHaveCount(0);
   await affected.click();
   await expect(
     panel.getByText("Showing 50 of 1234 affected series.", { exact: true })
@@ -79,4 +80,68 @@ test("a matching Task says how many series have matches to review", async ({
   await expect(
     page.getByText("1200 matched · 34 to review on Home")
   ).toBeVisible();
+});
+
+test("preview undo checks series on demand and shows protected fields and skipped edits", async ({
+  page,
+}) => {
+  let requests = 0;
+  await page.route("**/api/jobs/520", (route) =>
+    route.fulfill({
+      json: { job: { ...sampled, canPreviewUndo: true }, logs: [] },
+    })
+  );
+  await page.route("**/api/jobs/520/undo-preview?*", (route) => {
+    requests++;
+    const item = {
+      seriesId: 51,
+      name: "Paper Moon",
+      operationId: "one",
+      archiveCount: 0,
+      skipReason: null,
+      fields: [
+        {
+          field: "summary",
+          before: { present: true, value: "A moon made of paper" },
+          protected: false,
+          reason: null,
+        },
+        {
+          field: "genres",
+          before: { present: true, value: [] },
+          protected: true,
+          reason: null,
+        },
+      ],
+      covers: [],
+      unavailableCovers: 1,
+      coverProtected: false,
+    };
+    return route.fulfill({
+      json: {
+        items: [
+          item,
+          {
+            ...item,
+            seriesId: 52,
+            operationId: "two",
+            name: "Sky",
+            skipReason: "Series edited since this Task.",
+            fields: [],
+          },
+        ],
+        nextCursor: null,
+      },
+    });
+  });
+  await page.goto("/jobs?job=520");
+  const panel = taskPanel(page);
+  const preview = panel.getByText("Preview undo");
+  await expect(preview).toBeVisible();
+  expect(requests).toBe(0);
+  await preview.click();
+  await expect(panel.getByText("A moon made of paper")).toBeVisible();
+  await expect(panel.getByText(/stays unless you unlock/)).toBeVisible();
+  await expect(panel.getByText(/Skipped · Series edited/)).toBeVisible();
+  await expect(panel.getByText(/cover cannot be restored/)).toBeVisible();
 });

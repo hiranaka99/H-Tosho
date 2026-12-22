@@ -473,10 +473,32 @@ export async function withMetadataHistory<T>(
     : problems.length
       ? "unverified"
       : "completed";
+  const changes = changedMetadataFields(before, after);
+  if (
+    jobId &&
+    (origin === "provider-apply" || origin === "automatic-sync") &&
+    (changes.length ||
+      coverResult.changed ||
+      readField(result, "coverUpdated") ||
+      readField(result, "volumeCoversUpdated") ||
+      readField(result, "titleFilesUpdated") ||
+      (!failed && !problems.length))
+  ) {
+    db.insert(schema.taskMatches)
+      .values({
+        operationId: id,
+        jobId,
+        connectionKey: key,
+        seriesId,
+        name: before.series.name ?? `Series #${seriesId}`,
+      })
+      .onConflictDoNothing()
+      .run();
+  }
   db.update(schema.metadataOperations)
     .set({
       afterJson: after ? JSON.stringify(after) : null,
-      changedFieldsJson: JSON.stringify(changedMetadataFields(before, after)),
+      changedFieldsJson: JSON.stringify(changes),
       status,
       message:
         [
