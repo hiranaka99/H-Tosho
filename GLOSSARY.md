@@ -12,6 +12,9 @@ The Library Path Mapping module (`server/src/kavita/libraryPaths.ts`) owns trans
 A gallery site H-Tosho searches, watches and downloads doujinshi from: Hitomi, nHentai, or E-Hentai (including ExHentai).
 _Avoid_: Gallery source, provider (on its own)
 
+**Adult download**:
+A gallery the **Doujin Provider** classifies as adult. H-Tosho records **Adults Only 18+** in ComicInfo.xml when it saves the gallery so Kavita can apply account age restrictions.
+
 **Doujinshi features**:
 The optional features that use **Doujin Providers** for adult gallery content, including recommendations, Following, downloads and **Better Edition Search**. Matching against **Metadata Providers** works independently.
 

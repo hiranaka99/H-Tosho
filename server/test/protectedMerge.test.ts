@@ -2148,7 +2148,7 @@ test("executeMergeJob stages downloads as CBZ, handles name collisions, retries 
     f.downloads.completeTask(
       dlId,
       out,
-      `<ComicInfo><Series>${plan.title}</Series></ComicInfo>`
+      `<ComicInfo><Series>${plan.title}</Series><AgeRating>Adults Only 18+</AgeRating></ComicInfo>`
     );
   };
 
@@ -2206,7 +2206,10 @@ test("executeMergeJob stages downloads as CBZ, handles name collisions, retries 
     taskA.outputPath!.endsWith(" (2).cbz"),
     "collision-renamed destination updates download history"
   );
-  assert.equal((await comicFields(taskA.outputPath!)).Number, "14.5");
+  const merged = await comicFields(taskA.outputPath!);
+  assert.equal(merged.Number, "14.5");
+  assert.equal(merged.AgeRating, "Adults Only 18+");
+  assert.equal((await comicFields(f.targetFile)).AgeRating, undefined);
   assert.equal(f.discoveryQueued.length, 1);
 });
 
