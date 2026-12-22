@@ -267,7 +267,7 @@ If the first command says `Cannot find module`, your image is older than the
 version you installed from inside the app. Run this instead, then restart:
 
 ```bash
-docker compose exec h-tosho sh -c 'node /data/updates/v*/server/dist/resetPassword.js'
+docker compose exec h-tosho node -e 'import(require("/data/updates/active.json").bundleDir + "/server/dist/resetPassword.js")'
 ```
 
 **Without Docker**, in the `H-Tosho` folder (if you set `HTOSHO_DATA_DIR` for

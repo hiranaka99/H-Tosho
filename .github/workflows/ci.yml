@@ -37,9 +37,9 @@ jobs:
         # Only Markdown, docs/ and LICENSE count as docs: a pull request that
         # changes nothing else gets the format check but skips the other checks.
         run: |
-          changed=$(git diff --name-only HEAD^1 HEAD)
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
           echo "$changed"
-          if printf '%s\n' "$changed" | grep -qvE '(\.md$|^docs/|^LICENSE$|^$)'; then
+          if grep -qvE '(\.md$|^docs/|^LICENSE$|^$)' <<< "$changed"; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "Only docs changed, so only the format check runs."
@@ -175,8 +175,13 @@ jobs:
             web/test-results
           retention-days: 7
 
+  image:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    uses: ./.github/workflows/docker-build.yml
+
   check:
-    needs: [changes, static, test, e2e]
+    needs: [changes, static, test, e2e, image]
     # Run even when a needed job fails, so the required check reports failure
     # instead of being skipped (a skipped required check counts as passing).
     if: always()
