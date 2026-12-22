@@ -296,6 +296,9 @@ test("login, lazy page navigation, deep links, theme and logout work", async ({
   await expect(
     page.getByRole("button", { name: "Sign in", exact: true })
   ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "How to reset a forgotten password" })
+  ).toHaveAttribute("href", /H-Tosho#reset-a-forgotten-password$/);
   expect(
     await page.evaluate(() => localStorage.getItem("h-tosho:auth-hint"))
   ).toBeNull();

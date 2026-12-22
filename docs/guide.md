@@ -584,3 +584,4 @@ H-Tosho can check for new GitHub releases and update itself from **Settings → 
 
 You stay signed in across restarts and updates, for up to 30 days after signing
 in. Changing your username or password signs out every other browser.
+If you forget the password, [reset it from the command line](../README.md#reset-a-forgotten-password).

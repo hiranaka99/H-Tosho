@@ -241,9 +241,40 @@ server log. Reports from an install that stops sending them are deleted after
 | A title or CBZ file doesn't change | Check the library folder mappings and write permissions, then open the job in **Tasks**.                 |
 | A download failed                  | See **Downloads → Needs attention**. Check the output folder; an nHentai API key helps with rate limits. |
 | A followed search finds nothing    | The first check is silent by design. Use **Check now** to run it again.                                  |
+| You forgot your password           | See [Reset a forgotten password](#reset-a-forgotten-password).                                           |
 
 Every scan, match, edit, and download is logged in **Tasks**, with the error
 when something fails.
+
+### Reset a forgotten password
+
+This command asks for a new password twice, without showing what you type, and
+signs out every browser. Your username, settings and data stay as they are. Run
+it in a terminal on the computer that runs H-Tosho.
+
+**With Docker**, while H-Tosho is running, in the folder with your
+`docker-compose.yml`:
+
+```bash
+docker compose exec h-tosho node server/dist/resetPassword.js
+docker compose restart h-tosho
+```
+
+If the first command says `Cannot find module`, your image is older than the
+version you installed from inside the app. Run this instead, then restart:
+
+```bash
+docker compose exec h-tosho sh -c 'node /data/updates/v*/server/dist/resetPassword.js'
+```
+
+**Without Docker**, in the `H-Tosho` folder (if you set `HTOSHO_DATA_DIR` for
+H-Tosho, set it for this command too):
+
+```bash
+node server/dist/resetPassword.js
+```
+
+Then restart H-Tosho.
 
 Found a bug? [Open an issue](https://github.com/hiranaka99/H-Tosho/issues).
 Report security problems privately as described in [SECURITY.md](SECURITY.md).

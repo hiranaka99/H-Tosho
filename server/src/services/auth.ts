@@ -118,7 +118,7 @@ let setupInProgress = false;
  * Read from the database each time, like the sessions: another process on the
  * same data folder may replace the credentials while this one runs.
  */
-function credentials(): StoredCredentials | null {
+export function credentials(): StoredCredentials | null {
   const row = getDb()
     .select()
     .from(schema.keyValueStore)
@@ -162,7 +162,7 @@ function hashPassword(password: string, salt: Buffer): Promise<Buffer> {
 }
 
 /** Replace the credentials and end every session; null when `expected` is outdated. */
-async function storeCredentials(
+export async function storeCredentials(
   username: string,
   password: string,
   expected: StoredCredentials | null
@@ -284,7 +284,7 @@ function clearSession(c: Context): void {
 }
 
 /** Check submitted credentials; the username comes back trimmed. */
-function parseCredentialsInput(
+export function parseCredentialsInput(
   username: unknown,
   password: unknown
 ): { username: string; password: string } | { error: string } {
