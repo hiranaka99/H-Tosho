@@ -239,6 +239,9 @@ behaviour is documented in the [README](../README.md) and the
   cached test with that one and returns its version and error, so Settings shows the
   saved connection's state from the save response and the next poll makes no
   second outbound test. Any other change to the connection setting clears it.
+  Saving and testing a connection use the stored Auth Key only for the address
+  it was saved for (`keyForAddress()`); another address without a key is refused
+  before any request is sent to it.
 - Kavita library cache: `KavitaClient.getLibraries()` (`kavita/client.ts`)
   shares Kavita's library list across every client of one connection (base
   URL and Auth Key), since requests and Tasks each build short-lived clients.
