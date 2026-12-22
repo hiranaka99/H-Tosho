@@ -7,6 +7,7 @@ import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-auth-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
+delete process.env.DO_NOT_TRACK;
 
 const { initDb } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");
@@ -36,6 +37,7 @@ test("first-time setup creates an authenticated session and closes setup", async
   let response = await app.request("/api/auth/status");
   assert.deepEqual(await response.json(), {
     setupRequired: true,
+    showUsageNotice: true,
     authenticated: false,
     username: null,
     doujinFeatures: null,

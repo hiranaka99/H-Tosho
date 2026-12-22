@@ -39,6 +39,7 @@ export interface Settings {
   titleLanguage: TitleLanguage;
   /** Send the anonymous usage report once a day. On unless the user turns it off. */
   sendUsageData: boolean;
+  showUsageNotice: boolean;
 }
 
 export interface DownloaderSettings {
@@ -138,6 +139,12 @@ export const saveUsageData = (enabled: boolean) =>
   request(isOk, "/settings/usage-data", {
     method: "PUT",
     body: JSON.stringify({ enabled }),
+  });
+
+export const recordUsageNotice = (action: "shown" | "dismiss") =>
+  request(isOk, "/settings/usage-notice", {
+    method: "PUT",
+    body: JSON.stringify({ action }),
   });
 
 export const downloaderSettings = (options?: RequestSignalOption) =>

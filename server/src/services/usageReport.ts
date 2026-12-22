@@ -35,6 +35,7 @@ import {
   getPollIntervalHours,
   getProviderSettings,
   getSendUsageData,
+  usageNoticeState,
 } from "./settings.js";
 
 /**
@@ -97,6 +98,13 @@ export function usageReportsOff(
   if (doNotTrack(env)) return "DO_NOT_TRACK is set";
   if (!endpoint) return "no endpoint is set";
   return null;
+}
+
+export function showUsageNotice(): boolean {
+  return (
+    usageReportsOff(getSendUsageData()) === null &&
+    usageNoticeState() !== "dismissed"
+  );
 }
 
 /** Rows of `table` matching `where`. */
@@ -294,6 +302,7 @@ export async function reportUsage(
       forgetUsageInstall(off);
       return "off";
     }
+    if (usageNoticeState() === "waiting") return "not_due";
     let state = readState();
     if (!state) {
       state = { install_id: randomUUID(), last_report: null };

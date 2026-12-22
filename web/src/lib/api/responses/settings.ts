@@ -42,6 +42,7 @@ export const isSettings: Guard<Settings> = objectOf({
   watchedSearchIntervalMinutes: isNumber,
   titleLanguage: isTitleLanguage,
   sendUsageData: isBoolean,
+  showUsageNotice: isBoolean,
 });
 
 export const isLibraryPathMapping: Guard<LibraryPathMapping> = objectOf({

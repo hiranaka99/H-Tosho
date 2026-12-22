@@ -4,6 +4,9 @@ H-Tosho manages Kavita manga, light novel and doujinshi libraries: matching seri
 
 ## Language
 
+**Anonymous usage report**:
+The daily report H-Tosho sends under a random ID for this install, with versions, platform, sources, features and approximate counts. On a new install, reports wait for the notice on Home. **Dismiss** keeps reports on and **Turn off** stops them and deletes the ID.
+
 **Library Path Mapping**:
 The configured pair of paths that identify the same library folder as Kavita and H-Tosho each see it.
 The Library Path Mapping module (`server/src/kavita/libraryPaths.ts`) owns translation in both directions: Kavita→host (a Kavita-reported path to the folder H-Tosho opens) and host→Kavita (a host folder to the path Kavita is asked to scan). An operation takes one translator at its start and answers every translation from that snapshot of the mappings, so a settings save mid-operation never mixes two versions in what the translator answers.
