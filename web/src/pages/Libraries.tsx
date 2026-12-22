@@ -89,8 +89,11 @@ import {
   seriesPreviewQuery,
   warmCovers,
 } from "../lib/libraryPrefetch";
-const ConfirmDialog = React.lazy(() =>
-  import("../components/dialog").then((m) => ({ default: m.ConfirmDialog }))
+import { lazyDialog } from "../lib/lazyPart";
+const ConfirmDialog = lazyDialog(
+  () =>
+    import("../components/dialog").then((m) => ({ default: m.ConfirmDialog })),
+  (props) => (props.open ? () => props.onOpenChange(false) : null)
 );
 import { buildTagSearchFragment, cn, sourceDisplayName } from "../lib/utils";
 import { toast } from "../lib/toast";
@@ -172,21 +175,31 @@ const loadSeriesPreviewModal = () => import("../components/SeriesPreviewModal");
 const loadMergeSeriesModal = () => import("../components/MergeSeriesModal");
 // Memoized, with stable props from the page: an open dialog re-renders only
 // when what it shows changes, never on the page's unrelated updates.
-const IdentifyModal = React.lazy(() =>
-  loadIdentifyModal().then((m) => ({ default: React.memo(m.IdentifyModal) }))
+const IdentifyModal = lazyDialog(
+  () =>
+    loadIdentifyModal().then((m) => ({ default: React.memo(m.IdentifyModal) })),
+  (props) => props.onClose
 );
-const ComicInfoModal = React.lazy(() =>
-  loadComicInfoModal().then((m) => ({ default: React.memo(m.ComicInfoModal) }))
+const ComicInfoModal = lazyDialog(
+  () =>
+    loadComicInfoModal().then((m) => ({
+      default: React.memo(m.ComicInfoModal),
+    })),
+  (props) => props.onClose
 );
-const SeriesPreviewModal = React.lazy(() =>
-  loadSeriesPreviewModal().then((m) => ({
-    default: React.memo(m.SeriesPreviewModal),
-  }))
+const SeriesPreviewModal = lazyDialog(
+  () =>
+    loadSeriesPreviewModal().then((m) => ({
+      default: React.memo(m.SeriesPreviewModal),
+    })),
+  (props) => props.onClose
 );
-const MergeSeriesModal = React.lazy(() =>
-  loadMergeSeriesModal().then((m) => ({
-    default: React.memo(m.MergeSeriesModal),
-  }))
+const MergeSeriesModal = lazyDialog(
+  () =>
+    loadMergeSeriesModal().then((m) => ({
+      default: React.memo(m.MergeSeriesModal),
+    })),
+  (props) => props.onClose
 );
 const DIALOG_PREFETCH_DELAY_MS = 1500;
 function prefetchLibraryDialogs() {
@@ -2147,7 +2160,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     size="sm"
                     variant="outline"
                     className="max-lg:min-h-11 pointer-coarse:min-h-11"
-                    title="Searches your metadata providers for every unmatched series and applies each confident match to Kavita automatically, without asking. Series with no confident match stay unmatched for you to identify one by one."
+                    title="Searches your metadata providers for every unmatched series. Certain matches are applied to Kavita without asking. Other likely matches are not applied: review them under Matches to review on Home."
                     onClick={() => queueLibraryJob("match-unmatched")}
                     disabled={selected === null || enqueue.isPending}
                   >

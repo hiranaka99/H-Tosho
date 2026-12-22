@@ -1,6 +1,6 @@
 /**
  * The app in a process of its own, on the data folder HTOSHO_DATA_DIR names:
- * no Task or download workers and no schedules. `startApp` starts it.
+ * no Task or download workers and no schedules. `startApp.ts` starts it.
  */
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";

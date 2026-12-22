@@ -29,7 +29,6 @@ import {
   rememberAvailableLibraries,
   rememberSeriesLibrary,
   throwIfJobCancelled,
-  type Target,
 } from "./context.js";
 import {
   rescanLibraryContainingDir,
@@ -54,11 +53,13 @@ import {
   clearLibraryOverrides,
   getLibraryOverride,
   providerOrderFor,
+  rememberKavitaInstallId,
 } from "../services/settings.js";
 import {
   autoMatch,
   fetchProviderMetadata,
   type CandidateMatch,
+  type MatchOutcome,
 } from "../match/autoMatcher.js";
 import {
   applyResolvedSeriesMatch,
@@ -72,7 +73,12 @@ import {
   libraryScope,
   seriesScope,
 } from "../services/betterEditionSearch.js";
-import { scanMatchSuggestions } from "../services/matchSuggestions.js";
+import {
+  currentMatchConnection,
+  pendingMatchSuggestionSeriesIds,
+  saveMatchSuggestion,
+  scanMatchSuggestions,
+} from "../services/matchSuggestions.js";
 import { refreshMatchedSeries } from "../services/matchRefresh.js";
 import { runDownloadedMatchDiscovery } from "../services/downloadDiscovery.js";
 import {
@@ -108,9 +114,32 @@ interface MatchResult {
   seriesId: number;
   title: string;
   matched: boolean;
+  /** Not certain enough to apply: offered as a Match Suggestion instead. */
+  suggested?: boolean;
   errors: string[];
   coverUrl?: string;
 }
+
+/** The entry to apply: a certain candidate, or the match a series already has. */
+type MatchToApply = Pick<
+  CandidateMatch,
+  "providerId" | "providerSeriesId" | "coverUrl"
+> & { score: number | null };
+
+/** A series a matching Task searches for. */
+interface MatchTarget {
+  id: number;
+  name: string;
+  libraryId: number;
+  cover?: string;
+}
+
+const toTarget = ({
+  id,
+  name,
+  libraryId,
+  cover,
+}: KavitaSeries): MatchTarget => ({ id, name, libraryId, cover });
 
 export interface JobResult {
   [key: string]:
@@ -126,10 +155,61 @@ export interface JobResult {
   volumeCoversUpdated?: number;
 }
 
+async function libraryName(client: KavitaClient, id: number): Promise<string> {
+  try {
+    const library = (await client.getLibraries()).find((l) => l.id === id);
+    if (library) return library.name;
+  } catch {
+    // Only a label for the suggestion; the search result is still worth keeping.
+  }
+  return `Library ${id}`;
+}
+
+/**
+ * Leave a series whose best candidate is not certain to the user. A match it
+ * already has stays recorded.
+ */
+async function suggestMatch(
+  client: KavitaClient,
+  series: MatchTarget,
+  outcome: MatchOutcome,
+  recorded: typeof schema.seriesMatches.$inferSelect | undefined,
+  result: MatchResult,
+  log?: LogFn
+): Promise<void> {
+  if (recorded?.status === "matched") {
+    result.errors.push("No certain match found, so the current one was kept");
+    return;
+  }
+  saveMatchSuggestion(
+    currentMatchConnection(),
+    { ...series, libraryName: await libraryName(client, series.libraryId) },
+    outcome
+  );
+  if (!recorded?.providerId)
+    upsertMatch({
+      kavitaSeriesId: series.id,
+      status: "unmatched",
+      providerId: null,
+      providerSeriesId: null,
+      matchScore: outcome.best?.score ?? null,
+      metadataJson: null,
+      errorMessage: null,
+    });
+  if (!pendingMatchSuggestionSeriesIds([series.id]).has(series.id)) {
+    result.errors.push("No match found");
+    return;
+  }
+  result.suggested = true;
+  log?.(
+    "info",
+    `${series.name}: no certain match, so its candidates wait for review on Home`
+  );
+}
+
 async function matchAndApply(
   client: KavitaClient,
-  series: { id: number; name: string },
-  libraryId: number | undefined,
+  series: MatchTarget,
   force: boolean,
   log?: LogFn,
   signal?: AbortSignal,
@@ -142,7 +222,7 @@ async function matchAndApply(
     errors: [],
   };
   const { credentials, enabledProviders } = getCredentialMap();
-  const order = providerOrderFor(libraryId, enabledProviders);
+  const order = providerOrderFor(series.libraryId, enabledProviders);
 
   if (order.length === 0) {
     base.errors.push("No providers enabled/configured");
@@ -158,30 +238,40 @@ async function matchAndApply(
     return base;
   }
 
-  const outcome = await autoMatch(series, {
-    providerOrder: order,
-    credentials,
-    enabledProviders,
-    signal,
-  });
-  log?.(
-    "info",
-    `${series.name}: ${outcome.candidates.length} candidate(s) across [${outcome.searchedProviders.join(", ")}]`
-  );
-
-  const best: CandidateMatch | null = outcome.best;
-  if (!outcome.matched || !best) {
-    base.errors.push("No confident match found");
-    upsertMatch({
-      kavitaSeriesId: series.id,
-      status: "unmatched",
-      providerId: null,
-      providerSeriesId: null,
-      matchScore: best ? best.score : null,
-      metadataJson: null,
-      errorMessage: null,
+  const recorded = getDb()
+    .select()
+    .from(schema.seriesMatches)
+    .where(eq(schema.seriesMatches.kavitaSeriesId, series.id))
+    .get();
+  let best: MatchToApply;
+  if (
+    force &&
+    recorded?.providerId &&
+    recorded.providerSeriesId &&
+    order.includes(recorded.providerId)
+  ) {
+    // A sync updates a series from the match it has. Nothing is chosen anew.
+    best = {
+      providerId: recorded.providerId,
+      providerSeriesId: recorded.providerSeriesId,
+      score: recorded.matchScore,
+    };
+  } else {
+    const outcome = await autoMatch(series, {
+      providerOrder: order,
+      credentials,
+      enabledProviders,
+      signal,
     });
-    return base;
+    log?.(
+      "info",
+      `${series.name}: ${outcome.candidates.length} candidate(s) across [${outcome.searchedProviders.join(", ")}]`
+    );
+    if (!outcome.certain || !outcome.best) {
+      await suggestMatch(client, series, outcome, recorded, base, log);
+      return base;
+    }
+    best = outcome.best;
   }
 
   base.matched = true;
@@ -218,12 +308,14 @@ async function matchAndApply(
     // the metadata push succeeded by the time we get here. Delivery runs in
     // the background so a slow webhook never holds this job's library lock.
     const name = providerName(best.providerId);
+    const confidence =
+      best.score === null ? null : `${Math.round(best.score * 100)}%`;
     notifyInBackground(
       {
         title: result.errors.length
           ? `Sync failed — ${series.name}`
           : series.name,
-        description: `${force ? "Re-synced" : "Matched"} to ${meta.url ? `[${name}](${meta.url})` : name} · ${Math.round(best.score * 100)}% confidence`,
+        description: `${force ? "Re-synced" : "Matched"} to ${meta.url ? `[${name}](${meta.url})` : name}${confidence ? ` · ${confidence} confidence` : ""}`,
         fields: [
           ...(result.pushed.length
             ? [{ name: "Updated", value: formatPushedFields(result.pushed) }]
@@ -243,7 +335,7 @@ async function matchAndApply(
     );
     log?.(
       result.errors.length ? "warn" : "success",
-      `${series.name} -> ${best.providerId} (${Math.round(best.score * 100)}%)`
+      `${series.name} -> ${best.providerId}${confidence ? ` (${confidence})` : ""}`
     );
   } catch (e) {
     if (e instanceof JobCancelled) throw e;
@@ -267,6 +359,21 @@ function connectedClientOrNull(): KavitaClient | null {
   const conn = getKavitaConnection();
   if (!conn.baseUrl || !conn.apiKey) return null;
   return new KavitaClient(conn.baseUrl, conn.apiKey);
+}
+
+/**
+ * An install from before H-Tosho kept Kavita's installation ID may run
+ * unattended until Kavita moves, so its regular scans ask for the ID too.
+ */
+async function learnKavitaInstallId(): Promise<void> {
+  const { baseUrl, installId } = getKavitaConnection();
+  if (installId) return;
+  try {
+    const info = await connectedClientOrNull()?.getServerInfo();
+    rememberKavitaInstallId(baseUrl, info?.installId);
+  } catch {
+    // The scan itself does not need the ID; the next one asks again.
+  }
 }
 
 /**
@@ -399,14 +506,17 @@ async function executeTypedJob(
   switch (typed.type) {
     case "scan-downloaded":
       return runDownloadedMatchDiscovery(typed, log, signal);
-    case "scan-matchable":
-      return scanMatchSuggestions({
+    case "scan-matchable": {
+      const result = await scanMatchSuggestions({
         signal,
         checkCancelled: () => throwIfJobCancelled(job.id),
         progress: (current, total) =>
           jobQueue.setProgress(job.id, current, total),
         log,
       });
+      await learnKavitaInstallId();
+      return result;
+    }
     case "refresh-matched":
       return refreshMatchedSeries({
         signal,
@@ -475,27 +585,21 @@ async function runMatchingJob(
     matched: 0,
     failed: 0,
   };
-  const targets: Target[] = [];
+  const targets: MatchTarget[] = [];
 
-  const byId = async (id: number): Promise<Target> => {
-    const s = (await client.getSeriesById(id)) as {
-      id: number;
-      name: string;
-      libraryId: number;
-    };
-    return { id: s.id, name: s.name, libraryId: s.libraryId };
-  };
-
-  const resolveIds = async (ids: number[]): Promise<Target[]> => {
+  const resolveIds = async (ids: number[]): Promise<MatchTarget[]> => {
     // Keep successful identities in the Task context even if a sibling fails.
     const resolved = await mapLimit(ids, 6, async (id) => {
       try {
-        return { status: "fulfilled" as const, value: await byId(id) };
+        return {
+          status: "fulfilled" as const,
+          value: toTarget(await client.getSeriesById(id)),
+        };
       } catch (reason) {
         return { status: "rejected" as const, reason };
       }
     });
-    const found: Target[] = [];
+    const found: MatchTarget[] = [];
     for (const result of resolved)
       if (result.status === "fulfilled") found.push(result.value);
     rememberTargets(job, found);
@@ -508,6 +612,7 @@ async function runMatchingJob(
   switch (job.type) {
     case "scan-new": {
       const allLibs = await client.getLibraries();
+      await learnKavitaInstallId();
       // An explicit libraryId (from the Libraries page) scopes the scan to one
       // library; the scheduled auto-scan enqueues without a payload and stays global.
       const libs =
@@ -564,7 +669,7 @@ async function runMatchingJob(
         for (const s of series) {
           liveIds.add(s.id);
           if (autoMatchEnabled && !known.has(s.id) && !baseline.has(s.id))
-            targets.push({ id: s.id, name: s.name, libraryId: lib.id });
+            targets.push(toTarget({ ...s, libraryId: lib.id }));
         }
       }
       // Prune local match rows whose Kavita series no longer exists (deleted in
@@ -624,7 +729,7 @@ async function runMatchingJob(
         for (const s of series) {
           // O(1) lookup instead of a per-series rows.find scan.
           if (statusBySeries.get(s.id) !== "matched")
-            targets.push({ id: s.id, name: s.name, libraryId: lib.id });
+            targets.push(toTarget({ ...s, libraryId: lib.id }));
         }
       }
       break;
@@ -633,12 +738,8 @@ async function runMatchingJob(
       const libraryId = job.payload.libraryId;
       if (libraryId === undefined) throw new Error("libraryId required");
       await rememberAvailableLibraries(job, client);
-      const series = (await client.getSeries(libraryId)) as {
-        id: number;
-        name: string;
-      }[];
-      for (const s of series)
-        targets.push({ id: s.id, name: s.name, libraryId });
+      for (const s of await client.getSeries(libraryId))
+        targets.push(toTarget({ ...s, libraryId }));
       break;
     }
     case "match-series": {
@@ -666,14 +767,8 @@ async function runMatchingJob(
           .where(eq(schema.seriesMatches.status, "matched"))
           .all();
         const matchedIds = new Set(rows.map((r) => r.kavitaSeriesId));
-        const series = (await client.getSeries(libraryId)) as {
-          id: number;
-          name: string;
-        }[];
-        for (const s of series) {
-          if (matchedIds.has(s.id)) {
-            targets.push({ id: s.id, name: s.name, libraryId });
-          }
+        for (const s of await client.getSeries(libraryId)) {
+          if (matchedIds.has(s.id)) targets.push(toTarget({ ...s, libraryId }));
         }
       }
       break;
@@ -708,17 +803,10 @@ async function runMatchingJob(
   let done = 0;
   await mapLimit(targets, MATCH_CONCURRENCY, async (t) => {
     if (jobQueue.isCancelRequested(job.id)) throw new JobCancelled();
-    const r = await matchAndApply(
-      client,
-      t,
-      t.libraryId,
-      force,
-      log,
-      signal,
-      job.id
-    );
+    const r = await matchAndApply(client, t, force, log, signal, job.id);
     summary.processed++;
     if (r.matched && r.errors.length === 0) summary.matched++;
+    if (r.suggested) summary.suggested = (summary.suggested ?? 0) + 1;
     if (r.errors.length > 0) summary.failed++;
     done++;
     jobQueue.setProgress(job.id, done, targets.length);

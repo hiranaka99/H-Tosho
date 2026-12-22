@@ -393,12 +393,15 @@ const JOB_PURPOSE: Record<string, string> = {
     "Re-read each matched series from its exact provider entry and list changes to review on Home. Nothing is applied",
   "scan-downloaded":
     "Import the completed download into Kavita and find metadata candidates to review on Home",
-  "scan-new": "Refresh Kavita libraries and match newly discovered series",
-  "match-unmatched": "Find and apply metadata matches for unmatched series",
+  "scan-new":
+    "Refresh Kavita libraries, apply certain matches to newly discovered series and suggest the rest for review on Home",
+  "match-unmatched":
+    "Apply certain metadata matches to unmatched series and suggest the rest for review on Home",
   "match-library":
-    "Find and apply metadata matches for every series in the library",
-  "match-series": "Find and apply metadata matches for the selected series",
-  "sync-series": "Re-match and update series metadata and covers",
+    "Apply certain metadata matches to every series in the library and suggest the rest for review on Home",
+  "match-series":
+    "Apply certain metadata matches to the selected series and suggest the rest for review on Home",
+  "sync-series": "Update series metadata and covers from their current match",
   "apply-series": "Apply the reviewed metadata candidate and selected fields",
   "restore-metadata":
     "Restore the reviewed historical metadata and selected ComicInfo values",
@@ -545,6 +548,7 @@ function jobOutcome(job: Job): string {
       ["libraries", "libraries scanned"],
       ["processed", "series processed"],
       ["matched", "metadata matches applied successfully"],
+      ["suggested", "with matches to review on Home"],
       ["failed", "series needing attention"],
       ["pruned", "stale series records removed"],
     ])
@@ -646,6 +650,8 @@ function jobSummary(job: Job): string | null {
     (typeof result.processed === "number" && result.processed > 1);
   if (batch && typeof result.matched === "number")
     parts.push(`${result.matched} matched`);
+  if (typeof result.suggested === "number" && result.suggested > 0)
+    parts.push(`${result.suggested} to review on Home`);
   if (typeof result.failed === "number" && result.failed > 0)
     parts.push(`${result.failed} failed`);
   if (!parts.length && batch && typeof result.processed === "number")

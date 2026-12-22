@@ -14,7 +14,9 @@ import { KAVITA_OPENAPI_VERSION } from "../../kavita/types.js";
 import {
   getKavitaConnection,
   onSettingChange,
+  rememberKavitaInstallId,
   setKavitaConnection,
+  type KavitaConnection,
 } from "../../services/settings.js";
 import {
   listingMatchMetadata,
@@ -46,12 +48,17 @@ export const api = new Hono();
 /**
  * The connection indicator polls /kavita/status from every open tab, so the last
  * connection test (errors included) is reused for 30 seconds and concurrent polls
- * share one in-flight test. Saving a connection replaces it with the save's own
- * test, so the indicator shows the saved connection's real state without a second
- * outbound test.
+ * share one in-flight test. A connection is tested just before it is saved and
+ * that test replaces the cached one, so the indicator shows the saved connection's
+ * real state without a second outbound test.
  */
 const KAVITA_STATUS_TTL_MS = 30_000;
-type KavitaStatusTest = { version: string | null; error: string | null };
+type KavitaStatusTest = {
+  version: string | null;
+  error: string | null;
+  /** The ID the server reported, even when the test failed after that. */
+  installId?: string;
+};
 let kavitaStatusTest: {
   result: Promise<KavitaStatusTest>;
   settledAt: number | null;
@@ -61,11 +68,12 @@ async function runKavitaStatusTest(
   baseUrl: string,
   apiKey: string
 ): Promise<KavitaStatusTest> {
+  const client = new KavitaClient(baseUrl, apiKey);
   try {
-    const info = await new KavitaClient(baseUrl, apiKey).testConnection();
-    return { version: info.version, error: null };
+    const { version } = await client.testConnection();
+    return { version, error: null, installId: client.installId };
   } catch (e) {
-    return { version: null, error: errMsg(e) };
+    return { version: null, error: errMsg(e), installId: client.installId };
   }
 }
 
@@ -80,14 +88,6 @@ function testKavitaStatus(
       Date.now() - cached.settledAt < KAVITA_STATUS_TTL_MS)
   )
     return cached.result;
-  return startKavitaStatusTest(baseUrl, apiKey);
-}
-
-/** Runs a fresh test and makes it the cached status, replacing any earlier one. */
-function startKavitaStatusTest(
-  baseUrl: string,
-  apiKey: string
-): Promise<KavitaStatusTest> {
   const entry: NonNullable<typeof kavitaStatusTest> = {
     settledAt: null,
     result: runKavitaStatusTest(baseUrl, apiKey),
@@ -129,7 +129,11 @@ api.get("/kavita/status", async (c) => {
       baseUrl: conn.baseUrl,
       hasApiKey: Boolean(conn.apiKey),
     });
-  const { version, error } = await testKavitaStatus(conn.baseUrl, conn.apiKey);
+  const { version, error, installId } = await testKavitaStatus(
+    conn.baseUrl,
+    conn.apiKey
+  );
+  rememberKavitaInstallId(conn.baseUrl, installId);
   return c.json({
     configured: true,
     baseUrl: conn.baseUrl,
@@ -140,6 +144,20 @@ api.get("/kavita/status", async (c) => {
   });
 });
 
+/**
+ * The key to use for a submitted connection: a blank one means the stored key,
+ * which only ever goes to the address it was saved for ("" when it can't be used).
+ */
+function keyForAddress(baseUrl: string, submittedKey?: string): string {
+  const saved = getKavitaConnection();
+  return (
+    submittedKey?.trim() ||
+    (kavitaConnectionKey(baseUrl) === kavitaConnectionKey(saved.baseUrl)
+      ? saved.apiKey
+      : "")
+  );
+}
+
 /** Tests candidate values without persisting them, so a working connection is never replaced by a failed guess. */
 api.post("/kavita/connection/test", async (c) => {
   const body = await readJsonObject(c);
@@ -149,16 +167,10 @@ api.post("/kavita/connection/test", async (c) => {
     return c.json({ error: "baseUrl must be a string" }, 400);
   if (submittedKey !== undefined && typeof submittedKey !== "string")
     return c.json({ error: "apiKey must be a string" }, 400);
-  const saved = getKavitaConnection();
-  const baseUrl = submittedUrl?.trim() || saved.baseUrl;
+  const baseUrl = submittedUrl?.trim() || getKavitaConnection().baseUrl;
   if (!baseUrl)
     return c.json({ connected: false, test: "Enter a server address first." });
-  // A blank key reuses the stored one only when the address matches the saved server.
-  const apiKey =
-    submittedKey?.trim() ||
-    (kavitaConnectionKey(baseUrl) === kavitaConnectionKey(saved.baseUrl)
-      ? saved.apiKey
-      : "");
+  const apiKey = keyForAddress(baseUrl, submittedKey);
   if (!apiKey)
     return c.json({
       connected: false,
@@ -183,16 +195,32 @@ api.post("/kavita/connection", async (c) => {
     return c.json({ error: "baseUrl is required" }, 400);
   if (submittedKey !== undefined && typeof submittedKey !== "string")
     return c.json({ error: "apiKey must be a string" }, 400);
-  const previous = getKavitaConnection();
-  // A blank key keeps the stored one, so the UI can change the URL without
-  // re-entering the secret (the server never returns it).
-  const apiKey = submittedKey?.trim() ? submittedKey.trim() : previous.apiKey;
-  if (!apiKey) return c.json({ error: "apiKey is required" }, 400);
+  // Checked before the connection test below, which sends the key to baseUrl.
+  const apiKey = keyForAddress(baseUrl, submittedKey);
+  if (!apiKey)
+    return c.json(
+      {
+        error:
+          "Enter the Auth Key for this server address. A saved key is only sent to the address it was saved for.",
+      },
+      400
+    );
   if (serverSwitchBlocked(baseUrl))
     return c.json({ error: SERVER_SWITCH_BUSY }, 409);
-  setKavitaConnection({ baseUrl, apiKey });
+  // Tested before saving: the ID the server reports decides whether the
+  // connected server's records move to the new address.
+  const tested = await runKavitaStatusTest(baseUrl, apiKey);
+  // A Task may have started, or another save finished, while Kavita answered.
+  if (serverSwitchBlocked(baseUrl))
+    return c.json({ error: SERVER_SWITCH_BUSY }, 409);
+  const previous = getKavitaConnection();
+  const { version, error, installId } = tested;
+  const recordsMoved = setKavitaConnection({ baseUrl, apiKey, installId });
   // The save's test becomes the cached status, so the next status poll reuses it.
-  const { version, error } = await startKavitaStatusTest(baseUrl, apiKey);
+  kavitaStatusTest = {
+    result: Promise.resolve(tested),
+    settledAt: Date.now(),
+  };
   const connected = error === null;
   const test = connected
     ? `Connected (Kavita ${version})`
@@ -204,6 +232,8 @@ api.post("/kavita/connection", async (c) => {
     const snapshot = JSON.stringify({
       baseUrl: previous.baseUrl,
       apiKey: previous.apiKey,
+      installId: previous.installId,
+      recordsMoved,
     });
     db.insert(schema.keyValueStore)
       .values({ key: KAVITA_PREVIOUS_KEY, valueJson: snapshot })
@@ -224,6 +254,8 @@ api.post("/kavita/connection", async (c) => {
     canRestore,
     version,
     error,
+    // The new address is the same Kavita installation, so its records were kept.
+    recordsMoved,
     // The address this save replaced, so the client can tell a new server from a new key.
     previousBaseUrl: previous.baseUrl,
   });
@@ -237,7 +269,8 @@ api.post("/kavita/connection/restore", (c) => {
     .where(eq(schema.keyValueStore.key, KAVITA_PREVIOUS_KEY))
     .get();
   if (!row) return c.json({ error: "No previous connection to restore." }, 409);
-  let snapshot: { baseUrl: string; apiKey: string } | null = null;
+  let snapshot: KavitaConnection | null = null;
+  let recordsMoved = false;
   try {
     const parsed: unknown = JSON.parse(row.valueJson);
     if (
@@ -246,8 +279,16 @@ api.post("/kavita/connection/restore", (c) => {
       parsed.baseUrl &&
       typeof parsed.apiKey === "string" &&
       parsed.apiKey
-    )
-      snapshot = { baseUrl: parsed.baseUrl, apiKey: parsed.apiKey };
+    ) {
+      snapshot = {
+        baseUrl: parsed.baseUrl,
+        apiKey: parsed.apiKey,
+        ...(typeof parsed.installId === "string"
+          ? { installId: parsed.installId }
+          : {}),
+      };
+      recordsMoved = parsed.recordsMoved === true;
+    }
   } catch {
     /* handled below */
   }
@@ -270,7 +311,8 @@ api.post("/kavita/connection/restore", (c) => {
   db.delete(schema.keyValueStore)
     .where(eq(schema.keyValueStore.key, KAVITA_PREVIOUS_KEY))
     .run();
-  setKavitaConnection(snapshot);
+  // Undo what the save did: records it moved come back, others were left there.
+  setKavitaConnection(snapshot, recordsMoved);
   return c.json({ restored: true, baseUrl: snapshot.baseUrl });
 });
 

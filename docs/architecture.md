@@ -50,9 +50,24 @@ behaviour is documented in the [README](../README.md) and the
   credentials deletes every session in the same transaction, and a sign-in
   stores its session only while the credentials it was checked against are still
   current. The daily database maintenance deletes expired sessions.
+- `resetPassword.ts` is the command that replaces a forgotten password, run
+  beside the server and also from an in-app update's own files. It opens the
+  database with `openDbAsIs()`, never `initDb()`, so it can't upgrade it, and
+  refuses one with pending migrations.
 - Matches, approvals and library overrides are scoped to the Kavita server
   address (`services/kavitaState.ts`); newer library tables carry an explicit
   `connection_key` instead of joining the legacy table swap.
+- The saved connection keeps the installation ID Kavita reports (`installId`),
+  learned from the connection test, or from the next `scan-new` or
+  `scan-matchable` Task on installs that have none yet. When an address change
+  is saved and the new address reports the same ID, `services/kavitaServerMove.ts`
+  moves the server's records there in the save's transaction: every table in
+  `db/schema.ts` with a `connection_key` column, and the address inside stored
+  Tasks. A new such table is covered without a change there, unless what wins
+  over a row already saved at the new address takes more than its unique index
+  (as for Field Policies and Baselines, in `combineWithSaved()`). Saved records
+  known to be of another installation take the old address instead of being
+  mixed in. With a different or missing ID, servers stay separate.
 - `db/revisions.ts` keeps in-process write revisions for the tables Home is
   built from. `initDb()` installs temporary triggers on the open connection
   that report every write to them, whichever module makes it, so no write site
@@ -136,6 +151,15 @@ behaviour is documented in the [README](../README.md) and the
   `autoMatch()` orders equal scores by the titles as written, and returns that
   comparison for the best candidate (`bestTitles`) and the candidates still tied
   with it (`equallyGood`).
+- Two bars decide what happens to a candidate. `AUTO_MATCH_THRESHOLD` (72%) is
+  worth suggesting. `autoMatch()`'s `certain` also needs `CERTAIN_TITLE_SCORE`
+  (97%), part numbers that are the same or absent on both sides, and no equally
+  good candidate. The matching Tasks (`matchAndApply()` in `jobs/executor.ts`)
+  apply only a certain match; otherwise they save the candidates as a **Match
+  Suggestion** and report the series as `suggested`. An uncertain search never
+  replaces a match already in `series_matches`. Providers are searched in
+  priority order until a match is certain. `sync-series` re-applies the recorded
+  match instead of searching.
 - `services/titleChoices.ts` resolves every provider-title write (identify
   dialog, automatic sync, auto-match): `seriesTitleChoices()` lists the
   provider's title options with their Edition-Labelled versions and picks the
@@ -224,10 +248,13 @@ behaviour is documented in the [README](../README.md) and the
 - `GET /kavita/status` (`routes/api/kavita.ts`), which the connection
   indicator polls from every open tab, reuses its last connection test for 30
   seconds, errors included, and concurrent polls share one in-flight test.
-  Saving a connection (`POST /kavita/connection`) replaces it with the save's
-  own test and returns that test's version and error, so Settings shows the
+  Saving a connection (`POST /kavita/connection`) tests it first, replaces the
+  cached test with that one and returns its version and error, so Settings shows the
   saved connection's state from the save response and the next poll makes no
   second outbound test. Any other change to the connection setting clears it.
+  Saving and testing a connection use the stored Auth Key only for the address
+  it was saved for (`keyForAddress()`); another address without a key is refused
+  before any request is sent to it.
 - Kavita library cache: `KavitaClient.getLibraries()` (`kavita/client.ts`)
   shares Kavita's library list across every client of one connection (base
   URL and Auth Key), since requests and Tasks each build short-lived clients.
@@ -1257,6 +1284,13 @@ behaviour is documented in the [README](../README.md) and the
   Home preloads alongside the session check, so its series review loads
   Identify and the series API only when opened. The sidebar loads the update
   API after a 1.5-second delay, during idle time when available.
+- Pages, dialogs and cards that load on demand go through `lib/lazyPart.tsx`,
+  never `React.lazy` directly. An update removes the hashed files an open tab
+  still asks for, so `lazyPart()` then renders `ReloadMessage` in the part's
+  place and `lazyDialog()` opens `ReloadDialog`, which works over any open
+  dialog (`components/ReloadMessage.tsx`). Neither reloads until
+  the user chooses **Reload**. Other render errors reach `PageErrorBoundary`, around the page area
+  and again around the whole app, so the router's own error page never shows.
 - `lib/downloadStream.ts` shares a download event stream across tabs on the
   same origin. The Web Lock holder opens EventSource and relays updates over
   BroadcastChannel. A new leader's snapshot resynchronizes the remaining tabs.

@@ -53,6 +53,7 @@ import {
   saveConnection,
   testConnection,
   type KavitaConnection,
+  type KavitaStatus,
 } from "../lib/api/libraries";
 import {
   downloaderSettings,
@@ -93,8 +94,9 @@ import {
 import { Switch } from "../components/switch";
 import { ConfirmDialog } from "../components/dialog";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
+import { lazyPart } from "../lib/lazyPart";
 const AppUpdatesCard = React.memo(
-  React.lazy(() =>
+  lazyPart(() =>
     import("../components/AppUpdatesCard").then((m) => ({
       default: m.AppUpdatesCard,
     }))
@@ -102,7 +104,10 @@ const AppUpdatesCard = React.memo(
 );
 import { cn, timeAgo } from "../lib/utils";
 import { toast } from "../lib/toast";
-import { applyKavitaConnectionSave } from "../lib/kavitaConnectionSave";
+import {
+  applyKavitaConnectionSave,
+  serverKey,
+} from "../lib/kavitaConnectionSave";
 import { useDepsChanged } from "../lib/useDepsChanged";
 import { useEhentaiAccount } from "../lib/useEhentaiAccount";
 import { useAuth } from "../lib/AuthContext";
@@ -938,6 +943,9 @@ function clearingSetter<T>(
   };
 }
 
+const SAME_KAVITA_SERVER =
+  "H-Tosho recognized the same Kavita server at its new address. Your matches, Protected Fields, library settings and history were kept.";
+
 const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
   const qc = useQueryClient();
   const kavita = useQuery({
@@ -954,6 +962,10 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
         : { baseUrl: savedBaseUrl, apiKey: "" },
     [savedBaseUrl]
   );
+  // The server sends the saved key only to the address it was saved for.
+  const savedKeyFits = (baseUrl: string) =>
+    Boolean(kavita.data?.hasApiKey) &&
+    serverKey(baseUrl) === serverKey(savedBaseUrl ?? "");
   const connection = useSettingsDraft({
     id: "connection",
     label: "Kavita connection",
@@ -962,7 +974,7 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
     onDiscard: () => setNotice(null),
     valid: (value) =>
       !httpUrlError(value.baseUrl) &&
-      Boolean(value.apiKey.trim() || kavita.data?.hasApiKey),
+      (value.apiKey.trim() !== "" || savedKeyFits(value.baseUrl)),
     save: async (value) => {
       const result = await saveConnection(value);
       if (!result.saved) throw new Error(result.test);
@@ -971,14 +983,25 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
         saved: value,
         result,
       });
+      const problem = result.connected
+        ? undefined
+        : describeKavitaProblem(result.test);
+      const cause = [problem?.cause, result.recordsMoved && SAME_KAVITA_SERVER]
+        .filter(Boolean)
+        .join(" ");
       setNotice(
-        result.connected
-          ? { tone: "success", title: `Saved. ${sentence(result.test)}` }
-          : {
+        problem
+          ? {
               tone: "warning",
               title: "Saved, but the connection test failed.",
-              ...describeKavitaProblem(result.test),
+              ...problem,
+              cause,
               canRestore: result.canRestore,
+            }
+          : {
+              tone: "success",
+              title: `Saved. ${sentence(result.test)}`,
+              cause: cause || undefined,
             }
       );
       return { ...value, apiKey: "" };
@@ -1019,7 +1042,11 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
   const revertConnection = useMutation({
     mutationFn: restoreConnection,
     onSuccess: (result) => {
-      connection.setValue({ baseUrl: result.baseUrl, apiKey: "" });
+      // The restored address is the saved one now, so the form takes it over.
+      qc.setQueryData<KavitaStatus>(
+        queryKeys.kavitaStatus(),
+        (current) => current && { ...current, baseUrl: result.baseUrl }
+      );
       void qc.invalidateQueries({ queryKey: queryKeys.kavitaStatus() });
       setNotice({ tone: "success", title: "Previous connection restored." });
     },
@@ -1056,9 +1083,14 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
   const shown = testKavita.isPending
     ? null
     : (notice ?? (connection.dirty ? null : savedProblem));
-  const keyHint = kavita.data?.hasApiKey
-    ? "A key is saved. Leave blank to keep it. To replace it, create an admin key in Kavita under User Settings → Manage Auth Keys."
-    : "Create an admin key in Kavita under User Settings → Manage Auth Keys.";
+  const usesSavedKey = savedKeyFits(conn.baseUrl);
+  const needsKeyForNewAddress =
+    Boolean(kavita.data?.hasApiKey) && !usesSavedKey;
+  const keyHint = needsKeyForNewAddress
+    ? "The server address changed, so enter its Auth Key. H-Tosho only sends the saved key to the address it was saved for."
+    : usesSavedKey
+      ? "A key is saved. Leave blank to keep it. To replace it, create an admin key in Kavita under User Settings → Manage Auth Keys."
+      : "Create an admin key in Kavita under User Settings → Manage Auth Keys.";
 
   return (
     <Card
@@ -1137,13 +1169,11 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
               value={conn.apiKey}
               onChange={(e) => setConn({ ...conn, apiKey: e.target.value })}
               onBlur={connTouched.onBlur("apiKey")}
-              placeholder={
-                kavita.data?.hasApiKey ? "Saved key" : "Kavita admin Auth Key"
-              }
+              placeholder={usesSavedKey ? "Saved key" : "Kavita admin Auth Key"}
               error={
                 (connTouched.touched.apiKey || revealed) &&
                 !conn.apiKey.trim() &&
-                !kavita.data?.hasApiKey
+                !usesSavedKey
                   ? "Enter an Auth Key for a Kavita admin account."
                   : undefined
               }
@@ -1688,8 +1718,8 @@ const MetadataProvidersCard = React.memo(function MetadataProvidersCard({
         ) : (
           <>
             <p className="text-sm text-muted">
-              Searched from top to bottom; the first confident match is used.
-              Drag or use the arrows to change the order. On/off switches apply
+              Searched from top to bottom; the first certain match is used. Drag
+              or use the arrows to change the order. On/off switches apply
               immediately.
             </p>
             <p role="status" aria-live="polite" className="sr-only">
