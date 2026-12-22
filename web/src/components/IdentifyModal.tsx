@@ -2,6 +2,8 @@ import {
   type FieldPolicy,
   isProtectedField,
   mergeTagLists,
+  mergeWebLinks,
+  splitWebLinks,
   PROTECTABLE_FIELDS,
   type ProtectedField,
   PUBLICATION_STATUS as CANDIDATE_STATUS,
@@ -239,10 +241,7 @@ const plural = (n: number, one: string, many = `${one}s`) =>
 
 /** URL values render as clickable links (Kavita webLinks may hold several, newline/comma separated). */
 function UrlValue({ text }: { text: string }) {
-  const urls = text
-    .split(/[\n,]+/)
-    .map((s) => s.trim())
-    .filter((s) => /^https?:\/\//i.test(s));
+  const urls = splitWebLinks(text).filter((s) => /^https?:\/\//i.test(s));
   if (urls.length === 0) return <span>{text || "—"}</span>;
   return (
     <>
@@ -1284,13 +1283,24 @@ export const IdentifyModal = React.memo(function IdentifyModal({
       {
         label: PROTECT_LABELS.url,
         current: k?.webLinks ?? "",
-        candidate: m?.url ?? "",
+        // Links other than the current match's are kept (see mergeWebLinks).
+        candidate: m?.url
+          ? mergeWebLinks(k?.webLinks, m.url, current.matchLink)
+          : "",
         field: "url",
+        list: true,
         link: true,
       },
     ];
     return { rows, coverCandidate: m?.coverUrl ?? selected.coverUrl };
-  }, [selected, preview.data, resolvedTitle, current.name, k]);
+  }, [
+    selected,
+    preview.data,
+    resolvedTitle,
+    current.name,
+    current.matchLink,
+    k,
+  ]);
 
   // Covers H-Tosho already pushed from this same source are not a change. The
   // checkbox also governs volume covers, so every proposed one must be applied too.

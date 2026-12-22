@@ -13,6 +13,7 @@ import {
   PUBLICATION_STATUS,
   releaseYear,
   mergeTagLists,
+  mergeWebLinks,
   selectMetadataFields,
   EXCLUDABLE_FIELDS,
   PROTECTABLE_FIELDS,
@@ -30,6 +31,7 @@ import type {
   KavitaSeriesMetadataDto,
   SeriesMetadataPayload,
 } from "../kavita/types.js";
+import { parseStoredSeriesMetadata } from "../providers/storedMetadata.js";
 import { fetchProviderMetadata } from "../match/autoMatcher.js";
 import { setSeriesTitleInCbzFiles } from "../lib/cbz.js";
 import { xmlSafeSeriesTitle } from "../lib/xmlChar.js";
@@ -119,6 +121,8 @@ export async function applyToKavita(
     lockedVolumes?: UserLocks["volumeCovers"];
     /** Current Kavita metadata already captured for this operation (skips redundant GET /Series/metadata). */
     currentMetadata?: KavitaSeriesMetadataDto;
+    /** The link of the match this one replaces, which makes way for the new one. */
+    replacedLink?: string;
   }
 ): Promise<ApplyResult> {
   const errors: string[] = [];
@@ -135,23 +139,30 @@ export async function applyToKavita(
     ...(opts.excludedFields ?? []),
     ...protectedFields,
   ]);
-  // Merge provider tags with the series' existing Kavita tags instead of
-  // replacing them (Kavita's metadata update is a full-field write).
+  // Merge the provider's tags and link with the series' existing ones instead
+  // of replacing them (Kavita's metadata update is a full-field write).
   let currentMetadata: KavitaSeriesMetadataDto | undefined =
     opts.currentMetadata ?? opts.journal?.beforeMetadata;
-  if (payload.tags) {
+  if (payload.tags || payload.webLinks) {
     try {
       if (!currentMetadata || currentMetadata.seriesId !== seriesId) {
         currentMetadata = await client.getSeriesMetadata(seriesId);
       }
-      payload.tags = mergeTagLists(
-        (currentMetadata.tags ?? [])
-          .map((t) => t.title)
-          .filter((t): t is string => Boolean(t)),
-        payload.tags
-      );
+      if (payload.tags)
+        payload.tags = mergeTagLists(
+          (currentMetadata.tags ?? [])
+            .map((t) => t.title)
+            .filter((t): t is string => Boolean(t)),
+          payload.tags
+        );
+      if (payload.webLinks)
+        payload.webLinks = mergeWebLinks(
+          currentMetadata.webLinks,
+          payload.webLinks,
+          opts.replacedLink
+        );
     } catch {
-      /* series without a metadata row yet — push provider tags as-is */
+      /* series without a metadata row yet — push the provider's as-is */
     }
   }
   const fields = Object.keys(payload).filter(
@@ -726,6 +737,11 @@ async function applyResolvedSeriesMatchRecorded(
   if (!titleFilesUpdated && (opts.signal?.aborted || opts.isCancelled?.()))
     throw opts.signal?.reason ?? new JobCancelled();
   const pushCovers = opts.cover !== false && !protectedFields.includes("cover");
+  const replaced = getDb()
+    .select({ metadataJson: schema.seriesMatches.metadataJson })
+    .from(schema.seriesMatches)
+    .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
+    .get();
   const result = await applyToKavita(client, seriesId, meta, {
     coverUrl: pushCovers && seriesCoverReady ? meta.coverUrl : undefined,
     volumeCovers: pushCovers ? meta.volumeCovers : undefined,
@@ -735,6 +751,7 @@ async function applyResolvedSeriesMatchRecorded(
     lockedVolumes,
     title: meta.title,
     titleFiles: titleFilesUpdated || undefined,
+    replacedLink: parseStoredSeriesMetadata(replaced?.metadataJson)?.url,
   });
   if (result.volumeCoversKept > 0) keptProtected.push("cover");
   result.warnings.unshift(...preflightWarnings);

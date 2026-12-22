@@ -11,7 +11,12 @@ import { captureArchiveSnapshot, type ArchiveSnapshot } from "../lib/cbz.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
 import { archiveMutations, archiveResourceAsync } from "../lib/mutations.js";
 import { mapLimit } from "../lib/http.js";
-import { EXCLUDABLE_FIELDS, type SyncField } from "../contracts/metadata.js";
+import {
+  EXCLUDABLE_FIELDS,
+  isSameLink,
+  splitWebLinks,
+  type SyncField,
+} from "../contracts/metadata.js";
 import {
   parseFieldList,
   parseMetadataSnapshot,
@@ -240,6 +245,13 @@ function unverifiedFields(
       // Provider tag writes deliberately preserve tags already in Kavita.
       if (field === "tags" && Array.isArray(actual) && Array.isArray(requested))
         return requested.some((tag) => !actual.includes(tag));
+      // So does the match's own link, which joins the links already there.
+      if (field === "url" && typeof actual === "string" && expected) {
+        const links = splitWebLinks(actual);
+        return splitWebLinks(asText(expected)).some(
+          (link) => !links.some((other) => isSameLink(other, link))
+        );
+      }
       return JSON.stringify(actual) !== JSON.stringify(requested);
     })
     .map(([field]) => field);

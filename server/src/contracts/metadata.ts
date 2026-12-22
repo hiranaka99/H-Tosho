@@ -103,6 +103,36 @@ export function mergeTagLists(
   });
 }
 
+/** The links in Kavita's `webLinks`, a comma-separated list. */
+export const splitWebLinks = (webLinks: string | null | undefined): string[] =>
+  (webLinks ?? "")
+    .split(/[\n,]+/)
+    .map((link) => link.trim())
+    .filter(Boolean);
+
+export const isSameLink = (a: string, b: string): boolean =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Kavita's `webLinks` with the match's own link in it. It takes the place of
+ * the link of the match it replaces, and every other link stays.
+ */
+export function mergeWebLinks(
+  webLinks: string | null | undefined,
+  link: string,
+  replacedLink?: string
+): string {
+  const links = splitWebLinks(webLinks).filter(
+    (other) =>
+      isSameLink(other, link) ||
+      replacedLink === undefined ||
+      !isSameLink(other, replacedLink)
+  );
+  return (
+    links.some((other) => isSameLink(other, link)) ? links : [link, ...links]
+  ).join(",");
+}
+
 export function selectMetadataFields<T extends object>(
   payload: T,
   excluded: readonly string[]
