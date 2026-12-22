@@ -772,6 +772,12 @@ behaviour is documented in the [README](../README.md) and the
   and never reads `status` or `phase` itself. `attempt` and
   `revision` order polling and SSE snapshots. Download origin is frozen at
   enqueue time.
+- `downloader/comicinfo.ts` writes `AgeRating` when packing a new CBZ or
+  image folder. Hitomi and nHentai downloads default to **Adults Only 18+**.
+  The E-Hentai adapter sets `DoujinGallery.isAdult` from the gallery page,
+  leaving Non-H and uncategorized downloads unrated. Later field edits,
+  title changes and merges preserve the stored value without deriving a
+  rating for older files.
 - Download thumbnails: once a task is marked completed, the engine fetches the
   gallery's own cover (`coverUrl`, as search results show it) through
   `fetchCover`, without awaiting it, so a thumbnail never delays or fails its

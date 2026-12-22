@@ -109,10 +109,10 @@ test("packing a 200-page CBZ batches writes and preserves the archive bytes", as
   assert.equal(task.status, "completed", task.errorMessage ?? undefined);
   assert.ok(task.outputPath);
   const bytes = await fs.promises.readFile(task.outputPath);
-  // Captured from the previous writer with the same pages and DOS timestamp.
+  // Same pages and DOS timestamp, with the adult rating in ComicInfo.xml.
   assert.equal(
     createHash("sha256").update(bytes).digest("hex"),
-    "7f1ceb54d299f309399d1f5e729992b89b266ca6f16def45e28ba1887c9d01cd"
+    "4559346daea8182a67a3ca389b92eb524cee4156a4f838d0a03822dd63d9a606"
   );
   const writes = archiveWrites?.() ?? 0;
   assert.ok(writes > 0 && writes < 10, `archive used ${writes} writes`);
@@ -156,10 +156,12 @@ async function assertPublishedFolder(folder: string): Promise<void> {
     await fs.promises.readFile(path.join(folder, "02.png"), "utf8"),
     "page 2"
   );
-  assert.match(
-    await fs.promises.readFile(path.join(folder, "ComicInfo.xml"), "utf8"),
-    /<Title><!\[CDATA\[Folder gallery\]\]><\/Title>/
+  const xml = await fs.promises.readFile(
+    path.join(folder, "ComicInfo.xml"),
+    "utf8"
   );
+  assert.match(xml, /<Title><!\[CDATA\[Folder gallery\]\]><\/Title>/);
+  assert.match(xml, /<AgeRating>Adults Only 18\+<\/AgeRating>/);
 }
 
 test("a same-volume image folder is published with one rename and no page copies", async (t) => {

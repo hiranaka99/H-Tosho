@@ -26,7 +26,8 @@ Works with Kavita v0.9 or newer · Current version: **v4.8.0** ·
   covers on series you've matched.
 - **Discover and download doujinshi.** Search Hitomi.la, nHentai, and your own
   E-Hentai/ExHentai account, and save galleries as CBZ files straight into your
-  library.
+  library. New adult downloads carry an [age rating](docs/guide.md#age-ratings-on-downloads)
+  for Kavita's account restrictions.
 - **Follow artists and searches.** Saved searches collect new releases, with
   optional Discord notifications.
 - **Recommendations and duplicate checks.** Get daily picks based on your

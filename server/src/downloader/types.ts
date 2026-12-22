@@ -140,6 +140,8 @@ export interface DoujinGallery extends DoujinGalleryMetadata {
   tagNamespaces?: (string | undefined)[];
   /** Optional ComicInfo.xsd `Tags`/`Genres` already split. */
   genres?: string[];
+  /** Providers with mixed catalogs classify the gallery at download time. */
+  isAdult?: boolean;
   /** Optional Manga (Doujin) rating value (0-10). */
   rating?: number;
   /**
