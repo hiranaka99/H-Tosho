@@ -147,6 +147,15 @@ behaviour is documented in the [README](../README.md) and the
   `autoMatch()` orders equal scores by the titles as written, and returns that
   comparison for the best candidate (`bestTitles`) and the candidates still tied
   with it (`equallyGood`).
+- Two bars decide what happens to a candidate. `AUTO_MATCH_THRESHOLD` (72%) is
+  worth suggesting. `autoMatch()`'s `certain` also needs `CERTAIN_TITLE_SCORE`
+  (97%), part numbers that are the same or absent on both sides, and no equally
+  good candidate. The matching Tasks (`matchAndApply()` in `jobs/executor.ts`)
+  apply only a certain match; otherwise they save the candidates as a **Match
+  Suggestion** and report the series as `suggested`. An uncertain search never
+  replaces a match already in `series_matches`. Providers are searched in
+  priority order until a match is certain. `sync-series` re-applies the recorded
+  match instead of searching.
 - `services/titleChoices.ts` resolves every provider-title write (identify
   dialog, automatic sync, auto-match): `seriesTitleChoices()` lists the
   provider's title options with their Edition-Labelled versions and picks the

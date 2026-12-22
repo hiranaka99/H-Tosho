@@ -7,11 +7,20 @@ const READ_ONLY_POSTS = /\/(Series\/all-v2|Library\/scan(-all)?)(\?|$)/;
 
 /**
  * A Kavita that answers what a background scan and an apply ask for. Series
- * are named `Series <id>`. `written` collects the series each write names, and
- * `writes` the whole requests. With an `installId` it reports itself as that
- * installation to an admin's Auth Key, or to any user's when `admin` is false.
+ * are named `Series <id>` unless `names` says otherwise. `written` collects the
+ * series each write names, and `writes` the whole requests. With an `installId`
+ * it reports itself as that installation to an admin's Auth Key, or to any
+ * user's when `admin` is false. With a `folder`, that is every library's root
+ * and each series has its own folder in it.
  */
-export function fakeKavita(libraries: FakeLibraries, installId?: string) {
+export function fakeKavita(
+  libraries: FakeLibraries,
+  installId?: string,
+  {
+    names = {},
+    folder,
+  }: { names?: Record<number, string>; folder?: string } = {}
+) {
   const written = new Set<number>();
   const writes: { url: string; body: unknown }[] = [];
   const state = {
@@ -28,7 +37,8 @@ export function fakeKavita(libraries: FakeLibraries, installId?: string) {
   const series = (id: number) => ({
     id,
     libraryId: libraryOf(id),
-    name: `Series ${id}`,
+    name: names[id] ?? `Series ${id}`,
+    ...(folder ? { folderPath: `${folder}/${id}` } : {}),
   });
   const fetch = async (
     input: string | URL | Request,
@@ -56,6 +66,7 @@ export function fakeKavita(libraries: FakeLibraries, installId?: string) {
           id: Number(id),
           name: `Library ${id}`,
           type: 0,
+          ...(folder ? { folders: [folder] } : {}),
         }))
       );
     if (url.includes("/Series/all-v2")) {

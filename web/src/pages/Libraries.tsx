@@ -2160,7 +2160,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     size="sm"
                     variant="outline"
                     className="max-lg:min-h-11 pointer-coarse:min-h-11"
-                    title="Searches your metadata providers for every unmatched series and applies each confident match to Kavita automatically, without asking. Series with no confident match stay unmatched for you to identify one by one."
+                    title="Searches your metadata providers for every unmatched series. Certain matches are applied to Kavita without asking. Other likely matches are not applied: review them under Matches to review on Home."
                     onClick={() => queueLibraryJob("match-unmatched")}
                     disabled={selected === null || enqueue.isPending}
                   >

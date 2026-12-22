@@ -143,8 +143,17 @@ downloads or scans; changed images, membership, protection or identity require f
 ### Match new additions automatically
 
 H-Tosho checks your libraries regularly and matches newly added series without
-asking. This is on by default for every library. To turn it off for one, open
-**Library actions** and switch off **Auto-match new series**.
+asking when the match is certain. This is on by default for every library. To
+turn it off for one, open **Library actions** and switch off **Auto-match new
+series**.
+
+A match is certain when the titles are the same or nearly the same, no part
+number differs or is missing on one side, and no other candidate fits equally
+well. Any other match of 72% or more is only a suggestion: it appears under
+**Matches to review** on Home, and nothing is written to Kavita or to your files
+until you choose **Apply & Sync**. Two different works with the same title, for
+example, always wait for your choice. The same rule applies to **Refresh
+library** and **Auto-match N unmatched**.
 
 Your existing series are not changed automatically. The first time a scan or
 **Refresh library** sees a library, H-Tosho records the series already in it as
@@ -157,8 +166,8 @@ series added from then on are matched automatically. Kavita must be reachable
 for that.
 
 To match existing series in bulk, choose **Auto-match N unmatched** in the
-library. It applies each confident match without asking, including to series in
-the baseline.
+library. It applies each certain match without asking, including to series in
+the baseline, and leaves the rest as suggestions on Home.
 
 If you upgraded from a version without baselines, libraries that a completed
 scan had already covered keep being matched as before.
@@ -173,7 +182,9 @@ markers at the end of a name are ignored, so "Berserk Vol. 3" matches "Berserk"
 exactly, but different parts of a series are told apart. A longer title that only
 contains your series' title scores lower.
 
-Unconfirmed matches below 80% confidence appear in **Needs review**. Choose
+Unconfirmed matches below 80% confidence appear in **Needs review**. These are
+matches that an earlier version of H-Tosho applied by itself: they stay as they
+are until you review them. Choose
 **Start review** to work through the filtered queue. **Apply & next** queues the
 selected changes and opens the next series; **Skip to next** leaves it unchanged.
 The queue position stays visible, and closing returns you to the library list.
