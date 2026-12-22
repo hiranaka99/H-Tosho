@@ -64,7 +64,7 @@ Existing capabilities and implementation facts are documented in README.md,
 - Automatic matching, a review queue, ComicInfo.xml editing, and series merging
   support ongoing library maintenance.
 - Gallery sources are Hitomi.la, nHentai, and E-Hentai/ExHentai. E-Hentai/ExHentai
-  needs the user's own account, saved in Settings → Downloader; its cookies are
+  needs the user's own account, saved in Settings → Sources. Its cookies are
   encrypted at rest and never sent to the browser. Unified search runs one query
   across all three sources, groups repeated editions into one entry listing every
   real source, and shows per-source status so one failing source leaves the others

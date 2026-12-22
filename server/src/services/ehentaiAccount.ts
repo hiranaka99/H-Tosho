@@ -46,7 +46,7 @@ export class EhentaiAccountConflict extends Error {}
 export class EhentaiAccountCryptoError extends Error {
   constructor() {
     super(
-      "E-Hentai account encryption key is missing or corrupted. The stored session cannot be decrypted; re-save your account cookies in Settings."
+      "E-Hentai account encryption key is missing or corrupted. The stored session cannot be decrypted; re-save your account cookies in Settings → Sources."
     );
     this.name = "EhentaiAccountCryptoError";
   }
