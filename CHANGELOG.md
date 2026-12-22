@@ -1,5 +1,17 @@
 # Changelog
 
+## v5.2.0
+
+Clicking **Already have it** on a **For you** recommendation now lets you link the gallery to a local `.cbz` archive in your library so **Discover** search displays it as **In library** as well.
+
+- **Link "Already have it" picks to local archives.** Choosing **Already have it** in a **For you** card's **Tune recommendations** menu (on Discover or Home) opens a picker where you can search your indexed and untagged library `.cbz` archives — with closest matches ranked first — or browse your library folders directly. Selecting a file and choosing **Link & hide** maps the gallery ID to that `.cbz` in H-Tosho's database without modifying the archive on disk, hides the pick without counting against its artist or tags, and immediately marks the gallery as **In library** across Discover search, All sources, Gallery Details, and download duplicate checks while the file exists on disk.
+- **Reversible and optional.** You can still choose **Hide without linking** to dismiss a pick in one step, and **Undo** removes both the dismissal and the archive link. Linking an alternate edition to an already-downloaded `.cbz` keeps the original download's metadata intact.
+
+### Upgrade notes
+
+- No runtime dependency or image changes, so **App updates** can install this release in place.
+- The database is updated automatically on the first start (1 migration: adds the `owned_archive_links` table) after a copy of the database is saved.
+
 ## v5.1.0
 
 **For you** recommendations now rank galleries by what sets your library apart instead of favouring galleries with many tags, and hiding a pick lets you tell owned works apart from dislikes. Automatic matching settles far more ties on its own by using linked sources, Kavita's saved provider IDs, and pilot/coloured-edition rules, while keeping a series' other web links intact. Discover also recognizes more owned doujins and handles incomplete provider results without breaking badges.
