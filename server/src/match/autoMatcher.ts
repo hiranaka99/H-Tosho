@@ -9,8 +9,9 @@ import type {
 import {
   AUTO_MATCH_THRESHOLD,
   canonicalTitle,
-  scoreCanonical,
+  compareTitles,
   titleSearchParts,
+  type TitleComparison,
 } from "./normalize.js";
 import type { KavitaSeries } from "../kavita/types.js";
 import { hasFields, parseJson, readField } from "../contracts/guards.js";
@@ -64,6 +65,10 @@ export function parseCandidateMatches(json: string): CandidateMatch[] {
 export interface MatchOutcome {
   matched: boolean;
   best: CandidateMatch | null;
+  /** How the best candidate's title compares with the series name. */
+  bestTitles: TitleComparison | null;
+  /** Other candidates whose titles fit exactly as well as the best one's. */
+  equallyGood: CandidateMatch[];
   candidates: CandidateMatch[];
   searchedProviders: string[];
   errors: Record<string, string>;
@@ -86,27 +91,37 @@ export interface AutoMatchOptions {
   signal?: AbortSignal;
 }
 
+/** A candidate with the comparison its score comes from. */
+interface ScoredCandidate {
+  match: CandidateMatch;
+  titles: TitleComparison;
+}
+
+/** Best first. Equal scores are compared by the titles as written. */
+function byTitle(a: TitleComparison, b: TitleComparison): number {
+  return b.score - a.score || b.originalScore - a.originalScore;
+}
+
 /**
- * Score a search result against the series' canonical name across every known
- * title variant (display title + provider alternates). Returns the best score
+ * Compare a search result with the series name across every known title
+ * variant (display title + provider alternates). Returns the best comparison
  * and the variant that achieved it, so candidates display the name the folder
- * actually matches. Ties keep the display title. The series name is
- * canonicalized once per autoMatch call, not per candidate/alt title.
+ * actually matches. Ties keep the display title.
  */
 function bestVariant(
-  seriesCanonical: string,
+  seriesName: string,
   r: SearchResult
-): { score: number; title: string } {
-  let score = scoreCanonical(seriesCanonical, canonicalTitle(r.title));
+): { titles: TitleComparison; title: string } {
   let title = r.title;
+  let titles = compareTitles(seriesName, title);
   for (const alt of r.altTitles ?? []) {
-    const s = scoreCanonical(seriesCanonical, canonicalTitle(alt));
-    if (s > score) {
-      score = s;
+    const other = compareTitles(seriesName, alt);
+    if (byTitle(other, titles) < 0) {
+      titles = other;
       title = alt;
     }
   }
-  return { score, title };
+  return { titles, title };
 }
 
 /**
@@ -125,17 +140,14 @@ export async function autoMatch(
     options.enabledProviders.includes(id)
   );
   const query = options.query ?? series.name;
-  // Canonicalize the series name once; bestVariant scores every candidate
-  // against this instead of re-canonicalizing per candidate and per alt title.
-  const seriesCanonical = canonicalTitle(series.name);
-  const candidates: CandidateMatch[] = [];
+  const candidates: ScoredCandidate[] = [];
   const searchedProviders: string[] = [];
   const errors: Record<string, string> = {};
 
   const searchOneProvider = async (
     providerId: string,
     searchQuery: string
-  ): Promise<CandidateMatch[]> => {
+  ): Promise<ScoredCandidate[]> => {
     options.signal?.throwIfAborted();
     const provider = getProvider(providerId);
     if (!provider) return [];
@@ -150,22 +162,25 @@ export async function autoMatch(
       );
       if (!searchedProviders.includes(providerId))
         searchedProviders.push(providerId);
-      const out: CandidateMatch[] = [];
+      const out: ScoredCandidate[] = [];
       for (const r of results) {
         if (!r.title) continue;
         // Score against every known title variant: folder names often match
         // a romanized or alternate title the display title misses. The best
         // scoring variant becomes the candidate's displayed title.
-        const { score, title } = bestVariant(seriesCanonical, r);
+        const { titles, title } = bestVariant(series.name, r);
         out.push({
-          providerId: provider.id,
-          providerSeriesId: r.providerSeriesId,
-          title,
-          type: r.type,
-          year: r.year,
-          coverUrl: r.coverUrl,
-          summary: r.summary,
-          score,
+          match: {
+            providerId: provider.id,
+            providerSeriesId: r.providerSeriesId,
+            title,
+            type: r.type,
+            year: r.year,
+            coverUrl: r.coverUrl,
+            summary: r.summary,
+            score: titles.score,
+          },
+          titles,
         });
       }
       return out;
@@ -191,7 +206,8 @@ export async function autoMatch(
       // Early exit: a confident exact/near-exact match from the top provider.
       let topScoreFound = -1;
       for (const item of found) {
-        if (item.score > topScoreFound) topScoreFound = item.score;
+        if (item.titles.score > topScoreFound)
+          topScoreFound = item.titles.score;
       }
       if (topScoreFound >= 0.97) break;
     }
@@ -205,7 +221,8 @@ export async function autoMatch(
   // titles still surface. Stop once a high-confidence match hits (or threshold
   // is met during background matching) so later parts do not stall on slow
   // providers.
-  const bestScore = () => candidates.reduce((m, c) => Math.max(m, c.score), 0);
+  const bestScore = () =>
+    candidates.reduce((m, c) => Math.max(m, c.titles.score), 0);
   if (bestScore() < threshold) {
     const exitBar = options.searchAll ? 0.97 : threshold;
     for (const part of titleSearchParts(query)) {
@@ -216,20 +233,18 @@ export async function autoMatch(
   }
   // The same title can surface from multiple live searches (full name plus
   // fallback part queries). Collapse duplicates by provider + series id,
-  // keeping the higher score.
-  const deduped = new Map<string, CandidateMatch>();
+  // keeping the better title.
+  const deduped = new Map<string, ScoredCandidate>();
   for (const c of candidates) {
-    const key = `${c.providerId}:${c.providerSeriesId}`;
+    const key = `${c.match.providerId}:${c.match.providerSeriesId}`;
     const prev = deduped.get(key);
-    if (!prev || c.score > prev.score) deduped.set(key, c);
+    if (!prev || byTitle(c.titles, prev.titles) < 0) deduped.set(key, c);
   }
   const merged = [...deduped.values()];
-  // Exact score ties (e.g. two containment matches at 0.92) are broken by
-  // token overlap with the series name, so a title sharing more of the query
-  // wins regardless of provider priority or catalog merge order.
-  const queryTokens = new Set(
-    (query === series.name ? seriesCanonical : canonicalTitle(query)).split(" ")
-  );
+  // Titles that still tie as written are broken by token overlap with the
+  // query, so a title sharing more of it wins regardless of provider priority
+  // or catalog merge order.
+  const queryTokens = new Set(canonicalTitle(query).split(" "));
   const sharedTokenCount = new Map<string, number>();
   const sharedTokens = (c: CandidateMatch): number => {
     let n = sharedTokenCount.get(c.title);
@@ -241,12 +256,21 @@ export async function autoMatch(
     }
     return n;
   };
-  merged.sort((a, b) => b.score - a.score || sharedTokens(b) - sharedTokens(a));
-  const best = merged[0] ?? null;
+  merged.sort(
+    (a, b) =>
+      byTitle(a.titles, b.titles) ||
+      sharedTokens(b.match) - sharedTokens(a.match)
+  );
+  const top = merged[0];
   return {
-    matched: !!best && best.score >= threshold,
-    best,
-    candidates: merged.slice(0, 10),
+    matched: !!top && top.titles.score >= threshold,
+    best: top?.match ?? null,
+    bestTitles: top?.titles ?? null,
+    equallyGood: merged
+      .slice(1)
+      .filter((c) => byTitle(c.titles, top.titles) === 0)
+      .map((c) => c.match),
+    candidates: merged.slice(0, 10).map((c) => c.match),
     searchedProviders,
     errors,
   };

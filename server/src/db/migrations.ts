@@ -11,6 +11,7 @@ import {
   migrateRecommendationHistoryColumns,
 } from "./legacyColumns.js";
 import { addColumnIfMissing, tableColumns } from "./tableInfo.js";
+import { seedUpgradeBaselines } from "./upgradeBaselines.js";
 import { isMetadataSnapshot } from "../contracts/metadataHistory.js";
 import { changedMetadataFields } from "../contracts/metadataRestore.js";
 import {
@@ -426,6 +427,12 @@ export function migrateSchema(sqlite: Database.Database): void {
       // 34: each Better Edition view has its own partial index in display order.
       sqlite.exec("DROP INDEX IF EXISTS idx_better_edition_finds_listing");
       createIndexes(sqlite, true);
+    },
+    () => {
+      // 35: the series each library already held when a scan first saw it.
+      createSchemaTables(sqlite);
+      createIndexes(sqlite, true);
+      seedUpgradeBaselines(sqlite);
     },
   ];
   for (const [index, migration] of migrations.entries()) {

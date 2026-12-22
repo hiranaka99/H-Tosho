@@ -379,15 +379,16 @@ export async function rescanAndVerifyChapter(
  * Completion is detected with GET /api/Server/is-task-running (true while any
  * task is running or queued): the wait ends once the flag turns off after
  * having been seen, or once the task never appeared within the grace window,
- * or at the deadline with a warning — matching proceeds either way.
+ * or at the deadline with a warning — matching proceeds either way, but a
+ * library's baseline is recorded only after a "completed" scan.
  */
 export async function runKavitaLibraryScan(
   client: KavitaClient,
   libs: { id: number; name: string; lastModified?: string }[],
   jobId: number,
   log: LogFn
-): Promise<void> {
-  if (libs.length === 0) return;
+): Promise<ScanOutcome> {
+  if (libs.length === 0) return "completed";
   if (libs.length === 1) {
     await client.scanLibrary(libs[0].id);
     log("info", `Requested Kavita scan of "${libs[0].name}"`);
@@ -395,7 +396,7 @@ export async function runKavitaLibraryScan(
     await client.scanAllLibraries();
     log("info", `Requested Kavita scan of all ${libs.length} libraries`);
   }
-  await waitForKavitaTasksToDrain(
+  return waitForKavitaTasksToDrain(
     client,
     log,
     "library scan",
