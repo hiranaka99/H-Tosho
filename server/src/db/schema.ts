@@ -813,6 +813,13 @@ export const keyValueStore = sqliteTable("key_value_store", {
   valueJson: text("value_json").notNull(),
 });
 
+/** Signed-in browsers. Only a hash of each session token is stored. */
+export const authSessions = sqliteTable("auth_sessions", {
+  tokenHash: text("token_hash").primaryKey(),
+  /** Epoch milliseconds. */
+  expiresAt: integer("expires_at").notNull(),
+});
+
 export const ownedGalleries = sqliteTable(
   "owned_galleries",
   {

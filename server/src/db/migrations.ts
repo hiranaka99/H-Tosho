@@ -427,6 +427,10 @@ export function migrateSchema(sqlite: Database.Database): void {
       sqlite.exec("DROP INDEX IF EXISTS idx_better_edition_finds_listing");
       createIndexes(sqlite, true);
     },
+    () => {
+      // 35: sessions outlive a restart.
+      createSchemaTables(sqlite);
+    },
   ];
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1;
