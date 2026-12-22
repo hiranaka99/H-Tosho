@@ -1,5 +1,27 @@
 # Changelog
 
+## v5.1.0
+
+**For you** recommendations now rank galleries by what sets your library apart instead of favouring galleries with many tags, and hiding a pick lets you tell owned works apart from dislikes. Automatic matching settles far more ties on its own by using linked sources, Kavita's saved provider IDs, and pilot/coloured-edition rules, while keeping a series' other web links intact. Discover also recognizes more owned doujins and handles incomplete provider results without breaking badges.
+
+- **Better For you recommendations.** Tags now score by how much more common they are in your library than on Hitomi instead of adding a flat amount per match. Circles and characters count alongside artists and series, `female:` and `male:` tags stay separate, one- and two-star ratings in Kavita count as dislikes, and up to two of the twelve picks explore something a little different. **For you** also hides works you already own in another language, another censorship edition, or with slightly different page counts (uncensored editions still appear under **Better editions**, and the duplicate check before a download is unchanged).
+- **Tell owned picks from dislikes.** In a **For you** card's **Tune recommendations** menu, hiding a gallery now offers **Already have it** and **Not interested**. **Already have it** hides the gallery without counting against its artist or tags and names the closest match in your library; **Not interested** gently lowers similar picks and fades over about a year, while barely affecting tags most of your picks share. Earlier dismissals stay hidden without influencing future picks.
+- **Smarter automatic matching.**
+  - **Linked entries across sources count as one.** When AniList, MangaDex, and MyAnimeList link their entries to each other, they no longer tie against each other; automatic matching picks the first source in your provider order. Works you rejected on Home are also never applied automatically.
+  - **Pilots and coloured editions no longer block matches.** One-shots (such as pilot chapters) lose a title tie when Kavita counts more than 150 pages, and MangaDex coloured editions (**Official Colored** / **Fan Colored**) lose a title tie unless your series name mentions colour.
+  - **Uses AniList and MyAnimeList IDs saved in Kavita.** When Kavita already stores an AniList or MyAnimeList ID (from ComicInfo links, Kavita+, or your own edits), H-Tosho uses it to settle title ties and accept partial (72%+) title matches, while still asking if part numbers differ, another title fits better, or IDs disagree. IDs that may have come from a link H-Tosho itself wrote are ignored. Matching candidates are marked **ID saved in Kavita** on Home and in Identify.
+- **Keep a series' other web links.** **Apply & Sync** now adds the match's link to the web links a series already has in Kavita instead of replacing them all. Changing a match replaces only the previous match's link, **Unmatch** removes only its own, and **Identify** previews the combined links before applying.
+- **Recognize more owned doujins.** **Discover**, **Following**, **Better Edition Search**, and download review now read provider IDs from CBZ filenames (such as `Title [hitomi-301].cbz`) even without ComicInfo.xml to show **In library**. Metadata checks also catch re-uploads under new IDs on the same provider, keep alternate titles and circle credits in **All sources** search, allow up to two extra pages (capped at 10% of the shorter copy) when title and artist match, and match an artist against circle or title credits when page counts match, marking them **Possible duplicate**. Different known languages stay separate.
+- **Fixes.**
+  - A Discover result with a missing language or page count no longer rejects the whole duplicate-check batch or breaks **In library** / **Possible duplicate** badges on the rest of the page.
+  - Updated Hono to 4.13.26.
+
+### Upgrade notes
+
+- **Docker installs must pull the new image.** This release updates a server runtime dependency (`hono`), so **App updates** can't install it in place.
+- The database is updated automatically on the first start (1 migration: adds a dismissal reason column to `dismissed_galleries`) after a copy of the database is saved. Earlier dismissals stay hidden and no longer affect **For you** scoring.
+- Series already waiting under **Matches to review** stay there until you run **Auto-match N unmatched**, which applies any matches that are now certain. Web links replaced by earlier versions are not restored automatically.
+
 ## v5.0.0
 
 Automatic matching is now much more careful: it leaves the series you already had alone and applies only matches it is certain of, and a whole matching Task can be undone. Doujinshi features are now optional, light novels are told apart from manga, you can choose the title language, and Docker images are available for ARM64.
