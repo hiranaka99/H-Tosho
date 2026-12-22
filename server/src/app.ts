@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import type { Context, Env, Next } from "hono";
+import { doujinFeaturesOn, DOUJIN_FEATURES_OFF } from "./services/settings.js";
 import { api } from "./routes/api.js";
 import { mediaRouter } from "./routes/media.js";
 import {
@@ -174,6 +175,21 @@ export function createApp(
   app.put("/api/auth/credentials", requireAuth, changeCredentials);
   app.use("/api/*", requireAuth);
   app.use("/media", requireAuth);
+  // Check the current choice after authentication, before any gallery handler.
+  for (const route of [
+    "/api/doujin/*",
+    "/api/downloads/*",
+    "/api/recommendations/*",
+    "/api/watched-searches/*",
+    "/api/watched-search-folders/*",
+    "/api/settings/watched-search-interval",
+    "/api/settings/downloader",
+    "/api/settings/ehentai/*",
+  ]) {
+    app.use(route, async (c, next) =>
+      doujinFeaturesOn() ? next() : c.json({ error: DOUJIN_FEATURES_OFF }, 403)
+    );
+  }
   app.route("/api", api);
   // Media proxy for doujin covers (Hitomi CDN requires a hitomi.la Referer).
   app.route("/", mediaRouter());

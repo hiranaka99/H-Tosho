@@ -27,6 +27,7 @@ const { EhentaiUpstreamError, fetchEhentaiImage } =
 import type { DoujinGallery } from "../src/downloader/types.js";
 
 initDb();
+(await import("../src/services/settings.js")).setDoujinFeatures(true);
 
 // ---------------- fake family transport (viewer lane) ----------------
 //

@@ -23,6 +23,7 @@ const { createApp } = await import("../src/app.js");
 const { resetEhentaiGate } = await import("../src/downloader/ehentaiGate.js");
 
 initDb();
+(await import("../src/services/settings.js")).setDoujinFeatures(true);
 const app = asWebApp(createApp());
 
 const IPB_ID = "77031234";

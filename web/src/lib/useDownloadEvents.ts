@@ -18,11 +18,13 @@ const STARTUP_DELAY_MS = 200;
 const PROGRESS_FLUSH_MS = 200;
 
 /**
+ * `disabled`: no stream or polling while doujinshi features are off.
  * `connecting`: waiting for the stream's first snapshot (no REST fetch yet).
  * `live`: the stream delivered a snapshot and is folding updates into the cache.
  * `offline`: the stream is down or unsupported — callers poll instead.
  */
-export type DownloadStreamState = "connecting" | "live" | "offline";
+export type DownloadStreamState =
+  "disabled" | "connecting" | "live" | "offline";
 
 /**
  * Subscribe to the download Server-Sent Events stream and fold updates straight
@@ -47,7 +49,8 @@ export type DownloadStreamState = "connecting" | "live" | "offline";
  */
 export function useDownloadEvents(
   onStateChange: (tasks: DownloadTask[]) => void,
-  onRemoved: (ids: readonly number[], removed: DownloadTask[]) => void
+  onRemoved: (ids: readonly number[], removed: DownloadTask[]) => void,
+  enabled = true
 ): DownloadStreamState {
   const qc = useQueryClient();
   // Without EventSource, rely on the polling fallback from the start.
@@ -62,7 +65,7 @@ export function useDownloadEvents(
   );
 
   React.useEffect(() => {
-    if (typeof EventSource === "undefined") return undefined;
+    if (!enabled || typeof EventSource === "undefined") return undefined;
     let active = true;
 
     /** Buffered frames, and whether each moved only progress counters. */
@@ -200,7 +203,7 @@ export function useDownloadEvents(
       window.removeEventListener("pageshow", restore);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [qc]);
+  }, [qc, enabled]);
 
-  return state;
+  return enabled ? state : "disabled";
 }

@@ -19,6 +19,7 @@ const { coverCacheSettled, scheduleCoverCacheSweep } =
   await import("../src/downloader/coverFetch.js");
 
 const originalFetch = globalThis.fetch;
+(await import("../src/services/settings.js")).setDoujinFeatures(true);
 
 afterEach(() => {
   globalThis.fetch = originalFetch;

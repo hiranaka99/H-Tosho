@@ -341,6 +341,7 @@ const AppSidebar = React.memo(function AppSidebar({
   onNavKeyDown,
 }: AppSidebarProps) {
   const qc = useQueryClient();
+  const galleries = useAuth().doujinFeatures === "on";
   const navigationRef = React.useRef<HTMLElement>(null);
   const navIndicatorRef = React.useRef<HTMLSpanElement>(null);
 
@@ -370,10 +371,11 @@ const AppSidebar = React.memo(function AppSidebar({
     observer.observe(nav);
     nav.querySelectorAll("a").forEach((link) => observer.observe(link));
     return () => observer.disconnect();
-  }, [measureNavIndicator]);
+  }, [measureNavIndicator, galleries]);
 
   React.useLayoutEffect(measureNavIndicator, [
     pathname,
+    galleries,
     isDesktop,
     measureNavIndicator,
   ]);
@@ -430,6 +432,7 @@ const AppSidebar = React.memo(function AppSidebar({
           style={NAV_INDICATOR_INITIAL}
         />
         {NAV.map((item) => {
+          if (!galleries && item.to === "/downloader") return null;
           const warm = () => prefetchRoute(item.to, qc);
           return (
             <div key={item.to} className="relative z-10">
@@ -492,14 +495,15 @@ const AppSidebar = React.memo(function AppSidebar({
       </div>
       <UpdateIndicator />
       <KavitaIndicator enabled={startupReady} />
-      <SidebarStatus live={isDesktop || navOpen} />
+      <SidebarStatus showDownloads={galleries} live={isDesktop || navOpen} />
     </aside>
   );
 });
 
 export default function App() {
   const location = useLocation();
-  const { username, logout } = useAuth();
+  const { username, logout, doujinFeatures } = useAuth();
+  const galleries = doujinFeatures === "on";
   const startupReady = useDeferredStartup(150);
 
   React.useEffect(() => scheduleIdleRoutePrefetch(), []);
@@ -594,7 +598,7 @@ export default function App() {
       >
         Skip to content
       </a>
-      <RecommendationLoader pathname={location.pathname} />
+      {galleries && <RecommendationLoader pathname={location.pathname} />}
       <header
         aria-hidden={navOpen && !isDesktop ? true : undefined}
         className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-sidebar px-3 pt-[env(safe-area-inset-top)] sm:px-4 lg:hidden"
@@ -656,7 +660,29 @@ export default function App() {
                   path="/libraries/:libraryId"
                   element={<Libraries key="shelf" />}
                 />
-                <Route path="/downloader" element={<Downloader />} />
+                <Route
+                  path="/downloader"
+                  element={
+                    galleries ? (
+                      <Downloader />
+                    ) : (
+                      <section className="flex max-w-lg flex-col items-start gap-3">
+                        <h1 className="text-xl font-semibold tracking-tight">
+                          Doujinshi features are off
+                        </h1>
+                        <p className="text-sm text-muted">
+                          Turn them on in Settings to use Discover and view your
+                          saved galleries.
+                        </p>
+                        <Button asChild>
+                          <Link to="/settings?tab=sources#doujin-features">
+                            Open doujinshi settings
+                          </Link>
+                        </Button>
+                      </section>
+                    )
+                  }
+                />
                 <Route path="/jobs" element={<Jobs />} />
                 <Route path="/settings" element={<Settings />} />
                 <Route path="*" element={<Navigate to="/" replace />} />

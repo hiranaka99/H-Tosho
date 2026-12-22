@@ -9,7 +9,7 @@ import { readJson } from "./helpers/json.js";
 
 process.env.HTOSHO_DATA_DIR = mkdtempSync(path.join(tmpdir(), "htosho-home-"));
 const { initDb, getDb, schema } = await import("../src/db/index.js");
-const { setKavitaConnection, setProviderSetting } =
+const { setDoujinFeatures, setKavitaConnection, setProviderSetting } =
   await import("../src/services/settings.js");
 const { getProvider } = await import("../src/providers/registry.js");
 const {
@@ -20,6 +20,7 @@ const {
 } = await import("../src/services/matchSuggestions.js");
 const { api } = await import("../src/routes/api.js");
 initDb();
+setDoujinFeatures(true);
 const provider = getProvider("anilist")!;
 const originalSearch = provider.search,
   originalFetch = globalThis.fetch;

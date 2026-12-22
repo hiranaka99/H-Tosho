@@ -1,4 +1,5 @@
 import * as React from "react";
+import { AuthContext } from "./appContexts";
 import { useStableCallback } from "./useStableCallback";
 
 /**
@@ -454,7 +455,15 @@ export function useSettingsNavigation() {
     store.navRevision,
     store.navRevision
   );
-  const list = entryList(store);
+  // Keep hidden gallery drafts in memory, outside Save all and the navigation guard.
+  const off = React.useContext(AuthContext)?.doujinFeatures === "off";
+  const list = entryList(store).filter(
+    ([id]) =>
+      !off ||
+      (id !== "downloader" &&
+        id !== "nhentai-api-key" &&
+        id !== "ehentai-account")
+  );
   const entries = list.map(([, entry]) => entry);
   const changed = entries.filter((entry) => entry.isDirty);
   return {
@@ -473,7 +482,7 @@ export function useSettingsNavigation() {
       // Sections save at the same time; sections sharing a stored record
       // serialize their own writes. Every section finishes before this
       // settles, so the result names both the saved and the failed ones.
-      const toSave = entryList(store).filter(([, entry]) => entry.isDirty);
+      const toSave = list.filter(([, entry]) => entry.isDirty);
       const results = await Promise.allSettled(
         toSave.map(async ([, entry]) => {
           if (!entry.valid)
@@ -494,7 +503,7 @@ export function useSettingsNavigation() {
       if (failed.length) throw new SaveAllError(saved, failed);
     },
     discardAll: () => {
-      for (const [, entry] of entryList(store)) revertToBaseline(entry);
+      for (const [, entry] of list) revertToBaseline(entry);
       store.notifyAll();
     },
   };
