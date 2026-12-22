@@ -15,6 +15,7 @@ import { seedUpgradeBaselines } from "./upgradeBaselines.js";
 import { isMetadataSnapshot } from "../contracts/metadataHistory.js";
 import { changedMetadataFields } from "../contracts/metadataRestore.js";
 import {
+  hasFields,
   isPositiveId,
   isRecord,
   parseJson,
@@ -438,6 +439,26 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     () => {
       // 37: new installs start with English titles, existing ones keep theirs.
       keepProviderTitles(sqlite);
+    },
+    () => {
+      // 38: an install that already has an account keeps the doujinshi
+      // features; a new one asks once its account is created.
+      const account = sqlite
+        .prepare(
+          "SELECT value_json FROM key_value_store WHERE key = 'app-auth'"
+        )
+        .pluck()
+        .get();
+      if (
+        typeof account === "string" &&
+        hasFields(parseJson(account), {
+          username: "string",
+          salt: "string",
+          passwordHash: "string",
+        })
+      )
+        sqlite.exec(`INSERT OR IGNORE INTO key_value_store (key, value_json)
+          VALUES ('doujinFeatures', '"on"')`);
     },
   ];
 }

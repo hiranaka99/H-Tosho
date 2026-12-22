@@ -37,6 +37,7 @@ test("first-time setup creates an authenticated session and closes setup", async
     setupRequired: true,
     authenticated: false,
     username: null,
+    doujinFeatures: null,
   });
 
   response = await app.request(
@@ -53,6 +54,7 @@ test("first-time setup creates an authenticated session and closes setup", async
     setupRequired: false,
     authenticated: true,
     username: "admin",
+    doujinFeatures: "unanswered",
   });
 
   response = await app.request(

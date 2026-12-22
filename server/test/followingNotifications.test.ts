@@ -18,6 +18,7 @@ const {
 } = await import("../src/services/watchedSearches.js");
 const {
   getNotificationSettings,
+  setDoujinFeatures,
   setNotificationSettings,
   NotificationSettingsConflict,
 } = await import("../src/services/settings.js");
@@ -48,6 +49,7 @@ beforeEach((context) => {
   // beforeEach runs once per test, so its context is that test's TestContext.
   const t = context as TestContext;
   const db = getDb();
+  setDoujinFeatures(true);
   for (const table of [
     schema.watchedSearchNew,
     schema.watchedSearchSeen,

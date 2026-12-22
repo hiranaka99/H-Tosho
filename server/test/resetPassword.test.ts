@@ -88,6 +88,7 @@ test("the command sets a new password, ends every session and keeps the account"
       setupRequired: false,
       authenticated: false,
       username: null,
+      doujinFeatures: null,
     });
     assert.equal((await signIn(app, owner.password)).status, 401);
     assert.equal((await signIn(app, newPassword)).status, 200);
