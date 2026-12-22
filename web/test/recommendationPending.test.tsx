@@ -4,12 +4,14 @@ import { mockPageApi } from "./pageApi.ts";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import * as React from "react";
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { isRecord } from "../../server/src/contracts/guards.ts";
 import type {
   RecommendationItem,
   RecommendationSet,
 } from "../src/lib/api/recommendations.ts";
+import { Toaster } from "../src/lib/toast.tsx";
 import { useRecommendations } from "../src/pages/downloader/useRecommendations.ts";
 
 const { serve } = mockPageApi();
@@ -98,7 +100,7 @@ void test("dismissing a card marks only that card as pending", async () => {
   serve("POST /api/recommendations/dismiss", () => request.promise);
   const { hook } = renderRecommendations(set(["a", "b", "c"]));
 
-  act(() => void hook.result.current.doDismissGallery(pick("a")));
+  act(() => void hook.result.current.doDismissGallery(pick("a"), "disliked"));
 
   assert.deepEqual([...hook.result.current.pendingKeys], ["nhentai:a"]);
   await act(async () => request.resolve(set(["b", "c", "d"], ["a"])));
@@ -109,8 +111,8 @@ void test("cards dismissed back to back are each replaced when their response ar
   const dismissal = dismissalsByHand();
   const { hook, ids } = renderRecommendations(set(["a", "b", "c"]));
 
-  act(() => void hook.result.current.doDismissGallery(pick("a")));
-  act(() => void hook.result.current.doDismissGallery(pick("b")));
+  act(() => void hook.result.current.doDismissGallery(pick("a"), "disliked"));
+  act(() => void hook.result.current.doDismissGallery(pick("b"), "disliked"));
   assert.deepEqual(ids(), ["c"]);
   assert.deepEqual(
     hook.result.current.pendingKeys,
@@ -137,8 +139,8 @@ void test("an earlier dismissal answered last does not undo a later response", a
   const dismissal = dismissalsByHand();
   const { hook, ids } = renderRecommendations(set(["a", "b", "c"]));
 
-  act(() => void hook.result.current.doDismissGallery(pick("a")));
-  act(() => void hook.result.current.doDismissGallery(pick("b")));
+  act(() => void hook.result.current.doDismissGallery(pick("a"), "disliked"));
+  act(() => void hook.result.current.doDismissGallery(pick("b"), "disliked"));
   await act(async () =>
     dismissal("b").resolve(set(["c", "d", "e"], ["a", "b"]))
   );
@@ -152,8 +154,8 @@ void test("a failed dismissal brings back only its own card", async () => {
   const dismissal = dismissalsByHand();
   const { hook, ids } = renderRecommendations(set(["a", "b", "c"]));
 
-  act(() => void hook.result.current.doDismissGallery(pick("a")));
-  act(() => void hook.result.current.doDismissGallery(pick("b")));
+  act(() => void hook.result.current.doDismissGallery(pick("a"), "disliked"));
+  act(() => void hook.result.current.doDismissGallery(pick("b"), "disliked"));
   await act(async () => dismissal("a").reject(new Error("offline")));
 
   assert.deepEqual(ids(), ["a", "c"], "a returns to its place; b stays hidden");
@@ -170,7 +172,9 @@ async function dismissedA() {
     set(["b", "c", "d"], ["a"])
   );
   const rendered = renderRecommendations(set(["a", "b", "c"]));
-  await act(() => rendered.hook.result.current.doDismissGallery(pick("a")));
+  await act(() =>
+    rendered.hook.result.current.doDismissGallery(pick("a"), "disliked")
+  );
   assert.deepEqual(rendered.ids(), ["b", "c", "d"]);
   return rendered;
 }
@@ -208,4 +212,18 @@ void test("a failed undo hides the card again and keeps it undoable", async () =
     ["a"]
   );
   assert.equal(hook.result.current.pendingKeys.size, 0);
+});
+
+void test("an already owned pick names the closest copy H-Tosho found", async () => {
+  const reasons: unknown[] = [];
+  serve("POST /api/recommendations/dismiss", async ({ body }) => {
+    assert.ok(isRecord(body));
+    reasons.push(body.reason);
+    return { ...set(["b", "c"], ["a"]), closestCopy: "Gallery A (Digital)" };
+  });
+  const { hook } = renderRecommendations(set(["a", "b", "c"]));
+  render(<Toaster />);
+  await act(() => hook.result.current.doDismissGallery(pick("a"), "owned"));
+  assert.deepEqual(reasons, ["owned"]);
+  assert.ok(screen.getByText(/Gallery A \(Digital\)/));
 });

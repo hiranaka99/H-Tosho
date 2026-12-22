@@ -12,6 +12,7 @@ import {
 } from "../../services/recommendations.js";
 import { isDoujinSource } from "../../contracts/doujin.js";
 import {
+  DISMISS_REASONS,
   FEEDBACK_ACTIONS,
   getRecommendationFeedback,
 } from "../../services/recommendationFeedback.js";
@@ -48,7 +49,8 @@ api.post("/recommendations/refresh", async (c) => {
 
 /**
  * Permanently dismiss a served gallery and promote a cached replacement.
- * Galleries never served in a recommendation set are refused.
+ * Galleries never served in a recommendation set are refused. `reason` says
+ * whether the user already has it or isn't interested.
  */
 api.post("/recommendations/dismiss", async (c) => {
   const body = await readJsonObject(c);
@@ -57,7 +59,10 @@ api.post("/recommendations/dismiss", async (c) => {
     typeof body?.galleryId === "string" ? body.galleryId.trim() : "";
   if (!isDoujinSource(source) || !galleryId)
     return c.json({ error: "source and galleryId are required" }, 400);
-  const set = await dismissAndReplace(source, galleryId);
+  const reason = body?.reason ?? null;
+  if (reason !== null && !isOneOf(DISMISS_REASONS, reason))
+    return c.json({ error: "reason must be owned or disliked" }, 400);
+  const set = await dismissAndReplace(source, galleryId, reason);
   return c.json({ ...set, items: set.items.map(publicCover) });
 });
 

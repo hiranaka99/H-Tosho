@@ -1,7 +1,7 @@
-import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { getDoujinProvider } from "../downloader/providers.js";
-import type { DoujinGallery } from "../downloader/types.js";
+import type { DoujinGallery, DoujinSearchResult } from "../downloader/types.js";
 import { type DoujinSource, parseDoujinSource } from "../contracts/doujin.js";
 import { galleryReferencesInText } from "../contracts/doujinProviders/index.js";
 import {
@@ -19,7 +19,7 @@ import {
   normalizeTag,
 } from "./recommendationFeedback.js";
 import { doujinFeaturesOn } from "./settings.js";
-import { readField, textList } from "../contracts/guards.js";
+import { readField } from "../contracts/guards.js";
 
 const BACKFILL_LIMIT = 25;
 /** Unreachable (deleted/404) galleries back off from one hour, doubling to a week. */
@@ -122,9 +122,15 @@ export function isBoilerplateTag(name: string): boolean {
   return BOILERPLATE_TAGS.has(normalizeTag(name));
 }
 
+/** `female:`/`male:` area of a tag; null when the source does not state one. */
+export type TagGender = "female" | "male" | null;
+export type TermKind = "artist" | "group" | "tag" | "series" | "character";
+
 export interface ProfileTerm {
-  kind: "artist" | "tag" | "series";
+  kind: TermKind;
   name: string;
+  /** Tags only: the same word means different things on female and male characters. */
+  gender: TagGender;
   /** Weighted frequency across tagged galleries, Kavita signals, watches, and feedback. */
   weight: number;
   /** Search namespace observed per source (null = plain keyword). */
@@ -140,21 +146,78 @@ export interface TagPair {
 
 export interface TasteProfile {
   terms: ProfileTerm[];
+  /** Total weight of the galleries whose tags were counted: a tag's weight over this is its share of the library. */
+  tagEvidence: number;
   /** Distinctive co-occurring tag pairs from downloaded and liked galleries. */
   tagPairs: TagPair[];
-  /** Soft negative term weights learned from dismissed galleries (`kind:lowercase`). */
+  /** Score penalties learned from "Not interested" and low ratings, by term key. */
   dislikedTerms: Record<string, number>;
   /** Dominant language of the library, when one covers ≥60% of tagged galleries. */
   language: string | null;
   /** True when the library has ≥5 tagged works split across languages with no ≥60% majority. */
   multiLanguage: boolean;
-  /** Median page count of known library/downloaded works, when available. */
+  /** Median page count of owned galleries, when enough are known. */
   preferredPageCount: number | null;
 }
 
+const genderOf = (ns: string | null | undefined): TagGender => {
+  const area = ns?.toLowerCase();
+  return area === "female" || area === "male" ? area : null;
+};
+
+/** The key a term is counted, scored and matched under. */
+export function termKey(
+  kind: TermKind,
+  name: string,
+  gender: TagGender = null
+): string {
+  const value = name.trim().toLowerCase();
+  return gender ? `${kind}:${gender}:${value}` : `${kind}:${value}`;
+}
+
+export const keyOfTerm = (term: ProfileTerm): string =>
+  termKey(term.kind, term.name, term.gender);
+
+/** A tag key without its area: how overlap and boilerplate compare tags. */
+export const tagNameOfKey = (key: string): string =>
+  key.replace(/^tag:(?:female:|male:)?/, "");
+
+/**
+ * The key a gallery's tag is compared under: the profile's when it has one. A
+ * tag with an area matches evidence for that area, or evidence that states
+ * none; never the other area.
+ */
+export function tagKeyFor(
+  { name, ns }: { name: string; ns?: string | null },
+  has: (key: string) => boolean
+): string {
+  const gender = genderOf(ns);
+  const keys = gender
+    ? [termKey("tag", name, gender), termKey("tag", name)]
+    : [
+        termKey("tag", name),
+        termKey("tag", name, "female"),
+        termKey("tag", name, "male"),
+      ];
+  return keys.find(has) ?? keys[0];
+}
+
+type Terms = Map<string, ProfileTerm>;
+
+function noteNamespace(
+  term: ProfileTerm,
+  source: DoujinSource,
+  ns: string | null
+): void {
+  const existing = term.nsBySource[source];
+  // Prefer a concrete namespace over a keyword slot once seen.
+  if (existing === undefined || (existing === null && ns !== null))
+    term.nsBySource[source] = ns;
+}
+
 function bumpTerm(
-  terms: Map<string, ProfileTerm>,
-  kind: "artist" | "tag" | "series",
+  terms: Terms,
+  kind: TermKind,
   name: string,
   source: DoujinSource | null,
   ns: string | null,
@@ -162,18 +225,50 @@ function bumpTerm(
 ): void {
   const clean = name.trim();
   if (!clean || weight <= 0) return;
-  const key = `${kind}:${clean.toLowerCase()}`;
-  let t = terms.get(key);
-  if (!t) {
-    t = { kind, name: clean, weight: 0, nsBySource: {} };
-    terms.set(key, t);
+  const gender = kind === "tag" ? genderOf(ns) : null;
+  const key = termKey(kind, clean, gender);
+  let term = terms.get(key);
+  if (!term) {
+    term = { kind, name: clean, gender, weight: 0, nsBySource: {} };
+    terms.set(key, term);
   }
-  t.weight += weight;
-  if (source === null) return;
-  const existing = t.nsBySource[source];
-  // Prefer a concrete namespace over a keyword slot once seen.
-  if (existing === undefined || (existing === null && ns !== null))
-    t.nsBySource[source] = ns;
+  term.weight += weight;
+  if (source !== null) noteNamespace(term, source, ns);
+}
+
+/**
+ * Kavita, nHentai and older feedback name a tag without its area. Join that
+ * evidence to the areas other galleries stated, in proportion, so one tag is
+ * not split in two. A joined tag keeps the first spelling and position seen.
+ */
+function joinTagAreas(terms: Terms): Terms {
+  const joined: Terms = new Map();
+  for (const [key, term] of terms) {
+    if (term.kind !== "tag") {
+      joined.set(key, term);
+      continue;
+    }
+    const plain = terms.get(termKey("tag", term.name));
+    const areas = (["female", "male"] as const).flatMap(
+      (gender) => terms.get(termKey("tag", term.name, gender)) ?? []
+    );
+    if (!plain || !areas.length) {
+      joined.set(key, term);
+      continue;
+    }
+    const total = areas.reduce((sum, area) => sum + area.weight, 0);
+    for (const area of areas) {
+      const areaKey = keyOfTerm(area);
+      if (joined.has(areaKey)) continue;
+      joined.set(areaKey, {
+        ...area,
+        name: term.name,
+        weight: area.weight + plain.weight * (area.weight / total),
+        nsBySource: { ...plain.nsBySource, ...area.nsBySource },
+      });
+    }
+  }
+  return joined;
 }
 
 function parseEntries(json: string | null | undefined): unknown[] {
@@ -189,12 +284,23 @@ function parseEntries(json: string | null | undefined): unknown[] {
 /** Mild recency decay bucketed by whole days: <=7 days = 1.0, 6 months ≈ 0.69, 2 years ≈ 0.51. */
 function recencyWeight(iso?: string | null): number {
   if (!iso) return 1;
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return 1;
-  const ageDays = Math.floor(Math.max(0, (Date.now() - ms) / 86_400_000));
+  const ageDays = ageInDays(iso);
   if (ageDays <= 7) return 1;
   return Math.round((0.5 + 0.5 * Math.exp(-(ageDays - 7) / 180)) * 1000) / 1000;
 }
+
+function ageInDays(iso: string): number {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return 0;
+  return Math.floor(Math.max(0, Date.now() - ms) / 86_400_000);
+}
+
+/** A rating of two stars or less says the user did not enjoy the series. */
+const isLowRated = (sig: KavitaSeriesSignal): boolean =>
+  sig.hasUserRated === true &&
+  typeof sig.userRating === "number" &&
+  sig.userRating > 0 &&
+  sig.userRating <= 2;
 
 /** Engagement multiplier for a Kavita series based on user ratings and reading progress. */
 function kavitaEngagementWeight(sig: KavitaSeriesSignal): number {
@@ -205,7 +311,6 @@ function kavitaEngagementWeight(sig: KavitaSeriesSignal): number {
   ) {
     if (sig.userRating >= 4.5) return 1.6;
     if (sig.userRating >= 3.5) return 1.3;
-    if (sig.userRating <= 2) return 0.35;
     return 1.0;
   }
   if (typeof sig.totalReads === "number" && sig.totalReads >= 2) return 1.5;
@@ -265,6 +370,30 @@ function excludedDownloadKeys(): Set<string> {
   return excluded;
 }
 
+/** When each download finished and how many pages it has, for the rows still in the queue history. */
+function completedDownloads(): Map<
+  string,
+  { finishedAt: string | null; pages: number }
+> {
+  const queue = schema.downloadQueue;
+  return new Map(
+    getDb()
+      .select({
+        source: queue.source,
+        galleryId: queue.galleryId,
+        finishedAt: queue.finishedAt,
+        pages: queue.progressTotal,
+      })
+      .from(queue)
+      .where(eq(queue.status, "completed"))
+      .all()
+      .map(({ source, galleryId, finishedAt, pages }) => [
+        `${source}:${galleryId}`,
+        { finishedAt, pages },
+      ])
+  );
+}
+
 /** Heuristic: avoid treating raw bracketed single-gallery doujin titles as Hitomi series/parody names. */
 function looksLikeSearchableSeriesName(
   name: string,
@@ -278,7 +407,7 @@ function looksLikeSearchableSeriesName(
 }
 
 type PreferenceVote = [
-  kind: ProfileTerm["kind"],
+  kind: TermKind,
   name: string,
   source: DoujinSource | null,
   namespace: string | null,
@@ -317,6 +446,9 @@ function watchedSearchVotes(): PreferenceVote[] {
         .trim();
       if (!value) continue;
       if (ns === "artist") votes.push(["artist", value, source, "artist", 2]);
+      else if (ns === "group") votes.push(["group", value, source, "group", 2]);
+      else if (ns === "character")
+        votes.push(["character", value, source, "character", 2]);
       else if (ns === "series" || ns === "parody")
         votes.push(["series", value, source, "series", 2]);
       else if (ns === "female" || ns === "male")
@@ -327,108 +459,134 @@ function watchedSearchVotes(): PreferenceVote[] {
   return votes;
 }
 
-const entryText = (value: unknown) =>
-  typeof value === "string"
-    ? value.trim()
-    : typeof value === "number"
-      ? String(value)
-      : "";
+/**
+ * nHentai and E-Hentai list artists, circles, characters, languages and
+ * categories among a gallery's tags. Those are counted as their own kinds, or
+ * are not taste at all.
+ */
+const STRUCTURAL_TAG_AREAS = new Set([
+  "artist",
+  "group",
+  "character",
+  "parody",
+  "series",
+  "language",
+  "category",
+  "cosplayer",
+  "reclass",
+]);
 
-function buildDislikedTerms(): Record<string, number> {
-  const db = getDb();
-  const dismissed = db
+/** One gallery's vote: everything known about its content, counted once with `weight`. */
+interface GalleryVote {
+  source: DoujinSource | null;
+  weight: number;
+  artists: string[];
+  groups: string[];
+  parodies: string[];
+  characters: string[];
+  tags: GalleryTagEntry[];
+}
+
+/** Trimmed text entries, once each, comparing case-insensitively. */
+function distinctText(values: readonly unknown[]): string[] {
+  const seen = new Map<string, string>();
+  for (const value of values) {
+    const text =
+      typeof value === "string"
+        ? value.trim()
+        : typeof value === "number"
+          ? String(value)
+          : "";
+    if (text && !seen.has(text.toLowerCase()))
+      seen.set(text.toLowerCase(), text);
+  }
+  return [...seen.values()];
+}
+
+/** Tags stored as plain names or as `{name, ns}`, without the structural ones. */
+function tagEntries(values: readonly unknown[]): GalleryTagEntry[] {
+  const seen = new Map<string, GalleryTagEntry>();
+  for (const value of values) {
+    const plain = typeof value === "string" || typeof value === "number";
+    const [name] = distinctText([plain ? value : readField(value, "name")]);
+    const rawNs = plain ? null : readField(value, "ns");
+    const ns = typeof rawNs === "string" ? rawNs : null;
+    if (!name || (ns && STRUCTURAL_TAG_AREAS.has(ns.toLowerCase()))) continue;
+    const key = termKey("tag", name, genderOf(ns));
+    if (!seen.has(key)) seen.set(key, { name, ns });
+  }
+  return [...seen.values()];
+}
+
+/** Parodies that name a franchise; "original" says there is none. */
+const franchises = (values: readonly unknown[]): string[] =>
+  distinctText(values).filter(
+    (name) => !["original", "n/a"].includes(name.toLowerCase())
+  );
+
+/** The tag names and areas of a search result, as `tagEntries` reads them. */
+const resultTags = (item: DoujinSearchResult) =>
+  item.tags.map((name, i) => ({ name, ns: item.tagNamespaces?.[i] ?? null }));
+
+const distinctiveTags = (tags: GalleryTagEntry[]) =>
+  tags.filter((tag) => !isBoilerplateTag(tag.name));
+
+function countGallery(terms: Terms, vote: GalleryVote): void {
+  const { source, weight } = vote;
+  for (const name of vote.artists)
+    bumpTerm(terms, "artist", name, source, null, weight);
+  for (const name of vote.groups)
+    bumpTerm(terms, "group", name, source, "group", weight);
+  for (const { name, ns } of vote.tags)
+    bumpTerm(terms, "tag", name, source, ns, weight);
+  for (const name of vote.parodies)
+    bumpTerm(terms, "series", name, source, "series", weight);
+  for (const name of vote.characters)
+    bumpTerm(terms, "character", name, source, "character", weight);
+}
+
+/** Galleries the user said they dislike, or already have. */
+function dismissalVotes(countedKeys: Set<string>): {
+  disliked: GalleryVote[];
+  owned: GalleryVote[];
+} {
+  const disliked: GalleryVote[] = [];
+  const owned: GalleryVote[] = [];
+  const dismissed = schema.dismissedGalleries;
+  for (const row of getDb()
     .select({
-      source: schema.dismissedGalleries.source,
-      galleryId: schema.dismissedGalleries.galleryId,
-      artistsJson: schema.dismissedGalleries.artistsJson,
-      tagsJson: schema.dismissedGalleries.tagsJson,
+      source: dismissed.source,
+      galleryId: dismissed.galleryId,
+      artistsJson: dismissed.artistsJson,
+      tagsJson: dismissed.tagsJson,
+      reason: dismissed.reason,
+      dismissedAt: dismissed.dismissedAt,
     })
-    .from(schema.dismissedGalleries)
-    .all();
-  if (!dismissed.length) return {};
-
-  const parsedRows: {
-    source: string;
-    galleryId: string;
-    artists: string[];
-    tags: string[];
-  }[] = [];
-  const legacyBySource = new Map<string, Set<string>>();
-  for (const row of dismissed) {
-    const artists = parseEntries(row.artistsJson)
-      .map(entryText)
-      .filter(Boolean);
-    const tags = parseEntries(row.tagsJson).map(entryText).filter(Boolean);
-    parsedRows.push({
-      source: row.source,
-      galleryId: row.galleryId,
-      artists,
-      tags,
-    });
-    if (!artists.length && !tags.length) {
-      let ids = legacyBySource.get(row.source);
-      if (!ids) {
-        ids = new Set();
-        legacyBySource.set(row.source, ids);
-      }
-      ids.add(row.galleryId);
+    .from(dismissed)
+    // Dismissals from before the choice existed may mean either, so they say nothing.
+    .where(isNotNull(dismissed.reason))
+    .all()) {
+    const vote = {
+      source: parseDoujinSource(row.source),
+      artists: distinctText(parseEntries(row.artistsJson)),
+      groups: [],
+      parodies: [],
+      characters: [],
+      tags: tagEntries(parseEntries(row.tagsJson)),
+    };
+    if (row.reason === "owned") {
+      // A copy the owned-copy check missed: a mild sign of taste.
+      if (!countedKeys.has(`${row.source}:${row.galleryId}`))
+        owned.push({ ...vote, weight: 0.5 });
+    } else {
+      const age = ageInDays(row.dismissedAt);
+      disliked.push({
+        ...vote,
+        weight: 0.5 ** (age / DISLIKE_HALF_LIFE_DAYS),
+      });
     }
   }
-
-  // Only legacy dismissals without stored metadata need history; batch-load them per source.
-  /** Stored history items, read field by field below. */
-  const historicByKey = new Map<string, unknown>();
-  for (const [source, idSet] of legacyBySource) {
-    const ids = [...idSet];
-    for (let i = 0; i < ids.length; i += 500) {
-      const rows = db
-        .select({
-          source: schema.recommendationHistory.source,
-          galleryId: schema.recommendationHistory.galleryId,
-          itemJson: schema.recommendationHistory.itemJson,
-        })
-        .from(schema.recommendationHistory)
-        .where(
-          and(
-            eq(schema.recommendationHistory.source, source),
-            inArray(
-              schema.recommendationHistory.galleryId,
-              ids.slice(i, i + 500)
-            )
-          )
-        )
-        .all();
-      for (const h of rows) {
-        try {
-          const item: unknown = JSON.parse(h.itemJson);
-          historicByKey.set(`${h.source}:${h.galleryId}`, item);
-        } catch {
-          /* skip malformed */
-        }
-      }
-    }
-  }
-
-  const disliked: Record<string, number> = {};
-  for (const row of parsedRows) {
-    let artists = row.artists;
-    let tags = row.tags;
-    if (!artists.length && !tags.length) {
-      const historic = historicByKey.get(`${row.source}:${row.galleryId}`);
-      if (historic) {
-        artists = textList(readField(historic, "artists"));
-        tags = textList(readField(historic, "tags"));
-      }
-    }
-    for (const a of new Set(artists.map((x) => x.toLowerCase()))) {
-      disliked[`artist:${a}`] = (disliked[`artist:${a}`] ?? 0) + 1.5;
-    }
-    for (const t of new Set(tags.map((x) => x.toLowerCase()))) {
-      if (isBoilerplateTag(t)) continue;
-      disliked[`tag:${t}`] = (disliked[`tag:${t}`] ?? 0) + 1;
-    }
-  }
-  return disliked;
+  return { disliked, owned };
 }
 
 /** Parse downloads, watches and feedback once, before Kavita metadata arrives. */
@@ -442,117 +600,44 @@ export function buildLocalProfile() {
       tagsJson: gallery.tagsJson,
       artistsJson: gallery.artistsJson,
       parodiesJson: gallery.parodiesJson,
+      charactersJson: gallery.charactersJson,
+      groupsJson: gallery.groupsJson,
       language: gallery.language,
       fetchedAt: gallery.fetchedAt,
     })
     .from(gallery)
     .all();
   const excludedDownloads = excludedDownloadKeys();
-  const terms = new Map<string, ProfileTerm>();
+  const completed = completedDownloads();
   const langCounts = new Map<string, number>();
   let taggedWithLang = 0;
 
-  const countedDownloadKeys = new Set<string>();
+  /** Counted downloads by gallery key, so a low rating can withdraw one. */
+  const downloads = new Map<string, GalleryVote>();
   const downloadedTitles = new Set<string>();
-  const pairCounts = new Map<
-    string,
-    { aKey: string; bKey: string; count: number; weight: number }
-  >();
-  const tagDocCounts = new Map<string, number>();
-
-  const recordPairs = (tagKeys: string[], weight: number) => {
-    const unique = [...new Set(tagKeys)].toSorted();
-    for (const key of unique)
-      tagDocCounts.set(key, (tagDocCounts.get(key) ?? 0) + weight);
-    // Cap per-gallery tag list so mega-tagged anthologies don't explode pair counts.
-    const bounded = unique.slice(0, 12);
-    for (let i = 0; i < bounded.length; i++) {
-      for (let j = i + 1; j < bounded.length; j++) {
-        const pairKey = `${bounded[i]}|${bounded[j]}`;
-        const existing = pairCounts.get(pairKey);
-        if (existing) {
-          existing.count += 1;
-          existing.weight += weight;
-        } else {
-          pairCounts.set(pairKey, {
-            aKey: bounded[i],
-            bKey: bounded[j],
-            count: 1,
-            weight,
-          });
-        }
-      }
-    }
-  };
+  const pageCounts: number[] = [];
 
   for (const row of rows) {
     const rowKey = `${row.source}:${row.galleryId}`;
     if (excludedDownloads.has(rowKey)) continue;
-    countedDownloadKeys.add(rowKey);
     if (row.title) downloadedTitles.add(row.title.trim().toLowerCase());
-    const w = recencyWeight(row.fetchedAt);
-
-    const source = parseDoujinSource(row.source);
-    const tags = parseEntries(row.tagsJson);
-    const artists = parseEntries(row.artistsJson);
-    const parodies = parseEntries(row.parodiesJson);
-    const seenArtists = new Set<string>();
-    for (const raw of artists) {
-      const name =
-        typeof raw === "string"
-          ? raw.trim()
-          : typeof raw === "number"
-            ? String(raw)
-            : "";
-      if (!name || seenArtists.has(name.toLowerCase())) continue;
-      seenArtists.add(name.toLowerCase());
-      bumpTerm(terms, "artist", name, source, null, w);
-    }
-    const seenTags = new Set<string>();
-    const distinctiveTagKeys: string[] = [];
-    for (const raw of tags) {
-      const rawName = readField(raw, "name");
-      const rawNs = readField(raw, "ns");
-      const entry: GalleryTagEntry =
-        typeof raw === "string"
-          ? { name: raw, ns: null }
-          : {
-              name:
-                typeof rawName === "string"
-                  ? rawName
-                  : typeof rawName === "number"
-                    ? String(rawName)
-                    : "",
-              ns: typeof rawNs === "string" ? rawNs : null,
-            };
-      const name = entry.name.trim();
-      const lower = name.toLowerCase();
-      if (!name || seenTags.has(lower)) continue;
-      seenTags.add(lower);
-      bumpTerm(terms, "tag", name, source, entry.ns, w);
-      if (!isBoilerplateTag(name)) distinctiveTagKeys.push(`tag:${lower}`);
-    }
-    recordPairs(distinctiveTagKeys, w);
-
-    const seenParodies = new Set<string>();
-    for (const raw of parodies) {
-      const name =
-        typeof raw === "string"
-          ? raw.trim()
-          : typeof raw === "number"
-            ? String(raw)
-            : "";
-      const lower = name.toLowerCase();
-      if (
-        !name ||
-        lower === "original" ||
-        lower === "n/a" ||
-        seenParodies.has(lower)
-      )
-        continue;
-      seenParodies.add(lower);
-      bumpTerm(terms, "series", name, source, "series", w);
-    }
+    const download = completed.get(rowKey);
+    if (download && download.pages > 0) pageCounts.push(download.pages);
+    // Tags of old downloads can be fetched long after the download itself.
+    const downloadedAt =
+      download?.finishedAt &&
+      ageInDays(download.finishedAt) > ageInDays(row.fetchedAt)
+        ? download.finishedAt
+        : row.fetchedAt;
+    downloads.set(rowKey, {
+      source: parseDoujinSource(row.source),
+      weight: recencyWeight(downloadedAt),
+      artists: distinctText(parseEntries(row.artistsJson)),
+      groups: distinctText(parseEntries(row.groupsJson)),
+      parodies: franchises(parseEntries(row.parodiesJson)),
+      characters: distinctText(parseEntries(row.charactersJson)),
+      tags: tagEntries(parseEntries(row.tagsJson)),
+    });
     const lang = row.language?.trim().toLowerCase();
     if (lang) {
       taggedWithLang += 1;
@@ -567,27 +652,33 @@ export function buildLocalProfile() {
   const feedback = getRecommendationFeedback();
   const mutedArtists = new Set(feedback.mutedArtists.map(normalizeArtist));
   const mutedTags = new Set(feedback.mutedTags.map(normalizeTag));
+  /** Tag lists of liked and already-owned picks, which count as galleries of the user's taste. */
+  const endorsed: Pick<GalleryVote, "tags" | "weight">[] = [];
   for (const item of feedback.liked) {
     // A positive signal strengthens similar work without marking this gallery owned.
-    for (const artist of new Set(item.artists))
+    const tags = tagEntries(resultTags(item));
+    endorsed.push({ tags, weight: 2 });
+    for (const artist of distinctText(item.artists))
       preferences.push(["artist", artist, item.source, "artist", 3]);
-    const distinctiveLikedTags: string[] = [];
-    for (let i = 0; i < item.tags.length; i++) {
-      const tag = item.tags[i];
-      const ns = item.tagNamespaces?.[i] ?? null;
-      preferences.push(["tag", tag, item.source, ns, 2]);
-      if (!isBoilerplateTag(tag))
-        distinctiveLikedTags.push(`tag:${tag.trim().toLowerCase()}`);
-    }
-    recordPairs(distinctiveLikedTags, 2);
-    for (const parody of new Set(item.parodies ?? [])) {
-      const lower = parody.trim().toLowerCase();
-      if (lower && lower !== "original" && lower !== "n/a")
-        preferences.push(["series", parody, item.source, "series", 2.5]);
-    }
+    for (const { name, ns } of tags)
+      preferences.push(["tag", name, item.source, ns, 2]);
+    for (const parody of franchises(item.parodies ?? []))
+      preferences.push(["series", parody, item.source, "series", 2.5]);
+    for (const group of distinctText(item.groups ?? []))
+      preferences.push(["group", group, item.source, "group", 2.5]);
+    for (const character of distinctText(item.characters ?? []))
+      preferences.push(["character", character, item.source, "character", 2]);
   }
 
-  const dislikedTerms = buildDislikedTerms();
+  const { disliked, owned } = dismissalVotes(new Set(downloads.keys()));
+  for (const vote of owned) {
+    endorsed.push(vote);
+    for (const artist of vote.artists)
+      preferences.push(["artist", artist, vote.source, null, vote.weight]);
+    for (const { name, ns } of vote.tags)
+      preferences.push(["tag", name, vote.source, ns, vote.weight]);
+  }
+
   let language: string | null = null;
   let multiLanguage = false;
   if (taggedWithLang >= 5) {
@@ -598,144 +689,242 @@ export function buildLocalProfile() {
   }
 
   return {
-    terms,
+    downloads,
     preferences,
-    countedDownloadKeys,
+    endorsed,
+    disliked,
     downloadedTitles,
     mutedArtists,
     mutedTags,
-    pairCounts,
-    tagDocCounts,
-    dislikedTerms,
+    pageCounts,
     language,
     multiLanguage,
     feedback,
   };
 }
 
+type LocalProfile = ReturnType<typeof buildLocalProfile>;
+
 /** Resolve likely search tags while Kavita loads, without changing their final weights. */
-export function localProfileTags(
-  local: ReturnType<typeof buildLocalProfile>
-): ProfileTerm[] {
-  const tags = new Map<string, ProfileTerm>();
-  for (const [key, term] of local.terms) {
-    if (term.kind === "tag")
-      tags.set(key, { ...term, nsBySource: { ...term.nsBySource } });
-  }
-  for (const vote of local.preferences)
-    if (vote[0] === "tag") bumpTerm(tags, ...vote);
-  applyDislikes(tags, local.dislikedTerms);
-  return [...tags.values()]
-    .filter((term) => !local.mutedTags.has(normalizeTag(term.name)))
+export function localProfileTags(local: LocalProfile): ProfileTerm[] {
+  const terms: Terms = new Map();
+  for (const vote of local.downloads.values()) countGallery(terms, vote);
+  for (const vote of local.preferences) bumpTerm(terms, ...vote);
+  return [...joinTagAreas(terms).values()]
+    .filter(
+      (term) =>
+        term.kind === "tag" && !local.mutedTags.has(normalizeTag(term.name))
+    )
     .toSorted((a, b) => b.weight - a.weight);
 }
 
-function applyDislikes(
-  terms: Map<string, ProfileTerm>,
-  dislikedTerms: Record<string, number>
-) {
-  for (const [key, penalty] of Object.entries(dislikedTerms)) {
-    const term = terms.get(key);
-    if (term) term.weight = Math.max(0.1, term.weight - penalty * 0.4);
+const DISLIKE_HALF_LIFE_DAYS = 180;
+/** How strongly the usual share of a tag is trusted over a handful of dislikes. */
+const DISLIKE_PRIOR = 4;
+
+/**
+ * What the disliked galleries have in common that the shown and owned ones do
+ * not. A favourite tag is on most picks, so it is on most disliked picks too;
+ * only a tag that is on more of them than usual costs a gallery score.
+ */
+function dislikePenalties(
+  disliked: GalleryVote[],
+  shown: readonly DoujinSearchResult[],
+  terms: Terms,
+  tagEvidence: number
+): Record<string, number> {
+  const penalties: Record<string, number> = {};
+  if (!disliked.length) return penalties;
+  const has = (key: string) => terms.has(key);
+  const keyFor = (tag: GalleryTagEntry) => tagKeyFor(tag, has);
+
+  const shownCounts = new Map<string, number>();
+  for (const item of shown)
+    for (const key of new Set(tagEntries(resultTags(item)).map(keyFor)))
+      shownCounts.set(key, (shownCounts.get(key) ?? 0) + 1);
+
+  let total = 0;
+  const tagCounts = new Map<string, number>();
+  const artistCounts = new Map<string, number>();
+  for (const vote of disliked) {
+    total += vote.weight;
+    for (const key of new Set(distinctiveTags(vote.tags).map(keyFor)))
+      tagCounts.set(key, (tagCounts.get(key) ?? 0) + vote.weight);
+    for (const artist of vote.artists) {
+      const key = termKey("artist", artist);
+      artistCounts.set(key, (artistCounts.get(key) ?? 0) + vote.weight);
+    }
   }
+  for (const [key, count] of tagCounts) {
+    const owned = (terms.get(key)?.weight ?? 0) / Math.max(1, tagEvidence);
+    const usual = Math.min(
+      0.95,
+      Math.max(
+        0.01,
+        ((shownCounts.get(key) ?? 0) + 10 * owned) / (shown.length + 10)
+      )
+    );
+    const share = (count + DISLIKE_PRIOR * usual) / (total + DISLIKE_PRIOR);
+    const lift = Math.log(share / usual);
+    if (lift > 0)
+      penalties[key] = Math.min(1, 0.5 * lift * (count / (count + 2)));
+  }
+  // Owned works by the same artist outweigh disliking one of them.
+  for (const [key, count] of artistCounts)
+    penalties[key] = (2 * count) / (count + 1 + (terms.get(key)?.weight ?? 0));
+  return penalties;
 }
 
-/** Finish a roll's local accumulators with the Kavita votes before applying penalties. */
+/** Tags kept per gallery when counting pairs, so a mega-tagged anthology doesn't explode the pair counts. */
+const PAIR_TAGS_PER_GALLERY = 12;
+
+/** Distinctive co-occurring tag pairs (PMI-like lift × log frequency) found on two galleries or more. */
+function buildTagPairs(
+  galleries: Pick<GalleryVote, "tags" | "weight">[],
+  terms: Terms
+): TagPair[] {
+  const has = (key: string) => terms.has(key);
+  const tagged = galleries.map(({ tags, weight }) => ({
+    weight,
+    keys: [
+      ...new Set(
+        distinctiveTags(tags)
+          .map((tag) => tagKeyFor(tag, has))
+          .filter(has)
+      ),
+    ],
+  }));
+  const tagWeights = new Map<string, number>();
+  const tagCounts = new Map<string, number>();
+  for (const { keys, weight } of tagged)
+    for (const key of keys) {
+      tagWeights.set(key, (tagWeights.get(key) ?? 0) + weight);
+      tagCounts.set(key, (tagCounts.get(key) ?? 0) + 1);
+    }
+  const pairs = new Map<
+    string,
+    { a: string; b: string; count: number; weight: number }
+  >();
+  for (const { keys, weight } of tagged) {
+    // The tags that recur across the library say more than one-off ones.
+    const kept = keys
+      .filter((key) => (tagCounts.get(key) ?? 0) >= 2)
+      .toSorted(
+        (a, b) =>
+          (tagWeights.get(b) ?? 0) - (tagWeights.get(a) ?? 0) ||
+          a.localeCompare(b)
+      )
+      .slice(0, PAIR_TAGS_PER_GALLERY)
+      .toSorted();
+    for (const [i, a] of kept.entries())
+      for (const b of kept.slice(i + 1)) {
+        const key = `${a}|${b}`;
+        const pair = pairs.get(key) ?? { a, b, count: 0, weight: 0 };
+        pair.count += 1;
+        pair.weight += weight;
+        pairs.set(key, pair);
+      }
+  }
+  const out: TagPair[] = [];
+  for (const { a, b, count, weight } of pairs.values()) {
+    const termA = terms.get(a);
+    const termB = terms.get(b);
+    if (count < 2 || !termA || !termB) continue;
+    const usual = Math.sqrt(
+      (tagWeights.get(a) ?? 1) * (tagWeights.get(b) ?? 1)
+    );
+    out.push({
+      a: termA,
+      b: termB,
+      count,
+      score: (weight / usual) * Math.log2(1 + weight),
+    });
+  }
+  return out
+    .toSorted((x, y) => y.score - x.score || y.count - x.count)
+    .slice(0, 16);
+}
+
+const linkedKeys = (sig: KavitaSeriesSignal) =>
+  galleryReferencesInText(sig.webLinks).map((ref) => ref.key);
+
+/**
+ * Finish a roll's local votes with the Kavita ones. `shown` is the serve
+ * history that dislikes are compared with.
+ */
 export function buildProfile(
   signals: KavitaSeriesSignal[],
-  local = buildLocalProfile()
+  local: LocalProfile = buildLocalProfile(),
+  shown: readonly DoujinSearchResult[] = []
 ): TasteProfile {
-  const {
-    terms,
-    preferences,
-    countedDownloadKeys,
-    downloadedTitles,
-    mutedArtists,
-    mutedTags,
-    pairCounts,
-    tagDocCounts,
-    dislikedTerms,
-    language,
-    multiLanguage,
-  } = local;
+  const { downloadedTitles, mutedArtists, mutedTags } = local;
+  const withdrawn = new Set(signals.filter(isLowRated).flatMap(linkedKeys));
+  let counted: Terms = new Map();
+  let tagEvidence = 0;
+  const galleries: Pick<GalleryVote, "tags" | "weight">[] = [];
+  for (const [key, vote] of local.downloads) {
+    if (withdrawn.has(key)) continue;
+    countGallery(counted, vote);
+    galleries.push(vote);
+    if (distinctiveTags(vote.tags).length) tagEvidence += vote.weight;
+  }
+
   // Existing-library signals: engagement-weighted vote per series, skipping
   // duplicate full counts when the series links back to an already-counted download.
-  const pageCounts: number[] = [];
+  const disliked = [...local.disliked];
+  const pageCounts = [...local.pageCounts];
   for (const sig of signals) {
     const name = sig.name.trim();
     if (!name) continue;
+    const links = linkedKeys(sig);
+    const alreadyCounted = links.some((key) => local.downloads.has(key));
+    const genres = new Set(distinctText(sig.genres ?? []).map(normalizeTag));
+    const vote: GalleryVote = {
+      source: null,
+      weight: 1,
+      artists: distinctText(sig.artists),
+      groups: [],
+      parodies: [],
+      characters: [],
+      // Skip generic manga genres (Action, Comedy, Seinen...) that aren't Hitomi content tags.
+      tags: tagEntries(sig.tags).filter(
+        ({ name: tag }) =>
+          !genres.has(normalizeTag(tag)) ||
+          !GENERIC_KAVITA_GENRES.has(tag.toLowerCase())
+      ),
+    };
+    if (isLowRated(sig)) {
+      disliked.push(vote);
+      continue;
+    }
     const engagement = kavitaEngagementWeight(sig);
-    const linkedKeys = galleryReferencesInText(sig.webLinks).map(
-      (ref) => ref.key
-    );
-    const alreadyCounted = linkedKeys.some((key) =>
-      countedDownloadKeys.has(key)
-    );
-    const effectiveWeight = alreadyCounted
-      ? Math.max(0, engagement - 1)
-      : engagement;
-    if (effectiveWeight <= 0) continue;
+    vote.weight = alreadyCounted ? Math.max(0, engagement - 1) : engagement;
+    if (vote.weight <= 0) continue;
 
-    if (typeof sig.pages === "number" && sig.pages > 0 && sig.pages < 1000)
+    // Only a series that is one gallery says how long a gallery the user likes.
+    if (!alreadyCounted && links.length === 1 && sig.pages && sig.pages > 0)
       pageCounts.push(sig.pages);
 
     if (
       !alreadyCounted &&
       looksLikeSearchableSeriesName(name, downloadedTitles)
-    ) {
-      bumpTerm(terms, "series", name, null, null, effectiveWeight);
-    }
-    const genreSet = new Set(
-      (sig.genres ?? []).map((g) => g.trim().toLowerCase())
-    );
-    const seenTags = new Set<string>();
-    for (const tag of sig.tags) {
-      const t = tag.trim();
-      const lower = t.toLowerCase();
-      if (!t || seenTags.has(lower)) continue;
-      seenTags.add(lower);
-      // Skip generic manga genres (Action, Comedy, Seinen...) that aren't Hitomi content tags.
-      if (genreSet.has(lower) && GENERIC_KAVITA_GENRES.has(lower)) continue;
-      bumpTerm(terms, "tag", t, null, null, effectiveWeight);
-    }
-    const seenArtists = new Set<string>();
-    for (const artist of sig.artists) {
-      const a = artist.trim();
-      if (!a || seenArtists.has(a.toLowerCase())) continue;
-      seenArtists.add(a.toLowerCase());
-      bumpTerm(terms, "artist", a, null, null, effectiveWeight);
-    }
-  }
-
-  for (const vote of preferences) bumpTerm(terms, ...vote);
-  applyDislikes(terms, dislikedTerms);
-
-  for (const [key, term] of terms) {
-    if (term.kind === "artist" && mutedArtists.has(normalizeArtist(term.name)))
-      terms.delete(key);
-    if (term.kind === "tag" && mutedTags.has(normalizeTag(term.name)))
-      terms.delete(key);
-  }
-
-  // Build distinctive co-occurring tag pairs (PMI-like lift × log frequency).
-  const tagPairs: TagPair[] = [];
-  for (const entry of pairCounts.values()) {
-    if (entry.count < 2 && entry.weight < 2) continue;
-    const a = terms.get(entry.aKey);
-    const b = terms.get(entry.bKey);
-    if (!a || !b) continue;
-    if (
-      mutedTags.has(normalizeTag(a.name)) ||
-      mutedTags.has(normalizeTag(b.name))
     )
-      continue;
-    const countA = tagDocCounts.get(entry.aKey) ?? 1;
-    const countB = tagDocCounts.get(entry.bKey) ?? 1;
-    const score =
-      (entry.weight / Math.sqrt(countA * countB)) * Math.log2(1 + entry.weight);
-    tagPairs.push({ a, b, count: entry.count, score });
+      bumpTerm(counted, "series", name, null, null, vote.weight);
+    countGallery(counted, vote);
+    if (distinctiveTags(vote.tags).length) tagEvidence += vote.weight;
   }
-  tagPairs.sort((x, y) => y.score - x.score || y.count - x.count);
+
+  for (const vote of local.preferences) bumpTerm(counted, ...vote);
+  for (const vote of local.endorsed)
+    if (distinctiveTags(vote.tags).length) tagEvidence += vote.weight;
+
+  counted = joinTagAreas(counted);
+  for (const [key, term] of counted) {
+    if (term.kind === "artist" && mutedArtists.has(normalizeArtist(term.name)))
+      counted.delete(key);
+    if (term.kind === "tag" && mutedTags.has(normalizeTag(term.name)))
+      counted.delete(key);
+  }
 
   let preferredPageCount: number | null = null;
   if (pageCounts.length >= 5) {
@@ -744,11 +933,12 @@ export function buildProfile(
   }
 
   return {
-    terms: [...terms.values()].toSorted((a, b) => b.weight - a.weight),
-    tagPairs: tagPairs.slice(0, 16),
-    dislikedTerms,
-    language,
-    multiLanguage,
+    terms: [...counted.values()].toSorted((a, b) => b.weight - a.weight),
+    tagEvidence,
+    tagPairs: buildTagPairs([...galleries, ...local.endorsed], counted),
+    dislikedTerms: dislikePenalties(disliked, shown, counted, tagEvidence),
+    language: local.language,
+    multiLanguage: local.multiLanguage,
     preferredPageCount,
   };
 }
@@ -756,7 +946,8 @@ export function buildProfile(
 type PersistGalleryTags = (
   source: DoujinSource,
   gallery: DoujinGallery,
-  invalidate: boolean
+  invalidate: boolean,
+  downloadedAt?: string | null
 ) => void;
 
 /** The running backfill; at most one scrapes at a time. */
@@ -806,6 +997,7 @@ async function backfillMissingTags(
     .select({
       source: schema.downloadQueue.source,
       galleryId: schema.downloadQueue.galleryId,
+      finishedAt: schema.downloadQueue.finishedAt,
     })
     .from(schema.downloadQueue)
     .leftJoin(
@@ -857,7 +1049,7 @@ async function backfillMissingTags(
           const key = `${source}:${row.galleryId}`;
           try {
             const gallery = await provider.getGallery(row.galleryId);
-            persistGalleryTags(source, gallery, false);
+            persistGalleryTags(source, gallery, false, row.finishedAt);
             backfillFailures.delete(key);
           } catch {
             // Unreachable galleries stay untagged and back off instead of being

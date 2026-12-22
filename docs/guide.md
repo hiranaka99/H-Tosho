@@ -495,9 +495,11 @@ is searched only when an account is saved, and saving a different account or cha
 invalidates an in-flight unified search, which then asks you to start again.
 
 H-Tosho prevents duplicate queued downloads and remembers galleries downloaded
-through the app. To remove unwanted recommendations, open a card's **Tune
-recommendations** menu and choose **Don’t recommend this gallery**. Use **Undo**
-to restore a dismissed gallery.
+through the app. **For you** also leaves out works you already have in another
+language, in another censorship edition or with a few pages more or less.
+Uncensored editions of your galleries are listed under **Better editions**
+instead. To hide a pick, open its **Tune recommendations** menu and choose
+**Already have it** or **Not interested**. Use **Undo** to restore it.
 
 ### Age ratings on downloads
 
@@ -524,13 +526,28 @@ picks until reopened or you choose **Refresh picks**. Switching pages, downloads
 and preference changes do not roll a new set.
 Returning to Discover restores the last tab you used, including For you.
 
-Use a card's **Tune recommendations** menu to choose **More like this**, dismiss
-the gallery, or mute an artist. More like this influences the next refresh; a mute immediately hides
-recommendations featuring that artist, including collaborations.
+Picks are ranked by what sets your library apart: a tag counts when it is more
+common in your library than on Hitomi, and tags that nearly every gallery has
+count for little. Artists, circles, series and characters you own count too, and
+two of the twelve picks try something a little different.
+
+Use a card's **Tune recommendations** menu to tell H-Tosho what you think:
+
+- **More like this** influences the next refresh.
+- **Already have it** hides the gallery and never counts against its artist or
+  tags. H-Tosho names the closest match it finds in your library.
+- **Not interested** hides the gallery and makes similar ones a little less
+  likely. It fades over about a year, and tags that most of your picks share are
+  barely affected.
+- Muting an artist or tag immediately hides every recommendation with it,
+  including collaborations.
+
+Galleries you dismissed before **Already have it** existed stay hidden, but no
+longer affect your picks. Rating a series one or two stars in Kavita counts as
+not liking it.
 
 The **Feedback** button beside **Refresh picks** lets you undo saved preferences
-or unmute artists. Use thumbs down to dismiss a single gallery, and
-**Dismissed galleries** to undo dismissals. These choices survive restarts.
+or unmute artists. **Dismissed galleries** undoes dismissals. These choices survive restarts.
 
 ### Watch for new releases
 

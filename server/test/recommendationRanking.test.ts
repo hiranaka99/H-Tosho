@@ -398,3 +398,140 @@ test("selectBalancedRecommendations mixes artist/series anchors with tag picks",
     `expected balanced anchor/tag mix, got ${anchorCount} anchors`
   );
 });
+
+test("a favourite tag outranks a one-off however common it is on Hitomi", () => {
+  for (const count of [2_000, 10_000, 50_000]) {
+    const favourite = candidate("favourite", { tags: ["favourite"] }, [
+      "tag:favourite",
+    ]);
+    const oneOff = candidate("one-off", { tags: ["one-off"] }, ["tag:one-off"]);
+    const rest = Array.from({ length: 98 }, (_, i) =>
+      candidate(`rest-${i}`, { tags: [i < 24 ? "favourite" : `other ${i}`] })
+    );
+    rankCandidates(
+      [favourite, oneOff, ...rest],
+      new Map([
+        ["tag:favourite", 100],
+        ["tag:one-off", 1],
+      ]),
+      null,
+      {
+        tagEvidence: 200,
+        globalTagCounts: new Map([["tag:favourite", count]]),
+      }
+    );
+    assert.ok(favourite.score > oneOff.score, `${count} galleries`);
+  }
+});
+
+test("a tag on male characters is not credited with a taste for it on female ones", () => {
+  const tagged = (id: string, ns: string) =>
+    candidate(id, { tags: ["glasses"], tagNamespaces: [ns] });
+  const female = tagged("female", "female");
+  const male = tagged("male", "male");
+  rankCandidates(
+    [female, male, candidate("plain", { tags: ["other"] })],
+    new Map([["tag:female:glasses", 20]]),
+    null,
+    { tagEvidence: 25 }
+  );
+  assert.ok(female.score > 0);
+  assert.ok(male.score <= 0);
+});
+
+test("the reasons a card shows start with what decided the pick", () => {
+  const pick = candidate(
+    "pick",
+    { tags: ["everywhere", "elf"], artists: ["Fav"] },
+    ["tag:everywhere", "tag:elf", "artist:fav"]
+  );
+  const others = Array.from({ length: 10 }, (_, i) =>
+    candidate(`other-${i}`, { tags: ["everywhere"] })
+  );
+  rankCandidates(
+    [pick, ...others],
+    new Map([
+      ["tag:everywhere", 10],
+      ["tag:elf", 10],
+      ["artist:fav", 1],
+    ]),
+    null
+  );
+  assert.deepEqual(pick.reasons, ["artist fav", "tag elf", "tag everywhere"]);
+});
+
+/**
+ * A made-up user with twelve loved and twelve disliked tags among 160, whose
+ * library was picked by that taste. Returns how many of twelve picks are in
+ * the best quarter of the candidates; chance alone gives three.
+ */
+function goodPicks(seed: number, librarySize: number): number {
+  const rng = seeded(seed);
+  // The first draws of this generator are close for close seeds.
+  for (let i = 0; i < 20; i++) rng();
+  const usual = Array.from({ length: 160 }, (_, i) => 0.35 / (i + 1) ** 0.75);
+  const order = Array.from({ length: 110 }, (_, i) => ({
+    tag: i + 4,
+    at: rng(),
+  }))
+    .toSorted((a, b) => a.at - b.at)
+    .map(({ tag }) => tag);
+  const taste = new Map(
+    order.slice(0, 24).map((tag, i) => [tag, i < 12 ? 1 : -1])
+  );
+  const gallery = () => {
+    const breadth = 0.5 + rng() * 1.8;
+    return usual.flatMap((share, tag) =>
+      rng() < Math.min(0.9, share * breadth) ? [tag] : []
+    );
+  };
+  const worth = (tags: number[]) =>
+    tags.reduce((sum, tag) => sum + (taste.get(tag) ?? 0), 0);
+  const weights = new Map<string, number>();
+  for (let owned = 0; owned < librarySize;) {
+    const tags = gallery();
+    if (rng() >= 1 / (1 + Math.exp(3 - 2 * worth(tags)))) continue;
+    owned += 1;
+    for (const tag of tags)
+      weights.set(`tag:t${tag}`, (weights.get(`tag:t${tag}`) ?? 0) + 1);
+  }
+  const counts = new Map(
+    [...weights.keys()].map((key) => [
+      key,
+      Math.round(usual[Number(key.slice(5))] * 700_000),
+    ])
+  );
+  const galleries = Array.from({ length: 108 }, gallery);
+  const pool = galleries.map((tags, i) => {
+    const names = tags.map((tag) => `t${tag}`);
+    return candidate(
+      String(i),
+      { tags: names },
+      names.map((name) => `tag:${name}`).filter((key) => weights.has(key))
+    );
+  });
+  rankCandidates(pool, weights, null, {
+    tagEvidence: librarySize,
+    globalTagCounts: counts,
+  });
+  const bar = galleries.map(worth).toSorted((a, b) => b - a)[27];
+  return selectBalancedRecommendations(pool, 12, rng).filter(
+    (pick) => worth(galleries[Number(pick.galleryId)]) >= bar
+  ).length;
+}
+
+test("picks follow a known taste far better than chance, in small and large libraries", () => {
+  for (const [librarySize, atLeast] of [
+    [15, 5],
+    [200, 7],
+  ]) {
+    const runs = Array.from({ length: 30 }, (_, seed) =>
+      goodPicks(seed, librarySize)
+    );
+    const mean = runs.reduce((sum, picks) => sum + picks, 0) / runs.length;
+    assert.ok(
+      mean >= atLeast,
+      `${librarySize} owned galleries: ${mean.toFixed(1)} good picks of 12`
+    );
+  }
+});

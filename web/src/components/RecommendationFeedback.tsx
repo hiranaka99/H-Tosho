@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { Trigger as DialogTrigger } from "@radix-ui/react-dialog";
 import {
+  LibraryBig,
   MessageSquare,
   RotateCcw,
   ThumbsDown,
   ThumbsUp,
   VolumeX,
 } from "lucide-react";
+import type { DismissReason } from "../../../server/src/contracts/recommendationFeedback";
 import type { DoujinSearchResult } from "../lib/api/doujin";
 import type {
   FeedbackRequest,
@@ -60,7 +62,7 @@ export function GalleryFeedbackDialog({
   pending: boolean;
   onClose: () => void;
   onAction: (request: FeedbackRequest) => void;
-  onDismiss?: () => void;
+  onDismiss?: (reason: DismissReason) => void;
 }) {
   const liked = feedback?.liked.some(
     (g) => g.source === item.source && g.galleryId === item.galleryId
@@ -111,17 +113,32 @@ export function GalleryFeedbackDialog({
             {liked ? "Undo more like this" : "More like this"}
           </Button>
           {onDismiss && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              disabled={pending}
-              onClick={onDismiss}
-            >
-              <ThumbsDown className="h-4 w-4 shrink-0" />
-              <span className="whitespace-normal text-left">
-                Don’t recommend this gallery
-              </span>
-            </Button>
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-muted">
+                Hide this gallery
+              </p>
+              <Button
+                variant="outline"
+                className="w-full justify-start"
+                disabled={pending}
+                onClick={() => onDismiss("owned")}
+              >
+                <LibraryBig className="h-4 w-4 shrink-0" />
+                Already have it
+              </Button>
+              <Button
+                variant="outline"
+                className="w-full justify-start"
+                disabled={pending}
+                onClick={() => onDismiss("disliked")}
+              >
+                <ThumbsDown className="h-4 w-4 shrink-0" />
+                Not interested
+              </Button>
+              <p className="text-xs text-muted">
+                Only “Not interested” makes similar galleries less likely.
+              </p>
+            </div>
           )}
           {item.artists.length > 0 && (
             <div className="space-y-2">

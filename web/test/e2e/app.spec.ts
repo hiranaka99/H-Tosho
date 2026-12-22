@@ -2466,7 +2466,7 @@ test("dismissing a recommendation hides it at once and restores it when the serv
       .click();
     await page
       .getByRole("dialog")
-      .getByRole("button", { name: "Don’t recommend this gallery" })
+      .getByRole("button", { name: "Not interested" })
       .click();
   };
   await dismiss("Pick a");

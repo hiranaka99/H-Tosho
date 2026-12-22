@@ -1,4 +1,5 @@
 import type { DoujinSource } from "../../../../server/src/contracts/doujin";
+import type { DismissReason } from "../../../../server/src/contracts/recommendationFeedback";
 import {
   type RequestSignalOption,
   request,
@@ -7,6 +8,7 @@ import {
 } from "./core";
 import type { DoujinSearchResult } from "./doujin";
 import {
+  isDismissReply,
   isRecommendationSet,
   isRecommendationSettings,
   isRecommendationFeedback,
@@ -76,12 +78,19 @@ export const refreshRecommendations = () =>
     method: "POST",
   });
 
+/** The picks after a dismissal. */
+export interface DismissReply extends RecommendationSet {
+  /** For a gallery the user already has: the title of the closest owned copy, if any. */
+  closestCopy?: string | null;
+}
+
 /** Exclude a gallery from recommendations without marking it owned. */
 export const dismissGallery = (body: {
   source: DoujinSource;
   galleryId: string;
+  reason: DismissReason;
 }) =>
-  request(isRecommendationSet, "/recommendations/dismiss", {
+  request(isDismissReply, "/recommendations/dismiss", {
     method: "POST",
     body: JSON.stringify(body),
   });

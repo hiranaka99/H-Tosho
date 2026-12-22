@@ -873,14 +873,19 @@ behaviour is documented in the [README](../README.md) and the
   profile in place, where a trigger-driven reload would re-read both tables
   after every download. Recommendation eligibility shares the same held owned
   set (`ownedGalleryKeys()`) under the same rule.
+- Recommendations use a looser rule, `isOwnedWork()` behind
+  `findOwnedWorkKeys()`: any language, any censorship edition and a few pages
+  more or less are the same work, and a circle credited as the artist matches. A
+  wrong match there costs one suggestion, so never use it to warn about or block
+  a download. When the user says they already have a pick, `closestOwnedCopy()`
+  names the nearest work by the same artist, which shows what the rule misses.
 - Better editions are part of the same check. `betterEditionReasons()` reports an
   incoming gallery as an uncensored/decensored edition of an owned copy that is
   censored or not marked either way: same work with censorship labels removed,
   same artist and language, and a page count within two pages or 10%. Such a
   match carries `betterEdition: true`; it is compared even on the same source
-  (decensored uploads are separate galleries there), does not count as a
-  duplicate for recommendation filtering, and still asks for review before
-  download. Library archives read the edition from ComicInfo `Tags` as well as
+  (decensored uploads are separate galleries there), and still asks for review
+  before download. Library archives read the edition from ComicInfo `Tags` as well as
   titles. `findBetterEditions()` calls a gallery a Better Edition only when
   every library match is an earlier edition and no owned copy is already an
   uncensored edition of the work. The second condition uses the Better
@@ -1247,6 +1252,24 @@ behaviour is documented in the [README](../README.md) and the
   selections with serve history in a transaction. Dismissal, feedback and undo
   share eligibility and reconciliation. Taste aggregation lives in
   `recommendationProfile.ts`.
+- Ranking (`recommendationRanking.ts`) scores a tag by its affinity
+  (`tagAffinity`): the log of its share of the library over its usual share,
+  shrunk towards zero when there is little evidence. The usual share comes from
+  Hitomi's tag counts, scaled against the most common tags because the catalog's
+  size is unknown (`usualTagShares`), or from the candidates themselves when a
+  tag has no count. Adding a flat amount per matched tag would rank galleries by
+  how many tags they have. Counts stay with the candidate pool, so a refresh that
+  reuses the pool scores the same way. Terms are keyed by `termKey()`, which
+  keeps `female:` and `male:` tags apart.
+- `dismissed_galleries.reason` is `owned`, `disliked` or NULL (dismissed before
+  the choice existed). Only `disliked` lowers scores, along with Kavita ratings
+  of two stars or less. `owned` is a mild positive and NULL says nothing.
+  Penalties compare the disliked galleries with the served and owned ones, so
+  the user's favourite tags, which are on most picks, aren't punished.
+- `npm run replay-recommendations --workspace @h-tosho/server -- <htosho.db>`
+  checks a scoring change against real taste: it hides the most recent downloads
+  and reports how highly they rank among picks that weren't downloaded, next to
+  the v5.0.0 scoring. It works on a temporary copy of the database.
 - `services/recommendationEligibility.ts` holds the dismissed gallery keys
   (`dismissed_galleries`) between eligibility passes, against its own
   `trackTopic()` topic, so any write to that table, by any module or raw SQL,

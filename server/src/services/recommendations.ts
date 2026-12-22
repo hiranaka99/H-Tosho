@@ -3,7 +3,10 @@ import {
   buildProfile,
   localProfileTags,
   isBoilerplateTag,
+  keyOfTerm,
   startTagBackfill,
+  tagKeyFor,
+  termKey,
   type ProfileTerm,
   type TasteProfile,
 } from "./recommendationProfile.js";
@@ -25,7 +28,10 @@ import {
   RECOMMENDING_DOUJIN_SOURCES,
 } from "../contracts/doujinProviders/index.js";
 import { mapLimit } from "../lib/http.js";
-import { noteGalleryTagsRecorded } from "./galleryDuplicates.js";
+import {
+  closestOwnedCopy,
+  noteGalleryTagsRecorded,
+} from "./galleryDuplicates.js";
 import {
   getDownloaderSettings,
   getRecommendationSettings,
@@ -49,6 +55,8 @@ import {
   selectBalancedRecommendations,
   selectionExclusions,
   selectRecommendations,
+  tagAffinity,
+  usualTagShares,
 } from "./recommendationRanking.js";
 import type { Candidate } from "./recommendationRanking.js";
 import {
@@ -56,6 +64,7 @@ import {
   normalizeArtist,
   normalizeTag,
   saveRecommendationFeedback,
+  type DismissReason,
   type FeedbackAction,
   type RecommendationFeedback,
 } from "./recommendationFeedback.js";
@@ -69,11 +78,15 @@ import { isOneOf } from "../contracts/guards.js";
  * pre-existing downloads), plus the user's existing Kavita library: each series'
  * title feeds parody/series searches, and the genres/tags/writers Kavita has
  * already indexed from the archives join the artist/tag profile. The engine
- * builds a handful of artist/tag/series queries from the top profile terms
- * and searches Hitomi with them (the popularity horizon is a seeded per-roll
- * choice, so the candidate pool itself rotates), scores candidates by how
- * strongly they match the profile, drops galleries already in the library or
- * recently, and picks a daily set.
+ * builds a handful of artist/tag/series queries from the profile terms and
+ * searches Hitomi with them (the popularity horizon is a seeded per-roll
+ * choice, so the candidate pool itself rotates), drops galleries already in the
+ * library or shown recently, and picks a daily set.
+ *
+ * Scoring asks how unusual the user's taste is, not how often a tag appears: a
+ * tag counts for the difference between its share of the library and its share
+ * of Hitomi. Tags nearly every gallery has add nothing, and tags the user has
+ * little of count against a gallery.
  *
  * Daily rotation: selection is seeded with the local date, so a day always
  * yields the same picks (cached in `key_value_store` under
@@ -109,6 +122,8 @@ const SERIES_QUERIES = 3; // top parody/series terms per source when no tag pair
  */
 const ARTIST_QUERY_POOL = 24;
 const TAG_QUERY_POOL = 32;
+/** Tags whose Hitomi counts are looked up, so scores know how common they are. Counts are kept in memory. */
+const TAG_RESOLVE_POOL = 96;
 const SERIES_QUERY_POOL = 20;
 /** Results fetched per candidate query — hydration is one request per gallery, so the cap stays tight. */
 const HITOMI_RESULTS_PER_QUERY = 12;
@@ -184,6 +199,8 @@ let candidatePool: {
   providers: (DoujinProvider | null)[];
   candidates: Map<string, Candidate>;
   popular: RecommendationItem[];
+  /** Hitomi counts found while filling the pool, so a refresh from it scores the same way. */
+  tagCounts: Map<string, number>;
 } | null = null;
 
 // ---------------------------------------------------------------------------
@@ -210,7 +227,8 @@ function invalidateTasteInputs(): void {
 function persistGalleryTags(
   source: DoujinSource,
   gallery: DoujinGallery,
-  invalidate: boolean
+  invalidate: boolean,
+  downloadedAt?: string | null
 ): void {
   const tags: GalleryTagEntry[] = (gallery.tags ?? [])
     .map((name, i) => ({
@@ -230,6 +248,8 @@ function persistGalleryTags(
     .map((ch) => ch.trim())
     .filter(Boolean);
   const groups = (gallery.groups ?? []).map((g) => g.trim()).filter(Boolean);
+  // Backfilled tags keep the download's own date, so old tastes don't look new.
+  const fetchedAt = downloadedAt ?? new Date().toISOString();
   let tagged = false;
   try {
     getDb()
@@ -244,7 +264,7 @@ function persistGalleryTags(
         charactersJson: JSON.stringify(characters),
         groupsJson: JSON.stringify(groups),
         language: gallery.language ?? null,
-        fetchedAt: new Date().toISOString(),
+        fetchedAt,
       })
       .onConflictDoUpdate({
         target: [schema.galleryTags.source, schema.galleryTags.galleryId],
@@ -256,7 +276,7 @@ function persistGalleryTags(
           charactersJson: JSON.stringify(characters),
           groupsJson: JSON.stringify(groups),
           language: gallery.language ?? null,
-          fetchedAt: new Date().toISOString(),
+          fetchedAt,
         },
       })
       .run();
@@ -321,13 +341,15 @@ function fragmentFor(
   if (!name) return null;
   const encoded = name.replace(/\s+/g, "_");
   // Hitomi namespaces use underscores for multi-word values.
-  if (term.kind === "artist") return `artist:${encoded}`;
+  if (term.kind !== "tag" && term.kind !== "series")
+    return `${term.kind}:${encoded}`;
   if (term.kind === "series") {
     // Fan works of a series are indexed under its name.
     return `series:${encoded}`;
   }
-  const resolved = resolvedTags?.get(name.toLowerCase());
+  const resolved = resolvedTags?.get(keyOfTerm(term));
   const ns =
+    term.gender ??
     term.nsBySource.hitomi ??
     (resolved && (resolved.ns === "female" || resolved.ns === "male")
       ? resolved.ns
@@ -336,7 +358,7 @@ function fragmentFor(
   return ns ? `${ns}:${encoded}` : encoded;
 }
 
-/** Each resolved tag name (lowercased) mapped to its info, or null when the Doujin Provider knows no such tag. */
+/** Each resolved tag key mapped to its info, or null when the Doujin Provider knows no such tag. */
 type TagResolutions = Map<string, ResolvedTagInfo | null>;
 
 /** Tag lookups in flight at once while resolving a profile's tags. */
@@ -346,7 +368,7 @@ const TAG_RESOLVE_CONCURRENCY = 8;
  * Resolve Hitomi namespaces & catalog counts for top profile tags (especially
  * un-namespaced tags from Kavita, nHentai, and liked galleries). Cached in the
  * provider; gracefully no-ops when the provider stub lacks `resolveTagInfo`.
- * Names already in `known` are not looked up again. A failed lookup is left
+ * Tags already in `known` are not looked up again. A failed lookup is left
  * out, so a later call retries it.
  */
 async function resolveTagNames(
@@ -358,28 +380,23 @@ async function resolveTagNames(
   const out: TagResolutions = new Map();
   const resolveTagInfo = provider?.resolveTagInfo?.bind(provider);
   if (!resolveTagInfo) return out;
-  const names = [
-    ...new Set(
-      terms
-        .filter(
-          (t) =>
-            t.kind === "tag" &&
-            (t.nsBySource.hitomi ?? null) !== "language" &&
-            !isBoilerplateTag(t.name)
-        )
-        .slice(0, TAG_QUERY_POOL)
-        .map((t) => t.name)
-    ),
-  ];
+  const tags = terms
+    .filter(
+      (t) =>
+        t.kind === "tag" &&
+        (t.nsBySource.hitomi ?? null) !== "language" &&
+        !isBoilerplateTag(t.name)
+    )
+    .slice(0, TAG_RESOLVE_POOL);
   const results = await mapLimit(
-    names,
+    tags,
     TAG_RESOLVE_CONCURRENCY,
-    async (name) => {
+    async (term) => {
       if (signal?.aborted) return null;
-      const key = name.toLowerCase();
+      const key = keyOfTerm(term);
       if (known.has(key)) return { key, info: known.get(key) ?? null };
       try {
-        const info = await resolveTagInfo(name);
+        const info = await resolveTagInfo(term.name, term.gender ?? undefined);
         return {
           key,
           info: info ? { ns: info.ns, count: info.count } : null,
@@ -394,7 +411,7 @@ async function resolveTagNames(
 }
 
 /** The profile's resolved top tags; tags the Doujin Provider does not know are left out. */
-async function resolveProfileTags(
+export async function resolveProfileTags(
   profile: TasteProfile,
   provider: DoujinProvider | null | undefined,
   signal?: AbortSignal,
@@ -449,8 +466,46 @@ function sampleWeightedTerms<T extends { weight: number }>(
 }
 
 /**
+ * Profile terms with the weight they are drawn for queries by: disliked ones
+ * less often, and tags by how much the user prefers them rather than by how
+ * common they are.
+ */
+function queryTerms(
+  profile: TasteProfile,
+  resolvedTags?: Map<string, ResolvedTagInfo>
+): ProfileTerm[] {
+  const counts = new Map(
+    [...(resolvedTags ?? [])].flatMap(([key, { count }]) =>
+      count > 0 ? [[key, count] as const] : []
+    )
+  );
+  const weights = new Map(
+    profile.terms.map((term) => [keyOfTerm(term), term.weight])
+  );
+  const usual = usualTagShares(weights, profile.tagEvidence, counts);
+  return profile.terms
+    .map((term) => {
+      const key = keyOfTerm(term);
+      const share = usual.get(key);
+      const preference =
+        share === undefined
+          ? 1
+          : Math.max(0.1, tagAffinity(term.weight, profile.tagEvidence, share));
+      return {
+        ...term,
+        weight:
+          term.weight *
+          preference ** 2 *
+          Math.exp(-(profile.dislikedTerms[key] ?? 0)),
+      };
+    })
+    .toSorted((a, b) => b.weight - a.weight);
+}
+
+/**
  * Build up to 9 Hitomi candidate queries per roll:
  *   - 2 artist queries (classics + latest releases)
+ *   - 1 circle or character query, when the profile knows any
  *   - up to 2 co-occurring tag-pair queries (multi-tag synergy)
  *   - remaining tag queries (non-boilerplate only, with resolved namespaces)
  *   - series/parody queries (preferring confirmed parodies over Kavita titles)
@@ -460,12 +515,22 @@ function buildQuerySpecs(
   rng: () => number,
   resolvedTags?: Map<string, ResolvedTagInfo>
 ): QuerySpec[] {
+  const terms = queryTerms(profile, resolvedTags);
   const artists = sampleWeightedTerms(
-    profile.terms.filter((t) => t.kind === "artist"),
+    terms.filter((t) => t.kind === "artist"),
     ARTIST_QUERIES,
     ARTIST_QUERY_POOL,
     rng,
     false
+  );
+  // Once is chance: a circle or character has to recur to be worth a search.
+  const affiliations = sampleWeightedTerms(
+    terms.filter(
+      (t) => (t.kind === "group" || t.kind === "character") && t.weight >= 1.5
+    ),
+    1,
+    ARTIST_QUERY_POOL,
+    rng
   );
 
   // Sample up to 2 distinctive co-occurring tag pairs.
@@ -493,7 +558,7 @@ function buildQuerySpecs(
     }
   }
 
-  const allNonLangTags = profile.terms.filter(
+  const allNonLangTags = terms.filter(
     (t) => t.kind === "tag" && (t.nsBySource.hitomi ?? null) !== "language"
   );
   const distinctiveTags = allNonLangTags.filter(
@@ -513,7 +578,7 @@ function buildQuerySpecs(
     rng() < 0.4
   );
 
-  const allSeries = profile.terms.filter((t) => t.kind === "series");
+  const allSeries = terms.filter((t) => t.kind === "series");
   const confirmedSeries = allSeries.filter(
     (t) => t.nsBySource.hitomi === "series"
   );
@@ -521,7 +586,9 @@ function buildQuerySpecs(
     (t) => t.nsBySource.hitomi !== "series"
   );
   const seriesQuota =
-    pairSpecs.length > 0 ? Math.min(2, SERIES_QUERIES) : SERIES_QUERIES;
+    pairSpecs.length > 0 || affiliations.length > 0
+      ? Math.min(2, SERIES_QUERIES)
+      : SERIES_QUERIES;
   const seriesPool = [...confirmedSeries, ...fallbackSeries];
   const series = sampleWeightedTerms(
     seriesPool,
@@ -533,7 +600,7 @@ function buildQuerySpecs(
 
   const specs: QuerySpec[] = [];
   for (const source of SOURCES) {
-    for (const term of artists) {
+    for (const term of [...artists, ...affiliations]) {
       const frag = fragmentFor(term, resolvedTags);
       if (!frag) continue;
       specs.push({
@@ -583,10 +650,32 @@ function buildQuerySpecs(
 const keyOf = (r: { source: string; galleryId: string }) =>
   `${r.source}:${r.galleryId}`;
 
-function credit(c: Candidate, termKey: string, reason: string): void {
-  if (c.matched.has(termKey)) return;
-  c.matched.add(termKey);
+function credit(c: Candidate, key: string, reason: string): void {
+  if (c.matched.has(key)) return;
+  c.matched.add(key);
   if (!c.reasons.includes(reason)) c.reasons.push(reason);
+}
+
+/** Credit a candidate with every profile term its own metadata shares. */
+export function creditProfileTerms(
+  candidate: Candidate,
+  termIndex: ReadonlyMap<string, ProfileTerm>
+): void {
+  const { result } = candidate;
+  const has = (key: string) => termIndex.has(key);
+  const shared = [
+    ...result.artists.map((name) => termKey("artist", name)),
+    ...(result.groups ?? []).map((name) => termKey("group", name)),
+    ...result.tags.map((name, i) =>
+      tagKeyFor({ name, ns: result.tagNamespaces?.[i] }, has)
+    ),
+    ...(result.parodies ?? []).map((name) => termKey("series", name)),
+    ...(result.characters ?? []).map((name) => termKey("character", name)),
+  ];
+  for (const key of shared) {
+    const term = termIndex.get(key);
+    if (term) credit(candidate, key, `${term.kind} ${term.name}`);
+  }
 }
 
 function numericHitomiIds(keys: Set<string>): Set<number> {
@@ -662,23 +751,9 @@ async function gatherCandidates(
           out.set(key, c);
         }
         for (const t of spec.terms)
-          credit(c, `${t.kind}:${t.name.toLowerCase()}`, `${t.kind} ${t.name}`);
-        // Hitomi results carry their own tag/artist/parody lists — credit extra profile terms they share.
-        if (r.source === "hitomi") {
-          for (const a of r.artists ?? []) {
-            const t = termIndex.get(`artist:${a.toLowerCase()}`);
-            if (t) credit(c, `artist:${a.toLowerCase()}`, `artist ${t.name}`);
-          }
-          for (const tag of r.tags ?? []) {
-            const t = termIndex.get(`tag:${tag.toLowerCase()}`);
-            if (t) credit(c, `tag:${tag.toLowerCase()}`, `tag ${t.name}`);
-          }
-          for (const parody of r.parodies ?? []) {
-            const t = termIndex.get(`series:${parody.toLowerCase()}`);
-            if (t)
-              credit(c, `series:${parody.toLowerCase()}`, `series ${t.name}`);
-          }
-        }
+          credit(c, keyOfTerm(t), `${t.kind} ${t.name}`);
+        // Hitomi results carry their own metadata — credit every other profile term they share.
+        if (r.source === "hitomi") creditProfileTerms(c, termIndex);
       }
     }
   }
@@ -1121,11 +1196,16 @@ async function doGenerate(
       : Promise.resolve(new Map());
   const kavitaSignals = await kavitaSignalsBuilt;
   signal?.throwIfAborted();
-  const profile = buildProfile(kavitaSignals, local);
   // Downloaded, queued, owned, dismissed, and unreviewed Following items are
   // hard exclusions. History is initially a freshness exclusion, then becomes
-  // the least-recent fallback pool.
+  // the least-recent fallback pool. It also says what the user was shown, which
+  // dislikes are compared with.
   const history = pruneHistory();
+  const profile = buildProfile(
+    kavitaSignals,
+    local,
+    history.map((entry) => entry.item)
+  );
   // One exclusion snapshot serves every eligibility pass of this roll. Mid-roll
   // taste/feedback changes bump profileRevision and re-run the roll, and the
   // response path (withOwned) revalidates against fresh state.
@@ -1147,8 +1227,9 @@ async function doGenerate(
   let items: RecommendationItem[] = [];
   let libraryPicks = 0;
   let candidateCount = 0;
+  // Dislikes only change scores, so they don't call for another search.
   const poolKey = JSON.stringify([
-    profile,
+    { ...profile, dislikedTerms: undefined },
     getDownloaderSettings().hitomiBannedTags,
   ]);
   if (candidatePoolExpired(providers) || candidatePool?.key !== poolKey) {
@@ -1158,6 +1239,7 @@ async function doGenerate(
       providers,
       candidates: new Map(),
       popular: [],
+      tagCounts: new Map(),
     };
   }
   const pool = candidatePool;
@@ -1215,25 +1297,23 @@ async function doGenerate(
     TOTAL_PICKS + RESERVE_PICKS;
   let candidates = eligibleLibrary();
   let popular = eligiblePopular();
-  let resolvedTags = new Map<string, ResolvedTagInfo>();
   signal?.throwIfAborted();
   if (!fillsPicksAndReserves(candidates, popular)) {
     if (
       profile.terms.length >= MIN_PROFILE_TERMS ||
       local.feedback.liked.length > 0
     ) {
-      resolvedTags = await resolveProfileTags(
+      const resolvedTags = await resolveProfileTags(
         profile,
         tagProvider,
         signal,
         await earlyTags
       );
       signal?.throwIfAborted();
+      for (const [key, info] of resolvedTags)
+        if (info.count > 0) pool.tagCounts.set(key, info.count);
       const termIndex = new Map(
-        profile.terms.map((term) => [
-          `${term.kind}:${term.name.toLowerCase()}`,
-          term,
-        ])
+        profile.terms.map((term) => [keyOfTerm(term), term])
       );
       const fetched = await gatherCandidates(
         buildQuerySpecs(profile, rng, resolvedTags),
@@ -1275,22 +1355,14 @@ async function doGenerate(
     }
   }
   candidateCount = candidates.size;
-  const globalTagCounts = new Map<string, number>();
-  for (const [name, info] of resolvedTags) {
-    if (info.count > 0) globalTagCounts.set(`tag:${name}`, info.count);
-  }
   rankCandidates(
     [...candidates.values()],
-    new Map(
-      profile.terms.map((term) => [
-        `${term.kind}:${term.name.toLowerCase()}`,
-        term.weight,
-      ])
-    ),
+    new Map(profile.terms.map((term) => [keyOfTerm(term), term.weight])),
     profile.language,
     {
       dislikedTerms: profile.dislikedTerms,
-      globalTagCounts: globalTagCounts.size > 0 ? globalTagCounts : undefined,
+      tagEvidence: profile.tagEvidence,
+      globalTagCounts: pool.tagCounts,
       preferredPageCount: profile.preferredPageCount,
     }
   );
@@ -1770,38 +1842,56 @@ function servedItem(
   return item;
 }
 
-/** Explicit feedback excludes this gallery and records its metadata as a soft negative taste signal. */
+/** The picks after a dismissal. */
+export interface DismissResponse extends RecommendationResponse {
+  /** For a gallery the user already has: the title of the closest owned copy, or null. */
+  closestCopy?: string | null;
+}
+
+/**
+ * Hide a gallery for good. "Not interested" also records its metadata as a soft
+ * negative taste signal; one the user already has never counts against
+ * similar galleries. Without a reason (a page from before the choice existed)
+ * the dismissal says nothing about taste.
+ */
 export async function dismissAndReplace(
   source: DoujinSource,
-  galleryId: string
-): Promise<RecommendationResponse> {
+  galleryId: string,
+  reason: DismissReason | null = null
+): Promise<DismissResponse> {
   return recommendationMutations.run(["displayed-set"], async () => {
     const cached = readDisplayedSet();
     const known = servedItem(cached, source, galleryId);
+    const saved = {
+      title: known.title,
+      artistsJson: JSON.stringify(known.artists),
+      tagsJson: JSON.stringify(
+        known.tags.map((name, i): GalleryTagEntry => ({
+          name,
+          ns: known.tagNamespaces?.[i] ?? null,
+        }))
+      ),
+      reason,
+      dismissedAt: new Date().toISOString(),
+    };
     getDb()
       .insert(schema.dismissedGalleries)
-      .values({
-        source,
-        galleryId,
-        title: known.title,
-        artistsJson: JSON.stringify(known.artists),
-        tagsJson: JSON.stringify(known.tags),
-      })
+      .values({ source, galleryId, ...saved })
       .onConflictDoUpdate({
         target: [
           schema.dismissedGalleries.source,
           schema.dismissedGalleries.galleryId,
         ],
-        set: {
-          title: known.title,
-          artistsJson: JSON.stringify(known.artists),
-          tagsJson: JSON.stringify(known.tags),
-        },
+        set: saved,
       })
       .run();
     profileRevision += 1;
-    if (!cached) return displayedRecommendations(cached);
-    return reconcileAndRespond(cached);
+    const response = cached
+      ? await reconcileAndRespond(cached)
+      : await displayedRecommendations(cached);
+    return reason === "owned"
+      ? { ...response, closestCopy: closestOwnedCopy(known) }
+      : response;
   });
 }
 

@@ -10,13 +10,14 @@ import {
   type Guard,
 } from "../../../../../server/src/contracts/guards";
 import type {
+  DismissReply,
   RecommendationSet,
   RecommendationSettings,
   RecommendationFeedback,
 } from "../recommendations";
 import { doujinSearchResultFields, isDoujinSearchResult } from "./gallery";
 
-export const isRecommendationSet: Guard<RecommendationSet> = objectOf({
+const recommendationSetFields = {
   date: isString,
   generatedAt: isString,
   mode: literal("library", "mixed", "popular"),
@@ -35,6 +36,13 @@ export const isRecommendationSet: Guard<RecommendationSet> = objectOf({
   ),
   ownedKeys: isStringArray,
   dismissedKeys: isStringArray,
+};
+export const isRecommendationSet: Guard<RecommendationSet> = objectOf(
+  recommendationSetFields
+);
+export const isDismissReply: Guard<DismissReply> = objectOf({
+  ...recommendationSetFields,
+  closestCopy: optional(nullable(isString)),
 });
 
 export const isRecommendationSettings: Guard<RecommendationSettings> = objectOf(

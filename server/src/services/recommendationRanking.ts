@@ -1,6 +1,11 @@
 import type { DoujinGallery, DoujinSearchResult } from "../downloader/types.js";
 import type { RecommendationItem } from "./recommendations.js";
-import { isBoilerplateTag } from "./recommendationProfile.js";
+import {
+  isBoilerplateTag,
+  tagKeyFor,
+  tagNameOfKey,
+  termKey,
+} from "./recommendationProfile.js";
 
 export interface Candidate {
   result: DoujinSearchResult;
@@ -10,10 +15,12 @@ export interface Candidate {
 }
 
 export interface RankingOptions {
-  /** Soft negative weights from dismissed galleries (`artist:...`, `tag:...`). */
+  /** Score penalties for disliked terms, by term key. */
   dislikedTerms?: Record<string, number>;
-  /** Real catalog counts for tags (`tag:...` -> gallery count) from Hitomi tagindex. */
-  globalTagCounts?: Map<string, number>;
+  /** Total weight of the galleries behind the tag weights (`TasteProfile.tagEvidence`). */
+  tagEvidence?: number;
+  /** Real catalog counts for tags (term key -> gallery count) from Hitomi tagindex. */
+  globalTagCounts?: ReadonlyMap<string, number>;
   /** Median page count of the user's library for subtle length affinity. */
   preferredPageCount?: number | null;
 }
@@ -24,29 +31,122 @@ const galleryKey = (result: DoujinSearchResult): string =>
 const artistKeys = (result: DoujinSearchResult): string[] => [
   ...new Set(result.artists.map(normalized).filter(Boolean)),
 ];
-const GLOBAL_CATALOG_REF = 250_000;
+
+/** Rough catalog size, used until enough counts are known to calibrate against. */
+const CATALOG_SIZE = 1_000_000;
+/** Counts needed to calibrate, and the share of them (the most common tags) it uses. */
+const CALIBRATION_TAGS = 8;
+const CALIBRATION_SHARE = 0.25;
+/** Galleries' worth of trust in a tag's usual share before the library's own share counts. */
+const TAG_PRIOR = 2;
+
+/**
+ * Each counted tag's usual share of galleries. Counts cover the whole catalog,
+ * whose size and tagging habits are unknown, so they are scaled until the most
+ * common tags are as common in total as they are in the library. Only the
+ * differences between tags are left to say what the user prefers. Rarer tags
+ * are left out of the scale: only those the user happens to own are counted at
+ * all, which would make every tag look more usual than it is.
+ */
+export function usualTagShares(
+  termWeights: ReadonlyMap<string, number>,
+  tagEvidence: number,
+  counts: ReadonlyMap<string, number> | undefined
+): Map<string, number> {
+  const shares = new Map<string, number>();
+  if (!counts) return shares;
+  let owned = 0;
+  let catalog = 0;
+  const common = [...counts]
+    .toSorted((a, b) => b[1] - a[1])
+    .slice(
+      0,
+      Math.max(CALIBRATION_TAGS, Math.ceil(counts.size * CALIBRATION_SHARE))
+    );
+  for (const [key, count] of common) {
+    owned += termWeights.get(key) ?? 0;
+    catalog += count;
+  }
+  const scale =
+    common.length >= CALIBRATION_TAGS && owned > 0 && tagEvidence > 0
+      ? owned / tagEvidence / catalog
+      : 1 / CATALOG_SIZE;
+  for (const [key, count] of counts)
+    shares.set(key, Math.min(0.9, count * scale));
+  return shares;
+}
+
+/**
+ * How much more often a tag is in the library than usual, on a log scale:
+ * positive for a preference, negative for a tag the user has little of. The
+ * less evidence there is either way, the closer it is to zero.
+ */
+export function tagAffinity(
+  weight: number,
+  tagEvidence: number,
+  usualShare: number
+): number {
+  const share = (weight + TAG_PRIOR * usualShare) / (tagEvidence + TAG_PRIOR);
+  const lift = Math.min(3, Math.max(-1.5, Math.log(share / usualShare)));
+  const evidence = Math.max(weight, tagEvidence * usualShare);
+  return lift * (evidence / (evidence + 3));
+}
+
+/** A tag the user has none of is weak evidence: it may just be new to them. */
+const UNKNOWN_TAG_WEIGHT = 0.3;
+
+/** Damped so a hundredfold count matters, but does not dominate linearly. */
+const damped = (weight: number) => 1 + Math.log2(1 + Math.max(0, weight));
 
 /** Recompute rather than accumulate: a gallery found by several queries gets one language bonus. */
 export function rankCandidates(
   candidates: Candidate[],
-  termWeights: Map<string, number>,
+  termWeights: ReadonlyMap<string, number>,
   preferredLanguage: string | null,
-  options?: RankingOptions
+  options: RankingOptions = {}
 ): void {
+  const has = (key: string) => termWeights.has(key);
+  /** Every tag of each candidate, under its profile key when it has one. */
+  const tagKeys = candidates.map(({ result, matched }) => {
+    const keys = new Set([...matched].filter((key) => key.startsWith("tag:")));
+    for (const [i, name] of result.tags.entries())
+      keys.add(tagKeyFor({ name, ns: result.tagNamespaces?.[i] }, has));
+    return keys;
+  });
   const tagFrequency = new Map<string, number>();
-  for (const candidate of candidates) {
-    const tags = new Set(
-      candidate.result.tags.map((tag) => `tag:${normalized(tag)}`)
+  for (const keys of tagKeys)
+    for (const key of keys)
+      tagFrequency.set(key, (tagFrequency.get(key) ?? 0) + 1);
+
+  const tagEvidence =
+    options.tagEvidence ??
+    Math.max(
+      0,
+      ...[...termWeights].map(([key, w]) => (key.startsWith("tag:") ? w : 0))
     );
-    for (const term of candidate.matched)
-      if (term.startsWith("tag:")) tags.add(term);
-    for (const tag of tags)
-      tagFrequency.set(tag, (tagFrequency.get(tag) ?? 0) + 1);
+  const catalogShares = usualTagShares(
+    termWeights,
+    tagEvidence,
+    options.globalTagCounts
+  );
+  const affinities = new Map<string, number>();
+  for (const [key, frequency] of tagFrequency) {
+    // Without a catalog count, the candidates themselves say how common a tag is.
+    const usual =
+      catalogShares.get(key) ?? (frequency + 1) / (candidates.length + 2);
+    const weight = termWeights.get(key);
+    const affinity =
+      weight === undefined
+        ? UNKNOWN_TAG_WEIGHT * tagAffinity(0, tagEvidence, usual)
+        : tagAffinity(weight, tagEvidence, usual);
+    affinities.set(
+      key,
+      isBoilerplateTag(tagNameOfKey(key)) ? affinity * 0.25 : affinity
+    );
   }
-  const maxRarity = Math.log2(1 + candidates.length);
-  const maxGlobalRarity = Math.log2(1 + GLOBAL_CATALOG_REF);
+
   // Only add a language bonus when candidates actually vary in language; adding a
-  // constant to every single candidate compresses roulette score ratios.
+  // constant to every candidate says nothing about any of them.
   const hitomiCandidates = candidates.filter(
     (c) => c.result.source === "hitomi"
   );
@@ -60,68 +160,40 @@ export function rankCandidates(
     );
 
   const nowMs = Date.now();
-  const disliked = options?.dislikedTerms;
-  const globalCounts = options?.globalTagCounts;
-  const preferredPages = options?.preferredPageCount ?? null;
+  const disliked = options.dislikedTerms ?? {};
+  const preferredPages = options.preferredPageCount ?? null;
 
-  for (const candidate of candidates) {
-    let artistSeriesScore = 0;
-    let tagScore = 0;
-    let matchedDistinctiveTags = 0;
-    const matchedKinds = new Set<string>();
-
-    for (const term of candidate.matched) {
-      const weight = termWeights.get(term);
-      if (weight === undefined) continue;
-      let contribution = 1 + Math.log2(1 + Math.max(0, weight));
-      if (term.startsWith("tag:")) {
-        const tagName = term.slice(4);
-        const globalCount = globalCounts?.get(term);
-        if (globalCount && globalCount > 0) {
-          contribution *= Math.min(
-            1,
-            Math.max(
-              0.2,
-              Math.log2(1 + GLOBAL_CATALOG_REF / globalCount) / maxGlobalRarity
-            )
-          );
-        } else {
-          // Smoothed inverse document frequency: a ubiquitous tag contributes
-          // less than a distinctive tag with the same ownership frequency.
-          const frequency = tagFrequency.get(term) ?? 1;
-          contribution *=
-            Math.log2(1 + candidates.length / frequency) / maxRarity;
-        }
-        if (isBoilerplateTag(tagName)) {
-          contribution *= 0.25;
-        } else {
-          matchedDistinctiveTags += 1;
-          matchedKinds.add("tag");
-        }
-        tagScore += contribution;
-      } else {
-        matchedKinds.add(term.startsWith("artist:") ? "artist" : "series");
-        artistSeriesScore += contribution;
-      }
-    }
-
-    // Tag precision: reward focused doujinshi over 30-tag "kitchen-sink" anthologies
-    // when both match the same number of taste tags.
-    const distinctiveResultTags = candidate.result.tags.filter(
-      (tag) => !isBoilerplateTag(tag)
-    ).length;
-    if (tagScore > 0 && distinctiveResultTags > 4) {
-      const precision = Math.min(
-        1,
-        matchedDistinctiveTags / distinctiveResultTags
+  for (const [index, candidate] of candidates.entries()) {
+    const strongest = (kind: string) =>
+      Math.max(
+        0,
+        ...[...candidate.matched].flatMap((term) => {
+          const weight = termWeights.get(term);
+          return weight !== undefined && term.startsWith(`${kind}:`)
+            ? [damped(weight)]
+            : [];
+        })
       );
-      tagScore *= 0.72 + 0.42 * precision;
-    }
+    const best = {
+      artist: strongest("artist"),
+      group: strongest("group"),
+      series: strongest("series"),
+      character: strongest("character"),
+    };
+    // A circle is usually its artist, and a character its series: the weaker
+    // of each pair confirms the stronger one rather than counting again.
+    const creatorScore = Math.max(best.artist, 0.8 * best.group);
+    const franchiseScore =
+      Math.max(0.7 * best.series, 0.6 * best.character) +
+      (best.series && best.character ? 0.5 : 0);
 
-    let score = artistSeriesScore + tagScore;
+    let tagScore = 0;
+    for (const key of tagKeys[index]) tagScore += affinities.get(key) ?? 0;
 
-    // Multi-axis synergy: matching both artist/series AND distinctive tags is a stronger signal.
-    if (matchedKinds.size >= 2) score += 0.75;
+    let score = creatorScore + franchiseScore + tagScore;
+
+    // Multi-axis synergy: a known creator or franchise with the right content is a stronger signal.
+    if (creatorScore + franchiseScore > 0 && tagScore > 0.5) score += 0.75;
 
     if (
       hasMixedLanguages &&
@@ -132,49 +204,43 @@ export function rankCandidates(
       score += 1.5;
     }
 
-    // Gentle recency and length alignment nudges when richer ranking options are active.
-    if (options) {
-      if (candidate.result.uploadedAt) {
-        const uploadedMs = Date.parse(candidate.result.uploadedAt);
-        if (
-          Number.isFinite(uploadedMs) &&
-          nowMs - uploadedMs >= 0 &&
-          nowMs - uploadedMs <= 90 * 86_400_000
-        ) {
-          score += 0.25;
-        }
-      }
-      if (
-        preferredPages &&
-        preferredPages > 0 &&
-        candidate.result.pageCount &&
-        candidate.result.pageCount > 0
-      ) {
-        const ratio = Math.abs(
-          Math.log2(candidate.result.pageCount / preferredPages)
-        );
-        if (ratio < 0.75) score += 0.25 * (1 - ratio / 0.75);
-      }
+    // Gentle recency and length alignment nudges.
+    if (candidate.result.uploadedAt) {
+      const age = nowMs - Date.parse(candidate.result.uploadedAt);
+      if (age >= 0 && age <= 90 * 86_400_000) score += 0.25;
+    }
+    if (preferredPages && preferredPages > 0 && candidate.result.pageCount) {
+      const ratio = Math.abs(
+        Math.log2(candidate.result.pageCount / preferredPages)
+      );
+      if (ratio < 0.75) score += 0.25 * (1 - ratio / 0.75);
     }
 
-    // Soft negative penalty from previously dismissed galleries.
-    if (disliked) {
-      let penalty = 0;
-      for (const artist of artistKeys(candidate.result)) {
-        const count = disliked[`artist:${artist}`];
-        if (count) penalty += Math.min(1.5, count * 0.5);
-      }
-      for (const tag of candidate.result.tags) {
-        if (isBoilerplateTag(tag)) continue;
-        const count = disliked[`tag:${normalized(tag)}`];
-        if (count) penalty += Math.min(1.0, count * 0.3);
-      }
-      if (penalty > 0) {
-        score = Math.max(score > 0 ? 0.05 : 0, score - Math.min(3, penalty));
-      }
-    }
+    let penalty = 0;
+    for (const artist of artistKeys(candidate.result))
+      penalty += disliked[termKey("artist", artist)] ?? 0;
+    for (const key of tagKeys[index]) penalty += disliked[key] ?? 0;
 
-    candidate.score = score;
+    candidate.score = score - Math.min(3, penalty);
+    // The strongest reasons lead: cards show only the first ones.
+    const strength = (reason: string) => {
+      const separator = reason.indexOf(" ");
+      const kind = reason.slice(0, separator);
+      if (kind !== "tag") return 10;
+      const name = reason.slice(separator + 1);
+      return Math.max(
+        -10,
+        ...[...tagKeys[index]]
+          .filter((key) => tagNameOfKey(key) === normalized(name))
+          .map((key) => affinities.get(key) ?? 0)
+      );
+    };
+    const strengths = new Map(
+      candidate.reasons.map((reason) => [reason, strength(reason)])
+    );
+    candidate.reasons = candidate.reasons.toSorted(
+      (a, b) => (strengths.get(b) ?? 0) - (strengths.get(a) ?? 0)
+    );
   }
 }
 
@@ -223,8 +289,8 @@ function overlapTerms(
   }
   for (const term of matched ?? []) {
     if (term.startsWith("series:")) terms.add(term);
-    else if (term.startsWith("tag:") && !isBoilerplateTag(term.slice(4)))
-      terms.add(term);
+    else if (term.startsWith("tag:") && !isBoilerplateTag(tagNameOfKey(term)))
+      terms.add(`tag:${tagNameOfKey(term)}`);
   }
   for (const reason of reasons) {
     if (reason.startsWith("tag ") || reason.startsWith("series ")) {
@@ -277,10 +343,25 @@ export function selectionExclusions(selected: RecommendationItem[]) {
   };
 }
 
+/** Share of the pool's score spread that makes a pick e times likelier. Lower is stricter. */
+const DRAW_TEMPERATURE = 0.25;
+/** Score spread a candidate loses when the earlier picks all share all of its terms. */
+const OVERLAP_COST = 0.5;
+
+function spread(values: number[]): number {
+  if (!values.length) return 0;
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+  return Math.sqrt(
+    values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length
+  );
+}
+
 /**
- * Seeded roulette sampling without replacement. Actual artist identities and
- * work identities are hard exclusions across passes; tag/series repetition
- * only reduces draw weight, so shared tastes cannot prevent filling the set.
+ * Seeded weighted sampling without replacement, where the weight grows
+ * exponentially with the score, so good matches clearly lead and the rest
+ * still rotate. Actual artist identities and work identities are hard
+ * exclusions across passes; tag/series repetition only lowers the score for
+ * the draw, so shared tastes cannot prevent filling the set.
  * Returns new picks only; callers carry earlier picks in alreadySelected.
  */
 export function selectRecommendations(
@@ -291,7 +372,9 @@ export function selectRecommendations(
 ): RecommendationItem[] {
   const exclusions = selectionExclusions(alreadySelected);
   const termCounts = new Map<string, number>();
+  let counted = 0;
   const countTerms = (terms: Set<string>): void => {
+    counted += 1;
     for (const term of terms)
       termCounts.set(term, (termCounts.get(term) ?? 0) + 1);
   };
@@ -302,29 +385,31 @@ export function selectRecommendations(
     keys: selectionKeys(candidate.result),
     terms: overlapTerms(candidate.result, candidate.reasons, candidate.matched),
   }));
+  // Equal scores still need a scale for overlap to matter.
+  const scale = Math.max(0.5, spread(candidates.map(({ score }) => score)));
   const out: RecommendationItem[] = [];
   while (out.length < count) {
     const eligible = pool.filter((entry) => exclusions.allows(entry.keys));
     if (!eligible.length) break;
-    let total = 0;
-    const weights = eligible.map((entry) => {
-      let overlap = 0;
-      for (const term of entry.terms) overlap += termCounts.get(term) ?? 0;
-      const weight = Math.max(0, entry.candidate.score) / (1 + overlap);
-      total += weight;
-      return weight;
+    const scores = eligible.map(({ candidate, terms }) => {
+      let shared = 0;
+      for (const term of terms) shared += termCounts.get(term) ?? 0;
+      const overlap = shared ? shared / (terms.size * counted) : 0;
+      return candidate.score / scale - OVERLAP_COST * overlap;
     });
+    const top = scores.reduce((max, score) => Math.max(max, score), -Infinity);
+    const weights = scores.map((score) =>
+      Math.exp((score - top) / DRAW_TEMPERATURE)
+    );
+    let draw = rng() * weights.reduce((sum, weight) => sum + weight, 0);
     let chosenIndex = eligible.length - 1;
-    if (total > 0) {
-      let draw = rng() * total;
-      for (let i = 0; i < eligible.length; i++) {
-        draw -= weights[i];
-        if (weights[i] > 0 && draw < 0) {
-          chosenIndex = i;
-          break;
-        }
+    for (const [i, weight] of weights.entries()) {
+      draw -= weight;
+      if (draw < 0) {
+        chosenIndex = i;
+        break;
       }
-    } else chosenIndex = Math.floor(rng() * eligible.length);
+    }
     const chosen = eligible[chosenIndex];
     exclusions.add(chosen.keys);
     countTerms(chosen.terms);
@@ -336,10 +421,14 @@ export function selectRecommendations(
   return out;
 }
 
+const isAnchor = (candidate: Candidate) =>
+  [...candidate.matched].some((term) => !term.startsWith("tag:"));
+
 /**
- * Balanced slot selection: reserves up to a third of slots for artist/series
- * anchor matches when available, then fills the remaining slots from the full
- * ranked pool while preserving artist/work uniqueness and tag diversity.
+ * Balanced slot selection: up to a third of the slots go to galleries by a
+ * known creator or from a known franchise, one in six explores the better half
+ * of the pool with even odds, and the rest come from the whole ranked pool.
+ * Artist/work uniqueness and tag diversity hold across all of them.
  */
 export function selectBalancedRecommendations(
   candidates: Candidate[],
@@ -348,41 +437,34 @@ export function selectBalancedRecommendations(
   alreadySelected: RecommendationItem[] = []
 ): RecommendationItem[] {
   if (count <= 0 || !candidates.length) return [];
-  const anchors = candidates.filter((c) =>
-    [...c.matched].some(
-      (t) => t.startsWith("artist:") || t.startsWith("series:")
-    )
-  );
-  const nonAnchors = candidates.filter(
-    (c) =>
-      ![...c.matched].some(
-        (t) => t.startsWith("artist:") || t.startsWith("series:")
+  const picks: RecommendationItem[] = [];
+  const take = (from: Candidate[], slots: number) => {
+    picks.push(
+      ...selectRecommendations(
+        from,
+        Math.min(slots, count - picks.length),
+        rng,
+        [...alreadySelected, ...picks]
       )
+    );
+  };
+  const anchors = candidates.filter(isAnchor);
+  if (anchors.length < candidates.length)
+    take(anchors, Math.max(1, Math.floor(count / 3)));
+  const exploring = Math.floor(count / 6);
+  take(candidates, count - picks.length - exploring);
+  const better = candidates
+    .toSorted((a, b) => b.score - a.score)
+    .slice(0, Math.ceil(candidates.length / 2));
+  take(
+    better.map((candidate) => ({ ...candidate, score: 0 })),
+    exploring
   );
-  if (!anchors.length || !nonAnchors.length) {
-    return selectRecommendations(candidates, count, rng, alreadySelected);
-  }
-  const anchorBudget = Math.min(
-    anchors.length,
-    Math.max(1, Math.floor(count / 3))
-  );
-  const anchorPicks = selectRecommendations(
-    anchors,
-    anchorBudget,
-    rng,
-    alreadySelected
-  );
-  const rest = selectRecommendations(
-    candidates,
-    count - anchorPicks.length,
-    rng,
-    [...alreadySelected, ...anchorPicks]
-  );
-  // Interleave anchor and taste picks gently instead of clumping all artist picks in row 1.
-  const combined = [...anchorPicks, ...rest];
-  for (let i = combined.length - 1; i > 0; i--) {
+  take(candidates, count - picks.length);
+  // Interleave the kinds of picks gently instead of clumping all artist picks in row 1.
+  for (let i = picks.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
-    [combined[i], combined[j]] = [combined[j], combined[i]];
+    [picks[i], picks[j]] = [picks[j], picks[i]];
   }
-  return combined;
+  return picks;
 }

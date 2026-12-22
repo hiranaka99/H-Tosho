@@ -11,10 +11,12 @@ import {
 } from "../contracts/recommendationFeedback.js";
 
 export {
+  DISMISS_REASONS,
   FEEDBACK_ACTIONS,
   foldArtist,
   normalizeArtist,
   normalizeTag,
+  type DismissReason,
   type FeedbackAction,
 } from "../contracts/recommendationFeedback.js";
 
@@ -38,7 +40,8 @@ function cloneFeedback(value: RecommendationFeedback): RecommendationFeedback {
   };
 }
 
-const isLiked = (item: unknown): item is DoujinSearchResult => {
+/** Guard for a search result saved as JSON. */
+export const isStoredResult = (item: unknown): item is DoujinSearchResult => {
   if (!isRecord(item)) return false;
   const r = item;
   return (
@@ -66,7 +69,7 @@ export function getRecommendationFeedback(): RecommendationFeedback {
     const stored = isRecord(parsedJson) ? parsedJson : {};
     const parsed: RecommendationFeedback = {
       liked: Array.isArray(stored.liked)
-        ? (stored.liked as unknown[]).filter(isLiked)
+        ? (stored.liked as unknown[]).filter(isStoredResult)
         : [],
       mutedArtists: Array.isArray(stored.mutedArtists)
         ? (stored.mutedArtists as unknown[]).filter(
@@ -103,6 +106,8 @@ export function saveRecommendationFeedback(
     const tags = item.tags.slice(0, 100);
     const tagNamespaces = item.tagNamespaces?.slice(0, tags.length);
     const parodies = item.parodies?.slice(0, 20);
+    const groups = item.groups?.slice(0, 20);
+    const characters = item.characters?.slice(0, 20);
     feedback = applyFeedback(feedback, action, target, {
       source: item.source,
       galleryId: item.galleryId,
@@ -113,6 +118,8 @@ export function saveRecommendationFeedback(
         ? { tagNamespaces }
         : {}),
       ...(parodies?.length ? { parodies } : {}),
+      ...(groups?.length ? { groups } : {}),
+      ...(characters?.length ? { characters } : {}),
       language: item.language,
     });
     if (feedback.liked.length > 500)

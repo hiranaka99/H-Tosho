@@ -905,7 +905,10 @@ export const dismissedGalleries = sqliteTable(
     galleryId: text("gallery_id").notNull(),
     title: text("title"),
     artistsJson: text("artists_json").notNull().default("[]"),
+    /** Tag names, or {name, ns} objects since the reason is kept. */
     tagsJson: text("tags_json").notNull().default("[]"),
+    /** owned | disliked; NULL when dismissed before the choice existed. */
+    reason: text("reason"),
     dismissedAt: text("dismissed_at")
       .notNull()
       .default(sql`(current_timestamp)`),

@@ -19,6 +19,7 @@ import {
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
+import type { DismissReason } from "../../../server/src/contracts/recommendationFeedback";
 import type { DoujinSearchResult, DoujinSource } from "../lib/api/doujin";
 import { downloadsCompleted } from "../lib/api/downloads";
 import { watchedGalleryFeed } from "../lib/api/following";
@@ -459,9 +460,9 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     }
   );
   const handleDismissRecommendation = React.useCallback(
-    async (item: DoujinSearchResult) => {
+    async (item: DoujinSearchResult, reason: DismissReason) => {
       setRecUndoHidden(false);
-      await doDismissGallery(item);
+      await doDismissGallery(item, reason);
     },
     [doDismissGallery]
   );
@@ -879,7 +880,9 @@ export function Home({ startupReady }: { startupReady: boolean }) {
             }
             onClose={() => setFeedbackItem(null)}
             onAction={(request) => void updateFeedback(request)}
-            onDismiss={() => void handleDismissRecommendation(feedbackItem)}
+            onDismiss={(reason) =>
+              void handleDismissRecommendation(feedbackItem, reason)
+            }
           />
         )}
         {review && (

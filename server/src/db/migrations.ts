@@ -485,6 +485,11 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
         "TEXT"
       );
     },
+    () => {
+      // 44: why a pick was dismissed. Earlier dismissals may mean either
+      // "already have it" or "not interested", so they stay NULL.
+      addColumnIfMissing(sqlite, "dismissed_galleries", "reason", "TEXT");
+    },
   ];
 }
 
