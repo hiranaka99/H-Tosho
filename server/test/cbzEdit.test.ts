@@ -42,7 +42,7 @@ test("editing ComicInfo.Series updates Kavita and refreshes only the edited arch
       {
         name: "ComicInfo.xml",
         data: Buffer.from(
-          "<ComicInfo><Series>Atashi ga Nuite Ageyo kka?</Series><Artist>Sample</Artist></ComicInfo>"
+          "<ComicInfo><Series>Atashi ga Nuite Ageyo kka?</Series><Artist>Sample</Artist><AgeRating>Adults Only 18+</AgeRating></ComicInfo>"
         ),
       },
     ])
@@ -93,10 +93,9 @@ test("editing ComicInfo.Series updates Kavita and refreshes only the edited arch
   );
   assert.ok(!listing.mock.calls.some((call) => call.arguments[0] === dataDir));
 
-  assert.equal(
-    parseComicInfo((await readComicInfo(file))!).fields.Series,
-    "Atashi ga Nuite Ageyokka?"
-  );
+  const { fields } = parseComicInfo((await readComicInfo(file))!);
+  assert.equal(fields.Series, "Atashi ga Nuite Ageyokka?");
+  assert.equal(fields.AgeRating, "Adults Only 18+");
   const update = requests.find((request) =>
     request.url.endsWith("/api/Series/update")
   );

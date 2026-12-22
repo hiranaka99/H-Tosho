@@ -140,6 +140,7 @@ const makeJob = (id: number, payload: JobPayload): Job => ({
 test("selected MangaDex title rewrites every chapter and renames the record via API", async () => {
   const files = ["Chapter 1.cbz", "Chapter 2.cbz"].map((name, index) => {
     const file = path.join(seriesDir, name);
+    const rating = index === 0 ? "<AgeRating>Adults Only 18+</AgeRating>" : "";
     fs.writeFileSync(
       file,
       buildZip([
@@ -147,7 +148,7 @@ test("selected MangaDex title rewrites every chapter and renames the record via 
         {
           name: "ComicInfo.xml",
           data: Buffer.from(
-            `<ComicInfo><Title>Chapter ${index + 1}</Title><Series>Old Name</Series></ComicInfo>`
+            `<ComicInfo><Title>Chapter ${index + 1}</Title><Series>Old Name</Series>${rating}</ComicInfo>`
           ),
         },
       ])
@@ -228,12 +229,12 @@ test("selected MangaDex title rewrites every chapter and renames the record via 
   assert.ok(summary.pushed?.includes("name"));
   assert.equal(summary.coverUpdated, false);
   assert.equal(summary.volumeCoversUpdated, 0);
-  // Every chapter carries the new Series value.
-  for (const file of files)
-    assert.equal(
-      parseComicInfo((await readComicInfo(file))!).fields.Series,
-      "Live!: Soto de Koubi Shiyou!"
-    );
+  // Every chapter carries the new Series value and keeps its own rating.
+  for (const [index, file] of files.entries()) {
+    const { fields } = parseComicInfo((await readComicInfo(file))!);
+    assert.equal(fields.Series, "Live!: Soto de Koubi Shiyou!");
+    assert.equal(fields.AgeRating, index === 0 ? "Adults Only 18+" : undefined);
+  }
   // The record is renamed in place via /Series/update — no scan, no new entry.
   const updates = state.requests.filter((request) =>
     request.url.endsWith("/api/Series/update")
