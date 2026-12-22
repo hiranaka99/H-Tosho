@@ -55,9 +55,23 @@ export function removeSeriesMatch(
           const boundary = history.findIndex(
             (entry) => entry.action === "unmatched"
           );
-          const details = (
+          const recent = (
             boundary < 0 ? history : history.slice(0, boundary)
           ).map((entry) => parseHistoryDetails(entry.detailsJson));
+          // The event stays visible in history, but a reverted replacement
+          // can no longer authorize clearing the previous match's fields.
+          const undone = new Set(
+            recent.flatMap((entry) =>
+              typeof entry?.undoOfOperationId === "string"
+                ? [entry.undoOfOperationId]
+                : []
+            )
+          );
+          const details = recent.filter(
+            (entry) =>
+              typeof entry?.operationId !== "string" ||
+              !undone.has(entry.operationId)
+          );
           const protectedFields = getFieldPolicy(seriesId).lockedFields;
           const protectedPayloadKeys = new Set<string>(
             protectedFields.map((field) =>

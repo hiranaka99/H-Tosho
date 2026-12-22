@@ -63,6 +63,13 @@ const LIST_LABELS = {
   artists: ["artist", "artists"],
 } as const;
 
+/** The provider title a check compares (see services/titleChoices). */
+export interface ProposedTitle {
+  title: string;
+  /** A different title is now preferred, even if it was already offered. */
+  defaultChanged: boolean;
+}
+
 function preview(values: string[]): string {
   return values.length <= 3
     ? values.join(", ")
@@ -78,19 +85,22 @@ function preview(values: string[]): string {
 export function diffMatchedMetadata(
   applied: SeriesMetadata,
   latest: SeriesMetadata,
-  protectedFields: readonly string[] = []
+  protectedFields: readonly string[] = [],
+  proposed: ProposedTitle = { title: latest.title, defaultChanged: false }
 ): MatchUpdateChange[] {
   const changes: MatchUpdateChange[] = [];
   const allowed = (field: ProtectedField) => !protectedFields.includes(field);
   // The applied title can be any alternative the user chose, so only a
-  // provider title outside every option seen at apply time is new.
-  const latestTitle = text(latest.title);
+  // provider title outside every option seen at apply time is new, unless the
+  // preferred title in the chosen language has changed.
+  const latestTitle = text(proposed.title);
   if (
     allowed("title") &&
     latestTitle &&
-    ![applied.title, ...(applied.titleOptions ?? [])].some(
-      (title) => key(title) === key(latestTitle)
-    )
+    (proposed.defaultChanged ||
+      ![applied.title, ...(applied.titleOptions ?? [])].some(
+        (title) => key(title) === key(latestTitle)
+      ))
   ) {
     changes.push({ field: "title", summary: `Title: ${latestTitle}` });
   }

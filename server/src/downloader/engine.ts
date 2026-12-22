@@ -63,6 +63,7 @@ import type { DoujinGallery } from "./types.js";
 import { parseDoujinSource, type DoujinSource } from "../contracts/doujin.js";
 import { errnoCode, isOneOf } from "../contracts/guards.js";
 import {
+  doujinFeaturesOn,
   getDownloaderSettings,
   type DownloaderSettings,
 } from "../services/settings.js";
@@ -271,9 +272,15 @@ export class DownloadQueue {
   /** Process start (ms): staging dirs older than this belong to a dead process. */
   private startedAt = 0;
   private settingsProvider: () => DownloaderSettings;
+  /** While true, queued downloads stay queued; running ones finish. */
+  private held: () => boolean;
 
-  constructor(settingsProvider: () => DownloaderSettings) {
+  constructor(
+    settingsProvider: () => DownloaderSettings,
+    held: () => boolean = () => false
+  ) {
     this.settingsProvider = settingsProvider;
+    this.held = held;
   }
   /** Recover persistent queue state after process startup, clean orphans, then run queued work. */
   start(): void {
@@ -315,7 +322,7 @@ export class DownloadQueue {
     void this.pump();
   }
 
-  /** Respond to updated downloader settings (e.g. increased maxConcurrentDownloads). */
+  /** Respond to updated settings (e.g. increased maxConcurrentDownloads, or no longer held). */
   onSettingsChanged(): void {
     if (this.shuttingDown) return;
     void this.pump();
@@ -1456,7 +1463,7 @@ export class DownloadQueue {
   // ---------------- Pump / concurrency ----------------
 
   private claimNext(): DownloadRow | null {
-    if (this.shuttingDown) return null;
+    if (this.shuttingDown || this.held()) return null;
     const db = getDb();
     const activeIds = [...this.activeRuns.keys()];
     const row = db
@@ -1583,7 +1590,7 @@ export class DownloadQueue {
       const settings = this.settingsProvider();
       if (!settings.downloadDirectory) {
         throw new Error(
-          "No download directory configured. Set an output folder in Settings first."
+          "No download directory configured. Set an output folder in Settings → Downloads first."
         );
       }
       const provider = getDoujinProvider(row.source);
@@ -1980,4 +1987,7 @@ function pickLiveFields(t: DownloadTask): LiveFields {
 }
 
 /** Shared singleton wired to live settings at construction time. */
-export const downloadQueue = new DownloadQueue(() => getDownloaderSettings());
+export const downloadQueue = new DownloadQueue(
+  () => getDownloaderSettings(),
+  () => !doujinFeaturesOn()
+);

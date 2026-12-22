@@ -31,7 +31,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router";
 import { fieldPolicy, saveFieldPolicy } from "../lib/api/fieldPolicy";
-import { lowConfidenceCount, type SeriesRow } from "../lib/api/libraries";
+import { lowConfidenceCount } from "../lib/api/libraries";
 import { metadataHistory } from "../lib/api/metadata";
 import {
   appliedCover as getAppliedCover,
@@ -39,7 +39,6 @@ import {
   identify as identifySeries,
   manualMatch,
   repairSeriesCover,
-  series as getSeries,
   seriesCandidateMetadata,
   unmatch as unmatchSeries,
   volumeCovers,
@@ -52,7 +51,14 @@ import {
 } from "../lib/api/series";
 import { PROVIDER_NAMES, cn, errorMessage, withUniqueKeys } from "../lib/utils";
 import { toast } from "../lib/toast";
-import { Button, Input, Label, ProviderBadge, Spinner } from "./ui";
+import {
+  Button,
+  Input,
+  Label,
+  MediaTypeBadge,
+  ProviderBadge,
+  Spinner,
+} from "./ui";
 import {
   Dialog,
   DialogContent,
@@ -73,15 +79,16 @@ import {
   unmatchedRow,
   withCover,
 } from "../lib/shelfCache";
+import { lazyPart } from "../lib/lazyPart";
 
 const loadArtistWorksBrowser = () => import("./ArtistWorksBrowser");
-const ArtistWorksBrowser = React.lazy(() =>
+const ArtistWorksBrowser = lazyPart(() =>
   loadArtistWorksBrowser().then((m) => ({
     default: m.ArtistWorksBrowser,
   }))
 );
 const loadMetadataHistory = () => import("./MetadataHistory");
-const MetadataHistory = React.lazy(() =>
+const MetadataHistory = lazyPart(() =>
   loadMetadataHistory().then((m) => ({ default: m.MetadataHistory }))
 );
 
@@ -733,6 +740,8 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const [excluded, setExcluded] = React.useState<ReadonlySet<string>>(
     new Set()
   );
+  // null follows the default: unchecked when Keep current title is on, checked otherwise.
+  const [titleChoice, setTitleChoice] = React.useState<boolean | null>(null);
   // null follows the default: replace the cover unless it is already applied.
   const [coverChoice, setCoverChoice] = React.useState<boolean | null>(null);
   const protection = useQuery({
@@ -749,10 +758,6 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const protectedKeys = React.useMemo(
     () => new Set<string>(lockedFields ?? []),
     [lockedFields]
-  );
-  const effectiveExcluded = React.useMemo(
-    () => new Set([...excluded, ...protectedKeys]),
-    [excluded, protectedKeys]
   );
   const policyQueue = React.useMemo(
     () =>
@@ -807,6 +812,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   if (selectedId !== choicesFor) {
     setChoicesFor(selectedId);
     setExcluded(new Set());
+    setTitleChoice(null);
     setCoverChoice(null);
     setSelectedTitle(null);
   }
@@ -874,64 +880,6 @@ export const IdentifyModal = React.memo(function IdentifyModal({
     }),
     staleTime: 60_000,
   });
-
-  // Identification can update the saved confidence score even before applying:
-  // the server rewrites the stored match's score when that match reappears in
-  // the results with a different score. Mirror exactly that change into the
-  // cached rows instead of refetching every library shelf and this series.
-  const identifyOutcome = identify.data;
-  React.useEffect(() => {
-    if (!identifyOutcome) return undefined;
-    let cancelled = false;
-    void (async () => {
-      // Reuses the cached (or in-flight) series detail the caller already loads.
-      const detail = await qc
-        .ensureQueryData({
-          queryKey: queryKeys.series(seriesId),
-          queryFn: ({ signal }) => getSeries(seriesId, { signal }),
-        })
-        .catch(() => null);
-      const storedMatch = detail?.match;
-      if (
-        cancelled ||
-        !storedMatch?.providerId ||
-        !storedMatch.providerSeriesId
-      )
-        return;
-      const storedCandidate = identifyOutcome.candidates.find(
-        (candidate) =>
-          candidate.providerId === storedMatch.providerId &&
-          candidate.providerSeriesId === storedMatch.providerSeriesId
-      );
-      if (!storedCandidate || storedCandidate.score === storedMatch.matchScore)
-        return;
-      const score = storedCandidate.score;
-      qc.setQueryData<Awaited<ReturnType<typeof getSeries>>>(
-        queryKeys.series(seriesId),
-        (prev) =>
-          prev?.match
-            ? { ...prev, match: { ...prev.match, matchScore: score } }
-            : prev
-      );
-      qc.setQueriesData<SeriesRow[]>(
-        { queryKey: queryKeys.librarySeries() },
-        (rows) =>
-          rows?.some((row) => row.id === seriesId && row.matchScore !== score)
-            ? rows.map((row) =>
-                row.id === seriesId ? { ...row, matchScore: score } : row
-              )
-            : rows
-      );
-      // Membership of the review queue and its count depend on the score.
-      void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
-      void qc.invalidateQueries({
-        queryKey: queryKeys.librarySeries("review"),
-      });
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [identifyOutcome, qc, seriesId]);
 
   const apply = useMutation({
     mutationFn: async (p: {
@@ -1355,6 +1303,19 @@ export const IdentifyModal = React.memo(function IdentifyModal({
     );
   const coverEnabled = coverChoice ?? !coverAlreadyApplied;
 
+  const keepCurrentTitle = Boolean(preview.data?.titleChoices.keepCurrentTitle);
+  const titleIncluded = titleChoice ?? !keepCurrentTitle;
+  const userExcluded = React.useMemo(() => {
+    const next = new Set(excluded);
+    if (!titleIncluded) next.add("title");
+    else next.delete("title");
+    return next;
+  }, [excluded, titleIncluded]);
+  const effectiveExcluded = React.useMemo(
+    () => new Set([...userExcluded, ...protectedKeys]),
+    [userExcluded, protectedKeys]
+  );
+
   const doApply = (
     ids: { providerId: string; providerSeriesId: string },
     opts?: {
@@ -1367,7 +1328,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
     apply.mutate({
       ...ids,
       ...opts,
-      excludedFields: [...excluded],
+      excludedFields: [...userExcluded],
       cover: coverEnabled,
     });
   };
@@ -1429,11 +1390,11 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   );
   const includedChanges = changedRows.filter(
     ({ row, kind }) =>
-      kind === "change" && !(row.field && excluded.has(row.field))
+      kind === "change" && !(row.field && userExcluded.has(row.field))
   ).length;
   const skippedByUser = changedRows.filter(
     ({ row, kind }) =>
-      kind === "change" && !!row.field && excluded.has(row.field)
+      kind === "change" && !!row.field && userExcluded.has(row.field)
   ).length;
   const coverLocked = protectedKeys.has("cover");
   const coverIncluded = !!diff?.coverCandidate && coverEnabled && !coverLocked;
@@ -1474,14 +1435,21 @@ export const IdentifyModal = React.memo(function IdentifyModal({
       ? `Apply ${plural(totalChanges, "change")}`
       : "Apply match";
 
-  const toggleField = React.useCallback((field: string) => {
-    setExcluded((prev) => {
-      const next = new Set(prev);
-      if (next.has(field)) next.delete(field);
-      else next.add(field);
-      return next;
-    });
-  }, []);
+  const toggleField = React.useCallback(
+    (field: string) => {
+      if (field === "title") {
+        setTitleChoice((prev) => !(prev ?? !keepCurrentTitle));
+        return;
+      }
+      setExcluded((prev) => {
+        const next = new Set(prev);
+        if (next.has(field)) next.delete(field);
+        else next.add(field);
+        return next;
+      });
+    },
+    [keepCurrentTitle]
+  );
   const selectArtistWork = React.useCallback(
     (candidate: MatchCandidate) => {
       setManualCandidate(candidate);
@@ -1684,6 +1652,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                       Current match
                     </span>
                     <ProviderBadge id={match.providerId} />
+                    <MediaTypeBadge type={currentCandidate?.type} />
                     {typeof match.matchScore === "number" &&
                       ` · ${Math.round(match.matchScore * 100)}%`}
                   </p>
@@ -1841,6 +1810,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                               <ProviderBadge id={c.providerId} />
+                              <MediaTypeBadge type={c.type} />
                               {picked ? (
                                 <span className="text-xs text-muted">
                                   Picked by you
@@ -1899,6 +1869,14 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                       onSubmit={submitManualUrl}
                       loadButtonRef={manualLoadButton}
                     />
+                    {Object.entries(outcome?.skippedProviders ?? {}).map(
+                      ([id, reason]) => (
+                        <p key={id} className="break-words text-xs text-muted">
+                          Skipped {PROVIDER_NAMES[id] ?? id} because it {reason}
+                          .
+                        </p>
+                      )
+                    )}
                     {outcome?.errors &&
                       Object.keys(outcome.errors).length > 0 && (
                         <details className="group">
@@ -1939,6 +1917,9 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                   <div className="flex min-w-0 flex-col gap-4">
                     <div className="flex flex-wrap items-center gap-2 text-sm">
                       <ProviderBadge id={selected.providerId} />
+                      <MediaTypeBadge
+                        type={preview.data?.type ?? selected.type}
+                      />
                       <span className="min-w-0 break-words font-medium">
                         {preview.data?.title ?? selected.title}
                       </span>
@@ -2390,7 +2371,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                             selectedTitle: hasTitleChoice
                               ? resolvedTitle
                               : undefined,
-                            excludedFields: [...excluded],
+                            excludedFields: [...userExcluded],
                             cover: coverEnabled,
                             score: reviewingExistingMatch
                               ? undefined

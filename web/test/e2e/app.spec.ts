@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./webApp";
 import { renderStamp } from "./renderStamp";
 
 async function navigate(page: Page, name: string, blocked = false) {
@@ -79,18 +80,15 @@ test("a new Home tab starts primary requests during auth and defers secondary re
     await tab.goto("/");
     await expect
       .poll(() => requests.toSorted())
-      .toEqual([
-        "/api/auth/status",
-        "/api/home/matches",
-        "/api/home/updates",
-        "/api/watched-searches/feed",
-      ]);
+      .toEqual(["/api/auth/status", "/api/home/matches", "/api/home/updates"]);
   } finally {
     auth.resolve();
   }
   // The shell starts the defer timers. Suspense can keep the skeleton
   // visible until the clock advances even after Home has downloaded.
   await expect(tab.getByRole("main")).toBeVisible();
+  // Only the auth reply confirms that gallery features are on.
+  await expect.poll(() => requests).toContain("/api/watched-searches/feed");
   await tab.clock.runFor(149);
   expect(requests).not.toContain("/api/jobs");
   expect(requests).not.toContain("/api/series/low-confidence");
@@ -101,6 +99,27 @@ test("a new Home tab starts primary requests during auth and defers secondary re
   await expect.poll(() => requests).toContain("/api/jobs");
   await expect.poll(() => requests).toContain("/api/series/low-confidence");
   await tab.close();
+});
+
+test("old Settings links keep their section on the renamed tab", async ({
+  page,
+}) => {
+  for (const [old, tab, section] of [
+    ["general", "Kavita", "library-folders"],
+    ["providers", "Sources", "metadata-providers"],
+    ["downloader", "Downloads", "downloader"],
+    ["downloader", "Sources", "ehentai-account"],
+    ["downloader", "Kavita", "library-folders"],
+  ]) {
+    await page.goto(`/settings?tab=${old}#${section}`);
+    await expect(
+      page.getByRole("tab", { name: tab, selected: true })
+    ).toBeVisible();
+    await expect(page).toHaveURL(
+      `/settings?tab=${tab.toLowerCase()}#${section}`
+    );
+    await expect(page.locator(`#${section}`)).toBeVisible();
+  }
 });
 
 test("Settings keeps hidden drafts mounted without rendering them on tab switches", async ({
@@ -181,6 +200,7 @@ test("changing Kavita servers clears cached library series before returning to L
   ).toBeVisible();
   await navigate(page, "Settings");
   await page.locator("#kavita-base-url").fill("https://b.test");
+  await page.locator("#kavita-auth-key").fill("key-b");
   const saveBar = page.getByRole("region", { name: "Unsaved settings" });
   await saveBar
     .getByRole("button", { name: "Save changes", exact: true })
@@ -251,6 +271,257 @@ test("saving a Kavita connection shows the save's test result without checking K
   expect(errors).toEqual([]);
 });
 
+test("changing the Kavita address asks for the Auth Key again and says why", async ({
+  page,
+}) => {
+  const saves: unknown[] = [];
+  let baseUrl = "https://a.test";
+  let restored = false;
+  let releaseStatus!: () => void;
+  const statusReleased = new Promise<void>((resolve) => {
+    releaseStatus = resolve;
+  });
+  await page.route("**/api/kavita/status", async (route) => {
+    if (restored) await statusReleased;
+    await route.fulfill({
+      json: { configured: true, baseUrl, hasApiKey: true, error: null },
+    });
+  });
+  await page.route("**/api/kavita/connection", async (route) => {
+    saves.push(route.request().postDataJSON());
+    baseUrl = "https://b.test";
+    await route.fulfill({
+      json: {
+        saved: true,
+        connected: false,
+        test: "Unauthorized",
+        error: "Unauthorized",
+        canRestore: true,
+        previousBaseUrl: "https://a.test",
+      },
+    });
+  });
+  await page.route("**/api/kavita/connection/restore", async (route) => {
+    baseUrl = "https://a.test";
+    restored = true;
+    await route.fulfill({ json: { restored: true, baseUrl } });
+  });
+  await page.goto("/settings");
+  const address = page.locator("#kavita-base-url");
+  const key = page.locator("#kavita-auth-key");
+  const keepsKey = page.getByText("A key is saved. Leave blank to keep it.");
+  const asksForKey = page.getByText(
+    "The server address changed, so enter its Auth Key. H-Tosho only sends the saved key to the address it was saved for."
+  );
+  await expect(address).toHaveValue("https://a.test");
+  await expect(keepsKey).toBeVisible();
+
+  // Another spelling of the saved address still uses the saved key.
+  await address.fill("https://a.test/");
+  await expect(keepsKey).toBeVisible();
+  await expect(asksForKey).toHaveCount(0);
+
+  await address.fill("https://b.test");
+  await expect(asksForKey).toBeVisible();
+  await expect(keepsKey).toHaveCount(0);
+  const saveButton = page
+    .getByRole("region", { name: "Unsaved settings" })
+    .getByRole("button", { name: "Save changes", exact: true });
+  await saveButton.click();
+  await expect(key).toBeFocused();
+  await expect(key).toHaveAttribute("aria-invalid", "true");
+  expect(saves).toEqual([]);
+
+  await key.fill("key-b");
+  await saveButton.click();
+  await expect(
+    page.getByText("Saved, but the connection test failed.", { exact: true })
+  ).toBeVisible();
+  expect(saves).toEqual([{ baseUrl: "https://b.test", apiKey: "key-b" }]);
+  await expect(keepsKey).toBeVisible();
+
+  // The previous connection comes back without its key, even before Kavita
+  // answers the status check that follows.
+  await page
+    .getByRole("button", { name: "Revert to previous connection" })
+    .click();
+  await expect(
+    page.getByText("Previous connection restored.", { exact: true })
+  ).toBeVisible();
+  await expect(address).toHaveValue("https://a.test");
+  await expect(key).toHaveValue("");
+  await expect(keepsKey).toBeVisible();
+  await expect(asksForKey).toHaveCount(0);
+  releaseStatus();
+  // Nothing is left to save or discard.
+  await expect(saveButton).toHaveCount(0);
+});
+
+for (const [name, reply, title] of [
+  [
+    "a move of the same Kavita server",
+    { connected: true, test: "Connected (Kavita 0.9.1.0)", error: null },
+    "Saved. Connected (Kavita 0.9.1.0).",
+  ],
+  [
+    "a move of the same Kavita server whose test failed",
+    { connected: false, test: "Unauthorized", error: "Unauthorized" },
+    "Saved, but the connection test failed.",
+  ],
+] as const)
+  test(`${name} says that its records were kept`, async ({ page }) => {
+    await page.route("**/api/kavita/connection", (route) =>
+      route.fulfill({
+        json: {
+          saved: true,
+          canRestore: !reply.connected,
+          version: reply.connected ? "0.9.1.0" : null,
+          recordsMoved: true,
+          previousBaseUrl: "https://a.test",
+          ...reply,
+        },
+      })
+    );
+    await page.goto("/settings");
+    await page.locator("#kavita-base-url").fill("https://b.test");
+    await page.locator("#kavita-auth-key").fill("key");
+    await page
+      .getByRole("region", { name: "Unsaved settings" })
+      .getByRole("button", { name: "Save changes", exact: true })
+      .click();
+    const card = page.locator("#kavita-connection");
+    await expect(card.getByText(title, { exact: true })).toBeVisible();
+    await expect(
+      card.getByText(
+        "H-Tosho recognized the same Kavita server at its new address. Your matches, Protected Fields, library settings and history were kept."
+      )
+    ).toBeVisible();
+  });
+
+/** A saved connection to a.test and an offline b.test, so saving b.test asks whether it is the same server. */
+async function changeToUnknownServer(page: Page) {
+  const saves: unknown[] = [];
+  await page.route("**/api/kavita/status", (route) =>
+    route.fulfill({
+      json: {
+        configured: true,
+        baseUrl: "https://a.test",
+        hasApiKey: true,
+        error: null,
+      },
+    })
+  );
+  await page.route("**/api/kavita/connection", (route) => {
+    const body = route.request().postDataJSON() as { sameServer?: boolean };
+    saves.push(body);
+    return route.fulfill({
+      json: {
+        saved: body.sameServer !== undefined,
+        askSameServer: body.sameServer === undefined,
+        connected: false,
+        test: "fetch failed",
+        error: "fetch failed",
+        canRestore: body.sameServer !== undefined,
+        recordsMoved: body.sameServer,
+        previousBaseUrl: "https://a.test",
+      },
+    });
+  });
+  await page.goto("/");
+  await navigate(page, "Settings");
+  await expect(page.locator("#kavita-base-url")).toHaveValue("https://a.test");
+  await page.locator("#kavita-base-url").fill("https://b.test");
+  await page.locator("#kavita-auth-key").fill("key-b");
+  return {
+    saves,
+    question: page.getByRole("dialog", {
+      name: "Is this the same Kavita server?",
+    }),
+    saveButton: page
+      .getByRole("region", { name: "Unsaved settings" })
+      .getByRole("button", { name: "Save changes", exact: true }),
+  };
+}
+const unanswered = { baseUrl: "https://b.test", apiKey: "key-b" };
+
+for (const [answer, sameServer] of [
+  ["Same server", true],
+  ["Different server", false],
+] as const)
+  test(`an unknown Kavita address asks before saving, and "${answer}" is sent with the save`, async ({
+    page,
+  }, testInfo) => {
+    const { saves, question, saveButton } = await changeToUnknownServer(page);
+    await saveButton.click();
+    await expect(question).toBeVisible();
+    // It names the problem, in case the address is mistyped.
+    await expect(question).toContainText("could not reach this address");
+    // Each answer says what happens to matches and Protected Fields.
+    for (const name of ["Same server", "Different server"])
+      await expect(
+        question.getByRole("listitem").filter({ hasText: name })
+      ).toContainText(/matches.*Protected Fields/i);
+    await page.screenshot({
+      path: `.impeccable/review/same-server-${testInfo.project.name}.png`,
+    });
+    expect(saves).toEqual([unanswered]);
+    await question.getByRole("button", { name: answer, exact: true }).click();
+    await expect(question).toHaveCount(0);
+    const card = page.locator("#kavita-connection");
+    await expect(
+      card.getByText("Saved, but the connection test failed.", { exact: true })
+    ).toBeVisible();
+    await expect(
+      card.getByText(
+        "Your matches, Protected Fields, library settings and history moved to the new address."
+      )
+    ).toHaveCount(sameServer ? 1 : 0);
+    expect(saves).toEqual([unanswered, { ...unanswered, sameServer }]);
+  });
+
+test("cancelling the same-server question keeps the current connection and the entered values", async ({
+  page,
+}) => {
+  const { saves, question, saveButton } = await changeToUnknownServer(page);
+  await saveButton.click();
+  await question.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(question).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("region", { name: "Unsaved settings" })
+      .getByText(/The current connection is still in use\./)
+  ).toBeVisible();
+  await expect(page.locator("#kavita-base-url")).toHaveValue("https://b.test");
+  await expect(page.locator("#kavita-auth-key")).toHaveValue("key-b");
+  expect(saves).toEqual([unanswered]);
+  // Saving again asks again.
+  await saveButton.click();
+  await expect(question).toBeVisible();
+});
+
+test("the same-server question works while leaving Settings, and Back cancels it", async ({
+  page,
+}) => {
+  const { saves, question, saveButton } = await changeToUnknownServer(page);
+  const guard = page.getByRole("dialog", {
+    name: "Save your settings changes?",
+  });
+  await saveButton.click();
+  await expect(question).toBeVisible();
+  await page.goBack();
+  await expect(question).toHaveCount(0);
+  await guard.getByRole("button", { name: "Save & leave" }).click();
+  await question
+    .getByRole("button", { name: "Same server", exact: true })
+    .click();
+  await expect(page).not.toHaveURL(/\/settings/);
+  expect(saves).toEqual([
+    unanswered,
+    unanswered,
+    { ...unanswered, sameServer: true },
+  ]);
+});
+
 test("login, lazy page navigation, deep links, theme and logout work", async ({
   page,
 }, testInfo) => {
@@ -296,6 +567,9 @@ test("login, lazy page navigation, deep links, theme and logout work", async ({
   await expect(
     page.getByRole("button", { name: "Sign in", exact: true })
   ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "How to reset a forgotten password" })
+  ).toHaveAttribute("href", /H-Tosho#reset-a-forgotten-password$/);
   expect(
     await page.evaluate(() => localStorage.getItem("h-tosho:auth-hint"))
   ).toBeNull();
@@ -525,6 +799,37 @@ test("Save all reports the sections it saved and keeps a failed section to retry
   await page.reload();
   await expect(interval).toHaveValue(hours);
   await expect(refresh).toHaveValue(days);
+});
+
+test("Settings saves the title language, which starts as English", async ({
+  page,
+}) => {
+  await navigate(page, "Settings");
+  await page.getByRole("tab", { name: "Sources", exact: true }).click();
+  const language = page.getByLabel("Preferred title", { exact: true });
+  await expect(language).toHaveValue("english");
+  await expect(language.locator("option")).toHaveText([
+    "English",
+    "Romaji",
+    "Native",
+    "Provider's default",
+    "Keep current title",
+  ]);
+  const save = async (value: string) => {
+    await language.selectOption(value);
+    const saveBar = page.getByRole("region", { name: "Unsaved settings" });
+    await saveBar
+      .getByRole("button", { name: "Save changes", exact: true })
+      .click();
+    await expect(
+      saveBar.getByText("All changes saved.", { exact: true })
+    ).toBeVisible();
+    await page.reload();
+    await expect(language).toHaveValue(value);
+  };
+  await save("native");
+  await save("keep");
+  await save("english");
 });
 
 test("Settings tabs mount on first visit, keep drafts, jump to fields across tabs, and clear stale test results on edit", async ({

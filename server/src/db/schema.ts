@@ -9,6 +9,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 import { needsAttentionSql } from "./jobAttention.js";
+import { LIBRARY_CONTENT_TYPES } from "../contracts/libraryContentType.js";
 
 /**
  * Drizzle ORM schema for H-Tosho's local SQLite store.
@@ -31,6 +32,9 @@ export const metadataOperations = sqliteTable(
     seriesId: integer("series_id").notNull(),
     jobId: integer("job_id"),
     restoredFromOperationId: text("restored_from_operation_id"),
+    matchUndo: text("match_undo"),
+    matchBeforeJson: text("match_before_json"),
+    matchAfterJson: text("match_after_json"),
     origin: text("origin").notNull(),
     status: text("status").notNull().default("running"),
     version: integer("version").notNull().default(1),
@@ -251,8 +255,12 @@ export const providerPriorities = sqliteTable("provider_priorities", {
 
 export const libraryOverrides = sqliteTable("library_overrides", {
   libraryId: integer("library_id").primaryKey(),
+  contentType: text("content_type", { enum: LIBRARY_CONTENT_TYPES })
+    .notNull()
+    .default("automatic"),
   priorityJson: text("priority_json").notNull().default("[]"),
   autoMatch: integer("auto_match", { mode: "boolean" }).notNull().default(true),
+  titleLanguage: text("title_language"),
 });
 
 export const seriesMatches = sqliteTable(
@@ -285,6 +293,42 @@ export const seriesMatches = sqliteTable(
       table.status,
       table.confirmed,
       table.matchScore
+    ),
+  ]
+);
+
+/**
+ * Libraries whose baseline has been recorded, per Kavita server address. The
+ * row with `library_id` 0 is a marker, not a library: see `upgradeBaselines.ts`.
+ */
+export const libraryBaselines = sqliteTable(
+  "library_baselines",
+  {
+    connectionKey: text("connection_key").notNull(),
+    libraryId: integer("library_id").notNull(),
+    recordedAt: text("recorded_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_library_baselines_library").on(
+      table.connectionKey,
+      table.libraryId
+    ),
+  ]
+);
+
+/** The series in a library's baseline: scans never match them automatically. */
+export const libraryBaselineSeries = sqliteTable(
+  "library_baseline_series",
+  {
+    connectionKey: text("connection_key").notNull(),
+    libraryId: integer("library_id").notNull(),
+    seriesId: integer("series_id").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_library_baseline_series").on(
+      table.connectionKey,
+      table.libraryId,
+      table.seriesId
     ),
   ]
 );
@@ -433,6 +477,25 @@ export const jobs = sqliteTable(
     index("idx_jobs_active")
       .on(table.type, table.id)
       .where(sql`"status" IN ('queued', 'running')`),
+  ]
+);
+
+/** A Task's applied matches survive metadata retention and server switches. */
+export const taskMatches = sqliteTable(
+  "task_matches",
+  {
+    operationId: text("operation_id").primaryKey(),
+    jobId: integer("job_id").notNull(),
+    connectionKey: text("connection_key").notNull(),
+    seriesId: integer("series_id").notNull(),
+    name: text("name").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_task_matches_series").on(
+      table.jobId,
+      table.connectionKey,
+      table.seriesId
+    ),
   ]
 );
 
@@ -811,6 +874,13 @@ export const untaggedArchives = sqliteTable("untagged_archives", {
 export const keyValueStore = sqliteTable("key_value_store", {
   key: text("key").primaryKey(),
   valueJson: text("value_json").notNull(),
+});
+
+/** Signed-in browsers. Only a hash of each session token is stored. */
+export const authSessions = sqliteTable("auth_sessions", {
+  tokenHash: text("token_hash").primaryKey(),
+  /** Epoch milliseconds. */
+  expiresAt: integer("expires_at").notNull(),
 });
 
 export const ownedGalleries = sqliteTable(

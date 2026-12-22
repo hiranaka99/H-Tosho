@@ -1,0 +1,310 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import type { SearchResult } from "../src/providers/types.js";
+import { webAppHeaders } from "./helpers/webApp.js";
+import { readJson } from "./helpers/json.js";
+import { fakeKavita, scanJob } from "./helpers/scanKavita.js";
+
+const dataDir = fs.mkdtempSync(path.join(tmpdir(), "htosho-certain-match-"));
+process.env.HTOSHO_DATA_DIR = dataDir;
+// The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
+const { initDb, getDb, schema } = await import("../src/db/index.js");
+initDb();
+const {
+  DEFAULT_DOWNLOADER,
+  setDownloaderSettings,
+  setKavitaConnection,
+  setProviderPriorities,
+  setProviderSetting,
+} = await import("../src/services/settings.js");
+const { upsertMatch } = await import("../src/services/matchRecords.js");
+const { getProvider } = await import("../src/providers/registry.js");
+const { runJob } = await import("../src/jobs/executor.js");
+const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
+const { listMatchSuggestions, rejectMatchCandidate } =
+  await import("../src/services/matchSuggestions.js");
+const { api } = await import("../src/routes/api.js");
+const { readComicInfo } = await import("../src/lib/cbz.js");
+const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
+const { buildZip } = await import("../src/downloader/zip.js");
+Object.assign(kavitaScanTiming, { pollMs: 1, graceMs: 2 });
+
+const PROVIDERS = ["anilist", "mangadex", "myanimelist"];
+const originals = PROVIDERS.map((id) => {
+  const provider = getProvider(id)!;
+  const { search, getSeriesMetadata } = provider;
+  return { provider, search, getSeriesMetadata };
+});
+const originalFetch = globalThis.fetch;
+
+/** What each Metadata Provider answers to any search: entry id to its title. */
+type Catalog = Record<string, Record<string, string>>;
+let catalog: Catalog = {};
+
+/** Enable exactly the Metadata Providers in the catalog, searched in its order. */
+function provide(next: Catalog) {
+  catalog = next;
+  for (const id of PROVIDERS)
+    setProviderSetting(id, { enabled: Object.hasOwn(next, id) });
+  setProviderPriorities(Object.keys(next));
+}
+
+beforeEach(() => {
+  for (const { provider } of originals) {
+    provider.search = async () =>
+      Object.entries(catalog[provider.id] ?? {}).map(
+        ([providerSeriesId, title]): SearchResult => ({
+          providerId: provider.id,
+          providerSeriesId,
+          title,
+          type: "MANGA",
+        })
+      );
+    provider.getSeriesMetadata = async (id) => ({
+      providerId: provider.id,
+      providerSeriesId: id,
+      title: catalog[provider.id][id],
+      summary: "From the provider",
+      genres: [],
+      tags: [],
+      writers: [],
+      artists: [],
+    });
+  }
+});
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  for (const { provider, ...original } of originals)
+    Object.assign(provider, original);
+});
+
+let servers = 0;
+/** A Kavita whose library was empty when a scan first saw it, then got series 1. */
+async function addSeries(name: string, folder?: string) {
+  const kavita = fakeKavita({ 1: [] }, undefined, {
+    names: { 1: name },
+    folder,
+  });
+  const baseUrl = `https://certain-${++servers}.test`;
+  const connect = () => setKavitaConnection({ baseUrl, apiKey: "key" });
+  getDb().delete(schema.seriesMatches).run();
+  globalThis.fetch = kavita.fetch;
+  connect();
+  await runJob(scanJob(), () => {});
+  kavita.state.libraries = { 1: [1] };
+  connect();
+  return {
+    /** Run a Task: its result, and the series it wrote to Kavita. */
+    async run(...job: Parameters<typeof scanJob>) {
+      kavita.written.clear();
+      const result = await runJob(scanJob(...job), () => {});
+      return { result, written: [...kavita.written] };
+    },
+  };
+}
+
+const suggestions = () =>
+  listMatchSuggestions().map(({ name, libraryName, candidate }) => ({
+    name,
+    libraryName,
+    title: candidate.title,
+  }));
+
+/** The series' match as the Libraries page lists it. */
+async function match() {
+  const [row] = await readJson(await api.request("/kavita/libraries/1/series"));
+  const { status, providerSeriesId, matchScore, confirmed } = row;
+  return { status, providerSeriesId, matchScore, confirmed };
+}
+
+/** A match an earlier version applied at 75%, which nobody confirmed. */
+const recordMatch = (status: "matched" | "failed") =>
+  upsertMatch({
+    kavitaSeriesId: 1,
+    status,
+    providerId: "anilist",
+    providerSeriesId: "7",
+    matchScore: 0.75,
+    metadataJson: null,
+    errorMessage: null,
+  });
+
+/** The user applies a candidate with the score Identify showed for it. */
+const applyCandidate = (providerSeriesId: string, score: number) =>
+  [
+    "apply-series",
+    { seriesId: 1, providerId: "anilist", providerSeriesId, score },
+  ] as const;
+
+const TASKS = [
+  ["the scheduled scan", "scan-new", {}],
+  ["Refresh library", "scan-new", { libraryId: 1 }],
+  ["Auto-match unmatched", "match-unmatched", { libraryId: 1 }],
+] as const;
+
+for (const [name, type, payload] of TASKS) {
+  test(`${name} applies a certain match`, async () => {
+    provide({ anilist: { 7: "Berserk", 8: "Berserk of Gluttony" } });
+    const kavita = await addSeries("Berserk Vol. 3");
+    const { result, written } = await kavita.run(type, payload);
+    assert.deepEqual(written, [1]);
+    assert.equal(result.matched, 1);
+    assert.deepEqual(suggestions(), []);
+  });
+
+  for (const [why, series, titles, suggested] of [
+    [
+      "a longer title",
+      "Frieren",
+      ["Frieren: Beyond Journey's End"],
+      "Frieren: Beyond Journey's End",
+    ],
+    [
+      "another part",
+      "JoJo's Bizarre Adventure Part 4",
+      ["JoJo's Bizarre Adventure Part 7"],
+    ],
+    ["a part only one title names", "JoJo Part 4", ["JoJo"], "JoJo"],
+    ["two equally good candidates", "Monster", ["Monster", "Monster"]],
+  ] as const)
+    test(`${name} suggests ${why} and writes nothing`, async () => {
+      provide({ anilist: Object.fromEntries(titles.entries()) });
+      const kavita = await addSeries(series);
+      const { result, written } = await kavita.run(type, payload);
+      assert.deepEqual(written, []);
+      assert.equal(result.matched, 0);
+      assert.equal(result.failed, 0);
+      assert.equal(result.suggested, 1);
+      assert.deepEqual(suggestions(), [
+        {
+          name: series,
+          libraryName: "Library 1",
+          title: suggested ?? titles[0],
+        },
+      ]);
+    });
+}
+
+test("an uncertain match leaves the titles inside CBZ files alone", async () => {
+  const folder = path.join(dataDir, "library");
+  const file = path.join(folder, "1", "Chapter 1.cbz");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const name = "Berserk (Digital)";
+  fs.writeFileSync(
+    file,
+    buildZip([
+      { name: "1.jpg", data: Buffer.from("page") },
+      {
+        name: "ComicInfo.xml",
+        data: Buffer.from(`<ComicInfo><Series>${name}</Series></ComicInfo>`),
+      },
+    ])
+  );
+  const seriesInFile = async () =>
+    parseComicInfo((await readComicInfo(file))!).fields.Series;
+  setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: folder });
+  const kavita = await addSeries(name, folder);
+
+  provide({ anilist: { 7: "Berserk", 8: "Berserk" } });
+  await kavita.run("match-unmatched");
+  assert.equal(await seriesInFile(), name);
+  provide({ anilist: { 7: "Berserk" } });
+  await kavita.run("match-unmatched");
+  assert.equal(await seriesInFile(), "Berserk");
+});
+
+test("an uncertain match from the first Metadata Provider leaves room for a certain one from the next", async () => {
+  provide({ anilist: { 7: "JoJo" }, mangadex: { 8: "JoJo Part 4" } });
+  const kavita = await addSeries("JoJo Part 4");
+  assert.deepEqual((await kavita.run()).written, [1]);
+  assert.equal((await match()).providerSeriesId, "8");
+});
+
+test("equally good entries with the same numeric ID on different providers are only suggested", async () => {
+  provide({ anilist: { 7: "Monster" }, mangadex: { 7: "Monster" } });
+  const kavita = await addSeries("Monster");
+  const { result, written } = await kavita.run();
+  assert.deepEqual(written, []);
+  assert.equal(result.suggested, 1);
+  assert.deepEqual(suggestions(), [
+    { name: "Monster", libraryName: "Library 1", title: "Monster" },
+  ]);
+});
+
+test("a candidate the user rejected is not suggested again", async () => {
+  provide({ anilist: { 7: "Frieren: Beyond Journey's End" } });
+  const kavita = await addSeries("Frieren");
+  await kavita.run();
+  rejectMatchCandidate(1, "anilist", "7");
+  const { result, written } = await kavita.run("match-unmatched");
+  assert.deepEqual(written, []);
+  assert.equal(result.suggested, undefined);
+  assert.deepEqual(suggestions(), []);
+});
+
+for (const [name, type, payload] of [
+  ...TASKS,
+  ["Matching the whole library", "match-library", { libraryId: 1 }],
+  ["Matching the series again", "match-series", { seriesId: 1 }],
+] as const)
+  test(`${name} leaves a match in Needs review as it is`, async () => {
+    provide({ anilist: { 7: "Frieren: Beyond Journey's End" } });
+    const kavita = await addSeries("Frieren");
+    recordMatch("matched");
+    const before = await match();
+    assert.deepEqual((await kavita.run(type, payload)).written, []);
+    assert.deepEqual(await match(), before);
+    assert.equal(
+      (await readJson(await api.request("/series/low-confidence"))).count,
+      1
+    );
+    assert.deepEqual(suggestions(), []);
+  });
+
+test("Retry sync applies the match the user chose, however uncertain", async () => {
+  provide({ anilist: { 7: "Frieren: Beyond Journey's End", 8: "Frieren" } });
+  const kavita = await addSeries("Frieren");
+  await kavita.run(...applyCandidate("7", 0.75));
+  const before = await match();
+  assert.equal(before.providerSeriesId, "7");
+  const { result, written } = await kavita.run("sync-series", {
+    seriesIds: [1],
+  });
+  assert.deepEqual(written, [1]);
+  assert.equal(result.matched, 1);
+  assert.deepEqual(await match(), before);
+});
+
+test("a match whose apply failed stays recorded when the search is uncertain", async () => {
+  provide({ anilist: { 7: "Frieren: Beyond Journey's End" } });
+  const kavita = await addSeries("Frieren");
+  recordMatch("failed");
+  const before = await match();
+  assert.deepEqual((await kavita.run("match-unmatched")).written, []);
+  assert.deepEqual(await match(), before);
+  assert.equal(suggestions().length, 1);
+});
+
+test("Identify returns the current score but leaves a prior match in Needs review", async () => {
+  provide({ anilist: { 7: "Monster" } });
+  await addSeries("Monster");
+  recordMatch("matched");
+  const before = await match();
+  for (const method of ["GET", "POST"]) {
+    const result = await readJson(
+      await api.request("/series/1/identify", {
+        method,
+        headers: webAppHeaders,
+      })
+    );
+    assert.equal(result.candidates[0].score, 1);
+    assert.deepEqual(await match(), before);
+    assert.equal(
+      (await readJson(await api.request("/series/low-confidence"))).count,
+      1
+    );
+  }
+});

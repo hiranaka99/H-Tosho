@@ -1,9 +1,18 @@
 import { recoverLegacyConfirmations } from "./legacyColumns.js";
 import { pruneMetadataHistory } from "./metadataRetention.js";
-import { migrateSchema, splitLegacyJobState } from "./migrations.js";
+import {
+  hasPendingMigrations,
+  keepDoujinFeatures,
+  keepProviderTitles,
+  keepUsageReporting,
+  migrateSchema,
+  splitLegacyJobState,
+} from "./migrations.js";
 import { trackChanges } from "./revisions.js";
 import { trackJobWarnings } from "./jobAttention.js";
 import { tableColumns } from "./tableInfo.js";
+import { writeUpgradeCopy } from "./upgradeCopy.js";
+import { seedUpgradeBaselines } from "./upgradeBaselines.js";
 import { rowsOf } from "../contracts/guards.js";
 import Database from "better-sqlite3";
 import {
@@ -60,6 +69,8 @@ export function initDb(): Db {
   if (db) return db;
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const dbFile = path.join(DATA_DIR, DB_FILENAME);
+  // Before anything below touches the file: a failed copy must leave it as it was.
+  copyBeforeUpgrade(dbFile);
   migrateLegacyDatabases(dbFile);
   const sqlite = new Database(dbFile);
   sqlite.pragma("auto_vacuum = INCREMENTAL");
@@ -81,6 +92,42 @@ export function initDb(): Db {
   sqliteHandle = sqlite;
   db = drizzle(sqlite, { schema });
   return db;
+}
+
+/**
+ * Open the database for a command run beside the server, without creating,
+ * upgrading, importing or pruning anything; getDb() returns it from then on.
+ * An "outdated" database, which only a server start upgrades, stays closed.
+ */
+export function openDbAsIs(): "open" | "missing" | "outdated" {
+  const dbFile = path.join(DATA_DIR, DB_FILENAME);
+  if (!fs.existsSync(dbFile)) return "missing";
+  const sqlite = new Database(dbFile, { fileMustExist: true });
+  if (hasPendingMigrations(sqlite)) {
+    sqlite.close();
+    return "outdated";
+  }
+  sqliteHandle = sqlite;
+  db = drizzle(sqlite, { schema });
+  return "open";
+}
+
+/** Copy an existing database that is about to be migrated. Throws when it can't. */
+function copyBeforeUpgrade(dbFile: string): void {
+  if (!fs.existsSync(dbFile)) return;
+  const sqlite = new Database(dbFile);
+  try {
+    // A first start that was cut short can leave a file without any tables.
+    const hasData = sqlite
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name <> 'schema_migrations'"
+      )
+      .get();
+    if (hasData && hasPendingMigrations(sqlite))
+      writeUpgradeCopy(sqlite, DATA_DIR);
+  } finally {
+    sqlite.close();
+  }
 }
 
 /**
@@ -150,8 +197,8 @@ const cutoff = (days: number): string =>
 
 /**
  * Delete finished jobs (and their logs) older than JOB_RETENTION_DAYS, sync
- * history older than HISTORY_RETENTION_DAYS, and saved series search metadata
- * not read for SERIES_SEARCH_METADATA_RETENTION_DAYS. Runs at process start and daily
+ * history older than HISTORY_RETENTION_DAYS, saved series search metadata
+ * not read for SERIES_SEARCH_METADATA_RETENTION_DAYS, and expired sessions. Runs at process start and daily
  * thereafter; the tables are small and indexed, so this is cheap. Cutoffs use SQLite's own
  * timestamp format ('YYYY-MM-DD HH:MM:SS') for consistent lexicographic
  * comparison against both default-generated and app-written timestamps.
@@ -175,6 +222,9 @@ function pruneOldData(sqlite: Database.Database): void {
         .prepare(`DELETE FROM job_logs WHERE job_id IN (${placeholders})`)
         .run(...chunk);
       sqlite
+        .prepare(`DELETE FROM task_matches WHERE job_id IN (${placeholders})`)
+        .run(...chunk);
+      sqlite
         .prepare(`DELETE FROM jobs WHERE id IN (${placeholders})`)
         .run(...chunk);
     }
@@ -185,6 +235,9 @@ function pruneOldData(sqlite: Database.Database): void {
     sqlite
       .prepare(`DELETE FROM series_search_metadata WHERE read_at < ?`)
       .run(Date.now() - SERIES_SEARCH_METADATA_RETENTION_DAYS * 86_400_000);
+    sqlite
+      .prepare(`DELETE FROM auth_sessions WHERE expires_at <= ?`)
+      .run(Date.now());
   })();
   pruneMetadataHistory(sqlite);
 }
@@ -258,6 +311,10 @@ function migrateLegacyDatabases(canonicalFile: string): void {
         }
         splitLegacyJobState(destination);
         recoverLegacyConfirmations(destination);
+        seedUpgradeBaselines(destination);
+        keepProviderTitles(destination);
+        keepDoujinFeatures(destination);
+        keepUsageReporting(destination);
         destination.exec(`INSERT OR IGNORE INTO owned_galleries (source, gallery_id)
           SELECT source, gallery_id FROM gallery_tags UNION SELECT source, gallery_id FROM download_queue WHERE status = 'completed'`);
       });

@@ -1,5 +1,6 @@
 import {
   parseJobCommand,
+  needsDoujinFeatures,
   validateMergeDownloads,
 } from "../../contracts/jobs.js";
 import {
@@ -15,11 +16,22 @@ import {
   type JobPayload,
 } from "../../jobs/queue.js";
 
+import {
+  doujinFeaturesOn,
+  DOUJIN_FEATURES_OFF,
+} from "../../services/settings.js";
 import { errMsg } from "../../lib/errors.js";
-import { resolveJobContext, intParam } from "./helpers.js";
+import { connectedClient, resolveJobContext, intParam } from "./helpers.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { taskListRevision } from "../../jobs/revision.js";
 import { revalidated, revisionTag } from "./revalidation.js";
+import { isUndoApproval } from "../../contracts/taskUndo.js";
+import { currentMatchConnection } from "../../services/matchSuggestions.js";
+import {
+  canPreviewUndo,
+  previewTaskUndo,
+  reviewedAll,
+} from "../../services/taskUndo.js";
 export const api = new Hono();
 api.post("/jobs", async (c) => {
   const body = await readJsonObject(c);
@@ -33,6 +45,12 @@ api.post("/jobs", async (c) => {
   } catch (error) {
     return c.json({ error: errMsg(error) }, 400);
   }
+  const payload: JobPayload = command.payload;
+  const downloads = payload.downloads;
+  if (needsDoujinFeatures(command.type, downloads) && !doujinFeaturesOn())
+    return c.json({ error: DOUJIN_FEATURES_OFF }, 403);
+  if (command.type === "undo-task")
+    return c.json({ error: "Use the Task undo preview" }, 409);
   if (command.type === "restore-metadata")
     return c.json(
       {
@@ -49,8 +67,6 @@ api.post("/jobs", async (c) => {
       },
       409
     );
-  const payload: JobPayload = command.payload;
-  const downloads = payload.downloads;
   if (command.type === "merge-series" && downloads?.length) {
     try {
       const identities = await prepareDuplicateCheck(downloads);
@@ -126,7 +142,54 @@ api.get("/jobs/:id", (c) => {
     return c.json({ error: "Invalid log cursor" }, 400);
   const job = jobQueue.get(id);
   if (!job) return c.json({ error: "Job not found" }, 404);
-  return c.json({ job, logs: jobQueue.logs(job.id, { afterLogId }) });
+  return c.json({
+    job: canPreviewUndo(job) ? { ...job, canPreviewUndo: true } : job,
+    logs: jobQueue.logs(job.id, { afterLogId }),
+  });
+});
+
+api.get("/jobs/:id/undo-preview", async (c) => {
+  const id = intParam(c.req.param("id"));
+  if (id === null || id <= 0) return c.json({ error: "Invalid Task id" }, 400);
+  const job = jobQueue.get(id);
+  if (!job) return c.json({ error: "Task not found" }, 404);
+  if (!canPreviewUndo(job))
+    return c.json(
+      { error: "No applied matches to preview for this Task" },
+      409
+    );
+  const client = connectedClient();
+  if (!client) return c.json({ error: "Kavita not configured" }, 409);
+  const cursor = intParam(c.req.query("after") ?? "0");
+  if (cursor === null || cursor < 0)
+    return c.json({ error: "Invalid series cursor" }, 400);
+  const page = await previewTaskUndo(client, id, cursor);
+  return page
+    ? c.json(page)
+    : c.json({ error: "Kavita connection changed during preview" }, 409);
+});
+
+api.post("/jobs/:id/undo", async (c) => {
+  const id = intParam(c.req.param("id"));
+  const body = await readJsonObject(c);
+  if (!id || id < 0 || !isUndoApproval(body))
+    return c.json({ error: "Invalid Task undo approval" }, 400);
+  const job = jobQueue.get(id);
+  if (!job) return c.json({ error: "Task not found" }, 404);
+  if (!canPreviewUndo(job) || !reviewedAll(id, body.reviews))
+    return c.json({ error: "Review all series before undoing this Task" }, 409);
+  const { reviews, acceptCoverConversion } = body;
+  return c.json(
+    {
+      id: jobQueue.enqueue("undo-task", {
+        sourceJobId: id,
+        connectionKey: currentMatchConnection(),
+        reviews,
+        acceptCoverConversion,
+      }),
+    },
+    202
+  );
 });
 
 api.post("/jobs/:id/cancel", (c) => {
@@ -174,6 +237,11 @@ api.delete(
 api.post("/jobs/:id/retry", (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null) return c.json({ error: "Invalid job id" }, 400);
+  if (!doujinFeaturesOn()) {
+    const job = jobQueue.get(id);
+    if (job && needsDoujinFeatures(job.type, job.payload.downloads))
+      return c.json({ error: DOUJIN_FEATURES_OFF }, 403);
+  }
   const newId = jobQueue.retryJob(id);
   if (newId === null) return c.json({ error: "Job is not retryable" }, 409);
   return c.json({ ok: true, id: newId });

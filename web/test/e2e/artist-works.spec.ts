@@ -533,6 +533,38 @@ test("guided review leads with what will change and folds away what needs no dec
   ).toContain("summary");
 });
 
+test("dismissing a failed Apply message keeps the review open with the same field choices", async ({
+  page,
+  isMobile,
+}) => {
+  await page.route("**/api/series/11/apply", (route) =>
+    route.fulfill({ status: 500, json: { error: "The database is busy" } })
+  );
+  await openArtistWorks(page);
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByRole("button", { name: /An unexpected catalogue title/ })
+    .first()
+    .click();
+  const description = dialog
+    .getByRole("group", { name: "Description", exact: true })
+    .getByRole("checkbox");
+  await description.uncheck();
+  await dialog.getByRole("button", { name: /^Apply/ }).click();
+
+  const error = page.getByText("Could not queue sync", { exact: true });
+  await expect(error).toBeVisible();
+  const dismiss = page.getByLabel("Dismiss Could not queue sync");
+  if (isMobile) await dismiss.tap();
+  else await dismiss.click();
+  await expect(error).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await expect(description).toBeChecked({ checked: false });
+
+  await page.mouse.click(2, 2);
+  await expect(dialog).toBeHidden();
+});
+
 test("a cover H-Tosho already applied is not proposed as a change", async ({
   page,
 }) => {

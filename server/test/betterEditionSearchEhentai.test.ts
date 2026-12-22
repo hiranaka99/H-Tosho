@@ -28,8 +28,12 @@ const { describeBetterEditionSearch, readBetterEditionSearchSummary } =
   await import("../src/contracts/betterEditionSearch.js");
 const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
-const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
-  await import("../src/services/settings.js");
+const {
+  setDownloaderSettings,
+  setKavitaConnection,
+  DEFAULT_DOWNLOADER,
+  setDoujinFeatures,
+} = await import("../src/services/settings.js");
 const { saveEhentaiAccount, removeEhentaiAccount, getAccountRevision } =
   await import("../src/services/ehentaiAccount.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
@@ -181,6 +185,7 @@ beforeEach(() => {
     getDb().delete(table).run();
   // Reopening drops in-memory duplicate state, as a restart would.
   closeDb();
+  setDoujinFeatures(true);
   if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
   fastGate();
   libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));

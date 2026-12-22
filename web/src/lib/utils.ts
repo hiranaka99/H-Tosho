@@ -87,6 +87,7 @@ export const JOB_LABELS: Record<string, string> = {
   "sync-series": "Sync series",
   "apply-series": "Apply & Sync",
   "restore-metadata": "Restore metadata",
+  "undo-task": "Undo matching Task",
   "clear-overrides": "Clear overrides",
   "check-watched-searches": "Check watched searches",
   "edit-comicinfo": "Edit ComicInfo",

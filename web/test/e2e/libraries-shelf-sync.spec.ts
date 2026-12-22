@@ -283,6 +283,42 @@ async function autoMatchSwitch(page: Page) {
   return page.getByRole("switch", { name: "Automatically match new series" });
 }
 
+test("Library tools saves the content type for just the selected library", async ({
+  page,
+}) => {
+  await mockShelves(page, { [MANGA]: [series(31, "Any book")] });
+  // Use the isolated server's real library settings, including across reloads.
+  for (const id of [MANGA, OTHER])
+    await page.unroute(`**/api/libraries/${id}/override`);
+  await signIn(page);
+  const contentType = page.getByRole("combobox", { name: "Content type" });
+  const open = async (id: number) => {
+    await page.goto(`/libraries/${id}`);
+    await autoMatchSwitch(page);
+    await expect(contentType).toBeEnabled();
+  };
+  const choose = async (label: string) => {
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/libraries/${MANGA}/override`) &&
+        response.request().method() === "PUT"
+    );
+    await contentType.selectOption({ label });
+    expect((await saved).ok()).toBe(true);
+  };
+  await open(MANGA);
+  await expect(contentType).toHaveValue("automatic");
+  await choose("Light novels");
+  await open(OTHER);
+  await expect(contentType).toHaveValue("automatic");
+  await open(MANGA);
+  await expect(contentType).toHaveValue("light-novel");
+  await choose("Manga");
+  await expect(contentType).toHaveValue("manga");
+  await choose("Automatic");
+  await expect(contentType).toHaveValue("automatic");
+});
+
 test("Libraries supports keyboard toggling without fetching dialog, focus or scroll lock code", async ({
   page,
 }) => {
@@ -369,6 +405,40 @@ test("Auto-match turns back off with an error when the server refuses the change
     page.getByRole("alert").filter({ hasText: "Could not update auto-match" })
   ).toContainText("Settings are locked");
   await expect(toggle).toHaveAttribute("aria-checked", "false");
+});
+
+test("a failed Auto-match save keeps a title language saved while Kavita was busy", async ({
+  page,
+}) => {
+  await mockShelves(page, { [MANGA]: [series(31, "Any book")] });
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`**/api/libraries/${MANGA}/override`, async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    if (route.request().postDataJSON().autoMatch) {
+      await pending;
+      return route.fulfill({ status: 502, json: { error: "Kavita offline" } });
+    }
+    return route.fulfill({ json: { ok: true } });
+  });
+  await signIn(page);
+  await page.goto(`/libraries/${MANGA}`);
+  const toggle = await autoMatchSwitch(page);
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  const language = page.getByLabel("Title language", { exact: true });
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/libraries/${MANGA}/override`) &&
+      response.request().method() === "PUT" &&
+      response.ok()
+  );
+  await language.selectOption("keep");
+  await saved;
+  release();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(language).toHaveValue("keep");
 });
 
 const confirmButton = (page: Page, name: string) =>

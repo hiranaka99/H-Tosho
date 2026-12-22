@@ -13,7 +13,7 @@ import {
   libraryOverride,
   reviewSeries,
 } from "./api/libraries";
-import { downloaderSettings, providers, settings } from "./api/settings";
+import { getLibraryPathMappings, providers, settings } from "./api/settings";
 import { QUERY_STALE_TIME, queryKeys } from "./queryKeys";
 
 export {
@@ -41,6 +41,7 @@ interface RoutePrefetchEntry {
   readonly load: (options: RequestSignalOption) => Promise<unknown>;
   readonly staleTime?: number;
   readonly landingOnly?: boolean;
+  readonly gallery?: boolean;
 }
 
 const LIBRARIES_PREFETCH: readonly RoutePrefetchEntry[] = [
@@ -90,8 +91,8 @@ const SETTINGS_PREFETCH: readonly RoutePrefetchEntry[] = [
     staleTime: QUERY_STALE_TIME.CONFIG,
   },
   {
-    queryKey: ["downloader-settings"],
-    load: downloaderSettings,
+    queryKey: ["library-path-mappings"],
+    load: getLibraryPathMappings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   },
   {
@@ -106,6 +107,7 @@ const HOME_PREFETCH: readonly RoutePrefetchEntry[] = [
   { queryKey: queryKeys.homeMatches(), load: homeMatches },
   { queryKey: queryKeys.homeUpdates(), load: homeUpdates },
   {
+    gallery: true,
     queryKey: queryKeys.watchedGalleryFeed("home"),
     load: (opts) =>
       watchedGalleryFeed(
@@ -160,12 +162,20 @@ function entriesForPath(path: string): readonly RoutePrefetchEntry[] {
 export function prefetchRouteQueries(
   queryClient: QueryClient,
   to: string,
-  options: { landing?: boolean; suppressUnauthorized?: boolean } = {}
+  options: {
+    landing?: "metadata" | "gallery";
+    suppressUnauthorized?: boolean;
+  } = {}
 ): void {
   const path = stripRouteQuery(to);
-  const { landing = false, suppressUnauthorized = false } = options;
+  const { landing, suppressUnauthorized = false } = options;
   for (const entry of entriesForPath(path)) {
     if (!landing && entry.landingOnly) continue;
+    if (
+      landing &&
+      (landing === "gallery") !== (path === "/downloader" || !!entry.gallery)
+    )
+      continue;
     void queryClient.prefetchQuery({
       queryKey: entry.queryKey,
       queryFn: ({ signal }) =>
@@ -182,14 +192,16 @@ export function prefetchRouteQueries(
 /**
  * Speculatively warm primary React Query caches for the initial landing route
  * when `localStorage` indicates an active session, without firing
- * `htosho:unauthorized` if the cookie expired server-side.
+ * `htosho:unauthorized` if the cookie expired server-side. Gallery requests
+ * wait for the authenticated choice even when the session hint is present.
  */
 export function prefetchLandingRouteData(
   queryClient: QueryClient,
-  pathname: string
+  pathname: string,
+  landing: "metadata" | "gallery" = "metadata"
 ): void {
   prefetchRouteQueries(queryClient, stripRouteQuery(pathname), {
-    landing: true,
+    landing,
     suppressUnauthorized: true,
   });
 }

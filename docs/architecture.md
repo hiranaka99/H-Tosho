@@ -31,14 +31,61 @@ behaviour is documented in the [README](../README.md) and the
   `clear-overrides`, `find-better-editions`) take no library ownership and do
   not invalidate the duplicate-library cache.
 - `db/schema.ts` is the schema authoring source, including defaults and indexes.
-  `db/migrations.ts` bootstraps from those declarations and runs numbered
-  upgrades transactionally. Add an explicit new migration for changes to
+  `db/migrations.ts` bootstraps from those declarations and runs all pending
+  numbered upgrades in one transaction, so a failed upgrade changes nothing.
+  Before anything touches an existing database with pending migrations,
+  `initDb()` has `db/upgradeCopy.ts` write a copy to `backups/` in the data
+  folder; a failed copy stops startup (`UpgradeCopyError`). Because failed
+  upgrades change nothing, restarts that retry one can't push the original
+  data out of the two copies kept. `bootstrap.ts` records the copy a
+  rolled-back bundle made. Add an explicit new migration for changes to
   existing installations; never rely on bootstrap to alter an existing table or
   edit an already-applied migration. Legacy filename imports retain ownership,
   approvals and job checkpoints.
+- `services/auth.ts` owns the account and its sessions. The `auth_sessions`
+  table keeps a SHA-256 hash of each session token and its expiry, 30 days
+  after sign-in, so sessions outlive a restart. Credentials and sessions are
+  read from the database on every request and never kept in memory, so a change
+  made by another process on the same data folder counts at once. Replacing the
+  credentials deletes every session in the same transaction, and a sign-in
+  stores its session only while the credentials it was checked against are still
+  current. The daily database maintenance deletes expired sessions.
+- `lib/webAppOnly.ts`, mounted in `createApp()` ahead of every route, refuses
+  any request other than `GET`, `HEAD` or `OPTIONS` without the
+  `X-H-Tosho-Web-App` header (403, `code: "not-from-web-app"`), including
+  sign-in and setup. Browsers can send the session cookie from a page on
+  another port, but adding this header across origins requires a CORS preflight.
+  H-Tosho grants no such permission. The check ignores `Host` and `Origin`,
+  which reverse proxies can change. Keep new GET routes read-only.
+- Four queries support both GET and POST at the same path. The web app uses
+  `requestRefresh()` to POST when Identify can save a new score, a Field Policy
+  check can finish a Protected Merge, a Kavita status check can remember the
+  server's installation ID, or recommendations can generate today's picks and
+  record their history. GET only reads, returning an empty list of picks if
+  today's set isn't ready yet.
+- `resetPassword.ts` is the command that replaces a forgotten password, run
+  beside the server and also from an in-app update's own files. It opens the
+  database with `openDbAsIs()`, never `initDb()`, so it can't upgrade it, and
+  refuses one with pending migrations.
 - Matches, approvals and library overrides are scoped to the Kavita server
   address (`services/kavitaState.ts`); newer library tables carry an explicit
   `connection_key` instead of joining the legacy table swap.
+- The saved connection keeps the installation ID Kavita reports (`installId`),
+  learned from the connection test, or from the next `scan-new` or
+  `scan-matchable` Task on installs that have none yet. When an address change
+  is saved and the new address reports the same ID, `services/kavitaServerMove.ts`
+  moves the server's records there in the save's transaction: every table in
+  `db/schema.ts` with a `connection_key` column, and the address inside stored
+  Tasks. A new such table is covered without a change there, unless what wins
+  over a row already saved at the new address takes more than its unique index
+  (as for Field Policies and Baselines, in `combineWithSaved()`). Saved records
+  known to be of another installation move to a separate key under its ID
+  until it returns, including when a replacement uses the same address.
+  Status polls only fill in missing IDs. When either ID is
+  missing, `POST /kavita/connection` saves nothing and replies
+  `askSameServer: true`; the client repeats the whole request, key included,
+  with the user's answer as `sameServer`. Two known IDs override an answer, and
+  the first connection never asks.
 - `db/revisions.ts` keeps in-process write revisions for the tables Home is
   built from. `initDb()` installs temporary triggers on the open connection
   that report every write to them, whichever module makes it, so no write site
@@ -112,6 +159,37 @@ behaviour is documented in the [README](../README.md) and the
   preview and application rules. `services/unmatch.ts` uses the same mutation
   boundary. The applied provider metadata is stored on the match row
   (`series_matches.metadata_json`).
+- `match/normalize.ts` scores a series name against a **Metadata Provider**
+  title. `compareTitles()` ignores trailing volume, chapter, episode, issue and
+  part markers (whole words with nothing but their number after them), but
+  compares part numbers when both titles name one. A title contained in a longer
+  one scores by the share it covers; one that is the whole title or subtitle
+  around a separator is always worth suggesting. The result also carries the
+  score of the titles as written and whether their part numbers agree.
+  `autoMatch()` orders equal scores by the titles as written, and returns that
+  comparison for the best candidate (`bestTitles`) and the candidates still tied
+  with it (`equallyGood`).
+- `matchingLibrary()` in `services/settings.ts` resolves the type for matching
+  Tasks, Home suggestions (including download discovery) and Identify.
+  The library's `contentType` setting in `library_overrides.content_type`
+  moves with its other overrides. The default `automatic` follows Kavita's
+  media format (Light Novel and Book are distinct). Explicit `light-novel`
+  and `manga` choices override that format for future searches.
+  For `NOVEL`, `autoMatch()` reports unsupported providers in `skippedProviders`
+  and only scores novel results. For `MANGA`, a novel loses a title tie and
+  cannot end the provider search early. A pasted URL bypasses search and gets
+  its type from the entry's metadata.
+- Two bars decide what happens to a candidate. `AUTO_MATCH_THRESHOLD` (72%) is
+  worth suggesting. `autoMatch()`'s `certain` also needs `CERTAIN_TITLE_SCORE`
+  (97%), part numbers that are the same or absent on both sides, and no equally
+  good candidate. The matching Tasks (`matchAndApply()` in `jobs/executor.ts`)
+  apply only a certain match; otherwise they save the candidates as a **Match
+  Suggestion** and report the series as `suggested`. An uncertain search never
+  replaces a match already in `series_matches`. Providers are searched in
+  priority order across all eligible sources. Tied entries from different
+  providers need review, even when their numeric IDs coincide. Identify
+  returns current scores without changing stored scores. `sync-series` re-applies the recorded
+  match instead of searching.
 - `services/titleChoices.ts` resolves every provider-title write (identify
   dialog, automatic sync, auto-match): `seriesTitleChoices()` lists the
   provider's title options with their Edition-Labelled versions and picks the
@@ -120,6 +198,34 @@ behaviour is documented in the [README](../README.md) and the
   `series_plain_title_choices` (connection-scoped; a row means the curator last
   applied the title without its Edition Label). `applyResolvedSeriesMatch` sets
   or clears it only for an explicitly selected title; automatic writes read it.
+- `services/kavitaLocks.ts` decides which native Kavita locks are the user's.
+  H-Tosho locks what it writes and Kavita does not say who set a lock, so
+  `userLocks()` checks the series' `metadata_operations` since its last unmatch.
+  Later syncs can update fields H-Tosho wrote. Retry sync can also finish a
+  failed Apply & Sync using its selection, but a fresh match cannot reuse it.
+  A matched series without this history counts as already applied for backwards
+  compatibility. For automatic applies (`confirm: false`, including `sync-series`),
+  `applyResolvedSeriesMatch` treats the user's locks like Protected Fields and
+  lists both in `keptProtected`. Apply & Sync uses only the Field Policy.
+- The title language (`titleLanguage` in `key_value_store`: `english`, `romaji`,
+  `native`, `provider` or `keep`, with an optional per-library override in
+  `library_overrides.title_language`, added in migration 41) decides the default
+  title. `titleLanguageFor(libraryId)` in `services/settings.ts` is the one
+  place that resolves it. Metadata Providers report `titlesByLanguage`, and
+  `titleInLanguage()` in `contracts/titleLanguage.ts` picks from it with the
+  fallback order. With `keep`, automatic applies exclude `title`, provider
+  update checks propose no title change (`proposedTitle()`), and
+  `seriesTitleChoices()` marks `keepCurrentTitle` so the identify dialog starts
+  with Title unchecked while leaving every title selectable. A missing setting
+  means English; migration 37 stores `provider` for installs that already have
+  an account or a Kavita connection. The metadata stored with a match keeps
+  `appliedTitleFrom`: the title language it followed, or `picked`. Because
+  `library_overrides` is a connection-scoped live table, per-library title
+  language overrides move with the server through `services/kavitaServerMove.ts`
+  and `services/kavitaState.ts`, and `library_overrides` triggers invalidate
+  `GET /home/updates` ETags. When a library has no provider order of its own,
+  saving a title preference stores JSON `null` in `priority_json` so it keeps
+  following global provider order. An explicit array stays local.
 - `services/seriesFiles.ts` finds a Kavita series folder with its CBZ files.
   Callers declare intent and the module picks the lookup. Writes (deletion,
   ComicInfo title rewrites, first-page cover uploads) use
@@ -143,6 +249,24 @@ behaviour is documented in the [README](../README.md) and the
   suggestions and candidate rejections persist separately from accepted
   matches, scoped to the Kavita server address. Listing reads the suggestions
   first and only the matches and rejections of those series.
+- `services/libraryBaselines.ts` owns each library's **Baseline**, which the
+  `scan-new` job consults: it applies matches only to series that are neither in
+  the Baseline nor in `series_matches`. `library_baselines` (migration 35) has a
+  row per `connection_key` and library whose Baseline is recorded, even an empty
+  one, and `library_baseline_series` holds its series. A scan that meets a
+  library without a row records one and applies nothing there. It waits for the
+  next scan when Kavita's own scan did not complete, since a partial listing
+  would make the rest of the library look new. Turning **Auto-match new series**
+  on (`PUT /libraries/:id/override`, or `clear-overrides` on a library where it
+  was off) replaces the Baseline from a live Kavita listing.
+  `match-unmatched` ignores Baselines.
+  On upgrade, `db/upgradeBaselines.ts` reads the retained completed `scan-new`
+  Tasks of the current and every saved server. A scan of one library gives that
+  library an empty Baseline, including a global scan whose saved Task context
+  names the only library. Older multi-library scans lack that list, so the
+  server gets a marker row (`library_id` 0) with the time it finished, and a
+  library counts as covered when one of its series has a match record from
+  before then. A covered library with no such series starts with a Baseline.
 - `services/matchRefresh.ts` runs the scheduled `refresh-matched` job (every
   `matchRefreshIntervalDays`, default 7, 0 off; also on demand from Home and
   Settings). For each matched series it re-reads exactly the matched provider
@@ -150,7 +274,11 @@ behaviour is documented in the [README](../README.md) and the
   alert. `contracts/matchUpdates.ts` diffs that entry against the applied
   metadata, ignoring protected fields, values the provider stopped returning,
   removed tags (tags merge additively) and any title the user chose from the
-  applied title options. `match_updates` keeps the latest provider state and a
+  applied title options. The title it compares is the one in the title language;
+  when the setting changes or a provider promotes an alternative to the
+  preferred title in that language, `proposedTitle()` also reports a title
+  that was already offered, unless the user picked the applied title or Kavita
+  shows the new one. `match_updates` keeps the latest provider state and a
   fingerprint per series; changes are recomputed on read, so Apply & Sync,
   unmatch, a rematch or new protection resolve an update immediately. Each
   series' diff is memoized until its match, Field Policy or stored provider
@@ -183,10 +311,13 @@ behaviour is documented in the [README](../README.md) and the
 - `GET /kavita/status` (`routes/api/kavita.ts`), which the connection
   indicator polls from every open tab, reuses its last connection test for 30
   seconds, errors included, and concurrent polls share one in-flight test.
-  Saving a connection (`POST /kavita/connection`) replaces it with the save's
-  own test and returns that test's version and error, so Settings shows the
+  Saving a connection (`POST /kavita/connection`) tests it first, replaces the
+  cached test with that one and returns its version and error, so Settings shows the
   saved connection's state from the save response and the next poll makes no
   second outbound test. Any other change to the connection setting clears it.
+  Saving and testing a connection use the stored Auth Key only for the address
+  it was saved for (`keyForAddress()`); another address without a key is refused
+  before any request is sent to it.
 - Kavita library cache: `KavitaClient.getLibraries()` (`kavita/client.ts`)
   shares Kavita's library list across every client of one connection (base
   URL and Auth Key), since requests and Tasks each build short-lived clients.
@@ -293,6 +424,25 @@ behaviour is documented in the [README](../README.md) and the
 - `services/metadataHistory.ts` captures connection-scoped before/observed-after
   snapshots before local or remote mutations. Retention keeps 180 days plus the
   latest 20 finished operations per series, independently of Task cleanup.
+- `task_matches` records each applied series and its operation ID independently
+  of the Task's display sample. Rows move with their Kavita connection and
+  are removed when the Task is pruned or cleared. They survive history expiry
+  so the preview can explain gaps. Task details expose `canPreviewUndo` only
+  after the Task settles. `GET /jobs/:id/undo-preview?after=<seriesId>` checks
+  20 series per page, three at a time, against current Kavita values, indexed
+  archives and retained covers. It creates no restore plan or image backup.
+- `POST /jobs/:id/undo` takes the reviewed series from all pages, their
+  one-time unlocks and cover conversion consent. The `undo-task` executor
+  rechecks each review against fresh installation identity, metadata,
+  identification, protection, archives and covers inside the mutation boundary.
+  Each series gets a separate restore plan and linked history entry under the
+  same Task. Cancellation takes effect between series. After verification,
+  restoring the previous match and plain-title choice, marking the restore
+  for lock attribution and adding the series to its library’s Baseline share a
+  transaction. Migration 43 adds before and after identification snapshots
+  on metadata operations. A cleared match ends attribution for both fields
+  and covers. A restored previous match excludes the undone apply from
+  lock attribution and subsequent unmatch cleanup. A library without a Baseline starts from its current listing.
 - `services/metadataRestore.ts` owns short-lived reviewed previews, atomic
   idempotent approval/Task creation, durable pinned plans, expected-state
   checks, and linked restore operations. `contracts/metadataRestore.ts` shares
@@ -390,6 +540,25 @@ behaviour is documented in the [README](../README.md) and the
 
 ## Doujin Providers and search
 
+- `services/settings.ts` owns the installation's `doujinFeatures` choice.
+  A missing answer means `unanswered`. The upgrade records `on` for existing
+  accounts. Signed-in auth replies carry the choice to `useAuth()` so the
+  first-run question can precede the app. It and Settings → Sources both
+  save through `PUT /api/settings/doujin-features`.
+- Only `on` makes `doujinFeaturesOn()` true. At startup and on changes,
+  `index.ts` schedules or stops recommendation preloading and Following
+  checks. Switching off cancels Following and Better Edition Search Tasks,
+  and the executor checks the setting before either can start. The download
+  queue checks before claiming each row, leaving running downloads alone.
+  Metadata matching has its own schedule.
+- After authentication, `app.ts` rejects gallery routes with HTTP 403 while
+  the choice is off or unanswered. The shared Task and media routes check
+  the command or cover host. Download streams close when switched off.
+  Kavita folder mappings have their own GET and PUT at
+  `/api/settings/library-path-mappings`, available in either mode.
+- The web app waits for an authenticated `on` before prefetching gallery
+  data, subscribing to downloads or showing Discover. Home activity omits
+  downloads while off. Its query key and HTTP validator include the choice.
 - Each **Doujin Provider** (see the [glossary](../GLOSSARY.md)) is split into
   a pure descriptor and a server-side adapter. The descriptors live in
   `contracts/doujinProviders/` (`hitomi.ts`, `nhentai.ts`, `ehentai.ts`), and
@@ -655,6 +824,12 @@ behaviour is documented in the [README](../README.md) and the
   and never reads `status` or `phase` itself. `attempt` and
   `revision` order polling and SSE snapshots. Download origin is frozen at
   enqueue time.
+- `downloader/comicinfo.ts` writes `AgeRating` when packing a new CBZ or
+  image folder. Hitomi and nHentai downloads default to **Adults Only 18+**.
+  The E-Hentai adapter sets `DoujinGallery.isAdult` from the gallery page,
+  leaving Non-H and uncategorized downloads unrated. Later field edits,
+  title changes and merges preserve the stored value without deriving a
+  rating for older files.
 - Download thumbnails: once a task is marked completed, the engine fetches the
   gallery's own cover (`coverUrl`, as search results show it) through
   `fetchCover`, without awaiting it, so a thumbnail never delays or fails its
@@ -1101,7 +1276,11 @@ behaviour is documented in the [README](../README.md) and the
   is direct and deduplicated per source/gallery through a single send
   checkpoint on the discovery; outcomes are recorded in the check Task. There
   is no delivery queue, digest or backlog replay, and paused or edited watches
-  never notify for obsolete work.
+  never notify for obsolete work. When Discord answers 429, `notify()` in
+  `notify/dispatcher.ts` waits as long as Discord asks and sends that alert
+  again, up to three times. The wait happens inside the running Task, which
+  logs it, and cancelling the Task ends it. No other failure is retried, since
+  Discord may have accepted the message. Watches are read again after a wait.
 - The Following feed memoizes each filter's History count and the removed
   watches that still have retained finds against its `trackTopic()` topic:
   triggers on `watched_search_new` (finds added, removed or re-attributed) and
@@ -1186,6 +1365,14 @@ behaviour is documented in the [README](../README.md) and the
   keep using. `startUsageReports()` is started only by `main()` in `index.ts`
   and stopped at shutdown; `createApp()`, the tests and the browser-test server
   start nothing. It checks 10 minutes after startup and then hourly.
+- `GET /auth/status` during setup and `GET /settings` after sign-in both
+  include `showUsageNotice`. Reports must be enabled for either screen to
+  show the notice. A fresh database has no
+  `usageNotice` key, so checks wait without creating an ID. Home sends
+  `PUT /settings/usage-notice` with `shown` when at least half the notice is
+  visible in the active tab. That stores `ready`, which upgrades already have.
+  Choosing **Dismiss** or turning reports off stores `dismissed` for all sessions.
+  A late `shown` cannot overwrite it. Both states allow the usual checks.
 - A check (`reportUsage()`) sends nothing while **Send anonymous usage data**
   (`sendUsageData` in `key_value_store`, on unless saved as `false`) is off or
   `DO_NOT_TRACK` is set to anything but `0` or `false`, and then deletes
@@ -1206,12 +1393,34 @@ behaviour is documented in the [README](../README.md) and the
 
 ## Frontend
 
+- `App.tsx` tracks the scroll position of `main` for each history entry.
+  When the path changes, a new page starts at the top and Back or Forward
+  restores the saved position as content loads. Pages handle their own
+  changes within a path, including tabs, filters and Following searches.
+- Shared `DialogContent` in `components/dialog.tsx` ignores outside presses on
+  `[data-toast]` cards from `lib/toast.tsx`, including **Dismiss** and **Undo**.
+  Other outside presses still reach the dialog’s own handler and Radix.
+- `pages/Settings.tsx` translates old tab links and preserves the section
+  fragment. `web/test/settingsInstructions.test.tsx` checks the tab names
+  in documentation and server messages against the rendered Settings page
+  with doujinshi features enabled so all tabs are visible.
 - Pages and tests import named endpoints and types from `lib/api/<domain>`.
-  Transport and errors live in `lib/api/core.ts`. Each domain imports its
-  response guards from `lib/api/responses/` or the shared server contracts.
+  Transport and errors live in `lib/api/core.ts`. Use its `apiFetch()` for
+  changes so they carry the header the server requires. Each domain imports
+  its response guards from `lib/api/responses/` or the shared server contracts.
   Home preloads alongside the session check, so its series review loads
   Identify and the series API only when opened. The sidebar loads the update
   API after a 1.5-second delay, during idle time when available.
+- Pages, dialogs and cards that load on demand go through `lib/lazyPart.tsx`,
+  never `React.lazy` directly. An update removes the hashed files an open tab
+  still asks for, so `lazyPart()` then renders `ReloadMessage` in the part's
+  place and `lazyDialog()` opens `ReloadDialog`, which works over any open
+  dialog (`components/ReloadMessage.tsx`). `ReloadPrompt` opens the same dialog
+  when the server refuses a change with `not-from-web-app`. Older tabs can
+  show the reload instructions in the reply's error text. The message waits
+  for the user to choose **Reload**. Other render errors reach
+  `PageErrorBoundary`, around the page area and again around the whole app,
+  so the router's own error page never shows.
 - `lib/downloadStream.ts` shares a download event stream across tabs on the
   same origin. The Web Lock holder opens EventSource and relays updates over
   BroadcastChannel. A new leader's snapshot resynchronizes the remaining tabs.
@@ -1222,6 +1431,15 @@ behaviour is documented in the [README](../README.md) and the
 - A localStorage hint lets a new tab start landing queries alongside the
   session check. Logout and unauthorized responses clear the hint. The server
   still authenticates each request.
+- `components/AppUpdatesCard.tsx` reloads the page once an in-app update has
+  restarted the server. It knows by the update status: only a new server process
+  goes from an update's phases back to `idle`, since a failed update reports
+  `failed`.
+- React Router supports one navigation blocker at a time. Settings mounts
+  `NavigationGuard` on its own page so `ComicInfoModal` can block navigation
+  from Libraries or the Downloader while any archive has unsaved edits. The
+  editor's existing discard dialog resets or resumes the blocked navigation.
+  Reloads and leaving the site still use the browser's `beforeunload` prompt.
 - `lib/settleTracker.ts` is the **Settle** tracker (see the
   [glossary](../GLOSSARY.md)), mounted once at the app root by
   `SettleTrackerProvider`. It runs the only Task list poll and receives every

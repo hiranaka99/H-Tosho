@@ -31,6 +31,7 @@ const activityMeta: Record<
   matched: { label: "Matched", icon: Link2, tone: "success" },
   updated: { label: "Metadata updated", icon: PenLine, tone: "success" },
   failed: { label: "Sync failed", icon: XCircle, tone: "danger" },
+  restored: { label: "Match restored", icon: RotateCcw, tone: "success" },
   unmatched: { label: "Match removed", icon: Unlink, tone: "muted" },
   cover: { label: "Cover updated", icon: ImageIcon, tone: "success" },
   cleared: { label: "Metadata cleared", icon: Eraser, tone: "muted" },
@@ -62,6 +63,7 @@ interface ActivitySectionProps {
   onRetry: () => void;
   /** Without Kavita, only downloads are activity. */
   kavitaMissing: boolean;
+  galleries: boolean;
   retryingSeriesIds: ReadonlySet<number>;
   onRetrySync: (seriesId: number, title: string) => void;
 }
@@ -73,6 +75,7 @@ export const ActivitySection = React.memo(function ActivitySection({
   error,
   onRetry,
   kavitaMissing,
+  galleries,
   retryingSeriesIds,
   onRetrySync,
 }: ActivitySectionProps) {
@@ -92,9 +95,11 @@ export const ActivitySection = React.memo(function ActivitySection({
         id="home-activity"
         title="Recent activity"
         description={
-          kavitaMissing
-            ? "Your latest downloads."
-            : "Your latest matches, downloads, and library updates."
+          !galleries
+            ? "Your latest matches and library updates."
+            : kavitaMissing
+              ? "Your latest downloads."
+              : "Your latest matches, downloads, and library updates."
         }
       >
         <SectionLink to="/jobs">View tasks</SectionLink>
@@ -113,9 +118,11 @@ export const ActivitySection = React.memo(function ActivitySection({
           icon={<History className="h-5 w-5" />}
           title="No activity yet"
           description={
-            kavitaMissing
-              ? "Finished downloads will show up here."
-              : "Matching a gallery or finishing a download will show up here."
+            !galleries
+              ? "Matches and library updates will show up here."
+              : kavitaMissing
+                ? "Finished downloads will show up here."
+                : "Matching a gallery or finishing a download will show up here."
           }
         />
       ) : (

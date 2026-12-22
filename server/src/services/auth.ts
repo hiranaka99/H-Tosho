@@ -1,11 +1,13 @@
-import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { and, desc, eq, gt, lte, notInArray } from "drizzle-orm";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Context, MiddlewareHandler } from "hono";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { getDb, schema } from "../db/index.js";
 import { hasFields } from "../contracts/guards.js";
 import { readJsonObject } from "../lib/requestBody.js";
+import { getDoujinFeatures } from "./settings.js";
+import { showUsageNotice } from "./usageReport.js";
 
 const AUTH_KEY = "app-auth";
 const COOKIE_NAME = "htosho_session";
@@ -18,13 +20,6 @@ interface StoredCredentials {
   salt: string;
   passwordHash: string;
 }
-
-interface Session {
-  username: string;
-  expiresAt: number;
-}
-
-const sessions = new Map<string, Session>();
 
 /**
  * Failed password attempts per client socket address. scrypt alone only slows
@@ -122,14 +117,10 @@ export function resetLoginThrottle(): void {
 let setupInProgress = false;
 
 /**
- * Parsed credentials cache: credentials() runs on every authenticated request
- * via requireAuth. `undefined` = not yet loaded; storeCredentials is the only
- * writer of the 'app-auth' key (grep-verified), so it keeps the cache in sync.
+ * Read from the database each time, like the sessions: another process on the
+ * same data folder may replace the credentials while this one runs.
  */
-let cachedCredentials: StoredCredentials | null | undefined;
-
-function credentials(): StoredCredentials | null {
-  if (cachedCredentials !== undefined) return cachedCredentials;
+export function credentials(): StoredCredentials | null {
   const row = getDb()
     .select()
     .from(schema.keyValueStore)
@@ -145,17 +136,23 @@ function credentials(): StoredCredentials | null {
         passwordHash: "string",
       })
     ) {
-      cachedCredentials = {
+      return {
         username: parsed.username,
         salt: parsed.salt,
         passwordHash: parsed.passwordHash,
       };
     }
-    return cachedCredentials ?? null;
+    return null;
   } catch {
     return null;
   }
 }
+
+/** Every stored password has its own random salt, so the salt identifies it. */
+const sameCredentials = (
+  a: StoredCredentials | null,
+  b: StoredCredentials | null
+): boolean => a?.salt === b?.salt;
 
 function hashPassword(password: string, salt: Buffer): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -166,31 +163,36 @@ function hashPassword(password: string, salt: Buffer): Promise<Buffer> {
   });
 }
 
-async function storeCredentials(
+/** Replace the credentials and end every session; null when `expected` is outdated. */
+export async function storeCredentials(
   username: string,
   password: string,
   expected: StoredCredentials | null
-): Promise<boolean> {
+): Promise<StoredCredentials | null> {
   const salt = randomBytes(16);
   const passwordHash = (await hashPassword(password, salt)).toString("base64");
-  // Another request may have replaced the credentials during either hash.
-  // Compare and commit in the same synchronous turn.
-  if (credentials() !== expected) return false;
   const value: StoredCredentials = {
     username,
     salt: salt.toString("base64"),
     passwordHash,
   };
-  getDb()
-    .insert(schema.keyValueStore)
-    .values({ key: AUTH_KEY, valueJson: JSON.stringify(value) })
-    .onConflictDoUpdate({
-      target: schema.keyValueStore.key,
-      set: { valueJson: JSON.stringify(value) },
-    })
-    .run();
-  cachedCredentials = value;
-  return true;
+  // The credentials may have been replaced during either hash. Holding the
+  // write lock from the comparison on also covers other processes.
+  return getDb().transaction(
+    (tx) => {
+      if (!sameCredentials(credentials(), expected)) return null;
+      tx.insert(schema.keyValueStore)
+        .values({ key: AUTH_KEY, valueJson: JSON.stringify(value) })
+        .onConflictDoUpdate({
+          target: schema.keyValueStore.key,
+          set: { valueJson: JSON.stringify(value) },
+        })
+        .run();
+      tx.delete(schema.authSessions).run();
+      return value;
+    },
+    { behavior: "immediate" }
+  );
 }
 
 async function validPassword(
@@ -205,32 +207,59 @@ async function validPassword(
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
+/** The token is random, so a fast unsalted hash is enough to protect it. */
+const hashToken = (token: string): string =>
+  createHash("sha256").update(token).digest("hex");
+
 function authenticatedUsername(c: Context): string | null {
   const token = getCookie(c, COOKIE_NAME);
   if (!token) return null;
-  const session = sessions.get(token);
-  if (!session) return null;
-  if (session.expiresAt <= Date.now()) {
-    sessions.delete(token);
-    return null;
-  }
-  return session.username;
+  const { authSessions } = schema;
+  const session = getDb()
+    .select({ expiresAt: authSessions.expiresAt })
+    .from(authSessions)
+    .where(
+      and(
+        eq(authSessions.tokenHash, hashToken(token)),
+        gt(authSessions.expiresAt, Date.now())
+      )
+    )
+    .get();
+  // There is one account, and changing it ends every session.
+  return session ? (credentials()?.username ?? null) : null;
 }
 
-function setSession(c: Context, username: string): void {
+/**
+ * Sign this browser in, unless the credentials it was checked against have
+ * been replaced since: that change has already ended every session.
+ */
+function setSession(c: Context, checked: StoredCredentials): boolean {
   const now = Date.now();
-  if (sessions.size >= MAX_SESSIONS) {
-    for (const [key, value] of sessions) {
-      if (value.expiresAt <= now) sessions.delete(key);
-    }
-    while (sessions.size >= MAX_SESSIONS) {
-      const oldest = sessions.keys().next().value;
-      if (oldest === undefined) break;
-      sessions.delete(oldest);
-    }
-  }
   const token = randomBytes(32).toString("base64url");
-  sessions.set(token, { username, expiresAt: now + SESSION_TTL_MS });
+  const { authSessions } = schema;
+  const added = getDb().transaction(
+    (tx) => {
+      if (!sameCredentials(credentials(), checked)) return false;
+      tx.delete(authSessions).where(lte(authSessions.expiresAt, now)).run();
+      const newest = tx
+        .select({ tokenHash: authSessions.tokenHash })
+        .from(authSessions)
+        .orderBy(desc(authSessions.expiresAt))
+        .limit(MAX_SESSIONS - 1);
+      tx.delete(authSessions)
+        .where(notInArray(authSessions.tokenHash, newest))
+        .run();
+      tx.insert(authSessions)
+        .values({
+          tokenHash: hashToken(token),
+          expiresAt: now + SESSION_TTL_MS,
+        })
+        .run();
+      return true;
+    },
+    { behavior: "immediate" }
+  );
+  if (!added) return false;
   const forwardedProto = c.req
     .header("x-forwarded-proto")
     ?.split(",")[0]
@@ -243,16 +272,21 @@ function setSession(c: Context, username: string): void {
     path: "/",
     maxAge: Math.floor(SESSION_TTL_MS / 1000),
   });
+  return true;
 }
 
 function clearSession(c: Context): void {
   const token = getCookie(c, COOKIE_NAME);
-  if (token) sessions.delete(token);
+  if (token)
+    getDb()
+      .delete(schema.authSessions)
+      .where(eq(schema.authSessions.tokenHash, hashToken(token)))
+      .run();
   deleteCookie(c, COOKIE_NAME, { path: "/" });
 }
 
 /** Check submitted credentials; the username comes back trimmed. */
-function parseCredentialsInput(
+export function parseCredentialsInput(
   username: unknown,
   password: unknown
 ): { username: string; password: string } | { error: string } {
@@ -290,13 +324,22 @@ export function currentPrincipal(c: Context): string | null {
   return authenticatedUsername(c);
 }
 
+/** What a signed-in browser learns with its session, so the app can open on it. */
+const signedIn = (username: string) => ({
+  authenticated: true,
+  username,
+  doujinFeatures: getDoujinFeatures(),
+});
+
 export function authStatus(c: Context) {
   const stored = credentials();
   const username = authenticatedUsername(c);
   return c.json({
     setupRequired: stored === null,
-    authenticated: username !== null,
-    username,
+    ...(stored === null ? { showUsageNotice: showUsageNotice() } : {}),
+    ...(username === null
+      ? { authenticated: false, username, doujinFeatures: null }
+      : signedIn(username)),
   });
 }
 
@@ -311,13 +354,13 @@ export async function setup(c: Context) {
   // while this one is hashing, so only one caller ever receives a session.
   setupInProgress = true;
   try {
-    if (!(await storeCredentials(username, input.password, null)))
+    const stored = await storeCredentials(username, input.password, null);
+    if (!stored || !setSession(c, stored))
       return c.json({ error: "Setup has already been completed" }, 409);
   } finally {
     setupInProgress = false;
   }
-  setSession(c, username);
-  return c.json({ authenticated: true, username }, 201);
+  return c.json(signedIn(username), 201);
 }
 
 export async function login(c: Context) {
@@ -331,15 +374,14 @@ export async function login(c: Context) {
     typeof body.password !== "string" ||
     body.username.trim() !== stored.username ||
     !(await validPassword(body.password, stored)) ||
-    // The credentials were replaced while this password was being checked:
-    // it is the old one, and the change has already ended every session.
-    credentials() !== stored
+    // Refused when the credentials were replaced during the check: the
+    // password is then the old one.
+    !setSession(c, stored)
   ) {
     return c.json({ error: "Invalid username or password" }, 401);
   }
   failures.delete(key);
-  setSession(c, stored.username);
-  return c.json({ authenticated: true, username: stored.username });
+  return c.json(signedIn(stored.username));
 }
 
 export function logout(c: Context) {
@@ -365,9 +407,8 @@ export async function changeCredentials(c: Context) {
   const input = parseCredentialsInput(username, body.password);
   if ("error" in input) return c.json({ error: input.error }, 400);
   const nextUsername = input.username;
-  if (!(await storeCredentials(nextUsername, input.password, stored)))
+  const replaced = await storeCredentials(nextUsername, input.password, stored);
+  if (!replaced || !setSession(c, replaced))
     return c.json({ error: "Credentials changed. Sign in again." }, 409);
-  sessions.clear();
-  setSession(c, nextUsername);
-  return c.json({ authenticated: true, username: nextUsername });
+  return c.json(signedIn(nextUsername));
 }

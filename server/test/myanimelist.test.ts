@@ -195,7 +195,11 @@ test("MAL metadata requests official author fields and keeps alternate title cho
     return Response.json({
       id: 42,
       title: "Original title",
-      alternative_titles: { en: "English title", synonyms: ["Other title"] },
+      alternative_titles: {
+        en: "English title",
+        ja: "",
+        synonyms: ["Other title"],
+      },
       status: "currently_publishing",
       authors: [
         {
@@ -211,6 +215,10 @@ test("MAL metadata requests official author fields and keeps alternate title cho
     "English title",
     "Other title",
   ]);
+  assert.deepEqual(result.titlesByLanguage, {
+    english: "English title",
+    romaji: "Original title",
+  });
   assert.deepEqual(result.artists, ["Myuuto Akatsuki"]);
   assert.deepEqual(result.writers, ["Myuuto Akatsuki"]);
   assert.equal(result.status, "ONGOING");
@@ -307,4 +315,65 @@ test("MAL release years are the ones written, whatever the server's time zone", 
     assert.equal(meta.year, 1997, dates[index]);
     assert.equal(meta.releaseDate, releaseDate);
   }
+});
+
+test("MAL filters search results to novels for NOVEL searches and reports media type on metadata", async () => {
+  let searchRequests = 0;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/v2/manga") {
+      searchRequests++;
+      return Response.json({
+        data: [
+          { node: { id: 1, title: "Autumn Letters", media_type: "manga" } },
+          {
+            node: { id: 2, title: "Autumn Letters", media_type: "light_novel" },
+          },
+          { node: { id: 3, title: "Autumn Letters", media_type: "novel" } },
+        ],
+      });
+    }
+    if (url.pathname === "/v2/manga/2")
+      return Response.json({
+        id: 2,
+        title: "Autumn Letters",
+        media_type: "light_novel",
+      });
+    if (url.pathname === "/v2/manga/1")
+      return Response.json({
+        id: 1,
+        title: "Autumn Letters",
+        media_type: "manga",
+      });
+    throw new Error(`Unexpected URL: ${url.href}`);
+  };
+
+  const novelResults = await myAnimeListProvider.search(
+    "Autumn Letters",
+    "NOVEL"
+  );
+  assert.deepEqual(
+    novelResults.map((r) => [r.providerSeriesId, r.type]),
+    [
+      ["2", "NOVEL"],
+      ["3", "NOVEL"],
+    ]
+  );
+
+  // Manga search reuses the cached MAL search response and keeps every entry.
+  const mangaResults = await myAnimeListProvider.search(
+    "Autumn Letters",
+    "MANGA"
+  );
+  assert.equal(searchRequests, 1);
+  assert.equal(mangaResults.length, 3);
+
+  assert.equal(
+    (await myAnimeListProvider.getSeriesMetadata("2")).type,
+    "NOVEL"
+  );
+  assert.equal(
+    (await myAnimeListProvider.getSeriesMetadata("1")).type,
+    "MANGA"
+  );
 });

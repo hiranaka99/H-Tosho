@@ -5,13 +5,16 @@ import { serve } from "@hono/node-server";
 import { RESTART_EXIT_CODE } from "./bootstrap.js";
 import { appUpdateManager } from "./services/appUpdate.js";
 import { closeDb, initDb, startDatabaseMaintenance } from "./db/index.js";
+import { UpgradeCopyError } from "./db/upgradeCopy.js";
 import { createApp } from "./app.js";
 import { configureOutboundHttpDispatcher } from "./lib/http.js";
 import { jobQueue } from "./jobs/queue.js";
 import { runJob } from "./jobs/executor.js";
+import { searchesDoujinProviders } from "./contracts/jobs.js";
 // oxlint-disable-next-line import/no-unassigned-import -- registers the merge job hook and download publication guard
 import "./merge/index.js";
 import {
+  doujinFeaturesOn,
   getCredentialMap,
   getKavitaConnection,
   getMatchRefreshIntervalDays,
@@ -92,7 +95,13 @@ const refreshMatchedIfDue = () => {
 
 function main(): void {
   configureOutboundHttpDispatcher();
-  initDb();
+  try {
+    initDb();
+  } catch (error) {
+    if (!(error instanceof UpgradeCopyError)) throw error;
+    console.error(`[h-tosho] ${error.message}`);
+    process.exit(1);
+  }
   // initDb applied the retention windows once; keep applying them daily.
   // What a Better Edition Search stored is pruned by its own module on the
   // same cadence: with the daily maintenance, and once now. That first sweep
@@ -162,7 +171,11 @@ function main(): void {
   function scheduleWatchedSweep(): void {
     clearTimeout(watchedTimer);
     watchedTimer = undefined;
-    if (shuttingDown || jobQueue.hasActiveType("check-watched-searches"))
+    if (
+      shuttingDown ||
+      !doujinFeaturesOn() ||
+      jobQueue.hasActiveType("check-watched-searches")
+    )
       return;
     const watchIds = dueWatchedSearchIds();
     if (watchIds.length) {
@@ -195,13 +208,30 @@ function main(): void {
   const unsubscribeDownloaderSettings = onSettingChange("downloader", () => {
     downloadQueue.onSettingsChanged();
   });
+  // Everything the server starts on its own that contacts a Doujin Provider
+  // follows the setting, without a restart. Matching never depends on it.
+  let stopRecommendationPreloading: (() => void) | undefined;
+  function applyDoujinFeatures(): void {
+    stopRecommendationPreloading?.();
+    stopRecommendationPreloading = undefined;
+    if (doujinFeaturesOn())
+      stopRecommendationPreloading =
+        startRecommendationPreloading(prefetchMedia);
+    else
+      for (const job of jobQueue.active())
+        if (searchesDoujinProviders(job.type)) jobQueue.cancel(job.id);
+    downloadQueue.onSettingsChanged();
+    scheduleWatchedSweep();
+  }
+  const unsubscribeDoujinFeatures = onSettingChange(
+    "doujin-features",
+    applyDoujinFeatures
+  );
   scheduleScan();
-  scheduleWatchedSweep();
   const app = createApp();
   const server = serve({ fetch: app.fetch, port: PORT, hostname: HOST });
   console.log(`[h-tosho] listening on http://${HOST}:${PORT} (api at /api)`);
-  const stopRecommendationPreloading =
-    startRecommendationPreloading(prefetchMedia);
+  applyDoujinFeatures();
   // The cover cache's first disk sweep waits until the first grids are served.
   const cancelCoverCacheSweep = scheduleCoverCacheSweep();
   // Only the real server reports usage; tests and the browser-test server never start it.
@@ -223,7 +253,8 @@ function main(): void {
     clearTimeout(pollTimer);
     clearTimeout(watchedTimer);
     clearInterval(matchableTimer);
-    stopRecommendationPreloading();
+    unsubscribeDoujinFeatures();
+    stopRecommendationPreloading?.();
     cancelCoverCacheSweep();
     stopUsageReports();
     stopDatabaseMaintenance();

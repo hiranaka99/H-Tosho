@@ -6,6 +6,7 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { eq, like } from "drizzle-orm";
 import type { DoujinSearchResult } from "../../server/src/downloader/types.js";
+import { WEB_APP_HEADER } from "../../server/src/contracts/webApp.js";
 import { E2E_ORIGIN, E2E_PORT } from "./e2ePort.js";
 
 // A fresh DB, no download workers or schedulers. Only explicitly targeted F1
@@ -19,7 +20,10 @@ const { initDb, schema } = await import("../../server/src/db/index.js");
 const { addWatchedSearch } =
   await import("../../server/src/services/watchedSearches.js");
 const { createApp } = await import("../../server/src/app.js");
+const { setKavitaConnection, setDoujinFeatures } =
+  await import("../../server/src/services/settings.js");
 const db = initDb();
+setDoujinFeatures(true);
 const historyWatch = addWatchedSearch("hitomi", "artist:history-test");
 const otherWatch = addWatchedSearch("nhentai", "artist:other-history");
 db.insert(schema.watchedSearchNew)
@@ -597,8 +601,6 @@ app.delete("/api/__test/find-links/:project", (c) => {
 // library covers both. Kavita itself is a
 // stand-in served here, and the connection points at it only while the
 // fixture is set up.
-const { setKavitaConnection } =
-  await import("../../server/src/services/settings.js");
 const { invalidateDuplicateLibrary } =
   await import("../../server/src/services/galleryDuplicates.js");
 const { buildZip } = await import("../../server/src/downloader/zip.js");
@@ -734,7 +736,7 @@ app.delete("/api/__test/better-editions/:project", (c) => {
 app.route("/", createApp({ webDist }));
 const response = await app.request("/api/auth/setup", {
   method: "POST",
-  headers: { "content-type": "application/json" },
+  headers: { "content-type": "application/json", [WEB_APP_HEADER]: "1" },
   body: JSON.stringify({
     username: "upgrade-test",
     password: "upgrade-test-password",

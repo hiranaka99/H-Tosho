@@ -1,6 +1,11 @@
 import type { SeriesMatchFields } from "./responses/seriesMatchFields";
 import type { Guarded } from "../../../../server/src/contracts/guards";
-import { type RequestSignalOption, request, requestGet } from "./core";
+import {
+  type RequestSignalOption,
+  request,
+  requestGet,
+  requestRefresh,
+} from "./core";
 import { isOk } from "./responses/common";
 import {
   isKavitaStatusReply,
@@ -50,12 +55,13 @@ export type KavitaStatus = Guarded<typeof isKavitaStatusReply>;
 export type SaveConnectionReply = Guarded<typeof isSaveConnectionReply>;
 
 export const kavitaStatus = (options?: RequestSignalOption) =>
-  requestGet(isKavitaStatusReply, "/kavita/status", options);
+  requestRefresh(isKavitaStatusReply, "/kavita/status", options);
 
-export const saveConnection = (conn: KavitaConnection) =>
+/** `sameServer` is the user's answer when an earlier reply asked for it. */
+export const saveConnection = (conn: KavitaConnection, sameServer?: boolean) =>
   request(isSaveConnectionReply, "/kavita/connection", {
     method: "POST",
-    body: JSON.stringify(conn),
+    body: JSON.stringify({ ...conn, sameServer }),
   });
 
 export const testConnection = (conn: Partial<KavitaConnection>) =>
@@ -83,7 +89,7 @@ export const libraryOverride = (id: number, options?: RequestSignalOption) =>
 
 export const saveLibraryOverride = (
   id: number,
-  patch: Partial<Omit<{ priority: string[]; autoMatch: boolean }, "libraryId">>
+  patch: Partial<Omit<Guarded<typeof isLibraryOverrideReply>, "libraryId">>
 ) =>
   request(isOk, `/libraries/${id}/override`, {
     method: "PUT",

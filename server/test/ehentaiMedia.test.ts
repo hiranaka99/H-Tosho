@@ -27,6 +27,7 @@ const { EhentaiUpstreamError, fetchEhentaiImage } =
 import type { DoujinGallery } from "../src/downloader/types.js";
 
 initDb();
+(await import("../src/services/settings.js")).setDoujinFeatures(true);
 
 // ---------------- fake family transport (viewer lane) ----------------
 //
@@ -186,12 +187,13 @@ const mediaGet = (url: string) =>
 
 // ---------------- viewer preview lane ----------------
 
+const account = saveEhentaiAccount({
+  site: "exhentai",
+  session: { ipb_member_id: "77", ipb_pass_hash: "hashhash", igneous: "ign" },
+  expectedRevision: 0,
+});
+
 test("viewer ref resolves lazily to the H@H image with session cookie only on the family host", async () => {
-  const account = saveEhentaiAccount({
-    site: "exhentai",
-    session: { ipb_member_id: "77", ipb_pass_hash: "hashhash", igneous: "ign" },
-    expectedRevision: 0,
-  });
   assert.ok(account.revision >= 1);
   requests.length = 0;
   const gid = "3300001";
@@ -547,16 +549,65 @@ test("resumed runs reuse the persisted real names instead of the static URL exte
 
 const galleryHtml = (
   gid: string,
-  refs: Array<{ token: string; page: number }>
+  refs: Array<{ token: string; page: number }>,
+  category = ""
 ): string => `
 <html><body>
   <h1 id="gn">E-Hentai Pipeline Test</h1>
+  <div id="gdc"><div class="cs">${category}</div></div>
   <div id="gdd"><table>
     <tr><td class="gdt1">Language:</td><td class="gdt2">English</td></tr>
     <tr><td class="gdt1">Length:</td><td class="gdt2">${refs.length} pages</td></tr>
   </table></div>
   <div id="gdt">${refs.map((r) => `<a href="https://exhentai.org/s/${r.token}/${gid}-${r.page}">p${r.page}</a>`).join("")}</div>
 </body></html>`;
+
+test("E-Hentai downloads rate adult galleries but leave Non-H galleries unrated", async () => {
+  const { DownloadQueue } = await import("../src/downloader/engine.js");
+  const { readComicInfo } = await import("../src/lib/cbz.js");
+  const queue = new DownloadQueue(() => ({
+    ...getDownloaderSettings(),
+    downloadDirectory: path.join(dataDir, "rated"),
+    requestDelayMs: 0,
+    autoSyncKavita: false,
+  }));
+  for (const [gid, category, adult] of [
+    ["5500010", "Doujinshi", true],
+    ["5500011", "Non-H", false],
+    ["5500012", "", false],
+  ] as const) {
+    route = (host, url) => {
+      if (url.startsWith("/g/"))
+        return {
+          status: 200,
+          body: galleryHtml(gid, [{ token: "1111111111", page: 1 }], category),
+        };
+      if (url.startsWith("/s/"))
+        return {
+          status: 200,
+          body: viewerHtml("https://node1.hath.network/h/p1.jpg"),
+        };
+      if (host === "node1.hath.network")
+        return { status: 200, body: JPEG, contentType: "image/jpeg" };
+      return { status: 404, body: "no route" };
+    };
+    const id = queue.enqueue("ehentai", `${gid}-a1b2c3d4e5`, null, "cbz");
+    const file = await new Promise<string>((resolve, reject) => {
+      const unsubscribe = queue.subscribe((task) => {
+        if (task.id !== id) return;
+        if (task.status === "completed") resolve(task.outputPath!);
+        else if (task.status === "failed")
+          reject(new Error(task.errorMessage ?? "Download failed"));
+        else return;
+        unsubscribe();
+      });
+    });
+    const xml = await readComicInfo(file);
+    assert.ok(xml);
+    if (adult) assert.match(xml, /<AgeRating>Adults Only 18\+<\/AgeRating>/);
+    else assert.doesNotMatch(xml, /<AgeRating/);
+  }
+});
 
 test("E-Hentai downloads use pinned H@H transport with per-page approval isolation, real extensions, and ?nl= node switch", async () => {
   requests.length = 0;

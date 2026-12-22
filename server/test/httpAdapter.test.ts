@@ -7,6 +7,7 @@ import { once } from "node:events";
 import { after, test } from "node:test";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { serve } from "@hono/node-server";
+import { webAppHeaders } from "./helpers/webApp.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-http-"));
 process.env.HTOSHO_DATA_DIR = path.join(root, "data");
@@ -14,6 +15,7 @@ const { initDb } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");
 const { downloadQueue } = await import("../src/downloader/engine.js");
 initDb();
+(await import("../src/services/settings.js")).setDoujinFeatures(true);
 const webDist = path.join(root, "web");
 fs.mkdirSync(path.join(webDist, "assets"), { recursive: true });
 const index = path.join(webDist, "index.html");
@@ -117,7 +119,7 @@ test("HTTP adapter preserves auth cookies, client errors and SSE disconnect clea
   );
   const setup = await fetch(`${base}/api/auth/setup`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...webAppHeaders },
     body: JSON.stringify({
       username: "adapter-test",
       password: "adapter-test-password",
@@ -130,7 +132,7 @@ test("HTTP adapter preserves auth cookies, client errors and SSE disconnect clea
   assert.equal((await request("/api/health", { cookie })).status, 200);
   const malformed = await fetch(`${base}/api/doujin/search`, {
     method: "POST",
-    headers: { cookie, "content-type": "application/json" },
+    headers: { cookie, "content-type": "application/json", ...webAppHeaders },
     body: "{",
   });
   assert.equal(malformed.status, 400);

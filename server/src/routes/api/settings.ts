@@ -19,6 +19,11 @@ import {
   setMatchRefreshIntervalDays,
   getSendUsageData,
   setSendUsageData,
+  markUsageNoticeShown,
+  dismissUsageNotice,
+  setDoujinFeatures,
+  getTitleLanguage,
+  setTitleLanguage,
   MAX_MATCH_REFRESH_INTERVAL_DAYS,
   NotificationSettingsConflict,
   type ProviderSetting,
@@ -44,10 +49,17 @@ import {
   EhentaiUpstreamError,
 } from "../../downloader/ehentaiClient.js";
 import { RequestAbortedError } from "../../downloader/ehentaiGate.js";
-import { forgetUsageInstall } from "../../services/usageReport.js";
+import {
+  forgetUsageInstall,
+  showUsageNotice,
+} from "../../services/usageReport.js";
 
 import { errMsg } from "../../lib/errors.js";
 import { CREDENTIAL_FIELDS } from "./helpers.js";
+import {
+  isTitleLanguage,
+  TITLE_LANGUAGES,
+} from "../../contracts/titleLanguage.js";
 import {
   isNonNegativeInteger,
   isRecord,
@@ -138,8 +150,19 @@ api.get("/settings", (c) => {
     pollIntervalHours: getPollIntervalHours(),
     matchRefreshIntervalDays: getMatchRefreshIntervalDays(),
     watchedSearchIntervalMinutes: getWatchedSearchIntervalMinutes(),
+    titleLanguage: getTitleLanguage(),
     sendUsageData: getSendUsageData(),
+    showUsageNotice: showUsageNotice(),
   });
+});
+
+api.put("/settings/usage-notice", async (c) => {
+  const action = (await readJsonObject(c))?.action;
+  if (action === "shown") {
+    if (showUsageNotice()) markUsageNoticeShown();
+  } else if (action === "dismiss") dismissUsageNotice();
+  else return c.json({ error: "Unknown notice action" }, 400);
+  return c.json({ ok: true });
 });
 
 api.put("/settings/usage-data", async (c) => {
@@ -150,6 +173,25 @@ api.put("/settings/usage-data", async (c) => {
   // Turning reports off deletes the install's ID now, not at the next check.
   if (!enabled) forgetUsageInstall("turned off in Settings");
   return c.json({ ok: true, sendUsageData: enabled });
+});
+
+/** The answer to the first-run question, and the switch in Settings. */
+api.put("/settings/doujin-features", async (c) => {
+  const enabled = (await readJsonObject(c))?.enabled;
+  if (typeof enabled !== "boolean")
+    return c.json({ error: "enabled must be true or false" }, 400);
+  return c.json({ ok: true, doujinFeatures: setDoujinFeatures(enabled) });
+});
+
+api.put("/settings/title-language", async (c) => {
+  const titleLanguage = (await readJsonObject(c))?.titleLanguage;
+  if (!isTitleLanguage(titleLanguage))
+    return c.json(
+      { error: `titleLanguage must be one of ${TITLE_LANGUAGES.join(", ")}` },
+      400
+    );
+  setTitleLanguage(titleLanguage);
+  return c.json({ ok: true });
 });
 
 api.put("/settings/priorities", async (c) => {
@@ -279,6 +321,12 @@ api.put("/settings/downloader", async (c) => {
   setDownloaderSettings(settings);
   return c.json({ ok: true, settings });
 });
+
+api.get("/settings/library-path-mappings", (c) =>
+  c.json({
+    libraryPathMappings: getDownloaderSettings().libraryPathMappings ?? [],
+  })
+);
 
 /** Update library mounts without replacing unrelated downloader settings. */
 api.put("/settings/library-path-mappings", async (c) => {

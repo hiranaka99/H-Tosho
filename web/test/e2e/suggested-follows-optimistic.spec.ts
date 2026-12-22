@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
+import { test } from "./webApp";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
 
 /** A route the test answers later, so the UI can be checked mid-request. */
@@ -179,6 +180,33 @@ test("Suggested Follows Follow, Dismiss and Undo respond before their requests s
   unfollow.release((route) => route.fulfill({ json: { ok: true } }));
   await expect(followAnn).toBeVisible();
   expect(watchListReads).toBe(readsBefore);
+});
+
+test("clicking a message and using Undo leave Manage watches open", async ({
+  page,
+}) => {
+  let dismissed = false;
+  await page.route("**/api/watched-searches/suggestions", (route) =>
+    route.fulfill({ json: { items: dismissed ? [] : [suggestion("Bea")] } })
+  );
+  await page.route("**/api/watched-searches/suggestions/dismiss", (route) => {
+    dismissed = route.request().postDataJSON().dismissed;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await openFollowing(page);
+  const dismiss = page.getByRole("button", { name: "Don’t suggest Bea" });
+  await dismiss.click();
+  const message = page.getByText("Suggestion hidden", { exact: true });
+  await expect(message).toBeVisible();
+  await page.getByRole("button", { name: /^Manage watches/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Manage watches" });
+  await expect(dialog).toBeVisible();
+  await message.click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(message).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dismiss).toBeVisible();
 });
 
 test("A failed Suggested Follow action restores the suggestion and watch list", async ({

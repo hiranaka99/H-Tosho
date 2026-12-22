@@ -178,7 +178,8 @@ export async function prepareCoverRestores(
   side: "before" | "after",
   selections: CoverRestoreSelection[],
   lockedFields: readonly string[],
-  pinnedAssets: Set<string>
+  /** Read-only Task previews do not retain images or authorize writes. */
+  pinnedAssets: Set<string> | null
 ): Promise<PreparedCoverRestores> {
   const result: PreparedCoverRestores = { approved: [], previews: [] };
   if (!selections.length) return result;
@@ -254,26 +255,27 @@ export async function prepareCoverRestores(
       };
       result.previews[index] = preview;
       try {
-        if (
-          !row ||
-          !checkpoint ||
-          !checkpoint.restoreAvailability[side].available
-        )
-          throw new Error(
-            checkpoint?.restoreAvailability[side].reason ??
-              "This cover snapshot is unavailable"
-          );
-        if (
-          !restoreTo.assetId ||
-          !hasRetainedCoverAsset(
-            current.series.id,
-            operationId,
-            restoreTo.assetId
-          )
-        )
-          throw new Error(
-            "The retained source image failed authorization or integrity checks"
-          );
+        if (!row || !checkpoint)
+          throw new Error("This cover snapshot is unavailable");
+        const unavailable = !checkpoint.restoreAvailability[side].available
+          ? (checkpoint.restoreAvailability[side].reason ??
+            "This cover snapshot is unavailable")
+          : !restoreTo.assetId ||
+              !hasRetainedCoverAsset(
+                current.series.id,
+                operationId,
+                restoreTo.assetId
+              )
+            ? "The retained source image failed authorization or integrity checks"
+            : null;
+        // An undo still needs the post-write fingerprint when the original
+        // image was absent or has expired. Never pin these read-only checks.
+        const hasAfter =
+          row.afterState === "absent" ||
+          (row.afterState === "captured" && !!row.afterAssetId);
+        if (unavailable && (pinnedAssets || !hasAfter))
+          throw new Error(unavailable);
+        if (!pinnedAssets && hasAfter) preview.laterEdit = true;
         const observed = await observeCover(
           client,
           current.series.id,
@@ -283,8 +285,26 @@ export async function prepareCoverRestores(
         );
         preview.current = publicObservation(observed);
         preview.nativeLockReadbackAvailable = observed.locked !== null;
-        retainCoverObservation(observed);
-        if (observed.assetId) pinnedAssets.add(observed.assetId);
+        preview.laterEdit =
+          (hasAfter &&
+            (row.afterState !== observed.state ||
+              row.afterAssetId !== observed.assetId ||
+              !historicalIdentityMatches(
+                row,
+                target,
+                "after",
+                selected,
+                observed
+              ))) ||
+          (row.afterLocked !== null &&
+            observed.locked !== null &&
+            row.afterLocked !== observed.locked);
+        if (unavailable || !restoreTo.assetId)
+          throw new Error(unavailable ?? "No retained image");
+        if (pinnedAssets) {
+          retainCoverObservation(observed);
+          if (observed.assetId) pinnedAssets.add(observed.assetId);
+        }
         if (!historicalIdentityMatches(row, target, side, selected, observed))
           throw new Error(
             "Historical cover belongs to a changed series, installation or volume identity"
@@ -309,13 +329,6 @@ export async function prepareCoverRestores(
           );
         preview.requestedLock = requestedLock;
         preview.available = true;
-        const after = checkpoint.after;
-        preview.laterEdit =
-          after.state !== observed.state ||
-          after.assetId !== observed.assetId ||
-          (after.nativeLocked !== null &&
-            observed.locked !== null &&
-            after.nativeLocked !== observed.locked);
         const { data: _data, ...expected } = observed;
         return {
           target,

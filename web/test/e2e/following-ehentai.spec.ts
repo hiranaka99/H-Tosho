@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./webApp";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { downloaderSettings } from "./fixtures";
 
@@ -162,7 +163,7 @@ test("without an account, Watch on an E-Hentai search says why it's unavailable 
   const watch = page.getByRole("button", { name: "Watch this search" });
   await expect(watch).toBeDisabled();
   const reason =
-    "Save an E-Hentai account in Settings before watching E-Hentai.";
+    "Save an E-Hentai account in Settings → Sources before watching E-Hentai.";
   await expect(page.getByText(reason, { exact: true })).toBeVisible();
   await expect(page.getByText(WARNING, { exact: true })).toBeVisible();
   await expect(watch).toHaveAccessibleDescription(`${reason} ${WARNING}`);

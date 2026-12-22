@@ -30,9 +30,10 @@ const RULES: Record<DoujinSource, WatchRules> = {
   nhentai: trimmed,
   ehentai: {
     account: {
-      reason: "Save an E-Hentai account in Settings before watching E-Hentai.",
+      reason:
+        "Save an E-Hentai account in Settings → Sources before watching E-Hentai.",
       waiting:
-        "Needs an E-Hentai account. Save one in Settings and this watch is checked on the next sweep.",
+        "Needs an E-Hentai account. Save one in Settings → Sources and this watch is checked on the next sweep.",
     },
     requestLimitWarning:
       "E-Hentai limits how fast H-Tosho can send requests. Each check takes several seconds and shares that limit with downloads and searches, so many E-Hentai watches slow those down.",

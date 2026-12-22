@@ -252,7 +252,13 @@ function SidebarDownloadRows() {
  * `live` is false while the mobile drawer is closed: live download progress
  * rows are not rendered while nobody can see them.
  */
-export function SidebarStatus({ live = true }: { live?: boolean }) {
+export function SidebarStatus({
+  live = true,
+  showDownloads = true,
+}: {
+  live?: boolean;
+  showDownloads?: boolean;
+}) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { activeJobs, attentionCount } =
@@ -263,8 +269,8 @@ export function SidebarStatus({ live = true }: { live?: boolean }) {
       enabled: false,
       select: selectSidebarJobs,
     }).data ?? NO_SIDEBAR_JOBS;
-  const downloads =
-    useDownloadsSelector(selectDownloadCounts) ?? NO_DOWNLOAD_COUNTS;
+  const counts = useDownloadsSelector(selectDownloadCounts);
+  const downloads = showDownloads && counts ? counts : NO_DOWNLOAD_COUNTS;
   if (
     activeJobs.length === 0 &&
     downloads.shown === 0 &&

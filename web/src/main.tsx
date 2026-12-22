@@ -4,13 +4,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import App from "./App";
+import { ReloadPrompt } from "./components/ReloadMessage";
+import { PageErrorBoundary } from "./components/PageErrorBoundary";
 import { DownloadsProvider } from "./lib/DownloadsContext";
 import { SettleTrackerProvider } from "./lib/SettleTrackerContext";
 import { Toaster } from "./lib/toast";
 import { AuthProvider } from "./lib/AuthContext";
 import { ThemeProvider } from "./lib/theme";
 import { SettingsDraftsProvider } from "./lib/SettingsDrafts";
-import { NavigationGuard } from "./lib/NavigationGuard";
 import { preloadRouteChunk } from "./lib/routeChunks";
 import {
   prefetchLandingRouteData,
@@ -41,19 +42,22 @@ const router = createBrowserRouter([
   {
     path: "*",
     element: (
-      <ThemeProvider>
-        <AuthProvider>
-          <SettingsDraftsProvider>
-            <SettleTrackerProvider>
-              <DownloadsProvider>
-                <App />
-                <NavigationGuard />
-                <Toaster />
-              </DownloadsProvider>
-            </SettleTrackerProvider>
-          </SettingsDraftsProvider>
-        </AuthProvider>
-      </ThemeProvider>
+      <PageErrorBoundary resetKey="app">
+        <ThemeProvider>
+          <AuthProvider>
+            <SettingsDraftsProvider>
+              <SettleTrackerProvider>
+                <DownloadsProvider>
+                  <App />
+                  <Toaster />
+                </DownloadsProvider>
+              </SettleTrackerProvider>
+            </SettingsDraftsProvider>
+          </AuthProvider>
+          {/* Outside the sign-in check, which can be refused as well. */}
+          <ReloadPrompt />
+        </ThemeProvider>
+      </PageErrorBoundary>
     ),
   },
 ]);

@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { Job, JobPayload } from "../src/jobs/queue.js";
 import { readJson } from "./helpers/json.js";
+import { webAppHeaders } from "./helpers/webApp.js";
 
 process.env.HTOSHO_DATA_DIR = mkdtempSync(
   path.join(tmpdir(), "htosho-confirm-")
@@ -126,7 +127,7 @@ const apply = () =>
     () => {}
   );
 
-test("confirmation survives score recalculation and syncing the same identity, but not a different match", async () => {
+test("confirmation survives Identify and syncing the same identity, but not a different match", async () => {
   await apply();
   assert.equal(row().confirmed, true);
   assert.equal(row().matchScore, 0.39);
@@ -144,12 +145,24 @@ test("confirmation survives score recalculation and syncing the same identity, b
     "library cards receive providerSeriesId so Identify can preview the match immediately"
   );
   assert.equal((await api.request("/series/1/identify")).status, 200);
-  assert.equal(row().confirmed, true);
+  assert.equal(row().matchScore, 0.39, "another app's page changes no score");
   assert.equal(
-    row().matchScore,
-    1,
-    "identify still refreshes the numerical score"
+    (await api.request("/series/1/identify", { headers: webAppHeaders }))
+      .status,
+    200
   );
+  assert.equal(row().matchScore, 0.39, "even a web app GET is read-only");
+  assert.equal(
+    (
+      await api.request("/series/1/identify", {
+        method: "POST",
+        headers: webAppHeaders,
+      })
+    ).status,
+    200
+  );
+  assert.equal(row().confirmed, true);
+  assert.equal(row().matchScore, 0.39, "Identify preserves the applied score");
   await runJob(job("sync-series", { seriesIds: [1] }), () => {});
   assert.equal(row().confirmed, true);
   candidateId = "different";

@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { authStatus } from "../src/lib/api/auth.js";
+import { authStatus, login } from "../src/lib/api/auth.js";
 import { ApiError } from "../src/lib/api/core.js";
+import { unifiedSearchStream } from "../src/lib/api/doujin.js";
 import { duplicateCheckOf, startDownload } from "../src/lib/api/downloads.js";
+import { fieldPolicy } from "../src/lib/api/fieldPolicy.js";
 import { watchedSearchSummaries } from "../src/lib/api/following.js";
 import { jobs } from "../src/lib/api/jobs.js";
-import { librarySeries } from "../src/lib/api/libraries.js";
-import { series } from "../src/lib/api/series.js";
+import { kavitaStatus, librarySeries } from "../src/lib/api/libraries.js";
+import { recommendations } from "../src/lib/api/recommendations.js";
+import { identify, series } from "../src/lib/api/series.js";
 
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;
@@ -53,12 +56,29 @@ test("shelves and detailed matches validate the same match fields with distinct 
 
 test("a reply that matches its contract reaches the caller", async () => {
   globalThis.fetch = async () =>
-    Response.json({ setupRequired: false, authenticated: true, username: "a" });
+    Response.json({
+      setupRequired: false,
+      authenticated: true,
+      username: "a",
+      doujinFeatures: "off",
+    });
   assert.deepEqual(await authStatus(), {
     setupRequired: false,
     authenticated: true,
     username: "a",
+    doujinFeatures: "off",
   });
+});
+
+test("a session with an unknown doujinshi choice cannot open the app", async () => {
+  globalThis.fetch = async () =>
+    Response.json({
+      setupRequired: false,
+      authenticated: true,
+      username: "a",
+      doujinFeatures: "yes",
+    });
+  await assert.rejects(authStatus(), ApiError);
 });
 
 test("a reply that breaks its contract fails as an ApiError naming the field", async () => {
@@ -187,6 +207,7 @@ test("authStatus consumes window.htoshoAuthPromise once and falls back to fetch 
       setupRequired: false,
       authenticated: false,
       username: null,
+      doujinFeatures: null,
     });
   };
 
@@ -195,6 +216,7 @@ test("authStatus consumes window.htoshoAuthPromise once and falls back to fetch 
       setupRequired: false,
       authenticated: true,
       username: "admin",
+      doujinFeatures: "on",
     })
   );
 
@@ -203,6 +225,7 @@ test("authStatus consumes window.htoshoAuthPromise once and falls back to fetch 
     setupRequired: false,
     authenticated: true,
     username: "admin",
+    doujinFeatures: "on",
   });
   assert.equal(fetchCalls, 0);
   assert.equal(
@@ -246,4 +269,47 @@ test("the slim watch listing asks the server to leave out latest finds", async (
   };
   assert.deepEqual(await watchedSearchSummaries(), []);
   assert.deepEqual(requested, ["/api/watched-searches?includeResults=false"]);
+});
+
+test("every API request names the web app, including sign-in and the streamed search", async () => {
+  const sent: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    if (new Headers(init?.headers).get("X-H-Tosho-Web-App"))
+      sent.push(`${init?.method ?? "GET"} ${String(input)}`);
+    return Response.json({ error: "No" }, { status: 400 });
+  };
+  await assert.rejects(login("owner", "correct horse"));
+  await assert.rejects(unifiedSearchStream("query", "default", () => {}));
+  await assert.rejects(identify(5));
+  await assert.rejects(fieldPolicy(5));
+  await assert.rejects(kavitaStatus());
+  await assert.rejects(recommendations());
+  await assert.rejects(series(5));
+  assert.deepEqual(sent, [
+    "POST /api/auth/login",
+    "POST /api/doujin/search/unified",
+    "POST /api/series/5/identify",
+    "POST /api/series/5/field-locks",
+    "POST /api/kavita/status",
+    "POST /api/recommendations",
+    "GET /api/series/5",
+  ]);
+});
+
+test("restart polling accepts a rolled-back server's idle or signed-out reply without caching", async () => {
+  const { updateRestarted } = await import("../src/lib/api/appUpdates.js");
+  for (const [status, phase, expected] of [
+    [200, "idle", true],
+    [401, null, true],
+    [503, "idle", false],
+    [200, "restarting", false],
+  ] as const) {
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, "/api/app-update/status");
+      assert.equal(options?.cache, "no-store");
+      assert.equal(options?.credentials, "same-origin");
+      return Response.json({ progress: { phase } }, { status });
+    };
+    assert.equal(await updateRestarted(), expected);
+  }
 });

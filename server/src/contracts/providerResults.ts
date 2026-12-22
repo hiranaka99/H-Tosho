@@ -10,6 +10,7 @@ import {
   optional,
   type Guard,
 } from "./guards.js";
+import { isLanguageTitles } from "./titleLanguage.js";
 import type { SearchResult, SeriesMetadata } from "../providers/types.js";
 
 /** The media a provider search result can be (`MediaType`). */
@@ -32,7 +33,9 @@ export const isSeriesMetadata: Guard<SeriesMetadata> = objectOf({
   providerId: isString,
   providerSeriesId: isString,
   title: isString,
+  type: optional(literal(...MEDIA_TYPES)),
   titleOptions: optional(isStringArray),
+  titlesByLanguage: optional(isLanguageTitles),
   year: optional(isNumber),
   releaseDate: optional(isString),
   summary: optional(isString),
@@ -64,6 +67,8 @@ export interface SeriesTitleChoices {
   notice: string | null;
   /** The curator last applied a plain title, so the default drops the Edition Label. */
   plainTitleChosen: boolean;
+  /** Keep current title is on for this series' library, so the dialog leaves Title unchecked. */
+  keepCurrentTitle?: boolean;
 }
 
 export const isSeriesTitleChoices: Guard<SeriesTitleChoices> = objectOf({
@@ -72,6 +77,7 @@ export const isSeriesTitleChoices: Guard<SeriesTitleChoices> = objectOf({
   editionLabel: isNullableString,
   notice: isNullableString,
   plainTitleChosen: isBoolean,
+  keepCurrentTitle: optional(isBoolean),
 });
 
 /** A candidate's metadata previewed for one series, with that series' title choices. */

@@ -10,7 +10,9 @@ import {
   optional,
   type Guard,
 } from "../../../../../server/src/contracts/guards";
+import { isTitleLanguage } from "../../../../../server/src/contracts/titleLanguage";
 import type { KavitaLibrary, SeriesRow } from "../libraries";
+import { isLibraryContentType } from "../../../../../server/src/contracts/libraryContentType";
 
 export const isKavitaLibrary: Guard<KavitaLibrary> = objectOf({
   id: isNumber,
@@ -47,12 +49,17 @@ export const isKavitaStatusReply = objectOf({
 
 export const isSaveConnectionReply = objectOf({
   saved: isBoolean,
+  /** Nothing was saved: the user must first say whether this is the same Kavita server. */
+  askSameServer: maybe(isBoolean),
   connected: isBoolean,
   test: isString,
   canRestore: isBoolean,
   /** The saved server's version and test error; the server's status cache already holds them. */
   version: maybe(isString),
   error: maybe(isString),
+  /** The new address is the same Kavita server, so its records moved there. */
+  recordsMoved: maybe(isBoolean),
+  installationChanged: maybe(isBoolean),
   /** The address the save replaced: blank when none was saved. */
   previousBaseUrl: isString,
 });
@@ -71,6 +78,8 @@ export const isLibraryOverrideReply = objectOf({
   libraryId: isNumber,
   priority: isStringArray,
   autoMatch: isBoolean,
+  titleLanguage: maybe(isTitleLanguage),
+  contentType: optional(isLibraryContentType),
 });
 
 export const isLowConfidenceReply = objectOf({

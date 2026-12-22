@@ -20,6 +20,7 @@ export type TrackedTopic =
   | "rejected_match_candidates"
   | "series_matches"
   | "series_field_policies"
+  | "library_overrides"
   | "match_updates"
   | "sync_history"
   /** Rows that are, or were, completed downloads: only they are activity. */
@@ -106,6 +107,7 @@ const TRIGGERS: Trigger[] = [
   ...rowTriggers("match_updates", "series_id"),
   ...rowTriggers("series_matches", "kavita_series_id"),
   ...rowTriggers("series_field_policies", "series_id"),
+  ...rowTriggers("library_overrides"),
   // Download progress writes are frequent; only completed rows are activity.
   {
     table: "download_queue",

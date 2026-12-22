@@ -10,6 +10,7 @@ import type {
   ArtistSearchPage,
   ArtistWorksPage,
 } from "../contracts/artists.js";
+import { languageTitles } from "../contracts/titleLanguage.js";
 import { anilistClient, ANILIST_API_URL } from "./anilistClient.js";
 import {
   arrayOf,
@@ -277,7 +278,13 @@ export class AniListProvider extends BaseProvider {
       providerId: this.id,
       providerSeriesId: String(m.id),
       title,
+      type: m.format === "NOVEL" ? "NOVEL" : "MANGA",
       titleOptions,
+      titlesByLanguage: languageTitles({
+        english: m.title.english,
+        romaji: m.title.romaji,
+        native: m.title.native,
+      }),
       year: date?.year ?? undefined,
       releaseDate,
       summary: m.description?.replace(/<[^>]*>/g, "").trim(),

@@ -9,7 +9,12 @@ import {
   fetchProviderMetadata,
   fetchProviderMetadataBatch,
 } from "../match/autoMatcher.js";
-import { notify, providerName } from "../notify/dispatcher.js";
+import {
+  describeRateLimit,
+  notify,
+  NotificationFailure,
+  providerName,
+} from "../notify/dispatcher.js";
 import type { SeriesMetadata } from "../providers/types.js";
 import {
   diffMatchedMetadata,
@@ -20,7 +25,16 @@ import {
 import type { FieldPolicy } from "../contracts/metadata.js";
 import { getFieldPolicies } from "./fieldPolicies.js";
 import { currentMatchConnection } from "./matchSuggestions.js";
-import { getCredentialMap, getKavitaConnection } from "./settings.js";
+import {
+  titleInLanguage,
+  type TitleLanguage,
+} from "../contracts/titleLanguage.js";
+import {
+  getCredentialMap,
+  getKavitaConnection,
+  titleLanguageFor,
+} from "./settings.js";
+import { proposedTitle } from "./titleChoices.js";
 import { parseStoredSeriesMetadata } from "../providers/storedMetadata.js";
 
 /**
@@ -33,8 +47,20 @@ import { parseStoredSeriesMetadata } from "../providers/storedMetadata.js";
 type MatchRow = typeof schema.matchUpdates.$inferSelect;
 /** A stored refresh row without its provider metadata. */
 type StoredUpdate = Omit<MatchRow, "latestJson">;
-const fingerprint = (meta: SeriesMetadata) =>
-  createHash("sha256").update(matchedMetadataProjection(meta)).digest("hex");
+/** The title language of a stored row's library, or of a live series'. */
+const rowTitleLanguage = (row: { libraryId: number | null }) =>
+  titleLanguageFor(row.libraryId ?? undefined);
+/** One provider state, with the title it proposes in the library's language. */
+const fingerprint = (meta: SeriesMetadata, titleLanguage: TitleLanguage) =>
+  createHash("sha256")
+    .update(
+      matchedMetadataProjection(
+        titleLanguage === "keep"
+          ? { ...meta, title: "", titleOptions: [] }
+          : { ...meta, title: titleInLanguage(meta, titleLanguage) }
+      )
+    )
+    .digest("hex");
 
 const parseMetadata = (json: string | null | undefined) =>
   parseStoredSeriesMetadata(json, { requireProvider: true });
@@ -156,7 +182,7 @@ function matchedSeries(ids?: number[]): Map<number, MatchedRow> {
 
 /** Pending changes for one stored refresh row, or none once the match moved on. */
 function pendingChanges(
-  row: Pick<MatchRow, "providerId" | "providerSeriesId">,
+  row: Pick<MatchRow, "providerId" | "providerSeriesId" | "name" | "libraryId">,
   match: MatchedRow | undefined,
   latest: SeriesMetadata | null,
   lockedFields: FieldPolicy["lockedFields"]
@@ -167,7 +193,14 @@ function pendingChanges(
     match.providerSeriesId !== row.providerSeriesId
   )
     return [];
-  return latest ? diffMatchedMetadata(match.applied, latest, lockedFields) : [];
+  return latest
+    ? diffMatchedMetadata(
+        match.applied,
+        latest,
+        lockedFields,
+        proposedTitle(match.applied, latest, row.name, rowTitleLanguage(row))
+      )
+    : [];
 }
 
 function toUpdate(
@@ -211,7 +244,7 @@ interface MemoizedDiff {
 
 /**
  * Diffs by series, valid while the stored provider state, the match and its
- * Field Policy are unchanged (each write to them moves `seriesRevision`). A hit skips parsing both metadata blobs
+ * Field Policy, and the title language, are unchanged (each write to them moves `seriesRevision`). A hit skips parsing both metadata blobs
  * and the field-by-field comparison. Holds only series with a stored row.
  */
 let memoizedDiffs = new Map<number, MemoizedDiff>();
@@ -220,7 +253,7 @@ const diffKey = (
   connectionKey: string,
   row: Pick<
     MatchRow,
-    "seriesId" | "providerId" | "providerSeriesId" | "latestHash"
+    "seriesId" | "providerId" | "providerSeriesId" | "latestHash" | "libraryId"
   >
 ) =>
   JSON.stringify([
@@ -228,6 +261,7 @@ const diffKey = (
     row.providerId,
     row.providerSeriesId,
     row.latestHash,
+    rowTitleLanguage(row),
     seriesRevision(row.seriesId),
   ]);
 
@@ -236,7 +270,12 @@ function computeDiffs(
   connectionKey: string,
   rows: Pick<
     MatchRow,
-    "seriesId" | "providerId" | "providerSeriesId" | "latestHash"
+    | "seriesId"
+    | "providerId"
+    | "providerSeriesId"
+    | "latestHash"
+    | "name"
+    | "libraryId"
   >[]
 ): Map<number, MemoizedDiff> {
   const out = new Map<number, MemoizedDiff>();
@@ -274,7 +313,9 @@ function computeDiffs(
         latest,
         policies.get(row.seriesId)?.lockedFields ?? []
       ),
-      candidateTitle: latest?.title ?? null,
+      candidateTitle: latest
+        ? titleInLanguage(latest, rowTitleLanguage(row))
+        : null,
       candidateCoverUrl: latest?.coverUrl ?? null,
       score: match?.score ?? null,
     });
@@ -661,14 +702,25 @@ export async function refreshMatchedSeries(options: {
               level: "warn",
               message: `${series.name}: could not read the volume covers of ${providerName(match.providerId)} entry ${match.providerSeriesId}; this check kept the covers seen last`,
             });
+          const titleLanguage = rowTitleLanguage(series);
           const changes = matched
-            ? diffMatchedMetadata(current.applied, latest, lockedFields)
+            ? diffMatchedMetadata(
+                current.applied,
+                latest,
+                lockedFields,
+                proposedTitle(
+                  current.applied,
+                  latest,
+                  series.name,
+                  titleLanguage
+                )
+              )
             : [];
           if (!changes.length) {
             tx.delete(table).where(where).run();
             result.unchanged++;
           } else {
-            const latestHash = fingerprint(latest),
+            const latestHash = fingerprint(latest, titleLanguage),
               now = new Date().toISOString();
             const sameState = sameEntry && previous.latestHash === latestHash;
             const value = {
@@ -699,7 +751,7 @@ export async function refreshMatchedSeries(options: {
             updatedDiffs.set(match.seriesId, {
               key: diffKey(connectionKey, value),
               changes,
-              candidateTitle: latest.title,
+              candidateTitle: titleInLanguage(latest, titleLanguage),
               candidateCoverUrl: latest.coverUrl ?? null,
               score: current?.score ?? null,
             });
@@ -736,14 +788,15 @@ export async function refreshMatchedSeries(options: {
     throw new Error(
       "Providers could not be read. Check provider settings and retry."
     );
-  await notifyNewUpdates(connectionKey, options.log);
+  await notifyNewUpdates(connectionKey, options.log, options.signal);
   return result;
 }
 
 /** One Discord message per refresh, only for provider states not announced before. */
 async function notifyNewUpdates(
   connectionKey: string,
-  log: LogFn
+  log: LogFn,
+  signal?: AbortSignal
 ): Promise<void> {
   const table = schema.matchUpdates,
     db = getDb();
@@ -766,18 +819,24 @@ async function notifyNewUpdates(
     }
   };
   try {
-    const outcome = await notify({
-      title:
-        fresh.length === 1
-          ? "Provider update for a matched series"
-          : `Provider updates for ${fresh.length} matched series`,
-      success: true,
-      description: "Review them on Home before applying anything.",
-      fields: fresh.slice(0, 10).map((item) => ({
-        name: item.name.slice(0, 200),
-        value: item.changes.map((change) => change.summary).join("\n"),
-      })),
-    });
+    const outcome = await notify(
+      {
+        title:
+          fresh.length === 1
+            ? "Provider update for a matched series"
+            : `Provider updates for ${fresh.length} matched series`,
+        success: true,
+        description: "Review them on Home before applying anything.",
+        fields: fresh.slice(0, 10).map((item) => ({
+          name: item.name.slice(0, 200),
+          value: item.changes.map((change) => change.summary).join("\n"),
+        })),
+      },
+      {
+        signal,
+        onRateLimit: (waitMs) => log("info", describeRateLimit(waitMs)),
+      }
+    );
     // Disabled delivery still counts as announced: enabling Discord later never replays a backlog.
     markNotified();
     if (outcome.status === "delivered")
@@ -787,6 +846,8 @@ async function notifyNewUpdates(
       );
   } catch (error) {
     markNotified();
+    // Cancelling the Task ended the wait for Discord.
+    if (signal?.aborted && !(error instanceof NotificationFailure)) throw error;
     log(
       "warn",
       `Discord notification for provider updates failed: ${error instanceof Error ? error.message : String(error)}`

@@ -6,6 +6,7 @@ import {
   Route,
   Routes,
   useLocation,
+  type Location,
 } from "react-router";
 import {
   House,
@@ -35,20 +36,22 @@ import {
 } from "./lib/routeChunks";
 import { APP_VERSION } from "./lib/appVersion";
 import { QUERY_STALE_TIME, queryKeys } from "./lib/queryKeys";
+import { lazyPart } from "./lib/lazyPart";
 // Route-level code splitting: each page (and the modals only it imports) loads
 // on first navigation instead of one upfront bundle.
 // main.tsx preloads the current route's chunk through the same loaders.
-const Libraries = React.lazy(() =>
+const Libraries = lazyPart(() =>
   loadLibraries().then((m) => ({ default: m.Libraries }))
 );
-const Home = React.lazy(() => loadHome().then((m) => ({ default: m.Home })));
-const Downloader = React.lazy(() =>
+const Home = lazyPart(() => loadHome().then((m) => ({ default: m.Home })));
+const Downloader = lazyPart(() =>
   loadDownloader().then((m) => ({ default: m.Downloader }))
 );
-const Jobs = React.lazy(() => loadJobs().then((m) => ({ default: m.Jobs })));
-const Settings = React.lazy(() =>
+const Jobs = lazyPart(() => loadJobs().then((m) => ({ default: m.Jobs })));
+const Settings = lazyPart(() =>
   loadSettings().then((m) => ({ default: m.Settings }))
 );
+import { PageErrorBoundary } from "./components/PageErrorBoundary";
 import { SidebarStatus } from "./components/SidebarStatus";
 import { Button } from "./components/ui";
 import { cn } from "./lib/utils";
@@ -238,48 +241,6 @@ function KavitaIndicator({ enabled = true }: { enabled?: boolean }) {
   );
 }
 
-/** Catches render errors inside a page so the rest of the app (sidebar etc.) stays intact. */
-class PageErrorBoundary extends React.Component<
-  { children: React.ReactNode; resetKey: string },
-  { error: Error | null; resetKey: string }
-> {
-  state: { error: Error | null; resetKey: string } = {
-    error: null,
-    resetKey: this.props.resetKey,
-  };
-
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-
-  static getDerivedStateFromProps(
-    props: { resetKey: string },
-    state: { error: Error | null; resetKey: string }
-  ) {
-    if (props.resetKey !== state.resetKey) {
-      return { error: null, resetKey: props.resetKey };
-    }
-    return null;
-  }
-
-  render() {
-    if (this.state.error) {
-      return (
-        <div className="flex flex-col items-center justify-center gap-3 py-24 text-center">
-          <p className="font-medium">Something went wrong on this page.</p>
-          <p className="max-w-md break-all text-sm text-muted">
-            {this.state.error.message}
-          </p>
-          <Button size="sm" onClick={() => this.setState({ error: null })}>
-            Try again
-          </Button>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
-
 /** Layout-matched placeholder shown only while a lazy route chunk downloads. */
 function PageSkeleton() {
   return (
@@ -381,6 +342,7 @@ const AppSidebar = React.memo(function AppSidebar({
   onNavKeyDown,
 }: AppSidebarProps) {
   const qc = useQueryClient();
+  const galleries = useAuth().doujinFeatures === "on";
   const navigationRef = React.useRef<HTMLElement>(null);
   const navIndicatorRef = React.useRef<HTMLSpanElement>(null);
 
@@ -410,10 +372,11 @@ const AppSidebar = React.memo(function AppSidebar({
     observer.observe(nav);
     nav.querySelectorAll("a").forEach((link) => observer.observe(link));
     return () => observer.disconnect();
-  }, [measureNavIndicator]);
+  }, [measureNavIndicator, galleries]);
 
   React.useLayoutEffect(measureNavIndicator, [
     pathname,
+    galleries,
     isDesktop,
     measureNavIndicator,
   ]);
@@ -470,6 +433,7 @@ const AppSidebar = React.memo(function AppSidebar({
           style={NAV_INDICATOR_INITIAL}
         />
         {NAV.map((item) => {
+          if (!galleries && item.to === "/downloader") return null;
           const warm = () => prefetchRoute(item.to, qc);
           return (
             <div key={item.to} className="relative z-10">
@@ -532,14 +496,79 @@ const AppSidebar = React.memo(function AppSidebar({
       </div>
       <UpdateIndicator />
       <KavitaIndicator enabled={startupReady} />
-      <SidebarStatus live={isDesktop || navOpen} />
+      <SidebarStatus showDownloads={galleries} live={isDesktop || navOpen} />
     </aside>
   );
 });
 
+// A returning page can still be loading. Retry a clamped position as its
+// content grows, unless the user or the page has already moved elsewhere.
+function restoreScroll(main: HTMLElement, top: number) {
+  const restore = () => {
+    main.scrollTo({ top, behavior: "instant" });
+    return main.scrollTop;
+  };
+  let applied = restore();
+  const content = main.firstElementChild;
+  if (applied >= top || !content) return undefined;
+  const observer = new ResizeObserver(() => {
+    if (main.scrollTop !== applied) {
+      observer.disconnect();
+      return;
+    }
+    applied = restore();
+    if (applied >= top) observer.disconnect();
+  });
+  observer.observe(content);
+  return () => observer.disconnect();
+}
+
+type PageScrollProps = {
+  main: React.RefObject<HTMLElement | null>;
+  location: Location;
+};
+
+class PageScroll extends React.Component<PageScrollProps> {
+  private positions = new Map<string, number>();
+  private cancelRestore?: () => void;
+
+  // Read before React replaces the old page and the browser clamps its
+  // offset. The last scroll event may not have fired yet.
+  getSnapshotBeforeUpdate(previous: PageScrollProps) {
+    if (previous.location.pathname === this.props.location.pathname)
+      return null;
+    return this.props.main.current?.scrollTop ?? null;
+  }
+
+  componentDidUpdate(
+    previous: PageScrollProps,
+    _state: unknown,
+    top: number | null
+  ) {
+    const { main, location } = this.props;
+    if (previous.location.key !== location.key) this.cancelRestore?.();
+    if (top === null || !main.current) return;
+    this.positions.set(previous.location.key, top);
+    // Only Back and Forward revisit a history key.
+    this.cancelRestore = restoreScroll(
+      main.current,
+      this.positions.get(location.key) ?? 0
+    );
+  }
+
+  componentWillUnmount() {
+    this.cancelRestore?.();
+  }
+
+  render() {
+    return null;
+  }
+}
+
 export default function App() {
   const location = useLocation();
-  const { username, logout } = useAuth();
+  const { username, logout, doujinFeatures } = useAuth();
+  const galleries = doujinFeatures === "on";
   const startupReady = useDeferredStartup(150);
 
   React.useEffect(() => scheduleIdleRoutePrefetch(), []);
@@ -634,7 +663,7 @@ export default function App() {
       >
         Skip to content
       </a>
-      <RecommendationLoader pathname={location.pathname} />
+      {galleries && <RecommendationLoader pathname={location.pathname} />}
       <header
         aria-hidden={navOpen && !isDesktop ? true : undefined}
         className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-sidebar px-3 pt-[env(safe-area-inset-top)] sm:px-4 lg:hidden"
@@ -677,6 +706,7 @@ export default function App() {
         tabIndex={-1}
         className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
       >
+        <PageScroll main={mainRef} location={location} />
         {/* Padding lives on an inner wrapper, not on the scroll container itself: sticky
             page elements (tab bars) pin flush to the scrollport edge this way. */}
         <div className="p-3 sm:p-5 lg:p-8">
@@ -696,7 +726,29 @@ export default function App() {
                   path="/libraries/:libraryId"
                   element={<Libraries key="shelf" />}
                 />
-                <Route path="/downloader" element={<Downloader />} />
+                <Route
+                  path="/downloader"
+                  element={
+                    galleries ? (
+                      <Downloader />
+                    ) : (
+                      <section className="flex max-w-lg flex-col items-start gap-3">
+                        <h1 className="text-xl font-semibold tracking-tight">
+                          Doujinshi features are off
+                        </h1>
+                        <p className="text-sm text-muted">
+                          Turn them on in Settings to use Discover and view your
+                          saved galleries.
+                        </p>
+                        <Button asChild>
+                          <Link to="/settings?tab=sources#doujin-features">
+                            Open doujinshi settings
+                          </Link>
+                        </Button>
+                      </section>
+                    )
+                  }
+                />
                 <Route path="/jobs" element={<Jobs />} />
                 <Route path="/settings" element={<Settings />} />
                 <Route path="*" element={<Navigate to="/" replace />} />

@@ -18,17 +18,23 @@ const {
 } = await import("../src/services/watchedSearches.js");
 const {
   getNotificationSettings,
+  setDoujinFeatures,
   setNotificationSettings,
   NotificationSettingsConflict,
 } = await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { api: settingsApi } = await import("../src/routes/api/settings.js");
 const { api: watchedApi } = await import("../src/routes/api/watched.js");
+const { jobQueue } = await import("../src/jobs/queue.js");
+const { runJob } = await import("../src/jobs/executor.js");
 const original = doujinProviders.hitomi;
 let galleries: DoujinSearchResult[] = [];
 let requests: { url: string; body: string }[] = [];
 let response = () => Promise.resolve(Response.json({ id: "discord-receipt" }));
-const log = () => {};
+let logged: string[] = [];
+const log = (_level: string, message: string) => {
+  logged.push(message);
+};
 const check = (ids?: number[]) =>
   checkWatchedSearches(log, undefined, undefined, ids ? { watchIds: ids } : {});
 const gallery = (id: string): DoujinSearchResult => ({
@@ -43,6 +49,7 @@ beforeEach((context) => {
   // beforeEach runs once per test, so its context is that test's TestContext.
   const t = context as TestContext;
   const db = getDb();
+  setDoujinFeatures(true);
   for (const table of [
     schema.watchedSearchNew,
     schema.watchedSearchSeen,
@@ -52,6 +59,7 @@ beforeEach((context) => {
     db.delete(table).run();
   galleries = [];
   requests = [];
+  logged = [];
   response = () => Promise.resolve(Response.json({ id: "discord-receipt" }));
   t.mock.method(
     globalThis,
@@ -264,4 +272,143 @@ test("a failed Discord webhook call cancels its unread response body", async () 
   const result = await check();
   assert.equal(result.notificationFailed, 1);
   assert.equal(cancelled, 1, "the connection is released");
+});
+
+const rateLimited = (retryAfter: string) =>
+  new Response(null, { status: 429, headers: { "retry-after": retryAfter } });
+/** Let pending work run, without advancing the mocked timers, until `done`. */
+async function until(done: () => boolean) {
+  for (let turn = 0; turn < 1_000; turn++) {
+    if (done()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.fail("The expected state was never reached");
+}
+const sentTitles = () =>
+  requests.map((request) => /Gallery \w+/.exec(request.body)?.[0]);
+
+test("a rate limit delays the alerts that arrive together and every find still arrives once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  addWatchedSearch("hitomi", "artist:burst");
+  await check();
+  galleries = [gallery("one"), gallery("two"), gallery("three")];
+  let refusals = 1;
+  response = () =>
+    Promise.resolve(
+      requests.length === 2 && refusals-- > 0
+        ? rateLimited("400")
+        : Response.json({ id: "discord-receipt" })
+    );
+  const pending = check();
+  await until(() => requests.length === 2);
+  await until(() => logged.some((message) => /Discord asked/.test(message)));
+  t.mock.timers.tick(399_999);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(requests.length, 2, "nothing is sent before Discord allows it");
+  t.mock.timers.tick(1);
+  const result = await pending;
+  assert.equal(result.notified, 3);
+  assert.equal(result.notificationFailed, 0);
+  const [first, refused, ...rest] = sentTitles();
+  assert.equal(rest[0], refused, "the refused alert is the one sent again");
+  assert.equal(rest.length, 2);
+  assert.deepEqual(
+    new Set([first, ...rest]),
+    new Set(["Gallery one", "Gallery two", "Gallery three"]),
+    "Discord accepted each find once"
+  );
+  assert.equal((await check()).notified, 0);
+  assert.equal(requests.length, 4);
+});
+
+test("an alert Discord keeps refusing is retried three times, reported, and never sent later", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  addWatchedSearch("hitomi", "artist:refused");
+  await check();
+  galleries = [gallery("refused")];
+  response = () => Promise.resolve(rateLimited("2"));
+  const pending = check();
+  for (let waits = 1; waits <= 3; waits++) {
+    await until(
+      () => logged.filter((line) => /Discord asked/.test(line)).length === waits
+    );
+    assert.equal(requests.length, waits);
+    t.mock.timers.tick(2_000);
+  }
+  const result = await pending;
+  assert.equal(requests.length, 4);
+  assert.equal(result.notified, 0);
+  assert.equal(result.notificationFailed, 1);
+  assert.equal(result.notificationUnknown, 0);
+  assert.ok(
+    logged.some((line) =>
+      /notification failed for Gallery refused: Discord webhook HTTP 429/.test(
+        line
+      )
+    )
+  );
+  assert.equal(listGalleryFeed().total, 1);
+  response = () => Promise.resolve(Response.json({ id: "discord-receipt" }));
+  await check();
+  assert.equal(requests.length, 4);
+});
+
+test("a retry that Discord may have accepted is not sent again", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  addWatchedSearch("hitomi", "artist:ambiguous");
+  await check();
+  galleries = [gallery("ambiguous")];
+  response = () =>
+    requests.length === 1
+      ? Promise.resolve(rateLimited("2"))
+      : Promise.reject(new Error("connection lost"));
+  const pending = check();
+  await until(() => logged.some((line) => /Discord asked/.test(line)));
+  t.mock.timers.tick(2_000);
+  const result = await pending;
+  assert.equal(requests.length, 2);
+  assert.equal(result.notificationUnknown, 1);
+});
+
+test("pausing a watch while Discord makes the check wait stops its remaining alerts", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const watch = addWatchedSearch("hitomi", "artist:pause-in-wait");
+  await check();
+  galleries = [gallery("one"), gallery("two")];
+  response = () =>
+    Promise.resolve(
+      requests.length === 1
+        ? rateLimited("2")
+        : Response.json({ id: "discord-receipt" })
+    );
+  const pending = check();
+  await until(() => logged.some((line) => /Discord asked/.test(line)));
+  updateWatchedSearch(watch.id, {
+    expectedRevision: getWatchedSearch(watch.id)!.revision,
+    paused: true,
+  });
+  t.mock.timers.tick(2_000);
+  await pending;
+  assert.equal(new Set(sentTitles()).size, 1, "the second find stays in-app");
+  assert.equal(listGalleryFeed().total, 2);
+});
+
+test("cancelling the Task ends the wait for Discord at once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  jobQueue.registerHandler(runJob);
+  const watch = addWatchedSearch("hitomi", "artist:cancel-wait");
+  await check();
+  galleries = [gallery("one"), gallery("two")];
+  response = () => Promise.resolve(rateLimited("3600"));
+  const id = jobQueue.enqueue("check-watched-searches", {
+    watchIds: [watch.id],
+  });
+  await until(() =>
+    jobQueue.logs(id).some((line) => /Discord asked.* 3600s/.test(line.message))
+  );
+  jobQueue.cancel(id);
+  // The clock never moves: only the cancellation can end the wait.
+  await until(() => jobQueue.get(id)?.status === "cancelled");
+  assert.equal(requests.length, 1);
+  assert.equal(listGalleryFeed().total, 2, "the finds stay in Following");
 });

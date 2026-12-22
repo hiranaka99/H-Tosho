@@ -1,4 +1,5 @@
 import type { NotificationSettings } from "../../../../server/src/contracts/notifications";
+import type { TitleLanguage } from "../../../../server/src/contracts/titleLanguage";
 import { type RequestSignalOption, request, requestGet } from "./core";
 import { isOk } from "./responses/common";
 import {
@@ -34,8 +35,11 @@ export interface Settings {
   /** Days between scheduled provider refreshes of matched series; 0 = off. */
   matchRefreshIntervalDays: number;
   watchedSearchIntervalMinutes: number;
+  /** Which provider title H-Tosho proposes and applies. */
+  titleLanguage: TitleLanguage;
   /** Send the anonymous usage report once a day. On unless the user turns it off. */
   sendUsageData: boolean;
+  showUsageNotice: boolean;
 }
 
 export interface DownloaderSettings {
@@ -119,10 +123,28 @@ export const saveWatchedSearchInterval = (minutes: number) =>
     body: JSON.stringify({ minutes }),
   });
 
+export const saveDoujinFeatures = (enabled: boolean) =>
+  request(isOk, "/settings/doujin-features", {
+    method: "PUT",
+    body: JSON.stringify({ enabled }),
+  });
+
+export const saveTitleLanguage = (titleLanguage: TitleLanguage) =>
+  request(isOk, "/settings/title-language", {
+    method: "PUT",
+    body: JSON.stringify({ titleLanguage }),
+  });
+
 export const saveUsageData = (enabled: boolean) =>
   request(isOk, "/settings/usage-data", {
     method: "PUT",
     body: JSON.stringify({ enabled }),
+  });
+
+export const recordUsageNotice = (action: "shown" | "dismiss") =>
+  request(isOk, "/settings/usage-notice", {
+    method: "PUT",
+    body: JSON.stringify({ action }),
   });
 
 export const downloaderSettings = (options?: RequestSignalOption) =>
@@ -136,6 +158,13 @@ export const saveDownloaderSettings = ({
     method: "PUT",
     body: JSON.stringify(values),
   });
+
+export const getLibraryPathMappings = (options?: RequestSignalOption) =>
+  requestGet(
+    isSaveLibraryPathMappingsReply,
+    "/settings/library-path-mappings",
+    options
+  );
 
 export const saveLibraryPathMappings = (
   libraryPathMappings: LibraryPathMapping[]

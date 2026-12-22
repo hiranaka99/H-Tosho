@@ -1,13 +1,24 @@
-import { eq } from "drizzle-orm";
-import { switchKavitaState } from "./kavitaState.js";
+import { and, eq } from "drizzle-orm";
+import { kavitaConnectionKey } from "./kavitaState.js";
+import { moveKavitaServer, switchKavitaState } from "./kavitaServerMove.js";
 import { getDb, schema } from "../db/index.js";
 import { allProviderIds, getProvider } from "../providers/registry.js";
-import type { ProviderCredentials } from "../providers/types.js";
+import type { MediaType, ProviderCredentials } from "../providers/types.js";
+import type { KavitaLibrary } from "../kavita/types.js";
+import type { LibraryContentType } from "../contracts/libraryContentType.js";
 import path from "node:path";
 import type { LibraryPathMapping } from "../kavita/libraryPaths.js";
 import { hasDotSegment, remoteRootKey } from "../kavita/remoteRoots.js";
 import { createHash } from "node:crypto";
+import {
+  isDoujinFeatures,
+  type DoujinFeatures,
+} from "../contracts/doujinFeatures.js";
 import type { NotificationSettings } from "../contracts/notifications.js";
+import {
+  isTitleLanguage,
+  type TitleLanguage,
+} from "../contracts/titleLanguage.js";
 import {
   hasFields,
   isRecord,
@@ -20,6 +31,8 @@ import {
 export interface KavitaConnection {
   baseUrl: string;
   apiKey: string;
+  /** The ID the Kavita installation at this address reported; absent until it has. */
+  installId?: string;
 }
 
 export interface ProviderSetting {
@@ -30,16 +43,25 @@ export interface ProviderSetting {
 
 export interface LibraryOverride {
   libraryId: number;
+  contentType?: LibraryContentType;
   priority: string[];
   autoMatch: boolean;
+  /** Per-library title language override, or null to follow the global setting. */
+  titleLanguage?: TitleLanguage | null;
 }
 
 /** The stored Kavita connection; a malformed record reads as not configured. */
 function parseKavitaConnection(json: string): KavitaConnection {
   const stored = parseJson(json);
-  return hasFields(stored, { baseUrl: "string", apiKey: "string" })
-    ? { baseUrl: stored.baseUrl, apiKey: stored.apiKey }
-    : { baseUrl: "", apiKey: "" };
+  if (!hasFields(stored, { baseUrl: "string", apiKey: "string" }))
+    return { baseUrl: "", apiKey: "" };
+  return {
+    baseUrl: stored.baseUrl,
+    apiKey: stored.apiKey,
+    ...(hasFields(stored, { installId: "string" })
+      ? { installId: stored.installId }
+      : {}),
+  };
 }
 
 /** Stored credentials: the string fields of a stored object. */
@@ -129,6 +151,7 @@ export function setProviderPriorities(orderedIds: string[]): void {
         .run();
   });
   providerPrioritiesSetting.clear();
+  libraryOverrideSetting.clear();
 }
 
 const kavitaConnectionSetting = settingCache<KavitaConnection>(
@@ -149,22 +172,77 @@ export function getKavitaConnection(): KavitaConnection {
   return kavitaConnectionSetting.get();
 }
 
-export function setKavitaConnection(conn: KavitaConnection): void {
-  const db = getDb();
+function storeKavitaConnection(conn: KavitaConnection): void {
+  const valueJson = JSON.stringify(conn);
+  getDb()
+    .insert(schema.keyValueStore)
+    .values({ key: "kavita", valueJson })
+    .onConflictDoUpdate({
+      target: schema.keyValueStore.key,
+      set: { valueJson },
+    })
+    .run();
+}
+
+/**
+ * Save the connection. At a new address, `sameServer` decides whether the
+ * records of the connected server move there with it or stay with the old
+ * address; by default they move when both report the same installation ID.
+ * Returns whether they moved.
+ */
+export function setKavitaConnection(
+  conn: KavitaConnection,
+  sameServer?: boolean
+): boolean {
   const previous = getKavitaConnection();
-  db.transaction(() => {
-    switchKavitaState(previous.baseUrl, conn.baseUrl);
-    db.insert(schema.keyValueStore)
-      .values({ key: "kavita", valueJson: JSON.stringify(conn) })
-      .onConflictDoUpdate({
-        target: schema.keyValueStore.key,
-        set: { valueJson: JSON.stringify(conn) },
-      })
-      .run();
+  const from = kavitaConnectionKey(previous.baseUrl);
+  const to = kavitaConnectionKey(conn.baseUrl);
+  const moves =
+    from !== "" &&
+    to !== "" &&
+    from !== to &&
+    (sameServer ??
+      (conn.installId !== undefined && conn.installId === previous.installId));
+  // A save that could not ask Kavita keeps the ID this address reported before.
+  let installId =
+    conn.installId ?? (from === to ? previous.installId : undefined);
+  getDb().transaction(() => {
+    if (moves) moveKavitaServer(from, to, conn.installId ?? previous.installId);
+    else {
+      const restoredId = switchKavitaState(previous, conn);
+      installId ??= restoredId;
+    }
+    storeKavitaConnection({
+      baseUrl: conn.baseUrl,
+      apiKey: conn.apiKey,
+      ...(installId === undefined ? {} : { installId }),
+    });
   });
   libraryOverrideSetting.clear();
   kavitaConnectionSetting.clear();
   notifySettingChange("kavita-connection");
+  return moves;
+}
+
+/**
+ * Keep the installation ID the connected Kavita reported, so it is recognized
+ * when it moves to another address. An answer from an address that is no
+ * longer the saved one is ignored.
+ */
+export function rememberKavitaInstallId(
+  baseUrl: string,
+  installId: string | undefined
+): void {
+  const conn = getKavitaConnection();
+  if (
+    !installId ||
+    // A status poll may learn an ID, but only a connection save may switch installations.
+    conn.installId !== undefined ||
+    kavitaConnectionKey(baseUrl) !== kavitaConnectionKey(conn.baseUrl)
+  )
+    return;
+  storeKavitaConnection({ ...conn, installId });
+  kavitaConnectionSetting.clear();
 }
 
 const providerSettingsSetting = settingCache<Record<string, ProviderSetting>>(
@@ -245,6 +323,12 @@ export function getCredentialMap(): {
   return { credentials, enabledProviders };
 }
 
+// JSON null follows the global order. An explicit list (even []) stays local.
+function libraryPriority(json: string) {
+  const priority = parseJson(json);
+  return priority === null ? getProviderPriorities() : priority;
+}
+
 // Per-library key: read once per series inside the match loop.
 const libraryOverrideSetting = keyedSettingCache<
   number,
@@ -259,13 +343,17 @@ const libraryOverrideSetting = keyedSettingCache<
       .where(eq(schema.libraryOverrides.libraryId, libraryId))
       .get();
     if (!row) return null;
-    const priority = parseJson(row.priorityJson);
+    const priority = libraryPriority(row.priorityJson);
     // A malformed override falls back to the global priorities.
     if (!isStringArray(priority)) return null;
     return {
       libraryId,
       priority,
       autoMatch: row.autoMatch,
+      titleLanguage: isTitleLanguage(row.titleLanguage)
+        ? row.titleLanguage
+        : null,
+      contentType: row.contentType,
     };
   }
 );
@@ -274,19 +362,51 @@ export function getLibraryOverride(libraryId: number): LibraryOverride | null {
   return libraryOverrideSetting.get(libraryId);
 }
 
-export function setLibraryOverride(lib: LibraryOverride): void {
+function discardSuggestionsOnTypeChange(
+  libraryId: number,
+  next: LibraryContentType | undefined
+) {
+  if (
+    next === undefined ||
+    next === (getLibraryOverride(libraryId)?.contentType ?? "automatic")
+  )
+    return;
+  const table = schema.matchSuggestions;
+  getDb()
+    .delete(table)
+    .where(
+      and(
+        eq(
+          table.connectionKey,
+          kavitaConnectionKey(getKavitaConnection().baseUrl)
+        ),
+        eq(table.libraryId, libraryId)
+      )
+    )
+    .run();
+}
+
+export function setLibraryOverride(
+  lib: Omit<LibraryOverride, "priority"> & { priority?: string[] }
+): void {
   const db = getDb();
+  const priorityJson = JSON.stringify(lib.priority);
+  discardSuggestionsOnTypeChange(lib.libraryId, lib.contentType);
   db.insert(schema.libraryOverrides)
     .values({
       libraryId: lib.libraryId,
-      priorityJson: JSON.stringify(lib.priority),
+      priorityJson: priorityJson ?? "null",
       autoMatch: lib.autoMatch,
+      titleLanguage: lib.titleLanguage,
+      contentType: lib.contentType,
     })
     .onConflictDoUpdate({
       target: schema.libraryOverrides.libraryId,
       set: {
-        priorityJson: JSON.stringify(lib.priority),
+        priorityJson,
         autoMatch: lib.autoMatch,
+        titleLanguage: lib.titleLanguage,
+        contentType: lib.contentType,
       },
     })
     .run();
@@ -311,6 +431,7 @@ export function providerOrderFor(
 export function clearLibraryOverrides(libraryIds: number[]): void {
   const db = getDb();
   for (const id of libraryIds) {
+    discardSuggestionsOnTypeChange(id, "automatic");
     db.delete(schema.libraryOverrides)
       .where(eq(schema.libraryOverrides.libraryId, id))
       .run();
@@ -322,11 +443,77 @@ export function getAllLibraryOverrides(): LibraryOverride[] {
   const db = getDb();
   const out: LibraryOverride[] = [];
   for (const r of db.select().from(schema.libraryOverrides).all()) {
-    const priority = parseJson(r.priorityJson);
+    const priority = libraryPriority(r.priorityJson);
     if (!isStringArray(priority)) continue; // skip malformed rows rather than crashing the settings page
-    out.push({ libraryId: r.libraryId, priority, autoMatch: r.autoMatch });
+    out.push({
+      libraryId: r.libraryId,
+      priority,
+      autoMatch: r.autoMatch,
+      titleLanguage: isTitleLanguage(r.titleLanguage) ? r.titleLanguage : null,
+      contentType: r.contentType,
+    });
   }
   return out;
+}
+
+const titleLanguageSetting = settingCache<TitleLanguage>(
+  (v) => v,
+  () => {
+    const row = getDb()
+      .select()
+      .from(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, "titleLanguage"))
+      .get();
+    // Upgraded installs have a stored value (see `keepProviderTitles()`).
+    const stored = parseJson(row?.valueJson);
+    return isTitleLanguage(stored) ? stored : "english";
+  }
+);
+
+/** The title language the user chose in Settings. */
+export function getTitleLanguage(): TitleLanguage {
+  return titleLanguageSetting.get();
+}
+
+export function setTitleLanguage(language: TitleLanguage): void {
+  const valueJson = JSON.stringify(language);
+  getDb()
+    .insert(schema.keyValueStore)
+    .values({ key: "titleLanguage", valueJson })
+    .onConflictDoUpdate({
+      target: schema.keyValueStore.key,
+      set: { valueJson },
+    })
+    .run();
+  titleLanguageSetting.clear();
+}
+
+/**
+ * The title language for a library's series. Everything that proposes or
+ * writes a provider title asks here: the library's own override when set,
+ * otherwise the global setting.
+ */
+export function titleLanguageFor(libraryId?: number): TitleLanguage {
+  if (libraryId !== undefined) {
+    const override = getLibraryOverride(libraryId)?.titleLanguage;
+    if (override) return override;
+  }
+  return getTitleLanguage();
+}
+
+/** All matching paths use the library's type. Other formats keep an unrestricted search. */
+export function matchingLibrary(library: KavitaLibrary | undefined): {
+  name: string;
+  type?: MediaType;
+} {
+  if (!library) throw new Error("Could not find the series' library in Kavita");
+  const { name } = library;
+  const override = getLibraryOverride(library.id)?.contentType;
+  const mediaFormat =
+    !override || override === "automatic" ? library.mediaFormat : override;
+  if (mediaFormat === "light-novel") return { name, type: "NOVEL" };
+  if (mediaFormat === "manga") return { name, type: "MANGA" };
+  return { name };
 }
 
 const DEFAULT_POLL_INTERVAL_HOURS = 12;
@@ -475,16 +662,95 @@ export function getSendUsageData(): boolean {
   return sendUsageDataSetting.get();
 }
 
-export function setSendUsageData(enabled: boolean): void {
+export function usageNoticeState(): "waiting" | "ready" | "dismissed" {
+  const row = getDb()
+    .select()
+    .from(schema.keyValueStore)
+    .where(eq(schema.keyValueStore.key, "usageNotice"))
+    .get();
+  const state = parseJson(row?.valueJson);
+  return state === "ready" || state === "dismissed" ? state : "waiting";
+}
+
+export function markUsageNoticeShown(): void {
   getDb()
     .insert(schema.keyValueStore)
-    .values({ key: "sendUsageData", valueJson: JSON.stringify(enabled) })
+    .values({ key: "usageNotice", valueJson: JSON.stringify("ready") })
+    .onConflictDoNothing()
+    .run();
+}
+
+export function dismissUsageNotice(): void {
+  const valueJson = JSON.stringify("dismissed");
+  getDb()
+    .insert(schema.keyValueStore)
+    .values({ key: "usageNotice", valueJson })
     .onConflictDoUpdate({
       target: schema.keyValueStore.key,
-      set: { valueJson: JSON.stringify(enabled) },
+      set: { valueJson },
     })
     .run();
+}
+
+export function setSendUsageData(enabled: boolean): void {
+  getDb().transaction(() => {
+    const valueJson = JSON.stringify(enabled);
+    getDb()
+      .insert(schema.keyValueStore)
+      .values({ key: "sendUsageData", valueJson })
+      .onConflictDoUpdate({
+        target: schema.keyValueStore.key,
+        set: { valueJson },
+      })
+      .run();
+    if (!enabled) dismissUsageNotice();
+  });
   sendUsageDataSetting.clear();
+}
+
+const doujinFeaturesSetting = settingCache<DoujinFeatures>(
+  (v) => v,
+  () => {
+    const row = getDb()
+      .select()
+      .from(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, "doujinFeatures"))
+      .get();
+    // The upgrade stored "on" for installs that already had an account.
+    const stored = parseJson(row?.valueJson);
+    return isDoujinFeatures(stored) ? stored : "unanswered";
+  }
+);
+
+/** The user's answer about the doujinshi features. */
+export function getDoujinFeatures(): DoujinFeatures {
+  return doujinFeaturesSetting.get();
+}
+
+/** Whether H-Tosho may contact Doujin Providers: only once the user agreed. */
+export function doujinFeaturesOn(): boolean {
+  return getDoujinFeatures() === "on";
+}
+
+/** Why something that needs a Doujin Provider is refused while the features are off. */
+export const DOUJIN_FEATURES_OFF =
+  "The doujinshi features are off. Turn them on in Settings → Sources.";
+
+export function setDoujinFeatures(enabled: boolean): DoujinFeatures {
+  const next: DoujinFeatures = enabled ? "on" : "off";
+  if (getDoujinFeatures() === next) return next;
+  const valueJson = JSON.stringify(next);
+  getDb()
+    .insert(schema.keyValueStore)
+    .values({ key: "doujinFeatures", valueJson })
+    .onConflictDoUpdate({
+      target: schema.keyValueStore.key,
+      set: { valueJson },
+    })
+    .run();
+  doujinFeaturesSetting.clear();
+  notifySettingChange("doujin-features");
+  return next;
 }
 
 type SettingListener = () => void;

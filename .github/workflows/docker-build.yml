@@ -1,19 +1,9 @@
 name: Docker build
 
-# Builds the image without pushing it, so a broken Dockerfile shows up on the
-# PR that caused it instead of at release time. Runs only when the image inputs
-# change; pushes to main also refresh the layer cache that PRs and releases read.
+# CI calls this for non-docs pull requests. Pushes to main refresh the
+# layer cache that pull requests and releases read.
 on:
-  pull_request:
-    paths:
-      - Dockerfile
-      - .dockerignore
-      - package.json
-      - package-lock.json
-      - server/package.json
-      - web/package.json
-      - scripts/**
-      - .github/workflows/docker-build.yml
+  workflow_call:
   push:
     branches: [main]
     paths:
@@ -35,24 +25,60 @@ concurrency:
 
 jobs:
   build:
-    name: Build image (no push)
+    name: Build and check image (${{ matrix.platform }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            cache_scope: linux-amd64
+          - platform: linux/arm64
+            cache_scope: linux-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Set up QEMU
+        if: matrix.platform != 'linux/amd64'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
 
       - name: Build image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile
-          platforms: linux/amd64
-          push: false
-          cache-from: type=gha
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: h-tosho:check
+          cache-from: type=gha,scope=${{ matrix.cache_scope }}
           # Only main writes the cache; PR caches are scoped to their own ref.
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,scope={0},mode=max', matrix.cache_scope) || '' }}
+
+      - name: Check a new install and an upgrade from the last stable release
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          previous_platform="$PLATFORM"
+          # Until the last stable release also ships ARM64, seed the upgrade volume with its amd64 image.
+          if ! docker pull --platform "$previous_platform" ghcr.io/hiranaka99/h-tosho:latest; then
+            if [ "$previous_platform" = "linux/amd64" ]; then
+              exit 1
+            fi
+            previous_platform="linux/amd64"
+            docker pull --platform "$previous_platform" ghcr.io/hiranaka99/h-tosho:latest
+          fi
+          node scripts/check-image.mjs --platform "$PLATFORM" \
+            --previous-platform "$previous_platform" \
+            --image h-tosho:check --previous ghcr.io/hiranaka99/h-tosho:latest

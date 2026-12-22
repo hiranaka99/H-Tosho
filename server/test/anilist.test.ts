@@ -79,6 +79,11 @@ describe("AniListProvider title options", () => {
       });
 
     const meta = await anilistProvider.getSeriesMetadata("1");
+    assert.deepEqual(meta.titlesByLanguage, {
+      english: "English Title",
+      romaji: "Romaji Title",
+      native: "ローマ字タイトル",
+    });
     assert.deepEqual(meta.titleOptions, [
       "Romaji Title",
       "English Title",

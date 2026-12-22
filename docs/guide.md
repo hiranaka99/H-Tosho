@@ -3,7 +3,32 @@
 A detailed reference for H-Tosho's features. For installation and first setup,
 see the [README](../README.md).
 
+## Choose whether to use doujinshi features
+
+After you create your account, H-Tosho asks whether to show adult content
+from gallery sites. Choose **Turn on** or **Keep off**. If you leave before
+answering, the question returns when you sign in. Upgrading an installation
+that already has an account keeps the features on and skips the question.
+
+Change your answer under **Settings → Sources → Doujinshi features**.
+Until you turn them on, H-Tosho skips background recommendations, cover
+preloading, Following checks and Better Edition Searches. Matching your
+Kavita series against AniList, MangaDex or MyAnimeList works either way.
+
+With the features off, Home shows matches, provider updates and recent
+library activity. Discover, gallery accounts and the Downloads tab in
+Settings are hidden. Old Discover links take you to an explanation with
+a link to the switch. The server also refuses gallery requests.
+
+Turning the features off keeps your files, history and follows. Downloads
+already running finish. Queued downloads wait. Turning the features back on
+resumes the queue and background checks without restarting H-Tosho.
+
 ## Use your library
+
+Opening another page from the navigation menu takes you to the top of that
+page. Use your browser's **Back** and **Forward** buttons to return to the
+spot where you left each page.
 
 ### Identify a series and review the changes
 
@@ -19,13 +44,26 @@ see the [README](../README.md).
 4. Choose **Apply & Sync**. H-Tosho applies your selection in the background;
    **Tasks** shows its progress and any warnings.
 
+If H-Tosho can’t queue the sync, dismiss the error message to keep reviewing
+with your field choices intact. Clicking outside the review closes it.
+
 ![Dark-theme metadata preview for the sample series Moonlit Courier, showing current and proposed fields, cover art, and apply controls](screenshots/metadata-preview.png)
 
 _Review the title, description, creators, tags, and cover before applying them.
 This preview uses sample metadata and generated cover art._
 
-If the suggested match is wrong, paste the series' AniList, MangaDex, or
-MyAnimeList URL under **Use a provider URL** and choose **Load**.
+Home and Identify label each candidate with its type. By default, **Library
+tools → Content type** is **Automatic**, which follows Kavita's library type.
+If you keep light novels in a Book library, choose **Light novels** there.
+Background matching and Identify then search only for novels and skip MangaDex
+because it has none. Identify and the Task log explain the skip. Choose **Manga**
+to rank a manga ahead of an equally good novel.
+
+Changing the type clears old suggestions for that library. The next search
+uses the new type. Existing matches stay as they are. Series without CBZ files keep their titles.
+
+To pick an entry of either type in any library, paste the series' AniList,
+MangaDex, or MyAnimeList URL under **Use a provider URL** and choose **Load**.
 Provider search diagnostics are expandable below the matches. Sync progress
 and warnings are available in **Tasks**. Once you have reviewed a failed task
 or one that completed with warnings, choose **Dismiss** on its row or in its
@@ -57,6 +95,24 @@ or an interrupted merge recovered after restart. Paths and client IDs alone are
 not authority to bypass protection. This preserves policies, not whole-merge undo.
 The ComicInfo editor shows protection scope but still permits deliberate authoring;
 series-associated edits retain protection and enter metadata history.
+
+Open a finished matching Task in **Tasks** and choose **Preview undo** to
+see earlier values, including retained covers. This option appears for runs
+that applied matches after the upgrade. Use **Next series** to review large
+runs in groups of 20. The preview skips series edited since the Task and
+explains when it cannot verify a series or find its history. Protected Fields
+stay unless you unlock them for this undo. Your saved protection stays in place.
+
+On the last page, choose **Undo this Task**. If covers can return, first
+confirm that Kavita may resize or re-encode them. The new Task checks each
+series again before restoring it, including its indexed CBZ files. It lists
+restored, skipped and failed series under **Recorded result**. You can stop
+the Task between series. Each restore appears in **Metadata history**.
+
+Undo restores a previous match, including its score and confirmation, when
+the Task synced or replaced it. Otherwise Undo clears the new match. Restored
+series join the library’s Baseline. Scans can suggest cleared matches again.
+Only a manual action such as **Auto-match unmatched** can reapply them.
 
 Expand **Metadata history** in the comparison dialog to browse saved updates,
 including before/observed-after values, native Kavita locks, and captured archive
@@ -140,15 +196,86 @@ Absent, missing or unverified image snapshots cannot authorize an upload. Earlie
 operations have no invented backups. Browsing and restoring covers never start
 downloads or scans; changed images, membership, protection or identity require fresh review.
 
+### Choose the title language
+
+**Settings → Sources → Title language** sets which title H-Tosho proposes and
+applies: **English**, **Romaji**, **Native**, **Provider's default** (the title
+each source shows first), or **Keep current title**. It applies to the title
+selected when you review a match, automatic matching, syncs and provider update
+checks. You can override the setting for a single library from **Library tools**
+on the Libraries page; that override moves with the server when Kavita's address
+changes.
+
+When a series has no title in your language, H-Tosho uses its English, romaji
+or native title, in that order, then the provider's default. With **Keep current
+title** on, automatic applies never write a title to Kavita or to CBZ files,
+provider update checks don't propose title changes, and Title starts unchecked
+when you review a match. Every other title stays available when you review a
+match, and you can still check Title and pick any one.
+
+New installs start with English. If you upgraded from a version without this
+setting, it starts with Provider's default, so your titles stay as they were.
+After you change it, provider update checks propose the title in the new
+language for series that were matched with the old one. Titles you picked
+yourself are left alone.
+
 ### Match new additions automatically
 
-Open **Library actions** to turn on **Auto-match new series** for the libraries
-you want to monitor, refresh from Kavita, or **Match all unmatched**.
-Set the check frequency under **Settings → General → Auto-scan interval**.
+H-Tosho checks your libraries regularly and matches newly added series without
+asking when the match is certain. This is on by default for every library. To
+turn it off for one, open **Library tools** and switch off **Auto-match new
+series**.
+
+A match is certain when the titles are the same or nearly the same, no part
+number differs or is missing on one side, and no other candidate fits equally
+well. H-Tosho checks every eligible source in order. Even entries from
+different sources can tie. Opening Identify leaves an existing match’s score
+and review status unchanged. Any other match of 72% or more is only a suggestion: it appears under
+**Matches to review** on Home, and nothing is written to Kavita or to your files
+until you choose **Apply & Sync**. Two different manga with the same title, for
+example, still wait for your choice. The same rule applies to **Refresh
+library** and **Auto-match N unmatched**.
+
+Automatic matching also leaves alone every field you locked in Kavita, so a
+description you wrote and locked there stays, and so does its lock. A locked
+title is not written into CBZ files either, and a locked series cover also keeps
+the volume covers. The task lists these fields under **Kept protected**. H-Tosho
+locks the fields it writes too, but a later sync still updates those. If you
+select a locked field yourself and choose **Apply & Sync**, it is written.
+
+Your existing series are not changed automatically. The first time a scan or
+**Refresh library** sees a library, H-Tosho records the series already in it as
+the library's baseline and applies nothing to them. This also happens for a
+library you add to Kavita later. Matches for these series are offered as
+suggestions under **Matches to review** on Home, and nothing is applied until you
+choose **Apply & Sync**.
+Switching **Auto-match new series** back on takes a fresh baseline, so only
+series added from then on are matched automatically. Kavita must be reachable
+for that.
+
+To match existing series in bulk, choose **Auto-match N unmatched** in the
+library. It applies each certain match without asking, including to series in
+the baseline, and leaves the rest as suggestions on Home.
+
+If you upgraded from a version without baselines, libraries that a completed
+scan identified keep being matched as before. Older scans
+of several libraries did not list them all. If a library was empty or has no
+remaining record from that scan, H-Tosho takes a baseline on its next scan
+to avoid changing a newly added library by mistake.
+
+**Refresh library**, also under **Library tools**, checks one library now.
+Set the check frequency under **Settings → Kavita → Auto-scan interval**.
 Refresh and matching actions show when they are queuing, then display library
 job progress on the page, including on mobile. Choose **View job** for details.
 
-Unconfirmed matches below 80% confidence appear in **Needs review**. Choose
+Confidence shows how closely the titles agree. Volume, chapter, issue and part
+markers at the end of a name are ignored, so "Berserk Vol. 3" matches "Berserk"
+exactly, but different parts of a series are told apart. A longer title that only
+contains your series' title scores lower.
+
+Unconfirmed matches below 80% confidence appear in **Needs review**. These are
+matches that an earlier version of H-Tosho applied by itself: they stay as they
+are until you review them. Choose
 **Start review** to work through the filtered queue. **Apply & next** queues the
 selected changes and opens the next series; **Skip to next** leaves it unchanged.
 The queue position stays visible, and closing returns you to the library list.
@@ -161,6 +288,37 @@ Use `tag:romance` to search tags only, or `tag:"slice of life"` for a multiword
 tag. Matching is case-insensitive and supports partial tag names. Tag searches
 work with the match-status filter and across all result pages. Tags come from
 Kavita metadata; stored match tags are used if that metadata is unavailable.
+
+### Move Kavita to a new address
+
+When your Kavita server gets a new address, enter it with its Auth Key under
+**Settings → Kavita → Kavita connection** and save. The key is needed again
+because H-Tosho only sends the saved one to the address it was saved for. If the
+connection test fails, **Revert to previous connection** brings back the earlier
+address and its key. H-Tosho compares the installation ID Kavita
+reports. If it is the same server, your matches, Protected Fields, suggestions,
+library settings, history and Tasks move to the new address, and Settings says
+that the server was recognized. If you had used the new address before, your
+current records win over the ones saved for it, and fields protected in either
+stay protected.
+
+A different installation gets its own records, even if it reuses a saved
+address. Save the connection again after replacing a server at the same
+address. Reconnecting to the earlier installation brings its records back.
+
+When H-Tosho does not know the ID of one of them, for example because the new
+address could not be reached, it asks before saving anything:
+
+- **Same server** moves your matches, Protected Fields and other records to the
+  new address, as if the ID had matched. Don't choose it for another server:
+  its series would get the wrong matches.
+- **Different server** leaves them with the old address, where they return if
+  you switch back. The new address starts without any, or with those you saved
+  there before.
+- **Cancel** keeps the current connection.
+
+After upgrading from a version that did not store the ID, open H-Tosho once
+while Kavita is still at its old address, so it can recognize the server later.
 
 ### Provider updates for matched series
 
@@ -223,9 +381,13 @@ CBZ metadata through grouped fields. Saving preserves nested metadata and
 attributes. Language name and language code are separate metadata fields.
 
 Use **Change archive** to switch files without losing their unsaved drafts.
-Closing with unsaved edits asks before discarding them. **Queue save** submits a
-background write; follow the displayed job reference to check completion. The
-archive name and save action remain visible while scrolling.
+If you close the editor, go Back (including a phone's back gesture) or follow an
+in-app link, **Keep editing** preserves your drafts in every open archive.
+**Discard changes** drops those drafts and continues where you were going.
+Saves already queued in Tasks still run.
+
+**Queue save** submits a background write. Follow the displayed job reference to
+check completion. The archive name and save action remain visible while scrolling.
 
 To combine related series, choose **Select to merge**, select the ones to combine,
 and use the merge action. On phones, sorting and selection are under
@@ -241,7 +403,9 @@ and use the merge action. On phones, sorting and selection are under
 
 ## Discover and download
 
-Open **Discover** to access five tabs:
+Turn on **Doujinshi features** under **Settings → Sources** to see Discover,
+the **Downloads** tab in Settings and the gallery account and key fields in
+**Sources**. Open **Discover** to access five tabs:
 
 | Tab                 | What to do here                                                                                                                                                                                                      |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -251,15 +415,17 @@ Open **Discover** to access five tabs:
 | **Better editions** | Tick the Kavita libraries to search, choose **Find better editions**, and review the uncensored or decensored editions found for galleries you already own.                                                          |
 | **Downloads**       | Track progress, pause or resume downloads, retry failures, and view completed downloads.                                                                                                                             |
 
-Before downloading, open **Settings → Downloader** and choose your output
-folder and format. **CBZ** puts each gallery in an archive; **Folder** saves its
-images in a directory. You can also set download concurrency, excluded tags,
-an optional nHentai API key, and your own E-Hentai/ExHentai account: paste the
+Before downloading, open **Settings → Downloads** and choose your output
+folder and format. **CBZ** puts each gallery in an archive. **Folder** saves its
+images in a directory. You can also set download concurrency and banned tags
+here. Discover shows the current folder and format, and offers **Set output
+folder** before you can queue your first download.
+
+Open **Settings → Sources** to add an optional nHentai API key or your own
+E-Hentai/ExHentai account. Under **E-Hentai account**, paste the
 `ipb_member_id` and `ipb_pass_hash` cookies from a logged-in browser session
 and choose the site to use (E-Hentai or ExHentai). Those cookies stay
-encrypted on the server and are never sent to the browser. Discover shows the
-current folder and format, and offers **Set output folder** before you can
-queue your first download.
+encrypted on the server and are never sent to the browser.
 
 Switching sources translates the current query into the other provider's syntax,
 preserving shared artist/group/parody/character/language filters and exclusions.
@@ -333,6 +499,20 @@ through the app. To remove unwanted recommendations, open a card's **Tune
 recommendations** menu and choose **Don’t recommend this gallery**. Use **Undo**
 to restore a dismissed gallery.
 
+### Age ratings on downloads
+
+H-Tosho writes **Adults Only 18+** to the `AgeRating` field in ComicInfo.xml
+for new Hitomi and nHentai downloads. E-Hentai and ExHentai downloads get the
+same rating unless the category is **Non-H** or missing. This applies to both
+CBZ files and image folders. Existing downloads stay as they are.
+
+To hide adult series from a reader, set that account's
+[age restriction in Kavita](https://wiki.kavitareader.com/guides/admin-settings/users/)
+below **Adults Only 18+**. When Kavita scans CBZ files, it uses the
+[highest age rating in the series](https://wiki.kavitareader.com/guides/metadata/comics/).
+One adult chapter can therefore hide the whole series. Editing other ComicInfo
+fields, applying a title or merging chapters keeps each file's rating.
+
 ### Tune your recommendations
 
 The server prepares and saves daily recommendations in the background, even
@@ -402,7 +582,7 @@ Results with a known upload date older than fourteen days are skipped to avoid
 stale announcements. Results without a usable upload date remain eligible.
 
 E-Hentai searches can be watched once an E-Hentai account is saved under
-**Settings → Downloader → E-Hentai account**; until then, Watch and the add form
+**Settings → Sources → E-Hentai account**. Until then, Watch and the add form
 say why they are unavailable. If the account is removed, E-Hentai watches show
 **needs an E-Hentai account** and wait, without counting failed checks, until
 one is saved again. A watch keeps the language you searched in (English when the
@@ -484,7 +664,7 @@ list of finds. What to expect:
 E-Hentai/ExHentai has rules of its own:
 
 - It is searched only while an E-Hentai account is saved under
-  **Settings → Downloader → E-Hentai account**, on the site that account
+  **Settings → Sources → E-Hentai account**, on the site that account
   selects. Without an account it is skipped, and the Task says so; that is
   not a warning.
 - E-Hentai limits how fast H-Tosho can send requests. A Better Edition Search
@@ -533,15 +713,27 @@ in the normal **Tasks** history and logs. Following does not maintain a separate
 delivery log, daily digest, or notification retry queue. Notifications never
 download galleries.
 
+When many alerts arrive together, Discord may ask H-Tosho to slow down. The
+Task then waits as long as Discord asks and sends the alert again, up to three
+times. Its log shows the wait, and cancelling the Task ends it. Alerts that
+still fail are listed in the Task and are not sent later.
+
 ## Anonymous usage data
 
 H-Tosho sends a small anonymous report once a day: its version, platform, which
 sources and features are set up, and ranges such as how many series are
 matched, under a random ID for this install. It never sends addresses, names,
-API keys, searches, titles or paths. It is on by default. Switch off **Send
-anonymous usage data** under **Settings → Account → Usage data** to stop the
-reports and delete the ID; setting `DO_NOT_TRACK=1` in H-Tosho's environment
-also stops them. The README's
+API keys, searches, titles or paths. Reports are on by default.
+
+When reports are on, account setup mentions them and Home shows a notice.
+Choose **Turn off** to stop reports and delete the ID, or **Dismiss** to keep
+reports on. Both choices hide the notice on every device. A new install waits
+until the notice appears on Home before sending anything. Upgrading keeps
+your existing reporting schedule.
+
+You can also switch off **Send anonymous usage data** under
+**Settings → Account → Usage data** to stop reports and delete the ID.
+Setting `DO_NOT_TRACK=1` in H-Tosho's environment also stops reports. The README's
 [Anonymous usage data](../README.md#anonymous-usage-data) section lists every
 field.
 
@@ -550,4 +742,18 @@ field.
 H-Tosho can check for new GitHub releases and update itself from **Settings → Account → App updates** (a notice also appears in the sidebar when a newer version is available):
 
 - **Git checkout (source install):** fetches the release tag, runs `npm ci` (or `npm install`) and `npm run build`, and restarts H-Tosho automatically. The working tree must be clean and active tasks/downloads must be idle.
-- **Docker:** when only application code changed (same `Dockerfile`, Node.js requirement, and server runtime dependencies), H-Tosho downloads the verified release bundle into `/data/updates` and restarts automatically, rolling back to the base image if startup fails. Whenever a release changes the `Dockerfile`, Node.js requirement, or server runtime/native dependencies — or ships without a compatible bundle — H-Tosho warns that the **Docker image must be completely replaced**, lists the exact reasons, and provides copyable commands.
+- **Docker:** when only application code changed (same `Dockerfile`, Node.js requirement, and server runtime dependencies), H-Tosho downloads the verified release bundle into `/data/updates` and restarts automatically, rolling back to the base image if startup fails. If the failed version had already copied the database to upgrade it, the rollback notice names that copy ([how to restore it](../README.md#restore-a-database-copy)). Whenever a release changes the `Dockerfile`, Node.js requirement, or server runtime/native dependencies — or ships without a compatible bundle — H-Tosho warns that the **Docker image must be completely replaced**, lists the exact reasons, and provides copyable commands.
+
+You stay signed in across restarts and updates, for up to 30 days after signing
+in. Changing your username or password signs out every other browser.
+If you forget the password, [reset it from the command line](../README.md#reset-a-forgotten-password).
+
+A tab that was open during an update may say **H-Tosho was updated** when you
+open a page or dialog it can no longer load, or when you change something.
+Choose **Reload** to continue. The message never reloads the tab by itself.
+Choose **Not now** to copy any unsaved edits first.
+
+To prevent pages on other ports from making changes through your signed-in
+browser, H-Tosho requires a header on every change, including sign-in. If you
+use a reverse proxy, let it pass the header through without adding it. If you
+call the API from a script of your own, send `X-H-Tosho-Web-App: 1`.

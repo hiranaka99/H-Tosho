@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { eq } from "drizzle-orm";
+import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-bugcheck-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -26,7 +27,8 @@ const {
 } = await import("../src/services/settings.js");
 
 initDb();
-const app = createApp({ webDist: null });
+(await import("../src/services/settings.js")).setDoujinFeatures(true);
+const app = asWebApp(createApp({ webDist: null }));
 
 function json(method: string, body: unknown, session?: string): RequestInit {
   return {

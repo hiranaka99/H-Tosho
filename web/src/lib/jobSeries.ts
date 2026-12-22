@@ -57,6 +57,7 @@ const COVER_CHANGING = new Set([
   "match-unmatched",
   "merge-series",
   "restore-metadata",
+  "undo-task",
   "scan-new",
   "sync-series",
 ]);
@@ -94,7 +95,7 @@ export function createSeriesCovers(base: string) {
           continue;
         // Finish times share one sortable format, so the newest change compares highest.
         const version = `${job.finishedAt}#${job.id}`;
-        if (isSampledContext(job.context)) {
+        if (job.type === "undo-task" || isSampledContext(job.context)) {
           if (everySeries !== undefined && everySeries >= version) continue;
           everySeries = version;
           changed = true;

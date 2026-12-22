@@ -26,8 +26,9 @@ import { GallerySelectionBar } from "../../components/GallerySelectionBar";
 import { GalleryCard, PRIORITY_COVERS } from "./GalleryCard";
 import type { RecommendationsValue } from "./useRecommendations";
 import type { GalleryGridProps } from "./galleryGrid";
+import { lazyPart } from "../../lib/lazyPart";
 
-const RecommendationFeedbackManager = React.lazy(() =>
+const RecommendationFeedbackManager = lazyPart(() =>
   import("../../components/RecommendationFeedback").then((m) => ({
     default: m.RecommendationFeedbackManager,
   }))

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { and, desc, eq, lt } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
@@ -31,6 +31,7 @@ import {
   getMetadataRestoreFieldAvailability,
   changedMetadataFields,
 } from "../contracts/metadataRestore.js";
+import { matchSnapshot } from "./matchRecords.js";
 import { getKavitaConnection } from "./settings.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
@@ -112,6 +113,12 @@ export async function captureMetadataSnapshotWithRaw(
         sortNameLocked: series.sortNameLocked,
         localizedName: series.localizedName,
         localizedNameLocked: series.localizedNameLocked,
+        coverFingerprint:
+          series.coverImage === undefined
+            ? undefined
+            : createHash("sha256")
+                .update(JSON.stringify(series.coverImage))
+                .digest("hex"),
         coverImageLocked: series.coverImageLocked,
       },
       series: {
@@ -172,6 +179,7 @@ async function snapshotArchive(target: string): Promise<ArchiveSnapshot> {
   );
 }
 export interface MetadataJournal {
+  operationId: string;
   beforeMetadata?: KavitaSeriesMetadataDto;
   captureArchives: (files: string[]) => Promise<void>;
   skipFieldVerification: (field: SyncField) => void;
@@ -284,6 +292,12 @@ export async function withMetadataHistory<T>(
     snapshot: before,
     metadata: beforeMetadata,
   } = reused ?? (await captureMetadataHistoryBefore(client, seriesId));
+  const matching =
+    jobId && (origin === "provider-apply" || origin === "automatic-sync");
+  if (matching) {
+    const { installId } = getKavitaConnection();
+    if (installId) before.installationId = installId;
+  }
   const id = randomUUID(),
     db = getDb();
   db.insert(schema.metadataOperations)
@@ -297,6 +311,7 @@ export async function withMetadataHistory<T>(
       desiredJson: JSON.stringify(desired),
       policyRevision: getFieldPolicy(seriesId).revision,
       beforeJson: JSON.stringify(before),
+      matchBeforeJson: matching ? matchSnapshot(key, seriesId) : null,
       createdAt: new Date().toISOString(),
     })
     .run();
@@ -323,6 +338,7 @@ export async function withMetadataHistory<T>(
     coverFieldRecorded = true;
   };
   const journal: MetadataJournal = {
+    operationId: id,
     beforeMetadata,
     captureSeriesCover: async (series) => {
       recordCoverField();
@@ -473,10 +489,33 @@ export async function withMetadataHistory<T>(
     : problems.length
       ? "unverified"
       : "completed";
+  const changes = changedMetadataFields(before, after);
+  if (
+    jobId &&
+    (origin === "provider-apply" || origin === "automatic-sync") &&
+    (changes.length ||
+      coverResult.changed ||
+      readField(result, "coverUpdated") ||
+      readField(result, "volumeCoversUpdated") ||
+      readField(result, "titleFilesUpdated") ||
+      (!failed && !problems.length))
+  ) {
+    db.insert(schema.taskMatches)
+      .values({
+        operationId: id,
+        jobId,
+        connectionKey: key,
+        seriesId,
+        name: before.series.name ?? `Series #${seriesId}`,
+      })
+      .onConflictDoNothing()
+      .run();
+  }
   db.update(schema.metadataOperations)
     .set({
       afterJson: after ? JSON.stringify(after) : null,
-      changedFieldsJson: JSON.stringify(changedMetadataFields(before, after)),
+      matchAfterJson: matching ? matchSnapshot(key, seriesId) : null,
+      changedFieldsJson: JSON.stringify(changes),
       status,
       message:
         [
@@ -506,6 +545,9 @@ export async function withMetadataHistory<T>(
 
 type Row = Omit<
   typeof schema.metadataOperations.$inferSelect,
+  | "matchUndo"
+  | "matchBeforeJson"
+  | "matchAfterJson"
   | "desiredJson"
   | "connectionKey"
   | "seriesId"

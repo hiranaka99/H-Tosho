@@ -17,6 +17,7 @@ import type { Job, JobLog } from "../jobs";
 
 export const isJob: Guard<Job> = objectOf({
   id: isNumber,
+  canPreviewUndo: optional(isBoolean),
   type: isString,
   payload: isRecord,
   context: optional(

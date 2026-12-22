@@ -3,16 +3,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-auth-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
+delete process.env.DO_NOT_TRACK;
 
 const { initDb } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");
 const { resetLoginThrottle } = await import("../src/services/auth.js");
 
 initDb();
-const app = createApp();
+const app = asWebApp(createApp());
 
 function cookie(response: Response): string {
   const value = response.headers.get("set-cookie");
@@ -35,8 +37,10 @@ test("first-time setup creates an authenticated session and closes setup", async
   let response = await app.request("/api/auth/status");
   assert.deepEqual(await response.json(), {
     setupRequired: true,
+    showUsageNotice: true,
     authenticated: false,
     username: null,
+    doujinFeatures: null,
   });
 
   response = await app.request(
@@ -53,6 +57,7 @@ test("first-time setup creates an authenticated session and closes setup", async
     setupRequired: false,
     authenticated: true,
     username: "admin",
+    doujinFeatures: "unanswered",
   });
 
   response = await app.request(
@@ -142,6 +147,7 @@ test("malformed JSON returns a client error instead of an internal failure", asy
     json("POST", { username: "owner", password: "new secure password" })
   );
   const session = cookie(authenticated);
+  (await import("../src/services/settings.js")).setDoujinFeatures(true);
   const response = await app.request("/api/doujin/search", {
     method: "POST",
     headers: { "content-type": "application/json", cookie: session },

@@ -27,6 +27,52 @@ async function signIn(page: Page) {
   ).toBeVisible();
 }
 
+/** The status of an install that can update itself to v4.3.0. */
+const updateStatus = (progress: Record<string, unknown> = {}) => ({
+  currentVersion: "4.2.0",
+  nodeVersion: "22.22.0",
+  installMode: "docker",
+  repo: "hiranaka99/H-Tosho",
+  checkedAt: "2026-11-25T12:00:00Z",
+  checkError: null,
+  updateAvailable: true,
+  latestRelease: {
+    version: "4.3.0",
+    tagName: "v4.3.0",
+    name: "v4.3.0",
+    publishedAt: "2026-11-25T10:00:00Z",
+    htmlUrl: "https://github.com/hiranaka99/H-Tosho/releases/tag/v4.3.0",
+    notes: "Faster search and minor fixes.",
+    hasBundle: true,
+    bundleSize: 1_500_000,
+  },
+  canUpdateInApp: true,
+  unavailableReason: null,
+  activeWork: { jobs: 0, downloads: 0 },
+  docker: {
+    requiresImageReplacement: false,
+    reasons: [],
+    pullCommand: "docker compose pull && docker compose up -d",
+    buildCommand: "git pull && docker compose up -d --build",
+    dataDirectory: "/data",
+    runningBundledOverlay: false,
+    baseImageVersion: "4.2.0",
+  },
+  progress: {
+    phase: "idle",
+    message: "",
+    targetVersion: null,
+    startedAt: null,
+    finishedAt: null,
+    error: null,
+    bytesReceived: null,
+    bytesTotal: null,
+    ...progress,
+  },
+  rolledBackVersion: null,
+  rolledBackDatabaseCopy: null,
+});
+
 test("Docker image replacement warning is surfaced in sidebar and Settings with copyable commands", async ({
   page,
 }) => {
@@ -84,6 +130,7 @@ test("Docker image replacement warning is surfaced in sidebar and Settings with 
           bytesTotal: null,
         },
         rolledBackVersion: null,
+        rolledBackDatabaseCopy: null,
       },
     })
   );
@@ -141,60 +188,19 @@ test("Compatible in-app update confirms before applying and displays progress", 
   let appliedVersion: string | null = null;
   let phase: "idle" | "downloading" = "idle";
 
-  const makePayload = () => ({
-    currentVersion: "4.2.0",
-    nodeVersion: "22.22.0",
-    installMode: "docker",
-    repo: "hiranaka99/H-Tosho",
-    checkedAt: "2026-11-25T12:00:00Z",
-    checkError: null,
-    updateAvailable: true,
-    latestRelease: {
-      version: "4.3.0",
-      tagName: "v4.3.0",
-      name: "v4.3.0",
-      publishedAt: "2026-11-25T10:00:00Z",
-      htmlUrl: "https://github.com/hiranaka99/H-Tosho/releases/tag/v4.3.0",
-      notes: "Faster search and minor fixes.",
-      hasBundle: true,
-      bundleSize: 1_500_000,
-    },
-    canUpdateInApp: true,
-    unavailableReason: null,
-    activeWork: { jobs: 0, downloads: 0 },
-    docker: {
-      requiresImageReplacement: false,
-      reasons: [],
-      pullCommand: "docker compose pull && docker compose up -d",
-      buildCommand: "git pull && docker compose up -d --build",
-      dataDirectory: "/data",
-      runningBundledOverlay: false,
-      baseImageVersion: "4.2.0",
-    },
-    progress:
+  const makePayload = () =>
+    updateStatus(
       phase === "idle"
-        ? {
-            phase: "idle",
-            message: "",
-            targetVersion: null,
-            startedAt: null,
-            finishedAt: null,
-            error: null,
-            bytesReceived: null,
-            bytesTotal: null,
-          }
+        ? {}
         : {
             phase: "downloading",
             message: "Downloading v4.3.0…",
             targetVersion: "4.3.0",
             startedAt: "2026-11-25T12:01:00Z",
-            finishedAt: null,
-            error: null,
             bytesReceived: 750_000,
             bytesTotal: 1_500_000,
-          },
-    rolledBackVersion: null,
-  });
+          }
+    );
 
   await page.route("**/api/app-update/status", (route) =>
     route.fulfill({ json: makePayload() })
@@ -240,4 +246,88 @@ test("Compatible in-app update confirms before applying and displays progress", 
   await expect(
     card.getByRole("progressbar", { name: "App update progress" })
   ).toBeVisible();
+});
+
+for (const { name, seen } of [
+  { name: "the page saw begin", seen: "restarting" },
+  { name: "began between two status checks", seen: "building" },
+])
+  test(`The page reloads, still signed in, after a restart that ${name}`, async ({
+    page,
+  }) => {
+    let server: "updating" | "down" | "updated" = "updating";
+    let failedChecks = 0;
+    await page.route("**/api/app-update/status", async (route) => {
+      if (server === "down") {
+        failedChecks++;
+        await route.abort("connectionrefused");
+      } else if (server === "updated")
+        await route.fulfill({
+          json: {
+            ...updateStatus(),
+            currentVersion: "4.3.0",
+            updateAvailable: false,
+          },
+        });
+      else
+        await route.fulfill({
+          json: updateStatus({ phase: seen, targetVersion: "4.3.0" }),
+        });
+    });
+    await signIn(page);
+    await page.goto("/settings?tab=account");
+    const card = page.locator("#app-updates");
+    await expect(card.getByText("Updating…", { exact: true })).toBeVisible();
+    if (seen === "restarting")
+      await expect(
+        card.getByText("This page will reload automatically.")
+      ).toBeVisible();
+    await expect(page.getByText(/sign in again/i)).toHaveCount(0);
+
+    // Gone as soon as the page reloads.
+    await page.evaluate(() => {
+      document.documentElement.dataset.beforeRestart = "true";
+    });
+    const oldPage = page.locator("html[data-before-restart]");
+    server = "down";
+    await expect.poll(() => failedChecks).toBeGreaterThan(0);
+    await expect(oldPage).toHaveCount(1);
+    server = "updated";
+    await expect(oldPage).toHaveCount(0);
+    await expect(card.getByText("v4.3.0", { exact: true })).toBeVisible();
+    await expect(card.getByText("Up to date", { exact: true })).toBeVisible();
+  });
+
+test("The notice of a rolled-back update names the database copy", async ({
+  page,
+}) => {
+  const copy = "/data/backups/htosho-2026-12-22T14-45-03-391Z.db";
+  await page.route("**/api/app-update/status", (route) =>
+    route.fulfill({
+      json: {
+        ...updateStatus(),
+        rolledBackVersion: "4.3.0",
+        rolledBackDatabaseCopy: copy,
+      },
+    })
+  );
+  await signIn(page);
+  await page.goto("/settings?tab=account");
+
+  const notice = page
+    .locator("#app-updates")
+    .getByRole("alert")
+    .filter({ hasText: "Automatic rollback:" });
+  await expect(notice).toContainText(copy);
+  await expect(
+    notice.getByRole("link", { name: "How to restore it" })
+  ).toHaveAttribute(
+    "href",
+    "https://github.com/hiranaka99/H-Tosho#restore-a-database-copy"
+  );
+  expect(
+    await page
+      .locator("main")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth)
+  ).toBeTruthy();
 });

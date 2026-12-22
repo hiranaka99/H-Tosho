@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import type { Context, Env, Next } from "hono";
+import { doujinFeaturesOn, DOUJIN_FEATURES_OFF } from "./services/settings.js";
 import { api } from "./routes/api.js";
 import { mediaRouter } from "./routes/media.js";
 import {
@@ -13,6 +14,7 @@ import {
   negotiateEncoding,
   toUint8Array,
 } from "./lib/httpCompress.js";
+import { webAppOnly } from "./lib/webAppOnly.js";
 import {
   authStatus,
   changeCredentials,
@@ -163,6 +165,8 @@ export function createApp(
     return c.json({ error: "Internal server error" }, 500);
   });
 
+  // Ahead of every route, so one added later is covered as well.
+  app.use("*", webAppOnly);
   app.use("/api/*", apiCompression({ skipPaths: ["/api/downloads/events"] }));
   app.get("/api/auth/status", authStatus);
   app.post("/api/auth/setup", setup);
@@ -171,6 +175,21 @@ export function createApp(
   app.put("/api/auth/credentials", requireAuth, changeCredentials);
   app.use("/api/*", requireAuth);
   app.use("/media", requireAuth);
+  // Check the current choice after authentication, before any gallery handler.
+  for (const route of [
+    "/api/doujin/*",
+    "/api/downloads/*",
+    "/api/recommendations/*",
+    "/api/watched-searches/*",
+    "/api/watched-search-folders/*",
+    "/api/settings/watched-search-interval",
+    "/api/settings/downloader",
+    "/api/settings/ehentai/*",
+  ]) {
+    app.use(route, async (c, next) =>
+      doujinFeaturesOn() ? next() : c.json({ error: DOUJIN_FEATURES_OFF }, 403)
+    );
+  }
   app.route("/api", api);
   // Media proxy for doujin covers (Hitomi CDN requires a hitomi.la Referer).
   app.route("/", mediaRouter());

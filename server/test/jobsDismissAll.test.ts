@@ -6,6 +6,7 @@ import { test } from "node:test";
 import Database from "better-sqlite3";
 import { migrateSchema } from "../src/db/migrations.js";
 import { settledTask } from "./helpers/waiting.js";
+import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-jobs-dismiss-all-")
@@ -183,7 +184,7 @@ test("Dismiss all reports nothing dismissed when no task needs attention", async
 
 test("Dismiss all requires authentication", async () => {
   const { createApp } = await import("../src/app.js");
-  const app = createApp();
+  const app = asWebApp(createApp());
   const route = "/api/jobs/dismiss";
   assert.equal(
     (await app.request(route, { method: "POST" })).status,

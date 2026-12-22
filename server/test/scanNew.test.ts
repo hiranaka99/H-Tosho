@@ -15,6 +15,8 @@ const { setKavitaConnection, setDownloaderSettings, DEFAULT_DOWNLOADER } =
 const { scanLibraryArchives } =
   await import("../src/services/galleryDuplicates.js");
 
+const { recordLibraryBaseline } =
+  await import("../src/services/libraryBaselines.js");
 const { runJob } = await import("../src/jobs/executor.js");
 const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
 // Poll Kavita's task queue every few milliseconds instead of every 5 s.
@@ -24,6 +26,8 @@ const { anilistPacing } = await import("../src/providers/anilistClient.js");
 Object.assign(anilistPacing, { minIntervalMs: 0, retryBaseMs: 1 });
 initDb();
 setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
+// Both libraries were empty when a scan first saw them, so every series is new.
+for (const libraryId of [1, 2]) recordLibraryBaseline(libraryId, []);
 
 /**
  * Metadata providers answer a non-retryable error, so auto-matching a new

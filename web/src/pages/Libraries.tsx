@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useAuth } from "../lib/AuthContext";
 import { Link, useParams, useNavigate, useSearchParams } from "react-router";
 import {
   useQuery,
@@ -25,6 +26,10 @@ import {
   Sparkles,
 } from "lucide-react";
 import { cbzSeriesFiles } from "../lib/api/cbz";
+import {
+  isLibraryContentType,
+  type LibraryContentType,
+} from "../../../server/src/contracts/libraryContentType";
 import type { DoujinSource } from "../lib/api/doujin";
 import { fieldPolicy } from "../lib/api/fieldPolicy";
 import { enqueue as enqueueJob, jobs, type Job } from "../lib/api/jobs";
@@ -54,6 +59,7 @@ import {
   Button,
   Card,
   Input,
+  Label,
   Select,
   Badge,
   StatusBadge,
@@ -89,8 +95,16 @@ import {
   seriesPreviewQuery,
   warmCovers,
 } from "../lib/libraryPrefetch";
-const ConfirmDialog = React.lazy(() =>
-  import("../components/dialog").then((m) => ({ default: m.ConfirmDialog }))
+import { TitleLanguageOptions } from "../components/TitleLanguageOptions";
+import {
+  isTitleLanguage,
+  type TitleLanguage,
+} from "../../../server/src/contracts/titleLanguage";
+import { lazyDialog } from "../lib/lazyPart";
+const ConfirmDialog = lazyDialog(
+  () =>
+    import("../components/dialog").then((m) => ({ default: m.ConfirmDialog })),
+  (props) => (props.open ? () => props.onOpenChange(false) : null)
 );
 import { buildTagSearchFragment, cn, sourceDisplayName } from "../lib/utils";
 import { toast } from "../lib/toast";
@@ -172,21 +186,31 @@ const loadSeriesPreviewModal = () => import("../components/SeriesPreviewModal");
 const loadMergeSeriesModal = () => import("../components/MergeSeriesModal");
 // Memoized, with stable props from the page: an open dialog re-renders only
 // when what it shows changes, never on the page's unrelated updates.
-const IdentifyModal = React.lazy(() =>
-  loadIdentifyModal().then((m) => ({ default: React.memo(m.IdentifyModal) }))
+const IdentifyModal = lazyDialog(
+  () =>
+    loadIdentifyModal().then((m) => ({ default: React.memo(m.IdentifyModal) })),
+  (props) => props.onClose
 );
-const ComicInfoModal = React.lazy(() =>
-  loadComicInfoModal().then((m) => ({ default: React.memo(m.ComicInfoModal) }))
+const ComicInfoModal = lazyDialog(
+  () =>
+    loadComicInfoModal().then((m) => ({
+      default: React.memo(m.ComicInfoModal),
+    })),
+  (props) => props.onClose
 );
-const SeriesPreviewModal = React.lazy(() =>
-  loadSeriesPreviewModal().then((m) => ({
-    default: React.memo(m.SeriesPreviewModal),
-  }))
+const SeriesPreviewModal = lazyDialog(
+  () =>
+    loadSeriesPreviewModal().then((m) => ({
+      default: React.memo(m.SeriesPreviewModal),
+    })),
+  (props) => props.onClose
 );
-const MergeSeriesModal = React.lazy(() =>
-  loadMergeSeriesModal().then((m) => ({
-    default: React.memo(m.MergeSeriesModal),
-  }))
+const MergeSeriesModal = lazyDialog(
+  () =>
+    loadMergeSeriesModal().then((m) => ({
+      default: React.memo(m.MergeSeriesModal),
+    })),
+  (props) => props.onClose
 );
 const DIALOG_PREFETCH_DELAY_MS = 1500;
 function prefetchLibraryDialogs() {
@@ -366,6 +390,7 @@ function CardActionMenu({
   onFindBetterEditions: () => void;
   onSearchArtist: (row: SeriesRow, source: DoujinSource) => void;
 }) {
+  const galleries = useAuth().doujinFeatures === "on";
   const queryClient = useQueryClient();
   const [open, setOpen] = React.useState(false);
   const root = React.useRef<HTMLDivElement>(null);
@@ -503,50 +528,54 @@ function CardActionMenu({
             <Eye className="h-4 w-4" /> Preview pages
           </button>
           <div role="separator" className="mx-1 my-1 h-px bg-border" />
-          {row.artists?.length ? (
+          {galleries && (
             <>
-              <p className="px-3 pb-1 pt-1.5 text-xs font-medium text-muted">
-                More by this artist
-              </p>
-              {DOUJIN_SOURCES.map((source) => (
-                <button
-                  key={source}
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  onClick={() => searchArtist(source)}
-                  className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
-                >
-                  <img
-                    src={`/${ARTIST_SOURCE_ICONS[source]}`}
-                    alt=""
-                    width={20}
-                    height={20}
-                    loading="lazy"
-                    decoding="async"
-                    className="h-5 w-5 rounded object-contain"
-                    aria-hidden="true"
-                  />
-                  {sourceDisplayName(source)}
-                </button>
-              ))}
+              {row.artists?.length ? (
+                <>
+                  <p className="px-3 pb-1 pt-1.5 text-xs font-medium text-muted">
+                    More by this artist
+                  </p>
+                  {DOUJIN_SOURCES.map((source) => (
+                    <button
+                      key={source}
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      onClick={() => searchArtist(source)}
+                      className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
+                    >
+                      <img
+                        src={`/${ARTIST_SOURCE_ICONS[source]}`}
+                        alt=""
+                        width={20}
+                        height={20}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-5 w-5 rounded object-contain"
+                        aria-hidden="true"
+                      />
+                      {sourceDisplayName(source)}
+                    </button>
+                  ))}
+                </>
+              ) : null}
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                onClick={() => {
+                  setOpen(false);
+                  trigger.current?.focus();
+                  onFindBetterEditions();
+                }}
+                className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
+              >
+                <Sparkles aria-hidden="true" className="h-4 w-4" /> Find better
+                editions
+              </button>
+              <div role="separator" className="mx-1 my-1 h-px bg-border" />
             </>
-          ) : null}
-          <button
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            onClick={() => {
-              setOpen(false);
-              trigger.current?.focus();
-              onFindBetterEditions();
-            }}
-            className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
-          >
-            <Sparkles aria-hidden="true" className="h-4 w-4" /> Find better
-            editions
-          </button>
-          <div role="separator" className="mx-1 my-1 h-px bg-border" />
+          )}
           <button
             type="button"
             role="menuitem"
@@ -1614,6 +1643,26 @@ export function Libraries({ review = false }: { review?: boolean }) {
     setStatusFilter(status);
     setPage(1);
   }, []);
+  type LibrarySettings = Awaited<ReturnType<typeof libraryOverride>>;
+  const updateLibrarySetting = async <
+    K extends "autoMatch" | "titleLanguage" | "contentType",
+  >(
+    targetLibraryId: number,
+    field: K,
+    value: LibrarySettings[K]
+  ) => {
+    const key = queryKeys.libraryOverride(targetLibraryId);
+    await qc.cancelQueries({ queryKey: key });
+    const previous = qc.getQueryData<LibrarySettings>(key);
+    if (!previous) return undefined;
+    qc.setQueryData(key, { ...previous, [field]: value });
+    // Other settings can finish saving while this request is in flight.
+    return () =>
+      qc.setQueryData<LibrarySettings>(
+        key,
+        (current) => current && { ...current, [field]: previous[field] }
+      );
+  };
   const saveAutoMatch = useMutation({
     mutationFn: ({
       libraryId: targetLibraryId,
@@ -1625,23 +1674,67 @@ export function Libraries({ review = false }: { review?: boolean }) {
     // One save at a time, so a quick second toggle cannot be overtaken by the first.
     scope: { id: "library-auto-match" },
     // The switch flips in the cache at once; a refused save puts it back.
-    onMutate: async ({ libraryId: targetLibraryId, autoMatch }) => {
-      const key = queryKeys.libraryOverride(targetLibraryId);
-      await qc.cancelQueries({ queryKey: key });
-      const previous =
-        qc.getQueryData<Awaited<ReturnType<typeof libraryOverride>>>(key);
-      if (previous) qc.setQueryData(key, { ...previous, autoMatch });
-      return { previous };
-    },
-    onError: (error, variables, context) => {
-      if (context?.previous)
-        qc.setQueryData(
-          queryKeys.libraryOverride(variables.libraryId),
-          context.previous
-        );
+    onMutate: ({ libraryId: targetLibraryId, autoMatch }) =>
+      updateLibrarySetting(targetLibraryId, "autoMatch", autoMatch),
+    onError: (error, _variables, rollback) => {
+      rollback?.();
       toast({
         tone: "danger",
         title: "Could not update auto-match",
+        description: error instanceof Error ? error.message : String(error),
+      });
+    },
+  });
+
+  const saveTitleLanguage = useMutation({
+    mutationFn: ({
+      libraryId: targetLibraryId,
+      titleLanguage,
+    }: {
+      libraryId: number;
+      titleLanguage: TitleLanguage | null;
+    }) => saveLibraryOverride(targetLibraryId, { titleLanguage }),
+    scope: { id: "library-title-language" },
+    onMutate: ({ libraryId: targetLibraryId, titleLanguage }) =>
+      updateLibrarySetting(targetLibraryId, "titleLanguage", titleLanguage),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.identifyPreview() });
+      void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
+    },
+    onError: (error, _variables, rollback) => {
+      rollback?.();
+      toast({
+        tone: "danger",
+        title: "Could not update title language",
+        description: error instanceof Error ? error.message : String(error),
+      });
+    },
+  });
+
+  const saveContentType = useMutation({
+    mutationFn: ({
+      libraryId: targetLibraryId,
+      contentType,
+    }: {
+      libraryId: number;
+      contentType: LibraryContentType;
+    }) => saveLibraryOverride(targetLibraryId, { contentType }),
+    scope: { id: "library-content-type" },
+    onMutate: ({ libraryId: targetLibraryId, contentType }) =>
+      updateLibrarySetting(targetLibraryId, "contentType", contentType),
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: queryKeys.identify(), type: "inactive" });
+      void qc.invalidateQueries({
+        queryKey: queryKeys.identify(),
+        type: "active",
+      });
+      void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
+    },
+    onError: (error, _variables, rollback) => {
+      rollback?.();
+      toast({
+        tone: "danger",
+        title: "Could not update content type",
         description: error instanceof Error ? error.message : String(error),
       });
     },
@@ -1958,7 +2051,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 <>
                   {override.isError && (
                     <ErrorState
-                      title="Could not load auto-match settings"
+                      title="Could not load library settings"
                       description={
                         override.error instanceof Error
                           ? override.error.message
@@ -2006,6 +2099,61 @@ export function Libraries({ review = false }: { review?: boolean }) {
                       }}
                       disabled={selected === null || !override.data}
                     />
+                  </label>
+                  <div className="flex flex-col gap-1 px-1">
+                    <Label
+                      htmlFor="library-title-language"
+                      className="text-sm font-medium text-foreground"
+                    >
+                      Title language
+                    </Label>
+                    <Select
+                      id="library-title-language"
+                      value={override.data?.titleLanguage ?? ""}
+                      onChange={(e) => {
+                        if (selected === null) return;
+                        const value = e.target.value;
+                        const titleLanguage =
+                          value === ""
+                            ? null
+                            : isTitleLanguage(value)
+                              ? value
+                              : undefined;
+                        if (titleLanguage !== undefined)
+                          saveTitleLanguage.mutate({
+                            libraryId: selected,
+                            titleLanguage,
+                          });
+                      }}
+                      disabled={selected === null || !override.data}
+                      className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full font-normal"
+                    >
+                      <option value="">Use global setting</option>
+                      <TitleLanguageOptions />
+                    </Select>
+                  </div>
+                  <label className="flex flex-col gap-1 px-1 text-sm font-medium text-foreground">
+                    Content type
+                    <Select
+                      value={override.data?.contentType ?? "automatic"}
+                      onChange={(event) => {
+                        const contentType = event.target.value;
+                        if (
+                          selected !== null &&
+                          isLibraryContentType(contentType)
+                        )
+                          saveContentType.mutate({
+                            libraryId: selected,
+                            contentType,
+                          });
+                      }}
+                      disabled={selected === null || !override.data}
+                      className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 font-normal"
+                    >
+                      <option value="automatic">Automatic</option>
+                      <option value="manga">Manga</option>
+                      <option value="light-novel">Light novels</option>
+                    </Select>
                   </label>
                 </>
               )}
@@ -2147,7 +2295,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     size="sm"
                     variant="outline"
                     className="max-lg:min-h-11 pointer-coarse:min-h-11"
-                    title="Searches your metadata providers for every unmatched series and applies each confident match to Kavita automatically, without asking. Series with no confident match stay unmatched for you to identify one by one."
+                    title="Searches your metadata providers for every unmatched series. Certain matches are applied to Kavita without asking. Other likely matches are not applied: review them under Matches to review on Home."
                     onClick={() => queueLibraryJob("match-unmatched")}
                     disabled={selected === null || enqueue.isPending}
                   >

@@ -227,7 +227,8 @@ export interface KavitaUploadCoverFileDto {
   lockCover: boolean;
 }
 
-export type MediaFormat = "manga" | "comic" | "book" | "image" | "other";
+export type MediaFormat =
+  "manga" | "comic" | "book" | "light-novel" | "image" | "other";
 
 export interface KavitaServerInfo {
   version: string;
@@ -276,6 +277,8 @@ export interface KavitaVolumeDto {
   name?: string | null;
   /** @deprecated int volume number, kept as fallback for older servers. */
   number?: number;
+  /** Absent when this Kavita does not say whether the cover is locked. */
+  coverImageLocked?: boolean;
 }
 
 /** H-Tosho's mapped volume model. */
@@ -286,6 +289,7 @@ export interface KavitaVolume {
   maxNumber?: number;
   /** Effective volume number (minNumber, falling back to the deprecated field). */
   number?: number;
+  coverImageLocked?: boolean;
 }
 
 export interface KavitaCoverImage {
@@ -437,6 +441,7 @@ export const isKavitaVolumeDto: Guard<KavitaVolumeDto> = objectOf({
   maxNumber: optional(isNumber),
   name: maybe(isString),
   number: optional(isNumber),
+  coverImageLocked: optional(isBoolean),
 });
 
 export function parseVolumeCoverDto(value: unknown): KavitaVolumeCoverDto {

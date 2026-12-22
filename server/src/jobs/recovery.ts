@@ -96,7 +96,7 @@ export function jobRecovery(job: {
       actions: [
         {
           label: "Configure library folders",
-          href: "/settings?tab=general#library-folders",
+          href: "/settings?tab=kavita#library-folders",
         },
         ...(hasSeries ? [{ label: "Inspect series", href: target }] : []),
       ],
@@ -109,7 +109,7 @@ export function jobRecovery(job: {
       actions: [
         {
           label: "Check library folders",
-          href: "/settings?tab=general#library-folders",
+          href: "/settings?tab=kavita#library-folders",
         },
       ],
     };
@@ -121,7 +121,7 @@ export function jobRecovery(job: {
       actions: [
         {
           label: "Check Kavita connection",
-          href: "/settings?tab=general#kavita-connection",
+          href: "/settings?tab=kavita#kavita-connection",
         },
       ],
     };
@@ -130,14 +130,14 @@ export function jobRecovery(job: {
     return {
       explanation:
         "Check the provider configuration and test its connection before retrying.",
-      actions: [{ label: "Check providers", href: "/settings?tab=providers" }],
+      actions: [{ label: "Check providers", href: "/settings?tab=sources" }],
     };
   }
   if (code === "upstream-unavailable") {
     return {
       explanation:
         "The upstream service may be temporarily unavailable or rate-limited. Wait before retrying; check provider health if it persists.",
-      actions: [{ label: "Check providers", href: "/settings?tab=providers" }],
+      actions: [{ label: "Check providers", href: "/settings?tab=sources" }],
     };
   }
   return undefined;

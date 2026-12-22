@@ -19,7 +19,7 @@ test("isTransientError rejects permanent and local errors", () => {
   assert.ok(
     !isTransientError(
       new Error(
-        "No download directory configured. Set an output folder in Settings first."
+        "No download directory configured. Set an output folder in Settings → Downloads first."
       )
     )
   );

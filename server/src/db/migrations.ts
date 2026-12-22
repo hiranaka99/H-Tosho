@@ -11,9 +11,11 @@ import {
   migrateRecommendationHistoryColumns,
 } from "./legacyColumns.js";
 import { addColumnIfMissing, tableColumns } from "./tableInfo.js";
+import { seedUpgradeBaselines } from "./upgradeBaselines.js";
 import { isMetadataSnapshot } from "../contracts/metadataHistory.js";
 import { changedMetadataFields } from "../contracts/metadataRestore.js";
 import {
+  hasFields,
   isPositiveId,
   isRecord,
   parseJson,
@@ -161,12 +163,11 @@ function backfillHistoryChanges(sqlite: Database.Database): void {
   }
 }
 
-/** Each version commits atomically; a failed upgrade never receives a version stamp. */
-export function migrateSchema(sqlite: Database.Database): void {
-  sqlite.exec(
-    "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (current_timestamp))"
-  );
-  const migrations = [
+/** Every migration, numbered by its position. Building the list runs none of them. */
+function schemaMigrations(sqlite: Database.Database): (() => void)[] {
+  // Capture this before migration 1 creates the store on a fresh install.
+  const existingInstall = tableColumns(sqlite, "key_value_store").size > 0;
+  return [
     () => {
       createSchemaTables(sqlite);
       migrateDownloadQueueColumns(sqlite);
@@ -427,22 +428,108 @@ export function migrateSchema(sqlite: Database.Database): void {
       sqlite.exec("DROP INDEX IF EXISTS idx_better_edition_finds_listing");
       createIndexes(sqlite, true);
     },
+    () => {
+      // 35: the series each library already held when a scan first saw it.
+      createSchemaTables(sqlite);
+      createIndexes(sqlite, true);
+      seedUpgradeBaselines(sqlite);
+    },
+    () => {
+      // 36: sessions outlive a restart.
+      createSchemaTables(sqlite);
+    },
+    () => {
+      // 37: new installs start with English titles, existing ones keep theirs.
+      keepProviderTitles(sqlite);
+    },
+    () => {
+      // 38: an install that already has an account keeps the doujinshi
+      // features; a new one asks once its account is created.
+      keepDoujinFeatures(sqlite);
+    },
+    () => {
+      // 39: only a new install waits for Home before its first report.
+      if (existingInstall) keepUsageReporting(sqlite);
+    },
+    () => {
+      // 40: Applied matches for undo previews. Do not offer pre-upgrade runs.
+      createSchemaTables(sqlite);
+      createIndexes(sqlite, true);
+    },
+    () => {
+      // 41: Per-library title language override (NULL follows the global setting).
+      addColumnIfMissing(sqlite, "library_overrides", "title_language", "TEXT");
+    },
+    () => {
+      // 42: existing libraries continue to follow Kavita's type.
+      addColumnIfMissing(
+        sqlite,
+        "library_overrides",
+        "content_type",
+        "TEXT NOT NULL DEFAULT 'automatic'"
+      );
+    },
+    () => {
+      // 43: preserve the identification a matching Task replaced.
+      addColumnIfMissing(sqlite, "metadata_operations", "match_undo", "TEXT");
+      addColumnIfMissing(
+        sqlite,
+        "metadata_operations",
+        "match_before_json",
+        "TEXT"
+      );
+      addColumnIfMissing(
+        sqlite,
+        "metadata_operations",
+        "match_after_json",
+        "TEXT"
+      );
+    },
   ];
-  for (const [index, migration] of migrations.entries()) {
-    const version = index + 1;
-    if (
-      sqlite
-        .prepare("SELECT version FROM schema_migrations WHERE version = ?")
-        .get(version)
-    )
-      continue;
-    sqlite.transaction(() => {
+}
+
+export function keepUsageReporting(sqlite: Database.Database): void {
+  sqlite.exec(`INSERT OR IGNORE INTO key_value_store (key, value_json)
+    SELECT 'usageNotice', CASE WHEN EXISTS (
+      SELECT 1 FROM key_value_store WHERE key = 'sendUsageData' AND value_json = 'false'
+    ) THEN '"dismissed"' ELSE '"ready"' END`);
+}
+
+/** Whether `migrateSchema` would change the database. Reads only. */
+export function hasPendingMigrations(sqlite: Database.Database): boolean {
+  if (tableColumns(sqlite, "schema_migrations").size === 0) return true;
+  const applied = new Set(
+    rowsOf(sqlite.prepare("SELECT version FROM schema_migrations").all(), {
+      version: "number",
+    }).map((row) => row.version)
+  );
+  return schemaMigrations(sqlite).some((_, index) => !applied.has(index + 1));
+}
+
+/**
+ * Run the pending migrations. They commit together, so an upgrade that fails
+ * leaves the database as it was: the older version can still open it, and the
+ * next attempt copies the same data again (see upgradeCopy.ts).
+ */
+export function migrateSchema(sqlite: Database.Database): void {
+  sqlite.exec(
+    "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (current_timestamp))"
+  );
+  sqlite.transaction(() => {
+    for (const [index, migration] of schemaMigrations(sqlite).entries()) {
+      const version = index + 1;
+      if (
+        sqlite
+          .prepare("SELECT version FROM schema_migrations WHERE version = ?")
+          .get(version)
+      )
+        continue;
       migration();
       sqlite
         .prepare("INSERT INTO schema_migrations (version) VALUES (?)")
         .run(version);
-    })();
-  }
+    }
+  })();
 }
 
 /** Remove the retired delivery queue without deleting discoveries, Tasks, logs or Discord credentials. */
@@ -781,6 +868,16 @@ function migrateFollowing(sqlite: Database.Database): void {
       WHERE other.source = discovery.source AND other.gallery_id = discovery.gallery_id AND other.reviewed_at IS NOT NULL)`);
 }
 
+/**
+ * Existing installs keep the provider's default title until the user picks a
+ * title language. One that has an account or a Kavita connection is existing.
+ */
+export function keepProviderTitles(sqlite: Database.Database): void {
+  sqlite.exec(`INSERT OR IGNORE INTO key_value_store (key, value_json)
+    SELECT 'titleLanguage', '"provider"'
+    WHERE EXISTS (SELECT 1 FROM key_value_store WHERE key IN ('app-auth', 'kavita'))`);
+}
+
 export function splitLegacyJobState(sqlite: Database.Database): void {
   const rows = rowsOf(
     sqlite.prepare("SELECT id, payload_json, state_json FROM jobs").all(),
@@ -810,4 +907,21 @@ export function splitLegacyJobState(sqlite: Database.Database): void {
       /* Invalid legacy commands remain inspectable and fail validation when executed. */
     }
   }
+}
+
+export function keepDoujinFeatures(sqlite: Database.Database): void {
+  const account = sqlite
+    .prepare("SELECT value_json FROM key_value_store WHERE key = 'app-auth'")
+    .pluck()
+    .get();
+  if (
+    typeof account === "string" &&
+    hasFields(parseJson(account), {
+      username: "string",
+      salt: "string",
+      passwordHash: "string",
+    })
+  )
+    sqlite.exec(`INSERT OR IGNORE INTO key_value_store (key, value_json)
+          VALUES ('doujinFeatures', '"on"')`);
 }

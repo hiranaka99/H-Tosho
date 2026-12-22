@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import {
   useQuery,
   useMutation,
@@ -10,6 +10,7 @@ import {
   GripVertical,
   Plug,
   FolderTree,
+  Languages,
   ListOrdered,
   SlidersHorizontal,
   Bell,
@@ -53,13 +54,16 @@ import {
   saveConnection,
   testConnection,
   type KavitaConnection,
+  type KavitaStatus,
 } from "../lib/api/libraries";
 import {
   downloaderSettings,
+  getLibraryPathMappings,
   providers as fetchProviders,
   saveDownloaderSettings,
   saveLibraryPathMappings,
   saveMatchRefreshInterval,
+  saveTitleLanguage,
   saveNotifications,
   savePollInterval,
   savePriorities,
@@ -92,9 +96,11 @@ import {
 } from "../components/ui";
 import { Switch } from "../components/switch";
 import { ConfirmDialog } from "../components/dialog";
+import { SameServerDialog } from "../components/SameServerDialog";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
+import { lazyPart } from "../lib/lazyPart";
 const AppUpdatesCard = React.memo(
-  React.lazy(() =>
+  lazyPart(() =>
     import("../components/AppUpdatesCard").then((m) => ({
       default: m.AppUpdatesCard,
     }))
@@ -102,10 +108,14 @@ const AppUpdatesCard = React.memo(
 );
 import { cn, timeAgo } from "../lib/utils";
 import { toast } from "../lib/toast";
-import { applyKavitaConnectionSave } from "../lib/kavitaConnectionSave";
+import {
+  applyKavitaConnectionSave,
+  serverKey,
+} from "../lib/kavitaConnectionSave";
 import { useDepsChanged } from "../lib/useDepsChanged";
 import { useEhentaiAccount } from "../lib/useEhentaiAccount";
 import { useAuth } from "../lib/AuthContext";
+import { NavigationGuard } from "../lib/NavigationGuard";
 import { useTheme, type Theme } from "../lib/theme";
 import {
   DraftFeedback,
@@ -116,6 +126,11 @@ import {
 import { SettingsTabs, useVisitedTabs } from "../components/SettingsTabs";
 import { onceVisible } from "../lib/onceVisible";
 import { isEhentaiSite } from "../../../server/src/contracts/doujin";
+import { TitleLanguageOptions } from "../components/TitleLanguageOptions";
+import {
+  isTitleLanguage,
+  type TitleLanguage,
+} from "../../../server/src/contracts/titleLanguage";
 
 type Notif = SettingsType["notifications"];
 
@@ -143,6 +158,7 @@ declare module "../lib/SettingsDrafts" {
     "match-refresh": string;
     poll: string;
     priorities: string[];
+    "title-language": TitleLanguage;
     [provider: `provider:${string}`]: Record<string, string>;
     downloader: DownloadDraft | null;
     "nhentai-api-key": string;
@@ -165,11 +181,16 @@ const SETTINGS_TABS = [
 type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
 const SETTINGS_TAB_ORDER = SETTINGS_TABS.map((tab) => tab.id);
 /** Tab ids from before the regrouping, so existing links keep working. */
-const LEGACY_TABS: Record<string, SettingsTab> = {
-  general: "kavita",
-  providers: "sources",
-  downloader: "downloads",
-};
+function legacySettingsTab(id: string, hash: string): SettingsTab | undefined {
+  if (id === "general") return "kavita";
+  if (id === "providers") return "sources";
+  if (id === "downloader") {
+    if (hash === "#library-folders") return "kavita";
+    if (hash === "#ehentai-account" || hash === "#nhentai") return "sources";
+    return "downloads";
+  }
+  return undefined;
+}
 
 /** Where each draft lives, for the tab dots and for jumping to a field that needs fixing. */
 function draftLocation(id: string): { tab: SettingsTab; section: string } {
@@ -181,6 +202,8 @@ function draftLocation(id: string): { tab: SettingsTab; section: string } {
     return { tab: "kavita", section: "auto-scan" };
   if (id === "priorities" || id.startsWith("provider:"))
     return { tab: "sources", section: "metadata-providers" };
+  if (id === "title-language")
+    return { tab: "sources", section: "title-language" };
   if (id === "ehentai-account")
     return { tab: "sources", section: "ehentai-account" };
   if (id === "nhentai-api-key") return { tab: "sources", section: "nhentai" };
@@ -683,6 +706,41 @@ const AppearanceCard = React.memo(function AppearanceCard() {
   );
 });
 
+function DoujinFeaturesCard() {
+  const { doujinFeatures, setDoujinFeatures } = useAuth();
+  const toggle = useMutation({ mutationFn: setDoujinFeatures });
+  return (
+    <Card id="doujin-features" className="animate-fade-up scroll-mt-16">
+      <SectionHeader
+        icon={<Download className="h-4 w-4" />}
+        title="Doujinshi features"
+      >
+        <Switch
+          aria-label="Doujinshi features"
+          aria-describedby="doujin-features-description"
+          checked={doujinFeatures === "on"}
+          disabled={toggle.isPending}
+          onCheckedChange={(enabled) => toggle.mutate(enabled)}
+        />
+      </SectionHeader>
+      <CardContent
+        id="doujin-features-description"
+        className="text-sm text-muted"
+      >
+        Gallery sites show adult content. Turning this off stops
+        recommendations, Following checks and Better Edition Searches. Running
+        downloads finish. Queued downloads wait until you turn it back on. Your
+        files, follows and history stay saved.
+        {toggle.error && (
+          <p role="alert" className="mt-2 text-danger">
+            {toggle.error.message}
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 /** The anonymous usage report's switch. It saves at once and rolls back if the server refuses. */
 const UsageDataCard = React.memo(function UsageDataCard({
   enabled,
@@ -938,6 +996,12 @@ function clearingSetter<T>(
   };
 }
 
+const SAME_KAVITA_SERVER =
+  "H-Tosho recognized the same Kavita server at its new address. Your matches, Protected Fields, library settings and history were kept.";
+
+const CONFIRMED_KAVITA_SERVER =
+  "Your matches, Protected Fields, library settings and history moved to the new address.";
+
 const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
   const qc = useQueryClient();
   const kavita = useQuery({
@@ -946,6 +1010,11 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
   const [notice, setNotice] = React.useState<Notice | null>(null);
+  // Open while a save waits for the user to say whether it is the same server.
+  const [question, setQuestion] = React.useState<{
+    problem?: string;
+    answer: (sameServer: boolean | null) => void;
+  } | null>(null);
   const savedBaseUrl = kavita.data ? (kavita.data.baseUrl ?? "") : undefined;
   const connectionSource = React.useMemo(
     () =>
@@ -954,6 +1023,10 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
         : { baseUrl: savedBaseUrl, apiKey: "" },
     [savedBaseUrl]
   );
+  // The server sends the saved key only to the address it was saved for.
+  const savedKeyFits = (baseUrl: string) =>
+    Boolean(kavita.data?.hasApiKey) &&
+    serverKey(baseUrl) === serverKey(savedBaseUrl ?? "");
   const connection = useSettingsDraft({
     id: "connection",
     label: "Kavita connection",
@@ -962,23 +1035,52 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
     onDiscard: () => setNotice(null),
     valid: (value) =>
       !httpUrlError(value.baseUrl) &&
-      Boolean(value.apiKey.trim() || kavita.data?.hasApiKey),
+      (value.apiKey.trim() !== "" || savedKeyFits(value.baseUrl)),
     save: async (value) => {
-      const result = await saveConnection(value);
+      let result = await saveConnection(value);
+      const asked = result.askSameServer === true;
+      if (asked) {
+        const { error } = result;
+        const sameServer = await new Promise<boolean | null>((resolve) =>
+          setQuestion({
+            problem: error ? describeKavitaProblem(error).cause : undefined,
+            answer: resolve,
+          })
+        );
+        setQuestion(null);
+        if (sameServer === null)
+          throw new Error("The current connection is still in use.");
+        result = await saveConnection(value, sameServer);
+      }
       if (!result.saved) throw new Error(result.test);
       await applyKavitaConnectionSave(qc, {
         previous: kavita.data,
         saved: value,
         result,
       });
+      const problem = result.connected
+        ? undefined
+        : describeKavitaProblem(result.test);
+      const cause = [
+        problem?.cause,
+        result.recordsMoved &&
+          (asked ? CONFIRMED_KAVITA_SERVER : SAME_KAVITA_SERVER),
+      ]
+        .filter(Boolean)
+        .join(" ");
       setNotice(
-        result.connected
-          ? { tone: "success", title: `Saved. ${sentence(result.test)}` }
-          : {
+        problem
+          ? {
               tone: "warning",
               title: "Saved, but the connection test failed.",
-              ...describeKavitaProblem(result.test),
+              ...problem,
+              cause,
               canRestore: result.canRestore,
+            }
+          : {
+              tone: "success",
+              title: `Saved. ${sentence(result.test)}`,
+              cause: cause || undefined,
             }
       );
       return { ...value, apiKey: "" };
@@ -1019,7 +1121,11 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
   const revertConnection = useMutation({
     mutationFn: restoreConnection,
     onSuccess: (result) => {
-      connection.setValue({ baseUrl: result.baseUrl, apiKey: "" });
+      // The restored address is the saved one now, so the form takes it over.
+      qc.setQueryData<KavitaStatus>(
+        queryKeys.kavitaStatus(),
+        (current) => current && { ...current, baseUrl: result.baseUrl }
+      );
       void qc.invalidateQueries({ queryKey: queryKeys.kavitaStatus() });
       setNotice({ tone: "success", title: "Previous connection restored." });
     },
@@ -1056,9 +1162,14 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
   const shown = testKavita.isPending
     ? null
     : (notice ?? (connection.dirty ? null : savedProblem));
-  const keyHint = kavita.data?.hasApiKey
-    ? "A key is saved. Leave blank to keep it. To replace it, create an admin key in Kavita under User Settings → Manage Auth Keys."
-    : "Create an admin key in Kavita under User Settings → Manage Auth Keys.";
+  const usesSavedKey = savedKeyFits(conn.baseUrl);
+  const needsKeyForNewAddress =
+    Boolean(kavita.data?.hasApiKey) && !usesSavedKey;
+  const keyHint = needsKeyForNewAddress
+    ? "The server address changed, so enter its Auth Key. H-Tosho only sends the saved key to the address it was saved for."
+    : usesSavedKey
+      ? "A key is saved. Leave blank to keep it. To replace it, create an admin key in Kavita under User Settings → Manage Auth Keys."
+      : "Create an admin key in Kavita under User Settings → Manage Auth Keys.";
 
   return (
     <Card
@@ -1137,13 +1248,11 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
               value={conn.apiKey}
               onChange={(e) => setConn({ ...conn, apiKey: e.target.value })}
               onBlur={connTouched.onBlur("apiKey")}
-              placeholder={
-                kavita.data?.hasApiKey ? "Saved key" : "Kavita admin Auth Key"
-              }
+              placeholder={usesSavedKey ? "Saved key" : "Kavita admin Auth Key"}
               error={
                 (connTouched.touched.apiKey || revealed) &&
                 !conn.apiKey.trim() &&
-                !kavita.data?.hasApiKey
+                !usesSavedKey
                   ? "Enter an Auth Key for a Kavita admin account."
                   : undefined
               }
@@ -1195,6 +1304,7 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
           </p>
         </div>
       </CardContent>
+      {question && <SameServerDialog {...question} />}
     </Card>
   );
 });
@@ -1220,21 +1330,17 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
     queryFn: libraries,
     enabled: connected,
   });
-  const dl = useQuery({
-    queryKey: ["downloader-settings"],
-    queryFn: downloaderSettings,
+  const mappings = useQuery({
+    queryKey: ["library-path-mappings"],
+    queryFn: getLibraryPathMappings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const revealed = useRevealed("library-folders");
-  const foldersSource = React.useMemo(
-    () => dl.data?.libraryPathMappings ?? (dl.data ? [] : undefined),
-    [dl.data]
-  );
   const folders = useSettingsDraft({
     id: "library-folders",
     label: "Kavita library folders",
     initial: [],
-    source: foldersSource,
+    source: mappings.data?.libraryPathMappings,
     valid: (value) =>
       value.every(
         (mapping) =>
@@ -1242,6 +1348,7 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
       ),
     save: async (value) => {
       const { libraryPathMappings } = await saveLibraryPathMappings(value);
+      qc.setQueryData(["library-path-mappings"], { libraryPathMappings });
       qc.setQueryData<DownloaderSettings>(["downloader-settings"], (current) =>
         current ? { ...current, libraryPathMappings } : current
       );
@@ -1288,15 +1395,17 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
         <SectionStatus draft={folders} label="library folder" />
       </SectionHeader>
       <CardContent className="flex flex-col gap-3">
-        {dl.isError ? (
+        {mappings.isError ? (
           <ErrorState
             title="Could not load library folders"
             description={
-              dl.error instanceof Error ? dl.error.message : String(dl.error)
+              mappings.error instanceof Error
+                ? mappings.error.message
+                : String(mappings.error)
             }
-            onRetry={() => void dl.refetch()}
+            onRetry={() => void mappings.refetch()}
           />
-        ) : !dl.data ? (
+        ) : !mappings.data ? (
           <p role="status" className="text-sm text-muted">
             Loading library folders…
           </p>
@@ -1565,6 +1674,62 @@ const AutoScanCard = React.memo(function AutoScanCard({
   );
 });
 
+const TitleLanguageCard = React.memo(function TitleLanguageCard({
+  saved,
+}: {
+  saved: TitleLanguage;
+}) {
+  const qc = useQueryClient();
+  const language = useSettingsDraft({
+    id: "title-language",
+    label: "Title language",
+    initial: "english",
+    source: saved,
+    save: async (value) => {
+      await saveTitleLanguage(value);
+      qc.setQueryData<SettingsType>(["settings"], (current) =>
+        current ? { ...current, titleLanguage: value } : current
+      );
+      // Both show the default title for the language that was saved before.
+      void qc.invalidateQueries({ queryKey: queryKeys.identifyPreview() });
+      void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
+    },
+  });
+  return (
+    <Card id="title-language" className="animate-fade-up scroll-mt-16">
+      <SectionHeader
+        icon={<Languages className="h-4 w-4" />}
+        title="Title language"
+      >
+        <SectionStatus draft={language} label="title language" />
+      </SectionHeader>
+      <CardContent className="flex flex-col gap-1">
+        <Label htmlFor="title-language-choice">Preferred title</Label>
+        <Select
+          id="title-language-choice"
+          aria-describedby="title-language-hint"
+          value={language.value}
+          onChange={(e) => {
+            if (isTitleLanguage(e.target.value))
+              language.setValue(e.target.value);
+          }}
+          className="w-full sm:w-64"
+        >
+          <TitleLanguageOptions />
+        </Select>
+        <p id="title-language-hint" className="text-sm text-muted">
+          Used for new matches, syncs and provider update checks, unless a
+          library overrides it in Library tools. Keep current title leaves
+          titles out of automatic applies and update checks. When a series has
+          no title in the chosen language, H-Tosho uses its English, romaji or
+          native title, in that order. You can still choose any title when you
+          review a match.
+        </p>
+      </CardContent>
+    </Card>
+  );
+});
+
 const MetadataProvidersCard = React.memo(function MetadataProvidersCard({
   savedOrder,
 }: {
@@ -1688,9 +1853,9 @@ const MetadataProvidersCard = React.memo(function MetadataProvidersCard({
         ) : (
           <>
             <p className="text-sm text-muted">
-              Searched from top to bottom; the first confident match is used.
-              Drag or use the arrows to change the order. On/off switches apply
-              immediately.
+              All eligible sources are searched from top to bottom. Ties wait
+              for review. Drag or use the arrows to change the order. On/off
+              switches apply immediately.
             </p>
             <p role="status" aria-live="polite" className="sr-only">
               {reorderMessage}
@@ -3336,6 +3501,7 @@ const NotificationsCard = React.memo(function NotificationsCard({
 });
 
 export function Settings() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const settings = useQuery({
@@ -3348,11 +3514,14 @@ export function Settings() {
     () => new Set()
   );
 
+  const galleries = useAuth().doujinFeatures === "on";
+  const tabs = galleries
+    ? SETTINGS_TABS
+    : SETTINGS_TABS.filter((item) => item.id !== "downloads");
   const requestedTab = searchParams.get("tab") ?? "";
-  const legacyTab = LEGACY_TABS[requestedTab];
+  const legacyTab = legacySettingsTab(requestedTab, location.hash);
   const tab: SettingsTab =
-    legacyTab ??
-    SETTINGS_TABS.find((item) => item.id === requestedTab)?.id ??
+    tabs.find((item) => item.id === (legacyTab ?? requestedTab))?.id ??
     "kavita";
   const mounted = useVisitedTabs(tab);
   const setTab = React.useCallback(
@@ -3365,16 +3534,15 @@ export function Settings() {
     [setSearchParams]
   );
   React.useEffect(() => {
-    if (legacyTab)
-      setSearchParams(
-        (previous) => {
-          const params = new URLSearchParams(previous);
-          params.set("tab", legacyTab);
-          return params;
-        },
-        { replace: true }
-      );
-  }, [legacyTab, setSearchParams]);
+    if (!legacyTab) return;
+    // setSearchParams would drop the section from a bookmarked link.
+    const params = new URLSearchParams(searchParams);
+    params.set("tab", legacyTab);
+    void navigate(
+      { search: params.toString(), hash: location.hash },
+      { replace: true }
+    );
+  }, [legacyTab, searchParams, location.hash, navigate]);
   // Some sections render only once settings load, so look again then.
   const settingsLoaded = Boolean(s);
   React.useEffect(() => {
@@ -3436,14 +3604,15 @@ export function Settings() {
 
   return (
     <RevealContext.Provider value={revealed}>
+      <NavigationGuard />
       <div className="flex flex-col gap-4">
         <PageHeader
           icon={<SlidersHorizontal className="h-5 w-5" />}
           title="Settings"
-          subtitle="Connect Kavita, choose sources and downloads, and manage notifications and your account."
+          subtitle="Connect Kavita, choose sources, and manage notifications and your account."
         />
         <SettingsTabs
-          items={SETTINGS_TABS}
+          items={tabs}
           tabOf={draftTab}
           value={tab}
           onChange={setTab}
@@ -3473,14 +3642,18 @@ export function Settings() {
           )}
           {mounted("sources") && (
             <div hidden={tab !== "sources"} className="flex flex-col gap-4">
+              <DoujinFeaturesCard />
               {renderSettingsCard((resolved) => (
-                <MetadataProvidersCard savedOrder={resolved.priorities} />
+                <>
+                  <MetadataProvidersCard savedOrder={resolved.priorities} />
+                  <TitleLanguageCard saved={resolved.titleLanguage} />
+                </>
               ))}
-              <EhentaiAccountCard />
-              <NhentaiCard />
+              {galleries && <EhentaiAccountCard />}
+              {galleries && <NhentaiCard />}
             </div>
           )}
-          {mounted("downloads") && (
+          {galleries && mounted("downloads") && (
             <div hidden={tab !== "downloads"} className="flex flex-col gap-4">
               <DownloaderSettingsCard />
             </div>

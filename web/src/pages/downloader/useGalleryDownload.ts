@@ -29,7 +29,7 @@ function showEnqueueError(error: unknown) {
 }
 
 /** The same setup, duplicate review and queue workflow on Home and Downloader. */
-export function useGalleryDownload() {
+export function useGalleryDownload(enabled = true) {
   const navigate = useNavigate();
   const { startDownload } = useDownloadActions();
   const {
@@ -38,6 +38,7 @@ export function useGalleryDownload() {
     dialog: duplicateDialog,
   } = useDuplicateReview();
   const settings = useQuery({
+    enabled,
     queryKey: ["downloader-settings"],
     queryFn: downloaderSettings,
     staleTime: QUERY_STALE_TIME.CONFIG,

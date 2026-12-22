@@ -45,7 +45,9 @@ import { parseManualProviderUrl } from "../../match/manualMatch.js";
 import {
   getCredentialMap,
   getKavitaConnection,
+  matchingLibrary,
   providerOrderFor,
+  titleLanguageFor,
 } from "../../services/settings.js";
 import { kavitaConnectionKey } from "../../services/kavitaState.js";
 import { rememberVolumeSeries } from "../../services/seriesCoverCache.js";
@@ -68,7 +70,6 @@ import { errMsg } from "../../lib/errors.js";
 import { mapLimit } from "../../lib/http.js";
 import { etagMatches } from "../../lib/httpCompress.js";
 import {
-  invalidateLibrarySeriesListings,
   librarySeriesListingResponse,
   type BuiltListing,
 } from "../../services/librarySeriesListings.js";
@@ -244,11 +245,11 @@ api.post("/series/:id/metadata-restore", async (c) => {
     );
   }
 });
-api.get("/series/:id/field-locks", async (c) => {
+api.on(["GET", "POST"], "/series/:id/field-locks", async (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null || id <= 0)
     return c.json({ error: "Invalid series id" }, 400);
-  await protectedMerge.recoverSeries(id);
+  if (c.req.method === "POST") await protectedMerge.recoverSeries(id);
   return c.json(getFieldPolicy(id));
 });
 api.put("/series/:id/field-locks", async (c) => {
@@ -496,46 +497,28 @@ api.get("/series/:id/volume-covers", async (c) => {
   }
 });
 
-api.get("/series/:id/identify", async (c) => {
+api.on(["GET", "POST"], "/series/:id/identify", async (c) => {
   const client = connectedClient();
   if (!client) return c.json({ error: "Kavita not configured" }, 503);
   try {
     const seriesId = intParam(c.req.param("id"));
     if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
-    const series = await client.getSeriesById(seriesId);
+    const [series, libraries] = await Promise.all([
+      client.getSeriesById(seriesId),
+      client.getLibraries(),
+    ]);
     const { credentials, enabledProviders } = getCredentialMap();
     const providerOrder = providerOrderFor(series.libraryId, enabledProviders);
+    const library = matchingLibrary(
+      libraries.find((l) => l.id === series.libraryId)
+    );
     const outcome = await autoMatch(series, {
       providerOrder,
+      type: library.type,
       credentials,
       enabledProviders,
       searchAll: true,
     });
-    // Refresh stored confidence when the current match surfaces in this search.
-    const existingMatch = getDb()
-      .select({
-        providerId: schema.seriesMatches.providerId,
-        providerSeriesId: schema.seriesMatches.providerSeriesId,
-        matchScore: schema.seriesMatches.matchScore,
-      })
-      .from(schema.seriesMatches)
-      .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
-      .get();
-    if (existingMatch) {
-      const current = outcome.candidates.find(
-        (cand) =>
-          cand.providerId === existingMatch.providerId &&
-          cand.providerSeriesId === existingMatch.providerSeriesId
-      );
-      if (current && current.score !== existingMatch.matchScore) {
-        getDb()
-          .update(schema.seriesMatches)
-          .set({ matchScore: current.score })
-          .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
-          .run();
-        invalidateLibrarySeriesListings([seriesId]);
-      }
-    }
     // MangaDex search thumbnails resolve the main cover_art, but Apply & Sync
     // pushes the Volume 1 cover when one exists — swap the thumbnail in one
     // batched /cover lookup so the dialog previews what will land in Kavita.
@@ -592,7 +575,7 @@ api.post("/series/:id/manual-match", async (c) => {
       providerId: ref.providerId,
       providerSeriesId: ref.providerSeriesId,
       title: meta.title,
-      type: ref.type,
+      type: meta.type ?? ref.type,
       year: meta.year,
       coverUrl: rewriteMangaDexCoverUrl(meta.coverUrl, "256"),
       summary: meta.summary,
@@ -600,7 +583,7 @@ api.post("/series/:id/manual-match", async (c) => {
     };
     return c.json({
       candidate,
-      preview: buildCandidatePreview(seriesId, series.name, currentTags, meta),
+      preview: buildCandidatePreview(series, currentTags, meta),
     });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
@@ -726,27 +709,25 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
         credentials
       ),
     ]);
-    return c.json(
-      buildCandidatePreview(seriesId, series.name, currentTags, meta)
-    );
+    return c.json(buildCandidatePreview(series, currentTags, meta));
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
 });
 
 function buildCandidatePreview(
-  seriesId: number,
-  currentTitle: string,
+  series: KavitaSeries,
   currentTags: string[],
   meta: SeriesMetadata
 ) {
   return {
     ...previewableMetadata(meta),
     titleChoices: seriesTitleChoices({
-      currentTitle,
+      currentTitle: series.name,
       currentTags,
       meta,
-      plainTitleChosen: hasPlainTitleChoice(seriesId),
+      titleLanguage: titleLanguageFor(series.libraryId),
+      plainTitleChosen: hasPlainTitleChoice(series.id),
     }),
   };
 }

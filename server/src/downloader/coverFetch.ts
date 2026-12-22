@@ -582,7 +582,12 @@ async function fetchWithValidatedRedirects(start: URL): Promise<Response> {
       const loc = res.headers.get("location");
       if (!loc || hop >= MAX_REDIRECTS) throw new Error("Too many redirects");
       const next = new URL(loc, current);
-      if (!isHttpUrl(next) || !isAllowedHost(next.hostname))
+      if (
+        !isHttpUrl(next) ||
+        !isAllowedHost(next.hostname) ||
+        (start.hostname === "uploads.mangadex.org" &&
+          next.hostname !== start.hostname)
+      )
         throw new Error("Redirect to disallowed host");
       if (
         (next.hostname === "e-hentai.org" ||
@@ -623,6 +628,12 @@ function validTarget(target: string | null): URL | null {
   )
     return null;
   return parsed;
+}
+
+/** MangaDex is the one Metadata Provider served by the media proxy. */
+export function isDoujinMedia(target: string): boolean {
+  const parsed = validTarget(target);
+  return parsed !== null && parsed.hostname !== "uploads.mangadex.org";
 }
 
 /** The URL to fetch for a target: a stale Hitomi URL under warm gg.js routing. */
@@ -798,20 +809,23 @@ export async function fetchCover(url: string): Promise<CoverFetchResult> {
  * Warm the cover cache for absolute CDN URLs (e.g. the daily recommendation
  * covers) so the first page view is served from disk instead of the CDN.
  * Best-effort: disallowed URLs are skipped. Returns how many failed to load.
+ * Aborting `signal` starts no further cover; those count as failed.
  */
 export async function prefetchMedia(
   urls: Iterable<string>,
+  signal?: AbortSignal,
   concurrency = 4
 ): Promise<{ loaded: number; failed: number }> {
   const targets = [...new Set(urls)]
     .map((url) => ({ url, parsed: validTarget(url) }))
     .filter((t): t is { url: string; parsed: URL } => t.parsed !== null);
-  const results = await mapLimit(targets, concurrency, ({ url, parsed }) =>
-    loadMedia(url, parsed).then(
+  const results = await mapLimit(targets, concurrency, async (target) => {
+    if (signal?.aborted) return false;
+    return loadMedia(target.url, target.parsed).then(
       (r) => r.ok,
       () => false
-    )
-  );
+    );
+  });
   const loaded = results.filter(Boolean).length;
   return { loaded, failed: results.length - loaded };
 }

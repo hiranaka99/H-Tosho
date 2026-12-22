@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   appUpdateStatus,
+  updateRestarted,
   applyAppUpdate,
   checkAppUpdate,
   dismissUpdateRollback,
@@ -34,7 +35,6 @@ import {
   ProgressBar,
 } from "./ui";
 import { ConfirmDialog } from "./dialog";
-import { readField } from "../../../server/src/contracts/guards";
 
 const ACTIVE_PHASES = new Set([
   "checking",
@@ -119,15 +119,25 @@ export function AppUpdatesCard() {
   const isUpdating = ACTIVE_PHASES.has(phase);
   const isRestarting = phase === "restarting";
 
-  // Poll the public auth-status endpoint while the server restarts. Once the
-  // newly booted server responds (with its fresh session table, authenticated=false,
-  // or after a connection drop recovers), reload so the browser picks up the new UI.
+  // Only a restarted server goes from an update back to idle: a failed update
+  // says so. Reload then, so the browser picks up the new UI. The status query
+  // itself notices when its polling missed the short restarting phase.
+  const reportedPhase = data?.progress.phase;
+  const updateSeen = React.useRef(false);
+  React.useEffect(() => {
+    if (isUpdating || isRestarting) updateSeen.current = true;
+    else if (reportedPhase === "failed") updateSeen.current = false;
+    else if (reportedPhase === "idle" && updateSeen.current)
+      window.location.reload();
+  }, [isUpdating, isRestarting, reportedPhase]);
+
+  // Poll while the server restarts. A 401 also comes from a restarted server:
+  // a rollback can bring back a version that doesn't know this session.
   // A restart that finished, or never began, has not timed out.
   if (!isRestarting && restartingTimedOut) setRestartingTimedOut(false);
   React.useEffect(() => {
     if (!isRestarting) return undefined;
     let cancelled = false;
-    let sawDrop = false;
     const deadline = Date.now() + 90_000;
 
     const poll = async () => {
@@ -137,21 +147,12 @@ export function AppUpdatesCard() {
         return;
       }
       try {
-        const res = await fetch("/api/auth/status", {
-          cache: "no-store",
-          credentials: "same-origin",
-        });
-        if (res.ok) {
-          const auth: unknown = await res.json();
-          if (sawDrop || readField(auth, "authenticated") === false) {
-            window.location.reload();
-            return;
-          }
-        } else if (res.status >= 500) {
-          sawDrop = true;
+        if (await updateRestarted()) {
+          window.location.reload();
+          return;
         }
       } catch {
-        sawDrop = true;
+        // The server is down while it restarts.
       }
       if (!cancelled) window.setTimeout(() => void poll(), 1200);
     };
@@ -180,7 +181,9 @@ export function AppUpdatesCard() {
 
   const applyMutation = useMutation({
     mutationFn: (version: string) => applyAppUpdate(version),
-    onSuccess: (next) => {
+    onSuccess: async (next) => {
+      // A status read from before the update would look like a finished restart.
+      await qc.cancelQueries({ queryKey: ["app-update-status"] });
       setConfirmOpen(false);
       setApplyError(null);
       qc.setQueryData<AppUpdateStatus>(["app-update-status"], next);
@@ -195,7 +198,13 @@ export function AppUpdatesCard() {
     mutationFn: dismissUpdateRollback,
     onSuccess: () => {
       qc.setQueryData<AppUpdateStatus>(["app-update-status"], (current) =>
-        current ? { ...current, rolledBackVersion: null } : current
+        current
+          ? {
+              ...current,
+              rolledBackVersion: null,
+              rolledBackDatabaseCopy: null,
+            }
+          : current
       );
     },
   });
@@ -328,6 +337,24 @@ export function AppUpdatesCard() {
                     <span className="font-medium">Automatic rollback:</span> v
                     {data.rolledBackVersion} exited unexpectedly during startup,
                     so H-Tosho restored v{data.currentVersion}.
+                    {data.rolledBackDatabaseCopy && (
+                      <>
+                        {" "}
+                        Your database from before that update is in{" "}
+                        <code className="break-all font-mono text-xs">
+                          {data.rolledBackDatabaseCopy}
+                        </code>
+                        .{" "}
+                        <a
+                          href={`https://github.com/${data.repo}#restore-a-database-copy`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-medium text-primary underline underline-offset-4"
+                        >
+                          How to restore it
+                        </a>
+                      </>
+                    )}
                   </span>
                 </p>
                 <Button
@@ -540,7 +567,7 @@ export function AppUpdatesCard() {
                       <p className="text-xs text-muted">
                         {restartingTimedOut
                           ? "H-Tosho is taking longer than expected to come back. Reload this page manually once the server is running."
-                          : "Waiting for the updated server to come back online. This page will reload automatically and ask you to sign in again."}
+                          : "Waiting for the updated server to come back online. This page will reload automatically."}
                       </p>
                     )}
                     {isRestarting && restartingTimedOut && (
@@ -645,7 +672,6 @@ export function AppUpdatesCard() {
           details={
             <p className="text-xs text-muted">
               Your account, settings, matches, and library files are preserved.
-              You will be asked to sign in again after the brief restart.
               {data.installMode === "docker"
                 ? " If the new version fails to start, H-Tosho automatically rolls back to the base Docker image."
                 : ""}

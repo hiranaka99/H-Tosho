@@ -1,4 +1,6 @@
 import * as React from "react";
+import { needsDoujinFeatures } from "../../../server/src/contracts/jobs";
+import { useAuth } from "../lib/AuthContext";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
@@ -112,6 +114,10 @@ import {
 import { isRecord } from "../../../server/src/contracts/guards";
 import { queryKeys } from "../lib/queryKeys";
 
+import { lazyPart } from "../lib/lazyPart";
+
+const TaskUndoPreview = lazyPart(() => import("../components/TaskUndoPreview"));
+
 type JobFilter = "active" | "failed" | "done" | "all";
 type PanelMode = "dialog" | "inline";
 // Filter ids stay stable because the sidebar and saved links use `?filter=failed`.
@@ -161,6 +167,7 @@ const JOB_GLYPH: Record<string, LucideIcon> = {
   "sync-series": RefreshCw,
   "apply-series": CheckCheck,
   "restore-metadata": RotateCcw,
+  "undo-task": Undo2,
   "clear-overrides": SlidersHorizontal,
   "check-watched-searches": Eye,
   "edit-comicinfo": FilePen,
@@ -212,6 +219,8 @@ function readableValue(value: unknown): string {
 }
 
 function jobTarget(job: Job): string {
+  if (job.type === "undo-task")
+    return `Task #${String(job.payload.sourceJobId)}`;
   const series = job.context?.series ?? [];
   // Tasks without a recorded context fall through to their command's targets below.
   const count = job.context ? jobSeriesCount(job) : 0;
@@ -393,13 +402,18 @@ const JOB_PURPOSE: Record<string, string> = {
     "Re-read each matched series from its exact provider entry and list changes to review on Home. Nothing is applied",
   "scan-downloaded":
     "Import the completed download into Kavita and find metadata candidates to review on Home",
-  "scan-new": "Refresh Kavita libraries and match newly discovered series",
-  "match-unmatched": "Find and apply metadata matches for unmatched series",
+  "scan-new":
+    "Refresh Kavita libraries, apply certain matches to newly discovered series and suggest the rest for review on Home",
+  "match-unmatched":
+    "Apply certain metadata matches to unmatched series and suggest the rest for review on Home",
   "match-library":
-    "Find and apply metadata matches for every series in the library",
-  "match-series": "Find and apply metadata matches for the selected series",
-  "sync-series": "Re-match and update series metadata and covers",
+    "Apply certain metadata matches to every series in the library and suggest the rest for review on Home",
+  "match-series":
+    "Apply certain metadata matches to the selected series and suggest the rest for review on Home",
+  "sync-series": "Update series metadata and covers from their current match",
   "apply-series": "Apply the reviewed metadata candidate and selected fields",
+  "undo-task":
+    "Restore previous matches and metadata or clear newly applied matches",
   "restore-metadata":
     "Restore the reviewed historical metadata and selected ComicInfo values",
   "clear-overrides": "Remove library-specific settings overrides",
@@ -413,6 +427,8 @@ const JOB_PURPOSE: Record<string, string> = {
 };
 
 function jobOutcome(job: Job): string {
+  if (job.type === "undo-task" && isRecord(job.result))
+    return `${job.status === "cancelled" ? "Cancelled · " : ""}${String(job.result.restored)} restored · ${String(job.result.skipped)} skipped · ${String(job.result.failed)} failed`;
   if (job.type === "restore-metadata" && job.status === "failed")
     return "Review required. Inspect metadata history for observed changes, then create and review a fresh restore preview. This task cannot be retried directly.";
   if (job.type === "restore-metadata" && job.status === "cancelled")
@@ -545,6 +561,7 @@ function jobOutcome(job: Job): string {
       ["libraries", "libraries scanned"],
       ["processed", "series processed"],
       ["matched", "metadata matches applied successfully"],
+      ["suggested", "with matches to review on Home"],
       ["failed", "series needing attention"],
       ["pruned", "stale series records removed"],
     ])
@@ -583,6 +600,7 @@ function jobOutcome(job: Job): string {
 
 /** Only surface outcomes that add something beyond the action and status. */
 function jobSummary(job: Job): string | null {
+  if (job.type === "undo-task" && isRecord(job.result)) return jobOutcome(job);
   if (job.status === "failed")
     return (
       job.recovery?.explanation ??
@@ -646,6 +664,8 @@ function jobSummary(job: Job): string | null {
     (typeof result.processed === "number" && result.processed > 1);
   if (batch && typeof result.matched === "number")
     parts.push(`${result.matched} matched`);
+  if (typeof result.suggested === "number" && result.suggested > 0)
+    parts.push(`${result.suggested} to review on Home`);
   if (typeof result.failed === "number" && result.failed > 0)
     parts.push(`${result.failed} failed`);
   if (!parts.length && batch && typeof result.processed === "number")
@@ -1542,7 +1562,8 @@ const JobListRow = React.memo(function JobListRow({
   const target = jobTarget(job);
   const series = jobSeries(job);
   const summary = jobSummary(job);
-  const retryable = job.status === "failed" && job.type !== "restore-metadata";
+  const galleries = useAuth().doujinFeatures === "on";
+  const retryable = job.status === "failed" && canRetry(job, galleries);
   return (
     <article
       className={cn(
@@ -1661,6 +1682,14 @@ function buildJobHaystack(job: Job): string {
   return `${job.id} ${jobLabel(job.type, job.payload)} ${job.type} ${jobTarget(job)} ${job.context?.series.map((series) => series.name).join(" ") ?? ""} ${job.context?.libraryName ?? ""} ${JOB_PURPOSE[job.type] ?? ""} ${jobOutcome(job)} ${job.errorMessage ?? ""} ${readableValue(job.result)}`;
 }
 
+function canRetry(job: Job, galleries: boolean) {
+  return (
+    job.type !== "restore-metadata" &&
+    job.type !== "undo-task" &&
+    (galleries || !needsDoujinFeatures(job.type, job.payload.downloads))
+  );
+}
+
 const DISMISS_KEY = ["jobs", "dismiss"];
 const RESTORE_KEY = ["jobs", "restore"];
 const RETRY_KEY = ["jobs", "retry"];
@@ -1675,6 +1704,7 @@ const priority = (job: Job) =>
         : 3;
 
 interface JobPanelActions {
+  openUndo: (id: number) => void;
   dismiss: (id: number) => void;
   restore: (id: number) => void;
   close: () => void;
@@ -1726,6 +1756,7 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
   coverUrl: SeriesCoverUrl;
   actions: JobPanelActions;
 }) {
+  const galleries = useAuth().doujinFeatures === "on";
   const series = job ? jobSeries(job) : [];
   const seriesCount = job ? jobSeriesCount(job) : 0;
   const active = job !== undefined && isActive(job);
@@ -1816,7 +1847,7 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
                 <FailureCard
                   job={job}
                   retry={
-                    job.type === "restore-metadata"
+                    !canRetry(job, galleries)
                       ? undefined
                       : {
                           onClick: () => actions.retry(job.id),
@@ -1866,7 +1897,7 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
                     </div>
                   )}
                 {/* The summary counts the finds; the tab lists them. */}
-                {job.type === "find-better-editions" && (
+                {galleries && job.type === "find-better-editions" && (
                   <div className="pt-2">
                     <Button asChild variant="outline" className="min-h-11">
                       <Link to={BETTER_EDITIONS_TAB}>Open Better editions</Link>
@@ -1874,6 +1905,23 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
                   </div>
                 )}
               </section>
+            )}
+            {!active && job.canPreviewUndo && (
+              <Disclosure
+                key={job.id}
+                label={
+                  <span className="flex items-center gap-2">
+                    <Undo2 className="h-4 w-4" />
+                    Preview undo
+                  </span>
+                }
+                summaryClassName="px-0"
+                lazy
+              >
+                <React.Suspense fallback={<Spinner />}>
+                  <TaskUndoPreview id={job.id} onQueued={actions.openUndo} />
+                </React.Suspense>
+              </Disclosure>
             )}
             {(job.context?.libraryName ||
               (job.type === "apply-series" &&
@@ -2395,6 +2443,8 @@ export function Jobs() {
         update({ job: null });
         document.getElementById(`task-open-${id}`)?.focus();
       },
+      openUndo: (id) =>
+        latestPanelHandlers.current.updateUrl({ filter: "active", job: id }),
       refetch: () => latestPanelHandlers.current.refetch(),
       retry: (id) => latestPanelHandlers.current.retry(id),
       requestStop: (id) => setStopConfirmId(id),

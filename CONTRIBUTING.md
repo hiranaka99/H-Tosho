@@ -36,9 +36,10 @@ backend, and the precompressed Brotli/gzip assets the production server uses.
 
 `npm run dev` loads `server/dev.env`, which sets `DO_NOT_TRACK=1`, so
 development copies send no anonymous usage report; run it with `DO_NOT_TRACK=0`
-to test the reporter. `npm start` sends the report like any install once it has
-run for 10 minutes; set `DO_NOT_TRACK=1` in its environment to keep it out of
-the numbers. The tests and the browser-test server never start the reports.
+to test the reporter. `npm start` first checks for a report after 10 minutes.
+A fresh install waits for the notice on Home. Set `DO_NOT_TRACK=1` in its
+environment to keep it out of the numbers. The tests and the browser-test
+server never start the reports.
 
 See [docs/architecture.md](docs/architecture.md) and [GLOSSARY.md](GLOSSARY.md)
 for how the code is organized and the terms it uses, and the
@@ -78,11 +79,39 @@ download workers or scheduled jobs, on port 18787; set `E2E_PORT` to run them
 from several checkouts at once. `npm run screenshots` regenerates the README
 screenshots from the same isolated server, using fictional sample data.
 
+The app refuses changes that come without the web app's header. In server tests,
+wrap the app as `asWebApp(createApp())` (`server/test/helpers/webApp.ts`); in
+browser tests that change something through `page.request`, import `test` from
+`web/test/e2e/webApp.ts`.
+
 Tests must not contact real providers or download real galleries. Stub network
 calls the way the existing tests do. Tests must not sleep through real rate
 limits or polling intervals either: shorten them through the timing objects the
 modules export (`anilistPacing`, `nhentaiRateLimits`, `malPagePacing`,
 `kavitaScanTiming`).
+
+### Docker image check
+
+CI checks both `linux/amd64` and `linux/arm64` images on non-docs pull requests
+and before publishing any release tag. To run the same check locally for either
+architecture, build the candidate and pull the last stable release under
+separate names.
+
+```bash
+docker build --platform linux/amd64 -t h-tosho:check .
+docker pull --platform linux/amd64 ghcr.io/hiranaka99/h-tosho:latest
+node scripts/check-image.mjs --platform linux/amd64 \
+  --image h-tosho:check --previous ghcr.io/hiranaka99/h-tosho:latest
+```
+
+For ARM64, use `--platform linux/arm64` throughout. If the last stable release
+only supports amd64, keep `docker pull --platform linux/amd64` and add
+`--previous-platform linux/amd64` to the check command.
+
+The script uses local images and disposable volumes. It starts the candidate
+on an empty volume and on one where the previous release created an account.
+Each server must report the expected sign-in status and stop cleanly. The
+containers have only loopback networking and set `DO_NOT_TRACK=1`.
 
 ## Pull requests
 
@@ -99,7 +128,8 @@ modules export (`anilistPacing`, `nhentaiRateLimits`, `malPagePacing`,
 
 Publishing a GitHub release (not just pushing a tag or saving a draft) runs the
 [release workflow](.github/workflows/docker-release.yml). It builds the tagged
-commit, pushes a linux/amd64 image to `ghcr.io/<owner>/h-tosho`, and attaches
+commit and checks the image on both `linux/amd64` and `linux/arm64` before
+pushing that multi-platform image to `ghcr.io/<owner>/h-tosho`. It also attaches
 the in-app update bundle to the release. It signs in with the built-in
 `GITHUB_TOKEN`, so no repository secrets are needed.
 
