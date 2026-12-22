@@ -19,6 +19,10 @@ A recommendation to follow an artist based on downloaded galleries or picks mark
 A catalog H-Tosho matches Kavita series against to obtain their metadata: AniList, MangaDex or MyAnimeList.
 _Avoid_: Provider (on its own), metadata source
 
+**Title Language**:
+The user's choice of which **Metadata Provider** title H-Tosho proposes and applies by default: English, romaji, native, or the provider's default. A title missing in that language falls back to English, romaji, native, then the provider's default. The user can still pick any other title, and an **Edition Label** is kept whatever the language.
+_Avoid_: Preferred language (that is the language of the release or a search), locale
+
 **Baseline**:
 The series a Kavita library already held the first time H-Tosho scanned it, or when **Auto-match new series** was last turned on for it. Scans never match these series automatically; they are offered as **Match Suggestions** instead. Each Kavita connection and library has its own Baseline.
 _Avoid_: Existing series list, snapshot, initial scan

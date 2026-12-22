@@ -140,6 +140,22 @@ Absent, missing or unverified image snapshots cannot authorize an upload. Earlie
 operations have no invented backups. Browsing and restoring covers never start
 downloads or scans; changed images, membership, protection or identity require fresh review.
 
+### Choose the title language
+
+**Settings → Sources → Title language** sets which title H-Tosho proposes and
+applies: **English**, **Romaji**, **Native** or **Provider's default**, the title
+each source shows first. It applies to the title selected when you review a
+match, automatic matching, syncs and provider update checks. When a series has
+no title in your language, H-Tosho uses its English, romaji or native title, in
+that order, then the provider's default. Every other title stays available when
+you review a match.
+
+New installs start with English. If you upgraded from a version without this
+setting, it starts with Provider's default, so your titles stay as they were.
+After you change it, provider update checks propose the title in the new
+language for series that were matched with the old one. Titles you picked
+yourself are left alone.
+
 ### Match new additions automatically
 
 H-Tosho checks your libraries regularly and matches newly added series without

@@ -19,6 +19,8 @@ import {
   setMatchRefreshIntervalDays,
   getSendUsageData,
   setSendUsageData,
+  getTitleLanguage,
+  setTitleLanguage,
   MAX_MATCH_REFRESH_INTERVAL_DAYS,
   NotificationSettingsConflict,
   type ProviderSetting,
@@ -48,6 +50,10 @@ import { forgetUsageInstall } from "../../services/usageReport.js";
 
 import { errMsg } from "../../lib/errors.js";
 import { CREDENTIAL_FIELDS } from "./helpers.js";
+import {
+  isTitleLanguage,
+  TITLE_LANGUAGES,
+} from "../../contracts/titleLanguage.js";
 import {
   isNonNegativeInteger,
   isRecord,
@@ -138,6 +144,7 @@ api.get("/settings", (c) => {
     pollIntervalHours: getPollIntervalHours(),
     matchRefreshIntervalDays: getMatchRefreshIntervalDays(),
     watchedSearchIntervalMinutes: getWatchedSearchIntervalMinutes(),
+    titleLanguage: getTitleLanguage(),
     sendUsageData: getSendUsageData(),
   });
 });
@@ -150,6 +157,17 @@ api.put("/settings/usage-data", async (c) => {
   // Turning reports off deletes the install's ID now, not at the next check.
   if (!enabled) forgetUsageInstall("turned off in Settings");
   return c.json({ ok: true, sendUsageData: enabled });
+});
+
+api.put("/settings/title-language", async (c) => {
+  const titleLanguage = (await readJsonObject(c))?.titleLanguage;
+  if (!isTitleLanguage(titleLanguage))
+    return c.json(
+      { error: `titleLanguage must be one of ${TITLE_LANGUAGES.join(", ")}` },
+      400
+    );
+  setTitleLanguage(titleLanguage);
+  return c.json({ ok: true });
 });
 
 api.put("/settings/priorities", async (c) => {

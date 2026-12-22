@@ -2,6 +2,7 @@ import { recoverLegacyConfirmations } from "./legacyColumns.js";
 import { pruneMetadataHistory } from "./metadataRetention.js";
 import {
   hasPendingMigrations,
+  keepProviderTitles,
   migrateSchema,
   splitLegacyJobState,
 } from "./migrations.js";
@@ -288,6 +289,7 @@ function migrateLegacyDatabases(canonicalFile: string): void {
         splitLegacyJobState(destination);
         recoverLegacyConfirmations(destination);
         seedUpgradeBaselines(destination);
+        keepProviderTitles(destination);
         destination.exec(`INSERT OR IGNORE INTO owned_galleries (source, gallery_id)
           SELECT source, gallery_id FROM gallery_tags UNION SELECT source, gallery_id FROM download_queue WHERE status = 'completed'`);
       });

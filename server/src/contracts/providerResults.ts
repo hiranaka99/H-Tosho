@@ -10,6 +10,7 @@ import {
   optional,
   type Guard,
 } from "./guards.js";
+import { isLanguageTitles } from "./titleLanguage.js";
 import type { SearchResult, SeriesMetadata } from "../providers/types.js";
 
 /** The media a provider search result can be (`MediaType`). */
@@ -33,6 +34,7 @@ export const isSeriesMetadata: Guard<SeriesMetadata> = objectOf({
   providerSeriesId: isString,
   title: isString,
   titleOptions: optional(isStringArray),
+  titlesByLanguage: optional(isLanguageTitles),
   year: optional(isNumber),
   releaseDate: optional(isString),
   summary: optional(isString),
