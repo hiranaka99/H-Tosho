@@ -16,6 +16,7 @@ import {
   isTitleLanguage,
   TITLE_LANGUAGES,
 } from "../../contracts/titleLanguage.js";
+import { isLibraryContentType } from "../../contracts/libraryContentType.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 export const api = new Hono();
 api.get("/libraries/:id/override", (c) => {
@@ -28,6 +29,7 @@ api.get("/libraries/:id/override", (c) => {
       priority: getProviderPriorities(),
       autoMatch: true,
       titleLanguage: null,
+      contentType: "automatic",
     }
   );
 });
@@ -38,13 +40,14 @@ api.put("/libraries/:id/override", async (c) => {
   // Partial merge: fields omitted from the body keep their current value, so a
   // client can flip a single option without snapshotting the rest.
   const body = await readJsonObject(c);
-  if (!body)
+  if (!body) return c.json({ error: "Provide library settings" }, 400);
+  const { priority, autoMatch, titleLanguage, contentType } = body;
+  if (contentType !== undefined && !isLibraryContentType(contentType))
     return c.json(
-      { error: "Provide priority, autoMatch and/or titleLanguage" },
+      { error: "contentType must be automatic, manga or light-novel" },
       400
     );
   // Same rule as the global priority list: unique, known providers only.
-  const { priority, autoMatch, titleLanguage } = body;
   if (
     priority !== undefined &&
     (!isStringArray(priority) ||
@@ -101,6 +104,7 @@ api.put("/libraries/:id/override", async (c) => {
       priority,
       autoMatch: autoMatch ?? getLibraryOverride(id)?.autoMatch ?? true,
       titleLanguage,
+      contentType,
     });
   });
   return c.json({ ok: true });

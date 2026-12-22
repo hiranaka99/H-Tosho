@@ -170,7 +170,10 @@ behaviour is documented in the [README](../README.md) and the
   with it (`equallyGood`).
 - `matchingLibrary()` in `services/settings.ts` resolves the type for matching
   Tasks, Home suggestions (including download discovery) and Identify.
-  Kavita's Light Novel and Book libraries have distinct media formats.
+  The library's `contentType` setting in `library_overrides.content_type`
+  moves with its other overrides. The default `automatic` follows Kavita's
+  media format (Light Novel and Book are distinct). Explicit `light-novel`
+  and `manga` choices override that format for future searches.
   For `NOVEL`, `autoMatch()` reports unsupported providers in `skippedProviders`
   and only scores novel results. For `MANGA`, a novel loses a title tie and
   cannot end the provider search early. A pasted URL bypasses search and gets

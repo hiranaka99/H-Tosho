@@ -234,6 +234,27 @@ test("matches, history and library settings are kept when the same server moves"
   );
 });
 
+test("library content type follows a moved server and stays separate from other servers", async () => {
+  const [before, moved, other] = [newAddress(), newAddress(), newAddress()];
+  network.set(moved, serverAt(before, "install-a"));
+  serverAt(other, "install-b");
+  const route = "/libraries/11/override";
+  const contentType = async () => (await call("GET", route)).contentType;
+  await connect(before);
+  assert.equal(await contentType(), "automatic");
+  await call("PUT", route, { contentType: "light-novel" });
+  await call("PUT", route, { autoMatch: false, titleLanguage: "native" });
+  await connect(moved);
+  assert.equal(await contentType(), "light-novel");
+  await call("PUT", route, { contentType: "manga" });
+  assert.equal((await call("GET", route)).titleLanguage, "native");
+  assert.equal(await autoMatchIsOff(11), true);
+  await connect(other);
+  assert.equal(await contentType(), "automatic");
+  await connect(moved);
+  assert.equal(await contentType(), "manga");
+});
+
 /** Pairs of servers H-Tosho can't compare: what each reports, or that the second is offline. */
 const unknownPairs = [
   ["a server that reports no ID", "install-a", undefined],

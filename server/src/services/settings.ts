@@ -5,6 +5,7 @@ import { getDb, schema } from "../db/index.js";
 import { allProviderIds, getProvider } from "../providers/registry.js";
 import type { MediaType, ProviderCredentials } from "../providers/types.js";
 import type { KavitaLibrary } from "../kavita/types.js";
+import type { LibraryContentType } from "../contracts/libraryContentType.js";
 import path from "node:path";
 import type { LibraryPathMapping } from "../kavita/libraryPaths.js";
 import { hasDotSegment, remoteRootKey } from "../kavita/remoteRoots.js";
@@ -42,6 +43,7 @@ export interface ProviderSetting {
 
 export interface LibraryOverride {
   libraryId: number;
+  contentType?: LibraryContentType;
   priority: string[];
   autoMatch: boolean;
   /** Per-library title language override, or null to follow the global setting. */
@@ -347,6 +349,7 @@ const libraryOverrideSetting = keyedSettingCache<
       titleLanguage: isTitleLanguage(row.titleLanguage)
         ? row.titleLanguage
         : null,
+      contentType: row.contentType,
     };
   }
 );
@@ -366,6 +369,7 @@ export function setLibraryOverride(
       priorityJson: priorityJson ?? "null",
       autoMatch: lib.autoMatch,
       titleLanguage: lib.titleLanguage,
+      contentType: lib.contentType,
     })
     .onConflictDoUpdate({
       target: schema.libraryOverrides.libraryId,
@@ -373,6 +377,7 @@ export function setLibraryOverride(
         priorityJson,
         autoMatch: lib.autoMatch,
         titleLanguage: lib.titleLanguage,
+        contentType: lib.contentType,
       },
     })
     .run();
@@ -415,6 +420,7 @@ export function getAllLibraryOverrides(): LibraryOverride[] {
       priority,
       autoMatch: r.autoMatch,
       titleLanguage: isTitleLanguage(r.titleLanguage) ? r.titleLanguage : null,
+      contentType: r.contentType,
     });
   }
   return out;
@@ -471,7 +477,10 @@ export function matchingLibrary(library: KavitaLibrary | undefined): {
   type?: MediaType;
 } {
   if (!library) throw new Error("Could not find the series' library in Kavita");
-  const { name, mediaFormat } = library;
+  const { name } = library;
+  const override = getLibraryOverride(library.id)?.contentType;
+  const mediaFormat =
+    !override || override === "automatic" ? library.mediaFormat : override;
   if (mediaFormat === "light-novel") return { name, type: "NOVEL" };
   if (mediaFormat === "manga") return { name, type: "MANGA" };
   return { name };
