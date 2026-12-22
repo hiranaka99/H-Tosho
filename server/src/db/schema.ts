@@ -472,6 +472,25 @@ export const jobs = sqliteTable(
   ]
 );
 
+/** A Task's applied matches survive metadata retention and server switches. */
+export const taskMatches = sqliteTable(
+  "task_matches",
+  {
+    operationId: text("operation_id").primaryKey(),
+    jobId: integer("job_id").notNull(),
+    connectionKey: text("connection_key").notNull(),
+    seriesId: integer("series_id").notNull(),
+    name: text("name").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_task_matches_series").on(
+      table.jobId,
+      table.connectionKey,
+      table.seriesId
+    ),
+  ]
+);
+
 export const jobLogs = sqliteTable(
   "job_logs",
   {

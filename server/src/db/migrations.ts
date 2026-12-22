@@ -466,6 +466,11 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       // 39: only a new install waits for Home before its first report.
       if (existingInstall) keepUsageReporting(sqlite);
     },
+    () => {
+      // 40: Applied matches for undo previews. Do not offer pre-upgrade runs.
+      createSchemaTables(sqlite);
+      createIndexes(sqlite, true);
+    },
   ];
 }
 

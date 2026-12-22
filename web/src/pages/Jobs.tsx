@@ -114,6 +114,10 @@ import {
 import { isRecord } from "../../../server/src/contracts/guards";
 import { queryKeys } from "../lib/queryKeys";
 
+import { lazyPart } from "../lib/lazyPart";
+
+const TaskUndoPreview = lazyPart(() => import("../components/TaskUndoPreview"));
+
 type JobFilter = "active" | "failed" | "done" | "all";
 type PanelMode = "dialog" | "inline";
 // Filter ids stay stable because the sidebar and saved links use `?filter=failed`.
@@ -1891,6 +1895,23 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
                   </div>
                 )}
               </section>
+            )}
+            {!active && job.canPreviewUndo && (
+              <Disclosure
+                key={job.id}
+                label={
+                  <span className="flex items-center gap-2">
+                    <Undo2 className="h-4 w-4" />
+                    Preview undo
+                  </span>
+                }
+                summaryClassName="px-0"
+                lazy
+              >
+                <React.Suspense fallback={<Spinner />}>
+                  <TaskUndoPreview id={job.id} />
+                </React.Suspense>
+              </Disclosure>
             )}
             {(job.context?.libraryName ||
               (job.type === "apply-series" &&

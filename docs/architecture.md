@@ -406,6 +406,13 @@ behaviour is documented in the [README](../README.md) and the
 - `services/metadataHistory.ts` captures connection-scoped before/observed-after
   snapshots before local or remote mutations. Retention keeps 180 days plus the
   latest 20 finished operations per series, independently of Task cleanup.
+- `task_matches` records each applied series and its operation ID independently
+  of the Task's display sample. Rows move with their Kavita connection and
+  are removed when the Task is pruned or cleared. They survive history expiry
+  so the preview can explain gaps. Task details expose `canPreviewUndo` only
+  after the Task settles. `GET /jobs/:id/undo-preview?after=<seriesId>` checks
+  20 series per page, three at a time, against current Kavita values, indexed
+  archives and retained covers. It creates no restore plan or image backup.
 - `services/metadataRestore.ts` owns short-lived reviewed previews, atomic
   idempotent approval/Task creation, durable pinned plans, expected-state
   checks, and linked restore operations. `contracts/metadataRestore.ts` shares

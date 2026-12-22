@@ -83,6 +83,9 @@ _Avoid_: Pending publication, move checkpoint
 A unit of background work H-Tosho runs on the user's behalf, such as a library scan, a series sync, a metadata restore or a **Protected Merge**. Tasks are listed on the Tasks page. A gallery download is not a Task.
 _Avoid_: Job (the code's name for a Task; keep it out of user-facing language)
 
+**Undo preview**:
+A read-only list of the matches a **Task** applied, the earlier values that could return and the series that would be skipped. **Protected Fields** stay unless explicitly unlocked.
+
 **Settle**:
 A **Task** or download settles when nothing more will happen to it without the user. A Task settles when it completes, fails or is cancelled. A download settles when it completes or fails with no automatic retry pending; a cancelled download has settled, while a paused one or one with a retry scheduled has not. A Task retry is a new Task that settles on its own, and a download the user retries can settle again.
 _Avoid_: Finish, done (they blur whether an automatic retry is still coming)
