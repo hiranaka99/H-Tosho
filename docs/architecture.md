@@ -262,7 +262,8 @@ behaviour is documented in the [README](../README.md) and the
   `match-unmatched` ignores Baselines.
   On upgrade, `db/upgradeBaselines.ts` reads the retained completed `scan-new`
   Tasks of the current and every saved server. A scan of one library gives that
-  library an empty Baseline. A scan of all libraries does not name them, so the
+  library an empty Baseline, including a global scan whose saved Task context
+  names the only library. Older multi-library scans lack that list, so the
   server gets a marker row (`library_id` 0) with the time it finished, and a
   library counts as covered when one of its series has a match record from
   before then. A covered library with no such series starts with a Baseline.

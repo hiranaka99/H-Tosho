@@ -258,7 +258,10 @@ library. It applies each certain match without asking, including to series in
 the baseline, and leaves the rest as suggestions on Home.
 
 If you upgraded from a version without baselines, libraries that a completed
-scan had already covered keep being matched as before.
+scan can be shown to have covered keep being matched as before. Older scans
+of several libraries did not list them all. If a library was empty or has no
+remaining record from that scan, H-Tosho takes a baseline on its next scan
+to avoid changing a newly added library by mistake.
 
 **Refresh library**, also under **Library tools**, checks one library now.
 Set the check frequency under **Settings → Kavita → Auto-scan interval**.
