@@ -142,8 +142,28 @@ downloads or scans; changed images, membership, protection or identity require f
 
 ### Match new additions automatically
 
-Open **Library actions** to turn on **Auto-match new series** for the libraries
-you want to monitor, refresh from Kavita, or **Match all unmatched**.
+H-Tosho checks your libraries regularly and matches newly added series without
+asking. This is on by default for every library. To turn it off for one, open
+**Library actions** and switch off **Auto-match new series**.
+
+Your existing series are not changed automatically. The first time a scan or
+**Refresh library** sees a library, H-Tosho records the series already in it as
+the library's baseline and applies nothing to them. This also happens for a
+library you add to Kavita later. Matches for these series are offered as
+suggestions under **Matches to review** on Home, and nothing is applied until you
+choose **Apply & Sync**.
+Switching **Auto-match new series** back on takes a fresh baseline, so only
+series added from then on are matched automatically. Kavita must be reachable
+for that.
+
+To match existing series in bulk, choose **Auto-match N unmatched** in the
+library. It applies each confident match without asking, including to series in
+the baseline.
+
+If you upgraded from a version without baselines, libraries that a completed
+scan had already covered keep being matched as before.
+
+**Refresh library**, also under **Library actions**, checks one library now.
 Set the check frequency under **Settings → General → Auto-scan interval**.
 Refresh and matching actions show when they are queuing, then display library
 job progress on the page, including on mobile. Choose **View job** for details.

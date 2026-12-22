@@ -143,6 +143,23 @@ behaviour is documented in the [README](../README.md) and the
   suggestions and candidate rejections persist separately from accepted
   matches, scoped to the Kavita server address. Listing reads the suggestions
   first and only the matches and rejections of those series.
+- `services/libraryBaselines.ts` owns each library's **Baseline**, which the
+  `scan-new` job consults: it applies matches only to series that are neither in
+  the Baseline nor in `series_matches`. `library_baselines` (migration 35) has a
+  row per `connection_key` and library whose Baseline is recorded, even an empty
+  one, and `library_baseline_series` holds its series. A scan that meets a
+  library without a row records one and applies nothing there. It waits for the
+  next scan when Kavita's own scan did not complete, since a partial listing
+  would make the rest of the library look new. Turning **Auto-match new series**
+  on (`PUT /libraries/:id/override`, or `clear-overrides` on a library where it
+  was off) replaces the Baseline from a live Kavita listing.
+  `match-unmatched` ignores Baselines.
+  On upgrade, `db/upgradeBaselines.ts` reads the retained completed `scan-new`
+  Tasks of the current and every saved server. A scan of one library gives that
+  library an empty Baseline. A scan of all libraries does not name them, so the
+  server gets a marker row (`library_id` 0) with the time it finished, and a
+  library counts as covered when one of its series has a match record from
+  before then. A covered library with no such series starts with a Baseline.
 - `services/matchRefresh.ts` runs the scheduled `refresh-matched` job (every
   `matchRefreshIntervalDays`, default 7, 0 off; also on demand from Home and
   Settings). For each matched series it re-reads exactly the matched provider
