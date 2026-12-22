@@ -181,6 +181,16 @@ test("switching the doujinshi features holds and starts their background work, a
   sqlite.close();
 
   const server = await startServer(dataDir);
+  // While off the API refuses gallery reads. Check the persisted queue and
+  // follows in this installation's database without restarting its workers.
+  const stored = new Database(path.join(dataDir, "htosho.db"), {
+    readonly: true,
+  });
+  const heldDownloads = () =>
+    stored
+      .prepare("SELECT status FROM download_queue ORDER BY status")
+      .pluck()
+      .all();
   const list = async (url: string, key?: string) => {
     const reply = await server.request("GET", url);
     const rows = key && isRecord(reply) ? reply[key] : reply;
@@ -202,7 +212,7 @@ test("switching the doujinshi features holds and starts their background work, a
       "matching to contact a Metadata Provider"
     );
     assert.deepEqual(server.doujinHosts(), []);
-    assert.deepEqual(await downloads(), ["queued", "queued", "queued"]);
+    assert.deepEqual(heldDownloads(), ["queued", "queued", "queued"]);
     assert.deepEqual(await followingChecks(), []);
 
     await server.request("PUT", "/settings/doujin-features", { enabled: true });
@@ -223,13 +233,13 @@ test("switching the doujinshi features holds and starts their background work, a
       "the Following check to stop"
     );
     assert.deepEqual(await followingChecks(), ["cancelled"]);
-    assert.deepEqual(await downloads(), [
-      "downloading",
-      "downloading",
-      "queued",
-    ]);
-    assert.equal((await list("/watched-searches")).length, 1);
+    assert.deepEqual(heldDownloads(), ["downloading", "downloading", "queued"]);
+    assert.equal(
+      stored.prepare("SELECT count(*) FROM watched_searches").pluck().get(),
+      1
+    );
   } finally {
+    stored.close();
     await server.stop();
     kavita.close();
   }
