@@ -10,6 +10,7 @@ import {
   isEhentaiSiteAccess,
   type EhentaiAccountView,
 } from "../src/contracts/ehentai.js";
+import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-ehentai-account-")
@@ -22,7 +23,7 @@ const { createApp } = await import("../src/app.js");
 const { resetEhentaiGate } = await import("../src/downloader/ehentaiGate.js");
 
 initDb();
-const app = createApp();
+const app = asWebApp(createApp());
 
 const IPB_ID = "77031234";
 const IPB_HASH = "0a1b2c3d4e5f6071";

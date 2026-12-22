@@ -27,9 +27,9 @@ api.onError((error, c) => {
     return c.json({ error: error.message }, 400);
   throw error;
 });
-api.get("/recommendations", async (c) => {
+api.on(["GET", "POST"], "/recommendations", async (c) => {
   try {
-    const set = await getRecommendations();
+    const set = await getRecommendations({ generate: c.req.method === "POST" });
     return c.json({ ...set, items: set.items.map(publicCover) });
   } catch (e) {
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 502);

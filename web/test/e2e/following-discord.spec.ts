@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./webApp";
 import type { NotificationSettings } from "../../../server/src/contracts/notifications";
 import type { WatchedSearch } from "../../../server/src/contracts/following";
 import { E2E_ORIGIN } from "../e2ePort.ts";

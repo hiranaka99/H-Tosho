@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { authStatus } from "../src/lib/api/auth.js";
+import { authStatus, login } from "../src/lib/api/auth.js";
 import { ApiError } from "../src/lib/api/core.js";
+import { unifiedSearchStream } from "../src/lib/api/doujin.js";
 import { duplicateCheckOf, startDownload } from "../src/lib/api/downloads.js";
+import { fieldPolicy } from "../src/lib/api/fieldPolicy.js";
 import { watchedSearchSummaries } from "../src/lib/api/following.js";
 import { jobs } from "../src/lib/api/jobs.js";
-import { librarySeries } from "../src/lib/api/libraries.js";
-import { series } from "../src/lib/api/series.js";
+import { kavitaStatus, librarySeries } from "../src/lib/api/libraries.js";
+import { recommendations } from "../src/lib/api/recommendations.js";
+import { identify, series } from "../src/lib/api/series.js";
 
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;
@@ -266,4 +269,29 @@ test("the slim watch listing asks the server to leave out latest finds", async (
   };
   assert.deepEqual(await watchedSearchSummaries(), []);
   assert.deepEqual(requested, ["/api/watched-searches?includeResults=false"]);
+});
+
+test("every API request names the web app, including sign-in and the streamed search", async () => {
+  const sent: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    if (new Headers(init?.headers).get("X-H-Tosho-Web-App"))
+      sent.push(`${init?.method ?? "GET"} ${String(input)}`);
+    return Response.json({ error: "No" }, { status: 400 });
+  };
+  await assert.rejects(login("owner", "correct horse"));
+  await assert.rejects(unifiedSearchStream("query", "default", () => {}));
+  await assert.rejects(identify(5));
+  await assert.rejects(fieldPolicy(5));
+  await assert.rejects(kavitaStatus());
+  await assert.rejects(recommendations());
+  await assert.rejects(series(5));
+  assert.deepEqual(sent, [
+    "POST /api/auth/login",
+    "POST /api/doujin/search/unified",
+    "POST /api/series/5/identify",
+    "POST /api/series/5/field-locks",
+    "POST /api/kavita/status",
+    "POST /api/recommendations",
+    "GET /api/series/5",
+  ]);
 });

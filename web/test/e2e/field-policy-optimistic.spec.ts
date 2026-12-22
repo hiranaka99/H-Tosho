@@ -101,7 +101,7 @@ test("Field Policy toggles respond optimistically and chain server revisions wit
   });
 
   await page.route("**/api/series/90/field-locks", async (route) => {
-    if (route.request().method() === "GET") {
+    if (route.request().method() === "POST") {
       return route.fulfill({
         json: {
           lockedFields: serverLocked,
@@ -184,7 +184,7 @@ test("Field Policy conflict rolls back optimistic state and shows an error toast
   await mockSeriesIdentify(page, 91);
 
   await page.route("**/api/series/91/field-locks", async (route) => {
-    if (route.request().method() === "GET") {
+    if (route.request().method() === "POST") {
       return route.fulfill({
         json: {
           lockedFields: ["title"],

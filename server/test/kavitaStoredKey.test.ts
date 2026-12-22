@@ -96,6 +96,7 @@ test("the previous connection is restored after a failed save without its key", 
   const saved = await post("/kavita/connection", {
     baseUrl: OTHER,
     apiKey: "other-key",
+    sameServer: false,
   });
   assert.deepEqual(
     [saved.reply.connected, saved.reply.canRestore],

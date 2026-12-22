@@ -13,6 +13,7 @@ import {
   negotiateEncoding,
   toUint8Array,
 } from "./lib/httpCompress.js";
+import { webAppOnly } from "./lib/webAppOnly.js";
 import {
   authStatus,
   changeCredentials,
@@ -163,6 +164,8 @@ export function createApp(
     return c.json({ error: "Internal server error" }, 500);
   });
 
+  // Ahead of every route, so one added later is covered as well.
+  app.use("*", webAppOnly);
   app.use("/api/*", apiCompression({ skipPaths: ["/api/downloads/events"] }));
   app.get("/api/auth/status", authStatus);
   app.post("/api/auth/setup", setup);

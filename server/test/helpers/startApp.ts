@@ -1,6 +1,7 @@
 import { fork } from "node:child_process";
 import { once } from "node:events";
 import path from "node:path";
+import { webAppHeaders } from "./webApp.js";
 
 /** Start H-Tosho on a data folder, as a restart or an update does. */
 export async function startApp(dataDir: string, webDist?: string) {
@@ -29,6 +30,7 @@ export async function startApp(dataDir: string, webDist?: string) {
         method: options.method ?? "GET",
         headers: {
           "content-type": "application/json",
+          ...webAppHeaders,
           ...(options.session ? { cookie: options.session } : {}),
         },
         ...(options.body === undefined

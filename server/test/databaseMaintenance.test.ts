@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { until } from "./helpers/waiting.js";
+import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-database-maintenance-")
@@ -52,7 +53,7 @@ test(
     const day = 86_400_000;
     const signedInAt = Date.parse("2026-12-01T00:00:00Z");
     t.mock.timers.enable({ apis: ["Date"], now: signedInAt });
-    const app = createApp({ webDist: null });
+    const app = asWebApp(createApp({ webDist: null }));
     const sessionFrom = async (url: string) => {
       const response = await app.request(url, {
         method: "POST",

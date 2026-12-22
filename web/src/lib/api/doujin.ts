@@ -14,6 +14,7 @@ import { parseJson } from "../../../../server/src/contracts/guards";
 import {
   ApiError,
   apiError,
+  apiFetch,
   checkedReply,
   type RequestSignalOption,
   request,
@@ -127,9 +128,8 @@ export async function unifiedSearchStream(
   onProgress: (progress: UnifiedSearchProgress) => void,
   signal?: AbortSignal
 ): Promise<UnifiedSearchPage> {
-  const res = await fetch(`/api${UNIFIED_SEARCH_PATH}`, {
+  const res = await apiFetch(UNIFIED_SEARCH_PATH, {
     method: "POST",
-    credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ query, sort, stream: true }),
     signal,

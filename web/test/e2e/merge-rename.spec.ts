@@ -607,7 +607,7 @@ for (const { status, error } of [
     await page.route("**/api/series/50/field-locks", (route) => {
       const method = route.request().method();
       policyRequests.push(method);
-      if (method === "GET")
+      if (method === "POST")
         return route.fulfill({
           json: { ...reviewedPolicy, revision: status === 409 ? 5 : 4 },
         });

@@ -78,6 +78,11 @@ download workers or scheduled jobs, on port 18787; set `E2E_PORT` to run them
 from several checkouts at once. `npm run screenshots` regenerates the README
 screenshots from the same isolated server, using fictional sample data.
 
+The app refuses changes that come without the web app's header. In server tests,
+wrap the app as `asWebApp(createApp())` (`server/test/helpers/webApp.ts`); in
+browser tests that change something through `page.request`, import `test` from
+`web/test/e2e/webApp.ts`.
+
 Tests must not contact real providers or download real galleries. Stub network
 calls the way the existing tests do. Tests must not sleep through real rate
 limits or polling intervals either: shorten them through the timing objects the

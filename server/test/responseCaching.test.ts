@@ -9,6 +9,7 @@ import { eq } from "drizzle-orm";
 import Database from "better-sqlite3";
 import { readJson } from "./helpers/json.js";
 import { apiCompression } from "../src/lib/httpCompress.js";
+import { asWebApp } from "./helpers/webApp.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-caching-"));
 process.env.HTOSHO_DATA_DIR = path.join(root, "data");
@@ -684,7 +685,7 @@ test("API compression skips <1KB, SSE, no-transform NDJSON, and non-compressible
   const origHitomiSearchPage = doujinProviders.hitomi.searchPage;
   const origNhentaiSearchPage = doujinProviders.nhentai.searchPage;
 
-  const app = createApp({ webDist: null });
+  const app = asWebApp(createApp({ webDist: null }));
   const setupRes = await app.request("/api/auth/setup", {
     method: "POST",
     headers: { "content-type": "application/json" },

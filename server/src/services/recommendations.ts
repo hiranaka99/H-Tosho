@@ -1606,12 +1606,16 @@ function displayedRecommendations(
   );
 }
 
-export async function getRecommendations(): Promise<RecommendationResponse> {
+export async function getRecommendations({
+  generate = true,
+}: { generate?: boolean } = {}): Promise<RecommendationResponse> {
   // Today's committed set is read as-is: a refresh or feedback running in
   // another tab replaces it atomically, so the read needn't wait for the lock.
   const cached = readCached(localDate());
   // Completed downloads leave gaps, not a new roll. Refresh explicitly to refill.
   if (cached) return withOwned(cached, undefined, SERVED_ELIGIBILITY);
+  // Generating a set also commits its serve history. GET only reads today's picks.
+  if (!generate) return displayedRecommendations(null);
   return recommendationMutations.run(["displayed-set"], async () => {
     const date = localDate();
     const current = readCached(date);

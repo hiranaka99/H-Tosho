@@ -12,6 +12,7 @@ import Database from "better-sqlite3";
 import { isRecord } from "../src/contracts/guards.js";
 import { fakeKavita } from "./helpers/scanKavita.js";
 import { until } from "./helpers/waiting.js";
+import { webAppHeaders } from "./helpers/webApp.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-doujin-features-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -46,7 +47,11 @@ async function startServer(dataDir: string) {
   const request = async (method: string, url: string, body?: unknown) => {
     const response = await fetch(`http://127.0.0.1:${port}/api${url}`, {
       method,
-      headers: { "content-type": "application/json", cookie: session },
+      headers: {
+        "content-type": "application/json",
+        cookie: session,
+        ...webAppHeaders,
+      },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     session = response.headers.get("set-cookie")?.split(";", 1)[0] ?? session;

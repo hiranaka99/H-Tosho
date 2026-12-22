@@ -120,7 +120,7 @@ function serverSwitchBlocked(nextBaseUrl: string): boolean {
       jobQueue.active().some((job) => job.type !== "check-watched-searches"))
   );
 }
-api.get("/kavita/status", async (c) => {
+api.on(["GET", "POST"], "/kavita/status", async (c) => {
   const conn = getKavitaConnection();
   // The API key itself is never returned; the UI only needs to know it exists.
   if (!conn.baseUrl || !conn.apiKey)
@@ -133,7 +133,7 @@ api.get("/kavita/status", async (c) => {
     conn.baseUrl,
     conn.apiKey
   );
-  rememberKavitaInstallId(conn.baseUrl, installId);
+  if (c.req.method === "POST") rememberKavitaInstallId(conn.baseUrl, installId);
   return c.json({
     configured: true,
     baseUrl: conn.baseUrl,
@@ -195,6 +195,9 @@ api.post("/kavita/connection", async (c) => {
     return c.json({ error: "baseUrl is required" }, 400);
   if (submittedKey !== undefined && typeof submittedKey !== "string")
     return c.json({ error: "apiKey must be a string" }, 400);
+  const answer = body?.sameServer;
+  if (answer !== undefined && typeof answer !== "boolean")
+    return c.json({ error: "sameServer must be true or false" }, 400);
   // Checked before the connection test below, which sends the key to baseUrl.
   const apiKey = keyForAddress(baseUrl, submittedKey);
   if (!apiKey)
@@ -215,13 +218,39 @@ api.post("/kavita/connection", async (c) => {
     return c.json({ error: SERVER_SWITCH_BUSY }, 409);
   const previous = getKavitaConnection();
   const { version, error, installId } = tested;
-  const recordsMoved = setKavitaConnection({ baseUrl, apiKey, installId });
+  const connected = error === null;
+  // Only when an ID is missing on either side does the user have to say
+  // whether this is the same server; two known IDs settle it.
+  const unknownServer =
+    previous.baseUrl !== "" &&
+    kavitaConnectionKey(previous.baseUrl) !== kavitaConnectionKey(baseUrl) &&
+    (!installId || !previous.installId);
+  if (unknownServer && answer === undefined)
+    return c.json({
+      saved: false,
+      askSameServer: true,
+      connected,
+      // Tabs opened before this question existed show this as the save's error.
+      test: "H-Tosho can't tell whether this is the same Kavita server. Reload the page and save again to answer.",
+      canRestore: false,
+      version,
+      error,
+      previousBaseUrl: previous.baseUrl,
+    });
+  const recordsMoved = setKavitaConnection(
+    {
+      baseUrl,
+      apiKey,
+      // The same server keeps the ID it reported at its old address.
+      installId: installId ?? (answer ? previous.installId : undefined),
+    },
+    unknownServer ? answer : undefined
+  );
   // The save's test becomes the cached status, so the next status poll reuses it.
   kavitaStatusTest = {
     result: Promise.resolve(tested),
     settledAt: Date.now(),
   };
-  const connected = error === null;
   const test = connected
     ? `Connected (Kavita ${version})`
     : "Saved, but connection test failed: " + error;
