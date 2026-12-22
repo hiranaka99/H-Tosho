@@ -495,14 +495,20 @@ export class AppUpdateManager {
     return this.cachedLocalRuntime;
   }
 
-  private async readRollbackVersion(): Promise<string | null> {
-    const version = readField(
-      await readJsonSafeAsync(
-        path.join(resolveUpdatesDir(this.dataDir), "rollback.json")
-      ),
-      "version"
+  private async readRollback(): Promise<
+    Pick<AppUpdateStatus, "rolledBackVersion" | "rolledBackDatabaseCopy">
+  > {
+    const record = await readJsonSafeAsync(
+      path.join(resolveUpdatesDir(this.dataDir), "rollback.json")
     );
-    return typeof version === "string" && version ? version : null;
+    const text = (field: string): string | null => {
+      const value = readField(record, field);
+      return typeof value === "string" && value ? value : null;
+    };
+    return {
+      rolledBackVersion: text("version"),
+      rolledBackDatabaseCopy: text("databaseCopy"),
+    };
   }
 
   async dismissRollbackNotice(): Promise<void> {
@@ -792,7 +798,7 @@ export class AppUpdateManager {
       latestRelease && isNewerVersion(latestRelease.version, currentVersion)
     );
     const activeWork = this.getActiveWork();
-    const rolledBackVersion = await this.readRollbackVersion();
+    const rollback = await this.readRollback();
 
     let docker: DockerUpdateGuidance | null = null;
     let canUpdateInApp = false;
@@ -894,7 +900,7 @@ export class AppUpdateManager {
       activeWork,
       docker,
       progress: { ...this.progress },
-      rolledBackVersion,
+      ...rollback,
     };
   }
 

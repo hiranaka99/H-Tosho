@@ -5,6 +5,7 @@ import { serve } from "@hono/node-server";
 import { RESTART_EXIT_CODE } from "./bootstrap.js";
 import { appUpdateManager } from "./services/appUpdate.js";
 import { closeDb, initDb, startDatabaseMaintenance } from "./db/index.js";
+import { UpgradeCopyError } from "./db/upgradeCopy.js";
 import { createApp } from "./app.js";
 import { configureOutboundHttpDispatcher } from "./lib/http.js";
 import { jobQueue } from "./jobs/queue.js";
@@ -92,7 +93,13 @@ const refreshMatchedIfDue = () => {
 
 function main(): void {
   configureOutboundHttpDispatcher();
-  initDb();
+  try {
+    initDb();
+  } catch (error) {
+    if (!(error instanceof UpgradeCopyError)) throw error;
+    console.error(`[h-tosho] ${error.message}`);
+    process.exit(1);
+  }
   // initDb applied the retention windows once; keep applying them daily.
   // What a Better Edition Search stored is pruned by its own module on the
   // same cadence: with the daily maintenance, and once now. That first sweep

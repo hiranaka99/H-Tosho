@@ -84,6 +84,7 @@ test("Docker image replacement warning is surfaced in sidebar and Settings with 
           bytesTotal: null,
         },
         rolledBackVersion: null,
+        rolledBackDatabaseCopy: null,
       },
     })
   );
@@ -194,6 +195,7 @@ test("Compatible in-app update confirms before applying and displays progress", 
             bytesTotal: 1_500_000,
           },
     rolledBackVersion: null,
+    rolledBackDatabaseCopy: null,
   });
 
   await page.route("**/api/app-update/status", (route) =>
@@ -240,4 +242,59 @@ test("Compatible in-app update confirms before applying and displays progress", 
   await expect(
     card.getByRole("progressbar", { name: "App update progress" })
   ).toBeVisible();
+});
+
+test("The notice of a rolled-back update names the database copy", async ({
+  page,
+}) => {
+  const copy = "/data/backups/htosho-2026-12-22T14-45-03-391Z.db";
+  await page.route("**/api/app-update/status", (route) =>
+    route.fulfill({
+      json: {
+        currentVersion: "4.2.0",
+        nodeVersion: "22.22.0",
+        installMode: "docker",
+        repo: "hiranaka99/H-Tosho",
+        checkedAt: "2026-11-25T12:00:00Z",
+        checkError: null,
+        updateAvailable: false,
+        latestRelease: null,
+        canUpdateInApp: false,
+        unavailableReason: null,
+        activeWork: { jobs: 0, downloads: 0 },
+        docker: null,
+        progress: {
+          phase: "idle",
+          message: "",
+          targetVersion: null,
+          startedAt: null,
+          finishedAt: null,
+          error: null,
+          bytesReceived: null,
+          bytesTotal: null,
+        },
+        rolledBackVersion: "4.3.0",
+        rolledBackDatabaseCopy: copy,
+      },
+    })
+  );
+  await signIn(page);
+  await page.goto("/settings?tab=account");
+
+  const notice = page
+    .locator("#app-updates")
+    .getByRole("alert")
+    .filter({ hasText: "Automatic rollback:" });
+  await expect(notice).toContainText(copy);
+  await expect(
+    notice.getByRole("link", { name: "How to restore it" })
+  ).toHaveAttribute(
+    "href",
+    "https://github.com/hiranaka99/H-Tosho#restore-a-database-copy"
+  );
+  expect(
+    await page
+      .locator("main")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth)
+  ).toBeTruthy();
 });

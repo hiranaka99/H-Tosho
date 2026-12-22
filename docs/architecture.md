@@ -31,8 +31,14 @@ behaviour is documented in the [README](../README.md) and the
   `clear-overrides`, `find-better-editions`) take no library ownership and do
   not invalidate the duplicate-library cache.
 - `db/schema.ts` is the schema authoring source, including defaults and indexes.
-  `db/migrations.ts` bootstraps from those declarations and runs numbered
-  upgrades transactionally. Add an explicit new migration for changes to
+  `db/migrations.ts` bootstraps from those declarations and runs all pending
+  numbered upgrades in one transaction, so a failed upgrade changes nothing.
+  Before anything touches an existing database with pending migrations,
+  `initDb()` has `db/upgradeCopy.ts` write a copy to `backups/` in the data
+  folder; a failed copy stops startup (`UpgradeCopyError`). Because failed
+  upgrades change nothing, restarts that retry one can't push the original
+  data out of the two copies kept. `bootstrap.ts` records the copy a
+  rolled-back bundle made. Add an explicit new migration for changes to
   existing installations; never rely on bootstrap to alter an existing table or
   edit an already-applied migration. Legacy filename imports retain ownership,
   approvals and job checkpoints.

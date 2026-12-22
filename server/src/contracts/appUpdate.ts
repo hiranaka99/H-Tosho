@@ -118,6 +118,8 @@ export interface AppUpdateStatus {
   progress: UpdateProgress;
   /** Set when a previously installed bundle crashed during startup and was automatically rolled back. */
   rolledBackVersion: string | null;
+  /** The database copy that version made before upgrading, when it made one. */
+  rolledBackDatabaseCopy: string | null;
 }
 
 /** Fingerprint baked into a built Docker image at build time (/app/runtime-manifest.json). */
@@ -414,4 +416,5 @@ export const isAppUpdateStatus: Guard<AppUpdateStatus> = objectOf({
     bytesTotal: maybe(isNumber),
   }),
   rolledBackVersion: nullable(isString),
+  rolledBackDatabaseCopy: nullable(isString),
 });
