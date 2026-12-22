@@ -874,6 +874,67 @@ describe("autoMatch titles outside the Latin alphabet", () => {
   });
 });
 
+const mangaDexEntry = (id: string, en: string, alt?: string) => ({
+  id,
+  attributes: {
+    title: { en },
+    altTitles: alt ? [{ "ja-ro": alt }] : [],
+    originalLanguage: "ja",
+  },
+  relationships: [],
+});
+
+describe("autoMatch between parts of a series", () => {
+  const jojo = "JoJo's Bizarre Adventure";
+
+  it("picks the named part whatever order the provider lists them in", async () => {
+    const found = [
+      mangaDexEntry("part-7", `${jojo} Part 7`),
+      mangaDexEntry("series", jojo),
+      mangaDexEntry("part-4", `${jojo} Part 4`),
+    ];
+    for (const list of [found, found.toReversed()]) {
+      mangaDexFinds(list);
+      const part = await matchOnMangaDex(`${jojo} Part 4`);
+      assert.equal(part.best?.providerSeriesId, "part-4");
+      assert.equal(part.bestTitles?.partNumbers, "same");
+      assert.deepEqual(part.equallyGood, []);
+
+      const series = await matchOnMangaDex(jojo);
+      assert.equal(series.best?.providerSeriesId, "series");
+      assert.deepEqual(series.equallyGood, []);
+    }
+  });
+
+  it("compares ties by the alternate title closest to the series name", async () => {
+    const found = [
+      mangaDexEntry("series", jojo),
+      mangaDexEntry("part-4", jojo, `${jojo} Part 4`),
+    ];
+    for (const list of [found, found.toReversed()]) {
+      mangaDexFinds(list);
+      const { best } = await matchOnMangaDex(`${jojo} Part 4`);
+      assert.equal(best?.providerSeriesId, "part-4");
+      assert.equal(best?.title, `${jojo} Part 4`);
+    }
+  });
+
+  it("reports the candidates that are as good as the best one", async () => {
+    mangaDexFinds([
+      mangaDexEntry("one", "Monster"),
+      mangaDexEntry("two", "Monster"),
+      mangaDexEntry("musume", "Monster Musume"),
+    ]);
+    const outcome = await matchOnMangaDex("Monster");
+    assert.equal(outcome.best?.providerSeriesId, "one");
+    assert.equal(outcome.best?.score, 1);
+    assert.deepEqual(
+      outcome.equallyGood.map((candidate) => candidate.providerSeriesId),
+      ["two"]
+    );
+  });
+});
+
 describe("AniList provider fixes", () => {
   it("queries Media by id without a MANGA type filter (NOVEL works)", async () => {
     let capturedQuery = "";

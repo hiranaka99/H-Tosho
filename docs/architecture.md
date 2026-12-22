@@ -112,6 +112,16 @@ behaviour is documented in the [README](../README.md) and the
   preview and application rules. `services/unmatch.ts` uses the same mutation
   boundary. The applied provider metadata is stored on the match row
   (`series_matches.metadata_json`).
+- `match/normalize.ts` scores a series name against a **Metadata Provider**
+  title. `compareTitles()` ignores trailing volume, chapter, episode, issue and
+  part markers (whole words with nothing but their number after them), but
+  compares part numbers when both titles name one. A title contained in a longer
+  one scores by the share it covers; one that is the whole title or subtitle
+  around a separator is always worth suggesting. The result also carries the
+  score of the titles as written and whether their part numbers agree.
+  `autoMatch()` orders equal scores by the titles as written, and returns that
+  comparison for the best candidate (`bestTitles`) and the candidates still tied
+  with it (`equallyGood`).
 - `services/titleChoices.ts` resolves every provider-title write (identify
   dialog, automatic sync, auto-match): `seriesTitleChoices()` lists the
   provider's title options with their Edition-Labelled versions and picks the

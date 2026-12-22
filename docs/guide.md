@@ -168,6 +168,11 @@ Set the check frequency under **Settings → General → Auto-scan interval**.
 Refresh and matching actions show when they are queuing, then display library
 job progress on the page, including on mobile. Choose **View job** for details.
 
+Confidence shows how closely the titles agree. Volume, chapter, issue and part
+markers at the end of a name are ignored, so "Berserk Vol. 3" matches "Berserk"
+exactly, but different parts of a series are told apart. A longer title that only
+contains your series' title scores lower.
+
 Unconfirmed matches below 80% confidence appear in **Needs review**. Choose
 **Start review** to work through the filtered queue. **Apply & next** queues the
 selected changes and opens the next series; **Skip to next** leaves it unchanged.
