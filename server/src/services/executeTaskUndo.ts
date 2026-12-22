@@ -9,7 +9,7 @@ import { errMsg } from "../lib/errors.js";
 import { protectedMerge } from "../merge/index.js";
 import { prepareBaselineAddition } from "./libraryBaselines.js";
 import { currentMatchConnection } from "./matchSuggestions.js";
-import { recordHistory } from "./matchRecords.js";
+import { recordHistory, restoreMatchSnapshot } from "./matchRecords.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
 import {
   createMetadataRestorePreview,
@@ -83,7 +83,9 @@ async function restoreMatch(
       item.coverProtected && !unlock.includes("cover") ? [] : item.covers;
     if (covers.length && !command.acceptCoverConversion)
       return skip("Cover conversion was not approved.");
-    if (!execution.libraryId) return skip("Could not verify the library.");
+    const previous = execution.previous;
+    if (!previous || !execution.libraryId)
+      return skip("Could not verify the library.");
     const addToBaseline = await prepareBaselineAddition(
       client,
       execution.libraryId,
@@ -144,13 +146,20 @@ async function restoreMatch(
     );
     getDb().transaction((tx) => {
       addToBaseline();
-      tx.delete(schema.seriesMatches)
-        .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
+      tx.update(schema.metadataOperations)
+        .set({ matchUndo: previous.match?.providerId ? "restored" : "cleared" })
+        .where(eq(schema.metadataOperations.id, result.operationId))
         .run();
-      recordHistory(seriesId, item.name, "unmatched", {
-        undoOf: command.sourceJobId,
-        operationId: result.operationId,
-      });
+      restoreMatchSnapshot(command.connectionKey, seriesId, previous);
+      recordHistory(
+        seriesId,
+        item.name,
+        previous.match?.providerId ? "restored" : "unmatched",
+        {
+          undoOf: command.sourceJobId,
+          operationId: result.operationId,
+        }
+      );
     });
     invalidateSeriesArtists(seriesId);
     return {

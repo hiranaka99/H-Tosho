@@ -109,8 +109,9 @@ series again before restoring it, including its indexed CBZ files. It lists
 restored, skipped and failed series under **Recorded result**. You can stop
 the Task between series. Each restore appears in **Metadata history**.
 
-Undo clears the restored series’ matches and adds them to the library’s
-Baseline. Scans can suggest those matches again. Only a manual action such
+Undo restores a previous match, including its score and confirmation, when
+the Task synced or replaced it. Otherwise Undo clears the new match. Restored
+series join the library’s Baseline. Scans can suggest cleared matches again. Only a manual action such
 as **Auto-match unmatched** can reapply them.
 
 Expand **Metadata history** in the comparison dialog to browse saved updates,

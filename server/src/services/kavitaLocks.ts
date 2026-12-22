@@ -71,6 +71,8 @@ function appliesSinceUnmatch(connectionKey: string, seriesId: number) {
     .select({
       id: ops.id,
       origin: ops.origin,
+      matchUndo: ops.matchUndo,
+      restoredFrom: ops.restoredFromOperationId,
       status: ops.status,
       fieldsJson: ops.fieldsJson,
       changedFieldsJson: ops.changedFieldsJson,
@@ -83,20 +85,34 @@ function appliesSinceUnmatch(connectionKey: string, seriesId: number) {
       and(
         eq(ops.connectionKey, connectionKey),
         eq(ops.seriesId, seriesId),
-        inArray(ops.origin, ["provider-apply", "automatic-sync", "unmatch"])
+        inArray(ops.origin, [
+          "provider-apply",
+          "automatic-sync",
+          "unmatch",
+          "metadata-restore",
+        ])
       )
     )
     .orderBy(desc(ops.sequence))
     .all();
   // An unmatch that got through took back what was applied before it.
   const unmatched = history.findIndex(
-    ({ origin, status }) =>
-      origin === "unmatch" &&
-      (status === "completed" || status === "unverified")
+    ({ origin, status, matchUndo }) =>
+      matchUndo === "cleared" ||
+      (origin === "unmatch" &&
+        (status === "completed" || status === "unverified"))
   );
-  const applies = (
-    unmatched < 0 ? history : history.slice(0, unmatched)
-  ).filter(({ origin }) => origin !== "unmatch");
+  const recent = unmatched < 0 ? history : history.slice(0, unmatched);
+  const undone = new Set(
+    recent
+      .filter((row) => row.matchUndo === "restored")
+      .map((row) => row.restoredFrom)
+  );
+  const applies = recent.filter(
+    ({ origin, id }) =>
+      (origin === "provider-apply" || origin === "automatic-sync") &&
+      !undone.has(id)
+  );
   if (applies.length) return applies;
   const match = db
     .select({ status: schema.seriesMatches.status })

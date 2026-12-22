@@ -31,6 +31,7 @@ import {
   getMetadataRestoreFieldAvailability,
   changedMetadataFields,
 } from "../contracts/metadataRestore.js";
+import { matchSnapshot } from "./matchRecords.js";
 import { getKavitaConnection } from "./settings.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
@@ -284,7 +285,9 @@ export async function withMetadataHistory<T>(
     snapshot: before,
     metadata: beforeMetadata,
   } = reused ?? (await captureMetadataHistoryBefore(client, seriesId));
-  if (jobId && (origin === "provider-apply" || origin === "automatic-sync")) {
+  const matching =
+    jobId && (origin === "provider-apply" || origin === "automatic-sync");
+  if (matching) {
     const { installId } = getKavitaConnection();
     if (installId) before.installationId = installId;
   }
@@ -301,6 +304,7 @@ export async function withMetadataHistory<T>(
       desiredJson: JSON.stringify(desired),
       policyRevision: getFieldPolicy(seriesId).revision,
       beforeJson: JSON.stringify(before),
+      matchBeforeJson: matching ? matchSnapshot(key, seriesId) : null,
       createdAt: new Date().toISOString(),
     })
     .run();
@@ -502,6 +506,7 @@ export async function withMetadataHistory<T>(
   db.update(schema.metadataOperations)
     .set({
       afterJson: after ? JSON.stringify(after) : null,
+      matchAfterJson: matching ? matchSnapshot(key, seriesId) : null,
       changedFieldsJson: JSON.stringify(changes),
       status,
       message:
@@ -532,6 +537,9 @@ export async function withMetadataHistory<T>(
 
 type Row = Omit<
   typeof schema.metadataOperations.$inferSelect,
+  | "matchUndo"
+  | "matchBeforeJson"
+  | "matchAfterJson"
   | "desiredJson"
   | "connectionKey"
   | "seriesId"

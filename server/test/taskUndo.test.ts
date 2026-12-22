@@ -10,7 +10,7 @@ import { fakeKavita, scanJob } from "./helpers/scanKavita.js";
 import { readJson } from "./helpers/json.js";
 
 process.env.HTOSHO_DATA_DIR = mkdtempSync(path.join(tmpdir(), "htosho-undo-"));
-const { initDb } = await import("../src/db/index.js");
+const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
 const { setKavitaConnection, setProviderSetting } =
   await import("../src/services/settings.js");
@@ -44,7 +44,7 @@ provider.getSeriesMetadata = async (id) => ({
 });
 jobQueue.registerHandler(runJob);
 const folder = mkdtempSync(path.join(tmpdir(), "undo-library-"));
-async function match(ids: number[]) {
+async function match(ids: number[], sync = false) {
   const kavita = fakeKavita({ 1: ids }, "install", {
     folder,
     details: Object.fromEntries(
@@ -99,7 +99,9 @@ async function match(ids: number[]) {
     stop();
     settled.resolve();
   });
-  const id = jobQueue.enqueue("match-library", { libraryId: 1 });
+  const id = sync
+    ? jobQueue.enqueue("sync-series", { seriesIds: ids })
+    : jobQueue.enqueue("match-library", { libraryId: 1 });
   await settled.promise;
   assert.equal(jobQueue.get(id)?.status, "completed");
   return { kavita, image, route: `/jobs/${id}` };
@@ -148,7 +150,6 @@ test("later edits anywhere in the series skip it, while newly protected fields s
 test("a large run pages beyond the Task sample, retaining names when history expires", async () => {
   const ids = Array.from({ length: 205 }, (_, index) => index + 100);
   const { route, kavita } = await match(ids);
-  const { schema, getDb } = await import("../src/db/index.js");
   const { eq } = await import("drizzle-orm");
   getDb()
     .delete(schema.metadataOperations)
@@ -502,4 +503,82 @@ test("undo rejects unknown fields in unlock approvals", async () => {
     }),
   });
   assert.equal(response.status, 400);
+});
+
+for (const [seriesId, prior] of [
+  [310, "Series 310"],
+  [311, "old-entry"],
+] as const)
+  test(
+    "undo restores the exact earlier match after applying over " + prior,
+    async () => {
+      const { eq } = await import("drizzle-orm");
+      const table = schema.seriesMatches;
+      const previous = getDb()
+        .insert(table)
+        .values({
+          kavitaSeriesId: seriesId,
+          status: "matched",
+          providerId: "anilist",
+          providerSeriesId: prior,
+          confirmed: true,
+          matchScore: 0.43,
+          metadataJson: JSON.stringify({
+            title: "Saved title",
+            tags: ["Mystery"],
+          }),
+          lastSyncedAt: "2026-03-01",
+        })
+        .returning()
+        .get();
+      const current = () =>
+        getDb()
+          .select()
+          .from(table)
+          .where(eq(table.kavitaSeriesId, seriesId))
+          .get();
+      const { route } = await match([seriesId], seriesId === 310);
+      assert.notDeepEqual(current(), previous);
+      const review = await first(route);
+      const job = await undo(route, [review]);
+      assert.equal(job.result.restored, 1, JSON.stringify(job.result));
+      assert.deepEqual(current(), previous);
+      assert.match(review.matchAction, /restore.*anilist/i);
+      assert.ok(
+        !getDb()
+          .select()
+          .from(schema.syncHistory)
+          .where(eq(schema.syncHistory.kavitaSeriesId, seriesId))
+          .all()
+          .some((entry) => entry.action === "unmatched")
+      );
+    }
+  );
+
+test("a fresh undo ends lock attribution before bulk rematching", async () => {
+  const { route, kavita } = await match([312]);
+  const result = await undo(route, [await first(route)]);
+  assert.equal(result.result.restored, 1);
+  const details = kavita.state.details[312];
+  details.metadata = {
+    ...details.metadata,
+    summary: "My edit",
+    summaryLocked: true,
+  };
+  await runJob(scanJob("match-unmatched", { libraryId: 1 }), () => {});
+  assert.partialDeepStrictEqual(details.metadata, {
+    summary: "My edit",
+    summaryLocked: true,
+  });
+});
+
+test("a later confirmation or score change blocks undo even before preview", async () => {
+  const { route } = await match([313]);
+  const { eq } = await import("drizzle-orm");
+  getDb()
+    .update(schema.seriesMatches)
+    .set({ confirmed: true, matchScore: 0.87 })
+    .where(eq(schema.seriesMatches.kavitaSeriesId, 313))
+    .run();
+  assert.match((await first(route)).skipReason, /edited since/i);
 });

@@ -21,6 +21,7 @@ export const isTaskUndoPage = objectOf({
       review: nullable(isString),
       name: isString,
       operationId: isString,
+      matchAction: optional(isString),
       skipReason: nullable(isString),
       archiveCount: isNumber,
       archiveOnly: optional(isBoolean),

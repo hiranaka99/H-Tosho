@@ -484,6 +484,22 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
         "TEXT NOT NULL DEFAULT 'automatic'"
       );
     },
+    () => {
+      // 43: preserve the identification a matching Task replaced.
+      addColumnIfMissing(sqlite, "metadata_operations", "match_undo", "TEXT");
+      addColumnIfMissing(
+        sqlite,
+        "metadata_operations",
+        "match_before_json",
+        "TEXT"
+      );
+      addColumnIfMissing(
+        sqlite,
+        "metadata_operations",
+        "match_after_json",
+        "TEXT"
+      );
+    },
   ];
 }
 

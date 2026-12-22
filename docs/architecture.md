@@ -436,8 +436,11 @@ behaviour is documented in the [README](../README.md) and the
   identification, protection, archives and covers inside the mutation boundary.
   Each series gets a separate restore plan and linked history entry under the
   same Task. Cancellation takes effect between series. After verification,
-  removing the match and adding the series to its library’s Baseline share a
-  transaction. A library without a Baseline starts from its current listing.
+  restoring the previous match and plain-title choice, marking the restore
+  for lock attribution and adding the series to its library’s Baseline share a
+  transaction. Migration 43 adds before and after identification snapshots
+  on metadata operations. A cleared match ends attribution for both fields
+  and covers. A restored previous match excludes the undone apply. A library without a Baseline starts from its current listing.
 - `services/metadataRestore.ts` owns short-lived reviewed previews, atomic
   idempotent approval/Task creation, durable pinned plans, expected-state
   checks, and linked restore operations. `contracts/metadataRestore.ts` shares
