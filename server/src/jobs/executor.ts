@@ -503,7 +503,7 @@ async function executeTypedJob(
         logBatch: (entries) => jobQueue.logBatch(job.id, entries),
       });
     case "check-watched-searches":
-      return runWatchedSearchJob(typed, log);
+      return runWatchedSearchJob(typed, log, signal);
     case "find-better-editions":
       return runBetterEditionSearchJob(typed, log, signal);
     case "edit-comicinfo": {
@@ -792,13 +792,15 @@ async function runMatchingJob(
 
 async function runWatchedSearchJob(
   job: JobFor<"check-watched-searches">,
-  log: LogFn
+  log: LogFn,
+  signal?: AbortSignal
 ): Promise<JobResult> {
   const r = await checkWatchedSearches(
     log,
     () => jobQueue.isCancelRequested(job.id),
     (current, total) => jobQueue.setProgress(job.id, current, total),
-    job.payload
+    job.payload,
+    signal
   );
   return {
     processed: r.checked,
