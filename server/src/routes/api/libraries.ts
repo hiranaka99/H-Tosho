@@ -94,20 +94,13 @@ api.put("/libraries/:id/override", async (c) => {
     if (currentMatchConnection() !== connection)
       return c.json({ error: "The Kavita server changed. Try again." }, 409);
   }
-  const cur = getLibraryOverride(id) ?? {
-    libraryId: id,
-    priority: getProviderPriorities(),
-    autoMatch: true,
-    titleLanguage: null,
-  };
   getDb().transaction(() => {
     if (baseline) recordLibraryBaseline(id, baseline);
     setLibraryOverride({
       libraryId: id,
-      priority: priority ?? cur.priority,
-      autoMatch: autoMatch ?? cur.autoMatch,
-      titleLanguage:
-        titleLanguage === undefined ? cur.titleLanguage : titleLanguage,
+      priority,
+      autoMatch: autoMatch ?? getLibraryOverride(id)?.autoMatch ?? true,
+      titleLanguage,
     });
   });
   return c.json({ ok: true });

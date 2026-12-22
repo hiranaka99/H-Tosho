@@ -5,6 +5,7 @@ import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { sql } from "drizzle-orm";
 import { readJson } from "./helpers/json.js";
+import { asWebApp } from "./helpers/webApp.js";
 import {
   fakeKavita,
   scanJob,
@@ -24,7 +25,7 @@ const { runJob } = await import("../src/jobs/executor.js");
 const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
 const { libraryBaseline, recordLibraryBaseline } =
   await import("../src/services/libraryBaselines.js");
-const { api } = await import("../src/routes/api.js");
+const api = asWebApp((await import("../src/routes/api.js")).api);
 Object.assign(kavitaScanTiming, { pollMs: 1, graceMs: 2 });
 
 const originalFetch = globalThis.fetch;

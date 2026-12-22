@@ -7,6 +7,7 @@ import type { Job, JobPayload } from "../src/jobs/queue.js";
 import type { MatchUpdate } from "../src/contracts/matchUpdates.js";
 import type { SeriesTitleChoices } from "../src/contracts/providerResults.js";
 import { readJson } from "./helpers/json.js";
+import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-title-lang-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -19,7 +20,7 @@ const { readComicInfo } = await import("../src/lib/cbz.js");
 const { setKavitaConnection, setProviderSetting, setTitleLanguage } =
   await import("../src/services/settings.js");
 const { runJob } = await import("../src/jobs/executor.js");
-const { api } = await import("../src/routes/api.js");
+const api = asWebApp((await import("../src/routes/api.js")).api);
 const { anilistPacing } = await import("../src/providers/anilistClient.js");
 Object.assign(anilistPacing, { minIntervalMs: 0, retryBaseMs: 1 });
 
@@ -362,6 +363,43 @@ const saveLibraryLanguage = (libraryId: number, titleLanguage: unknown) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ titleLanguage }),
   });
+
+const put = async (url: string, value: unknown) => {
+  const response = await api.request(url, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(value),
+  });
+  assert.equal(response.status, 200);
+};
+const readOverride = async (id: number) =>
+  readJson(await api.request(`/libraries/${id}/override`));
+
+test("saving a title language leaves the library's provider order inherited or explicit", async () => {
+  await put("/settings/priorities", { priorities: ["anilist", "mangadex"] });
+  await put("/libraries/8/override", {
+    priority: ["anilist"],
+    autoMatch: false,
+  });
+  for (const id of [7, 8]) {
+    assert.equal((await saveLibraryLanguage(id, "keep")).status, 200);
+    assert.equal((await readOverride(id)).titleLanguage, "keep");
+  }
+  await put("/settings/priorities", { priorities: ["mangadex", "anilist"] });
+  assert.deepEqual(
+    (await readOverride(7)).priority,
+    (await readOverride(9)).priority
+  );
+  assert.deepEqual((await readOverride(8)).priority, ["anilist"]);
+  assert.equal((await readOverride(8)).autoMatch, false);
+  await put("/libraries/7/override", { autoMatch: false });
+  assert.equal((await readOverride(7)).titleLanguage, "keep");
+  await put("/settings/priorities", { priorities: [] });
+  assert.deepEqual(
+    (await readOverride(7)).priority,
+    (await readOverride(9)).priority
+  );
+});
 
 test("a library can override the global title language and fall back to it with null", async () => {
   setTitleLanguage("english");

@@ -210,7 +210,9 @@ behaviour is documented in the [README](../README.md) and the
   `library_overrides` is a connection-scoped live table, per-library title
   language overrides move with the server through `services/kavitaServerMove.ts`
   and `services/kavitaState.ts`, and `library_overrides` triggers invalidate
-  `GET /home/updates` ETags.
+  `GET /home/updates` ETags. When a library has no provider order of its own,
+  saving a title preference stores JSON `null` in `priority_json` so it keeps
+  following global provider order. An explicit array stays local.
 - `services/seriesFiles.ts` finds a Kavita series folder with its CBZ files.
   Callers declare intent and the module picks the lookup. Writes (deletion,
   ComicInfo title rewrites, first-page cover uploads) use

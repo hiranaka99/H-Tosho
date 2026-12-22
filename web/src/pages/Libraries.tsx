@@ -1632,6 +1632,29 @@ export function Libraries({ review = false }: { review?: boolean }) {
     setStatusFilter(status);
     setPage(1);
   }, []);
+  type LibrarySettings = Awaited<ReturnType<typeof libraryOverride>>;
+  const updateLibrarySetting = async (
+    targetLibraryId: number,
+    patch:
+      | Pick<LibrarySettings, "autoMatch">
+      | Pick<LibrarySettings, "titleLanguage">
+  ) => {
+    const key = queryKeys.libraryOverride(targetLibraryId);
+    await qc.cancelQueries({ queryKey: key });
+    const previous = qc.getQueryData<LibrarySettings>(key);
+    if (!previous) return undefined;
+    qc.setQueryData(key, { ...previous, ...patch });
+    // The other control can finish saving while this request is in flight.
+    const rollback =
+      "autoMatch" in patch
+        ? { autoMatch: previous.autoMatch }
+        : { titleLanguage: previous.titleLanguage };
+    return () =>
+      qc.setQueryData<LibrarySettings>(
+        key,
+        (current) => current && { ...current, ...rollback }
+      );
+  };
   const saveAutoMatch = useMutation({
     mutationFn: ({
       libraryId: targetLibraryId,
@@ -1643,20 +1666,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
     // One save at a time, so a quick second toggle cannot be overtaken by the first.
     scope: { id: "library-auto-match" },
     // The switch flips in the cache at once; a refused save puts it back.
-    onMutate: async ({ libraryId: targetLibraryId, autoMatch }) => {
-      const key = queryKeys.libraryOverride(targetLibraryId);
-      await qc.cancelQueries({ queryKey: key });
-      const previous =
-        qc.getQueryData<Awaited<ReturnType<typeof libraryOverride>>>(key);
-      if (previous) qc.setQueryData(key, { ...previous, autoMatch });
-      return { previous };
-    },
-    onError: (error, variables, context) => {
-      if (context?.previous)
-        qc.setQueryData(
-          queryKeys.libraryOverride(variables.libraryId),
-          context.previous
-        );
+    onMutate: ({ libraryId: targetLibraryId, autoMatch }) =>
+      updateLibrarySetting(targetLibraryId, { autoMatch }),
+    onError: (error, _variables, rollback) => {
+      rollback?.();
       toast({
         tone: "danger",
         title: "Could not update auto-match",
@@ -1674,24 +1687,14 @@ export function Libraries({ review = false }: { review?: boolean }) {
       titleLanguage: TitleLanguage | null;
     }) => saveLibraryOverride(targetLibraryId, { titleLanguage }),
     scope: { id: "library-title-language" },
-    onMutate: async ({ libraryId: targetLibraryId, titleLanguage }) => {
-      const key = queryKeys.libraryOverride(targetLibraryId);
-      await qc.cancelQueries({ queryKey: key });
-      const previous =
-        qc.getQueryData<Awaited<ReturnType<typeof libraryOverride>>>(key);
-      if (previous) qc.setQueryData(key, { ...previous, titleLanguage });
-      return { previous };
-    },
+    onMutate: ({ libraryId: targetLibraryId, titleLanguage }) =>
+      updateLibrarySetting(targetLibraryId, { titleLanguage }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.identifyPreview() });
       void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
     },
-    onError: (error, variables, context) => {
-      if (context?.previous)
-        qc.setQueryData(
-          queryKeys.libraryOverride(variables.libraryId),
-          context.previous
-        );
+    onError: (error, _variables, rollback) => {
+      rollback?.();
       toast({
         tone: "danger",
         title: "Could not update title language",

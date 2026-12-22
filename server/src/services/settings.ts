@@ -148,6 +148,7 @@ export function setProviderPriorities(orderedIds: string[]): void {
         .run();
   });
   providerPrioritiesSetting.clear();
+  libraryOverrideSetting.clear();
 }
 
 const kavitaConnectionSetting = settingCache<KavitaConnection>(
@@ -315,6 +316,12 @@ export function getCredentialMap(): {
   return { credentials, enabledProviders };
 }
 
+// JSON null follows the global order. An explicit list (even []) stays local.
+function libraryPriority(json: string) {
+  const priority = parseJson(json);
+  return priority === null ? getProviderPriorities() : priority;
+}
+
 // Per-library key: read once per series inside the match loop.
 const libraryOverrideSetting = keyedSettingCache<
   number,
@@ -329,7 +336,7 @@ const libraryOverrideSetting = keyedSettingCache<
       .where(eq(schema.libraryOverrides.libraryId, libraryId))
       .get();
     if (!row) return null;
-    const priority = parseJson(row.priorityJson);
+    const priority = libraryPriority(row.priorityJson);
     // A malformed override falls back to the global priorities.
     if (!isStringArray(priority)) return null;
     return {
@@ -347,22 +354,24 @@ export function getLibraryOverride(libraryId: number): LibraryOverride | null {
   return libraryOverrideSetting.get(libraryId);
 }
 
-export function setLibraryOverride(lib: LibraryOverride): void {
+export function setLibraryOverride(
+  lib: Omit<LibraryOverride, "priority"> & { priority?: string[] }
+): void {
   const db = getDb();
-  const titleLanguage = lib.titleLanguage ?? null;
+  const priorityJson = JSON.stringify(lib.priority);
   db.insert(schema.libraryOverrides)
     .values({
       libraryId: lib.libraryId,
-      priorityJson: JSON.stringify(lib.priority),
+      priorityJson: priorityJson ?? "null",
       autoMatch: lib.autoMatch,
-      titleLanguage,
+      titleLanguage: lib.titleLanguage,
     })
     .onConflictDoUpdate({
       target: schema.libraryOverrides.libraryId,
       set: {
-        priorityJson: JSON.stringify(lib.priority),
+        priorityJson,
         autoMatch: lib.autoMatch,
-        titleLanguage,
+        titleLanguage: lib.titleLanguage,
       },
     })
     .run();
@@ -398,7 +407,7 @@ export function getAllLibraryOverrides(): LibraryOverride[] {
   const db = getDb();
   const out: LibraryOverride[] = [];
   for (const r of db.select().from(schema.libraryOverrides).all()) {
-    const priority = parseJson(r.priorityJson);
+    const priority = libraryPriority(r.priorityJson);
     if (!isStringArray(priority)) continue; // skip malformed rows rather than crashing the settings page
     out.push({
       libraryId: r.libraryId,
