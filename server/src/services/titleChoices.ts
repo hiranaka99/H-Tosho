@@ -55,6 +55,7 @@ export function seriesTitleChoices(input: {
         : preferred.title,
     editionLabel: preferred.kind === "labelled" ? preferred.label : null,
     plainTitleChosen,
+    ...(titleLanguage === "keep" ? { keepCurrentTitle: true } : {}),
     notice:
       preferred.kind === "unlabelled" &&
       preferred.reason === "conflicting-labels"
@@ -118,6 +119,7 @@ export function appliedTitleFrom(
   appliedTitle: string,
   titleLanguage: TitleLanguage
 ): SeriesMetadata["appliedTitleFrom"] {
+  if (titleLanguage === "keep") return "picked";
   return carriesTitle(appliedTitle, titleInLanguage(meta, titleLanguage))
     ? titleLanguage
     : "picked";
@@ -135,6 +137,7 @@ export function proposedTitle(
   currentTitle: string,
   titleLanguage: TitleLanguage
 ): ProposedTitle {
+  if (titleLanguage === "keep") return { title: "", defaultChanged: false };
   const title = titleInLanguage(latest, titleLanguage);
   // Before the setting existed, the default was always the provider's own.
   const from =
@@ -146,7 +149,7 @@ export function proposedTitle(
       from !== "picked" &&
       // Provider's default keeps the pre-upgrade rule for known alternatives.
       (from !== titleLanguage || titleLanguage !== "provider") &&
-      !carriesTitle(applied.title, title) &&
+      (from === "keep" || !carriesTitle(applied.title, title)) &&
       !carriesTitle(currentTitle, title),
   };
 }

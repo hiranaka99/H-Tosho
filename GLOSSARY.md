@@ -29,7 +29,7 @@ A catalog H-Tosho matches Kavita series against to obtain their metadata: AniLis
 _Avoid_: Provider (on its own), metadata source
 
 **Title Language**:
-The user's choice of which **Metadata Provider** title H-Tosho proposes and applies by default: English, romaji, native, or the provider's default. A title missing in that language falls back to English, romaji, native, then the provider's default. The user can still pick any other title, and an **Edition Label** is kept whatever the language.
+The user's choice — globally or overridden per library — of which **Metadata Provider** title H-Tosho proposes and applies by default: English, romaji, native, the provider's default, or **Keep current title** (which leaves titles out of automatic applies and update checks, and leaves Title unchecked in Identify). A title missing in that language falls back to English, romaji, native, then the provider's default. The user can still pick any other title, and an **Edition Label** is kept whatever the language.
 _Avoid_: Preferred language (that is the language of the release or a search), locale
 
 **Baseline**:
@@ -82,6 +82,9 @@ _Avoid_: Pending publication, move checkpoint
 **Task**:
 A unit of background work H-Tosho runs on the user's behalf, such as a library scan, a series sync, a metadata restore or a **Protected Merge**. Tasks are listed on the Tasks page. A gallery download is not a Task.
 _Avoid_: Job (the code's name for a Task; keep it out of user-facing language)
+
+**Undo preview**:
+A read-only list of the matches a **Task** applied, the earlier values that could return and the series that would be skipped. **Protected Fields** stay unless explicitly unlocked.
 
 **Settle**:
 A **Task** or download settles when nothing more will happen to it without the user. A Task settles when it completes, fails or is cancelled. A download settles when it completes or fails with no automatic retry pending; a cancelled download has settled, while a paused one or one with a retry scheduled has not. A Task retry is a new Task that settles on its own, and a download the user retries can settle again.

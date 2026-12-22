@@ -16,10 +16,11 @@ import {
 } from "../../jobs/queue.js";
 
 import { errMsg } from "../../lib/errors.js";
-import { resolveJobContext, intParam } from "./helpers.js";
+import { connectedClient, resolveJobContext, intParam } from "./helpers.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { taskListRevision } from "../../jobs/revision.js";
 import { revalidated, revisionTag } from "./revalidation.js";
+import { canPreviewUndo, previewTaskUndo } from "../../services/taskUndo.js";
 export const api = new Hono();
 api.post("/jobs", async (c) => {
   const body = await readJsonObject(c);
@@ -126,7 +127,31 @@ api.get("/jobs/:id", (c) => {
     return c.json({ error: "Invalid log cursor" }, 400);
   const job = jobQueue.get(id);
   if (!job) return c.json({ error: "Job not found" }, 404);
-  return c.json({ job, logs: jobQueue.logs(job.id, { afterLogId }) });
+  return c.json({
+    job: canPreviewUndo(job) ? { ...job, canPreviewUndo: true } : job,
+    logs: jobQueue.logs(job.id, { afterLogId }),
+  });
+});
+
+api.get("/jobs/:id/undo-preview", async (c) => {
+  const id = intParam(c.req.param("id"));
+  if (id === null || id <= 0) return c.json({ error: "Invalid Task id" }, 400);
+  const job = jobQueue.get(id);
+  if (!job) return c.json({ error: "Task not found" }, 404);
+  if (!canPreviewUndo(job))
+    return c.json(
+      { error: "No applied matches to preview for this Task" },
+      409
+    );
+  const client = connectedClient();
+  if (!client) return c.json({ error: "Kavita not configured" }, 409);
+  const cursor = intParam(c.req.query("after") ?? "0");
+  if (cursor === null || cursor < 0)
+    return c.json({ error: "Invalid series cursor" }, 400);
+  const page = await previewTaskUndo(client, id, cursor);
+  return page
+    ? c.json(page)
+    : c.json({ error: "Kavita connection changed during preview" }, 409);
 });
 
 api.post("/jobs/:id/cancel", (c) => {

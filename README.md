@@ -23,7 +23,8 @@ Works with Kavita v0.9 or newer · Current version: **v4.8.0** ·
   it are not changed automatically: their matches are offered as suggestions.
   Fields you locked in Kavita keep their value.
 - **Protect and undo.** Lock fields you edited by hand, and restore earlier
-  metadata or covers from history.
+  metadata or covers from history. Open a finished matching Task to preview
+  which changes you could undo.
 - **Hear about changes.** A weekly check flags new volumes, status changes, or
   covers on series you've matched.
 - **Discover and download doujinshi.** Search Hitomi.la, nHentai, and your own
@@ -81,8 +82,9 @@ H-Tosho listens on `127.0.0.1:8787` and keeps its data in `server/data`. See
    `http://kavita:5000`. `localhost` there means the H-Tosho container itself.
 3. **Choose your metadata sources** under **Settings → Providers**. AniList and
    MangaDex work without an account; MyAnimeList needs a Client ID.
-   Series get their English title by default; pick another language under
-   **Settings → Sources → Title language**.
+   Series get their English title by default; pick another language or **Keep
+   current title** under **Settings → Sources → Title language**, or override
+   it for one library in **Library tools**.
 4. **Open Libraries**, click a series, review the proposed changes, and choose
    **Apply & Sync**.
 

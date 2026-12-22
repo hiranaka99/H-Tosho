@@ -41,6 +41,7 @@ export const queryKeys = {
   jobs: () => ["jobs"] as const,
   /** One Task's details and logs. */
   job: (id?: number | null) => scoped("job", id),
+  taskUndo: (id: number, after: number) => ["task-undo", id, after] as const,
   libraries: () => ["libraries"] as const,
   /** A library's series shelf, or the needs-review shelf. */
   librarySeries: (scope?: number | "review" | null) =>

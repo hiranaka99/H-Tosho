@@ -253,6 +253,7 @@ export const libraryOverrides = sqliteTable("library_overrides", {
   libraryId: integer("library_id").primaryKey(),
   priorityJson: text("priority_json").notNull().default("[]"),
   autoMatch: integer("auto_match", { mode: "boolean" }).notNull().default(true),
+  titleLanguage: text("title_language"),
 });
 
 export const seriesMatches = sqliteTable(
@@ -469,6 +470,25 @@ export const jobs = sqliteTable(
     index("idx_jobs_active")
       .on(table.type, table.id)
       .where(sql`"status" IN ('queued', 'running')`),
+  ]
+);
+
+/** A Task's applied matches survive metadata retention and server switches. */
+export const taskMatches = sqliteTable(
+  "task_matches",
+  {
+    operationId: text("operation_id").primaryKey(),
+    jobId: integer("job_id").notNull(),
+    connectionKey: text("connection_key").notNull(),
+    seriesId: integer("series_id").notNull(),
+    name: text("name").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_task_matches_series").on(
+      table.jobId,
+      table.connectionKey,
+      table.seriesId
+    ),
   ]
 );
 

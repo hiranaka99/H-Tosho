@@ -178,7 +178,8 @@ export async function prepareCoverRestores(
   side: "before" | "after",
   selections: CoverRestoreSelection[],
   lockedFields: readonly string[],
-  pinnedAssets: Set<string>
+  /** Read-only Task previews do not retain images or authorize writes. */
+  pinnedAssets: Set<string> | null
 ): Promise<PreparedCoverRestores> {
   const result: PreparedCoverRestores = { approved: [], previews: [] };
   if (!selections.length) return result;
@@ -283,8 +284,10 @@ export async function prepareCoverRestores(
         );
         preview.current = publicObservation(observed);
         preview.nativeLockReadbackAvailable = observed.locked !== null;
-        retainCoverObservation(observed);
-        if (observed.assetId) pinnedAssets.add(observed.assetId);
+        if (pinnedAssets) {
+          retainCoverObservation(observed);
+          if (observed.assetId) pinnedAssets.add(observed.assetId);
+        }
         if (!historicalIdentityMatches(row, target, side, selected, observed))
           throw new Error(
             "Historical cover belongs to a changed series, installation or volume identity"

@@ -932,6 +932,9 @@ class JobQueue {
           .filter((row) => candidates.get(row.id) === row.type)
           .map((row) => row.id);
         if (!failedIds.length) continue;
+        tx.delete(schema.taskMatches)
+          .where(inArray(schema.taskMatches.jobId, failedIds))
+          .run();
         tx.delete(schema.jobLogs)
           .where(inArray(schema.jobLogs.jobId, failedIds))
           .run();

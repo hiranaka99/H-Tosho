@@ -54,10 +54,11 @@ const rowTitleLanguage = (row: { libraryId: number | null }) =>
 const fingerprint = (meta: SeriesMetadata, titleLanguage: TitleLanguage) =>
   createHash("sha256")
     .update(
-      matchedMetadataProjection({
-        ...meta,
-        title: titleInLanguage(meta, titleLanguage),
-      })
+      matchedMetadataProjection(
+        titleLanguage === "keep"
+          ? { ...meta, title: "", titleOptions: [] }
+          : { ...meta, title: titleInLanguage(meta, titleLanguage) }
+      )
     )
     .digest("hex");
 

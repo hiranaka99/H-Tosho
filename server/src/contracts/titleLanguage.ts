@@ -4,7 +4,7 @@ import { isString, literal, objectOf, optional, type Guard } from "./guards.js";
 const LANGUAGES = ["english", "romaji", "native"] as const;
 
 /** The title language setting: which provider title H-Tosho proposes and applies. */
-export const TITLE_LANGUAGES = [...LANGUAGES, "provider"] as const;
+export const TITLE_LANGUAGES = [...LANGUAGES, "provider", "keep"] as const;
 export type TitleLanguage = (typeof TITLE_LANGUAGES)[number];
 export const isTitleLanguage = literal(...TITLE_LANGUAGES);
 
@@ -41,7 +41,7 @@ export function titleInLanguage(
   if (language === "provider") return meta.title;
   const titles = meta.titlesByLanguage ?? {};
   return (
-    titles[language] ??
+    (language === "keep" ? undefined : titles[language]) ??
     LANGUAGES.map((other) => titles[other]).find(Boolean) ??
     meta.title
   );

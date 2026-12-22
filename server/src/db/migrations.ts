@@ -466,6 +466,15 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       // 39: only a new install waits for Home before its first report.
       if (existingInstall) keepUsageReporting(sqlite);
     },
+    () => {
+      // 40: Applied matches for undo previews. Do not offer pre-upgrade runs.
+      createSchemaTables(sqlite);
+      createIndexes(sqlite, true);
+    },
+    () => {
+      // 41: Per-library title language override (NULL follows the global setting).
+      addColumnIfMissing(sqlite, "library_overrides", "title_language", "TEXT");
+    },
   ];
 }
 
