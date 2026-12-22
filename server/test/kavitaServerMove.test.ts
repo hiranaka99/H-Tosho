@@ -94,9 +94,9 @@ async function call(method: string, route: string, body?: unknown) {
   return reply;
 }
 
-/** Save the connection as Settings does. */
-const connect = (baseUrl: string) =>
-  call("POST", "/kavita/connection", { baseUrl, apiKey: "key" });
+/** Save the connection as Settings does, with the user's answer when H-Tosho asked. */
+const connect = (baseUrl: string, sameServer?: boolean) =>
+  call("POST", "/kavita/connection", { baseUrl, apiKey: "key", sameServer });
 
 async function protectedFields(seriesId: number): Promise<string[]> {
   return (await call("GET", `/series/${seriesId}/field-locks`)).lockedFields;
@@ -228,23 +228,133 @@ test("matches, history and library settings are kept when the same server moves"
   assert.equal(await autoMatchIsOff(11), true);
 });
 
-for (const [name, first, second] of [
-  ["a different server", "install-a", "install-b"],
+/** Pairs of servers H-Tosho can't compare: what each reports, or that the second is offline. */
+const unknownPairs = [
   ["a server that reports no ID", "install-a", undefined],
   ["a server that replaces one without an ID", undefined, "install-b"],
   ["two servers without an ID", undefined, undefined],
-] as const)
-  test(`records stay separate for ${name}, and switching back restores them`, async () => {
-    const [a, b] = [newAddress(), newAddress()];
-    serverAt(a, first);
-    serverAt(b, second);
-    await connect(a);
-    matchSeries(11, "first server");
-    await protect(11, "title");
-    assert.equal((await connect(b)).recordsMoved, false);
+  ["a server that can't be reached", "install-a", "offline"],
+] as const;
+
+/** Put the pair on the network, connect the first and give it records. */
+async function connectFirstOf(
+  first: string | undefined,
+  second: string | undefined
+) {
+  const [a, b] = [newAddress(), newAddress()];
+  serverAt(a, first);
+  if (second !== "offline") serverAt(b, second);
+  await connect(a);
+  matchSeries(11, "first server");
+  await protect(11, "title");
+  return [a, b] as const;
+}
+
+for (const [name, first, second] of unknownPairs) {
+  test(`changing to ${name} saves nothing until the user says whether it is the same server`, async () => {
+    const [a, b] = await connectFirstOf(first, second);
+    const reply = await connect(b);
+    assert.deepEqual([reply.saved, reply.askSameServer], [false, true]);
+    assert.equal((await call("GET", "/kavita/status")).baseUrl, a);
+    assert.deepEqual(matches(), { 11: "first server" });
+    assert.deepEqual(await protectedFields(11), ["title"]);
+  });
+
+  test(`records move to ${name} when the user says it is the same server`, async () => {
+    const [a, b] = await connectFirstOf(first, second);
+    const reply = await connect(b, true);
+    assert.deepEqual([reply.saved, reply.recordsMoved], [true, true]);
+    assert.equal((await call("GET", "/kavita/status")).baseUrl, b);
+    assert.deepEqual(matches(), { 11: "first server" });
+    assert.deepEqual(historyTitles(), ["first server"]);
+    assert.equal(await autoMatchIsOff(11), true);
+    assert.deepEqual(await protectedFields(11), ["title"]);
+
+    // They left the old address, where another server is now.
+    serverAt(a, "install-c");
+    await connect(a, false);
     assert.deepEqual(matches(), {});
     assert.deepEqual(await protectedFields(11), []);
-    assert.equal((await connect(a)).recordsMoved, false);
+  });
+}
+
+test("the first connection asks nothing, even when the server can't be reached", async () => {
+  const offline = await connect(newAddress());
+  assert.deepEqual([offline.saved, offline.connected], [true, false]);
+});
+
+test("a new key or another spelling of the same address asks nothing", async () => {
+  const address = newAddress();
+  serverAt(address);
+  await connect(address);
+  assert.equal((await connect(`${address}/`)).saved, true);
+});
+
+test("installation IDs decide when both are known, whatever the user answered", async () => {
+  const [a, b, moved] = [newAddress(), newAddress(), newAddress()];
+  const kavita = serverAt(a, "install-a");
+  serverAt(b, "install-b");
+  network.set(moved, kavita);
+  await connect(a);
+  matchSeries(11, "first server");
+  assert.equal((await connect(moved, false)).recordsMoved, true);
+  assert.equal((await connect(b, true)).recordsMoved, false);
+  assert.deepEqual(matches(), {});
+});
+
+test("an answer that is not yes or no is refused", async () => {
+  const response = await api.request("/kavita/connection", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      baseUrl: newAddress(),
+      apiKey: "key",
+      sameServer: "yes",
+    }),
+  });
+  assert.equal(response.status, 400);
+});
+
+test("a server the user confirmed while it was offline is recognized at its next address", async () => {
+  const [before, offline, moved] = [newAddress(), newAddress(), newAddress()];
+  network.set(moved, serverAt(before, "install-a"));
+  await connect(before);
+  await protect(11, "title");
+  await connect(offline, true);
+  assert.equal((await connect(moved)).recordsMoved, true);
+  assert.deepEqual(await protectedFields(11), ["title"]);
+});
+
+test("reverting a confirmed move leaves another server's records out", async () => {
+  const [a, b] = [newAddress(), newAddress()];
+  serverAt(b, "install-b");
+  await connect(b);
+  matchSeries(11, "other server");
+  await protect(11, "title");
+  serverAt(a);
+  await connect(a, false);
+  matchSeries(12, "moving server");
+  await protect(12, "summary");
+
+  // It takes over the other server's address, where its key is refused.
+  serverAt(b, "install-a").state.admin = false;
+  assert.equal((await connect(b, true)).canRestore, true);
+  await call("POST", "/kavita/connection/restore");
+  assert.deepEqual(matches(), { 12: "moving server" });
+  assert.deepEqual(await protectedFields(11), []);
+  assert.deepEqual(await protectedFields(12), ["summary"]);
+});
+
+for (const [name, first, second] of [
+  ["a different server", "install-a", "install-b"],
+  ...unknownPairs,
+] as const)
+  test(`records stay separate for ${name}, and switching back restores them`, async () => {
+    const [a, b] = await connectFirstOf(first, second);
+    assert.equal((await connect(b, false)).recordsMoved, false);
+    assert.deepEqual(matches(), {});
+    assert.deepEqual(await protectedFields(11), []);
+    assert.equal((await connect(a, false)).recordsMoved, false);
     assert.deepEqual(matches(), { 11: "first server" });
     assert.deepEqual(await protectedFields(11), ["title"]);
   });
@@ -256,7 +366,7 @@ async function splitServer(atMoved: () => unknown, atBefore: () => unknown) {
   network.set(moved, kavita);
   await connect(moved);
   await atMoved();
-  await connect(before);
+  await connect(before, false);
   await atBefore();
   kavita.state.installId = "install-a";
   await connect(before);
@@ -390,8 +500,20 @@ test("Tasks keep working for the server at its new address", async () => {
   });
 });
 
+test("reading connection status alone cannot change which server inherits records", async () => {
+  const [before, moved] = [newAddress(), newAddress()];
+  network.set(moved, serverAt(before, "install-a"));
+  setKavitaConnection({ baseUrl: before, apiKey: "key" });
+  await protect(11, "title");
+  assert.equal((await call("GET", "/kavita/status")).configured, true);
+  const reply = await connect(moved);
+  assert.deepEqual([reply.saved, reply.askSameServer], [false, true]);
+  assert.equal((await connect(moved, false)).recordsMoved, false);
+  assert.deepEqual(await protectedFields(11), []);
+});
+
 for (const [name, reach] of [
-  ["the connection status is checked", () => call("GET", "/kavita/status")],
+  ["the connection status is checked", () => call("POST", "/kavita/status")],
   ["a scan runs", scan],
   [
     "match suggestions are looked for",

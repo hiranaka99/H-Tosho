@@ -3,7 +3,12 @@ import { isCoverRepairOutcome } from "../../../../server/src/contracts/coverRepa
 import { isSeriesCandidateMetadata } from "../../../../server/src/contracts/providerResults";
 import { isUnmatchResponse } from "../../../../server/src/contracts/unmatch";
 import { isSeriesVolumeCovers } from "../../../../server/src/contracts/volumeCovers";
-import { type RequestSignalOption, request, requestGet } from "./core";
+import {
+  type RequestSignalOption,
+  request,
+  requestGet,
+  requestRefresh,
+} from "./core";
 import { isIdReply } from "./responses/common";
 import {
   isMatchOutcome,
@@ -105,7 +110,7 @@ export const volumeCovers = (
   );
 
 export const identify = (id: number, options?: RequestSignalOption) =>
-  requestGet(isMatchOutcome, `/series/${id}/identify`, options);
+  requestRefresh(isMatchOutcome, `/series/${id}/identify`, options);
 
 export const manualMatch = (id: number, url: string) =>
   request(isManualMatchReply, `/series/${id}/manual-match`, {

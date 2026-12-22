@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-auth-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -12,7 +13,7 @@ const { createApp } = await import("../src/app.js");
 const { resetLoginThrottle } = await import("../src/services/auth.js");
 
 initDb();
-const app = createApp();
+const app = asWebApp(createApp());
 
 function cookie(response: Response): string {
   const value = response.headers.get("set-cookie");
@@ -37,6 +38,7 @@ test("first-time setup creates an authenticated session and closes setup", async
     setupRequired: true,
     authenticated: false,
     username: null,
+    doujinFeatures: null,
   });
 
   response = await app.request(
@@ -53,6 +55,7 @@ test("first-time setup creates an authenticated session and closes setup", async
     setupRequired: false,
     authenticated: true,
     username: "admin",
+    doujinFeatures: "unanswered",
   });
 
   response = await app.request(

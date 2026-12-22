@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./webApp";
 import { holdChunk, saveData } from "./chunks";
 import { acceptEnqueuesAfterReview } from "./enqueue";
 import { downloaderSettings, jobFixture, recommendationSet } from "./fixtures";

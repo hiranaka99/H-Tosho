@@ -1,5 +1,6 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { OUT_OF_DATE_EVENT } from "../lib/api/core";
 import { Button } from "./ui";
 
 const TITLE = "H-Tosho was updated";
@@ -94,4 +95,16 @@ export function ReloadDialog({ onDismiss }: { onDismiss: () => void }) {
     </dialog>,
     document.body
   );
+}
+
+/** Shows the message when the server refuses a change from an older tab. */
+export function ReloadPrompt() {
+  const [open, setOpen] = React.useState(false);
+  React.useEffect(() => {
+    const show = () => setOpen(true);
+    window.addEventListener(OUT_OF_DATE_EVENT, show);
+    return () => window.removeEventListener(OUT_OF_DATE_EVENT, show);
+  }, []);
+  const dismiss = React.useCallback(() => setOpen(false), []);
+  return open ? <ReloadDialog onDismiss={dismiss} /> : null;
 }

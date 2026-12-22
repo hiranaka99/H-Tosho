@@ -3,7 +3,7 @@ import "./dom.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import {
   Dialog,
   DialogContent,
@@ -11,6 +11,8 @@ import {
   DialogTitle,
 } from "../src/components/dialog.tsx";
 import { PageErrorBoundary } from "../src/components/PageErrorBoundary.tsx";
+import { ReloadPrompt } from "../src/components/ReloadMessage.tsx";
+import { login } from "../src/lib/api/auth.ts";
 import { lazyDialog, lazyPart } from "../src/lib/lazyPart.tsx";
 
 const missingFile = () =>
@@ -105,4 +107,24 @@ void test("putting the message away leaves the dialog underneath open", async ()
   fireEvent.keyDown(await openSecond(), { key: "Escape" });
   assert.equal(screen.queryByText("H-Tosho was updated"), null);
   assert.ok(screen.getByText("Choices made so far"));
+});
+
+const refusal = (body: object) => () =>
+  Promise.resolve(Response.json(body, { status: 403 }));
+
+void test("a change refused because the tab is out of date shows the reload message", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", refusal({ error: "No" }));
+  render(<ReloadPrompt />);
+  await act(() => assert.rejects(login("owner", "correct horse"), /No/));
+  assert.equal(screen.queryByText("H-Tosho was updated"), null);
+
+  fetch.mock.mockImplementation(
+    refusal({ error: "Refused", code: "not-from-web-app" })
+  );
+  await act(() => assert.rejects(login("owner", "correct horse"), /Refused/));
+  assert.ok(screen.getByText("H-Tosho was updated"));
+  assert.ok(screen.getByRole("button", { name: "Reload" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+  assert.equal(screen.queryByText("H-Tosho was updated"), null);
 });

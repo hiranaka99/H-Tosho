@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
+import { test } from "./webApp";
 import { downloaderSettings, recommendationSet } from "./fixtures";
 
 /** Kavita's libraries as the picker lists them; the fixture's own comes first. */

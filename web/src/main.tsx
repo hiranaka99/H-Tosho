@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import App from "./App";
+import { ReloadPrompt } from "./components/ReloadMessage";
 import { PageErrorBoundary } from "./components/PageErrorBoundary";
 import { DownloadsProvider } from "./lib/DownloadsContext";
 import { SettleTrackerProvider } from "./lib/SettleTrackerContext";
@@ -55,6 +56,8 @@ const router = createBrowserRouter([
               </SettleTrackerProvider>
             </SettingsDraftsProvider>
           </AuthProvider>
+          {/* Outside the sign-in check, which can be refused as well. */}
+          <ReloadPrompt />
         </ThemeProvider>
       </PageErrorBoundary>
     ),

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, test } from "node:test";
 import { and, eq, inArray } from "drizzle-orm";
+import { webAppHeaders } from "./helpers/webApp.js";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type { DownloadTask } from "../src/contracts/downloads.js";
 import type {
@@ -43,8 +44,12 @@ fs.realpath = originalRealpath;
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { createProtectedMerge, protectedMerge, ProtectedMergeError } =
   await import("../src/merge/index.js");
-const { setKavitaConnection, setDownloaderSettings, DEFAULT_DOWNLOADER } =
-  await import("../src/services/settings.js");
+const {
+  setKavitaConnection,
+  setDownloaderSettings,
+  DEFAULT_DOWNLOADER,
+  setDoujinFeatures,
+} = await import("../src/services/settings.js");
 const { getFieldPolicy, saveFieldPolicy } =
   await import("../src/services/fieldPolicies.js");
 const { listMetadataHistory, metadataHistoryDetail } =
@@ -69,6 +74,7 @@ const { api: downloadsApi } = await import("../src/routes/api/downloads.js");
 const { api: rootApi } = await import("../src/routes/api.js");
 
 initDb();
+setDoujinFeatures(true);
 Object.assign(coverRepairTiming, { pollMs: 1, timeoutMs: 5 });
 const originalFetch = globalThis.fetch;
 const originalProvider = doujinProviders.hitomi;
@@ -2021,6 +2027,32 @@ test("late-index recovery skips Kavita when no pending merge exists and runs saf
   ];
   f.kavita.files = new Map([[newTarget, [f.targetFile, destination]]]);
 
+  // Another app's page can read the Field Policy, but not finish the merge.
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("/api/Library/libraries"))
+      return Response.json(
+        f.kavita.libraries.map((l) => ({ ...l, folders: l.paths }))
+      );
+    if (url.includes("/api/Series/all-v2"))
+      return Response.json(f.kavita.series);
+    if (url.endsWith(`/api/Series/${newTarget}`))
+      return Response.json(f.kavita.series[0]);
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json(
+        [f.targetFile, destination].map((filePath) => ({
+          files: [{ filePath }],
+        }))
+      );
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+  const read = await rootApi.request(`/series/${newTarget}/field-locks`);
+  assert.deepEqual(await read.json(), { lockedFields: [], revision: 0 });
+  const webRead = await rootApi.request(`/series/${newTarget}/field-locks`, {
+    headers: webAppHeaders,
+  });
+  assert.deepEqual(await webRead.json(), { lockedFields: [], revision: 0 });
+
   await libraryMutations.run([`series:${newTarget}`], () =>
     archiveMutations.run([archiveResource(destination)], () =>
       f.merge.recoverSeriesWithinLock(newTarget)
@@ -2891,17 +2923,25 @@ test("HTTP routes: /merge-protection/preview, /jobs validation, /series/:id/fiel
   });
   assert.equal(badNameRes.status, 400);
 
-  // GET /series/:id/field-locks does not wait on libraryMutations when no incomplete merge exists.
+  // Neither reading nor refreshing the policy waits when no incomplete merge exists.
   getDb().delete(schema.jobs).where(eq(schema.jobs.type, "merge-series")).run();
   const gate = Promise.withResolvers<void>();
   const holder = libraryMutations.run(["*"], () => gate.promise);
   try {
-    const locksRes = await rootApi.request(`/series/${f.sourceId}/field-locks`);
-    assert.equal(locksRes.status, 200);
-    assert.deepEqual(await locksRes.json(), {
-      lockedFields: ["title"],
-      revision: 1,
-    });
+    for (const method of ["GET", "POST"]) {
+      const locksRes = await rootApi.request(
+        `/series/${f.sourceId}/field-locks`,
+        {
+          method,
+          headers: webAppHeaders,
+        }
+      );
+      assert.equal(locksRes.status, 200);
+      assert.deepEqual(await locksRes.json(), {
+        lockedFields: ["title"],
+        revision: 1,
+      });
+    }
   } finally {
     gate.resolve();
     await holder;

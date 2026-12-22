@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "./webApp";
 import { downloaderSettings } from "./fixtures";
 
 type Find = { source: string; galleryId: string; url: string; title: string };

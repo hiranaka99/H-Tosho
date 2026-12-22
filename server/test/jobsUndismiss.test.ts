@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-jobs-undismiss-")
@@ -111,7 +112,7 @@ test("only failed and completed-with-warnings tasks can be restored", async () =
 
 test("restoring a task requires authentication", async () => {
   const { createApp } = await import("../src/app.js");
-  const app = createApp();
+  const app = asWebApp(createApp());
   const route = "/api/jobs/1/dismiss";
   assert.equal(
     (await app.request(route, { method: "DELETE" })).status,

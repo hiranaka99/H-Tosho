@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { test } from "./webApp";
 import { renderStamp } from "./renderStamp";
 import fs from "node:fs";
 import path from "node:path";

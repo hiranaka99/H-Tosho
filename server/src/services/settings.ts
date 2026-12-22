@@ -8,6 +8,10 @@ import path from "node:path";
 import type { LibraryPathMapping } from "../kavita/libraryPaths.js";
 import { hasDotSegment, remoteRootKey } from "../kavita/remoteRoots.js";
 import { createHash } from "node:crypto";
+import {
+  isDoujinFeatures,
+  type DoujinFeatures,
+} from "../contracts/doujinFeatures.js";
 import type { NotificationSettings } from "../contracts/notifications.js";
 import {
   isTitleLanguage,
@@ -197,7 +201,7 @@ export function setKavitaConnection(
   const installId =
     conn.installId ?? (from === to ? previous.installId : undefined);
   getDb().transaction(() => {
-    if (moves) moveKavitaServer(from, to, conn.installId);
+    if (moves) moveKavitaServer(from, to, conn.installId ?? previous.installId);
     else switchKavitaState(previous, conn.baseUrl);
     storeKavitaConnection({
       baseUrl: conn.baseUrl,
@@ -589,6 +593,51 @@ export function setSendUsageData(enabled: boolean): void {
     })
     .run();
   sendUsageDataSetting.clear();
+}
+
+const doujinFeaturesSetting = settingCache<DoujinFeatures>(
+  (v) => v,
+  () => {
+    const row = getDb()
+      .select()
+      .from(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, "doujinFeatures"))
+      .get();
+    // The upgrade stored "on" for installs that already had an account.
+    const stored = parseJson(row?.valueJson);
+    return isDoujinFeatures(stored) ? stored : "unanswered";
+  }
+);
+
+/** The user's answer about the doujinshi features. */
+export function getDoujinFeatures(): DoujinFeatures {
+  return doujinFeaturesSetting.get();
+}
+
+/** Whether H-Tosho may contact Doujin Providers: only once the user agreed. */
+export function doujinFeaturesOn(): boolean {
+  return getDoujinFeatures() === "on";
+}
+
+/** Why something that needs a Doujin Provider is refused while the features are off. */
+export const DOUJIN_FEATURES_OFF =
+  "The doujinshi features are off. Turn them on in Settings → Sources.";
+
+export function setDoujinFeatures(enabled: boolean): DoujinFeatures {
+  const next: DoujinFeatures = enabled ? "on" : "off";
+  if (getDoujinFeatures() === next) return next;
+  const valueJson = JSON.stringify(next);
+  getDb()
+    .insert(schema.keyValueStore)
+    .values({ key: "doujinFeatures", valueJson })
+    .onConflictDoUpdate({
+      target: schema.keyValueStore.key,
+      set: { valueJson },
+    })
+    .run();
+  doujinFeaturesSetting.clear();
+  notifySettingChange("doujin-features");
+  return next;
 }
 
 type SettingListener = () => void;

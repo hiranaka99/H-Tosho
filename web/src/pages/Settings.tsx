@@ -95,6 +95,7 @@ import {
 } from "../components/ui";
 import { Switch } from "../components/switch";
 import { ConfirmDialog } from "../components/dialog";
+import { SameServerDialog } from "../components/SameServerDialog";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { lazyPart } from "../lib/lazyPart";
 const AppUpdatesCard = React.memo(
@@ -697,6 +698,41 @@ const AppearanceCard = React.memo(function AppearanceCard() {
   );
 });
 
+function DoujinFeaturesCard() {
+  const { doujinFeatures, setDoujinFeatures } = useAuth();
+  const toggle = useMutation({ mutationFn: setDoujinFeatures });
+  return (
+    <Card id="doujin-features" className="animate-fade-up scroll-mt-16">
+      <SectionHeader
+        icon={<Download className="h-4 w-4" />}
+        title="Doujinshi features"
+      >
+        <Switch
+          aria-label="Doujinshi features"
+          aria-describedby="doujin-features-description"
+          checked={doujinFeatures === "on"}
+          disabled={toggle.isPending}
+          onCheckedChange={(enabled) => toggle.mutate(enabled)}
+        />
+      </SectionHeader>
+      <CardContent
+        id="doujin-features-description"
+        className="text-sm text-muted"
+      >
+        Gallery sites show adult content. Turning this off stops
+        recommendations, Following checks and Better Edition Searches. Running
+        downloads finish. Queued downloads wait until you turn it back on. Your
+        files, follows and history stay saved.
+        {toggle.error && (
+          <p role="alert" className="mt-2 text-danger">
+            {toggle.error.message}
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 /** The anonymous usage report's switch. It saves at once and rolls back if the server refuses. */
 const UsageDataCard = React.memo(function UsageDataCard({
   enabled,
@@ -955,6 +991,9 @@ function clearingSetter<T>(
 const SAME_KAVITA_SERVER =
   "H-Tosho recognized the same Kavita server at its new address. Your matches, Protected Fields, library settings and history were kept.";
 
+const CONFIRMED_KAVITA_SERVER =
+  "Your matches, Protected Fields, library settings and history moved to the new address.";
+
 const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
   const qc = useQueryClient();
   const kavita = useQuery({
@@ -963,6 +1002,11 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
     staleTime: QUERY_STALE_TIME.SIDEBAR_POLL,
   });
   const [notice, setNotice] = React.useState<Notice | null>(null);
+  // Open while a save waits for the user to say whether it is the same server.
+  const [question, setQuestion] = React.useState<{
+    problem?: string;
+    answer: (sameServer: boolean | null) => void;
+  } | null>(null);
   const savedBaseUrl = kavita.data ? (kavita.data.baseUrl ?? "") : undefined;
   const connectionSource = React.useMemo(
     () =>
@@ -985,7 +1029,21 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
       !httpUrlError(value.baseUrl) &&
       (value.apiKey.trim() !== "" || savedKeyFits(value.baseUrl)),
     save: async (value) => {
-      const result = await saveConnection(value);
+      let result = await saveConnection(value);
+      const asked = result.askSameServer === true;
+      if (asked) {
+        const { error } = result;
+        const sameServer = await new Promise<boolean | null>((resolve) =>
+          setQuestion({
+            problem: error ? describeKavitaProblem(error).cause : undefined,
+            answer: resolve,
+          })
+        );
+        setQuestion(null);
+        if (sameServer === null)
+          throw new Error("The current connection is still in use.");
+        result = await saveConnection(value, sameServer);
+      }
       if (!result.saved) throw new Error(result.test);
       await applyKavitaConnectionSave(qc, {
         previous: kavita.data,
@@ -995,7 +1053,11 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
       const problem = result.connected
         ? undefined
         : describeKavitaProblem(result.test);
-      const cause = [problem?.cause, result.recordsMoved && SAME_KAVITA_SERVER]
+      const cause = [
+        problem?.cause,
+        result.recordsMoved &&
+          (asked ? CONFIRMED_KAVITA_SERVER : SAME_KAVITA_SERVER),
+      ]
         .filter(Boolean)
         .join(" ");
       setNotice(
@@ -1234,6 +1296,7 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
           </p>
         </div>
       </CardContent>
+      {question && <SameServerDialog {...question} />}
     </Card>
   );
 });
@@ -3569,6 +3632,7 @@ export function Settings() {
           )}
           {mounted("sources") && (
             <div hidden={tab !== "sources"} className="flex flex-col gap-4">
+              <DoujinFeaturesCard />
               {renderSettingsCard((resolved) => (
                 <>
                   <MetadataProvidersCard savedOrder={resolved.priorities} />
