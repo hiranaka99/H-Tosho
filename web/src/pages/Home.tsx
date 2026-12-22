@@ -107,6 +107,7 @@ import {
 } from "./home/FollowingSection";
 import { RecommendationsSection } from "./home/RecommendationsSection";
 import { ActivitySection } from "./home/ActivitySection";
+import { UsageNotice } from "./home/UsageNotice";
 
 /** A scan older than this has missed its daily run. */
 const STALE_SCAN_MS = 36 * 3_600_000;
@@ -782,6 +783,7 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     <div className="flex min-w-0 flex-col gap-6 sm:gap-8">
       <div className="flex min-w-0 flex-col gap-3 sm:gap-4">
         <PageHeader icon={<House className="h-5 w-5" />} title="Home" />
+        <UsageNotice />
         {hasVisibleWaiting && (
           <nav
             aria-label="Waiting for you"

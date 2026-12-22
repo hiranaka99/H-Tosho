@@ -203,7 +203,7 @@ behaviour is documented in the [README](../README.md) and the
   lists both in `keptProtected`. Apply & Sync uses only the Field Policy.
 - The title language (`titleLanguage` in `key_value_store`: `english`, `romaji`,
   `native`, `provider` or `keep`, with an optional per-library override in
-  `library_overrides.title_language`, added in migration 39) decides the default
+  `library_overrides.title_language`, added in migration 40) decides the default
   title. `titleLanguageFor(libraryId)` in `services/settings.ts` is the one
   place that resolves it. Metadata Providers report `titlesByLanguage`, and
   `titleInLanguage()` in `contracts/titleLanguage.ts` picks from it with the
@@ -1331,6 +1331,14 @@ behaviour is documented in the [README](../README.md) and the
   keep using. `startUsageReports()` is started only by `main()` in `index.ts`
   and stopped at shutdown; `createApp()`, the tests and the browser-test server
   start nothing. It checks 10 minutes after startup and then hourly.
+- `GET /auth/status` during setup and `GET /settings` after sign-in both
+  include `showUsageNotice`. Reports must be enabled for either screen to
+  show the notice. A fresh database has no
+  `usageNotice` key, so checks wait without creating an ID. Home sends
+  `PUT /settings/usage-notice` with `shown` when at least half the notice is
+  visible in the active tab. That stores `ready`, which upgrades already have.
+  Choosing **Dismiss** or turning reports off stores `dismissed` for all sessions.
+  A late `shown` cannot overwrite it. Both states allow the usual checks.
 - A check (`reportUsage()`) sends nothing while **Send anonymous usage data**
   (`sendUsageData` in `key_value_store`, on unless saved as `false`) is off or
   `DO_NOT_TRACK` is set to anything but `0` or `false`, and then deletes

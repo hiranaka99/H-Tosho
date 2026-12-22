@@ -7,6 +7,7 @@ import { getDb, schema } from "../db/index.js";
 import { hasFields } from "../contracts/guards.js";
 import { readJsonObject } from "../lib/requestBody.js";
 import { getDoujinFeatures } from "./settings.js";
+import { showUsageNotice } from "./usageReport.js";
 
 const AUTH_KEY = "app-auth";
 const COOKIE_NAME = "htosho_session";
@@ -335,6 +336,7 @@ export function authStatus(c: Context) {
   const username = authenticatedUsername(c);
   return c.json({
     setupRequired: stored === null,
+    ...(stored === null ? { showUsageNotice: showUsageNotice() } : {}),
     ...(username === null
       ? { authenticated: false, username, doujinFeatures: null }
       : signedIn(username)),

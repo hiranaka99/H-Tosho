@@ -675,10 +675,17 @@ still fail are listed in the Task and are not sent later.
 H-Tosho sends a small anonymous report once a day: its version, platform, which
 sources and features are set up, and ranges such as how many series are
 matched, under a random ID for this install. It never sends addresses, names,
-API keys, searches, titles or paths. It is on by default. Switch off **Send
-anonymous usage data** under **Settings → Account → Usage data** to stop the
-reports and delete the ID; setting `DO_NOT_TRACK=1` in H-Tosho's environment
-also stops them. The README's
+API keys, searches, titles or paths. Reports are on by default.
+
+When reports are on, account setup mentions them and Home shows a notice.
+Choose **Turn off** to stop reports and delete the ID, or **Dismiss** to keep
+reports on. Both choices hide the notice on every device. A new install waits
+until the notice appears on Home before sending anything. Upgrading keeps
+your existing reporting schedule.
+
+You can also switch off **Send anonymous usage data** under
+**Settings → Account → Usage data** to stop reports and delete the ID.
+Setting `DO_NOT_TRACK=1` in H-Tosho's environment also stops reports. The README's
 [Anonymous usage data](../README.md#anonymous-usage-data) section lists every
 field.
 

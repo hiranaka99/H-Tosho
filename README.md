@@ -204,8 +204,16 @@ that folder instead of `server/data`):
 ## Anonymous usage data
 
 To show how many people use H-Tosho and which features matter to them, H-Tosho
-sends a small anonymous report once a day. It is on by default, including after
-upgrading. To turn it off, switch off **Send anonymous usage data** under
+sends a small anonymous report once a day. Reports are on by default. You'll
+see a note when creating your account and a notice on Home with a link to the
+full list below. Choose **Turn off** to stop reports or **Dismiss** to keep
+them on. Either choice hides the notice on every device.
+
+A new install waits until you've seen the notice on Home before sending its
+first report. Existing installs keep reporting as before. If reports are off,
+neither notice appears.
+
+You can also switch off **Send anonymous usage data** under
 **Settings → Account → Usage data**, or set `DO_NOT_TRACK=1` in H-Tosho's
 environment, which turns it off whatever the setting says:
 
@@ -237,8 +245,8 @@ Each report contains:
 
 Reports never include addresses, user names, API keys, passwords, cookies,
 webhook URLs, searches, tags, titles, file names, paths or exact counts. Your IP
-address isn't stored with them either. The first report goes out 10 minutes
-after H-Tosho starts, then at most once a day, and each one is noted in the
+address isn't stored with them either. H-Tosho first checks whether a report
+is due 10 minutes after startup, then hourly. Each report is noted in the
 server log. Reports from an install that stops sending them are deleted after
 400 days.
 

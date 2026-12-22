@@ -9,6 +9,7 @@ import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-doujin-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
+delete process.env.DO_NOT_TRACK;
 // The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
 const { closeDb, initDb } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");
@@ -51,6 +52,7 @@ const signedIn = (doujinFeatures: string) => ({
 test("a new account starts without an answer, and only a signed-in browser is told it", async () => {
   assert.deepEqual((await call("GET", "/auth/status")).reply, {
     setupRequired: true,
+    showUsageNotice: true,
     authenticated: false,
     username: null,
     doujinFeatures: null,

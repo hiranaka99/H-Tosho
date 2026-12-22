@@ -165,6 +165,8 @@ function backfillHistoryChanges(sqlite: Database.Database): void {
 
 /** Every migration, numbered by its position. Building the list runs none of them. */
 function schemaMigrations(sqlite: Database.Database): (() => void)[] {
+  // Capture this before migration 1 creates the store on a fresh install.
+  const existingInstall = tableColumns(sqlite, "key_value_store").size > 0;
   return [
     () => {
       createSchemaTables(sqlite);
@@ -461,10 +463,21 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
           VALUES ('doujinFeatures', '"on"')`);
     },
     () => {
-      // 39: per-library title language override (NULL follows the global setting).
+      // 39: only a new install waits for Home before its first report.
+      if (existingInstall) keepUsageReporting(sqlite);
+    },
+    () => {
+      // 40: per-library title language override (NULL follows the global setting).
       addColumnIfMissing(sqlite, "library_overrides", "title_language", "TEXT");
     },
   ];
+}
+
+export function keepUsageReporting(sqlite: Database.Database): void {
+  sqlite.exec(`INSERT OR IGNORE INTO key_value_store (key, value_json)
+    SELECT 'usageNotice', CASE WHEN EXISTS (
+      SELECT 1 FROM key_value_store WHERE key = 'sendUsageData' AND value_json = 'false'
+    ) THEN '"dismissed"' ELSE '"ready"' END`);
 }
 
 /** Whether `migrateSchema` would change the database. Reads only. */
