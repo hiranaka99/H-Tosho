@@ -12,7 +12,7 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 const { initDb } = await import("../src/db/index.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { runJob } = await import("../src/jobs/executor.js");
-const { lookupLibraryMatches, findKnownLibraryDuplicateKeys } =
+const { lookupLibraryMatches, findOwnedWorkKeys } =
   await import("../src/services/galleryDuplicates.js");
 const { KavitaClient } = await import("../src/kavita/client.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings, setKavitaConnection } =
@@ -127,7 +127,7 @@ test("delete-series removes the selected series in the secondary root and rescan
     file
   );
   const result = await runJob(makeJob(5), () => {});
-  assert.deepEqual(await findKnownLibraryDuplicateKeys(items), new Set());
+  assert.deepEqual(await findOwnedWorkKeys(items), new Set());
   assert.deepEqual((await lookupLibraryMatches(items)).reports[0].matches, []);
   assert.deepEqual(result, { deleted: 3 });
   assert.equal(fs.existsSync(dir), false, "the series folder is gone");

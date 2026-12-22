@@ -17,7 +17,7 @@ const {
   betterEditionReasons,
   findBetterEditions,
   findDuplicateReports,
-  findKnownLibraryDuplicateKeys,
+  findOwnedWorkKeys,
   invalidateDuplicateLibrary,
   languageKey,
   lookupLibraryMatches,
@@ -246,7 +246,7 @@ test("library archives report better editions, including ones stated only by Com
   assert.equal(reports[1].matches[0].betterEdition, undefined);
   assert.deepEqual(
     [
-      ...(await findKnownLibraryDuplicateKeys([
+      ...(await findOwnedWorkKeys([
         {
           source: "nhentai",
           galleryId: "10",
@@ -257,8 +257,8 @@ test("library archives report better editions, including ones stated only by Com
         },
       ])),
     ],
-    [],
-    "A better edition is not a duplicate for recommendation filtering"
+    ["nhentai:10"],
+    "Recommendations hide a better edition; Better editions lists it"
   );
 });
 

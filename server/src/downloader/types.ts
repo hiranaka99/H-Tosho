@@ -102,6 +102,8 @@ export interface DoujinSearchResult {
   parodies?: string[];
   /** Circle/group names when exposed by the provider during search hydration. */
   groups?: string[];
+  /** Character names when exposed by the provider during search hydration. */
+  characters?: string[];
   pageCount?: number;
   /** Original gallery URL (for user reference). */
   url?: string;
@@ -127,8 +129,6 @@ export interface DoujinGallery extends DoujinGalleryMetadata {
   groups?: string[];
   /** Scanlation group credited by the source, when exposed. */
   scanlator?: string;
-  /** Optional character names from the gallery. */
-  characters?: string[];
   /** Optional parody/series the gallery is a fan work of (all values, not just the primary). */
   parodies?: string[];
   /**
@@ -304,8 +304,12 @@ export interface DoujinProvider {
   filterRecommendations?(
     items: DoujinSearchResult[]
   ): Promise<DoujinSearchResult[]>;
-  /** Resolve a bare tag name to its canonical provider namespace and global catalog count. */
+  /**
+   * Resolve a bare tag name to its canonical provider namespace and global
+   * catalog count: the namespace with the most galleries, or `ns` when given.
+   */
   resolveTagInfo?(
-    name: string
+    name: string,
+    ns?: string
   ): Promise<{ name: string; ns: string; count: number } | null>;
 }

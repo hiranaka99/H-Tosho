@@ -1554,7 +1554,8 @@ const tagInfoCache = new Map<
 const TAG_INFO_CACHE_MAX = 1024;
 
 async function resolveHitomiTagInfo(
-  rawName: string
+  rawName: string,
+  ns?: string
 ): Promise<{ name: string; ns: string; count: number } | null> {
   const key = rawName
     .trim()
@@ -1562,15 +1563,15 @@ async function resolveHitomiTagInfo(
     .replace(/_/g, " ")
     .replace(/\s+/g, " ");
   if (!key) return null;
-  if (tagInfoCache.has(key)) return tagInfoCache.get(key) ?? null;
+  const cacheKey = ns ? `${ns}:${key}` : key;
+  if (tagInfoCache.has(cacheKey)) return tagInfoCache.get(cacheKey) ?? null;
   const suggestions = await readTagSuggestions("global", key);
   // Not an answer: remembering it would hide the tag until a restart.
   if (!suggestions) throw new Error("Hitomi tag lookup failed.");
   const tagMatches = suggestions.filter(
     (s) =>
       s.name.trim().toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ") ===
-        key &&
-      (s.ns === "female" || s.ns === "male" || s.ns === "tag")
+        key && (ns ? s.ns === ns : ["female", "male", "tag"].includes(s.ns))
   );
   // Prefer highest gallery count when a tag exists in multiple areas (e.g. female vs male).
   tagMatches.sort((a, b) => b.count - a.count);
@@ -1582,7 +1583,7 @@ async function resolveHitomiTagInfo(
     const oldest = tagInfoCache.keys().next().value;
     if (oldest !== undefined) tagInfoCache.delete(oldest);
   }
-  tagInfoCache.set(key, resolved);
+  tagInfoCache.set(cacheKey, resolved);
   return resolved;
 }
 
@@ -1743,6 +1744,7 @@ function searchResultFrom(
     artists: [...detail.artists],
     ...(detail.parodies.length ? { parodies: [...detail.parodies] } : {}),
     ...(detail.groups.length ? { groups: [...detail.groups] } : {}),
+    ...(detail.characters.length ? { characters: [...detail.characters] } : {}),
     pageCount: detail.pageCount,
     url: detail.url,
     uploadedAt: detail.uploadedAt,
@@ -1860,6 +1862,7 @@ export const hitomiProvider: DoujinProvider = {
           artists: g.artists,
           ...(g.parodies?.length ? { parodies: g.parodies } : {}),
           ...(g.groups?.length ? { groups: g.groups } : {}),
+          ...(g.characters?.length ? { characters: g.characters } : {}),
           pageCount: g.pageCount,
           url: g.url,
           uploadedAt: g.uploadedAt,
@@ -1916,9 +1919,10 @@ export const hitomiProvider: DoujinProvider = {
   },
 
   resolveTagInfo(
-    name: string
+    name: string,
+    ns?: string
   ): Promise<{ name: string; ns: string; count: number } | null> {
-    return resolveHitomiTagInfo(name);
+    return resolveHitomiTagInfo(name, ns);
   },
 
   /**

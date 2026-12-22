@@ -13,10 +13,7 @@ import {
   normalizeArtist,
   normalizeTag,
 } from "./recommendationFeedback.js";
-import {
-  findKnownLibraryDuplicateKeys,
-  ownedGalleryKeys,
-} from "./galleryDuplicates.js";
+import { findOwnedWorkKeys, ownedGalleryKeys } from "./galleryDuplicates.js";
 
 type GalleryKey = { source: string; galleryId: string };
 
@@ -344,15 +341,13 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
     return true;
   });
   // The duplicate index is the costliest check, so it only sees items that survived the cheap ones.
-  let libraryDuplicates = new Set<string>();
-  if (passesLocalPolicy.length > 0)
-    libraryDuplicates = await findKnownLibraryDuplicateKeys(passesLocalPolicy);
-  const allowed = libraryDuplicates.size
-    ? passesLocalPolicy.filter(
-        (item) =>
-          !libraryDuplicates.has(galleryKey(item.source, item.galleryId))
-      )
-    : passesLocalPolicy;
+  const ownedWorks =
+    passesLocalPolicy.length > 0
+      ? await findOwnedWorkKeys(passesLocalPolicy)
+      : new Set<string>();
+  const allowed = passesLocalPolicy.filter(
+    (item) => !ownedWorks.has(galleryKey(item.source, item.galleryId))
+  );
   if (allowed.length === 0 || settings.hitomiBannedTags.length === 0)
     return allowed;
   try {

@@ -1,5 +1,6 @@
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { DismissReason } from "../../../../server/src/contracts/recommendationFeedback";
 import type { DoujinSearchResult } from "../../lib/api/doujin";
 import {
   dismissGallery,
@@ -136,7 +137,7 @@ export function useRecommendations(tab: DownloaderTab) {
     [qc, write, writeFeedback, feedbackItem]
   );
   const doDismissGallery = React.useCallback(
-    async (item: DoujinSearchResult) => {
+    async (item: DoujinSearchResult, reason: DismissReason) => {
       const key = galleryKey(item);
       const withoutItem = <T extends DoujinSearchResult>(galleries: T[]) =>
         galleries.filter((gallery) => galleryKey(gallery) !== key);
@@ -145,16 +146,26 @@ export function useRecommendations(tab: DownloaderTab) {
       setDismissedGalleries((current) => [...withoutItem(current), item]);
       setFeedbackItem(null);
       try {
-        await write({
+        const { closestCopy } = await write({
           key,
           optimistic: (set) => withoutRecommendation(set, key),
           request: () =>
             dismissGallery({
               source: item.source,
               galleryId: item.galleryId,
+              reason,
             }),
           picks: (replacement) => replacement,
         });
+        // Hiding a card says enough, but a missed copy is worth naming.
+        if (reason === "owned")
+          toast({
+            tone: "success",
+            title: "Hidden from picks",
+            description: closestCopy
+              ? `Closest match in your library: “${closestCopy}”`
+              : "H-Tosho found no similar title by this artist in your library.",
+          });
       } catch (e) {
         setDismissedGalleries(withoutItem);
         toast({

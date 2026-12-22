@@ -257,6 +257,15 @@ function sameGalleryCardProps(
   return prevExtra.every((source, i) => source === nextExtra[i]);
 }
 
+/** The reason kinds the ranking produces, in the order a card prefers to show them. */
+const REASON_LABELS: Record<string, string> = {
+  artist: "Artist",
+  group: "Circle",
+  series: "Series",
+  character: "Character",
+  tag: "Tag",
+};
+
 function summarizeRecommendationReasons(
   reasons?: string[]
 ): { summary: string; full: string } | null {
@@ -268,7 +277,7 @@ function summarizeRecommendationReasons(
       const kind = reason.slice(0, sep);
       const value = reason.slice(sep + 1).trim();
       // Only the reason kinds the ranking produces; anything else would render an empty line.
-      return value && (kind === "artist" || kind === "series" || kind === "tag")
+      return value && Object.hasOwn(REASON_LABELS, kind)
         ? { kind, value }
         : null;
     })
@@ -276,16 +285,13 @@ function summarizeRecommendationReasons(
       (entry): entry is { kind: string; value: string } => entry !== null
     );
   if (!parsed.length) return null;
-  const priority: Record<string, number> = { artist: 0, series: 1, tag: 2 };
-  parsed.sort((a, b) => priority[a.kind] - priority[b.kind]);
+  const kinds = Object.keys(REASON_LABELS);
+  parsed.sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind));
   const full = parsed
-    .map(
-      (entry) =>
-        `${entry.kind === "artist" ? "Artist" : entry.kind === "series" ? "Series" : "Tag"}: ${entry.value}`
-    )
+    .map((entry) => `${REASON_LABELS[entry.kind]}: ${entry.value}`)
     .join(" · ");
   const lead = parsed[0];
-  if (lead.kind === "artist") {
+  if (lead.kind === "artist" || lead.kind === "group") {
     const extraTag = parsed.find((entry) => entry.kind === "tag");
     return {
       summary: extraTag
@@ -294,12 +300,12 @@ function summarizeRecommendationReasons(
       full,
     };
   }
-  if (lead.kind === "series") {
+  if (lead.kind === "series" || lead.kind === "character") {
     const extraTag = parsed.find((entry) => entry.kind === "tag");
     return {
       summary: extraTag
-        ? `Series: ${lead.value} · ${extraTag.value}`
-        : `Series: ${lead.value}`,
+        ? `${REASON_LABELS[lead.kind]}: ${lead.value} · ${extraTag.value}`
+        : `${REASON_LABELS[lead.kind]}: ${lead.value}`,
       full,
     };
   }

@@ -33,6 +33,10 @@ export const FEEDBACK_ACTIONS = [
 ] as const;
 export type FeedbackAction = (typeof FEEDBACK_ACTIONS)[number];
 
+/** Why a pick is hidden. Only `disliked` counts against similar galleries. */
+export const DISMISS_REASONS = ["owned", "disliked"] as const;
+export type DismissReason = (typeof DISMISS_REASONS)[number];
+
 interface GalleryRef {
   source: string;
   galleryId: string;

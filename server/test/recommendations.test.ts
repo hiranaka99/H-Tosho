@@ -1734,16 +1734,13 @@ test("parodies, co-occurring tag pairs, watched searches, Kavita engagement, and
       (t) => t.kind === "artist" && t.name === "Penciller A"
     )
   );
-  const highWeight = kavitaProfile.terms.find(
-    (t) => t.kind === "artist" && t.name === "Penciller A"
-  )!.weight;
-  const lowWeight = kavitaProfile.terms.find(
-    (t) => t.kind === "artist" && t.name === "Low Artist"
-  )!.weight;
   assert.ok(
-    highWeight > lowWeight * 3,
-    "5-star Kavita series should strongly outweigh 1-star series"
+    !kavitaProfile.terms.some((t) =>
+      ["Low Artist", "low rated tag", "Clean Franchise"].includes(t.name)
+    ),
+    "a 1-star series is no sign of taste"
   );
+  assert.ok(kavitaProfile.dislikedTerms["artist:low artist"] > 0);
   assert.ok(
     kavitaProfile.tagPairs.some(
       (p) => [p.a.name, p.b.name].toSorted().join("+") === "elf+stockings"
@@ -2192,7 +2189,7 @@ test("Kavita retains term order and spelling when watched terms tie or overlap",
   assert.equal(glasses?.weight, 3.5);
 });
 
-test("a cold refresh reads the local taste profile once without unused gallery metadata", async (t) => {
+test("a cold refresh reads the local taste profile once", async (t) => {
   resetColdProfile();
   doujinProviders.hitomi = stubProvider("hitomi", uniquePerQuery);
   const prepare = t.mock.method(Database.prototype, "prepare");
@@ -2202,7 +2199,6 @@ test("a cold refresh reads the local taste profile once without unused gallery m
     /^select\b.*\bparodies_json\b.*\bfrom\s+["`]?gallery_tags\b/i.test(sql)
   );
   assert.equal(galleries.length, 1);
-  assert.doesNotMatch(galleries[0], /characters_json|groups_json/i);
   assert.equal(
     reads.filter((sql) =>
       /^select\b.*\bfrom\s+["`]?watched_searches\b/i.test(sql)

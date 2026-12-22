@@ -40,6 +40,7 @@ import {
   type CensorshipEdition,
 } from "./unifiedTitle.js";
 import { deleteOldest } from "../lib/collections.js";
+import { similarity } from "../match/normalize.js";
 import {
   errnoCode,
   hasFields,
@@ -196,6 +197,8 @@ export interface GalleryIdentity {
   title: string;
   titleAlt?: string;
   artists: string[];
+  /** Circles of an incoming gallery; never stored. */
+  groups?: string[];
   language?: string | null;
   pageCount?: number;
   path?: string;
@@ -549,6 +552,23 @@ function withoutCensorship(identity: GalleryIdentity): GalleryIdentity {
 }
 
 /**
+ * How many pages apart two galleries are, or null when either count is
+ * unknown. Releases of one work differ by a few credit pages at most.
+ */
+function pageDifference(
+  a: GalleryIdentity,
+  b: GalleryIdentity
+): number | "different work" | null {
+  if (!a.pageCount || !b.pageCount) return null;
+  const gap = Math.abs(a.pageCount - b.pageCount);
+  const allowed = Math.max(
+    2,
+    Math.round(Math.max(a.pageCount, b.pageCount) * 0.1)
+  );
+  return gap > allowed ? "different work" : gap;
+}
+
+/**
  * Whether two galleries are the same work by the same artist in the same
  * language, whatever edition each is: release labels are ignored for the
  * title, and a decensored release may add or drop a few credit pages. Null
@@ -568,14 +588,8 @@ function sameWorkAcrossEditions(
   if (languageA && languageB && languageA !== languageB) return null;
   const a = withoutCensorship(incoming),
     b = withoutCensorship(owned);
-  const pagesA = a.pageCount ?? 0,
-    pagesB = b.pageCount ?? 0;
-  const pageGap = pagesA && pagesB ? Math.abs(pagesA - pagesB) : null;
-  if (
-    pageGap !== null &&
-    pageGap > Math.max(2, Math.round(Math.max(pagesA, pagesB) * 0.1))
-  )
-    return null;
+  const pageGap = pageDifference(a, b);
+  if (pageGap === "different work") return null;
   const keysA = keySets(a),
     keysB = keySets(b);
   if (
@@ -624,6 +638,44 @@ function isOwnedUncensoredEdition(
     keySets(incoming).computedEdition === "uncensored" &&
     keySets(owned).computedEdition === "uncensored" &&
     sameWorkAcrossEditions(incoming, owned) !== null
+  );
+}
+
+/** "[Circle (Artist)]" ahead of a title, after an optional "(C97)" event. */
+const CREDIT_ANNOTATION =
+  /^\s*(?:\([^()]*\)\s*)?\[([^[\]()]*)(?:\(([^()]*)\))?\s*\]/;
+
+/** Everyone a gallery may be credited to: sources disagree on whether that is the artist or the circle. */
+function creditKeys(identity: GalleryIdentity): Set<string> {
+  const names = [...identity.artists, ...(identity.groups ?? [])];
+  for (const title of [identity.title, identity.titleAlt ?? ""]) {
+    const [, circle = "", artists = ""] =
+      CREDIT_ANNOTATION.exec(title.normalize("NFKC")) ?? [];
+    names.push(circle, ...artists.split(","));
+  }
+  return new Set(names.map(normalize).filter(Boolean));
+}
+
+/**
+ * The user already has this work in some release: another language, another
+ * censorship edition or a few pages more or less still count. Too loose for a
+ * warning before a download, but right for suggestions, where a wrong match
+ * only costs one pick.
+ */
+export function isOwnedWork(
+  incoming: GalleryIdentity,
+  owned: GalleryIdentity
+): boolean {
+  if (!intersects(creditKeys(incoming), creditKeys(owned))) return false;
+  const a = withoutCensorship(incoming),
+    b = withoutCensorship(owned);
+  const pageGap = pageDifference(a, b);
+  if (pageGap === "different work") return false;
+  const keysA = keySets(a),
+    keysB = keySets(b);
+  return (
+    intersects(keysA.exact, keysB.exact) ||
+    (pageGap !== null && intersects(keysA.core, keysB.core))
   );
 }
 
@@ -2173,59 +2225,97 @@ export async function withDuplicateChecker<T>(
 }
 
 /**
- * Fast check against already-indexed local library archives and
- * cross-source download identities — never scans directories or contacts Kavita.
+ * The checked galleries that are a release of a work the user already has
+ * (`isOwnedWork`). A fast check against already-indexed local library archives
+ * and download identities — never scans directories or contacts Kavita.
  */
-export async function findKnownLibraryDuplicateKeys(
+export async function findOwnedWorkKeys(
   incoming: GalleryIdentity[]
 ): Promise<Set<string>> {
   if (!incoming.length) return new Set();
   if (changedArchives.size) await scanLibrary(false, true);
   return withDiskChecks((verify) => {
-    const duplicates = knownDuplicateKeys(incoming, verify);
-    return () => duplicates;
+    const keys = ownedWorkKeys(incoming, verify);
+    return () => keys;
   });
 }
 
-function knownDuplicateKeys(
+/** Whether a known identity stands for something the user has, not just something they looked at. */
+function ownedCandidates(): (candidate: GalleryIdentity) => boolean {
+  const owned = ownedGalleryKeys();
+  const tasks = duplicateTasksByGallery();
+  return (candidate) =>
+    candidate.path
+      ? true
+      : owned.has(identityKey(candidate)) || tasks.has(identityKey(candidate));
+}
+
+function ownedWorkKeys(
   incoming: GalleryIdentity[],
   verify: Verify
 ): Set<string> {
   const index = getStoredIndex();
-  if (!index.entries.size) return new Set();
-  const owned = ownedGalleryKeys();
-  const tasks = duplicateTasksByGallery();
-  const eligible = (candidate: GalleryIdentity) =>
-    candidate.path
-      ? true
-      : owned.has(identityKey(candidate)) || tasks.has(identityKey(candidate));
-  const duplicates = new Set<string>();
+  const tags = galleryTagIndex();
+  const eligible = ownedCandidates();
+  const found = new Set<string>();
   for (const item of incoming) {
     const key = identityKey(item);
     for (const candidate of index.bySourceKey.get(key) ?? []) {
-      if (eligible(candidate))
-        verify(candidate.path, () => duplicates.add(key));
+      if (eligible(candidate)) verify(candidate.path, () => found.add(key));
     }
-    if (duplicates.has(key)) continue;
-    const titleCandidates = new Set<GalleryIdentity>();
-    for (const title of indexTitleKeys(item))
-      for (const candidate of index.byTitle.get(title) ?? [])
-        if (eligible(candidate)) titleCandidates.add(candidate);
-    for (const candidate of titleCandidates) {
-      if (
-        !candidate.path &&
-        candidate.source === item.source &&
-        candidate.galleryId === item.galleryId
-      )
-        continue;
+    if (found.has(key)) continue;
+    const titles = new Set([
+      ...indexTitleKeys(item),
+      ...indexTitleKeys(withoutCensorship(item)),
+    ]);
+    const candidates = new Set<GalleryIdentity>();
+    for (const title of titles)
+      for (const bucket of [index.byTitle.get(title), tags.byTitle.get(title)])
+        for (const candidate of bucket ?? [])
+          if (eligible(candidate)) candidates.add(candidate);
+    for (const candidate of candidates) {
+      if (!candidate.path && identityKey(candidate) === key) continue;
       // The metadata comparison is cheap in memory; only a real match costs a filesystem check.
-      // A better edition of an owned copy is not a duplicate of it.
-      if (
-        duplicateReasons(item, candidate).length > 0 &&
-        !betterEditionReasons(item, candidate).length
-      )
-        verify(candidate.path, () => duplicates.add(key));
+      if (isOwnedWork(item, candidate))
+        verify(candidate.path, () => found.add(key));
     }
   }
-  return duplicates;
+  return found;
+}
+
+/** Titles less alike than this are other works, unless the page counts agree. */
+const CLOSE_TITLE = 0.6;
+
+/**
+ * The owned work closest to a gallery the user says they have, though
+ * `isOwnedWork` did not recognize it: one by the same artist or circle with a
+ * similar title or the same length. Null when nothing comes close.
+ */
+export function closestOwnedCopy(item: GalleryIdentity): string | null {
+  const eligible = ownedCandidates();
+  const credits = creditKeys(item);
+  const title = coreTitle(item.title).toLowerCase();
+  let closest: { title: string; score: number } | null = null;
+  for (const candidate of [
+    ...[...getStoredIndex().entries.values()].map(({ identity }) => identity),
+    ...[...galleryTagIndex().profiles.values()].flatMap(
+      ({ identity }) => identity ?? []
+    ),
+  ]) {
+    if (
+      !candidate.title ||
+      identityKey(candidate) === identityKey(item) ||
+      !eligible(candidate) ||
+      !intersects(credits, creditKeys(candidate))
+    )
+      continue;
+    const alike = similarity(title, coreTitle(candidate.title).toLowerCase());
+    const samePages =
+      Boolean(item.pageCount) && item.pageCount === candidate.pageCount;
+    if (alike < CLOSE_TITLE && !samePages) continue;
+    const score = alike + (samePages ? 0.5 : 0);
+    if (!closest || score > closest.score)
+      closest = { title: candidate.title, score };
+  }
+  return closest?.title ?? null;
 }

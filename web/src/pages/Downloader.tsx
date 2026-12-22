@@ -1481,7 +1481,9 @@ export function Downloader() {
               }
               onClose={() => setFeedbackItem(null)}
               onAction={(request) => void updateFeedback(request)}
-              onDismiss={() => void doDismissGallery(feedbackItem)}
+              onDismiss={(reason) =>
+                void doDismissGallery(feedbackItem, reason)
+              }
             />
           )}
         </React.Suspense>

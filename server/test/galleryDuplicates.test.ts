@@ -25,7 +25,9 @@ const {
   rememberDuplicateLibraryRoots,
   lookupLibraryMatches,
   scanLibraryArchives,
-  findKnownLibraryDuplicateKeys,
+  closestOwnedCopy,
+  findOwnedWorkKeys,
+  isOwnedWork,
 } = await import("../src/services/galleryDuplicates.js");
 const {
   getDownloaderSettings,
@@ -47,6 +49,7 @@ const { buildZip } = await import("../src/downloader/zip.js");
 const { createProtectedMerge } = await import("../src/merge/index.js");
 const { recordGalleryTags } =
   await import("../src/services/recommendations.js");
+import type { GalleryIdentity } from "../src/services/galleryDuplicates.js";
 import type { DoujinGallery } from "../src/downloader/types.js";
 import type { KavitaSeriesMetadataDto } from "../src/kavita/types.js";
 import { readJson } from "./helpers/json.js";
@@ -478,13 +481,74 @@ test("a renamed library archive is a possible duplicate and keeps the gallery ou
   assert.equal(check.reports[2].matches.length, 0);
   assert.deepEqual(
     [
-      ...(await findKnownLibraryDuplicateKeys([
+      ...(await findOwnedWorkKeys([
         item,
         { ...item, galleryId: "2002", pageCount: 3 },
+        { ...item, galleryId: "2003", title: "Ganyu 2" },
       ])),
     ],
-    ["hitomi:2001"]
+    ["hitomi:2001", "hitomi:2002"],
+    "recommendations also hide a release with an extra page"
   );
+});
+
+test("an owned work is recognized in any release, and a different work never is", () => {
+  const copy = {
+    source: "library",
+    galleryId: "x",
+    path: "x",
+    title: "The Lantern Keeper",
+    artists: ["mana"],
+    language: "english",
+    pageCount: 24,
+  };
+  const incoming = {
+    ...copy,
+    source: "hitomi",
+    galleryId: "9",
+    path: undefined,
+  };
+  for (const [name, patch] of [
+    ["same release", {}],
+    ["an extra credit page", { pageCount: 25 }],
+    ["another language", { language: "japanese" }],
+    ["an uncensored edition", { title: "The Lantern Keeper [Decensored]" }],
+    ["credited to the circle", { artists: ["Moonlit"], groups: ["Mana"] }],
+    [
+      "credited in the title",
+      { artists: ["m."], title: "(C97) [Moonlit (Mana)] The Lantern Keeper" },
+    ],
+    ["unknown length", { pageCount: undefined }],
+  ] satisfies [string, Partial<GalleryIdentity>][])
+    assert.equal(isOwnedWork({ ...incoming, ...patch }, copy), true, name);
+  for (const [name, patch] of [
+    ["a sequel", { title: "The Lantern Keeper 2" }],
+    ["another part", { title: "The Lantern Keeper (Kouhen)" }],
+    ["another artist", { artists: ["someone else"] }],
+    ["a much longer work", { pageCount: 60 }],
+    ["another title", { title: "The Moth Collector" }],
+  ] satisfies [string, Partial<GalleryIdentity>][])
+    assert.equal(isOwnedWork({ ...incoming, ...patch }, copy), false, name);
+});
+
+test("a copy the check missed is named by its artist and title or length", async () => {
+  archive("Lantern.cbz", "The Lantern Keeper", "en", "mana");
+  await scanLibraryArchives();
+  const item = {
+    source: "hitomi",
+    galleryId: "3001",
+    title: "Lantern Keepers",
+    artists: ["mana"],
+    pageCount: 30,
+  };
+  assert.equal(closestOwnedCopy(item), "The Lantern Keeper");
+  assert.equal(
+    closestOwnedCopy({ ...item, title: "灯籠の守り人", pageCount: 2 }),
+    "The Lantern Keeper",
+    "a translated title still has the same length"
+  );
+  assert.equal(closestOwnedCopy({ ...item, title: "Moth" }), null);
+  assert.equal(closestOwnedCopy({ ...item, artists: ["someone"] }), null);
 });
 
 test("duplicate reports, library matches, and recommendation checks share probes until external deletion expires", async (t) => {
@@ -508,10 +572,7 @@ test("duplicate reports, library matches, and recommendation checks share probes
     (await lookupLibraryMatches([incoming])).reports[0].matches[0].path,
     file
   );
-  assert.deepEqual(
-    await findKnownLibraryDuplicateKeys([incoming]),
-    new Set(["nhentai:2"])
-  );
+  assert.deepEqual(await findOwnedWorkKeys([incoming]), new Set(["nhentai:2"]));
 
   await fs.promises.unlink(file);
   t.mock.timers.tick(4_999);
@@ -529,7 +590,7 @@ test("duplicate reports, library matches, and recommendation checks share probes
     (await lookupLibraryMatches([incoming])).reports[0].matches,
     []
   );
-  assert.deepEqual(await findKnownLibraryDuplicateKeys([incoming]), new Set());
+  assert.deepEqual(await findOwnedWorkKeys([incoming]), new Set());
   assert.equal(probes.mock.callCount(), 2);
 });
 
@@ -635,7 +696,7 @@ test("publishing a download clears a missing-file probe without a library walk",
   await scanLibraryArchives();
   fs.unlinkSync(file);
   const items = [gallery("nhentai", "2")];
-  assert.deepEqual(await findKnownLibraryDuplicateKeys(items), new Set());
+  assert.deepEqual(await findOwnedWorkKeys(items), new Set());
   const listing = t.mock.method(fs.promises, "readdir");
   archive("Downloaded.cbz");
   await noteDownloadedArchive(file, gallery("hitomi"));
