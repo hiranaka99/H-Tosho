@@ -17,6 +17,8 @@ import {
   providerOrderFor,
 } from "./settings.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
+import { kavitaEntries } from "./kavitaEntries.js";
+import type { KavitaSeries } from "../kavita/types.js";
 
 export function currentMatchConnection(): string {
   return kavitaConnectionKey(getKavitaConnection().baseUrl);
@@ -282,6 +284,7 @@ export interface MatchSuggestionTarget {
   libraryName: string;
   cover?: string;
   pages?: number;
+  providerEntries?: KavitaSeries["providerEntries"];
 }
 
 /** Offer a search's candidates for review, replacing the series' earlier suggestion. */
@@ -292,7 +295,7 @@ export function saveMatchSuggestion(
 ): void {
   const db = getDb();
   const candidates = outcome.candidates.filter(
-    (item) => item.score >= AUTO_MATCH_THRESHOLD
+    (item) => item.idInKavita || item.score >= AUTO_MATCH_THRESHOLD
   );
   if (candidates.length) {
     const value = {
@@ -391,6 +394,7 @@ export async function scanMatchSuggestions(options: {
           libraryName: library.name,
           cover: item.cover,
           pages: item.pages,
+          providerEntries: item.providerEntries,
         });
       }
     }
@@ -452,6 +456,7 @@ export async function scanMatchSuggestions(options: {
     const outcome = await autoMatch(series, {
       providerOrder,
       type,
+      knownEntries: kavitaEntries(series),
       credentials,
       enabledProviders,
       searchAll: true,

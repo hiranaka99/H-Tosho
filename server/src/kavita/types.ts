@@ -267,6 +267,8 @@ export interface KavitaSeries {
   cover?: string;
   /** Series folder as seen by Kavita (container path under Docker). */
   folderPath?: string;
+  /** The series' Metadata Provider entries Kavita stores ids for: provider id to series id. */
+  providerEntries?: Record<string, string>;
 }
 /** Volume as returned by GET /api/Series/volumes (only consumed fields). */
 export interface KavitaVolumeDto {

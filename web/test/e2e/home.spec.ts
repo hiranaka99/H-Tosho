@@ -132,6 +132,7 @@ test.beforeEach(async ({ page }) => {
               ...match.candidate,
               title: "Evening collection",
               score: 0.89,
+              idInKavita: true,
             },
           },
         ],
@@ -252,6 +253,10 @@ test("Home is first in navigation, shows four live sections, and shares recommen
       exact: true,
     })
   ).toBeVisible();
+  // Only the second candidate's id is in Kavita.
+  await expect(
+    page.getByText("ID saved in Kavita", { exact: true })
+  ).toHaveCount(1);
   await expect(
     page.getByRole("link", { name: "2 matches to review", exact: true })
   ).toHaveCount(0);
@@ -422,6 +427,7 @@ test("review opens the discovered candidate directly, returns to provider matche
             providerId: "mangadex",
             providerSeriesId: "alternative",
             title: "Alternative edition",
+            idInKavita: true,
           },
         ],
         best: match.candidate,
@@ -452,7 +458,9 @@ test("review opens the discovered candidate directly, returns to provider matche
     finishSearch();
   }
   await expect(
-    dialog.getByRole("button", { name: /Alternative edition/ })
+    dialog.getByRole("button", {
+      name: /ID saved in Kavita.*Alternative edition/,
+    })
   ).toBeVisible();
   await expect(
     dialog.getByText("Searching providers…", { exact: true })

@@ -165,6 +165,12 @@ const SCAN_TASK_QUEUES = ["default", "scan"] as const;
 
 /** The H-Tosho view of a Kavita series DTO (GET /api/Series/{id}). */
 export function kavitaSeriesFromDto(series: KavitaSeriesDto): KavitaSeries {
+  // Kavita sends 0 for an id it doesn't have.
+  const { aniListId, malId } = series;
+  const providerEntries = {
+    ...(aniListId && aniListId > 0 ? { anilist: String(aniListId) } : {}),
+    ...(malId && malId > 0 ? { myanimelist: String(malId) } : {}),
+  };
   return {
     id: series.id,
     libraryId: series.libraryId,
@@ -182,6 +188,7 @@ export function kavitaSeriesFromDto(series: KavitaSeriesDto): KavitaSeries {
     // The filename is not a public URL; its presence enables our proxy.
     cover: series.coverImage ?? undefined,
     folderPath: series.folderPath ?? undefined,
+    ...(Object.keys(providerEntries).length ? { providerEntries } : {}),
   };
 }
 

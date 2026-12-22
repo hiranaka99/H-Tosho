@@ -26,6 +26,8 @@ export interface CandidateMatch {
   coverUrl?: string;
   summary?: string;
   score: number;
+  /** Kavita stores the id of this entry, or of one it is linked to, for the series. */
+  idInKavita?: boolean;
 }
 
 function parseCandidateMatch(value: unknown): CandidateMatch | null {
@@ -51,6 +53,7 @@ function parseCandidateMatch(value: unknown): CandidateMatch | null {
     ...(typeof year === "number" ? { year } : {}),
     ...(typeof coverUrl === "string" ? { coverUrl } : {}),
     ...(typeof summary === "string" ? { summary } : {}),
+    ...(readField(value, "idInKavita") === true ? { idInKavita: true } : {}),
   };
 }
 
@@ -69,7 +72,8 @@ export interface MatchOutcome {
   /**
    * The best candidate may be applied without a person choosing it: its title
    * is exact or near-exact, no part number speaks against it, and no other
-   * work fits as well.
+   * work fits as well. An entry Kavita stores the id of needs less: see
+   * `knownMatch()`.
    */
   certain: boolean;
   /** Other candidates the Metadata Providers link to the best one as the same work. */
@@ -91,6 +95,8 @@ export interface AutoMatchOptions {
   providerOrder?: string[];
   /** Media type hint (MANGA | NOVEL | COMIC | WEBTOON). */
   type?: MediaType;
+  /** The entries Kavita stores ids for: provider id to series id. */
+  knownEntries?: Record<string, string>;
   /** Search query override (defaults to series name). */
   query?: string;
   /** Threshold override. */
@@ -130,18 +136,25 @@ const isUnlikely = (
   (colored === true && !NAMES_COLOR.test(series.name));
 
 /**
- * Whether two candidates are one work: they name the same entry on at least
- * one Metadata Provider and different entries on none. Two entries of one
- * provider, such as a coloured edition, therefore stay apart.
+ * Compare the entries two sources name for a work, by Metadata Provider. They
+ * are "same" when they name the same entry on at least one provider and
+ * different entries on none.
  */
-function isSameWork(a: ScoredCandidate, b: ScoredCandidate): boolean {
-  const shared = Object.keys(a.entries).filter((id) =>
-    Object.hasOwn(b.entries, id)
-  );
-  return (
-    shared.length > 0 && shared.every((id) => a.entries[id] === b.entries[id])
-  );
+function compareEntries(
+  a: Record<string, string>,
+  b: Record<string, string>
+): "same" | "different" | "unrelated" {
+  const shared = Object.keys(a).filter((id) => Object.hasOwn(b, id));
+  if (!shared.length) return "unrelated";
+  return shared.every((id) => a[id] === b[id]) ? "same" : "different";
 }
+
+/**
+ * Whether two candidates are one work. Two entries of one provider, such as a
+ * coloured edition, stay apart.
+ */
+const isSameWork = (a: ScoredCandidate, b: ScoredCandidate): boolean =>
+  compareEntries(a.entries, b.entries) === "same";
 
 /** Best first. Equal scores are compared by the titles as written. */
 function byTitle(a: TitleComparison, b: TitleComparison): number {
@@ -205,6 +218,47 @@ function withoutDuplicates(
   return [...deduped.values()];
 }
 
+/** An exact or near-exact title that no part number speaks against. */
+const isNearExact = ({ titles }: ScoredCandidate): boolean =>
+  titles.score >= CERTAIN_TITLE_SCORE &&
+  (titles.partNumbers === "same" || titles.partNumbers === "none");
+
+/**
+ * The candidate to apply among those Kavita stores the id of, if any. The id
+ * can come from a wrong link or guess, so the title must still be worth
+ * suggesting and no other work may have a better, near-exact one.
+ */
+function knownMatch(
+  candidates: readonly ScoredCandidate[],
+  providerOrder: readonly string[],
+  preferredType?: MediaType
+): ScoredCandidate | undefined {
+  const rank = (c: ScoredCandidate) =>
+    providerOrder.indexOf(c.match.providerId);
+  const order = (a: ScoredCandidate, b: ScoredCandidate) =>
+    Number(a.unlikely) - Number(b.unlikely) ||
+    rank(a) - rank(b) ||
+    byTitle(a.titles, b.titles);
+  const [first, second] = candidates
+    .filter(
+      (c) =>
+        c.match.idInKavita &&
+        c.titles.score >= AUTO_MATCH_THRESHOLD &&
+        c.titles.partNumbers !== "different"
+    )
+    .toSorted(order);
+  if (first === undefined || (second && order(first, second) === 0))
+    return undefined;
+  return candidates.some(
+    (c) =>
+      !c.match.idInKavita &&
+      isNearExact(c) &&
+      byTitleAndKind(c, first, preferredType) < 0
+  )
+    ? undefined
+    : first;
+}
+
 /**
  * The candidate we may apply without a person choosing it, if any. Candidates
  * that fit equally well must all be the same work; the one from the first
@@ -215,12 +269,7 @@ function certainMatch(
   providerOrder: readonly string[],
   preferredType?: MediaType
 ): ScoredCandidate | undefined {
-  if (
-    best === undefined ||
-    best.titles.score < CERTAIN_TITLE_SCORE ||
-    (best.titles.partNumbers !== "same" && best.titles.partNumbers !== "none")
-  )
-    return undefined;
+  if (best === undefined || !isNearExact(best)) return undefined;
   const rank = (c: ScoredCandidate) =>
     providerOrder.indexOf(c.match.providerId);
   const [first, ...others] = [
@@ -255,10 +304,37 @@ export async function autoMatch(
           : "does not list this type of series";
     } else providers.push(provider);
   }
+  const knownEntries = options.knownEntries ?? {};
   const query = options.query ?? series.name;
   const candidates: ScoredCandidate[] = [];
   const searchedProviders: string[] = [];
   const errors: Record<string, string> = {};
+
+  const scored = (r: SearchResult): ScoredCandidate => {
+    // Score against every known title variant: folder names often match
+    // a romanized or alternate title the display title misses. The best
+    // scoring variant becomes the candidate's displayed title.
+    const { titles, title } = bestVariant(series.name, r);
+    const entries = { ...r.sameWork, [r.providerId]: r.providerSeriesId };
+    return {
+      match: {
+        providerId: r.providerId,
+        providerSeriesId: r.providerSeriesId,
+        title,
+        type: r.type,
+        year: r.year,
+        coverUrl: r.coverUrl,
+        summary: r.summary,
+        score: titles.score,
+        ...(compareEntries(entries, knownEntries) === "same"
+          ? { idInKavita: true }
+          : {}),
+      },
+      titles,
+      entries,
+      unlikely: isUnlikely(series, r),
+    };
+  };
 
   const searchOneProvider = async (
     provider: MetadataProvider,
@@ -279,25 +355,7 @@ export async function autoMatch(
       for (const r of results) {
         if (!r.title) continue;
         if (options.type === "NOVEL" && r.type !== "NOVEL") continue;
-        // Score against every known title variant: folder names often match
-        // a romanized or alternate title the display title misses. The best
-        // scoring variant becomes the candidate's displayed title.
-        const { titles, title } = bestVariant(series.name, r);
-        out.push({
-          match: {
-            providerId: provider.id,
-            providerSeriesId: r.providerSeriesId,
-            title,
-            type: r.type,
-            year: r.year,
-            coverUrl: r.coverUrl,
-            summary: r.summary,
-            score: titles.score,
-          },
-          titles,
-          entries: { ...r.sameWork, [provider.id]: r.providerSeriesId },
-          unlikely: isUnlikely(series, r),
-        });
+        out.push(scored(r));
       }
       return out;
     } catch (err) {
@@ -321,7 +379,45 @@ export async function autoMatch(
     }
   };
 
+  /** Read the entry Kavita stores the id of when the search didn't return it. */
+  const addKnownEntry = async (): Promise<void> => {
+    if (candidates.some((c) => c.match.idInKavita)) return;
+    const provider = providers.find(({ id }) =>
+      Object.hasOwn(knownEntries, id)
+    );
+    const id = provider && knownEntries[provider.id];
+    if (
+      !provider ||
+      !id ||
+      candidates.some((c) => c.entries[provider.id] === id)
+    )
+      return;
+    try {
+      provider.setCredentials(options.credentials[provider.id] ?? {});
+      const meta = await provider.getSeriesMetadata(id, options.signal);
+      const type = meta.type ?? "MANGA";
+      if (options.type === "NOVEL" && type !== "NOVEL") return;
+      candidates.push(
+        scored({
+          providerId: provider.id,
+          providerSeriesId: id,
+          title: meta.title,
+          altTitles: meta.titleOptions,
+          type,
+          year: meta.year,
+          coverUrl: meta.coverUrl,
+          summary: meta.summary,
+        })
+      );
+    } catch (err) {
+      options.signal?.throwIfAborted();
+      errors[provider.id] ??= err instanceof Error ? err.message : String(err);
+    }
+  };
+
   await searchProviders(query);
+  await addKnownEntry();
+  const known = () => candidates.some((c) => c.match.idInKavita);
 
   // No confident match with the full series name? Kavita names often concatenate
   // title + subtitle ("Aizome - Fill With LOVE") and provider title search can't
@@ -331,7 +427,7 @@ export async function autoMatch(
   // providers.
   const bestScore = () =>
     candidates.reduce((m, c) => Math.max(m, c.titles.score), 0);
-  if (bestScore() < threshold) {
+  if (bestScore() < threshold && (options.searchAll || !known())) {
     const exitBar = options.searchAll ? CERTAIN_TITLE_SCORE : threshold;
     for (const part of titleSearchParts(query)) {
       if (part === query) continue;
@@ -355,20 +451,26 @@ export async function autoMatch(
     }
     return n;
   };
+  // Kavita's entry comes first, unless only another title is worth suggesting.
+  const tier = ({ match, titles }: ScoredCandidate) =>
+    (titles.score >= threshold ? 2 : 0) + (match.idInKavita ? 1 : 0);
   merged.sort(
     (a, b) =>
+      tier(b) - tier(a) ||
       byTitleAndKind(a, b, options.type) ||
       sharedTokens(b.match) - sharedTokens(a.match)
   );
-  const certain = certainMatch(
-    merged,
-    providers.map((provider) => provider.id),
-    options.type
-  );
+  const order = providers.map((provider) => provider.id);
+  let certain = known()
+    ? knownMatch(merged, order, options.type)
+    : certainMatch(merged, order, options.type);
+  // Kavita names another entry on the same provider, so one of them is wrong.
+  if (certain && compareEntries(certain.entries, knownEntries) === "different")
+    certain = undefined;
   if (certain) merged = [certain, ...merged.filter((c) => c !== certain)];
   const top = merged[0];
   return {
-    matched: !!top && top.titles.score >= threshold,
+    matched: !!top && (top.titles.score >= threshold || !!top.match.idInKavita),
     certain: !!certain,
     sameWork: merged
       .slice(1)

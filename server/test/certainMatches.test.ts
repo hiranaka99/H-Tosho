@@ -26,6 +26,7 @@ const { runJob } = await import("../src/jobs/executor.js");
 const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
 const { listMatchSuggestions, rejectMatchCandidate } =
   await import("../src/services/matchSuggestions.js");
+const { autoMatch } = await import("../src/match/autoMatcher.js");
 const { api } = await import("../src/routes/api.js");
 const { readComicInfo } = await import("../src/lib/cbz.js");
 const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
@@ -80,6 +81,10 @@ beforeEach(() => {
       providerSeriesId: id,
       title: catalog[provider.id][id],
       summary: "From the provider",
+      url:
+        provider.id === "anilist"
+          ? `https://anilist.co/manga/${id}`
+          : undefined,
       genres: [],
       tags: [],
       writers: [],
@@ -95,11 +100,16 @@ afterEach(() => {
 
 let servers = 0;
 /** A Kavita whose library was empty when a scan first saw it, then got series 1. */
-async function addSeries(name: string, folder?: string, pages?: number) {
+async function addSeries(
+  name: string,
+  folder?: string,
+  pages?: number,
+  ids: { aniListId?: number; malId?: number } = {}
+) {
   const kavita = fakeKavita({ 1: [] }, undefined, {
     names: { 1: name },
     folder,
-    details: { 1: { series: { pages } } },
+    details: { 1: { series: { pages, ...ids } } },
   });
   const baseUrl = `https://certain-${++servers}.test`;
   const connect = () => setKavitaConnection({ baseUrl, apiKey: "key" });
@@ -110,6 +120,7 @@ async function addSeries(name: string, folder?: string, pages?: number) {
   kavita.state.libraries = { 1: [1] };
   connect();
   return {
+    state: kavita.state,
     /** Run a Task: its result, and the series it wrote to Kavita. */
     async run(...job: Parameters<typeof scanJob>) {
       kavita.written.clear();
@@ -125,6 +136,12 @@ const suggestions = () =>
     libraryName,
     title: candidate.title,
   }));
+
+/** The candidate Home offers first: its id, and whether Kavita has that id. */
+function firstSuggested() {
+  const [{ candidate }] = listMatchSuggestions();
+  return [candidate.providerSeriesId, candidate.idInKavita];
+}
 
 /** The series' match as the Libraries page lists it. */
 async function match() {
@@ -411,6 +428,203 @@ for (const [name, written, chosen] of [
     assert.deepEqual((await kavita.run()).written, written);
     if (chosen) assert.equal((await match()).providerSeriesId, chosen);
   });
+
+for (const [name, type, payload] of TASKS)
+  test(`${name} settles a tie with the AniList id Kavita has`, async () => {
+    provide({ anilist: { 7: "Monster", 8: "Monster" } });
+    const kavita = await addSeries("Monster", undefined, undefined, {
+      aniListId: 8,
+      malId: 0,
+    });
+    assert.deepEqual((await kavita.run(type, payload)).written, [1]);
+    assert.equal((await match()).providerSeriesId, "8");
+    assert.deepEqual(suggestions(), []);
+  });
+
+for (const [why, name, ids, catalogs, linked, chosen] of [
+  [
+    "a MyAnimeList id settles a tie through AniList's link",
+    "Monster",
+    { malId: 1 },
+    { anilist: { 7: "Monster", 8: "Monster" } },
+    { "anilist:7": { myanimelist: "2" }, "anilist:8": { myanimelist: "1" } },
+    "8",
+  ],
+  [
+    "an AniList id settles a tie through MangaDex's link",
+    "Monster",
+    { aniListId: 8 },
+    { mangadex: { "md-7": "Monster", "md-8": "Monster" } },
+    { "mangadex:md-7": { anilist: "7" }, "mangadex:md-8": { anilist: "8" } },
+    "md-8",
+  ],
+  [
+    "the first provider in the user's order wins when several have the id's entry",
+    "Monster",
+    { aniListId: 8 },
+    { mangadex: { "md-8": "Monster" }, anilist: { 8: "Monster" } },
+    { "mangadex:md-8": { anilist: "8" } },
+    "md-8",
+  ],
+  [
+    "an id is enough for a title that only partly matches",
+    "Frieren",
+    { aniListId: 7 },
+    { anilist: { 7: "Frieren: Beyond Journey's End" } },
+    {},
+    "7",
+  ],
+  [
+    "an id of 0 is no id",
+    "Monster",
+    { aniListId: 0, malId: 0 },
+    { anilist: { 7: "Monster", 8: "Monster" } },
+    {},
+    undefined,
+  ],
+  [
+    "an id whose entry has a worse title than another is not trusted",
+    "Frieren",
+    { aniListId: 7 },
+    { anilist: { 7: "Frieren: Beyond Journey's End", 8: "Frieren" } },
+    {},
+    undefined,
+  ],
+  [
+    "an id whose entry is another part is not trusted",
+    "JoJo Part 4",
+    { aniListId: 7 },
+    { anilist: { 7: "JoJo Part 7" } },
+    {},
+    undefined,
+  ],
+  [
+    "an id whose entry has an unrelated title is not trusted",
+    "Monster",
+    { aniListId: 7 },
+    { anilist: { 7: "Yotsuba" } },
+    {},
+    undefined,
+  ],
+  [
+    "AniList and MyAnimeList ids of different manga leave the choice to the user",
+    "Monster",
+    { aniListId: 7, malId: 2 },
+    { anilist: { 7: "Monster" } },
+    { "anilist:7": { myanimelist: "1" } },
+    undefined,
+  ],
+  [
+    "ids the providers can't be compared with change nothing",
+    "Monster",
+    { malId: 1 },
+    { anilist: { 7: "Monster" } },
+    {},
+    "7",
+  ],
+] as const)
+  test(why, async () => {
+    provide(catalogs, linked);
+    const kavita = await addSeries(name, undefined, undefined, ids);
+    assert.deepEqual((await kavita.run()).written, chosen ? [1] : []);
+    if (chosen) assert.equal((await match()).providerSeriesId, chosen);
+    else assert.equal(suggestions().length, 1);
+  });
+
+test("the entry of an id is read when the search doesn't return it", async () => {
+  provide({ anilist: { 7: "Monster" } });
+  getProvider("anilist")!.search = async () => [];
+  const kavita = await addSeries("Monster", undefined, undefined, {
+    aniListId: 7,
+  });
+  assert.deepEqual((await kavita.run()).written, [1]);
+  assert.equal((await match()).providerSeriesId, "7");
+});
+
+test("an id whose entry the search missed stops another exact title from being applied", async () => {
+  provide({ anilist: { 7: "Yotsuba", 8: "Monster" } });
+  const { search } = getProvider("anilist")!;
+  getProvider("anilist")!.search = async (...args) =>
+    (await search(...args)).filter((r) => r.providerSeriesId !== "7");
+  const kavita = await addSeries("Monster", undefined, undefined, {
+    aniListId: 7,
+  });
+  assert.deepEqual((await kavita.run()).written, []);
+  // Both can be reviewed: the exact title first, then the entry of the id.
+  assert.deepEqual(firstSuggested(), ["8", undefined]);
+  rejectMatchCandidate(1, "anilist", "8");
+  assert.deepEqual(firstSuggested(), ["7", true]);
+});
+
+test("an id whose entry can't be read leaves the exact title to the user", async () => {
+  provide({ anilist: { 8: "Monster" } });
+  getProvider("anilist")!.getSeriesMetadata = async () => {
+    throw new Error("not found");
+  };
+  const kavita = await addSeries("Monster", undefined, undefined, {
+    aniListId: 7,
+  });
+  assert.deepEqual((await kavita.run()).written, []);
+  assert.equal(suggestions().length, 1);
+});
+
+test("a manga's id does not bring it into a light-novel library", async () => {
+  provide({ anilist: { 7: "Monster" } });
+  const { candidates, certain } = await autoMatch(
+    { id: 1, name: "Monster" },
+    {
+      type: "NOVEL",
+      knownEntries: { anilist: "7" },
+      credentials: {},
+      enabledProviders: ["anilist"],
+      providerOrder: ["anilist"],
+    }
+  );
+  assert.deepEqual(candidates, []);
+  assert.equal(certain, false);
+});
+
+test("an id is ignored once H-Tosho wrote the link it may come from", async () => {
+  provide({ anilist: { 7: "Monster" } });
+  const kavita = await addSeries("Monster");
+  assert.deepEqual((await kavita.run()).written, [1]);
+  // Kavita+ looks up both ids from that link, then the series is unmatched.
+  Object.assign(kavita.state.details[1].series!, { aniListId: 7, malId: 1 });
+  getDb().delete(schema.seriesMatches).run();
+  provide(
+    { anilist: { 7: "Monster", 8: "Monster" } },
+    { "anilist:7": { myanimelist: "1" } }
+  );
+  assert.deepEqual((await kavita.run("match-unmatched")).written, []);
+  assert.equal(suggestions().length, 1);
+});
+
+test("a rejected candidate is not applied because Kavita has its id", async () => {
+  provide({ anilist: { 7: "Monster", 8: "Monster" } });
+  const kavita = await addSeries("Monster");
+  await kavita.run();
+  rejectMatchCandidate(1, "anilist", "7");
+  Object.assign(kavita.state.details[1].series!, { aniListId: 7 });
+  assert.deepEqual((await kavita.run("match-unmatched")).written, []);
+});
+
+test("Identify marks the entry Kavita has the id of and lists it first", async () => {
+  provide({ anilist: { 7: "Monster", 8: "Monster" } });
+  await addSeries("Monster", undefined, undefined, { aniListId: 8 });
+  const { candidates } = await readJson(
+    await api.request("/series/1/identify", { headers: webAppHeaders })
+  );
+  assert.deepEqual(
+    candidates.map((c: { providerSeriesId: string; idInKavita?: boolean }) => [
+      c.providerSeriesId,
+      c.idInKavita,
+    ]),
+    [
+      ["8", true],
+      ["7", undefined],
+    ]
+  );
+});
 
 test("a candidate the user rejected is not suggested again", async () => {
   provide({ anilist: { 7: "Frieren: Beyond Journey's End" } });
