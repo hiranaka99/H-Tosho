@@ -17,8 +17,12 @@ const { runBetterEditionSearch, seriesScope } =
   await import("../src/services/betterEditionSearch.js");
 const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
-const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
-  await import("../src/services/settings.js");
+const {
+  setDownloaderSettings,
+  setKavitaConnection,
+  DEFAULT_DOWNLOADER,
+  setDoujinFeatures,
+} = await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
@@ -177,6 +181,7 @@ beforeEach(() => {
     getDb().delete(table).run();
   // Reopening drops in-memory duplicate state, as a restart would.
   closeDb();
+  setDoujinFeatures(true);
   libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));
   seriesDir = path.join(libraryRoot, "Sample Series");
   fs.mkdirSync(seriesDir);

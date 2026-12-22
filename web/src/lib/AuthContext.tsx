@@ -1,5 +1,6 @@
 import * as React from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { saveDoujinFeatures } from "./api/settings";
 import { Loader2, LockKeyhole } from "lucide-react";
 import {
   authStatus,
@@ -20,6 +21,7 @@ import { AuthContext } from "./appContexts";
 import { createSingleFlight, writeAuthSessionHint } from "./authBootstrap";
 
 export interface AuthContextValue extends AuthStatus {
+  setDoujinFeatures: (enabled: boolean) => Promise<void>;
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -62,15 +64,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     writeAuthSessionHint(false);
     void qc.cancelQueries();
     qc.clear();
-    setStatus({ setupRequired: false, authenticated: false, username: null });
+    setStatus({
+      setupRequired: false,
+      authenticated: false,
+      username: null,
+      doujinFeatures: null,
+    });
   }, [qc]);
   const handleAuthenticated = React.useCallback((next: AuthStatus) => {
     writeAuthSessionHint(next.authenticated);
     setStatus(next);
   }, []);
+  const setDoujinFeatures = React.useCallback(async (enabled: boolean) => {
+    await saveDoujinFeatures(enabled);
+    setStatus((current) =>
+      current?.authenticated
+        ? { ...current, doujinFeatures: enabled ? "on" : "off" }
+        : current
+    );
+  }, []);
   const value = React.useMemo<AuthContextValue | null>(
-    () => (status ? { ...status, refresh, logout } : null),
-    [status, refresh, logout]
+    () => (status ? { ...status, refresh, logout, setDoujinFeatures } : null),
+    [status, refresh, logout, setDoujinFeatures]
   );
 
   if (!status || !value) {
@@ -102,13 +117,69 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     );
   }
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {status.doujinFeatures === "unanswered" ||
+      status.doujinFeatures === null ? (
+        <DoujinFeaturesQuestion />
+      ) : (
+        children
+      )}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth(): AuthContextValue {
   const value = React.useContext(AuthContext);
   if (!value) throw new Error("useAuth must be used inside AuthProvider");
   return value;
+}
+
+function DoujinFeaturesQuestion() {
+  const { setDoujinFeatures } = useAuth();
+  const answer = useMutation({ mutationFn: setDoujinFeatures });
+  return (
+    <main className="flex h-full items-center justify-center overflow-y-auto p-4">
+      <Card className="w-full max-w-md shadow-lg">
+        <CardContent className="flex flex-col gap-4">
+          <h1 className="text-xl font-semibold tracking-tight">
+            Use doujinshi features?
+          </h1>
+          <p className="text-sm">
+            These features show adult content. H-Tosho will contact gallery
+            sites for recommendations, searches and downloads.
+          </p>
+          <p className="text-sm text-muted">
+            You can match your library either way. Change your choice anytime in
+            Settings → Sources.
+          </p>
+          {answer.error && (
+            <p role="alert" className="text-sm text-danger">
+              {answer.error.message}
+            </p>
+          )}
+          <div className="flex gap-3">
+            <Button
+              className="flex-1"
+              variant="outline"
+              disabled={answer.isPending}
+              onClick={() => answer.mutate(false)}
+            >
+              Keep off
+            </Button>
+            <Button
+              className="flex-1"
+              variant="outline"
+              disabled={answer.isPending}
+              onClick={() => answer.mutate(true)}
+            >
+              Turn on
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    </main>
+  );
 }
 
 function AuthScreen({

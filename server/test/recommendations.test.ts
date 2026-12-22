@@ -24,10 +24,11 @@ const { doujinProviders } = await import("../src/downloader/providers.js");
 const recs = await import("../src/services/recommendations.js");
 const { buildProfile } =
   await import("../src/services/recommendationProfile.js");
-const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
+const { DEFAULT_DOWNLOADER, setDownloaderSettings, setDoujinFeatures } =
   await import("../src/services/settings.js");
 
 initDb();
+setDoujinFeatures(true);
 const originals: Record<string, DoujinProvider> = { ...doujinProviders };
 after(() => {
   for (const [id, provider] of Object.entries(originals)) {
@@ -2132,6 +2133,40 @@ function resetColdProfile(): void {
     });
   }
 }
+
+test("stopping preloading during tag lookups starts no further provider requests", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2031, 0, 1) });
+  resetColdProfile();
+  recs.recordGalleryTags("hitomi", {
+    source: "hitomi",
+    galleryId: "many-tags",
+    title: "Many tags",
+    artists: [],
+    pages: [],
+    tags: Array.from({ length: 24 }, (_, i) => `topic ${i}`),
+  });
+  const pending = Promise.withResolvers<void>();
+  const requests: string[] = [];
+  doujinProviders.hitomi = {
+    ...stubProvider("hitomi", (query) => {
+      requests.push(query);
+      return [];
+    }),
+    async resolveTagInfo(name) {
+      requests.push(name);
+      await pending.promise;
+      return { name, ns: "tag", count: 100 };
+    },
+  };
+  const stop = recs.startRecommendationPreloading();
+  await tick();
+  stop();
+  const before = [...requests];
+  pending.resolve();
+  await settle();
+  assert.ok(before.length > 0);
+  assert.deepEqual(requests, before);
+});
 
 test("Kavita retains term order and spelling when watched terms tie or overlap", () => {
   resetColdProfile();

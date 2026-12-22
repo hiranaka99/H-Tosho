@@ -352,6 +352,7 @@ const TAG_RESOLVE_CONCURRENCY = 8;
 async function resolveTagNames(
   terms: ProfileTerm[],
   provider: DoujinProvider | null | undefined,
+  signal?: AbortSignal,
   known: TagResolutions = new Map()
 ): Promise<TagResolutions> {
   const out: TagResolutions = new Map();
@@ -374,6 +375,7 @@ async function resolveTagNames(
     names,
     TAG_RESOLVE_CONCURRENCY,
     async (name) => {
+      if (signal?.aborted) return null;
       const key = name.toLowerCase();
       if (known.has(key)) return { key, info: known.get(key) ?? null };
       try {
@@ -395,12 +397,14 @@ async function resolveTagNames(
 async function resolveProfileTags(
   profile: TasteProfile,
   provider: DoujinProvider | null | undefined,
+  signal?: AbortSignal,
   known?: TagResolutions
 ): Promise<Map<string, ResolvedTagInfo>> {
   const out = new Map<string, ResolvedTagInfo>();
   for (const [key, info] of await resolveTagNames(
     profile.terms,
     provider,
+    signal,
     known
   ))
     if (info) out.set(key, info);
@@ -601,7 +605,8 @@ async function gatherCandidates(
   downloaded: Set<string>,
   termIndex: Map<string, ProfileTerm>,
   excludeIds?: Set<number>,
-  queryLanguage?: string
+  queryLanguage?: string,
+  signal?: AbortSignal
 ): Promise<Map<string, Candidate>> {
   const out = new Map<string, Candidate>();
   // Run one spec's search, returning its raw results (or null when the query
@@ -609,6 +614,7 @@ async function gatherCandidates(
   const runSpec = async (
     spec: QuerySpec
   ): Promise<DoujinSearchResult[] | null> => {
+    if (signal?.aborted) return null;
     const provider = getDoujinProvider(spec.source);
     if (!provider) return null;
     try {
@@ -1089,7 +1095,8 @@ function candidatePoolExpired(providers: (DoujinProvider | null)[]): boolean {
 
 async function doGenerate(
   date: string,
-  nonce: number
+  nonce: number,
+  signal?: AbortSignal
 ): Promise<CachedRecommendationSet> {
   const rng = mulberry32(hashSeed(`${date}:${nonce}`));
   // Legacy downloads without tags are scraped in the background; this roll
@@ -1110,9 +1117,10 @@ async function doGenerate(
   // profile below reuses these and resolves only what Kavita adds.
   const earlyTags: Promise<TagResolutions> =
     tagProvider && candidatePoolExpired(providers)
-      ? resolveTagNames(localProfileTags(local), tagProvider)
+      ? resolveTagNames(localProfileTags(local), tagProvider, signal)
       : Promise.resolve(new Map());
   const kavitaSignals = await kavitaSignalsBuilt;
+  signal?.throwIfAborted();
   const profile = buildProfile(kavitaSignals, local);
   // Downloaded, queued, owned, dismissed, and unreviewed Following items are
   // hard exclusions. History is initially a freshness exclusion, then becomes
@@ -1173,7 +1181,8 @@ async function doGenerate(
     if (!fresh.size) return;
     for (const result of await eligibleRecommendations(
       [...fresh.values()],
-      eligibility
+      eligibility,
+      { signal }
     ))
       eligibleKeys.add(keyOf(result));
   };
@@ -1207,6 +1216,7 @@ async function doGenerate(
   let candidates = eligibleLibrary();
   let popular = eligiblePopular();
   let resolvedTags = new Map<string, ResolvedTagInfo>();
+  signal?.throwIfAborted();
   if (!fillsPicksAndReserves(candidates, popular)) {
     if (
       profile.terms.length >= MIN_PROFILE_TERMS ||
@@ -1215,8 +1225,10 @@ async function doGenerate(
       resolvedTags = await resolveProfileTags(
         profile,
         tagProvider,
+        signal,
         await earlyTags
       );
+      signal?.throwIfAborted();
       const termIndex = new Map(
         profile.terms.map((term) => [
           `${term.kind}:${term.name.toLowerCase()}`,
@@ -1228,8 +1240,10 @@ async function doGenerate(
         hardExcluded,
         termIndex,
         excludeIds,
-        queryLanguage
+        queryLanguage,
+        signal
       );
+      signal?.throwIfAborted();
       for (const [key, candidate] of fetched)
         pool.candidates.set(key, candidate);
       pool.candidates = new Map([...pool.candidates].slice(-480));
@@ -1241,12 +1255,14 @@ async function doGenerate(
     }
     // The popular fallback only tops up what library candidates cannot fill.
     if (!fillsPicksAndReserves(candidates, [])) {
+      signal?.throwIfAborted();
       const fetchedPopular = await gatherPopular(
         hardExcluded,
         rng,
         excludeIds,
         queryLanguage
       );
+      signal?.throwIfAborted();
       const popularByKey = new Map(
         pool.popular.map((item) => [keyOf(item), item])
       );
@@ -1308,7 +1324,8 @@ async function doGenerate(
       const batch = history.slice(i, i + HISTORY_ELIGIBILITY_BATCH);
       const eligible = await eligibleRecommendations(
         batch.map((entry) => entry.item),
-        eligibility
+        eligibility,
+        { signal }
       );
       const allowed = new Set(eligible);
       for (const entry of batch) {
@@ -1501,14 +1518,17 @@ let inflight: {
 
 function generateFor(
   date: string,
-  nonce: number
+  nonce: number,
+  signal?: AbortSignal
 ): Promise<CachedRecommendationSet> {
   if (inflight && inflight.date === date) return inflight.promise;
   const promise = (async () => {
     let generationNonce = nonce;
     for (;;) {
       const revision = profileRevision;
-      const set = await doGenerate(date, generationNonce);
+      const set = await doGenerate(date, generationNonce, signal);
+      // A set cut short would otherwise be kept as the whole day's.
+      signal?.throwIfAborted();
       if (revision !== profileRevision) {
         generationNonce += 1;
         continue;
@@ -1606,7 +1626,8 @@ export async function getRecommendations({
 
 /** Cover warmer injected by the server (the media proxy's prefetch). */
 export type CoverWarmer = (
-  urls: string[]
+  urls: string[],
+  signal: AbortSignal
 ) => Promise<{ loaded: number; failed: number }>;
 
 /** Attempts per displayed set before cover warming gives up until the set changes. */
@@ -1617,11 +1638,14 @@ let displayedGeneration: string | undefined;
 /**
  * Prepare each day's persisted picks — and their cover images — even when no
  * browser has the app open, so the first visit of the day renders instantly.
+ * Stopping also ends a preparation that is under way before its next request.
  */
 export function startRecommendationPreloading(
   warmCovers?: CoverWarmer
 ): () => void {
   let pending = false;
+  const stopped = new AbortController();
+  const { signal } = stopped;
   // Warming is keyed by the displayed set's generation stamp, so a new day, a
   // manual refresh or a settings re-roll each warm their own covers once.
   let warmed:
@@ -1640,6 +1664,7 @@ export function startRecommendationPreloading(
       warmed = await recommendationMutations.run(
         ["displayed-set"],
         async () => {
+          signal.throwIfAborted();
           const date = localDate();
           const cached = readCached(date);
           // A restarted server holds no Doujin Provider verdicts; judging the cached
@@ -1648,9 +1673,9 @@ export function startRecommendationPreloading(
             await eligibleRecommendations(
               [...cached.items, ...cached.reserve],
               undefined,
-              SERVED_ELIGIBILITY
+              { ...SERVED_ELIGIBILITY, signal }
             );
-          const set = cached ?? (await generateFor(date, 0));
+          const set = cached ?? (await generateFor(date, 0, signal));
           displayedGeneration = set.generatedAt;
           const urls = [...set.items, ...set.reserve]
             .map((item) => item.coverUrl)
@@ -1662,9 +1687,11 @@ export function startRecommendationPreloading(
         }
       );
     }
+    signal.throwIfAborted();
     if (!warmCovers || warmed.attempts >= COVER_WARM_ATTEMPTS) return;
     warmed.attempts++;
-    const { failed } = await warmCovers(warmed.urls);
+    const { failed } = await warmCovers(warmed.urls, signal);
+    if (signal.aborted) return;
     if (failed === 0) warmed.attempts = COVER_WARM_ATTEMPTS;
     else
       console.warn(
@@ -1676,6 +1703,7 @@ export function startRecommendationPreloading(
     pending = true;
     void prepare()
       .catch((error: unknown) => {
+        if (signal.aborted) return;
         console.warn(
           "[recommendations] daily preload failed; retrying in one minute:",
           error
@@ -1690,7 +1718,10 @@ export function startRecommendationPreloading(
   const timer = setInterval(preload, 60_000);
   timer.unref();
   preload();
-  return () => clearInterval(timer);
+  return () => {
+    clearInterval(timer);
+    stopped.abort();
+  };
 }
 
 /** Monotonic nonce so each refresh draws differently (deterministic, unlike Math.random). */

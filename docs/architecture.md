@@ -492,6 +492,17 @@ behaviour is documented in the [README](../README.md) and the
 
 ## Doujin Providers and search
 
+- `services/settings.ts` owns the installation's `doujinFeatures` choice.
+  A missing answer means `unanswered`. The upgrade records `on` for existing
+  accounts. Signed-in auth replies carry the choice to `useAuth()` so the
+  first-run question can precede the app. It and Settings → Sources both
+  save through `PUT /api/settings/doujin-features`.
+- Only `on` makes `doujinFeaturesOn()` true. At startup and on changes,
+  `index.ts` schedules or stops recommendation preloading and Following
+  checks. Switching off cancels Following and Better Edition Search Tasks,
+  and the executor checks the setting before either can start. The download
+  queue checks before claiming each row, leaving running downloads alone.
+  Metadata matching has its own schedule.
 - Each **Doujin Provider** (see the [glossary](../GLOSSARY.md)) is split into
   a pure descriptor and a server-side adapter. The descriptors live in
   `contracts/doujinProviders/` (`hitomi.ts`, `nhentai.ts`, `ehentai.ts`), and

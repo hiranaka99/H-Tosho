@@ -8,6 +8,7 @@ import {
   requestGet,
 } from "./core";
 import { isAuthStatus, isSignedIn, isLoggedOutReply } from "./responses/auth";
+import type { DoujinFeatures } from "../../../../server/src/contracts/doujinFeatures";
 
 declare global {
   interface Window {
@@ -20,6 +21,7 @@ export interface AuthStatus {
   setupRequired: boolean;
   authenticated: boolean;
   username: string | null;
+  doujinFeatures: DoujinFeatures | null;
 }
 
 export const authStatus = async (

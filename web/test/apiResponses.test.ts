@@ -56,12 +56,29 @@ test("shelves and detailed matches validate the same match fields with distinct 
 
 test("a reply that matches its contract reaches the caller", async () => {
   globalThis.fetch = async () =>
-    Response.json({ setupRequired: false, authenticated: true, username: "a" });
+    Response.json({
+      setupRequired: false,
+      authenticated: true,
+      username: "a",
+      doujinFeatures: "off",
+    });
   assert.deepEqual(await authStatus(), {
     setupRequired: false,
     authenticated: true,
     username: "a",
+    doujinFeatures: "off",
   });
+});
+
+test("a session with an unknown doujinshi choice cannot open the app", async () => {
+  globalThis.fetch = async () =>
+    Response.json({
+      setupRequired: false,
+      authenticated: true,
+      username: "a",
+      doujinFeatures: "yes",
+    });
+  await assert.rejects(authStatus(), ApiError);
 });
 
 test("a reply that breaks its contract fails as an ApiError naming the field", async () => {
@@ -190,6 +207,7 @@ test("authStatus consumes window.htoshoAuthPromise once and falls back to fetch 
       setupRequired: false,
       authenticated: false,
       username: null,
+      doujinFeatures: null,
     });
   };
 
@@ -198,6 +216,7 @@ test("authStatus consumes window.htoshoAuthPromise once and falls back to fetch 
       setupRequired: false,
       authenticated: true,
       username: "admin",
+      doujinFeatures: "on",
     })
   );
 
@@ -206,6 +225,7 @@ test("authStatus consumes window.htoshoAuthPromise once and falls back to fetch 
     setupRequired: false,
     authenticated: true,
     username: "admin",
+    doujinFeatures: "on",
   });
   assert.equal(fetchCalls, 0);
   assert.equal(

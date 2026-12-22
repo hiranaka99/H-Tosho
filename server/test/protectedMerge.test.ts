@@ -44,8 +44,12 @@ fs.realpath = originalRealpath;
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 const { createProtectedMerge, protectedMerge, ProtectedMergeError } =
   await import("../src/merge/index.js");
-const { setKavitaConnection, setDownloaderSettings, DEFAULT_DOWNLOADER } =
-  await import("../src/services/settings.js");
+const {
+  setKavitaConnection,
+  setDownloaderSettings,
+  DEFAULT_DOWNLOADER,
+  setDoujinFeatures,
+} = await import("../src/services/settings.js");
 const { getFieldPolicy, saveFieldPolicy } =
   await import("../src/services/fieldPolicies.js");
 const { listMetadataHistory, metadataHistoryDetail } =
@@ -70,6 +74,7 @@ const { api: downloadsApi } = await import("../src/routes/api/downloads.js");
 const { api: rootApi } = await import("../src/routes/api.js");
 
 initDb();
+setDoujinFeatures(true);
 Object.assign(coverRepairTiming, { pollMs: 1, timeoutMs: 5 });
 const originalFetch = globalThis.fetch;
 const originalProvider = doujinProviders.hitomi;
