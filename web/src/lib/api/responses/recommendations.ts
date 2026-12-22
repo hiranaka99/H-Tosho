@@ -1,5 +1,6 @@
 import {
   arrayOf,
+  isBoolean,
   isNumber,
   isString,
   isStringArray,
@@ -11,6 +12,7 @@ import {
 } from "../../../../../server/src/contracts/guards";
 import type {
   DismissReply,
+  LibraryArchiveSearchReply,
   RecommendationSet,
   RecommendationSettings,
   RecommendationFeedback,
@@ -43,7 +45,32 @@ export const isRecommendationSet: Guard<RecommendationSet> = objectOf(
 export const isDismissReply: Guard<DismissReply> = objectOf({
   ...recommendationSetFields,
   closestCopy: optional(nullable(isString)),
+  linkedArchive: optional(
+    nullable(
+      objectOf({
+        path: isString,
+        fileName: isString,
+      })
+    )
+  ),
 });
+
+export const isLibraryArchiveSearchReply: Guard<LibraryArchiveSearchReply> =
+  objectOf({
+    archives: arrayOf(
+      objectOf({
+        path: isString,
+        fileName: isString,
+        folder: isString,
+        title: isString,
+        artists: isStringArray,
+        pageCount: optional(isNumber),
+        suggested: optional(isBoolean),
+      })
+    ),
+    total: isNumber,
+    suggestedCount: isNumber,
+  });
 
 export const isRecommendationSettings: Guard<RecommendationSettings> = objectOf(
   { excludedLibraryIds: arrayOf(isNumber) }

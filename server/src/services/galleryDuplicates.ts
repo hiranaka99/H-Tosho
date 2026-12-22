@@ -1967,6 +1967,149 @@ export function asyncDiskLookup(probe = fileOnDisk): AsyncDiskLookup {
   };
 }
 
+const OWNED_ARCHIVE_LINKS = "module:owned_archive_links";
+trackTopic(
+  OWNED_ARCHIVE_LINKS,
+  (["INSERT", "UPDATE", "DELETE"] as const).map((event) => ({
+    table: "owned_archive_links",
+    event,
+  }))
+);
+
+export interface OwnedArchiveLink {
+  source: DoujinSource;
+  galleryId: string;
+  archivePath: string;
+  title: string | null;
+}
+
+let archiveLinksCache: {
+  revision: number;
+  byGallery: Map<string, OwnedArchiveLink>;
+} | null = null;
+
+function loadOwnedArchiveLinks(): Map<string, OwnedArchiveLink> {
+  const byGallery = new Map<string, OwnedArchiveLink>();
+  const rows = getDb()
+    .select({
+      source: schema.ownedArchiveLinks.source,
+      galleryId: schema.ownedArchiveLinks.galleryId,
+      archivePath: schema.ownedArchiveLinks.archivePath,
+      title: schema.ownedArchiveLinks.title,
+    })
+    .from(schema.ownedArchiveLinks)
+    .all();
+  for (const row of rows) {
+    if (!isDoujinSource(row.source) || !row.galleryId || !row.archivePath)
+      continue;
+    const link: OwnedArchiveLink = {
+      source: row.source,
+      galleryId: row.galleryId,
+      archivePath: row.archivePath,
+      title: row.title,
+    };
+    byGallery.set(identityKey(link), link);
+  }
+  return byGallery;
+}
+
+export function getOwnedArchiveLinks(): ReadonlyMap<string, OwnedArchiveLink> {
+  getDb();
+  if (isDbInTransaction()) return loadOwnedArchiveLinks();
+  const revision = topicRevision(OWNED_ARCHIVE_LINKS);
+  if (!archiveLinksCache || archiveLinksCache.revision !== revision) {
+    archiveLinksCache = { revision, byGallery: loadOwnedArchiveLinks() };
+  }
+  return archiveLinksCache.byGallery;
+}
+
+/** Readable title derived from a .cbz filename (stripping extension and H-Tosho's ID suffix). */
+function archiveDisplayName(filePath: string): string {
+  return (
+    path
+      .basename(filePath)
+      .replace(/\.cbz$/i, "")
+      .replace(
+        /\s*\[(?:(?:hitomi|nhentai)-\d+|ehentai-[1-9]\d{0,9}-[0-9a-f]{10,12})\]$/i,
+        ""
+      )
+      .trim() || path.basename(filePath)
+  );
+}
+
+/** An archive link request named a missing or invalid .cbz file. */
+export class ArchiveLinkError extends Error {}
+
+/**
+ * Map a Doujin Provider gallery to an existing local .cbz archive on disk so
+ * search and duplicate checks recognize it as In library without modifying the
+ * archive itself.
+ */
+export async function linkGalleryToArchive(
+  source: DoujinSource,
+  galleryId: string,
+  archivePath: string
+): Promise<{ path: string; fileName: string; title: string }> {
+  const trimmed = archivePath.trim();
+  if (!trimmed || !path.isAbsolute(trimmed))
+    throw new ArchiveLinkError("Archive path must be an absolute path.");
+  const resolved = path.resolve(trimmed);
+  if (!/\.cbz$/i.test(resolved))
+    throw new ArchiveLinkError("Selected archive must be a .cbz file.");
+  const stat = await fs.promises.stat(resolved).catch(() => null);
+  if (!stat?.isFile())
+    throw new ArchiveLinkError(
+      "Selected archive was not found on disk or is not a file."
+    );
+  const canonical = await canonicalPathAsync(resolved);
+  const title =
+    getStoredIndex().entries.get(FILE_KEY_PREFIX + canonical)?.identity.title ||
+    archiveDisplayName(canonical);
+  const linkedAt = new Date().toISOString();
+  getDb()
+    .insert(schema.ownedArchiveLinks)
+    .values({
+      source,
+      galleryId,
+      archivePath: canonical,
+      title,
+      linkedAt,
+    })
+    .onConflictDoUpdate({
+      target: [
+        schema.ownedArchiveLinks.source,
+        schema.ownedArchiveLinks.galleryId,
+      ],
+      set: {
+        archivePath: canonical,
+        title,
+        linkedAt,
+      },
+    })
+    .run();
+  diskProbes.delete(canonical);
+  invalidateBetterEditionFinds();
+  return { path: canonical, fileName: path.basename(canonical), title };
+}
+
+/** Remove a user-chosen gallery-to-archive link (used when undoing "Already have it"). */
+export function unlinkGalleryFromArchive(
+  source: DoujinSource,
+  galleryId: string
+): boolean {
+  const result = getDb()
+    .delete(schema.ownedArchiveLinks)
+    .where(
+      and(
+        eq(schema.ownedArchiveLinks.source, source),
+        eq(schema.ownedArchiveLinks.galleryId, galleryId)
+      )
+    )
+    .run();
+  if (result.changes > 0) invalidateBetterEditionFinds();
+  return result.changes > 0;
+}
+
 function buildChecker(
   excludedPaths: string[],
   includeOwned: boolean,
@@ -1977,6 +2120,7 @@ function buildChecker(
   const tasksByGallery = duplicateTasksByGallery();
   const excluded = new Set(excludedPaths.map(indexedPath));
   const index = getStoredIndex();
+  const archiveLinks = getOwnedArchiveLinks();
   const tracked = (key: string) => owned.has(key) || tasksByGallery.has(key);
   const eligible = (candidate: GalleryIdentity) =>
     candidate.path
@@ -2020,9 +2164,40 @@ function buildChecker(
         const matches: DuplicateMatch[] = [];
         const seen = new Set<string>();
         const itemKey = identityKey(item);
-        // Candidate order matches a full scan: stored rows by key, then the
-        // checked items' own owned profiles, tag profiles, and the selection.
+        // Candidate order matches a full scan: user-linked archive first, then
+        // stored rows by key, the checked items' own owned profiles, tag
+        // profiles, and the selection.
         const itemTitleKeys = indexTitleKeys(item);
+        const linked = archiveLinks.get(itemKey);
+        let linkedOnlyStoreKey: string | null = null;
+        const titleMatches = new Set<GalleryIdentity>();
+        if (
+          linked &&
+          !excluded.has(linked.archivePath) &&
+          !excluded.has(indexedPath(linked.archivePath))
+        ) {
+          const existing = index.entries.get(
+            FILE_KEY_PREFIX + linked.archivePath
+          )?.identity;
+          const linkedCandidate: GalleryIdentity = existing
+            ? {
+                ...existing,
+                sourceKeys: [
+                  ...new Set([...(existing.sourceKeys ?? []), itemKey]),
+                ],
+              }
+            : {
+                source: "library",
+                galleryId: linked.archivePath,
+                path: linked.archivePath,
+                title: linked.title || archiveDisplayName(linked.archivePath),
+                artists: [],
+                sourceKeys: [itemKey],
+              };
+          if (!existing?.sourceKeys?.includes(itemKey))
+            linkedOnlyStoreKey = storeKey(linkedCandidate);
+          titleMatches.add(linkedCandidate);
+        }
         const storedCandidates = new Set<GalleryIdentity>();
         for (const title of itemTitleKeys) {
           const bucket = index.byTitle.get(title);
@@ -2035,9 +2210,8 @@ function buildChecker(
         if (includeOwned)
           for (const candidate of index.byGallery.get(itemKey) ?? [])
             if (eligible(candidate)) storedCandidates.add(candidate);
-        const titleMatches = new Set<GalleryIdentity>(
-          inKeyOrder(index, storedCandidates)
-        );
+        for (const candidate of inKeyOrder(index, storedCandidates))
+          titleMatches.add(candidate);
         for (const title of itemTitleKeys) {
           for (const candidate of extrasByTitle.get(title) ?? [])
             titleMatches.add(candidate);
@@ -2104,7 +2278,11 @@ function buildChecker(
           )
             continue;
           const reasons = confirmed
-            ? ["Same source gallery"]
+            ? [
+                linkedOnlyStoreKey === storeKey(candidate)
+                  ? "Linked to your library copy"
+                  : "Same source gallery",
+              ]
             : better.length
               ? better
               : duplicateReasons(item, candidate);
@@ -2224,7 +2402,11 @@ export async function findDuplicateReports(
 }
 
 const duplicateRevision = () =>
-  topicRevision(STORED_IDENTITIES, "module:duplicate_tasks");
+  topicRevision(
+    STORED_IDENTITIES,
+    "module:duplicate_tasks",
+    OWNED_ARCHIVE_LINKS
+  );
 
 /** Keep checking and enqueueing in one turn once all possible archive matches have been probed. */
 export async function withDuplicateChecker<T>(
@@ -2287,10 +2469,13 @@ function ownedWorkKeys(
 ): Set<string> {
   const index = getStoredIndex();
   const tags = galleryTagIndex();
+  const archiveLinks = getOwnedArchiveLinks();
   const eligible = ownedCandidates();
   const found = new Set<string>();
   for (const item of incoming) {
     const key = identityKey(item);
+    const linked = archiveLinks.get(key);
+    if (linked) verify(linked.archivePath, () => found.add(key));
     for (const candidate of index.bySourceKey.get(key) ?? []) {
       if (eligible(candidate)) verify(candidate.path, () => found.add(key));
     }
@@ -2312,6 +2497,181 @@ function ownedWorkKeys(
     }
   }
   return found;
+}
+
+/** One local .cbz archive offered when linking a gallery the user already has. */
+export interface LibraryArchiveOption {
+  path: string;
+  fileName: string;
+  folder: string;
+  title: string;
+  artists: string[];
+  pageCount?: number;
+  suggested?: boolean;
+}
+
+export interface LibraryArchiveSearchResult {
+  archives: LibraryArchiveOption[];
+  total: number;
+  suggestedCount: number;
+}
+
+const ARCHIVE_COLLATOR = new Intl.Collator(undefined, {
+  sensitivity: "base",
+  numeric: true,
+});
+
+/**
+ * Search local .cbz archives indexed by the duplicate-library scan (including
+ * untagged archives) and rank close matches for `item` first.
+ */
+export async function searchLibraryArchives(
+  options: {
+    query?: string;
+    item?: GalleryIdentity;
+    limit?: number;
+  } = {}
+): Promise<LibraryArchiveSearchResult> {
+  await scanLibrary(true);
+  const byPath = new Map<
+    string,
+    {
+      path: string;
+      fileName: string;
+      folder: string;
+      title: string;
+      titleAlt?: string;
+      artists: string[];
+      pageCount?: number;
+      identity?: GalleryIdentity;
+    }
+  >();
+  for (const { identity } of getStoredIndex().entries.values()) {
+    if (
+      identity.source !== "library" ||
+      !identity.path ||
+      !availableFiles.has(identity.path)
+    )
+      continue;
+    byPath.set(identity.path, {
+      path: identity.path,
+      fileName: path.basename(identity.path),
+      folder: path.basename(path.dirname(identity.path)),
+      title: identity.title || archiveDisplayName(identity.path),
+      titleAlt: identity.titleAlt,
+      artists: identity.artists,
+      pageCount: identity.pageCount,
+      identity,
+    });
+  }
+  for (const archivePath of untaggedStamps.keys()) {
+    if (byPath.has(archivePath)) continue;
+    byPath.set(archivePath, {
+      path: archivePath,
+      fileName: path.basename(archivePath),
+      folder: path.basename(path.dirname(archivePath)),
+      title: archiveDisplayName(archivePath),
+      artists: [],
+    });
+  }
+
+  const item = options.item;
+  const itemCredits = item ? creditKeys(item) : null;
+  const itemTitle = item ? coreTitle(item.title).toLowerCase() : "";
+  const scoreFor = (
+    entry: NonNullable<ReturnType<typeof byPath.get>>
+  ): number => {
+    if (!item || !itemCredits) return 0;
+    const candidateCredits = entry.identity
+      ? creditKeys(entry.identity)
+      : creditKeys({
+          source: "library",
+          galleryId: entry.path,
+          title: entry.title,
+          artists: [],
+        });
+    const sameCredit = intersects(itemCredits, candidateCredits);
+    const titleScore = Math.max(
+      similarity(itemTitle, coreTitle(entry.title).toLowerCase()),
+      entry.titleAlt
+        ? similarity(itemTitle, coreTitle(entry.titleAlt).toLowerCase())
+        : 0
+    );
+    const samePages =
+      Boolean(item.pageCount) &&
+      Boolean(entry.pageCount) &&
+      item.pageCount === entry.pageCount;
+    if (sameCredit && (titleScore >= 0.45 || samePages))
+      return 1 + titleScore + (samePages ? 0.5 : 0);
+    if (titleScore >= 0.65) return titleScore;
+    return 0;
+  };
+
+  const scored = [...byPath.values()].map((entry) => ({
+    entry,
+    score: scoreFor(entry),
+  }));
+  const suggestedPaths = new Set(
+    scored
+      .filter((candidate) => candidate.score > 0)
+      .toSorted((a, b) => b.score - a.score)
+      .slice(0, 5)
+      .map((candidate) => candidate.entry.path)
+  );
+
+  const normalizedQuery = (options.query ?? "")
+    .normalize("NFKC")
+    .trim()
+    .toLowerCase();
+  const tokens = normalizedQuery ? normalizedQuery.split(/\s+/) : [];
+  const filtered = tokens.length
+    ? scored.filter(({ entry }) => {
+        const haystack = [
+          entry.title,
+          entry.titleAlt ?? "",
+          entry.fileName,
+          entry.folder,
+          ...entry.artists,
+        ]
+          .join(" ")
+          .normalize("NFKC")
+          .toLowerCase();
+        return tokens.every((token) => haystack.includes(token));
+      })
+    : scored;
+
+  filtered.sort((a, b) => {
+    const sugA = suggestedPaths.has(a.entry.path) ? a.score : 0;
+    const sugB = suggestedPaths.has(b.entry.path) ? b.score : 0;
+    if (sugA !== sugB) return sugB - sugA;
+    if (normalizedQuery) {
+      const startsA =
+        a.entry.fileName.toLowerCase().startsWith(normalizedQuery) ||
+        a.entry.title.toLowerCase().startsWith(normalizedQuery);
+      const startsB =
+        b.entry.fileName.toLowerCase().startsWith(normalizedQuery) ||
+        b.entry.title.toLowerCase().startsWith(normalizedQuery);
+      if (startsA !== startsB) return startsA ? -1 : 1;
+    }
+    return ARCHIVE_COLLATOR.compare(a.entry.fileName, b.entry.fileName);
+  });
+
+  const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
+  const archives: LibraryArchiveOption[] = filtered
+    .slice(0, limit)
+    .map(({ entry }) => ({
+      path: entry.path,
+      fileName: entry.fileName,
+      folder: entry.folder,
+      title: entry.title,
+      artists: entry.artists,
+      ...(entry.pageCount !== undefined ? { pageCount: entry.pageCount } : {}),
+      ...(suggestedPaths.has(entry.path) ? { suggested: true } : {}),
+    }));
+  const suggestedCount = filtered.filter(({ entry }) =>
+    suggestedPaths.has(entry.path)
+  ).length;
+  return { archives, total: filtered.length, suggestedCount };
 }
 
 /** Titles less alike than this are other works, unless the page counts agree. */

@@ -1481,8 +1481,8 @@ export function Downloader() {
               }
               onClose={() => setFeedbackItem(null)}
               onAction={(request) => void updateFeedback(request)}
-              onDismiss={(reason) =>
-                void doDismissGallery(feedbackItem, reason)
+              onDismiss={(reason, archivePath) =>
+                void doDismissGallery(feedbackItem, reason, archivePath)
               }
             />
           )}

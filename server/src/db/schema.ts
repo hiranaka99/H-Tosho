@@ -897,6 +897,31 @@ export const ownedGalleries = sqliteTable(
   ]
 );
 
+/**
+ * User-chosen links from a Doujin Provider gallery to a local .cbz archive on
+ * disk (set via "Already have it"). Lets search and duplicate checks recognize
+ * the gallery as In library without modifying the archive file.
+ */
+export const ownedArchiveLinks = sqliteTable(
+  "owned_archive_links",
+  {
+    source: text("source").notNull(),
+    galleryId: text("gallery_id").notNull(),
+    archivePath: text("archive_path").notNull(),
+    title: text("title"),
+    linkedAt: text("linked_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+  },
+  (table) => [
+    uniqueIndex("idx_owned_archive_links_gallery").on(
+      table.source,
+      table.galleryId
+    ),
+    index("idx_owned_archive_links_archive").on(table.archivePath),
+  ]
+);
+
 /** Explicit recommendation feedback, separate from ownership and taste. */
 export const dismissedGalleries = sqliteTable(
   "dismissed_galleries",

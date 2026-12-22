@@ -1,4 +1,7 @@
-import { rememberDuplicateLibraryRoots } from "../../services/galleryDuplicates.js";
+import {
+  ArchiveLinkError,
+  rememberDuplicateLibraryRoots,
+} from "../../services/galleryDuplicates.js";
 import { Hono } from "hono";
 import { publicCover } from "../../downloader/publicCovers.js";
 import {
@@ -8,6 +11,7 @@ import {
   refreshRecommendations,
   setExcludedLibraries,
   applyRecommendationFeedback,
+  findOwnedArchiveCandidates,
   RecommendationTargetError,
 } from "../../services/recommendations.js";
 import { isDoujinSource } from "../../contracts/doujin.js";
@@ -24,7 +28,10 @@ import { errMsg } from "../../lib/errors.js";
 import { connectedClient } from "./helpers.js";
 export const api = new Hono();
 api.onError((error, c) => {
-  if (error instanceof RecommendationTargetError)
+  if (
+    error instanceof RecommendationTargetError ||
+    error instanceof ArchiveLinkError
+  )
     return c.json({ error: error.message }, 400);
   throw error;
 });
@@ -50,7 +57,9 @@ api.post("/recommendations/refresh", async (c) => {
 /**
  * Permanently dismiss a served gallery and promote a cached replacement.
  * Galleries never served in a recommendation set are refused. `reason` says
- * whether the user already has it or isn't interested.
+ * whether the user already has it or isn't interested. When `reason` is
+ * `owned`, an optional `archivePath` links the gallery to a local .cbz archive
+ * so search recognizes it as In library too.
  */
 api.post("/recommendations/dismiss", async (c) => {
   const body = await readJsonObject(c);
@@ -62,8 +71,37 @@ api.post("/recommendations/dismiss", async (c) => {
   const reason = body?.reason ?? null;
   if (reason !== null && !isOneOf(DISMISS_REASONS, reason))
     return c.json({ error: "reason must be owned or disliked" }, 400);
-  const set = await dismissAndReplace(source, galleryId, reason);
+  const rawArchivePath = body?.archivePath;
+  let archivePath: string | undefined;
+  if (rawArchivePath !== undefined && rawArchivePath !== null) {
+    if (typeof rawArchivePath !== "string" || !rawArchivePath.trim())
+      return c.json({ error: "archivePath must be a non-empty string" }, 400);
+    if (reason !== "owned")
+      return c.json(
+        { error: "archivePath can only be set when reason is owned" },
+        400
+      );
+    archivePath = rawArchivePath.trim();
+  }
+  const set = await dismissAndReplace(source, galleryId, reason, archivePath);
   return c.json({ ...set, items: set.items.map(publicCover) });
+});
+
+/** Local .cbz archives to choose from when linking an already-owned pick. */
+api.get("/recommendations/library-archives", async (c) => {
+  const rawSource = c.req.query("source");
+  if (rawSource !== undefined && rawSource !== "" && !isDoujinSource(rawSource))
+    return c.json({ error: "Invalid source" }, 400);
+  const source = rawSource && isDoujinSource(rawSource) ? rawSource : undefined;
+  const galleryId = c.req.query("galleryId")?.trim() || undefined;
+  const query = c.req.query("q") ?? "";
+  try {
+    return c.json(
+      await findOwnedArchiveCandidates({ source, galleryId, query })
+    );
+  } catch (e) {
+    return c.json({ error: errMsg(e) }, 502);
+  }
 });
 
 /** Undo a dismissal; only a gallery the user dismissed is accepted. */

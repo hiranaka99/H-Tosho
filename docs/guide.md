@@ -562,8 +562,13 @@ two of the twelve picks try something a little different.
 Use a card's **Tune recommendations** menu to tell H-Tosho what you think:
 
 - **More like this** influences the next refresh.
-- **Already have it** hides the gallery and never counts against its artist or
-  tags. H-Tosho names the closest match it finds in your library.
+- **Already have it** lets you pick the local `.cbz` archive you already own
+  (by searching your indexed library archives or browsing folders) and maps the
+  gallery ID to that file in H-Tosho's database without changing the archive on
+  disk. The gallery stays hidden from picks without counting against its artist
+  or tags, and appears as **In library** in Discover search while that file
+  exists. You can also choose **Hide without linking**; **Undo** removes both
+  the dismissal and the link.
 - **Not interested** hides the gallery and makes similar ones a little less
   likely. It fades over about a year, and tags that most of your picks share are
   barely affected.
