@@ -435,6 +435,12 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       // 36: sessions outlive a restart.
       createSchemaTables(sqlite);
     },
+    () => {
+      // 37: an install that already has an account keeps the doujinshi
+      // features; a new one asks once its account is created.
+      sqlite.exec(`INSERT OR IGNORE INTO key_value_store (key, value_json)
+        SELECT 'doujinFeatures', '"on"' FROM key_value_store WHERE key = 'app-auth'`);
+    },
   ];
 }
 

@@ -28,8 +28,12 @@ const { describeBetterEditionSearch, readBetterEditionSearchSummary } =
   await import("../src/contracts/betterEditionSearch.js");
 const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
-const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
-  await import("../src/services/settings.js");
+const {
+  setDownloaderSettings,
+  setKavitaConnection,
+  DEFAULT_DOWNLOADER,
+  setDoujinFeatures,
+} = await import("../src/services/settings.js");
 const { saveEhentaiAccount, removeEhentaiAccount, getAccountRevision } =
   await import("../src/services/ehentaiAccount.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
@@ -44,6 +48,7 @@ const { runJob } = await import("../src/jobs/executor.js");
 const { api } = await import("../src/routes/api.js");
 const { needsAttention } = await import("../src/contracts/jobAttention.js");
 initDb();
+setDoujinFeatures(true);
 jobQueue.registerHandler(runJob);
 
 const SERIES_ID = 42;

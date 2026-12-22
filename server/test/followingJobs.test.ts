@@ -17,10 +17,12 @@ const {
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { runJob } = await import("../src/jobs/executor.js");
+const { setDoujinFeatures } = await import("../src/services/settings.js");
 
 // Exercise storage parsing and the executor, not just the service's optional arguments.
 test("queued Check once targets a paused watch without checking other active watches or acquiring content", async () => {
   const db = initDb();
+  setDoujinFeatures(true);
   const original = doujinProviders.hitomi;
   const calls: string[] = [];
   let galleryId = "seed";

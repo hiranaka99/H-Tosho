@@ -27,8 +27,12 @@ const {
   noteGalleryTagsRecorded,
   recordGalleryIdentity,
 } = await import("../src/services/galleryDuplicates.js");
-const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
-  await import("../src/services/settings.js");
+const {
+  setDownloaderSettings,
+  setKavitaConnection,
+  DEFAULT_DOWNLOADER,
+  setDoujinFeatures,
+} = await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
@@ -39,6 +43,7 @@ const { needsAttention } = await import("../src/contracts/jobAttention.js");
 const { setNotificationSettings } = await import("../src/services/settings.js");
 const { notifyInBackground } = await import("../src/notify/dispatcher.js");
 initDb();
+setDoujinFeatures(true);
 jobQueue.registerHandler(runJob);
 
 const SERIES_ID = 42;

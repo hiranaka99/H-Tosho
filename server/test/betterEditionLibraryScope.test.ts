@@ -23,14 +23,19 @@ const { libraryScope, listBetterEditionFinds, runBetterEditionSearch } =
   await import("../src/services/betterEditionSearch.js");
 const { invalidateDuplicateLibrary } =
   await import("../src/services/galleryDuplicates.js");
-const { setDownloaderSettings, setKavitaConnection, DEFAULT_DOWNLOADER } =
-  await import("../src/services/settings.js");
+const {
+  setDownloaderSettings,
+  setKavitaConnection,
+  DEFAULT_DOWNLOADER,
+  setDoujinFeatures,
+} = await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { runJob } = await import("../src/jobs/executor.js");
 const { api } = await import("../src/routes/api.js");
 initDb();
+setDoujinFeatures(true);
 jobQueue.registerHandler(runJob);
 
 const DOUJINSHI = 1,

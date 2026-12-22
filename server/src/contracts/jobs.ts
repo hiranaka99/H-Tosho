@@ -34,6 +34,10 @@ export const JOB_TYPES = [
 
 export type JobType = (typeof JOB_TYPES)[number];
 
+/** Whether a Task of this type searches Doujin Providers, so it needs the doujinshi features. */
+export const searchesDoujinProviders = (type: JobType): boolean =>
+  type === "check-watched-searches" || type === "find-better-editions";
+
 export { JOB_STATUSES, type JobStatus } from "./jobStatus.js";
 
 export function isJobType(value: unknown): value is JobType {

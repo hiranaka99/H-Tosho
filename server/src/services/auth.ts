@@ -6,6 +6,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { getDb, schema } from "../db/index.js";
 import { hasFields } from "../contracts/guards.js";
 import { readJsonObject } from "../lib/requestBody.js";
+import { getDoujinFeatures } from "./settings.js";
 
 const AUTH_KEY = "app-auth";
 const COOKIE_NAME = "htosho_session";
@@ -322,13 +323,21 @@ export function currentPrincipal(c: Context): string | null {
   return authenticatedUsername(c);
 }
 
+/** What a signed-in browser learns with its session, so the app can open on it. */
+const signedIn = (username: string) => ({
+  authenticated: true,
+  username,
+  doujinFeatures: getDoujinFeatures(),
+});
+
 export function authStatus(c: Context) {
   const stored = credentials();
   const username = authenticatedUsername(c);
   return c.json({
     setupRequired: stored === null,
-    authenticated: username !== null,
-    username,
+    ...(username === null
+      ? { authenticated: false, username, doujinFeatures: null }
+      : signedIn(username)),
   });
 }
 
@@ -349,7 +358,7 @@ export async function setup(c: Context) {
   } finally {
     setupInProgress = false;
   }
-  return c.json({ authenticated: true, username }, 201);
+  return c.json(signedIn(username), 201);
 }
 
 export async function login(c: Context) {
@@ -370,7 +379,7 @@ export async function login(c: Context) {
     return c.json({ error: "Invalid username or password" }, 401);
   }
   failures.delete(key);
-  return c.json({ authenticated: true, username: stored.username });
+  return c.json(signedIn(stored.username));
 }
 
 export function logout(c: Context) {
@@ -399,5 +408,5 @@ export async function changeCredentials(c: Context) {
   const replaced = await storeCredentials(nextUsername, input.password, stored);
   if (!replaced || !setSession(c, replaced))
     return c.json({ error: "Credentials changed. Sign in again." }, 409);
-  return c.json({ authenticated: true, username: nextUsername });
+  return c.json(signedIn(nextUsername));
 }

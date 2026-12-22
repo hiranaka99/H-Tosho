@@ -92,7 +92,12 @@ test("a session still works after a restart, except one that was signed out", as
     assert.equal(await statusWith(app, kept), 200);
     assert.deepEqual(
       await (await app.request("/api/auth/status", { session: kept })).json(),
-      { setupRequired: false, authenticated: true, username: "owner" }
+      {
+        setupRequired: false,
+        authenticated: true,
+        username: "owner",
+        doujinFeatures: "unanswered",
+      }
     );
     assert.equal(await statusWith(app, signedOut), 401);
   } finally {
