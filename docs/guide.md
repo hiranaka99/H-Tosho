@@ -155,6 +155,13 @@ until you choose **Apply & Sync**. Two different works with the same title, for
 example, always wait for your choice. The same rule applies to **Refresh
 library** and **Auto-match N unmatched**.
 
+Automatic matching also leaves alone every field you locked in Kavita, so a
+description you wrote and locked there stays, and so does its lock. A locked
+title is not written into CBZ files either, and a locked series cover also keeps
+the volume covers. The task lists these fields under **Kept protected**. H-Tosho
+locks the fields it writes too, but a later sync still updates those. If you
+select a locked field yourself and choose **Apply & Sync**, it is written.
+
 Your existing series are not changed automatically. The first time a scan or
 **Refresh library** sees a library, H-Tosho records the series already in it as
 the library's baseline and applies nothing to them. This also happens for a
