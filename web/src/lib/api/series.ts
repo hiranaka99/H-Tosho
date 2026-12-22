@@ -85,6 +85,8 @@ export interface MatchOutcome {
   candidates: MatchCandidate[];
   /** Providers that were actually consulted, in evaluation order. */
   searchedProviders: string[];
+  /** Enabled providers skipped for this search (providerId -> reason). */
+  skippedProviders?: Record<string, string>;
   /** Per-provider search failures (providerId -> message), when a provider was enabled but errored. */
   errors?: Record<string, string>;
 }

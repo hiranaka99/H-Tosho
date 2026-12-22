@@ -227,7 +227,8 @@ export interface KavitaUploadCoverFileDto {
   lockCover: boolean;
 }
 
-export type MediaFormat = "manga" | "comic" | "book" | "image" | "other";
+export type MediaFormat =
+  "manga" | "comic" | "book" | "light-novel" | "image" | "other";
 
 export interface KavitaServerInfo {
   version: string;

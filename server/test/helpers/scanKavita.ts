@@ -29,10 +29,12 @@ export function fakeKavita(
     names = {},
     folder,
     details = {},
+    libraryTypes = {},
   }: {
     names?: Record<number, string>;
     folder?: string;
     details?: Record<number, FakeDetails>;
+    libraryTypes?: Record<number, number>;
   } = {}
 ) {
   const written = new Set<number>();
@@ -89,7 +91,7 @@ export function fakeKavita(
         Object.keys(state.libraries).map((id) => ({
           id: Number(id),
           name: `Library ${id}`,
-          type: 0,
+          type: libraryTypes[Number(id)] ?? 0,
           ...(folder ? { folders: [folder] } : {}),
         }))
       );

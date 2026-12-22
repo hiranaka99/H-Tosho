@@ -78,7 +78,7 @@ const LIBRARY_MEDIA_FORMATS: Record<KavitaLibraryType, MediaFormat> = {
   [KavitaLibraryType.Comic]: "comic",
   [KavitaLibraryType.Book]: "book",
   [KavitaLibraryType.Image]: "image",
-  [KavitaLibraryType.LightNovel]: "book",
+  [KavitaLibraryType.LightNovel]: "light-novel",
   [KavitaLibraryType.ComicVine]: "comic",
 };
 

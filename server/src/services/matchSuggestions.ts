@@ -9,9 +9,11 @@ import {
   parseCandidateMatches,
 } from "../match/autoMatcher.js";
 import { AUTO_MATCH_THRESHOLD } from "../match/normalize.js";
+import { providerName } from "../notify/dispatcher.js";
 import {
   getCredentialMap,
   getKavitaConnection,
+  matchingLibrary,
   providerOrderFor,
 } from "./settings.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
@@ -350,6 +352,9 @@ export async function scanMatchSuggestions(options: {
   const scopedIds = options.targets
     ? new Set(options.targets.map((item) => item.id))
     : null;
+  const libraries = await client.getLibraries();
+  check();
+  const byId = new Map(libraries.map((library) => [library.id, library]));
   if (options.targets) {
     targets.push(
       ...options.targets.filter(
@@ -357,8 +362,6 @@ export async function scanMatchSuggestions(options: {
       )
     );
   } else {
-    const libraries = await client.getLibraries();
-    check();
     // Library listings are independent reads; results stay in library order.
     const seriesByLibrary = await mapLimit(libraries, 4, async (library) => {
       check();
@@ -420,6 +423,7 @@ export async function scanMatchSuggestions(options: {
       options.progress(processed, targets.length);
     }
   };
+  const skippedNotes = new Map<string, string>();
   // Run up to 2 series concurrently so fast Metadata Providers (MangaDex/MAL)
   // overlap AniList's serialized rate limiter without exceeding its pacing.
   await mapLimit(targets, 2, async (series) => {
@@ -432,6 +436,7 @@ export async function scanMatchSuggestions(options: {
     }
     const outcome = await autoMatch(series, {
       providerOrder,
+      type: matchingLibrary(byId.get(series.libraryId)).type,
       credentials,
       enabledProviders,
       searchAll: true,
@@ -439,6 +444,8 @@ export async function scanMatchSuggestions(options: {
     });
     check();
     if (outcome.searchedProviders.length) checked++;
+    for (const [providerId, reason] of Object.entries(outcome.skippedProviders))
+      skippedNotes.set(providerId, reason);
     if (Object.keys(outcome.errors).length) {
       failed++;
       options.log(
@@ -451,6 +458,9 @@ export async function scanMatchSuggestions(options: {
     saveMatchSuggestion(connectionKey, series, outcome);
     completeSeries();
   });
+  for (const [providerId, reason] of skippedNotes) {
+    options.log("info", `Skipped ${providerName(providerId)}: ${reason}`);
+  }
   const matchable = listMatchSuggestions().filter(
     (item) => !scopedIds || scopedIds.has(item.seriesId)
   ).length;
@@ -458,7 +468,7 @@ export async function scanMatchSuggestions(options: {
     "info",
     `Checked ${processed} unmatched galleries; ${matchable} have candidates${failed ? `; ${failed} had provider errors` : ""}.`
   );
-  if (processed > 0 && checked === 0)
+  if (processed > 0 && checked === 0 && failed > 0)
     throw new Error(
       "Providers could not complete the scan. Check provider settings and retry."
     );

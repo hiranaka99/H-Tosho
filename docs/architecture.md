@@ -168,6 +168,13 @@ behaviour is documented in the [README](../README.md) and the
   `autoMatch()` orders equal scores by the titles as written, and returns that
   comparison for the best candidate (`bestTitles`) and the candidates still tied
   with it (`equallyGood`).
+- `matchingLibrary()` in `services/settings.ts` resolves the type for matching
+  Tasks, Home suggestions (including download discovery) and Identify.
+  Kavita's Light Novel and Book libraries have distinct media formats.
+  For `NOVEL`, `autoMatch()` reports unsupported providers in `skippedProviders`
+  and only scores novel results. For `MANGA`, a novel loses a title tie and
+  cannot end the provider search early. A pasted URL bypasses search and gets
+  its type from the entry's metadata.
 - Two bars decide what happens to a candidate. `AUTO_MATCH_THRESHOLD` (72%) is
   worth suggesting. `autoMatch()`'s `certain` also needs `CERTAIN_TITLE_SCORE`
   (97%), part numbers that are the same or absent on both sides, and no equally

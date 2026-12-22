@@ -33,6 +33,7 @@ export const isSeriesMetadata: Guard<SeriesMetadata> = objectOf({
   providerId: isString,
   providerSeriesId: isString,
   title: isString,
+  type: optional(literal(...MEDIA_TYPES)),
   titleOptions: optional(isStringArray),
   titlesByLanguage: optional(isLanguageTitles),
   year: optional(isNumber),
