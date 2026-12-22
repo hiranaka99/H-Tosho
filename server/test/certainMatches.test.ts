@@ -43,10 +43,13 @@ const originalFetch = globalThis.fetch;
 /** What each Metadata Provider answers to any search: entry id to its title. */
 type Catalog = Record<string, Record<string, string>>;
 let catalog: Catalog = {};
+/** The entries on other Metadata Providers that an entry, "provider:id", links to. */
+let links: Record<string, Record<string, string>> = {};
 
 /** Enable exactly the Metadata Providers in the catalog, searched in its order. */
-function provide(next: Catalog) {
+function provide(next: Catalog, linked: typeof links = {}) {
   catalog = next;
+  links = linked;
   for (const id of PROVIDERS)
     setProviderSetting(id, { enabled: Object.hasOwn(next, id) });
   setProviderPriorities(Object.keys(next));
@@ -61,6 +64,7 @@ beforeEach(() => {
           providerSeriesId,
           title,
           type: "MANGA",
+          sameWork: links[`${provider.id}:${providerSeriesId}`],
         })
       );
     provider.getSeriesMetadata = async (id) => ({
@@ -233,6 +237,99 @@ test("equally good entries with the same numeric ID on different providers are o
     { name: "Monster", libraryName: "Library 1", title: "Monster" },
   ]);
 });
+
+for (const order of [
+  ["anilist", "mangadex"],
+  ["mangadex", "anilist"],
+])
+  test(`one manga listed by two linked providers is matched to the first one, ${order[0]}`, async () => {
+    const titles = {
+      anilist: { 7: "Monster" },
+      mangadex: { "md-7": "Monster" },
+    };
+    provide(
+      Object.fromEntries(
+        order.map((id) => [id, titles[id as keyof typeof titles]])
+      ),
+      { "mangadex:md-7": { anilist: "7" } }
+    );
+    const kavita = await addSeries("Monster");
+    const { result, written } = await kavita.run();
+    assert.deepEqual(written, [1]);
+    assert.equal(result.matched, 1);
+    assert.equal(
+      (await match()).providerSeriesId,
+      order[0] === "anilist" ? "7" : "md-7"
+    );
+    assert.deepEqual(suggestions(), []);
+  });
+
+test("AniList and MyAnimeList entries of one manga are recognised by their link", async () => {
+  provide(
+    { anilist: { 7: "Monster" }, myanimelist: { 1: "Monster" } },
+    { "anilist:7": { myanimelist: "1" } }
+  );
+  const kavita = await addSeries("Monster");
+  assert.deepEqual((await kavita.run()).written, [1]);
+  assert.equal((await match()).providerSeriesId, "7");
+});
+
+for (const [why, catalogs, linked] of [
+  [
+    "links to another manga",
+    { anilist: { 7: "Monster" }, mangadex: { "md-8": "Monster" } },
+    { "mangadex:md-8": { anilist: "8" } },
+  ],
+  [
+    "links to it on one provider and away from it on another",
+    { anilist: { 7: "Monster" }, mangadex: { "md-7": "Monster" } },
+    {
+      "anilist:7": { myanimelist: "1" },
+      "mangadex:md-7": { anilist: "7", myanimelist: "2" },
+    },
+  ],
+  [
+    "is a second edition without a link",
+    {
+      anilist: { 7: "Monster" },
+      mangadex: { "md-7": "Monster", colored: "Monster" },
+    },
+    { "mangadex:md-7": { anilist: "7" } },
+  ],
+  [
+    "is a second edition on the first provider",
+    {
+      mangadex: { "md-7": "Monster", colored: "Monster" },
+      anilist: { 7: "Monster" },
+    },
+    { "mangadex:md-7": { anilist: "7" }, "mangadex:colored": { anilist: "7" } },
+  ],
+] as const)
+  test(`an equally good entry that ${why} still leaves the choice to the user`, async () => {
+    provide(catalogs, linked);
+    const kavita = await addSeries("Monster");
+    const { result, written } = await kavita.run();
+    assert.deepEqual(written, []);
+    assert.equal(result.suggested, 1);
+  });
+
+for (const [providerId, providerSeriesId] of [
+  ["anilist", "7"],
+  ["mangadex", "md-7"],
+] as const)
+  test(`a manga whose ${providerId} entry the user rejected is not applied once it is certain`, async () => {
+    const titles = {
+      anilist: { 7: "Monster" },
+      mangadex: { "md-7": "Monster" },
+    };
+    provide(titles);
+    const kavita = await addSeries("Monster");
+    await kavita.run();
+    assert.ok(rejectMatchCandidate(1, providerId, providerSeriesId));
+    provide(titles, { "mangadex:md-7": { anilist: "7" } });
+    for (const [, type, payload] of TASKS)
+      assert.deepEqual((await kavita.run(type, payload)).written, []);
+  });
 
 test("a candidate the user rejected is not suggested again", async () => {
   provide({ anilist: { 7: "Frieren: Beyond Journey's End" } });

@@ -6,6 +6,7 @@ import {
   readBodyWithCap,
 } from "../lib/http.js";
 import { onSettingChange } from "../services/settings.js";
+import { isSameLink, splitWebLinks } from "../contracts/metadata.js";
 import {
   arrayOf,
   isUnknown,
@@ -1605,8 +1606,11 @@ export class KavitaClient {
         metadata.publicationStatus === applied.publicationStatus
       )
         metadata.publicationStatus = KavitaPublicationStatus.Ongoing;
-      if (remove.has("webLinks") && same(metadata.webLinks, applied.webLinks))
-        metadata.webLinks = "";
+      const { webLinks } = applied;
+      if (remove.has("webLinks") && webLinks !== undefined)
+        metadata.webLinks = splitWebLinks(metadata.webLinks)
+          .filter((link) => !isSameLink(link, webLinks))
+          .join(",");
       if (remove.has("summary")) metadata.summaryLocked = false;
       if (remove.has("genres")) metadata.genresLocked = false;
       if (remove.has("tags")) metadata.tagsLocked = false;

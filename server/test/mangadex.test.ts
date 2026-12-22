@@ -1501,3 +1501,37 @@ describe("MangaDex titles in the work's own language", () => {
     ]);
   });
 });
+
+describe("MangaDexProvider links to other Metadata Providers", () => {
+  it("reads AniList and MyAnimeList ids and tolerates entries without usable links", async () => {
+    const links = [
+      { al: "7", mal: "1", mu: "abc", raw: "https://publisher.example/7" },
+      { al: "not-an-id", mal: "2" },
+      { mu: "abc" },
+      [],
+      null,
+      undefined,
+    ];
+    globalThis.fetch = async (input) =>
+      String(input).startsWith("https://api.mangadex.org/manga?")
+        ? Response.json({
+            data: links.map((entry, i) => ({
+              id: `manga-${i}`,
+              attributes: { title: { en: "Linked" }, links: entry },
+              relationships: [],
+            })),
+          })
+        : Response.json({ data: [] });
+    assert.deepEqual(
+      (await mangaDexProvider.search("linked")).map((r) => r.sameWork),
+      [
+        { anilist: "7", myanimelist: "1" },
+        { myanimelist: "2" },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]
+    );
+  });
+});

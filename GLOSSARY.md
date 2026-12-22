@@ -40,7 +40,7 @@ _Avoid_: Existing series list, snapshot, initial scan
 The kind of work H-Tosho searches for in a library. **Automatic** follows Kavita's library type. **Light novels** limits matches to novels, and **Manga** gives manga priority in a tie. Changing it clears the library’s suggestions for the next search and leaves applied matches alone.
 
 **Certain Match**:
-A **Metadata Provider** entry H-Tosho may apply to a series without anyone choosing it: the title is the same or nearly the same, the part numbers agree, and no other entry fits equally well. Only novels qualify in a light-novel library. In a manga library, a manga wins a tie with a novel. Anything less certain becomes a **Match Suggestion**.
+A **Metadata Provider** entry H-Tosho may apply to a series without anyone choosing it: the title is the same or nearly the same, the part numbers agree, and no other entry fits equally well. Entries that **Metadata Providers** link to each other as the same work count as one, taken from the first provider in the user's order. A work the user rejected is never certain. Only novels qualify in a light-novel library. In a manga library, a manga wins a tie with a novel. Anything less certain becomes a **Match Suggestion**.
 _Avoid_: Confident match, exact match (a near-exact title can be certain, and an exact title shared by two manga is not)
 
 **Match Suggestion**:

@@ -4,6 +4,8 @@ import type { KavitaSeriesMetadata, series } from "./api/series";
 export interface CurrentKavita {
   name: string;
   metadata: KavitaSeriesMetadata | null;
+  /** The link of the current match, which a new match's link replaces. */
+  matchLink?: string;
   /** Whether Kavita reports a series cover; undefined while unknown. */
   hasCover?: boolean;
 }
@@ -18,6 +20,7 @@ export function currentKavita(
   return {
     name: details?.series.name ?? fallbackName,
     metadata: details?.kavita ?? null,
+    matchLink: details?.metadata?.url,
     hasCover: details ? Boolean(details.series.cover) : undefined,
   };
 }

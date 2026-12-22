@@ -85,6 +85,17 @@ function suggestionState(
   return { settled, rejected };
 }
 
+/** Whether the user rejected any of these candidates for the series. */
+export function hasRejectedCandidate(
+  seriesId: number,
+  candidates: readonly CandidateMatch[]
+): boolean {
+  const { rejected } = suggestionState([seriesId], currentMatchConnection());
+  return candidates.some((item) =>
+    rejected.has(`${seriesId}:${candidateKey(item)}`)
+  );
+}
+
 /** The first candidate the user has not rejected, unless the series is already matched. */
 function pendingCandidate(
   row: Pick<SuggestionRow, "seriesId" | "candidatesJson">,
