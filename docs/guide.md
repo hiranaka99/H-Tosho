@@ -40,11 +40,15 @@ resumes the queue and background checks without restarting H-Tosho.
 _Review the title, description, creators, tags, and cover before applying them.
 This preview uses sample metadata and generated cover art._
 
-Home and Identify label each candidate with its type. In a Kavita **Light
-Novel** library, both background matching and Identify search only for novels.
-They skip MangaDex because it has no novels. Identify and the Task log explain
-the skip. In a **Manga** library, a manga ranks ahead of an equally good novel.
-Series without CBZ files keep their titles.
+Home and Identify label each candidate with its type. By default, **Library
+tools → Content type** is **Automatic**, which follows Kavita's library type.
+If you keep light novels in a Book library, choose **Light novels** there.
+Background matching and Identify then search only for novels and skip MangaDex
+because it has none. Identify and the Task log explain the skip. Choose **Manga**
+to rank a manga ahead of an equally good novel.
+
+The choice applies to future searches in that library. Existing matches stay
+as they are. Series without CBZ files keep their titles.
 
 To pick an entry of either type in any library, paste the series' AniList,
 MangaDex, or MyAnimeList URL under **Use a provider URL** and choose **Load**.
@@ -196,7 +200,7 @@ yourself are left alone.
 
 H-Tosho checks your libraries regularly and matches newly added series without
 asking when the match is certain. This is on by default for every library. To
-turn it off for one, open **Library actions** and switch off **Auto-match new
+turn it off for one, open **Library tools** and switch off **Auto-match new
 series**.
 
 A match is certain when the titles are the same or nearly the same, no part
@@ -231,7 +235,7 @@ the baseline, and leaves the rest as suggestions on Home.
 If you upgraded from a version without baselines, libraries that a completed
 scan had already covered keep being matched as before.
 
-**Refresh library**, also under **Library actions**, checks one library now.
+**Refresh library**, also under **Library tools**, checks one library now.
 Set the check frequency under **Settings → General → Auto-scan interval**.
 Refresh and matching actions show when they are queuing, then display library
 job progress on the page, including on mobile. Choose **View job** for details.

@@ -9,6 +9,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 import { needsAttentionSql } from "./jobAttention.js";
+import { LIBRARY_CONTENT_TYPES } from "../contracts/libraryContentType.js";
 
 /**
  * Drizzle ORM schema for H-Tosho's local SQLite store.
@@ -251,6 +252,9 @@ export const providerPriorities = sqliteTable("provider_priorities", {
 
 export const libraryOverrides = sqliteTable("library_overrides", {
   libraryId: integer("library_id").primaryKey(),
+  contentType: text("content_type", { enum: LIBRARY_CONTENT_TYPES })
+    .notNull()
+    .default("automatic"),
   priorityJson: text("priority_json").notNull().default("[]"),
   autoMatch: integer("auto_match", { mode: "boolean" }).notNull().default(true),
   titleLanguage: text("title_language"),

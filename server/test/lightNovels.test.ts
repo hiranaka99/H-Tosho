@@ -173,6 +173,58 @@ test("same-title manga and light novel match the right entry in each library typ
   assert.equal(novelMatch.providerSeriesId, "novel-1");
 });
 
+test("library content type guides suggestions and new matches without replacing applied matches", async () => {
+  provide({
+    anilist: [
+      { id: "manga", title: "Autumn Letters", type: "MANGA" },
+      { id: "novel", title: "Autumn Letters", type: "NOVEL" },
+    ],
+  });
+  const env = await setupLibraries(
+    { 1: KavitaLibraryType.Book, 2: KavitaLibraryType.LightNovel },
+    { 1: [10], 2: [20] },
+    { 10: "Autumn Letters", 20: "Autumn Letters" }
+  );
+  const setType = async (library: number, contentType: string) => {
+    const response = await api.request(`/libraries/${library}/override`, {
+      method: "PUT",
+      body: JSON.stringify({ contentType }),
+    });
+    assert.equal(response.status, 200);
+  };
+  await setType(1, "light-novel");
+  await setType(2, "manga");
+  await env.run("scan-matchable");
+  assert.deepEqual(
+    Object.fromEntries(
+      listMatchSuggestions().map(({ seriesId, candidate }) => [
+        seriesId,
+        candidate.providerSeriesId,
+      ])
+    ),
+    { 10: "novel", 20: "manga" }
+  );
+  assert.equal((await env.run("scan-new")).result.matched, 2);
+  assert.equal((await matchedRow(1, 10)).providerSeriesId, "novel");
+  await setType(2, "automatic");
+  const search = await readJson(await api.request("/series/20/identify"));
+  assert.equal(search.best.providerSeriesId, "novel");
+  assert.equal((await matchedRow(2, 20)).providerSeriesId, "manga");
+});
+
+test("choosing a content type keeps following changes to global provider order", async () => {
+  provide({ anilist: [], myanimelist: [] });
+  await setupLibraries({ 1: KavitaLibraryType.Book }, { 1: [] }, {});
+  const saved = await api.request("/libraries/1/override", {
+    method: "PUT",
+    body: JSON.stringify({ contentType: "light-novel" }),
+  });
+  assert.equal(saved.status, 200);
+  setProviderPriorities(["myanimelist", "anilist", "mangadex"]);
+  const settings = await readJson(await api.request("/libraries/1/override"));
+  assert.deepEqual(settings.priority, ["myanimelist", "anilist", "mangadex"]);
+});
+
 test("a manga library checks later providers for a manga tied with the first provider's novel", async () => {
   provide({
     anilist: [{ id: "novel", title: "Winter Lantern", type: "NOVEL" }],
