@@ -352,6 +352,7 @@ const TAG_RESOLVE_CONCURRENCY = 8;
 async function resolveTagNames(
   terms: ProfileTerm[],
   provider: DoujinProvider | null | undefined,
+  signal?: AbortSignal,
   known: TagResolutions = new Map()
 ): Promise<TagResolutions> {
   const out: TagResolutions = new Map();
@@ -374,6 +375,7 @@ async function resolveTagNames(
     names,
     TAG_RESOLVE_CONCURRENCY,
     async (name) => {
+      if (signal?.aborted) return null;
       const key = name.toLowerCase();
       if (known.has(key)) return { key, info: known.get(key) ?? null };
       try {
@@ -395,12 +397,14 @@ async function resolveTagNames(
 async function resolveProfileTags(
   profile: TasteProfile,
   provider: DoujinProvider | null | undefined,
+  signal?: AbortSignal,
   known?: TagResolutions
 ): Promise<Map<string, ResolvedTagInfo>> {
   const out = new Map<string, ResolvedTagInfo>();
   for (const [key, info] of await resolveTagNames(
     profile.terms,
     provider,
+    signal,
     known
   ))
     if (info) out.set(key, info);
@@ -601,7 +605,8 @@ async function gatherCandidates(
   downloaded: Set<string>,
   termIndex: Map<string, ProfileTerm>,
   excludeIds?: Set<number>,
-  queryLanguage?: string
+  queryLanguage?: string,
+  signal?: AbortSignal
 ): Promise<Map<string, Candidate>> {
   const out = new Map<string, Candidate>();
   // Run one spec's search, returning its raw results (or null when the query
@@ -609,6 +614,7 @@ async function gatherCandidates(
   const runSpec = async (
     spec: QuerySpec
   ): Promise<DoujinSearchResult[] | null> => {
+    if (signal?.aborted) return null;
     const provider = getDoujinProvider(spec.source);
     if (!provider) return null;
     try {
@@ -1111,7 +1117,7 @@ async function doGenerate(
   // profile below reuses these and resolves only what Kavita adds.
   const earlyTags: Promise<TagResolutions> =
     tagProvider && candidatePoolExpired(providers)
-      ? resolveTagNames(localProfileTags(local), tagProvider)
+      ? resolveTagNames(localProfileTags(local), tagProvider, signal)
       : Promise.resolve(new Map());
   const kavitaSignals = await kavitaSignalsBuilt;
   signal?.throwIfAborted();
@@ -1175,7 +1181,8 @@ async function doGenerate(
     if (!fresh.size) return;
     for (const result of await eligibleRecommendations(
       [...fresh.values()],
-      eligibility
+      eligibility,
+      { signal }
     ))
       eligibleKeys.add(keyOf(result));
   };
@@ -1218,6 +1225,7 @@ async function doGenerate(
       resolvedTags = await resolveProfileTags(
         profile,
         tagProvider,
+        signal,
         await earlyTags
       );
       signal?.throwIfAborted();
@@ -1232,8 +1240,10 @@ async function doGenerate(
         hardExcluded,
         termIndex,
         excludeIds,
-        queryLanguage
+        queryLanguage,
+        signal
       );
+      signal?.throwIfAborted();
       for (const [key, candidate] of fetched)
         pool.candidates.set(key, candidate);
       pool.candidates = new Map([...pool.candidates].slice(-480));
@@ -1252,6 +1262,7 @@ async function doGenerate(
         excludeIds,
         queryLanguage
       );
+      signal?.throwIfAborted();
       const popularByKey = new Map(
         pool.popular.map((item) => [keyOf(item), item])
       );
@@ -1313,7 +1324,8 @@ async function doGenerate(
       const batch = history.slice(i, i + HISTORY_ELIGIBILITY_BATCH);
       const eligible = await eligibleRecommendations(
         batch.map((entry) => entry.item),
-        eligibility
+        eligibility,
+        { signal }
       );
       const allowed = new Set(eligible);
       for (const entry of batch) {
@@ -1657,7 +1669,7 @@ export function startRecommendationPreloading(
             await eligibleRecommendations(
               [...cached.items, ...cached.reserve],
               undefined,
-              SERVED_ELIGIBILITY
+              { ...SERVED_ELIGIBILITY, signal }
             );
           const set = cached ?? (await generateFor(date, 0, signal));
           displayedGeneration = set.generatedAt;

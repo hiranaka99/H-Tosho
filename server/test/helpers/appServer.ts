@@ -9,7 +9,7 @@ import { closeDb, initDb } from "../../src/db/index.js";
 
 initDb();
 const server = serve({
-  fetch: createApp({ webDist: null }).fetch,
+  fetch: createApp({ webDist: process.argv[2] ?? null }).fetch,
   hostname: "127.0.0.1",
   port: 0,
 });

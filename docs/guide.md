@@ -3,6 +3,22 @@
 A detailed reference for H-Tosho's features. For installation and first setup,
 see the [README](../README.md).
 
+## Choose whether to use doujinshi features
+
+After you create your account, H-Tosho asks whether to show adult content
+from gallery sites. Choose **Turn on** or **Keep off**. If you leave before
+answering, the question returns when you sign in. Upgrading an installation
+that already has an account keeps the features on and skips the question.
+
+Change your answer under **Settings → Sources → Doujinshi features**.
+Until you turn them on, H-Tosho skips background recommendations, cover
+preloading, Following checks and Better Edition Searches. Matching your
+Kavita series against AniList, MangaDex or MyAnimeList works either way.
+
+Turning the features off keeps your files, history and follows. Downloads
+already running finish. Queued downloads wait. Turning the features back on
+resumes the queue and background checks without restarting H-Tosho.
+
 ## Use your library
 
 ### Identify a series and review the changes

@@ -111,13 +111,20 @@ test("upgrading keeps the features on for an install with an account, and asks o
     await server.stop();
   }
 
-  downgrade("DELETE FROM key_value_store WHERE key = 'app-auth';");
-  server = await startServer(dataDir);
-  try {
-    const reply = await server.request("POST", "/auth/setup", account);
-    assert.equal(isRecord(reply) && reply.doujinFeatures, "unanswered");
-  } finally {
-    await server.stop();
+  // As in auth/status, an unreadable account also requires setup.
+  for (const reset of [
+    "DELETE FROM key_value_store WHERE key = 'app-auth';",
+    "UPDATE key_value_store SET value_json = '{}' WHERE key = 'app-auth';",
+  ]) {
+    downgrade(reset);
+    server = await startServer(dataDir);
+    try {
+      const reply = await server.request("POST", "/auth/setup", account);
+      assert.equal(isRecord(reply) && reply.doujinFeatures, "unanswered");
+      assert.deepEqual(server.outside, []);
+    } finally {
+      await server.stop();
+    }
   }
 });
 

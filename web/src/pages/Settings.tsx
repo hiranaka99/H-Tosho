@@ -688,6 +688,41 @@ const AppearanceCard = React.memo(function AppearanceCard() {
   );
 });
 
+function DoujinFeaturesCard() {
+  const { doujinFeatures, setDoujinFeatures } = useAuth();
+  const toggle = useMutation({ mutationFn: setDoujinFeatures });
+  return (
+    <Card id="doujin-features" className="animate-fade-up scroll-mt-16">
+      <SectionHeader
+        icon={<Download className="h-4 w-4" />}
+        title="Doujinshi features"
+      >
+        <Switch
+          aria-label="Doujinshi features"
+          aria-describedby="doujin-features-description"
+          checked={doujinFeatures === "on"}
+          disabled={toggle.isPending}
+          onCheckedChange={(enabled) => toggle.mutate(enabled)}
+        />
+      </SectionHeader>
+      <CardContent
+        id="doujin-features-description"
+        className="text-sm text-muted"
+      >
+        Gallery sites show adult content. Turning this off stops
+        recommendations, Following checks and Better Edition Searches. Running
+        downloads finish. Queued downloads wait until you turn it back on. Your
+        files, follows and history stay saved.
+        {toggle.error && (
+          <p role="alert" className="mt-2 text-danger">
+            {toggle.error.message}
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 /** The anonymous usage report's switch. It saves at once and rolls back if the server refuses. */
 const UsageDataCard = React.memo(function UsageDataCard({
   enabled,
@@ -3503,6 +3538,7 @@ export function Settings() {
           )}
           {mounted("sources") && (
             <div hidden={tab !== "sources"} className="flex flex-col gap-4">
+              <DoujinFeaturesCard />
               {renderSettingsCard((resolved) => (
                 <MetadataProvidersCard savedOrder={resolved.priorities} />
               ))}

@@ -35,7 +35,6 @@ const { jobQueue } = await import("../src/jobs/queue.js");
 const { runJob } = await import("../src/jobs/executor.js");
 const { api } = await import("../src/routes/api.js");
 initDb();
-setDoujinFeatures(true);
 jobQueue.registerHandler(runJob);
 
 const DOUJINSHI = 1,
@@ -173,6 +172,7 @@ beforeEach(() => {
     getDb().delete(table).run();
   // Reopening drops in-memory duplicate state, as a restart would.
   closeDb();
+  setDoujinFeatures(true);
   folders = {
     [DOUJINSHI]: fs.mkdtempSync(path.join(dataDir, "doujinshi-")),
     [MAGAZINES]: fs.mkdtempSync(path.join(dataDir, "magazines-")),

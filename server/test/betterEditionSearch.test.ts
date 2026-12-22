@@ -43,7 +43,6 @@ const { needsAttention } = await import("../src/contracts/jobAttention.js");
 const { setNotificationSettings } = await import("../src/services/settings.js");
 const { notifyInBackground } = await import("../src/notify/dispatcher.js");
 initDb();
-setDoujinFeatures(true);
 jobQueue.registerHandler(runJob);
 
 const SERIES_ID = 42;
@@ -169,6 +168,7 @@ beforeEach(() => {
     getDb().delete(table).run();
   // Reopening drops in-memory duplicate state, as a restart would.
   closeDb();
+  setDoujinFeatures(true);
   libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));
   seriesDir = path.join(libraryRoot, "Sample Series");
   otherSeriesDir = path.join(libraryRoot, "Other Series");

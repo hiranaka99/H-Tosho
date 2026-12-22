@@ -66,7 +66,11 @@ H-Tosho listens on `127.0.0.1:8787` and keeps its data in `server/data`. See
 
 ## Getting started
 
-1. **Create your account** on the first visit.
+1. **Create your account** on the first visit. H-Tosho then asks whether to
+   turn on **Doujinshi features**, which show adult content. Choose **Keep
+   off** to use metadata matching without background gallery searches. You
+   can change your answer in **Settings → Sources**. Upgrading an installation
+   that already has an account keeps these features on without asking.
 2. **Connect Kavita.** In Kavita, create an Auth Key for an admin account under
    **User Settings → Manage Auth Keys**. In H-Tosho, enter your Kavita address
    (without `/api`) and the key under **Settings → General → Kavita connection**.

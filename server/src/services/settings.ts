@@ -559,7 +559,7 @@ const doujinFeaturesSetting = settingCache<DoujinFeatures>(
       .from(schema.keyValueStore)
       .where(eq(schema.keyValueStore.key, "doujinFeatures"))
       .get();
-    // Migration 37 stored "on" for installs that already had an account.
+    // The upgrade stored "on" for installs that already had an account.
     const stored = parseJson(row?.valueJson);
     return isDoujinFeatures(stored) ? stored : "unanswered";
   }

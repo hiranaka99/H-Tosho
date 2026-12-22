@@ -48,7 +48,6 @@ const { runJob } = await import("../src/jobs/executor.js");
 const { api } = await import("../src/routes/api.js");
 const { needsAttention } = await import("../src/contracts/jobAttention.js");
 initDb();
-setDoujinFeatures(true);
 jobQueue.registerHandler(runJob);
 
 const SERIES_ID = 42;
@@ -186,6 +185,7 @@ beforeEach(() => {
     getDb().delete(table).run();
   // Reopening drops in-memory duplicate state, as a restart would.
   closeDb();
+  setDoujinFeatures(true);
   if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
   fastGate();
   libraryRoot = fs.mkdtempSync(path.join(dataDir, "library-"));

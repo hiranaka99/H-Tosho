@@ -119,6 +119,12 @@ export const saveWatchedSearchInterval = (minutes: number) =>
     body: JSON.stringify({ minutes }),
   });
 
+export const saveDoujinFeatures = (enabled: boolean) =>
+  request(isOk, "/settings/doujin-features", {
+    method: "PUT",
+    body: JSON.stringify({ enabled }),
+  });
+
 export const saveUsageData = (enabled: boolean) =>
   request(isOk, "/settings/usage-data", {
     method: "PUT",
