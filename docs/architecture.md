@@ -50,6 +50,10 @@ behaviour is documented in the [README](../README.md) and the
   credentials deletes every session in the same transaction, and a sign-in
   stores its session only while the credentials it was checked against are still
   current. The daily database maintenance deletes expired sessions.
+- `resetPassword.ts` is the command that replaces a forgotten password, run
+  beside the server and also from an in-app update's own files. It opens the
+  database with `openDbAsIs()`, never `initDb()`, so it can't upgrade it, and
+  refuses one with pending migrations.
 - Matches, approvals and library overrides are scoped to the Kavita server
   address (`services/kavitaState.ts`); newer library tables carry an explicit
   `connection_key` instead of joining the legacy table swap.
