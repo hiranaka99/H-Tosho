@@ -475,6 +475,15 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       // 41: Per-library title language override (NULL follows the global setting).
       addColumnIfMissing(sqlite, "library_overrides", "title_language", "TEXT");
     },
+    () => {
+      // 42: existing libraries continue to follow Kavita's type.
+      addColumnIfMissing(
+        sqlite,
+        "library_overrides",
+        "content_type",
+        "TEXT NOT NULL DEFAULT 'automatic'"
+      );
+    },
   ];
 }
 
