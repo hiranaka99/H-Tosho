@@ -1101,7 +1101,11 @@ behaviour is documented in the [README](../README.md) and the
   is direct and deduplicated per source/gallery through a single send
   checkpoint on the discovery; outcomes are recorded in the check Task. There
   is no delivery queue, digest or backlog replay, and paused or edited watches
-  never notify for obsolete work.
+  never notify for obsolete work. When Discord answers 429, `notify()` in
+  `notify/dispatcher.ts` waits as long as Discord asks and sends that alert
+  again, up to three times. The wait happens inside the running Task, which
+  logs it, and cancelling the Task ends it. No other failure is retried, since
+  Discord may have accepted the message. Watches are read again after a wait.
 - The Following feed memoizes each filter's History count and the removed
   watches that still have retained finds against its `trackTopic()` topic:
   triggers on `watched_search_new` (finds added, removed or re-attributed) and

@@ -9,7 +9,12 @@ import {
   fetchProviderMetadata,
   fetchProviderMetadataBatch,
 } from "../match/autoMatcher.js";
-import { notify, providerName } from "../notify/dispatcher.js";
+import {
+  describeRateLimit,
+  notify,
+  NotificationFailure,
+  providerName,
+} from "../notify/dispatcher.js";
 import type { SeriesMetadata } from "../providers/types.js";
 import {
   diffMatchedMetadata,
@@ -736,14 +741,15 @@ export async function refreshMatchedSeries(options: {
     throw new Error(
       "Providers could not be read. Check provider settings and retry."
     );
-  await notifyNewUpdates(connectionKey, options.log);
+  await notifyNewUpdates(connectionKey, options.log, options.signal);
   return result;
 }
 
 /** One Discord message per refresh, only for provider states not announced before. */
 async function notifyNewUpdates(
   connectionKey: string,
-  log: LogFn
+  log: LogFn,
+  signal?: AbortSignal
 ): Promise<void> {
   const table = schema.matchUpdates,
     db = getDb();
@@ -766,18 +772,24 @@ async function notifyNewUpdates(
     }
   };
   try {
-    const outcome = await notify({
-      title:
-        fresh.length === 1
-          ? "Provider update for a matched series"
-          : `Provider updates for ${fresh.length} matched series`,
-      success: true,
-      description: "Review them on Home before applying anything.",
-      fields: fresh.slice(0, 10).map((item) => ({
-        name: item.name.slice(0, 200),
-        value: item.changes.map((change) => change.summary).join("\n"),
-      })),
-    });
+    const outcome = await notify(
+      {
+        title:
+          fresh.length === 1
+            ? "Provider update for a matched series"
+            : `Provider updates for ${fresh.length} matched series`,
+        success: true,
+        description: "Review them on Home before applying anything.",
+        fields: fresh.slice(0, 10).map((item) => ({
+          name: item.name.slice(0, 200),
+          value: item.changes.map((change) => change.summary).join("\n"),
+        })),
+      },
+      {
+        signal,
+        onRateLimit: (waitMs) => log("info", describeRateLimit(waitMs)),
+      }
+    );
     // Disabled delivery still counts as announced: enabling Discord later never replays a backlog.
     markNotified();
     if (outcome.status === "delivered")
@@ -787,6 +799,8 @@ async function notifyNewUpdates(
       );
   } catch (error) {
     markNotified();
+    // Cancelling the Task ended the wait for Discord.
+    if (signal?.aborted && !(error instanceof NotificationFailure)) throw error;
     log(
       "warn",
       `Discord notification for provider updates failed: ${error instanceof Error ? error.message : String(error)}`
