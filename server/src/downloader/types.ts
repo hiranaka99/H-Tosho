@@ -92,6 +92,8 @@ export interface DoujinSearchResult {
    *  Frozen into the queue row at enqueue time. */
   site?: EhentaiSite;
   title: string;
+  /** Original-language title when the source exposes one. */
+  titleAlt?: string;
   coverUrl?: string;
   language?: string;
   tags: string[];
@@ -111,10 +113,7 @@ export interface DoujinSearchResult {
   uploadedAt?: string;
 }
 
-export interface DoujinGalleryMetadata extends DoujinSearchResult {
-  /** Original-language title when the source exposes one (display title stays in `title`). */
-  titleAlt?: string;
-}
+export type DoujinGalleryMetadata = DoujinSearchResult;
 
 /** Full gallery metadata + image list resolved by a provider fetcher. */
 export interface DoujinGallery extends DoujinGalleryMetadata {

@@ -767,6 +767,8 @@ function toVariant(
     galleryId: pub.galleryId,
     ...(pub.site ? { site: pub.site } : {}),
     title: pub.title,
+    titleAlt: pub.titleAlt,
+    groups: pub.groups,
     coverUrl: pub.coverUrl,
     url: pub.url,
     artists: pub.artists,

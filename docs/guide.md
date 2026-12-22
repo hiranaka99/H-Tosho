@@ -361,10 +361,17 @@ enabled, each new provider state is announced once.
 ### Check for duplicate galleries
 
 Search, For you, and Following cards check the local library before download.
-Merged chapters keep their own identity even when their series is renamed:
-ComicInfo source links and gallery IDs in filenames show **In library**, while
-title/artist matches offer **Review duplicate**. Clearing download history does
-not remove these matches.
+ComicInfo source links and provider IDs in filenames such as
+`Title [hitomi-301].cbz` can confirm **In library** even after a series rename.
+The filename works even if the archive has no ComicInfo.
+
+**Possible duplicate** means the metadata points to a copy worth reviewing.
+Discover checks alternate titles and re-uploads under new IDs. With a matching
+title and artist, it allows up to two extra pages for covers or credits, capped
+at 10% of the shorter copy. With an identical page count and matching title,
+an artist can also match a circle or a credit in the other title.
+Different known languages stay separate. Clearing download history keeps these
+checks in place.
 
 Downloads and merge downloads compare normalized titles (including alternate
 source titles), artists, language, and page counts. Matching copies appear in

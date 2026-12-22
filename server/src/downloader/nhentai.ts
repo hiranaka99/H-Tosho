@@ -1366,6 +1366,7 @@ async function mapSearchRows(
         source: "nhentai",
         galleryId: id,
         title,
+        titleAlt: item.japanese_title || undefined,
         coverUrl: item.thumbnail
           ? joinServer(cdn.thumbServers[0], searchCoverPath(item.thumbnail))
           : undefined,

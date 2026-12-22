@@ -122,6 +122,8 @@ test("groups the same work across providers into one entry with both variants", 
   nhentaiItems = [
     item("nhentai", "500", {
       title: "cute sisters",
+      titleAlt: "姉妹の物語",
+      groups: ["Sample Circle"],
       artists: ["foo"],
       language: "en",
       pageCount: 42,
@@ -136,6 +138,9 @@ test("groups the same work across providers into one entry with both variants", 
   );
   const grouped = page.items.find((e) => e.variants.length === 2);
   assert.ok(grouped, "a two-variant group exists");
+  const alternate = grouped.variants.find((v) => v.source === "nhentai");
+  assert.equal(alternate?.titleAlt, "姉妹の物語");
+  assert.deepEqual(alternate.groups, ["Sample Circle"]);
   assert.equal(
     grouped!.primary.source,
     "hitomi",

@@ -468,6 +468,7 @@ export function parseEhentaiListPage(
 // ---------------- gdata hydration ----------------
 
 interface GdataHydration {
+  titleAlt?: string;
   language: string | null;
   pageCount: number | null;
   uploadedAt: string | null;
@@ -518,6 +519,9 @@ function hydrateFromGdata(
       EHENTAI_LANGUAGES.has(t.value.trim().toLowerCase())
   );
   return {
+    titleAlt:
+      decodeHtmlEntities(entry.fields.get("title_jpn") ?? "").trim() ||
+      undefined,
     language:
       languages.find((t) => t.value.trim().toLowerCase() === preferredLanguage)
         ?.value ??
@@ -722,13 +726,15 @@ async function buildSearchResults(
   );
   const results: DoujinSearchResult[] = chunk.map((g) => {
     const hydrated = hydrateFromGdata(hydration, g.gid, g.token, language);
-    const tags = hydrated?.tags?.length ? hydrated.tags : [];
-    const artists = hydrated?.artists?.length ? hydrated.artists : [];
+    const tags = hydrated?.tags ?? [];
+    const artists = hydrated?.artists ?? [];
     return {
       source: "ehentai",
       site,
       galleryId: `${g.gid}-${g.token}`,
       title: g.title,
+      titleAlt: hydrated?.titleAlt,
+      groups: hydrated?.groups,
       coverUrl: g.coverUrl ?? undefined,
       language: hydrated?.language ?? g.language ?? undefined,
       tags,
@@ -787,6 +793,8 @@ async function directGalleryLookup(
       site,
       galleryId: id.canonicalId,
       title: decodeHtmlEntities(entry.fields.get("title") ?? "").trim(),
+      titleAlt: hydrated.titleAlt,
+      groups: hydrated.groups,
       coverUrl: thumb?.startsWith("https://") ? thumb : undefined,
       language: hydrated.language ?? undefined,
       tags: hydrated.tags,
@@ -1632,9 +1640,8 @@ export const ehentaiProvider: DoujinProvider = {
       site: fromUrl?.site ?? accountSite,
       galleryId: id.canonicalId,
       title,
-      titleAlt:
-        decodeHtmlEntities(entry.fields.get("title_jpn") ?? "").trim() ||
-        undefined,
+      titleAlt: hydrated.titleAlt,
+      groups: hydrated.groups,
       artists: hydrated.artists,
       language: language || undefined,
       tags: hydrated.tags,

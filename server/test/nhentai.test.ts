@@ -210,6 +210,7 @@ test("search rows carry tag/artist/series/group/character/language metadata reso
 
   assert.equal(row.galleryId, "123");
   assert.equal(row.title, "Some Title");
+  assert.equal(row.titleAlt, "日本語タイトル");
   assert.equal(row.pageCount, 12);
   assert.equal(
     row.coverUrl,

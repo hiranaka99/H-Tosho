@@ -14,6 +14,8 @@ export const doujinSearchResultFields = {
   source: isDoujinSource,
   galleryId: isString,
   title: isString,
+  titleAlt: optional(isString),
+  groups: optional(isStringArray),
   coverUrl: maybe(isString),
   tags: isStringArray,
   artists: isStringArray,

@@ -305,11 +305,9 @@ test("a decensored upload on the same source improves on an owned download", asy
       },
     ])
   ).reports;
-  assert.equal(
-    plain.matches.length,
-    0,
-    "Same-source duplicate rules are unchanged for non-upgrades"
-  );
+  assert.equal(plain.matches.length, 1, "A re-upload is a possible duplicate");
+  assert.equal(plain.matches[0].confirmed, false);
+  assert.equal(plain.matches[0].betterEdition, undefined);
 });
 
 test("Following records better-edition finds for Home and the feed", async () => {
@@ -461,11 +459,15 @@ test("a gallery is not a Better Edition while an uncensored copy of its work is 
   ]);
   assert.deepEqual([...better.keys()], []);
 
-  // The duplicate check itself is unchanged: other page counts are no duplicate.
+  // The card should not advertise an upgrade when a close uncensored copy exists.
   const { reports } = await lookupLibraryMatches([uncensored("61", 20)]);
-  assert.deepEqual(
-    reports[0].matches.map((match) => match.betterEdition),
-    [true]
+  assert.equal(reports[0].matches.length, 2);
+  assert.ok(reports[0].matches.some((match) => match.betterEdition));
+  assert.ok(
+    reports[0].matches.some(
+      (match) =>
+        !match.betterEdition && match.reasons.includes("Similar page count")
+    )
   );
 });
 

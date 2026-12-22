@@ -866,6 +866,13 @@ behaviour is documented in the [README](../README.md) and the
   checks share disk probes for ten seconds. Archive writes, moves and deletes
   invalidate affected paths immediately, so only external changes can take
   that long to appear. Better Edition lists have a separate 60-second cache.
+- Discover and download review share `duplicateReasons()`. A normalized title
+  and artist match allows a page gap of at most two pages and 10% of the
+  shorter copy. An exact page count allows either a looser title match or an
+  artist matching a circle or bracketed credit. Different known languages
+  rule out a metadata match. Re-uploads on the same provider are compared to
+  owned gallery records when both lengths are known. Only provider identity
+  confirms ownership.
 - Duplicate checks keep the owned-gallery set (`owned_galleries`) and the
   downloaded galleries' tag profiles (title, artists and language from
   `gallery_tags`) in memory, loaded on first use. Both tables have one writer,
@@ -902,9 +909,8 @@ behaviour is documented in the [README](../README.md) and the
   titles. `findBetterEditions()` calls a gallery a Better Edition only when
   every library match is an earlier edition and no owned copy is already an
   uncensored edition of the work. The second condition uses the Better
-  Edition's own comparison of the work, not the duplicate check's: two
-  uncensored releases often differ by a credit page, which the duplicate check
-  reads as different galleries. It reports every Owned Copy the gallery
+  Edition's wider page tolerance even if the gap is too large for duplicate
+  review. It reports every Owned Copy the gallery
   improves on (`ownedCopies`: title, plus the archive path when the copy has
   one), with the first repeated at the top level. A gallery downloaded through
   H-Tosho matches both as its archive and as its gallery record; it is

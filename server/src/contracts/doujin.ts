@@ -96,6 +96,8 @@ export interface PublicDoujinSearchResult {
   source: DoujinSource;
   galleryId: string;
   title: string;
+  titleAlt?: string;
+  groups?: string[];
   coverUrl: string | null;
   language: string | null;
   tags: string[];
@@ -109,6 +111,10 @@ export interface PublicDoujinSearchResult {
   site?: EhentaiSite;
 }
 
+function publicText(value: unknown): string | null {
+  return typeof value === "string" && value ? value : null;
+}
+
 /**
  * Coerce a provider result (a superset of the public fields) into the public
  * DTO. Returns null when the row does not name a registered source —
@@ -118,6 +124,8 @@ export function toPublicSearchResult(r: {
   source: string;
   galleryId: string;
   title: string;
+  titleAlt?: string;
+  groups?: string[];
   coverUrl?: string | null;
   language?: string | null;
   tags?: string[];
@@ -138,8 +146,12 @@ export function toPublicSearchResult(r: {
     source: r.source,
     galleryId: r.galleryId,
     title: r.title,
-    coverUrl: typeof r.coverUrl === "string" && r.coverUrl ? r.coverUrl : null,
-    language: typeof r.language === "string" && r.language ? r.language : null,
+    ...(typeof r.titleAlt === "string" && r.titleAlt
+      ? { titleAlt: r.titleAlt }
+      : {}),
+    ...(isStringArray(r.groups) && r.groups.length ? { groups: r.groups } : {}),
+    coverUrl: publicText(r.coverUrl),
+    language: publicText(r.language),
     tags: Array.isArray(r.tags)
       ? r.tags.filter((t) => typeof t === "string")
       : [],
@@ -152,9 +164,8 @@ export function toPublicSearchResult(r: {
       r.pageCount >= 0
         ? r.pageCount
         : null,
-    url: typeof r.url === "string" && r.url ? r.url : null,
-    uploadedAt:
-      typeof r.uploadedAt === "string" && r.uploadedAt ? r.uploadedAt : null,
+    url: publicText(r.url),
+    uploadedAt: publicText(r.uploadedAt),
   };
   if (r.source === "ehentai" && isEhentaiSite(r.site)) out.site = r.site;
   return out;
@@ -207,6 +218,8 @@ export interface GalleryVariant {
   /** E-Hentai family only: the site this variant was found on. */
   site?: EhentaiSite;
   title: string;
+  titleAlt?: string;
+  groups?: string[];
   coverUrl: string | null;
   url: string | null;
   artists: string[];
@@ -291,6 +304,8 @@ const isPublicSearchResult: Guard<PublicDoujinSearchResult> = objectOf({
   source: isDoujinSource,
   galleryId: isString,
   title: isString,
+  titleAlt: optional(isString),
+  groups: optional(isStringArray),
   coverUrl: nullable(isString),
   language: nullable(isString),
   tags: isStringArray,
@@ -306,6 +321,8 @@ const isGalleryVariant: Guard<GalleryVariant> = objectOf({
   galleryId: isString,
   site: optional(isEhentaiSite),
   title: isString,
+  titleAlt: optional(isString),
+  groups: optional(isStringArray),
   coverUrl: nullable(isString),
   url: nullable(isString),
   artists: isStringArray,

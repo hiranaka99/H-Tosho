@@ -274,6 +274,108 @@ test("source links and generated filename IDs survive renamed metadata and rejec
   );
 });
 
+test("Discover flags a provider ID in a filename even when the CBZ has no ComicInfo", async () => {
+  const file = path.join(folder, "Renamed [hitomi-301].cbz");
+  fs.writeFileSync(
+    file,
+    buildZip([{ name: "001.jpg", data: Buffer.from("image") }])
+  );
+  const { mtimeMs, size } = fs.statSync(file);
+  getDb()
+    .insert(schema.untaggedArchives)
+    .values({ path: file, stamp: `v5:${mtimeMs}:${size}` })
+    .run();
+  closeDb();
+  const { reports } = await lookupLibraryMatches([
+    gallery("hitomi", "301"),
+    gallery("nhentai", "301"),
+  ]);
+  assert.equal(reports[0].matches[0]?.confirmed, true);
+  assert.equal(reports[0].matches[0].path, file);
+  assert.deepEqual(reports[1].matches, []);
+});
+
+test("Discover flags known copies even when All Sources returns null metadata in the same batch", async () => {
+  archive("Renamed [hitomi-301].cbz");
+  const response = await post("/downloads/library-matches", {
+    items: [
+      gallery("hitomi", "301"),
+      { ...gallery("nhentai", "302"), language: null, pageCount: null },
+    ],
+  });
+  assert.equal(response.status, 200);
+  const { reports } = await readJson(response);
+  assert.equal(reports[0].matches[0].confirmed, true);
+  assert.equal(reports[1].matches[0].confirmed, false);
+  assert.deepEqual(reports[1].matches[0].reasons, [
+    "Same title",
+    "Same artist",
+  ]);
+});
+
+test("Discover flags an owned gallery despite a credit page or a missing artist tag", async () => {
+  const pages = Array.from(
+    { length: 24 },
+    (_, i) => `https://fixture.invalid/${i}.jpg`
+  );
+  owned("nhentai", "1", { pages, pageCount: 24 });
+  const item = {
+    source: "hitomi",
+    galleryId: "2",
+    title: "The Lantern Keeper",
+    artists: ["Sample Artist"],
+    language: "English",
+    pageCount: 24,
+  };
+  const response = await post("/downloads/library-matches", {
+    items: [
+      item,
+      { ...item, galleryId: "3", pageCount: 25 },
+      {
+        ...item,
+        galleryId: "4",
+        artists: [],
+        title: "[Circle (Sample Artist)] The Lantern Keeper",
+      },
+      { ...item, galleryId: "5", artists: [], groups: ["Sample Artist"] },
+      {
+        ...item,
+        galleryId: "6",
+        title: "灯籠の守り人の物語",
+        titleAlt: item.title,
+      },
+      { ...item, galleryId: "7", source: "nhentai" },
+    ],
+  });
+  assert.equal(response.status, 200);
+  const { reports } = await readJson(response);
+  assert.equal(reports.length, 6);
+  for (const report of reports) {
+    assert.equal(report.matches.length, 1, report.galleryId);
+    assert.equal(report.matches[0].confirmed, false);
+  }
+  assert.ok(reports[1].matches[0].reasons.includes("Similar page count"));
+  assert.ok(reports[2].matches[0].reasons.includes("Matching credit"));
+});
+
+test("Discover keeps conflicting metadata and different chapters separate", async () => {
+  owned("nhentai", "1", { pages: Array<string>(24).fill("page") });
+  const item = { ...gallery("hitomi", "2"), pageCount: 24 };
+  for (const patch of [
+    { pageCount: 27 },
+    { pageCount: 25, language: "Japanese" },
+    { pageCount: 25, artists: ["Other Artist"] },
+    { pageCount: 25, artists: [], groups: ["Sample Artist"] },
+    { pageCount: 25, title: "The Lantern Keeper [Extra]" },
+    { pageCount: 25, title: "The Lantern Keeper 2" },
+    { artists: [], groups: ["Other Circle"] },
+    { artists: [], title: "[Another Artist] The Lantern Keeper" },
+  ]) {
+    const { reports } = await lookupLibraryMatches([{ ...item, ...patch }]);
+    assert.deepEqual(reports[0].matches, [], JSON.stringify(patch));
+  }
+});
+
 test("original chapter filenames remain metadata evidence after replacing the chapter title with the series title", async () => {
   archive("Lovemare Jou.cbz", "Lovemare", "ja", "akatsuki myuuto");
   const input = {
@@ -336,6 +438,9 @@ test("library lookup upgrades old cached archive records and validates untrusted
     [null],
     [{ source: "unknown", galleryId: "1", title: "Title", artists: [] }],
     [{ ...gallery("hitomi"), artists: [7] }],
+    [{ ...gallery("hitomi"), groups: [7] }],
+    [{ ...gallery("hitomi"), titleAlt: 7 }],
+    [{ ...gallery("hitomi"), language: 7 }],
     [{ ...gallery("hitomi"), pageCount: -1 }],
   ])
     assert.equal(

@@ -127,11 +127,23 @@ export const libraryMatches = (items: DoujinSearchResult[]) =>
     method: "POST",
     body: JSON.stringify({
       items: items.map(
-        ({ source, galleryId, title, artists, language, pageCount, tags }) => ({
+        ({
           source,
           galleryId,
           title,
+          titleAlt,
           artists,
+          groups,
+          language,
+          pageCount,
+          tags,
+        }) => ({
+          source,
+          galleryId,
+          title,
+          titleAlt,
+          artists,
+          groups,
           language,
           pageCount,
           ...(tags?.length ? { tags: tags.slice(0, 500) } : {}),
