@@ -379,6 +379,130 @@ for (const [name, reply, title] of [
     ).toBeVisible();
   });
 
+/** A saved connection to a.test and an offline b.test, so saving b.test asks whether it is the same server. */
+async function changeToUnknownServer(page: Page) {
+  const saves: unknown[] = [];
+  await page.route("**/api/kavita/status", (route) =>
+    route.fulfill({
+      json: {
+        configured: true,
+        baseUrl: "https://a.test",
+        hasApiKey: true,
+        error: null,
+      },
+    })
+  );
+  await page.route("**/api/kavita/connection", (route) => {
+    const body = route.request().postDataJSON() as { sameServer?: boolean };
+    saves.push(body);
+    return route.fulfill({
+      json: {
+        saved: body.sameServer !== undefined,
+        askSameServer: body.sameServer === undefined,
+        connected: false,
+        test: "fetch failed",
+        error: "fetch failed",
+        canRestore: body.sameServer !== undefined,
+        recordsMoved: body.sameServer,
+        previousBaseUrl: "https://a.test",
+      },
+    });
+  });
+  await page.goto("/");
+  await navigate(page, "Settings");
+  await expect(page.locator("#kavita-base-url")).toHaveValue("https://a.test");
+  await page.locator("#kavita-base-url").fill("https://b.test");
+  await page.locator("#kavita-auth-key").fill("key-b");
+  return {
+    saves,
+    question: page.getByRole("dialog", {
+      name: "Is this the same Kavita server?",
+    }),
+    saveButton: page
+      .getByRole("region", { name: "Unsaved settings" })
+      .getByRole("button", { name: "Save changes", exact: true }),
+  };
+}
+const unanswered = { baseUrl: "https://b.test", apiKey: "key-b" };
+
+for (const [answer, sameServer] of [
+  ["Same server", true],
+  ["Different server", false],
+] as const)
+  test(`an unknown Kavita address asks before saving, and "${answer}" is sent with the save`, async ({
+    page,
+  }, testInfo) => {
+    const { saves, question, saveButton } = await changeToUnknownServer(page);
+    await saveButton.click();
+    await expect(question).toBeVisible();
+    // It names the problem, in case the address is mistyped.
+    await expect(question).toContainText("could not reach this address");
+    // Each answer says what happens to matches and Protected Fields.
+    for (const name of ["Same server", "Different server"])
+      await expect(
+        question.getByRole("listitem").filter({ hasText: name })
+      ).toContainText(/matches.*Protected Fields/i);
+    await page.screenshot({
+      path: `.impeccable/review/same-server-${testInfo.project.name}.png`,
+    });
+    expect(saves).toEqual([unanswered]);
+    await question.getByRole("button", { name: answer, exact: true }).click();
+    await expect(question).toHaveCount(0);
+    const card = page.locator("#kavita-connection");
+    await expect(
+      card.getByText("Saved, but the connection test failed.", { exact: true })
+    ).toBeVisible();
+    await expect(
+      card.getByText(
+        "Your matches, Protected Fields, library settings and history moved to the new address."
+      )
+    ).toHaveCount(sameServer ? 1 : 0);
+    expect(saves).toEqual([unanswered, { ...unanswered, sameServer }]);
+  });
+
+test("cancelling the same-server question keeps the current connection and the entered values", async ({
+  page,
+}) => {
+  const { saves, question, saveButton } = await changeToUnknownServer(page);
+  await saveButton.click();
+  await question.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(question).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("region", { name: "Unsaved settings" })
+      .getByText(/The current connection is still in use\./)
+  ).toBeVisible();
+  await expect(page.locator("#kavita-base-url")).toHaveValue("https://b.test");
+  await expect(page.locator("#kavita-auth-key")).toHaveValue("key-b");
+  expect(saves).toEqual([unanswered]);
+  // Saving again asks again.
+  await saveButton.click();
+  await expect(question).toBeVisible();
+});
+
+test("the same-server question works while leaving Settings, and Back cancels it", async ({
+  page,
+}) => {
+  const { saves, question, saveButton } = await changeToUnknownServer(page);
+  const guard = page.getByRole("dialog", {
+    name: "Save your settings changes?",
+  });
+  await saveButton.click();
+  await expect(question).toBeVisible();
+  await page.goBack();
+  await expect(question).toHaveCount(0);
+  await guard.getByRole("button", { name: "Save & leave" }).click();
+  await question
+    .getByRole("button", { name: "Same server", exact: true })
+    .click();
+  await expect(page).not.toHaveURL(/\/settings/);
+  expect(saves).toEqual([
+    unanswered,
+    unanswered,
+    { ...unanswered, sameServer: true },
+  ]);
+});
+
 test("login, lazy page navigation, deep links, theme and logout work", async ({
   page,
 }, testInfo) => {

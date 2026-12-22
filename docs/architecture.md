@@ -67,7 +67,11 @@ behaviour is documented in the [README](../README.md) and the
   over a row already saved at the new address takes more than its unique index
   (as for Field Policies and Baselines, in `combineWithSaved()`). Saved records
   known to be of another installation take the old address instead of being
-  mixed in. With a different or missing ID, servers stay separate.
+  mixed in. With a different ID, servers stay separate. When either ID is
+  missing, `POST /kavita/connection` saves nothing and replies
+  `askSameServer: true`; the client repeats the whole request, key included,
+  with the user's answer as `sameServer`. Two known IDs override an answer, and
+  the first connection never asks.
 - `db/revisions.ts` keeps in-process write revisions for the tables Home is
   built from. `initDb()` installs temporary triggers on the open connection
   that report every write to them, whichever module makes it, so no write site

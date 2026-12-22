@@ -84,6 +84,7 @@ test("an error result is reused within 30 seconds too", async (t) => {
 async function save(body: {
   baseUrl: string;
   apiKey: string;
+  sameServer?: boolean;
 }): Promise<Record<string, unknown>> {
   const response = await api.request("/kavita/connection", {
     method: "POST",
@@ -98,7 +99,11 @@ test("saving a connection tests Kavita once and the next status request reuses t
   setKavitaConnection({ baseUrl: "https://d.test", apiKey: "key" });
   assert.equal((await status()).error, null);
   tests = [];
-  const saved = await save({ baseUrl: "https://d2.test", apiKey: "rotated" });
+  const saved = await save({
+    baseUrl: "https://d2.test",
+    apiKey: "rotated",
+    sameServer: false,
+  });
   assert.equal(saved.connected, true);
   assert.equal(saved.version, "0.9.1.0");
   const after = await status();

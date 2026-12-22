@@ -193,7 +193,7 @@ export function setKavitaConnection(
   const installId =
     conn.installId ?? (from === to ? previous.installId : undefined);
   getDb().transaction(() => {
-    if (moves) moveKavitaServer(from, to, conn.installId);
+    if (moves) moveKavitaServer(from, to, conn.installId ?? previous.installId);
     else switchKavitaState(previous, conn.baseUrl);
     storeKavitaConnection({
       baseUrl: conn.baseUrl,
