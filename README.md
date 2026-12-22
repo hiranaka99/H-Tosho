@@ -238,6 +238,7 @@ server log. Reports from an install that stops sending them are deleted after
 | Problem                            | What to try                                                                                              |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | Kavita won't connect               | Check the address and the admin Auth Key. In Docker, the address must be reachable from H-Tosho.         |
+| Kavita has a new address           | Save it under the Kavita connection settings. Matches and Protected Fields move with the same server.    |
 | A title or CBZ file doesn't change | Check the library folder mappings and write permissions, then open the job in **Tasks**.                 |
 | A download failed                  | See **Downloads → Needs attention**. Check the output folder; an nHentai API key helps with rate limits. |
 | A followed search finds nothing    | The first check is silent by design. Use **Check now** to run it again.                                  |
