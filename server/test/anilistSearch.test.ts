@@ -94,6 +94,7 @@ test("AniList search returns English, native and synonym titles for matching", a
     });
   };
   const [candidate] = await actual.search("English gallery title");
+  assert.equal(candidate.oneShot, true);
   assert.deepEqual(candidate.altTitles, [
     "Different title",
     "English gallery title",

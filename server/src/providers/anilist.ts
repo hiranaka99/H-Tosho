@@ -247,6 +247,7 @@ export class AniListProvider extends BaseProvider {
         year: m.startDate?.year ?? undefined,
         coverUrl: m.coverImage?.extraLarge ?? undefined,
         summary: m.description?.replace(/<[^>]*>/g, "").trim(),
+        oneShot: m.format === "ONE_SHOT",
         sameWork: m.idMal ? { myanimelist: String(m.idMal) } : undefined,
       }));
   }

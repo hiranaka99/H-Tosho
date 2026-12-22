@@ -196,6 +196,7 @@ class MyAnimeListProvider extends BaseProvider {
               ),
             ],
             type: malMediaType(a),
+            oneShot: (a.media_type ?? a.type) === "one_shot",
             year: malYear(a.start_date),
             coverUrl: this.coverUrl(a),
             summary: a.synopsis ?? undefined,

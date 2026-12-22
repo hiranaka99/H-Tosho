@@ -109,7 +109,25 @@ interface ScoredCandidate {
   titles: TitleComparison;
   /** The work's entry on each Metadata Provider, this one's included, as far as it is linked. */
   entries: Record<string, string>;
+  /** The series doesn't look like this kind of entry, so it loses a title tie. */
+  unlikely: boolean;
 }
+
+/** Longer than nearly every one-shot, and shorter than one collected volume. */
+const LONGER_THAN_ONE_SHOT_PAGES = 150;
+/** A series name that says its copy may be a coloured edition. */
+const NAMES_COLOR = /\bcolou?r|カラー|彩色/iu;
+
+/**
+ * Whether the series is evidently not this kind of entry: a one-shot when it
+ * has far more pages, or a coloured edition its name doesn't mention.
+ */
+const isUnlikely = (
+  series: Pick<KavitaSeries, "name" | "pages">,
+  { oneShot, colored }: SearchResult
+): boolean =>
+  (oneShot === true && (series.pages ?? 0) > LONGER_THAN_ONE_SHOT_PAGES) ||
+  (colored === true && !NAMES_COLOR.test(series.name));
 
 /**
  * Whether two candidates are one work: they name the same entry on at least
@@ -130,8 +148,11 @@ function byTitle(a: TitleComparison, b: TitleComparison): number {
   return b.score - a.score || b.originalScore - a.originalScore;
 }
 
-/** In a manga library a novel loses a title tie, but two manga still tie. */
-function byTitleAndType(
+/**
+ * In a manga library a novel loses a title tie, and in any library so does an
+ * entry the series doesn't look like. Other entries still tie.
+ */
+function byTitleAndKind(
   a: ScoredCandidate,
   b: ScoredCandidate,
   preferredType?: MediaType
@@ -140,7 +161,8 @@ function byTitleAndType(
     byTitle(a.titles, b.titles) ||
     (preferredType === "MANGA"
       ? Number(a.match.type === "NOVEL") - Number(b.match.type === "NOVEL")
-      : 0)
+      : 0) ||
+    Number(a.unlikely) - Number(b.unlikely)
   );
 }
 
@@ -203,7 +225,7 @@ function certainMatch(
     providerOrder.indexOf(c.match.providerId);
   const [first, ...others] = [
     best,
-    ...rest.filter((c) => byTitleAndType(c, best, preferredType) === 0),
+    ...rest.filter((c) => byTitleAndKind(c, best, preferredType) === 0),
   ].toSorted((a, b) => rank(a) - rank(b));
   return others.every((other) => isSameWork(first, other)) ? first : undefined;
 }
@@ -216,7 +238,7 @@ function certainMatch(
  * Kavita names like "Aizome - Fill With LOVE" still find their bare title.
  */
 export async function autoMatch(
-  series: Pick<KavitaSeries, "name" | "id">,
+  series: Pick<KavitaSeries, "name" | "id" | "pages">,
   options: AutoMatchOptions
 ): Promise<MatchOutcome> {
   const threshold = options.threshold ?? AUTO_MATCH_THRESHOLD;
@@ -274,6 +296,7 @@ export async function autoMatch(
           },
           titles,
           entries: { ...r.sameWork, [provider.id]: r.providerSeriesId },
+          unlikely: isUnlikely(series, r),
         });
       }
       return out;
@@ -334,7 +357,7 @@ export async function autoMatch(
   };
   merged.sort(
     (a, b) =>
-      byTitleAndType(a, b, options.type) ||
+      byTitleAndKind(a, b, options.type) ||
       sharedTokens(b.match) - sharedTokens(a.match)
   );
   const certain = certainMatch(
@@ -355,7 +378,7 @@ export async function autoMatch(
     bestTitles: top?.titles ?? null,
     equallyGood: merged
       .slice(1)
-      .filter((c) => byTitleAndType(c, top, options.type) === 0)
+      .filter((c) => byTitleAndKind(c, top, options.type) === 0)
       .map((c) => c.match),
     candidates: merged.slice(0, 10).map((c) => c.match),
     searchedProviders,

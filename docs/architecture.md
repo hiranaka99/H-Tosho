@@ -190,7 +190,9 @@ behaviour is documented in the [README](../README.md) and the
   providers need review, even when their numeric IDs coincide, unless
   `SearchResult.sameWork` links them: MangaDex names AniList and MyAnimeList
   ids, and AniList names MyAnimeList's. All tied entries must then be linked to
-  the one from the first provider, which is applied. `matchAndApply()` never
+  the one from the first provider, which is applied. An entry marked `oneShot`
+  loses a title tie when Kavita counts more than 150 pages, and a `colored` one
+  when the series' name doesn't mention colour. `matchAndApply()` never
   applies a work the user rejected on Home. Identify
   returns current scores without changing stored scores. `sync-series` re-applies the recorded
   match instead of searching.

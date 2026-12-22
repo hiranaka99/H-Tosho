@@ -27,6 +27,10 @@ export interface SearchResult {
    * links them: provider id to that provider's series id.
    */
   sameWork?: Record<string, string>;
+  /** A single chapter, such as the pilot a series grew out of. */
+  oneShot?: boolean;
+  /** A coloured edition of a manga that has its own, original entry. */
+  colored?: boolean;
 }
 
 /** A single cover image for one volume of a series. */

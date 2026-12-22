@@ -281,6 +281,7 @@ export interface MatchSuggestionTarget {
   libraryId: number;
   libraryName: string;
   cover?: string;
+  pages?: number;
 }
 
 /** Offer a search's candidates for review, replacing the series' earlier suggestion. */
@@ -389,6 +390,7 @@ export async function scanMatchSuggestions(options: {
           libraryId: library.id,
           libraryName: library.name,
           cover: item.cover,
+          pages: item.pages,
         });
       }
     }
