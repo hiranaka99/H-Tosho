@@ -253,7 +253,7 @@ export async function previewTaskUndo(
               ? null
               : (getMetadataRestoreFieldAvailability(field, before).reason ??
                 (field === "title"
-                  ? archiveCount
+                  ? archiveCount || before.value === after.fields.title.value
                     ? titleRestoreCapability(current.titleContext)
                     : "No recorded archives to pair with this title."
                   : null));

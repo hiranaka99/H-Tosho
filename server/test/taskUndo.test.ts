@@ -331,7 +331,8 @@ test("unlock only the selected series for this undo, preserve the policy, and sk
   const { saveFieldPolicy, getFieldPolicy } =
     await import("../src/services/fieldPolicies.js");
   const { route, kavita } = await match([81, 82, 83]);
-  for (const id of [81, 82]) await saveFieldPolicy(id, ["summary"], 0);
+  await saveFieldPolicy(81, ["summary", "title"], 0);
+  await saveFieldPolicy(82, ["summary"], 0);
   const { items } = await readJson(await api.request(route + "/undo-preview"));
   await saveFieldPolicy(83, ["summary"], 0);
   kavita.written.clear();
@@ -339,6 +340,9 @@ test("unlock only the selected series for this undo, preserve the policy, and sk
   assert.equal(job.result.restored, 2, JSON.stringify(job.result));
   assert.equal(job.result.skipped, 1);
   assert.deepEqual([...kavita.written], [82]);
+  assert.partialDeepStrictEqual(kavita.state.details[81].series, {
+    nameLocked: true,
+  });
   assert.partialDeepStrictEqual(kavita.state.details[82].metadata, {
     summary: "Original 82",
   });
@@ -468,4 +472,34 @@ test("changing the series cover after preview skips even a metadata-only match",
   const job = await undo(route, [reviewed]);
   assert.equal(job.result.skipped, 1);
   assert.equal(kavita.written.size, 0);
+});
+
+test("undo restores the native lock for an unchanged title without archives", async () => {
+  const { route, kavita } = await match([98]);
+  const item = await first(route);
+  assert.partialDeepStrictEqual(kavita.state.details[98].series, {
+    nameLocked: true,
+  });
+  assert.equal(item.archiveCount, 0);
+  const job = await undo(route, [item]);
+  assert.equal(job.result.restored, 1, JSON.stringify(job.result));
+  assert.partialDeepStrictEqual(kavita.state.details[98].series, {
+    nameLocked: false,
+    name: "Series 98",
+  });
+  assert.equal(job.result.items[0].archives, 0);
+});
+
+test("undo rejects unknown fields in unlock approvals", async () => {
+  const { route } = await match([99]);
+  const { seriesId, review } = await first(route);
+  const response = await api.request(route + "/undo", {
+    method: "POST",
+    headers: webAppHeaders,
+    body: JSON.stringify({
+      reviews: [{ seriesId, review, unlock: ["unknown"] }],
+      acceptCoverConversion: false,
+    }),
+  });
+  assert.equal(response.status, 400);
 });

@@ -9,6 +9,7 @@ import {
   optional,
   type Guarded,
 } from "./guards.js";
+import { isProtectedField } from "./metadata.js";
 import { isRecordedValue } from "./metadataHistory.js";
 import { isCoverRestorePreview } from "./metadataCovers.js";
 
@@ -44,7 +45,7 @@ export const isUndoApproval = objectOf({
     objectOf({
       seriesId: isPositiveId,
       review: nullable(isString),
-      unlock: arrayOf(isString),
+      unlock: arrayOf(isProtectedField),
     })
   ),
   acceptCoverConversion: isBoolean,

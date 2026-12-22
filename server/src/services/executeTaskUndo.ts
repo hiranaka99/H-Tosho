@@ -73,7 +73,8 @@ async function restoreMatch(
         "The series, protection or Kavita installation changed after preview."
       );
     const selected = item.fields.filter(
-      (f) => !f.reason && (!f.protected || unlock.includes(f.field))
+      (f) =>
+        !f.reason && (!f.protected || unlock.some((field) => field === f.field))
     );
     const remote = selected.filter(
       (f) => !(item.archiveOnly && f.field === "title")
