@@ -136,7 +136,7 @@ const TASK_STALENESS: Record<JobType, Staleness> = {
   "sync-series": seriesScoped,
   "apply-series": seriesScoped,
   "restore-metadata": seriesScoped,
-  "undo-task": { ...libraryWide, comicInfo: true },
+  "undo-task": { ...seriesScoped, comicInfo: true },
   "edit-comicinfo": { ...seriesScoped, comicInfo: true },
   "merge-series": { keys: LIBRARY_CHANGE, series: "named" },
   "delete-series": seriesScoped,
@@ -201,6 +201,9 @@ function namedSeries(job: Job): number[] {
       ids.push(value);
   };
   add(job.payload.seriesId);
+  if (job.type === "undo-task" && Array.isArray(job.payload.reviews))
+    for (const review of job.payload.reviews)
+      add(readField(review, "seriesId"));
   for (const field of ["seriesIds", "sourceSeriesIds"]) {
     const values = job.payload[field];
     if (Array.isArray(values)) values.forEach(add);

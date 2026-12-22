@@ -576,3 +576,36 @@ test("only a completed download refreshes downloads and its own import state", a
   ]);
   assert.equal(qc.getQueryState(otherImport)?.isInvalidated, false);
 });
+
+test("undo refreshes reviewed series, their ComicInfo listings and the affected shelf only", async () => {
+  const running = task(15, "undo-task", "running", {
+    reviews: [{ seriesId: 195, review: "approved", unlock: [] }],
+  });
+  running.context = { libraryId: 4, series: [] };
+  const { qc, poll, stale } = await harness([running]);
+  for (const id of [195, 7])
+    qc.setQueryData(queryKeys.cbzSeriesFiles(id), "cached");
+  await poll([{ ...running, status: "completed" }]);
+  for (const key of [
+    queryKeys.series(195),
+    queryKeys.metadataHistory(195),
+    queryKeys.librarySeries(4),
+    queryKeys.librarySeries("review"),
+  ])
+    assert.ok(stale().includes(JSON.stringify(key)));
+  for (const key of [
+    queryKeys.libraries(),
+    queryKeys.series(7),
+    queryKeys.metadataHistory(7),
+    queryKeys.librarySeries(9),
+  ])
+    assert.ok(!stale().includes(JSON.stringify(key)), JSON.stringify(key));
+  assert.equal(
+    qc.getQueryState(queryKeys.cbzSeriesFiles(195))?.isInvalidated,
+    true
+  );
+  assert.equal(
+    qc.getQueryState(queryKeys.cbzSeriesFiles(7))?.isInvalidated,
+    false
+  );
+});
