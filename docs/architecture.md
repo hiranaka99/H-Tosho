@@ -251,11 +251,13 @@ behaviour is documented in the [README](../README.md) and the
   updates every attempt in a **Retry Family** together; archive hashes reconcile
   unfinished moves after restart. `staging.ts` waits for downloads outside
   library ownership, then the commit runs under exclusive ownership.
-  `verification.ts` rescans until every moved archive is indexed. Within one
-  merge step, back-to-back rechecks reuse Kavita's library list, each
-  library's series list and chapter listings for 5 seconds
-  (`MergeKavitaCache` in `authority.ts`); local files, ComicInfo and Field
-  Policies are always read fresh. Verified
+  `verification.ts` rescans until every moved archive is indexed.
+  `MergeAuthorityCache` in `authority.ts` reuses Kavita library, series and
+  chapter listings for five seconds during preparation. During exclusive
+  publication it keeps them until explicit refreshes at cleanup and scan
+  checkpoints. Each recheck reads Field Policies and verifies local paths.
+  ComicInfo can be reused only while the archive's file identity, size and
+  modification and change times still match. Verified
   regrouping transfers current source/target protection before later sync;
   late-index recovery is idempotent and does not resurrect a deliberate later
   unlock. Merge name confirmation uses actual post-write readback. ComicInfo
@@ -578,10 +580,11 @@ behaviour is documented in the [README](../README.md) and the
   entries within 64 MB), then from disk under `<data dir>/media-cache` (7 days
   from the write), then from the CDN. The disk layer has a 256 MB total byte
   budget (`HTOSHO_COVER_CACHE_MAX_BYTES` overrides it; tests set it small).
-  Once writes take it over budget, a background sweep removes expired entries,
-  then the least recently accessed ones until it is back under. Boot defers
-  the first sweep by 45 seconds (`scheduleCoverCacheSweep`), so it does not
-  compete with the first cover grids. Disk hits record the access. Entries
+  Boot defers indexing sizes and timestamps by 45 seconds
+  (`scheduleCoverCacheSweep`). Reads and writes maintain that index. Over
+  budget, eviction removes expired entries first. If still over budget, it
+  removes the least recently used covers until usage falls to 80% or less.
+  Packed entries store the digest for ETag revalidation. Entries
   from older builds kept their type in a `.type` sidecar: a read folds it into
   the entry, and sweeps remove sidecars with their entry or once orphaned.
   Browsers keep proxied covers for a day
@@ -671,6 +674,10 @@ behaviour is documented in the [README](../README.md) and the
   local CBZ ComicInfo (title, artist, language, page count, source links and
   filename IDs). These are metadata matches, never image comparisons. Archive
   identities are cached per file stamp and pruned when archives disappear.
+  SQLite also retains stamps for untagged archives across restarts. Interactive
+  checks share disk probes for ten seconds. Archive writes, moves and deletes
+  invalidate affected paths immediately, so only external changes can take
+  that long to appear. Better Edition lists have a separate 60-second cache.
 - Duplicate checks keep the owned-gallery set (`owned_galleries`) and the
   downloaded galleries' tag profiles (title, artists and language from
   `gallery_tags`) in memory, loaded on first use. Both tables have one writer,
@@ -913,8 +920,8 @@ behaviour is documented in the [README](../README.md) and the
     check to the commit of the query's finds and memory nothing else runs,
     so lanes never interleave their writes. A result is a find when it is a Better Edition and at
     least one Owned Copy it improves on is an archive in scope. Finds live in
-    `better_edition_finds` (migration 25; migration 29 adds the index each
-    view is read through), one row per gallery and Kavita
+    `better_edition_finds` (migration 25, with a partial index for each
+    view in display order), one row per gallery and Kavita
     server address (`connection_key`): title, artists, language, page count,
     raw cover URL, the gallery's own link, when it was found, when it was
     dismissed, and the Owned Copies it improves on. Of the copies the check
@@ -971,9 +978,12 @@ behaviour is documented in the [README](../README.md) and the
     `listBetterEditionFindsPage()` is one page of a view with the view's
     total, and `countWaitingBetterEditionFinds()` (Home's count) is the
     waiting view's total. Both read one computed list per Kavita server
-    address and view, kept for 20 seconds (`betterEditionFindsCache.ttlMs`).
+    address and view, kept for 60 seconds (`betterEditionFindsCache.ttlMs`).
+    The ownership set and incremental download index exclude acquired finds.
+    A search clears the cache once after all its lanes settle if it wrote
+    finds, including partial results on cancellation or failure.
     `invalidateBetterEditionFinds()` clears it at once when stored finds are
-    written or pruned, dismissed or restored, a download completes or a
+    pruned, dismissed or restored, a download completes or a
     gallery becomes owned, the duplicate library is invalidated (every Task
     that changes archives, such as deleting a series, and a change of the
     library folders) or rescanned, and when the Kavita connection changes. A
@@ -1021,6 +1031,7 @@ behaviour is documented in the [README](../README.md) and the
     - `GET /doujin/better-editions/count` answers `{ count }`, the total of
       the waiting view (`countWaitingBetterEditionFinds()`, which is the
       length of that list, so the two cannot disagree). Home reads it.
+      Both endpoints return an ETag and answer 304 on unchanged revalidation.
     - `POST /doujin/better-editions/dismiss` and
       `POST /doujin/better-editions/restore` take
       `{ items: [{ source, galleryId }] }` with 1 to 100 finds and answer
@@ -1195,6 +1206,22 @@ behaviour is documented in the [README](../README.md) and the
 
 ## Frontend
 
+- Pages and tests import named endpoints and types from `lib/api/<domain>`.
+  Transport and errors live in `lib/api/core.ts`. Each domain imports its
+  response guards from `lib/api/responses/` or the shared server contracts.
+  Home preloads alongside the session check, so its series review loads
+  Identify and the series API only when opened. The sidebar loads the update
+  API after a 1.5-second delay, during idle time when available.
+- `lib/downloadStream.ts` shares a download event stream across tabs on the
+  same origin. The Web Lock holder opens EventSource and relays updates over
+  BroadcastChannel. A new leader's snapshot resynchronizes the remaining tabs.
+  Browsers without either API open a stream per tab. The server limits streams
+  to 32, coalesces pending progress per download and drops stalled connections
+  after 30 seconds. The Download Manager windows histories over 100 rows and
+  requests import state for mounted rows, including overscan and pinned rows.
+- A localStorage hint lets a new tab start landing queries alongside the
+  session check. Logout and unauthorized responses clear the hint. The server
+  still authenticates each request.
 - `lib/settleTracker.ts` is the **Settle** tracker (see the
   [glossary](../GLOSSARY.md)), mounted once at the app root by
   `SettleTrackerProvider`. It runs the only Task list poll and receives every
@@ -1225,7 +1252,7 @@ behaviour is documented in the [README](../README.md) and the
 - `downloader/BetterEditionsTab.tsx` is Discover's **Better editions** tab
   (`?tab=better-editions`). A **Waiting** / **Dismissed** filter chooses the
   view; the tab pages its finds (`queryKeys.betterEditions(view, page)`) and
-  reads the search status (`queryKeys.betterEditions("search")`) to choose
+  reads the initial search status (`queryKeys.betterEditionSearch()`) to choose
   between its empty states: no libraries ticked, no search yet, a search
   running, nothing waiting, and no dismissed finds.
   `downloader/BetterEditionSearchStatus.tsx` sits under the controls and shows
@@ -1236,15 +1263,17 @@ behaviour is documented in the [README](../README.md) and the
   or "Skipped: …" without one); once it has settled, how it ended (completed,
   completed with warnings, failed or cancelled) and its count of new finds.
   Both link to the Task. Everything shown comes from the Task and its
-  `progressDetail`, so a reload shows the same; the tab polls the status every
-  2.5 seconds while the Task is active. Progress and outcome are a status
+  `progressDetail`, so a reload shows the same. The status component selects
+  live progress from the shared `queryKeys.jobs()` poll. The library controls
+  receive only a searching flag. Progress and outcome are a status
   region (`role="status"`); while the search runs only the line that changed
   is read out. The Task's details on the Tasks page show the same lines, and
   the summary of a completed or cancelled search there links to the tab
-  (`BETTER_EDITIONS_TAB` in `lib/betterEditions.ts`, the one place the web
+  (`BETTER_EDITIONS_TAB` in `pages/downloader/state.ts`, the one place the web
   spells the tab's address).
   `downloader/BetterEditionSearchControls.tsx` is the top of the tab: the
-  library picker (Kavita's libraries from `api.recommendationLibraries`, the
+  library picker (Kavita's libraries from `recommendationLibraries` in
+  `lib/api/recommendations.ts`, the
   ticked ones from `queryKeys.betterEditionLibraries()`, saved on every
   toggle), **Find better editions** and **Search everything again**. Both
   buttons start one Task for the ticked libraries that Kavita still has. One
@@ -1275,11 +1304,11 @@ behaviour is documented in the [README](../README.md) and the
   dismissal shows a notice with **Undo**, and focus moves from the card that
   left to the next find, or to the filter when none is left.
   The finds lists have no polling of their own: the Settle tracker refreshes
-  them. Only the search status polls, and only while its Task is active. On
+  them. On
   Libraries, a series' ⋮ menu starts the search for that series and its toast
   links to the tab. Both places start a search through
   `useStartBetterEditionSearch()` (`lib/betterEditions.ts`), which refreshes
-  the Task list and the tab's status and shows a refusal.
+  the Task list and shows a refusal.
 - Doujin Provider names, colours and sort menus come from the descriptors
   (`SOURCE_LABELS`, `SOURCE_COLORS`, `sortsFor` in `downloader/state.ts`, and
   `sourceDisplayName`). Do not add per-Doujin-Provider label or sort tables in
@@ -1312,7 +1341,7 @@ behaviour is documented in the [README](../README.md) and the
   download that completed, or one removed from the history) are evicted and
   checked again.
 - Home's **Waiting for you** chips include the count of waiting Better Edition
-  Search finds (`api.betterEditionWaitingCount`, key
+  Search finds (`betterEditionWaitingCount` in `lib/api/home.ts`, key
   `queryKeys.betterEditions("count")`), linking to
   `/downloader?tab=better-editions` and left out at zero. The query has no
   polling: it sits under the `queryKeys.betterEditions()` prefix, so the

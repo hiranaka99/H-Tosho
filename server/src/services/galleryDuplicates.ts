@@ -24,7 +24,8 @@ import {
   galleryReferencesInText,
   parseGalleryReference,
 } from "../contracts/doujinProviders/index.js";
-import { readComicInfoAndImageCount } from "../lib/cbz.js";
+import { onArchiveChange, readComicInfoAndImageCount } from "../lib/cbz.js";
+import { canonicalPathAsync, pathContains } from "../lib/paths.js";
 import { createPathTranslator } from "../kavita/libraryPaths.js";
 import { parseComicInfo } from "../downloader/comicinfo.js";
 import { mapLimit } from "../lib/http.js";
@@ -685,7 +686,7 @@ export function recordGalleryIdentity(
  *
  * Every write in this module (saveIdentity, scan pruning) updates the index in
  * place. The database revision picks up writes made outside this module,
- * and invalidateDuplicateLibrary() forces a reload. A reload
+ * and a reopened database gets a new revision. A reload
  * reuses the previous object for every unchanged row, so JSON parsing and
  * title-key normalization only run for rows that actually changed.
  * ------------------------------------------------------------------------- */
@@ -721,7 +722,6 @@ interface StoredIndex extends CandidateIndex {
   byStoreKey: Map<string, Set<GalleryIdentity>>;
 }
 let storedIndex: StoredIndex | null = null;
-let storedStale = true;
 let storedRevision = 0;
 
 function bucketAdd(
@@ -824,9 +824,8 @@ function getStoredIndex(): StoredIndex {
   getDb();
   if (isDbInTransaction()) return loadStoredIndex(storedIndex);
   const revision = topicRevision(STORED_IDENTITIES);
-  if (!storedIndex || storedStale || storedRevision !== revision) {
+  if (!storedIndex || storedRevision !== revision) {
     storedIndex = loadStoredIndex(storedIndex);
-    storedStale = false;
     storedRevision = revision;
   }
   return storedIndex;
@@ -887,7 +886,9 @@ function writeIdentity(key: string, valueJson: string): void {
 function saveLibraryScan(
   identities: Iterable<GalleryIdentity>,
   files: Set<string>,
-  unreadable: string[]
+  unreadable: string[],
+  nextUntagged: Map<string, string>,
+  affected?: Set<string>
 ): void {
   const index = getStoredIndex();
   const updated = new Map<string, StoredEntry>();
@@ -897,10 +898,32 @@ function saveLibraryScan(
     if (index.entries.get(key)?.json !== json)
       updated.set(key, { json, identity: validGalleryIdentity(identity) });
   }
-  const stale = staleStoredKeys(index, files, unreadable);
-  if (!updated.size && !stale.length) return;
+  const stale = affected
+    ? [...affected]
+        .filter((file) => !files.has(file))
+        .map((file) => FILE_KEY_PREFIX + file)
+        .filter((key) => index.entries.has(key))
+    : staleStoredKeys(index, files, unreadable);
+  const removed = [...(affected ?? untaggedStamps.keys())].filter(
+    (file) => untaggedStamps.has(file) && !nextUntagged.has(file)
+  );
+  const changed = [...nextUntagged].filter(
+    ([file, stamp]) => untaggedStamps.get(file) !== stamp
+  );
+  if (!updated.size && !stale.length && !removed.length && !changed.length)
+    return;
   const db = getDb();
   db.transaction(() => {
+    const table = schema.untaggedArchives;
+    for (const [file, stamp] of changed)
+      db.insert(table)
+        .values({ path: file, stamp })
+        .onConflictDoUpdate({ target: table.path, set: { stamp } })
+        .run();
+    for (let i = 0; i < removed.length; i += 500)
+      db.delete(table)
+        .where(inArray(table.path, removed.slice(i, i + 500)))
+        .run();
     for (const [key, { json }] of updated) writeIdentity(key, json);
     for (let i = 0; i < stale.length; i += 500)
       db.delete(schema.keyValueStore)
@@ -921,13 +944,65 @@ let scannedAt: number | null = null;
 let rootsKey = "";
 let availableFiles = new Set<string>();
 let warnings: string[] = [];
+let folderProblems: string[] = [];
+let unreadableArchives = new Set<string>();
 /** Negative cache of archive mtime/size stamps that lacked comparable ComicInfo metadata. */
 let untaggedStamps = new Map<string, string>();
-/** Library contents or stored identities changed: rescan and reload on the next check. */
+let scannedDb: ReturnType<typeof getDb> | undefined;
+const changedArchives = new Set<string>();
+
+// Walk each physical root once. Keep its configured spelling for synchronous
+// change notifications, including files that no longer exist after a move.
+let rootAliases: { configured: string; physical: string }[] = [];
+function relativeToRoot(root: string, file: string): string | undefined {
+  const relative = path.relative(root, file);
+  return relative === ".." ||
+    relative.startsWith(".." + path.sep) ||
+    path.isAbsolute(relative)
+    ? undefined
+    : relative;
+}
+
+function indexedPath(file: string): string {
+  const absolute = path.resolve(file);
+  for (const { configured, physical } of rootAliases) {
+    const relative = relativeToRoot(configured, absolute);
+    if (relative !== undefined) return path.join(physical, relative);
+  }
+  return absolute;
+}
+
+export function invalidateDuplicateArchive(file: string): void {
+  const abs = indexedPath(file);
+  diskProbes.delete(abs);
+  availableFiles.delete(abs);
+  changedArchives.add(abs);
+  scanGeneration++;
+  invalidateBetterEditionFinds();
+}
+onArchiveChange(invalidateDuplicateArchive);
+
+/** Include nested archives beyond the depth of the Task's series listing. */
+export function invalidateDuplicateFolder(dir: string): void {
+  // An in-flight first scan may have seen files we haven't indexed yet.
+  scanGeneration++;
+  invalidateBetterEditionFinds();
+  const root = indexedPath(dir);
+  for (const paths of [
+    availableFiles,
+    untaggedStamps.keys(),
+    unreadableArchives,
+    diskProbes.keys(),
+  ])
+    for (const file of paths)
+      if (pathContains(root, file)) invalidateDuplicateArchive(file);
+}
+
+/** Force a fresh directory walk. SQLite revisions track stored identities separately. */
 export function invalidateDuplicateLibrary(): void {
+  diskProbes.clear();
   scanGeneration++;
   scannedAt = null;
-  storedStale = true;
   invalidateBetterEditionFinds();
 }
 
@@ -936,13 +1011,19 @@ export async function noteDownloadedArchive(
   filePath: string,
   gallery: DoujinGallery
 ): Promise<void> {
-  const abs = path.resolve(filePath);
-  untaggedStamps.delete(abs);
+  const abs = await canonicalPathAsync(path.resolve(filePath));
+  diskProbes.delete(abs);
+  invalidateBetterEditionFinds();
+  if (untaggedStamps.delete(abs) || scannedDb !== getDb())
+    getDb()
+      .delete(schema.untaggedArchives)
+      .where(eq(schema.untaggedArchives.path, abs))
+      .run();
   let stat: fs.Stats;
   try {
     stat = await fs.promises.stat(abs);
   } catch {
-    invalidateDuplicateLibrary();
+    invalidateDuplicateArchive(abs);
     return;
   }
   const stamp = `v5:${stat.mtimeMs}:${stat.size}`;
@@ -955,11 +1036,6 @@ export async function noteDownloadedArchive(
       ...(gallery.url ? sourceKeys(gallery.url) : []),
     ]),
   ];
-  if (!gallery.title && !artists.length && !keys.length) {
-    untaggedStamps.set(abs, stamp);
-    availableFiles.delete(abs);
-    return;
-  }
   const edition = tagEdition(gallery.tags);
   const originalFilename = path
     .basename(abs)
@@ -983,6 +1059,7 @@ export async function noteDownloadedArchive(
     ...(edition ? { edition } : {}),
   });
   availableFiles.add(abs);
+  changedArchives.delete(abs);
   scan?.downloaded.add(abs);
 }
 
@@ -1013,7 +1090,22 @@ export function rememberDuplicateLibraryRoots(
   invalidateDuplicateLibrary();
 }
 
-async function scanLibrary(allowStale = false): Promise<void> {
+async function scanLibrary(
+  allowStale = false,
+  changesOnly = false
+): Promise<void> {
+  const db = getDb();
+  if (scannedDb !== db) {
+    invalidateDuplicateLibrary();
+    untaggedStamps = new Map(
+      db
+        .select()
+        .from(schema.untaggedArchives)
+        .all()
+        .map((row) => [row.path, row.stamp])
+    );
+    scannedDb = db;
+  }
   const settings = getDownloaderSettings();
   const conn = getKavitaConnection();
   // The stored mappings only detect a settings change here; they translate nothing.
@@ -1024,19 +1116,19 @@ async function scanLibrary(allowStale = false): Promise<void> {
     conn.apiKey,
   ]);
   const lastScan = key === rootsKey ? scannedAt : null;
-  if (lastScan !== null && Date.now() - lastScan < 5 * 60_000) return;
-  const serveStale = allowStale && lastScan !== null;
+  const warm = lastScan !== null && Date.now() - lastScan < 5 * 60_000;
+  if ((warm || changesOnly) && !changedArchives.size) return;
+  const serveStale = allowStale && lastScan !== null && !changedArchives.size;
   if (scan) {
     if (serveStale) return;
     await scan.done;
-    return scanLibrary(allowStale);
+    return scanLibrary(allowStale, changesOnly);
   }
   const generation = scanGeneration;
   const downloaded = new Set<string>();
   const done = (async () => {
     const paths = createPathTranslator(() => settings.libraryPathMappings);
     const problems: string[] = [];
-    const missingMetadata = new Set<string>();
     const roots = [settings.downloadDirectory, ...paths.hostRoots()].filter(
       Boolean
     );
@@ -1075,11 +1167,29 @@ async function scanLibrary(allowStale = false): Promise<void> {
     // their cached identities are kept rather than pruned.
     const unreadable: string[] = [];
     let wave: string[] = [];
-    for (const root of roots) {
-      const absolute = path.resolve(root);
+    const resolvedRoots = await mapLimit(
+      [...new Set(roots.map((root) => path.resolve(root)))],
+      16,
+      async (configured) => ({
+        configured,
+        physical: await canonicalPathAsync(configured),
+      })
+    );
+    if (generation !== scanGeneration) return;
+    rootAliases = resolvedRoots
+      .filter(({ configured, physical }) => configured !== physical)
+      .toSorted((a, b) => b.configured.length - a.configured.length);
+    const affected =
+      warm || changesOnly
+        ? new Set([...changedArchives].map(indexedPath))
+        : undefined;
+    for (const { physical: absolute } of resolvedRoots) {
       if (visited.has(absolute)) continue;
       visited.add(absolute);
-      wave.push(absolute);
+      if (affected) {
+        for (const file of affected)
+          if (relativeToRoot(absolute, file) !== undefined) files.add(file);
+      } else wave.push(absolute);
     }
     while (wave.length) {
       const nextWave: string[] = [];
@@ -1106,7 +1216,7 @@ async function scanLibrary(allowStale = false): Promise<void> {
             problems.push(`Could not check folder: ${absolute}`);
             unreadable.push(absolute);
           } else if (
-            absolute !== path.resolve(settings.downloadDirectory || ".")
+            absolute !== indexedPath(settings.downloadDirectory || ".")
           ) {
             problems.push(`Library folder unavailable: ${absolute}`);
             unreadable.push(absolute);
@@ -1116,12 +1226,24 @@ async function scanLibrary(allowStale = false): Promise<void> {
       wave = nextWave;
     }
     const previous = new Map<string, GalleryIdentity>();
-    for (const { identity } of getStoredIndex().entries.values())
-      if (identity.path) previous.set(identity.path, identity);
-    const nextUntagged = new Map(untaggedStamps);
+    const failed = affected ? new Set(unreadableArchives) : new Set<string>();
+    if (affected) for (const file of affected) failed.delete(file);
+    if (!affected)
+      for (const { identity } of getStoredIndex().entries.values())
+        if (identity.path && !changedArchives.has(identity.path))
+          previous.set(identity.path, identity);
+    const nextUntagged = new Map(affected ? [] : untaggedStamps);
     const seenArchiveFiles = new Set(files);
     const changed = await mapLimit([...seenArchiveFiles], 48, async (file) => {
       try {
+        // A targeted update must not follow child links skipped by a walk.
+        if (
+          affected &&
+          path.relative(file, await fs.promises.realpath(file)) !== ""
+        ) {
+          files.delete(file);
+          return null;
+        }
         const stat = await fs.promises.stat(file);
         // v5 also reads the censorship edition stated by ComicInfo Tags.
         const stamp = `v5:${stat.mtimeMs}:${stat.size}`;
@@ -1129,15 +1251,18 @@ async function scanLibrary(allowStale = false): Promise<void> {
           nextUntagged.delete(file);
           return null;
         }
-        if (nextUntagged.get(file) === stamp) {
-          missingMetadata.add(file);
+        if (!changedArchives.has(file) && nextUntagged.get(file) === stamp) {
           files.delete(file);
           return null;
         }
         return { file, stamp };
-      } catch {
+      } catch (error) {
         files.delete(file);
-        problems.push(`Could not read archive metadata: ${file}`);
+        if (affected?.has(file) && errnoCode(error) === "ENOENT") {
+          nextUntagged.delete(file);
+          return null;
+        }
+        failed.add(file);
         return null;
       }
     });
@@ -1151,7 +1276,6 @@ async function scanLibrary(allowStale = false): Promise<void> {
             await readComicInfoAndImageCount(file);
           if (!raw) {
             nextUntagged.set(file, stamp);
-            missingMetadata.add(file);
             files.delete(file);
             return;
           }
@@ -1180,7 +1304,6 @@ async function scanLibrary(allowStale = false): Promise<void> {
           ];
           if ((!title || !artists.length) && !keys.length) {
             nextUntagged.set(file, stamp);
-            missingMetadata.add(file);
             files.delete(file);
             return;
           }
@@ -1208,40 +1331,62 @@ async function scanLibrary(allowStale = false): Promise<void> {
           });
         } catch {
           files.delete(file);
-          problems.push(`Could not read archive metadata: ${file}`);
+          failed.add(file);
         }
       }
     );
     // An explicit invalidation during I/O requires a scan started after it.
     if (generation !== scanGeneration) return;
-    if (!unreadable.length) {
-      for (const cachedFile of nextUntagged.keys()) {
-        if (!seenArchiveFiles.has(cachedFile)) nextUntagged.delete(cachedFile);
-      }
-    }
+    for (const cachedFile of nextUntagged.keys())
+      if (
+        !seenArchiveFiles.has(cachedFile) &&
+        !insideUnreadable(cachedFile, unreadable)
+      )
+        nextUntagged.delete(cachedFile);
     // Downloads registered during the walk are newer than the scan's snapshot.
     for (const file of downloaded) {
       files.add(file);
+      failed.delete(file);
       updatedIdentities.delete(file);
       nextUntagged.delete(file);
-      missingMetadata.delete(file);
     }
-    saveLibraryScan(updatedIdentities.values(), files, unreadable);
-    availableFiles = files;
-    untaggedStamps = nextUntagged;
-    if (missingMetadata.size)
-      problems.push(
-        `${missingMetadata.size} archive${missingMetadata.size === 1 ? "" : "s"} missing title or artist metadata could not be compared.`
+    saveLibraryScan(
+      updatedIdentities.values(),
+      files,
+      unreadable,
+      nextUntagged,
+      affected
+    );
+    if (affected) {
+      for (const file of affected) {
+        untaggedStamps.delete(file);
+        availableFiles.delete(file);
+      }
+      for (const [file, stamp] of nextUntagged) untaggedStamps.set(file, stamp);
+      for (const file of files) availableFiles.add(file);
+    } else {
+      availableFiles = files;
+      untaggedStamps = nextUntagged;
+      scannedAt = Date.now();
+      rootsKey = key;
+      folderProblems = problems;
+    }
+    unreadableArchives = failed;
+    changedArchives.clear();
+    const allProblems = [...folderProblems];
+    for (const file of failed)
+      allProblems.push(`Could not read archive metadata: ${file}`);
+    if (untaggedStamps.size)
+      allProblems.push(
+        `${untaggedStamps.size} archive${untaggedStamps.size === 1 ? "" : "s"} missing title or artist metadata could not be compared.`
       );
     warnings =
-      problems.length > 10
+      allProblems.length > 10
         ? [
-            ...problems.slice(0, 10),
-            `${problems.length - 10} additional archive or folder warnings.`,
+            ...allProblems.slice(0, 10),
+            `${allProblems.length - 10} additional archive or folder warnings.`,
           ]
-        : problems;
-    rootsKey = key;
-    scannedAt = Date.now();
+        : allProblems;
     // What the library holds decides which Better Edition finds are listed.
     invalidateBetterEditionFinds();
   })().finally(() => {
@@ -1249,13 +1394,22 @@ async function scanLibrary(allowStale = false): Promise<void> {
   });
   scan = { done, downloaded };
   if (serveStale) {
-    void done.catch((error) => {
+    void done.catch((error: unknown) => {
       console.warn("Could not refresh the duplicate library", error);
     });
     return;
   }
   await done;
-  if (generation !== scanGeneration) return scanLibrary(allowStale);
+  if (generation !== scanGeneration)
+    return scanLibrary(allowStale, changesOnly);
+}
+
+function insideUnreadable(file: string, unreadable: string[]): boolean {
+  return unreadable.some(
+    (dir) =>
+      file === dir ||
+      file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep)
+  );
 }
 
 /**
@@ -1286,19 +1440,13 @@ function staleStoredKeys(
     if (now - at <= RECENT_IDENTITY_MS) break;
     recentlyRecorded.delete(key);
   }
-  const insideUnreadable = (file: string) =>
-    unreadable.some(
-      (dir) =>
-        file === dir ||
-        file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep)
-    );
   const stale: string[] = [];
   for (const [rowKey, { identity }] of index.entries) {
     if (identity.path) {
       if (
         rowKey === storeKey(identity) &&
         !comparableFiles.has(identity.path) &&
-        !insideUnreadable(identity.path)
+        !insideUnreadable(identity.path, unreadable)
       )
         stale.push(rowKey);
     } else if (
@@ -1362,12 +1510,10 @@ export async function findBetterEditions(
 ): Promise<Map<string, BetterEditionOf>> {
   if (!items.length) return new Map();
   await scanLibrary();
-  return betterEditionsIn(
-    await withDiskChecks((pathExists) => {
-      const inspection = inspectLibrary(items, pathExists);
-      return () => inspection;
-    })
-  );
+  return withDiskChecks((verify) => {
+    const inspection = inspectLibrary(items, verify);
+    return () => betterEditionsIn(inspection);
+  });
 }
 
 /** The Better Edition verdicts of one check. */
@@ -1406,7 +1552,7 @@ function ownedCopiesOf(matches: DuplicateMatch[]): OwnedCopyRef[] {
   );
   const archivesBySourceKey = getStoredIndex().bySourceKey;
   const isMatchedArchive = (match: DuplicateMatch): boolean => {
-    if (match.path && archives.has(path.resolve(match.path))) return true;
+    if (match.path && archives.has(indexedPath(match.path))) return true;
     for (const archive of archivesBySourceKey.get(identityKey(match)) ?? [])
       if (archive.path && archives.has(archive.path)) return true;
     return false;
@@ -1491,35 +1637,15 @@ export async function snapshotLibrary(): Promise<LibrarySnapshot> {
   // The snapshot outlives this call: it keeps its own copy of ownership, and
   // its own record of which archives are on disk.
   const disk = asyncDiskLookup();
-  // The archives the check under way asked about that were not looked up
-  // yet. A check runs in one turn, so checks never share it.
-  let unknown = new Set<string>();
-  const checker = buildChecker(
-    [],
-    true,
-    new Set(ownedGalleryKeys()),
-    (filePath) => {
-      const found = disk.known(filePath);
-      if (found !== undefined) return found;
-      unknown.add(filePath);
-      return true;
-    }
-  );
+  const checker = buildChecker([], true, new Set(ownedGalleryKeys()));
   return {
     ...libraryArchives(),
     withBetterEditions: async (items, use) => {
       if (!items.length) return use(new Map());
-      // The check asks about archives as it meets them. Those it asked about
-      // and were not known are looked up, and the check runs again, until it
-      // has asked about nothing new. Only that check's verdicts are used: an
-      // archive the check first meets on a later run (one a download just
-      // added, say) is looked up before anything is decided from it.
-      for (;;) {
-        unknown = new Set();
-        const inspection = checker.inspect(items);
-        if (!unknown.size) return use(betterEditionsIn(inspection));
-        await disk.lookUp(unknown);
-      }
+      return withDiskChecks((verify) => {
+        const inspection = checker.inspect(items, verify);
+        return () => use(betterEditionsIn(inspection));
+      }, disk);
     },
   };
 }
@@ -1685,31 +1811,45 @@ interface LibraryInspection {
   ownedUncensored: Set<string>;
 }
 
-type PathExists = (filePath: string) => boolean;
+// Share positive, negative and in-flight probes across interactive checks.
+// Better Edition Search and listing keep their own per-operation snapshots.
+const diskProbes = new Map<
+  string,
+  { expires: number; result: Promise<boolean> }
+>();
+function probeArchive(file: string): Promise<boolean> {
+  const cached = diskProbes.get(file);
+  if (cached && cached.expires > Date.now()) return cached.result;
+  const result = fileOnDisk(file);
+  diskProbes.delete(file);
+  diskProbes.set(file, { expires: Date.now() + 10_000, result });
+  if (diskProbes.size > 8192) deleteOldest(diskProbes);
+  return result;
+}
 
-/** Probe only paths the check needs, once per operation, with bounded I/O. */
+type Verify = (file: string | undefined, accept: () => void) => void;
+
+/** Inspect once. Replay only the accept actions, in candidate order, after
+ * probing each distinct archive. Gallery records never depend on outputPath. */
 async function withDiskChecks<T>(
-  inspect: (pathExists: PathExists) => () => T
+  inspect: (verify: Verify) => () => T | Promise<T>,
+  disk = asyncDiskLookup(probeArchive)
 ): Promise<T> {
-  const known = new Map<string, boolean>();
-  const pending = new Set<string>();
-  const pathExists: PathExists = (filePath) => {
-    const exists = known.get(filePath);
-    if (exists !== undefined) return exists;
-    pending.add(filePath);
-    return false;
+  const paths = new Set<string>();
+  const pending: { file: string | undefined; accept: () => void }[] = [];
+  const verify: Verify = (file, accept) => {
+    if (file && disk.known(file) === undefined) paths.add(file);
+    if (paths.size) pending.push({ file, accept });
+    else if (!file || disk.known(file)) accept();
   };
-  for (;;) {
-    const finish = inspect(pathExists);
-    if (!pending.size) return finish();
-    const paths = [...pending];
-    pending.clear();
-    await Promise.all(
-      paths.map(async (filePath) =>
-        known.set(filePath, await fileOnDisk(filePath))
-      )
-    );
+  const finish = inspect(verify);
+  if (paths.size) {
+    await disk.lookUp(paths);
+    paths.clear();
+    for (const { file, accept } of pending)
+      if (!file || disk.known(file)) accept();
   }
+  return finish();
 }
 
 /**
@@ -1723,7 +1863,7 @@ export interface AsyncDiskLookup {
   known(filePath: string): boolean | undefined;
 }
 
-export function asyncDiskLookup(): AsyncDiskLookup {
+export function asyncDiskLookup(probe = fileOnDisk): AsyncDiskLookup {
   const known = new Map<string, Promise<boolean> | boolean>();
   return {
     async lookUp(paths) {
@@ -1732,7 +1872,7 @@ export function asyncDiskLookup(): AsyncDiskLookup {
         const hit = known.get(filePath);
         if (hit instanceof Promise) pending.push(hit);
         if (hit !== undefined) continue;
-        const lookup = fileOnDisk(filePath);
+        const lookup = probe(filePath);
         known.set(filePath, lookup);
         pending.push(
           lookup.then((found) => (known.set(filePath, found), found))
@@ -1750,13 +1890,12 @@ export function asyncDiskLookup(): AsyncDiskLookup {
 function buildChecker(
   excludedPaths: string[],
   includeOwned: boolean,
-  owned: ReadonlySet<string>,
-  pathExists: PathExists
+  owned: ReadonlySet<string>
 ): {
-  inspect(incoming: GalleryIdentity[]): LibraryInspection;
+  inspect(incoming: GalleryIdentity[], verify: Verify): LibraryInspection;
 } {
   const tasksByGallery = duplicateTasksByGallery();
-  const excluded = new Set(excludedPaths.map((file) => path.resolve(file)));
+  const excluded = new Set(excludedPaths.map(indexedPath));
   const index = getStoredIndex();
   const tracked = (key: string) => owned.has(key) || tasksByGallery.has(key);
   const eligible = (candidate: GalleryIdentity) =>
@@ -1769,7 +1908,10 @@ function buildChecker(
   const eligibleTag = (candidate: GalleryIdentity) =>
     tracked(identityKey(candidate)) && !known(storeKey(candidate));
 
-  const inspect = (incoming: GalleryIdentity[]): LibraryInspection => {
+  const inspect = (
+    incoming: GalleryIdentity[],
+    verify: Verify
+  ): LibraryInspection => {
     const incomingSet = new Set(incoming);
     // The checked galleries' own owned profiles: older downloads already have
     // title/artist/language profiles, so no provider backfill is needed. They
@@ -1868,10 +2010,9 @@ function buildChecker(
             !confirmed &&
             !better.length &&
             !incomingSet.has(candidate) &&
-            isOwnedUncensoredEdition(item, candidate) &&
-            (!candidate.path || pathExists(candidate.path))
+            isOwnedUncensoredEdition(item, candidate)
           )
-            ownedUncensored.add(itemKey);
+            verify(candidate.path, () => ownedUncensored.add(itemKey));
           if (
             !confirmed &&
             !better.length &&
@@ -1884,15 +2025,10 @@ function buildChecker(
             : better.length
               ? better
               : duplicateReasons(item, candidate);
-          if (
-            !reasons.length ||
-            seen.has(storeKey(candidate)) ||
-            (candidate.path && !pathExists(candidate.path))
-          )
-            continue;
+          if (!reasons.length || seen.has(storeKey(candidate))) continue;
           seen.add(storeKey(candidate));
           const task = tasksByGallery.get(identityKey(candidate));
-          matches.push({
+          const match: DuplicateMatch = {
             title: candidate.title,
             source: candidate.source,
             galleryId: candidate.galleryId,
@@ -1908,7 +2044,8 @@ function buildChecker(
             reasons,
             confirmed,
             ...(better.length ? { betterEdition: true } : {}),
-          });
+          };
+          verify(candidate.path, () => matches.push(match));
         }
         return {
           source: parseDoujinSource(item.source),
@@ -1935,9 +2072,9 @@ function buildChecker(
  */
 function inspectLibrary(
   items: GalleryIdentity[],
-  pathExists: PathExists
+  verify: Verify
 ): LibraryInspection {
-  return buildChecker([], true, ownedGalleryKeys(), pathExists).inspect(items);
+  return buildChecker([], true, ownedGalleryKeys()).inspect(items, verify);
 }
 
 /**
@@ -1956,22 +2093,11 @@ export async function heldEditionKeys(
 ): Promise<Set<string>> {
   const held = new Set<string>();
   if (!items.length) return held;
-  // The check asks about archives as it meets them. Those it asked about and
-  // were not known are looked up, and the check runs again, until it has
-  // asked about nothing new. Until then, an unknown archive counts as on disk.
-  let inspection: LibraryInspection;
-  for (;;) {
-    const unknown = new Set<string>();
-    inspection = inspectLibrary(items, (filePath) => {
-      const found = disk.known(filePath);
-      if (found !== undefined) return found;
-      unknown.add(filePath);
-      return true;
-    });
-    if (!unknown.size) break;
-    await disk.lookUp(unknown);
-  }
-  const { reports, ownedUncensored } = inspection;
+  if (changedArchives.size) await scanLibrary(false, true);
+  const { reports, ownedUncensored } = await withDiskChecks((verify) => {
+    const inspection = inspectLibrary(items, verify);
+    return () => inspection;
+  }, disk);
   for (const report of reports) {
     const key = identityKey(report);
     if (
@@ -1987,14 +2113,13 @@ function duplicateReports(
   incoming: GalleryIdentity[],
   excludedPaths: string[],
   includeOwned: boolean,
-  pathExists: PathExists
+  verify: Verify
 ): DuplicateCheck {
   const { reports, warnings: found } = buildChecker(
     excludedPaths,
     includeOwned,
-    ownedGalleryKeys(),
-    pathExists
-  ).inspect(incoming);
+    ownedGalleryKeys()
+  ).inspect(incoming, verify);
   return { reports, warnings: found };
 }
 
@@ -2003,27 +2128,47 @@ export async function findDuplicateReports(
   excludedPaths: string[] = [],
   includeOwned = false
 ): Promise<DuplicateCheck> {
-  return withDiskChecks((pathExists) => {
+  if (changedArchives.size) await scanLibrary(false, true);
+  return withDiskChecks((verify) => {
     const result = duplicateReports(
       incoming,
       excludedPaths,
       includeOwned,
-      pathExists
+      verify
     );
     return () => result;
   });
 }
+
+const duplicateRevision = () =>
+  topicRevision(STORED_IDENTITIES, "module:duplicate_tasks");
 
 /** Keep checking and enqueueing in one turn once all possible archive matches have been probed. */
 export async function withDuplicateChecker<T>(
   incoming: GalleryIdentity[][],
   use: (check: DuplicateChecker) => T
 ): Promise<T> {
-  return withDiskChecks((pathExists) => {
-    const check: DuplicateChecker = (items) =>
-      duplicateReports(items, [], false, pathExists);
-    for (const items of incoming) check(items);
-    return () => use(check);
+  if (changedArchives.size) await scanLibrary(false, true);
+  return withDiskChecks((verify) => {
+    const batch = new Map(
+      incoming.map((items) => [
+        items,
+        duplicateReports(items, [], false, verify),
+      ])
+    );
+    const at = duplicateRevision();
+    const generation = scanGeneration;
+    return () => {
+      // Only a concurrent write can introduce a candidate we have not probed.
+      if (generation !== scanGeneration || at !== duplicateRevision())
+        return withDuplicateChecker(incoming, use);
+      return use((items) => {
+        const result = batch.get(items);
+        // A prior enqueue can change the next gallery's cross-source matches.
+        if (result && at === duplicateRevision()) return result;
+        return duplicateReports(items, [], false, verify);
+      });
+    };
   });
 }
 
@@ -2035,15 +2180,16 @@ export async function findKnownLibraryDuplicateKeys(
   incoming: GalleryIdentity[]
 ): Promise<Set<string>> {
   if (!incoming.length) return new Set();
-  return withDiskChecks((pathExists) => {
-    const duplicates = knownDuplicateKeys(incoming, pathExists);
+  if (changedArchives.size) await scanLibrary(false, true);
+  return withDiskChecks((verify) => {
+    const duplicates = knownDuplicateKeys(incoming, verify);
     return () => duplicates;
   });
 }
 
 function knownDuplicateKeys(
   incoming: GalleryIdentity[],
-  pathExists: PathExists
+  verify: Verify
 ): Set<string> {
   const index = getStoredIndex();
   if (!index.entries.size) return new Set();
@@ -2056,18 +2202,11 @@ function knownDuplicateKeys(
   const duplicates = new Set<string>();
   for (const item of incoming) {
     const key = identityKey(item);
-    let directMatched = false;
     for (const candidate of index.bySourceKey.get(key) ?? []) {
-      if (
-        eligible(candidate) &&
-        (!candidate.path || pathExists(candidate.path))
-      ) {
-        duplicates.add(key);
-        directMatched = true;
-        break;
-      }
+      if (eligible(candidate))
+        verify(candidate.path, () => duplicates.add(key));
     }
-    if (directMatched) continue;
+    if (duplicates.has(key)) continue;
     const titleCandidates = new Set<GalleryIdentity>();
     for (const title of indexTitleKeys(item))
       for (const candidate of index.byTitle.get(title) ?? [])
@@ -2083,12 +2222,9 @@ function knownDuplicateKeys(
       // A better edition of an owned copy is not a duplicate of it.
       if (
         duplicateReasons(item, candidate).length > 0 &&
-        !betterEditionReasons(item, candidate).length &&
-        (!candidate.path || pathExists(candidate.path))
-      ) {
-        duplicates.add(key);
-        break;
-      }
+        !betterEditionReasons(item, candidate).length
+      )
+        verify(candidate.path, () => duplicates.add(key));
     }
   }
   return duplicates;

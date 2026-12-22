@@ -28,7 +28,6 @@ import { queueDownloadedMatchDiscovery } from "../services/downloadDiscovery.js"
 import { invalidateBetterEditionFinds } from "../services/betterEditionFindsCache.js";
 import {
   recordGalleryIdentity,
-  invalidateDuplicateLibrary,
   noteDownloadedArchive,
   resolveDuplicateGallery,
 } from "../services/galleryDuplicates.js";
@@ -1321,7 +1320,7 @@ export class DownloadQueue {
         recursive: true,
         force: true,
       })
-      .catch((err) =>
+      .catch((err: unknown) =>
         console.warn("[h-tosho] failed to remove download scratch dir:", err)
       );
     this.broadcastRemovals([id]);
@@ -1378,7 +1377,7 @@ export class DownloadQueue {
           recursive: true,
           force: true,
         })
-        .catch((err) =>
+        .catch((err: unknown) =>
           console.warn("[h-tosho] failed to remove download scratch dir:", err)
         );
     }
@@ -1495,7 +1494,7 @@ export class DownloadQueue {
         if (!next) break;
         this.running++;
         const runPromise = this.process(next)
-          .catch((error) => {
+          .catch((error: unknown) => {
             console.warn(
               `[h-tosho] unexpected error in download worker #${next.id}:`,
               error
@@ -1670,9 +1669,6 @@ export class DownloadQueue {
         // observes a completed task whose scratch dir is still on disk.
         await fs.promises.rm(tmpDir, { recursive: true, force: true });
 
-        if (row.outputFormat !== "folder")
-          await noteDownloadedArchive(outputPath, gallery);
-        else invalidateDuplicateLibrary();
         const finalBytes = this.live.get(row.id)?.bytesCurrent ?? 0;
         const completedRow = getDb()
           .update(schema.downloadQueue)
@@ -1948,6 +1944,7 @@ export class DownloadQueue {
       return await publish(async () => {
         await fs.promises.mkdir(dir, { recursive: true });
         await replacePublishedFile(stagedFile, file);
+        await noteDownloadedArchive(file, gallery);
         return file;
       });
     } finally {

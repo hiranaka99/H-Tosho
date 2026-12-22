@@ -17,20 +17,29 @@ export function stripVolumeMarkers(title: string): string {
     .replace(/\s+\d{1,4}$/, "");
 }
 
-/** Lowercase, remove punctuation, collapse whitespace, strip quotes/brackets. */
+/**
+ * Lowercase, remove punctuation, collapse whitespace, strip quotes/brackets.
+ * Letters and digits of every script are kept: a title written in kana, kanji,
+ * Hangul or Cyrillic is compared by those letters, not by whatever Latin
+ * letters happen to stand next to them.
+ */
 export function normalizeTitle(raw: string): string {
-  return raw
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "") // strip diacritics
-    .replace(/&/g, " and ")
-    .replace(/['"\u2018\u2019\u201c\u201d]/g, "")
-    .replace(/\[[^\]]*\]/g, " ")
-    .replace(/\{[^}]*\}/g, " ")
-    .replace(/\([^)]*\)/g, " ")
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  return (
+    raw
+      .toLowerCase()
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "") // strip diacritics
+      // NFKD also takes voiced kana and Hangul syllables apart.
+      .normalize("NFC")
+      .replace(/&/g, " and ")
+      .replace(/['"\u2018\u2019\u201c\u201d]/g, "")
+      .replace(/\[[^\]]*\]/g, " ")
+      .replace(/\{[^}]*\}/g, " ")
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+  );
 }
 
 /** Common romanized-variant aliases for cross-provider equivalence. */

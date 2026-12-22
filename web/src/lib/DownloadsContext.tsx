@@ -7,7 +7,20 @@ import {
   type QueryKey,
   type UseMutationOptions,
 } from "@tanstack/react-query";
-import { api, type DownloadTask, type DoujinSource } from "./api";
+import type { DoujinSource } from "./api/doujin";
+import {
+  clearCancelledDownloads,
+  clearCompletedDownloads,
+  deleteDownload,
+  downloadAction,
+  downloads,
+  pauseAllDownloads,
+  prioritizeDownload,
+  resumeAllDownloads,
+  retryFailedDownloads,
+  startDownload,
+  type DownloadTask,
+} from "./api/downloads";
 import {
   useDownloadEvents,
   type DownloadStreamState,
@@ -90,7 +103,7 @@ export interface DownloadsApi extends DownloadActionsApi, DownloadTasksApi {}
  * attached observer's queryFn, so per-card observers must carry one too. */
 function downloadsQueryFn(qc: QueryClient) {
   return async ({ signal }: { signal: AbortSignal }) => {
-    const fresh = await api.downloads({ signal });
+    const fresh = await downloads({ signal });
     return mergeDownloadSnapshot(
       qc.getQueryData<DownloadTask[]>(["downloads"]),
       fresh
@@ -118,6 +131,7 @@ function DownloadTasksProvider({
     queryKey: ["downloads"],
     queryFn,
     enabled: stream !== "connecting",
+    ...(liveConnected && { staleTime: Infinity, refetchOnReconnect: false }),
     refetchInterval: liveConnected ? false : 5000,
   });
   const data = downloadsQuery.data;
@@ -237,7 +251,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   ];
 
   const start = useMutation({
-    mutationFn: (input: StartDownloadInput) => api.startDownload(input),
+    mutationFn: (input: StartDownloadInput) => startDownload(input),
     onSuccess: ({ id }, { source, galleryId }) => {
       // SSE may have already delivered this download, including a Settled phase.
       const tasks = qc.getQueryData<DownloadTask[]>(["downloads"]);
@@ -249,9 +263,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
 
   const control = useMutation({
     mutationFn: ({ id, control: op }: ControlVars) =>
-      op === "prioritize"
-        ? api.prioritizeDownload(id)
-        : api.downloadAction(id, op),
+      op === "prioritize" ? prioritizeDownload(id) : downloadAction(id, op),
     onMutate: ({ id, control: op }) => optimistic.showControl(id, op),
     onSuccess: (_result, { control: op }) =>
       // Download again takes a gallery out of the completed history.
@@ -298,7 +310,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   const pauseAll = useMutation(
     bulkMutation(
       "pauseAll",
-      api.pauseAllDownloads,
+      pauseAllDownloads,
       "Could not pause downloads",
       settleQueue
     )
@@ -306,7 +318,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   const resumeAll = useMutation(
     bulkMutation(
       "resumeAll",
-      api.resumeAllDownloads,
+      resumeAllDownloads,
       "Could not resume downloads",
       settleQueue
     )
@@ -314,13 +326,13 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   const retryFailed = useMutation(
     bulkMutation(
       "retryFailed",
-      api.retryFailedDownloads,
+      retryFailedDownloads,
       "Could not retry failed downloads",
       settleQueue
     )
   );
   const remove = useMutation({
-    mutationFn: (id: number) => api.deleteDownload(id),
+    mutationFn: (id: number) => deleteDownload(id),
     onMutate: (id) => optimistic.showRemove(id),
     onSuccess: (_result, _id, shown) => {
       accepted(shown);
@@ -340,7 +352,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   const clear = useMutation(
     bulkMutation(
       "clearCompleted",
-      api.clearCompletedDownloads,
+      clearCompletedDownloads,
       "Could not clear completed downloads",
       ({ removed }) => {
         void refetchOffline(...historyKeys);
@@ -358,7 +370,7 @@ export function DownloadsProvider({ children }: { children: React.ReactNode }) {
   const clearCancelled = useMutation(
     bulkMutation(
       "clearCancelled",
-      api.clearCancelledDownloads,
+      clearCancelledDownloads,
       "Could not clear cancelled downloads",
       ({ removed }) => {
         void refetchOffline();

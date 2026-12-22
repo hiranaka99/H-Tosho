@@ -10,6 +10,8 @@ import {
   maybe,
   nullable,
   objectOf,
+  optional,
+  readField,
   oneOf,
   type Guard,
 } from "./guards.js";
@@ -66,6 +68,50 @@ export interface DownloadTask {
   finishedAt: string | null;
 }
 
+/** Fields that move on every byte-level SSE tick; nothing else depends on them. */
+export const PROGRESS_FIELDS: ReadonlySet<string> = new Set([
+  "progressCurrent",
+  "progressTotal",
+  "speed",
+  "currentFile",
+  "bytesCurrent",
+  "bytesTotal",
+  "revision",
+]);
+
+function sameState(
+  a: DownloadTask["state"] | undefined,
+  b: DownloadTask["state"] | undefined
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.type !== b.type) return false;
+  if (a.type === "retry-wait" && b.type === "retry-wait")
+    return a.retryAt === b.retryAt && a.retryCount === b.retryCount;
+  return true;
+}
+
+/**
+ * True when `next` differs from `previous` only in progress counters, so the
+ * update can be coalesced. Anything else (status, phase, state, errors, new
+ * tasks) is a state change that must reach the UI immediately.
+ */
+export function isProgressOnlyUpdate(
+  previous: DownloadTask | undefined,
+  next: DownloadTask
+): boolean {
+  if (!previous) return false;
+  for (const key of Object.keys(next)) {
+    if (
+      PROGRESS_FIELDS.has(key) ||
+      readField(previous, key) === readField(next, key)
+    )
+      continue;
+    if (key === "state" && sameState(previous.state, next.state)) continue;
+    return false;
+  }
+  return true;
+}
+
 /** Transient failures re-queue themselves this many times before settling as failed. */
 export const MAX_AUTO_RETRIES = 3;
 
@@ -78,7 +124,12 @@ export type DownloadLibraryState =
       series: { id: number; name: string }[];
       review: boolean;
     }
-  | { state: "failed"; jobId: number; message: string | null };
+  | {
+      state: "failed";
+      jobId: number;
+      message: string | null;
+      scanPath?: string;
+    };
 
 /** One page of completed download history, newest finish first. */
 export interface DownloadHistoryPage {
@@ -99,6 +150,31 @@ export const DOWNLOAD_ERROR_CODES = [
   "download-failed",
 ] as const;
 export type DownloadErrorCode = (typeof DOWNLOAD_ERROR_CODES)[number];
+
+/** Prefer a stated HTTP status. A bare code is valid only as the whole message,
+ * since gallery IDs and URL segments can also be three digits. */
+export function downloadSourceError(
+  message: string,
+  status?: number
+): DownloadErrorCode | null {
+  const http =
+    status ??
+    Number(
+      /\bHTTP\s+(\d{3})\b/i.exec(message)?.[1] ??
+        /^\s*(\d{3})\s*$/.exec(message)?.[1]
+    );
+  if (http === 509) return "quota";
+  if (http === 401 || http === 403) return "access-denied";
+  if (http === 429) return "rate-limit";
+  if (http >= 500 && http < 600) return "upstream";
+  if (http >= 400 && http < 500)
+    return http === 408 ? "network" : "download-failed";
+  if (/quota/i.test(message)) return "quota";
+  if (/api.?key|unauthorized|forbidden/i.test(message)) return "access-denied";
+  if (/rate.?limit|too many requests/i.test(message)) return "rate-limit";
+  if (/unavailable|bad gateway/i.test(message)) return "upstream";
+  return null;
+}
 
 /** A persisted task status; a value outside the known statuses is corrupt data and throws. */
 export function parseDownloadStatus(status: string): DownloadStatus {
@@ -287,6 +363,7 @@ export const isDownloadLibraryState: Guard<DownloadLibraryState> = anyOf(
   objectOf({
     state: literal("failed"),
     jobId: isNumber,
+    scanPath: optional(isString),
     message: nullable(isString),
   })
 );

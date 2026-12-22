@@ -1,10 +1,10 @@
 import * as React from "react";
+import type { DoujinSearchResult } from "../../lib/api/doujin";
 import {
-  api,
+  libraryMatches,
   type DownloadedGallery,
-  type DoujinSearchResult,
   type DuplicateReport,
-} from "../../lib/api";
+} from "../../lib/api/downloads";
 import {
   LIBRARY_MATCH_CHUNK,
   pruneLibraryMatchCache,
@@ -72,7 +72,7 @@ function queueChecks(items: readonly DoujinSearchResult[]) {
 
 async function checkChunk(chunk: MatchCheck[]) {
   try {
-    const response = await api.libraryMatches(chunk.map(({ item }) => item));
+    const response = await libraryMatches(chunk.map(({ item }) => item));
     const fetchedAt = Date.now();
     const byKey = new Map(
       response.reports.map((report) => [galleryKey(report), report])
@@ -153,7 +153,7 @@ export function useLibraryMatchReports(
   options?: { completed?: readonly DownloadedGallery[]; ttlMs?: number }
 ): ReadonlyMap<string, DuplicateReport> {
   const completed = options?.completed;
-  const ttlMs = options?.ttlMs ?? 60_000;
+  const ttlMs = options?.ttlMs;
   const cache = React.useSyncExternalStore(subscribe, getMatchCache);
 
   const itemsKey = React.useMemo(() => {

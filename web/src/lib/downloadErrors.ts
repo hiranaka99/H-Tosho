@@ -1,4 +1,7 @@
-import type { DownloadErrorCode } from "../../../server/src/contracts/downloads";
+import {
+  downloadSourceError,
+  type DownloadErrorCode,
+} from "../../../server/src/contracts/downloads";
 
 /** Name the site when it is known; generic copy keeps working without one. */
 function named(
@@ -20,125 +23,70 @@ export function downloadErrorHelp(
   code?: DownloadErrorCode | null,
   source?: string
 ): { message: string; settings?: boolean } {
-  if (code) {
-    const help: Record<
-      DownloadErrorCode,
-      { message: string; settings?: boolean }
-    > = {
-      cancelled: { message: "Download cancelled. Retry when you’re ready." },
-      network: {
-        message:
-          "Could not reach the source. Check your connection, then retry.",
-      },
-      "rate-limit": {
-        message:
-          "The source is receiving too many requests. Wait a little, then retry.",
-      },
-      quota: {
-        message:
-          "Your image quota on the source is exhausted. Wait for it to reset, then retry.",
-      },
-      upstream: {
-        message:
-          "The source is temporarily unavailable. Try again in a few minutes.",
-      },
-      "access-denied": {
-        message:
-          "The source denied access. Check its connection settings before retrying.",
-        settings: true,
-      },
-      "output-missing": {
-        message: "Check the output folder in Download settings, then retry.",
-        settings: true,
-      },
-      "disk-full": {
-        message:
-          "The output drive is out of disk space. Free up space or choose another folder, then retry.",
-        settings: true,
-      },
-      permissions: {
-        message:
-          "H-Tosho cannot write to the output folder. Check its permissions or choose another folder, then retry.",
-        settings: true,
-      },
-      "download-failed": {
-        message:
-          "The request could not finish. Retry, or open technical details to investigate.",
-      },
-    };
-    return named(help[code], source);
-  }
-  // Legacy API responses and pre-enqueue errors have no structured code.
-  if (/cancelled by user/i.test(message))
-    return { message: "Download cancelled. Retry when you’re ready." };
-  if (/ENOSPC|EDQUOT|no space left|disk full/i.test(message))
-    return {
+  return named(help[code ?? legacyDownloadError(message)], source);
+}
+
+const help: Record<DownloadErrorCode, { message: string; settings?: boolean }> =
+  {
+    cancelled: { message: "Download cancelled. Retry when you’re ready." },
+    network: {
+      message: "Could not reach the source. Check your connection, then retry.",
+    },
+    "rate-limit": {
+      message:
+        "The source is receiving too many requests. Wait a little, then retry.",
+    },
+    quota: {
+      message:
+        "Your image quota on the source is exhausted. Wait for it to reset, then retry.",
+    },
+    upstream: {
+      message:
+        "The source is temporarily unavailable. Try again in a few minutes.",
+    },
+    "access-denied": {
+      message:
+        "The source denied access. Check its connection settings before retrying.",
+      settings: true,
+    },
+    "output-missing": {
+      message: "Check the output folder in Download settings, then retry.",
+      settings: true,
+    },
+    "disk-full": {
       message:
         "The output drive is out of disk space. Free up space or choose another folder, then retry.",
       settings: true,
-    };
-  if (/download directory|output folder|downloadDirectory/i.test(message))
-    return {
-      message: "Set an output folder in Download settings, then retry.",
-      settings: true,
-    };
-  if (/EACCES|EPERM|permission denied|not writable/i.test(message))
-    return {
+    },
+    permissions: {
       message:
         "H-Tosho cannot write to the output folder. Check its permissions or choose another folder, then retry.",
       settings: true,
-    };
-  if (/ENOENT|no such file|directory.*not.*exist/i.test(message))
-    return {
+    },
+    "download-failed": {
       message:
-        "The output folder or a required file is missing. Check the folder in settings, then retry.",
-      settings: true,
-    };
-  if (/509|image.?quota|quota.*exhausted/i.test(message))
-    return named(
-      {
-        message:
-          "Your image quota on the source is exhausted. Wait for it to reset, then retry.",
-      },
-      source
-    );
-  if (/401|403|api.?key|unauthorized|forbidden/i.test(message))
-    return named(
-      {
-        message:
-          "The source denied access. Check its connection settings before retrying.",
-        settings: true,
-      },
-      source
-    );
-  if (/429|rate.?limit|too many requests/i.test(message))
-    return named(
-      {
-        message:
-          "The source is receiving too many requests. Wait a little, then retry.",
-      },
-      source
-    );
-  if (/50[234]|unavailable|bad gateway/i.test(message))
-    return named(
-      {
-        message:
-          "The source is temporarily unavailable. Try again in a few minutes.",
-      },
-      source
-    );
-  if (/timeout|timed out|fetch failed|network|ECONN|ENOTFOUND/i.test(message))
-    return named(
-      {
-        message:
-          "Could not reach the source. Check your connection, then retry.",
-      },
-      source
-    );
-  return {
-    message:
-      "The request could not finish. Retry, or open technical details to investigate.",
+        "The request could not finish. Retry, or open technical details to investigate.",
+    },
   };
+
+function legacyDownloadError(message: string): DownloadErrorCode {
+  if (/cancelled by user/i.test(message)) return "cancelled";
+  if (/ENOSPC|EDQUOT|no space left|disk full/i.test(message))
+    return "disk-full";
+  if (
+    /download directory|output folder|downloadDirectory|ENOENT|no such file|directory.*not.*exist/i.test(
+      message
+    )
+  )
+    return "output-missing";
+  if (/EACCES|EPERM|permission denied|not writable/i.test(message))
+    return "permissions";
+  return (
+    downloadSourceError(message) ??
+    (/timeout|timed out|fetch failed|network|ECONN|ENOTFOUND/i.test(message)
+      ? "network"
+      : "download-failed")
+  );
 }
 
 /**
@@ -150,13 +98,7 @@ export function retryWaitReason(
   code: DownloadErrorCode | null,
   source: string
 ): string {
-  const kind =
-    code ??
-    (message && /429|rate.?limit|too many requests/i.test(message)
-      ? "rate-limit"
-      : message && /50[234]|unavailable|bad gateway/i.test(message)
-        ? "upstream"
-        : "network");
+  const kind = code ?? downloadSourceError(message ?? "");
   if (kind === "rate-limit") return `${source} is limiting requests.`;
   if (kind === "upstream") return `${source} is temporarily unavailable.`;
   return `${source} could not be reached.`;

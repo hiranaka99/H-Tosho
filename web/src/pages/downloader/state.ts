@@ -1,4 +1,8 @@
-import type { DoujinSource, DoujinSort, UnifiedSort } from "../../lib/api";
+import type {
+  DoujinSort,
+  DoujinSource,
+  UnifiedSort,
+} from "../../lib/api/doujin";
 import type {
   ProviderSearch,
   TranslationLink,
@@ -63,6 +67,9 @@ export interface DownloaderStateCache {
   /** The All sources sort, remembered like a source's own sort. */
   unifiedSort?: UnifiedSort;
 }
+
+/** Discover's Better editions tab, where a Better Edition Search's finds are listed. */
+export const BETTER_EDITIONS_TAB = "/downloader?tab=better-editions";
 
 const DOWNLOADER_TABS = [
   "search",

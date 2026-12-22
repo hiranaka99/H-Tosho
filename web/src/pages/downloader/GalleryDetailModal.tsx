@@ -1,4 +1,5 @@
-import { formatDate, Cover, SourceBadge } from "./GalleryCard";
+import { Cover } from "../../components/Cover";
+import { formatDate, SourceBadge } from "./GalleryCard";
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
@@ -23,7 +24,7 @@ import {
   Star,
   Tags,
 } from "lucide-react";
-import { type DoujinSource, type DoujinSearchResult } from "../../lib/api";
+import type { DoujinSearchResult, DoujinSource } from "../../lib/api/doujin";
 import {
   useGalleryDownloadPhase,
   useGalleryDownloadTask,
@@ -283,7 +284,7 @@ function DownloadProgressNotice({
   );
 }
 
-export function GalleryDetailModal({
+function GalleryDetailModalView({
   item,
   onClose,
   onDownload,
@@ -782,6 +783,8 @@ export function GalleryDetailModal({
     </Dialog>
   );
 }
+
+export const GalleryDetailModal = React.memo(GalleryDetailModalView);
 
 // ---------------- Queue row ----------------
 

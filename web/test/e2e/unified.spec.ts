@@ -391,6 +391,152 @@ function routedPage(ids: string[], nextCursor: string | null) {
   };
 }
 
+test("All sources keeps the focused control across windowing and column changes", async ({
+  page,
+}) => {
+  const append = Promise.withResolvers<void>();
+  await page.route(UNIFIED_SEARCH_URL, async (route) => {
+    const more = !!route.request().postDataJSON().cursor;
+    if (more) await append.promise;
+    const ids = Array.from({ length: more ? 50 : 100 }, (_, i) =>
+      String(i + (more ? 101 : 1))
+    );
+    await route.fulfill({
+      json: {
+        ...routedPage(ids, more ? null : "next"),
+        loadedUniqueCount: more ? 150 : 100,
+      },
+    });
+  });
+  await openUnifiedTab(page);
+  await runUnifiedQuery(page, routedQuery);
+  await page.getByRole("button", { name: "Load more", exact: true }).click();
+  const details = page.getByRole("button", {
+    name: "View details for Back Fixture 99",
+    exact: true,
+  });
+  await details.focus();
+  append.resolve();
+  await expect(page.locator('p[role="status"]')).toContainText("150 galleries");
+  await expect(details).toBeFocused();
+  const width = () =>
+    details.evaluate((el) => el.closest("article")!.clientWidth);
+  const previousWidth = await width();
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect.poll(width).not.toBe(previousWidth);
+  await expect(details).toBeFocused();
+});
+
+test("Load more checks only new galleries after a minute and keeps large grids windowed", async ({
+  page,
+}) => {
+  // Home also checks its Following previews against the library. Finish
+  // navigating away before recording requests from the search grid.
+  await openUnifiedTab(page);
+  const checked: string[][] = [];
+  await page.route("**/api/downloads/library-matches", (route) => {
+    const { items } = route.request().postDataJSON() as {
+      items: { galleryId: string }[];
+    };
+    checked.push(items.map((item) => item.galleryId));
+    return route.fulfill({ json: { reports: [], warnings: [] } });
+  });
+  const pages = Array.from({ length: 3 }, (_, n) =>
+    Array.from({ length: 50 }, (_item, i) => String(50 * n + i + 1))
+  );
+  await page.route(UNIFIED_SEARCH_URL, (route) => {
+    const n = Number(route.request().postDataJSON().cursor ?? 0);
+    return route.fulfill({
+      json: {
+        ...routedPage(pages[n], n === 2 ? null : String(n + 1)),
+        loadedUniqueCount: 50 * (n + 1),
+      },
+    });
+  });
+  const now = Date.now();
+  await page.clock.setFixedTime(now);
+  await runUnifiedQuery(page, routedQuery);
+  const cards = page.getByRole("article");
+  await expect(cards.last()).toHaveCSS("content-visibility", "auto");
+  await expect.poll(() => checked).toEqual(pages.slice(0, 1));
+  for (let n = 1; n < pages.length; n++) {
+    await page.clock.setFixedTime(now + n * 65_000);
+    await page.getByRole("button", { name: "Load more", exact: true }).click();
+    await expect.poll(() => checked).toEqual(pages.slice(0, n + 1));
+  }
+  await expect(page.locator('p[role="status"]')).toContainText("150 galleries");
+  await expect.poll(() => cards.count()).toBeLessThan(100);
+  const scrollTo = (end: boolean) =>
+    page.locator("main").evaluate((el, bottom) => {
+      el.scrollTop = bottom ? el.scrollHeight : 0;
+    }, end);
+  await scrollTo(true);
+  await expect(
+    page.getByText("Back Fixture 150", { exact: true })
+  ).toBeInViewport();
+  await expect(page.getByText("Back Fixture 1", { exact: true })).toHaveCount(
+    0
+  );
+  await scrollTo(false);
+  await expect(
+    page.getByText("Back Fixture 1", { exact: true })
+  ).toBeInViewport();
+  await expect(page.getByText("Back Fixture 150", { exact: true })).toHaveCount(
+    0
+  );
+});
+
+test("a later edition joins the selected group and can replace its download target", async ({
+  page,
+  isMobile,
+}) => {
+  const first = routedEntry("one");
+  const alternate = {
+    ...first.variants[0],
+    source: "nhentai",
+    galleryId: "two",
+    title: "Later edition",
+  };
+  await page.route("**/api/doujin/gallery", (route) => {
+    const item =
+      route.request().postDataJSON().source === "nhentai"
+        ? alternate
+        : first.primary;
+    return route.fulfill({
+      json: { ...item, tags: [], previewPages: [], coverUrl: "/cover.jpg" },
+    });
+  });
+  await page.route(UNIFIED_SEARCH_URL, (route) =>
+    route.fulfill({
+      json: route.request().postDataJSON().cursor
+        ? {
+            ...routedPage(["three"], null),
+            updates: [{ ...first, variants: [alternate] }],
+            loadedUniqueCount: 2,
+          }
+        : routedPage(["one"], "next"),
+    })
+  );
+  await openUnifiedTab(page);
+  await runUnifiedQuery(page, routedQuery);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Select galleries");
+  await click("Select Back Fixture one");
+  await click("Done selecting");
+  await click("Load more");
+  await expect(page.getByLabel("Also found on nHentai")).toBeVisible();
+  await click("View details for Back Fixture one");
+  const variant = page.getByRole("radio").filter({ hasText: "Later edition" });
+  await variant.click();
+  await expect(variant).toBeChecked();
+  await page.keyboard.press("Escape");
+  if (isMobile) await click("Show list");
+  const list = page.getByRole("list", { name: "Selected galleries" });
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list).toContainText("Later edition");
+});
+
 for (const sessionLost of [false, true]) {
   test(
     sessionLost

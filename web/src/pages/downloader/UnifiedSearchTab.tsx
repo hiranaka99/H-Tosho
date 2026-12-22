@@ -21,18 +21,19 @@ import {
   Minus,
   RotateCcw,
 } from "lucide-react";
-import {
-  type DoujinSearchResult,
-  type DoujinSource,
-  type ProviderSearchStatus,
-  type UnifiedSearchEntry,
-  type UnifiedSort,
-} from "../../lib/api";
+import type {
+  DoujinSearchResult,
+  DoujinSource,
+  ProviderSearchStatus,
+  UnifiedSearchEntry,
+  UnifiedSort,
+} from "../../lib/api/doujin";
 import {
   isUnifiedSort,
   UNIFIED_SORTS,
 } from "../../../../server/src/contracts/doujinProviders/index";
 import { cn } from "../../lib/utils";
+import { UnifiedGrid } from "./UnifiedGrid";
 import {
   Button,
   Card,
@@ -53,9 +54,9 @@ import {
   type DownloadSetup,
 } from "./state";
 import { GalleryCard, PRIORITY_COVERS } from "./GalleryCard";
-import { toWebResult, type UnifiedSearchValue } from "./useUnifiedSearch";
+import { editionFor, type UnifiedSearchValue } from "./useUnifiedSearch";
 import { SearchHint } from "./SearchHint";
-import { GallerySkeletonCard, GallerySkeletonGrid } from "./GallerySkeletons";
+import { GallerySkeletonGrid } from "./GallerySkeletons";
 import { SearchResultsHeader, SelectModeButton } from "./SearchResultsHeader";
 import type { GalleryOwnership } from "./ownership";
 
@@ -285,10 +286,7 @@ const UnifiedEntryCard = React.memo(function UnifiedEntryCard({
   onToggleGroup,
   priority,
 }: UnifiedEntryCardProps) {
-  const primary = React.useMemo(
-    () => toWebResult(entry.primary),
-    [entry.primary]
-  );
+  const { primary } = editionFor(entry);
   const provenance = React.useMemo(
     () =>
       entry.variants.length > 1
@@ -591,8 +589,10 @@ export function UnifiedSearchTab({
             />
           </SearchResultsHeader>
           {showSelection && <GallerySelectionBar {...selectionActions} />}
-          <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-            {entries.map((entry, index) => (
+          <UnifiedGrid
+            entries={entries}
+            pending={searchingProviders.length > 0}
+            renderCard={(entry, index) => (
               <UnifiedEntryCard
                 key={entry.entryId}
                 entry={entry}
@@ -608,13 +608,8 @@ export function UnifiedSearchTab({
                 onToggleGroup={onToggleGroup}
                 priority={index < PRIORITY_COVERS}
               />
-            ))}
-            {/* Room for the sources still answering; their cards land here. */}
-            {searchingProviders.length > 0 &&
-              Array.from({ length: 4 }, (_, i) => (
-                <GallerySkeletonCard key={`pending-${i}`} />
-              ))}
-          </div>
+            )}
+          />
           {hasMore && (
             <div className="flex justify-center pt-4">
               <Button

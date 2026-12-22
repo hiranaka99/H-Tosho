@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Job } from "../src/lib/api";
+import type { Job } from "../src/lib/api/jobs";
 import {
   hasWarnings,
   needsAttention,

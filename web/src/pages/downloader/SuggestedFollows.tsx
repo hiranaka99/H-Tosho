@@ -6,7 +6,13 @@ import {
 } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { ChevronDown, Plus, UserPlus, X } from "lucide-react";
-import { api, type SuggestedFollow } from "../../lib/api";
+import {
+  dismissSuggestedFollow,
+  followSuggestedArtist,
+  removeWatchedSearch,
+  suggestedFollows,
+  type SuggestedFollow,
+} from "../../lib/api/following";
 import { toast } from "../../lib/toast";
 import { Button } from "../../components/ui";
 import { SourceBadge } from "./GalleryCard";
@@ -73,7 +79,7 @@ export function SuggestedFollows({
   const qc = useQueryClient();
   const suggestions = useQuery({
     queryKey: queryKeys.suggestedFollows(),
-    queryFn: api.suggestedFollows,
+    queryFn: suggestedFollows,
     staleTime: 60_000,
   });
   const inFlight = React.useRef(0);
@@ -86,12 +92,17 @@ export function SuggestedFollows({
   const sectionRef = React.useRef<HTMLElement>(null);
   const hasItems = items.length > 0;
   React.useLayoutEffect(() => {
-    if (hasItems && restoreScrollTop !== undefined) {
-      sectionRef.current?.closest("main")?.scrollTo({
-        top: restoreScrollTop,
-        behavior: "instant",
-      });
-    }
+    const main = sectionRef.current?.closest("main");
+    if (!hasItems || restoreScrollTop === undefined || !main) return undefined;
+    const restore = () =>
+      main.scrollTo({ top: restoreScrollTop, behavior: "instant" });
+    restore();
+    // Scrolling into the feed replaces intrinsic card estimates with measured
+    // heights. Reapply the saved offset after that first layout and anchoring.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(restore);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [hasItems, restoreScrollTop]);
   if (!items.length) return null;
 
@@ -136,7 +147,7 @@ export function SuggestedFollows({
     const watch = await act(
       () => (restore = hideSuggestion(qc, item.artist)),
       async () => {
-        const saved = await api.followSuggestedArtist(item.artist, item.source);
+        const saved = await followSuggestedArtist(item.artist, item.source);
         addCachedWatch(qc, saved);
         return saved;
       },
@@ -160,7 +171,7 @@ export function SuggestedFollows({
                 restoreWatch();
               };
             },
-            () => api.removeWatchedSearch(watch.id, watch.revision),
+            () => removeWatchedSearch(watch.id, watch.revision),
             "Could not undo"
           );
         },
@@ -171,7 +182,7 @@ export function SuggestedFollows({
     let restore = noop;
     const done = await act(
       () => (restore = hideSuggestion(qc, item.artist)),
-      () => api.dismissSuggestedFollow(item.artist, true),
+      () => dismissSuggestedFollow(item.artist, true),
       "Could not update suggestions"
     );
     if (!done) return;
@@ -189,7 +200,7 @@ export function SuggestedFollows({
                 hideSuggestion(qc, item.artist);
               };
             },
-            () => api.dismissSuggestedFollow(item.artist, false),
+            () => dismissSuggestedFollow(item.artist, false),
             "Could not undo"
           );
         },

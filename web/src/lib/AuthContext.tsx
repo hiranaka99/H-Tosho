@@ -1,7 +1,13 @@
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, LockKeyhole } from "lucide-react";
-import { api, type AuthStatus } from "./api";
+import {
+  authStatus,
+  login,
+  logout as requestLogout,
+  setup,
+  type AuthStatus,
+} from "./api/auth";
 import {
   Button,
   Card,
@@ -28,7 +34,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       createSingleFlight(async () => {
         setError("");
         try {
-          const fresh = await api.authStatus();
+          const fresh = await authStatus();
           writeAuthSessionHint(fresh.authenticated);
           if (!fresh.authenticated) {
             void qc.cancelQueries();
@@ -52,7 +58,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [refresh]);
 
   const logout = React.useCallback(async () => {
-    await api.logout();
+    await requestLogout();
     writeAuthSessionHint(false);
     void qc.cancelQueries();
     qc.clear();
@@ -128,8 +134,8 @@ function AuthScreen({
     setError("");
     try {
       const result = setupRequired
-        ? await api.setup(username, password)
-        : await api.login(username, password);
+        ? await setup(username, password)
+        : await login(username, password);
       onAuthenticated({ setupRequired: false, ...result });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));

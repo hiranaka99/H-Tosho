@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import type { Job, JobLog } from "../src/lib/api.js";
+import type { Job, JobLog } from "../src/lib/api/jobs.js";
 import { jobDetailsQuery, prefetchJobDetails } from "../src/lib/jobDetails.js";
 import { queryKeys } from "../src/lib/queryKeys.js";
 

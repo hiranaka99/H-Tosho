@@ -15,9 +15,12 @@ process.env.HTOSHO_DATA_DIR = dataDir;
 // with flagged Tasks already in history.
 const legacy = new Database(path.join(dataDir, "htosho.db"));
 migrateSchema(legacy);
-legacy.exec(
-  "ALTER TABLE jobs DROP COLUMN dismissed_at; DELETE FROM schema_migrations WHERE version >= 23"
-);
+legacy.exec(`
+  DROP INDEX idx_jobs_attention;
+  ALTER TABLE jobs DROP COLUMN has_warnings;
+  ALTER TABLE jobs DROP COLUMN dismissed_at;
+  DELETE FROM schema_migrations WHERE version >= 23;
+`);
 // Finished yesterday: startup prunes finished Tasks older than 30 days, so a
 // fixed date would expire the fixture before the test reads it.
 const finishedAt = new Date(Date.now() - 86_400_000).toISOString();

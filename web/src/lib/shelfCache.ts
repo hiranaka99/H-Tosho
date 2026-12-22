@@ -1,5 +1,6 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import type { Job, SeriesRow } from "./api";
+import type { Job } from "./api/jobs";
+import type { SeriesRow } from "./api/libraries";
 import { isActive } from "./jobStatus";
 import { queryKeys } from "./queryKeys";
 

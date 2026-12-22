@@ -268,3 +268,43 @@ test("MAL caches search and series metadata, deduplicates inflight calls, and by
   assert.equal(detailCalls, 3);
   assert.equal(expired.title, "MAL Detail v3");
 });
+
+test("MAL release years are the ones written, whatever the server's time zone", async (t) => {
+  const zone = process.env.TZ;
+  t.after(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+  // West of UTC, midnight UTC on 1 January is still the year before.
+  process.env.TZ = "America/Los_Angeles";
+  const dates = ["1997", "1997-01", "1997-01-01", "1997-06-15"];
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/v2/manga")
+      return Response.json({
+        data: dates.map((start_date, index) => ({
+          node: { id: index + 1, title: `Series ${index + 1}`, start_date },
+        })),
+      });
+    const id = Number(url.pathname.split("/").at(-1));
+    return Response.json({
+      id,
+      title: `Series ${id}`,
+      start_date: dates[id - 1],
+    });
+  };
+  assert.deepEqual(
+    (await myAnimeListProvider.search("Series")).map((result) => result.year),
+    [1997, 1997, 1997, 1997]
+  );
+  for (const [index, releaseDate] of [
+    "1997-01-01",
+    "1997-01-01",
+    "1997-01-01",
+    "1997-06-15",
+  ].entries()) {
+    const meta = await myAnimeListProvider.getSeriesMetadata(String(index + 1));
+    assert.equal(meta.year, 1997, dates[index]);
+    assert.equal(meta.releaseDate, releaseDate);
+  }
+});

@@ -89,6 +89,56 @@ test("repeated failed logins are throttled, even for the right password", async 
   );
 });
 
+test("failed logins sent in parallel are throttled like sequential ones", async () => {
+  resetLoginThrottle();
+  const owner =
+    first.status === 201
+      ? { username: "owner", password: "owner password" }
+      : { username: "intruder", password: "intruder password" };
+  try {
+    const statuses = await Promise.all(
+      Array.from({ length: 20 }, async (_, i) => {
+        const response = await app.request(
+          "/api/auth/login",
+          json("POST", { ...owner, password: `wrong guess ${i}` })
+        );
+        return response.status;
+      })
+    );
+    assert.equal(
+      statuses.filter((status) => status === 401).length,
+      6,
+      "only as many guesses are checked as a sequential client gets"
+    );
+    assert.equal(statuses.filter((status) => status === 429).length, 14);
+
+    // The same holds for the current password of a credentials change.
+    resetLoginThrottle();
+    const changes = await Promise.all(
+      Array.from({ length: 20 }, async (_, i) => {
+        const response = await app.request(
+          "/api/auth/credentials",
+          json(
+            "PUT",
+            { currentPassword: `wrong guess ${i}`, password: "replacement 1" },
+            session
+          )
+        );
+        return response.status;
+      })
+    );
+    assert.equal(changes.filter((status) => status === 401).length, 6);
+    assert.equal(changes.filter((status) => status === 429).length, 14);
+  } finally {
+    resetLoginThrottle();
+  }
+  assert.equal(
+    (await app.request("/api/auth/login", json("POST", owner))).status,
+    200,
+    "the password was not changed by a wrong guess"
+  );
+});
+
 test("media proxy never serves non-raster upstream types", () => {
   const png = Buffer.from([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d,
@@ -277,4 +327,15 @@ test("malformed bodies are client errors, never 500s or silent resets", async ()
     json("PUT", { credentials: "secret" }, session)
   );
   assert.equal(badCredentials.status, 400);
+  for (const body of [{ baseUrl: 5 }, { baseUrl: "http://kavita", apiKey: 5 }])
+    assert.equal(
+      (
+        await app.request(
+          "/api/kavita/connection/test",
+          json("POST", body, session)
+        )
+      ).status,
+      400,
+      "a connection test whose address or key is not text is a client error"
+    );
 });

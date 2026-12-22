@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { seriesDetail } from "./fixtures";
+import { renderStamp } from "./renderStamp";
 
 const cover = (name: string) => `/__test__/volume-cover.svg?name=${name}`;
 const applied = [1, 2, 3, 4].map((number) => ({
@@ -80,9 +81,12 @@ test("a provider update shows which volume covers changed beside Kavita's curren
       },
     })
   );
-  let volumeCoverQuery: string | null = null;
-  await page.route("**/api/series/11/volume-covers?*", (route) => {
-    volumeCoverQuery = new URL(route.request().url()).search;
+  const preview = Promise.withResolvers<void>();
+  const covers = Promise.withResolvers<void>();
+  const volumeQueries: string[] = [];
+  await page.route("**/api/series/11/volume-covers?*", async (route) => {
+    volumeQueries.push(new URL(route.request().url()).search);
+    await covers.promise;
     return route.fulfill({
       json: {
         volumes: [1, 2, 3, 4].map((number) => ({ id: 100 + number, number })),
@@ -90,29 +94,33 @@ test("a provider update shows which volume covers changed beside Kavita's curren
       },
     });
   });
-  await page.route("**/api/series/11/candidates/mangadex/abc", (route) =>
-    route.fulfill({
-      json: {
-        providerId: "mangadex",
-        providerSeriesId: "abc",
-        title: "Friend Girlfriend",
-        summary: "Current summary",
-        genres: [],
-        tags: [],
-        artists: [],
-        writers: [],
-        coverUrl: cover("series"),
-        volumeCovers: latest,
-        titleOptions: ["Friend Girlfriend"],
-        titleChoices: {
-          options: ["Friend Girlfriend"],
-          defaultTitle: "Friend Girlfriend",
-          editionLabel: null,
-          notice: null,
-          plainTitleChosen: false,
+  await page.route(
+    "**/api/series/11/candidates/mangadex/abc",
+    async (route) => {
+      await preview.promise;
+      return route.fulfill({
+        json: {
+          providerId: "mangadex",
+          providerSeriesId: "abc",
+          title: "Friend Girlfriend",
+          summary: "Current summary",
+          genres: [],
+          tags: [],
+          artists: [],
+          writers: [],
+          coverUrl: cover("series"),
+          volumeCovers: latest,
+          titleOptions: ["Friend Girlfriend"],
+          titleChoices: {
+            options: ["Friend Girlfriend"],
+            defaultTitle: "Friend Girlfriend",
+            editionLabel: null,
+            notice: null,
+            plainTitleChosen: false,
+          },
         },
-      },
-    })
+      });
+    }
   );
 
   await page.goto("/");
@@ -128,12 +136,23 @@ test("a provider update shows which volume covers changed beside Kavita's curren
       exact: true,
     })
     .click();
+  // The cover request must start while the preview is still outstanding.
+  await expect
+    .poll(() => volumeQueries)
+    .toEqual(["?providerId=mangadex&providerSeriesId=abc"]);
+  preview.resolve();
   const volumes = page
     .getByRole("dialog")
     .getByRole("region", { name: "Volume covers" });
-  await expect(volumes).toBeVisible();
-  expect(volumeCoverQuery).toBe("?providerId=mangadex&providerSeriesId=abc");
+  await expect(volumes.getByRole("status")).toBeVisible();
+  const heading = page
+    .getByRole("dialog")
+    .getByRole("heading", { name: /Identify “Friend Girlfriend”/ });
+  const before = await renderStamp(heading);
+  covers.resolve();
   await expect(volumes.getByText("3 updated · 1 unchanged")).toBeVisible();
+  expect(volumeQueries).toHaveLength(1);
+  expect(await renderStamp(heading)).toBe(before);
 
   // The three changed volumes lead, each with Kavita's cover beside the new one.
   for (const number of [1, 2, 3]) {

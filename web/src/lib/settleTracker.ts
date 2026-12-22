@@ -2,10 +2,13 @@ import {
   QueryObserver,
   type Query,
   type QueryClient,
+  type QueryFilters,
   type QueryKey,
 } from "@tanstack/react-query";
-import type { DownloadTask, Job } from "./api";
-import { isJobType, type JobType } from "../../../server/src/contracts/jobs";
+import type { DownloadTask } from "./api/downloads";
+import type { Job } from "./api/jobs";
+import type { JobType } from "../../../server/src/contracts/jobs";
+import { readField } from "../../../server/src/contracts/guards";
 import { queryKeys } from "./queryKeys";
 import { seriesShelfKeys } from "./shelfCache";
 import {
@@ -84,34 +87,38 @@ interface Staleness {
    * keys say which shelves.
    */
   shelves?: "named";
+  /** A scan can resolve pending imports or supersede a failed attempt. */
+  pendingImports?: true;
   /** Refresh the edited archive's ComicInfo and the affected series listings. */
   comicInfo?: true;
 }
 
-/** Kavita metadata or stored matches changed somewhere in a library. */
-const LIBRARY_CHANGE: readonly QueryKey[] = [
-  queryKeys.librarySeries(),
-  queryKeys.libraries(),
+/** Matching changes metadata, but never library folders or download imports. */
+const MATCH_CHANGE: readonly QueryKey[] = [
   queryKeys.lowConfidence(),
   queryKeys.homeMatches(),
   // Provider updates are diffed against the applied metadata on read.
   queryKeys.homeUpdates(),
   queryKeys.homeActivity(),
-  queryKeys.downloadsLibrary(),
+];
+const SERIES_CHANGE = [...MATCH_CHANGE, queryKeys.downloadsLibrary()];
+const LIBRARY_CHANGE = [
+  queryKeys.librarySeries(),
+  queryKeys.libraries(),
+  ...SERIES_CHANGE,
 ];
 
-/**
- * Kavita metadata or stored matches changed for series of one library. The
- * shelves are refreshed by library (see `shelves`), and Kavita's library list
- * (names and folders) stays as it was.
- */
-const SERIES_CHANGE: readonly QueryKey[] = LIBRARY_CHANGE.filter(
-  (key) =>
-    key[0] !== queryKeys.librarySeries()[0] &&
-    key[0] !== queryKeys.libraries()[0]
-);
-
 const libraryWide: Staleness = { keys: LIBRARY_CHANGE, series: "all" };
+const libraryMatch: Staleness = {
+  keys: MATCH_CHANGE,
+  series: "all",
+  shelves: "named",
+};
+const libraryScan: Staleness = {
+  ...libraryMatch,
+  keys: [queryKeys.libraries(), ...MATCH_CHANGE],
+  pendingImports: true,
+};
 const seriesScoped: Staleness = {
   keys: SERIES_CHANGE,
   series: "named",
@@ -120,12 +127,12 @@ const seriesScoped: Staleness = {
 
 /** Every Task type must say what its Settle makes stale. */
 const TASK_STALENESS: Record<JobType, Staleness> = {
-  "scan-new": libraryWide,
-  "match-unmatched": libraryWide,
-  "match-library": libraryWide,
+  "scan-new": libraryScan,
+  "match-unmatched": libraryMatch,
+  "match-library": libraryMatch,
   // Imports a download's folder through Kavita, which can add series.
-  "scan-downloaded": libraryWide,
-  "match-series": seriesScoped,
+  "scan-downloaded": libraryScan,
+  "match-series": { ...seriesScoped, keys: MATCH_CHANGE },
   "sync-series": seriesScoped,
   "apply-series": seriesScoped,
   "restore-metadata": seriesScoped,
@@ -148,6 +155,11 @@ const TASK_STALENESS: Record<JobType, Staleness> = {
   },
 };
 
+// The exhaustive table also identifies known Tasks without loading command validators.
+function hasStalenessRule(type: string): type is JobType {
+  return Object.hasOwn(TASK_STALENESS, type);
+}
+
 /** A Task type this build does not know (a newer server): assume the worst. */
 const UNKNOWN_TASK: Staleness = libraryWide;
 
@@ -163,7 +175,7 @@ interface TaskMemory {
   type: string;
   seriesIds: readonly number[];
   libraryId: number | null;
-  comicInfoPath: string | null;
+  path: string | null;
 }
 
 /** A Task that settled since the previous observation. */
@@ -199,10 +211,7 @@ const remember = (job: Job): TaskMemory => ({
   type: job.type,
   seriesIds: namedSeries(job),
   libraryId: namedLibrary(job),
-  comicInfoPath:
-    job.type === "edit-comicinfo" && typeof job.payload.path === "string"
-      ? job.payload.path
-      : null,
+  path: typeof job.payload.path === "string" ? job.payload.path : null,
 });
 
 /**
@@ -231,19 +240,24 @@ function taskSettles(
   return settles;
 }
 
-/** The query keys a group of Task Settles makes stale, without duplicates. */
-function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
+/** The queries a group of Task Settles makes stale, without duplicates. */
+function staleQueries(settles: readonly TaskSettle[]): QueryFilters[] {
   const keys = new Map<string, QueryKey>();
   const add = (key: QueryKey) => keys.set(JSON.stringify(key), key);
+  let pendingImports = false;
+  const scannedPaths = new Set<string>();
   let allSeries = false;
   const seriesIds = new Set<number>();
   let allArchiveListings = false;
   const archiveSeriesIds = new Set<number>();
   for (const settle of settles) {
-    const staleness = isJobType(settle.type)
+    const staleness = hasStalenessRule(settle.type)
       ? TASK_STALENESS[settle.type]
       : UNKNOWN_TASK;
     staleness.keys.forEach(add);
+    if (staleness.pendingImports) pendingImports = true;
+    if (settle.type === "scan-downloaded" && settle.path)
+      scannedPaths.add(settle.path);
     if (staleness.shelves === "named")
       seriesShelfKeys(
         settle.libraryId === null ? [] : [settle.libraryId]
@@ -254,8 +268,7 @@ function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
       settle.seriesIds.forEach((id) => seriesIds.add(id));
     }
     if (staleness.comicInfo) {
-      if (settle.comicInfoPath)
-        add(queryKeys.cbzComicInfo(settle.comicInfoPath));
+      if (settle.path) add(queryKeys.cbzComicInfo(settle.path));
       // Path-only edits can change a series listing without naming the series.
       if (settle.seriesIds.length === 0) allArchiveListings = true;
       settle.seriesIds.forEach((id) => archiveSeriesIds.add(id));
@@ -278,7 +291,27 @@ function staleKeys(settles: readonly TaskSettle[]): QueryKey[] {
       add(queryKeys.metadataHistoryDetail(id));
     });
   }
-  return [...keys.values()];
+  const filters: QueryFilters[] = [...keys.values()].map((queryKey) => ({
+    queryKey,
+  }));
+  // A concurrent merge or deletion may already have requested every import.
+  const imports = queryKeys.downloadsLibrary();
+  if (pendingImports && !keys.has(JSON.stringify(imports))) {
+    filters.push({
+      queryKey: imports,
+      predicate: ({ state }) => {
+        const status = readField(state.data, "state");
+        if (state.data == null || status === "importing") return true;
+        const path = readField(state.data, "scanPath");
+        return (
+          status === "failed" &&
+          typeof path === "string" &&
+          scannedPaths.has(path)
+        );
+      },
+    });
+  }
+  return filters;
 }
 
 /**
@@ -331,8 +364,8 @@ export function createSettleTracker(
     notify();
   };
 
-  const refresh = (keys: readonly QueryKey[]) =>
-    Promise.all(keys.map((queryKey) => qc.invalidateQueries({ queryKey })));
+  const refresh = (queries: readonly QueryFilters[]) =>
+    Promise.all(queries.map((filter) => qc.invalidateQueries(filter)));
 
   const observeTasks = (jobs: readonly Job[]) => {
     if (jobs === lastJobs) return;
@@ -342,7 +375,7 @@ export function createSettleTracker(
     if (settles.length === 0) return;
     const ids = settles.map((settle) => settle.id);
     markSettling(ids);
-    void refresh(staleKeys(settles)).finally(() => markFresh(ids));
+    void refresh(staleQueries(settles)).finally(() => markFresh(ids));
   };
 
   const observeDownloads = (list: readonly DownloadTask[]) => {
@@ -361,10 +394,12 @@ export function createSettleTracker(
       (settle) => settle.outcome === "completed"
     );
     if (completed.length > 0)
-      void refresh([
-        ...DOWNLOAD_COMPLETED,
-        ...completed.map(({ task }) => queryKeys.downloadsLibrary(task.id)),
-      ]);
+      void refresh(
+        [
+          ...DOWNLOAD_COMPLETED,
+          ...completed.map(({ task }) => queryKeys.downloadsLibrary(task.id)),
+        ].map((queryKey) => ({ queryKey }))
+      );
     return settles;
   };
 

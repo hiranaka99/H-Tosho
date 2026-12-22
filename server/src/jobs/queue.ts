@@ -11,10 +11,10 @@ import { and, asc, count, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { getDb, schema, type Db } from "../db/index.js";
 import { jobRecovery, type JobRecovery } from "./recovery.js";
 import {
-  ATTENTION_STATUSES,
   isAttentionEligible,
   type AttentionJob,
 } from "../contracts/jobAttention.js";
+import { needsAttentionSql } from "../db/jobAttention.js";
 import { deleteOldest } from "../lib/collections.js";
 import { topicRevision } from "../db/revisions.js";
 import { onTaskRowChange } from "./revision.js";
@@ -578,25 +578,40 @@ class JobQueue {
   }
 
   /**
-   * The newest `limit` Tasks. Settled Tasks hydrated by an earlier call are
+   * The newest `limit` Tasks, optionally retaining the latest of a given type.
+   * Settled Tasks hydrated by an earlier call are
    * reused without reading their row again, so treat the result as read-only.
    */
-  list(limit = 100): Job[] {
+  list(limit = 100, includeLatest?: JobType): Job[] {
     const db = getDb();
     if (this.settledDb !== db) {
       this.settledDb = db;
       this.settled.clear();
     }
+    const columns = {
+      id: schema.jobs.id,
+      status: schema.jobs.status,
+      dismissedAt: schema.jobs.dismissedAt,
+    };
     const heads = db
-      .select({
-        id: schema.jobs.id,
-        status: schema.jobs.status,
-        dismissedAt: schema.jobs.dismissedAt,
-      })
+      .select(columns)
       .from(schema.jobs)
       .orderBy(desc(schema.jobs.id))
       .limit(limit)
       .all();
+    // The shared poll also carries the latest search through settlement.
+    // Only append it when it fell outside the normal newest-first window.
+    const oldest = heads.at(-1);
+    if (includeLatest && oldest && heads.length === limit) {
+      const latest = db
+        .select(columns)
+        .from(schema.jobs)
+        .where(eq(schema.jobs.type, includeLatest))
+        .orderBy(desc(schema.jobs.id))
+        .limit(1)
+        .get();
+      if (latest && latest.id < oldest.id) heads.push(latest);
+    }
     const jobs = new Map<number, Job>();
     const missing: number[] = [];
     for (const head of heads) {
@@ -811,39 +826,11 @@ class JobQueue {
    * Returns how many tasks were newly dismissed.
    */
   dismissAll(): number {
-    const dismissedAt = new Date().toISOString();
-    // Synchronous, so no task changes between choosing and marking them.
-    return getDb().transaction((tx) => {
-      const ids = tx
-        .select({
-          id: schema.jobs.id,
-          status: schema.jobs.status,
-          resultJson: schema.jobs.resultJson,
-        })
-        .from(schema.jobs)
-        .where(
-          and(
-            inArray(schema.jobs.status, ATTENTION_STATUSES),
-            isNull(schema.jobs.dismissedAt)
-          )
-        )
-        .all()
-        .filter((row) =>
-          isAttentionEligible({
-            status: parseJobStatus(row.status),
-            result: parseResult(row.resultJson),
-          })
-        )
-        .map((row) => row.id);
-      let dismissed = 0;
-      for (const chunk of chunks(ids))
-        dismissed += tx
-          .update(schema.jobs)
-          .set({ dismissedAt })
-          .where(inArray(schema.jobs.id, chunk))
-          .run().changes;
-      return dismissed;
-    });
+    return getDb()
+      .update(schema.jobs)
+      .set({ dismissedAt: new Date().toISOString() })
+      .where(needsAttentionSql)
+      .run().changes;
   }
 
   /**
@@ -883,39 +870,66 @@ class JobQueue {
   }
 
   /** Remove failed history and its logs atomically; never delete active or successful work. */
-  clearFailed(id?: number): number {
-    const failed =
-      id === undefined
-        ? eq(schema.jobs.status, "failed")
-        : and(eq(schema.jobs.id, id), eq(schema.jobs.status, "failed"));
-    // Lifecycle checks run before the write transaction so it never holds the
-    // database lock across disk I/O. Everything here is synchronous, so no job
-    // can change state between the checks and the deletes; the status guard
-    // below is kept regardless.
-    const candidates = getDb()
-      .select()
-      .from(schema.jobs)
-      .where(failed)
-      .all()
-      .filter((row) => {
-        const hook = getJobLifecycleHook(row.type);
-        return hook?.canClearFailed ? hook.canClearFailed(row) : true;
-      })
-      .map((row) => row.id);
-    if (!candidates.length) return 0;
-    return getDb().transaction((tx) => {
-      let removed = 0;
-      for (const chunk of chunks(candidates)) {
-        const failedIds = tx
-          .select({ id: schema.jobs.id })
-          .from(schema.jobs)
-          .where(
-            and(
-              inArray(schema.jobs.id, chunk),
-              eq(schema.jobs.status, "failed")
-            )
+  async clearFailed(id?: number): Promise<number> {
+    const db = getDb();
+    const jobs = schema.jobs;
+    const failed = eq(jobs.status, "failed");
+    const rows = db
+      .select({ id: jobs.id, type: jobs.type })
+      .from(jobs)
+      .where(and(failed, id === undefined ? undefined : eq(jobs.id, id)))
+      .all();
+    const candidates = new Map<number, string>();
+    const guarded: number[] = [];
+    for (const row of rows) {
+      if (getJobLifecycleHook(row.type)?.canClearFailed) guarded.push(row.id);
+      else candidates.set(row.id, row.type);
+    }
+
+    // Only guarded types need their retained evidence. Check one Task at a
+    // time as the hook already checks its archives concurrently.
+    const evidence = (ids: number[]) =>
+      db
+        .select({
+          id: jobs.id,
+          type: jobs.type,
+          payloadJson: jobs.payloadJson,
+          stateJson: jobs.stateJson,
+        })
+        .from(jobs)
+        .where(and(failed, inArray(jobs.id, ids)))
+        .all();
+    const checked = new Map<
+      number,
+      { type: string; payloadJson: string; stateJson: string }
+    >();
+    for (const chunk of chunks(guarded))
+      for (const row of evidence(chunk))
+        if (await getJobLifecycleHook(row.type)?.canClearFailed?.(row))
+          checked.set(row.id, row);
+
+    if (!candidates.size && !checked.size) return 0;
+    return db.transaction((tx) => {
+      // A retry can replace retained evidence while the disk checks await.
+      // Only remove the exact failed attempts we inspected.
+      for (const chunk of chunks([...checked.keys()]))
+        for (const row of evidence(chunk)) {
+          const prior = checked.get(row.id);
+          if (
+            prior?.type === row.type &&
+            prior.payloadJson === row.payloadJson &&
+            prior.stateJson === row.stateJson
           )
+            candidates.set(row.id, row.type);
+        }
+      let removed = 0;
+      for (const chunk of chunks([...candidates.keys()])) {
+        const failedIds = tx
+          .select({ id: jobs.id, type: jobs.type })
+          .from(jobs)
+          .where(and(inArray(jobs.id, chunk), failed))
           .all()
+          .filter((row) => candidates.get(row.id) === row.type)
           .map((row) => row.id);
         if (!failedIds.length) continue;
         tx.delete(schema.jobLogs)

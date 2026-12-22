@@ -11,7 +11,7 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
-import type { HomeActivity } from "../../lib/api";
+import type { HomeActivity } from "../../lib/api/home";
 import { cn, timeAgo, toIsoUtc } from "../../lib/utils";
 import { Button, EmptyState, ErrorState, Spinner } from "../../components/ui";
 import { activitySeriesId, friendlyActivityError } from "./helpers";

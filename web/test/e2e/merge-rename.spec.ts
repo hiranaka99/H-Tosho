@@ -358,6 +358,46 @@ test("Watched can rename with a queued merge and preserve drafts after an error"
   });
 });
 
+test("editing a name and switching targets abort superseded protection previews", async ({
+  page,
+}) => {
+  const dialog = page.getByRole("dialog", { name: "Merge into series" });
+  const review = dialog.getByRole("checkbox", {
+    name: /I reviewed current protection/,
+  });
+  await expect(review).toBeVisible();
+  const gate = Promise.withResolvers<void>();
+  const preview = "**/api/merge-protection/preview";
+  await page.route(preview, async (route) => {
+    if (route.request().postDataJSON().seriesName) await gate.promise;
+    await route.fallback();
+  });
+  const edit = async (value: string) => {
+    const pending = page.waitForRequest(
+      (request) =>
+        request.url().endsWith("/merge-protection/preview") &&
+        request.postDataJSON().seriesName === value
+    );
+    await dialog.getByLabel("New series name").fill(value);
+    return pending;
+  };
+  try {
+    await dialog.getByRole("switch", { name: "Rename series" }).click();
+    const first = await edit("First draft");
+    const second = await edit("Second draft");
+    await expect.poll(() => first.failure()?.errorText).toContain("ABORTED");
+    await dialog
+      .getByRole("button", { name: "Select Seasonal Stories as merge target" })
+      .click();
+    await expect.poll(() => second.failure()?.errorText).toContain("ABORTED");
+    await expect(review).toBeEnabled();
+    await expect(review).not.toBeChecked();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+  } finally {
+    gate.resolve();
+  }
+});
+
 test("changing targets resets rename drafts and leaving rename off keeps the existing name", async ({
   page,
 }) => {

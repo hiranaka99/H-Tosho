@@ -12,7 +12,14 @@ import {
   RefreshCw,
   XCircle,
 } from "lucide-react";
-import { api, type AppUpdateStatus, type InstallMode } from "../lib/api";
+import {
+  appUpdateStatus,
+  applyAppUpdate,
+  checkAppUpdate,
+  dismissUpdateRollback,
+  type AppUpdateStatus,
+  type InstallMode,
+} from "../lib/api/appUpdates";
 import { formatBytes } from "../lib/format";
 import { toast } from "../lib/toast";
 import { timeAgo } from "../lib/utils";
@@ -98,7 +105,7 @@ export function AppUpdatesCard() {
 
   const statusQuery = useQuery({
     queryKey: ["app-update-status"],
-    queryFn: api.appUpdateStatus,
+    queryFn: appUpdateStatus,
     staleTime: 5 * 60_000,
     retry: false,
     refetchInterval: (query) => {
@@ -157,7 +164,7 @@ export function AppUpdatesCard() {
   }, [isRestarting]);
 
   const checkMutation = useMutation({
-    mutationFn: api.checkAppUpdate,
+    mutationFn: checkAppUpdate,
     onSuccess: (next) => {
       setApplyError(null);
       qc.setQueryData<AppUpdateStatus>(["app-update-status"], next);
@@ -172,7 +179,7 @@ export function AppUpdatesCard() {
   });
 
   const applyMutation = useMutation({
-    mutationFn: (version: string) => api.applyAppUpdate(version),
+    mutationFn: (version: string) => applyAppUpdate(version),
     onSuccess: (next) => {
       setConfirmOpen(false);
       setApplyError(null);
@@ -185,7 +192,7 @@ export function AppUpdatesCard() {
   });
 
   const dismissRollbackMutation = useMutation({
-    mutationFn: api.dismissUpdateRollback,
+    mutationFn: dismissUpdateRollback,
     onSuccess: () => {
       qc.setQueryData<AppUpdateStatus>(["app-update-status"], (current) =>
         current ? { ...current, rolledBackVersion: null } : current

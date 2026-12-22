@@ -1,4 +1,4 @@
-import type { api, KavitaSeriesMetadata } from "./api";
+import type { KavitaSeriesMetadata, series } from "./api/series";
 
 /** The series as Kavita has it now, shown on the left of the Identify dialog. */
 export interface CurrentKavita {
@@ -8,9 +8,9 @@ export interface CurrentKavita {
   hasCover?: boolean;
 }
 
-type SeriesDetails = Awaited<ReturnType<typeof api.series>>;
+type SeriesDetails = Awaited<ReturnType<typeof series>>;
 
-/** The Identify dialog's current series from `api.series`, before and after it loads. */
+/** The Identify dialog's current series from `series`, before and after it loads. */
 export function currentKavita(
   details: SeriesDetails | undefined,
   fallbackName: string

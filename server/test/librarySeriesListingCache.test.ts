@@ -274,6 +274,23 @@ test("concurrent requests share one Kavita read", async () => {
   assert.equal(seriesFetches, 1);
 });
 
+test("an unrelated series write keeps the pending listing shared and cacheable", async () => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  kavitaAnswers = promise;
+  const before = listing();
+  while (fetchesSoFar() === 0) await new Promise((r) => setImmediate(r));
+  invalidateSeriesCoverCache(12345);
+  const during = listing();
+  resolve();
+  const responses = await Promise.all([before, during, listing()]);
+  assert.deepEqual(
+    responses.map((response) => response.status),
+    [200, 200, 200]
+  );
+  assert.equal((await listing()).status, 200);
+  assert.equal(fetchesSoFar(), 1);
+});
+
 test("a listing read before a write lands is not kept", async () => {
   let answer!: () => void;
   kavitaAnswers = new Promise((resolve) => {
@@ -291,12 +308,33 @@ test("a listing read before a write lands is not kept", async () => {
     metadataJson: null,
     errorMessage: null,
   });
+  const concurrent = listing();
   answer();
   const stale = await readJson(await before);
   assert.equal(stale[5].name, "Listing Series 5 with padded title");
 
-  const fresh = await readJson(await listing());
+  const fresh = await readJson(await concurrent);
+  assert.deepEqual(await readJson(await listing()), fresh);
   assert.equal(fetchesSoFar(), 2, "the read that raced the write was dropped");
   assert.equal(fresh[5].name, "Renamed in Kavita");
   assert.equal(fresh[5].status, "matched");
+});
+
+test("a pending retry cannot repopulate the cache after a connection change", async () => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  kavitaAnswers = promise;
+  const before = listing();
+  while (fetchesSoFar() === 0) await new Promise((r) => setImmediate(r));
+  invalidateSeriesCoverCache(905);
+  const retry = listing();
+  await new Promise((r) => setImmediate(r));
+  setKavitaConnection({
+    baseUrl: getKavitaConnection().baseUrl,
+    apiKey: "new-key",
+  });
+  resolve();
+  await Promise.all([before, retry]);
+  names[5] = "Fresh after rotation";
+  const fresh = await readJson(await listing());
+  assert.equal(fresh[5].name, "Fresh after rotation");
 });

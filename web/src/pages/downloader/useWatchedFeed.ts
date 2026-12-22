@@ -4,7 +4,12 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { api, type DoujinSearchResult } from "../../lib/api";
+import type { DoujinSearchResult } from "../../lib/api/doujin";
+import {
+  reviewWatchedGalleries,
+  watchedGalleryFeed,
+  watchedSearchFolders,
+} from "../../lib/api/following";
 import { toast } from "../../lib/toast";
 import type { DownloaderTab } from "./state";
 import { useStableCallback } from "../../lib/useStableCallback";
@@ -62,7 +67,7 @@ function feedPageQuery(filters: FollowingFeedFilters, page: number) {
   return {
     queryKey: queryKeys.followingFeed(filters, page),
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      api.watchedGalleryFeed(
+      watchedGalleryFeed(
         {
           ...filters,
           offset: (page - 1) * WATCH_PAGE_SIZE,
@@ -85,7 +90,7 @@ export function useWatchedFeed(
   const [feedFolder, setFeedFolder] = React.useState("");
   const foldersQuery = useQuery({
     queryKey: queryKeys.watchedSearchFolders(),
-    queryFn: api.watchedSearchFolders,
+    queryFn: watchedSearchFolders,
     enabled: tab === "watched",
     staleTime: 30_000,
   });
@@ -272,7 +277,7 @@ export function useWatchedFeed(
 
       reviewsInFlight.current++;
       const request = reviewQueue.current.then(() =>
-        api.reviewWatchedGalleries(
+        reviewWatchedGalleries(
           items.map(({ source, galleryId }) => ({ source, galleryId })),
           reviewed
         )
@@ -312,35 +317,74 @@ export function useWatchedFeed(
       reviewDiscoveries([item], reviewed),
     [reviewDiscoveries]
   );
-  return {
-    filtersActive,
-    clearFilters,
-    feedView,
-    setFeedView,
-    feedSource,
-    setFeedSource,
-    feedWatch,
-    setFeedWatch,
-    feedFolder,
-    setFeedFolder,
-    foldersQuery,
-    feedPage,
-    setFeedPage,
-    galleryFeed,
-    feedWatches,
-    feedLoading,
-    feedFailed,
-    feedError,
-    retryFeed,
-    feedItems,
-    knownDiscoveries,
-    feedMetaByKey,
-    feedPageCount,
-    feedCurPage,
-    feedPageItems,
-    reviewDiscoveries,
-    reviewGallery,
-  };
+  return React.useMemo(
+    () => ({
+      filtersActive,
+      clearFilters,
+      feedView,
+      setFeedView,
+      feedSource,
+      setFeedSource,
+      feedWatch,
+      setFeedWatch,
+      feedFolder,
+      setFeedFolder,
+      foldersQuery: {
+        data: foldersQuery.data,
+        error: foldersQuery.error,
+        refetch: foldersQuery.refetch,
+        isSuccess: foldersQuery.isSuccess,
+      },
+      feedPage,
+      setFeedPage,
+      galleryFeed,
+      feedWatches,
+      feedLoading,
+      feedFailed,
+      feedError,
+      retryFeed,
+      feedItems,
+      knownDiscoveries,
+      feedMetaByKey,
+      feedPageCount,
+      feedCurPage,
+      feedPageItems,
+      reviewDiscoveries,
+      reviewGallery,
+    }),
+    [
+      filtersActive,
+      clearFilters,
+      feedView,
+      setFeedView,
+      feedSource,
+      setFeedSource,
+      feedWatch,
+      setFeedWatch,
+      feedFolder,
+      setFeedFolder,
+      foldersQuery.data,
+      foldersQuery.error,
+      foldersQuery.refetch,
+      foldersQuery.isSuccess,
+      feedPage,
+      setFeedPage,
+      galleryFeed,
+      feedWatches,
+      feedLoading,
+      feedFailed,
+      feedError,
+      retryFeed,
+      feedItems,
+      knownDiscoveries,
+      feedMetaByKey,
+      feedPageCount,
+      feedCurPage,
+      feedPageItems,
+      reviewDiscoveries,
+      reviewGallery,
+    ]
+  );
 }
 
 export type WatchedFeedValue = ReturnType<typeof useWatchedFeed>;

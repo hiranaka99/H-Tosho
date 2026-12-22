@@ -115,6 +115,7 @@ function decodeLastResults(json: string | null): WatchedSearchResultItem[] {
   }
 }
 
+type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type WatchRow = typeof schema.watchedSearches.$inferSelect;
 const ownedWatches = new Set<number>();
 const SCHEDULE_BATCH_SIZE = 20;
@@ -1341,9 +1342,17 @@ export async function checkWatchedSearches(
         ...new Set(current.map((watch) => watch.displayName ?? watch.query)),
       ].join(", ");
       const title = escape(gallery.title, 100);
+      // encodeURIComponent leaves brackets as they are, and a closing one
+      // would end the Markdown link early.
       const url =
         gallery.url && /^https?:\/\//i.test(gallery.url)
-          ? gallery.url.replace(/[()\s]/g, encodeURIComponent)
+          ? gallery.url.replace(/[()\s]/g, (char) =>
+              char === "("
+                ? "%28"
+                : char === ")"
+                  ? "%29"
+                  : encodeURIComponent(char)
+            )
           : null;
       const better = betterEditions.get(
         `${candidate.source}:${gallery.galleryId}`
@@ -1440,7 +1449,7 @@ async function recordBetterEditions(
  * Keep the seen table bounded: drop the oldest rows beyond the retention cap.
  * Returns how many seen rows the watch keeps, for its stored seen count.
  */
-function pruneSeen(searchId: number, db: Db): number {
+function pruneSeen(searchId: number, db: Transaction): number {
   // COUNT instead of loading every seen row just to call .all().length.
   const counted = db
     .select({ n: sql<number>`count(*)` })
@@ -1637,152 +1646,178 @@ function cachedHistoryCount(db: Db, options: FollowingFeedOptions): number {
     db.get<{ n: number }>(
       sql`SELECT count(*) AS n FROM (SELECT 1 FROM watched_search_new ${filters ? sql`WHERE ${filters}` : sql``} GROUP BY source, gallery_id)`
     )?.n ?? 0;
+  if (historyCounts.size >= 256) historyCounts.clear();
   historyCounts.set(key, count);
   return count;
 }
 
-function queryGalleryFeed(
-  options: FollowingFeedOptions = {},
-  includeWatches = true
-): WatchedGalleryFeed {
-  const db = getDb(),
-    table = schema.watchedSearchNew,
-    watch = schema.watchedSearches;
+const DISCOVERIES = "module:watched_search_new";
+const WATCHES = "module:watched_searches";
+const FOLDERS = "module:watched_search_folders";
+const writes = ["INSERT", "UPDATE", "DELETE"] as const;
+trackTopic(
+  DISCOVERIES,
+  writes.map((event) => ({ table: "watched_search_new", event }))
+);
+trackTopic(
+  FOLDERS,
+  writes.map((event) => ({ table: "watched_search_folders", event }))
+);
+trackTopic(WATCHES, [
+  ...writes.map((event) => ({ table: "watched_searches", event })),
+  // Watch summaries also expose the effective interval and account requirement.
+  ...writes.map((event) => ({
+    table: "key_value_store",
+    event,
+    when: `${event === "DELETE" ? "OLD" : "NEW"}.key IN ('watchedSearchIntervalMinutes', 'ehentai_account')`,
+  })),
+]);
+
+/** HTTP polling tracks full rows, including latest results, reviews and enrichment. */
+export function followingRevision(): number {
+  return topicRevision(WATCHES, FOLDERS, DISCOVERIES);
+}
+
+function inboxWinners(options: FollowingFeedOptions): SQL {
+  const index =
+    options.searchId === undefined
+      ? sql`idx_watched_search_new_unreviewed`
+      : sql`idx_watched_search_new_watch_inbox`;
   const filters = feedFilters(options);
-  const inbox = options.view === "inbox";
-  // Review state is shared by every find of a gallery, so ranking only the
-  // unreviewed finds picks the same winner as ranking the whole history, and
-  // uses the unreviewed index instead of scanning every past find.
-  const scope = and(
-    inbox ? sql`${table.reviewedAt} IS NULL` : undefined,
-    filters
-  );
-  // The unary + keeps SQLite from walking the all-time dedupe index just to
-  // skip a sort, even before ANALYZE has gathered statistics.
-  const partition = inbox ? sql`+source, +gallery_id` : sql`source, gallery_id`;
-  // Folder membership, source, and watch filters apply before winner selection.
-  // Winners only project narrow key/filter columns inside the materialized CTE;
-  // wide text/JSON columns are joined only for the returned page.
-  const rows = db.all<{
-    total: number;
-    inbox_count: number;
-    better_count: number;
-    id: number | null;
-    search_id: number;
-    source: string;
-    query: string;
-    watch_label: string;
-    gallery_id: string;
-    title: string;
-    url: string | null;
-    cover_url: string | null;
-    page_count: number | null;
-    artists_json: string;
-    language: string | null;
-    reviewed_at: string | null;
-    better_edition_json: string | null;
-    found_at: string;
-  }>(sql`WITH winners AS MATERIALIZED (
-      SELECT id, found_at, reviewed_at, has_better FROM (
-        SELECT id, found_at, reviewed_at, (better_edition_json IS NOT NULL) AS has_better,
-          ROW_NUMBER() OVER (PARTITION BY ${partition} ORDER BY found_at DESC, id DESC) AS n
-        FROM watched_search_new ${scope ? sql`WHERE ${scope}` : sql``}
-      ) WHERE n = 1
-    ),
-    counts AS (SELECT count(*) AS total, coalesce(sum(CASE WHEN reviewed_at IS NULL THEN 1 ELSE 0 END), 0) AS inbox_count,
-      coalesce(sum(CASE WHEN reviewed_at IS NULL AND has_better = 1 THEN 1 ELSE 0 END), 0) AS better_count FROM winners),
-    page AS (
-      SELECT id, found_at FROM winners
-      ORDER BY found_at DESC, id DESC LIMIT ${options.limit ?? 100} OFFSET ${options.offset ?? 0}
-    )
-    SELECT counts.total AS total, counts.inbox_count AS inbox_count, counts.better_count AS better_count,
-      w.id, w.search_id, w.source, w.query, w.watch_label, w.gallery_id, w.title, w.url, w.cover_url,
-      w.page_count, w.artists_json, w.language, w.reviewed_at, w.better_edition_json, w.found_at
-    FROM counts
-    LEFT JOIN page ON 1
-    LEFT JOIN watched_search_new w ON w.id = page.id
-    ORDER BY page.found_at DESC, page.id DESC`);
-  const counts = {
-    total: rows[0]?.total ?? 0,
-    inboxCount: rows[0]?.inbox_count ?? 0,
-    betterEditionCount: rows[0]?.better_count ?? 0,
-  };
-  if (!inbox)
-    currentFeedCache().historyCounts.set(
-      historyFilterKey(options),
-      counts.total
-    );
-  const historyCount = inbox ? cachedHistoryCount(db, options) : counts.total;
-  // Watch labels only; lastResultsJson blobs are not needed here.
-  const current = new Map(
-    db
-      .select({
-        id: watch.id,
-        query: watch.query,
-        source: watch.source,
-        displayName: watch.displayName,
-        folderId: watch.folderId,
-      })
-      .from(watch)
-      .all()
-      .map((row) => [row.id, row] as const)
-  );
-  const items = rows
-    .filter((row) => row.id !== null)
-    .map((row) =>
-      feedItem(
-        {
-          source: row.source,
-          galleryId: row.gallery_id,
-          title: row.title,
-          url: row.url,
-          coverUrl: row.cover_url,
-          pageCount: row.page_count,
-          query: row.query,
-          watchLabel: row.watch_label,
-          foundAt: row.found_at,
-          searchId: row.search_id,
-          artistsJson: row.artists_json,
-          language: row.language,
-          reviewedAt: row.reviewed_at,
-          betterEditionJson: row.better_edition_json,
-        },
-        current.get(row.search_id)
-      )
-    );
-  const watches: WatchedGalleryFeed["watches"] = [];
-  if (includeWatches) {
-    for (const row of current.values())
-      watches.push({
-        id: row.id,
-        query: row.query,
-        source: parseDoujinSource(row.source),
-        watchLabel: row.displayName ?? row.query,
-        folderId: row.folderId,
-        removed: false,
-      });
-    for (const row of retainedWatches(db))
-      watches.push({ ...row, folderId: null, removed: true });
-    watches.sort((a, b) => a.id - b.id);
+  // A watch can only report a gallery once. Overlapping watches share review
+  // state, but only the newest matching find decides Better Edition status.
+  const scoped = sql`FROM watched_search_new INDEXED BY ${index}
+    WHERE reviewed_at IS NULL ${filters ? sql`AND ${filters}` : sql``}`;
+  if (options.searchId !== undefined)
+    return sql`SELECT id, found_at, better_edition_json IS NOT NULL AS better ${scoped}`;
+  return sql`WITH inbox AS NOT MATERIALIZED (
+    SELECT id, source, gallery_id, found_at, better_edition_json IS NOT NULL AS better
+    ${scoped}
+  )
+  SELECT id, found_at, better FROM inbox AS item
+  WHERE NOT EXISTS (
+    SELECT 1 FROM inbox AS newer
+    WHERE newer.source = item.source AND newer.gallery_id = item.gallery_id
+      AND (newer.found_at, newer.id) > (item.found_at, item.id)
+  )`;
+}
+
+type InboxCounts = Pick<
+  WatchedGalleryFeed,
+  "inboxCount" | "betterEditionCount"
+>;
+let inboxRevision = -1;
+const inboxCounts = new Map<string, InboxCounts>();
+
+function cachedInboxCounts(db: Db, options: FollowingFeedOptions): InboxCounts {
+  const revision = topicRevision(FOLLOWING_FEED, DISCOVERIES);
+  if (revision !== inboxRevision) {
+    inboxRevision = revision;
+    inboxCounts.clear();
   }
+  const key = historyFilterKey(options);
+  const cached = inboxCounts.get(key);
+  if (cached) return cached;
+  const counts = db.get<InboxCounts>(sql`
+    SELECT count(*) AS inboxCount, coalesce(sum(better), 0) AS betterEditionCount
+    FROM (${inboxWinners(options)})`);
+  if (inboxCounts.size >= 256) inboxCounts.clear();
+  inboxCounts.set(key, counts);
+  return counts;
+}
+
+function historyWinners(options: FollowingFeedOptions): SQL {
+  // Walk the chronological covering index until LIMIT distinct galleries pass.
+  // The dedupe index seeks straight to each gallery's newest matching find.
+  const filters = feedFilters(options);
+  return sql`SELECT candidate.id, candidate.found_at
+    FROM watched_search_new AS candidate INDEXED BY idx_watched_search_new_history
+    WHERE candidate.id = (
+      SELECT id FROM watched_search_new INDEXED BY idx_watched_search_new_dedupe
+      WHERE source = candidate.source AND gallery_id = candidate.gallery_id
+        ${filters ? sql`AND ${filters}` : sql``}
+      ORDER BY found_at DESC, id DESC LIMIT 1
+    )`;
+}
+
+function pageItems(db: Db, options: FollowingFeedOptions): WatchedNewGallery[] {
+  const winners =
+    options.view === "inbox" ? inboxWinners(options) : historyWinners(options);
+  const ids = db
+    .all<{ id: number }>(
+      sql`${winners}
+    ORDER BY found_at DESC, id DESC LIMIT ${options.limit ?? 100} OFFSET ${options.offset ?? 0}`
+    )
+    .map((row) => row.id);
+  if (!ids.length) return [];
+  // Fetch metadata and current labels only for the page, in one batch.
+  const table = schema.watchedSearchNew,
+    watch = schema.watchedSearches;
+  const rows = db
+    .select({
+      find: table,
+      current: { query: watch.query, displayName: watch.displayName },
+    })
+    .from(table)
+    .leftJoin(watch, eq(watch.id, table.searchId))
+    .where(inArray(table.id, ids))
+    .all();
+  const byId = new Map(
+    rows.map(({ find, current }) => [
+      find.id,
+      feedItem(find, current ?? undefined),
+    ])
+  );
+  return ids.map((id) => byId.get(id)).filter((item) => item !== undefined);
+}
+
+function feedWatches(db: Db): WatchedGalleryFeed["watches"] {
+  const watch = schema.watchedSearches;
+  const current = db
+    .select({
+      id: watch.id,
+      query: watch.query,
+      source: watch.source,
+      displayName: watch.displayName,
+      folderId: watch.folderId,
+    })
+    .from(watch)
+    .all();
+  const watches: WatchedGalleryFeed["watches"] = current.map((row) => ({
+    id: row.id,
+    query: row.query,
+    source: parseDoujinSource(row.source),
+    watchLabel: row.displayName ?? row.query,
+    folderId: row.folderId,
+    removed: false,
+  }));
+  for (const row of retainedWatches(db))
+    watches.push({ ...row, folderId: null, removed: true });
+  return watches.toSorted((a, b) => a.id - b.id);
+}
+
+export function listGalleryPage(
+  options: FollowingFeedOptions = {}
+): Omit<WatchedGalleryFeed, "watches"> {
+  const db = getDb();
+  const historyCount = cachedHistoryCount(db, options);
+  const counts = cachedInboxCounts(db, options);
   return {
-    items,
-    total: inbox ? counts.inboxCount : counts.total,
-    inboxCount: counts.inboxCount,
+    items: pageItems(db, options),
+    total: options.view === "inbox" ? counts.inboxCount : historyCount,
     historyCount,
-    betterEditionCount: counts.betterEditionCount,
-    watches,
+    ...counts,
   };
 }
 
 export function listGalleryFeed(
   options: FollowingFeedOptions = {}
 ): WatchedGalleryFeed {
-  return queryGalleryFeed(options, true);
+  return { ...listGalleryPage(options), watches: feedWatches(getDb()) };
 }
 
 export function listNewGalleries(limit = 100): WatchedNewGallery[] {
-  return queryGalleryFeed({ limit }, false).items;
+  return pageItems(getDb(), { limit });
 }
 
 /** Review is shared by every watch that discovered this provider/gallery identity. */
@@ -1859,7 +1894,7 @@ export function backfillNewGalleries(): number {
   });
 }
 
-function replayLegacyLastResults(db: Db): number {
+function replayLegacyLastResults(db: Transaction): number {
   const rows = db
     .select({
       id: schema.watchedSearches.id,

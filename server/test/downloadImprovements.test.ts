@@ -237,6 +237,15 @@ test("error classification and transience separate quota, disk-full, pause, shut
     isTransientError(new EhentaiUpstreamError("blocked", "blocked")),
     false
   );
+  // A ban lasts longer than any retry waits.
+  assert.equal(
+    isTransientError(new EhentaiUpstreamError("banned", "banned")),
+    false
+  );
+  assert.equal(
+    isRouteRefreshableError(new EhentaiUpstreamError("banned", "banned")),
+    false
+  );
 
   assert.equal(
     isTransientError(
@@ -317,10 +326,172 @@ test("error classification and transience separate quota, disk-full, pause, shut
     ),
     "rate-limit"
   );
+  assert.equal(
+    classifyDownloadError(new EhentaiUpstreamError("banned", "banned")),
+    "rate-limit"
+  );
   assert.equal(classifyDownloadError(new Error("anything"), true), "cancelled");
 });
 
+test("a failure is classified by the status it states, not by digits in an id or address", () => {
+  // The gallery was removed: its id holds the digits of a refusal.
+  assert.equal(
+    classifyDownloadError(
+      new Error("HTTP 404 from https://ltn.example.test/galleries/3403129.js")
+    ),
+    "download-failed"
+  );
+  assert.equal(
+    classifyDownloadError(
+      new Error("Could not find any images for Hitomi gallery 3429017.")
+    ),
+    "download-failed"
+  );
+  assert.equal(
+    classifyDownloadError(
+      new Error("HTTP 503 from https://ltn.example.test/galleries/1509222.js")
+    ),
+    "upstream"
+  );
+  assert.equal(
+    classifyDownloadError(
+      new Error("HTTP 500 from https://ltn.example.test/galleries/2401766.js")
+    ),
+    "upstream"
+  );
+
+  // A stated status still decides.
+  assert.equal(
+    classifyDownloadError(new HttpStatusError("Gallery 403", 429)),
+    "rate-limit"
+  );
+  assert.equal(
+    classifyDownloadError(
+      new Error("HTTP 404 from https://example.test/403.js")
+    ),
+    "download-failed"
+  );
+  assert.equal(
+    classifyDownloadError(new Error("nHentai gallery fetch failed (HTTP 403)")),
+    "access-denied"
+  );
+  assert.equal(
+    classifyDownloadError(
+      new Error("HTTP 401 from https://ltn.example.test/galleries/12.js")
+    ),
+    "access-denied"
+  );
+  assert.equal(
+    classifyDownloadError(
+      new HttpStatusError("Download failed: HTTP 429", 429)
+    ),
+    "rate-limit"
+  );
+  assert.equal(
+    classifyDownloadError(new Error("Hitomi range request failed (HTTP 509)")),
+    "quota"
+  );
+  assert.equal(
+    classifyDownloadError(new Error("Too many requests, slow down")),
+    "rate-limit"
+  );
+  assert.equal(
+    classifyDownloadError(new Error("The API key was rejected")),
+    "access-denied"
+  );
+});
+
 // ---------------- Transfer smart refresh, multi-server failover, immediate resume progress ----------------
+
+test("a retry drops the failed attempt's bytes while another worker reports progress", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const refreshing = Promise.withResolvers<void>();
+  const reported = Promise.withResolvers<void>();
+  const bytes: number[] = [];
+  const gallery: DoujinGallery = {
+    source: "ehentai",
+    galleryId: "progress",
+    title: "Retry progress",
+    tags: [],
+    artists: [],
+    pages: ["https://cdn.test/a.jpg", "https://cdn.test/b.jpg"],
+    async downloadPage(index, dest, opts) {
+      if (index === 0 && !opts.forceRefresh) {
+        opts.onAttemptStart?.();
+        opts.onProgress?.(10, null);
+        throw new EhentaiUpstreamError("Stale node", "unavailable", 404);
+      }
+      if (index === 0) {
+        refreshing.resolve();
+        await reported.promise;
+      } else {
+        await refreshing.promise;
+        t.mock.timers.tick(100);
+      }
+      opts.onAttemptStart?.();
+      opts.onProgress?.(3, 3);
+      if (index === 1) reported.resolve();
+      fs.writeFileSync(dest, "img");
+      return { bytes: 3, ext: "jpg" };
+    },
+  };
+  await downloadPages(
+    gallery,
+    1,
+    makeSettings({ maxImageConcurrency: 2 }),
+    makeCtx(),
+    fs.mkdtempSync(path.join(dataDir, "progress-")),
+    (_id, patch) => {
+      if (typeof patch.bytesCurrent === "number")
+        bytes.push(patch.bytesCurrent);
+    }
+  );
+  assert.deepEqual(bytes.slice(0, 2), [10, 3]);
+  assert.equal(bytes.at(-1), 6);
+});
+
+test("the last failed mirror decides whether a page gets a route refresh", async () => {
+  for (const [first, last] of [
+    [404, 403],
+    [403, 404],
+  ]) {
+    const calls: string[] = [];
+    globalThis.fetch = async (input) => {
+      const { pathname } = new URL(String(input));
+      calls.push(pathname);
+      if (pathname === "/fresh.webp") return new Response("image");
+      return new Response(null, { status: pathname === "/a" ? first : last });
+    };
+    const gallery: DoujinGallery = {
+      source: "nhentai",
+      galleryId: "mixed",
+      title: "Mixed mirror errors",
+      tags: [],
+      artists: [],
+      pages: ["https://cdn.test/static.jpg"],
+      async resolvePageUrl(_index, opts) {
+        return opts?.forceRefresh
+          ? { url: "https://cdn.test/fresh.webp" }
+          : { url: "https://cdn.test/a", fallback: "https://cdn.test/b" };
+      },
+    };
+    const result = downloadPages(
+      gallery,
+      1,
+      makeSettings(),
+      makeCtx(),
+      fs.mkdtempSync(path.join(dataDir, "mixed-")),
+      noop
+    );
+    if (last === 403) {
+      await assert.rejects(result, /HTTP 403/);
+      assert.deepEqual(calls, ["/a", "/b"]);
+    } else {
+      assert.equal((await result)[0].name, "01.webp");
+      assert.deepEqual(calls, ["/a", "/b", "/fresh.webp"]);
+    }
+  }
+});
 
 test("transfer refreshes immediately on HTTP 404, skips refresh on 403, fails over across 3+ servers, and emits resumed progress immediately", async () => {
   const tmpDir = fs.mkdtempSync(path.join(dataDir, "transfer-smart-"));

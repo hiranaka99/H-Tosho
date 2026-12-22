@@ -3,9 +3,9 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { inflateRaw } from "node:zlib";
+import { createInflateRaw, crc32 } from "node:zlib";
 import {
   type AppUpdateStatus,
   compareSemver,
@@ -28,18 +28,19 @@ import {
 import { DATA_DIR } from "../db/index.js";
 import { downloadQueue } from "../downloader/engine.js";
 import { jobQueue } from "../jobs/queue.js";
-import { readZipEntries } from "../lib/cbz.js";
-import { crc32 } from "../lib/crc.js";
+import { BufferedWriter } from "../lib/bufferedWriter.js";
+import { readZipEntriesFromDisk, readZipPayloadFromDisk } from "../lib/cbz.js";
+import { mapLimit } from "../lib/http.js";
 import { resolveUpdatesDir, type ActiveBundlePointer } from "../bootstrap.js";
 import { isRecord, readField } from "../contracts/guards.js";
 
 const execFileAsync = promisify(execFile);
-const inflateRawAsync = promisify(inflateRaw);
 
 const DEFAULT_REPO = "hiranaka99/H-Tosho";
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/i;
 const CACHE_TTL_MS = 6 * 60 * 60_000;
+const PROBE_TTL_MS = 20_000;
 const FETCH_TIMEOUT_MS = 12_000;
 const BUNDLE_DOWNLOAD_TIMEOUT_MS = 120_000;
 const MAX_BUNDLE_BYTES = 150 * 1024 * 1024;
@@ -56,9 +57,8 @@ const ALLOWED_DOWNLOAD_HOSTS = new Set([
   "codeload.github.com",
 ]);
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_APP_ROOT = path.resolve(__dirname, "..", "..", "..");
-const RUNNING_TS_SOURCE = fileURLToPath(import.meta.url).endsWith(".ts");
+const DEFAULT_APP_ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
+const RUNNING_TS_SOURCE = import.meta.filename.endsWith(".ts");
 
 export class AppUpdateError extends Error {
   constructor(
@@ -85,6 +85,11 @@ interface GitHubReleaseResponse {
   draft?: unknown;
   prerelease?: unknown;
   assets?: unknown;
+}
+
+interface InstallProbe {
+  ok: boolean;
+  reason: string | null;
 }
 
 interface CachedReleaseCheck {
@@ -296,68 +301,80 @@ export async function extractUpdateBundleZip(
   zipPath: string,
   targetDir: string
 ): Promise<void> {
-  const buf = await fsp.readFile(zipPath);
-  const entries = readZipEntries(buf);
-  if (entries.length === 0)
-    throw new AppUpdateError("Update bundle archive is empty.", 502);
-  if (entries.length > MAX_ZIP_ENTRIES)
-    throw new AppUpdateError("Update bundle archive exceeds entry limit.", 502);
-
-  await fsp.mkdir(targetDir, { recursive: true });
-  let totalUncompressed = 0;
-
-  for (const entry of entries) {
-    if (entry.name.endsWith("/")) continue;
-    const destPath = validateZipEntryPath(entry.name, targetDir);
-    if (
-      entry.localOffset + 30 > buf.length ||
-      buf.readUInt32LE(entry.localOffset) !== 0x04034b50
-    ) {
+  const handle = await fsp.open(zipPath, "r");
+  try {
+    const { size } = await handle.stat();
+    if (size > MAX_BUNDLE_BYTES)
       throw new AppUpdateError(
-        `Corrupt update bundle entry: ${entry.name}`,
+        "Update bundle exceeds maximum allowed size.",
         502
       );
-    }
-    const nameLen = buf.readUInt16LE(entry.localOffset + 26);
-    const extraLen = buf.readUInt16LE(entry.localOffset + 28);
-    const start = entry.localOffset + 30 + nameLen + extraLen;
-    const end = start + entry.compressedSize;
-    if (end > buf.length)
+    const entries = await readZipEntriesFromDisk(handle, size, false);
+    if (!entries.length)
+      throw new AppUpdateError("Update bundle archive is empty.", 502);
+    if (entries.length > MAX_ZIP_ENTRIES)
       throw new AppUpdateError(
-        `Truncated update bundle entry: ${entry.name}`,
+        "Update bundle archive exceeds entry limit.",
         502
       );
-    const raw = buf.subarray(start, end);
 
-    let data: Buffer;
-    if (entry.method === 0) {
-      data = raw;
-    } else if (entry.method === 8) {
-      data = await inflateRawAsync(raw, {
-        maxOutputLength: MAX_EXTRACTED_BYTES,
+    let declaredBytes = 0;
+    const files = entries
+      .filter((entry) => !entry.name.endsWith("/"))
+      .map((entry) => {
+        const dest = validateZipEntryPath(entry.name, targetDir);
+        declaredBytes += entry.uncompressedSize;
+        if (declaredBytes > MAX_EXTRACTED_BYTES)
+          throw new AppUpdateError(
+            "Update bundle exceeds maximum uncompressed size.",
+            502
+          );
+        if (entry.method !== 0 && entry.method !== 8)
+          throw new AppUpdateError(
+            `Unsupported ZIP compression method (${entry.method}) for ${entry.name}`,
+            502
+          );
+
+        return { entry, dest };
       });
-    } else {
-      throw new AppUpdateError(
-        `Unsupported ZIP compression method (${entry.method}) for ${entry.name}`,
-        502
-      );
-    }
 
-    totalUncompressed += data.length;
-    if (totalUncompressed > MAX_EXTRACTED_BYTES) {
-      throw new AppUpdateError(
-        "Update bundle exceeds maximum uncompressed size.",
-        502
-      );
+    const directories = new Map<string, Promise<string | undefined>>();
+    function ensureDirectory(dir: string) {
+      if (!directories.has(dir))
+        directories.set(dir, fsp.mkdir(dir, { recursive: true }));
+      return directories.get(dir);
     }
-    if (crc32(data) !== entry.crc) {
-      throw new AppUpdateError(
-        `CRC mismatch while extracting ${entry.name}`,
-        502
-      );
-    }
-    await fsp.mkdir(path.dirname(destPath), { recursive: true });
-    await fsp.writeFile(destPath, data);
+    await ensureDirectory(path.resolve(targetDir));
+    await mapLimit(files, 8, async ({ entry, dest }) => {
+      await ensureDirectory(path.dirname(dest));
+
+      // Enforce each entry's share of the total limit as it inflates.
+      async function* verify(chunks: AsyncIterable<Buffer>) {
+        let crc = 0;
+        let remaining = entry.uncompressedSize;
+        const mismatch = `Uncompressed size mismatch for ${entry.name}`;
+        for await (const chunk of chunks) {
+          remaining -= chunk.length;
+          if (remaining < 0) throw new AppUpdateError(mismatch, 502);
+          crc = crc32(chunk, crc);
+          yield chunk;
+        }
+        if (remaining !== 0) throw new AppUpdateError(mismatch, 502);
+        if (crc !== entry.crc)
+          throw new AppUpdateError(
+            `CRC mismatch while extracting ${entry.name}`,
+            502
+          );
+      }
+
+      const raw = readZipPayloadFromDisk(handle, size, entry);
+      const output = fs.createWriteStream(dest, { flags: "wx" });
+      if (entry.method === 8)
+        await pipeline(raw, createInflateRaw(), verify, output);
+      else await pipeline(raw, verify, output);
+    });
+  } finally {
+    await handle.close();
   }
 }
 
@@ -394,6 +411,10 @@ export class AppUpdateManager {
   private inFlightCheck: Promise<CachedReleaseCheck> | null = null;
   private progress: UpdateProgress = { ...IDLE_UPDATE_PROGRESS };
   private applyRunning = false;
+  private statusProbe: {
+    expiresAt: number;
+    result: Promise<InstallProbe>;
+  } | null = null;
   private cachedVersion: string | null = null;
   private cachedInstallMode: InstallMode | null = null;
   private cachedLocalRuntime: RuntimeManifest | null | undefined = undefined;
@@ -484,11 +505,14 @@ export class AppUpdateManager {
     return typeof version === "string" && version ? version : null;
   }
 
-  dismissRollbackNotice(): void {
+  async dismissRollbackNotice(): Promise<void> {
     try {
-      fs.rmSync(path.join(resolveUpdatesDir(this.dataDir), "rollback.json"), {
-        force: true,
-      });
+      await fsp.rm(
+        path.join(resolveUpdatesDir(this.dataDir), "rollback.json"),
+        {
+          force: true,
+        }
+      );
     } catch {
       /* ignore */
     }
@@ -716,10 +740,7 @@ export class AppUpdateManager {
     return this.inFlightCheck;
   }
 
-  private async checkGitClean(): Promise<{
-    clean: boolean;
-    reason: string | null;
-  }> {
+  private async checkGitClean(): Promise<InstallProbe> {
     try {
       const { stdout } = await this.execFn("git", ["status", "--porcelain"], {
         cwd: this.appRoot,
@@ -728,23 +749,42 @@ export class AppUpdateManager {
       });
       if (stdout.trim().length > 0) {
         return {
-          clean: false,
+          ok: false,
           reason:
             "Local Git working tree has uncommitted changes. Commit or stash them before updating in-app.",
         };
       }
-      return { clean: true, reason: null };
+      return { ok: true, reason: null };
     } catch {
       return {
-        clean: false,
+        ok: false,
         reason:
           "Git is not available on PATH, so this checkout cannot update itself automatically.",
       };
     }
   }
 
+  // The install mode is fixed for this manager. Only polls during one apply
+  // share a probe, including while it is in flight.
+  private probeInstall(mode: "git" | "docker"): Promise<InstallProbe> {
+    const now = Date.now();
+    if (this.statusProbe && now < this.statusProbe.expiresAt)
+      return this.statusProbe.result;
+    const result =
+      mode === "git"
+        ? this.checkGitClean()
+        : isDirectoryWritable(resolveUpdatesDir(this.dataDir)).then((ok) => ({
+            ok,
+            reason: null,
+          }));
+    if (this.applyRunning)
+      this.statusProbe = { expiresAt: now + PROBE_TTL_MS, result };
+    return result;
+  }
+
   async getStatus(options: { force?: boolean } = {}): Promise<AppUpdateStatus> {
     const check = await this.ensureChecked(Boolean(options.force));
+    if (options.force) this.statusProbe = null;
     const currentVersion = this.getCurrentVersion();
     const installMode = this.detectInstallMode();
     const latestRelease = check?.release ?? null;
@@ -762,7 +802,7 @@ export class AppUpdateManager {
       const localRuntime = this.readLocalRuntimeManifest();
       const bootstrapped = this.env.HTOSHO_BOOTSTRAPPED === "1";
       const dataDirWritable = updateAvailable
-        ? await isDirectoryWritable(resolveUpdatesDir(this.dataDir))
+        ? (await this.probeInstall(installMode)).ok
         : true;
       const reasons = updateAvailable
         ? evaluateDockerCompatibility({
@@ -808,8 +848,8 @@ export class AppUpdateManager {
             check.manifest.minNodeVersion;
           unavailableReason = `This release requires Node.js ${required} or newer, but this host is running Node.js ${this.nodeVersion}.`;
         } else {
-          const gitState = await this.checkGitClean();
-          canUpdateInApp = gitState.clean;
+          const gitState = await this.probeInstall(installMode);
+          canUpdateInApp = gitState.ok;
           unavailableReason = gitState.reason;
         }
       }
@@ -871,7 +911,22 @@ export class AppUpdateManager {
     ) {
       throw new AppUpdateError("An update is already in progress.", 409);
     }
+    // Claimed before the first await: a second request that arrives while this
+    // one is still being checked must not start another update beside it.
+    this.applyRunning = true;
+    try {
+      return await this.startCheckedUpdate(requestedVersion);
+    } catch (error) {
+      this.applyRunning = false;
+      this.statusProbe = null;
+      throw error;
+    }
+  }
 
+  /** Starts the update once it is allowed; the caller holds `applyRunning`. */
+  private async startCheckedUpdate(
+    requestedVersion?: string
+  ): Promise<AppUpdateStatus> {
     const status = await this.getStatus({ force: !this.cache });
     if (!status.updateAvailable || !status.latestRelease) {
       throw new AppUpdateError("H-Tosho is already up to date.", 409);
@@ -915,7 +970,6 @@ export class AppUpdateManager {
       );
     }
 
-    this.applyRunning = true;
     this.progress = {
       phase: status.installMode === "git" ? "fetching-git" : "downloading",
       message:
@@ -936,7 +990,7 @@ export class AppUpdateManager {
         : this.applyBundleUpdate(targetRelease);
 
     void runPromise
-      .catch((error) => {
+      .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         this.setProgress({
           phase: "failed",
@@ -947,6 +1001,7 @@ export class AppUpdateManager {
       })
       .finally(() => {
         this.applyRunning = false;
+        this.statusProbe = null;
       });
 
     return { ...status, progress: { ...this.progress } };
@@ -999,6 +1054,7 @@ export class AppUpdateManager {
         ).getReader();
         const fh = await fsp.open(partPath, "w");
         try {
+          const writer = new BufferedWriter(fh, partPath, 256 * 1024, hash);
           for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -1009,14 +1065,17 @@ export class AppUpdateManager {
                 "Update bundle exceeds maximum allowed size.",
                 502
               );
-            hash.update(value);
-            await fh.write(value);
+            await writer.write(
+              Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+            );
             this.setProgress({
               bytesReceived: received,
               bytesTotal: totalBytes,
             });
           }
+          await writer.flush();
         } finally {
+          reader.releaseLock();
           await fh.close();
         }
       } else {
@@ -1146,9 +1205,7 @@ export class AppUpdateManager {
         "utf8"
       );
       await fsp.rename(tmpPointer, path.join(updatesDir, "active.json"));
-      await fsp
-        .rm(path.join(updatesDir, "rollback.json"), { force: true })
-        .catch(() => {});
+      await this.dismissRollbackNotice();
 
       this.triggerRestart(release.version);
     } finally {
@@ -1166,7 +1223,7 @@ export class AppUpdateManager {
     const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
 
     const clean = await this.checkGitClean();
-    if (!clean.clean)
+    if (!clean.ok)
       throw new AppUpdateError(
         clean.reason ?? "Working tree is not clean.",
         409

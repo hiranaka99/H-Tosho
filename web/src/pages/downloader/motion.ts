@@ -1,7 +1,6 @@
 import * as React from "react";
+import { MAX_FLIP_ROWS } from "../../lib/listMotion";
 
-/** Above this many rows a FLIP pass costs more (a rect read per row) than the motion is worth. */
-const MAX_FLIP_ROWS = 50;
 /** User input that may rearrange rows: a press, a key, or a changed control. */
 const REARRANGING_INPUT = ["pointerdown", "keydown", "change"] as const;
 

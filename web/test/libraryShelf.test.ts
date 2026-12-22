@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { SeriesRow } from "../src/lib/api";
+import type { SeriesRow } from "../src/lib/api/libraries";
 import {
   filterLibraryRows,
   indexLibraryRows,

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { promisify } from "node:util";
 import {
   compareSemver,
   evaluateDockerCompatibility,
@@ -75,11 +77,15 @@ function makeReleaseManifest(
   };
 }
 
-function createSampleBundleZip(version: string): {
+function createSampleBundleZip(
+  version: string,
+  asset: Buffer = Buffer.alloc(0)
+): {
   zip: Buffer;
   sha256: string;
 } {
   const zip = buildZip([
+    { name: "web/dist/asset.png", data: asset },
     {
       name: "package.json",
       data: Buffer.from(JSON.stringify({ name: "h-tosho", version })),
@@ -252,6 +258,46 @@ test("selectBootTarget boots valid newer bundles and cleans up superseded or inc
   assert.equal(fs.existsSync(bundleDir), false);
 });
 
+test("the bootstrapper starts when its own path goes through a link", async () => {
+  const root = makeTempDir("htosho-bootstrap-link-");
+  const serverDir = path.resolve(import.meta.dirname, "..");
+  const linkedSource = path.join(root, "linked-src");
+  fs.symlinkSync(
+    path.join(serverDir, "src"),
+    linkedSource,
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  // A staged bundle newer than this checkout, whose server only says it ran.
+  const dataDir = path.join(root, "data");
+  const bundleDir = path.join(dataDir, "updates", "v999.0.0");
+  fs.mkdirSync(path.join(bundleDir, "server", "dist"), { recursive: true });
+  fs.mkdirSync(path.join(bundleDir, "web", "dist"), { recursive: true });
+  fs.writeFileSync(
+    path.join(bundleDir, "server", "dist", "index.js"),
+    'console.log("staged bundle ran");\n'
+  );
+  fs.writeFileSync(path.join(bundleDir, "web", "dist", "index.html"), "");
+  const pointer: ActiveBundlePointer = {
+    version: "999.0.0",
+    bundleDir,
+    installedAt: new Date().toISOString(),
+    baseImageVersion: null,
+    baseDockerfileSha256: null,
+    baseRuntimeDepsSha256: null,
+  };
+  fs.writeFileSync(
+    path.join(dataDir, "updates", "active.json"),
+    JSON.stringify(pointer)
+  );
+
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ["--import", "tsx", path.join(linkedSource, "bootstrap.ts")],
+    { cwd: serverDir, env: { ...process.env, HTOSHO_DATA_DIR: dataDir } }
+  );
+  assert.match(stdout, /staged bundle ran/);
+});
+
 test("extractUpdateBundleZip extracts valid archives and rejects zip-slip entries", async () => {
   const dir = makeTempDir("htosho-zip-");
   const { zip } = createSampleBundleZip("4.3.0");
@@ -279,7 +325,51 @@ test("extractUpdateBundleZip extracts valid archives and rejects zip-slip entrie
   );
 });
 
-test("Docker compatible bundle update downloads, verifies SHA-256, stages active pointer, and restarts", async () => {
+test("bundle extraction rejects corrupt CRCs, out-of-bounds payloads and forged sizes", async (t) => {
+  const dir = makeTempDir("htosho-corrupt-update-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "bundle.zip");
+  const zip = buildZip([
+    { name: "index.js", data: Buffer.from("abc".repeat(1000)) },
+  ]);
+  const central = zip.readUInt32LE(zip.length - 6);
+  for (const [field, value, error] of [
+    [16, 0, /CRC mismatch/],
+    [20, zip.length, /extends past end/],
+    [24, 1, /size mismatch/],
+    [24, 201 * 1024 * 1024, /maximum uncompressed size/],
+  ] as const) {
+    const corrupt = Buffer.from(zip);
+    corrupt.writeUInt32LE(value, central + field);
+    fs.writeFileSync(file, corrupt);
+    await assert.rejects(
+      extractUpdateBundleZip(file, path.join(dir, `out-${field}-${value}`)),
+      error
+    );
+  }
+});
+
+test("Docker update caches write probes, verifies SHA-256, stages active pointer, and restarts", async (t) => {
+  const writes = t.mock.method(fs.promises, "writeFile");
+  const probes = () =>
+    writes.mock.calls.filter(({ arguments: [file] }) =>
+      path.basename(String(file)).startsWith(".write-probe-")
+    ).length;
+  const download = Promise.withResolvers<void>();
+  const open = fs.promises.open;
+  let downloadWrites: (() => number) | undefined;
+  t.mock.method(
+    fs.promises,
+    "open",
+    async (...args: Parameters<typeof open>) => {
+      const handle = await open(...args);
+      if (String(args[0]).endsWith(".part")) {
+        const write = t.mock.method(handle, "write");
+        downloadWrites = () => write.mock.callCount();
+      }
+      return handle;
+    }
+  );
   const root = makeTempDir("htosho-docker-ok-");
   const appRoot = path.join(root, "app");
   const dataDir = path.join(root, "data");
@@ -289,7 +379,8 @@ test("Docker compatible bundle update downloads, verifies SHA-256, stages active
     JSON.stringify(makeRuntimeManifest())
   );
 
-  const { zip, sha256 } = createSampleBundleZip("4.3.0");
+  const asset = randomBytes(600_000);
+  const { zip, sha256 } = createSampleBundleZip("4.3.0", asset);
   const manifest = makeReleaseManifest({
     bundleSha256: sha256,
     bundleSize: zip.length,
@@ -331,7 +422,15 @@ test("Docker compatible bundle update downloads, verifies SHA-256, stages active
       });
     }
     if (url.endsWith(UPDATE_BUNDLE_ASSET_NAME)) {
-      return new Response(new Uint8Array(zip), {
+      await download.promise;
+      const stream = new ReadableStream({
+        start(controller) {
+          for (let i = 0; i < zip.length; i += 8192)
+            controller.enqueue(zip.subarray(i, i + 8192));
+          controller.close();
+        },
+      });
+      return new Response(stream, {
         status: 200,
         headers: { "content-length": String(zip.length) },
       });
@@ -370,6 +469,19 @@ test("Docker compatible bundle update downloads, verifies SHA-256, stages active
     body: JSON.stringify({ targetVersion: "4.3.0" }),
   });
   assert.equal(applyRes.status, 202);
+  const initial = probes();
+  assert.ok(initial > 0);
+  for (let i = 0; i < 4; i++) {
+    assert.equal((await routes.request("/app-update/status")).status, 200);
+  }
+  assert.equal(probes(), initial);
+  assert.equal(
+    (await routes.request("/app-update/check", { method: "POST" })).status,
+    200
+  );
+  assert.equal((await manager.getStatus()).canUpdateInApp, true);
+  assert.equal(probes(), initial + 1);
+  download.resolve();
 
   // Wait for async download/extract/restart to settle.
   for (let i = 0; i < 40; i++) {
@@ -392,6 +504,11 @@ test("Docker compatible bundle update downloads, verifies SHA-256, stages active
     fs.readFileSync(path.join(dataDir, "updates", "active.json"), "utf8")
   ) as ActiveBundlePointer;
   assert.equal(pointer.version, "4.3.0");
+  assert.deepEqual(
+    fs.readFileSync(path.join(pointer.bundleDir, "web/dist/asset.png")),
+    asset
+  );
+  assert.equal(downloadWrites?.(), 3);
   assert.equal(
     fs.existsSync(path.join(pointer.bundleDir, "node_modules")),
     true
@@ -574,6 +691,69 @@ const fetchFn: typeof fetch = async () =>
     { status: 200 }
   );
 
+test("Git update polls reuse status until refresh, expiry or completion", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const root = makeTempDir("htosho-git-poll-");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, ".git"));
+  const fetching = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let probes = 0;
+  let dirty = false;
+  const manager = new AppUpdateManager({
+    appRoot: root,
+    dataDir: root,
+    currentVersion: "4.2.0",
+    env: { HTOSHO_IN_DOCKER: "0" },
+    isDevelopment: false,
+    fetchFn,
+    execFn: async (_, args) => {
+      if (args[0] === "status") {
+        probes++;
+        return { stdout: dirty ? " M package.json" : "", stderr: "" };
+      }
+      if (args[0] === "fetch") {
+        fetching.resolve();
+        await resume.promise;
+      }
+      return { stdout: "", stderr: "" };
+    },
+    getActiveWork: () => ({ jobs: 0, downloads: 0 }),
+  });
+  const routes = createAppUpdateRoutes(manager);
+  const poll = async (query = "") => {
+    const response = await routes.request("/app-update/status" + query);
+    assert.equal(response.status, 200);
+    return (await response.json()) as {
+      canUpdateInApp: boolean;
+      progress: { phase: string };
+    };
+  };
+  await manager.startUpdate();
+  await fetching.promise;
+  const initial = probes;
+  dirty = true;
+  for (let i = 0; i < 5; i++) {
+    t.mock.timers.tick(1000);
+    assert.equal((await poll()).canUpdateInApp, true);
+  }
+  assert.equal(probes, initial);
+  assert.equal((await poll("?refresh=1")).canUpdateInApp, false);
+  dirty = false;
+  assert.equal((await poll()).canUpdateInApp, false);
+  assert.equal(probes, initial + 1);
+  t.mock.timers.tick(30_000);
+  assert.equal((await poll()).canUpdateInApp, true);
+  assert.equal(probes, initial + 2);
+
+  dirty = true;
+  resume.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  const done = await poll();
+  assert.equal(done.progress.phase, "restarting");
+  assert.equal(done.canUpdateInApp, false);
+});
+
 test("Git checkout updates cleanly, blocks on active work, and rolls back on build failure", async () => {
   const root = makeTempDir("htosho-git-");
   const appRoot = path.join(root, "repo");
@@ -658,7 +838,60 @@ test("Git checkout updates cleanly, blocks on active work, and rolls back on bui
   assert.equal(restarted, true);
 });
 
-test("rollback notice is surfaced in status and cleared via dismiss endpoint", async () => {
+test("two update requests at once start a single update", async () => {
+  const root = makeTempDir("htosho-git-twice-");
+  const appRoot = path.join(root, "repo");
+  fs.mkdirSync(path.join(appRoot, ".git"), { recursive: true });
+  fs.writeFileSync(
+    path.join(appRoot, "package.json"),
+    JSON.stringify({ version: "4.2.0", engines: { node: ">=22.22.0" } })
+  );
+  const commands: string[] = [];
+  const execFn = async (cmd: string, args: string[]) => {
+    commands.push(`${cmd} ${args.join(" ")}`);
+    // Every command takes a moment, as a real git or npm does.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (cmd === "git" && args[0] === "rev-parse" && args[1] === "--abbrev-ref")
+      return { stdout: "main\n", stderr: "" };
+    return { stdout: "", stderr: "" };
+  };
+  const manager = new AppUpdateManager({
+    appRoot,
+    dataDir: path.join(root, "data"),
+    currentVersion: "4.2.0",
+    nodeVersion: "22.22.0",
+    env: { HTOSHO_IN_DOCKER: "0" },
+    isDevelopment: false,
+    fetchFn,
+    execFn,
+    getActiveWork: () => ({ jobs: 0, downloads: 0 }),
+    onRestartRequested: () => {},
+    restartDelayMs: 5,
+  });
+
+  const results = await Promise.allSettled([
+    manager.startUpdate("4.3.0"),
+    manager.startUpdate("4.3.0"),
+  ]);
+  assert.deepEqual(results.map((result) => result.status).toSorted(), [
+    "fulfilled",
+    "rejected",
+  ]);
+  const refused = results.find((result) => result.status === "rejected");
+  assert.match(String(refused?.reason), /already in progress/);
+  for (let i = 0; i < 100; i++) {
+    if ((await manager.getStatus()).progress.phase === "restarting") break;
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  assert.equal((await manager.getStatus()).progress.phase, "restarting");
+  assert.equal(
+    commands.filter((command) => command === "git fetch --tags origin").length,
+    1,
+    "the release is fetched and built once"
+  );
+});
+
+test("rollback notice is surfaced in status and cleared asynchronously before dismissal returns", async (t) => {
   const root = makeTempDir("htosho-rollback-");
   const appRoot = path.join(root, "app");
   const dataDir = path.join(root, "data");
@@ -686,10 +919,16 @@ test("rollback notice is surfaced in status and cleared via dismiss endpoint", a
   };
   assert.equal(first.rolledBackVersion, "4.3.0");
 
+  const syncRemovals = t.mock.method(fs, "rmSync");
   const dismiss = await routes.request("/app-update/dismiss-rollback", {
     method: "POST",
   });
   assert.equal(dismiss.status, 200);
+  assert.equal(syncRemovals.mock.callCount(), 0);
+  assert.equal(
+    fs.existsSync(path.join(dataDir, "updates", "rollback.json")),
+    false
+  );
 
   const second = (await (
     await routes.request("/app-update/status")
@@ -852,29 +1091,41 @@ test("app-update activeWork counts active tasks and downloads via SQL even past 
   }
 });
 
-test("extractUpdateBundleZip extracts both stored and deflated entries identically", async () => {
+test("extractUpdateBundleZip extracts stored and deflated files without whole-archive reads", async (t) => {
   const dir = makeTempDir("htosho-async-zip-");
   try {
-    const largeText = "H-Tosho async deflate check payload\n".repeat(400);
-    const tinyRaw = "raw";
+    const files = [
+      {
+        name: "server/dist/large.txt",
+        data: Buffer.from("H-Tosho\n".repeat(90_000)),
+      },
+      { name: "web/dist/image.png", data: randomBytes(600_000) },
+      { name: "web/dist/empty", data: Buffer.alloc(0) },
+      ...Array.from({ length: 64 }, (_, i) => ({
+        name: `web/dist/assets/chunk-${i}.js`,
+        data: Buffer.from([i]),
+      })),
+    ];
     const zipPath = path.join(dir, "mixed.zip");
-    fs.writeFileSync(
-      zipPath,
-      buildZip([
-        { name: "server/dist/large.txt", data: Buffer.from(largeText) },
-        { name: "web/dist/tiny.txt", data: Buffer.from(tinyRaw) },
-      ])
-    );
+    fs.writeFileSync(zipPath, buildZip(files));
+    const reads = t.mock.method(fs.promises, "readFile");
+    const handle = await fs.promises.open(zipPath, "r");
+    t.after(() => handle.close());
+    const ranges = t.mock.method(handle, "read");
+    t.mock.method(fs.promises, "open", async () => handle, { times: 1 });
     const outDir = path.join(dir, "out");
     await extractUpdateBundleZip(zipPath, outDir);
-    assert.equal(
-      fs.readFileSync(path.join(outDir, "server", "dist", "large.txt"), "utf8"),
-      largeText
-    );
-    assert.equal(
-      fs.readFileSync(path.join(outDir, "web", "dist", "tiny.txt"), "utf8"),
-      tinyRaw
-    );
+    assert.equal(reads.mock.callCount(), 0);
+    assert.ok(ranges.mock.callCount() > 0);
+    for (const call of ranges.mock.calls) {
+      // FileHandle.read has several overloads. Check the positional ranges.
+      const args: readonly unknown[] = call.arguments;
+      const [, , length, position] = args;
+      assert.equal(typeof position, "number");
+      assert.ok(Number(length) < files[1].data.length);
+    }
+    for (const { name, data } of files)
+      assert.deepEqual(fs.readFileSync(path.join(outDir, name)), data);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -12,7 +12,7 @@ import { jobQueue } from "../jobs/queue.js";
 import { onSettingChange } from "./settings.js";
 
 /**
- * Library series listings (`/kavita/libraries/:id/series`) kept for a few
+ * Library series listings and the Review Queue are kept for a few
  * seconds, so reopening Libraries or coming back from a dialog or another tab
  * skips the Kavita fan-out, the serialization and the compression.
  *
@@ -48,8 +48,11 @@ const listings = new BoundedTtlCache<Listing>({
   maxEntries: MAX_LISTINGS,
 });
 /** Builds in progress, so concurrent requests for one listing share one fan-out. */
-const inflight = new Map<string, Promise<Listing>>();
-/** Bumped by every invalidation, so a build that started before a write is never kept. */
+interface PendingListing {
+  result: Promise<Listing>;
+  invalidated: Set<number>;
+}
+const inflight = new Map<string, PendingListing>();
 let generation = 0;
 
 onSettingChange("kavita-connection", () => invalidateLibrarySeriesListings());
@@ -76,28 +79,28 @@ jobQueue.onSettled(({ type }) => {
 
 /**
  * Drop the cached listings that show any of `seriesIds`, or every listing
- * when no ids are given. Builds already in progress are not kept either.
+ * when no ids are given. A pending build only knows its membership once
+ * Kavita answers, so check writes against the returned ids then.
  */
 export function invalidateLibrarySeriesListings(
   seriesIds?: Iterable<number>
 ): void {
-  generation++;
-  inflight.clear();
   if (seriesIds === undefined) {
+    generation++;
+    inflight.clear();
     listings.clear();
     return;
   }
   const ids = [...seriesIds];
+  for (const pending of inflight.values()) {
+    for (const id of ids) pending.invalidated.add(id);
+  }
   listings.deleteWhere((listing) =>
     ids.some((id) => listing.seriesIds.has(id))
   );
 }
 
-async function buildListing(
-  key: string,
-  build: () => Promise<BuiltListing>
-): Promise<Listing> {
-  const startedAt = generation;
+async function buildListing(build: () => Promise<BuiltListing>) {
   const built = await build();
   const body = Buffer.from(built.json);
   const listing: Listing = {
@@ -106,8 +109,7 @@ async function buildListing(
     seriesIds: new Set(built.seriesIds),
     encoded: new Map(),
   };
-  if (built.complete && generation === startedAt) listings.set(key, listing);
-  return listing;
+  return { listing, complete: built.complete };
 }
 
 function listingFor(
@@ -116,15 +118,40 @@ function listingFor(
 ): Promise<Listing> {
   const cached = listings.get(key);
   if (cached) return Promise.resolve(cached);
-  let pending = inflight.get(key);
-  if (!pending) {
-    const started = buildListing(key, build).finally(() => {
-      if (inflight.get(key) === started) inflight.delete(key);
-    });
-    pending = started;
-    inflight.set(key, pending);
+  const pending = inflight.get(key);
+  if (pending) {
+    if (!pending.invalidated.size) return pending.result;
+    // A caller arriving after a write may share this read only if the
+    // invalidated series turns out to belong to another listing.
+    // Never start a retry with a client from a previous connection.
+    const joinedAt = generation;
+    return pending.result.then((listing) =>
+      joinedAt === generation && intersects(pending.invalidated, listing)
+        ? listingFor(key, build)
+        : listing
+    );
   }
-  return pending;
+  const invalidated = new Set<number>();
+  const result = buildListing(build)
+    .then(({ listing, complete }) => {
+      if (
+        inflight.get(key)?.result === result &&
+        complete &&
+        !intersects(invalidated, listing)
+      )
+        listings.set(key, listing);
+      return listing;
+    })
+    .finally(() => {
+      if (inflight.get(key)?.result === result) inflight.delete(key);
+    });
+  inflight.set(key, { result, invalidated });
+  return result;
+}
+
+function intersects(ids: Set<number>, listing: Listing): boolean {
+  for (const id of ids) if (listing.seriesIds.has(id)) return true;
+  return false;
 }
 
 function encodedBody(

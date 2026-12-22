@@ -13,7 +13,14 @@ import {
   Save,
   HardDrive,
 } from "lucide-react";
-import { api } from "../lib/api";
+import {
+  cbzBrowse,
+  cbzComicInfo,
+  cbzRoots,
+  cbzSeriesFiles,
+} from "../lib/api/cbz";
+import { fieldPolicy } from "../lib/api/fieldPolicy";
+import { enqueue } from "../lib/api/jobs";
 import { cn } from "../lib/utils";
 import { toast } from "../lib/toast";
 import { Button, Input, Label, Spinner, EmptyState, Disclosure } from "./ui";
@@ -116,13 +123,13 @@ export function ComicInfoEditor({
 
   const roots = useQuery({
     queryKey: queryKeys.cbzRoots(),
-    queryFn: api.cbzRoots,
+    queryFn: cbzRoots,
     enabled: browseOpen,
   });
   const dirData = useQuery({
     queryKey: ["cbz-browse", dir],
     queryFn:
-      dir != null ? ({ signal }) => api.cbzBrowse(dir, { signal }) : skipToken,
+      dir != null ? ({ signal }) => cbzBrowse(dir, { signal }) : skipToken,
     enabled: browseOpen && !!dir,
   });
   const deferredBrowseFilter = React.useDeferredValue(browseFilter);
@@ -164,7 +171,7 @@ export function ComicInfoEditor({
     queryKey: queryKeys.cbzSeriesFiles(seriesId),
     queryFn:
       seriesId != null
-        ? ({ signal }) => api.cbzSeriesFiles(seriesId, { signal })
+        ? ({ signal }) => cbzSeriesFiles(seriesId, { signal })
         : skipToken,
     enabled: seriesId !== undefined,
   });
@@ -172,7 +179,7 @@ export function ComicInfoEditor({
     queryKey: queryKeys.fieldPolicy(seriesId),
     queryFn:
       seriesId !== undefined
-        ? ({ signal }) => api.fieldPolicy(seriesId, { signal })
+        ? ({ signal }) => fieldPolicy(seriesId, { signal })
         : skipToken,
     retry: false,
   });
@@ -187,9 +194,7 @@ export function ComicInfoEditor({
   const doc = useQuery({
     queryKey: queryKeys.cbzComicInfo(file),
     queryFn:
-      file != null
-        ? ({ signal }) => api.cbzComicInfo(file, { signal })
-        : skipToken,
+      file != null ? ({ signal }) => cbzComicInfo(file, { signal }) : skipToken,
     enabled: !!file,
   });
   const associatedSeriesId =
@@ -243,7 +248,7 @@ export function ComicInfoEditor({
       path: string;
       snapshot: ComicInfoDraft;
     }) =>
-      api.enqueue("edit-comicinfo", {
+      enqueue("edit-comicinfo", {
         path,
         ...(snapshot.rawEdited
           ? { xml: comicInfoXml(snapshot) }

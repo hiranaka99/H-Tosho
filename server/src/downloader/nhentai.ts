@@ -411,12 +411,41 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
         resolve(value);
         return undefined;
       },
-      (error) => {
+      (error: unknown) => {
         signal.removeEventListener("abort", onAbort);
         reject(error instanceof Error ? error : new Error(String(error)));
       }
     );
   });
+}
+
+interface TagBatch {
+  status: number;
+  listed: ApiTag[] | null;
+}
+const tagInflight = new Map<number, Inflight<TagBatch>>();
+
+/** Share the upstream answer, leaving failure policy to each caller. */
+function startTagBatch(chunk: number[]): Inflight<TagBatch> {
+  const ac = new AbortController();
+  const promise = throttledFetchJson(
+    "tags",
+    `${BASE}/api/v2/tags/ids?ids=${chunk.join(",")}`,
+    { headers: headers(), signal: ac.signal }
+  )
+    .then(({ status, data }) => {
+      const listed = status === 200 ? parseTagList(data) : null;
+      for (const tag of listed ?? [])
+        if (tag.id !== undefined && tag.name) rememberTag(tag.id, tag);
+      return { status, listed };
+    })
+    .finally(() => {
+      for (const id of chunk)
+        if (tagInflight.get(id) === batch) tagInflight.delete(id);
+    });
+  const batch = { promise, ac, waiters: 0 };
+  for (const id of chunk) tagInflight.set(id, batch);
+  return batch;
 }
 
 /**
@@ -429,33 +458,31 @@ async function resolveTags(
   required = false
 ): Promise<Map<number, ApiTag>> {
   const out = new Map<number, ApiTag>();
-  const missing: number[] = [];
-  const queued = new Set<number>();
-  for (const id of ids) {
-    const cached = tagCache.get(id);
-    if (cached) {
-      out.set(id, cached);
-    } else if (!queued.has(id)) {
-      missing.push(id);
-      queued.add(id);
+  const unique = [...new Set(ids)];
+  let next = 0;
+  while (next < unique.length) {
+    signal?.throwIfAborted();
+    const batches = new Set<Inflight<TagBatch>>();
+    const chunk: number[] = [];
+    // Recheck the cache and active reads after each throttled batch.
+    while (next < unique.length && chunk.length < 100) {
+      const id = unique[next++];
+      const cached = tagCache.get(id);
+      const pending = tagInflight.get(id);
+      if (cached) out.set(id, cached);
+      else if (pending && !pending.ac.signal.aborted) batches.add(pending);
+      else chunk.push(id);
     }
-  }
-  const CHUNK = 100;
-  for (let i = 0; i < missing.length; i += CHUNK) {
-    const chunk = missing.slice(i, i + CHUNK);
-    const res = await throttledFetchJson(
-      "tags",
-      `${BASE}/api/v2/tags/ids?ids=${chunk.join(",")}`,
-      { headers: headers(), ...(signal ? { signal } : {}) }
+    if (chunk.length) batches.add(startTagBatch(chunk));
+    await Promise.all(
+      [...batches].map(async (batch) => {
+        const { status, listed } = await awaitInflight(batch, signal);
+        if (!listed && required)
+          throw new Error(`nHentai tag lookup failed (HTTP ${status})`);
+        for (const tag of listed ?? [])
+          if (tag.id !== undefined && tag.name) out.set(tag.id, tag);
+      })
     );
-    const listed = res.status === 200 ? parseTagList(res.data) : null;
-    if (!listed && required)
-      throw new Error(`nHentai tag lookup failed (HTTP ${res.status})`);
-    for (const t of listed ?? []) {
-      if (t.id === undefined || !t.name) continue;
-      rememberTag(t.id, t);
-      out.set(t.id, t);
-    }
   }
   return out;
 }
@@ -648,17 +675,17 @@ interface SuggestCacheEntry extends TagSearchAnswer {
   request: TagSearchRequest;
 }
 const suggestCache = new Map<string, SuggestCacheEntry>();
-interface SuggestInflight {
-  promise: Promise<ApiTag[] | null>;
+interface Inflight<T> {
+  promise: Promise<T>;
   ac: AbortController;
   waiters: number;
 }
-const suggestInflight = new Map<string, SuggestInflight>();
+const suggestInflight = new Map<string, Inflight<ApiTag[] | null>>();
 
-function awaitInflightSuggest(
-  entry: SuggestInflight,
+function awaitInflight<T>(
+  entry: Inflight<T>,
   signal?: AbortSignal
-): Promise<ApiTag[] | null> {
+): Promise<T> {
   entry.waiters++;
   if (signal?.aborted) {
     if (--entry.waiters === 0) entry.ac.abort();
@@ -666,7 +693,7 @@ function awaitInflightSuggest(
       signal.reason instanceof Error ? signal.reason : new Error("Aborted")
     );
   }
-  return new Promise<ApiTag[] | null>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     let settled = false;
     const onAbort = () => {
       if (settled) return;
@@ -686,7 +713,7 @@ function awaitInflightSuggest(
         resolve(value);
         return undefined;
       },
-      (error) => {
+      (error: unknown) => {
         if (settled) return;
         settled = true;
         signal?.removeEventListener("abort", onAbort);
@@ -781,7 +808,7 @@ async function searchTagsCached(
     entry = { promise, ac, waiters: 0 };
     suggestInflight.set(body, entry);
   }
-  return awaitInflightSuggest(entry, signal);
+  return awaitInflight(entry, signal);
 }
 
 // ---- API shapes -------------------------------------------------------------

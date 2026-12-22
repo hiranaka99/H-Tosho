@@ -60,7 +60,7 @@ export class AniListClient {
           resolve(value);
           return undefined;
         },
-        (error) => {
+        (error: unknown) => {
           signal.removeEventListener("abort", abort);
           reject(error instanceof Error ? error : new Error(String(error)));
         }

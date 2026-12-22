@@ -10,7 +10,7 @@ import type {
   DoujinSearchResult,
   DoujinSort,
   DoujinSource,
-} from "../../lib/api";
+} from "../../lib/api/doujin";
 import { cn } from "../../lib/utils";
 import {
   Button,

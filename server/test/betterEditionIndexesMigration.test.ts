@@ -1,5 +1,5 @@
 /**
- * Schema version 29: indexes for listing Better Edition finds and for the
+ * Indexes for listing Better Edition finds and for the
  * memory of what a Better Edition Search searched. Upgrading keeps every
  * stored find and memory record, and the listing and memory queries read
  * through the new indexes instead of scanning and sorting the tables.
@@ -21,7 +21,8 @@ const file = path.join(dataDir, "htosho.db");
 const legacy = new Database(file);
 migrateSchema(legacy);
 legacy.exec(`
-  DROP INDEX IF EXISTS idx_better_edition_finds_listing;
+  DROP INDEX IF EXISTS idx_better_edition_finds_waiting;
+  DROP INDEX IF EXISTS idx_better_edition_finds_dismissed;
   DROP INDEX IF EXISTS idx_better_edition_searched_recent;
   DROP INDEX IF EXISTS idx_better_edition_searched_archive;
   DELETE FROM schema_migrations WHERE version >= 29;
@@ -30,6 +31,15 @@ legacy.exec(`
            ('kavita.example', 'nhentai', '701', 'Work Two [Uncensored]', '2026-01-02T00:00:00.000Z', '2026-01-03T00:00:00.000Z');
   INSERT INTO better_edition_searched (connection_key, source, archive_path, artist, metadata_json, searched_at)
     VALUES ('kavita.example', 'hitomi', '/library/one.cbz', 'sample artist', '[]', 1767225600000);
+`);
+// Also exercise the upgrade for installations already using the old listing index.
+migrateSchema(legacy);
+legacy.exec(`
+  DROP INDEX idx_better_edition_finds_waiting;
+  DROP INDEX idx_better_edition_finds_dismissed;
+  CREATE INDEX idx_better_edition_finds_listing ON better_edition_finds
+    (connection_key, dismissed_at, found_at DESC, id DESC);
+  DELETE FROM schema_migrations WHERE version >= 34;
 `);
 legacy.close();
 
@@ -75,18 +85,19 @@ test("the waiting finds are read newest first through an index, without a sort",
       ORDER BY found_at DESC, id DESC`,
     "kavita.example"
   );
-  assert.match(steps, /USING INDEX idx_better_edition_finds_listing/);
+  assert.match(steps, /USING INDEX idx_better_edition_finds_waiting/);
   assert.doesNotMatch(steps, /TEMP B-TREE/);
 });
 
-test("the dismissed finds are filtered through the same index", () => {
+test("dismissed finds are read in dismissal order without a sort", () => {
   const steps = plan(
     `SELECT * FROM better_edition_finds
       WHERE connection_key = ? AND dismissed_at IS NOT NULL
       ORDER BY dismissed_at DESC, id DESC`,
     "kavita.example"
   );
-  assert.match(steps, /USING INDEX idx_better_edition_finds_listing/);
+  assert.match(steps, /USING INDEX idx_better_edition_finds_dismissed/);
+  assert.doesNotMatch(steps, /TEMP B-TREE/);
 });
 
 test("the memory of a Kavita server's recent searches is read through an index", () => {

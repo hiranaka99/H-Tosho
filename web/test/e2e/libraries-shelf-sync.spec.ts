@@ -1,7 +1,8 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import type { SeriesRow } from "../../src/lib/api";
+import type { SeriesRow } from "../../src/lib/api/libraries";
 import { jobFixture, recommendationSet, seriesDetail } from "./fixtures";
 import { pickLibrary, requestsSettled } from "./libraryPage";
+import { loadedChunksMatching, saveData } from "./chunks";
 
 /** Shelf actions update their cards at once instead of waiting for a refetch or a Settle. */
 
@@ -281,6 +282,36 @@ async function autoMatchSwitch(page: Page) {
     .click();
   return page.getByRole("switch", { name: "Automatically match new series" });
 }
+
+test("Libraries supports keyboard toggling without fetching dialog, focus or scroll lock code", async ({
+  page,
+}) => {
+  await page.addInitScript(saveData);
+  await mockShelves(page, { [MANGA]: [series(31, "Any book")] });
+  await page.route(`**/api/libraries/${MANGA}/override`, (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({ json: { ok: true } })
+      : route.fallback()
+  );
+  await signIn(page);
+  await page.goto("/libraries");
+  const toggle = await autoMatchSwitch(page);
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.press("Space");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await toggle.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+
+  expect(
+    await loadedChunksMatching(page, /Automatically match new series/)
+  ).not.toEqual([]);
+  expect(
+    await loadedChunksMatching(
+      page,
+      /DialogOverlay|focusScope\.autoFocusOnMount|data-radix-focus-guard|data-scroll-locked/
+    )
+  ).toEqual([]);
+});
 
 test("Auto-match turns on at once, stays on while the server saves, and needs no second round-trip", async ({
   page,
@@ -564,6 +595,46 @@ test("applying a match from Identify shows the card Syncing at once, until its T
     []
   );
 });
+
+for (const type of ["match-library", "scan-downloaded"] as const) {
+  test(`settling ${type} refreshes its shelf and keeps the other library cached`, async ({
+    page,
+  }) => {
+    const shelves = await mockShelves(page, {
+      [MANGA]: [series(81, "Before")],
+      [OTHER]: [series(82, "Unchanged", { libraryId: OTHER })],
+    });
+    const tasks = await mockTasks(page);
+    await signIn(page);
+    await page.clock.install();
+    const running = jobFixture({
+      id: 801,
+      type,
+      status: "running",
+      payload: type === "match-library" ? { libraryId: MANGA } : {},
+      context: { series: [], libraryId: MANGA },
+    });
+    tasks.list = [running];
+    tasks.reads = 0;
+    await page.goto(`/libraries/${OTHER}`);
+    await expect(card(page, "Unchanged")).toBeVisible();
+    await expect.poll(() => tasks.reads).toBeGreaterThan(0);
+    await pickLibrary(page, "Manga");
+    await expect(card(page, "Before")).toBeVisible();
+    const listReads = shelves.libraryListRequests;
+    const otherReads = shelves.requests[OTHER];
+    shelves.rows[MANGA] = [matched(81, "After")];
+    tasks.list = [{ ...running, status: "completed" }];
+    await page.clock.fastForward(3000);
+    await expect(card(page, "After")).toBeVisible();
+    await pickLibrary(page, "Other");
+    await expect(card(page, "Unchanged")).toBeVisible();
+    await requestsSettled(page);
+    expect(shelves.requests[OTHER]).toBe(otherReads);
+    if (type === "match-library")
+      expect(shelves.libraryListRequests).toBe(listReads);
+  });
+}
 
 test("a running library sync shows the series it names Syncing", async ({
   page,

@@ -4,14 +4,7 @@ import type { DoujinGallery } from "./types.js";
 import type { DownloaderSettings } from "../services/settings.js";
 import { mapLimit, sleep } from "../lib/http.js";
 import { extFromUrl, padPage } from "./util.js";
-import {
-  errorRetryAfterMs,
-  fetchCandidatesToFileWithRetry,
-  isRouteRefreshableError,
-  isTransientError,
-  jitterDelay,
-  resolvePageCandidates,
-} from "./requests.js";
+import { createPageTransfer } from "./pageTransfer.js";
 import {
   DownloadPausedError,
   DownloadShutdownError,
@@ -20,8 +13,6 @@ import {
   type LiveFields,
 } from "./runtime.js";
 import { isRecord } from "../contracts/guards.js";
-const UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 H-Tosho/1.0";
 export async function downloadPages(
   gallery: DoujinGallery,
   taskId: number,
@@ -38,10 +29,6 @@ export async function downloadPages(
   const total = pages.length;
   const concurrency = Math.max(1, settings.maxImageConcurrency || 1);
   const delay = Math.max(0, settings.requestDelayMs || 0);
-  const pageHeaders: Record<string, string> = {
-    "User-Agent": UA,
-    ...gallery.requestHeaders,
-  };
   await fs.promises.mkdir(tmpDir, { recursive: true });
   const out = Array.from<{ name: string; path: string }>({ length: total });
 
@@ -312,7 +299,7 @@ export async function downloadPages(
   };
 
   let nextIndex = resumedSizes.size;
-  let preferredMirror = 0;
+  const transferPage = createPageTransfer(gallery, ctx.controller.signal);
   const worker = async (): Promise<void> => {
     while (true) {
       checkStop();
@@ -331,128 +318,22 @@ export async function downloadPages(
       const i = nextIndex++;
       if (i >= total) break;
       const filePath = path.join(tmpDir, String(i));
-      let size: number | null = null;
-      let ext: string | null = null;
-      let lastErr: unknown = null;
-
-      if (gallery.downloadPage) {
-        // Provider-managed secure/paced transfer (e.g. E-Hentai H@H with DNS pinning,
-        // per-lane pacing, magic-byte validation, and `?nl=` node switching).
-        const maxAttempts = 4;
-        const backoff = [2000, 6000, 15000];
-        for (let attempt = 0; attempt < maxAttempts; attempt++) {
-          checkStop();
-          if (ctx.stopped) return;
-          try {
-            const result = await gallery.downloadPage(i, filePath, {
-              forceRefresh: attempt > 0,
-              signal: ctx.controller.signal,
-              onAttemptStart: () => {
-                setInflight(i, 0);
-              },
-              onProgress: (received, totalBytes) =>
-                onChunk(i, received, totalBytes),
-            });
-            size = result.bytes;
-            ext = result.ext;
-            break;
-          } catch (err) {
-            clearInflight(i);
-            lastErr = err;
-            checkStop();
-            if (ctx.stopped) return;
-            const refreshable = isRouteRefreshableError(err);
-            const transient = isTransientError(err);
-            if ((!refreshable && !transient) || attempt >= maxAttempts - 1)
-              break;
-            if (refreshable && !transient) {
-              // Stale H@H node (404/410): switch nodes via `?nl=` promptly without a long wait.
-              continue;
-            }
-            const advised = errorRetryAfterMs(err);
-            const waitMs =
-              advised !== null
-                ? Math.max(advised, 250)
-                : jitterDelay(backoff[attempt] ?? backoff[backoff.length - 1]);
-            await sleep(waitMs, ctx.controller.signal);
-          }
-        }
-      } else {
-        // Re-resolve the page URL against the provider's *current* CDN routing
-        // state right before fetching, so long downloads survive base-path
-        // rotation. On a stale route (404/410) with a live resolver, refresh
-        // immediately; on a transient storm, back off briefly before refreshing;
-        // on permanent errors (401/403/static 404), fail without wasting 30s.
-        let usedUrl: string | null = null;
-        for (const force of [false, true]) {
-          checkStop();
-          if (ctx.stopped) return;
-          if (force) {
-            if (!gallery.resolvePageUrl) break;
-            const refreshable = isRouteRefreshableError(lastErr);
-            const transient = isTransientError(lastErr);
-            if (!refreshable && !transient) break;
-            if (!refreshable) {
-              const advised = errorRetryAfterMs(lastErr);
-              const waitMs =
-                advised !== null ? Math.max(advised, 250) : jitterDelay(15_000);
-              await sleep(waitMs, ctx.controller.signal);
-            }
-            checkStop();
-            if (ctx.stopped) return;
-          }
-          const candidates = await resolvePageCandidates(
-            gallery,
-            i,
-            force,
-            ctx.controller.signal
-          );
-          if (candidates.length > 0) {
-            checkStop();
-            if (ctx.stopped) return;
-            try {
-              const result = await fetchCandidatesToFileWithRetry(
-                candidates,
-                pageHeaders,
-                filePath,
-                {
-                  onAttemptStart: () => {
-                    setInflight(i, 0);
-                  },
-                  onProgress: (received, totalBytes) =>
-                    onChunk(i, received, totalBytes),
-                },
-                ctx.controller.signal,
-                force ? 0 : preferredMirror
-              );
-              size = result.bytes;
-              usedUrl = result.url;
-              preferredMirror = result.index;
-            } catch (err) {
-              clearInflight(i);
-              lastErr = err;
-            }
-          }
-          if (size != null) break;
-        }
-        if (size != null) ext = extFromUrl(usedUrl ?? pages[i]);
-      }
-
-      if (size == null)
-        throw lastErr instanceof Error
-          ? lastErr
-          : new Error(`Failed to download page ${i + 1}`);
-      const name = `${padPage(i + 1, total)}.${ext || extFromUrl(pages[i])}`;
+      const { bytes, ext } = await transferPage(i, filePath, {
+        onAttemptStart: () => setInflight(i, 0),
+        onProgress: (received, totalBytes) => onChunk(i, received, totalBytes),
+        onDiscard: () => clearInflight(i),
+      });
+      const name = `${padPage(i + 1, total)}.${ext}`;
       out[i] = { name, path: filePath };
       recordPageName(i, name);
-      onPageDone(i, size);
+      onPageDone(i, bytes);
       if (delay > 0 && nextIndex < total)
         await sleep(delay, ctx.controller.signal);
     }
   };
 
   const workers = Array.from({ length: Math.min(concurrency, total) }, () =>
-    worker().catch((error) => {
+    worker().catch((error: unknown) => {
       ctx.stopped = true;
       ctx.controller.abort(error);
       wakePaused(ctx);

@@ -13,7 +13,7 @@ import {
   Plus,
   Settings2,
 } from "lucide-react";
-import type { DoujinSearchResult, DoujinSource } from "../../lib/api";
+import type { DoujinSearchResult, DoujinSource } from "../../lib/api/doujin";
 import type { WatchedSearchSummary } from "../../../../server/src/contracts/following";
 import { eventElement } from "../../lib/utils";
 import { useStableCallback } from "../../lib/useStableCallback";
@@ -380,7 +380,7 @@ export function FollowingTab({
             )}
           </div>
         )}
-        {foldersQuery.isError && (
+        {foldersQuery.error && (
           <ErrorState
             title="Could not load folder filters"
             description={foldersQuery.error.message}

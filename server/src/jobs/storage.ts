@@ -4,15 +4,14 @@ import {
   type JobContext,
   type JobExecutionState,
 } from "../contracts/jobs.js";
-import { isPositiveId, isRecord } from "../contracts/guards.js";
+import {
+  isPositiveId,
+  isRecord,
+  parseJsonRecord,
+} from "../contracts/guards.js";
 
 export function readStateObject(json: string): Record<string, unknown> {
-  try {
-    const value: unknown = JSON.parse(json);
-    return isRecord(value) ? value : {};
-  } catch {
-    return {};
-  }
+  return parseJsonRecord(json) ?? {};
 }
 
 export interface JobStateHydration {
@@ -39,6 +38,7 @@ export function readJobPayload(
   payload: JobPayload;
   validationError?: string;
   state: Record<string, unknown>;
+  invalidState: boolean;
 } {
   let raw: Record<string, unknown> = {};
   let objectPayload = false;
@@ -51,7 +51,8 @@ export function readJobPayload(
   } catch {
     /* Recorded as a validation failure below. */
   }
-  const persistedState = readStateObject(stateJson);
+  const parsedState = parseJsonRecord(stateJson);
+  const persistedState = parsedState ?? {};
   const state = { ...raw, ...persistedState };
   let payload: JobPayload;
   let validationError: string | undefined;
@@ -95,5 +96,10 @@ export function readJobPayload(
   const hydrated = hydrateState?.(persistedState, raw);
   if (hydrated?.state) Object.assign(payload, hydrated.state);
   if (hydrated?.validationError) validationError = hydrated.validationError;
-  return { payload, validationError, state: persistedState };
+  return {
+    payload,
+    validationError,
+    state: persistedState,
+    invalidState: !parsedState,
+  };
 }
