@@ -5,6 +5,7 @@ import { KavitaClient } from "../kavita/client.js";
 import {
   autoMatch,
   type CandidateMatch,
+  type MatchOutcome,
   parseCandidateMatches,
 } from "../match/autoMatcher.js";
 import { AUTO_MATCH_THRESHOLD } from "../match/normalize.js";
@@ -269,6 +270,49 @@ export interface MatchSuggestionTarget {
   cover?: string;
 }
 
+/** Offer a search's candidates for review, replacing the series' earlier suggestion. */
+export function saveMatchSuggestion(
+  connectionKey: string,
+  series: MatchSuggestionTarget,
+  outcome: Pick<MatchOutcome, "candidates" | "errors">
+): void {
+  const db = getDb();
+  const candidates = outcome.candidates.filter(
+    (item) => item.score >= AUTO_MATCH_THRESHOLD
+  );
+  if (candidates.length) {
+    const value = {
+      connectionKey,
+      seriesId: series.id,
+      name: series.name,
+      libraryId: series.libraryId,
+      libraryName: series.libraryName,
+      cover: series.cover ?? null,
+      candidatesJson: JSON.stringify(candidates),
+      checkedAt: new Date().toISOString(),
+    };
+    db.insert(schema.matchSuggestions)
+      .values(value)
+      .onConflictDoUpdate({
+        target: [
+          schema.matchSuggestions.connectionKey,
+          schema.matchSuggestions.seriesId,
+        ],
+        set: value,
+      })
+      .run();
+  } else if (!Object.keys(outcome.errors).length) {
+    db.delete(schema.matchSuggestions)
+      .where(
+        and(
+          eq(schema.matchSuggestions.connectionKey, connectionKey),
+          eq(schema.matchSuggestions.seriesId, series.id)
+        )
+      )
+      .run();
+  }
+}
+
 /** Search only: never creates matches, fetches full metadata, or writes to Kavita. */
 export async function scanMatchSuggestions(options: {
   checkCancelled: () => void;
@@ -395,9 +439,6 @@ export async function scanMatchSuggestions(options: {
     });
     check();
     if (outcome.searchedProviders.length) checked++;
-    const candidates = outcome.candidates.filter(
-      (item) => item.score >= AUTO_MATCH_THRESHOLD
-    );
     if (Object.keys(outcome.errors).length) {
       failed++;
       options.log(
@@ -407,34 +448,7 @@ export async function scanMatchSuggestions(options: {
           .join("; ")}`
       );
     }
-    const where = and(
-      eq(schema.matchSuggestions.connectionKey, connectionKey),
-      eq(schema.matchSuggestions.seriesId, series.id)
-    );
-    if (candidates.length) {
-      const value = {
-        connectionKey,
-        seriesId: series.id,
-        name: series.name,
-        libraryId: series.libraryId,
-        libraryName: series.libraryName,
-        cover: series.cover ?? null,
-        candidatesJson: JSON.stringify(candidates),
-        checkedAt: new Date().toISOString(),
-      };
-      db.insert(schema.matchSuggestions)
-        .values(value)
-        .onConflictDoUpdate({
-          target: [
-            schema.matchSuggestions.connectionKey,
-            schema.matchSuggestions.seriesId,
-          ],
-          set: value,
-        })
-        .run();
-    } else if (!Object.keys(outcome.errors).length) {
-      db.delete(schema.matchSuggestions).where(where).run();
-    }
+    saveMatchSuggestion(connectionKey, series, outcome);
     completeSeries();
   });
   const matchable = listMatchSuggestions().filter(

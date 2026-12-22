@@ -7,9 +7,17 @@ const READ_ONLY_POSTS = /\/(Series\/all-v2|Library\/scan(-all)?)(\?|$)/;
 
 /**
  * A Kavita that answers what a background scan and an apply ask for. Series
- * are named `Series <id>`. `written` collects the series each write names.
+ * are named `Series <id>` unless `names` says otherwise. `written` collects the
+ * series each write names. With a `folder`, that is every library's root and
+ * each series has its own folder in it.
  */
-export function fakeKavita(libraries: FakeLibraries) {
+export function fakeKavita(
+  libraries: FakeLibraries,
+  {
+    names = {},
+    folder,
+  }: { names?: Record<number, string>; folder?: string } = {}
+) {
   const written = new Set<number>();
   const state = { libraries, scanStatusFails: false, offline: false };
   const libraryOf = (id: number) =>
@@ -19,7 +27,8 @@ export function fakeKavita(libraries: FakeLibraries) {
   const series = (id: number) => ({
     id,
     libraryId: libraryOf(id),
-    name: `Series ${id}`,
+    name: names[id] ?? `Series ${id}`,
+    ...(folder ? { folderPath: `${folder}/${id}` } : {}),
   });
   const fetch = async (
     input: string | URL | Request,
@@ -39,6 +48,7 @@ export function fakeKavita(libraries: FakeLibraries) {
           id: Number(id),
           name: `Library ${id}`,
           type: 0,
+          ...(folder ? { folders: [folder] } : {}),
         }))
       );
     if (url.includes("/Series/all-v2")) {

@@ -313,6 +313,12 @@ export function scoreCanonical(a: string, b: string): number {
 /** Minimum combined score for a match to be worth suggesting. */
 export const AUTO_MATCH_THRESHOLD = 0.72;
 
+/**
+ * Minimum score for an exact or near-exact title. A match applied without a
+ * person choosing it needs more than this: see `autoMatch()`'s `certain`.
+ */
+export const CERTAIN_TITLE_SCORE = 0.97;
+
 export interface TitleComparison {
   /** 0..1; 1 only when the titles are equal once markers are removed. */
   score: number;

@@ -8,6 +8,7 @@ import type {
 } from "../providers/types.js";
 import {
   AUTO_MATCH_THRESHOLD,
+  CERTAIN_TITLE_SCORE,
   canonicalTitle,
   compareTitles,
   titleSearchParts,
@@ -63,7 +64,14 @@ export function parseCandidateMatches(json: string): CandidateMatch[] {
 }
 
 export interface MatchOutcome {
+  /** The best candidate is worth suggesting. */
   matched: boolean;
+  /**
+   * The best candidate may be applied without a person choosing it: its title
+   * is exact or near-exact, no part number speaks against it, and no other
+   * candidate fits as well.
+   */
+  certain: boolean;
   best: CandidateMatch | null;
   /** How the best candidate's title compares with the series name. */
   bestTitles: TitleComparison | null;
@@ -83,7 +91,7 @@ export interface AutoMatchOptions {
   query?: string;
   /** Threshold override. */
   threshold?: number;
-  /** Search every provider even after a confident match (interactive identify). Background auto-match keeps the early exit for speed. */
+  /** Search every provider even after a certain match (Identify, match suggestions). Automatic matching stops there for speed. */
   searchAll?: boolean;
   /** Credentials map: providerId -> Record<string,string>. */
   credentials: Record<string, Record<string, string>>;
@@ -125,8 +133,38 @@ function bestVariant(
 }
 
 /**
+ * The same entry can surface from multiple live searches (full name plus
+ * fallback part queries). Collapse duplicates by provider + series id, keeping
+ * the better title.
+ */
+function withoutDuplicates(
+  candidates: readonly ScoredCandidate[]
+): ScoredCandidate[] {
+  const deduped = new Map<string, ScoredCandidate>();
+  for (const c of candidates) {
+    const key = `${c.match.providerId}:${c.match.providerSeriesId}`;
+    const prev = deduped.get(key);
+    if (!prev || byTitle(c.titles, prev.titles) < 0) deduped.set(key, c);
+  }
+  return [...deduped.values()];
+}
+
+/** Whether one candidate may be applied without a person choosing it. */
+function hasCertainMatch(candidates: readonly ScoredCandidate[]): boolean {
+  const [top, second] = withoutDuplicates(candidates).toSorted((a, b) =>
+    byTitle(a.titles, b.titles)
+  );
+  return (
+    top !== undefined &&
+    top.titles.score >= CERTAIN_TITLE_SCORE &&
+    (top.titles.partNumbers === "same" || top.titles.partNumbers === "none") &&
+    (second === undefined || byTitle(second.titles, top.titles) !== 0)
+  );
+}
+
+/**
  * Auto-matcher: evaluates providers in priority order and returns the best
- * candidate above threshold. Stops early on a high-confidence exact match.
+ * candidate above threshold. Stops early on a certain match.
  * When the full series name scores nothing usable, retries each
  * separator-delimited part of the name (see titleSearchParts) so compound
  * Kavita names like "Aizome - Fill With LOVE" still find their bare title.
@@ -201,15 +239,8 @@ export async function autoMatch(
       return;
     }
     for (const providerId of order) {
-      const found = await searchOneProvider(providerId, searchQuery);
-      candidates.push(...found);
-      // Early exit: a confident exact/near-exact match from the top provider.
-      let topScoreFound = -1;
-      for (const item of found) {
-        if (item.titles.score > topScoreFound)
-          topScoreFound = item.titles.score;
-      }
-      if (topScoreFound >= 0.97) break;
+      candidates.push(...(await searchOneProvider(providerId, searchQuery)));
+      if (hasCertainMatch(candidates)) break;
     }
   };
 
@@ -224,23 +255,14 @@ export async function autoMatch(
   const bestScore = () =>
     candidates.reduce((m, c) => Math.max(m, c.titles.score), 0);
   if (bestScore() < threshold) {
-    const exitBar = options.searchAll ? 0.97 : threshold;
+    const exitBar = options.searchAll ? CERTAIN_TITLE_SCORE : threshold;
     for (const part of titleSearchParts(query)) {
       if (part === query) continue;
       await searchProviders(part);
       if (bestScore() >= exitBar) break;
     }
   }
-  // The same title can surface from multiple live searches (full name plus
-  // fallback part queries). Collapse duplicates by provider + series id,
-  // keeping the better title.
-  const deduped = new Map<string, ScoredCandidate>();
-  for (const c of candidates) {
-    const key = `${c.match.providerId}:${c.match.providerSeriesId}`;
-    const prev = deduped.get(key);
-    if (!prev || byTitle(c.titles, prev.titles) < 0) deduped.set(key, c);
-  }
-  const merged = [...deduped.values()];
+  const merged = withoutDuplicates(candidates);
   // Titles that still tie as written are broken by token overlap with the
   // query, so a title sharing more of it wins regardless of provider priority
   // or catalog merge order.
@@ -264,6 +286,7 @@ export async function autoMatch(
   const top = merged[0];
   return {
     matched: !!top && top.titles.score >= threshold,
+    certain: hasCertainMatch(merged),
     best: top?.match ?? null,
     bestTitles: top?.titles ?? null,
     equallyGood: merged
