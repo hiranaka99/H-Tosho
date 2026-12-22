@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { sql } from "drizzle-orm";
+import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-jobs-retry-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -221,7 +222,7 @@ test("failed-job clearing rolls log removal back if history deletion fails", asy
 
 test("clearing job history requires authentication", async () => {
   const { createApp } = await import("../src/app.js");
-  const app = createApp();
+  const app = asWebApp(createApp());
   for (const route of ["/api/jobs/failed", "/api/jobs/1"]) {
     assert.equal(
       (await app.request(route, { method: "DELETE" })).status,

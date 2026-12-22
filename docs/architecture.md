@@ -50,6 +50,16 @@ behaviour is documented in the [README](../README.md) and the
   credentials deletes every session in the same transaction, and a sign-in
   stores its session only while the credentials it was checked against are still
   current. The daily database maintenance deletes expired sessions.
+- `lib/webAppOnly.ts`, mounted in `createApp()` ahead of every route, refuses
+  any request other than `GET`, `HEAD` or `OPTIONS` without the
+  `X-H-Tosho-Web-App` header (403, `code: "not-from-web-app"`), including
+  sign-in and setup. Another app on the same host shares the browser's session,
+  but its page can't add a header: the browser asks first, and H-Tosho never
+  allows it. The check ignores `Host` and `Origin`, which reverse proxies
+  change. A new route is covered without a change there, as long as it changes
+  nothing on `GET`. The two reads that also save something, Identify's
+  refreshed score and the Field Policy read's merge recovery, skip that part
+  unless `isFromWebApp()`.
 - Matches, approvals and library overrides are scoped to the Kavita server
   address (`services/kavitaState.ts`); newer library tables carry an explicit
   `connection_key` instead of joining the legacy table swap.
@@ -1263,7 +1273,9 @@ behaviour is documented in the [README](../README.md) and the
 ## Frontend
 
 - Pages and tests import named endpoints and types from `lib/api/<domain>`.
-  Transport and errors live in `lib/api/core.ts`. Each domain imports its
+  Transport and errors live in `lib/api/core.ts`; its `apiFetch()` adds the
+  header the server requires for changes, so never call `fetch` for one
+  directly. Each domain imports its
   response guards from `lib/api/responses/` or the shared server contracts.
   Home preloads alongside the session check, so its series review loads
   Identify and the series API only when opened. The sidebar loads the update
@@ -1272,7 +1284,9 @@ behaviour is documented in the [README](../README.md) and the
   never `React.lazy` directly. An update removes the hashed files an open tab
   still asks for, so `lazyPart()` then renders `ReloadMessage` in the part's
   place and `lazyDialog()` opens `ReloadDialog`, which works over any open
-  dialog (`components/ReloadMessage.tsx`). Neither reloads until
+  dialog (`components/ReloadMessage.tsx`). `ReloadPrompt` opens the same dialog
+  when the server refuses a change with `not-from-web-app`; tabs from before
+  that code existed show the reply's text instead. None of them reloads until
   the user chooses **Reload**. Other render errors reach `PageErrorBoundary`, around the page area
   and again around the whole app, so the router's own error page never shows.
 - `lib/downloadStream.ts` shares a download event stream across tabs on the

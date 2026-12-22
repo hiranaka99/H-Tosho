@@ -15,6 +15,7 @@ import {
 } from "../src/contracts/metadataCovers.js";
 import { migrateSchema } from "../src/db/migrations.js";
 import { pruneMetadataHistory } from "../src/db/metadataRetention.js";
+import { asWebApp } from "./helpers/webApp.js";
 
 const directory = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-cover-history-")
@@ -578,7 +579,7 @@ test("retained image handlers require an authenticated, active-connection operat
     baseUrl: "https://covers.test",
     apiKey: "secret-not-in-history",
   });
-  const app = createApp({ webDist: null });
+  const app = asWebApp(createApp({ webDist: null }));
   await app.request("/api/auth/setup", {
     method: "POST",
     headers: { "content-type": "application/json" },

@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { Job, JobPayload } from "../src/jobs/queue.js";
 import { readJson } from "./helpers/json.js";
+import { webAppHeaders } from "./helpers/webApp.js";
 
 process.env.HTOSHO_DATA_DIR = mkdtempSync(
   path.join(tmpdir(), "htosho-confirm-")
@@ -144,6 +145,12 @@ test("confirmation survives score recalculation and syncing the same identity, b
     "library cards receive providerSeriesId so Identify can preview the match immediately"
   );
   assert.equal((await api.request("/series/1/identify")).status, 200);
+  assert.equal(row().matchScore, 0.39, "another app's page changes no score");
+  assert.equal(
+    (await api.request("/series/1/identify", { headers: webAppHeaders }))
+      .status,
+    200
+  );
   assert.equal(row().confirmed, true);
   assert.equal(
     row().matchScore,

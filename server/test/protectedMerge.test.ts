@@ -2021,6 +2021,28 @@ test("late-index recovery skips Kavita when no pending merge exists and runs saf
   ];
   f.kavita.files = new Map([[newTarget, [f.targetFile, destination]]]);
 
+  // Another app's page can read the Field Policy, but not finish the merge.
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("/api/Library/libraries"))
+      return Response.json(
+        f.kavita.libraries.map((l) => ({ ...l, folders: l.paths }))
+      );
+    if (url.includes("/api/Series/all-v2"))
+      return Response.json(f.kavita.series);
+    if (url.endsWith(`/api/Series/${newTarget}`))
+      return Response.json(f.kavita.series[0]);
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json(
+        [f.targetFile, destination].map((filePath) => ({
+          files: [{ filePath }],
+        }))
+      );
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+  const read = await rootApi.request(`/series/${newTarget}/field-locks`);
+  assert.deepEqual(await read.json(), { lockedFields: [], revision: 0 });
+
   await libraryMutations.run([`series:${newTarget}`], () =>
     archiveMutations.run([archiveResource(destination)], () =>
       f.merge.recoverSeriesWithinLock(newTarget)

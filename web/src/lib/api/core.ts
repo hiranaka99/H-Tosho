@@ -3,6 +3,10 @@ import {
   mismatchPath,
   type Guard,
 } from "../../../../server/src/contracts/guards";
+import {
+  NOT_FROM_WEB_APP,
+  WEB_APP_HEADER,
+} from "../../../../server/src/contracts/webApp";
 import { writeAuthSessionHint } from "../authSessionHint";
 
 export class ApiError extends Error {
@@ -14,6 +18,9 @@ export class ApiError extends Error {
     super(message);
   }
 }
+
+/** Fired when the server refused a change because this tab is out of date. */
+export const OUT_OF_DATE_EVENT = "htosho:out-of-date";
 
 export async function apiError(res: Response): Promise<ApiError> {
   // Even a silent landing probe must clear the shared hint on an expired session.
@@ -30,6 +37,8 @@ export async function apiError(res: Response): Promise<ApiError> {
   } catch {
     /* ignore */
   }
+  if (details.code === NOT_FROM_WEB_APP && typeof window !== "undefined")
+    window.dispatchEvent(new Event(OUT_OF_DATE_EVENT));
   return new ApiError(message, details, res.status);
 }
 
@@ -108,6 +117,20 @@ function parseJsonReply<T>(
   })();
 }
 
+/**
+ * Every API request goes through here: the server refuses a change that comes
+ * without this header, as another app's page would send it.
+ */
+export function apiFetch(path: string, init: RequestInit): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set(WEB_APP_HEADER, "1");
+  return fetch("/api" + path, {
+    ...init,
+    credentials: "same-origin",
+    headers,
+  });
+}
+
 export async function request<T>(
   guard: Guard<T>,
   path: string,
@@ -122,11 +145,7 @@ export async function request<T>(
   ) {
     headers.set("Content-Type", "application/json");
   }
-  const res = await fetch("/api" + path, {
-    ...fetchInit,
-    credentials: "same-origin",
-    headers,
-  });
+  const res = await apiFetch(path, { ...fetchInit, headers });
   return parseJsonReply(guard, path, res, suppressUnauthorized);
 }
 

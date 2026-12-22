@@ -23,6 +23,7 @@ import {
 } from "../../services/listingMatches.js";
 import type { KavitaClient } from "../../kavita/client.js";
 import { readJsonObject } from "../../lib/requestBody.js";
+import { isFromWebApp } from "../../lib/webAppOnly.js";
 import {
   hasRetainedCoverAsset,
   retainedCoverAsset,
@@ -248,7 +249,8 @@ api.get("/series/:id/field-locks", async (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null || id <= 0)
     return c.json({ error: "Invalid series id" }, 400);
-  await protectedMerge.recoverSeries(id);
+  // A read, so it isn't refused; but another app's page can't finish a merge.
+  if (isFromWebApp(c)) await protectedMerge.recoverSeries(id);
   return c.json(getFieldPolicy(id));
 });
 api.put("/series/:id/field-locks", async (c) => {
@@ -511,7 +513,8 @@ api.get("/series/:id/identify", async (c) => {
       enabledProviders,
       searchAll: true,
     });
-    // Refresh stored confidence when the current match surfaces in this search.
+    // Refresh stored confidence when the current match surfaces in this search,
+    // except for another app's page, whose requests must change nothing.
     const existingMatch = getDb()
       .select({
         providerId: schema.seriesMatches.providerId,
@@ -527,7 +530,11 @@ api.get("/series/:id/identify", async (c) => {
           cand.providerId === existingMatch.providerId &&
           cand.providerSeriesId === existingMatch.providerSeriesId
       );
-      if (current && current.score !== existingMatch.matchScore) {
+      if (
+        current &&
+        current.score !== existingMatch.matchScore &&
+        isFromWebApp(c)
+      ) {
         getDb()
           .update(schema.seriesMatches)
           .set({ matchScore: current.score })

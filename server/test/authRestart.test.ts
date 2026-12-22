@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { webAppHeaders } from "./helpers/webApp.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-auth-restart-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -35,6 +36,7 @@ async function startApp(dataDir: string) {
         method: options.method ?? "GET",
         headers: {
           "content-type": "application/json",
+          ...webAppHeaders,
           ...(options.session ? { cookie: options.session } : {}),
         },
         ...(options.body === undefined

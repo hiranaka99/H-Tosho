@@ -176,3 +176,37 @@ test("unsaved settings survive when the unsaved-changes dialog can't load", asyn
   await expect(interval).toBeVisible();
   expect(prompts).toEqual(["beforeunload"]);
 });
+
+test("a change refused by a newer server offers a reload, even at sign-in", async ({
+  page,
+}) => {
+  // A tab whose version sent no header, as before H-Tosho asked for one.
+  await page.route("**/api/**", async (route) => {
+    const headers = route.request().headers();
+    delete headers["x-h-tosho-web-app"];
+    await route.continue({ headers });
+  });
+  await signIn(page, "/settings");
+  const message = page.getByRole("dialog", { name: "H-Tosho was updated" });
+  await expect(message).toBeVisible();
+  await message.getByRole("button", { name: "Not now", exact: true }).click();
+  await expect(message).toBeHidden();
+
+  await page.unroute("**/api/**");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Settings", exact: true })
+  ).toBeVisible();
+
+  // Tabs from before this check know no reload message: this text is theirs.
+  const refused = await page.evaluate(async () => {
+    const response = await fetch("/api/settings/poll-interval", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hours: 7 }),
+    });
+    return [response.status, await response.text()] as const;
+  });
+  expect(refused[0]).toBe(403);
+  expect(refused[1]).toContain("H-Tosho was updated. Reload the page");
+});
