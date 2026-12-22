@@ -136,6 +136,7 @@ const TASK_STALENESS: Record<JobType, Staleness> = {
   "sync-series": seriesScoped,
   "apply-series": seriesScoped,
   "restore-metadata": seriesScoped,
+  "undo-task": { ...libraryWide, comicInfo: true },
   "edit-comicinfo": { ...seriesScoped, comicInfo: true },
   "merge-series": { keys: LIBRARY_CHANGE, series: "named" },
   "delete-series": seriesScoped,

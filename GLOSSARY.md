@@ -33,7 +33,7 @@ The user's choice — globally or overridden per library — of which **Metadata
 _Avoid_: Preferred language (that is the language of the release or a search), locale
 
 **Baseline**:
-The series a Kavita library already held the first time H-Tosho scanned it, or when **Auto-match new series** was last turned on for it. Scans never match these series automatically; they are offered as **Match Suggestions** instead. Each Kavita connection and library has its own Baseline.
+The series a Kavita library already held the first time H-Tosho scanned it, or when **Auto-match new series** was last turned on for it. Scans never match these series automatically; they are offered as **Match Suggestions** instead. Each Kavita connection and library has its own Baseline. Undoing a matching **Task** adds the restored series to it.
 _Avoid_: Existing series list, snapshot, initial scan
 
 **Content Type**:
@@ -87,7 +87,7 @@ A unit of background work H-Tosho runs on the user's behalf, such as a library s
 _Avoid_: Job (the code's name for a Task; keep it out of user-facing language)
 
 **Undo preview**:
-A read-only list of the matches a **Task** applied, the earlier values that could return and the series that would be skipped. **Protected Fields** stay unless explicitly unlocked.
+A read-only list of the matches a **Task** applied, the earlier values that could return and the series that would be skipped. **Protected Fields** stay unless explicitly unlocked for this undo. **Undo this Task** starts a separate **Task** that rechecks each series before restoring it and clearing its match.
 
 **Settle**:
 A **Task** or download settles when nothing more will happen to it without the user. A Task settles when it completes, fails or is cancelled. A download settles when it completes or fails with no automatic retry pending; a cancelled download has settled, while a paused one or one with a retry scheduled has not. A Task retry is a new Task that settles on its own, and a download the user retries can settle again.

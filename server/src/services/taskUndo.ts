@@ -1,15 +1,19 @@
+import { createHash } from "node:crypto";
+import { getKavitaConnection } from "./settings.js";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
-import type { TaskUndoPage } from "../contracts/taskUndo.js";
+import type { TaskUndoPage, UndoCommand } from "../contracts/taskUndo.js";
 import type { Job } from "../jobs/queue.js";
 import { mapLimit } from "../lib/http.js";
 import type { KavitaClient } from "../kavita/client.js";
 import { parseJson } from "../contracts/guards.js";
 import { archiveResourceAsync } from "../lib/mutations.js";
+import { validateRestoreXml } from "../lib/comicInfoRestore.js";
 import { verifyArchiveSnapshot } from "../lib/cbz.js";
 import {
   resolveRestoreArchiveTargets,
   isArchiveSnapshot,
+  type ApprovedArchiveRestore,
 } from "./metadataArchiveRestore.js";
 import { coverHistory } from "./metadataCovers.js";
 import {
@@ -23,7 +27,7 @@ import {
 } from "../contracts/metadataRestore.js";
 import { prepareCoverRestores } from "./metadataCoverRestore.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
-import { captureMetadataSnapshot } from "./metadataHistory.js";
+import { captureMetadataSnapshotWithRaw } from "./metadataHistory.js";
 import { currentMatchConnection } from "./matchSuggestions.js";
 
 const matches = schema.taskMatches;
@@ -51,14 +55,19 @@ async function unchangedArchives(
   client: KavitaClient,
   current: MetadataSnapshot,
   operationId: string
-) {
+): Promise<ApprovedArchiveRestore[] | null> {
   const steps = schema.metadataOperationSteps;
   const recorded = getDb()
-    .select({ target: steps.target, after: steps.afterJson })
+    .select({
+      id: steps.id,
+      target: steps.target,
+      before: steps.beforeJson,
+      after: steps.afterJson,
+    })
     .from(steps)
     .where(eq(steps.operationId, operationId))
     .all();
-  if (!recorded.length) return 0;
+  if (!recorded.length) return [];
   try {
     const files = await resolveRestoreArchiveTargets(client, current);
     if (files.length !== recorded.length) return null;
@@ -72,29 +81,73 @@ async function unchangedArchives(
     const unchanged = await mapLimit(recorded, 4, async (row) => {
       const target = targets.get(await archiveResourceAsync(row.target));
       const expected = parseJson(row.after);
-      return (
-        target &&
-        isArchiveSnapshot(expected) &&
-        (await verifyArchiveSnapshot(target, expected))
-      );
+      const before = parseJson(row.before);
+      if (
+        !target ||
+        !isArchiveSnapshot(expected) ||
+        !isArchiveSnapshot(before) ||
+        before.contentHash !== expected.contentHash ||
+        !(await verifyArchiveSnapshot(target, expected))
+      )
+        throw new Error("Unverified archive");
+      validateRestoreXml(before.xml);
+      // A matching Task only rewrites Series. Restore its exact input, including
+      // the absence of ComicInfo.xml when the match created it.
+      return {
+        sourceId: row.id,
+        target,
+        expected,
+        desiredXml: before.xml,
+        mode: "title" as const,
+        fields: ["Series"],
+      };
     });
-    return unchanged.every(Boolean) ? files.length : null;
+    return unchanged;
   } catch {
     return null;
   }
 }
 
+export function reviewedAll(id: number, reviews: UndoCommand["reviews"]) {
+  const rows = getDb()
+    .select({ seriesId: matches.seriesId })
+    .from(matches)
+    .where(applied(id))
+    .orderBy(matches.seriesId)
+    .all();
+  return (
+    rows.length === reviews.length &&
+    rows.every((row, index) => row.seriesId === reviews[index].seriesId) &&
+    reviews.some((r) => r.review)
+  );
+}
+
+export interface UndoExecution {
+  seriesId: number;
+  installationId: string;
+  archives: ApprovedArchiveRestore[];
+  libraryId?: number;
+}
+
 export async function previewTaskUndo(
   client: KavitaClient,
   id: number,
-  cursor: number
+  cursor: number,
+  execution?: UndoExecution
 ): Promise<TaskUndoPage | null> {
   const key = currentMatchConnection();
+  const installationId =
+    execution?.installationId ??
+    (await client.fetchServerInfo().catch(() => null))?.installId;
+  const configured = getKavitaConnection().installId;
   const rows = getDb()
     .select({
       seriesId: matches.seriesId,
       operationId: matches.operationId,
       name: matches.name,
+      matchStatus: schema.seriesMatches.status,
+      confirmed: schema.seriesMatches.confirmed,
+      lastSynced: schema.seriesMatches.lastSyncedAt,
       beforeJson: operations.beforeJson,
       afterJson: operations.afterJson,
       // A later apply or unmatch can change identification without changing
@@ -108,18 +161,38 @@ export async function previewTaskUndo(
     })
     .from(matches)
     .leftJoin(operations, eq(operations.id, matches.operationId))
-    .where(and(applied(id), gt(matches.seriesId, cursor)))
+    .leftJoin(
+      schema.seriesMatches,
+      eq(schema.seriesMatches.kavitaSeriesId, matches.seriesId)
+    )
+    .where(
+      and(
+        applied(id),
+        execution
+          ? eq(matches.seriesId, execution.seriesId)
+          : gt(matches.seriesId, cursor)
+      )
+    )
     .orderBy(matches.seriesId)
     .limit(PAGE_SIZE + 1)
     .all();
   const items = await mapLimit(
     rows.slice(0, PAGE_SIZE),
     3,
-    async ({ beforeJson, afterJson, superseded, ...base }) => {
+    async ({
+      beforeJson,
+      afterJson,
+      superseded,
+      matchStatus,
+      confirmed,
+      lastSynced,
+      ...base
+    }) => {
       const { seriesId, operationId } = base;
 
       const skip = (skipReason: string) => ({
         ...base,
+        review: null,
         skipReason,
         archiveCount: 0,
         fields: [],
@@ -134,7 +207,18 @@ export async function previewTaskUndo(
       try {
         const beforeSnapshot = parseMetadataSnapshot(beforeJson);
         const after = parseMetadataSnapshot(afterJson);
-        const current = await captureMetadataSnapshot(client, seriesId, true);
+        if (
+          !installationId ||
+          !(beforeSnapshot.installationId || configured) ||
+          [
+            configured,
+            beforeSnapshot.installationId,
+            after.installationId,
+          ].some((saved) => saved && saved !== installationId)
+        )
+          return skip("Kavita installation changed or could not be verified.");
+        const { snapshot: current, series } =
+          await captureMetadataSnapshotWithRaw(client, seriesId, true);
         if (
           beforeSnapshot.series.libraryId !== after.series.libraryId ||
           beforeSnapshot.series.folderPath !== after.series.folderPath ||
@@ -145,32 +229,41 @@ export async function previewTaskUndo(
           changedMetadataFields(after, current).length
         )
           return skip("Series edited since this Task.");
-        const archiveCount = await unchangedArchives(
-          client,
-          current,
-          operationId
-        );
-        if (archiveCount === null)
+        const archives = await unchangedArchives(client, current, operationId);
+        if (archives === null)
           return skip(
             "Archive edited since this Task or no longer verifiable."
           );
+        const archiveCount = archives.length;
+        if (execution) {
+          execution.archives = archives;
+          execution.libraryId = current.series.libraryId;
+        }
         const policy = getFieldPolicy(seriesId);
-        const fields = changedMetadataFields(beforeSnapshot, after).map(
-          (field) => {
-            const before = beforeSnapshot.fields[field];
-            const reason =
-              getMetadataRestoreFieldAvailability(field, before).reason ??
-              (field === "title"
-                ? titleRestoreCapability(current.titleContext)
-                : null);
-            return {
-              field,
-              before,
-              protected: policy.lockedFields.some((f) => f === field),
-              reason,
-            };
-          }
-        );
+        const changed = changedMetadataFields(beforeSnapshot, after);
+        // Kavita can reject the rename after ComicInfo was already rewritten.
+        const archiveOnly =
+          !changed.includes("title") &&
+          archives.some((a) => a.desiredXml !== a.expected.xml);
+        if (archiveOnly) changed.push("title");
+        const fields = changed.map((field) => {
+          const before = beforeSnapshot.fields[field];
+          const reason =
+            field === "title" && archiveOnly
+              ? null
+              : (getMetadataRestoreFieldAvailability(field, before).reason ??
+                (field === "title"
+                  ? archiveCount
+                    ? titleRestoreCapability(current.titleContext)
+                    : "No recorded archives to pair with this title."
+                  : null));
+          return {
+            field,
+            before,
+            protected: policy.lockedFields.some((f) => f === field),
+            reason,
+          };
+        });
         const history = coverHistory(operationId);
         const checkpoints = [
           ...(history?.series ? [history.series] : []),
@@ -192,15 +285,32 @@ export async function previewTaskUndo(
         if (previews.some((c) => c.laterEdit))
           return skip("Cover edited since this Task.");
         const covers = previews.filter((c) => c.available);
-        return {
+        const item = {
           ...base,
           skipReason: null,
           archiveCount,
+          archiveOnly,
           fields,
           covers,
           unavailableCovers: checkpoints.length - covers.length,
           coverProtected: policy.lockedFields.includes("cover"),
         };
+        // Bind the review to the installation and the visible restore options.
+        const review = createHash("sha256")
+          .update(
+            JSON.stringify([
+              id,
+              installationId,
+              series.coverImage,
+              item,
+              policy.revision,
+              matchStatus,
+              confirmed,
+              lastSynced,
+            ])
+          )
+          .digest("hex");
+        return { ...item, review };
       } catch {
         return skip("Could not verify the current series in Kavita.");
       }

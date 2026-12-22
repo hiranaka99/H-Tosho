@@ -101,7 +101,17 @@ see earlier values, including retained covers. This option appears for runs
 that applied matches after the upgrade. Use **Next series** to review large
 runs in groups of 20. The preview skips series edited since the Task and
 explains when it cannot verify a series or find its history. Protected Fields
-stay unless you unlock them. The preview changes nothing.
+stay unless you unlock them for this undo. Your saved protection stays in place.
+
+On the last page, choose **Undo this Task**. If covers can return, first
+confirm that Kavita may resize or re-encode them. The new Task checks each
+series again before restoring it, including its indexed CBZ files. It lists
+restored, skipped and failed series under **Recorded result**. You can stop
+the Task between series. Each restore appears in **Metadata history**.
+
+Undo clears the restored series’ matches and adds them to the library’s
+Baseline. Scans can suggest those matches again. Only a manual action such
+as **Auto-match unmatched** can reapply them.
 
 Expand **Metadata history** in the comparison dialog to browse saved updates,
 including before/observed-after values, native Kavita locks, and captured archive

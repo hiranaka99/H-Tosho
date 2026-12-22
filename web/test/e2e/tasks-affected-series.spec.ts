@@ -97,6 +97,7 @@ test("preview undo checks series on demand and shows protected fields and skippe
       seriesId: 51,
       name: "Paper Moon",
       operationId: "one",
+      review: "review-one",
       archiveCount: 0,
       skipReason: null,
       fields: [
@@ -125,6 +126,7 @@ test("preview undo checks series on demand and shows protected fields and skippe
             ...item,
             seriesId: 52,
             operationId: "two",
+            review: null,
             name: "Sky",
             skipReason: "Series edited since this Task.",
             fields: [],
@@ -144,4 +146,35 @@ test("preview undo checks series on demand and shows protected fields and skippe
   await expect(panel.getByText(/stays unless you unlock/)).toBeVisible();
   await expect(panel.getByText(/Skipped · Series edited/)).toBeVisible();
   await expect(panel.getByText(/cover cannot be restored/)).toBeVisible();
+  await page.route("**/api/jobs/520/undo", (route) =>
+    route.fulfill({ status: 202, json: { id: 521 } })
+  );
+  await page.route("**/api/jobs/521", (route) =>
+    route.fulfill({
+      json: {
+        job: {
+          ...sampled,
+          id: 521,
+          type: "undo-task",
+          payload: { sourceJobId: 520 },
+          result: { restored: 1, skipped: 1, failed: 0, items: [] },
+        },
+        logs: [],
+      },
+    })
+  );
+  await panel.getByRole("checkbox", { name: /unlock genres/i }).check();
+  const posted = page.waitForRequest("**/api/jobs/520/undo");
+  await panel.getByRole("button", { name: "Undo this Task" }).click();
+  expect((await posted).postDataJSON()).toEqual({
+    reviews: [
+      { seriesId: 51, review: "review-one", unlock: ["genres"] },
+      { seriesId: 52, review: null, unlock: [] },
+    ],
+    acceptCoverConversion: false,
+  });
+  await expect(page).toHaveURL(/job=521/);
+  await expect(
+    taskPanel(page).getByText(/1 restored · 1 skipped · 0 failed/)
+  ).toBeVisible();
 });

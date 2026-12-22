@@ -427,6 +427,14 @@ behaviour is documented in the [README](../README.md) and the
   after the Task settles. `GET /jobs/:id/undo-preview?after=<seriesId>` checks
   20 series per page, three at a time, against current Kavita values, indexed
   archives and retained covers. It creates no restore plan or image backup.
+- `POST /jobs/:id/undo` takes the reviewed series from all pages, their
+  one-time unlocks and cover conversion consent. The `undo-task` executor
+  rechecks each review against fresh installation identity, metadata,
+  identification, protection, archives and covers inside the mutation boundary.
+  Each series gets a separate restore plan and linked history entry under the
+  same Task. Cancellation takes effect between series. After verification,
+  removing the match and adding the series to its library’s Baseline share a
+  transaction. A library without a Baseline starts from its current listing.
 - `services/metadataRestore.ts` owns short-lived reviewed previews, atomic
   idempotent approval/Task creation, durable pinned plans, expected-state
   checks, and linked restore operations. `contracts/metadataRestore.ts` shares

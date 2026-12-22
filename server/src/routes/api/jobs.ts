@@ -25,7 +25,13 @@ import { connectedClient, resolveJobContext, intParam } from "./helpers.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { taskListRevision } from "../../jobs/revision.js";
 import { revalidated, revisionTag } from "./revalidation.js";
-import { canPreviewUndo, previewTaskUndo } from "../../services/taskUndo.js";
+import { isUndoApproval } from "../../contracts/taskUndo.js";
+import { currentMatchConnection } from "../../services/matchSuggestions.js";
+import {
+  canPreviewUndo,
+  previewTaskUndo,
+  reviewedAll,
+} from "../../services/taskUndo.js";
 export const api = new Hono();
 api.post("/jobs", async (c) => {
   const body = await readJsonObject(c);
@@ -43,6 +49,8 @@ api.post("/jobs", async (c) => {
   const downloads = payload.downloads;
   if (needsDoujinFeatures(command.type, downloads) && !doujinFeaturesOn())
     return c.json({ error: DOUJIN_FEATURES_OFF }, 403);
+  if (command.type === "undo-task")
+    return c.json({ error: "Use the Task undo preview" }, 409);
   if (command.type === "restore-metadata")
     return c.json(
       {
@@ -159,6 +167,29 @@ api.get("/jobs/:id/undo-preview", async (c) => {
   return page
     ? c.json(page)
     : c.json({ error: "Kavita connection changed during preview" }, 409);
+});
+
+api.post("/jobs/:id/undo", async (c) => {
+  const id = intParam(c.req.param("id"));
+  const body = await readJsonObject(c);
+  if (!id || id < 0 || !isUndoApproval(body))
+    return c.json({ error: "Invalid Task undo approval" }, 400);
+  const job = jobQueue.get(id);
+  if (!job) return c.json({ error: "Task not found" }, 404);
+  if (!canPreviewUndo(job) || !reviewedAll(id, body.reviews))
+    return c.json({ error: "Review all series before undoing this Task" }, 409);
+  const { reviews, acceptCoverConversion } = body;
+  return c.json(
+    {
+      id: jobQueue.enqueue("undo-task", {
+        sourceJobId: id,
+        connectionKey: currentMatchConnection(),
+        reviews,
+        acceptCoverConversion,
+      }),
+    },
+    202
+  );
 });
 
 api.post("/jobs/:id/cancel", (c) => {

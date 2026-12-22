@@ -425,7 +425,7 @@ export class KavitaClient {
     return untilAborted(pending, signal);
   }
 
-  private async fetchServerInfo(): Promise<KavitaServerInfo> {
+  async fetchServerInfo(): Promise<KavitaServerInfo> {
     const path = "/Server/server-info-slim";
     const data = await this.getJson(
       path,
