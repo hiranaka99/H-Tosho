@@ -25,6 +25,10 @@ import {
   Sparkles,
 } from "lucide-react";
 import { cbzSeriesFiles } from "../lib/api/cbz";
+import {
+  isLibraryContentType,
+  type LibraryContentType,
+} from "../../../server/src/contracts/libraryContentType";
 import type { DoujinSource } from "../lib/api/doujin";
 import { fieldPolicy } from "../lib/api/fieldPolicy";
 import { enqueue as enqueueJob, jobs, type Job } from "../lib/api/jobs";
@@ -1633,26 +1637,23 @@ export function Libraries({ review = false }: { review?: boolean }) {
     setPage(1);
   }, []);
   type LibrarySettings = Awaited<ReturnType<typeof libraryOverride>>;
-  const updateLibrarySetting = async (
+  const updateLibrarySetting = async <
+    K extends "autoMatch" | "titleLanguage" | "contentType",
+  >(
     targetLibraryId: number,
-    patch:
-      | Pick<LibrarySettings, "autoMatch">
-      | Pick<LibrarySettings, "titleLanguage">
+    field: K,
+    value: LibrarySettings[K]
   ) => {
     const key = queryKeys.libraryOverride(targetLibraryId);
     await qc.cancelQueries({ queryKey: key });
     const previous = qc.getQueryData<LibrarySettings>(key);
     if (!previous) return undefined;
-    qc.setQueryData(key, { ...previous, ...patch });
-    // The other control can finish saving while this request is in flight.
-    const rollback =
-      "autoMatch" in patch
-        ? { autoMatch: previous.autoMatch }
-        : { titleLanguage: previous.titleLanguage };
+    qc.setQueryData(key, { ...previous, [field]: value });
+    // Other settings can finish saving while this request is in flight.
     return () =>
       qc.setQueryData<LibrarySettings>(
         key,
-        (current) => current && { ...current, ...rollback }
+        (current) => current && { ...current, [field]: previous[field] }
       );
   };
   const saveAutoMatch = useMutation({
@@ -1667,7 +1668,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     scope: { id: "library-auto-match" },
     // The switch flips in the cache at once; a refused save puts it back.
     onMutate: ({ libraryId: targetLibraryId, autoMatch }) =>
-      updateLibrarySetting(targetLibraryId, { autoMatch }),
+      updateLibrarySetting(targetLibraryId, "autoMatch", autoMatch),
     onError: (error, _variables, rollback) => {
       rollback?.();
       toast({
@@ -1688,7 +1689,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
     }) => saveLibraryOverride(targetLibraryId, { titleLanguage }),
     scope: { id: "library-title-language" },
     onMutate: ({ libraryId: targetLibraryId, titleLanguage }) =>
-      updateLibrarySetting(targetLibraryId, { titleLanguage }),
+      updateLibrarySetting(targetLibraryId, "titleLanguage", titleLanguage),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.identifyPreview() });
       void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
@@ -1698,6 +1699,30 @@ export function Libraries({ review = false }: { review?: boolean }) {
       toast({
         tone: "danger",
         title: "Could not update title language",
+        description: error instanceof Error ? error.message : String(error),
+      });
+    },
+  });
+
+  const saveContentType = useMutation({
+    mutationFn: ({
+      libraryId: targetLibraryId,
+      contentType,
+    }: {
+      libraryId: number;
+      contentType: LibraryContentType;
+    }) => saveLibraryOverride(targetLibraryId, { contentType }),
+    scope: { id: "library-content-type" },
+    onMutate: ({ libraryId: targetLibraryId, contentType }) =>
+      updateLibrarySetting(targetLibraryId, "contentType", contentType),
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: queryKeys.identify(), type: "inactive" });
+    },
+    onError: (error, _variables, rollback) => {
+      rollback?.();
+      toast({
+        tone: "danger",
+        title: "Could not update content type",
         description: error instanceof Error ? error.message : String(error),
       });
     },
@@ -2099,6 +2124,29 @@ export function Libraries({ review = false }: { review?: boolean }) {
                       <option value="keep">Keep current title</option>
                     </Select>
                   </div>
+                  <label className="flex flex-col gap-1 px-1 text-sm font-medium text-foreground">
+                    Content type
+                    <Select
+                      value={override.data?.contentType ?? "automatic"}
+                      onChange={(event) => {
+                        const contentType = event.target.value;
+                        if (
+                          selected !== null &&
+                          isLibraryContentType(contentType)
+                        )
+                          saveContentType.mutate({
+                            libraryId: selected,
+                            contentType,
+                          });
+                      }}
+                      disabled={selected === null || !override.data}
+                      className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 font-normal"
+                    >
+                      <option value="automatic">Automatic</option>
+                      <option value="manga">Manga</option>
+                      <option value="light-novel">Light novels</option>
+                    </Select>
+                  </label>
                 </>
               )}
             </LibraryToolsMenu>

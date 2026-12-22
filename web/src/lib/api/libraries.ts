@@ -1,6 +1,5 @@
 import type { SeriesMatchFields } from "./responses/seriesMatchFields";
 import type { Guarded } from "../../../../server/src/contracts/guards";
-import type { TitleLanguage } from "../../../../server/src/contracts/titleLanguage";
 import {
   type RequestSignalOption,
   request,
@@ -90,11 +89,7 @@ export const libraryOverride = (id: number, options?: RequestSignalOption) =>
 
 export const saveLibraryOverride = (
   id: number,
-  patch: Partial<{
-    priority: string[];
-    autoMatch: boolean;
-    titleLanguage: TitleLanguage | null;
-  }>
+  patch: Partial<Omit<Guarded<typeof isLibraryOverrideReply>, "libraryId">>
 ) =>
   request(isOk, `/libraries/${id}/override`, {
     method: "PUT",
