@@ -95,8 +95,9 @@ import {
 import { Switch } from "../components/switch";
 import { ConfirmDialog } from "../components/dialog";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
+import { lazyPart } from "../lib/lazyPart";
 const AppUpdatesCard = React.memo(
-  React.lazy(() =>
+  lazyPart(() =>
     import("../components/AppUpdatesCard").then((m) => ({
       default: m.AppUpdatesCard,
     }))
@@ -947,6 +948,9 @@ function clearingSetter<T>(
   };
 }
 
+const SAME_KAVITA_SERVER =
+  "H-Tosho recognized the same Kavita server at its new address. Your matches, Protected Fields, library settings and history were kept.";
+
 const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
   const qc = useQueryClient();
   const kavita = useQuery({
@@ -980,14 +984,25 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
         saved: value,
         result,
       });
+      const problem = result.connected
+        ? undefined
+        : describeKavitaProblem(result.test);
+      const cause = [problem?.cause, result.recordsMoved && SAME_KAVITA_SERVER]
+        .filter(Boolean)
+        .join(" ");
       setNotice(
-        result.connected
-          ? { tone: "success", title: `Saved. ${sentence(result.test)}` }
-          : {
+        problem
+          ? {
               tone: "warning",
               title: "Saved, but the connection test failed.",
-              ...describeKavitaProblem(result.test),
+              ...problem,
+              cause,
               canRestore: result.canRestore,
+            }
+          : {
+              tone: "success",
+              title: `Saved. ${sentence(result.test)}`,
+              cause: cause || undefined,
             }
       );
       return { ...value, apiKey: "" };
@@ -1754,8 +1769,8 @@ const MetadataProvidersCard = React.memo(function MetadataProvidersCard({
         ) : (
           <>
             <p className="text-sm text-muted">
-              Searched from top to bottom; the first confident match is used.
-              Drag or use the arrows to change the order. On/off switches apply
+              Searched from top to bottom; the first certain match is used. Drag
+              or use the arrows to change the order. On/off switches apply
               immediately.
             </p>
             <p role="status" aria-live="polite" className="sr-only">

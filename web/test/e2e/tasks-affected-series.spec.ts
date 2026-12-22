@@ -15,7 +15,7 @@ const sampled = jobFixture({
   status: "completed",
   progressCurrent: 1234,
   progressTotal: 1234,
-  result: { processed: 1234, matched: 1200, failed: 0 },
+  result: { processed: 1234, matched: 1200, suggested: 34, failed: 0 },
   startedAt: "2026-12-02T08:00:00Z",
   finishedAt: "2026-12-02T09:00:00Z",
   context: {
@@ -67,4 +67,16 @@ test("a Task with a sampled series list shows its full count beside the sample",
     panel.getByText("Showing 50 of 1234 affected series.", { exact: true })
   ).toBeVisible();
   await expect(panel.getByText("Library title 50")).toBeVisible();
+});
+
+test("a matching Task says how many series have matches to review", async ({
+  page,
+}) => {
+  await page.goto("/jobs?job=520");
+  await expect(
+    taskPanel(page).getByText(/34 with matches to review on Home/)
+  ).toBeVisible();
+  await expect(
+    page.getByText("1200 matched · 34 to review on Home")
+  ).toBeVisible();
 });

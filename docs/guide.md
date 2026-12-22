@@ -159,8 +159,17 @@ yourself are left alone.
 ### Match new additions automatically
 
 H-Tosho checks your libraries regularly and matches newly added series without
-asking. This is on by default for every library. To turn it off for one, open
-**Library actions** and switch off **Auto-match new series**.
+asking when the match is certain. This is on by default for every library. To
+turn it off for one, open **Library actions** and switch off **Auto-match new
+series**.
+
+A match is certain when the titles are the same or nearly the same, no part
+number differs or is missing on one side, and no other candidate fits equally
+well. Any other match of 72% or more is only a suggestion: it appears under
+**Matches to review** on Home, and nothing is written to Kavita or to your files
+until you choose **Apply & Sync**. Two different works with the same title, for
+example, always wait for your choice. The same rule applies to **Refresh
+library** and **Auto-match N unmatched**.
 
 Your existing series are not changed automatically. The first time a scan or
 **Refresh library** sees a library, H-Tosho records the series already in it as
@@ -173,8 +182,8 @@ series added from then on are matched automatically. Kavita must be reachable
 for that.
 
 To match existing series in bulk, choose **Auto-match N unmatched** in the
-library. It applies each confident match without asking, including to series in
-the baseline.
+library. It applies each certain match without asking, including to series in
+the baseline, and leaves the rest as suggestions on Home.
 
 If you upgraded from a version without baselines, libraries that a completed
 scan had already covered keep being matched as before.
@@ -189,7 +198,9 @@ markers at the end of a name are ignored, so "Berserk Vol. 3" matches "Berserk"
 exactly, but different parts of a series are told apart. A longer title that only
 contains your series' title scores lower.
 
-Unconfirmed matches below 80% confidence appear in **Needs review**. Choose
+Unconfirmed matches below 80% confidence appear in **Needs review**. These are
+matches that an earlier version of H-Tosho applied by itself: they stay as they
+are until you review them. Choose
 **Start review** to work through the filtered queue. **Apply & next** queues the
 selected changes and opens the next series; **Skip to next** leaves it unchanged.
 The queue position stays visible, and closing returns you to the library list.
@@ -202,6 +213,22 @@ Use `tag:romance` to search tags only, or `tag:"slice of life"` for a multiword
 tag. Matching is case-insensitive and supports partial tag names. Tag searches
 work with the match-status filter and across all result pages. Tags come from
 Kavita metadata; stored match tags are used if that metadata is unavailable.
+
+### Move Kavita to a new address
+
+When your Kavita server gets a new address, enter it under **Settings → Kavita →
+Kavita connection** and save. H-Tosho compares the installation ID Kavita
+reports. If it is the same server, your matches, Protected Fields, suggestions,
+library settings, history and Tasks move to the new address, and Settings says
+that the server was recognized. If you had used the new address before, your
+current records win over the ones saved for it, and fields protected in either
+stay protected.
+
+A different server gets its own records. Switch back to the earlier address to
+return to that server's records. Servers also stay separate when H-Tosho does not
+know the ID of one of them, for example because the new address could not be
+reached when you saved it. After upgrading from a version that did not store
+the ID, open H-Tosho once while Kavita is still at its old address.
 
 ### Provider updates for matched series
 
@@ -600,3 +627,8 @@ H-Tosho can check for new GitHub releases and update itself from **Settings → 
 
 You stay signed in across restarts and updates, for up to 30 days after signing
 in. Changing your username or password signs out every other browser.
+
+A tab that was open during an update may say **H-Tosho was updated** when you
+open a page or dialog it can no longer load. Choose **Reload** to continue.
+The message never reloads the tab by itself, so you can save unsaved changes
+first (**Not now** returns you to the page).

@@ -251,6 +251,47 @@ test("saving a Kavita connection shows the save's test result without checking K
   expect(errors).toEqual([]);
 });
 
+for (const [name, reply, title] of [
+  [
+    "a move of the same Kavita server",
+    { connected: true, test: "Connected (Kavita 0.9.1.0)", error: null },
+    "Saved. Connected (Kavita 0.9.1.0).",
+  ],
+  [
+    "a move of the same Kavita server whose test failed",
+    { connected: false, test: "Unauthorized", error: "Unauthorized" },
+    "Saved, but the connection test failed.",
+  ],
+] as const)
+  test(`${name} says that its records were kept`, async ({ page }) => {
+    await page.route("**/api/kavita/connection", (route) =>
+      route.fulfill({
+        json: {
+          saved: true,
+          canRestore: !reply.connected,
+          version: reply.connected ? "0.9.1.0" : null,
+          recordsMoved: true,
+          previousBaseUrl: "https://a.test",
+          ...reply,
+        },
+      })
+    );
+    await page.goto("/settings");
+    await page.locator("#kavita-base-url").fill("https://b.test");
+    await page.locator("#kavita-auth-key").fill("key");
+    await page
+      .getByRole("region", { name: "Unsaved settings" })
+      .getByRole("button", { name: "Save changes", exact: true })
+      .click();
+    const card = page.locator("#kavita-connection");
+    await expect(card.getByText(title, { exact: true })).toBeVisible();
+    await expect(
+      card.getByText(
+        "H-Tosho recognized the same Kavita server at its new address. Your matches, Protected Fields, library settings and history were kept."
+      )
+    ).toBeVisible();
+  });
+
 test("login, lazy page navigation, deep links, theme and logout work", async ({
   page,
 }, testInfo) => {

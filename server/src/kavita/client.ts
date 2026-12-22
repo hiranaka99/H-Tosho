@@ -265,6 +265,8 @@ const same = (
 export class KavitaClient {
   private readonly baseUrl: string;
   private readonly apiKey: string;
+  /** The installation ID Kavita last reported to this client. */
+  installId?: string;
 
   constructor(baseUrl: string, apiKey: string) {
     this.baseUrl = baseUrl
@@ -435,6 +437,7 @@ export class KavitaClient {
         `Kavita server info at ${this.url(path)} did not include kavitaVersion.`
       );
     }
+    this.installId = data.installId || undefined;
     return {
       version: data.kavitaVersion,
       installId: data.installId ?? undefined,
@@ -454,10 +457,13 @@ export class KavitaClient {
     // Reachability/version and auth/admin checks read independent endpoints —
     // fetch both up front so a slow server pays only one round-trip latency.
     // Server info is asked of Kavita, never the cache: this checks reachability.
-    const [info, user] = await Promise.all([
-      this.fetchServerInfo(),
-      this.getCurrentUser(),
-    ]);
+    // Its answer is awaited first, so `installId` is known even when the user
+    // turns out not to be an admin.
+    const serverInfo = this.fetchServerInfo();
+    const account = this.getCurrentUser();
+    account.catch(() => {});
+    const info = await serverInfo;
+    const user = await account;
     if (!isVersionAtLeast(info.version, KAVITA_MIN_SERVER_VERSION)) {
       throw new Error(
         `Kavita ${info.version} is not supported. H-Tosho requires Kavita ${KAVITA_MIN_SERVER_VERSION} or newer.`

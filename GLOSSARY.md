@@ -27,6 +27,10 @@ _Avoid_: Preferred language (that is the language of the release or a search), l
 The series a Kavita library already held the first time H-Tosho scanned it, or when **Auto-match new series** was last turned on for it. Scans never match these series automatically; they are offered as **Match Suggestions** instead. Each Kavita connection and library has its own Baseline.
 _Avoid_: Existing series list, snapshot, initial scan
 
+**Certain Match**:
+A **Metadata Provider** entry H-Tosho may apply to a series without anyone choosing it: the title is the same or nearly the same, the part numbers agree, and no other entry fits equally well. Anything less certain becomes a **Match Suggestion**.
+_Avoid_: Confident match, exact match (a near-exact title can be certain, and an exact title shared by two works is not)
+
 **Match Suggestion**:
 A **Metadata Provider** entry H-Tosho found for a series without a match and offers for review on Home. It changes nothing in Kavita or in files until the user applies it.
 _Avoid_: Suggested match, candidate (one series can have several candidates; the Match Suggestion offers the best one not rejected), automatic match
