@@ -23,6 +23,7 @@ const { saveFieldPolicy, getFieldPolicy } =
 const { diffMatchedMetadata } =
   await import("../src/contracts/matchUpdates.js");
 const { api } = await import("../src/routes/api.js");
+const { JobCancelled } = await import("../src/jobs/queue.js");
 initDb();
 
 const provider = getProvider("anilist")!;
@@ -299,6 +300,59 @@ test("Discord announces each provider state once", async () => {
   await refresh();
   assert.equal(discordPosts.length, 2);
 });
+
+for (const cancel of [false, true])
+  test(`a rate-limited provider update alert ${cancel ? "stops waiting when the Task is cancelled" : "is sent after the wait"} and is never sent later`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    setNotificationSettings({
+      discord: { enabled: true, webhookUrl: "https://discord.test/webhook" },
+    });
+    match(1, base());
+    latest = { 100: base({ genres: ["Drama", "Romance"] }) };
+    const answer = globalThis.fetch;
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const response = await answer(input as string, init);
+      return String(input).startsWith("https://discord.test/") &&
+        discordPosts.length === 1
+        ? new Response(null, {
+            status: 429,
+            headers: { "retry-after": "400" },
+          })
+        : response;
+    }) as typeof fetch;
+    const controller = new AbortController();
+    const waiting = Promise.withResolvers<void>();
+    const lines: string[] = [];
+    const pending = refreshMatchedSeries({
+      checkCancelled() {},
+      progress() {},
+      log: (_level, message) => {
+        lines.push(message);
+        if (/Discord asked.* 400s/.test(message)) waiting.resolve();
+      },
+      signal: controller.signal,
+    });
+    // Also settles, and fails below, when the Task ends without waiting.
+    await Promise.race([waiting.promise, pending]);
+    assert.ok(lines.some((line) => /Discord asked/.test(line)));
+    assert.equal(discordPosts.length, 1);
+    if (cancel) {
+      controller.abort(new JobCancelled());
+      await assert.rejects(pending, JobCancelled);
+    } else {
+      // The wait starts right after its log line.
+      await new Promise((resolve) => setImmediate(resolve));
+      t.mock.timers.tick(400_000);
+      await pending;
+      assert.ok(
+        lines.includes("Discord notification sent for 1 provider update")
+      );
+    }
+    const sent = cancel ? 1 : 2;
+    assert.equal(discordPosts.length, sent);
+    await refresh();
+    assert.equal(discordPosts.length, sent);
+  });
 
 test("provider read failures are reported without inventing updates", async () => {
   match(1, base());

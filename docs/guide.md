@@ -558,6 +558,11 @@ in the normal **Tasks** history and logs. Following does not maintain a separate
 delivery log, daily digest, or notification retry queue. Notifications never
 download galleries.
 
+When many alerts arrive together, Discord may ask H-Tosho to slow down. The
+Task then waits as long as Discord asks and sends the alert again, up to three
+times. Its log shows the wait, and cancelling the Task ends it. Alerts that
+still fail are listed in the Task and are not sent later.
+
 ## Anonymous usage data
 
 H-Tosho sends a small anonymous report once a day: its version, platform, which
