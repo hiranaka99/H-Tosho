@@ -22,13 +22,17 @@ jobs:
           ref: ${{ github.event.release.tag_name }}
           persist-credentials: false
 
+      # Keep the whole index locally so the tags point to exactly what we tested.
+      - name: Enable the containerd image store
+        uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
+        with:
+          daemon-config: |
+            { "features": { "containerd-snapshotter": true } }
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -47,35 +51,24 @@ jobs:
             type=semver,pattern={{version}}
             type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
 
-      - name: Build linux/amd64 image locally
+      - name: Build the multi-platform image locally
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           load: true
-          tags: h-tosho:check-amd64
+          tags: h-tosho:check
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=linux-amd64
-          cache-to: type=gha,scope=linux-amd64,mode=max
+          cache-from: |
+            type=gha,scope=linux-amd64
+            type=gha,scope=linux-arm64
 
       - name: Check linux/amd64 image
         run: |
           docker pull --platform linux/amd64 ghcr.io/hiranaka99/h-tosho:latest
           node scripts/check-image.mjs --platform linux/amd64 \
-            --image h-tosho:check-amd64 --previous ghcr.io/hiranaka99/h-tosho:latest
-
-      - name: Build linux/arm64 image locally
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/arm64
-          load: true
-          tags: h-tosho:check-arm64
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=linux-arm64
-          cache-to: type=gha,scope=linux-arm64,mode=max
+            --image h-tosho:check --previous ghcr.io/hiranaka99/h-tosho:latest
 
       - name: Check linux/arm64 image
         run: |
@@ -83,11 +76,10 @@ jobs:
           # Until the last stable release also ships ARM64, seed the upgrade volume with its amd64 image.
           if ! docker pull --platform "$previous_platform" ghcr.io/hiranaka99/h-tosho:latest; then
             previous_platform="linux/amd64"
-            docker pull --platform "$previous_platform" ghcr.io/hiranaka99/h-tosho:latest
           fi
           node scripts/check-image.mjs --platform linux/arm64 \
             --previous-platform "$previous_platform" \
-            --image h-tosho:check-arm64 --previous ghcr.io/hiranaka99/h-tosho:latest
+            --image h-tosho:check --previous ghcr.io/hiranaka99/h-tosho:latest
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -96,18 +88,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push the checked multi-platform image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: |
-            type=gha,scope=linux-amd64
-            type=gha,scope=linux-arm64
+      - name: Push the checked image under each release tag
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          while IFS= read -r tag; do
+            docker tag h-tosho:check "$tag"
+            docker push "$tag"
+          done <<< "$TAGS"
 
   release-bundle:
     name: Publish in-app update bundle
