@@ -256,12 +256,12 @@ for (const [type, enqueue] of readOnlyTasks) {
 }
 
 test("a Kavita connection change drops every cached listing", async () => {
-  const { refetched } = await afterWrite(() =>
+  const { refetched } = await afterWrite(() => {
     setKavitaConnection({
       baseUrl: getKavitaConnection().baseUrl,
       apiKey: "rotated-secret",
-    })
-  );
+    });
+  });
   assert.ok(refetched);
 });
 

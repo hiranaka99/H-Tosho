@@ -1,0 +1,454 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, beforeEach, test } from "node:test";
+import { sql } from "drizzle-orm";
+import { readJson } from "./helpers/json.js";
+import {
+  fakeKavita,
+  scanJob,
+  type FakeLibraries,
+} from "./helpers/scanKavita.js";
+
+process.env.HTOSHO_DATA_DIR = mkdtempSync(
+  path.join(tmpdir(), "htosho-server-move-")
+);
+// The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
+const { initDb, getDb, schema } = await import("../src/db/index.js");
+initDb();
+const { setKavitaConnection, setProviderSetting } =
+  await import("../src/services/settings.js");
+const { getProvider } = await import("../src/providers/registry.js");
+const { runJob } = await import("../src/jobs/executor.js");
+const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
+const { libraryBaseline, recordLibraryBaseline } =
+  await import("../src/services/libraryBaselines.js");
+const { api } = await import("../src/routes/api.js");
+Object.assign(kavitaScanTiming, { pollMs: 1, graceMs: 2 });
+
+const originalFetch = globalThis.fetch;
+/** The fake Kavita servers on the network, by address. */
+const network = new Map<string, ReturnType<typeof fakeKavita>>();
+globalThis.fetch = async (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  const server = network.get(new URL(url).origin);
+  if (!server) return new Response("nothing here", { status: 404 });
+  return server.fetch(input, init);
+};
+after(() => {
+  globalThis.fetch = originalFetch;
+});
+
+const provider = getProvider("anilist")!;
+beforeEach(() => {
+  network.clear();
+  // Leave the previous test's server and its records behind.
+  setKavitaConnection({ baseUrl: "", apiKey: "" });
+  for (const id of ["anilist", "mangadex", "myanimelist"])
+    setProviderSetting(id, { enabled: id === "anilist" });
+  // Every series has one candidate with exactly its title.
+  provider.search = async (title) => [
+    {
+      providerId: "anilist",
+      providerSeriesId: title,
+      title,
+      type: "MANGA",
+    },
+  ];
+  provider.getSeriesMetadata = async (id) => ({
+    providerId: "anilist",
+    providerSeriesId: id,
+    title: id,
+    description: "From the provider",
+    genres: ["Drama"],
+    tags: [],
+    writers: [],
+    artists: [],
+  });
+});
+
+let addresses = 0;
+/** An address nothing has been saved for. */
+const newAddress = () => `https://kavita-${++addresses}.test`;
+
+/** Put a new server on the network; `installId` is what it reports. */
+function serverAt(
+  baseUrl: string,
+  installId?: string,
+  libraries: FakeLibraries = {}
+) {
+  const kavita = fakeKavita(libraries, installId);
+  network.set(baseUrl, kavita);
+  return kavita;
+}
+
+async function call(method: string, route: string, body?: unknown) {
+  const response = await api.request(route, {
+    method,
+    headers: { "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const reply = await readJson(response);
+  assert.equal(response.status, 200, JSON.stringify(reply));
+  return reply;
+}
+
+/** Save the connection as Settings does. */
+const connect = (baseUrl: string) =>
+  call("POST", "/kavita/connection", { baseUrl, apiKey: "key" });
+
+async function protectedFields(seriesId: number): Promise<string[]> {
+  return (await call("GET", `/series/${seriesId}/field-locks`)).lockedFields;
+}
+
+async function protect(seriesId: number, ...lockedFields: string[]) {
+  const { revision } = await call("GET", `/series/${seriesId}/field-locks`);
+  await call("PUT", `/series/${seriesId}/field-locks`, {
+    lockedFields,
+    expectedRevision: revision,
+  });
+}
+
+const scan = () => runJob(scanJob(), () => {});
+
+test("a scan after the server moved to a new address leaves a Protected Field unchanged", async () => {
+  const [before, moved] = [newAddress(), newAddress()];
+  const kavita = serverAt(before, "install-a", { 1: [] });
+  await connect(before);
+  await scan();
+  // Added after the baseline, so the next scan matches it automatically.
+  kavita.state.libraries = { 1: [11] };
+  await protect(11, "summary");
+
+  network.delete(before);
+  network.set(moved, kavita);
+  await connect(moved);
+  await scan();
+
+  const metadata = kavita.writes
+    .filter(({ url }) => url.endsWith("/Series/metadata"))
+    .map(({ body }) => JSON.stringify(body));
+  assert.equal(metadata.length > 0, true, "the scan matched the new series");
+  assert.match(metadata.join(), /Drama/);
+  assert.doesNotMatch(metadata.join(), /From the provider/);
+});
+
+/** The tables of the open database whose rows belong to one Kavita address. */
+const connectionTables = getDb()
+  .all<{ name: string }>(
+    sql`SELECT m.name FROM sqlite_master m, pragma_table_info(m.name) c
+        WHERE m.type = 'table' AND c.name = 'connection_key' ORDER BY m.name`
+  )
+  .map(({ name }) => name);
+
+/** Insert a row with a made-up value in each column that needs one. */
+function insertRow(table: string, connectionKey: string) {
+  const columns = getDb().all<{ name: string; type: string }>(
+    sql`SELECT name, type FROM pragma_table_info(${table})
+        WHERE "notnull" AND dflt_value IS NULL`
+  );
+  const values = columns.map(({ name, type }) => {
+    if (name === "connection_key") return sql`${connectionKey}`;
+    return type.toUpperCase() === "TEXT" ? sql`'made up'` : sql`77`;
+  });
+  getDb().run(
+    sql`INSERT INTO ${sql.identifier(table)}
+        (${sql.join(
+          columns.map(({ name }) => sql.identifier(name)),
+          sql`, `
+        )}) VALUES (${sql.join(values, sql`, `)})`
+  );
+}
+
+const rowsAt = (table: string, connectionKey: string) =>
+  getDb().get<{ count: number }>(
+    sql`SELECT count(*) AS count FROM ${sql.identifier(table)}
+        WHERE connection_key = ${connectionKey}`
+  ).count;
+
+for (const table of connectionTables)
+  test(`${table} rows move with the server`, async () => {
+    const [before, moved] = [newAddress(), newAddress()];
+    network.set(moved, serverAt(before, "install-a"));
+    await connect(before);
+    insertRow(table, before);
+    await connect(moved);
+    assert.deepEqual([rowsAt(table, before), rowsAt(table, moved)], [0, 1]);
+  });
+
+/** Records that are kept for the connected server without naming its address. */
+function matchSeries(seriesId: number, providerSeriesId: string) {
+  const db = getDb();
+  db.insert(schema.seriesMatches)
+    .values({
+      kavitaSeriesId: seriesId,
+      status: "matched",
+      providerId: "anilist",
+      providerSeriesId,
+    })
+    .run();
+  db.insert(schema.syncHistory)
+    .values({
+      kavitaSeriesId: seriesId,
+      seriesTitle: providerSeriesId,
+      action: "matched",
+    })
+    .run();
+  db.insert(schema.libraryOverrides)
+    .values({ libraryId: seriesId, priorityJson: "[]", autoMatch: false })
+    .run();
+}
+const matches = () =>
+  Object.fromEntries(
+    getDb()
+      .select()
+      .from(schema.seriesMatches)
+      .all()
+      .map((row) => [row.kavitaSeriesId, row.providerSeriesId])
+  );
+const historyTitles = () =>
+  getDb()
+    .select()
+    .from(schema.syncHistory)
+    .orderBy(schema.syncHistory.id)
+    .all()
+    .map((row) => row.seriesTitle);
+const autoMatchIsOff = async (libraryId: number) =>
+  !(await call("GET", `/libraries/${libraryId}/override`)).autoMatch;
+
+test("matches, history and library settings are kept when the same server moves", async () => {
+  const [before, moved] = [newAddress(), newAddress()];
+  network.set(moved, serverAt(before, "install-a"));
+  assert.equal((await connect(before)).recordsMoved, false);
+  matchSeries(11, "kept");
+  assert.equal((await connect(moved)).recordsMoved, true);
+  assert.deepEqual(matches(), { 11: "kept" });
+  assert.deepEqual(historyTitles(), ["kept"]);
+  assert.equal(await autoMatchIsOff(11), true);
+});
+
+for (const [name, first, second] of [
+  ["a different server", "install-a", "install-b"],
+  ["a server that reports no ID", "install-a", undefined],
+  ["a server that replaces one without an ID", undefined, "install-b"],
+  ["two servers without an ID", undefined, undefined],
+] as const)
+  test(`records stay separate for ${name}, and switching back restores them`, async () => {
+    const [a, b] = [newAddress(), newAddress()];
+    serverAt(a, first);
+    serverAt(b, second);
+    await connect(a);
+    matchSeries(11, "first server");
+    await protect(11, "title");
+    assert.equal((await connect(b)).recordsMoved, false);
+    assert.deepEqual(matches(), {});
+    assert.deepEqual(await protectedFields(11), []);
+    assert.equal((await connect(a)).recordsMoved, false);
+    assert.deepEqual(matches(), { 11: "first server" });
+    assert.deepEqual(await protectedFields(11), ["title"]);
+  });
+
+/** Give the server records at two addresses, as moves before IDs were stored did. */
+async function splitServer(atMoved: () => unknown, atBefore: () => unknown) {
+  const [before, moved] = [newAddress(), newAddress()];
+  const kavita = serverAt(before, undefined, { 1: [] });
+  network.set(moved, kavita);
+  await connect(moved);
+  await atMoved();
+  await connect(before);
+  await atBefore();
+  kavita.state.installId = "install-a";
+  await connect(before);
+  return { before, moved, kavita };
+}
+
+test("current records win over those saved at the new address, and Protected Fields are combined", async () => {
+  const { before, moved } = await splitServer(
+    async () => {
+      matchSeries(11, "saved");
+      matchSeries(12, "only saved");
+      await protect(11, "title", "summary");
+      await protect(12, "genres");
+    },
+    async () => {
+      matchSeries(11, "current");
+      await protect(11, "summary", "cover");
+      await protect(13, "tags");
+    }
+  );
+  const { revision } = await call("GET", "/series/11/field-locks");
+  assert.equal((await connect(moved)).recordsMoved, true);
+
+  assert.deepEqual(matches(), { 11: "current", 12: "only saved" });
+  assert.deepEqual(historyTitles(), ["saved", "only saved", "current"]);
+  assert.equal(await autoMatchIsOff(12), true);
+  assert.deepEqual(await protectedFields(11), ["title", "summary", "cover"]);
+  assert.deepEqual(await protectedFields(12), ["genres"]);
+  assert.deepEqual(await protectedFields(13), ["tags"]);
+  // An editor opened before the move must reload rather than undo the merge.
+  assert.notEqual(
+    (await call("GET", "/series/11/field-locks")).revision,
+    revision
+  );
+
+  // Everything lives at the new address now: the old one starts afresh.
+  serverAt(before, "install-b");
+  await connect(before);
+  assert.deepEqual(matches(), {});
+  assert.deepEqual(await protectedFields(11), []);
+});
+
+test("a library's current baseline replaces the one saved at the new address", async () => {
+  const { moved } = await splitServer(
+    () => {
+      recordLibraryBaseline(1, [11, 12]);
+      recordLibraryBaseline(2, [21]);
+    },
+    () => recordLibraryBaseline(1, [11])
+  );
+  await connect(moved);
+  assert.deepEqual([...(libraryBaseline(1) ?? [])], [11]);
+  assert.deepEqual([...(libraryBaseline(2) ?? [])], [21]);
+});
+
+test("a server that moves to another server's old address never gets that server's records", async () => {
+  const [a, b] = [newAddress(), newAddress()];
+  const first = serverAt(a, "install-a");
+  const second = serverAt(b, "install-b");
+  await connect(b);
+  matchSeries(11, "second server");
+  await protect(11, "title");
+  const taskId = saveDiscovery(b);
+  await connect(a);
+  matchSeries(12, "first server");
+  await protect(12, "summary");
+
+  network.set(a, second);
+  network.set(b, first);
+  assert.equal((await connect(b)).recordsMoved, true);
+  assert.deepEqual(matches(), { 12: "first server" });
+  assert.deepEqual(await protectedFields(11), []);
+  assert.deepEqual(await protectedFields(12), ["summary"]);
+
+  await connect(a);
+  assert.deepEqual(matches(), { 11: "second server" });
+  assert.deepEqual(await protectedFields(11), ["title"]);
+  assert.equal(savedJob(taskId).payload.connectionKey, a);
+});
+
+/** A failed download discovery Task, whose command names the server's address. */
+function saveDiscovery(connectionKey: string): number {
+  return Number(
+    getDb()
+      .insert(schema.jobs)
+      .values({
+        type: "scan-downloaded",
+        status: "failed",
+        payloadJson: JSON.stringify({ path: "/library/a", connectionKey }),
+      })
+      .run().lastInsertRowid
+  );
+}
+function savedJob(id: number) {
+  const row = getDb()
+    .select()
+    .from(schema.jobs)
+    .all()
+    .find((job) => job.id === id)!;
+  return {
+    payload: JSON.parse(row.payloadJson) as { connectionKey?: string },
+    state: JSON.parse(row.stateJson) as {
+      mergeProtection?: { connectionKey?: string };
+    },
+  };
+}
+
+test("Tasks keep working for the server at its new address", async () => {
+  const [before, moved] = [newAddress(), newAddress()];
+  network.set(moved, serverAt(before, "install-a"));
+  await connect(before);
+  const discovery = saveDiscovery(before);
+  const merge = Number(
+    getDb()
+      .insert(schema.jobs)
+      .values({
+        type: "merge-series",
+        status: "failed",
+        payloadJson: "{}",
+        stateJson: JSON.stringify({
+          mergeProtection: { connectionKey: before, seriesName: "Kept" },
+        }),
+      })
+      .run().lastInsertRowid
+  );
+  await connect(moved);
+  assert.equal(savedJob(discovery).payload.connectionKey, moved);
+  assert.deepEqual(savedJob(merge).state.mergeProtection, {
+    connectionKey: moved,
+    seriesName: "Kept",
+  });
+});
+
+for (const [name, reach] of [
+  ["the connection status is checked", () => call("GET", "/kavita/status")],
+  ["a scan runs", scan],
+  [
+    "match suggestions are looked for",
+    () => runJob(scanJob("scan-matchable"), () => {}),
+  ],
+] as const)
+  test(`an existing install learns the server's ID when ${name}`, async () => {
+    const [before, moved] = [newAddress(), newAddress()];
+    network.set(moved, serverAt(before, "install-a", { 1: [] }));
+    // Saved by a version that did not store the ID.
+    setKavitaConnection({ baseUrl: before, apiKey: "key" });
+    await protect(11, "title");
+    await reach();
+    assert.equal((await connect(moved)).recordsMoved, true);
+    assert.deepEqual(await protectedFields(11), ["title"]);
+  });
+
+test("a move is recognized although the new Auth Key is refused, and reverting it moves the records back", async () => {
+  const [before, moved] = [newAddress(), newAddress()];
+  const kavita = serverAt(before, "install-a");
+  network.set(moved, kavita);
+  await connect(before);
+  matchSeries(11, "kept");
+  await protect(11, "title");
+  kavita.state.admin = false;
+  const saved = await connect(moved);
+  assert.deepEqual(
+    [saved.connected, saved.recordsMoved, saved.canRestore],
+    [false, true, true]
+  );
+  assert.deepEqual(await protectedFields(11), ["title"]);
+
+  await call("POST", "/kavita/connection/restore");
+  assert.deepEqual(matches(), { 11: "kept" });
+  assert.deepEqual(await protectedFields(11), ["title"]);
+  // The restored connection still knows its ID.
+  assert.equal((await connect(moved)).recordsMoved, true);
+});
+
+test("a failed save keeps the ID the address reported before", async () => {
+  const [before, moved] = [newAddress(), newAddress()];
+  const kavita = serverAt(before, "install-a");
+  await connect(before);
+  await protect(11, "title");
+  network.delete(before);
+  assert.equal((await connect(before)).connected, false);
+  network.set(moved, kavita);
+  assert.equal((await connect(moved)).recordsMoved, true);
+  assert.deepEqual(await protectedFields(11), ["title"]);
+});
+
+test("the server's ID stays out of the status reply", async () => {
+  const address = newAddress();
+  serverAt(address, "install-a");
+  await connect(address);
+  assert.doesNotMatch(
+    JSON.stringify(await call("GET", "/kavita/status")),
+    /install-a/
+  );
+});

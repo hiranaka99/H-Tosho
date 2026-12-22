@@ -51,6 +51,7 @@ import {
   clearLibraryOverrides,
   getLibraryOverride,
   providerOrderFor,
+  rememberKavitaInstallId,
 } from "../services/settings.js";
 import {
   autoMatch,
@@ -267,6 +268,21 @@ function connectedClientOrNull(): KavitaClient | null {
 }
 
 /**
+ * An install from before H-Tosho kept Kavita's installation ID may run
+ * unattended until Kavita moves, so its regular scans ask for the ID too.
+ */
+async function learnKavitaInstallId(): Promise<void> {
+  const { baseUrl, installId } = getKavitaConnection();
+  if (installId) return;
+  try {
+    const info = await connectedClientOrNull()?.getServerInfo();
+    rememberKavitaInstallId(baseUrl, info?.installId);
+  } catch {
+    // The scan itself does not need the ID; the next one asks again.
+  }
+}
+
+/**
  * apply-series job: push one user-selected candidate onto a single series.
  * applySeriesMatch owns the flow and the match-row update; this wrapper adds
  * history and the job summary. Hard failures (missing folder,
@@ -394,14 +410,17 @@ async function executeTypedJob(
   switch (typed.type) {
     case "scan-downloaded":
       return runDownloadedMatchDiscovery(typed, log, signal);
-    case "scan-matchable":
-      return scanMatchSuggestions({
+    case "scan-matchable": {
+      const result = await scanMatchSuggestions({
         signal,
         checkCancelled: () => throwIfJobCancelled(job.id),
         progress: (current, total) =>
           jobQueue.setProgress(job.id, current, total),
         log,
       });
+      await learnKavitaInstallId();
+      return result;
+    }
     case "refresh-matched":
       return refreshMatchedSeries({
         signal,
@@ -503,6 +522,7 @@ async function runMatchingJob(
   switch (job.type) {
     case "scan-new": {
       const allLibs = await client.getLibraries();
+      await learnKavitaInstallId();
       // An explicit libraryId (from the Libraries page) scopes the scan to one
       // library; the scheduled auto-scan enqueues without a payload and stays global.
       const libs =

@@ -53,6 +53,8 @@ export const isSaveConnectionReply = objectOf({
   /** The saved server's version and test error; the server's status cache already holds them. */
   version: maybe(isString),
   error: maybe(isString),
+  /** The new address is the same Kavita server, so its records moved there. */
+  recordsMoved: maybe(isBoolean),
   /** The address the save replaced: blank when none was saved. */
   previousBaseUrl: isString,
 });

@@ -53,6 +53,17 @@ behaviour is documented in the [README](../README.md) and the
 - Matches, approvals and library overrides are scoped to the Kavita server
   address (`services/kavitaState.ts`); newer library tables carry an explicit
   `connection_key` instead of joining the legacy table swap.
+- The saved connection keeps the installation ID Kavita reports (`installId`),
+  learned from the connection test, or from the next `scan-new` or
+  `scan-matchable` Task on installs that have none yet. When an address change
+  is saved and the new address reports the same ID, `services/kavitaServerMove.ts`
+  moves the server's records there in the save's transaction: every table in
+  `db/schema.ts` with a `connection_key` column, and the address inside stored
+  Tasks. A new such table is covered without a change there, unless what wins
+  over a row already saved at the new address takes more than its unique index
+  (as for Field Policies and Baselines, in `combineWithSaved()`). Saved records
+  known to be of another installation take the old address instead of being
+  mixed in. With a different or missing ID, servers stay separate.
 - `db/revisions.ts` keeps in-process write revisions for the tables Home is
   built from. `initDb()` installs temporary triggers on the open connection
   that report every write to them, whichever module makes it, so no write site
@@ -224,8 +235,8 @@ behaviour is documented in the [README](../README.md) and the
 - `GET /kavita/status` (`routes/api/kavita.ts`), which the connection
   indicator polls from every open tab, reuses its last connection test for 30
   seconds, errors included, and concurrent polls share one in-flight test.
-  Saving a connection (`POST /kavita/connection`) replaces it with the save's
-  own test and returns that test's version and error, so Settings shows the
+  Saving a connection (`POST /kavita/connection`) tests it first, replaces the
+  cached test with that one and returns its version and error, so Settings shows the
   saved connection's state from the save response and the next poll makes no
   second outbound test. Any other change to the connection setting clears it.
 - Kavita library cache: `KavitaClient.getLibraries()` (`kavita/client.ts`)
