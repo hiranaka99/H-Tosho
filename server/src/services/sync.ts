@@ -1,5 +1,6 @@
 import { upsertMatch, recordHistory } from "./matchRecords.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
+import { userLocks, type UserLocks } from "./kavitaLocks.js";
 import { protectedMerge } from "../merge/index.js";
 import {
   withMetadataHistory,
@@ -14,6 +15,7 @@ import {
   mergeTagLists,
   selectMetadataFields,
   EXCLUDABLE_FIELDS,
+  PROTECTABLE_FIELDS,
   type ProtectedField,
   type SyncField,
 } from "../contracts/metadata.js";
@@ -59,6 +61,8 @@ export interface ApplyResult {
   /** Number of volume covers successfully pushed. */
   volumeCoversUpdated: number;
   volumeCoverIds: number[];
+  /** Offered volume covers left untouched because the user locked them. */
+  volumeCoversKept: number;
   errors: string[];
   /** Non-fatal notes, e.g. fields the server accepted but did not apply. */
   warnings: string[];
@@ -111,6 +115,8 @@ export async function applyToKavita(
     journal?: MetadataJournal;
     /** Protected fields the caller already read under its series mutation boundary. */
     protectedFields?: readonly string[];
+    /** The volumes whose cover this apply must leave alone. */
+    lockedVolumes?: UserLocks["volumeCovers"];
     /** Current Kavita metadata already captured for this operation (skips redundant GET /Series/metadata). */
     currentMetadata?: KavitaSeriesMetadataDto;
   }
@@ -121,6 +127,7 @@ export async function applyToKavita(
   let coverUpdated = false;
   let volumeCoversUpdated = 0;
   let volumeCoverIds: number[] = [];
+  let volumeCoversKept = 0;
 
   const protectedFields =
     opts.protectedFields ?? getFieldPolicy(seriesId).lockedFields;
@@ -229,7 +236,13 @@ export async function applyToKavita(
   const [seriesCover, volResult] = await Promise.all([
     applySeriesCover(),
     !coversProtected && opts.volumeCovers?.length
-      ? applyVolumeCovers(client, seriesId, opts.volumeCovers, opts.journal)
+      ? applyVolumeCovers(
+          client,
+          seriesId,
+          opts.volumeCovers,
+          opts.journal,
+          opts.lockedVolumes
+        )
       : null,
   ]);
   if (seriesCover.error !== undefined) errors.push(seriesCover.error);
@@ -241,6 +254,7 @@ export async function applyToKavita(
   if (volResult) {
     volumeCoversUpdated = volResult.updated;
     volumeCoverIds = volResult.volumeIds;
+    volumeCoversKept = volResult.kept;
     errors.push(...volResult.errors);
     if (volResult.updated > 0) pushed.push(`volumeCovers:${volResult.updated}`);
   }
@@ -252,6 +266,7 @@ export async function applyToKavita(
     coverUpdated,
     volumeCoversUpdated,
     volumeCoverIds,
+    volumeCoversKept,
     errors,
     warnings,
   };
@@ -315,23 +330,32 @@ export async function applyVolumeCovers(
   client: KavitaClient,
   seriesId: number,
   covers: VolumeCover[],
-  journal?: MetadataJournal
-): Promise<{ updated: number; errors: string[]; volumeIds: number[] }> {
+  journal?: MetadataJournal,
+  lockedVolumes?: UserLocks["volumeCovers"]
+): Promise<{
+  updated: number;
+  kept: number;
+  errors: string[];
+  volumeIds: number[];
+}> {
   let volumes: KavitaVolume[];
   try {
     volumes = await client.getVolumes(seriesId);
   } catch (err) {
     return {
       updated: 0,
+      kept: 0,
       errors: [`volumes: ${err instanceof Error ? err.message : String(err)}`],
       volumeIds: [],
     };
   }
+  const locked = lockedVolumes?.(volumes);
+  const offered = matchVolumeCovers(volumes, covers);
   // Up to three covers in flight; each apply is up to two network ops and
   // failures are collected per volume without aborting the rest. mapLimit
   // keeps the final error list in volume order.
   const results = await mapLimit(
-    matchVolumeCovers(volumes, covers),
+    offered.filter(({ volumeId }) => !locked?.has(volumeId)),
     3,
     async (assignment) => {
       try {
@@ -377,6 +401,7 @@ export async function applyVolumeCovers(
   );
   return {
     updated: results.length - errors.length,
+    kept: offered.length - results.length,
     errors,
     volumeIds: results.filter((id): id is number => typeof id === "number"),
   };
@@ -394,8 +419,13 @@ export interface ApplySeriesOptions {
   cover?: boolean;
   /** Match score from the dialog's candidate; kept on the match row. */
   score?: number | null;
-  /** Automatic matches retain existing approval only for the same identity. */
+  /**
+   * False for an automatic apply: it retains existing approval only for the
+   * same identity, and keeps the fields the user locked in Kavita.
+   */
   confirm?: boolean;
+  /** Retry sync is finishing an attempted write of the recorded match. */
+  retryRecordedMatch?: boolean;
   historyAction?: "matched" | "updated";
   /** Job cancellation probe. */
   isCancelled?: () => boolean;
@@ -410,7 +440,11 @@ export interface ApplySeriesResult {
   pushed: string[];
   errors: string[];
   warnings: string[];
-  /** Protected Fields this apply would otherwise have written; informational, not a warning. */
+  /**
+   * Protected Fields, and for an automatic apply fields the user locked in
+   * Kavita, that this apply would otherwise have written; informational, not
+   * a warning.
+   */
   keptProtected: ProtectedField[];
   titleFilesUpdated: number;
   titleFilesVerified: number;
@@ -523,19 +557,28 @@ export async function applyResolvedSeriesMatch(
   const selected = resolveAppliedTitle(titleChoices, opts.selectedTitle);
   // Read once: the caller's series mutation boundary also serializes policy saves.
   const policy = getFieldPolicy(opts.seriesId);
+  // Nobody reviewed an automatic apply, so it also keeps the user's Kavita locks.
+  const locks =
+    opts.confirm === false
+      ? userLocks(before, opts.retryRecordedMatch)
+      : undefined;
+  const protectedFields = PROTECTABLE_FIELDS.filter(
+    (field) =>
+      policy.lockedFields.includes(field) || locks?.fields.includes(field)
+  );
   const keepTitle = opts.confirm === false && titleLanguage === "keep";
   const excludedFields = keepTitle
     ? [...new Set([...(opts.excludedFields ?? []), "title"])]
     : opts.excludedFields;
   const skipTitle =
-    excludedFields?.includes("title") || policy.lockedFields.includes("title");
+    excludedFields?.includes("title") || protectedFields.includes("title");
   const appliedMeta: SeriesMetadata = {
     ...meta,
     title: skipTitle ? selected : xmlSafeSeriesTitle(selected),
     appliedTitleFrom:
       keepTitle &&
       !opts.excludedFields?.includes("title") &&
-      !policy.lockedFields.includes("title")
+      !protectedFields.includes("title")
         ? "keep"
         : skipTitle
           ? "picked"
@@ -544,7 +587,7 @@ export async function applyResolvedSeriesMatch(
   const desired = describeMetadataPatch(
     selectMetadataFields(buildSeriesPayload(appliedMeta), [
       ...(excludedFields ?? []),
-      ...policy.lockedFields,
+      ...protectedFields,
     ])
   );
   const result = await withMetadataHistory(
@@ -561,7 +604,8 @@ export async function applyResolvedSeriesMatch(
         appliedMeta,
         series,
         journal,
-        policy.lockedFields
+        protectedFields,
+        locks?.volumeCovers
       ),
     opts.jobId,
     before
@@ -616,7 +660,8 @@ async function applyResolvedSeriesMatchRecorded(
   meta: SeriesMetadata,
   series: KavitaSeries,
   journal: MetadataJournal,
-  protectedFields: readonly ProtectedField[]
+  protectedFields: readonly ProtectedField[],
+  lockedVolumes?: UserLocks["volumeCovers"]
 ): Promise<ApplySeriesResult> {
   const seriesId = opts.seriesId;
   if (opts.signal?.aborted || opts.isCancelled?.())
@@ -686,9 +731,11 @@ async function applyResolvedSeriesMatchRecorded(
     excludedFields,
     journal,
     protectedFields,
+    lockedVolumes,
     title: meta.title,
     titleFiles: titleFilesUpdated || undefined,
   });
+  if (result.volumeCoversKept > 0) keptProtected.push("cover");
   result.warnings.unshift(...preflightWarnings);
   result.errors.unshift(...coverCaptureErrors);
   // History/notifications show the name Kavita displays after this sync.

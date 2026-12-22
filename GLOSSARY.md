@@ -12,6 +12,9 @@ The Library Path Mapping module (`server/src/kavita/libraryPaths.ts`) owns trans
 A gallery site H-Tosho searches, watches and downloads doujinshi from: Hitomi, nHentai, or E-Hentai (including ExHentai).
 _Avoid_: Gallery source, provider (on its own)
 
+**Doujinshi features**:
+The optional features that use **Doujin Providers** for adult gallery content, including recommendations, Following, downloads and **Better Edition Search**. Matching against **Metadata Providers** works independently.
+
 **Suggested Follow**:
 A recommendation to follow an artist based on downloaded galleries or picks marked **More like this**. It proposes a **Doujin Provider** for the artist’s watch.
 
@@ -64,7 +67,7 @@ _Avoid_: Protection settings, field locks
 
 **Protected Field**:
 A single metadata field in a series' **Field Policy**. When a sync leaves a Protected Field untouched, it is doing what the user asked: it is reported as information, never as a warning.
-_Avoid_: Locked field (Kavita's own native locks are a separate thing)
+_Avoid_: Locked field (Kavita's own native locks are a separate thing, though automatic matching keeps and reports the fields the user locked there in the same way)
 
 **Move Intent**:
 A durable, hash-verified record of a single archive move written before moving the file so a **Protected Merge** can safely recover after a crash or interruption.

@@ -3,6 +3,22 @@
 A detailed reference for H-Tosho's features. For installation and first setup,
 see the [README](../README.md).
 
+## Choose whether to use doujinshi features
+
+After you create your account, H-Tosho asks whether to show adult content
+from gallery sites. Choose **Turn on** or **Keep off**. If you leave before
+answering, the question returns when you sign in. Upgrading an installation
+that already has an account keeps the features on and skips the question.
+
+Change your answer under **Settings → Sources → Doujinshi features**.
+Until you turn them on, H-Tosho skips background recommendations, cover
+preloading, Following checks and Better Edition Searches. Matching your
+Kavita series against AniList, MangaDex or MyAnimeList works either way.
+
+Turning the features off keeps your files, history and follows. Downloads
+already running finish. Queued downloads wait. Turning the features back on
+resumes the queue and background checks without restarting H-Tosho.
+
 ## Use your library
 
 ### Identify a series and review the changes
@@ -177,6 +193,13 @@ well. Any other match of 72% or more is only a suggestion: it appears under
 until you choose **Apply & Sync**. Two different works with the same title, for
 example, always wait for your choice. The same rule applies to **Refresh
 library** and **Auto-match N unmatched**.
+
+Automatic matching also leaves alone every field you locked in Kavita, so a
+description you wrote and locked there stays, and so does its lock. A locked
+title is not written into CBZ files either, and a locked series cover also keeps
+the volume covers. The task lists these fields under **Kept protected**. H-Tosho
+locks the fields it writes too, but a later sync still updates those. If you
+select a locked field yourself and choose **Apply & Sync**, it is written.
 
 Your existing series are not changed automatically. The first time a scan or
 **Refresh library** sees a library, H-Tosho records the series already in it as

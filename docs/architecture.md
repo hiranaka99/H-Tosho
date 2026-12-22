@@ -168,9 +168,18 @@ behaviour is documented in the [README](../README.md) and the
   `series_plain_title_choices` (connection-scoped; a row means the curator last
   applied the title without its Edition Label). `applyResolvedSeriesMatch` sets
   or clears it only for an explicitly selected title; automatic writes read it.
+- `services/kavitaLocks.ts` decides which native Kavita locks are the user's.
+  H-Tosho locks what it writes and Kavita does not say who set a lock, so
+  `userLocks()` checks the series' `metadata_operations` since its last unmatch.
+  Later syncs can update fields H-Tosho wrote. Retry sync can also finish a
+  failed Apply & Sync using its selection, but a fresh match cannot reuse it.
+  A matched series without this history counts as already applied for backwards
+  compatibility. For automatic applies (`confirm: false`, including `sync-series`),
+  `applyResolvedSeriesMatch` treats the user's locks like Protected Fields and
+  lists both in `keptProtected`. Apply & Sync uses only the Field Policy.
 - The title language (`titleLanguage` in `key_value_store`: `english`, `romaji`,
   `native`, `provider` or `keep`, with an optional per-library override in
-  `library_overrides.title_language`, added in migration 38) decides the default
+  `library_overrides.title_language`, added in migration 39) decides the default
   title. `titleLanguageFor(libraryId)` in `services/settings.ts` is the one
   place that resolves it. Metadata Providers report `titlesByLanguage`, and
   `titleInLanguage()` in `contracts/titleLanguage.ts` picks from it with the
@@ -479,6 +488,17 @@ behaviour is documented in the [README](../README.md) and the
 
 ## Doujin Providers and search
 
+- `services/settings.ts` owns the installation's `doujinFeatures` choice.
+  A missing answer means `unanswered`. The upgrade records `on` for existing
+  accounts. Signed-in auth replies carry the choice to `useAuth()` so the
+  first-run question can precede the app. It and Settings → Sources both
+  save through `PUT /api/settings/doujin-features`.
+- Only `on` makes `doujinFeaturesOn()` true. At startup and on changes,
+  `index.ts` schedules or stops recommendation preloading and Following
+  checks. Switching off cancels Following and Better Edition Search Tasks,
+  and the executor checks the setting before either can start. The download
+  queue checks before claiming each row, leaving running downloads alone.
+  Metadata matching has its own schedule.
 - Each **Doujin Provider** (see the [glossary](../GLOSSARY.md)) is split into
   a pure descriptor and a server-side adapter. The descriptors live in
   `contracts/doujinProviders/` (`hitomi.ts`, `nhentai.ts`, `ehentai.ts`), and

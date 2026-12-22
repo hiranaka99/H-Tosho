@@ -3,23 +3,29 @@ import { once } from "node:events";
 import path from "node:path";
 
 /** Start H-Tosho on a data folder, as a restart or an update does. */
-export async function startApp(dataDir: string) {
-  const child = fork(path.join(import.meta.dirname, "appServer.ts"), {
-    execArgv: ["--import", import.meta.resolve("tsx")],
-    env: { ...process.env, HTOSHO_DATA_DIR: dataDir },
-  });
+export async function startApp(dataDir: string, webDist?: string) {
+  const child = fork(
+    path.join(import.meta.dirname, "appServer.ts"),
+    webDist ? [webDist] : [],
+    {
+      execArgv: ["--import", import.meta.resolve("tsx")],
+      env: { ...process.env, HTOSHO_DATA_DIR: dataDir },
+    }
+  );
   const port: unknown = await Promise.race([
     once(child, "message").then(([message]: unknown[]) => message),
     once(child, "exit").then(([code]: unknown[]) => {
       throw new Error(`The app exited with code ${String(code)}`);
     }),
   ]);
+  const origin = `http://127.0.0.1:${String(port)}`;
   return {
+    origin,
     request: (
       url: string,
       options: { method?: string; body?: unknown; session?: string } = {}
     ) =>
-      fetch(`http://127.0.0.1:${String(port)}${url}`, {
+      fetch(origin + url, {
         method: options.method ?? "GET",
         headers: {
           "content-type": "application/json",

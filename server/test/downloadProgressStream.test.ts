@@ -17,13 +17,14 @@ const { initDb, getDb } = await import("../src/db/index.js");
 const { DownloadQueue, downloadQueue } =
   await import("../src/downloader/engine.js");
 const { api } = await import("../src/routes/api/downloads.js");
-const { getDownloaderSettings, setDownloaderSettings } =
+const { getDownloaderSettings, setDownloaderSettings, setDoujinFeatures } =
   await import("../src/services/settings.js");
 const { doujinProviders } = await import("../src/downloader/providers.js");
 const originalHitomi = doujinProviders.hitomi;
 const originalFetch = globalThis.fetch;
 
 initDb();
+setDoujinFeatures(true);
 afterEach(() => {
   globalThis.fetch = originalFetch;
 });

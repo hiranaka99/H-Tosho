@@ -11,6 +11,7 @@ import {
 import { executeMetadataRestore } from "../services/metadataRestore.js";
 import {
   parseJobCommand,
+  searchesDoujinProviders,
   type JobPayloads,
   type JobExecutionState,
   type JobType,
@@ -44,6 +45,8 @@ import { createPathTranslator } from "../kavita/libraryPaths.js";
 import { resolveSeriesArchives } from "../services/seriesFiles.js";
 import { invalidateDuplicateFolder } from "../services/galleryDuplicates.js";
 import {
+  DOUJIN_FEATURES_OFF,
+  doujinFeaturesOn,
   getCredentialMap,
   getDownloaderSettings,
   getKavitaConnection,
@@ -63,7 +66,11 @@ import {
   applySeriesMatch,
   type ApplySeriesResult,
 } from "../services/sync.js";
-import { describeKeptProtected } from "../contracts/metadata.js";
+import {
+  describeKeptProtected,
+  PROTECTABLE_FIELDS,
+  type ProtectedField,
+} from "../contracts/metadata.js";
 import { checkWatchedSearches } from "../services/watchedSearches.js";
 import {
   runBetterEditionSearch,
@@ -114,6 +121,8 @@ interface MatchResult {
   /** Not certain enough to apply: offered as a Match Suggestion instead. */
   suggested?: boolean;
   errors: string[];
+  /** Fields the apply left untouched because they are protected or locked. */
+  keptProtected?: ProtectedField[];
   coverUrl?: string;
 }
 
@@ -241,6 +250,7 @@ async function matchAndApply(
     .where(eq(schema.seriesMatches.kavitaSeriesId, series.id))
     .get();
   let best: MatchToApply;
+  let retryRecordedMatch = false;
   if (
     force &&
     recorded?.providerId &&
@@ -248,6 +258,8 @@ async function matchAndApply(
     order.includes(recorded.providerId)
   ) {
     // A sync updates a series from the match it has. Nothing is chosen anew.
+    retryRecordedMatch =
+      recorded.status === "failed" && recorded.metadataJson !== null;
     best = {
       providerId: recorded.providerId,
       providerSeriesId: recorded.providerSeriesId,
@@ -289,6 +301,7 @@ async function matchAndApply(
         providerSeriesId: best.providerSeriesId,
         score: best.score,
         confirm: false,
+        retryRecordedMatch,
         signal,
         historyAction: force ? "updated" : "matched",
         jobId,
@@ -299,6 +312,7 @@ async function matchAndApply(
     const kept = describeKeptProtected(result.keptProtected);
     if (kept) log?.("info", `${series.name}: ${kept}`);
     base.errors = result.errors;
+    base.keptProtected = result.keptProtected;
     base.coverUrl = meta.coverUrl ?? best.coverUrl;
 
     // Notification failures must not flip an already-applied match to failed —
@@ -481,6 +495,8 @@ async function executeJob(
   log: LogFn,
   signal?: AbortSignal
 ): Promise<JobResult> {
+  if (searchesDoujinProviders(job.type) && !doujinFeaturesOn())
+    throw new Error(DOUJIN_FEATURES_OFF);
   const command = parseJobCommand(job.type, job.payload);
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- parseJobCommand validated `command`, and the execution state in `job.payload` was checked by readJobPayload when the row was read; TypeScript cannot relate `type` to `payload` across the union (TS#30581)
   const typed = {
@@ -796,6 +812,7 @@ async function runMatchingJob(
   // out of order. A cancel request stops new work at the next slot; already-
   // running series run to completion (same checkpoint semantics as before).
   let done = 0;
+  const kept = new Set<ProtectedField>();
   await mapLimit(targets, MATCH_CONCURRENCY, async (t) => {
     if (jobQueue.isCancelRequested(job.id)) throw new JobCancelled();
     const r = await matchAndApply(client, t, force, log, signal, job.id);
@@ -803,11 +820,16 @@ async function runMatchingJob(
     if (r.matched && r.errors.length === 0) summary.matched++;
     if (r.suggested) summary.suggested = (summary.suggested ?? 0) + 1;
     if (r.errors.length > 0) summary.failed++;
+    for (const field of r.keptProtected ?? []) kept.add(field);
     done++;
     jobQueue.setProgress(job.id, done, targets.length);
   });
 
-  return summary;
+  if (!kept.size) return summary;
+  return {
+    ...summary,
+    keptProtected: PROTECTABLE_FIELDS.filter((field) => kept.has(field)),
+  };
 }
 
 async function runWatchedSearchJob(

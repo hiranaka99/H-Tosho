@@ -19,6 +19,7 @@ Works with Kavita v0.9 or newer · Current version: **v4.8.0** ·
   and uncertain matches wait for your review. This is on by default and can be
   turned off per library. Series already in a library when H-Tosho first scans
   it are not changed automatically: their matches are offered as suggestions.
+  Fields you locked in Kavita keep their value.
 - **Protect and undo.** Lock fields you edited by hand, and restore earlier
   metadata or covers from history.
 - **Hear about changes.** A weekly check flags new volumes, status changes, or
@@ -66,7 +67,11 @@ H-Tosho listens on `127.0.0.1:8787` and keeps its data in `server/data`. See
 
 ## Getting started
 
-1. **Create your account** on the first visit.
+1. **Create your account** on the first visit. H-Tosho then asks whether to
+   turn on **Doujinshi features**, which show adult content. Choose **Keep
+   off** to use metadata matching without background gallery searches. You
+   can change your answer in **Settings → Sources**. Upgrading an installation
+   that already has an account keeps these features on without asking.
 2. **Connect Kavita.** In Kavita, create an Auth Key for an admin account under
    **User Settings → Manage Auth Keys**. In H-Tosho, enter your Kavita address
    (without `/api`) and the key under **Settings → General → Kavita connection**.
@@ -268,7 +273,7 @@ If the first command says `Cannot find module`, your image is older than the
 version you installed from inside the app. Run this instead, then restart:
 
 ```bash
-docker compose exec h-tosho sh -c 'node /data/updates/v*/server/dist/resetPassword.js'
+docker compose exec h-tosho node -e 'import(require("/data/updates/active.json").bundleDir + "/server/dist/resetPassword.js")'
 ```
 
 **Without Docker**, in the `H-Tosho` folder (if you set `HTOSHO_DATA_DIR` for
