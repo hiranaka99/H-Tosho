@@ -5,6 +5,7 @@ import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { scanJob } from "./helpers/scanKavita.js";
 import { until } from "./helpers/waiting.js";
+import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-doujin-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -28,7 +29,7 @@ after(() => {
 });
 beforeEach(() => Object.assign(doujinProviders, original));
 
-const app = createApp({ webDist: null });
+const app = asWebApp(createApp({ webDist: null }));
 let session = "";
 async function call(method: string, url: string, body?: unknown) {
   const response = await app.request(`/api${url}`, {
