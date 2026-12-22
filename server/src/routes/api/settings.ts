@@ -19,6 +19,7 @@ import {
   setMatchRefreshIntervalDays,
   getSendUsageData,
   setSendUsageData,
+  setDoujinFeatures,
   getTitleLanguage,
   setTitleLanguage,
   MAX_MATCH_REFRESH_INTERVAL_DAYS,
@@ -157,6 +158,14 @@ api.put("/settings/usage-data", async (c) => {
   // Turning reports off deletes the install's ID now, not at the next check.
   if (!enabled) forgetUsageInstall("turned off in Settings");
   return c.json({ ok: true, sendUsageData: enabled });
+});
+
+/** The answer to the first-run question, and the switch in Settings. */
+api.put("/settings/doujin-features", async (c) => {
+  const enabled = (await readJsonObject(c))?.enabled;
+  if (typeof enabled !== "boolean")
+    return c.json({ error: "enabled must be true or false" }, 400);
+  return c.json({ ok: true, doujinFeatures: setDoujinFeatures(enabled) });
 });
 
 api.put("/settings/title-language", async (c) => {

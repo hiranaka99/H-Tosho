@@ -18,6 +18,7 @@ import {
   normalizeArtist,
   normalizeTag,
 } from "./recommendationFeedback.js";
+import { doujinFeaturesOn } from "./settings.js";
 import { readField, textList } from "../contracts/guards.js";
 
 const BACKFILL_LIMIT = 25;
@@ -849,6 +850,8 @@ async function backfillMissingTags(
     const provider = getDoujinProvider(source);
     if (!provider) continue;
     for (let i = 0; i < rows.length; i += 8) {
+      // The user can turn the doujinshi features off while this runs.
+      if (!doujinFeaturesOn()) return;
       await Promise.all(
         rows.slice(i, i + 8).map(async (row) => {
           const key = `${source}:${row.galleryId}`;

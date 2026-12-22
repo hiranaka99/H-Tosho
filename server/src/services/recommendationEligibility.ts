@@ -239,6 +239,7 @@ function verdictsFor(provider: object, banned: string): Map<string, boolean> {
 }
 
 export interface EligibilityOptions {
+  signal?: AbortSignal;
   /**
    * Skip the Doujin Provider recheck for galleries it already judged under the
    * current banned-tag list. Only for already-served cards and spares.
@@ -295,6 +296,7 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
   context?: EligibilityContext,
   options: EligibilityOptions = {}
 ): Promise<T[]> {
+  options.signal?.throwIfAborted();
   if (items.length === 0) return [];
   const ctx = context ?? buildEligibilityContext(items);
   const { settings, mutedArtists, mutedTags } = ctx;
@@ -357,7 +359,8 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
     // Each recommending Doujin Provider rechecks its own items.
     const rejected = new Set<string>();
     const banned = JSON.stringify(settings.hitomiBannedTags);
-    for (const source of new Set(allowed.map((item) => item.source)))
+    for (const source of new Set(allowed.map((item) => item.source))) {
+      options.signal?.throwIfAborted();
       await recheckProviderItems(
         source,
         allowed.filter((item) => item.source === source),
@@ -365,10 +368,12 @@ export async function eligibleRecommendations<T extends DoujinSearchResult>(
         options,
         rejected
       );
+    }
     return allowed.filter(
       (item) => !rejected.has(galleryKey(item.source, item.galleryId))
     );
   } catch (error) {
+    options.signal?.throwIfAborted();
     // A failed exclusion lookup is not permission to recommend excluded content.
     console.warn("[recommendations] exclusion check unavailable:", error);
     return [];

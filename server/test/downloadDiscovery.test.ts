@@ -20,6 +20,7 @@ const {
   setKavitaConnection,
   setProviderSetting,
   setLibraryOverride,
+  setDoujinFeatures,
 } = await import("../src/services/settings.js");
 const { queueDownloadedMatchDiscovery } =
   await import("../src/services/downloadDiscovery.js");
@@ -34,6 +35,7 @@ const { getProvider } = await import("../src/providers/registry.js");
 const { parseJobCommand } = await import("../src/contracts/jobs.js");
 const { api } = await import("../src/routes/api.js");
 initDb();
+setDoujinFeatures(true);
 const provider = getProvider("anilist")!;
 const originalSearch = provider.search,
   originalFetch = globalThis.fetch,

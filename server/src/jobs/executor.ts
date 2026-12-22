@@ -11,6 +11,7 @@ import {
 import { executeMetadataRestore } from "../services/metadataRestore.js";
 import {
   parseJobCommand,
+  searchesDoujinProviders,
   type JobPayloads,
   type JobExecutionState,
   type JobType,
@@ -44,6 +45,8 @@ import { createPathTranslator } from "../kavita/libraryPaths.js";
 import { resolveSeriesArchives } from "../services/seriesFiles.js";
 import { invalidateDuplicateFolder } from "../services/galleryDuplicates.js";
 import {
+  DOUJIN_FEATURES_OFF,
+  doujinFeaturesOn,
   getCredentialMap,
   getDownloaderSettings,
   getKavitaConnection,
@@ -492,6 +495,8 @@ async function executeJob(
   log: LogFn,
   signal?: AbortSignal
 ): Promise<JobResult> {
+  if (searchesDoujinProviders(job.type) && !doujinFeaturesOn())
+    throw new Error(DOUJIN_FEATURES_OFF);
   const command = parseJobCommand(job.type, job.payload);
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- parseJobCommand validated `command`, and the execution state in `job.payload` was checked by readJobPayload when the row was read; TypeScript cannot relate `type` to `payload` across the union (TS#30581)
   const typed = {
