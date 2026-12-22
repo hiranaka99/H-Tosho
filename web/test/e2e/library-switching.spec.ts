@@ -74,6 +74,55 @@ async function mockLibraries(page: Page) {
   return requests;
 }
 
+test("new pages start at the top and history restores a scrolled library", async ({
+  page,
+  isMobile,
+}) => {
+  await page.clock.install();
+  await mockLibraries(page);
+  await page.goto("/libraries/7");
+  const firstSeries = page.getByText("Manga 01", { exact: true });
+  await expect(firstSeries).toBeVisible();
+  const main = page.getByRole("main");
+  await main.evaluate((element) => element.scrollTo(0, 1200));
+  await expect(main).toHaveJSProperty("scrollTop", 1200);
+
+  for (const name of ["Home", "Tasks", "Discover", "Settings"]) {
+    if (isMobile)
+      await page.getByRole("button", { name: "Open navigation" }).click();
+    await page
+      .getByRole("navigation", { name: "Primary navigation" })
+      .getByRole("link", { name, exact: true })
+      .click();
+    const heading = name === "Discover" ? "Discover galleries" : name;
+    await expect(
+      main.getByRole("heading", { name: heading, exact: true })
+    ).toBeVisible();
+    await expect(main).toHaveJSProperty("scrollTop", 0);
+    if (name === "Settings") {
+      await main.evaluate((element) => element.scrollTo(0, 150));
+      await expect(main).toHaveJSProperty("scrollTop", 150);
+      // The shelf must load again after its cached rows expire.
+      await page.clock.fastForward("06:00");
+    }
+
+    await page.goBack();
+    await expect(firstSeries).toBeVisible();
+    await expect(main).toHaveJSProperty("scrollTop", 1200);
+  }
+
+  await page.goForward();
+  await expect(
+    main.getByRole("heading", { name: "Settings", exact: true })
+  ).toBeVisible();
+  await expect(main).toHaveJSProperty("scrollTop", 150);
+
+  const sources = main.getByRole("tab", { name: "Sources" });
+  await sources.click();
+  await expect(sources).toHaveAttribute("aria-selected", "true");
+  await expect(main).toHaveJSProperty("scrollTop", 150);
+});
+
 /** Counts React commits through the DevTools hook React reports every commit to. */
 async function countCommits(page: Page) {
   await page.addInitScript(() => {
@@ -399,4 +448,5 @@ test("hovering Next warms the next page's first six covers, and Next still works
   await expect(
     pager.getByRole("button", { name: "2", exact: true })
   ).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("main")).toHaveJSProperty("scrollTop", 0);
 });

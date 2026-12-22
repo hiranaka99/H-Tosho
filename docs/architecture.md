@@ -1377,6 +1377,10 @@ behaviour is documented in the [README](../README.md) and the
 
 ## Frontend
 
+- `App.tsx` tracks the scroll position of `main` for each history entry.
+  When the path changes, a new page starts at the top and Back or Forward
+  restores the saved position as content loads. Pages handle their own
+  changes within a path, including tabs, filters and Following searches.
 - Pages and tests import named endpoints and types from `lib/api/<domain>`.
   Transport and errors live in `lib/api/core.ts`. Use its `apiFetch()` for
   changes so they carry the header the server requires. Each domain imports
