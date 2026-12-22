@@ -168,6 +168,15 @@ behaviour is documented in the [README](../README.md) and the
   `series_plain_title_choices` (connection-scoped; a row means the curator last
   applied the title without its Edition Label). `applyResolvedSeriesMatch` sets
   or clears it only for an explicitly selected title; automatic writes read it.
+- `services/kavitaLocks.ts` decides which native Kavita locks are the user's.
+  H-Tosho locks what it writes and Kavita does not say who set a lock, so
+  `userLocks()` checks the series' `metadata_operations` since its last unmatch.
+  Later syncs can update fields H-Tosho wrote. Retry sync can also finish a
+  failed Apply & Sync using its selection, but a fresh match cannot reuse it.
+  A matched series without this history counts as already applied for backwards
+  compatibility. For automatic applies (`confirm: false`, including `sync-series`),
+  `applyResolvedSeriesMatch` treats the user's locks like Protected Fields and
+  lists both in `keptProtected`. Apply & Sync uses only the Field Policy.
 - The title language (`titleLanguage` in `key_value_store`: `english`, `romaji`,
   `native` or `provider`) decides the default title. `titleLanguageFor(libraryId)`
   in `services/settings.ts` is the one place that resolves it. Metadata Providers

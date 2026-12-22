@@ -280,7 +280,12 @@ describe("cover locking", () => {
       { number: 1, url: "https://cdn.example/vol-1.jpg" },
     ]);
 
-    assert.deepEqual(result, { updated: 1, errors: [], volumeIds: [71] });
+    assert.deepEqual(result, {
+      updated: 1,
+      kept: 0,
+      errors: [],
+      volumeIds: [71],
+    });
     assert.deepEqual(locks, [true]);
   });
 });

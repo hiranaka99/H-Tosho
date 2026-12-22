@@ -1675,6 +1675,9 @@ export class KavitaClient {
       number: Number.isFinite(volume.minNumber)
         ? volume.minNumber
         : volume.number,
+      ...(volume.coverImageLocked !== undefined
+        ? { coverImageLocked: volume.coverImageLocked }
+        : {}),
     }));
   }
   async getVolumeForCoverHistory(
