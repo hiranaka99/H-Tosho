@@ -1392,7 +1392,7 @@ export function classifyAccessEvidence(
     return {
       state: "denied",
       message:
-        "The site refused this session. Re-test or re-save the account in Settings.",
+        "The site refused this session. Re-test or re-save the account in Settings → Sources.",
       detail: `http-${response.status}`,
     };
   }

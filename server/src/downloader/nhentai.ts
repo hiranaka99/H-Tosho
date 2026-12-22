@@ -1060,7 +1060,7 @@ async function fetchSearchPage(
   );
   if (res.status === 429)
     throw new Error(
-      "nHentai is rate-limiting this search. Set a valid nHentai API key in Settings to raise the limit, then try again."
+      "nHentai is rate-limiting this search. Set a valid nHentai API key in Settings → Sources to raise the limit, then try again."
     );
   const response = res.status === 200 ? parseSearchResponse(res.data) : null;
   if (!response) throw new Error(`nHentai search failed (HTTP ${res.status})`);

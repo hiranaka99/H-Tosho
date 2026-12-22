@@ -84,7 +84,7 @@ function currentSession(): ResolvedSession {
     account = getEhentaiAccountSnapshot();
   } catch {
     throw new EhentaiUpstreamError(
-      "The E-Hentai account cannot be read. Re-save your account in Settings.",
+      "The E-Hentai account cannot be read. Re-save your account in Settings → Sources.",
       "denied"
     );
   }
@@ -95,7 +95,7 @@ function currentSession(): ResolvedSession {
   } catch (error) {
     if (error instanceof EhentaiAccountCryptoError) {
       throw new EhentaiUpstreamError(
-        "The stored E-Hentai session cannot be decrypted. Re-save your account cookies in Settings.",
+        "The stored E-Hentai session cannot be decrypted. Re-save your account cookies in Settings → Sources.",
         "denied"
       );
     }
@@ -105,7 +105,7 @@ function currentSession(): ResolvedSession {
     // An explicit configuration error, never an anonymous fallback: silent
     // public-site access would surface a subset of the account catalog.
     throw new EhentaiUpstreamError(
-      "No E-Hentai account is saved. Add your account under Settings → Downloader → E-Hentai account.",
+      "No E-Hentai account is saved. Add your account under Settings → Sources → E-Hentai account.",
       "denied"
     );
   }
@@ -963,7 +963,7 @@ async function fetchListPage(
     /login\.php/.test(response.finalUrl)
   ) {
     throw new EhentaiUpstreamError(
-      "The E-Hentai session was rejected. Re-test or re-save the account in Settings.",
+      "The E-Hentai session was rejected. Re-test or re-save the account in Settings → Sources.",
       "denied",
       response.status
     );
@@ -1679,7 +1679,7 @@ export const ehentaiProvider: DoujinProvider = {
           }
           if (error.kind === "denied") {
             throw new EhentaiUpstreamError(
-              "The E-Hentai session could not open this gallery. Re-test the account in Settings.",
+              "The E-Hentai session could not open this gallery. Re-test the account in Settings → Sources.",
               "denied",
               error.status
             );
@@ -1693,7 +1693,7 @@ export const ehentaiProvider: DoujinProvider = {
         /login\.php/.test(response.finalUrl)
       ) {
         throw new EhentaiUpstreamError(
-          "The E-Hentai session could not open this gallery. Re-test the account in Settings.",
+          "The E-Hentai session could not open this gallery. Re-test the account in Settings → Sources.",
           "denied",
           response.status
         );
@@ -1799,7 +1799,7 @@ export const ehentaiProvider: DoujinProvider = {
         /login\.php/.test(viewer.finalUrl)
       ) {
         throw new EhentaiUpstreamError(
-          "The E-Hentai session was rejected. Re-test or re-save the account in Settings.",
+          "The E-Hentai session was rejected. Re-test or re-save the account in Settings → Sources.",
           "denied",
           viewer.status
         );

@@ -78,10 +78,10 @@ H-Tosho listens on `127.0.0.1:8787` and keeps its data in `server/data`. See
    that already has an account keeps these features on without asking.
 2. **Connect Kavita.** In Kavita, create an Auth Key for an admin account under
    **User Settings → Manage Auth Keys**. In H-Tosho, enter your Kavita address
-   (without `/api`) and the key under **Settings → General → Kavita connection**.
+   (without `/api`) and the key under **Settings → Kavita → Kavita connection**.
    In Docker, use an address the container can reach, such as
    `http://kavita:5000`. `localhost` there means the H-Tosho container itself.
-3. **Choose your metadata sources** under **Settings → Providers**. AniList and
+3. **Choose your metadata sources** under **Settings → Sources**. AniList and
    MangaDex work without an account; MyAnimeList needs a Client ID.
    Series get their English title by default; pick another language or **Keep
    current title** under **Settings → Sources → Title language**, or override
@@ -110,9 +110,9 @@ if a configured mapping is unavailable.
 
 Archive listing and Better Edition Search for a single series can also look in
 the shared download directory when no mapping applies and the series folder is
-unavailable at Kavita's path. Set that directory under **Settings → Downloads
-→ Output folder** to a folder that a Kavita library watches, such as
-`/mnt/downloads` here.
+unavailable at Kavita's path. With doujinshi features on, set **Settings →
+Downloads → Output folder** to a folder that a Kavita library watches, such
+as `/mnt/downloads` here.
 
 If you'd rather keep app data and downloads in plain folders than in a Docker
 volume, use [`docker-compose.example.yml`](docker-compose.example.yml) instead.
@@ -128,7 +128,7 @@ the rest:
 | `HOST`                           | `127.0.0.1` (`0.0.0.0` in the Compose files) | Address to listen on. Use `0.0.0.0` to reach H-Tosho from other devices.                           |
 | `HTOSHO_DATA_DIR`                | `server/data` (`/data` in the Compose files) | Where the database and app data are stored.                                                        |
 | `HTOSHO_COVER_HISTORY_LIMIT_MIB` | off                                          | Keep original covers so they can be restored later. Set a storage budget from `10` to `16384` MiB. |
-| `NHENTAI_API_KEY`                | none                                         | nHentai API key for higher rate limits. A key saved in Settings takes precedence.                  |
+| `NHENTAI_API_KEY`                | none                                         | nHentai API key for higher rate limits. A key saved in Settings → Sources takes precedence.        |
 | `HTOSHO_GITHUB_TOKEN`            | none                                         | GitHub token for update checks, if you hit GitHub's rate limit.                                    |
 | `HTOSHO_UPDATE_CHECK_DISABLED`   | off                                          | Set to `1` to turn off automatic update checks.                                                    |
 | `DO_NOT_TRACK`                   | unset                                        | Set to `1` to turn off [anonymous usage data](#anonymous-usage-data), whatever the setting says.   |

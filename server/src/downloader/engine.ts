@@ -1590,7 +1590,7 @@ export class DownloadQueue {
       const settings = this.settingsProvider();
       if (!settings.downloadDirectory) {
         throw new Error(
-          "No download directory configured. Set an output folder in Settings first."
+          "No download directory configured. Set an output folder in Settings → Downloads first."
         );
       }
       const provider = getDoujinProvider(row.source);

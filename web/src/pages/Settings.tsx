@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import {
   useQuery,
   useMutation,
@@ -180,11 +180,16 @@ const SETTINGS_TABS = [
 type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
 const SETTINGS_TAB_ORDER = SETTINGS_TABS.map((tab) => tab.id);
 /** Tab ids from before the regrouping, so existing links keep working. */
-const LEGACY_TABS: Record<string, SettingsTab> = {
-  general: "kavita",
-  providers: "sources",
-  downloader: "downloads",
-};
+function legacySettingsTab(id: string, hash: string): SettingsTab | undefined {
+  if (id === "general") return "kavita";
+  if (id === "providers") return "sources";
+  if (id === "downloader") {
+    if (hash === "#library-folders") return "kavita";
+    if (hash === "#ehentai-account" || hash === "#nhentai") return "sources";
+    return "downloads";
+  }
+  return undefined;
+}
 
 /** Where each draft lives, for the tab dots and for jumping to a field that needs fixing. */
 function draftLocation(id: string): { tab: SettingsTab; section: string } {
@@ -3499,6 +3504,7 @@ const NotificationsCard = React.memo(function NotificationsCard({
 });
 
 export function Settings() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const settings = useQuery({
@@ -3516,7 +3522,7 @@ export function Settings() {
     ? SETTINGS_TABS
     : SETTINGS_TABS.filter((item) => item.id !== "downloads");
   const requestedTab = searchParams.get("tab") ?? "";
-  const legacyTab = LEGACY_TABS[requestedTab];
+  const legacyTab = legacySettingsTab(requestedTab, location.hash);
   const tab: SettingsTab =
     tabs.find((item) => item.id === (legacyTab ?? requestedTab))?.id ??
     "kavita";
@@ -3531,16 +3537,15 @@ export function Settings() {
     [setSearchParams]
   );
   React.useEffect(() => {
-    if (legacyTab)
-      setSearchParams(
-        (previous) => {
-          const params = new URLSearchParams(previous);
-          params.set("tab", legacyTab);
-          return params;
-        },
-        { replace: true }
-      );
-  }, [legacyTab, setSearchParams]);
+    if (!legacyTab) return;
+    // setSearchParams would drop the section from a bookmarked link.
+    const params = new URLSearchParams(searchParams);
+    params.set("tab", legacyTab);
+    void navigate(
+      { search: params.toString(), hash: location.hash },
+      { replace: true }
+    );
+  }, [legacyTab, searchParams, location.hash, navigate]);
   // Some sections render only once settings load, so look again then.
   const settingsLoaded = Boolean(s);
   React.useEffect(() => {

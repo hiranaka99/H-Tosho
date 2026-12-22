@@ -36,7 +36,7 @@ api.get("/providers/:id/artists", async (c) => {
   if (!enabledProviders.includes(id))
     return c.json(
       {
-        error: `${provider.name} is disabled. Enable it in Settings to browse artists.`,
+        error: `${provider.name} is disabled. Enable it in Settings → Sources to browse artists.`,
       },
       409
     );
@@ -100,7 +100,7 @@ api.get("/providers/:id/artists/:artistId/works", async (c) => {
   if (!enabledProviders.includes(id))
     return c.json(
       {
-        error: `${provider.name} is disabled. Enable it in Settings to browse artists.`,
+        error: `${provider.name} is disabled. Enable it in Settings → Sources to browse artists.`,
       },
       409
     );

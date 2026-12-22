@@ -258,7 +258,7 @@ If you upgraded from a version without baselines, libraries that a completed
 scan had already covered keep being matched as before.
 
 **Refresh library**, also under **Library tools**, checks one library now.
-Set the check frequency under **Settings → General → Auto-scan interval**.
+Set the check frequency under **Settings → Kavita → Auto-scan interval**.
 Refresh and matching actions show when they are queuing, then display library
 job progress on the page, including on mobile. Choose **View job** for details.
 
@@ -396,7 +396,9 @@ and use the merge action. On phones, sorting and selection are under
 
 ## Discover and download
 
-Open **Discover** to access five tabs:
+Turn on **Doujinshi features** under **Settings → Sources** to see Discover,
+the **Downloads** tab in Settings and the gallery account and key fields in
+**Sources**. Open **Discover** to access five tabs:
 
 | Tab                 | What to do here                                                                                                                                                                                                      |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -406,15 +408,17 @@ Open **Discover** to access five tabs:
 | **Better editions** | Tick the Kavita libraries to search, choose **Find better editions**, and review the uncensored or decensored editions found for galleries you already own.                                                          |
 | **Downloads**       | Track progress, pause or resume downloads, retry failures, and view completed downloads.                                                                                                                             |
 
-Before downloading, open **Settings → Downloader** and choose your output
-folder and format. **CBZ** puts each gallery in an archive; **Folder** saves its
-images in a directory. You can also set download concurrency, excluded tags,
-an optional nHentai API key, and your own E-Hentai/ExHentai account: paste the
+Before downloading, open **Settings → Downloads** and choose your output
+folder and format. **CBZ** puts each gallery in an archive. **Folder** saves its
+images in a directory. You can also set download concurrency and banned tags
+here. Discover shows the current folder and format, and offers **Set output
+folder** before you can queue your first download.
+
+Open **Settings → Sources** to add an optional nHentai API key or your own
+E-Hentai/ExHentai account. Under **E-Hentai account**, paste the
 `ipb_member_id` and `ipb_pass_hash` cookies from a logged-in browser session
 and choose the site to use (E-Hentai or ExHentai). Those cookies stay
-encrypted on the server and are never sent to the browser. Discover shows the
-current folder and format, and offers **Set output folder** before you can
-queue your first download.
+encrypted on the server and are never sent to the browser.
 
 Switching sources translates the current query into the other provider's syntax,
 preserving shared artist/group/parody/character/language filters and exclusions.
@@ -571,7 +575,7 @@ Results with a known upload date older than fourteen days are skipped to avoid
 stale announcements. Results without a usable upload date remain eligible.
 
 E-Hentai searches can be watched once an E-Hentai account is saved under
-**Settings → Downloader → E-Hentai account**; until then, Watch and the add form
+**Settings → Sources → E-Hentai account**. Until then, Watch and the add form
 say why they are unavailable. If the account is removed, E-Hentai watches show
 **needs an E-Hentai account** and wait, without counting failed checks, until
 one is saved again. A watch keeps the language you searched in (English when the
@@ -653,7 +657,7 @@ list of finds. What to expect:
 E-Hentai/ExHentai has rules of its own:
 
 - It is searched only while an E-Hentai account is saved under
-  **Settings → Downloader → E-Hentai account**, on the site that account
+  **Settings → Sources → E-Hentai account**, on the site that account
   selects. Without an account it is skipped, and the Task says so; that is
   not a warning.
 - E-Hentai limits how fast H-Tosho can send requests. A Better Edition Search
