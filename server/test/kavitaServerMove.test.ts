@@ -524,7 +524,9 @@ test("reading connection status alone cannot change which server inherits record
   setKavitaConnection({ baseUrl: before, apiKey: "key" });
   await protect(11, "title");
   assert.equal((await call("GET", "/kavita/status")).configured, true);
-  assert.equal((await connect(moved)).recordsMoved, false);
+  const reply = await connect(moved);
+  assert.deepEqual([reply.saved, reply.askSameServer], [false, true]);
+  assert.equal((await connect(moved, false)).recordsMoved, false);
   assert.deepEqual(await protectedFields(11), []);
 });
 
