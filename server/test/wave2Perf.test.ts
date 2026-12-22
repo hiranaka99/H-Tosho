@@ -139,7 +139,8 @@ describe("Wave 2 backend performance primitives", () => {
         canonicalTitle("Alpha Beta"),
         canonicalTitle("Beta Alpha Gamma")
       ),
-      0.92
+      9 / 14,
+      "a contained title scores by the letters of the longer one it covers"
     );
     assert.equal(scoreCanonical("", canonicalTitle("Anything")), 0);
   });

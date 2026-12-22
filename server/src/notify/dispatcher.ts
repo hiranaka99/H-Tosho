@@ -1,6 +1,6 @@
 import { getNotificationSettings } from "../services/settings.js";
 import { getProvider } from "../providers/registry.js";
-import { sleep } from "../lib/http.js";
+import { parseRetryAfterMs, sleep } from "../lib/http.js";
 import { readField } from "../contracts/guards.js";
 
 export interface EmbedField {
@@ -28,6 +28,10 @@ const DISCORD_FIELD_VALUE_MAX = 1024;
 const DISCORD_DESCRIPTION_MAX = 4096;
 const DISCORD_FIELDS_MAX = 25;
 const WEBHOOK_TIMEOUT_MS = 10_000;
+/** How often one alert is sent again after Discord refuses it with a 429. */
+const RATE_LIMIT_RETRIES = 3;
+/** The longest delay a timer can hold; a longer one would fire at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 function truncate(s: string, max: number): string {
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
@@ -69,13 +73,48 @@ export class NotificationFailure extends Error {
   constructor(
     message: string,
     readonly outcome: "failed" | "unknown",
-    readonly retryable = false,
+    /** Set only when Discord refused the message with a 429: the wait it asked for. */
     readonly retryAfterMs?: number
   ) {
     super(message);
   }
 }
+/**
+ * Send one alert. A 429 means Discord did not take the message, so it is sent
+ * again after the wait Discord asks for; no other failure is retried. Settings
+ * are read again after each wait. Aborting `signal` ends a wait at once and
+ * rejects with the abort reason, never a NotificationFailure.
+ */
 export async function notify(
+  n: Notification,
+  options: {
+    expected?: { revision: number; destinationIdentity: string };
+    signal?: AbortSignal;
+    onRateLimit?: (waitMs: number) => void;
+  } = {}
+): Promise<NotificationOutcome> {
+  for (let retries = 0; ; retries++) {
+    try {
+      return await notifyOnce(n, options.expected);
+    } catch (error) {
+      if (
+        !(error instanceof NotificationFailure) ||
+        error.retryAfterMs === undefined ||
+        retries >= RATE_LIMIT_RETRIES
+      )
+        throw error;
+      options.onRateLimit?.(error.retryAfterMs);
+      await sleep(error.retryAfterMs, options.signal);
+    }
+  }
+}
+
+/** The Task log line for a wait reported through `onRateLimit`. */
+export function describeRateLimit(waitMs: number): string {
+  return `Discord asked H-Tosho to slow down; sending again in ${Math.ceil(waitMs / 1000)}s`;
+}
+
+async function notifyOnce(
   n: Notification,
   expected?: { revision: number; destinationIdentity: string }
 ): Promise<NotificationOutcome> {
@@ -109,7 +148,8 @@ let backgroundPending = 0;
 /**
  * Fire-and-forget delivery for best-effort notifications sent from inside job
  * work (and its library ownership). Sends run one at a time in order, so a
- * slow or rate-limited webhook paces itself without delaying the caller.
+ * slow or rate-limited webhook paces itself without delaying the caller, and
+ * alerts for matches already applied still go out after a Task is cancelled.
  * Failures are reported through onError and never reject.
  */
 export function notifyInBackground(
@@ -184,22 +224,12 @@ async function postDiscord(
   if (!res.ok) {
     // The body is never read; cancelling it releases the connection.
     await res.body?.cancel().catch(() => {});
-    // A missing or blank header must reach the 5s fallback; Number(null) is 0.
-    const retryAfterHeader = res.headers.get("retry-after")?.trim();
-    const retryAfter = retryAfterHeader ? Number(retryAfterHeader) : Number.NaN;
     // Never include remote response bodies or webhook credentials in persisted errors.
     throw new NotificationFailure(
       `Discord webhook HTTP ${res.status}`,
       "failed",
-      res.status === 429 || res.status >= 500,
       res.status === 429
-        ? Math.min(
-            300_000,
-            Math.max(
-              1_000,
-              Number.isFinite(retryAfter) ? retryAfter * 1000 : 5_000
-            )
-          )
+        ? Math.max(1_000, parseRetryAfterMs(res.headers, MAX_TIMER_MS) ?? 5_000)
         : undefined
     );
   }
@@ -240,20 +270,7 @@ async function sendDiscord(
     });
   if (fields.length) embed.fields = fields;
   if (n.coverUrl) embed.thumbnail = { url: n.coverUrl };
-  try {
-    return await postDiscord(webhookUrl, embed, acknowledged);
-  } catch (error) {
-    // Unacknowledged metadata/test sends retain their one bounded 429 retry.
-    if (
-      !acknowledged &&
-      error instanceof NotificationFailure &&
-      error.message === "Discord webhook HTTP 429"
-    ) {
-      await sleep(Math.min(error.retryAfterMs ?? 5_000, 30_000));
-      return postDiscord(webhookUrl, embed, false);
-    }
-    throw error;
-  }
+  return postDiscord(webhookUrl, embed, acknowledged);
 }
 
 export async function testNotification(
@@ -261,8 +278,8 @@ export async function testNotification(
 ): Promise<{ discord: string }> {
   const out = { discord: "disabled" };
   if (settings.discord.enabled && settings.discord.webhookUrl) {
-    try {
-      await sendDiscord(
+    const send = () =>
+      sendDiscord(
         {
           title: "H-Tosho",
           description: "Discord webhook works.",
@@ -270,6 +287,19 @@ export async function testNotification(
         },
         settings.discord.webhookUrl
       );
+    try {
+      try {
+        await send();
+      } catch (error) {
+        if (
+          !(error instanceof NotificationFailure) ||
+          error.retryAfterMs === undefined
+        )
+          throw error;
+        // Someone is waiting for this answer, so one short retry is enough.
+        await sleep(Math.min(error.retryAfterMs, 30_000));
+        await send();
+      }
       out.discord = "ok";
     } catch (e) {
       out.discord = e instanceof Error ? e.message : "failed";

@@ -36,6 +36,14 @@ behaviour is documented in the [README](../README.md) and the
   existing installations; never rely on bootstrap to alter an existing table or
   edit an already-applied migration. Legacy filename imports retain ownership,
   approvals and job checkpoints.
+- `services/auth.ts` owns the account and its sessions. The `auth_sessions`
+  table keeps a SHA-256 hash of each session token and its expiry, 30 days
+  after sign-in, so sessions outlive a restart. Credentials and sessions are
+  read from the database on every request and never kept in memory, so a change
+  made by another process on the same data folder counts at once. Replacing the
+  credentials deletes every session in the same transaction, and a sign-in
+  stores its session only while the credentials it was checked against are still
+  current. The daily database maintenance deletes expired sessions.
 - Matches, approvals and library overrides are scoped to the Kavita server
   address (`services/kavitaState.ts`); newer library tables carry an explicit
   `connection_key` instead of joining the legacy table swap.
@@ -123,6 +131,16 @@ behaviour is documented in the [README](../README.md) and the
   preview and application rules. `services/unmatch.ts` uses the same mutation
   boundary. The applied provider metadata is stored on the match row
   (`series_matches.metadata_json`).
+- `match/normalize.ts` scores a series name against a **Metadata Provider**
+  title. `compareTitles()` ignores trailing volume, chapter, episode, issue and
+  part markers (whole words with nothing but their number after them), but
+  compares part numbers when both titles name one. A title contained in a longer
+  one scores by the share it covers; one that is the whole title or subtitle
+  around a separator is always worth suggesting. The result also carries the
+  score of the titles as written and whether their part numbers agree.
+  `autoMatch()` orders equal scores by the titles as written, and returns that
+  comparison for the best candidate (`bestTitles`) and the candidates still tied
+  with it (`equallyGood`).
 - `services/titleChoices.ts` resolves every provider-title write (identify
   dialog, automatic sync, auto-match): `seriesTitleChoices()` lists the
   provider's title options with their Edition-Labelled versions and picks the
@@ -1129,7 +1147,11 @@ behaviour is documented in the [README](../README.md) and the
   is direct and deduplicated per source/gallery through a single send
   checkpoint on the discovery; outcomes are recorded in the check Task. There
   is no delivery queue, digest or backlog replay, and paused or edited watches
-  never notify for obsolete work.
+  never notify for obsolete work. When Discord answers 429, `notify()` in
+  `notify/dispatcher.ts` waits as long as Discord asks and sends that alert
+  again, up to three times. The wait happens inside the running Task, which
+  logs it, and cancelling the Task ends it. No other failure is retried, since
+  Discord may have accepted the message. Watches are read again after a wait.
 - The Following feed memoizes each filter's History count and the removed
   watches that still have retained finds against its `trackTopic()` topic:
   triggers on `watched_search_new` (finds added, removed or re-attributed) and
@@ -1250,6 +1272,10 @@ behaviour is documented in the [README](../README.md) and the
 - A localStorage hint lets a new tab start landing queries alongside the
   session check. Logout and unauthorized responses clear the hint. The server
   still authenticates each request.
+- `components/AppUpdatesCard.tsx` reloads the page once an in-app update has
+  restarted the server. It knows by the update status: only a new server process
+  goes from an update's phases back to `idle`, since a failed update reports
+  `failed`.
 - `lib/settleTracker.ts` is the **Settle** tracker (see the
   [glossary](../GLOSSARY.md)), mounted once at the app root by
   `SettleTrackerProvider`. It runs the only Task list poll and receives every

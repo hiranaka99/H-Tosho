@@ -434,6 +434,10 @@ export function migrateSchema(sqlite: Database.Database): void {
       createIndexes(sqlite, true);
       seedUpgradeBaselines(sqlite);
     },
+    () => {
+      // 36: sessions outlive a restart.
+      createSchemaTables(sqlite);
+    },
   ];
   for (const [index, migration] of migrations.entries()) {
     const version = index + 1;
