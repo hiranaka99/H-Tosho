@@ -192,7 +192,14 @@ behaviour is documented in the [README](../README.md) and the
   ids, and AniList names MyAnimeList's. All tied entries must then be linked to
   the one from the first provider, which is applied. An entry marked `oneShot`
   loses a title tie when Kavita counts more than 150 pages, and a `colored` one
-  when the series' name doesn't mention colour. `matchAndApply()` never
+  when the series' name doesn't mention colour. The AniList and MyAnimeList ids
+  Kavita stores for a series (`KavitaSeries.providerEntries`) mark candidates
+  `idInKavita`. When there is one, only such a candidate can be certain: it needs
+  72% and no part conflict, and loses to a better near-exact title. If no search
+  returned one, `autoMatch()` reads the entry by its id. A candidate that names
+  another entry than Kavita's ids is never certain. `kavitaEntries()` drops the
+  ids once Metadata history shows H-Tosho wrote the link to one of them, because
+  Kavita+ derives ids from web links. `matchAndApply()` never
   applies a work the user rejected on Home. Identify
   returns current scores without changing stored scores. `sync-series` re-applies the recorded
   match instead of searching.

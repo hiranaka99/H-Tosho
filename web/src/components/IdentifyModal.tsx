@@ -1836,6 +1836,11 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                                   {low ? " · low" : ""}
                                 </span>
                               )}
+                              {c.idInKavita && (
+                                <span className="text-xs text-muted">
+                                  ID saved in Kavita
+                                </span>
+                              )}
                               {isBest && (
                                 <span className="text-xs font-medium text-primary">
                                   Recommended

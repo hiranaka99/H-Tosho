@@ -76,6 +76,8 @@ export type { SeriesMetadata } from "../../../../server/src/providers/types";
 /** A scored match candidate (mirrors the server's CandidateMatch). */
 export interface MatchCandidate extends SearchResult {
   score: number;
+  /** Kavita stores this entry's id for the series. */
+  idInKavita?: boolean;
 }
 
 export interface MatchOutcome {

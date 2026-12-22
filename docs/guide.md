@@ -239,7 +239,18 @@ Entries that aren't linked can still tie, with two exceptions. A one-shot, such
 as a pilot chapter, loses to a full series when your copy has more than 150
 pages. A coloured edition on MangaDex loses to the original unless your series'
 name mentions colour. A match you rejected on Home is not
-applied automatically, even if it becomes certain. Opening Identify leaves an existing match’s score
+applied automatically, even if it becomes certain.
+
+If Kavita has an AniList or MyAnimeList ID for the series, H-Tosho uses it too. It
+picks the entry with that ID even when other entries have the same title, and its
+own title needs to match only 72%. The ID can be wrong, so H-Tosho still asks when
+the part numbers differ, when another entry's title fits better, or when the
+two IDs point to different manga. These candidates are marked **ID saved in
+Kavita** and listed first, unless only another title reaches 72%. The IDs are
+ignored if H-Tosho itself wrote the link to one of those entries, since Kavita
+may have taken them from it.
+
+Opening Identify leaves an existing match’s score
 and review status unchanged. Any other match of 72% or more is only a suggestion: it appears under
 **Matches to review** on Home, and nothing is written to Kavita or to your files
 until you choose **Apply & Sync**. Two different manga with the same title, for

@@ -1,4 +1,5 @@
 import {
+  isBoolean,
   isNumber,
   isString,
   objectOf,
@@ -16,4 +17,5 @@ export const isMatchCandidate: Guard<MatchCandidate> = objectOf({
   coverUrl: optional(isString),
   summary: optional(isString),
   score: isNumber,
+  idInKavita: optional(isBoolean),
 });

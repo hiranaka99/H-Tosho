@@ -86,6 +86,7 @@ import {
   saveMatchSuggestion,
   scanMatchSuggestions,
 } from "../services/matchSuggestions.js";
+import { kavitaEntries } from "../services/kavitaEntries.js";
 import { refreshMatchedSeries } from "../services/matchRefresh.js";
 import { runDownloadedMatchDiscovery } from "../services/downloadDiscovery.js";
 import {
@@ -142,6 +143,7 @@ interface MatchTarget {
   libraryId: number;
   cover?: string;
   pages?: number;
+  providerEntries?: KavitaSeries["providerEntries"];
 }
 
 const toTarget = ({
@@ -150,7 +152,15 @@ const toTarget = ({
   libraryId,
   cover,
   pages,
-}: KavitaSeries): MatchTarget => ({ id, name, libraryId, cover, pages });
+  providerEntries,
+}: KavitaSeries): MatchTarget => ({
+  id,
+  name,
+  libraryId,
+  cover,
+  pages,
+  providerEntries,
+});
 
 export interface JobResult {
   [key: string]:
@@ -268,6 +278,7 @@ async function matchAndApply(
     const outcome = await autoMatch(series, {
       providerOrder: order,
       type: library.type,
+      knownEntries: kavitaEntries(series),
       credentials,
       enabledProviders,
       signal,

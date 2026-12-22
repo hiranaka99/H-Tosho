@@ -458,6 +458,9 @@ const MatchRow = React.memo(function MatchRow({
             <span className="sr-only">Proposed match from </span>
             <ProviderBadge id={item.candidate.providerId} />
             <MediaTypeBadge type={item.candidate.type} />
+            {item.candidate.idInKavita && (
+              <span className="text-xs text-muted">ID saved in Kavita</span>
+            )}
             {!sameTitle && (
               <span className="min-w-0 break-words text-xs text-muted">
                 {item.candidate.title}
