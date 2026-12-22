@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useBlocker } from "react-router";
 import {
   useMutation,
   useQuery,
@@ -301,7 +302,8 @@ export function ComicInfoEditor({
   );
   const dirty = dirtyFiles.size > 0;
   const currentDirty = file !== null && dirtyFiles.has(file);
-  React.useEffect(() => {
+  // Back can arrive immediately after the first edit or the last undo.
+  React.useLayoutEffect(() => {
     onStateChange?.({ dirty, pending: save.isPending, file });
   }, [dirty, save.isPending, file, onStateChange]);
   React.useEffect(() => {
@@ -777,6 +779,16 @@ export function ComicInfoModal({
     file: initialPath ?? (null as string | null),
   });
   const [confirmDiscard, setConfirmDiscard] = React.useState(false);
+  const blocker = useBlocker(state.dirty);
+  // A save already in flight may leave nothing to discard.
+  React.useEffect(() => {
+    if (blocker.state === "blocked" && !state.pending && !state.dirty)
+      blocker.proceed();
+  }, [blocker, state.pending, state.dirty]);
+  const keepEditing = () => {
+    setConfirmDiscard(false);
+    if (blocker.state === "blocked") blocker.reset();
+  };
   const requestClose = () => {
     if (state.pending) return;
     if (state.dirty) setConfirmDiscard(true);
@@ -819,7 +831,15 @@ export function ComicInfoModal({
           />
         </DialogContent>
       </Dialog>
-      <Dialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
+      <Dialog
+        open={
+          confirmDiscard ||
+          (blocker.state === "blocked" && state.dirty && !state.pending)
+        }
+        onOpenChange={(open) => {
+          if (!open) keepEditing();
+        }}
+      >
         <DialogContent className="max-w-md">
           <div className="space-y-4 p-5 pr-14">
             <div>
@@ -830,16 +850,14 @@ export function ComicInfoModal({
               </DialogDescription>
             </div>
             <div className="flex flex-wrap justify-end gap-2">
-              <Button
-                variant="outline"
-                onClick={() => setConfirmDiscard(false)}
-              >
+              <Button variant="outline" onClick={keepEditing}>
                 Keep editing
               </Button>
               <Button
                 variant="danger"
                 onClick={() => {
                   setConfirmDiscard(false);
+                  if (blocker.state === "blocked") blocker.proceed();
                   onClose?.();
                 }}
               >

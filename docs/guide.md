@@ -364,9 +364,13 @@ CBZ metadata through grouped fields. Saving preserves nested metadata and
 attributes. Language name and language code are separate metadata fields.
 
 Use **Change archive** to switch files without losing their unsaved drafts.
-Closing with unsaved edits asks before discarding them. **Queue save** submits a
-background write; follow the displayed job reference to check completion. The
-archive name and save action remain visible while scrolling.
+If you close the editor, go Back (including a phone's back gesture) or follow an
+in-app link, **Keep editing** preserves your drafts in every open archive.
+**Discard changes** drops those drafts and continues where you were going.
+Saves already queued in Tasks still run.
+
+**Queue save** submits a background write. Follow the displayed job reference to
+check completion. The archive name and save action remain visible while scrolling.
 
 To combine related series, choose **Select to merge**, select the ones to combine,
 and use the merge action. On phones, sorting and selection are under

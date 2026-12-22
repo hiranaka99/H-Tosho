@@ -37,6 +37,7 @@ Works with Kavita v0.9 or newer · Current version: **v4.8.0** ·
 - **Recommendations and duplicate checks.** Get daily picks based on your
   library, and a warning before you download something you already own.
 - **Edit files.** Edit ComicInfo.xml inside CBZ files and merge related series.
+  H-Tosho asks before Back or an in-app link discards unsaved ComicInfo edits.
 
 The [user guide](docs/guide.md) covers every feature in detail.
 
