@@ -79,8 +79,9 @@ behaviour is documented in the [README](../README.md) and the
   Tasks. A new such table is covered without a change there, unless what wins
   over a row already saved at the new address takes more than its unique index
   (as for Field Policies and Baselines, in `combineWithSaved()`). Saved records
-  known to be of another installation take the old address instead of being
-  mixed in. With a different ID, servers stay separate. When either ID is
+  known to be of another installation move to a separate key under its ID
+  until it returns, including when a replacement uses the same address.
+  Status polls only fill in missing IDs. When either ID is
   missing, `POST /kavita/connection` saves nothing and replies
   `askSameServer: true`; the client repeats the whole request, key included,
   with the user's answer as `sameServer`. Two known IDs override an answer, and
