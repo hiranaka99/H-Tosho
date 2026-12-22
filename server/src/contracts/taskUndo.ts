@@ -9,6 +9,7 @@ import {
   optional,
   type Guarded,
 } from "./guards.js";
+import { isProtectedField } from "./metadata.js";
 import { isRecordedValue } from "./metadataHistory.js";
 import { isCoverRestorePreview } from "./metadataCovers.js";
 
@@ -20,6 +21,7 @@ export const isTaskUndoPage = objectOf({
       review: nullable(isString),
       name: isString,
       operationId: isString,
+      matchAction: optional(isString),
       skipReason: nullable(isString),
       archiveCount: isNumber,
       archiveOnly: optional(isBoolean),
@@ -44,7 +46,7 @@ export const isUndoApproval = objectOf({
     objectOf({
       seriesId: isPositiveId,
       review: nullable(isString),
-      unlock: arrayOf(isString),
+      unlock: arrayOf(isProtectedField),
     })
   ),
   acceptCoverConversion: isBoolean,

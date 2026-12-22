@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
-import { kavitaConnectionKey, switchKavitaState } from "./kavitaState.js";
-import { moveKavitaServer } from "./kavitaServerMove.js";
+import { and, eq } from "drizzle-orm";
+import { kavitaConnectionKey } from "./kavitaState.js";
+import { moveKavitaServer, switchKavitaState } from "./kavitaServerMove.js";
 import { getDb, schema } from "../db/index.js";
 import { allProviderIds, getProvider } from "../providers/registry.js";
 import type { MediaType, ProviderCredentials } from "../providers/types.js";
@@ -204,11 +204,14 @@ export function setKavitaConnection(
     (sameServer ??
       (conn.installId !== undefined && conn.installId === previous.installId));
   // A save that could not ask Kavita keeps the ID this address reported before.
-  const installId =
+  let installId =
     conn.installId ?? (from === to ? previous.installId : undefined);
   getDb().transaction(() => {
     if (moves) moveKavitaServer(from, to, conn.installId ?? previous.installId);
-    else switchKavitaState(previous, conn.baseUrl);
+    else {
+      const restoredId = switchKavitaState(previous, conn);
+      installId ??= restoredId;
+    }
     storeKavitaConnection({
       baseUrl: conn.baseUrl,
       apiKey: conn.apiKey,
@@ -233,7 +236,8 @@ export function rememberKavitaInstallId(
   const conn = getKavitaConnection();
   if (
     !installId ||
-    installId === conn.installId ||
+    // A status poll may learn an ID, but only a connection save may switch installations.
+    conn.installId !== undefined ||
     kavitaConnectionKey(baseUrl) !== kavitaConnectionKey(conn.baseUrl)
   )
     return;
@@ -358,11 +362,36 @@ export function getLibraryOverride(libraryId: number): LibraryOverride | null {
   return libraryOverrideSetting.get(libraryId);
 }
 
+function discardSuggestionsOnTypeChange(
+  libraryId: number,
+  next: LibraryContentType | undefined
+) {
+  if (
+    next === undefined ||
+    next === (getLibraryOverride(libraryId)?.contentType ?? "automatic")
+  )
+    return;
+  const table = schema.matchSuggestions;
+  getDb()
+    .delete(table)
+    .where(
+      and(
+        eq(
+          table.connectionKey,
+          kavitaConnectionKey(getKavitaConnection().baseUrl)
+        ),
+        eq(table.libraryId, libraryId)
+      )
+    )
+    .run();
+}
+
 export function setLibraryOverride(
   lib: Omit<LibraryOverride, "priority"> & { priority?: string[] }
 ): void {
   const db = getDb();
   const priorityJson = JSON.stringify(lib.priority);
+  discardSuggestionsOnTypeChange(lib.libraryId, lib.contentType);
   db.insert(schema.libraryOverrides)
     .values({
       libraryId: lib.libraryId,
@@ -402,6 +431,7 @@ export function providerOrderFor(
 export function clearLibraryOverrides(libraryIds: number[]): void {
   const db = getDb();
   for (const id of libraryIds) {
+    discardSuggestionsOnTypeChange(id, "automatic");
     db.delete(schema.libraryOverrides)
       .where(eq(schema.libraryOverrides.libraryId, id))
       .run();

@@ -258,9 +258,10 @@ async function matchAndApply(
       score: recorded.matchScore,
     };
   } else {
-    const library = matchingLibrary(
-      (await client.getLibraries()).find((l) => l.id === series.libraryId)
+    const sourceLibrary = (await client.getLibraries()).find(
+      (l) => l.id === series.libraryId
     );
+    const library = matchingLibrary(sourceLibrary);
     const outcome = await autoMatch(series, {
       providerOrder: order,
       type: library.type,
@@ -268,6 +269,12 @@ async function matchAndApply(
       enabledProviders,
       signal,
     });
+    if (matchingLibrary(sourceLibrary).type !== library.type) {
+      base.errors.push(
+        "Library content type changed during search. Try again."
+      );
+      return base;
+    }
     const skippedNote = Object.entries(outcome.skippedProviders)
       .map(([id, reason]) => `${providerName(id)} (${reason})`)
       .join(", ");

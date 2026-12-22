@@ -98,6 +98,7 @@ test("preview undo checks series on demand and shows protected fields and skippe
       name: "Paper Moon",
       operationId: "one",
       review: "review-one",
+      matchAction: "Restore the previous AniList match (42).",
       archiveCount: 0,
       skipReason: null,
       fields: [
@@ -143,6 +144,9 @@ test("preview undo checks series on demand and shows protected fields and skippe
   expect(requests).toBe(0);
   await preview.click();
   await expect(panel.getByText("A moon made of paper")).toBeVisible();
+  await expect(
+    panel.getByText("Restore the previous AniList match (42).")
+  ).toBeVisible();
   await expect(panel.getByText(/stays unless you unlock/)).toBeVisible();
   await expect(panel.getByText(/Skipped · Series edited/)).toBeVisible();
   await expect(panel.getByText(/cover cannot be restored/)).toBeVisible();

@@ -34,6 +34,7 @@ export interface MetadataSnapshot {
     sortNameLocked?: boolean;
     localizedName?: string | null;
     localizedNameLocked?: boolean;
+    coverFingerprint?: string;
     coverImageLocked?: boolean;
   };
   fields: Record<string, RecordedValue>;
@@ -66,6 +67,7 @@ export function isMetadataSnapshot(value: unknown): value is MetadataSnapshot {
         absentOr(titleContext.sortNameLocked, isBoolean) &&
         absentOr(titleContext.localizedName, isNullableString) &&
         absentOr(titleContext.localizedNameLocked, isBoolean) &&
+        absentOr(titleContext.coverFingerprint, isString) &&
         absentOr(titleContext.coverImageLocked, isBoolean))) &&
     Object.values(value.fields).every(isRecordedValue)
   );

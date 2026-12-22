@@ -126,6 +126,7 @@ import {
 import { SettingsTabs, useVisitedTabs } from "../components/SettingsTabs";
 import { onceVisible } from "../lib/onceVisible";
 import { isEhentaiSite } from "../../../server/src/contracts/doujin";
+import { TitleLanguageOptions } from "../components/TitleLanguageOptions";
 import {
   isTitleLanguage,
   type TitleLanguage,
@@ -1714,11 +1715,7 @@ const TitleLanguageCard = React.memo(function TitleLanguageCard({
           }}
           className="w-full sm:w-64"
         >
-          <option value="english">English</option>
-          <option value="romaji">Romaji</option>
-          <option value="native">Native</option>
-          <option value="provider">Provider&apos;s default</option>
-          <option value="keep">Keep current title</option>
+          <TitleLanguageOptions />
         </Select>
         <p id="title-language-hint" className="text-sm text-muted">
           Used for new matches, syncs and provider update checks, unless a
@@ -1856,9 +1853,9 @@ const MetadataProvidersCard = React.memo(function MetadataProvidersCard({
         ) : (
           <>
             <p className="text-sm text-muted">
-              Searched from top to bottom; the first certain match is used. Drag
-              or use the arrows to change the order. On/off switches apply
-              immediately.
+              All eligible sources are searched from top to bottom. Ties wait
+              for review. Drag or use the arrows to change the order. On/off
+              switches apply immediately.
             </p>
             <p role="status" aria-live="polite" className="sr-only">
               {reorderMessage}

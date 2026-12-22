@@ -95,6 +95,7 @@ import {
   seriesPreviewQuery,
   warmCovers,
 } from "../lib/libraryPrefetch";
+import { TitleLanguageOptions } from "../components/TitleLanguageOptions";
 import {
   isTitleLanguage,
   type TitleLanguage,
@@ -1723,6 +1724,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
       updateLibrarySetting(targetLibraryId, "contentType", contentType),
     onSuccess: () => {
       qc.removeQueries({ queryKey: queryKeys.identify(), type: "inactive" });
+      void qc.invalidateQueries({
+        queryKey: queryKeys.identify(),
+        type: "active",
+      });
+      void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
     },
     onError: (error, _variables, rollback) => {
       rollback?.();
@@ -2123,11 +2129,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                       className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full font-normal"
                     >
                       <option value="">Use global setting</option>
-                      <option value="english">English</option>
-                      <option value="romaji">Romaji</option>
-                      <option value="native">Native</option>
-                      <option value="provider">Provider&apos;s default</option>
-                      <option value="keep">Keep current title</option>
+                      <TitleLanguageOptions />
                     </Select>
                   </div>
                   <label className="flex flex-col gap-1 px-1 text-sm font-medium text-foreground">

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { providerName } from "../notify/dispatcher.js";
 import { getKavitaConnection } from "./settings.js";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
@@ -29,6 +30,8 @@ import { prepareCoverRestores } from "./metadataCoverRestore.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
 import { captureMetadataSnapshotWithRaw } from "./metadataHistory.js";
 import { currentMatchConnection } from "./matchSuggestions.js";
+
+import { matchSnapshot, previousMatch } from "./matchRecords.js";
 
 const matches = schema.taskMatches;
 const operations = schema.metadataOperations;
@@ -127,6 +130,7 @@ export interface UndoExecution {
   installationId: string;
   archives: ApprovedArchiveRestore[];
   libraryId?: number;
+  previous?: ReturnType<typeof previousMatch>;
 }
 
 export async function previewTaskUndo(
@@ -145,9 +149,8 @@ export async function previewTaskUndo(
       seriesId: matches.seriesId,
       operationId: matches.operationId,
       name: matches.name,
-      matchStatus: schema.seriesMatches.status,
-      confirmed: schema.seriesMatches.confirmed,
-      lastSynced: schema.seriesMatches.lastSyncedAt,
+      matchBefore: operations.matchBeforeJson,
+      matchAfter: operations.matchAfterJson,
       beforeJson: operations.beforeJson,
       afterJson: operations.afterJson,
       // A later apply or unmatch can change identification without changing
@@ -161,10 +164,6 @@ export async function previewTaskUndo(
     })
     .from(matches)
     .leftJoin(operations, eq(operations.id, matches.operationId))
-    .leftJoin(
-      schema.seriesMatches,
-      eq(schema.seriesMatches.kavitaSeriesId, matches.seriesId)
-    )
     .where(
       and(
         applied(id),
@@ -183,9 +182,8 @@ export async function previewTaskUndo(
       beforeJson,
       afterJson,
       superseded,
-      matchStatus,
-      confirmed,
-      lastSynced,
+      matchBefore,
+      matchAfter,
       ...base
     }) => {
       const { seriesId, operationId } = base;
@@ -205,6 +203,12 @@ export async function previewTaskUndo(
       if (superseded) return skip("Series edited since this Task.");
       if (!afterJson) return skip("The Task's changes could not be verified.");
       try {
+        if (!matchBefore || !matchAfter)
+          return skip("The earlier match was not recorded.");
+        if (matchAfter !== matchSnapshot(key, seriesId))
+          return skip("Match edited since this Task.");
+        const previous = previousMatch(matchBefore, seriesId);
+        if (execution) execution.previous = previous;
         const beforeSnapshot = parseMetadataSnapshot(beforeJson);
         const after = parseMetadataSnapshot(afterJson);
         if (
@@ -224,6 +228,9 @@ export async function previewTaskUndo(
           beforeSnapshot.series.folderPath !== after.series.folderPath ||
           current.series.libraryId !== after.series.libraryId ||
           current.series.folderPath !== after.series.folderPath ||
+          (after.titleContext?.coverFingerprint !== undefined &&
+            after.titleContext.coverFingerprint !==
+              current.titleContext?.coverFingerprint) ||
           current.titleContext?.coverImageLocked !==
             after.titleContext?.coverImageLocked ||
           changedMetadataFields(after, current).length
@@ -253,7 +260,7 @@ export async function previewTaskUndo(
               ? null
               : (getMetadataRestoreFieldAvailability(field, before).reason ??
                 (field === "title"
-                  ? archiveCount
+                  ? archiveCount || before.value === after.fields.title.value
                     ? titleRestoreCapability(current.titleContext)
                     : "No recorded archives to pair with this title."
                   : null));
@@ -287,6 +294,9 @@ export async function previewTaskUndo(
         const covers = previews.filter((c) => c.available);
         const item = {
           ...base,
+          matchAction: previous.match?.providerId
+            ? `Restore the previous ${providerName(previous.match.providerId)} match${previous.match.providerSeriesId ? ` (${previous.match.providerSeriesId})` : ""}.`
+            : "Clear the new match.",
           skipReason: null,
           archiveCount,
           archiveOnly,
@@ -304,9 +314,8 @@ export async function previewTaskUndo(
               series.coverImage,
               item,
               policy.revision,
-              matchStatus,
-              confirmed,
-              lastSynced,
+              matchBefore,
+              matchAfter,
             ])
           )
           .digest("hex");

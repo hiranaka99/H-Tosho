@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { SearchResult } from "../src/providers/types.js";
+import { webAppHeaders } from "./helpers/webApp.js";
 import { readJson } from "./helpers/json.js";
 import { fakeKavita, scanJob } from "./helpers/scanKavita.js";
 
@@ -222,11 +223,15 @@ test("an uncertain match from the first Metadata Provider leaves room for a cert
   assert.equal((await match()).providerSeriesId, "8");
 });
 
-test("a certain match from the first Metadata Provider is applied without asking the next", async () => {
-  provide({ anilist: { 7: "Monster" }, mangadex: { 8: "Monster" } });
+test("equally good entries with the same numeric ID on different providers are only suggested", async () => {
+  provide({ anilist: { 7: "Monster" }, mangadex: { 7: "Monster" } });
   const kavita = await addSeries("Monster");
-  assert.deepEqual((await kavita.run()).written, [1]);
-  assert.equal((await match()).providerSeriesId, "7");
+  const { result, written } = await kavita.run();
+  assert.deepEqual(written, []);
+  assert.equal(result.suggested, 1);
+  assert.deepEqual(suggestions(), [
+    { name: "Monster", libraryName: "Library 1", title: "Monster" },
+  ]);
 });
 
 test("a candidate the user rejected is not suggested again", async () => {
@@ -281,4 +286,25 @@ test("a match whose apply failed stays recorded when the search is uncertain", a
   assert.deepEqual((await kavita.run("match-unmatched")).written, []);
   assert.deepEqual(await match(), before);
   assert.equal(suggestions().length, 1);
+});
+
+test("Identify returns the current score but leaves a prior match in Needs review", async () => {
+  provide({ anilist: { 7: "Monster" } });
+  await addSeries("Monster");
+  recordMatch("matched");
+  const before = await match();
+  for (const method of ["GET", "POST"]) {
+    const result = await readJson(
+      await api.request("/series/1/identify", {
+        method,
+        headers: webAppHeaders,
+      })
+    );
+    assert.equal(result.candidates[0].score, 1);
+    assert.deepEqual(await match(), before);
+    assert.equal(
+      (await readJson(await api.request("/series/low-confidence"))).count,
+      1
+    );
+  }
 });

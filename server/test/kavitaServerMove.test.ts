@@ -359,7 +359,7 @@ test("a server the user confirmed while it was offline is recognized at its next
 
 test("reverting a confirmed move leaves another server's records out", async () => {
   const [a, b] = [newAddress(), newAddress()];
-  serverAt(b, "install-b");
+  serverAt(b, "displaced-during-rollback");
   await connect(b);
   matchSeries(11, "other server");
   await protect(11, "title");
@@ -613,4 +613,56 @@ test("the server's ID stays out of the status reply", async () => {
     JSON.stringify(await call("GET", "/kavita/status")),
     /install-a/
   );
+});
+
+test("reusing an address keeps each installation's records through switches and replacements", async () => {
+  const [a, b] = [newAddress(), newAddress()];
+  serverAt(b, "original");
+  await connect(b);
+  matchSeries(11, "original");
+  await protect(11, "title");
+  const task = saveDiscovery(b);
+  serverAt(a, "away");
+  await connect(a);
+  serverAt(b, "replacement");
+  await connect(b);
+  assert.deepEqual(matches(), {});
+  assert.deepEqual(await protectedFields(11), []);
+  matchSeries(11, "replacement");
+  await protect(11, "summary");
+  serverAt(b, "original");
+  await connect(b);
+  assert.deepEqual(matches(), { 11: "original" });
+  assert.deepEqual(await protectedFields(11), ["title"]);
+  assert.equal(savedJob(task).payload.connectionKey, b);
+  serverAt(b, "replacement");
+  await call("POST", "/kavita/status");
+  serverAt(a, "original");
+  await connect(a);
+  assert.deepEqual(matches(), { 11: "original" });
+  assert.deepEqual(await protectedFields(11), ["title"]);
+  await connect(b);
+  assert.deepEqual(matches(), { 11: "replacement" });
+  assert.deepEqual(await protectedFields(11), ["summary"]);
+});
+
+test("a saved address that was offline cannot donate its records when a replacement comes online", async () => {
+  const [a, b] = [newAddress(), newAddress()];
+  serverAt(b, "offline-original");
+  await connect(b);
+  matchSeries(11, "original");
+  await protect(11, "title");
+  serverAt(a, "away-while-offline");
+  await connect(a);
+  network.delete(b);
+  assert.equal((await connect(b, false)).connected, false);
+  serverAt(b, "online-replacement");
+  const result = await connect(b);
+  assert.deepEqual(matches(), {});
+  assert.deepEqual(await protectedFields(11), []);
+  assert.equal(result.installationChanged, true);
+  serverAt(b, "offline-original");
+  await connect(b);
+  assert.deepEqual(matches(), { 11: "original" });
+  assert.deepEqual(await protectedFields(11), ["title"]);
 });

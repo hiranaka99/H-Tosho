@@ -111,10 +111,14 @@ const SERVER_SWITCH_BUSY =
   "Finish or cancel active library jobs and downloads before changing Kavita servers.";
 
 /** Switching servers mid-run would point in-flight jobs at another library. */
-function serverSwitchBlocked(nextBaseUrl: string): boolean {
+function serverSwitchBlocked(nextBaseUrl: string, installId?: string): boolean {
+  const current = getKavitaConnection();
   return (
-    kavitaConnectionKey(nextBaseUrl) !==
-      kavitaConnectionKey(getKavitaConnection().baseUrl) &&
+    (kavitaConnectionKey(nextBaseUrl) !==
+      kavitaConnectionKey(current.baseUrl) ||
+      Boolean(
+        installId && current.installId && installId !== current.installId
+      )) &&
     (libraryMutations.isBusy("*") ||
       downloadQueue.activeCount() > 0 ||
       jobQueue.active().some((job) => job.type !== "check-watched-searches"))
@@ -214,7 +218,7 @@ api.post("/kavita/connection", async (c) => {
   // connected server's records move to the new address.
   const tested = await runKavitaStatusTest(baseUrl, apiKey);
   // A Task may have started, or another save finished, while Kavita answered.
-  if (serverSwitchBlocked(baseUrl))
+  if (serverSwitchBlocked(baseUrl, tested.installId))
     return c.json({ error: SERVER_SWITCH_BUSY }, 409);
   const previous = getKavitaConnection();
   const { version, error, installId } = tested;
@@ -285,6 +289,9 @@ api.post("/kavita/connection", async (c) => {
     error,
     // The new address is the same Kavita installation, so its records were kept.
     recordsMoved,
+    installationChanged: Boolean(
+      previous.installId && installId && previous.installId !== installId
+    ),
     // The address this save replaced, so the client can tell a new server from a new key.
     previousBaseUrl: previous.baseUrl,
   });
@@ -335,7 +342,7 @@ api.post("/kavita/connection/restore", (c) => {
   }
   // Same rule as saving: never swap servers under running work. The snapshot
   // is kept so the restore can be retried once that work finishes.
-  if (serverSwitchBlocked(snapshot.baseUrl))
+  if (serverSwitchBlocked(snapshot.baseUrl, snapshot.installId))
     return c.json({ error: SERVER_SWITCH_BUSY }, 409);
   db.delete(schema.keyValueStore)
     .where(eq(schema.keyValueStore.key, KAVITA_PREVIOUS_KEY))

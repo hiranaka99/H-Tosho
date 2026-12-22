@@ -37,7 +37,7 @@ The series a Kavita library already held the first time H-Tosho scanned it, or w
 _Avoid_: Existing series list, snapshot, initial scan
 
 **Content Type**:
-The kind of work H-Tosho searches for in a library. **Automatic** follows Kavita's library type. **Light novels** limits matches to novels, and **Manga** gives manga priority in a tie. The choice affects future searches and leaves applied matches alone.
+The kind of work H-Tosho searches for in a library. **Automatic** follows Kavita's library type. **Light novels** limits matches to novels, and **Manga** gives manga priority in a tie. Changing it clears the library’s suggestions for the next search and leaves applied matches alone.
 
 **Certain Match**:
 A **Metadata Provider** entry H-Tosho may apply to a series without anyone choosing it: the title is the same or nearly the same, the part numbers agree, and no other entry fits equally well. Only novels qualify in a light-novel library. In a manga library, a manga wins a tie with a novel. Anything less certain becomes a **Match Suggestion**.
@@ -87,7 +87,7 @@ A unit of background work H-Tosho runs on the user's behalf, such as a library s
 _Avoid_: Job (the code's name for a Task; keep it out of user-facing language)
 
 **Undo preview**:
-A read-only list of the matches a **Task** applied, the earlier values that could return and the series that would be skipped. **Protected Fields** stay unless explicitly unlocked for this undo. **Undo this Task** starts a separate **Task** that rechecks each series before restoring it and clearing its match.
+A read-only list of the matches a **Task** applied, the earlier values that could return and the series that would be skipped. **Protected Fields** stay unless explicitly unlocked for this undo. **Undo this Task** starts a separate **Task** that rechecks each series before restoring earlier values. A previous match returns when the Task replaced or synced it. A new match is cleared.
 
 **Settle**:
 A **Task** or download settles when nothing more will happen to it without the user. A Task settles when it completes, fails or is cancelled. A download settles when it completes or fails with no automatic retry pending; a cancelled download has settled, while a paused one or one with a retry scheduled has not. A Task retry is a new Task that settles on its own, and a download the user retries can settle again.

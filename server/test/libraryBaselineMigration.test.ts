@@ -33,7 +33,8 @@ const sqliteTime = (date: Date) =>
 function addScan(
   status: "completed" | "failed",
   hours: number,
-  payload: { libraryId?: number } = {}
+  payload: { libraryId?: number; context?: { libraryId: number } } = {},
+  context?: { libraryId: number }
 ) {
   getDb()
     .insert(schema.jobs)
@@ -41,6 +42,7 @@ function addScan(
       type: "scan-new",
       status,
       payloadJson: JSON.stringify(payload),
+      stateJson: JSON.stringify({ context }),
       finishedAt: hoursAgo(hours).toISOString(),
     })
     .run();
@@ -70,7 +72,12 @@ before(() => {
   connect("never-scanned");
   addScan("failed", 5);
   addMatch(11, 6);
+  connect("saved-empty");
+  addScan("completed", 8, {}, { libraryId: 4 });
+  connect("legacy-empty");
+  addScan("completed", 8, { context: { libraryId: 5 } });
   connect("scanned");
+  addScan("completed", 52, {}, { libraryId: 6 });
   addMatch(11, 50);
   addMatch(21, 10);
   addScan("completed", 49);
@@ -119,8 +126,13 @@ async function firstScan(server: string, libraries: FakeLibraries) {
 
 test("upgrading keeps automatic matching in the libraries a completed scan covered", async () => {
   assert.deepEqual(
-    await firstScan("scanned", { 1: [11, 12], 2: [21, 22], 3: [31, 32] }),
-    [12, 22],
+    await firstScan("scanned", {
+      1: [11, 12],
+      2: [21, 22],
+      3: [31, 32],
+      6: [61],
+    }),
+    [12, 22, 61],
     "library 3 was not there at the last scan, so it starts with a baseline"
   );
 });
@@ -134,4 +146,9 @@ test("upgrading keeps automatic matching for a saved server's refreshed library 
 
 test("a connection without a completed scan starts with a baseline", async () => {
   assert.deepEqual(await firstScan("never-scanned", { 1: [11, 12] }), []);
+});
+
+test("a completed global scan of a previously empty single library covers its first addition on saved servers", async () => {
+  assert.deepEqual(await firstScan("saved-empty", { 4: [41], 9: [91] }), [41]);
+  assert.deepEqual(await firstScan("legacy-empty", { 5: [51], 9: [91] }), [51]);
 });

@@ -112,17 +112,13 @@ export function restoreConnectionState(state: ConnectionState): void {
 }
 
 /** Preserve each server's local identities and history without mixing numeric IDs. */
-export function switchKavitaState(
-  previousServer: { baseUrl: string; installId?: string },
-  nextUrl: string
-): boolean {
-  const previous = kavitaConnectionKey(previousServer.baseUrl),
-    next = kavitaConnectionKey(nextUrl);
-  if (previous === next) return false;
+export function stashKavitaState(previousServer: {
+  baseUrl: string;
+  installId?: string;
+}): void {
+  const previous = kavitaConnectionKey(previousServer.baseUrl);
   const db = getDb();
-  const restored = savedConnectionState(next);
-  // The first configured server inherits legacy data already in this installation.
-  if (!previous && !restored) return false;
+
   const scopedJobs = db
     .select()
     .from(schema.jobs)
@@ -163,6 +159,4 @@ export function switchKavitaState(
   db.delete(schema.jobs)
     .where(ne(schema.jobs.type, "check-watched-searches"))
     .run();
-  if (restored) restoreConnectionState(restored);
-  return true;
 }

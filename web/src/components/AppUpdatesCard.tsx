@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   appUpdateStatus,
+  updateRestarted,
   applyAppUpdate,
   checkAppUpdate,
   dismissUpdateRollback,
@@ -34,7 +35,6 @@ import {
   ProgressBar,
 } from "./ui";
 import { ConfirmDialog } from "./dialog";
-import { readField } from "../../../server/src/contracts/guards";
 
 const ACTIVE_PHASES = new Set([
   "checking",
@@ -147,15 +147,7 @@ export function AppUpdatesCard() {
         return;
       }
       try {
-        const res = await fetch("/api/app-update/status", {
-          cache: "no-store",
-          credentials: "same-origin",
-        });
-        const status: unknown = res.ok ? await res.json() : null;
-        if (
-          res.status === 401 ||
-          readField(readField(status, "progress"), "phase") === "idle"
-        ) {
+        if (await updateRestarted()) {
           window.location.reload();
           return;
         }

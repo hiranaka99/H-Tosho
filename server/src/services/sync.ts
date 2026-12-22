@@ -590,13 +590,13 @@ export async function applyResolvedSeriesMatch(
       ...protectedFields,
     ])
   );
-  const result = await withMetadataHistory(
+  return withMetadataHistory(
     client,
     opts.seriesId,
     opts.confirm === false ? "automatic-sync" : "provider-apply",
     desired,
-    (journal) =>
-      applyResolvedSeriesMatchRecorded(
+    async (journal) => {
+      const result = await applyResolvedSeriesMatchRecorded(
         client,
         excludedFields === opts.excludedFields
           ? opts
@@ -606,15 +606,16 @@ export async function applyResolvedSeriesMatch(
         journal,
         protectedFields,
         locks?.volumeCovers
-      ),
+      );
+      // A title the curator selected and applied sets or clears the plain-title choice.
+      const choice = plainTitleChoiceOf(titleChoices, selected);
+      if (opts.selectedTitle?.trim() && choice !== "none" && !skipTitle)
+        rememberPlainTitleChoice(opts.seriesId, choice === "plain");
+      return result;
+    },
     opts.jobId,
     before
   );
-  // A title the curator selected and applied sets or clears the plain-title choice.
-  const choice = plainTitleChoiceOf(titleChoices, selected);
-  if (opts.selectedTitle?.trim() && choice !== "none" && !skipTitle)
-    rememberPlainTitleChoice(opts.seriesId, choice === "plain");
-  return result;
 }
 
 async function prepareTitleArchives(
@@ -774,6 +775,7 @@ async function applyResolvedSeriesMatchRecorded(
       name,
       result.errors.length ? "failed" : (opts.historyAction ?? "updated"),
       {
+        operationId: journal.operationId,
         providerId: opts.providerId,
         score: sentScore ?? existing?.matchScore ?? null,
         pushed: result.pushed,

@@ -93,7 +93,7 @@ export interface AutoMatchOptions {
   query?: string;
   /** Threshold override. */
   threshold?: number;
-  /** Search every provider even after a certain match (Identify, match suggestions). Automatic matching stops there for speed. */
+  /** Search providers concurrently and try more fallback parts for Identify and suggestions. */
   searchAll?: boolean;
   /** Credentials map: providerId -> Record<string,string>. */
   credentials: Record<string, Record<string, string>>;
@@ -183,7 +183,7 @@ function certainMatch(
 
 /**
  * Auto-matcher: evaluates providers in priority order and returns the best
- * candidate above threshold. Stops early on a certain match.
+ * candidate above threshold. Every eligible provider can contribute a tie.
  * When the full series name scores nothing usable, retries each
  * separator-delimited part of the name (see titleSearchParts) so compound
  * Kavita names like "Aizome - Fill With LOVE" still find their bare title.
@@ -267,10 +267,6 @@ export async function autoMatch(
     }
     for (const provider of providers) {
       candidates.push(...(await searchOneProvider(provider, searchQuery)));
-      // A later provider can still win a tie against this novel.
-      const certain = certainMatch(candidates, options.type);
-      if (certain && !(options.type === "MANGA" && certain.type === "NOVEL"))
-        break;
     }
   };
 

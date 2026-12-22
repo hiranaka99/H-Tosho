@@ -19,15 +19,16 @@ const SAVED_STATE = "kavita-state:";
 
 interface CompletedScan {
   payloadJson: string | null;
+  stateJson: string | null;
   finishedAt: string;
 }
 
 /**
  * Keep automatic matching going where a completed `scan-new` Task already ran,
  * for the current Kavita server and every saved one. A scan of one library
- * names it, so it gets an empty baseline. A scan of all libraries does not name
- * them, so the server is marked with when its last one finished and the next
- * scan works out which libraries it covered.
+ * names it in the command or context, so it gets an empty baseline. For a
+ * global scan with no library ID, the next scan checks match records against
+ * the last completion time.
  */
 export function seedUpgradeBaselines(sqlite: Database.Database): void {
   const record = sqlite.prepare(`INSERT INTO library_baselines
@@ -35,7 +36,7 @@ export function seedUpgradeBaselines(sqlite: Database.Database): void {
     ON CONFLICT(connection_key, library_id) DO UPDATE
     SET recorded_at = MAX(recorded_at, excluded.recorded_at)`);
   const seed = (connectionKey: string, scans: CompletedScan[]) => {
-    for (const { payloadJson, finishedAt } of scans) {
+    for (const { payloadJson, stateJson, finishedAt } of scans) {
       // SQLite's own timestamps are UTC without saying so.
       const finished = Date.parse(
         finishedAt.includes("T")
@@ -44,11 +45,17 @@ export function seedUpgradeBaselines(sqlite: Database.Database): void {
       );
       const payload = parseJsonRecord(payloadJson);
       if (Number.isNaN(finished) || !payload) continue;
+      // rememberLibraries persisted the only library even on a global
+      // scan of an empty server. Older Tasks kept context in the command.
+      const state = parseJsonRecord(stateJson);
+      const libraryId = [
+        payload.libraryId,
+        isRecord(state?.context) && state.context.libraryId,
+        isRecord(payload.context) && payload.context.libraryId,
+      ].find(isPositiveId);
       record.run(
         connectionKey,
-        isPositiveId(payload.libraryId)
-          ? payload.libraryId
-          : SCANNED_BEFORE_BASELINES,
+        libraryId ?? SCANNED_BEFORE_BASELINES,
         new Date(finished).toISOString()
       );
     }
@@ -67,11 +74,15 @@ export function seedUpgradeBaselines(sqlite: Database.Database): void {
       rowsOf(
         sqlite
           .prepare(
-            `SELECT payload_json AS payloadJson, finished_at AS finishedAt FROM jobs
+            `SELECT payload_json AS payloadJson,state_json AS stateJson, finished_at AS finishedAt FROM jobs
              WHERE type = 'scan-new' AND status = 'completed' AND finished_at IS NOT NULL`
           )
           .all(),
-        { payloadJson: "string | null", finishedAt: "string" }
+        {
+          payloadJson: "string | null",
+          stateJson: "string | null",
+          finishedAt: "string",
+        }
       )
     );
 
@@ -94,7 +105,14 @@ export function seedUpgradeBaselines(sqlite: Database.Database): void {
         job.status === "completed" &&
         typeof job.payloadJson === "string" &&
         typeof job.finishedAt === "string"
-          ? [{ payloadJson: job.payloadJson, finishedAt: job.finishedAt }]
+          ? [
+              {
+                payloadJson: job.payloadJson,
+                stateJson:
+                  typeof job.stateJson === "string" ? job.stateJson : null,
+                finishedAt: job.finishedAt,
+              },
+            ]
           : []
       )
     );

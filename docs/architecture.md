@@ -79,8 +79,9 @@ behaviour is documented in the [README](../README.md) and the
   Tasks. A new such table is covered without a change there, unless what wins
   over a row already saved at the new address takes more than its unique index
   (as for Field Policies and Baselines, in `combineWithSaved()`). Saved records
-  known to be of another installation take the old address instead of being
-  mixed in. With a different ID, servers stay separate. When either ID is
+  known to be of another installation move to a separate key under its ID
+  until it returns, including when a replacement uses the same address.
+  Status polls only fill in missing IDs. When either ID is
   missing, `POST /kavita/connection` saves nothing and replies
   `askSameServer: true`; the client repeats the whole request, key included,
   with the user's answer as `sameServer`. Two known IDs override an answer, and
@@ -185,7 +186,9 @@ behaviour is documented in the [README](../README.md) and the
   apply only a certain match; otherwise they save the candidates as a **Match
   Suggestion** and report the series as `suggested`. An uncertain search never
   replaces a match already in `series_matches`. Providers are searched in
-  priority order until a match is certain. `sync-series` re-applies the recorded
+  priority order across all eligible sources. Tied entries from different
+  providers need review, even when their numeric IDs coincide. Identify
+  returns current scores without changing stored scores. `sync-series` re-applies the recorded
   match instead of searching.
 - `services/titleChoices.ts` resolves every provider-title write (identify
   dialog, automatic sync, auto-match): `seriesTitleChoices()` lists the
@@ -206,7 +209,7 @@ behaviour is documented in the [README](../README.md) and the
   lists both in `keptProtected`. Apply & Sync uses only the Field Policy.
 - The title language (`titleLanguage` in `key_value_store`: `english`, `romaji`,
   `native`, `provider` or `keep`, with an optional per-library override in
-  `library_overrides.title_language`, added in migration 40) decides the default
+  `library_overrides.title_language`, added in migration 41) decides the default
   title. `titleLanguageFor(libraryId)` in `services/settings.ts` is the one
   place that resolves it. Metadata Providers report `titlesByLanguage`, and
   `titleInLanguage()` in `contracts/titleLanguage.ts` picks from it with the
@@ -259,7 +262,8 @@ behaviour is documented in the [README](../README.md) and the
   `match-unmatched` ignores Baselines.
   On upgrade, `db/upgradeBaselines.ts` reads the retained completed `scan-new`
   Tasks of the current and every saved server. A scan of one library gives that
-  library an empty Baseline. A scan of all libraries does not name them, so the
+  library an empty Baseline, including a global scan whose saved Task context
+  names the only library. Older multi-library scans lack that list, so the
   server gets a marker row (`library_id` 0) with the time it finished, and a
   library counts as covered when one of its series has a match record from
   before then. A covered library with no such series starts with a Baseline.
@@ -433,8 +437,12 @@ behaviour is documented in the [README](../README.md) and the
   identification, protection, archives and covers inside the mutation boundary.
   Each series gets a separate restore plan and linked history entry under the
   same Task. Cancellation takes effect between series. After verification,
-  removing the match and adding the series to its library’s Baseline share a
-  transaction. A library without a Baseline starts from its current listing.
+  restoring the previous match and plain-title choice, marking the restore
+  for lock attribution and adding the series to its library’s Baseline share a
+  transaction. Migration 43 adds before and after identification snapshots
+  on metadata operations. A cleared match ends attribution for both fields
+  and covers. A restored previous match excludes the undone apply from
+  lock attribution and subsequent unmatch cleanup. A library without a Baseline starts from its current listing.
 - `services/metadataRestore.ts` owns short-lived reviewed previews, atomic
   idempotent approval/Task creation, durable pinned plans, expected-state
   checks, and linked restore operations. `contracts/metadataRestore.ts` shares

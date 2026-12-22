@@ -10,7 +10,7 @@ import { fakeKavita, scanJob } from "./helpers/scanKavita.js";
 import { readJson } from "./helpers/json.js";
 
 process.env.HTOSHO_DATA_DIR = mkdtempSync(path.join(tmpdir(), "htosho-undo-"));
-const { initDb } = await import("../src/db/index.js");
+const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
 const { setKavitaConnection, setProviderSetting } =
   await import("../src/services/settings.js");
@@ -44,7 +44,7 @@ provider.getSeriesMetadata = async (id) => ({
 });
 jobQueue.registerHandler(runJob);
 const folder = mkdtempSync(path.join(tmpdir(), "undo-library-"));
-async function match(ids: number[]) {
+async function match(ids: number[], sync = false) {
   const kavita = fakeKavita({ 1: ids }, "install", {
     folder,
     details: Object.fromEntries(
@@ -99,7 +99,9 @@ async function match(ids: number[]) {
     stop();
     settled.resolve();
   });
-  const id = jobQueue.enqueue("match-library", { libraryId: 1 });
+  const id = sync
+    ? jobQueue.enqueue("sync-series", { seriesIds: ids })
+    : jobQueue.enqueue("match-library", { libraryId: 1 });
   await settled.promise;
   assert.equal(jobQueue.get(id)?.status, "completed");
   return { kavita, image, route: `/jobs/${id}` };
@@ -148,7 +150,6 @@ test("later edits anywhere in the series skip it, while newly protected fields s
 test("a large run pages beyond the Task sample, retaining names when history expires", async () => {
   const ids = Array.from({ length: 205 }, (_, index) => index + 100);
   const { route, kavita } = await match(ids);
-  const { schema, getDb } = await import("../src/db/index.js");
   const { eq } = await import("drizzle-orm");
   getDb()
     .delete(schema.metadataOperations)
@@ -195,6 +196,11 @@ test("only retained covers can come back and a later cover edit skips the series
   const unavailable = await first(disabled.route);
   assert.equal(unavailable.covers.length, 0);
   assert.equal(unavailable.unavailableCovers, 1);
+  assert.equal(unavailable.skipReason, null);
+  Object.assign(disabled.kavita.state.details[41].series!, {
+    coverImage: "changed.png",
+  });
+  assert.match((await first(disabled.route)).skipReason, /edited since/i);
   process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB = "256";
   const { route, image } = await match([42]);
   const saved = await first(route);
@@ -331,7 +337,8 @@ test("unlock only the selected series for this undo, preserve the policy, and sk
   const { saveFieldPolicy, getFieldPolicy } =
     await import("../src/services/fieldPolicies.js");
   const { route, kavita } = await match([81, 82, 83]);
-  for (const id of [81, 82]) await saveFieldPolicy(id, ["summary"], 0);
+  await saveFieldPolicy(81, ["summary", "title"], 0);
+  await saveFieldPolicy(82, ["summary"], 0);
   const { items } = await readJson(await api.request(route + "/undo-preview"));
   await saveFieldPolicy(83, ["summary"], 0);
   kavita.written.clear();
@@ -339,6 +346,9 @@ test("unlock only the selected series for this undo, preserve the policy, and sk
   assert.equal(job.result.restored, 2, JSON.stringify(job.result));
   assert.equal(job.result.skipped, 1);
   assert.deepEqual([...kavita.written], [82]);
+  assert.partialDeepStrictEqual(kavita.state.details[81].series, {
+    nameLocked: true,
+  });
   assert.partialDeepStrictEqual(kavita.state.details[82].metadata, {
     summary: "Original 82",
   });
@@ -468,4 +478,149 @@ test("changing the series cover after preview skips even a metadata-only match",
   const job = await undo(route, [reviewed]);
   assert.equal(job.result.skipped, 1);
   assert.equal(kavita.written.size, 0);
+});
+
+test("undo restores the native lock for an unchanged title without archives", async () => {
+  const { route, kavita } = await match([98]);
+  const item = await first(route);
+  assert.partialDeepStrictEqual(kavita.state.details[98].series, {
+    nameLocked: true,
+  });
+  assert.equal(item.archiveCount, 0);
+  const job = await undo(route, [item]);
+  assert.equal(job.result.restored, 1, JSON.stringify(job.result));
+  assert.partialDeepStrictEqual(kavita.state.details[98].series, {
+    nameLocked: false,
+    name: "Series 98",
+  });
+  assert.equal(job.result.items[0].archives, 0);
+});
+
+test("undo rejects unknown fields in unlock approvals", async () => {
+  const { route } = await match([99]);
+  const { seriesId, review } = await first(route);
+  const response = await api.request(route + "/undo", {
+    method: "POST",
+    headers: webAppHeaders,
+    body: JSON.stringify({
+      reviews: [{ seriesId, review, unlock: ["unknown"] }],
+      acceptCoverConversion: false,
+    }),
+  });
+  assert.equal(response.status, 400);
+});
+
+for (const [seriesId, prior] of [
+  [310, "Series 310"],
+  [311, "old-entry"],
+] as const)
+  test(
+    "undo restores the exact earlier match after applying over " + prior,
+    async () => {
+      const { eq } = await import("drizzle-orm");
+      const table = schema.seriesMatches;
+      const previous = getDb()
+        .insert(table)
+        .values({
+          kavitaSeriesId: seriesId,
+          status: "matched",
+          providerId: "anilist",
+          providerSeriesId: prior,
+          confirmed: true,
+          matchScore: 0.43,
+          metadataJson: JSON.stringify({
+            title: "Saved title",
+            tags: ["Mystery"],
+          }),
+          lastSyncedAt: "2026-03-01",
+        })
+        .returning()
+        .get();
+      const current = () =>
+        getDb()
+          .select()
+          .from(table)
+          .where(eq(table.kavitaSeriesId, seriesId))
+          .get();
+      const { route } = await match([seriesId], seriesId === 310);
+      assert.notDeepEqual(current(), previous);
+      const review = await first(route);
+      const job = await undo(route, [review]);
+      assert.equal(job.result.restored, 1, JSON.stringify(job.result));
+      assert.deepEqual(current(), previous);
+      assert.match(review.matchAction, /restore.*anilist/i);
+      assert.ok(
+        !getDb()
+          .select()
+          .from(schema.syncHistory)
+          .where(eq(schema.syncHistory.kavitaSeriesId, seriesId))
+          .all()
+          .some((entry) => entry.action === "unmatched")
+      );
+    }
+  );
+
+test("a fresh undo ends lock attribution before bulk rematching", async () => {
+  const { route, kavita } = await match([312]);
+  const result = await undo(route, [await first(route)]);
+  assert.equal(result.result.restored, 1);
+  const details = kavita.state.details[312];
+  details.metadata = {
+    ...details.metadata,
+    summary: "My edit",
+    summaryLocked: true,
+  };
+  await runJob(scanJob("match-unmatched", { libraryId: 1 }), () => {});
+  assert.partialDeepStrictEqual(details.metadata, {
+    summary: "My edit",
+    summaryLocked: true,
+  });
+});
+
+test("a later confirmation or score change blocks undo even before preview", async () => {
+  const { route } = await match([313]);
+  const { eq } = await import("drizzle-orm");
+  getDb()
+    .update(schema.seriesMatches)
+    .set({ confirmed: true, matchScore: 0.87 })
+    .where(eq(schema.seriesMatches.kavitaSeriesId, 313))
+    .run();
+  assert.match((await first(route)).skipReason, /edited since/i);
+});
+
+test("unmatching after undo leaves fields written only by the undone replacement alone", async () => {
+  getDb()
+    .insert(schema.seriesMatches)
+    .values({
+      kavitaSeriesId: 314,
+      status: "matched",
+      providerId: "anilist",
+      providerSeriesId: "old",
+      metadataJson: JSON.stringify({
+        providerId: "anilist",
+        providerSeriesId: "old",
+        title: "Series 314",
+        summary: "Original 314",
+        genres: [],
+        tags: [],
+        writers: [],
+        artists: [],
+      }),
+    })
+    .run();
+  const { route, kavita } = await match([314]);
+  const job = await undo(route, [await first(route)]);
+  assert.equal(job.result.restored, 1);
+  kavita.writes.length = 0;
+  const response = await api.request("/series/314/match", {
+    method: "DELETE",
+    headers: webAppHeaders,
+  });
+  assert.equal(response.status, 200, await response.text());
+  assert.partialDeepStrictEqual(kavita.state.details[314].metadata, {
+    summary: "Original 314",
+  });
+  assert.ok(
+    !kavita.writes.some((write) => write.url.endsWith("/Series/metadata"))
+  );
 });

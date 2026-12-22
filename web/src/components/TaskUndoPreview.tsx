@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  type ProtectedField,
   isProtectedField,
   PROTECTED_FIELD_LABELS,
 } from "../../../server/src/contracts/metadata";
@@ -18,18 +19,17 @@ function SeriesPreview({
   toggle,
 }: {
   item: Item;
-  unlock: string[];
-  toggle: (field: string) => void;
+  unlock: ProtectedField[];
+  toggle: (field: ProtectedField) => void;
 }) {
-  const control = (field: string) => (
+  const control = (field: ProtectedField) => (
     <label className="flex items-center gap-2 py-2">
       <input
         type="checkbox"
         checked={unlock.includes(field)}
         onChange={() => toggle(field)}
       />
-      Unlock {isProtectedField(field) ? PROTECTED_FIELD_LABELS[field] : field}{" "}
-      for this undo
+      Unlock {PROTECTED_FIELD_LABELS[field]} for this undo
     </label>
   );
   const {
@@ -50,6 +50,7 @@ function SeriesPreview({
         <p className="text-muted">Skipped · {skipReason}</p>
       ) : (
         <>
+          <p>{item.matchAction}</p>
           {!fields.length && !covers.length && !unavailableCovers && (
             <p>No metadata changes to restore.</p>
           )}
@@ -62,7 +63,7 @@ function SeriesPreview({
                     : field}
                 </dt>
                 <dd>
-                  {kept && !reason && (
+                  {kept && !reason && isProtectedField(field) && (
                     <>
                       {!unlock.includes(field) && (
                         <span className="text-muted">
@@ -143,7 +144,7 @@ export default function TaskUndoPreview({
       hasCovers: boolean;
     }[]
   >([]);
-  const [unlocks, setUnlocks] = useState<Record<string, string[]>>({});
+  const [unlocks, setUnlocks] = useState<Record<string, ProtectedField[]>>({});
   const [accept, setAccept] = useState(false);
   const cursor = pages.at(-1)?.next ?? 0;
   const preview = useQuery({
@@ -214,9 +215,8 @@ export default function TaskUndoPreview({
       {next === null && reviews.some((r) => r.review) && (
         <div className="space-y-3">
           <p>
-            Undo clears the restored matches. Scans can suggest them again but
-            won’t apply them automatically. Undo skips any series edited after
-            this preview.
+            Scans can suggest cleared matches again but won’t apply them
+            automatically. Undo skips any series edited after this preview.
           </p>
           {needsConsent && (
             <label className="flex items-center gap-2">

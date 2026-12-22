@@ -1,6 +1,73 @@
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { invalidateLibrarySeriesListings } from "./librarySeriesListings.js";
+
+import { isTableRow } from "../db/tableInfo.js";
+import { parseJsonRecord } from "../contracts/guards.js";
+
+export function matchSnapshot(connectionKey: string, seriesId: number) {
+  const db = getDb();
+  const choices = schema.seriesPlainTitleChoices;
+  const match =
+    db
+      .select()
+      .from(schema.seriesMatches)
+      .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
+      .get() ?? null;
+  const chosenAt =
+    db
+      .select({ chosenAt: choices.chosenAt })
+      .from(choices)
+      .where(
+        and(
+          eq(choices.connectionKey, connectionKey),
+          eq(choices.seriesId, seriesId)
+        )
+      )
+      .get()?.chosenAt ?? null;
+  return JSON.stringify({ match, chosenAt });
+}
+
+export function previousMatch(json: string, seriesId: number) {
+  const value = parseJsonRecord(json);
+  if (!value) throw new Error("Missing match history");
+  const { match, chosenAt } = value;
+  if (
+    (match !== null &&
+      (!isTableRow(schema.seriesMatches, match) ||
+        match.kavitaSeriesId !== seriesId)) ||
+    (chosenAt !== null && typeof chosenAt !== "string")
+  )
+    throw new Error("Invalid match history");
+  return { match, chosenAt };
+}
+
+export function restoreMatchSnapshot(
+  connectionKey: string,
+  seriesId: number,
+  previous: ReturnType<typeof previousMatch>
+) {
+  const db = getDb();
+  db.delete(schema.seriesMatches)
+    .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
+    .run();
+  if (previous.match)
+    db.insert(schema.seriesMatches).values(previous.match).run();
+  const choices = schema.seriesPlainTitleChoices;
+  db.delete(choices)
+    .where(
+      and(
+        eq(choices.connectionKey, connectionKey),
+        eq(choices.seriesId, seriesId)
+      )
+    )
+    .run();
+  if (previous.chosenAt !== null)
+    db.insert(choices)
+      .values({ connectionKey, seriesId, chosenAt: previous.chosenAt })
+      .run();
+  invalidateLibrarySeriesListings([seriesId]);
+}
 
 export function upsertMatch(r: {
   kavitaSeriesId: number;

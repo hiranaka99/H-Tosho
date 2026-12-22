@@ -3,6 +3,8 @@ import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { getDb, schema } from "../db/index.js";
 import { isRecord, parseJsonRecord } from "../contracts/guards.js";
 import {
+  stashKavitaState,
+  kavitaConnectionKey,
   deleteConnectionState,
   restoreConnectionState,
   saveConnectionState,
@@ -81,29 +83,62 @@ function combineWithSaved(current: string, saved: string): void {
       SELECT library_id FROM library_baselines WHERE connection_key = ${current})`);
 }
 
-/**
- * Move everything H-Tosho knows about the connected Kavita server from one
- * address (a connection key) to another. Its matches, history, library settings
- * and Tasks are in the live tables, which don't name the address, so they stay
- * where they are. Records already saved for the new address are added to them,
- * and the current ones win. If those are known to be of another installation
- * they take the old address instead, so the two are never mixed and servers
- * that swapped addresses both keep theirs. Runs inside the save's transaction.
- */
+/** A displaced installation keeps its own namespace until it returns, even
+ * at another URL. Move both the snapshot and every address-scoped table. */
+function relocateSaved(from: string, to: string) {
+  const saved = savedConnectionState(from);
+  if (!saved) return;
+  if (savedConnectionState(to))
+    throw new Error("Conflicting saved Kavita installations");
+  readdressRows(from, to);
+  saveConnectionState(to, {
+    ...saved,
+    jobs: saved.jobs.map((job) => readdressJob(job, from, to)),
+  });
+  deleteConnectionState(from);
+}
+
+function prepareDestination(to: string, installId?: string) {
+  const saved = savedConnectionState(to);
+  if (!installId) return saved;
+  if (saved?.installId && saved.installId !== installId)
+    relocateSaved(to, `displaced:${saved.installId}`);
+  if (!savedConnectionState(to)) relocateSaved(`displaced:${installId}`, to);
+  return savedConnectionState(to);
+}
+
+export function switchKavitaState(
+  previous: { baseUrl: string; installId?: string },
+  next: { baseUrl: string; installId?: string }
+) {
+  const from = kavitaConnectionKey(previous.baseUrl);
+  const to = kavitaConnectionKey(next.baseUrl);
+  if (
+    from === to &&
+    (!previous.installId ||
+      !next.installId ||
+      previous.installId === next.installId)
+  )
+    return undefined;
+  // The first configured server inherits legacy data.
+  if (from) stashKavitaState(previous);
+  const saved = prepareDestination(to, next.installId);
+  if (saved) {
+    if (!from) stashKavitaState(previous);
+    restoreConnectionState(saved);
+  }
+  return saved?.installId;
+}
+
+/** Move the live installation, merging only compatible destination rows. */
 export function moveKavitaServer(
   from: string,
   to: string,
   installId?: string
 ): void {
   const db = getDb();
-  const saved = savedConnectionState(to);
-  const otherServer =
-    installId !== undefined &&
-    saved?.installId !== undefined &&
-    saved.installId !== installId;
-  const parked = `moving:${to}`;
-  if (otherServer) readdressRows(to, parked);
-  else combineWithSaved(from, to);
+  const saved = prepareDestination(to, installId);
+  combineWithSaved(from, to);
   readdressRows(from, to);
   for (const job of db
     .select({
@@ -123,12 +158,5 @@ export function moveKavitaServer(
   deleteConnectionState(to);
   // Left from an earlier switch; the live tables hold what followed it.
   deleteConnectionState(from);
-  if (!saved) return;
-  if (otherServer) {
-    readdressRows(parked, from);
-    saveConnectionState(from, {
-      ...saved,
-      jobs: saved.jobs.map((job) => readdressJob(job, to, from)),
-    });
-  } else restoreConnectionState(saved);
+  if (saved) restoreConnectionState(saved);
 }
