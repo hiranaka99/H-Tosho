@@ -36,6 +36,14 @@ behaviour is documented in the [README](../README.md) and the
   existing installations; never rely on bootstrap to alter an existing table or
   edit an already-applied migration. Legacy filename imports retain ownership,
   approvals and job checkpoints.
+- `services/auth.ts` owns the account and its sessions. The `auth_sessions`
+  table keeps a SHA-256 hash of each session token and its expiry, 30 days
+  after sign-in, so sessions outlive a restart. Credentials and sessions are
+  read from the database on every request and never kept in memory, so a change
+  made by another process on the same data folder counts at once. Replacing the
+  credentials deletes every session in the same transaction, and a sign-in
+  stores its session only while the credentials it was checked against are still
+  current. The daily database maintenance deletes expired sessions.
 - Matches, approvals and library overrides are scoped to the Kavita server
   address (`services/kavitaState.ts`); newer library tables carry an explicit
   `connection_key` instead of joining the legacy table swap.
@@ -1253,6 +1261,10 @@ behaviour is documented in the [README](../README.md) and the
 - A localStorage hint lets a new tab start landing queries alongside the
   session check. Logout and unauthorized responses clear the hint. The server
   still authenticates each request.
+- `components/AppUpdatesCard.tsx` reloads the page once an in-app update has
+  restarted the server. It knows by the update status: only a new server process
+  goes from an update's phases back to `idle`, since a failed update reports
+  `failed`.
 - `lib/settleTracker.ts` is the **Settle** tracker (see the
   [glossary](../GLOSSARY.md)), mounted once at the app root by
   `SettleTrackerProvider`. It runs the only Task list poll and receives every
