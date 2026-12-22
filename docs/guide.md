@@ -21,6 +21,10 @@ resumes the queue and background checks without restarting H-Tosho.
 
 ## Use your library
 
+Opening another page from the navigation menu takes you to the top of that
+page. Use your browser's **Back** and **Forward** buttons to return to the
+spot where you left each page.
+
 ### Identify a series and review the changes
 
 1. Open **Libraries**, choose a library, and click a series cover or title to

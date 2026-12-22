@@ -6,6 +6,7 @@ import {
   Route,
   Routes,
   useLocation,
+  type Location,
 } from "react-router";
 import {
   House,
@@ -497,6 +498,70 @@ const AppSidebar = React.memo(function AppSidebar({
   );
 });
 
+// A returning page can still be loading. Retry a clamped position as its
+// content grows, unless the user or the page has already moved elsewhere.
+function restoreScroll(main: HTMLElement, top: number) {
+  const restore = () => {
+    main.scrollTo({ top, behavior: "instant" });
+    return main.scrollTop;
+  };
+  let applied = restore();
+  const content = main.firstElementChild;
+  if (applied >= top || !content) return undefined;
+  const observer = new ResizeObserver(() => {
+    if (main.scrollTop !== applied) {
+      observer.disconnect();
+      return;
+    }
+    applied = restore();
+    if (applied >= top) observer.disconnect();
+  });
+  observer.observe(content);
+  return () => observer.disconnect();
+}
+
+type PageScrollProps = {
+  main: React.RefObject<HTMLElement | null>;
+  location: Location;
+};
+
+class PageScroll extends React.Component<PageScrollProps> {
+  private positions = new Map<string, number>();
+  private cancelRestore?: () => void;
+
+  // Read before React replaces the old page and the browser clamps its
+  // offset. The last scroll event may not have fired yet.
+  getSnapshotBeforeUpdate(previous: PageScrollProps) {
+    if (previous.location.pathname === this.props.location.pathname)
+      return null;
+    return this.props.main.current?.scrollTop ?? null;
+  }
+
+  componentDidUpdate(
+    previous: PageScrollProps,
+    _state: unknown,
+    top: number | null
+  ) {
+    const { main, location } = this.props;
+    if (previous.location.key !== location.key) this.cancelRestore?.();
+    if (top === null || !main.current) return;
+    this.positions.set(previous.location.key, top);
+    // Only Back and Forward revisit a history key.
+    this.cancelRestore = restoreScroll(
+      main.current,
+      this.positions.get(location.key) ?? 0
+    );
+  }
+
+  componentWillUnmount() {
+    this.cancelRestore?.();
+  }
+
+  render() {
+    return null;
+  }
+}
+
 export default function App() {
   const location = useLocation();
   const { username, logout } = useAuth();
@@ -637,6 +702,7 @@ export default function App() {
         tabIndex={-1}
         className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
       >
+        <PageScroll main={mainRef} location={location} />
         {/* Padding lives on an inner wrapper, not on the scroll container itself: sticky
             page elements (tab bars) pin flush to the scrollport edge this way. */}
         <div className="p-3 sm:p-5 lg:p-8">
