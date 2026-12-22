@@ -1,57 +1,14 @@
 /** Sessions outlive the server process, so each server here is a real one. */
 import assert from "node:assert/strict";
-import { fork } from "node:child_process";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { webAppHeaders } from "./helpers/webApp.js";
+import { startApp, type App } from "./helpers/startApp.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-auth-restart-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
-
-/** Start H-Tosho on a data folder, as a restart or an update does. */
-async function startApp(dataDir: string) {
-  const child = fork(
-    path.join(import.meta.dirname, "helpers", "appServer.ts"),
-    {
-      execArgv: ["--import", import.meta.resolve("tsx")],
-      env: { ...process.env, HTOSHO_DATA_DIR: dataDir },
-    }
-  );
-  const port: unknown = await Promise.race([
-    once(child, "message").then(([message]: unknown[]) => message),
-    once(child, "exit").then(([code]: unknown[]) => {
-      throw new Error(`The app exited with code ${String(code)}`);
-    }),
-  ]);
-  return {
-    request: (
-      url: string,
-      options: { method?: string; body?: unknown; session?: string } = {}
-    ) =>
-      fetch(`http://127.0.0.1:${String(port)}${url}`, {
-        method: options.method ?? "GET",
-        headers: {
-          "content-type": "application/json",
-          ...webAppHeaders,
-          ...(options.session ? { cookie: options.session } : {}),
-        },
-        ...(options.body === undefined
-          ? {}
-          : { body: JSON.stringify(options.body) }),
-      }),
-    stop: async () => {
-      if (child.exitCode !== null) return;
-      const exited = once(child, "exit");
-      child.disconnect();
-      await exited;
-    },
-  };
-}
-type App = Awaited<ReturnType<typeof startApp>>;
 
 const owner = { username: "owner", password: "correct horse" };
 
