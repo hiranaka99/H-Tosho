@@ -7,6 +7,7 @@ import {
   type RuntimeManifest,
 } from "./contracts/appUpdate.js";
 import { hasFields, readField } from "./contracts/guards.js";
+import { listUpgradeCopies } from "./db/upgradeCopy.js";
 
 /** Exit code emitted by server/src/index.ts when requesting an immediate restart after an in-app update. */
 export const RESTART_EXIT_CODE = 75;
@@ -27,6 +28,8 @@ export interface RollbackRecord {
   version: string;
   rolledBackAt: string;
   exitCode: number | null;
+  /** The database copy the failed version made before upgrading, if it got that far. */
+  databaseCopy: string | null;
 }
 
 export interface BootTarget {
@@ -154,7 +157,8 @@ export function selectBootTarget(options: {
 function recordRollback(
   dataDir: string,
   version: string,
-  exitCode: number | null
+  exitCode: number | null,
+  databaseCopy: string | null
 ): void {
   const updatesDir = resolveUpdatesDir(dataDir);
   try {
@@ -164,6 +168,7 @@ function recordRollback(
       version,
       rolledBackAt: new Date().toISOString(),
       exitCode,
+      databaseCopy,
     };
     const tmp = path.join(updatesDir, "rollback.json.tmp");
     fs.writeFileSync(tmp, JSON.stringify(record), "utf8");
@@ -193,6 +198,7 @@ function runSupervisor(): void {
       dataDir,
     });
     const startedAt = Date.now();
+    const earlierCopies = new Set(listUpgradeCopies(dataDir));
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       HTOSHO_BOOTSTRAPPED: "1",
@@ -236,7 +242,15 @@ function runSupervisor(): void {
         console.error(
           `[h-tosho] staged bundle v${target.activeBundleVersion} exited early (code=${code ?? "null"}, signal=${signal ?? "none"}); rolling back to base image`
         );
-        recordRollback(dataDir, target.activeBundleVersion, code);
+        const databaseCopy = listUpgradeCopies(dataDir).find(
+          (copy) => !earlierCopies.has(copy)
+        );
+        recordRollback(
+          dataDir,
+          target.activeBundleVersion,
+          code,
+          databaseCopy ?? null
+        );
         launch();
         return;
       }

@@ -1,9 +1,14 @@
 import { recoverLegacyConfirmations } from "./legacyColumns.js";
 import { pruneMetadataHistory } from "./metadataRetention.js";
-import { migrateSchema, splitLegacyJobState } from "./migrations.js";
+import {
+  hasPendingMigrations,
+  migrateSchema,
+  splitLegacyJobState,
+} from "./migrations.js";
 import { trackChanges } from "./revisions.js";
 import { trackJobWarnings } from "./jobAttention.js";
 import { tableColumns } from "./tableInfo.js";
+import { writeUpgradeCopy } from "./upgradeCopy.js";
 import { seedUpgradeBaselines } from "./upgradeBaselines.js";
 import { rowsOf } from "../contracts/guards.js";
 import Database from "better-sqlite3";
@@ -61,6 +66,8 @@ export function initDb(): Db {
   if (db) return db;
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const dbFile = path.join(DATA_DIR, DB_FILENAME);
+  // Before anything below touches the file: a failed copy must leave it as it was.
+  copyBeforeUpgrade(dbFile);
   migrateLegacyDatabases(dbFile);
   const sqlite = new Database(dbFile);
   sqlite.pragma("auto_vacuum = INCREMENTAL");
@@ -82,6 +89,24 @@ export function initDb(): Db {
   sqliteHandle = sqlite;
   db = drizzle(sqlite, { schema });
   return db;
+}
+
+/** Copy an existing database that is about to be migrated. Throws when it can't. */
+function copyBeforeUpgrade(dbFile: string): void {
+  if (!fs.existsSync(dbFile)) return;
+  const sqlite = new Database(dbFile);
+  try {
+    // A first start that was cut short can leave a file without any tables.
+    const hasData = sqlite
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name <> 'schema_migrations'"
+      )
+      .get();
+    if (hasData && hasPendingMigrations(sqlite))
+      writeUpgradeCopy(sqlite, DATA_DIR);
+  } finally {
+    sqlite.close();
+  }
 }
 
 /**

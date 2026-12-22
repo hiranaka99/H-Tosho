@@ -70,6 +70,7 @@ const updateStatus = (progress: Record<string, unknown> = {}) => ({
     ...progress,
   },
   rolledBackVersion: null,
+  rolledBackDatabaseCopy: null,
 });
 
 test("Docker image replacement warning is surfaced in sidebar and Settings with copyable commands", async ({
@@ -129,6 +130,7 @@ test("Docker image replacement warning is surfaced in sidebar and Settings with 
           bytesTotal: null,
         },
         rolledBackVersion: null,
+        rolledBackDatabaseCopy: null,
       },
     })
   );
@@ -295,3 +297,37 @@ for (const { name, seen } of [
     await expect(card.getByText("v4.3.0", { exact: true })).toBeVisible();
     await expect(card.getByText("Up to date", { exact: true })).toBeVisible();
   });
+
+test("The notice of a rolled-back update names the database copy", async ({
+  page,
+}) => {
+  const copy = "/data/backups/htosho-2026-12-22T14-45-03-391Z.db";
+  await page.route("**/api/app-update/status", (route) =>
+    route.fulfill({
+      json: {
+        ...updateStatus(),
+        rolledBackVersion: "4.3.0",
+        rolledBackDatabaseCopy: copy,
+      },
+    })
+  );
+  await signIn(page);
+  await page.goto("/settings?tab=account");
+
+  const notice = page
+    .locator("#app-updates")
+    .getByRole("alert")
+    .filter({ hasText: "Automatic rollback:" });
+  await expect(notice).toContainText(copy);
+  await expect(
+    notice.getByRole("link", { name: "How to restore it" })
+  ).toHaveAttribute(
+    "href",
+    "https://github.com/hiranaka99/H-Tosho#restore-a-database-copy"
+  );
+  expect(
+    await page
+      .locator("main")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth)
+  ).toBeTruthy();
+});
