@@ -54,6 +54,7 @@ import {
   Button,
   Card,
   Input,
+  Label,
   Select,
   Badge,
   StatusBadge,
@@ -2059,11 +2060,13 @@ export function Libraries({ review = false }: { review?: boolean }) {
                       disabled={selected === null || !override.data}
                     />
                   </label>
-                  <label
-                    htmlFor="library-title-language"
-                    className="flex flex-col gap-1 px-1 text-sm font-medium text-foreground"
-                  >
-                    Title language
+                  <div className="flex flex-col gap-1 px-1">
+                    <Label
+                      htmlFor="library-title-language"
+                      className="text-sm font-medium text-foreground"
+                    >
+                      Title language
+                    </Label>
                     <Select
                       id="library-title-language"
                       value={override.data?.titleLanguage ?? ""}
@@ -2092,7 +2095,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                       <option value="provider">Provider&apos;s default</option>
                       <option value="keep">Keep current title</option>
                     </Select>
-                  </label>
+                  </div>
                 </>
               )}
             </LibraryToolsMenu>

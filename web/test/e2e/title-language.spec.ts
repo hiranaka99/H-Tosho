@@ -183,10 +183,10 @@ test("Identify leaves Title unchecked under Keep current title, and still lets t
   let dialog = await openReview();
   const titleBox = dialog
     .getByRole("region", { name: "Field changes" })
-    .getByLabel("Title", { exact: true });
+    .getByRole("checkbox", { name: "Title", exact: true });
   const summaryBox = dialog
     .getByRole("region", { name: "Field changes" })
-    .getByLabel("Description", { exact: true });
+    .getByRole("checkbox", { name: "Description", exact: true });
   await expect(titleBox).not.toBeChecked();
   await expect(summaryBox).toBeChecked();
   await dialog.getByRole("button", { name: /^Apply / }).click();
@@ -197,7 +197,7 @@ test("Identify leaves Title unchecked under Keep current title, and still lets t
   dialog = await openReview();
   const titleBox2 = dialog
     .getByRole("region", { name: "Field changes" })
-    .getByLabel("Title", { exact: true });
+    .getByRole("checkbox", { name: "Title", exact: true });
   await expect(titleBox2).not.toBeChecked();
   await titleBox2.check();
   await expect(titleBox2).toBeChecked();

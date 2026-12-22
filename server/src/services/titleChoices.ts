@@ -55,7 +55,7 @@ export function seriesTitleChoices(input: {
         : preferred.title,
     editionLabel: preferred.kind === "labelled" ? preferred.label : null,
     plainTitleChosen,
-    keepCurrentTitle: titleLanguage === "keep",
+    ...(titleLanguage === "keep" ? { keepCurrentTitle: true } : {}),
     notice:
       preferred.kind === "unlabelled" &&
       preferred.reason === "conflicting-labels"
