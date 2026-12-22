@@ -17,6 +17,7 @@ import {
   readField,
   type Guarded,
 } from "../contracts/guards.js";
+import { languageTitles } from "../contracts/titleLanguage.js";
 import {
   searchMalArtists,
   getMalArtist,
@@ -275,6 +276,12 @@ class MyAnimeListProvider extends BaseProvider {
               )
             ),
           ],
+          // MAL's main title is the romaji one.
+          titlesByLanguage: languageTitles({
+            english: node.alternative_titles?.en,
+            romaji: node.title,
+            native: node.alternative_titles?.ja,
+          }),
           year: malYear(node.start_date),
           releaseDate,
           summary: node.synopsis?.trim(),

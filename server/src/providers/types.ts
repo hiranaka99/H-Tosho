@@ -5,6 +5,10 @@
  */
 
 import type { MEDIA_TYPES } from "../contracts/providerResults.js";
+import type {
+  LanguageTitles,
+  TitleLanguage,
+} from "../contracts/titleLanguage.js";
 
 export type MediaType = (typeof MEDIA_TYPES)[number];
 
@@ -34,6 +38,14 @@ export interface SeriesMetadata {
   title: string;
   /** Provider-backed names offered when choosing the ComicInfo.Series value. */
   titleOptions?: string[];
+  /** Which language each main title is in; each one is also a title option. */
+  titlesByLanguage?: LanguageTitles;
+  /**
+   * On metadata stored with a match: the title language whose default title was
+   * applied, or "picked" when the user chose another title or left it out.
+   * Missing on matches applied before the setting existed.
+   */
+  appliedTitleFrom?: TitleLanguage | "picked";
   year?: number;
   releaseDate?: string;
   summary?: string;

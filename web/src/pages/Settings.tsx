@@ -10,6 +10,7 @@ import {
   GripVertical,
   Plug,
   FolderTree,
+  Languages,
   ListOrdered,
   SlidersHorizontal,
   Bell,
@@ -61,6 +62,7 @@ import {
   saveDownloaderSettings,
   saveLibraryPathMappings,
   saveMatchRefreshInterval,
+  saveTitleLanguage,
   saveNotifications,
   savePollInterval,
   savePriorities,
@@ -121,6 +123,10 @@ import {
 import { SettingsTabs, useVisitedTabs } from "../components/SettingsTabs";
 import { onceVisible } from "../lib/onceVisible";
 import { isEhentaiSite } from "../../../server/src/contracts/doujin";
+import {
+  isTitleLanguage,
+  type TitleLanguage,
+} from "../../../server/src/contracts/titleLanguage";
 
 type Notif = SettingsType["notifications"];
 
@@ -148,6 +154,7 @@ declare module "../lib/SettingsDrafts" {
     "match-refresh": string;
     poll: string;
     priorities: string[];
+    "title-language": TitleLanguage;
     [provider: `provider:${string}`]: Record<string, string>;
     downloader: DownloadDraft | null;
     "nhentai-api-key": string;
@@ -186,6 +193,8 @@ function draftLocation(id: string): { tab: SettingsTab; section: string } {
     return { tab: "kavita", section: "auto-scan" };
   if (id === "priorities" || id.startsWith("provider:"))
     return { tab: "sources", section: "metadata-providers" };
+  if (id === "title-language")
+    return { tab: "sources", section: "title-language" };
   if (id === "ehentai-account")
     return { tab: "sources", section: "ehentai-account" };
   if (id === "nhentai-api-key") return { tab: "sources", section: "nhentai" };
@@ -1590,6 +1599,63 @@ const AutoScanCard = React.memo(function AutoScanCard({
           ) : null}
           Check matched series now
         </Button>
+      </CardContent>
+    </Card>
+  );
+});
+
+const TitleLanguageCard = React.memo(function TitleLanguageCard({
+  saved,
+}: {
+  saved: TitleLanguage;
+}) {
+  const qc = useQueryClient();
+  const language = useSettingsDraft({
+    id: "title-language",
+    label: "Title language",
+    initial: "english",
+    source: saved,
+    save: async (value) => {
+      await saveTitleLanguage(value);
+      qc.setQueryData<SettingsType>(["settings"], (current) =>
+        current ? { ...current, titleLanguage: value } : current
+      );
+      // Both show the default title for the language that was saved before.
+      void qc.invalidateQueries({ queryKey: queryKeys.identifyPreview() });
+      void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
+    },
+  });
+  return (
+    <Card id="title-language" className="animate-fade-up scroll-mt-16">
+      <SectionHeader
+        icon={<Languages className="h-4 w-4" />}
+        title="Title language"
+      >
+        <SectionStatus draft={language} label="title language" />
+      </SectionHeader>
+      <CardContent className="flex flex-col gap-1">
+        <Label htmlFor="title-language-choice">Preferred title</Label>
+        <Select
+          id="title-language-choice"
+          aria-describedby="title-language-hint"
+          value={language.value}
+          onChange={(e) => {
+            if (isTitleLanguage(e.target.value))
+              language.setValue(e.target.value);
+          }}
+          className="w-full sm:w-64"
+        >
+          <option value="english">English</option>
+          <option value="romaji">Romaji</option>
+          <option value="native">Native</option>
+          <option value="provider">Provider&apos;s default</option>
+        </Select>
+        <p id="title-language-hint" className="text-sm text-muted">
+          Used for new matches, syncs and provider update checks. When a series
+          has no title in this language, H-Tosho uses its English, romaji or
+          native title, in that order. You can still choose any title when you
+          review a match.
+        </p>
       </CardContent>
     </Card>
   );
@@ -3504,7 +3570,10 @@ export function Settings() {
           {mounted("sources") && (
             <div hidden={tab !== "sources"} className="flex flex-col gap-4">
               {renderSettingsCard((resolved) => (
-                <MetadataProvidersCard savedOrder={resolved.priorities} />
+                <>
+                  <MetadataProvidersCard savedOrder={resolved.priorities} />
+                  <TitleLanguageCard saved={resolved.titleLanguage} />
+                </>
               ))}
               <EhentaiAccountCard />
               <NhentaiCard />
