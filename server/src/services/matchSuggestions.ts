@@ -434,9 +434,11 @@ export async function scanMatchSuggestions(options: {
       completeSeries();
       return;
     }
+    const library = byId.get(series.libraryId);
+    const { type } = matchingLibrary(library);
     const outcome = await autoMatch(series, {
       providerOrder,
-      type: matchingLibrary(byId.get(series.libraryId)).type,
+      type,
       credentials,
       enabledProviders,
       searchAll: true,
@@ -455,7 +457,9 @@ export async function scanMatchSuggestions(options: {
           .join("; ")}`
       );
     }
-    saveMatchSuggestion(connectionKey, series, outcome);
+    // A settings change during a search must not repopulate stale suggestions.
+    if (type === matchingLibrary(library).type)
+      saveMatchSuggestion(connectionKey, series, outcome);
     completeSeries();
   });
   for (const [providerId, reason] of skippedNotes) {

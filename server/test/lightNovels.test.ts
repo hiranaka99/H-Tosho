@@ -192,6 +192,21 @@ test("library content type guides suggestions and new matches without replacing 
     });
     assert.equal(response.status, 200);
   };
+  await env.run("scan-matchable");
+  const pending = () =>
+    listMatchSuggestions()
+      .map((s) => s.seriesId)
+      .toSorted((a, b) => a - b);
+  assert.deepEqual(pending(), [10, 20]);
+  await setType(1, "light-novel");
+  assert.deepEqual(pending(), [20]);
+  await setType(2, "manga");
+  assert.deepEqual(pending(), []);
+  await env.run("scan-matchable");
+  await setType(1, "automatic");
+  assert.deepEqual(pending(), [20]);
+  await env.run("clear-overrides", { libraryId: 2 });
+  assert.deepEqual(pending(), []);
   await setType(1, "light-novel");
   await setType(2, "manga");
   await env.run("scan-matchable");

@@ -347,7 +347,10 @@ test("read-only Tasks refresh only what they write", async () => {
   const cases: [string, string[]][] = [
     ["scan-matchable", ['["home-matches"]']],
     ["refresh-matched", ['["home-updates"]']],
-    ["clear-overrides", ['["library-override",4]']],
+    [
+      "clear-overrides",
+      ['["home-matches"]', '["home-updates"]', '["library-override",4]'],
+    ],
     [
       "check-watched-searches",
       ['["watched-gallery-feed","home"]', '["watched-searches"]'],

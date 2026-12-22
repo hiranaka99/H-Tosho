@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { kavitaConnectionKey } from "./kavitaState.js";
 import { moveKavitaServer, switchKavitaState } from "./kavitaServerMove.js";
 import { getDb, schema } from "../db/index.js";
@@ -359,11 +359,36 @@ export function getLibraryOverride(libraryId: number): LibraryOverride | null {
   return libraryOverrideSetting.get(libraryId);
 }
 
+function discardSuggestionsOnTypeChange(
+  libraryId: number,
+  next: LibraryContentType | undefined
+) {
+  if (
+    next === undefined ||
+    next === (getLibraryOverride(libraryId)?.contentType ?? "automatic")
+  )
+    return;
+  const table = schema.matchSuggestions;
+  getDb()
+    .delete(table)
+    .where(
+      and(
+        eq(
+          table.connectionKey,
+          kavitaConnectionKey(getKavitaConnection().baseUrl)
+        ),
+        eq(table.libraryId, libraryId)
+      )
+    )
+    .run();
+}
+
 export function setLibraryOverride(
   lib: Omit<LibraryOverride, "priority"> & { priority?: string[] }
 ): void {
   const db = getDb();
   const priorityJson = JSON.stringify(lib.priority);
+  discardSuggestionsOnTypeChange(lib.libraryId, lib.contentType);
   db.insert(schema.libraryOverrides)
     .values({
       libraryId: lib.libraryId,
@@ -403,6 +428,7 @@ export function providerOrderFor(
 export function clearLibraryOverrides(libraryIds: number[]): void {
   const db = getDb();
   for (const id of libraryIds) {
+    discardSuggestionsOnTypeChange(id, "automatic");
     db.delete(schema.libraryOverrides)
       .where(eq(schema.libraryOverrides.libraryId, id))
       .run();

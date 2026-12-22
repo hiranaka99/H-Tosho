@@ -144,7 +144,16 @@ const TASK_STALENESS: Record<JobType, Staleness> = {
   "scan-matchable": { keys: [queryKeys.homeMatches()], series: "none" },
   // Writes only the latest provider state per matched series.
   "refresh-matched": { keys: [queryKeys.homeUpdates()], series: "none" },
-  "clear-overrides": { keys: [queryKeys.libraryOverride()], series: "none" },
+  "clear-overrides": {
+    keys: [
+      queryKeys.libraryOverride(),
+      queryKeys.homeMatches(),
+      queryKeys.identify(),
+      queryKeys.identifyPreview(),
+      queryKeys.homeUpdates(),
+    ],
+    series: "none",
+  },
   "check-watched-searches": {
     keys: [queryKeys.watchedGalleryFeed(), queryKeys.watchedSearches()],
     series: "none",

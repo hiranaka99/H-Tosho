@@ -1723,6 +1723,11 @@ export function Libraries({ review = false }: { review?: boolean }) {
       updateLibrarySetting(targetLibraryId, "contentType", contentType),
     onSuccess: () => {
       qc.removeQueries({ queryKey: queryKeys.identify(), type: "inactive" });
+      void qc.invalidateQueries({
+        queryKey: queryKeys.identify(),
+        type: "active",
+      });
+      void qc.invalidateQueries({ queryKey: queryKeys.homeMatches() });
     },
     onError: (error, _variables, rollback) => {
       rollback?.();

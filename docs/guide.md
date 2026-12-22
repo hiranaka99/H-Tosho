@@ -59,7 +59,8 @@ Background matching and Identify then search only for novels and skip MangaDex
 because it has none. Identify and the Task log explain the skip. Choose **Manga**
 to rank a manga ahead of an equally good novel.
 
-The choice applies to future searches in that library. Existing matches stay
+Changing the type clears old suggestions for that library. The next search
+uses the new type. Existing matches stay
 as they are. Series without CBZ files keep their titles.
 
 To pick an entry of either type in any library, paste the series' AniList,
