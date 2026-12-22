@@ -1,10 +1,5 @@
-import {
-  expect,
-  test,
-  type Locator,
-  type Page,
-  type Route,
-} from "@playwright/test";
+import { expect, type Locator, type Page, type Route } from "@playwright/test";
+import { test } from "./webApp";
 import type {
   WatchedSearch,
   WatchedSearchFolder,

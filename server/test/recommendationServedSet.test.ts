@@ -511,6 +511,20 @@ const servedResponse = async () =>
     items: { galleryId: string }[];
   }>;
 
+test("reading recommendations before today's picks are ready does not commit a served set", async () => {
+  getDb().delete(schema.keyValueStore).run();
+  getDb()
+    .update(schema.recommendationHistory)
+    .set({ servedDate: localDate(1) })
+    .run();
+  assert.deepEqual((await servedResponse()).items, []);
+  assert.deepEqual(lookups, []);
+  const generated = await post("/recommendations", {});
+  assert.equal(generated.status, 200);
+  assert.ok(generated.body.items.length > 0);
+  assert.deepEqual((await servedResponse()).items, generated.body.items);
+});
+
 test("dismissed galleries written outside the recommendations service are excluded at once", async () => {
   assert.deepEqual((await servedResponse()).dismissedKeys, []);
   getDb()

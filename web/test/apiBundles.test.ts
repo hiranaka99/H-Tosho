@@ -40,8 +40,11 @@ async function contractsForEntries(entry: string[]) {
   return contracts;
 }
 
-test("auth ships only the shared guard primitives", async () => {
-  assert.deepEqual(await bundledContracts("auth"), new Set(["guards.ts"]));
+test("auth ships only the shared guard and transport primitives", async () => {
+  assert.deepEqual(
+    await bundledContracts("auth"),
+    new Set(["guards.ts", "webApp.ts"])
+  );
 });
 
 const lazyContracts = {
@@ -154,6 +157,6 @@ test("each lazy feature can ship its own validators independently", async () => 
 test("field policy, archives and recommendations need no restore or search feature contracts", async () => {
   assert.deepEqual(
     await bundledContracts("fieldPolicy", "cbz", "recommendations"),
-    new Set(["guards.ts", "metadata.ts", "doujin.ts"])
+    new Set(["guards.ts", "webApp.ts", "metadata.ts", "doujin.ts"])
   );
 });

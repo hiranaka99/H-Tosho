@@ -245,11 +245,11 @@ api.post("/series/:id/metadata-restore", async (c) => {
     );
   }
 });
-api.get("/series/:id/field-locks", async (c) => {
+api.on(["GET", "POST"], "/series/:id/field-locks", async (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null || id <= 0)
     return c.json({ error: "Invalid series id" }, 400);
-  await protectedMerge.recoverSeries(id);
+  if (c.req.method === "POST") await protectedMerge.recoverSeries(id);
   return c.json(getFieldPolicy(id));
 });
 api.put("/series/:id/field-locks", async (c) => {
@@ -497,7 +497,7 @@ api.get("/series/:id/volume-covers", async (c) => {
   }
 });
 
-api.get("/series/:id/identify", async (c) => {
+api.on(["GET", "POST"], "/series/:id/identify", async (c) => {
   const client = connectedClient();
   if (!client) return c.json({ error: "Kavita not configured" }, 503);
   try {
@@ -512,16 +512,18 @@ api.get("/series/:id/identify", async (c) => {
       enabledProviders,
       searchAll: true,
     });
-    // Refresh stored confidence when the current match surfaces in this search.
-    const existingMatch = getDb()
-      .select({
-        providerId: schema.seriesMatches.providerId,
-        providerSeriesId: schema.seriesMatches.providerSeriesId,
-        matchScore: schema.seriesMatches.matchScore,
-      })
-      .from(schema.seriesMatches)
-      .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
-      .get();
+    // Only the web app's POST refreshes confidence for an existing match.
+    const existingMatch =
+      c.req.method === "POST" &&
+      getDb()
+        .select({
+          providerId: schema.seriesMatches.providerId,
+          providerSeriesId: schema.seriesMatches.providerSeriesId,
+          matchScore: schema.seriesMatches.matchScore,
+        })
+        .from(schema.seriesMatches)
+        .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
+        .get();
     if (existingMatch) {
       const current = outcome.candidates.find(
         (cand) =>

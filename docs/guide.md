@@ -656,6 +656,11 @@ in. Changing your username or password signs out every other browser.
 If you forget the password, [reset it from the command line](../README.md#reset-a-forgotten-password).
 
 A tab that was open during an update may say **H-Tosho was updated** when you
-open a page or dialog it can no longer load. Choose **Reload** to continue.
-The message never reloads the tab by itself, so you can save unsaved changes
-first (**Not now** returns you to the page).
+open a page or dialog it can no longer load, or when you change something.
+Choose **Reload** to continue. The message never reloads the tab by itself.
+Choose **Not now** to copy any unsaved edits first.
+
+To prevent pages on other ports from making changes through your signed-in
+browser, H-Tosho requires a header on every change, including sign-in. If you
+use a reverse proxy, let it pass the header through without adding it. If you
+call the API from a script of your own, send `X-H-Tosho-Web-App: 1`.

@@ -390,8 +390,18 @@ test("Tasks keep working for the server at its new address", async () => {
   });
 });
 
+test("reading connection status alone cannot change which server inherits records", async () => {
+  const [before, moved] = [newAddress(), newAddress()];
+  network.set(moved, serverAt(before, "install-a"));
+  setKavitaConnection({ baseUrl: before, apiKey: "key" });
+  await protect(11, "title");
+  assert.equal((await call("GET", "/kavita/status")).configured, true);
+  assert.equal((await connect(moved)).recordsMoved, false);
+  assert.deepEqual(await protectedFields(11), []);
+});
+
 for (const [name, reach] of [
-  ["the connection status is checked", () => call("GET", "/kavita/status")],
+  ["the connection status is checked", () => call("POST", "/kavita/status")],
   ["a scan runs", scan],
   [
     "match suggestions are looked for",

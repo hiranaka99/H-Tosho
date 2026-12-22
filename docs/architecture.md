@@ -50,6 +50,19 @@ behaviour is documented in the [README](../README.md) and the
   credentials deletes every session in the same transaction, and a sign-in
   stores its session only while the credentials it was checked against are still
   current. The daily database maintenance deletes expired sessions.
+- `lib/webAppOnly.ts`, mounted in `createApp()` ahead of every route, refuses
+  any request other than `GET`, `HEAD` or `OPTIONS` without the
+  `X-H-Tosho-Web-App` header (403, `code: "not-from-web-app"`), including
+  sign-in and setup. Browsers can send the session cookie from a page on
+  another port, but adding this header across origins requires a CORS preflight.
+  H-Tosho grants no such permission. The check ignores `Host` and `Origin`,
+  which reverse proxies can change. Keep new GET routes read-only.
+- Four queries support both GET and POST at the same path. The web app uses
+  `requestRefresh()` to POST when Identify can save a new score, a Field Policy
+  check can finish a Protected Merge, a Kavita status check can remember the
+  server's installation ID, or recommendations can generate today's picks and
+  record their history. GET only reads, returning an empty list of picks if
+  today's set isn't ready yet.
 - `resetPassword.ts` is the command that replaces a forgotten password, run
   beside the server and also from an in-app update's own files. It opens the
   database with `openDbAsIs()`, never `initDb()`, so it can't upgrade it, and
@@ -1311,8 +1324,9 @@ behaviour is documented in the [README](../README.md) and the
 ## Frontend
 
 - Pages and tests import named endpoints and types from `lib/api/<domain>`.
-  Transport and errors live in `lib/api/core.ts`. Each domain imports its
-  response guards from `lib/api/responses/` or the shared server contracts.
+  Transport and errors live in `lib/api/core.ts`. Use its `apiFetch()` for
+  changes so they carry the header the server requires. Each domain imports
+  its response guards from `lib/api/responses/` or the shared server contracts.
   Home preloads alongside the session check, so its series review loads
   Identify and the series API only when opened. The sidebar loads the update
   API after a 1.5-second delay, during idle time when available.
@@ -1320,9 +1334,12 @@ behaviour is documented in the [README](../README.md) and the
   never `React.lazy` directly. An update removes the hashed files an open tab
   still asks for, so `lazyPart()` then renders `ReloadMessage` in the part's
   place and `lazyDialog()` opens `ReloadDialog`, which works over any open
-  dialog (`components/ReloadMessage.tsx`). Neither reloads until
-  the user chooses **Reload**. Other render errors reach `PageErrorBoundary`, around the page area
-  and again around the whole app, so the router's own error page never shows.
+  dialog (`components/ReloadMessage.tsx`). `ReloadPrompt` opens the same dialog
+  when the server refuses a change with `not-from-web-app`. Older tabs can
+  show the reload instructions in the reply's error text. The message waits
+  for the user to choose **Reload**. Other render errors reach
+  `PageErrorBoundary`, around the page area and again around the whole app,
+  so the router's own error page never shows.
 - `lib/downloadStream.ts` shares a download event stream across tabs on the
   same origin. The Web Lock holder opens EventSource and relays updates over
   BroadcastChannel. A new leader's snapshot resynchronizes the remaining tabs.

@@ -1,6 +1,11 @@
 import type { SeriesMatchFields } from "./responses/seriesMatchFields";
 import type { Guarded } from "../../../../server/src/contracts/guards";
-import { type RequestSignalOption, request, requestGet } from "./core";
+import {
+  type RequestSignalOption,
+  request,
+  requestGet,
+  requestRefresh,
+} from "./core";
 import { isOk } from "./responses/common";
 import {
   isKavitaStatusReply,
@@ -50,7 +55,7 @@ export type KavitaStatus = Guarded<typeof isKavitaStatusReply>;
 export type SaveConnectionReply = Guarded<typeof isSaveConnectionReply>;
 
 export const kavitaStatus = (options?: RequestSignalOption) =>
-  requestGet(isKavitaStatusReply, "/kavita/status", options);
+  requestRefresh(isKavitaStatusReply, "/kavita/status", options);
 
 export const saveConnection = (conn: KavitaConnection) =>
   request(isSaveConnectionReply, "/kavita/connection", {

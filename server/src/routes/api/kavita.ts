@@ -120,7 +120,7 @@ function serverSwitchBlocked(nextBaseUrl: string): boolean {
       jobQueue.active().some((job) => job.type !== "check-watched-searches"))
   );
 }
-api.get("/kavita/status", async (c) => {
+api.on(["GET", "POST"], "/kavita/status", async (c) => {
   const conn = getKavitaConnection();
   // The API key itself is never returned; the UI only needs to know it exists.
   if (!conn.baseUrl || !conn.apiKey)
@@ -133,7 +133,7 @@ api.get("/kavita/status", async (c) => {
     conn.baseUrl,
     conn.apiKey
   );
-  rememberKavitaInstallId(conn.baseUrl, installId);
+  if (c.req.method === "POST") rememberKavitaInstallId(conn.baseUrl, installId);
   return c.json({
     configured: true,
     baseUrl: conn.baseUrl,
