@@ -57,6 +57,7 @@ export interface ComicInfoFields {
   Language: string;
   Year: string;
   Web: string;
+  AgeRating: string;
 }
 
 export function buildComicInfoFields(g: DoujinGallery): ComicInfoFields {
@@ -83,6 +84,7 @@ export function buildComicInfoFields(g: DoujinGallery): ComicInfoFields {
     Language: pickLanguage(g),
     Year: pickYear(g),
     Web: g.url ?? "",
+    AgeRating: g.isAdult === false ? "" : "Adults Only 18+",
   };
 }
 
@@ -111,6 +113,7 @@ export function generateComicInfoXml(
     f.Year && `  <Year>${f.Year}</Year>`,
     f.SeriesGroup && `  <SeriesGroup>${cdata(f.SeriesGroup)}</SeriesGroup>`,
     f.Web && `  <Web>${cdata(f.Web)}</Web>`,
+    f.AgeRating && `  <AgeRating>${f.AgeRating}</AgeRating>`,
     "</ComicInfo>",
   ];
   return lines.filter((l) => l.length > 0).join("\n") + "\n";

@@ -1832,6 +1832,8 @@ export const ehentaiProvider: DoujinProvider = {
       galleryId: identity.canonicalId,
       title: info.title,
       titleAlt: info.titleAlt ?? undefined,
+      isAdult:
+        info.category !== null && info.category.toLowerCase() !== "non-h",
       series: info.series ?? undefined,
       coverUrl: info.coverUrl ?? undefined,
       language: info.language ?? undefined,

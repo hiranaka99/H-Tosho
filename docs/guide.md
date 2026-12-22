@@ -438,6 +438,20 @@ through the app. To remove unwanted recommendations, open a card's **Tune
 recommendations** menu and choose **Don’t recommend this gallery**. Use **Undo**
 to restore a dismissed gallery.
 
+### Age ratings on downloads
+
+H-Tosho writes **Adults Only 18+** to the `AgeRating` field in ComicInfo.xml
+for new Hitomi and nHentai downloads. E-Hentai and ExHentai downloads get the
+same rating unless the category is **Non-H** or missing. This applies to both
+CBZ files and image folders. Existing downloads stay as they are.
+
+To hide adult series from a reader, set that account's
+[age restriction in Kavita](https://wiki.kavitareader.com/guides/admin-settings/users/)
+below **Adults Only 18+**. When Kavita scans CBZ files, it uses the
+[highest age rating in the series](https://wiki.kavitareader.com/guides/metadata/comics/).
+One adult chapter can therefore hide the whole series. Editing other ComicInfo
+fields, applying a title or merging chapters keeps each file's rating.
+
 ### Tune your recommendations
 
 The server prepares and saves daily recommendations in the background, even
