@@ -1,19 +1,9 @@
 name: Docker build
 
-# Builds the image without pushing it, so a broken Dockerfile shows up on the
-# PR that caused it instead of at release time. Runs only when the image inputs
-# change; pushes to main also refresh the layer cache that PRs and releases read.
+# CI calls this for non-docs pull requests. Pushes to main refresh the
+# layer cache that pull requests and releases read.
 on:
-  pull_request:
-    paths:
-      - Dockerfile
-      - .dockerignore
-      - package.json
-      - package-lock.json
-      - server/package.json
-      - web/package.json
-      - scripts/**
-      - .github/workflows/docker-build.yml
+  workflow_call:
   push:
     branches: [main]
     paths:
@@ -35,7 +25,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build image (no push)
+    name: Build and check image
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -46,13 +36,24 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
       - name: Build image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile
           platforms: linux/amd64
-          push: false
+          load: true
+          tags: h-tosho:check
           cache-from: type=gha
           # Only main writes the cache; PR caches are scoped to their own ref.
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
+
+      - name: Check a new install and an upgrade from the last stable release
+        run: |
+          docker pull --platform linux/amd64 ghcr.io/hiranaka99/h-tosho:latest
+          node scripts/check-image.mjs --platform linux/amd64 \
+            --image h-tosho:check --previous ghcr.io/hiranaka99/h-tosho:latest
