@@ -209,7 +209,7 @@ behaviour is documented in the [README](../README.md) and the
   lists both in `keptProtected`. Apply & Sync uses only the Field Policy.
 - The title language (`titleLanguage` in `key_value_store`: `english`, `romaji`,
   `native`, `provider` or `keep`, with an optional per-library override in
-  `library_overrides.title_language`, added in migration 40) decides the default
+  `library_overrides.title_language`, added in migration 41) decides the default
   title. `titleLanguageFor(libraryId)` in `services/settings.ts` is the one
   place that resolves it. Metadata Providers report `titlesByLanguage`, and
   `titleInLanguage()` in `contracts/titleLanguage.ts` picks from it with the
