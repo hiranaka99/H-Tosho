@@ -445,22 +445,7 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
     () => {
       // 38: an install that already has an account keeps the doujinshi
       // features; a new one asks once its account is created.
-      const account = sqlite
-        .prepare(
-          "SELECT value_json FROM key_value_store WHERE key = 'app-auth'"
-        )
-        .pluck()
-        .get();
-      if (
-        typeof account === "string" &&
-        hasFields(parseJson(account), {
-          username: "string",
-          salt: "string",
-          passwordHash: "string",
-        })
-      )
-        sqlite.exec(`INSERT OR IGNORE INTO key_value_store (key, value_json)
-          VALUES ('doujinFeatures', '"on"')`);
+      keepDoujinFeatures(sqlite);
     },
     () => {
       // 39: only a new install waits for Home before its first report.
@@ -922,4 +907,21 @@ export function splitLegacyJobState(sqlite: Database.Database): void {
       /* Invalid legacy commands remain inspectable and fail validation when executed. */
     }
   }
+}
+
+export function keepDoujinFeatures(sqlite: Database.Database): void {
+  const account = sqlite
+    .prepare("SELECT value_json FROM key_value_store WHERE key = 'app-auth'")
+    .pluck()
+    .get();
+  if (
+    typeof account === "string" &&
+    hasFields(parseJson(account), {
+      username: "string",
+      salt: "string",
+      passwordHash: "string",
+    })
+  )
+    sqlite.exec(`INSERT OR IGNORE INTO key_value_store (key, value_json)
+          VALUES ('doujinFeatures', '"on"')`);
 }
