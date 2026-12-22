@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { AuthContext } from "../src/lib/appContexts";
 import { SettingsDraftsProvider } from "../src/lib/SettingsDrafts";
 import { Settings } from "../src/pages/Settings";
@@ -16,26 +16,28 @@ test("instructions in docs and server messages name real Settings tabs", () => {
   const client = new QueryClient({
     defaultOptions: { queries: { enabled: false, gcTime: Infinity } },
   });
+  const router = createMemoryRouter(
+    [{ path: "/settings", element: <Settings /> }],
+    { initialEntries: ["/settings?tab=notifications"] }
+  );
   render(
-    <MemoryRouter initialEntries={["/settings?tab=notifications"]}>
-      <QueryClientProvider client={client}>
-        <AuthContext.Provider
-          value={{
-            authenticated: true,
-            setupRequired: false,
-            username: "reader",
-            doujinFeatures: "on",
-            refresh: async () => {},
-            logout: async () => {},
-            setDoujinFeatures: async () => {},
-          }}
-        >
-          <SettingsDraftsProvider>
-            <Settings />
-          </SettingsDraftsProvider>
-        </AuthContext.Provider>
-      </QueryClientProvider>
-    </MemoryRouter>
+    <QueryClientProvider client={client}>
+      <AuthContext.Provider
+        value={{
+          authenticated: true,
+          setupRequired: false,
+          username: "reader",
+          doujinFeatures: "on",
+          refresh: async () => {},
+          logout: async () => {},
+          setDoujinFeatures: async () => {},
+        }}
+      >
+        <SettingsDraftsProvider>
+          <RouterProvider router={router} />
+        </SettingsDraftsProvider>
+      </AuthContext.Provider>
+    </QueryClientProvider>
   );
   const tabs = within(
     screen.getByRole("tablist", { name: "Settings sections" })
