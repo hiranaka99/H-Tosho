@@ -66,11 +66,14 @@ import { SOURCE_LABELS } from "./state";
 import { useDownloaderTransitions } from "./motion";
 import { QUERY_STALE_TIME, queryKeys } from "../../lib/queryKeys";
 import { useDownloadLibrary } from "./useDownloadLibrary";
+import { lazyDialog } from "../../lib/lazyPart";
 
-const ComicInfoModal = React.lazy(() =>
-  import("../../components/ComicInfoModal").then((module) => ({
-    default: module.ComicInfoModal,
-  }))
+const ComicInfoModal = lazyDialog(
+  () =>
+    import("../../components/ComicInfoModal").then((module) => ({
+      default: module.ComicInfoModal,
+    })),
+  (props) => props.onClose
 );
 
 /** Completed rows shown before "Show all" in the combined view. */
