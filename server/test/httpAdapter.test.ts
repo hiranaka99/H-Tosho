@@ -15,6 +15,7 @@ const { initDb } = await import("../src/db/index.js");
 const { createApp } = await import("../src/app.js");
 const { downloadQueue } = await import("../src/downloader/engine.js");
 initDb();
+(await import("../src/services/settings.js")).setDoujinFeatures(true);
 const webDist = path.join(root, "web");
 fs.mkdirSync(path.join(webDist, "assets"), { recursive: true });
 const index = path.join(webDist, "index.html");

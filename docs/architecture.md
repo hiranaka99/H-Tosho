@@ -507,6 +507,14 @@ behaviour is documented in the [README](../README.md) and the
   and the executor checks the setting before either can start. The download
   queue checks before claiming each row, leaving running downloads alone.
   Metadata matching has its own schedule.
+- After authentication, `app.ts` rejects gallery routes with HTTP 403 while
+  the choice is off or unanswered. The shared Task and media routes check
+  the command or cover host. Download streams close when switched off.
+  Kavita folder mappings have their own GET and PUT at
+  `/api/settings/library-path-mappings`, available in either mode.
+- The web app waits for an authenticated `on` before prefetching gallery
+  data, subscribing to downloads or showing Discover. Home activity omits
+  downloads while off. Its query key and HTTP validator include the choice.
 - Each **Doujin Provider** (see the [glossary](../GLOSSARY.md)) is split into
   a pure descriptor and a server-side adapter. The descriptors live in
   `contracts/doujinProviders/` (`hitomi.ts`, `nhentai.ts`, `ehentai.ts`), and

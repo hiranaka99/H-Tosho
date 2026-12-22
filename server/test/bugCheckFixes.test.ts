@@ -27,6 +27,7 @@ const {
 } = await import("../src/services/settings.js");
 
 initDb();
+(await import("../src/services/settings.js")).setDoujinFeatures(true);
 const app = asWebApp(createApp({ webDist: null }));
 
 function json(method: string, body: unknown, session?: string): RequestInit {

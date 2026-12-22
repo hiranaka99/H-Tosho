@@ -152,6 +152,13 @@ export const saveDownloaderSettings = ({
     body: JSON.stringify(values),
   });
 
+export const getLibraryPathMappings = (options?: RequestSignalOption) =>
+  requestGet(
+    isSaveLibraryPathMappingsReply,
+    "/settings/library-path-mappings",
+    options
+  );
+
 export const saveLibraryPathMappings = (
   libraryPathMappings: LibraryPathMapping[]
 ) =>

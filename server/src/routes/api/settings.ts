@@ -307,6 +307,12 @@ api.put("/settings/downloader", async (c) => {
   return c.json({ ok: true, settings });
 });
 
+api.get("/settings/library-path-mappings", (c) =>
+  c.json({
+    libraryPathMappings: getDownloaderSettings().libraryPathMappings ?? [],
+  })
+);
+
 /** Update library mounts without replacing unrelated downloader settings. */
 api.put("/settings/library-path-mappings", async (c) => {
   const body = await readJsonObject(c);

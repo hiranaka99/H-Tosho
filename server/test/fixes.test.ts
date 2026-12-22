@@ -16,6 +16,7 @@ afterEach(() => {
 
 const { initDb, getDb, schema } = await import("../src/db/index.js");
 initDb();
+(await import("../src/services/settings.js")).setDoujinFeatures(true);
 
 const { fetchJson } = await import("../src/lib/http.js");
 const { isJobType, jobQueue, JobCancelled } =

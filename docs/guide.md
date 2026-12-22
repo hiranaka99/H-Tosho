@@ -15,6 +15,11 @@ Until you turn them on, H-Tosho skips background recommendations, cover
 preloading, Following checks and Better Edition Searches. Matching your
 Kavita series against AniList, MangaDex or MyAnimeList works either way.
 
+With the features off, Home shows matches, provider updates and recent
+library activity. Discover, gallery accounts and the Downloads tab in
+Settings are hidden. Old Discover links take you to an explanation with
+a link to the switch. The server also refuses gallery requests.
+
 Turning the features off keeps your files, history and follows. Downloads
 already running finish. Queued downloads wait. Turning the features back on
 resumes the queue and background checks without restarting H-Tosho.

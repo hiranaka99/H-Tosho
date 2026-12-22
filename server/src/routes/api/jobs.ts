@@ -1,5 +1,6 @@
 import {
   parseJobCommand,
+  needsDoujinFeatures,
   validateMergeDownloads,
 } from "../../contracts/jobs.js";
 import {
@@ -15,6 +16,10 @@ import {
   type JobPayload,
 } from "../../jobs/queue.js";
 
+import {
+  doujinFeaturesOn,
+  DOUJIN_FEATURES_OFF,
+} from "../../services/settings.js";
 import { errMsg } from "../../lib/errors.js";
 import { resolveJobContext, intParam } from "./helpers.js";
 import { readJsonObject } from "../../lib/requestBody.js";
@@ -33,6 +38,10 @@ api.post("/jobs", async (c) => {
   } catch (error) {
     return c.json({ error: errMsg(error) }, 400);
   }
+  const payload: JobPayload = command.payload;
+  const downloads = payload.downloads;
+  if (needsDoujinFeatures(command.type, downloads) && !doujinFeaturesOn())
+    return c.json({ error: DOUJIN_FEATURES_OFF }, 403);
   if (command.type === "restore-metadata")
     return c.json(
       {
@@ -49,8 +58,6 @@ api.post("/jobs", async (c) => {
       },
       409
     );
-  const payload: JobPayload = command.payload;
-  const downloads = payload.downloads;
   if (command.type === "merge-series" && downloads?.length) {
     try {
       const identities = await prepareDuplicateCheck(downloads);
@@ -174,6 +181,11 @@ api.delete(
 api.post("/jobs/:id/retry", (c) => {
   const id = intParam(c.req.param("id"));
   if (id === null) return c.json({ error: "Invalid job id" }, 400);
+  if (!doujinFeaturesOn()) {
+    const job = jobQueue.get(id);
+    if (job && needsDoujinFeatures(job.type, job.payload.downloads))
+      return c.json({ error: DOUJIN_FEATURES_OFF }, 403);
+  }
   const newId = jobQueue.retryJob(id);
   if (newId === null) return c.json({ error: "Job is not retryable" }, 409);
   return c.json({ ok: true, id: newId });

@@ -13,7 +13,7 @@ A gallery site H-Tosho searches, watches and downloads doujinshi from: Hitomi, n
 _Avoid_: Gallery source, provider (on its own)
 
 **Doujinshi features**:
-The optional features that use **Doujin Providers** for adult gallery content, including recommendations, Following, downloads and **Better Edition Search**. Matching against **Metadata Providers** works independently.
+The optional features that use **Doujin Providers** for adult gallery content, including Discover, recommendations, Following, downloads and **Better Edition Search**. Turning them off hides gallery features and keeps files, follows and history. Matching against **Metadata Providers** works independently.
 
 **Suggested Follow**:
 A recommendation to follow an artist based on downloaded galleries or picks marked **More like this**. It proposes a **Doujin Provider** for the artist’s watch.

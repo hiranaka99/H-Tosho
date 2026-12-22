@@ -38,6 +38,16 @@ export type JobType = (typeof JOB_TYPES)[number];
 export const searchesDoujinProviders = (type: JobType): boolean =>
   type === "check-watched-searches" || type === "find-better-editions";
 
+/** Starting or retrying a merge with gallery downloads also needs the user's consent. */
+export function needsDoujinFeatures(type: string, downloads: unknown): boolean {
+  return (
+    (isJobType(type) && searchesDoujinProviders(type)) ||
+    (type === "merge-series" &&
+      Array.isArray(downloads) &&
+      downloads.length > 0)
+  );
+}
+
 export { JOB_STATUSES, type JobStatus } from "./jobStatus.js";
 
 export function isJobType(value: unknown): value is JobType {

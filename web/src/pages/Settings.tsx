@@ -58,6 +58,7 @@ import {
 } from "../lib/api/libraries";
 import {
   downloaderSettings,
+  getLibraryPathMappings,
   providers as fetchProviders,
   saveDownloaderSettings,
   saveLibraryPathMappings,
@@ -1322,21 +1323,17 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
     queryFn: libraries,
     enabled: connected,
   });
-  const dl = useQuery({
-    queryKey: ["downloader-settings"],
-    queryFn: downloaderSettings,
+  const mappings = useQuery({
+    queryKey: ["library-path-mappings"],
+    queryFn: getLibraryPathMappings,
     staleTime: QUERY_STALE_TIME.CONFIG,
   });
   const revealed = useRevealed("library-folders");
-  const foldersSource = React.useMemo(
-    () => dl.data?.libraryPathMappings ?? (dl.data ? [] : undefined),
-    [dl.data]
-  );
   const folders = useSettingsDraft({
     id: "library-folders",
     label: "Kavita library folders",
     initial: [],
-    source: foldersSource,
+    source: mappings.data?.libraryPathMappings,
     valid: (value) =>
       value.every(
         (mapping) =>
@@ -1344,6 +1341,7 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
       ),
     save: async (value) => {
       const { libraryPathMappings } = await saveLibraryPathMappings(value);
+      qc.setQueryData(["library-path-mappings"], { libraryPathMappings });
       qc.setQueryData<DownloaderSettings>(["downloader-settings"], (current) =>
         current ? { ...current, libraryPathMappings } : current
       );
@@ -1390,15 +1388,17 @@ const KavitaLibraryFoldersCard = React.memo(function LibraryFoldersCard() {
         <SectionStatus draft={folders} label="library folder" />
       </SectionHeader>
       <CardContent className="flex flex-col gap-3">
-        {dl.isError ? (
+        {mappings.isError ? (
           <ErrorState
             title="Could not load library folders"
             description={
-              dl.error instanceof Error ? dl.error.message : String(dl.error)
+              mappings.error instanceof Error
+                ? mappings.error.message
+                : String(mappings.error)
             }
-            onRetry={() => void dl.refetch()}
+            onRetry={() => void mappings.refetch()}
           />
-        ) : !dl.data ? (
+        ) : !mappings.data ? (
           <p role="status" className="text-sm text-muted">
             Loading library folders…
           </p>
@@ -3507,11 +3507,14 @@ export function Settings() {
     () => new Set()
   );
 
+  const galleries = useAuth().doujinFeatures === "on";
+  const tabs = galleries
+    ? SETTINGS_TABS
+    : SETTINGS_TABS.filter((item) => item.id !== "downloads");
   const requestedTab = searchParams.get("tab") ?? "";
   const legacyTab = LEGACY_TABS[requestedTab];
   const tab: SettingsTab =
-    legacyTab ??
-    SETTINGS_TABS.find((item) => item.id === requestedTab)?.id ??
+    tabs.find((item) => item.id === (legacyTab ?? requestedTab))?.id ??
     "kavita";
   const mounted = useVisitedTabs(tab);
   const setTab = React.useCallback(
@@ -3599,10 +3602,10 @@ export function Settings() {
         <PageHeader
           icon={<SlidersHorizontal className="h-5 w-5" />}
           title="Settings"
-          subtitle="Connect Kavita, choose sources and downloads, and manage notifications and your account."
+          subtitle="Connect Kavita, choose sources, and manage notifications and your account."
         />
         <SettingsTabs
-          items={SETTINGS_TABS}
+          items={tabs}
           tabOf={draftTab}
           value={tab}
           onChange={setTab}
@@ -3639,11 +3642,11 @@ export function Settings() {
                   <TitleLanguageCard saved={resolved.titleLanguage} />
                 </>
               ))}
-              <EhentaiAccountCard />
-              <NhentaiCard />
+              {galleries && <EhentaiAccountCard />}
+              {galleries && <NhentaiCard />}
             </div>
           )}
-          {mounted("downloads") && (
+          {galleries && mounted("downloads") && (
             <div hidden={tab !== "downloads"} className="flex flex-col gap-4">
               <DownloaderSettingsCard />
             </div>

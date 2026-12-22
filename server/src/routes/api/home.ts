@@ -18,6 +18,7 @@ import { readField } from "../../contracts/guards.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { topicRevision } from "../../db/revisions.js";
 import {
+  doujinFeaturesOn,
   getKavitaConnection,
   getTitleLanguage,
 } from "../../services/settings.js";
@@ -221,6 +222,7 @@ api.get("/home/activity", (c) =>
     () =>
       revisionTag(
         "activity",
+        doujinFeaturesOn(),
         topicRevision("sync_history", "completed_downloads")
       ),
     recentActivity
@@ -253,6 +255,7 @@ function recentActivity() {
         ? { detail: firstHistoryError(row.detailsJson) }
         : {}),
     }));
+  if (!doujinFeaturesOn()) return history.slice(0, 12);
   const downloads = db
     .select({
       id: schema.downloadQueue.id,

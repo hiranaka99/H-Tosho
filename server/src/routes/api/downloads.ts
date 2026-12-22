@@ -15,7 +15,11 @@ import { getDb, schema } from "../../db/index.js";
 import { topicRevision } from "../../db/revisions.js";
 import { etagMatches, toUint8Array } from "../../lib/httpCompress.js";
 import { revisionTag } from "./revalidation.js";
-import { getDownloaderSettings } from "../../services/settings.js";
+import {
+  doujinFeaturesOn,
+  getDownloaderSettings,
+  onSettingChange,
+} from "../../services/settings.js";
 import { downloadQueue } from "../../downloader/engine.js";
 import {
   DOWNLOAD_ACTIONS,
@@ -695,7 +699,11 @@ api.get("/downloads/events", (c) => {
   }, 15_000);
   heartbeat.unref?.();
 
+  const unsubscribeFeatures = onSettingChange("doujin-features", () => {
+    if (!doujinFeaturesOn()) close();
+  });
   function cleanup() {
+    unsubscribeFeatures();
     eventStreams.delete(close);
     signal.removeEventListener("abort", close);
     clearTimeout(deadline);

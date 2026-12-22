@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useAuth } from "../lib/AuthContext";
 import { Link, useParams, useNavigate, useSearchParams } from "react-router";
 import {
   useQuery,
@@ -379,6 +380,7 @@ function CardActionMenu({
   onFindBetterEditions: () => void;
   onSearchArtist: (row: SeriesRow, source: DoujinSource) => void;
 }) {
+  const galleries = useAuth().doujinFeatures === "on";
   const queryClient = useQueryClient();
   const [open, setOpen] = React.useState(false);
   const root = React.useRef<HTMLDivElement>(null);
@@ -516,50 +518,54 @@ function CardActionMenu({
             <Eye className="h-4 w-4" /> Preview pages
           </button>
           <div role="separator" className="mx-1 my-1 h-px bg-border" />
-          {row.artists?.length ? (
+          {galleries && (
             <>
-              <p className="px-3 pb-1 pt-1.5 text-xs font-medium text-muted">
-                More by this artist
-              </p>
-              {DOUJIN_SOURCES.map((source) => (
-                <button
-                  key={source}
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  onClick={() => searchArtist(source)}
-                  className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
-                >
-                  <img
-                    src={`/${ARTIST_SOURCE_ICONS[source]}`}
-                    alt=""
-                    width={20}
-                    height={20}
-                    loading="lazy"
-                    decoding="async"
-                    className="h-5 w-5 rounded object-contain"
-                    aria-hidden="true"
-                  />
-                  {sourceDisplayName(source)}
-                </button>
-              ))}
+              {row.artists?.length ? (
+                <>
+                  <p className="px-3 pb-1 pt-1.5 text-xs font-medium text-muted">
+                    More by this artist
+                  </p>
+                  {DOUJIN_SOURCES.map((source) => (
+                    <button
+                      key={source}
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      onClick={() => searchArtist(source)}
+                      className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
+                    >
+                      <img
+                        src={`/${ARTIST_SOURCE_ICONS[source]}`}
+                        alt=""
+                        width={20}
+                        height={20}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-5 w-5 rounded object-contain"
+                        aria-hidden="true"
+                      />
+                      {sourceDisplayName(source)}
+                    </button>
+                  ))}
+                </>
+              ) : null}
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                onClick={() => {
+                  setOpen(false);
+                  trigger.current?.focus();
+                  onFindBetterEditions();
+                }}
+                className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
+              >
+                <Sparkles aria-hidden="true" className="h-4 w-4" /> Find better
+                editions
+              </button>
+              <div role="separator" className="mx-1 my-1 h-px bg-border" />
             </>
-          ) : null}
-          <button
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            onClick={() => {
-              setOpen(false);
-              trigger.current?.focus();
-              onFindBetterEditions();
-            }}
-            className="flex max-lg:min-h-11 pointer-coarse:min-h-11 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2"
-          >
-            <Sparkles aria-hidden="true" className="h-4 w-4" /> Find better
-            editions
-          </button>
-          <div role="separator" className="mx-1 my-1 h-px bg-border" />
+          )}
           <button
             type="button"
             role="menuitem"

@@ -173,7 +173,7 @@ test("prefetchLandingRouteData prefetches primary queries per route without disp
       "/settings",
       [
         "/api/settings",
-        "/api/settings/downloader",
+        "/api/settings/library-path-mappings",
         "/api/kavita/status",
         "/api/providers",
       ],
@@ -193,6 +193,10 @@ test("prefetchLandingRouteData prefetches primary queries per route without disp
       defaultOptions: { queries: { retry: 1 } },
     });
     prefetchLandingRouteData(qc, pathname);
+    assert.ok(
+      !requested.some((path) => /doujin|watched-searches|downloads/.test(path))
+    );
+    prefetchLandingRouteData(qc, pathname, "gallery");
     // Allow queued microtasks & single fetch cycle (retry: false means 1 attempt each).
     await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(requested.toSorted(), expectedPaths.toSorted());

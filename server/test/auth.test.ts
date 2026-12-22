@@ -145,6 +145,7 @@ test("malformed JSON returns a client error instead of an internal failure", asy
     json("POST", { username: "owner", password: "new secure password" })
   );
   const session = cookie(authenticated);
+  (await import("../src/services/settings.js")).setDoujinFeatures(true);
   const response = await app.request("/api/doujin/search", {
     method: "POST",
     headers: { "content-type": "application/json", cookie: session },
