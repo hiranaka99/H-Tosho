@@ -26,9 +26,9 @@ interface CompletedScan {
 /**
  * Keep automatic matching going where a completed `scan-new` Task already ran,
  * for the current Kavita server and every saved one. A scan of one library
- * names it, so it gets an empty baseline. A scan of all libraries does not name
- * them, so the server is marked with when its last one finished and the next
- * scan works out which libraries it covered.
+ * names it in the command or context, so it gets an empty baseline. For a
+ * global scan with no library ID, the next scan checks match records against
+ * the last completion time.
  */
 export function seedUpgradeBaselines(sqlite: Database.Database): void {
   const record = sqlite.prepare(`INSERT INTO library_baselines

@@ -31,6 +31,7 @@ const activityMeta: Record<
   matched: { label: "Matched", icon: Link2, tone: "success" },
   updated: { label: "Metadata updated", icon: PenLine, tone: "success" },
   failed: { label: "Sync failed", icon: XCircle, tone: "danger" },
+  restored: { label: "Match restored", icon: RotateCcw, tone: "success" },
   unmatched: { label: "Match removed", icon: Unlink, tone: "muted" },
   cover: { label: "Cover updated", icon: ImageIcon, tone: "success" },
   cleared: { label: "Metadata cleared", icon: Eraser, tone: "muted" },

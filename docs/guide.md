@@ -60,8 +60,7 @@ because it has none. Identify and the Task log explain the skip. Choose **Manga*
 to rank a manga ahead of an equally good novel.
 
 Changing the type clears old suggestions for that library. The next search
-uses the new type. Existing matches stay
-as they are. Series without CBZ files keep their titles.
+uses the new type. Existing matches stay as they are. Series without CBZ files keep their titles.
 
 To pick an entry of either type in any library, paste the series' AniList,
 MangaDex, or MyAnimeList URL under **Use a provider URL** and choose **Load**.
@@ -112,8 +111,8 @@ the Task between series. Each restore appears in **Metadata history**.
 
 Undo restores a previous match, including its score and confirmation, when
 the Task synced or replaced it. Otherwise Undo clears the new match. Restored
-series join the library’s Baseline. Scans can suggest cleared matches again. Only a manual action such
-as **Auto-match unmatched** can reapply them.
+series join the library’s Baseline. Scans can suggest cleared matches again.
+Only a manual action such as **Auto-match unmatched** can reapply them.
 
 Expand **Metadata history** in the comparison dialog to browse saved updates,
 including before/observed-after values, native Kavita locks, and captured archive
@@ -259,7 +258,7 @@ library. It applies each certain match without asking, including to series in
 the baseline, and leaves the rest as suggestions on Home.
 
 If you upgraded from a version without baselines, libraries that a completed
-scan can be shown to have covered keep being matched as before. Older scans
+scan identified keep being matched as before. Older scans
 of several libraries did not list them all. If a library was empty or has no
 remaining record from that scan, H-Tosho takes a baseline on its next scan
 to avoid changing a newly added library by mistake.
@@ -303,8 +302,9 @@ that the server was recognized. If you had used the new address before, your
 current records win over the ones saved for it, and fields protected in either
 stay protected.
 
-A different server gets its own records. Switch back to the earlier address to
-return to that server's records.
+A different installation gets its own records, even if it reuses a saved
+address. Save the connection again after replacing a server at the same
+address. Reconnecting to the earlier installation brings its records back.
 
 When H-Tosho does not know the ID of one of them, for example because the new
 address could not be reached, it asks before saving anything:

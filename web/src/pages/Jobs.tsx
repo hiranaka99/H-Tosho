@@ -413,7 +413,7 @@ const JOB_PURPOSE: Record<string, string> = {
   "sync-series": "Update series metadata and covers from their current match",
   "apply-series": "Apply the reviewed metadata candidate and selected fields",
   "undo-task":
-    "Restore earlier values and clear matches from the reviewed Task",
+    "Restore previous matches and metadata or clear newly applied matches",
   "restore-metadata":
     "Restore the reviewed historical metadata and selected ComicInfo values",
   "clear-overrides": "Remove library-specific settings overrides",

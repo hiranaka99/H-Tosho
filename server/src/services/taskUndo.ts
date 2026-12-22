@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { providerName } from "../notify/dispatcher.js";
 import { getKavitaConnection } from "./settings.js";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
@@ -294,7 +295,7 @@ export async function previewTaskUndo(
         const item = {
           ...base,
           matchAction: previous.match?.providerId
-            ? `Restore the previous ${previous.match.providerId} match (${previous.match.providerSeriesId}).`
+            ? `Restore the previous ${providerName(previous.match.providerId)} match${previous.match.providerSeriesId ? ` (${previous.match.providerSeriesId})` : ""}.`
             : "Clear the new match.",
           skipReason: null,
           archiveCount,
