@@ -6,6 +6,7 @@ import * as React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 import { fireEvent, render, screen } from "@testing-library/react";
+import { queryKeys } from "../src/lib/queryKeys.ts";
 import { IdentifyModal } from "../src/components/IdentifyModal.tsx";
 import { MatchesSection } from "../src/pages/home/MatchesSection.tsx";
 import type { MatchSuggestion } from "../src/lib/api/home.ts";
@@ -219,4 +220,77 @@ void test("Home shows Manga and Light novel badges on match suggestions", () => 
 
   assert.ok(screen.getByText("Light novel"));
   assert.ok(screen.getByText("Manga"));
+});
+
+test("a new Identify score leaves the existing match in Needs review on the cached shelf", async (t) => {
+  t.mock.method(AbortSignal, "timeout", () => new AbortController().signal);
+  const match = {
+    kavitaSeriesId: 20,
+    status: "matched" as const,
+    providerId: "anilist",
+    providerSeriesId: "10",
+    matchScore: 0.72,
+    confirmed: false,
+  };
+  const candidate = {
+    providerId: "anilist",
+    providerSeriesId: "10",
+    title: "Autumn Letters",
+    type: "MANGA",
+    score: 1,
+  };
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  activeClient = client;
+  const shelf = queryKeys.librarySeries("review");
+  const rows = [{ id: 20, ...match }];
+  client.setQueryData(shelf, rows);
+  client.setQueryData(queryKeys.series(20), { match });
+  globalThis.fetch = async (input) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.endsWith("/identify"))
+      return Response.json({
+        matched: true,
+        best: candidate,
+        candidates: [
+          candidate,
+          { ...candidate, providerSeriesId: "11", title: "Autumn Letter" },
+        ],
+        searchedProviders: ["anilist"],
+        errors: {},
+      });
+    if (url.endsWith("/field-locks"))
+      return Response.json({
+        seriesId: 20,
+        lockedFields: [],
+        revision: 1,
+        updatedAt: null,
+      });
+    if (url.endsWith("/low-confidence"))
+      return Response.json({ count: 1, threshold: 0.8 });
+    return Response.json({ coverUrl: null, volumeCoverUrls: null });
+  };
+  render(
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <IdentifyModal
+          seriesId={20}
+          current={{
+            name: "Autumn Letters",
+            metadata: { summary: "" },
+            hasCover: false,
+          }}
+          currentLoading={false}
+          currentError={null}
+          onRetryCurrent={() => {}}
+          match={match}
+          onClose={() => {}}
+        />
+      </QueryClientProvider>
+    </MemoryRouter>
+  );
+  await screen.findByRole("button", { name: /AniList.*Manga.*Autumn Letter/i });
+  assert.deepEqual(client.getQueryData(shelf), rows);
+  assert.deepEqual(client.getQueryData(queryKeys.series(20)), { match });
 });

@@ -31,7 +31,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router";
 import { fieldPolicy, saveFieldPolicy } from "../lib/api/fieldPolicy";
-import { lowConfidenceCount, type SeriesRow } from "../lib/api/libraries";
+import { lowConfidenceCount } from "../lib/api/libraries";
 import { metadataHistory } from "../lib/api/metadata";
 import {
   appliedCover as getAppliedCover,
@@ -39,7 +39,6 @@ import {
   identify as identifySeries,
   manualMatch,
   repairSeriesCover,
-  series as getSeries,
   seriesCandidateMetadata,
   unmatch as unmatchSeries,
   volumeCovers,
@@ -881,64 +880,6 @@ export const IdentifyModal = React.memo(function IdentifyModal({
     }),
     staleTime: 60_000,
   });
-
-  // Identification can update the saved confidence score even before applying:
-  // the server rewrites the stored match's score when that match reappears in
-  // the results with a different score. Mirror exactly that change into the
-  // cached rows instead of refetching every library shelf and this series.
-  const identifyOutcome = identify.data;
-  React.useEffect(() => {
-    if (!identifyOutcome) return undefined;
-    let cancelled = false;
-    void (async () => {
-      // Reuses the cached (or in-flight) series detail the caller already loads.
-      const detail = await qc
-        .ensureQueryData({
-          queryKey: queryKeys.series(seriesId),
-          queryFn: ({ signal }) => getSeries(seriesId, { signal }),
-        })
-        .catch(() => null);
-      const storedMatch = detail?.match;
-      if (
-        cancelled ||
-        !storedMatch?.providerId ||
-        !storedMatch.providerSeriesId
-      )
-        return;
-      const storedCandidate = identifyOutcome.candidates.find(
-        (candidate) =>
-          candidate.providerId === storedMatch.providerId &&
-          candidate.providerSeriesId === storedMatch.providerSeriesId
-      );
-      if (!storedCandidate || storedCandidate.score === storedMatch.matchScore)
-        return;
-      const score = storedCandidate.score;
-      qc.setQueryData<Awaited<ReturnType<typeof getSeries>>>(
-        queryKeys.series(seriesId),
-        (prev) =>
-          prev?.match
-            ? { ...prev, match: { ...prev.match, matchScore: score } }
-            : prev
-      );
-      qc.setQueriesData<SeriesRow[]>(
-        { queryKey: queryKeys.librarySeries() },
-        (rows) =>
-          rows?.some((row) => row.id === seriesId && row.matchScore !== score)
-            ? rows.map((row) =>
-                row.id === seriesId ? { ...row, matchScore: score } : row
-              )
-            : rows
-      );
-      // Membership of the review queue and its count depend on the score.
-      void qc.invalidateQueries({ queryKey: queryKeys.lowConfidence() });
-      void qc.invalidateQueries({
-        queryKey: queryKeys.librarySeries("review"),
-      });
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [identifyOutcome, qc, seriesId]);
 
   const apply = useMutation({
     mutationFn: async (p: {
