@@ -227,6 +227,9 @@ export async function previewTaskUndo(
           beforeSnapshot.series.folderPath !== after.series.folderPath ||
           current.series.libraryId !== after.series.libraryId ||
           current.series.folderPath !== after.series.folderPath ||
+          (after.titleContext?.coverFingerprint !== undefined &&
+            after.titleContext.coverFingerprint !==
+              current.titleContext?.coverFingerprint) ||
           current.titleContext?.coverImageLocked !==
             after.titleContext?.coverImageLocked ||
           changedMetadataFields(after, current).length

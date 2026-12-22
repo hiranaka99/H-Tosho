@@ -158,7 +158,11 @@ function fixture(exposeVolumeLock = true): CoverFixture {
   return { id, volumeId, state, client: apiClient };
 }
 
-async function sourceSnapshot(f: CoverFixture, kind: "series" | "volume") {
+async function sourceSnapshot(
+  f: CoverFixture,
+  kind: "series" | "volume",
+  jobId?: number
+) {
   await libraryMutations.run([`series:${f.id}`], () =>
     withMetadataHistory(
       f.client,
@@ -177,7 +181,8 @@ async function sourceSnapshot(f: CoverFixture, kind: "series" | "volume") {
           f.state.volumeToken = "new-volume.png";
           f.state.volumeLock = true;
         }
-      }
+      },
+      jobId
     )
   );
   return listMetadataHistory(f.id).items[0].id;
@@ -884,3 +889,31 @@ test("preview cover asset route returns authorized 304 via metadata only and 404
     404
   );
 });
+
+for (const kind of ["series", "volume"] as const)
+  test(
+    "undo verifies a changed " +
+      kind +
+      " cover even when there was no original image",
+    async () => {
+      const { previewTaskUndo } = await import("../src/services/taskUndo.js");
+      const f = fixture();
+      setKavitaConnection({
+        baseUrl: "https://cover-restore.test",
+        apiKey: "test-key",
+        installId: "cover-fixture",
+      });
+      f.client.fetchServerInfo = f.client.getServerInfo;
+      if (kind === "series") f.state.seriesToken = "";
+      else f.state.volumeToken = "";
+      await sourceSnapshot(f, kind, f.id);
+      const preview = async () =>
+        (await previewTaskUndo(f.client, f.id, 0))!.items[0];
+      const unchanged = await preview();
+      assert.equal(unchanged.skipReason, null);
+      assert.equal(unchanged.unavailableCovers, 1);
+      if (kind === "series") f.state.seriesImage = external;
+      else f.state.volumeImage = external;
+      assert.match((await preview()).skipReason ?? "", /edited since/i);
+    }
+  );

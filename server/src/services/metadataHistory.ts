@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { and, desc, eq, lt } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
@@ -113,6 +113,12 @@ export async function captureMetadataSnapshotWithRaw(
         sortNameLocked: series.sortNameLocked,
         localizedName: series.localizedName,
         localizedNameLocked: series.localizedNameLocked,
+        coverFingerprint:
+          series.coverImage === undefined
+            ? undefined
+            : createHash("sha256")
+                .update(JSON.stringify(series.coverImage))
+                .digest("hex"),
         coverImageLocked: series.coverImageLocked,
       },
       series: {

@@ -196,6 +196,11 @@ test("only retained covers can come back and a later cover edit skips the series
   const unavailable = await first(disabled.route);
   assert.equal(unavailable.covers.length, 0);
   assert.equal(unavailable.unavailableCovers, 1);
+  assert.equal(unavailable.skipReason, null);
+  Object.assign(disabled.kavita.state.details[41].series!, {
+    coverImage: "changed.png",
+  });
+  assert.match((await first(disabled.route)).skipReason, /edited since/i);
   process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB = "256";
   const { route, image } = await match([42]);
   const saved = await first(route);
