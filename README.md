@@ -134,6 +134,64 @@ docker compose pull && docker compose up -d
 To back up, stop H-Tosho and copy its data volume or folder. Never run
 `docker compose down -v`: it deletes your data.
 
+### Restore a database copy
+
+When a new version has to upgrade the database, H-Tosho first copies it to the
+`backups` folder inside its data folder and keeps the last two copies. If it
+can't write the copy, it stops without changing the database and logs why.
+
+Restoring a copy undoes everything changed in H-Tosho since it was made. The
+version you start next upgrades the copy again, so to return to an older
+version, switch to it in step 2. Replace `COPY.db` with the name of the copy,
+which contains the UTC date and time it was made.
+
+**With Docker**, in the folder with your `docker-compose.yml`:
+
+1. Stop H-Tosho and list the copies:
+
+   ```bash
+   docker compose stop h-tosho
+   docker compose run --rm h-tosho ls /data/backups
+   ```
+
+2. Only to return to an older version: set its number in `docker-compose.yml`,
+   such as `image: ghcr.io/hiranaka99/h-tosho:4.8.0`, and turn off the installed
+   in-app update:
+
+   ```bash
+   docker compose run --rm h-tosho rm -f /data/updates/active.json
+   ```
+
+3. Put the copy in place and start H-Tosho:
+
+   ```bash
+   docker compose run --rm h-tosho sh -c 'cp /data/backups/COPY.db /data/htosho.db && rm -f /data/htosho.db-wal /data/htosho.db-shm'
+   docker compose up -d
+   ```
+
+**Without Docker**, in the `H-Tosho` folder (if you set `HTOSHO_DATA_DIR`, use
+that folder instead of `server/data`):
+
+1. Stop H-Tosho and list the copies:
+
+   ```bash
+   ls server/data/backups
+   ```
+
+2. Only to return to an older version, such as 4.8.0:
+
+   ```bash
+   git checkout v4.8.0
+   npm install
+   ```
+
+3. Put the copy in place and start H-Tosho:
+
+   ```bash
+   cp server/data/backups/COPY.db server/data/htosho.db && rm -f server/data/htosho.db-wal server/data/htosho.db-shm
+   npm start
+   ```
+
 ## Anonymous usage data
 
 To show how many people use H-Tosho and which features matter to them, H-Tosho
