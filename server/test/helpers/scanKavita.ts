@@ -3,6 +3,13 @@ import type { Job, JobPayload } from "../../src/jobs/queue.js";
 /** Libraries of a fake Kavita: library id to the series it holds. */
 export type FakeLibraries = Record<number, number[]>;
 
+/** A series' own fields, its metadata and its volumes, as Kavita answers them. */
+export interface FakeDetails {
+  series?: object;
+  metadata?: object;
+  volumes?: object[];
+}
+
 const READ_ONLY_POSTS = /\/(Series\/all-v2|Library\/scan(-all)?)(\?|$)/;
 
 /**
@@ -11,7 +18,9 @@ const READ_ONLY_POSTS = /\/(Series\/all-v2|Library\/scan(-all)?)(\?|$)/;
  * series each write names, and `writes` the whole requests. With an `installId`
  * it reports itself as that installation to an admin's Auth Key, or to any
  * user's when `admin` is false. With a `folder`, that is every library's root
- * and each series has its own folder in it.
+ * and each series has its own folder in it. It keeps what is written to a
+ * series: `state.details` holds that, and starts with the given `details`.
+ * With `refuseWrites` it answers every write with an error.
  */
 export function fakeKavita(
   libraries: FakeLibraries,
@@ -19,7 +28,12 @@ export function fakeKavita(
   {
     names = {},
     folder,
-  }: { names?: Record<number, string>; folder?: string } = {}
+    details = {},
+  }: {
+    names?: Record<number, string>;
+    folder?: string;
+    details?: Record<number, FakeDetails>;
+  } = {}
 ) {
   const written = new Set<number>();
   const writes: { url: string; body: unknown }[] = [];
@@ -29,6 +43,8 @@ export function fakeKavita(
     offline: false,
     installId,
     admin: true,
+    details: structuredClone(details),
+    refuseWrites: false,
   };
   const libraryOf = (id: number) =>
     Number(
@@ -39,6 +55,7 @@ export function fakeKavita(
     libraryId: libraryOf(id),
     name: names[id] ?? `Series ${id}`,
     ...(folder ? { folderPath: `${folder}/${id}` } : {}),
+    ...state.details[id]?.series,
   });
   const fetch = async (
     input: string | URL | Request,
@@ -49,9 +66,16 @@ export function fakeKavita(
     const body: unknown = init?.body ? JSON.parse(String(init.body)) : {};
     if ((init?.method ?? "GET") !== "GET" && !READ_ONLY_POSTS.test(url)) {
       const text = JSON.stringify(body);
-      const id = /"(?:seriesId|id)":(\d+)/.exec(text)?.[1];
+      const id =
+        /"seriesId":(\d+)/.exec(text)?.[1] ?? /"id":(\d+)/.exec(text)?.[1];
       written.add(Number(id));
       writes.push({ url, body });
+      if (state.refuseWrites) return Response.json({}, { status: 400 });
+      const saved = (state.details[Number(id)] ??= {});
+      if (url.endsWith("/Series/update"))
+        saved.series = { ...saved.series, ...(body as object) };
+      if (url.endsWith("/Series/metadata"))
+        saved.metadata = (body as { seriesMetadata: object }).seriesMetadata;
     }
     if (url.endsWith("/Server/server-info-slim"))
       return Response.json({
@@ -80,7 +104,14 @@ export function fakeKavita(
         status: state.scanStatusFails ? 403 : 200,
       });
     const metadata = /\/Series\/metadata\?seriesId=(\d+)/.exec(url);
-    if (metadata) return Response.json({ seriesId: Number(metadata[1]) });
+    if (metadata)
+      return Response.json({
+        ...state.details[Number(metadata[1])]?.metadata,
+        seriesId: Number(metadata[1]),
+      });
+    const volumes = /\/Series\/volumes\?seriesId=(\d+)/.exec(url);
+    if (volumes)
+      return Response.json(state.details[Number(volumes[1])]?.volumes ?? []);
     const one = /\/Series\/(\d+)$/.exec(url);
     if (one) return Response.json(series(Number(one[1])));
     if (/\/(Library|Series)\//.test(url)) return Response.json({});
