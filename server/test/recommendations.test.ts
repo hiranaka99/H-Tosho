@@ -230,7 +230,6 @@ test("manual refresh during an in-flight generation re-rolls instead of joining 
   const gate = new Promise<void>((r) => {
     releaseGate = r;
   });
-  let searchCalls = 0;
   const gatedProvider = (source: DoujinSource): DoujinProvider => ({
     id: source,
     name: source,
@@ -240,7 +239,6 @@ test("manual refresh during an in-flight generation re-rolls instead of joining 
       throw new Error("not used");
     },
     async search(query: string, limit?: number): Promise<DoujinSearchResult[]> {
-      searchCalls++;
       await gate;
       const ids = Array.from({ length: 30 }, (_, i) => `${slug(query)}#${i}`);
       return ids.slice(0, limit ?? undefined).map((galleryId) => ({
