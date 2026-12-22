@@ -1,5 +1,10 @@
 import type { DoujinSource } from "../../../../server/src/contracts/doujin";
-import { type RequestSignalOption, request, requestGet } from "./core";
+import {
+  type RequestSignalOption,
+  request,
+  requestGet,
+  requestRefresh,
+} from "./core";
 import type { DoujinSearchResult } from "./doujin";
 import {
   isRecommendationSet,
@@ -63,7 +68,7 @@ export interface FeedbackRequest {
 
 /** Today's recommendation set (cached per local date server-side). */
 export const recommendations = (options?: RequestSignalOption) =>
-  requestGet(isRecommendationSet, "/recommendations", options);
+  requestRefresh(isRecommendationSet, "/recommendations", options);
 
 /** Re-roll today's picks with a fresh seed. */
 export const refreshRecommendations = () =>

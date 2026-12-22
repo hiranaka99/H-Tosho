@@ -5,7 +5,7 @@ import { NOT_FROM_WEB_APP, WEB_APP_HEADER } from "../contracts/webApp.js";
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /** Whether H-Tosho's own web app sent this request, not another app's page. */
-export function isFromWebApp(c: Context): boolean {
+function isFromWebApp(c: Context): boolean {
   return c.req.header(WEB_APP_HEADER) !== undefined;
 }
 

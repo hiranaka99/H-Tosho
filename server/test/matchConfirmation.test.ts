@@ -151,6 +151,16 @@ test("confirmation survives score recalculation and syncing the same identity, b
       .status,
     200
   );
+  assert.equal(row().matchScore, 0.39, "even a web app GET is read-only");
+  assert.equal(
+    (
+      await api.request("/series/1/identify", {
+        method: "POST",
+        headers: webAppHeaders,
+      })
+    ).status,
+    200
+  );
   assert.equal(row().confirmed, true);
   assert.equal(
     row().matchScore,

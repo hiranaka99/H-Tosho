@@ -149,14 +149,30 @@ export async function request<T>(
   return parseJsonReply(guard, path, res, suppressUnauthorized);
 }
 
+function queryOptions(options?: RequestSignalOption) {
+  const opts = normalizeGetOptions(options);
+  return {
+    signal: composeGetSignal(opts.signal, opts.timeoutMs),
+    suppressUnauthorized: opts.suppressUnauthorized,
+  };
+}
+
 export function requestGet<T>(
   guard: Guard<T>,
   path: string,
   options?: RequestSignalOption
 ): Promise<T> {
-  const opts = normalizeGetOptions(options);
+  return request(guard, path, queryOptions(options));
+}
+
+/** Some queries also update stored data. Keep their timeout and cancellation. */
+export function requestRefresh<T>(
+  guard: Guard<T>,
+  path: string,
+  options?: RequestSignalOption
+): Promise<T> {
   return request(guard, path, {
-    signal: composeGetSignal(opts.signal, opts.timeoutMs),
-    suppressUnauthorized: opts.suppressUnauthorized,
+    method: "POST",
+    ...queryOptions(options),
   });
 }

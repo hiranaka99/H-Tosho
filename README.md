@@ -243,6 +243,7 @@ server log. Reports from an install that stops sending them are deleted after
 | A download failed                  | See **Downloads → Needs attention**. Check the output folder; an nHentai API key helps with rate limits. |
 | A followed search finds nothing    | The first check is silent by design. Use **Check now** to run it again.                                  |
 | You forgot your password           | See [Reset a forgotten password](#reset-a-forgotten-password).                                           |
+| Changes keep asking for a reload   | Reload the tab. If it happens again, check that your proxy forwards the `X-H-Tosho-Web-App` header.      |
 
 Every scan, match, edit, and download is logged in **Tasks**, with the error
 when something fails.

@@ -579,8 +579,8 @@ test("retained image handlers require an authenticated, active-connection operat
     baseUrl: "https://covers.test",
     apiKey: "secret-not-in-history",
   });
-  const app = asWebApp(createApp({ webDist: null }));
-  await app.request("/api/auth/setup", {
+  const app = createApp({ webDist: null });
+  const setup = await asWebApp(app).request("/api/auth/setup", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -588,6 +588,11 @@ test("retained image handlers require an authenticated, active-connection operat
       password: "cover-test-password",
     }),
   });
+  const cookie = setup.headers.get("set-cookie")?.split(";", 1)[0];
+  assert.ok(cookie);
+  const image = await app.request(`/api${url}`, { headers: { cookie } });
+  assert.equal(image.status, 200, "an image needs no custom header");
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), beforeImage);
   assert.equal((await app.request(`/api${url}`)).status, 401);
   assert.equal(
     (
