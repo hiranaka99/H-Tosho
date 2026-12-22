@@ -80,6 +80,13 @@ not authority to bypass protection. This preserves policies, not whole-merge und
 The ComicInfo editor shows protection scope but still permits deliberate authoring;
 series-associated edits retain protection and enter metadata history.
 
+Open a finished matching Task in **Tasks** and choose **Preview undo** to
+see earlier values, including retained covers. This option appears for runs
+that applied matches after the upgrade. Use **Next series** to review large
+runs in groups of 20. The preview skips series edited since the Task and
+explains when it cannot verify a series or find its history. Protected Fields
+stay unless you unlock them. The preview changes nothing.
+
 Expand **Metadata history** in the comparison dialog to browse saved updates,
 including before/observed-after values, native Kavita locks, and captured archive
 field changes. History covers provider updates, unmatch, series-associated

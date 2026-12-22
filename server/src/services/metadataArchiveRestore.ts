@@ -45,7 +45,7 @@ export interface ApprovedArchiveRestore {
   mode: "fields" | "document" | "title";
   fields: string[];
 }
-function isArchiveSnapshot(value: unknown): value is ArchiveSnapshot {
+export function isArchiveSnapshot(value: unknown): value is ArchiveSnapshot {
   return hasFields(value, {
     xml: "string | null",
     size: "number",
