@@ -12,6 +12,7 @@ import {
 } from "../../../../../server/src/contracts/guards";
 import { isTitleLanguage } from "../../../../../server/src/contracts/titleLanguage";
 import type { KavitaLibrary, SeriesRow } from "../libraries";
+import { isLibraryContentType } from "../../../../../server/src/contracts/libraryContentType";
 
 export const isKavitaLibrary: Guard<KavitaLibrary> = objectOf({
   id: isNumber,
@@ -77,6 +78,7 @@ export const isLibraryOverrideReply = objectOf({
   priority: isStringArray,
   autoMatch: isBoolean,
   titleLanguage: maybe(isTitleLanguage),
+  contentType: optional(isLibraryContentType),
 });
 
 export const isLowConfidenceReply = objectOf({

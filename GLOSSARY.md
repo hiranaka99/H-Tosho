@@ -36,6 +36,9 @@ _Avoid_: Preferred language (that is the language of the release or a search), l
 The series a Kavita library already held the first time H-Tosho scanned it, or when **Auto-match new series** was last turned on for it. Scans never match these series automatically; they are offered as **Match Suggestions** instead. Each Kavita connection and library has its own Baseline.
 _Avoid_: Existing series list, snapshot, initial scan
 
+**Content Type**:
+The kind of work H-Tosho searches for in a library. **Automatic** follows Kavita's library type. **Light novels** limits matches to novels, and **Manga** gives manga priority in a tie. The choice affects future searches and leaves applied matches alone.
+
 **Certain Match**:
 A **Metadata Provider** entry H-Tosho may apply to a series without anyone choosing it: the title is the same or nearly the same, the part numbers agree, and no other entry fits equally well. Only novels qualify in a light-novel library. In a manga library, a manga wins a tie with a novel. Anything less certain becomes a **Match Suggestion**.
 _Avoid_: Confident match, exact match (a near-exact title can be certain, and an exact title shared by two manga is not)
