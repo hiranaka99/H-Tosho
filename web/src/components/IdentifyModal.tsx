@@ -52,7 +52,14 @@ import {
 } from "../lib/api/series";
 import { PROVIDER_NAMES, cn, errorMessage, withUniqueKeys } from "../lib/utils";
 import { toast } from "../lib/toast";
-import { Button, Input, Label, ProviderBadge, Spinner } from "./ui";
+import {
+  Button,
+  Input,
+  Label,
+  MediaTypeBadge,
+  ProviderBadge,
+  Spinner,
+} from "./ui";
 import {
   Dialog,
   DialogContent,
@@ -1685,6 +1692,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                       Current match
                     </span>
                     <ProviderBadge id={match.providerId} />
+                    <MediaTypeBadge type={currentCandidate?.type} />
                     {typeof match.matchScore === "number" &&
                       ` · ${Math.round(match.matchScore * 100)}%`}
                   </p>
@@ -1842,6 +1850,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                               <ProviderBadge id={c.providerId} />
+                              <MediaTypeBadge type={c.type} />
                               {picked ? (
                                 <span className="text-xs text-muted">
                                   Picked by you
@@ -1900,6 +1909,14 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                       onSubmit={submitManualUrl}
                       loadButtonRef={manualLoadButton}
                     />
+                    {Object.entries(outcome?.skippedProviders ?? {}).map(
+                      ([id, reason]) => (
+                        <p key={id} className="break-words text-xs text-muted">
+                          Skipped {PROVIDER_NAMES[id] ?? id} because it {reason}
+                          .
+                        </p>
+                      )
+                    )}
                     {outcome?.errors &&
                       Object.keys(outcome.errors).length > 0 && (
                         <details className="group">
@@ -1940,6 +1957,9 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                   <div className="flex min-w-0 flex-col gap-4">
                     <div className="flex flex-wrap items-center gap-2 text-sm">
                       <ProviderBadge id={selected.providerId} />
+                      <MediaTypeBadge
+                        type={preview.data?.type ?? selected.type}
+                      />
                       <span className="min-w-0 break-words font-medium">
                         {preview.data?.title ?? selected.title}
                       </span>

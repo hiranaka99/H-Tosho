@@ -45,6 +45,7 @@ import { parseManualProviderUrl } from "../../match/manualMatch.js";
 import {
   getCredentialMap,
   getKavitaConnection,
+  matchingLibrary,
   providerOrderFor,
   titleLanguageFor,
 } from "../../services/settings.js";
@@ -503,11 +504,18 @@ api.on(["GET", "POST"], "/series/:id/identify", async (c) => {
   try {
     const seriesId = intParam(c.req.param("id"));
     if (seriesId === null) return c.json({ error: "Invalid series id" }, 400);
-    const series = await client.getSeriesById(seriesId);
+    const [series, libraries] = await Promise.all([
+      client.getSeriesById(seriesId),
+      client.getLibraries(),
+    ]);
     const { credentials, enabledProviders } = getCredentialMap();
     const providerOrder = providerOrderFor(series.libraryId, enabledProviders);
+    const library = matchingLibrary(
+      libraries.find((l) => l.id === series.libraryId)
+    );
     const outcome = await autoMatch(series, {
       providerOrder,
+      type: library.type,
       credentials,
       enabledProviders,
       searchAll: true,
@@ -595,7 +603,7 @@ api.post("/series/:id/manual-match", async (c) => {
       providerId: ref.providerId,
       providerSeriesId: ref.providerSeriesId,
       title: meta.title,
-      type: ref.type,
+      type: meta.type ?? ref.type,
       year: meta.year,
       coverUrl: rewriteMangaDexCoverUrl(meta.coverUrl, "256"),
       summary: meta.summary,

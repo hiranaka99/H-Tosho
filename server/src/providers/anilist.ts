@@ -278,6 +278,7 @@ export class AniListProvider extends BaseProvider {
       providerId: this.id,
       providerSeriesId: String(m.id),
       title,
+      type: m.format === "NOVEL" ? "NOVEL" : "MANGA",
       titleOptions,
       titlesByLanguage: languageTitles({
         english: m.title.english,

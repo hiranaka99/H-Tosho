@@ -185,6 +185,23 @@ export function Badge({
   return <span className={cn(badgeVariants({ tone }), className)} {...props} />;
 }
 
+/** An existing match may have no type until its metadata loads. */
+export function MediaTypeBadge({ type }: { type?: string }) {
+  if (!type) return null;
+  switch (type) {
+    case "NOVEL":
+      return <Badge tone="muted">Light novel</Badge>;
+    case "MANGA":
+      return <Badge tone="muted">Manga</Badge>;
+    case "COMIC":
+      return <Badge tone="muted">Comic</Badge>;
+    case "WEBTOON":
+      return <Badge tone="muted">Webtoon</Badge>;
+    default:
+      return null;
+  }
+}
+
 export function ProviderBadge({
   id,
   className,

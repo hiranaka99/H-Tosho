@@ -36,6 +36,8 @@ export interface SeriesMetadata {
   providerId: string;
   providerSeriesId: string;
   title: string;
+  /** Media type as reported by the provider (MANGA, NOVEL, COMIC, WEBTOON). */
+  type?: MediaType;
   /** Provider-backed names offered when choosing the ComicInfo.Series value. */
   titleOptions?: string[];
   /** Which language each main title is in; each one is also a title option. */
