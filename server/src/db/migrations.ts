@@ -431,6 +431,10 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       createIndexes(sqlite, true);
       seedUpgradeBaselines(sqlite);
     },
+    () => {
+      // 36: sessions outlive a restart.
+      createSchemaTables(sqlite);
+    },
   ];
 }
 
