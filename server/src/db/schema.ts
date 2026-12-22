@@ -253,6 +253,7 @@ export const libraryOverrides = sqliteTable("library_overrides", {
   libraryId: integer("library_id").primaryKey(),
   priorityJson: text("priority_json").notNull().default("[]"),
   autoMatch: integer("auto_match", { mode: "boolean" }).notNull().default(true),
+  titleLanguage: text("title_language"),
 });
 
 export const seriesMatches = sqliteTable(

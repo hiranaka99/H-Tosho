@@ -5,6 +5,7 @@ import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { sql } from "drizzle-orm";
 import { readJson } from "./helpers/json.js";
+import { asWebApp } from "./helpers/webApp.js";
 import {
   fakeKavita,
   scanJob,
@@ -24,7 +25,7 @@ const { runJob } = await import("../src/jobs/executor.js");
 const { kavitaScanTiming } = await import("../src/kavita/libraryOperations.js");
 const { libraryBaseline, recordLibraryBaseline } =
   await import("../src/services/libraryBaselines.js");
-const { api } = await import("../src/routes/api.js");
+const api = asWebApp((await import("../src/routes/api.js")).api);
 Object.assign(kavitaScanTiming, { pollMs: 1, graceMs: 2 });
 
 const originalFetch = globalThis.fetch;
@@ -222,10 +223,15 @@ test("matches, history and library settings are kept when the same server moves"
   network.set(moved, serverAt(before, "install-a"));
   assert.equal((await connect(before)).recordsMoved, false);
   matchSeries(11, "kept");
+  await call("PUT", "/libraries/11/override", { titleLanguage: "native" });
   assert.equal((await connect(moved)).recordsMoved, true);
   assert.deepEqual(matches(), { 11: "kept" });
   assert.deepEqual(historyTitles(), ["kept"]);
   assert.equal(await autoMatchIsOff(11), true);
+  assert.equal(
+    (await call("GET", "/libraries/11/override")).titleLanguage,
+    "native"
+  );
 });
 
 /** Pairs of servers H-Tosho can't compare: what each reports, or that the second is offline. */
@@ -246,6 +252,7 @@ async function connectFirstOf(
   if (second !== "offline") serverAt(b, second);
   await connect(a);
   matchSeries(11, "first server");
+  await call("PUT", "/libraries/11/override", { titleLanguage: "romaji" });
   await protect(11, "title");
   return [a, b] as const;
 }
@@ -268,6 +275,10 @@ for (const [name, first, second] of unknownPairs) {
     assert.deepEqual(matches(), { 11: "first server" });
     assert.deepEqual(historyTitles(), ["first server"]);
     assert.equal(await autoMatchIsOff(11), true);
+    assert.equal(
+      (await call("GET", "/libraries/11/override")).titleLanguage,
+      "romaji"
+    );
     assert.deepEqual(await protectedFields(11), ["title"]);
 
     // They left the old address, where another server is now.
@@ -354,9 +365,17 @@ for (const [name, first, second] of [
     assert.equal((await connect(b, false)).recordsMoved, false);
     assert.deepEqual(matches(), {});
     assert.deepEqual(await protectedFields(11), []);
+    assert.equal(
+      (await call("GET", "/libraries/11/override")).titleLanguage,
+      null
+    );
     assert.equal((await connect(a, false)).recordsMoved, false);
     assert.deepEqual(matches(), { 11: "first server" });
     assert.deepEqual(await protectedFields(11), ["title"]);
+    assert.equal(
+      (await call("GET", "/libraries/11/override")).titleLanguage,
+      "romaji"
+    );
   });
 
 /** Give the server records at two addresses, as moves before IDs were stored did. */

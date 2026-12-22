@@ -202,13 +202,24 @@ behaviour is documented in the [README](../README.md) and the
   `applyResolvedSeriesMatch` treats the user's locks like Protected Fields and
   lists both in `keptProtected`. Apply & Sync uses only the Field Policy.
 - The title language (`titleLanguage` in `key_value_store`: `english`, `romaji`,
-  `native` or `provider`) decides the default title. `titleLanguageFor(libraryId)`
-  in `services/settings.ts` is the one place that resolves it. Metadata Providers
-  report `titlesByLanguage`, and `titleInLanguage()` in
-  `contracts/titleLanguage.ts` picks from it with the fallback order. A missing
-  setting means English; migration 37 stores `provider` for installs that already
-  have an account or a Kavita connection. The metadata stored with a match keeps
-  `appliedTitleFrom`: the title language it followed, or `picked`.
+  `native`, `provider` or `keep`, with an optional per-library override in
+  `library_overrides.title_language`, added in migration 40) decides the default
+  title. `titleLanguageFor(libraryId)` in `services/settings.ts` is the one
+  place that resolves it. Metadata Providers report `titlesByLanguage`, and
+  `titleInLanguage()` in `contracts/titleLanguage.ts` picks from it with the
+  fallback order. With `keep`, automatic applies exclude `title`, provider
+  update checks propose no title change (`proposedTitle()`), and
+  `seriesTitleChoices()` marks `keepCurrentTitle` so the identify dialog starts
+  with Title unchecked while leaving every title selectable. A missing setting
+  means English; migration 37 stores `provider` for installs that already have
+  an account or a Kavita connection. The metadata stored with a match keeps
+  `appliedTitleFrom`: the title language it followed, or `picked`. Because
+  `library_overrides` is a connection-scoped live table, per-library title
+  language overrides move with the server through `services/kavitaServerMove.ts`
+  and `services/kavitaState.ts`, and `library_overrides` triggers invalidate
+  `GET /home/updates` ETags. When a library has no provider order of its own,
+  saving a title preference stores JSON `null` in `priority_json` so it keeps
+  following global provider order. An explicit array stays local.
 - `services/seriesFiles.ts` finds a Kavita series folder with its CBZ files.
   Callers declare intent and the module picks the lookup. Writes (deletion,
   ComicInfo title rewrites, first-page cover uploads) use
