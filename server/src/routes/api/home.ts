@@ -17,7 +17,10 @@ import { rewriteMangaDexCoverUrl } from "../media.js";
 import { readField } from "../../contracts/guards.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 import { topicRevision } from "../../db/revisions.js";
-import { getKavitaConnection } from "../../services/settings.js";
+import {
+  getKavitaConnection,
+  getTitleLanguage,
+} from "../../services/settings.js";
 import { revalidated, revisionTag } from "./revalidation.js";
 
 export const api = new Hono();
@@ -155,7 +158,7 @@ api.get("/home/updates", (c) =>
           "series_field_policies",
           "jobs:refresh-matched"
         ),
-        connectionState()
+        { ...connectionState(), titleLanguage: getTitleLanguage() }
       ),
     () => {
       const items = listMatchUpdates().map((item) => ({

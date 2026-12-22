@@ -74,6 +74,8 @@ H-Tosho listens on `127.0.0.1:8787` and keeps its data in `server/data`. See
    `http://kavita:5000`. `localhost` there means the H-Tosho container itself.
 3. **Choose your metadata sources** under **Settings → Providers**. AniList and
    MangaDex work without an account; MyAnimeList needs a Client ID.
+   Series get their English title by default; pick another language under
+   **Settings → Sources → Title language**.
 4. **Open Libraries**, click a series, review the proposed changes, and choose
    **Apply & Sync**.
 

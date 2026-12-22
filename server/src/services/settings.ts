@@ -10,6 +10,10 @@ import { hasDotSegment, remoteRootKey } from "../kavita/remoteRoots.js";
 import { createHash } from "node:crypto";
 import type { NotificationSettings } from "../contracts/notifications.js";
 import {
+  isTitleLanguage,
+  type TitleLanguage,
+} from "../contracts/titleLanguage.js";
+import {
   hasFields,
   isRecord,
   isStringArray,
@@ -387,6 +391,46 @@ export function getAllLibraryOverrides(): LibraryOverride[] {
     out.push({ libraryId: r.libraryId, priority, autoMatch: r.autoMatch });
   }
   return out;
+}
+
+const titleLanguageSetting = settingCache<TitleLanguage>(
+  (v) => v,
+  () => {
+    const row = getDb()
+      .select()
+      .from(schema.keyValueStore)
+      .where(eq(schema.keyValueStore.key, "titleLanguage"))
+      .get();
+    // Upgraded installs have a stored value (see `keepProviderTitles()`).
+    const stored = parseJson(row?.valueJson);
+    return isTitleLanguage(stored) ? stored : "english";
+  }
+);
+
+/** The title language the user chose in Settings. */
+export function getTitleLanguage(): TitleLanguage {
+  return titleLanguageSetting.get();
+}
+
+export function setTitleLanguage(language: TitleLanguage): void {
+  const valueJson = JSON.stringify(language);
+  getDb()
+    .insert(schema.keyValueStore)
+    .values({ key: "titleLanguage", valueJson })
+    .onConflictDoUpdate({
+      target: schema.keyValueStore.key,
+      set: { valueJson },
+    })
+    .run();
+  titleLanguageSetting.clear();
+}
+
+/**
+ * The title language for a library's series. Everything that proposes or
+ * writes a provider title asks here. Every library follows the global setting.
+ */
+export function titleLanguageFor(_libraryId?: number): TitleLanguage {
+  return getTitleLanguage();
 }
 
 const DEFAULT_POLL_INTERVAL_HOURS = 12;

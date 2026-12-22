@@ -435,6 +435,10 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       // 36: sessions outlive a restart.
       createSchemaTables(sqlite);
     },
+    () => {
+      // 37: new installs start with English titles, existing ones keep theirs.
+      keepProviderTitles(sqlite);
+    },
   ];
 }
 
@@ -809,6 +813,16 @@ function migrateFollowing(sqlite: Database.Database): void {
       WHERE other.source = discovery.source AND other.gallery_id = discovery.gallery_id)
     WHERE EXISTS (SELECT 1 FROM watched_search_new AS other
       WHERE other.source = discovery.source AND other.gallery_id = discovery.gallery_id AND other.reviewed_at IS NOT NULL)`);
+}
+
+/**
+ * Existing installs keep the provider's default title until the user picks a
+ * title language. One that has an account or a Kavita connection is existing.
+ */
+export function keepProviderTitles(sqlite: Database.Database): void {
+  sqlite.exec(`INSERT OR IGNORE INTO key_value_store (key, value_json)
+    SELECT 'titleLanguage', '"provider"'
+    WHERE EXISTS (SELECT 1 FROM key_value_store WHERE key IN ('app-auth', 'kavita'))`);
 }
 
 export function splitLegacyJobState(sqlite: Database.Database): void {
