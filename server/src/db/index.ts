@@ -92,6 +92,24 @@ export function initDb(): Db {
   return db;
 }
 
+/**
+ * Open the database for a command run beside the server, without creating,
+ * upgrading, importing or pruning anything; getDb() returns it from then on.
+ * An "outdated" database, which only a server start upgrades, stays closed.
+ */
+export function openDbAsIs(): "open" | "missing" | "outdated" {
+  const dbFile = path.join(DATA_DIR, DB_FILENAME);
+  if (!fs.existsSync(dbFile)) return "missing";
+  const sqlite = new Database(dbFile, { fileMustExist: true });
+  if (hasPendingMigrations(sqlite)) {
+    sqlite.close();
+    return "outdated";
+  }
+  sqliteHandle = sqlite;
+  db = drizzle(sqlite, { schema });
+  return "open";
+}
+
 /** Copy an existing database that is about to be migrated. Throws when it can't. */
 function copyBeforeUpgrade(dbFile: string): void {
   if (!fs.existsSync(dbFile)) return;

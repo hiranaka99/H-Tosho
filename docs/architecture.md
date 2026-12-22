@@ -50,6 +50,10 @@ behaviour is documented in the [README](../README.md) and the
   credentials deletes every session in the same transaction, and a sign-in
   stores its session only while the credentials it was checked against are still
   current. The daily database maintenance deletes expired sessions.
+- `resetPassword.ts` is the command that replaces a forgotten password, run
+  beside the server and also from an in-app update's own files. It opens the
+  database with `openDbAsIs()`, never `initDb()`, so it can't upgrade it, and
+  refuses one with pending migrations.
 - Matches, approvals and library overrides are scoped to the Kavita server
   address (`services/kavitaState.ts`); newer library tables carry an explicit
   `connection_key` instead of joining the legacy table swap.
@@ -259,6 +263,9 @@ behaviour is documented in the [README](../README.md) and the
   cached test with that one and returns its version and error, so Settings shows the
   saved connection's state from the save response and the next poll makes no
   second outbound test. Any other change to the connection setting clears it.
+  Saving and testing a connection use the stored Auth Key only for the address
+  it was saved for (`keyForAddress()`); another address without a key is refused
+  before any request is sent to it.
 - Kavita library cache: `KavitaClient.getLibraries()` (`kavita/client.ts`)
   shares Kavita's library list across every client of one connection (base
   URL and Auth Key), since requests and Tasks each build short-lived clients.

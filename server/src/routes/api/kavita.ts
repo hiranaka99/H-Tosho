@@ -144,6 +144,20 @@ api.get("/kavita/status", async (c) => {
   });
 });
 
+/**
+ * The key to use for a submitted connection: a blank one means the stored key,
+ * which only ever goes to the address it was saved for ("" when it can't be used).
+ */
+function keyForAddress(baseUrl: string, submittedKey?: string): string {
+  const saved = getKavitaConnection();
+  return (
+    submittedKey?.trim() ||
+    (kavitaConnectionKey(baseUrl) === kavitaConnectionKey(saved.baseUrl)
+      ? saved.apiKey
+      : "")
+  );
+}
+
 /** Tests candidate values without persisting them, so a working connection is never replaced by a failed guess. */
 api.post("/kavita/connection/test", async (c) => {
   const body = await readJsonObject(c);
@@ -153,16 +167,10 @@ api.post("/kavita/connection/test", async (c) => {
     return c.json({ error: "baseUrl must be a string" }, 400);
   if (submittedKey !== undefined && typeof submittedKey !== "string")
     return c.json({ error: "apiKey must be a string" }, 400);
-  const saved = getKavitaConnection();
-  const baseUrl = submittedUrl?.trim() || saved.baseUrl;
+  const baseUrl = submittedUrl?.trim() || getKavitaConnection().baseUrl;
   if (!baseUrl)
     return c.json({ connected: false, test: "Enter a server address first." });
-  // A blank key reuses the stored one only when the address matches the saved server.
-  const apiKey =
-    submittedKey?.trim() ||
-    (kavitaConnectionKey(baseUrl) === kavitaConnectionKey(saved.baseUrl)
-      ? saved.apiKey
-      : "");
+  const apiKey = keyForAddress(baseUrl, submittedKey);
   if (!apiKey)
     return c.json({
       connected: false,
@@ -187,12 +195,16 @@ api.post("/kavita/connection", async (c) => {
     return c.json({ error: "baseUrl is required" }, 400);
   if (submittedKey !== undefined && typeof submittedKey !== "string")
     return c.json({ error: "apiKey must be a string" }, 400);
-  // A blank key keeps the stored one, so the UI can change the URL without
-  // re-entering the secret (the server never returns it).
-  const apiKey = submittedKey?.trim()
-    ? submittedKey.trim()
-    : getKavitaConnection().apiKey;
-  if (!apiKey) return c.json({ error: "apiKey is required" }, 400);
+  // Checked before the connection test below, which sends the key to baseUrl.
+  const apiKey = keyForAddress(baseUrl, submittedKey);
+  if (!apiKey)
+    return c.json(
+      {
+        error:
+          "Enter the Auth Key for this server address. A saved key is only sent to the address it was saved for.",
+      },
+      400
+    );
   if (serverSwitchBlocked(baseUrl))
     return c.json({ error: SERVER_SWITCH_BUSY }, 409);
   // Tested before saving: the ID the server reports decides whether the

@@ -33,7 +33,7 @@ const kavitaQuery = (query: { queryKey: readonly unknown[] }) =>
   KAVITA_QUERIES.has(String(query.queryKey[0]));
 
 /** The server's own address comparison: a trailing slash or URL spelling doesn't make another server. */
-function serverKey(baseUrl: string): string {
+export function serverKey(baseUrl: string): string {
   const value = baseUrl.trim();
   try {
     return new URL(value).href.replace(/\/+$/, "");
