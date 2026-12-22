@@ -227,7 +227,9 @@ series**.
 
 A match is certain when the titles are the same or nearly the same, no part
 number differs or is missing on one side, and no other candidate fits equally
-well. Any other match of 72% or more is only a suggestion: it appears under
+well. H-Tosho checks every eligible source in order. Even entries from
+different sources can tie. Opening Identify leaves an existing match’s score
+and review status unchanged. Any other match of 72% or more is only a suggestion: it appears under
 **Matches to review** on Home, and nothing is written to Kavita or to your files
 until you choose **Apply & Sync**. Two different manga with the same title, for
 example, still wait for your choice. The same rule applies to **Refresh

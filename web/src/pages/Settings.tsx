@@ -1856,9 +1856,9 @@ const MetadataProvidersCard = React.memo(function MetadataProvidersCard({
         ) : (
           <>
             <p className="text-sm text-muted">
-              Searched from top to bottom; the first certain match is used. Drag
-              or use the arrows to change the order. On/off switches apply
-              immediately.
+              All eligible sources are searched from top to bottom. Ties wait
+              for review. Drag or use the arrows to change the order. On/off
+              switches apply immediately.
             </p>
             <p role="status" aria-live="polite" className="sr-only">
               {reorderMessage}

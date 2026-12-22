@@ -186,7 +186,9 @@ behaviour is documented in the [README](../README.md) and the
   apply only a certain match; otherwise they save the candidates as a **Match
   Suggestion** and report the series as `suggested`. An uncertain search never
   replaces a match already in `series_matches`. Providers are searched in
-  priority order until a match is certain. `sync-series` re-applies the recorded
+  priority order across all eligible sources. Tied entries from different
+  providers need review, even when their numeric IDs coincide. Identify
+  returns current scores without changing stored scores. `sync-series` re-applies the recorded
   match instead of searching.
 - `services/titleChoices.ts` resolves every provider-title write (identify
   dialog, automatic sync, auto-match): `seriesTitleChoices()` lists the

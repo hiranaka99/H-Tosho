@@ -222,11 +222,15 @@ test("an uncertain match from the first Metadata Provider leaves room for a cert
   assert.equal((await match()).providerSeriesId, "8");
 });
 
-test("a certain match from the first Metadata Provider is applied without asking the next", async () => {
-  provide({ anilist: { 7: "Monster" }, mangadex: { 8: "Monster" } });
+test("equally good entries with the same numeric ID on different providers are only suggested", async () => {
+  provide({ anilist: { 7: "Monster" }, mangadex: { 7: "Monster" } });
   const kavita = await addSeries("Monster");
-  assert.deepEqual((await kavita.run()).written, [1]);
-  assert.equal((await match()).providerSeriesId, "7");
+  const { result, written } = await kavita.run();
+  assert.deepEqual(written, []);
+  assert.equal(result.suggested, 1);
+  assert.deepEqual(suggestions(), [
+    { name: "Monster", libraryName: "Library 1", title: "Monster" },
+  ]);
 });
 
 test("a candidate the user rejected is not suggested again", async () => {

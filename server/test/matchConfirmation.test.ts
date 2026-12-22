@@ -127,7 +127,7 @@ const apply = () =>
     () => {}
   );
 
-test("confirmation survives score recalculation and syncing the same identity, but not a different match", async () => {
+test("confirmation survives Identify and syncing the same identity, but not a different match", async () => {
   await apply();
   assert.equal(row().confirmed, true);
   assert.equal(row().matchScore, 0.39);
@@ -162,11 +162,7 @@ test("confirmation survives score recalculation and syncing the same identity, b
     200
   );
   assert.equal(row().confirmed, true);
-  assert.equal(
-    row().matchScore,
-    1,
-    "identify still refreshes the numerical score"
-  );
+  assert.equal(row().matchScore, 0.39, "Identify preserves the applied score");
   await runJob(job("sync-series", { seriesIds: [1] }), () => {});
   assert.equal(row().confirmed, true);
   candidateId = "different";

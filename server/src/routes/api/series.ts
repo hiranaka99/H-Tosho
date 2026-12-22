@@ -70,7 +70,6 @@ import { errMsg } from "../../lib/errors.js";
 import { mapLimit } from "../../lib/http.js";
 import { etagMatches } from "../../lib/httpCompress.js";
 import {
-  invalidateLibrarySeriesListings,
   librarySeriesListingResponse,
   type BuiltListing,
 } from "../../services/librarySeriesListings.js";
@@ -520,33 +519,6 @@ api.on(["GET", "POST"], "/series/:id/identify", async (c) => {
       enabledProviders,
       searchAll: true,
     });
-    // Only the web app's POST refreshes confidence for an existing match.
-    const existingMatch =
-      c.req.method === "POST" &&
-      getDb()
-        .select({
-          providerId: schema.seriesMatches.providerId,
-          providerSeriesId: schema.seriesMatches.providerSeriesId,
-          matchScore: schema.seriesMatches.matchScore,
-        })
-        .from(schema.seriesMatches)
-        .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
-        .get();
-    if (existingMatch) {
-      const current = outcome.candidates.find(
-        (cand) =>
-          cand.providerId === existingMatch.providerId &&
-          cand.providerSeriesId === existingMatch.providerSeriesId
-      );
-      if (current && current.score !== existingMatch.matchScore) {
-        getDb()
-          .update(schema.seriesMatches)
-          .set({ matchScore: current.score })
-          .where(eq(schema.seriesMatches.kavitaSeriesId, seriesId))
-          .run();
-        invalidateLibrarySeriesListings([seriesId]);
-      }
-    }
     // MangaDex search thumbnails resolve the main cover_art, but Apply & Sync
     // pushes the Volume 1 cover when one exists — swap the thumbnail in one
     // batched /cover lookup so the dialog previews what will land in Kavita.
