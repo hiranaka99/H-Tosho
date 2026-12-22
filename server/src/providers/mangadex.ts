@@ -17,6 +17,10 @@ import type {
   ArtistSearchPage,
   ArtistWorksPage,
 } from "../contracts/artists.js";
+import {
+  languageTitles,
+  type LanguageTitles,
+} from "../contracts/titleLanguage.js";
 import { mapLimit } from "../lib/http.js";
 import {
   anyOf,
@@ -489,6 +493,33 @@ class MangaDexProvider extends BaseProvider {
     return [...new Set(out)];
   }
 
+  /**
+   * The main title in English and in the work's own language, native and
+   * romanized. The main `title` object comes first, then the alternates in
+   * order. Japanese is assumed for an older record without originalLanguage.
+   */
+  private titlesByLanguage(a: MangaDexAttributes | undefined): LanguageTitles {
+    const entries = [a?.title ?? {}, ...(a?.altTitles ?? [])].flatMap((map) =>
+      Object.entries(map).filter(([, title]) => title?.trim())
+    );
+    const first = (matches: (language: string) => boolean) =>
+      entries.find(([language]) => matches(language.toLowerCase()))?.[1];
+    const original = (a?.originalLanguage ?? "ja").toLowerCase();
+    const own = baseLanguage(original);
+    return languageTitles({
+      english: first((language) => language === "en" || language === "english"),
+      romaji: first(
+        (language) => language === `${own}-ro` || language === "romaji"
+      ),
+      native:
+        first((language) => language === original) ??
+        first(
+          (language) =>
+            baseLanguage(language) === own && !language.endsWith("-ro")
+        ),
+    });
+  }
+
   /** MangaDex tag labels may be a plain string or a localized object ({en, ja, ...}). */
   private tagLabel(t: MangaDexTag | undefined): string {
     const n = t?.attributes?.name;
@@ -876,7 +907,13 @@ class MangaDexProvider extends BaseProvider {
     // The matcher scores every known variant (autoMatch.bestVariant), so the
     // ComicInfo.Series choices must cover the same set — otherwise a candidate
     // whose best-matching name is an alternate title fails apply validation.
-    const titleOptions = [...new Set(this.titleVariants(a))];
+    const titlesByLanguage = this.titlesByLanguage(a);
+    const titleOptions = [
+      ...new Set([
+        ...this.titleVariants(a),
+        ...Object.values(titlesByLanguage),
+      ]),
+    ];
     if (!titleOptions.includes(title)) titleOptions.unshift(title);
 
     let releaseDate: string | undefined;
@@ -977,6 +1014,7 @@ class MangaDexProvider extends BaseProvider {
       providerSeriesId,
       title: typeof title === "string" ? title : "Unknown",
       titleOptions,
+      titlesByLanguage,
       year: a.year ? Number(a.year) : undefined,
       releaseDate,
       summary: summaryText,

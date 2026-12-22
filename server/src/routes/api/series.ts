@@ -46,6 +46,7 @@ import {
   getCredentialMap,
   getKavitaConnection,
   providerOrderFor,
+  titleLanguageFor,
 } from "../../services/settings.js";
 import { kavitaConnectionKey } from "../../services/kavitaState.js";
 import { rememberVolumeSeries } from "../../services/seriesCoverCache.js";
@@ -600,7 +601,7 @@ api.post("/series/:id/manual-match", async (c) => {
     };
     return c.json({
       candidate,
-      preview: buildCandidatePreview(seriesId, series.name, currentTags, meta),
+      preview: buildCandidatePreview(series, currentTags, meta),
     });
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
@@ -726,27 +727,25 @@ api.get("/series/:id/candidates/:providerId/:providerSeriesId", async (c) => {
         credentials
       ),
     ]);
-    return c.json(
-      buildCandidatePreview(seriesId, series.name, currentTags, meta)
-    );
+    return c.json(buildCandidatePreview(series, currentTags, meta));
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
 });
 
 function buildCandidatePreview(
-  seriesId: number,
-  currentTitle: string,
+  series: KavitaSeries,
   currentTags: string[],
   meta: SeriesMetadata
 ) {
   return {
     ...previewableMetadata(meta),
     titleChoices: seriesTitleChoices({
-      currentTitle,
+      currentTitle: series.name,
       currentTags,
       meta,
-      plainTitleChosen: hasPlainTitleChoice(seriesId),
+      titleLanguage: titleLanguageFor(series.libraryId),
+      plainTitleChosen: hasPlainTitleChoice(series.id),
     }),
   };
 }

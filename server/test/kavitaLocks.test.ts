@@ -218,6 +218,9 @@ test("a title locked in Kavita is not written into CBZ files either", async () =
   const file = path.join(folder, "1", "Chapter 1.cbz");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const name = "Berserk (Digital)";
+  // The chosen language would replace the title even though the provider's default agrees.
+  provided.title = name;
+  provided.titlesByLanguage = { english: "Berserk" };
   fs.writeFileSync(
     file,
     buildZip([

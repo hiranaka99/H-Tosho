@@ -38,10 +38,11 @@ import { resolveSeriesArchives } from "./seriesFiles.js";
 import { mapLimit } from "../lib/http.js";
 import { matchVolumeCovers } from "../contracts/volumeCovers.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
-import { getCredentialMap } from "./settings.js";
+import { getCredentialMap, titleLanguageFor } from "./settings.js";
 import { JobCancelled } from "../jobs/queue.js";
 import { readField } from "../contracts/guards.js";
 import {
+  appliedTitleFrom,
   seriesTagTitles,
   plainTitleChoiceOf,
   resolveAppliedTitle,
@@ -545,10 +546,12 @@ export async function applyResolvedSeriesMatch(
   // The one selected-title check: the title must be one of this series' title
   // choices; without a selection the default choice is written (labelled
   // unless the curator last chose the plain title).
+  const titleLanguage = titleLanguageFor(series.libraryId);
   const titleChoices = seriesTitleChoices({
     currentTitle: series.name,
     currentTags: seriesTagTitles(before.metadata),
     meta,
+    titleLanguage,
     plainTitleChosen: hasPlainTitleChoice(opts.seriesId),
   });
   const selected = resolveAppliedTitle(titleChoices, opts.selectedTitle);
@@ -568,6 +571,9 @@ export async function applyResolvedSeriesMatch(
   const appliedMeta: SeriesMetadata = {
     ...meta,
     title: skipTitle ? selected : xmlSafeSeriesTitle(selected),
+    appliedTitleFrom: skipTitle
+      ? "picked"
+      : appliedTitleFrom(meta, selected, titleLanguage),
   };
   const desired = describeMetadataPatch(
     selectMetadataFields(buildSeriesPayload(appliedMeta), [

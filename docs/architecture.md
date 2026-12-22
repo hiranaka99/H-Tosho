@@ -177,6 +177,14 @@ behaviour is documented in the [README](../README.md) and the
   compatibility. For automatic applies (`confirm: false`, including `sync-series`),
   `applyResolvedSeriesMatch` treats the user's locks like Protected Fields and
   lists both in `keptProtected`. Apply & Sync uses only the Field Policy.
+- The title language (`titleLanguage` in `key_value_store`: `english`, `romaji`,
+  `native` or `provider`) decides the default title. `titleLanguageFor(libraryId)`
+  in `services/settings.ts` is the one place that resolves it. Metadata Providers
+  report `titlesByLanguage`, and `titleInLanguage()` in
+  `contracts/titleLanguage.ts` picks from it with the fallback order. A missing
+  setting means English; migration 37 stores `provider` for installs that already
+  have an account or a Kavita connection. The metadata stored with a match keeps
+  `appliedTitleFrom`: the title language it followed, or `picked`.
 - `services/seriesFiles.ts` finds a Kavita series folder with its CBZ files.
   Callers declare intent and the module picks the lookup. Writes (deletion,
   ComicInfo title rewrites, first-page cover uploads) use
@@ -224,7 +232,11 @@ behaviour is documented in the [README](../README.md) and the
   alert. `contracts/matchUpdates.ts` diffs that entry against the applied
   metadata, ignoring protected fields, values the provider stopped returning,
   removed tags (tags merge additively) and any title the user chose from the
-  applied title options. `match_updates` keeps the latest provider state and a
+  applied title options. The title it compares is the one in the title language;
+  when the setting changes or a provider promotes an alternative to the
+  preferred title in that language, `proposedTitle()` also reports a title
+  that was already offered, unless the user picked the applied title or Kavita
+  shows the new one. `match_updates` keeps the latest provider state and a
   fingerprint per series; changes are recomputed on read, so Apply & Sync,
   unmatch, a rematch or new protection resolve an update immediately. Each
   series' diff is memoized until its match, Field Policy or stored provider
