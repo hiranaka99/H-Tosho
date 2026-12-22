@@ -741,6 +741,8 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const [excluded, setExcluded] = React.useState<ReadonlySet<string>>(
     new Set()
   );
+  // null follows the default: unchecked when Keep current title is on, checked otherwise.
+  const [titleChoice, setTitleChoice] = React.useState<boolean | null>(null);
   // null follows the default: replace the cover unless it is already applied.
   const [coverChoice, setCoverChoice] = React.useState<boolean | null>(null);
   const protection = useQuery({
@@ -757,10 +759,6 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   const protectedKeys = React.useMemo(
     () => new Set<string>(lockedFields ?? []),
     [lockedFields]
-  );
-  const effectiveExcluded = React.useMemo(
-    () => new Set([...excluded, ...protectedKeys]),
-    [excluded, protectedKeys]
   );
   const policyQueue = React.useMemo(
     () =>
@@ -815,6 +813,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   if (selectedId !== choicesFor) {
     setChoicesFor(selectedId);
     setExcluded(new Set());
+    setTitleChoice(null);
     setCoverChoice(null);
     setSelectedTitle(null);
   }
@@ -1363,6 +1362,19 @@ export const IdentifyModal = React.memo(function IdentifyModal({
     );
   const coverEnabled = coverChoice ?? !coverAlreadyApplied;
 
+  const keepCurrentTitle = Boolean(preview.data?.titleChoices.keepCurrentTitle);
+  const titleIncluded = titleChoice ?? !keepCurrentTitle;
+  const userExcluded = React.useMemo(() => {
+    const next = new Set(excluded);
+    if (!titleIncluded) next.add("title");
+    else next.delete("title");
+    return next;
+  }, [excluded, titleIncluded]);
+  const effectiveExcluded = React.useMemo(
+    () => new Set([...userExcluded, ...protectedKeys]),
+    [userExcluded, protectedKeys]
+  );
+
   const doApply = (
     ids: { providerId: string; providerSeriesId: string },
     opts?: {
@@ -1375,7 +1387,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
     apply.mutate({
       ...ids,
       ...opts,
-      excludedFields: [...excluded],
+      excludedFields: [...userExcluded],
       cover: coverEnabled,
     });
   };
@@ -1437,11 +1449,11 @@ export const IdentifyModal = React.memo(function IdentifyModal({
   );
   const includedChanges = changedRows.filter(
     ({ row, kind }) =>
-      kind === "change" && !(row.field && excluded.has(row.field))
+      kind === "change" && !(row.field && userExcluded.has(row.field))
   ).length;
   const skippedByUser = changedRows.filter(
     ({ row, kind }) =>
-      kind === "change" && !!row.field && excluded.has(row.field)
+      kind === "change" && !!row.field && userExcluded.has(row.field)
   ).length;
   const coverLocked = protectedKeys.has("cover");
   const coverIncluded = !!diff?.coverCandidate && coverEnabled && !coverLocked;
@@ -1482,14 +1494,21 @@ export const IdentifyModal = React.memo(function IdentifyModal({
       ? `Apply ${plural(totalChanges, "change")}`
       : "Apply match";
 
-  const toggleField = React.useCallback((field: string) => {
-    setExcluded((prev) => {
-      const next = new Set(prev);
-      if (next.has(field)) next.delete(field);
-      else next.add(field);
-      return next;
-    });
-  }, []);
+  const toggleField = React.useCallback(
+    (field: string) => {
+      if (field === "title") {
+        setTitleChoice((prev) => !(prev ?? !keepCurrentTitle));
+        return;
+      }
+      setExcluded((prev) => {
+        const next = new Set(prev);
+        if (next.has(field)) next.delete(field);
+        else next.add(field);
+        return next;
+      });
+    },
+    [keepCurrentTitle]
+  );
   const selectArtistWork = React.useCallback(
     (candidate: MatchCandidate) => {
       setManualCandidate(candidate);
@@ -2411,7 +2430,7 @@ export const IdentifyModal = React.memo(function IdentifyModal({
                             selectedTitle: hasTitleChoice
                               ? resolvedTitle
                               : undefined,
-                            excludedFields: [...excluded],
+                            excludedFields: [...userExcluded],
                             cover: coverEnabled,
                             score: reviewingExistingMatch
                               ? undefined

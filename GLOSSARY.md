@@ -29,7 +29,7 @@ A catalog H-Tosho matches Kavita series against to obtain their metadata: AniLis
 _Avoid_: Provider (on its own), metadata source
 
 **Title Language**:
-The user's choice of which **Metadata Provider** title H-Tosho proposes and applies by default: English, romaji, native, or the provider's default. A title missing in that language falls back to English, romaji, native, then the provider's default. The user can still pick any other title, and an **Edition Label** is kept whatever the language.
+The user's choice — globally or overridden per library — of which **Metadata Provider** title H-Tosho proposes and applies by default: English, romaji, native, the provider's default, or **Keep current title** (which leaves titles out of automatic applies and update checks, and leaves Title unchecked in Identify). A title missing in that language falls back to English, romaji, native, then the provider's default. The user can still pick any other title, and an **Edition Label** is kept whatever the language.
 _Avoid_: Preferred language (that is the language of the release or a search), locale
 
 **Baseline**:

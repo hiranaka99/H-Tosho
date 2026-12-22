@@ -371,6 +371,40 @@ test("Auto-match turns back off with an error when the server refuses the change
   await expect(toggle).toHaveAttribute("aria-checked", "false");
 });
 
+test("a failed Auto-match save keeps a title language saved while Kavita was busy", async ({
+  page,
+}) => {
+  await mockShelves(page, { [MANGA]: [series(31, "Any book")] });
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`**/api/libraries/${MANGA}/override`, async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    if (route.request().postDataJSON().autoMatch) {
+      await pending;
+      return route.fulfill({ status: 502, json: { error: "Kavita offline" } });
+    }
+    return route.fulfill({ json: { ok: true } });
+  });
+  await signIn(page);
+  await page.goto(`/libraries/${MANGA}`);
+  const toggle = await autoMatchSwitch(page);
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  const language = page.getByLabel("Title language", { exact: true });
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/libraries/${MANGA}/override`) &&
+      response.request().method() === "PUT" &&
+      response.ok()
+  );
+  await language.selectOption("keep");
+  await saved;
+  release();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(language).toHaveValue("keep");
+});
+
 const confirmButton = (page: Page, name: string) =>
   page
     .getByRole("alertdialog")

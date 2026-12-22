@@ -55,6 +55,7 @@ import {
   Button,
   Card,
   Input,
+  Label,
   Select,
   Badge,
   StatusBadge,
@@ -90,6 +91,10 @@ import {
   seriesPreviewQuery,
   warmCovers,
 } from "../lib/libraryPrefetch";
+import {
+  isTitleLanguage,
+  type TitleLanguage,
+} from "../../../server/src/contracts/titleLanguage";
 import { lazyDialog } from "../lib/lazyPart";
 const ConfirmDialog = lazyDialog(
   () =>
@@ -1633,6 +1638,29 @@ export function Libraries({ review = false }: { review?: boolean }) {
     setStatusFilter(status);
     setPage(1);
   }, []);
+  type LibrarySettings = Awaited<ReturnType<typeof libraryOverride>>;
+  const updateLibrarySetting = async (
+    targetLibraryId: number,
+    patch:
+      | Pick<LibrarySettings, "autoMatch">
+      | Pick<LibrarySettings, "titleLanguage">
+  ) => {
+    const key = queryKeys.libraryOverride(targetLibraryId);
+    await qc.cancelQueries({ queryKey: key });
+    const previous = qc.getQueryData<LibrarySettings>(key);
+    if (!previous) return undefined;
+    qc.setQueryData(key, { ...previous, ...patch });
+    // The other control can finish saving while this request is in flight.
+    const rollback =
+      "autoMatch" in patch
+        ? { autoMatch: previous.autoMatch }
+        : { titleLanguage: previous.titleLanguage };
+    return () =>
+      qc.setQueryData<LibrarySettings>(
+        key,
+        (current) => current && { ...current, ...rollback }
+      );
+  };
   const saveAutoMatch = useMutation({
     mutationFn: ({
       libraryId: targetLibraryId,
@@ -1644,23 +1672,38 @@ export function Libraries({ review = false }: { review?: boolean }) {
     // One save at a time, so a quick second toggle cannot be overtaken by the first.
     scope: { id: "library-auto-match" },
     // The switch flips in the cache at once; a refused save puts it back.
-    onMutate: async ({ libraryId: targetLibraryId, autoMatch }) => {
-      const key = queryKeys.libraryOverride(targetLibraryId);
-      await qc.cancelQueries({ queryKey: key });
-      const previous =
-        qc.getQueryData<Awaited<ReturnType<typeof libraryOverride>>>(key);
-      if (previous) qc.setQueryData(key, { ...previous, autoMatch });
-      return { previous };
-    },
-    onError: (error, variables, context) => {
-      if (context?.previous)
-        qc.setQueryData(
-          queryKeys.libraryOverride(variables.libraryId),
-          context.previous
-        );
+    onMutate: ({ libraryId: targetLibraryId, autoMatch }) =>
+      updateLibrarySetting(targetLibraryId, { autoMatch }),
+    onError: (error, _variables, rollback) => {
+      rollback?.();
       toast({
         tone: "danger",
         title: "Could not update auto-match",
+        description: error instanceof Error ? error.message : String(error),
+      });
+    },
+  });
+
+  const saveTitleLanguage = useMutation({
+    mutationFn: ({
+      libraryId: targetLibraryId,
+      titleLanguage,
+    }: {
+      libraryId: number;
+      titleLanguage: TitleLanguage | null;
+    }) => saveLibraryOverride(targetLibraryId, { titleLanguage }),
+    scope: { id: "library-title-language" },
+    onMutate: ({ libraryId: targetLibraryId, titleLanguage }) =>
+      updateLibrarySetting(targetLibraryId, { titleLanguage }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.identifyPreview() });
+      void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
+    },
+    onError: (error, _variables, rollback) => {
+      rollback?.();
+      toast({
+        tone: "danger",
+        title: "Could not update title language",
         description: error instanceof Error ? error.message : String(error),
       });
     },
@@ -1977,7 +2020,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 <>
                   {override.isError && (
                     <ErrorState
-                      title="Could not load auto-match settings"
+                      title="Could not load library settings"
                       description={
                         override.error instanceof Error
                           ? override.error.message
@@ -2026,6 +2069,42 @@ export function Libraries({ review = false }: { review?: boolean }) {
                       disabled={selected === null || !override.data}
                     />
                   </label>
+                  <div className="flex flex-col gap-1 px-1">
+                    <Label
+                      htmlFor="library-title-language"
+                      className="text-sm font-medium text-foreground"
+                    >
+                      Title language
+                    </Label>
+                    <Select
+                      id="library-title-language"
+                      value={override.data?.titleLanguage ?? ""}
+                      onChange={(e) => {
+                        if (selected === null) return;
+                        const value = e.target.value;
+                        const titleLanguage =
+                          value === ""
+                            ? null
+                            : isTitleLanguage(value)
+                              ? value
+                              : undefined;
+                        if (titleLanguage !== undefined)
+                          saveTitleLanguage.mutate({
+                            libraryId: selected,
+                            titleLanguage,
+                          });
+                      }}
+                      disabled={selected === null || !override.data}
+                      className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full font-normal"
+                    >
+                      <option value="">Use global setting</option>
+                      <option value="english">English</option>
+                      <option value="romaji">Romaji</option>
+                      <option value="native">Native</option>
+                      <option value="provider">Provider&apos;s default</option>
+                      <option value="keep">Keep current title</option>
+                    </Select>
+                  </div>
                 </>
               )}
             </LibraryToolsMenu>

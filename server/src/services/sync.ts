@@ -566,18 +566,27 @@ export async function applyResolvedSeriesMatch(
     (field) =>
       policy.lockedFields.includes(field) || locks?.fields.includes(field)
   );
+  const keepTitle = opts.confirm === false && titleLanguage === "keep";
+  const excludedFields = keepTitle
+    ? [...new Set([...(opts.excludedFields ?? []), "title"])]
+    : opts.excludedFields;
   const skipTitle =
-    opts.excludedFields?.includes("title") || protectedFields.includes("title");
+    excludedFields?.includes("title") || protectedFields.includes("title");
   const appliedMeta: SeriesMetadata = {
     ...meta,
     title: skipTitle ? selected : xmlSafeSeriesTitle(selected),
-    appliedTitleFrom: skipTitle
-      ? "picked"
-      : appliedTitleFrom(meta, selected, titleLanguage),
+    appliedTitleFrom:
+      keepTitle &&
+      !opts.excludedFields?.includes("title") &&
+      !protectedFields.includes("title")
+        ? "keep"
+        : skipTitle
+          ? "picked"
+          : appliedTitleFrom(meta, selected, titleLanguage),
   };
   const desired = describeMetadataPatch(
     selectMetadataFields(buildSeriesPayload(appliedMeta), [
-      ...(opts.excludedFields ?? []),
+      ...(excludedFields ?? []),
       ...protectedFields,
     ])
   );
@@ -589,7 +598,9 @@ export async function applyResolvedSeriesMatch(
     (journal) =>
       applyResolvedSeriesMatchRecorded(
         client,
-        opts,
+        excludedFields === opts.excludedFields
+          ? opts
+          : { ...opts, excludedFields },
         appliedMeta,
         series,
         journal,

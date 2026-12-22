@@ -44,6 +44,8 @@ export interface LibraryOverride {
   libraryId: number;
   priority: string[];
   autoMatch: boolean;
+  /** Per-library title language override, or null to follow the global setting. */
+  titleLanguage?: TitleLanguage | null;
 }
 
 /** The stored Kavita connection; a malformed record reads as not configured. */
@@ -147,6 +149,7 @@ export function setProviderPriorities(orderedIds: string[]): void {
         .run();
   });
   providerPrioritiesSetting.clear();
+  libraryOverrideSetting.clear();
 }
 
 const kavitaConnectionSetting = settingCache<KavitaConnection>(
@@ -314,6 +317,12 @@ export function getCredentialMap(): {
   return { credentials, enabledProviders };
 }
 
+// JSON null follows the global order. An explicit list (even []) stays local.
+function libraryPriority(json: string) {
+  const priority = parseJson(json);
+  return priority === null ? getProviderPriorities() : priority;
+}
+
 // Per-library key: read once per series inside the match loop.
 const libraryOverrideSetting = keyedSettingCache<
   number,
@@ -328,13 +337,16 @@ const libraryOverrideSetting = keyedSettingCache<
       .where(eq(schema.libraryOverrides.libraryId, libraryId))
       .get();
     if (!row) return null;
-    const priority = parseJson(row.priorityJson);
+    const priority = libraryPriority(row.priorityJson);
     // A malformed override falls back to the global priorities.
     if (!isStringArray(priority)) return null;
     return {
       libraryId,
       priority,
       autoMatch: row.autoMatch,
+      titleLanguage: isTitleLanguage(row.titleLanguage)
+        ? row.titleLanguage
+        : null,
     };
   }
 );
@@ -343,19 +355,24 @@ export function getLibraryOverride(libraryId: number): LibraryOverride | null {
   return libraryOverrideSetting.get(libraryId);
 }
 
-export function setLibraryOverride(lib: LibraryOverride): void {
+export function setLibraryOverride(
+  lib: Omit<LibraryOverride, "priority"> & { priority?: string[] }
+): void {
   const db = getDb();
+  const priorityJson = JSON.stringify(lib.priority);
   db.insert(schema.libraryOverrides)
     .values({
       libraryId: lib.libraryId,
-      priorityJson: JSON.stringify(lib.priority),
+      priorityJson: priorityJson ?? "null",
       autoMatch: lib.autoMatch,
+      titleLanguage: lib.titleLanguage,
     })
     .onConflictDoUpdate({
       target: schema.libraryOverrides.libraryId,
       set: {
-        priorityJson: JSON.stringify(lib.priority),
+        priorityJson,
         autoMatch: lib.autoMatch,
+        titleLanguage: lib.titleLanguage,
       },
     })
     .run();
@@ -391,9 +408,14 @@ export function getAllLibraryOverrides(): LibraryOverride[] {
   const db = getDb();
   const out: LibraryOverride[] = [];
   for (const r of db.select().from(schema.libraryOverrides).all()) {
-    const priority = parseJson(r.priorityJson);
+    const priority = libraryPriority(r.priorityJson);
     if (!isStringArray(priority)) continue; // skip malformed rows rather than crashing the settings page
-    out.push({ libraryId: r.libraryId, priority, autoMatch: r.autoMatch });
+    out.push({
+      libraryId: r.libraryId,
+      priority,
+      autoMatch: r.autoMatch,
+      titleLanguage: isTitleLanguage(r.titleLanguage) ? r.titleLanguage : null,
+    });
   }
   return out;
 }
@@ -432,9 +454,14 @@ export function setTitleLanguage(language: TitleLanguage): void {
 
 /**
  * The title language for a library's series. Everything that proposes or
- * writes a provider title asks here. Every library follows the global setting.
+ * writes a provider title asks here: the library's own override when set,
+ * otherwise the global setting.
  */
-export function titleLanguageFor(_libraryId?: number): TitleLanguage {
+export function titleLanguageFor(libraryId?: number): TitleLanguage {
+  if (libraryId !== undefined) {
+    const override = getLibraryOverride(libraryId)?.titleLanguage;
+    if (override) return override;
+  }
   return getTitleLanguage();
 }
 
