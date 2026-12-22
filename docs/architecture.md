@@ -1268,6 +1268,13 @@ behaviour is documented in the [README](../README.md) and the
   Home preloads alongside the session check, so its series review loads
   Identify and the series API only when opened. The sidebar loads the update
   API after a 1.5-second delay, during idle time when available.
+- Pages, dialogs and cards that load on demand go through `lib/lazyPart.tsx`,
+  never `React.lazy` directly. An update removes the hashed files an open tab
+  still asks for, so `lazyPart()` then renders `ReloadMessage` in the part's
+  place and `lazyDialog()` opens `ReloadDialog`, which works over any open
+  dialog (`components/ReloadMessage.tsx`). Neither reloads until
+  the user chooses **Reload**. Other render errors reach `PageErrorBoundary`, around the page area
+  and again around the whole app, so the router's own error page never shows.
 - `lib/downloadStream.ts` shares a download event stream across tabs on the
   same origin. The Web Lock holder opens EventSource and relays updates over
   BroadcastChannel. A new leader's snapshot resynchronizes the remaining tabs.

@@ -1,9 +1,11 @@
 import * as React from "react";
 import { useBlocker } from "react-router";
+import { lazyDialog } from "./lazyPart";
 import { useSettingsNavigation } from "./SettingsDrafts";
 
-const NavigationGuardDialog = React.lazy(
-  () => import("./NavigationGuardDialog")
+const NavigationGuardDialog = lazyDialog(
+  () => import("./NavigationGuardDialog"),
+  ({ blocker }) => (blocker.state === "blocked" ? () => blocker.reset() : null)
 );
 
 export function NavigationGuard() {

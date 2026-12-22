@@ -49,18 +49,25 @@ import { Button, PageHeader, Spinner } from "../components/ui";
 import { libraryMatchFor, type GalleryOwnership } from "./downloader/ownership";
 import { QUERY_STALE_TIME, queryKeys } from "../lib/queryKeys";
 import { BETTER_EDITIONS_TAB } from "./downloader/state";
-const SeriesReview = React.lazy(() =>
-  import("./home/SeriesReview").then((m) => ({ default: m.SeriesReview }))
+import { lazyDialog } from "../lib/lazyPart";
+const SeriesReview = lazyDialog(
+  () =>
+    import("./home/SeriesReview").then((m) => ({ default: m.SeriesReview })),
+  (props) => props.onClose
 );
-const GalleryDetailModal = React.lazy(() =>
-  import("./downloader/GalleryDetailModal").then((m) => ({
-    default: m.GalleryDetailModal,
-  }))
+const GalleryDetailModal = lazyDialog(
+  () =>
+    import("./downloader/GalleryDetailModal").then((m) => ({
+      default: m.GalleryDetailModal,
+    })),
+  (props) => props.onClose
 );
-const GalleryFeedbackDialog = React.lazy(() =>
-  import("../components/RecommendationFeedback").then((m) => ({
-    default: m.GalleryFeedbackDialog,
-  }))
+const GalleryFeedbackDialog = lazyDialog(
+  () =>
+    import("../components/RecommendationFeedback").then((m) => ({
+      default: m.GalleryFeedbackDialog,
+    })),
+  (props) => props.onClose
 );
 import { useGalleryDownload } from "./downloader/useGalleryDownload";
 import { useRecommendations } from "./downloader/useRecommendations";

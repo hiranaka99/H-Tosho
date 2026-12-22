@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import App from "./App";
+import { PageErrorBoundary } from "./components/PageErrorBoundary";
 import { DownloadsProvider } from "./lib/DownloadsContext";
 import { SettleTrackerProvider } from "./lib/SettleTrackerContext";
 import { Toaster } from "./lib/toast";
@@ -41,19 +42,21 @@ const router = createBrowserRouter([
   {
     path: "*",
     element: (
-      <ThemeProvider>
-        <AuthProvider>
-          <SettingsDraftsProvider>
-            <SettleTrackerProvider>
-              <DownloadsProvider>
-                <App />
-                <NavigationGuard />
-                <Toaster />
-              </DownloadsProvider>
-            </SettleTrackerProvider>
-          </SettingsDraftsProvider>
-        </AuthProvider>
-      </ThemeProvider>
+      <PageErrorBoundary resetKey="app">
+        <ThemeProvider>
+          <AuthProvider>
+            <SettingsDraftsProvider>
+              <SettleTrackerProvider>
+                <DownloadsProvider>
+                  <App />
+                  <NavigationGuard />
+                  <Toaster />
+                </DownloadsProvider>
+              </SettleTrackerProvider>
+            </SettingsDraftsProvider>
+          </AuthProvider>
+        </ThemeProvider>
+      </PageErrorBoundary>
     ),
   },
 ]);

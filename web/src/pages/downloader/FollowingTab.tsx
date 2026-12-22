@@ -43,13 +43,16 @@ import { WatchableSourceOptions } from "./WatchableSourceOptions";
 import { galleryKey } from "./ownership";
 import type { WatchedFeedValue } from "./useWatchedFeed";
 import type { GalleryGridProps } from "./galleryGrid";
+import { lazyDialog, lazyPart } from "../../lib/lazyPart";
 
-const WatchedManagerDrawer = React.lazy(() =>
-  import("./WatchedSearchControls").then((m) => ({
-    default: m.WatchedManagerDrawer,
-  }))
+const WatchedManagerDrawer = lazyDialog(
+  () =>
+    import("./WatchedSearchControls").then((m) => ({
+      default: m.WatchedManagerDrawer,
+    })),
+  (props) => (props.open ? () => props.onOpenChange(false) : null)
 );
-const SuggestedFollows = React.lazy(() =>
+const SuggestedFollows = lazyPart(() =>
   import("./SuggestedFollows").then((m) => ({
     default: m.SuggestedFollows,
   }))

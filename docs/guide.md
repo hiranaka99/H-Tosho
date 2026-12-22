@@ -600,3 +600,8 @@ H-Tosho can check for new GitHub releases and update itself from **Settings → 
 
 You stay signed in across restarts and updates, for up to 30 days after signing
 in. Changing your username or password signs out every other browser.
+
+A tab that was open during an update may say **H-Tosho was updated** when you
+open a page or dialog it can no longer load. Choose **Reload** to continue.
+The message never reloads the tab by itself, so you can save unsaved changes
+first (**Not now** returns you to the page).
