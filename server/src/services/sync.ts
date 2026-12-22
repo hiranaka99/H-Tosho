@@ -523,19 +523,27 @@ export async function applyResolvedSeriesMatch(
   const selected = resolveAppliedTitle(titleChoices, opts.selectedTitle);
   // Read once: the caller's series mutation boundary also serializes policy saves.
   const policy = getFieldPolicy(opts.seriesId);
+  const keepTitle = opts.confirm === false && titleLanguage === "keep";
+  const excludedFields = keepTitle
+    ? [...new Set([...(opts.excludedFields ?? []), "title"])]
+    : opts.excludedFields;
   const skipTitle =
-    opts.excludedFields?.includes("title") ||
-    policy.lockedFields.includes("title");
+    excludedFields?.includes("title") || policy.lockedFields.includes("title");
   const appliedMeta: SeriesMetadata = {
     ...meta,
     title: skipTitle ? selected : xmlSafeSeriesTitle(selected),
-    appliedTitleFrom: skipTitle
-      ? "picked"
-      : appliedTitleFrom(meta, selected, titleLanguage),
+    appliedTitleFrom:
+      keepTitle &&
+      !opts.excludedFields?.includes("title") &&
+      !policy.lockedFields.includes("title")
+        ? "keep"
+        : skipTitle
+          ? "picked"
+          : appliedTitleFrom(meta, selected, titleLanguage),
   };
   const desired = describeMetadataPatch(
     selectMetadataFields(buildSeriesPayload(appliedMeta), [
-      ...(opts.excludedFields ?? []),
+      ...(excludedFields ?? []),
       ...policy.lockedFields,
     ])
   );
@@ -547,7 +555,9 @@ export async function applyResolvedSeriesMatch(
     (journal) =>
       applyResolvedSeriesMatchRecorded(
         client,
-        opts,
+        excludedFields === opts.excludedFields
+          ? opts
+          : { ...opts, excludedFields },
         appliedMeta,
         series,
         journal,

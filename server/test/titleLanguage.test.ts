@@ -38,14 +38,17 @@ type Titles = { romaji?: string; english?: string; native?: string };
 let titles: Titles;
 let tests = 0;
 let kavita: { name: string; tags: string[]; dir: string };
+let seriesUpdateCalls = 0;
 
 beforeEach(() => {
   titles = { romaji: ROMAJI, english: ENGLISH, native: NATIVE };
   kavita = { name: ENGLISH, tags: [], dir: "" };
+  seriesUpdateCalls = 0;
   for (const table of [
     schema.matchUpdates,
     schema.seriesMatches,
     schema.seriesPlainTitleChoices,
+    schema.libraryOverrides,
   ])
     getDb().delete(table).run();
   setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
@@ -80,6 +83,7 @@ const fakeServices = (async (input, init) => {
     });
   }
   if (url.endsWith("/api/Series/update")) {
+    seriesUpdateCalls++;
     kavita.name = (JSON.parse(String(init?.body)) as { name: string }).name;
     return Response.json({ ok: true });
   }
@@ -350,4 +354,124 @@ test("a dismissed update comes back when the title language asks for another tit
   assert.deepEqual(await proposedTitles(), []);
   setTitleLanguage("english");
   assert.deepEqual(await proposedTitles(), [`Title: ${ENGLISH}`]);
+});
+
+const saveLibraryLanguage = (libraryId: number, titleLanguage: unknown) =>
+  api.request(`/libraries/${libraryId}/override`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ titleLanguage }),
+  });
+
+test("a library can override the global title language and fall back to it with null", async () => {
+  setTitleLanguage("english");
+  const files = library("Frieren at the Funeral");
+  assert.equal(
+    (await readJson(await api.request("/libraries/7/override"))).titleLanguage,
+    null
+  );
+  for (const bad of ["french", "", 42])
+    assert.equal((await saveLibraryLanguage(7, bad)).status, 400);
+
+  assert.equal((await saveLibraryLanguage(7, "native")).status, 200);
+  assert.equal(
+    (await readJson(await api.request("/libraries/7/override"))).titleLanguage,
+    "native"
+  );
+  assert.equal((await preview()).titleChoices.defaultTitle, NATIVE);
+  await run("match-series", ONE_SERIES);
+  assert.equal(kavita.name, NATIVE);
+  assert.deepEqual(await fileTitles(files), [NATIVE, NATIVE]);
+
+  // Clearing the library override falls back to the global language, and setting it back withdraws the proposal without another check.
+  assert.deepEqual(await proposedTitles(), []);
+  assert.equal((await saveLibraryLanguage(7, null)).status, 200);
+  assert.deepEqual(await proposedTitles(), [`Title: ${ENGLISH}`]);
+  const before = await api.request("/home/updates");
+  const etag = before.headers.get("etag");
+  assert.equal((await saveLibraryLanguage(7, "native")).status, 200);
+  const after = await api.request("/home/updates", {
+    headers: etag ? { "If-None-Match": etag } : {},
+  });
+  assert.equal(after.status, 200);
+  assert.deepEqual((await readJson(after)).items, []);
+});
+
+for (const [scope, enableKeep] of [
+  [
+    "globally",
+    async () =>
+      api.request("/settings/title-language", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ titleLanguage: "keep" }),
+      }),
+  ],
+  ["per library", () => saveLibraryLanguage(7, "keep")],
+] as const)
+  test(`Keep current title (${scope}) skips title writes on automatic applies and skips title updates`, async () => {
+    assert.equal((await enableKeep()).status, 200);
+    for (const type of ["match-series", "sync-series"] as const) {
+      const files = library("Frieren at the Funeral");
+      const before = files.map((file) => fs.readFileSync(file));
+      seriesUpdateCalls = 0;
+      const result = await run(type, ONE_SERIES);
+      assert.equal(result.matched, 1);
+      assert.equal(seriesUpdateCalls, 0, "no title write sent to Kavita");
+      assert.equal(kavita.name, "Frieren at the Funeral");
+      assert.deepEqual(
+        files.map((file) => fs.readFileSync(file)),
+        before,
+        "no CBZ archive rewritten"
+      );
+    }
+
+    // Even when the provider adds a brand new title, update checks propose no title change.
+    titles = {
+      romaji: "Brand New Romaji",
+      english: "Brand New English",
+      native: "Brand New Native",
+    };
+    assert.deepEqual(await proposedTitles(), []);
+
+    // Identify preview asks to leave title unchecked while keeping every title selectable.
+    mock.timers.tick(700_000);
+    const { titleChoices } = await preview();
+    assert.equal(titleChoices.keepCurrentTitle, true);
+    assert.ok(titleChoices.options.includes("Brand New English"));
+    assert.ok(titleChoices.options.includes("Brand New Romaji"));
+
+    // User can still explicitly check title in Identify and apply any chosen title.
+    const files = library("Frieren at the Funeral");
+    await apply("Brand New Romaji");
+    assert.equal(kavita.name, "Brand New Romaji");
+    assert.deepEqual(await fileTitles(files), [
+      "Brand New Romaji",
+      "Brand New Romaji",
+    ]);
+    // Because the user picked that title explicitly, switching to English leaves it alone.
+    setTitleLanguage("english");
+    await saveLibraryLanguage(7, null);
+    assert.deepEqual(await proposedTitles(), []);
+  });
+
+test("switching from Keep current title to a language proposes that language for auto-matched series", async () => {
+  assert.equal((await saveLibraryLanguage(7, "keep")).status, 200);
+  library("Frieren at the Funeral");
+  await run("match-series", ONE_SERIES);
+  assert.equal(kavita.name, "Frieren at the Funeral");
+  assert.deepEqual(await proposedTitles(), []);
+  assert.equal((await saveLibraryLanguage(7, "english")).status, 200);
+  assert.deepEqual(await proposedTitles(), [`Title: ${ENGLISH}`]);
+});
+
+test("switching to Keep current title withdraws a waiting title update without another check", async () => {
+  setTitleLanguage("romaji");
+  library(ROMAJI);
+  await run("match-series", ONE_SERIES);
+  setTitleLanguage("english");
+  assert.deepEqual(await proposedTitles(), [`Title: ${ENGLISH}`]);
+  assert.equal((await saveLibraryLanguage(7, "keep")).status, 200);
+  const { items } = await readJson(await api.request("/home/updates"));
+  assert.deepEqual(items, []);
 });

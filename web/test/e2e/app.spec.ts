@@ -670,6 +670,7 @@ test("Settings saves the title language, which starts as English", async ({
     "Romaji",
     "Native",
     "Provider's default",
+    "Keep current title",
   ]);
   const save = async (value: string) => {
     await language.selectOption(value);
@@ -684,6 +685,7 @@ test("Settings saves the title language, which starts as English", async ({
     await expect(language).toHaveValue(value);
   };
   await save("native");
+  await save("keep");
   await save("english");
 });
 

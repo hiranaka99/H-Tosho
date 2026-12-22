@@ -439,6 +439,10 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       // 37: new installs start with English titles, existing ones keep theirs.
       keepProviderTitles(sqlite);
     },
+    () => {
+      // 38: per-library title language override (NULL follows the global setting).
+      addColumnIfMissing(sqlite, "library_overrides", "title_language", "TEXT");
+    },
   ];
 }
 

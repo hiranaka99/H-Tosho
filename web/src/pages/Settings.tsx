@@ -1649,10 +1649,13 @@ const TitleLanguageCard = React.memo(function TitleLanguageCard({
           <option value="romaji">Romaji</option>
           <option value="native">Native</option>
           <option value="provider">Provider&apos;s default</option>
+          <option value="keep">Keep current title</option>
         </Select>
         <p id="title-language-hint" className="text-sm text-muted">
-          Used for new matches, syncs and provider update checks. When a series
-          has no title in this language, H-Tosho uses its English, romaji or
+          Used for new matches, syncs and provider update checks, unless a
+          library overrides it in Library tools. Keep current title leaves
+          titles out of automatic applies and update checks. When a series has
+          no title in the chosen language, H-Tosho uses its English, romaji or
           native title, in that order. You can still choose any title when you
           review a match.
         </p>

@@ -222,10 +222,15 @@ test("matches, history and library settings are kept when the same server moves"
   network.set(moved, serverAt(before, "install-a"));
   assert.equal((await connect(before)).recordsMoved, false);
   matchSeries(11, "kept");
+  await call("PUT", "/libraries/11/override", { titleLanguage: "native" });
   assert.equal((await connect(moved)).recordsMoved, true);
   assert.deepEqual(matches(), { 11: "kept" });
   assert.deepEqual(historyTitles(), ["kept"]);
   assert.equal(await autoMatchIsOff(11), true);
+  assert.equal(
+    (await call("GET", "/libraries/11/override")).titleLanguage,
+    "native"
+  );
 });
 
 for (const [name, first, second] of [
@@ -240,13 +245,22 @@ for (const [name, first, second] of [
     serverAt(b, second);
     await connect(a);
     matchSeries(11, "first server");
+    await call("PUT", "/libraries/11/override", { titleLanguage: "romaji" });
     await protect(11, "title");
     assert.equal((await connect(b)).recordsMoved, false);
     assert.deepEqual(matches(), {});
     assert.deepEqual(await protectedFields(11), []);
+    assert.equal(
+      (await call("GET", "/libraries/11/override")).titleLanguage,
+      null
+    );
     assert.equal((await connect(a)).recordsMoved, false);
     assert.deepEqual(matches(), { 11: "first server" });
     assert.deepEqual(await protectedFields(11), ["title"]);
+    assert.equal(
+      (await call("GET", "/libraries/11/override")).titleLanguage,
+      "romaji"
+    );
   });
 
 /** Give the server records at two addresses, as moves before IDs were stored did. */

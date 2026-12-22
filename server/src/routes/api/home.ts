@@ -156,6 +156,7 @@ api.get("/home/updates", (c) =>
           "match_updates",
           "series_matches",
           "series_field_policies",
+          "library_overrides",
           "jobs:refresh-matched"
         ),
         { ...connectionState(), titleLanguage: getTitleLanguage() }

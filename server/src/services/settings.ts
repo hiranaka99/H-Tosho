@@ -39,6 +39,8 @@ export interface LibraryOverride {
   libraryId: number;
   priority: string[];
   autoMatch: boolean;
+  /** Per-library title language override, or null to follow the global setting. */
+  titleLanguage?: TitleLanguage | null;
 }
 
 /** The stored Kavita connection; a malformed record reads as not configured. */
@@ -330,6 +332,9 @@ const libraryOverrideSetting = keyedSettingCache<
       libraryId,
       priority,
       autoMatch: row.autoMatch,
+      titleLanguage: isTitleLanguage(row.titleLanguage)
+        ? row.titleLanguage
+        : null,
     };
   }
 );
@@ -340,17 +345,20 @@ export function getLibraryOverride(libraryId: number): LibraryOverride | null {
 
 export function setLibraryOverride(lib: LibraryOverride): void {
   const db = getDb();
+  const titleLanguage = lib.titleLanguage ?? null;
   db.insert(schema.libraryOverrides)
     .values({
       libraryId: lib.libraryId,
       priorityJson: JSON.stringify(lib.priority),
       autoMatch: lib.autoMatch,
+      titleLanguage,
     })
     .onConflictDoUpdate({
       target: schema.libraryOverrides.libraryId,
       set: {
         priorityJson: JSON.stringify(lib.priority),
         autoMatch: lib.autoMatch,
+        titleLanguage,
       },
     })
     .run();
@@ -388,7 +396,12 @@ export function getAllLibraryOverrides(): LibraryOverride[] {
   for (const r of db.select().from(schema.libraryOverrides).all()) {
     const priority = parseJson(r.priorityJson);
     if (!isStringArray(priority)) continue; // skip malformed rows rather than crashing the settings page
-    out.push({ libraryId: r.libraryId, priority, autoMatch: r.autoMatch });
+    out.push({
+      libraryId: r.libraryId,
+      priority,
+      autoMatch: r.autoMatch,
+      titleLanguage: isTitleLanguage(r.titleLanguage) ? r.titleLanguage : null,
+    });
   }
   return out;
 }
@@ -427,9 +440,14 @@ export function setTitleLanguage(language: TitleLanguage): void {
 
 /**
  * The title language for a library's series. Everything that proposes or
- * writes a provider title asks here. Every library follows the global setting.
+ * writes a provider title asks here: the library's own override when set,
+ * otherwise the global setting.
  */
-export function titleLanguageFor(_libraryId?: number): TitleLanguage {
+export function titleLanguageFor(libraryId?: number): TitleLanguage {
+  if (libraryId !== undefined) {
+    const override = getLibraryOverride(libraryId)?.titleLanguage;
+    if (override) return override;
+  }
   return getTitleLanguage();
 }
 

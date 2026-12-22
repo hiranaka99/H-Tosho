@@ -89,6 +89,10 @@ import {
   seriesPreviewQuery,
   warmCovers,
 } from "../lib/libraryPrefetch";
+import {
+  isTitleLanguage,
+  type TitleLanguage,
+} from "../../../server/src/contracts/titleLanguage";
 import { lazyDialog } from "../lib/lazyPart";
 const ConfirmDialog = lazyDialog(
   () =>
@@ -1660,6 +1664,41 @@ export function Libraries({ review = false }: { review?: boolean }) {
     },
   });
 
+  const saveTitleLanguage = useMutation({
+    mutationFn: ({
+      libraryId: targetLibraryId,
+      titleLanguage,
+    }: {
+      libraryId: number;
+      titleLanguage: TitleLanguage | null;
+    }) => saveLibraryOverride(targetLibraryId, { titleLanguage }),
+    scope: { id: "library-title-language" },
+    onMutate: async ({ libraryId: targetLibraryId, titleLanguage }) => {
+      const key = queryKeys.libraryOverride(targetLibraryId);
+      await qc.cancelQueries({ queryKey: key });
+      const previous =
+        qc.getQueryData<Awaited<ReturnType<typeof libraryOverride>>>(key);
+      if (previous) qc.setQueryData(key, { ...previous, titleLanguage });
+      return { previous };
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.identifyPreview() });
+      void qc.invalidateQueries({ queryKey: queryKeys.homeUpdates() });
+    },
+    onError: (error, variables, context) => {
+      if (context?.previous)
+        qc.setQueryData(
+          queryKeys.libraryOverride(variables.libraryId),
+          context.previous
+        );
+      toast({
+        tone: "danger",
+        title: "Could not update title language",
+        description: error instanceof Error ? error.message : String(error),
+      });
+    },
+  });
+
   const unmatch = useMutation({
     mutationFn: (row: SeriesRow) => unmatchSeries(row.id),
     onSuccess: (res, row) => {
@@ -1971,7 +2010,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
                 <>
                   {override.isError && (
                     <ErrorState
-                      title="Could not load auto-match settings"
+                      title="Could not load library settings"
                       description={
                         override.error instanceof Error
                           ? override.error.message
@@ -2019,6 +2058,40 @@ export function Libraries({ review = false }: { review?: boolean }) {
                       }}
                       disabled={selected === null || !override.data}
                     />
+                  </label>
+                  <label
+                    htmlFor="library-title-language"
+                    className="flex flex-col gap-1 px-1 text-sm font-medium text-foreground"
+                  >
+                    Title language
+                    <Select
+                      id="library-title-language"
+                      value={override.data?.titleLanguage ?? ""}
+                      onChange={(e) => {
+                        if (selected === null) return;
+                        const value = e.target.value;
+                        const titleLanguage =
+                          value === ""
+                            ? null
+                            : isTitleLanguage(value)
+                              ? value
+                              : undefined;
+                        if (titleLanguage !== undefined)
+                          saveTitleLanguage.mutate({
+                            libraryId: selected,
+                            titleLanguage,
+                          });
+                      }}
+                      disabled={selected === null || !override.data}
+                      className="min-h-9 max-lg:min-h-11 pointer-coarse:min-h-11 w-full font-normal"
+                    >
+                      <option value="">Use global setting</option>
+                      <option value="english">English</option>
+                      <option value="romaji">Romaji</option>
+                      <option value="native">Native</option>
+                      <option value="provider">Provider&apos;s default</option>
+                      <option value="keep">Keep current title</option>
+                    </Select>
                   </label>
                 </>
               )}
