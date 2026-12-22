@@ -39,6 +39,8 @@ const isAniListTitle = objectOf({
  */
 const isAniListMedia = objectOf({
   id: isNumber,
+  /** The same work on MyAnimeList. */
+  idMal: maybe(isNumber),
   title: isAniListTitle,
   /** Alternate titles as entered by the community — may carry stray whitespace or nulls. */
   synonyms: maybe(arrayOf(nullable(isString))),
@@ -202,6 +204,7 @@ export class AniListProvider extends BaseProvider {
         Page(perPage: 20, page: 1) {
           media(format_in: [${formatIn}] search: $search sort: SEARCH_MATCH) {
             id
+            idMal
             title { romaji english native }
             synonyms
             format
@@ -244,6 +247,8 @@ export class AniListProvider extends BaseProvider {
         year: m.startDate?.year ?? undefined,
         coverUrl: m.coverImage?.extraLarge ?? undefined,
         summary: m.description?.replace(/<[^>]*>/g, "").trim(),
+        oneShot: m.format === "ONE_SHOT",
+        sameWork: m.idMal ? { myanimelist: String(m.idMal) } : undefined,
       }));
   }
 

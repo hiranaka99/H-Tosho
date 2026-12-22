@@ -77,6 +77,10 @@ The comparison footer keeps the selected-field count and apply action visible
 while you scroll. A match records identification, not whether metadata is up to
 date; the retired alignment status is no longer calculated or stored.
 
+The match's link is added to the web links the series already has in Kavita.
+When you change the match, its new link replaces the old one. Unmatch removes
+only the match's link.
+
 Applied series and volume covers are locked in Kavita so later scans keep them.
 In the metadata comparison, expand **Protected from H-Tosho sync** to protect
 individual fields across future provider updates. Changes save immediately.
@@ -228,8 +232,25 @@ series**.
 
 A match is certain when the titles are the same or nearly the same, no part
 number differs or is missing on one side, and no other candidate fits equally
-well. H-Tosho checks every eligible source in order. Even entries from
-different sources can tie. Opening Identify leaves an existing match’s score
+well. H-Tosho checks every eligible source in order. When sources link their
+entries to each other, as MangaDex does with AniList and MyAnimeList, those
+entries count as one candidate and the first source in your order is used.
+Entries that aren't linked can still tie, with two exceptions. A one-shot, such
+as a pilot chapter, loses to a full series when your copy has more than 150
+pages. A coloured edition on MangaDex loses to the original unless your series'
+name mentions colour. A match you rejected on Home is not
+applied automatically, even if it becomes certain.
+
+If Kavita has an AniList or MyAnimeList ID for the series, H-Tosho uses it too. It
+picks the entry with that ID even when other entries have the same title, and its
+own title needs to match only 72%. The ID can be wrong, so H-Tosho still asks when
+the part numbers differ, when another entry's title fits better, or when the
+two IDs point to different manga. These candidates are marked **ID saved in
+Kavita** and listed first, unless only another title reaches 72%. The IDs are
+ignored if H-Tosho itself wrote the link to one of those entries, since Kavita
+may have taken them from it.
+
+Opening Identify leaves an existing match’s score
 and review status unchanged. Any other match of 72% or more is only a suggestion: it appears under
 **Matches to review** on Home, and nothing is written to Kavita or to your files
 until you choose **Apply & Sync**. Two different manga with the same title, for

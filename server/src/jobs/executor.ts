@@ -81,10 +81,12 @@ import {
 } from "../services/betterEditionSearch.js";
 import {
   currentMatchConnection,
+  hasRejectedCandidate,
   pendingMatchSuggestionSeriesIds,
   saveMatchSuggestion,
   scanMatchSuggestions,
 } from "../services/matchSuggestions.js";
+import { kavitaEntries } from "../services/kavitaEntries.js";
 import { refreshMatchedSeries } from "../services/matchRefresh.js";
 import { runDownloadedMatchDiscovery } from "../services/downloadDiscovery.js";
 import {
@@ -140,6 +142,8 @@ interface MatchTarget {
   name: string;
   libraryId: number;
   cover?: string;
+  pages?: number;
+  providerEntries?: KavitaSeries["providerEntries"];
 }
 
 const toTarget = ({
@@ -147,7 +151,16 @@ const toTarget = ({
   name,
   libraryId,
   cover,
-}: KavitaSeries): MatchTarget => ({ id, name, libraryId, cover });
+  pages,
+  providerEntries,
+}: KavitaSeries): MatchTarget => ({
+  id,
+  name,
+  libraryId,
+  cover,
+  pages,
+  providerEntries,
+});
 
 export interface JobResult {
   [key: string]:
@@ -265,6 +278,7 @@ async function matchAndApply(
     const outcome = await autoMatch(series, {
       providerOrder: order,
       type: library.type,
+      knownEntries: kavitaEntries(series),
       credentials,
       enabledProviders,
       signal,
@@ -282,7 +296,12 @@ async function matchAndApply(
       "info",
       `${series.name}: ${outcome.candidates.length} candidate(s) across [${outcome.searchedProviders.join(", ")}]${skippedNote ? `; skipped ${skippedNote}` : ""}`
     );
-    if (!outcome.certain || !outcome.best) {
+    if (
+      !outcome.certain ||
+      !outcome.best ||
+      // However well it fits, a work the user turned down is not applied.
+      hasRejectedCandidate(series.id, [outcome.best, ...outcome.sameWork])
+    ) {
       suggestMatch(library.name, series, outcome, recorded, base, log);
       return base;
     }

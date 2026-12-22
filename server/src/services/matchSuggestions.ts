@@ -17,6 +17,8 @@ import {
   providerOrderFor,
 } from "./settings.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
+import { kavitaEntries } from "./kavitaEntries.js";
+import type { KavitaSeries } from "../kavita/types.js";
 
 export function currentMatchConnection(): string {
   return kavitaConnectionKey(getKavitaConnection().baseUrl);
@@ -83,6 +85,17 @@ function suggestionState(
     }
   }
   return { settled, rejected };
+}
+
+/** Whether the user rejected any of these candidates for the series. */
+export function hasRejectedCandidate(
+  seriesId: number,
+  candidates: readonly CandidateMatch[]
+): boolean {
+  const { rejected } = suggestionState([seriesId], currentMatchConnection());
+  return candidates.some((item) =>
+    rejected.has(`${seriesId}:${candidateKey(item)}`)
+  );
 }
 
 /** The first candidate the user has not rejected, unless the series is already matched. */
@@ -270,6 +283,8 @@ export interface MatchSuggestionTarget {
   libraryId: number;
   libraryName: string;
   cover?: string;
+  pages?: number;
+  providerEntries?: KavitaSeries["providerEntries"];
 }
 
 /** Offer a search's candidates for review, replacing the series' earlier suggestion. */
@@ -280,7 +295,7 @@ export function saveMatchSuggestion(
 ): void {
   const db = getDb();
   const candidates = outcome.candidates.filter(
-    (item) => item.score >= AUTO_MATCH_THRESHOLD
+    (item) => item.idInKavita || item.score >= AUTO_MATCH_THRESHOLD
   );
   if (candidates.length) {
     const value = {
@@ -378,6 +393,8 @@ export async function scanMatchSuggestions(options: {
           libraryId: library.id,
           libraryName: library.name,
           cover: item.cover,
+          pages: item.pages,
+          providerEntries: item.providerEntries,
         });
       }
     }
@@ -439,6 +456,7 @@ export async function scanMatchSuggestions(options: {
     const outcome = await autoMatch(series, {
       providerOrder,
       type,
+      knownEntries: kavitaEntries(series),
       credentials,
       enabledProviders,
       searchAll: true,

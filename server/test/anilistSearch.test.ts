@@ -94,6 +94,7 @@ test("AniList search returns English, native and synonym titles for matching", a
     });
   };
   const [candidate] = await actual.search("English gallery title");
+  assert.equal(candidate.oneShot, true);
   assert.deepEqual(candidate.altTitles, [
     "Different title",
     "English gallery title",
@@ -115,7 +116,12 @@ test("novel-only AniList searches stay restricted to novels", async () => {
       data: {
         Page: {
           media: [
-            { id: 1, title: { romaji: "A novel" }, format: "NOVEL" },
+            {
+              id: 1,
+              idMal: 21,
+              title: { romaji: "A novel" },
+              format: "NOVEL",
+            },
             { id: 2, title: { romaji: "A one-shot" }, format: "ONE_SHOT" },
           ],
         },
@@ -124,9 +130,9 @@ test("novel-only AniList searches stay restricted to novels", async () => {
   };
   assert.deepEqual(
     (await actual.search("A novel", "NOVEL")).map(
-      (item) => item.providerSeriesId
+      ({ providerSeriesId, sameWork }) => [providerSeriesId, sameWork]
     ),
-    ["1"]
+    [["1", { myanimelist: "21" }]]
   );
 });
 

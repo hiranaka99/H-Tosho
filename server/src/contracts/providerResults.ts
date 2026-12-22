@@ -5,6 +5,7 @@ import {
   isNumber,
   isString,
   isStringArray,
+  isStringRecord,
   literal,
   objectOf,
   optional,
@@ -27,6 +28,9 @@ export const isSearchResult: Guard<SearchResult> = objectOf({
   year: optional(isNumber),
   coverUrl: optional(isString),
   summary: optional(isString),
+  sameWork: optional(isStringRecord),
+  oneShot: optional(isBoolean),
+  colored: optional(isBoolean),
 });
 
 export const isSeriesMetadata: Guard<SeriesMetadata> = objectOf({

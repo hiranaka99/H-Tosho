@@ -50,6 +50,7 @@ import {
   titleLanguageFor,
 } from "../../services/settings.js";
 import { kavitaConnectionKey } from "../../services/kavitaState.js";
+import { kavitaEntries } from "../../services/kavitaEntries.js";
 import { rememberVolumeSeries } from "../../services/seriesCoverCache.js";
 import { jobQueue, type JobPayload } from "../../jobs/queue.js";
 import { autoMatch, fetchProviderMetadata } from "../../match/autoMatcher.js";
@@ -515,6 +516,7 @@ api.on(["GET", "POST"], "/series/:id/identify", async (c) => {
     const outcome = await autoMatch(series, {
       providerOrder,
       type: library.type,
+      knownEntries: kavitaEntries(series),
       credentials,
       enabledProviders,
       searchAll: true,

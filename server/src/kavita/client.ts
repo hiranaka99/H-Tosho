@@ -6,6 +6,7 @@ import {
   readBodyWithCap,
 } from "../lib/http.js";
 import { onSettingChange } from "../services/settings.js";
+import { isSameLink, splitWebLinks } from "../contracts/metadata.js";
 import {
   arrayOf,
   isUnknown,
@@ -164,6 +165,12 @@ const SCAN_TASK_QUEUES = ["default", "scan"] as const;
 
 /** The H-Tosho view of a Kavita series DTO (GET /api/Series/{id}). */
 export function kavitaSeriesFromDto(series: KavitaSeriesDto): KavitaSeries {
+  // Kavita sends 0 for an id it doesn't have.
+  const { aniListId, malId } = series;
+  const providerEntries = {
+    ...(aniListId && aniListId > 0 ? { anilist: String(aniListId) } : {}),
+    ...(malId && malId > 0 ? { myanimelist: String(malId) } : {}),
+  };
   return {
     id: series.id,
     libraryId: series.libraryId,
@@ -181,6 +188,7 @@ export function kavitaSeriesFromDto(series: KavitaSeriesDto): KavitaSeries {
     // The filename is not a public URL; its presence enables our proxy.
     cover: series.coverImage ?? undefined,
     folderPath: series.folderPath ?? undefined,
+    ...(Object.keys(providerEntries).length ? { providerEntries } : {}),
   };
 }
 
@@ -1605,8 +1613,11 @@ export class KavitaClient {
         metadata.publicationStatus === applied.publicationStatus
       )
         metadata.publicationStatus = KavitaPublicationStatus.Ongoing;
-      if (remove.has("webLinks") && same(metadata.webLinks, applied.webLinks))
-        metadata.webLinks = "";
+      const { webLinks } = applied;
+      if (remove.has("webLinks") && webLinks !== undefined)
+        metadata.webLinks = splitWebLinks(metadata.webLinks)
+          .filter((link) => !isSameLink(link, webLinks))
+          .join(",");
       if (remove.has("summary")) metadata.summaryLocked = false;
       if (remove.has("genres")) metadata.genresLocked = false;
       if (remove.has("tags")) metadata.tagsLocked = false;
