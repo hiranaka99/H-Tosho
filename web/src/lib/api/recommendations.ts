@@ -9,6 +9,7 @@ import {
 import type { DoujinSearchResult } from "./doujin";
 import {
   isDismissReply,
+  isLibraryArchiveSearchReply,
   isRecommendationSet,
   isRecommendationSettings,
   isRecommendationFeedback,
@@ -78,22 +79,59 @@ export const refreshRecommendations = () =>
     method: "POST",
   });
 
+/** One local .cbz archive the user can link an owned pick to. */
+export interface LibraryArchiveOption {
+  path: string;
+  fileName: string;
+  folder: string;
+  title: string;
+  artists: string[];
+  pageCount?: number;
+  suggested?: boolean;
+}
+
+export interface LibraryArchiveSearchReply {
+  archives: LibraryArchiveOption[];
+  total: number;
+  suggestedCount: number;
+}
+
 /** The picks after a dismissal. */
 export interface DismissReply extends RecommendationSet {
   /** For a gallery the user already has: the title of the closest owned copy, if any. */
   closestCopy?: string | null;
+  /** The local archive this gallery was linked to, when the user chose one. */
+  linkedArchive?: { path: string; fileName: string } | null;
 }
 
-/** Exclude a gallery from recommendations without marking it owned. */
+/** Exclude a gallery from recommendations, optionally linking it to a local .cbz archive. */
 export const dismissGallery = (body: {
   source: DoujinSource;
   galleryId: string;
   reason: DismissReason;
+  archivePath?: string;
 }) =>
   request(isDismissReply, "/recommendations/dismiss", {
     method: "POST",
     body: JSON.stringify(body),
   });
+
+/** Local .cbz archives to choose from when linking an already-owned pick. */
+export const recommendationLibraryArchives = (
+  params: { source?: DoujinSource; galleryId?: string; q?: string },
+  options?: RequestSignalOption
+) => {
+  const search = new URLSearchParams();
+  if (params.source) search.set("source", params.source);
+  if (params.galleryId) search.set("galleryId", params.galleryId);
+  if (params.q) search.set("q", params.q);
+  const query = search.size ? `?${search}` : "";
+  return requestGet(
+    isLibraryArchiveSearchReply,
+    `/recommendations/library-archives${query}`,
+    options
+  );
+};
 
 /** Reallow a previously dismissed gallery. */
 export const undoDismissGallery = (body: {

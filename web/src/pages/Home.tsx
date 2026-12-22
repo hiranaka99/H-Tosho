@@ -460,9 +460,13 @@ export function Home({ startupReady }: { startupReady: boolean }) {
     }
   );
   const handleDismissRecommendation = React.useCallback(
-    async (item: DoujinSearchResult, reason: DismissReason) => {
+    async (
+      item: DoujinSearchResult,
+      reason: DismissReason,
+      archivePath?: string
+    ) => {
       setRecUndoHidden(false);
-      await doDismissGallery(item, reason);
+      await doDismissGallery(item, reason, archivePath);
     },
     [doDismissGallery]
   );
@@ -880,8 +884,12 @@ export function Home({ startupReady }: { startupReady: boolean }) {
             }
             onClose={() => setFeedbackItem(null)}
             onAction={(request) => void updateFeedback(request)}
-            onDismiss={(reason) =>
-              void handleDismissRecommendation(feedbackItem, reason)
+            onDismiss={(reason, archivePath) =>
+              void handleDismissRecommendation(
+                feedbackItem,
+                reason,
+                archivePath
+              )
             }
           />
         )}

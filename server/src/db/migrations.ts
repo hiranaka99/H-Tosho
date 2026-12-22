@@ -490,6 +490,11 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       // "already have it" or "not interested", so they stay NULL.
       addColumnIfMissing(sqlite, "dismissed_galleries", "reason", "TEXT");
     },
+    () => {
+      // 45: links from a Doujin Provider gallery to a local .cbz archive.
+      createSchemaTables(sqlite);
+      createIndexes(sqlite, true);
+    },
   ];
 }
 

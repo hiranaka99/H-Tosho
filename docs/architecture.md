@@ -897,8 +897,13 @@ behaviour is documented in the [README](../README.md) and the
   `findOwnedWorkKeys()`: any language, any censorship edition and a few pages
   more or less are the same work, and a circle credited as the artist matches. A
   wrong match there costs one suggestion, so never use it to warn about or block
-  a download. When the user says they already have a pick, `closestOwnedCopy()`
-  names the nearest work by the same artist, which shows what the rule misses.
+  a download. When the user chooses **Already have it**, they can link the
+  gallery `(source, gallery_id)` to a local `.cbz` path in `owned_archive_links`
+  (`linkGalleryToArchive()`), tracked via `trackTopic()` and checked on disk in
+  `buildChecker()` and `findOwnedWorkKeys()` so search marks it **In library**
+  without modifying the archive. Undoing the dismissal removes the link too.
+  When hidden without linking, `closestOwnedCopy()` names the nearest work by
+  the same artist, which shows what the rule misses.
 - Better editions are part of the same check. `betterEditionReasons()` reports an
   incoming gallery as an uncensored/decensored edition of an owned copy that is
   censored or not marked either way: same work with censorship labels removed,

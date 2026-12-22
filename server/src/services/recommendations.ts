@@ -30,7 +30,11 @@ import {
 import { mapLimit } from "../lib/http.js";
 import {
   closestOwnedCopy,
+  linkGalleryToArchive,
   noteGalleryTagsRecorded,
+  searchLibraryArchives,
+  unlinkGalleryFromArchive,
+  type LibraryArchiveSearchResult,
 } from "./galleryDuplicates.js";
 import {
   getDownloaderSettings,
@@ -1846,22 +1850,55 @@ function servedItem(
 export interface DismissResponse extends RecommendationResponse {
   /** For a gallery the user already has: the title of the closest owned copy, or null. */
   closestCopy?: string | null;
+  /** The local archive this gallery was linked to, when the user chose one. */
+  linkedArchive?: { path: string; fileName: string } | null;
+}
+
+/**
+ * List local .cbz archives the user can link a recommendation pick to when
+ * choosing "Already have it", ranking close matches for the pick first.
+ */
+export async function findOwnedArchiveCandidates(options: {
+  source?: DoujinSource;
+  galleryId?: string;
+  query?: string;
+}): Promise<LibraryArchiveSearchResult> {
+  let item: RecommendationItem | undefined;
+  if (options.source && options.galleryId) {
+    const targetKey = galleryKey(options.source, options.galleryId);
+    const cached = readDisplayedSet();
+    item =
+      cached?.items.find((entry) => keyOf(entry) === targetKey) ??
+      readHistoryItem(options.source, options.galleryId) ??
+      undefined;
+  }
+  return searchLibraryArchives({ query: options.query, item });
 }
 
 /**
  * Hide a gallery for good. "Not interested" also records its metadata as a soft
  * negative taste signal; one the user already has never counts against
- * similar galleries. Without a reason (a page from before the choice existed)
- * the dismissal says nothing about taste.
+ * similar galleries, and may link the gallery ID to a local .cbz archive so
+ * search shows it as In library too. Without a reason (a page from before the
+ * choice existed) the dismissal says nothing about taste.
  */
 export async function dismissAndReplace(
   source: DoujinSource,
   galleryId: string,
-  reason: DismissReason | null = null
+  reason: DismissReason | null = null,
+  archivePath?: string
 ): Promise<DismissResponse> {
   return recommendationMutations.run(["displayed-set"], async () => {
     const cached = readDisplayedSet();
     const known = servedItem(cached, source, galleryId);
+    let linked: { path: string; fileName: string; title: string } | null = null;
+    if (archivePath !== undefined) {
+      if (reason !== "owned")
+        throw new RecommendationTargetError(
+          "An archive can only be linked when marking a gallery as already owned."
+        );
+      linked = await linkGalleryToArchive(source, galleryId, archivePath);
+    }
     const saved = {
       title: known.title,
       artistsJson: JSON.stringify(known.artists),
@@ -1889,8 +1926,18 @@ export async function dismissAndReplace(
     const response = cached
       ? await reconcileAndRespond(cached)
       : await displayedRecommendations(cached);
+    if (linked)
+      return {
+        ...response,
+        closestCopy: linked.title,
+        linkedArchive: { path: linked.path, fileName: linked.fileName },
+      };
     return reason === "owned"
-      ? { ...response, closestCopy: closestOwnedCopy(known) }
+      ? {
+          ...response,
+          closestCopy: closestOwnedCopy(known),
+          linkedArchive: null,
+        }
       : response;
   });
 }
@@ -2020,6 +2067,7 @@ export async function undoDismiss(
       throw new RecommendationTargetError(
         "This gallery isn’t dismissed, so there is nothing to undo."
       );
+    unlinkGalleryFromArchive(source, galleryId);
     profileRevision += 1;
     return restoreHistoryItem(source, galleryId);
   });

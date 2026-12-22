@@ -23,6 +23,7 @@ import { recommendationQuery } from "../../lib/recommendationQuery";
 import { toast } from "../../lib/toast";
 import type { DownloaderTab } from "./state";
 import { galleryKey } from "./ownership";
+import { invalidateLibraryMatches } from "./useLibraryMatches";
 import { usePendingSet } from "../../lib/usePendingSet";
 import {
   useLayeredWrites,
@@ -137,7 +138,11 @@ export function useRecommendations(tab: DownloaderTab) {
     [qc, write, writeFeedback, feedbackItem]
   );
   const doDismissGallery = React.useCallback(
-    async (item: DoujinSearchResult, reason: DismissReason) => {
+    async (
+      item: DoujinSearchResult,
+      reason: DismissReason,
+      archivePath?: string
+    ) => {
       const key = galleryKey(item);
       const withoutItem = <T extends DoujinSearchResult>(galleries: T[]) =>
         galleries.filter((gallery) => galleryKey(gallery) !== key);
@@ -146,7 +151,7 @@ export function useRecommendations(tab: DownloaderTab) {
       setDismissedGalleries((current) => [...withoutItem(current), item]);
       setFeedbackItem(null);
       try {
-        const { closestCopy } = await write({
+        const { closestCopy, linkedArchive } = await write({
           key,
           optimistic: (set) => withoutRecommendation(set, key),
           request: () =>
@@ -154,17 +159,23 @@ export function useRecommendations(tab: DownloaderTab) {
               source: item.source,
               galleryId: item.galleryId,
               reason,
+              ...(archivePath ? { archivePath } : {}),
             }),
           picks: (replacement) => replacement,
         });
-        // Hiding a card says enough, but a missed copy is worth naming.
+        if (linkedArchive || archivePath) invalidateLibraryMatches([key]);
+        // Hiding a card says enough, but a linked archive or missed copy is worth naming.
         if (reason === "owned")
           toast({
             tone: "success",
-            title: "Hidden from picks",
-            description: closestCopy
-              ? `Closest match in your library: “${closestCopy}”`
-              : "H-Tosho found no similar title by this artist in your library.",
+            title: linkedArchive
+              ? "Linked to your library"
+              : "Hidden from picks",
+            description: linkedArchive
+              ? `Linked to “${linkedArchive.fileName}”. It will show as In library in search.`
+              : closestCopy
+                ? `Closest match in your library: “${closestCopy}”`
+                : "H-Tosho found no similar title by this artist in your library.",
           });
       } catch (e) {
         setDismissedGalleries(withoutItem);
@@ -195,6 +206,7 @@ export function useRecommendations(tab: DownloaderTab) {
             }),
           picks: (replacement) => replacement,
         });
+        invalidateLibraryMatches([key]);
         toast({
           tone: "success",
           title: "Dismissal undone",

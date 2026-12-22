@@ -134,6 +134,26 @@ function observeCompleted(completed: readonly DownloadedGallery[] | undefined) {
   if (evicted.size) for (const listener of evictionListeners) listener(evicted);
 }
 
+/**
+ * Evict cached library-match reports for specific galleries (e.g. after linking
+ * or unlinking a local .cbz archive via "Already have it") so any mounted
+ * Search/Discover view immediately rechecks them.
+ */
+export function invalidateLibraryMatches(keys: Iterable<string>): void {
+  const evicted = new Set<string>();
+  let next: Map<string, LibraryMatchCacheEntry> | undefined;
+  for (const key of keys) {
+    evicted.add(key);
+    if (matchCache.has(key)) {
+      next ??= new Map(matchCache);
+      next.delete(key);
+    }
+    if (!queued.has(key)) inflight.delete(key);
+  }
+  if (next) publish(next);
+  if (evicted.size) for (const listener of evictionListeners) listener(evicted);
+}
+
 function sameReports(
   a: ReadonlyMap<string, DuplicateReport>,
   b: ReadonlyMap<string, DuplicateReport>
