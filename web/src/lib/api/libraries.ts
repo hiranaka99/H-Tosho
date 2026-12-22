@@ -57,10 +57,11 @@ export type SaveConnectionReply = Guarded<typeof isSaveConnectionReply>;
 export const kavitaStatus = (options?: RequestSignalOption) =>
   requestRefresh(isKavitaStatusReply, "/kavita/status", options);
 
-export const saveConnection = (conn: KavitaConnection) =>
+/** `sameServer` is the user's answer when an earlier reply asked for it. */
+export const saveConnection = (conn: KavitaConnection, sameServer?: boolean) =>
   request(isSaveConnectionReply, "/kavita/connection", {
     method: "POST",
-    body: JSON.stringify(conn),
+    body: JSON.stringify({ ...conn, sameServer }),
   });
 
 export const testConnection = (conn: Partial<KavitaConnection>) =>

@@ -47,6 +47,8 @@ export const isKavitaStatusReply = objectOf({
 
 export const isSaveConnectionReply = objectOf({
   saved: isBoolean,
+  /** Nothing was saved: the user must first say whether this is the same Kavita server. */
+  askSameServer: maybe(isBoolean),
   connected: isBoolean,
   test: isString,
   canRestore: isBoolean,
