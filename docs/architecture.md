@@ -50,6 +50,10 @@ behaviour is documented in the [README](../README.md) and the
   credentials deletes every session in the same transaction, and a sign-in
   stores its session only while the credentials it was checked against are still
   current. The daily database maintenance deletes expired sessions.
+- `resetPassword.ts` is the command that replaces a forgotten password, run
+  beside the server and also from an in-app update's own files. It opens the
+  database with `openDbAsIs()`, never `initDb()`, so it can't upgrade it, and
+  refuses one with pending migrations.
 - Matches, approvals and library overrides are scoped to the Kavita server
   address (`services/kavitaState.ts`); newer library tables carry an explicit
   `connection_key` instead of joining the legacy table swap.
@@ -147,6 +151,15 @@ behaviour is documented in the [README](../README.md) and the
   `autoMatch()` orders equal scores by the titles as written, and returns that
   comparison for the best candidate (`bestTitles`) and the candidates still tied
   with it (`equallyGood`).
+- Two bars decide what happens to a candidate. `AUTO_MATCH_THRESHOLD` (72%) is
+  worth suggesting. `autoMatch()`'s `certain` also needs `CERTAIN_TITLE_SCORE`
+  (97%), part numbers that are the same or absent on both sides, and no equally
+  good candidate. The matching Tasks (`matchAndApply()` in `jobs/executor.ts`)
+  apply only a certain match; otherwise they save the candidates as a **Match
+  Suggestion** and report the series as `suggested`. An uncertain search never
+  replaces a match already in `series_matches`. Providers are searched in
+  priority order until a match is certain. `sync-series` re-applies the recorded
+  match instead of searching.
 - `services/titleChoices.ts` resolves every provider-title write (identify
   dialog, automatic sync, auto-match): `seriesTitleChoices()` lists the
   provider's title options with their Edition-Labelled versions and picks the

@@ -242,6 +242,17 @@ function AuthScreen({
               )}
               {setupRequired ? "Create account" : "Sign in"}
             </Button>
+            {!setupRequired && (
+              <a
+                href="https://github.com/hiranaka99/H-Tosho#reset-a-forgotten-password"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-11 items-center self-center text-sm text-primary underline underline-offset-2 sm:min-h-0"
+              >
+                How to reset a forgotten password
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            )}
           </form>
         </CardContent>
       </Card>
