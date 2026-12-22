@@ -66,6 +66,8 @@ export interface DoujinSearchResult {
   source: DoujinSource;
   galleryId: string;
   title: string;
+  titleAlt?: string;
+  groups?: string[];
   coverUrl?: string | null;
   tags: string[];
   artists: string[];

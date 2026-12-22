@@ -8,7 +8,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { UnifiedSearchPage } from "../../server/src/contracts/doujin.ts";
 import { isRecord } from "../../server/src/contracts/guards.ts";
 import { readDownloaderState } from "../src/pages/downloader/state.ts";
+import { libraryMatches } from "../src/lib/api/downloads.ts";
 import {
+  editionFor,
   useUnifiedSearch,
   type UnifiedSearchValue,
 } from "../src/pages/downloader/useUnifiedSearch.ts";
@@ -81,6 +83,35 @@ function renderUnified() {
     },
   };
 }
+
+void test("All sources sends each variant's matching evidence to the library check", async () => {
+  const entry = page(null).items[0];
+  entry.primary.tags = ["uncensored"];
+  const alternate = {
+    ...entry.primary,
+    source: "nhentai" as const,
+    galleryId: "2",
+    titleAlt: "姉妹の物語",
+    groups: ["Sample Circle"],
+    language: null,
+    pageCount: null,
+    providerPosition: 1,
+  };
+  entry.variants = [{ ...entry.primary, providerPosition: 1 }, alternate];
+  const check = serve("POST /api/downloads/library-matches", ({ body }) => {
+    assert.ok(isRecord(body) && Array.isArray(body.items));
+    const items: unknown[] = body.items;
+    assert.ok(isRecord(items[0]) && isRecord(items[1]));
+    assert.deepEqual(items[0].tags, ["uncensored"]);
+    assert.equal(items[1].titleAlt, alternate.titleAlt);
+    assert.deepEqual(items[1].groups, alternate.groups);
+    assert.equal(items[1].language, null);
+    assert.equal(items[1].pageCount, null);
+    return { reports: [], warnings: [] };
+  });
+  await libraryMatches(editionFor(entry).items);
+  assert.equal(check.mock.callCount(), 1);
+});
 
 void test("All sources searches Newest until another sort is chosen", async () => {
   const server = stubServer();

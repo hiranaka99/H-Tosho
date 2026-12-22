@@ -239,20 +239,37 @@ const normalize = (value: string) =>
 function sourceKeys(web: string): string[] {
   return galleryReferencesInText(web).map((ref) => ref.key);
 }
+
+/** H-Tosho's filename suffix identifies the gallery even without ComicInfo. */
+function filenameReference(file: string) {
+  const match =
+    /\[(hitomi|nhentai|ehentai)-(\d+|[1-9]\d{0,9}-[0-9a-f]{10,12})\]\.cbz$/i.exec(
+      file
+    );
+  const source = match?.[1].toLowerCase();
+  return match && isDoujinSource(source)
+    ? parseGalleryReference(match[2], source)
+    : null;
+}
+
 function titleKeys(identity: GalleryIdentity): Set<string> {
   return new Set(
     [identity.title, identity.titleAlt ?? ""].flatMap((title) => {
       // Keep digits and chapter/volume identifiers. Only source wrapper annotations disappear.
       const work = title
         .replace(/^(?:\([^)]*\)\s*)?\[[^\]]+\]\s*/, "")
-        .replace(/\s*\[([^\]]+)\]\s*$/g, (annotation, label: string) =>
-          /\d|chapter|volume|part|final/i.test(label) ? annotation : ""
+        .replace(/\s*\[[^\]]+\]\s*$/, (annotation) =>
+          PART_MARKER.test(annotation.trim()) ? annotation : ""
         )
         .trim();
       const unwrapped = work.replace(
         /(?:\s*\[[^\]\d]+\])+\s*$/g,
         (annotations) =>
-          /chapter|volume|part|final/i.test(annotations) ? annotations : ""
+          annotations
+            .match(/\[[^\]]+\]/g)
+            ?.some((label) => PART_MARKER.test(label))
+            ? annotations
+            : ""
       );
       return [normalize(title), normalize(work), normalize(unwrapped)].filter(
         (key) => key.length >= 6
@@ -486,24 +503,42 @@ export function duplicateReasons(
 ): string[] {
   const keysA = keySets(a),
     keysB = keySets(b);
-  if (!intersects(keysA.normalizedArtists, keysB.normalizedArtists)) return [];
   const languageA = keysA.langKey,
     languageB = keysB.langKey;
   if (languageA && languageB && languageA !== languageB) return [];
-  if (a.pageCount && b.pageCount && a.pageCount !== b.pageCount) return [];
-  const samePageCount = Boolean(a.pageCount && b.pageCount);
+  const samePageCount = Boolean(a.pageCount && a.pageCount === b.pageCount);
+  const exactTitle = intersects(keysA.exact, keysB.exact);
   // Exact titles stand on their own; a renamed or re-annotated title
   // ("(Mana) Ganyu" vs "Ganyu") also needs the identical page count.
-  if (
-    !intersects(keysA.exact, keysB.exact) &&
-    !(samePageCount && intersects(keysA.core, keysB.core))
-  )
+  if (!exactTitle && !(samePageCount && intersects(keysA.core, keysB.core)))
     return [];
+  // Relax only one signal at a time. A circle or title credit must agree
+  // with an actual artist on the other side, never just a shared circle.
+  const sameArtist = intersects(
+    keysA.normalizedArtists,
+    keysB.normalizedArtists
+  );
+  if (!sameArtist) {
+    if (!samePageCount || !exactTitle) return [];
+    if (
+      !intersects(keysA.normalizedArtists, creditKeys(b)) &&
+      !intersects(keysB.normalizedArtists, creditKeys(a))
+    )
+      return [];
+  }
+  // Allow a cover or credit spread only for strong titles and artists.
+  // Even a single page is significant for very short galleries.
+  let pages: string[] = [];
+  if (a.pageCount && b.pageCount) {
+    const gap = Math.abs(a.pageCount - b.pageCount);
+    if (gap > Math.min(2, a.pageCount * 0.1, b.pageCount * 0.1)) return [];
+    pages = [samePageCount ? "Same page count" : "Similar page count"];
+  }
   return [
     "Same title",
-    "Same artist",
+    sameArtist ? "Same artist" : "Matching credit",
     ...(languageA && languageB ? ["Same language"] : []),
-    ...(samePageCount ? ["Same page count"] : []),
+    ...pages,
   ];
 }
 
@@ -626,9 +661,8 @@ export function betterEditionReasons(
 
 /**
  * The owned copy is already an uncensored edition of the checked gallery's
- * work. It need not be a duplicate: two uncensored releases of one work often
- * differ by a credit page, which the duplicate check reads as different
- * galleries. A gallery is no Better Edition while such a copy is owned.
+ * work. Even a page gap too large for duplicate review can qualify here.
+ * A gallery is no Better Edition while such a copy is owned.
  */
 function isOwnedUncensoredEdition(
   incoming: GalleryIdentity,
@@ -730,7 +764,9 @@ export function recordGalleryIdentity(
     ...(edition ? { edition } : {}),
   };
   saveIdentity(identity);
-  return identity;
+  return gallery.groups?.length
+    ? { ...identity, groups: gallery.groups }
+    : identity;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1303,7 +1339,13 @@ async function scanLibrary(
           nextUntagged.delete(file);
           return null;
         }
-        if (!changedArchives.has(file) && nextUntagged.get(file) === stamp) {
+        // Older scans skipped files without ComicInfo before checking their
+        // names. Revisit only those with a valid provider ID.
+        if (
+          !changedArchives.has(file) &&
+          nextUntagged.get(file) === stamp &&
+          !filenameReference(file)
+        ) {
           files.delete(file);
           return null;
         }
@@ -1326,28 +1368,14 @@ async function scanLibrary(
         try {
           const { xml: raw, imageCount: count } =
             await readComicInfoAndImageCount(file);
-          if (!raw) {
-            nextUntagged.set(file, stamp);
-            files.delete(file);
-            return;
-          }
-          const fields = parseComicInfo(raw).fields;
+          const fields = parseComicInfo(raw ?? "").fields;
           const artists = `${fields.Artist ?? ""},${fields.Writer ?? ""}`
             .split(/[,;]/)
             .map((artist) => artist.trim())
             .filter(Boolean);
           const title = fields.Title?.trim() || fields.Series?.trim() || "";
           const baseName = path.basename(file);
-          // Archives H-Tosho named itself end in `[<source>-<galleryId>].cbz`;
-          // the named Doujin Provider's descriptor validates the gallery ID.
-          const filenameKey = baseName.match(
-            /\[(hitomi|nhentai|ehentai)-(\d+|[1-9]\d{0,9}-[0-9a-f]{10,12})\]\.cbz$/i
-          );
-          const filenameSource = filenameKey?.[1].toLowerCase();
-          const filenameRef =
-            filenameKey && isDoujinSource(filenameSource)
-              ? parseGalleryReference(filenameKey[2], filenameSource)
-              : null;
+          const filenameRef = filenameReference(baseName);
           const keys = [
             ...new Set([
               ...sourceKeys(fields.Web ?? ""),
@@ -2050,14 +2078,12 @@ function buildChecker(
             candidate.galleryId === item.galleryId
           )
             continue;
-          // A decensored upload is usually a separate gallery on the same source, so
-          // better editions are compared even where same-source duplicates are not.
+          // A decensored upload can be a separate gallery on the same source.
           const better =
             confirmed || incomingSet.has(candidate)
               ? []
               : betterEditionReasons(item, candidate);
-          // Like an earlier edition, an owned uncensored edition is looked
-          // for even where same-source duplicates are not compared.
+          // Edition matching tolerates a wider page gap than duplicates.
           if (
             !confirmed &&
             !better.length &&
@@ -2065,11 +2091,16 @@ function buildChecker(
             isOwnedUncensoredEdition(item, candidate)
           )
             verify(candidate.path, () => ownedUncensored.add(itemKey));
+          // A re-upload may have a new ID on the original provider. Require
+          // a known length on both sides and an owned copy, not a queued sibling.
           if (
             !confirmed &&
             !better.length &&
             !candidate.path &&
-            candidate.source === item.source
+            candidate.source === item.source &&
+            (!item.pageCount ||
+              !candidate.pageCount ||
+              !owned.has(identityKey(candidate)))
           )
             continue;
           const reasons = confirmed

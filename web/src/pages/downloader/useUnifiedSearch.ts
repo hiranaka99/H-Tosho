@@ -32,6 +32,8 @@ function toWebResult(pub: PublicDoujinSearchResult): DoujinSearchResult {
     source: pub.source,
     galleryId: pub.galleryId,
     title: pub.title,
+    titleAlt: pub.titleAlt,
+    groups: pub.groups,
     coverUrl: pub.coverUrl,
     tags: pub.tags,
     artists: pub.artists,
@@ -48,7 +50,10 @@ const variantKey = (e: { source: string; galleryId: string }) =>
 function mapEdition(entry: UnifiedSearchEntry) {
   const primary = toWebResult(entry.primary);
   const variants = entry.variants.map((variant) => ({
-    item: toWebResult({ ...variant, tags: [] }),
+    item:
+      variantKey(variant) === variantKey(primary)
+        ? primary
+        : toWebResult({ ...variant, tags: [] }),
     position: variant.providerPosition,
   }));
   const items = variants.map(({ item }) => item);

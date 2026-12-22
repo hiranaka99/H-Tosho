@@ -50,47 +50,45 @@ import { errMsg } from "../../lib/errors.js";
 import { intParam } from "./helpers.js";
 import {
   hasFields,
+  isNumber,
   isRecord,
+  isString,
   isStringArray,
+  maybe,
+  objectOf,
+  optional,
   readField,
 } from "../../contracts/guards.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 export const api = new Hono();
+
+// All Sources uses null for unknown values. One incomplete result must
+// not invalidate the other badges in the batch.
+const isLibraryMatchItem = objectOf({
+  source: isDoujinSource,
+  galleryId: isString,
+  title: isString,
+  titleAlt: optional(isString),
+  artists: isStringArray,
+  groups: optional(isStringArray),
+  language: maybe(isString),
+  pageCount: maybe(isNumber),
+  tags: optional(isStringArray),
+});
+
 api.post("/downloads/library-matches", async (c) => {
   const body = await readJsonObject(c);
   const rawItems: unknown = body?.items;
   if (!Array.isArray(rawItems) || !rawItems.length || rawItems.length > 100)
     return c.json({ error: "Provide 1–100 galleries to check." }, 400);
-  const items = [];
+  const items: GalleryIdentity[] = [];
   for (const item of rawItems as unknown[]) {
-    const tags = readField(item, "tags");
     if (
-      item &&
-      tags !== undefined &&
-      (!isStringArray(tags) || tags.length > 500)
-    )
-      return c.json({ error: "Invalid gallery metadata." }, 400);
-    if (
-      !hasFields(item, {
-        source: "string",
-        galleryId: "string",
-        title: "string",
-      }) ||
-      !isDoujinSource(item.source) ||
+      !isLibraryMatchItem(item) ||
       getDoujinProvider(item.source)?.id !== item.source ||
-      !item.galleryId.trim()
-    )
-      return c.json({ error: "Invalid gallery metadata." }, 400);
-    const artists = readField(item, "artists");
-    const language = readField(item, "language");
-    const pageCount = readField(item, "pageCount");
-    if (
-      !isStringArray(artists) ||
-      (language !== undefined && typeof language !== "string") ||
-      (pageCount !== undefined &&
-        (typeof pageCount !== "number" ||
-          !Number.isFinite(pageCount) ||
-          pageCount < 0))
+      !item.galleryId.trim() ||
+      (item.pageCount ?? 0) < 0 ||
+      (item.tags?.length ?? 0) > 500
     )
       return c.json({ error: "Invalid gallery metadata." }, 400);
     // Tags only inform the censorship edition (better-edition badges); they are never stored.
@@ -98,10 +96,12 @@ api.post("/downloads/library-matches", async (c) => {
       source: item.source,
       galleryId: item.galleryId,
       title: item.title,
-      artists,
-      language,
-      pageCount,
-      ...(isStringArray(tags) ? { tags } : {}),
+      titleAlt: item.titleAlt,
+      artists: item.artists,
+      groups: item.groups,
+      language: item.language ?? undefined,
+      pageCount: item.pageCount ?? undefined,
+      tags: item.tags,
     });
   }
   try {
