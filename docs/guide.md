@@ -251,10 +251,21 @@ current records win over the ones saved for it, and fields protected in either
 stay protected.
 
 A different server gets its own records. Switch back to the earlier address to
-return to that server's records. Servers also stay separate when H-Tosho does not
-know the ID of one of them, for example because the new address could not be
-reached when you saved it. After upgrading from a version that did not store
-the ID, open H-Tosho once while Kavita is still at its old address.
+return to that server's records.
+
+When H-Tosho does not know the ID of one of them, for example because the new
+address could not be reached, it asks before saving anything:
+
+- **Same server** moves your matches, Protected Fields and other records to the
+  new address, as if the ID had matched. Don't choose it for another server:
+  its series would get the wrong matches.
+- **Different server** leaves them with the old address, where they return if
+  you switch back. The new address starts without any, or with those you saved
+  there before.
+- **Cancel** keeps the current connection.
+
+After upgrading from a version that did not store the ID, open H-Tosho once
+while Kavita is still at its old address, so it can recognize the server later.
 
 ### Provider updates for matched series
 
