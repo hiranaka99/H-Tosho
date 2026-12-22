@@ -18,6 +18,11 @@ import {
 import { totalBetterEditionProgress } from "../contracts/betterEditionSearchProgress.js";
 import { upsertMatch } from "../services/matchRecords.js";
 import {
+  libraryBaseline,
+  recordLibraryBaseline,
+  scannedBeforeBaselines,
+} from "../services/libraryBaselines.js";
+import {
   rememberTargets,
   rememberLibraries,
   rememberAvailableLibraries,
@@ -508,7 +513,7 @@ async function runMatchingJob(
       summary.libraries = libs.length;
       // Refresh Kavita's database first: folders only become series once
       // Kavita itself has scanned them.
-      await runKavitaLibraryScan(client, libs, job.id, log);
+      const scan = await runKavitaLibraryScan(client, libs, job.id, log);
       // Full-table scans used to drag every metadataJson blob out of
       // seriesMatches just to build id/status sets — project only the columns
       // actually used.
@@ -530,9 +535,30 @@ async function runMatchingJob(
         // series can still be matched manually via match-library / match-series.
         const autoMatchEnabled =
           getLibraryOverride(lib.id)?.autoMatch !== false;
+        let baseline = libraryBaseline(lib.id);
+        if (!baseline && scannedBeforeBaselines(series.map((s) => s.id))) {
+          baseline = new Set();
+          recordLibraryBaseline(lib.id, baseline);
+        }
+        if (!baseline) {
+          baseline = new Set(series.map((s) => s.id));
+          // Kavita may still be importing: a partial listing would make the
+          // rest of the library look new to the next scan.
+          if (scan === "completed") {
+            recordLibraryBaseline(lib.id, baseline);
+            log(
+              "info",
+              `First scan of "${lib.name}": its ${series.length} existing series are left unchanged. Only series added later are matched automatically`
+            );
+          } else
+            log(
+              "warn",
+              `"${lib.name}" was left unchanged: Kavita's scan did not finish, so the next scan will record its existing series`
+            );
+        }
         for (const s of series) {
           liveIds.add(s.id);
-          if (autoMatchEnabled && !known.has(s.id))
+          if (autoMatchEnabled && !known.has(s.id) && !baseline.has(s.id))
             targets.push({ id: s.id, name: s.name, libraryId: lib.id });
         }
       }
@@ -651,6 +677,14 @@ async function runMatchingJob(
       const libIds =
         job.payload.libraryId !== undefined ? [job.payload.libraryId] : [];
       await rememberAvailableLibraries(job, client);
+      // Matching is on without an override, so this can turn it on: take the
+      // fresh baseline that the switch would.
+      for (const id of libIds)
+        if (getLibraryOverride(id)?.autoMatch === false)
+          recordLibraryBaseline(
+            id,
+            (await client.getSeries(id)).map((s) => s.id)
+          );
       // Route through settings so its library-override cache is invalidated —
       // settings.ts is the module that caches reads of this table.
       clearLibraryOverrides(libIds);
