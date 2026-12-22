@@ -1,0 +1,353 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, mock, test } from "node:test";
+import type { Job, JobPayload } from "../src/jobs/queue.js";
+import type { MatchUpdate } from "../src/contracts/matchUpdates.js";
+import type { SeriesTitleChoices } from "../src/contracts/providerResults.js";
+import { readJson } from "./helpers/json.js";
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-title-lang-"));
+process.env.HTOSHO_DATA_DIR = dataDir;
+
+// The DB module reads HTOSHO_DATA_DIR at module initialization, so these test imports must follow the environment setup.
+const { initDb, getDb, schema } = await import("../src/db/index.js");
+const { buildZip } = await import("../src/downloader/zip.js");
+const { parseComicInfo } = await import("../src/downloader/comicinfo.js");
+const { readComicInfo } = await import("../src/lib/cbz.js");
+const { setKavitaConnection, setProviderSetting, setTitleLanguage } =
+  await import("../src/services/settings.js");
+const { runJob } = await import("../src/jobs/executor.js");
+const { api } = await import("../src/routes/api.js");
+const { anilistPacing } = await import("../src/providers/anilistClient.js");
+Object.assign(anilistPacing, { minIntervalMs: 0, retryBaseMs: 1 });
+
+initDb();
+const newInstallLanguage: unknown = (
+  await readJson(await api.request("/settings"))
+).titleLanguage;
+const originalFetch = globalThis.fetch;
+
+const ROMAJI = "Sousou no Frieren";
+const ENGLISH = "Frieren: Beyond Journey's End";
+const NATIVE = "葬送のフリーレン";
+type Titles = { romaji?: string; english?: string; native?: string };
+
+/** The AniList entry the stubs serve; a test changes it to change the provider. */
+let titles: Titles;
+let tests = 0;
+let kavita: { name: string; tags: string[]; dir: string };
+
+beforeEach(() => {
+  titles = { romaji: ROMAJI, english: ENGLISH, native: NATIVE };
+  kavita = { name: ENGLISH, tags: [], dir: "" };
+  for (const table of [
+    schema.matchUpdates,
+    schema.seriesMatches,
+    schema.seriesPlainTitleChoices,
+  ])
+    getDb().delete(table).run();
+  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
+  for (const id of ["anilist", "mangadex", "myanimelist"])
+    setProviderSetting(id, { enabled: id === "anilist" });
+  setTitleLanguage("english");
+  // AniList replies are cached for ten minutes; each test starts an hour later.
+  mock.timers.enable({ apis: ["Date"], now: Date.now() + 3_600_000 * ++tests });
+  globalThis.fetch = fakeServices;
+});
+afterEach(() => {
+  mock.timers.reset();
+  globalThis.fetch = originalFetch;
+});
+
+/** AniList with one entry, and a Kavita that holds one series (id 42) in library 7. */
+const fakeServices = (async (input, init) => {
+  const url = String(input);
+  if (url.startsWith("https://graphql.anilist.co")) {
+    const media = {
+      id: 118586,
+      title: { romaji: null, english: null, native: null, ...titles },
+      synonyms: ["Frieren at the Funeral"],
+      format: "MANGA",
+      genres: ["Fantasy"],
+      status: "RELEASING",
+    };
+    return Response.json({
+      data: String(init?.body).includes("Page(")
+        ? { Page: { media: [media] } }
+        : { Media: media },
+    });
+  }
+  if (url.endsWith("/api/Series/update")) {
+    kavita.name = (JSON.parse(String(init?.body)) as { name: string }).name;
+    return Response.json({ ok: true });
+  }
+  const series = {
+    id: 42,
+    libraryId: 7,
+    name: kavita.name,
+    sortName: kavita.name,
+    folderPath: kavita.dir,
+  };
+  if (url.endsWith("/api/Series/42")) return Response.json(series);
+  if (url.includes("/api/Series/all-v2")) return Response.json([series]);
+  if (url.includes("/api/Library/libraries"))
+    return Response.json([
+      { id: 7, name: "Test", type: 0, folders: [dataDir] },
+    ]);
+  if (url.includes("/api/Series/metadata?"))
+    return Response.json({
+      id: 1,
+      seriesId: 42,
+      tags: kavita.tags.map((title, id) => ({ id: id + 1, title })),
+    });
+  if (init?.method === "POST") return Response.json({ ok: true });
+  throw new Error(`Unexpected fetch: ${url}`);
+}) as typeof fetch;
+
+/** Put the series on disk under `name`, with two chapters whose ComicInfo says so. */
+function library(name: string, tags: string[] = []): string[] {
+  const dir = fs.mkdtempSync(path.join(dataDir, "series-"));
+  kavita = { name, tags, dir };
+  return [1, 2].map((chapter) => {
+    const file = path.join(dir, `${chapter}.cbz`);
+    fs.writeFileSync(
+      file,
+      buildZip([
+        { name: "page.jpg", data: Buffer.from(`image-${chapter}`) },
+        {
+          name: "ComicInfo.xml",
+          data: Buffer.from(
+            `<ComicInfo><Title>Chapter ${chapter}</Title><Series>${name}</Series></ComicInfo>`
+          ),
+        },
+      ])
+    );
+    return file;
+  });
+}
+
+const fileTitles = (files: string[]) =>
+  Promise.all(
+    files.map(
+      async (file) => parseComicInfo((await readComicInfo(file))!).fields.Series
+    )
+  );
+
+const run = (type: Job["type"], payload: JobPayload = {}) =>
+  runJob(
+    {
+      id: 900,
+      type,
+      payload,
+      status: "running",
+      progressCurrent: 0,
+      progressTotal: 1,
+      result: null,
+      errorMessage: null,
+      createdAt: new Date().toISOString(),
+      startedAt: null,
+      finishedAt: null,
+      dismissedAt: null,
+    },
+    () => {}
+  );
+const ONE_SERIES = { seriesId: 42, seriesIds: [42] };
+
+test("an English series matched on AniList keeps its title in Kavita and in its CBZ files", async () => {
+  const files = library(ENGLISH);
+  const before = files.map((file) => fs.readFileSync(file));
+  const result = await run("match-series", ONE_SERIES);
+  assert.equal(result.matched, 1);
+  assert.equal(kavita.name, ENGLISH);
+  assert.deepEqual(await fileTitles(files), [ENGLISH, ENGLISH]);
+  assert.deepEqual(
+    files.map((file) => fs.readFileSync(file)),
+    before,
+    "no archive was rewritten"
+  );
+});
+
+const preview = async () =>
+  (await readJson(
+    await api.request("/series/42/candidates/anilist/118586")
+  )) as { titleChoices: SeriesTitleChoices };
+
+for (const [language, written] of [
+  ["english", ENGLISH],
+  ["romaji", ROMAJI],
+  ["native", NATIVE],
+  ["provider", ROMAJI],
+] as const)
+  test(`title language ${language}: Identify, automatic matching and syncs use "${written}"`, async () => {
+    setTitleLanguage(language);
+    for (const type of ["match-series", "sync-series"] as const) {
+      const files = library("Frieren at the Funeral");
+      const { titleChoices } = await preview();
+      assert.equal(titleChoices.defaultTitle, written);
+      assert.deepEqual(
+        titleChoices.options.toSorted(),
+        [ROMAJI, ENGLISH, NATIVE, "Frieren at the Funeral"].toSorted(),
+        "every title can still be chosen"
+      );
+      await run(type, ONE_SERIES);
+      assert.equal(kavita.name, written);
+      assert.deepEqual(await fileTitles(files), [written, written]);
+    }
+  });
+
+for (const [language, available, expected] of [
+  ["romaji", { english: ENGLISH, native: NATIVE }, ENGLISH],
+  ["native", { english: " ", romaji: ROMAJI }, ROMAJI],
+  ["english", { romaji: ROMAJI, native: NATIVE }, ROMAJI],
+  ["english", { native: NATIVE }, NATIVE],
+  ["english", {}, "Unknown"],
+] as const)
+  test(`title language ${language} falls back to "${expected}" when AniList has ${Object.keys(available).join(" and ") || "no title"}`, async () => {
+    library("Frieren at the Funeral");
+    setTitleLanguage(language);
+    titles = available;
+    assert.equal((await preview()).titleChoices.defaultTitle, expected);
+  });
+
+for (const [language, title] of [
+  ["english", ENGLISH],
+  ["romaji", ROMAJI],
+  ["native", NATIVE],
+] as const)
+  test(`title language ${language} keeps the Edition Label and a plain-title choice`, async () => {
+    setTitleLanguage(language);
+    const labelled = `${title} (Uncensored)`;
+    library("Frieren at the Funeral (Uncensored)");
+    await run("sync-series", ONE_SERIES);
+    assert.equal(kavita.name, labelled);
+
+    await run("apply-series", {
+      seriesId: 42,
+      providerId: "anilist",
+      providerSeriesId: "118586",
+      selectedTitle: title,
+      cover: false,
+    });
+    assert.equal(kavita.name, title);
+    // The plain choice also holds once the release's tags ask for the label.
+    kavita.tags = ["uncensored"];
+    const { titleChoices } = await preview();
+    assert.equal(titleChoices.defaultTitle, title);
+    assert.ok(titleChoices.options.includes(labelled));
+    const files = library(labelled, ["uncensored"]);
+    await run("sync-series", ONE_SERIES);
+    assert.deepEqual(await fileTitles(files), [title, title]);
+  });
+
+test("Settings start with English on a new install and save only known title languages", async () => {
+  assert.equal(newInstallLanguage, "english");
+  const save = (titleLanguage: unknown) =>
+    api.request("/settings/title-language", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ titleLanguage }),
+    });
+  assert.equal((await save("native")).status, 200);
+  for (const unknown of ["french", "", null, undefined])
+    assert.equal((await save(unknown)).status, 400);
+  const settings = await readJson(await api.request("/settings"));
+  assert.equal(settings.titleLanguage, "native");
+});
+
+/** Re-read the matched entry, as the scheduled check does, and list the title changes it proposes. */
+async function proposedTitles(): Promise<string[]> {
+  await run("refresh-matched");
+  const { items } = (await readJson(await api.request("/home/updates"))) as {
+    items: MatchUpdate[];
+  };
+  return items.flatMap(({ changes }) =>
+    changes
+      .filter(({ field }) => field === "title")
+      .map(({ summary }) => summary)
+  );
+}
+const apply = (selectedTitle?: string, excludedFields?: string[]) =>
+  run("apply-series", {
+    seriesId: 42,
+    providerId: "anilist",
+    providerSeriesId: "118586",
+    ...(selectedTitle ? { selectedTitle } : {}),
+    ...(excludedFields ? { excludedFields } : {}),
+    cover: false,
+  });
+
+test("an update check proposes a former synonym when it becomes the English title", async () => {
+  titles = { romaji: ROMAJI };
+  library(ROMAJI);
+  await run("match-series", ONE_SERIES);
+  assert.equal(kavita.name, ROMAJI);
+  titles = { romaji: ROMAJI, english: "Frieren at the Funeral" };
+  assert.deepEqual(await proposedTitles(), ["Title: Frieren at the Funeral"]);
+});
+
+test("an update check proposes the title in the chosen language once the provider adds it", async () => {
+  titles = { romaji: ROMAJI };
+  library("Frieren at the Funeral");
+  await run("match-series", ONE_SERIES);
+  assert.equal(kavita.name, ROMAJI);
+  assert.deepEqual(await proposedTitles(), []);
+  titles = { romaji: ROMAJI, english: ENGLISH };
+  assert.deepEqual(await proposedTitles(), [`Title: ${ENGLISH}`]);
+  // Past the ten minutes an AniList reply is cached.
+  mock.timers.tick(700_000);
+  await apply();
+  assert.deepEqual(await proposedTitles(), []);
+});
+
+for (const [name, selectedTitle] of [
+  ["left to the setting", undefined],
+  ["confirmed in the dialog", `${ROMAJI} (Uncensored)`],
+  ["confirmed as the plain title", ROMAJI],
+] as const)
+  test(`after the title language changes, update checks propose the new title when the old one was ${name}`, async () => {
+    setTitleLanguage("romaji");
+    library("Frieren at the Funeral (Uncensored)");
+    await apply(selectedTitle);
+    assert.deepEqual(await proposedTitles(), []);
+    // AniList's default is the romaji title: nothing would change.
+    setTitleLanguage("provider");
+    assert.deepEqual(await proposedTitles(), []);
+    setTitleLanguage("english");
+    assert.deepEqual(await proposedTitles(), [`Title: ${ENGLISH}`]);
+    // Setting it back withdraws the proposal without another check.
+    setTitleLanguage("romaji");
+    const { items } = await readJson(await api.request("/home/updates"));
+    assert.deepEqual(items, []);
+  });
+
+test("a title the user picked instead of the chosen language is not proposed for change", async () => {
+  library("Frieren at the Funeral");
+  await apply(ROMAJI);
+  assert.equal(kavita.name, ROMAJI);
+  assert.deepEqual(await proposedTitles(), []);
+  setTitleLanguage("native");
+  assert.deepEqual(await proposedTitles(), []);
+});
+
+test("a series that already has the title in the chosen language gets no title proposal", async () => {
+  setTitleLanguage("provider");
+  library(ENGLISH);
+  await apply(undefined, ["title"]);
+  assert.equal(kavita.name, ENGLISH);
+  setTitleLanguage("english");
+  assert.deepEqual(await proposedTitles(), []);
+});
+
+test("a dismissed update comes back when the title language asks for another title", async () => {
+  setTitleLanguage("provider");
+  library(ROMAJI);
+  await run("sync-series", ONE_SERIES);
+  titles = { ...titles, romaji: "Sōsō no Frieren" };
+  assert.deepEqual(await proposedTitles(), ["Title: Sōsō no Frieren"]);
+  await api.request("/home/updates/42/dismiss", { method: "POST" });
+  assert.deepEqual(await proposedTitles(), []);
+  setTitleLanguage("english");
+  assert.deepEqual(await proposedTitles(), [`Title: ${ENGLISH}`]);
+});

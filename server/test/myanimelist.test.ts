@@ -195,7 +195,11 @@ test("MAL metadata requests official author fields and keeps alternate title cho
     return Response.json({
       id: 42,
       title: "Original title",
-      alternative_titles: { en: "English title", synonyms: ["Other title"] },
+      alternative_titles: {
+        en: "English title",
+        ja: "",
+        synonyms: ["Other title"],
+      },
       status: "currently_publishing",
       authors: [
         {
@@ -211,6 +215,10 @@ test("MAL metadata requests official author fields and keeps alternate title cho
     "English title",
     "Other title",
   ]);
+  assert.deepEqual(result.titlesByLanguage, {
+    english: "English title",
+    romaji: "Original title",
+  });
   assert.deepEqual(result.artists, ["Myuuto Akatsuki"]);
   assert.deepEqual(result.writers, ["Myuuto Akatsuki"]);
   assert.equal(result.status, "ONGOING");

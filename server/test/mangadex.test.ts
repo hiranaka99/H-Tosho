@@ -1358,6 +1358,8 @@ describe("MangaDexProvider lookup caching", () => {
   });
 });
 
+const metadataLanguages = async (id: string) =>
+  (await mangaDexProvider.getSeriesMetadata(id)).titlesByLanguage;
 async function metadataTitles(id: string) {
   const meta = await mangaDexProvider.getSeriesMetadata(id);
   return [meta.title, meta.titleOptions];
@@ -1405,6 +1407,18 @@ describe("MangaDex titles in the work's own language", () => {
       },
       relationships: [],
     },
+    {
+      id: "spelled-out",
+      attributes: {
+        title: { ja: "月路郵便局" },
+        altTitles: [
+          { english: "Moontrail Post Office" },
+          { romaji: "Tsukiji Yuubinkyoku" },
+        ],
+        originalLanguage: "ja",
+      },
+      relationships: [],
+    },
   ];
   const stub = () => {
     globalThis.fetch = async (input) => {
@@ -1439,8 +1453,27 @@ describe("MangaDex titles in the work's own language", () => {
         ["Amber Mailroom", undefined],
         ["Moontrail Post Office", ["Dalgil Ucheguk", "달길 우체국"]],
         ["Yun Deng Zhan", ["雲燈站", "云灯站"]],
+        ["月路郵便局", undefined],
       ]
     );
+  });
+
+  it("series metadata reports the language of each main title", async () => {
+    stub();
+    assert.deepEqual(await metadataLanguages("only-zh-ro"), {
+      romaji: "Amber Mailroom",
+    });
+    // The Japanese alternatives are translations of a Korean work.
+    assert.deepEqual(await metadataLanguages("korean"), {
+      english: "Moontrail Post Office",
+      romaji: "Dalgil Ucheguk",
+      native: "달길 우체국",
+    });
+    // The regional native title is the work's own, not the simplified one.
+    assert.deepEqual(await metadataLanguages("hong-kong"), {
+      english: "Yun Deng Zhan",
+      native: "雲燈站",
+    });
   });
 
   it("series metadata offers them as title choices", async () => {
@@ -1457,6 +1490,14 @@ describe("MangaDex titles in the work's own language", () => {
     assert.deepEqual(await metadataTitles("hong-kong"), [
       "Yun Deng Zhan",
       ["Yun Deng Zhan", "雲燈站", "云灯站"],
+    ]);
+  });
+
+  it("keeps English and romaji alternatives selectable when their keys are spelled out", async () => {
+    stub();
+    assert.deepEqual(await metadataTitles("spelled-out"), [
+      "月路郵便局",
+      ["月路郵便局", "Moontrail Post Office", "Tsukiji Yuubinkyoku"],
     ]);
   });
 });

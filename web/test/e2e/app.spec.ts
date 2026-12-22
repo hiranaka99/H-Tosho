@@ -782,6 +782,35 @@ test("Save all reports the sections it saved and keeps a failed section to retry
   await expect(refresh).toHaveValue(days);
 });
 
+test("Settings saves the title language, which starts as English", async ({
+  page,
+}) => {
+  await navigate(page, "Settings");
+  await page.getByRole("tab", { name: "Sources", exact: true }).click();
+  const language = page.getByLabel("Preferred title", { exact: true });
+  await expect(language).toHaveValue("english");
+  await expect(language.locator("option")).toHaveText([
+    "English",
+    "Romaji",
+    "Native",
+    "Provider's default",
+  ]);
+  const save = async (value: string) => {
+    await language.selectOption(value);
+    const saveBar = page.getByRole("region", { name: "Unsaved settings" });
+    await saveBar
+      .getByRole("button", { name: "Save changes", exact: true })
+      .click();
+    await expect(
+      saveBar.getByText("All changes saved.", { exact: true })
+    ).toBeVisible();
+    await page.reload();
+    await expect(language).toHaveValue(value);
+  };
+  await save("native");
+  await save("english");
+});
+
 test("Settings tabs mount on first visit, keep drafts, jump to fields across tabs, and clear stale test results on edit", async ({
   page,
 }) => {
