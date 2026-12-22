@@ -587,3 +587,40 @@ test("a later confirmation or score change blocks undo even before preview", asy
     .run();
   assert.match((await first(route)).skipReason, /edited since/i);
 });
+
+test("unmatching after undo leaves fields written only by the undone replacement alone", async () => {
+  getDb()
+    .insert(schema.seriesMatches)
+    .values({
+      kavitaSeriesId: 314,
+      status: "matched",
+      providerId: "anilist",
+      providerSeriesId: "old",
+      metadataJson: JSON.stringify({
+        providerId: "anilist",
+        providerSeriesId: "old",
+        title: "Series 314",
+        summary: "Original 314",
+        genres: [],
+        tags: [],
+        writers: [],
+        artists: [],
+      }),
+    })
+    .run();
+  const { route, kavita } = await match([314]);
+  const job = await undo(route, [await first(route)]);
+  assert.equal(job.result.restored, 1);
+  kavita.writes.length = 0;
+  const response = await api.request("/series/314/match", {
+    method: "DELETE",
+    headers: webAppHeaders,
+  });
+  assert.equal(response.status, 200, await response.text());
+  assert.partialDeepStrictEqual(kavita.state.details[314].metadata, {
+    summary: "Original 314",
+  });
+  assert.ok(
+    !kavita.writes.some((write) => write.url.endsWith("/Series/metadata"))
+  );
+});

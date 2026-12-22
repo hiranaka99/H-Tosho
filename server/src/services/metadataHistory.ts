@@ -179,6 +179,7 @@ async function snapshotArchive(target: string): Promise<ArchiveSnapshot> {
   );
 }
 export interface MetadataJournal {
+  operationId: string;
   beforeMetadata?: KavitaSeriesMetadataDto;
   captureArchives: (files: string[]) => Promise<void>;
   skipFieldVerification: (field: SyncField) => void;
@@ -337,6 +338,7 @@ export async function withMetadataHistory<T>(
     coverFieldRecorded = true;
   };
   const journal: MetadataJournal = {
+    operationId: id,
     beforeMetadata,
     captureSeriesCover: async (series) => {
       recordCoverField();

@@ -157,6 +157,7 @@ async function restoreMatch(
         previous.match?.providerId ? "restored" : "unmatched",
         {
           undoOf: command.sourceJobId,
+          undoOfOperationId: item.operationId,
           operationId: result.operationId,
         }
       );

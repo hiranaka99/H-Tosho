@@ -775,6 +775,7 @@ async function applyResolvedSeriesMatchRecorded(
       name,
       result.errors.length ? "failed" : (opts.historyAction ?? "updated"),
       {
+        operationId: journal.operationId,
         providerId: opts.providerId,
         score: sentScore ?? existing?.matchScore ?? null,
         pushed: result.pushed,
