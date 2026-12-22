@@ -1381,6 +1381,9 @@ behaviour is documented in the [README](../README.md) and the
   When the path changes, a new page starts at the top and Back or Forward
   restores the saved position as content loads. Pages handle their own
   changes within a path, including tabs, filters and Following searches.
+- Shared `DialogContent` in `components/dialog.tsx` ignores outside presses on
+  `[data-toast]` cards from `lib/toast.tsx`, including **Dismiss** and **Undo**.
+  Other outside presses still reach the dialog’s own handler and Radix.
 - Pages and tests import named endpoints and types from `lib/api/<domain>`.
   Transport and errors live in `lib/api/core.ts`. Use its `apiFetch()` for
   changes so they carry the header the server requires. Each domain imports

@@ -132,6 +132,7 @@ function ToastCard({
   return (
     <div
       ref={ref}
+      data-toast=""
       data-paused={paused}
       data-closing={closing}
       onMouseEnter={() => setHovered(true)}
