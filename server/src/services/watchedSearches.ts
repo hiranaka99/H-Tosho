@@ -37,7 +37,11 @@ import {
   isAccountConfigured,
   onEhentaiAccountChange,
 } from "./ehentaiAccount.js";
-import { notify, NotificationFailure } from "../notify/dispatcher.js";
+import {
+  describeRateLimit,
+  notify,
+  NotificationFailure,
+} from "../notify/dispatcher.js";
 import {
   getNotificationSettings,
   getWatchedSearchIntervalMinutes,
@@ -846,7 +850,9 @@ export async function checkWatchedSearches(
   log: LogFn,
   isCancelled?: () => boolean,
   onProgress?: (current: number, total: number) => void,
-  command: CheckWatchedSearchesCommand = {}
+  command: CheckWatchedSearchesCommand = {},
+  /** Ends a wait for Discord at once; `isCancelled` is polled between steps. */
+  signal?: AbortSignal
 ): Promise<CheckResult> {
   const db = getDb();
   const mode = command.mode ?? "manual";
@@ -1259,8 +1265,9 @@ export async function checkWatchedSearches(
     result.betterEditions = betterEditions.size;
     // Discoveries and check results are committed before Discord is contacted.
     // The normal Task records outcomes; there is no delivery queue or backlog replay.
-    // Watches are re-checked once, after every lane finishes, so a pause or
-    // edit made during the check run still suppresses its notifications.
+    // Watches are re-checked after every lane finishes, and again after a wait
+    // for Discord, so a pause or edit made meanwhile still suppresses
+    // the notifications that have not been sent.
     const notifyingIds = [
       ...new Set(
         [...notifications.values()].flatMap((candidate) =>
@@ -1279,24 +1286,31 @@ export async function checkWatchedSearches(
         query: string;
       }
     >();
-    for (let i = 0; i < notifyingIds.length; i += 500) {
-      for (const watch of db
-        .select({
-          id: table.id,
-          revision: table.revision,
-          pausedAt: table.pausedAt,
-          notificationMode: table.notificationMode,
-          displayName: table.displayName,
-          query: table.query,
-        })
-        .from(table)
-        .where(inArray(table.id, notifyingIds.slice(i, i + 500)))
-        .all()) {
-        watchesById.set(watch.id, watch);
+    const readWatches = () => {
+      watchesById.clear();
+      for (let i = 0; i < notifyingIds.length; i += 500) {
+        for (const watch of db
+          .select({
+            id: table.id,
+            revision: table.revision,
+            pausedAt: table.pausedAt,
+            notificationMode: table.notificationMode,
+            displayName: table.displayName,
+            query: table.query,
+          })
+          .from(table)
+          .where(inArray(table.id, notifyingIds.slice(i, i + 500)))
+          .all()) {
+          watchesById.set(watch.id, watch);
+        }
       }
-    }
+    };
+    readWatches();
+    let waited = false;
     for (const candidate of notifications.values()) {
       if (isCancelled?.()) throw new JobCancelled();
+      if (waited) readWatches();
+      waited = false;
       const current = candidate.watches.flatMap((snapshot) => {
         const watch = watchesById.get(snapshot.id);
         return watch &&
@@ -1365,8 +1379,15 @@ export async function checkWatchedSearches(
             description: `${better ? "Uncensored edition of a gallery you own" : "1 new gallery"}\n${url && url.length < 300 ? `[${title}](${url})` : title}${better ? `\nYou own: ${escape(better.title, 160)}` : ""}\nVia ${escape(label, 180)}`,
           },
           {
-            revision: candidate.settings.revision,
-            destinationIdentity: candidate.settings.destinationIdentity,
+            expected: {
+              revision: candidate.settings.revision,
+              destinationIdentity: candidate.settings.destinationIdentity,
+            },
+            signal,
+            onRateLimit: (waitMs) => {
+              waited = true;
+              log("info", describeRateLimit(waitMs));
+            },
           }
         );
         if (outcome.status === "delivered") {
@@ -1377,6 +1398,9 @@ export async function checkWatchedSearches(
           );
         }
       } catch (error) {
+        // Cancelling the Task ended the wait for Discord.
+        if (signal?.aborted && !(error instanceof NotificationFailure))
+          throw error;
         const unknown =
           !(error instanceof NotificationFailure) ||
           error.outcome === "unknown";
