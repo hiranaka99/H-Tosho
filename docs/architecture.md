@@ -112,6 +112,16 @@ behaviour is documented in the [README](../README.md) and the
   preview and application rules. `services/unmatch.ts` uses the same mutation
   boundary. The applied provider metadata is stored on the match row
   (`series_matches.metadata_json`).
+- `match/normalize.ts` scores a series name against a **Metadata Provider**
+  title. `compareTitles()` ignores trailing volume, chapter, episode, issue and
+  part markers (whole words with nothing but their number after them), but
+  compares part numbers when both titles name one. A title contained in a longer
+  one scores by the share it covers; one that is the whole title or subtitle
+  around a separator is always worth suggesting. The result also carries the
+  score of the titles as written and whether their part numbers agree.
+  `autoMatch()` orders equal scores by the titles as written, and returns that
+  comparison for the best candidate (`bestTitles`) and the candidates still tied
+  with it (`equallyGood`).
 - `services/titleChoices.ts` resolves every provider-title write (identify
   dialog, automatic sync, auto-match): `seriesTitleChoices()` lists the
   provider's title options with their Edition-Labelled versions and picks the
@@ -143,6 +153,23 @@ behaviour is documented in the [README](../README.md) and the
   suggestions and candidate rejections persist separately from accepted
   matches, scoped to the Kavita server address. Listing reads the suggestions
   first and only the matches and rejections of those series.
+- `services/libraryBaselines.ts` owns each library's **Baseline**, which the
+  `scan-new` job consults: it applies matches only to series that are neither in
+  the Baseline nor in `series_matches`. `library_baselines` (migration 35) has a
+  row per `connection_key` and library whose Baseline is recorded, even an empty
+  one, and `library_baseline_series` holds its series. A scan that meets a
+  library without a row records one and applies nothing there. It waits for the
+  next scan when Kavita's own scan did not complete, since a partial listing
+  would make the rest of the library look new. Turning **Auto-match new series**
+  on (`PUT /libraries/:id/override`, or `clear-overrides` on a library where it
+  was off) replaces the Baseline from a live Kavita listing.
+  `match-unmatched` ignores Baselines.
+  On upgrade, `db/upgradeBaselines.ts` reads the retained completed `scan-new`
+  Tasks of the current and every saved server. A scan of one library gives that
+  library an empty Baseline. A scan of all libraries does not name them, so the
+  server gets a marker row (`library_id` 0) with the time it finished, and a
+  library counts as covered when one of its series has a match record from
+  before then. A covered library with no such series starts with a Baseline.
 - `services/matchRefresh.ts` runs the scheduled `refresh-matched` job (every
   `matchRefreshIntervalDays`, default 7, 0 off; also on demand from Home and
   Settings). For each matched series it re-reads exactly the matched provider

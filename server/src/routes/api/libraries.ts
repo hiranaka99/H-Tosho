@@ -5,8 +5,12 @@ import {
   setLibraryOverride,
 } from "../../services/settings.js";
 
+import { getDb } from "../../db/index.js";
+import { errMsg } from "../../lib/errors.js";
 import { getProvider } from "../../providers/registry.js";
-import { intParam } from "./helpers.js";
+import { recordLibraryBaseline } from "../../services/libraryBaselines.js";
+import { currentMatchConnection } from "../../services/matchSuggestions.js";
+import { connectedClient, intParam } from "./helpers.js";
 import { isStringArray } from "../../contracts/guards.js";
 import { readJsonObject } from "../../lib/requestBody.js";
 export const api = new Hono();
@@ -41,15 +45,42 @@ api.put("/libraries/:id/override", async (c) => {
   }
   if (autoMatch !== undefined && typeof autoMatch !== "boolean")
     return c.json({ error: "autoMatch must be true or false" }, 400);
+  // Turning matching on takes a fresh baseline, so only series added from now
+  // on are matched. Without one the switch stays off.
+  let baseline: number[] | undefined;
+  if (autoMatch && getLibraryOverride(id)?.autoMatch === false) {
+    const client = connectedClient();
+    if (!client)
+      return c.json(
+        { error: "Connect Kavita before turning on Auto-match new series." },
+        503
+      );
+    const connection = currentMatchConnection();
+    try {
+      baseline = (await client.getSeries(id)).map((series) => series.id);
+    } catch (error) {
+      return c.json(
+        {
+          error: `Kavita could not list this library's existing series, so Auto-match new series stays off. ${errMsg(error)}`,
+        },
+        502
+      );
+    }
+    if (currentMatchConnection() !== connection)
+      return c.json({ error: "The Kavita server changed. Try again." }, 409);
+  }
   const cur = getLibraryOverride(id) ?? {
     libraryId: id,
     priority: getProviderPriorities(),
     autoMatch: true,
   };
-  setLibraryOverride({
-    libraryId: id,
-    priority: priority ?? cur.priority,
-    autoMatch: autoMatch ?? cur.autoMatch,
+  getDb().transaction(() => {
+    if (baseline) recordLibraryBaseline(id, baseline);
+    setLibraryOverride({
+      libraryId: id,
+      priority: priority ?? cur.priority,
+      autoMatch: autoMatch ?? cur.autoMatch,
+    });
   });
   return c.json({ ok: true });
 });

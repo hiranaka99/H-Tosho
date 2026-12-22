@@ -15,8 +15,10 @@ Works with Kavita v0.9 or newer · Current version: **v4.8.0** ·
 
 - **Fix metadata with a preview.** Compare your current metadata with a
   provider's, choose the fields to change, and apply.
-- **Keep new series matched.** New additions are matched automatically, and
-  uncertain matches wait for your review.
+- **Keep new series matched.** Series you add later are matched automatically,
+  and uncertain matches wait for your review. This is on by default and can be
+  turned off per library. Series already in a library when H-Tosho first scans
+  it are not changed automatically: their matches are offered as suggestions.
 - **Protect and undo.** Lock fields you edited by hand, and restore earlier
   metadata or covers from history.
 - **Hear about changes.** A weekly check flags new volumes, status changes, or

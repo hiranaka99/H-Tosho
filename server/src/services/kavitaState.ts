@@ -2,23 +2,9 @@ import { eq, inArray, ne, type Table } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { isTableRow } from "../db/tableInfo.js";
 import { parseJsonRecord } from "../contracts/guards.js";
+import { kavitaConnectionKey } from "../kavita/connectionKey.js";
 
-let lastRawUrl: string | undefined;
-let lastKey = "";
-
-export function kavitaConnectionKey(baseUrl: string): string {
-  if (baseUrl === lastRawUrl) return lastKey;
-  const value = baseUrl.trim();
-  let key: string;
-  try {
-    key = new URL(value).href.replace(/\/+$/, "");
-  } catch {
-    key = value.replace(/\/+$/, "");
-  }
-  lastRawUrl = baseUrl;
-  lastKey = key;
-  return key;
-}
+export { kavitaConnectionKey };
 
 interface ConnectionState {
   matches: (typeof schema.seriesMatches.$inferInsert)[];
