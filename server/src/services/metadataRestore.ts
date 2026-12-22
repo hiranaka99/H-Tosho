@@ -200,7 +200,10 @@ function parsePreviewApproval(json: string): {
 }
 
 /** Check a client's restore preview request field by field. */
-function parseRestorePreviewRequest(value: unknown): RestorePreviewRequest {
+function parseRestorePreviewRequest(
+  value: unknown,
+  allowEmpty = false
+): RestorePreviewRequest {
   if (
     !isRecord(value) ||
     !hasOnlyKeys(value, [
@@ -252,7 +255,12 @@ function parseRestorePreviewRequest(value: unknown): RestorePreviewRequest {
       throw new MetadataRestoreError("Invalid cover restore selection", 400);
     request.covers = covers;
   }
-  if (!fields.length && !request.archives?.length && !request.covers?.length)
+  if (
+    !allowEmpty &&
+    !fields.length &&
+    !request.archives?.length &&
+    !request.covers?.length
+  )
     throw invalid();
   return request;
 }
@@ -306,15 +314,34 @@ function schedulePreviewExpiry(): void {
   }).unref();
 }
 
+/** A Task undo holds the series boundary throughout preview, approval and execution.
+ * Its unlocks apply only to this restore, never to the saved policy. */
+export interface TaskRestore {
+  installationId: string;
+  unlock: string[];
+  archives: ApprovedArchiveRestore[];
+}
+
+function restorePolicy(seriesId: number, undo?: TaskRestore) {
+  const policy = getFieldPolicy(seriesId);
+  return {
+    ...policy,
+    lockedFields: policy.lockedFields.filter(
+      (field) => !undo?.unlock.includes(field)
+    ),
+  };
+}
+
 export async function createMetadataRestorePreview(
   client: KavitaClient,
   seriesId: number,
   operationId: string,
-  input: unknown
+  input: unknown,
+  undo?: TaskRestore
 ): Promise<MetadataRestorePreview> {
   validSeriesId(seriesId);
   validKey(operationId, "operation id");
-  const request = parseRestorePreviewRequest(input);
+  const request = parseRestorePreviewRequest(input, !!undo);
   const key = connection();
   if (!key) throw new MetadataRestoreError("Kavita not configured", 409);
   const source = getDb()
@@ -357,7 +384,7 @@ export async function createMetadataRestorePreview(
       ? parseMetadataSnapshot(source.afterJson)
       : null;
   let current: MetadataSnapshot;
-  await protectedMerge.recoverSeries(seriesId);
+  if (!undo) await protectedMerge.recoverSeries(seriesId);
   try {
     current = await capture(client, seriesId);
   } catch {
@@ -368,7 +395,19 @@ export async function createMetadataRestorePreview(
   }
   if (connection() !== key)
     conflict("Kavita connection changed during preview");
-  const policy = getFieldPolicy(seriesId);
+  if (undo) {
+    if (!source.afterJson) conflict("Missing after snapshot");
+    const after = parseMetadataSnapshot(source.afterJson);
+    if (
+      !sameIdentity(after, current) ||
+      current.installationId !== undo.installationId ||
+      changedMetadataFields(after, current).length ||
+      current.titleContext?.coverImageLocked !==
+        after.titleContext?.coverImageLocked
+    )
+      conflict("Series edited since this Task");
+  }
+  const policy = restorePolicy(seriesId, undo);
   const conflicts: string[] = [];
   if (!sameIdentity(selected, current, false))
     conflicts.push("Series or installation identity changed; review required");
@@ -431,15 +470,19 @@ export async function createMetadataRestorePreview(
   );
   let archives: PreparedArchiveRestores = { approved: [], previews: [] };
   try {
-    archives = await prepareArchiveRestores(
-      client,
-      current,
-      operationId,
-      request.snapshot,
-      request.archives ?? [],
-      effectiveFields.includes("title") ? restoredTitle(desired) : undefined,
-      policy.lockedFields
-    );
+    archives = undo
+      ? { approved: undo.archives, previews: [] }
+      : await prepareArchiveRestores(
+          client,
+          current,
+          operationId,
+          request.snapshot,
+          request.archives ?? [],
+          effectiveFields.includes("title")
+            ? restoredTitle(desired)
+            : undefined,
+          policy.lockedFields
+        );
     for (const archive of archives.previews)
       if (!archive.available)
         conflicts.push(`${archive.target}: ${archive.reason}`);
@@ -493,7 +536,8 @@ export async function createMetadataRestorePreview(
       archives: archives.previews,
       covers: covers.previews,
       canRestore:
-        (effectiveFields.length > 0 ||
+        (!!undo ||
+          effectiveFields.length > 0 ||
           archives.approved.length > 0 ||
           covers.approved.length > 0) &&
         conflicts.length === 0,
@@ -526,7 +570,8 @@ export function enqueueMetadataRestore(
   previewId: string,
   idempotencyKey: string,
   enqueue: (command: RestoreMetadataCommand) => number,
-  acceptCoverConversion = false
+  acceptCoverConversion = false,
+  undo?: TaskRestore
 ): { id: number } {
   validSeriesId(seriesId);
   validKey(previewId, "preview id");
@@ -580,10 +625,13 @@ export function enqueueMetadataRestore(
       );
     if (
       !preview.canRestore ||
-      (!preview.effectiveFields.length && !archives.length && !covers.length)
+      (!undo &&
+        !preview.effectiveFields.length &&
+        !archives.length &&
+        !covers.length)
     )
       conflict("Restore preview has unavailable fields or conflicts");
-    const policy = getFieldPolicy(seriesId);
+    const policy = restorePolicy(seriesId, undo);
     if (
       policy.revision !== preview.policyRevision ||
       [
@@ -633,7 +681,8 @@ export async function executeMetadataRestore(
   client: KavitaClient,
   command: RestoreMetadataCommand,
   jobId: number,
-  checkCancelled: () => void
+  checkCancelled: () => void,
+  undo?: TaskRestore
 ): Promise<MetadataRestoreResult> {
   const plan = getDb()
     .select()
@@ -647,6 +696,7 @@ export async function executeMetadataRestore(
       command,
       jobId,
       checkCancelled,
+      undo,
       plan ? { plan, archives } : undefined
     );
   return archives.length
@@ -664,6 +714,7 @@ async function executeApprovedMetadataRestore(
   command: RestoreMetadataCommand,
   jobId: number,
   checkCancelled: () => void,
+  undo?: TaskRestore,
   preloaded?: {
     plan: typeof schema.metadataRestorePlans.$inferSelect;
     archives: ApprovedArchiveRestore[];
@@ -734,6 +785,15 @@ async function executeApprovedMetadataRestore(
     before = await capture(client, command.seriesId);
     if (connection() !== plan.connectionKey)
       conflict("Kavita connection changed after preview");
+    if (
+      undo &&
+      (!sameIdentity(expected, before) ||
+        changedMetadataFields(expected, before).length ||
+        expected.titleContext?.coverImageLocked !==
+          before.titleContext?.coverImageLocked ||
+        (await client.fetchServerInfo()).installId !== undo.installationId)
+    )
+      conflict("Series or Kavita installation changed after preview");
     db.transaction((tx) => {
       tx.insert(schema.metadataOperations)
         .values({
@@ -763,7 +823,7 @@ async function executeApprovedMetadataRestore(
     journaled = true;
     if (!sameIdentity(expected, before))
       conflict("Series or installation identity changed after preview");
-    const policy = getFieldPolicy(plan.seriesId);
+    const policy = restorePolicy(plan.seriesId, undo);
     if (
       policy.revision !== plan.policyRevision ||
       [
@@ -774,7 +834,7 @@ async function executeApprovedMetadataRestore(
     )
       conflict("Protection settings changed after preview");
     if (
-      (!fields.length && !archives.length && !covers.length) ||
+      (!undo && !fields.length && !archives.length && !covers.length) ||
       fields.some(
         (field) =>
           !isRestorableMetadataField(field) ||
@@ -805,7 +865,7 @@ async function executeApprovedMetadataRestore(
       client,
       before,
       archives,
-      fields.includes("title")
+      fields.includes("title") || !!undo
     );
     const preObservedCovers = await recheckCoverRestores(
       client,
@@ -1213,6 +1273,12 @@ export function interruptMetadataRestore(): void {
   });
   expirePreviews();
 }
+
+registerJobLifecycleHook("undo-task", {
+  retryable: false,
+  onSettled: (jobId, status, error) =>
+    settleMetadataRestoreJob(jobId, status, error),
+});
 
 registerJobLifecycleHook("restore-metadata", {
   // An approved plan runs once; a failed restore needs a fresh preview, not a copy.

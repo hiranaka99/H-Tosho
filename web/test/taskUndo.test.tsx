@@ -10,6 +10,7 @@ test("a failed page can be retried without losing the previous page", async (t) 
     seriesId: 10,
     name: "Morning",
     operationId: "a",
+    review: "review-one",
     skipReason: null,
     fields: [],
     covers: [],
@@ -31,6 +32,7 @@ test("a failed page can be retried without losing the previous page", async (t) 
             ...item,
             name: "Dusk",
             seriesId: 12,
+            review: null,
             skipReason: "Series edited since this Task.",
           },
         ],
@@ -48,10 +50,12 @@ test("a failed page can be retried without losing the previous page", async (t) 
     </QueryClientProvider>
   );
   await screen.findByText("Morning");
+  assert.equal(screen.queryByRole("button", { name: "Undo this Task" }), null);
   await screen.findByText(/cover cannot be restored/i);
   fireEvent.click(screen.getByRole("button", { name: "Next series" }));
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   await screen.findByText(/Series edited since/);
+  assert.ok(screen.getByRole("button", { name: "Undo this Task" }));
   fireEvent.click(screen.getByRole("button", { name: "Previous series" }));
   assert.ok(await screen.findByText("Morning"));
 });

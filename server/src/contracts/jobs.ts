@@ -6,6 +6,7 @@ import {
   isStringArray,
   isStringRecord,
 } from "./guards.js";
+import { isUndoApproval, type UndoCommand } from "./taskUndo.js";
 import type { RestoreMetadataCommand } from "./metadataRestore.js";
 import {
   FOLLOWING_TARGET_LIMIT,
@@ -24,6 +25,7 @@ export const JOB_TYPES = [
   "sync-series",
   "apply-series",
   "restore-metadata",
+  "undo-task",
   "clear-overrides",
   "check-watched-searches",
   "edit-comicinfo",
@@ -135,6 +137,7 @@ export type JobPayload = Partial<
     MergeSeriesCommand &
     DownloadDiscoveryCommand &
     RestoreMetadataCommand &
+    UndoCommand &
     CheckWatchedSearchesCommand & {
       /** The Kavita libraries a Better Edition Search covers. */
       libraryIds: number[];
@@ -157,6 +160,7 @@ export interface JobPayloads {
     | { seriesIds: number[]; libraryId?: number };
   "apply-series": ApplySeriesCommand;
   "restore-metadata": RestoreMetadataCommand;
+  "undo-task": UndoCommand;
   "clear-overrides": Pick<SeriesTargets, "libraryId">;
   "check-watched-searches": CheckWatchedSearchesCommand;
   "edit-comicinfo": EditComicInfoCommand;
@@ -193,6 +197,12 @@ const fieldsByType: Record<JobType, readonly string[]> = {
     "excludedFields",
     "cover",
     "score",
+  ],
+  "undo-task": [
+    "sourceJobId",
+    "connectionKey",
+    "reviews",
+    "acceptCoverConversion",
   ],
   "restore-metadata": ["seriesId", "connectionKey", "planId"],
   "clear-overrides": ["libraryId"],
@@ -408,6 +418,15 @@ function assertJobCommand(
     (!payload.providerId || !payload.providerSeriesId)
   )
     throw new Error("providerId and providerSeriesId required");
+  if (
+    type === "undo-task" &&
+    (!id(payload.sourceJobId) ||
+      typeof payload.connectionKey !== "string" ||
+      !payload.connectionKey ||
+      !isUndoApproval(payload) ||
+      !payload.reviews.length)
+  )
+    throw new Error("Reviewed Task required");
   if (type === "restore-metadata") {
     if (!id(payload.seriesId)) throw new Error("seriesId required");
     if (

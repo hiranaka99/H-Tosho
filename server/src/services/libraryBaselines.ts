@@ -1,3 +1,4 @@
+import type { KavitaClient } from "../kavita/client.js";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb, schema } from "../db/index.js";
 import { SCANNED_BEFORE_BASELINES } from "../db/upgradeBaselines.js";
@@ -98,4 +99,41 @@ export function recordLibraryBaseline(
         .values(rows.slice(i, i + 500))
         .run();
   });
+}
+
+/** Prepare before restoring, then add the series in the same transaction as
+ * removing its match. A manual match can precede the library's first scan. */
+export async function prepareBaselineAddition(
+  client: KavitaClient,
+  libraryId: number,
+  seriesId: number
+) {
+  const connectionKey = currentMatchConnection();
+  const recorded = getDb()
+    .select({ id: libraryBaselines.libraryId })
+    .from(libraryBaselines)
+    .where(
+      and(
+        eq(libraryBaselines.connectionKey, connectionKey),
+        eq(libraryBaselines.libraryId, libraryId)
+      )
+    )
+    .get();
+  const initial = recorded
+    ? null
+    : (await client.getSeries(libraryId)).map((s) => s.id);
+  return () => {
+    if (currentMatchConnection() !== connectionKey)
+      throw new Error("Kavita connection changed during undo");
+    if (initial)
+      recordLibraryBaseline(
+        libraryId,
+        scannedBeforeBaselines(initial) ? [] : initial
+      );
+    getDb()
+      .insert(libraryBaselineSeries)
+      .values({ connectionKey, libraryId, seriesId })
+      .onConflictDoNothing()
+      .run();
+  };
 }

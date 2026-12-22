@@ -284,6 +284,10 @@ export async function withMetadataHistory<T>(
     snapshot: before,
     metadata: beforeMetadata,
   } = reused ?? (await captureMetadataHistoryBefore(client, seriesId));
+  if (jobId && (origin === "provider-apply" || origin === "automatic-sync")) {
+    const { installId } = getKavitaConnection();
+    if (installId) before.installationId = installId;
+  }
   const id = randomUUID(),
     db = getDb();
   db.insert(schema.metadataOperations)

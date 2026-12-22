@@ -1,17 +1,37 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   isProtectedField,
   PROTECTED_FIELD_LABELS,
 } from "../../../server/src/contracts/metadata";
 import type { TaskUndoPage } from "../../../server/src/contracts/taskUndo";
-import { taskUndoPreview } from "../lib/api/taskUndo";
+import { taskUndoPreview, undoTask } from "../lib/api/taskUndo";
 import { queryKeys } from "../lib/queryKeys";
 import { recordedValue } from "../lib/recordedValue";
 import { RecordedCoverImage } from "./MetadataCoverHistory";
 import { Button, Spinner } from "./ui";
 
-function SeriesPreview({ item }: { item: TaskUndoPage["items"][number] }) {
+type Item = TaskUndoPage["items"][number];
+function SeriesPreview({
+  item,
+  unlock,
+  toggle,
+}: {
+  item: Item;
+  unlock: string[];
+  toggle: (field: string) => void;
+}) {
+  const control = (field: string) => (
+    <label className="flex items-center gap-2 py-2">
+      <input
+        type="checkbox"
+        checked={unlock.includes(field)}
+        onChange={() => toggle(field)}
+      />
+      Unlock {isProtectedField(field) ? PROTECTED_FIELD_LABELS[field] : field}{" "}
+      for this undo
+    </label>
+  );
   const {
     seriesId,
     name,
@@ -42,10 +62,24 @@ function SeriesPreview({ item }: { item: TaskUndoPage["items"][number] }) {
                     : field}
                 </dt>
                 <dd>
-                  {kept ? (
-                    "Protected · stays unless you unlock it"
-                  ) : reason ? (
+                  {kept && !reason && (
+                    <>
+                      {!unlock.includes(field) && (
+                        <span className="text-muted">
+                          Protected · stays unless you unlock it
+                        </span>
+                      )}
+                      {control(field)}
+                    </>
+                  )}
+                  {reason ? (
                     <span className="text-muted">Unavailable · {reason}</span>
+                  ) : field === "title" && item.archiveOnly ? (
+                    <span>
+                      Restore the original ComicInfo.xml in {archiveCount} CBZ{" "}
+                      {archiveCount === 1 ? "file" : "files"}. The Kavita title
+                      stays the same.
+                    </span>
                   ) : (
                     <>
                       <span className="whitespace-pre-wrap">
@@ -68,23 +102,20 @@ function SeriesPreview({ item }: { item: TaskUndoPage["items"][number] }) {
               </div>
             ))}
           </dl>
-          {coverProtected && covers.length > 0 ? (
-            <p>Cover protected · stays unless you unlock it</p>
-          ) : (
-            covers.map((cover) => (
-              <RecordedCoverImage
-                key={
-                  cover.target.kind === "series"
-                    ? "series"
-                    : cover.target.volumeId
-                }
-                operationId={operationId}
-                seriesId={seriesId}
-                label={cover.name}
-                cover={cover.restoreTo}
-              />
-            ))
-          )}
+          {coverProtected && covers.length > 0 && control("cover")}
+          {covers.map((cover) => (
+            <RecordedCoverImage
+              key={
+                cover.target.kind === "series"
+                  ? "series"
+                  : cover.target.volumeId
+              }
+              operationId={operationId}
+              seriesId={seriesId}
+              label={cover.name}
+              cover={cover.restoreTo}
+            />
+          ))}
           {unavailableCovers > 0 && (
             <p className="text-muted">
               {unavailableCovers} {unavailableCovers === 1 ? "cover" : "covers"}{" "}
@@ -97,16 +128,52 @@ function SeriesPreview({ item }: { item: TaskUndoPage["items"][number] }) {
   );
 }
 
-export default function TaskUndoPreview({ id }: { id: number }) {
-  const [pages, setPages] = useState([0]);
-  const cursor = pages.at(-1) ?? 0;
+export default function TaskUndoPreview({
+  id,
+  onQueued,
+}: {
+  id: number;
+  onQueued?: (jobId: number) => void;
+}) {
+  const qc = useQueryClient();
+  const [pages, setPages] = useState<
+    {
+      next: number;
+      items: Pick<Item, "seriesId" | "review">[];
+      hasCovers: boolean;
+    }[]
+  >([]);
+  const [unlocks, setUnlocks] = useState<Record<string, string[]>>({});
+  const [accept, setAccept] = useState(false);
+  const cursor = pages.at(-1)?.next ?? 0;
   const preview = useQuery({
     queryKey: queryKeys.taskUndo(id, cursor),
     queryFn: ({ signal }) => taskUndoPreview(id, cursor, signal),
     retry: false,
+    staleTime: Infinity,
     gcTime: 0,
   });
   const next = preview.data?.nextCursor;
+  const items = preview.data?.items ?? [];
+  const unlockFor = (review: string | null) =>
+    review ? (unlocks[review] ?? []) : [];
+  const hasCovers = items.some(
+    (item) =>
+      item.covers.length > 0 &&
+      (!item.coverProtected || unlockFor(item.review).includes("cover"))
+  );
+  const needsConsent = hasCovers || pages.some((p) => p.hasCovers);
+  const reviews = [...pages.flatMap((p) => p.items), ...items].map(
+    ({ seriesId, review }) => ({ seriesId, review, unlock: unlockFor(review) })
+  );
+  const undo = useMutation({
+    mutationFn: () =>
+      undoTask(id, { reviews, acceptCoverConversion: needsConsent && accept }),
+    onSuccess: ({ id: jobId }) => {
+      void qc.invalidateQueries({ queryKey: queryKeys.jobs() });
+      onQueued?.(jobId);
+    },
+  });
   return (
     <div className="space-y-3 pb-3 text-sm">
       <p>These values would return. Nothing has changed.</p>
@@ -125,21 +192,83 @@ export default function TaskUndoPreview({ id }: { id: number }) {
       ) : (
         <ul>
           {preview.data.items.map((item) => (
-            <SeriesPreview key={item.seriesId} item={item} />
+            <SeriesPreview
+              key={item.seriesId}
+              item={item}
+              unlock={unlockFor(item.review)}
+              toggle={(field) => {
+                const key = item.review;
+                if (!key) return;
+                const selected = unlockFor(key);
+                setUnlocks({
+                  ...unlocks,
+                  [key]: selected.includes(field)
+                    ? selected.filter((f) => f !== field)
+                    : [...selected, field],
+                });
+              }}
+            />
           ))}
         </ul>
       )}
+      {next === null && reviews.some((r) => r.review) && (
+        <div className="space-y-3">
+          <p>
+            Undo clears the restored matches. Scans can suggest them again but
+            won’t apply them automatically. Undo skips any series edited after
+            this preview.
+          </p>
+          {needsConsent && (
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={accept}
+                onChange={(event) => setAccept(event.target.checked)}
+              />
+              I understand Kavita may resize or re-encode restored covers.
+            </label>
+          )}
+          <Button
+            disabled={
+              undo.isPending || undo.isSuccess || (needsConsent && !accept)
+            }
+            onClick={() => undo.mutate()}
+          >
+            Undo this Task
+          </Button>
+          {undo.isError && <p role="alert">{undo.error.message}</p>}
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
-        {pages.length > 1 && (
+        {pages.length > 0 && (
           <Button
             variant="outline"
-            onClick={() => setPages(pages.slice(0, -1))}
+            disabled={undo.isPending}
+            onClick={() => {
+              setAccept(false);
+              setPages(pages.slice(0, -1));
+            }}
           >
             Previous series
           </Button>
         )}
         {next != null && (
-          <Button variant="outline" onClick={() => setPages([...pages, next])}>
+          <Button
+            variant="outline"
+            onClick={() =>
+              setPages([
+                ...pages,
+                {
+                  next,
+                  hasCovers,
+                  items: items.map(({ seriesId, review }) => ({
+                    seriesId,
+                    review,
+                  })),
+                },
+              ])
+            }
+          >
             Next series
           </Button>
         )}

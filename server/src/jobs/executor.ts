@@ -8,6 +8,7 @@ import {
   withMetadataHistory,
   type MetadataJournal,
 } from "../services/metadataHistory.js";
+import { executeTaskUndo } from "../services/executeTaskUndo.js";
 import { executeMetadataRestore } from "../services/metadataRestore.js";
 import {
   parseJobCommand,
@@ -558,6 +559,18 @@ async function executeTypedJob(
       throw new Error("merge-series must not run inside series ownership");
     case "delete-series":
       return runDeleteSeriesJob(typed, log, signal);
+    case "undo-task": {
+      const client = connectedClientOrNull();
+      if (!client) throw new Error("Kavita is not configured");
+      return executeTaskUndo(
+        client,
+        typed.id,
+        typed.payload,
+        log,
+        () => throwIfJobCancelled(typed.id),
+        (current, total) => jobQueue.setProgress(typed.id, current, total)
+      );
+    }
     case "restore-metadata": {
       const client = connectedClientOrNull();
       if (!client) throw new Error("Kavita is not configured");
@@ -569,6 +582,7 @@ async function executeTypedJob(
     case "apply-series": {
       const client = connectedClientOrNull();
       if (!client) throw new Error("Kavita is not configured");
+      await learnKavitaInstallId();
       return runApplySeries(client, typed, log, signal);
     }
     case "scan-new":
@@ -595,6 +609,8 @@ async function runMatchingJob(
     failed: 0,
   };
   const targets: MatchTarget[] = [];
+  if (job.type !== "clear-overrides" && job.type !== "scan-new")
+    await learnKavitaInstallId();
 
   const resolveIds = async (ids: number[]): Promise<MatchTarget[]> => {
     // Keep successful identities in the Task context even if a sibling fails.

@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { coverImage } from "./fixtures/coverImage.js";
-import { fakeKavita } from "./helpers/scanKavita.js";
+import { webAppHeaders } from "./helpers/webApp.js";
+import { fakeKavita, scanJob } from "./helpers/scanKavita.js";
 import { readJson } from "./helpers/json.js";
 
 process.env.HTOSHO_DATA_DIR = mkdtempSync(path.join(tmpdir(), "htosho-undo-"));
@@ -31,8 +32,8 @@ provider.search = async (title) => [
 provider.getSeriesMetadata = async (id) => ({
   providerId: "anilist",
   providerSeriesId: id,
-  title: id === "Series 51" ? "Series 51!" : id,
-  ...(id === "Series 41" || id === "Series 42"
+  title: ["Series 51", "Series 71", "Series 96"].includes(id) ? id + "!" : id,
+  ...(["Series 41", "Series 42", "Series 84", "Series 85"].includes(id)
     ? { coverUrl: "https://images.test/cover.png" }
     : {}),
   summary: "Matched summary",
@@ -52,6 +53,10 @@ async function match(ids: number[]) {
         {
           series: {
             nameLocked: false,
+            localizedName: null,
+            sortName: null,
+            localizedNameLocked: false,
+            sortNameLocked: false,
             coverImage: "cover.png",
             coverImageLocked: false,
           },
@@ -65,8 +70,16 @@ async function match(ids: number[]) {
     const url = String(input);
     if (url.includes("/Search/chapters-by-series?"))
       return Response.json([
-        { files: [{ filePath: path.join(folder, "51", "1.cbz") }] },
+        {
+          files: [
+            {
+              filePath: path.join(folder, String(ids[0]), "1.cbz"),
+            },
+          ],
+        },
       ]);
+    if (ids.includes(96) && url.endsWith("/Series/update"))
+      return Response.json({}, { status: 400 });
     if (url.endsWith("/Upload/upload-by-url")) return Response.json("new.png");
     if (url.includes("/Image/cover-upload?"))
       return new Response(new Uint8Array(coverImage(11, 125, 102)));
@@ -75,7 +88,8 @@ async function match(ids: number[]) {
         headers: { "content-type": "image/png" },
       });
     if (url.endsWith("/Upload/series")) {
-      image.current = coverImage(11, 125, 102);
+      const body = JSON.parse(String(init?.body)) as { url: string };
+      image.current = Buffer.from(body.url, "base64");
       return Response.json({});
     }
     return kavita.fetch(input, init);
@@ -200,7 +214,7 @@ test("paired title preview verifies the archives and skips later file edits", as
     { name: "1.jpg", data: Buffer.from("page") },
   ]);
   writeFileSync(file, originalFile);
-  const { route } = await match([51]);
+  const { route, kavita } = await match([51]);
   const matched = readFileSync(file);
   assert.notDeepEqual(matched, originalFile);
   const preview = async () =>
@@ -211,6 +225,11 @@ test("paired title preview verifies the archives and skips later file edits", as
   assert.deepEqual(readFileSync(file), matched);
   writeFileSync(file, originalFile);
   assert.match((await preview()).skipReason, /archive/i);
+  kavita.written.clear();
+  const result = await undo(route, [row]);
+  assert.equal(result.result.skipped, 1);
+  assert.deepEqual(readFileSync(file), originalFile);
+  assert.equal(kavita.written.size, 0);
 });
 
 test("a later match takes precedence even if its final values look identical", async () => {
@@ -221,4 +240,232 @@ test("a later match takes precedence even if its final values look identical", a
   );
   const { items } = await readJson(await api.request(route + "/undo-preview"));
   assert.match(items[0].skipReason, /edited since/i);
+});
+
+async function undo(
+  route: string,
+  items: { seriesId: number; review: string | null }[],
+  unlock: Record<number, string[]> = {},
+  acceptCoverConversion = false
+) {
+  const done = Promise.withResolvers<void>();
+  const stop = jobQueue.onSettled(() => {
+    stop();
+    done.resolve();
+  });
+  const response = await api.request(route + "/undo", {
+    method: "POST",
+    headers: webAppHeaders,
+    body: JSON.stringify({
+      reviews: items.map(({ seriesId, review }) => ({
+        seriesId,
+        review,
+        unlock: unlock[seriesId] ?? [],
+      })),
+      acceptCoverConversion,
+    }),
+  });
+  assert.equal(response.status, 202, await response.clone().text());
+  const { id } = await readJson(response);
+  await done.promise;
+  const { job } = await readJson(await api.request("/jobs/" + id));
+  assert.equal(job.type, "undo-task");
+  return job;
+}
+
+test("undo restores the matched title, file and metadata, skips a later edit and leaves a suggestion on the next scan", async () => {
+  const { kavitaScanTiming } =
+    await import("../src/kavita/libraryOperations.js");
+  Object.assign(kavitaScanTiming, { pollMs: 1, graceMs: 2 });
+  const { readComicInfo } = await import("../src/lib/cbz.js");
+  const { recordLibraryBaseline, libraryBaseline } =
+    await import("../src/services/libraryBaselines.js");
+  recordLibraryBaseline(1, [70]);
+  mkdirSync(path.join(folder, "71"));
+  const file = path.join(folder, "71", "1.cbz");
+  const xml = "<ComicInfo><Series>Series 71</Series></ComicInfo>";
+  writeFileSync(
+    file,
+    buildZip([
+      { name: "ComicInfo.xml", data: Buffer.from(xml) },
+      { name: "1.jpg", data: Buffer.from("page") },
+    ])
+  );
+  const { route, kavita } = await match([71, 72]);
+  assert.match((await readComicInfo(file))!, /Series 71!/);
+  const { items } = await readJson(await api.request(route + "/undo-preview"));
+  kavita.state.details[72].metadata = {
+    ...kavita.state.details[72].metadata,
+    language: "fr",
+  };
+  kavita.written.clear();
+  const job = await undo(route, items);
+  assert.equal(job.status, "completed", job.errorMessage);
+  assert.equal(job.result.restored, 1, JSON.stringify(job.result));
+  assert.equal(job.result.skipped, 1);
+  assert.match(JSON.stringify(job.result), /Series 72.*edited/i);
+  assert.deepEqual([...kavita.written], [71]);
+  assert.partialDeepStrictEqual(kavita.state.details[71], {
+    series: { name: "Series 71", nameLocked: false },
+    metadata: { summary: "Original 71", summaryLocked: false },
+  });
+  assert.equal(await readComicInfo(file), xml);
+  assert.deepEqual(libraryBaseline(1), new Set([70, 71]));
+  const history = await readJson(
+    await api.request("/series/71/metadata-history")
+  );
+  assert.equal(history.items[0].restoredFromOperationId, items[0].operationId);
+  assert.equal(history.items[0].jobId, job.id);
+  kavita.state.libraries[1].push(70, 73);
+  kavita.written.clear();
+  await runJob(scanJob("scan-new", { libraryId: 1 }), () => {});
+  assert.deepEqual([...kavita.written], [73]);
+  await runJob(scanJob("scan-matchable"), () => {});
+  const { listMatchSuggestions } =
+    await import("../src/services/matchSuggestions.js");
+  assert.ok(listMatchSuggestions().some((s) => s.seriesId === 71));
+  assert.ok(!listMatchSuggestions().some((s) => s.seriesId === 72));
+});
+
+test("unlock only the selected series for this undo, preserve the policy, and skip new protection", async () => {
+  const { saveFieldPolicy, getFieldPolicy } =
+    await import("../src/services/fieldPolicies.js");
+  const { route, kavita } = await match([81, 82, 83]);
+  for (const id of [81, 82]) await saveFieldPolicy(id, ["summary"], 0);
+  const { items } = await readJson(await api.request(route + "/undo-preview"));
+  await saveFieldPolicy(83, ["summary"], 0);
+  kavita.written.clear();
+  const job = await undo(route, items, { 82: ["summary"] });
+  assert.equal(job.result.restored, 2, JSON.stringify(job.result));
+  assert.equal(job.result.skipped, 1);
+  assert.deepEqual([...kavita.written], [82]);
+  assert.partialDeepStrictEqual(kavita.state.details[82].metadata, {
+    summary: "Original 82",
+  });
+  assert.deepEqual(getFieldPolicy(82).lockedFields, ["summary"]);
+});
+
+test("only an approved retained cover returns, and a later cover edit prevents all writes", async () => {
+  process.env.HTOSHO_COVER_HISTORY_LIMIT_MIB = "256";
+  const { route, image } = await match([84]);
+  const saved = await first(route);
+  assert.equal(saved.covers.length, 1);
+  assert.notDeepEqual(image.current, coverImage());
+  const result = await undo(route, [saved], {}, true);
+  assert.equal(result.result.restored, 1, JSON.stringify(result.result));
+  assert.deepEqual(image.current, coverImage());
+  const later = await match([85]);
+  const reviewed = await first(later.route);
+  later.image.current = coverImage(4, 5, 6);
+  later.kavita.written.clear();
+  assert.equal(
+    (await undo(later.route, [reviewed], {}, true)).result.skipped,
+    1
+  );
+  assert.deepEqual([...later.kavita.written], []);
+  assert.deepEqual(later.image.current, coverImage(4, 5, 6));
+});
+
+test("a different installation at the same address cannot receive an undo even while server information is cached", async () => {
+  const { route, kavita } = await match([86]);
+  const reviewed = await first(route);
+  kavita.state.installId = "replacement";
+  kavita.written.clear();
+  const job = await undo(route, [reviewed]);
+  assert.equal(job.result.skipped, 1);
+  assert.match(job.result.items[0].reason, /installation/i);
+  assert.equal(kavita.written.size, 0);
+});
+
+test("a failed restore keeps the match out of the baseline and reports the series", async () => {
+  const { route, kavita } = await match([87]);
+  const reviewed = await first(route);
+  kavita.state.refuseWrites = true;
+  const job = await undo(route, [reviewed]);
+  assert.equal(job.result.failed, 1, JSON.stringify(job.result));
+  assert.equal(job.result.items[0].name, "Series 87");
+  const { libraryBaseline } =
+    await import("../src/services/libraryBaselines.js");
+  assert.ok(!libraryBaseline(1)?.has(87));
+});
+
+test("cancellation during the first restore finishes it and leaves the rest alone", async () => {
+  const { route, kavita } = await match([91, 92]);
+  const { items } = await readJson(await api.request(route + "/undo-preview"));
+  kavita.written.clear();
+  const fetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const response = await fetch(input, init);
+    if (String(input).endsWith("/Series/metadata") && init?.method === "POST") {
+      const running = jobQueue
+        .list()
+        .find((j) => j.type === "undo-task" && j.status === "running")!;
+      jobQueue.cancel(running.id);
+    }
+    return response;
+  };
+  const job = await undo(route, items);
+  assert.equal(job.status, "cancelled");
+  assert.equal(job.result.restored, 1);
+  assert.deepEqual([...kavita.written], [91]);
+  assert.partialDeepStrictEqual(kavita.state.details[91].metadata, {
+    summary: "Original 91",
+  });
+});
+
+test("a manual match before the first scan does not make the rest of the library new", async () => {
+  setKavitaConnection({ baseUrl: "https://fresh.test", apiKey: "key" }, false);
+  const { route, kavita } = await match([93]);
+  kavita.state.libraries[1].push(94);
+  const job = await undo(route, [await first(route)]);
+  assert.equal(job.result.restored, 1);
+  const { libraryBaseline } =
+    await import("../src/services/libraryBaselines.js");
+  assert.deepEqual(libraryBaseline(1), new Set([93, 94]));
+  kavita.written.clear();
+  await runJob(scanJob("scan-new"), () => {});
+  assert.equal(kavita.written.size, 0);
+});
+
+test("a replacement server before preview cannot inherit a matching Task", async () => {
+  setKavitaConnection(
+    { baseUrl: "https://changed.test", apiKey: "key" },
+    false
+  );
+  const { route, kavita } = await match([95]);
+  kavita.state.installId = "new-installation";
+  assert.match((await first(route)).skipReason, /installation/i);
+});
+
+test("an archive-only change is undone even when Kavita refused the rename", async () => {
+  setKavitaConnection(
+    { baseUrl: "https://partial.test", apiKey: "key" },
+    false
+  );
+  const { readComicInfo } = await import("../src/lib/cbz.js");
+  mkdirSync(path.join(folder, "96"));
+  const file = path.join(folder, "96", "1.cbz");
+  writeFileSync(file, buildZip([{ name: "1.jpg", data: Buffer.from("page") }]));
+  const { route, kavita } = await match([96]);
+  assert.match((await readComicInfo(file))!, /Series 96!/);
+  const item = await first(route);
+  assert.equal(item.archiveCount, 1);
+  kavita.written.clear();
+  const job = await undo(route, [item]);
+  assert.equal(job.result.restored, 1, JSON.stringify(job.result));
+  assert.equal(await readComicInfo(file), null);
+  assert.equal(kavita.written.size, 0);
+});
+
+test("changing the series cover after preview skips even a metadata-only match", async () => {
+  const { route, kavita } = await match([97]);
+  const reviewed = await first(route);
+  kavita.state.details[97].series = {
+    ...kavita.state.details[97].series,
+    coverImage: "edited.png",
+  };
+  kavita.written.clear();
+  const job = await undo(route, [reviewed]);
+  assert.equal(job.result.skipped, 1);
+  assert.equal(kavita.written.size, 0);
 });

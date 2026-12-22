@@ -24,8 +24,8 @@ Works with Kavita v0.9 or newer · Current version: **v4.8.0** ·
   it are not changed automatically: their matches are offered as suggestions.
   Fields you locked in Kavita keep their value.
 - **Protect and undo.** Lock fields you edited by hand, and restore earlier
-  metadata or covers from history. Open a finished matching Task to preview
-  which changes you could undo.
+  metadata or covers from history. Preview and undo a whole matching Task.
+  Later edits stay safe, and scans won’t reapply the matches you undo.
 - **Hear about changes.** A weekly check flags new volumes, status changes, or
   covers on series you've matched.
 - **Discover and download doujinshi.** Search Hitomi.la, nHentai, and your own

@@ -167,6 +167,7 @@ const JOB_GLYPH: Record<string, LucideIcon> = {
   "sync-series": RefreshCw,
   "apply-series": CheckCheck,
   "restore-metadata": RotateCcw,
+  "undo-task": Undo2,
   "clear-overrides": SlidersHorizontal,
   "check-watched-searches": Eye,
   "edit-comicinfo": FilePen,
@@ -218,6 +219,8 @@ function readableValue(value: unknown): string {
 }
 
 function jobTarget(job: Job): string {
+  if (job.type === "undo-task")
+    return `Task #${String(job.payload.sourceJobId)}`;
   const series = job.context?.series ?? [];
   // Tasks without a recorded context fall through to their command's targets below.
   const count = job.context ? jobSeriesCount(job) : 0;
@@ -409,6 +412,8 @@ const JOB_PURPOSE: Record<string, string> = {
     "Apply certain metadata matches to the selected series and suggest the rest for review on Home",
   "sync-series": "Update series metadata and covers from their current match",
   "apply-series": "Apply the reviewed metadata candidate and selected fields",
+  "undo-task":
+    "Restore earlier values and clear matches from the reviewed Task",
   "restore-metadata":
     "Restore the reviewed historical metadata and selected ComicInfo values",
   "clear-overrides": "Remove library-specific settings overrides",
@@ -422,6 +427,8 @@ const JOB_PURPOSE: Record<string, string> = {
 };
 
 function jobOutcome(job: Job): string {
+  if (job.type === "undo-task" && isRecord(job.result))
+    return `${job.status === "cancelled" ? "Cancelled · " : ""}${String(job.result.restored)} restored · ${String(job.result.skipped)} skipped · ${String(job.result.failed)} failed`;
   if (job.type === "restore-metadata" && job.status === "failed")
     return "Review required. Inspect metadata history for observed changes, then create and review a fresh restore preview. This task cannot be retried directly.";
   if (job.type === "restore-metadata" && job.status === "cancelled")
@@ -593,6 +600,7 @@ function jobOutcome(job: Job): string {
 
 /** Only surface outcomes that add something beyond the action and status. */
 function jobSummary(job: Job): string | null {
+  if (job.type === "undo-task" && isRecord(job.result)) return jobOutcome(job);
   if (job.status === "failed")
     return (
       job.recovery?.explanation ??
@@ -1677,6 +1685,7 @@ function buildJobHaystack(job: Job): string {
 function canRetry(job: Job, galleries: boolean) {
   return (
     job.type !== "restore-metadata" &&
+    job.type !== "undo-task" &&
     (galleries || !needsDoujinFeatures(job.type, job.payload.downloads))
   );
 }
@@ -1695,6 +1704,7 @@ const priority = (job: Job) =>
         : 3;
 
 interface JobPanelActions {
+  openUndo: (id: number) => void;
   dismiss: (id: number) => void;
   restore: (id: number) => void;
   close: () => void;
@@ -1909,7 +1919,7 @@ const JobDetailsPanel = React.memo(function JobDetailsPanel({
                 lazy
               >
                 <React.Suspense fallback={<Spinner />}>
-                  <TaskUndoPreview id={job.id} />
+                  <TaskUndoPreview id={job.id} onQueued={actions.openUndo} />
                 </React.Suspense>
               </Disclosure>
             )}
@@ -2433,6 +2443,8 @@ export function Jobs() {
         update({ job: null });
         document.getElementById(`task-open-${id}`)?.focus();
       },
+      openUndo: (id) =>
+        latestPanelHandlers.current.updateUrl({ filter: "active", job: id }),
       refetch: () => latestPanelHandlers.current.refetch(),
       retry: (id) => latestPanelHandlers.current.retry(id),
       requestStop: (id) => setStopConfirmId(id),
