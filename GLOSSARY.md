@@ -1,6 +1,6 @@
 # H-Tosho
 
-H-Tosho manages Kavita manga and doujinshi libraries: matching series to metadata sources, protecting user-curated metadata, downloading galleries, and merging archives into Kavita series.
+H-Tosho manages Kavita manga, light novel and doujinshi libraries: matching series to metadata sources, protecting user-curated metadata, downloading galleries, and merging archives into Kavita series.
 
 ## Language
 
@@ -34,8 +34,8 @@ The series a Kavita library already held the first time H-Tosho scanned it, or w
 _Avoid_: Existing series list, snapshot, initial scan
 
 **Certain Match**:
-A **Metadata Provider** entry H-Tosho may apply to a series without anyone choosing it: the title is the same or nearly the same, the part numbers agree, and no other entry fits equally well. Anything less certain becomes a **Match Suggestion**.
-_Avoid_: Confident match, exact match (a near-exact title can be certain, and an exact title shared by two works is not)
+A **Metadata Provider** entry H-Tosho may apply to a series without anyone choosing it: the title is the same or nearly the same, the part numbers agree, and no other entry fits equally well. Only novels qualify in a light-novel library. In a manga library, a manga wins a tie with a novel. Anything less certain becomes a **Match Suggestion**.
+_Avoid_: Confident match, exact match (a near-exact title can be certain, and an exact title shared by two manga is not)
 
 **Match Suggestion**:
 A **Metadata Provider** entry H-Tosho found for a series without a match and offers for review on Home. It changes nothing in Kavita or in files until the user applies it.

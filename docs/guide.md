@@ -40,8 +40,14 @@ resumes the queue and background checks without restarting H-Tosho.
 _Review the title, description, creators, tags, and cover before applying them.
 This preview uses sample metadata and generated cover art._
 
-If the suggested match is wrong, paste the series' AniList, MangaDex, or
-MyAnimeList URL under **Use a provider URL** and choose **Load**.
+Home and Identify label each candidate with its type. In a Kavita **Light
+Novel** library, both background matching and Identify search only for novels.
+They skip MangaDex because it has no novels. Identify and the Task log explain
+the skip. In a **Manga** library, a manga ranks ahead of an equally good novel.
+Series without CBZ files keep their titles.
+
+To pick an entry of either type in any library, paste the series' AniList,
+MangaDex, or MyAnimeList URL under **Use a provider URL** and choose **Load**.
 Provider search diagnostics are expandable below the matches. Sync progress
 and warnings are available in **Tasks**. Once you have reviewed a failed task
 or one that completed with warnings, choose **Dismiss** on its row or in its
@@ -190,8 +196,8 @@ A match is certain when the titles are the same or nearly the same, no part
 number differs or is missing on one side, and no other candidate fits equally
 well. Any other match of 72% or more is only a suggestion: it appears under
 **Matches to review** on Home, and nothing is written to Kavita or to your files
-until you choose **Apply & Sync**. Two different works with the same title, for
-example, always wait for your choice. The same rule applies to **Refresh
+until you choose **Apply & Sync**. Two different manga with the same title, for
+example, still wait for your choice. The same rule applies to **Refresh
 library** and **Auto-match N unmatched**.
 
 Automatic matching also leaves alone every field you locked in Kavita, so a

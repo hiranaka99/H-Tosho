@@ -178,6 +178,7 @@ describe("KavitaClient", () => {
           },
           { id: 3, name: "Novels", type: 4, folders: ["/media/novels"] },
           { id: 4, name: "Comics", type: 5, folders: ["/media/comics"] },
+          { id: 5, name: "Books", type: 2, folders: ["/media/books"] },
         ]);
       }
       return Response.json([
@@ -199,7 +200,7 @@ describe("KavitaClient", () => {
     assert.equal(libraries[0]?.path, "/media/manga");
     assert.deepEqual(
       libraries.map((library) => library.mediaFormat),
-      ["manga", "book", "comic"]
+      ["manga", "light-novel", "comic", "book"]
     );
     assert.equal(series[0]?.name, "Example");
     assert.equal(series[0]?.cover, "series42.png");

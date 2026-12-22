@@ -208,6 +208,8 @@ describe("appliedSeriesCovers", () => {
     const coverCollectionRequests: string[] = [];
     globalThis.fetch = async (input) => {
       const url = String(input);
+      if (url.endsWith("/Library/libraries"))
+        return Response.json([{ id: 1, name: "Manga", type: 0 }]);
       if (url.startsWith("http://kavita.test/api/Series/42")) {
         return Response.json({
           id: SERIES,

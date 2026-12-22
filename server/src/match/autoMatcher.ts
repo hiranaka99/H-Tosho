@@ -79,6 +79,8 @@ export interface MatchOutcome {
   equallyGood: CandidateMatch[];
   candidates: CandidateMatch[];
   searchedProviders: string[];
+  /** Enabled providers skipped for this search (providerId -> reason), e.g. no light novels. */
+  skippedProviders: Record<string, string>;
   errors: Record<string, string>;
 }
 
@@ -108,6 +110,20 @@ interface ScoredCandidate {
 /** Best first. Equal scores are compared by the titles as written. */
 function byTitle(a: TitleComparison, b: TitleComparison): number {
   return b.score - a.score || b.originalScore - a.originalScore;
+}
+
+/** In a manga library a novel loses a title tie, but two manga still tie. */
+function byTitleAndType(
+  a: ScoredCandidate,
+  b: ScoredCandidate,
+  preferredType?: MediaType
+): number {
+  return (
+    byTitle(a.titles, b.titles) ||
+    (preferredType === "MANGA"
+      ? Number(a.match.type === "NOVEL") - Number(b.match.type === "NOVEL")
+      : 0)
+  );
 }
 
 /**
@@ -149,17 +165,20 @@ function withoutDuplicates(
   return [...deduped.values()];
 }
 
-/** Whether one candidate may be applied without a person choosing it. */
-function hasCertainMatch(candidates: readonly ScoredCandidate[]): boolean {
+/** The candidate we may apply without a person choosing it, if any. */
+function certainMatch(
+  candidates: readonly ScoredCandidate[],
+  preferredType?: MediaType
+): CandidateMatch | undefined {
   const [top, second] = withoutDuplicates(candidates).toSorted((a, b) =>
-    byTitle(a.titles, b.titles)
+    byTitleAndType(a, b, preferredType)
   );
-  return (
-    top !== undefined &&
+  return top !== undefined &&
     top.titles.score >= CERTAIN_TITLE_SCORE &&
     (top.titles.partNumbers === "same" || top.titles.partNumbers === "none") &&
-    (second === undefined || byTitle(second.titles, top.titles) !== 0)
-  );
+    (second === undefined || byTitleAndType(second, top, preferredType) !== 0)
+    ? top.match
+    : undefined;
 }
 
 /**
@@ -174,23 +193,30 @@ export async function autoMatch(
   options: AutoMatchOptions
 ): Promise<MatchOutcome> {
   const threshold = options.threshold ?? AUTO_MATCH_THRESHOLD;
-  const order = (options.providerOrder ?? []).filter((id) =>
-    options.enabledProviders.includes(id)
-  );
+  const skippedProviders: Record<string, string> = {};
+  const providers: MetadataProvider[] = [];
+  for (const id of options.providerOrder ?? []) {
+    if (!options.enabledProviders.includes(id)) continue;
+    const provider = getProvider(id);
+    if (!provider) continue;
+    if (options.type && !provider.supportedTypes.includes(options.type)) {
+      skippedProviders[id] =
+        options.type === "NOVEL"
+          ? "does not list light novels"
+          : "does not list this type of series";
+    } else providers.push(provider);
+  }
   const query = options.query ?? series.name;
   const candidates: ScoredCandidate[] = [];
   const searchedProviders: string[] = [];
   const errors: Record<string, string> = {};
 
   const searchOneProvider = async (
-    providerId: string,
+    provider: MetadataProvider,
     searchQuery: string
   ): Promise<ScoredCandidate[]> => {
     options.signal?.throwIfAborted();
-    const provider = getProvider(providerId);
-    if (!provider) return [];
-    if (options.type && !provider.supportedTypes.includes(options.type))
-      return [];
+    const providerId = provider.id;
     try {
       provider.setCredentials(options.credentials[providerId] ?? {});
       const results = await provider.search(
@@ -203,6 +229,7 @@ export async function autoMatch(
       const out: ScoredCandidate[] = [];
       for (const r of results) {
         if (!r.title) continue;
+        if (options.type === "NOVEL" && r.type !== "NOVEL") continue;
         // Score against every known title variant: folder names often match
         // a romanized or alternate title the display title misses. The best
         // scoring variant becomes the candidate's displayed title.
@@ -232,15 +259,18 @@ export async function autoMatch(
   const searchProviders = async (searchQuery: string): Promise<void> => {
     if (options.searchAll) {
       const perProvider = await Promise.all(
-        order.map((providerId) => searchOneProvider(providerId, searchQuery))
+        providers.map((provider) => searchOneProvider(provider, searchQuery))
       );
       options.signal?.throwIfAborted();
       for (const list of perProvider) candidates.push(...list);
       return;
     }
-    for (const providerId of order) {
-      candidates.push(...(await searchOneProvider(providerId, searchQuery)));
-      if (hasCertainMatch(candidates)) break;
+    for (const provider of providers) {
+      candidates.push(...(await searchOneProvider(provider, searchQuery)));
+      // A later provider can still win a tie against this novel.
+      const certain = certainMatch(candidates, options.type);
+      if (certain && !(options.type === "MANGA" && certain.type === "NOVEL"))
+        break;
     }
   };
 
@@ -280,21 +310,22 @@ export async function autoMatch(
   };
   merged.sort(
     (a, b) =>
-      byTitle(a.titles, b.titles) ||
+      byTitleAndType(a, b, options.type) ||
       sharedTokens(b.match) - sharedTokens(a.match)
   );
   const top = merged[0];
   return {
     matched: !!top && top.titles.score >= threshold,
-    certain: hasCertainMatch(merged),
+    certain: !!certainMatch(merged, options.type),
     best: top?.match ?? null,
     bestTitles: top?.titles ?? null,
     equallyGood: merged
       .slice(1)
-      .filter((c) => byTitle(c.titles, top.titles) === 0)
+      .filter((c) => byTitleAndType(c, top, options.type) === 0)
       .map((c) => c.match),
     candidates: merged.slice(0, 10).map((c) => c.match),
     searchedProviders,
+    skippedProviders,
     errors,
   };
 }

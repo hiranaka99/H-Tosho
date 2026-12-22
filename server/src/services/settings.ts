@@ -3,7 +3,8 @@ import { kavitaConnectionKey, switchKavitaState } from "./kavitaState.js";
 import { moveKavitaServer } from "./kavitaServerMove.js";
 import { getDb, schema } from "../db/index.js";
 import { allProviderIds, getProvider } from "../providers/registry.js";
-import type { ProviderCredentials } from "../providers/types.js";
+import type { MediaType, ProviderCredentials } from "../providers/types.js";
+import type { KavitaLibrary } from "../kavita/types.js";
 import path from "node:path";
 import type { LibraryPathMapping } from "../kavita/libraryPaths.js";
 import { hasDotSegment, remoteRootKey } from "../kavita/remoteRoots.js";
@@ -462,6 +463,18 @@ export function titleLanguageFor(libraryId?: number): TitleLanguage {
     if (override) return override;
   }
   return getTitleLanguage();
+}
+
+/** All matching paths use the library's type. Other formats keep an unrestricted search. */
+export function matchingLibrary(library: KavitaLibrary | undefined): {
+  name: string;
+  type?: MediaType;
+} {
+  if (!library) throw new Error("Could not find the series' library in Kavita");
+  const { name, mediaFormat } = library;
+  if (mediaFormat === "light-novel") return { name, type: "NOVEL" };
+  if (mediaFormat === "manga") return { name, type: "MANGA" };
+  return { name };
 }
 
 const DEFAULT_POLL_INTERVAL_HOURS = 12;
