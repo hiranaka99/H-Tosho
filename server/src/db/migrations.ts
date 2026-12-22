@@ -162,12 +162,9 @@ function backfillHistoryChanges(sqlite: Database.Database): void {
   }
 }
 
-/** Each version commits atomically; a failed upgrade never receives a version stamp. */
-export function migrateSchema(sqlite: Database.Database): void {
-  sqlite.exec(
-    "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (current_timestamp))"
-  );
-  const migrations = [
+/** Every migration, numbered by its position. Building the list runs none of them. */
+function schemaMigrations(sqlite: Database.Database): (() => void)[] {
+  return [
     () => {
       createSchemaTables(sqlite);
       migrateDownloadQueueColumns(sqlite);
@@ -439,21 +436,43 @@ export function migrateSchema(sqlite: Database.Database): void {
       createSchemaTables(sqlite);
     },
   ];
-  for (const [index, migration] of migrations.entries()) {
-    const version = index + 1;
-    if (
-      sqlite
-        .prepare("SELECT version FROM schema_migrations WHERE version = ?")
-        .get(version)
-    )
-      continue;
-    sqlite.transaction(() => {
+}
+
+/** Whether `migrateSchema` would change the database. Reads only. */
+export function hasPendingMigrations(sqlite: Database.Database): boolean {
+  if (tableColumns(sqlite, "schema_migrations").size === 0) return true;
+  const applied = new Set(
+    rowsOf(sqlite.prepare("SELECT version FROM schema_migrations").all(), {
+      version: "number",
+    }).map((row) => row.version)
+  );
+  return schemaMigrations(sqlite).some((_, index) => !applied.has(index + 1));
+}
+
+/**
+ * Run the pending migrations. They commit together, so an upgrade that fails
+ * leaves the database as it was: the older version can still open it, and the
+ * next attempt copies the same data again (see upgradeCopy.ts).
+ */
+export function migrateSchema(sqlite: Database.Database): void {
+  sqlite.exec(
+    "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (current_timestamp))"
+  );
+  sqlite.transaction(() => {
+    for (const [index, migration] of schemaMigrations(sqlite).entries()) {
+      const version = index + 1;
+      if (
+        sqlite
+          .prepare("SELECT version FROM schema_migrations WHERE version = ?")
+          .get(version)
+      )
+        continue;
       migration();
       sqlite
         .prepare("INSERT INTO schema_migrations (version) VALUES (?)")
         .run(version);
-    })();
-  }
+    }
+  })();
 }
 
 /** Remove the retired delivery queue without deleting discoveries, Tasks, logs or Discord credentials. */

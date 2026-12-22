@@ -206,7 +206,13 @@ export function AppUpdatesCard() {
     mutationFn: dismissUpdateRollback,
     onSuccess: () => {
       qc.setQueryData<AppUpdateStatus>(["app-update-status"], (current) =>
-        current ? { ...current, rolledBackVersion: null } : current
+        current
+          ? {
+              ...current,
+              rolledBackVersion: null,
+              rolledBackDatabaseCopy: null,
+            }
+          : current
       );
     },
   });
@@ -339,6 +345,24 @@ export function AppUpdatesCard() {
                     <span className="font-medium">Automatic rollback:</span> v
                     {data.rolledBackVersion} exited unexpectedly during startup,
                     so H-Tosho restored v{data.currentVersion}.
+                    {data.rolledBackDatabaseCopy && (
+                      <>
+                        {" "}
+                        Your database from before that update is in{" "}
+                        <code className="break-all font-mono text-xs">
+                          {data.rolledBackDatabaseCopy}
+                        </code>
+                        .{" "}
+                        <a
+                          href={`https://github.com/${data.repo}#restore-a-database-copy`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-medium text-primary underline underline-offset-4"
+                        >
+                          How to restore it
+                        </a>
+                      </>
+                    )}
                   </span>
                 </p>
                 <Button

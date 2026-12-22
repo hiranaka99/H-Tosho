@@ -939,6 +939,9 @@ function clearingSetter<T>(
   };
 }
 
+const SAME_KAVITA_SERVER =
+  "H-Tosho recognized the same Kavita server at its new address. Your matches, Protected Fields, library settings and history were kept.";
+
 const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
   const qc = useQueryClient();
   const kavita = useQuery({
@@ -972,14 +975,25 @@ const KavitaConnectionCard = React.memo(function KavitaConnectionCard() {
         saved: value,
         result,
       });
+      const problem = result.connected
+        ? undefined
+        : describeKavitaProblem(result.test);
+      const cause = [problem?.cause, result.recordsMoved && SAME_KAVITA_SERVER]
+        .filter(Boolean)
+        .join(" ");
       setNotice(
-        result.connected
-          ? { tone: "success", title: `Saved. ${sentence(result.test)}` }
-          : {
+        problem
+          ? {
               tone: "warning",
               title: "Saved, but the connection test failed.",
-              ...describeKavitaProblem(result.test),
+              ...problem,
+              cause,
               canRestore: result.canRestore,
+            }
+          : {
+              tone: "success",
+              title: `Saved. ${sentence(result.test)}`,
+              cause: cause || undefined,
             }
       );
       return { ...value, apiKey: "" };

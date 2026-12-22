@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
-import { switchKavitaState } from "./kavitaState.js";
+import { kavitaConnectionKey, switchKavitaState } from "./kavitaState.js";
+import { moveKavitaServer } from "./kavitaServerMove.js";
 import { getDb, schema } from "../db/index.js";
 import { allProviderIds, getProvider } from "../providers/registry.js";
 import type { ProviderCredentials } from "../providers/types.js";
@@ -20,6 +21,8 @@ import {
 export interface KavitaConnection {
   baseUrl: string;
   apiKey: string;
+  /** The ID the Kavita installation at this address reported; absent until it has. */
+  installId?: string;
 }
 
 export interface ProviderSetting {
@@ -37,9 +40,15 @@ export interface LibraryOverride {
 /** The stored Kavita connection; a malformed record reads as not configured. */
 function parseKavitaConnection(json: string): KavitaConnection {
   const stored = parseJson(json);
-  return hasFields(stored, { baseUrl: "string", apiKey: "string" })
-    ? { baseUrl: stored.baseUrl, apiKey: stored.apiKey }
-    : { baseUrl: "", apiKey: "" };
+  if (!hasFields(stored, { baseUrl: "string", apiKey: "string" }))
+    return { baseUrl: "", apiKey: "" };
+  return {
+    baseUrl: stored.baseUrl,
+    apiKey: stored.apiKey,
+    ...(hasFields(stored, { installId: "string" })
+      ? { installId: stored.installId }
+      : {}),
+  };
 }
 
 /** Stored credentials: the string fields of a stored object. */
@@ -149,22 +158,73 @@ export function getKavitaConnection(): KavitaConnection {
   return kavitaConnectionSetting.get();
 }
 
-export function setKavitaConnection(conn: KavitaConnection): void {
-  const db = getDb();
+function storeKavitaConnection(conn: KavitaConnection): void {
+  const valueJson = JSON.stringify(conn);
+  getDb()
+    .insert(schema.keyValueStore)
+    .values({ key: "kavita", valueJson })
+    .onConflictDoUpdate({
+      target: schema.keyValueStore.key,
+      set: { valueJson },
+    })
+    .run();
+}
+
+/**
+ * Save the connection. At a new address, `sameServer` decides whether the
+ * records of the connected server move there with it or stay with the old
+ * address; by default they move when both report the same installation ID.
+ * Returns whether they moved.
+ */
+export function setKavitaConnection(
+  conn: KavitaConnection,
+  sameServer?: boolean
+): boolean {
   const previous = getKavitaConnection();
-  db.transaction(() => {
-    switchKavitaState(previous.baseUrl, conn.baseUrl);
-    db.insert(schema.keyValueStore)
-      .values({ key: "kavita", valueJson: JSON.stringify(conn) })
-      .onConflictDoUpdate({
-        target: schema.keyValueStore.key,
-        set: { valueJson: JSON.stringify(conn) },
-      })
-      .run();
+  const from = kavitaConnectionKey(previous.baseUrl);
+  const to = kavitaConnectionKey(conn.baseUrl);
+  const moves =
+    from !== "" &&
+    to !== "" &&
+    from !== to &&
+    (sameServer ??
+      (conn.installId !== undefined && conn.installId === previous.installId));
+  // A save that could not ask Kavita keeps the ID this address reported before.
+  const installId =
+    conn.installId ?? (from === to ? previous.installId : undefined);
+  getDb().transaction(() => {
+    if (moves) moveKavitaServer(from, to, conn.installId);
+    else switchKavitaState(previous, conn.baseUrl);
+    storeKavitaConnection({
+      baseUrl: conn.baseUrl,
+      apiKey: conn.apiKey,
+      ...(installId === undefined ? {} : { installId }),
+    });
   });
   libraryOverrideSetting.clear();
   kavitaConnectionSetting.clear();
   notifySettingChange("kavita-connection");
+  return moves;
+}
+
+/**
+ * Keep the installation ID the connected Kavita reported, so it is recognized
+ * when it moves to another address. An answer from an address that is no
+ * longer the saved one is ignored.
+ */
+export function rememberKavitaInstallId(
+  baseUrl: string,
+  installId: string | undefined
+): void {
+  const conn = getKavitaConnection();
+  if (
+    !installId ||
+    installId === conn.installId ||
+    kavitaConnectionKey(baseUrl) !== kavitaConnectionKey(conn.baseUrl)
+  )
+    return;
+  storeKavitaConnection({ ...conn, installId });
+  kavitaConnectionSetting.clear();
 }
 
 const providerSettingsSetting = settingCache<Record<string, ProviderSetting>>(
