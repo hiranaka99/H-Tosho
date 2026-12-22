@@ -14,6 +14,7 @@ import {
   Badge,
   Button,
   ErrorState,
+  MediaTypeBadge,
   Pager,
   ProgressBar,
   ProviderBadge,
@@ -456,6 +457,7 @@ const MatchRow = React.memo(function MatchRow({
             </Badge>
             <span className="sr-only">Proposed match from </span>
             <ProviderBadge id={item.candidate.providerId} />
+            <MediaTypeBadge type={item.candidate.type} />
             {!sameTitle && (
               <span className="min-w-0 break-words text-xs text-muted">
                 {item.candidate.title}

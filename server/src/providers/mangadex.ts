@@ -1013,6 +1013,7 @@ class MangaDexProvider extends BaseProvider {
       providerId: this.id,
       providerSeriesId,
       title: typeof title === "string" ? title : "Unknown",
+      type: "MANGA",
       titleOptions,
       titlesByLanguage,
       year: a.year ? Number(a.year) : undefined,

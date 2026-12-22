@@ -52,6 +52,7 @@ import {
   getKavitaConnection,
   clearLibraryOverrides,
   getLibraryOverride,
+  matchingLibrary,
   providerOrderFor,
   rememberKavitaInstallId,
 } from "../services/settings.js";
@@ -161,35 +162,25 @@ export interface JobResult {
   volumeCoversUpdated?: number;
 }
 
-async function libraryName(client: KavitaClient, id: number): Promise<string> {
-  try {
-    const library = (await client.getLibraries()).find((l) => l.id === id);
-    if (library) return library.name;
-  } catch {
-    // Only a label for the suggestion; the search result is still worth keeping.
-  }
-  return `Library ${id}`;
-}
-
 /**
  * Leave a series whose best candidate is not certain to the user. A match it
  * already has stays recorded.
  */
-async function suggestMatch(
-  client: KavitaClient,
+function suggestMatch(
+  libraryName: string,
   series: MatchTarget,
   outcome: MatchOutcome,
   recorded: typeof schema.seriesMatches.$inferSelect | undefined,
   result: MatchResult,
   log?: LogFn
-): Promise<void> {
+): void {
   if (recorded?.status === "matched") {
     result.errors.push("No certain match found, so the current one was kept");
     return;
   }
   saveMatchSuggestion(
     currentMatchConnection(),
-    { ...series, libraryName: await libraryName(client, series.libraryId) },
+    { ...series, libraryName },
     outcome
   );
   if (!recorded?.providerId)
@@ -266,18 +257,25 @@ async function matchAndApply(
       score: recorded.matchScore,
     };
   } else {
+    const library = matchingLibrary(
+      (await client.getLibraries()).find((l) => l.id === series.libraryId)
+    );
     const outcome = await autoMatch(series, {
       providerOrder: order,
+      type: library.type,
       credentials,
       enabledProviders,
       signal,
     });
+    const skippedNote = Object.entries(outcome.skippedProviders)
+      .map(([id, reason]) => `${providerName(id)} (${reason})`)
+      .join(", ");
     log?.(
       "info",
-      `${series.name}: ${outcome.candidates.length} candidate(s) across [${outcome.searchedProviders.join(", ")}]`
+      `${series.name}: ${outcome.candidates.length} candidate(s) across [${outcome.searchedProviders.join(", ")}]${skippedNote ? `; skipped ${skippedNote}` : ""}`
     );
     if (!outcome.certain || !outcome.best) {
-      await suggestMatch(client, series, outcome, recorded, base, log);
+      suggestMatch(library.name, series, outcome, recorded, base, log);
       return base;
     }
     best = outcome.best;

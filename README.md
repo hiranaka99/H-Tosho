@@ -15,6 +15,8 @@ Works with Kavita v0.9 or newer · Current version: **v4.8.0** ·
 
 - **Fix metadata with a preview.** Compare your current metadata with a
   provider's, choose the fields to change, and apply.
+- **Tell novels and manga apart.** Kavita light-novel libraries get only
+  novel search results. In manga libraries, manga wins a tie with a novel.
 - **Keep new series matched.** Series you add later are matched automatically,
   and uncertain matches wait for your review. This is on by default and can be
   turned off per library. Series already in a library when H-Tosho first scans

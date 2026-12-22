@@ -151,7 +151,7 @@ class MyAnimeListProvider extends BaseProvider {
 
   async search(
     query: string,
-    _type?: string,
+    type?: MediaType,
     signal?: AbortSignal
   ): Promise<SearchResult[]> {
     const characters = Array.from(query.replace(/\s+/gu, " ").trim());
@@ -159,7 +159,7 @@ class MyAnimeListProvider extends BaseProvider {
     const keyword = characters.slice(0, MAX_SEARCH_LENGTH).join("").trimEnd();
     const clientId = this.credentials?.["clientId"] ?? "";
     const key = `${clientId}\0${keyword.toLowerCase()}`;
-    return this.searchCache.getOrLoad(
+    const results = await this.searchCache.getOrLoad(
       key,
       async (fetchSignal) => {
         const params = new URLSearchParams({
@@ -178,14 +178,6 @@ class MyAnimeListProvider extends BaseProvider {
         );
         return (data.data ?? []).map((m) => {
           const a = m.node ?? {};
-          const typeMap: Record<string, SearchResult["type"]> = {
-            manga: "MANGA",
-            light_novel: "NOVEL",
-            novel: "NOVEL",
-            one_shot: "MANGA",
-            doujinshi: "COMIC",
-          };
-          const rawType = a.media_type ?? a.type;
           return {
             providerId: this.id,
             // Approved clients expose `mal_id`; the public stub exposes `id`.
@@ -203,7 +195,7 @@ class MyAnimeListProvider extends BaseProvider {
                 )
               ),
             ],
-            type: (rawType ? typeMap[rawType] : undefined) ?? "MANGA",
+            type: malMediaType(a),
             year: malYear(a.start_date),
             coverUrl: this.coverUrl(a),
             summary: a.synopsis ?? undefined,
@@ -212,6 +204,9 @@ class MyAnimeListProvider extends BaseProvider {
       },
       { signal }
     );
+    return type === "NOVEL"
+      ? results.filter((r) => r.type === "NOVEL")
+      : results;
   }
 
   async getSeriesMetadata(
@@ -263,6 +258,7 @@ class MyAnimeListProvider extends BaseProvider {
           providerId: this.id,
           providerSeriesId,
           title: node.title ?? "Unknown",
+          type: malMediaType(node),
           titleOptions: [
             ...new Set<string>(
               [
@@ -309,6 +305,12 @@ class MyAnimeListProvider extends BaseProvider {
       { signal, bypassCache: opts?.bypassCache }
     );
   }
+}
+
+function malMediaType(node: MalNode): MediaType {
+  const rawType = node.media_type ?? node.type;
+  if (rawType === "light_novel" || rawType === "novel") return "NOVEL";
+  return rawType === "doujinshi" ? "COMIC" : "MANGA";
 }
 
 /**

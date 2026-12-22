@@ -75,6 +75,7 @@ export const isMatchOutcome: Guard<MatchOutcome> = objectOf({
   best: maybe(isMatchCandidate),
   candidates: arrayOf(isMatchCandidate),
   searchedProviders: isStringArray,
+  skippedProviders: optional(isStringRecord),
   errors: optional(isStringRecord),
 });
 
