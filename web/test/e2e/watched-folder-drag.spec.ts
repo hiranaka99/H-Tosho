@@ -104,7 +104,7 @@ test.afterEach(async ({ page }) => {
 test("dragging saves folder moves, ignores the current folder, and persists after reload", async ({
   page,
   isMobile,
-}, testInfo) => {
+}) => {
   test.skip(isMobile, "Touch users use the folder selector covered below.");
   const row = page.locator(`[data-watched-search-id="${watchId}"]`);
   const handle = row.getByRole("button", { name: /^Move watch/ });
@@ -136,16 +136,6 @@ test("dragging saves folder moves, ignores the current folder, and persists afte
     intervalMinutes: original.intervalMinutes,
     notificationMode: original.notificationMode,
   });
-  await folder(folderIds[0]).screenshot({
-    path: testInfo.outputPath("folder-group-desktop-light.png"),
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await folder(folderIds[0]).screenshot({
-    path: testInfo.outputPath("folder-group-desktop-dark.png"),
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.remove("dark"));
 
   await dragWatch(page, handle, folder(folderIds[0]));
   expect((await currentWatch(page)).revision).toBe(firstMove.revision);
@@ -169,39 +159,13 @@ test("dragging saves folder moves, ignores the current folder, and persists afte
   await expect.poll(async () => (await currentWatch(page)).folderId).toBeNull();
   await expect(handle).toBeEnabled();
 
-  // Capture the same highlighted drop state at desktop and the supplied image width.
+  // Ending a drag without a drop clears the highlight and moves nothing.
   const transfer = await page.evaluateHandle(() => new DataTransfer());
   await handle.dispatchEvent("dragstart", { dataTransfer: transfer });
   await folder(folderIds[0]).dispatchEvent("dragover", {
     dataTransfer: transfer,
   });
   await expect(folder(folderIds[0])).toContainText("Release to move");
-  await page
-    .locator("main")
-    .evaluate((element) => element.scrollTo({ top: 0, behavior: "instant" }));
-  await page.screenshot({
-    path: testInfo.outputPath("folder-drop-desktop.png"),
-    fullPage: true,
-    animations: "disabled",
-  });
-  await page.setViewportSize({ width: 2333, height: 900 });
-  await page.screenshot({
-    path: testInfo.outputPath("folder-drop-user-2333.png"),
-    fullPage: true,
-    animations: "disabled",
-  });
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await page
-    .getByRole("list", { name: "Watch folders", exact: true })
-    .evaluate((element) =>
-      element.scrollIntoView({ block: "center", behavior: "instant" })
-    );
-  await page.screenshot({
-    path: testInfo.outputPath("folder-drop-desktop-dark-targets.png"),
-    fullPage: true,
-    animations: "disabled",
-  });
   await handle.dispatchEvent("dragend", { dataTransfer: transfer });
   await expect(folder(folderIds[0])).not.toContainText("Release to move");
   expect((await currentWatch(page)).folderId).toBeNull();
@@ -310,7 +274,7 @@ test("failed and conflicting drops retain saved organization and recover for ano
 test("the move handle opens a keyboard and touch accessible folder selector", async ({
   page,
   isMobile,
-}, testInfo) => {
+}) => {
   const row = page.locator(`[data-watched-search-id="${watchId}"]`);
   // Touch has no drag, so the grip is hidden there and Edit carries the folder choice.
   const handle = row.getByRole(
@@ -326,14 +290,6 @@ test("the move handle opens a keyboard and touch accessible folder selector", as
   await editor
     .getByLabel("Folder", { exact: true })
     .selectOption(String(folderIds[0]));
-  if (isMobile) {
-    await page.evaluate(() => document.documentElement.classList.add("dark"));
-    await editor.scrollIntoViewIfNeeded();
-    await editor.screenshot({
-      path: testInfo.outputPath("folder-move-mobile-dark-editor.png"),
-      animations: "disabled",
-    });
-  }
   await editor.getByRole("button", { name: "Save watch", exact: true }).click();
   await expect(editor).toHaveCount(0);
   await expect(
@@ -384,25 +340,4 @@ test("the move handle opens a keyboard and touch accessible folder selector", as
       () => document.documentElement.scrollWidth <= window.innerWidth
     )
   ).toBeTruthy();
-  await page.evaluate(() => localStorage.setItem("h-tosho:theme", "dark"));
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await group.screenshot({
-    path: testInfo.outputPath(`folder-group-${testInfo.project.name}-dark.png`),
-    animations: "disabled",
-  });
-  await page.screenshot({
-    path: testInfo.outputPath(
-      `folder-move-${testInfo.project.name}-row-dark.png`
-    ),
-    fullPage: true,
-    animations: "disabled",
-  });
-  await page
-    .locator("main")
-    .evaluate((element) => element.scrollTo({ top: 0, behavior: "instant" }));
-  await page.screenshot({
-    path: testInfo.outputPath(`folder-move-${testInfo.project.name}-dark.png`),
-    fullPage: true,
-    animations: "disabled",
-  });
 });

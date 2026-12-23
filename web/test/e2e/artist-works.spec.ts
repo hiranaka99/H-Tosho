@@ -1,6 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import fs from "node:fs";
-import path from "node:path";
 import { loadedChunksMatching, saveData } from "./chunks";
 import { recommendationSet, seriesDetail } from "./fixtures";
 
@@ -345,7 +343,7 @@ test("example URLs select the right provider and artist works survive a recovera
 
 test("MyAnimeList people links open cover tiles and use MAL metadata review", async ({
   page,
-}, testInfo) => {
+}) => {
   await openArtistWorks(page);
   const dialog = page.getByRole("dialog");
   await page.route("**/api/providers/myanimelist/artists?*", (route) =>
@@ -389,11 +387,6 @@ test("MyAnimeList people links open cover tiles and use MAL metadata review", as
       (element) => element.scrollWidth <= element.clientWidth
     )
   ).toBe(true);
-  const output = path.resolve(".impeccable/review");
-  fs.mkdirSync(output, { recursive: true });
-  await dialog.screenshot({
-    path: path.join(output, `mal-artist-works-${testInfo.project.name}.png`),
-  });
   await dialog
     .getByRole("button", {
       name: "Review metadata for An unexpected catalogue title",
@@ -409,9 +402,9 @@ test("MyAnimeList people links open cover tiles and use MAL metadata review", as
   expect(applyRequests[0]).toMatchObject({ providerId: "myanimelist" });
 });
 
-test("artist choice, empty states, keyboard tabs and responsive themes stay usable", async ({
+test("artist choice, empty states, keyboard tabs and dialog width stay usable", async ({
   page,
-}, testInfo) => {
+}) => {
   await openArtistWorks(page);
   const dialog = page.getByRole("dialog");
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -422,31 +415,6 @@ test("artist choice, empty states, keyboard tabs and responsive themes stay usab
   await expect(
     dialog.getByRole("button", { name: /An unexpected catalogue title/ })
   ).toBeVisible();
-  const output = path.resolve(".impeccable/review");
-  fs.mkdirSync(output, { recursive: true });
-  await page.evaluate(async () => {
-    await Promise.all(
-      Array.from(document.images)
-        .filter((img) => {
-          const bounds = img.getBoundingClientRect();
-          return bounds.top < innerHeight && bounds.bottom > 0;
-        })
-        .map((img) => img.decode().catch(() => {}))
-    );
-  });
-  await dialog.screenshot({
-    path: path.join(output, `artist-works-${testInfo.project.name}.png`),
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await page.evaluate(
-    () =>
-      new Promise((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(resolve))
-      )
-  );
-  await dialog.screenshot({
-    path: path.join(output, `artist-works-${testInfo.project.name}-dark.png`),
-  });
   await dialog
     .getByRole("button", { name: "Change artist", exact: true })
     .click();

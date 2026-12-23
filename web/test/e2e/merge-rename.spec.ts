@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import { expect, test } from "@playwright/test";
 import type { MergeProtectionPreview } from "../../../server/src/contracts/mergeProtection";
 import type { FieldPolicy } from "../../../server/src/contracts/metadata";
@@ -255,7 +253,7 @@ test("queueing a merge with no duplicates proceeds while the review bundle is pe
 
 test("Watched can rename with a queued merge and preserve drafts after an error", async ({
   page,
-}, testInfo) => {
+}) => {
   const dialog = page.getByRole("dialog", { name: "Merge into series" });
   const queue = dialog.getByRole("button", {
     name: "Queue merge (1 gallery)",
@@ -297,35 +295,6 @@ test("Watched can rename with a queued merge and preserve drafts after an error"
   await expect(
     dialog.getByText("Rename on merge:", { exact: false })
   ).toContainText("Garden Stories — Collected Chapters");
-  const captures = path.resolve(".impeccable/review");
-  fs.mkdirSync(captures, { recursive: true });
-  for (const theme of ["light", "dark"]) {
-    await page.evaluate(
-      (value) =>
-        document.documentElement.classList.toggle("dark", value === "dark"),
-      theme
-    );
-    await name.scrollIntoViewIfNeeded();
-    await page.screenshot({
-      path: path.join(captures, `merge-${testInfo.project.name}-${theme}.png`),
-      fullPage: true,
-      animations: "disabled",
-    });
-    await dialog
-      .locator("div.overflow-y-auto")
-      .first()
-      .evaluate((element) => {
-        element.scrollTop = 0;
-      });
-    await page.screenshot({
-      path: path.join(
-        captures,
-        `merge-${testInfo.project.name}-${theme}-top.png`
-      ),
-      fullPage: true,
-      animations: "disabled",
-    });
-  }
   expect(
     await dialog.evaluate(
       (element) => element.scrollWidth <= element.clientWidth
@@ -706,7 +675,7 @@ test("changed queue-time protection appears from the recheck and needs fresh app
 
 test("single-archive ComicInfo opens directly and loads Field Policy while the listing is pending", async ({
   page,
-}, testInfo) => {
+}) => {
   const xml =
     "<ComicInfo><Series>Protected title</Series><Summary>Protected summary</Summary></ComicInfo>";
   await page.route("**/api/kavita/status", (route) =>
@@ -789,16 +758,6 @@ test("single-archive ComicInfo opens directly and loads Field Policy while the l
     )
   ).toBeVisible();
   await editor.getByLabel("Series", { exact: true }).fill("Deliberate edit");
-  await page.screenshot({
-    path: `.impeccable/review/comicinfo-protection-${testInfo.project.name}-light.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/comicinfo-protection-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.remove("dark"));
   await editor.getByRole("button", { name: "Queue save", exact: true }).click();
   await expect.poll(() => submissions.length).toBe(1);
   expect(submissions[0]).toMatchObject({

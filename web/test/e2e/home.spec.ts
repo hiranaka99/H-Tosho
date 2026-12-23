@@ -1,8 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { test } from "./webApp";
 import { renderStamp } from "./renderStamp";
-import fs from "node:fs";
-import path from "node:path";
 import { coverImage } from "../../../server/test/fixtures/coverImage";
 import type {
   MetadataHistoryDetail,
@@ -376,7 +374,7 @@ test("Not a match persists the displayed candidate identity and can be undone; d
 
 test("review opens the discovered candidate directly, returns to provider matches, and previews galleries on Home", async ({
   page,
-}, testInfo) => {
+}) => {
   await page.route("**/api/series/11", (route) =>
     route.fulfill({
       json: seriesDetail({
@@ -465,9 +463,6 @@ test("review opens the discovered candidate directly, returns to provider matche
   await expect(
     dialog.getByText("Searching providers…", { exact: true })
   ).toHaveCount(0);
-  await dialog.screenshot({
-    path: `.impeccable/review/home-back-to-matches-${testInfo.project.name}.png`,
-  });
   await dialog.getByRole("button", { name: /Summer anthology/ }).click();
   await expect(
     dialog.getByText("Proposed summary", { exact: true })
@@ -583,7 +578,7 @@ test("Home match search shows a recoverable error after Back to matches and hand
 
 test("download discovery updates Home automatically and explains its review-only outcome in Tasks and Settings", async ({
   page,
-}, testInfo) => {
+}) => {
   let done = false;
   const job = () => ({
     id: 71,
@@ -629,9 +624,6 @@ test("download discovery updates Home automatically and explains its review-only
   await expect(
     page.getByText("Checking 0 of 1 galleries", { exact: true })
   ).toHaveCount(0);
-  await page.locator('section[aria-labelledby="home-matches"]').screenshot({
-    path: `.impeccable/review/download-discovery-home-${testInfo.project.name}.png`,
-  });
   await navigate(page, "Tasks");
   await page
     .getByRole("button", {
@@ -651,9 +643,6 @@ test("download discovery updates Home automatically and explains its review-only
       exact: true,
     })
   ).toBeVisible();
-  await dialog.screenshot({
-    path: `.impeccable/review/download-discovery-job-${testInfo.project.name}.png`,
-  });
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await page.route("**/api/settings/downloader", (route) =>
@@ -679,7 +668,7 @@ test("download discovery updates Home automatically and explains its review-only
 
 test("field protection persists across candidate review and prevents selecting protected fields", async ({
   page,
-}, testInfo) => {
+}) => {
   let policy = { lockedFields: [] as string[], revision: 0 };
   await page.route("**/api/series/11/field-locks", async (route) => {
     if (route.request().method() === "PUT") {
@@ -751,15 +740,6 @@ test("field protection persists across candidate review and prevents selecting p
     lockedRow.getByRole("button", { name: "Unlock Description", exact: true })
   ).toBeVisible();
   expect(policy.lockedFields).toEqual(["summary"]);
-  await dialog.screenshot({
-    path: `.impeccable/review/field-protection-${testInfo.project.name}.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await dialog.screenshot({
-    path: `.impeccable/review/field-protection-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
   await page.keyboard.press("Escape");
   await page
     .getByRole("button", { name: "Review match", exact: false })
@@ -776,7 +756,7 @@ test("field protection persists across candidate review and prevents selecting p
 
 test("metadata history browses observed values, archive changes and older pages", async ({
   page,
-}, testInfo) => {
+}) => {
   let historyRequests = 0;
   const entry = {
     id: "recorded-update",
@@ -935,21 +915,6 @@ test("metadata history browses observed values, archive changes and older pages"
     (element) => element.scrollWidth > element.clientWidth + 1
   );
   expect(overflow).toBe(false);
-  await toggle.scrollIntoViewIfNeeded();
-  await page.screenshot({
-    path: `.impeccable/review/metadata-history-${testInfo.project.name}.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-history-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
-  await panel.getByText("Number", { exact: true }).scrollIntoViewIfNeeded();
-  await page.screenshot({
-    path: `.impeccable/review/metadata-history-${testInfo.project.name}-archive-dark.png`,
-    animations: "disabled",
-  });
   await panel
     .getByRole("button", { name: "Older changes", exact: true })
     .click();
@@ -966,7 +931,7 @@ test("metadata history browses observed values, archive changes and older pages"
 
 test("series-cover history shows retained images and locks, retries image loading and keeps uncertain readback distinct", async ({
   page,
-}, testInfo) => {
+}) => {
   const snapshot = {
     series: { id: 11, libraryId: 7, name: match.name },
     fields: {
@@ -1162,18 +1127,6 @@ test("series-cover history shows retained images and locks, retries image loadin
   await expect(
     covers.getByRole("button", { name: "Retry before cover", exact: true })
   ).toBeVisible();
-  await covers.evaluate((element) =>
-    element.scrollIntoView({ block: "center" })
-  );
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h4-image-error-${testInfo.project.name}-light.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h4-image-error-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
   beforeFailed = false;
   await covers
     .getByRole("button", { name: "Retry before cover", exact: true })
@@ -1204,18 +1157,6 @@ test("series-cover history shows retained images and locks, retries image loadin
       (element) => element.scrollWidth > element.clientWidth + 1
     )
   ).toBe(false);
-  await covers.evaluate((element) =>
-    element.scrollIntoView({ block: "center" })
-  );
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h4-images-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.remove("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h4-images-${testInfo.project.name}-light.png`,
-    animations: "disabled",
-  });
   await dialog
     .getByRole("button", { name: "View changes", exact: true })
     .nth(1)
@@ -1227,18 +1168,6 @@ test("series-cover history shows retained images and locks, retries image loadin
   await expect(
     covers.getByText("Kavita cover lock: Not recorded", { exact: true })
   ).toBeVisible();
-  await covers.evaluate((element) =>
-    element.scrollIntoView({ block: "center" })
-  );
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h4-unverified-${testInfo.project.name}-light.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h4-unverified-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
   await dialog
     .getByRole("button", { name: "View changes", exact: true })
     .nth(2)
@@ -1250,18 +1179,6 @@ test("series-cover history shows retained images and locks, retries image loadin
   await expect(
     covers.getByRole("img", { name: "Before recorded cover", exact: true })
   ).toHaveCount(0);
-  await covers.evaluate((element) =>
-    element.scrollIntoView({ block: "center" })
-  );
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h4-absence-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.remove("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h4-absence-${testInfo.project.name}-light.png`,
-    animations: "disabled",
-  });
   await dialog
     .getByRole("button", { name: "View changes", exact: true })
     .nth(3)
@@ -1273,7 +1190,7 @@ test("series-cover history shows retained images and locks, retries image loadin
 
 test("cover restore requires refreshed protection, explicit unreadable native locks and renewed conversion consent", async ({
   page,
-}, testInfo) => {
+}) => {
   const entry = {
     id: "cover-restore-source",
     sequence: 1,
@@ -1584,9 +1501,9 @@ test("cover restore requires refreshed protection, explicit unreadable native lo
   await expect(
     restore.getByText("Loading retained cover…", { exact: true })
   ).toHaveCount(0);
-  await restore
-    .getByRole("heading", { name: "Cover image changes", exact: true })
-    .evaluate((element) => element.scrollIntoView({ block: "start" }));
+  await expect(
+    restore.getByRole("heading", { name: "Cover image changes", exact: true })
+  ).toBeVisible();
   await expect(
     restore
       .getByRole("img", { name: "Current recorded cover", exact: true })
@@ -1597,25 +1514,6 @@ test("cover restore requires refreshed protection, explicit unreadable native lo
       (element) => element.scrollWidth > element.clientWidth + 1
     )
   ).toBe(false);
-  await page.screenshot({
-    path: `.impeccable/review/metadata-cover-restore-${testInfo.project.name}-light.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-cover-restore-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
-  await consent.scrollIntoViewIfNeeded();
-  await page.screenshot({
-    path: `.impeccable/review/metadata-cover-consent-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.remove("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-cover-consent-${testInfo.project.name}-light.png`,
-    animations: "disabled",
-  });
   await consent.check();
   expect(requested!.fields).toEqual([]);
   expect(
@@ -1700,7 +1598,7 @@ test("metadata history retries failed loading and explains an empty history", as
 
 test("metadata restore requires preview review, preserves locks by default and queues only selected fields", async ({
   page,
-}, testInfo) => {
+}) => {
   const entry = {
     id: "restore-source",
     sequence: 1,
@@ -1941,11 +1839,6 @@ test("metadata restore requires preview review, preserves locks by default and q
       .getByText("Later edit: restoring will replace newer values.")
       .first()
   ).toBeVisible();
-  await restore
-    .getByRole("checkbox", {
-      name: "I reviewed these current and restore values.",
-    })
-    .scrollIntoViewIfNeeded();
   expect(
     await restore.evaluate(
       (element) => element.scrollWidth > element.clientWidth + 1
@@ -1956,15 +1849,6 @@ test("metadata restore requires preview review, preserves locks by default and q
       .getByRole("button", { name: "Queue restore", exact: true })
       .boundingBox())!.height
   ).toBeGreaterThanOrEqual(44);
-  await page.screenshot({
-    path: `.impeccable/review/metadata-restore-${testInfo.project.name}.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-restore-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
   await restore
     .getByRole("checkbox", {
       name: "I reviewed these current and restore values.",
@@ -1982,7 +1866,7 @@ test("metadata restore requires preview review, preserves locks by default and q
 
 test("title and archive restoration reviews paired files, explicit XML replacement and stale-file conflicts", async ({
   page,
-}, testInfo) => {
+}) => {
   const entry = {
     id: "archive-source",
     sequence: 1,
@@ -2192,18 +2076,6 @@ test("title and archive restoration reviews paired files, explicit XML replaceme
   await expect(
     restore.getByText(`${target} · Paired title`, { exact: true })
   ).toBeVisible();
-  await restore
-    .getByText(`${target} · Paired title`, { exact: true })
-    .evaluate((element) => element.scrollIntoView({ block: "center" }));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h3-paired-${testInfo.project.name}-light.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h3-paired-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
   await restore.locator("summary").filter({ hasText: target }).click();
   await restore
     .getByRole("checkbox", {
@@ -2239,37 +2111,15 @@ test("title and archive restoration reviews paired files, explicit XML replaceme
     restore.getByText(/This replaces all current XML with the saved document/)
   ).toBeVisible();
   await restore
-    .getByText(/This replaces all current XML with the saved document/)
-    .evaluate((element) => element.scrollIntoView({ block: "center" }));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h3-selection-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.remove("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h3-selection-${testInfo.project.name}-light.png`,
-    animations: "disabled",
-  });
-  await restore
     .getByRole("button", { name: "Preview restore", exact: true })
     .click();
   expect(selected!.archives).toEqual([{ id: 17, mode: "document" }]);
   await expect(
     restore.getByRole("button", { name: "Queue restore", exact: true })
   ).toBeDisabled();
-  await restore
-    .getByText("Review required", { exact: true })
-    .scrollIntoViewIfNeeded();
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h3-conflict-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.remove("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h3-conflict-${testInfo.project.name}-light.png`,
-    animations: "disabled",
-  });
+  await expect(
+    restore.getByText("Review required", { exact: true })
+  ).toBeVisible();
   await restore
     .getByRole("button", { name: "Refresh restore preview", exact: true })
     .click();
@@ -2294,7 +2144,7 @@ test("title and archive restoration reviews paired files, explicit XML replaceme
 
 test("metadata restore conflicts require explicit protection unlock and a fresh preview; queue errors stay reviewable", async ({
   page,
-}, testInfo) => {
+}) => {
   let policy = { lockedFields: [] as string[], revision: 0 };
   let previews = 0;
   let approvals = 0;
@@ -2483,19 +2333,6 @@ test("metadata restore conflicts require explicit protection unlock and a fresh 
     restore.getByRole("button", { name: "Queue restore", exact: true })
   ).toBeDisabled();
   await restore
-    .getByText("Description is protected; review required")
-    .scrollIntoViewIfNeeded();
-  await page.screenshot({
-    path: `.impeccable/review/metadata-restore-conflict-${testInfo.project.name}-light.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-restore-conflict-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.remove("dark"));
-  await restore
     .getByRole("button", { name: "Unlock Description", exact: true })
     .first()
     .click();
@@ -2549,7 +2386,7 @@ test("metadata restore conflicts require explicit protection unlock and a fresh 
 
 test("restore Tasks show verified fields and send failed restores back to series history instead of retry", async ({
   page,
-}, testInfo) => {
+}) => {
   const base = {
     type: "restore-metadata",
     payload: { seriesId: 11, planId: "approved-plan" },
@@ -2653,20 +2490,9 @@ test("restore Tasks show verified fields and send failed restores back to series
       { exact: true }
     )
   ).toBeVisible();
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h3-task-${testInfo.project.name}-light.png`,
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await page.screenshot({
-    path: `.impeccable/review/metadata-h3-task-${testInfo.project.name}-dark.png`,
-    animations: "disabled",
-  });
 });
 
-test("responsive visual review in light and dark themes", async ({
-  page,
-}, testInfo) => {
+test("nothing on Home runs past the screen edge", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addStyleTag({
     content:
@@ -2675,7 +2501,7 @@ test("responsive visual review in light and dark themes", async ({
   await page.evaluate(() => document.fonts.ready);
   await expect(page.locator("main img").first()).toBeVisible();
   await page.locator("main img").evaluateAll((images) => {
-    // Off-screen and responsive-hidden covers still need loading for captures.
+    // Load off-screen and responsive-hidden covers too, so their real sizes count.
     images.forEach((image) => {
       (image as HTMLImageElement).loading = "eager";
     });
@@ -2684,13 +2510,6 @@ test("responsive visual review in light and dark themes", async ({
         (image as HTMLImageElement).decode().catch(() => {})
       )
     );
-  });
-  const output = path.resolve(".impeccable/review");
-  fs.mkdirSync(output, { recursive: true });
-  const name = testInfo.project.name;
-  await page.screenshot({
-    path: path.join(output, `${name}.png`),
-    fullPage: true,
   });
   const overflow = await page.evaluate(() =>
     [...document.querySelectorAll("main, main *")]
@@ -2707,40 +2526,6 @@ test("responsive visual review in light and dark themes", async ({
       .slice(0, 8)
   );
   expect(overflow).toEqual([]);
-  await page.evaluate(() => {
-    document.documentElement.classList.add("dark");
-    document.querySelector("main")?.scrollTo(0, 0);
-  });
-  await page.screenshot({
-    path: path.join(output, `${name}-dark.png`),
-    fullPage: true,
-  });
-  await page
-    .locator('section[aria-labelledby="home-matches"]')
-    .evaluate((element) => element.scrollIntoView({ block: "start" }));
-  await page.screenshot({
-    path: path.join(output, `${name}-queues-dark.png`),
-    fullPage: true,
-  });
-  await page
-    .locator('section[aria-labelledby="home-activity"]')
-    .evaluate((element) => element.scrollIntoView({ block: "start" }));
-  await page.screenshot({
-    path: path.join(output, `${name}-activity-dark.png`),
-    fullPage: true,
-  });
-  await page.evaluate(() => document.documentElement.classList.remove("dark"));
-  await page.screenshot({
-    path: path.join(output, `${name}-activity.png`),
-    fullPage: true,
-  });
-  await page
-    .locator('section[aria-labelledby="home-matches"]')
-    .evaluate((element) => element.scrollIntoView({ block: "start" }));
-  await page.screenshot({
-    path: path.join(output, `${name}-queues.png`),
-    fullPage: true,
-  });
 });
 
 test("Download posts straight to enqueue and reviews a duplicate refusal", async ({

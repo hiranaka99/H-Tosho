@@ -124,20 +124,6 @@ test("Following has no delivery log or digest settings while Discord and Task hi
   expect(
     (await (await page.request.get("/api/settings")).json()).notifications
   ).toEqual(saved);
-  const settingsCard = page
-    .getByRole("heading", { name: "Notifications", exact: true })
-    .locator("..")
-    .locator("..");
-  await settingsCard.screenshot({
-    path: testInfo.outputPath("discord-settings-light.png"),
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await settingsCard.screenshot({
-    path: testInfo.outputPath("discord-settings-dark.png"),
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.remove("dark"));
   expect(
     (
       await page.request.put("/api/settings/notifications", {
@@ -209,10 +195,6 @@ test("Following has no delivery log or digest settings while Discord and Task hi
   await task.locator("summary", { hasText: /^Logs \(/ }).click();
   await expect(task).toContainText("Discord notification sent for");
   await expect(task.getByLabel("Following delivery status")).toHaveCount(0);
-  await task.screenshot({
-    path: testInfo.outputPath("following-task-history.png"),
-    animations: "disabled",
-  });
   await page.request.post(`/api/__test/discord/${project}/mode`, {
     data: { mode: "unknown" },
   });

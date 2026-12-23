@@ -1,6 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { downloadTask, jobFixture } from "./fixtures";
 
 const gallery = {
@@ -19,29 +17,6 @@ async function selectGardenGallery(page: Page) {
   await page
     .getByRole("button", { name: `Select ${gallery.title}`, exact: true })
     .click();
-}
-
-async function capture(page: Page, testInfo: TestInfo, menu: string) {
-  const directory = path.resolve(".impeccable/review");
-  fs.mkdirSync(directory, { recursive: true });
-  await page.locator("main").evaluate((element) => {
-    element.scrollTop = 0;
-  });
-  for (const theme of ["light", "dark"]) {
-    await page.evaluate(
-      (value) =>
-        document.documentElement.classList.toggle("dark", value === "dark"),
-      theme
-    );
-    await page.screenshot({
-      path: path.join(
-        directory,
-        `${menu}-${testInfo.project.name}-${theme}.png`
-      ),
-      fullPage: true,
-      animations: "disabled",
-    });
-  }
 }
 
 test.beforeEach(async ({ page }) => {
@@ -716,7 +691,7 @@ test("library merge waits for invalidated sources and refreshes untouched chapte
 
 test("library merges apply the chosen name independently of a custom folder", async ({
   page,
-}, testInfo) => {
+}) => {
   await page.goto("/libraries/7");
   await page
     .getByRole("button", { name: "Select to merge", exact: true })
@@ -760,7 +735,6 @@ test("library merges apply the chosen name independently of a custom folder", as
     })
     .check();
   await expect(queue).toBeEnabled();
-  await capture(page, testInfo, "library-merge-name");
   expect(
     await dialog.evaluate(
       (element) => element.scrollWidth <= element.clientWidth
@@ -1072,10 +1046,8 @@ for (const tab of ["search", "recommend"]) {
 
   test(`${tab} supports optional rename when adding to an existing series`, async ({
     page,
-  }, testInfo) => {
+  }) => {
     await selectGallery(page);
-    if (tab === "recommend")
-      await capture(page, testInfo, "recommended-merge-selection");
     await page
       .getByRole("button", { name: "Add to existing series", exact: true })
       .filter({ visible: true })
@@ -1121,7 +1093,7 @@ for (const tab of ["search", "recommend"]) {
 
   test(`${tab} can choose the name for a newly merged download`, async ({
     page,
-  }, testInfo) => {
+  }) => {
     await selectGallery(page);
     await page
       .getByRole("button", { name: "Merge into new series", exact: true })
@@ -1134,7 +1106,6 @@ for (const tab of ["search", "recommend"]) {
     const name = dialog.getByLabel("Merged series name", { exact: true });
     await expect(name).toHaveValue(gallery.title);
     await name.fill("Garden Collection");
-    if (tab === "search") await capture(page, testInfo, "new-merge-name");
     let submission: Record<string, unknown> | undefined;
     await page.route("**/api/downloads/merged", (route) => {
       if (route.request().method() !== "POST") return route.fallback();
@@ -1233,9 +1204,7 @@ test("three selected galleries are submitted as one merged batch with their chap
   ]);
 });
 
-test("gallery details show searchable groups and circles", async ({
-  page,
-}, testInfo) => {
+test("gallery details show searchable groups and circles", async ({ page }) => {
   const queries: string[] = [];
   await page.route("**/api/doujin/search", (route) => {
     queries.push(route.request().postDataJSON().query);
@@ -1271,22 +1240,6 @@ test("gallery details show searchable groups and circles", async ({
     "title",
     "Search Hitomi.la for “group:shirukke_no_ooi_zakuro”"
   );
-  const directory = path.resolve(".impeccable/review");
-  fs.mkdirSync(directory, { recursive: true });
-  for (const theme of ["light", "dark"]) {
-    await page.evaluate(
-      (value) =>
-        document.documentElement.classList.toggle("dark", value === "dark"),
-      theme
-    );
-    await dialog.screenshot({
-      path: path.join(
-        directory,
-        `gallery-circles-${testInfo.project.name}-${theme}.png`
-      ),
-      animations: "disabled",
-    });
-  }
   await circle.click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(() => queries).toContain("group:shirukke_no_ooi_zakuro");
