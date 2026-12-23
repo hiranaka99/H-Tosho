@@ -14,6 +14,8 @@ const { fetchCandidatesToFileWithRetry } =
   await import("../src/downloader/requests.js");
 const { canonicalTitle, levenshtein, scoreCanonical } =
   await import("../src/match/normalize.js");
+const { canBatchProviderMetadata } =
+  await import("../src/match/autoMatcher.js");
 const { AniListProvider } = await import("../src/providers/anilist.js");
 const { mangaDexProvider } = await import("../src/providers/mangadex.js");
 const { setWatchedSearchIntervalMinutes } =
@@ -139,6 +141,20 @@ describe("Wave 2 backend performance primitives", () => {
       "a contained title scores by the letters of the longer one it covers"
     );
     assert.equal(scoreCanonical("", canonicalTitle("Anything")), 0);
+  });
+
+  test("canBatchProviderMetadata distinguishes prototype batch support from monkey-patched instances", () => {
+    const protoProvider = new AniListProvider();
+    assert.equal(canBatchProviderMetadata(protoProvider), true);
+
+    const mockedSingle = new AniListProvider();
+    mockedSingle.getSeriesMetadata = async () => {
+      throw new Error("mocked");
+    };
+    assert.equal(canBatchProviderMetadata(mockedSingle), false);
+
+    mockedSingle.getSeriesMetadataBatch = async () => new Map();
+    assert.equal(canBatchProviderMetadata(mockedSingle), true);
   });
 
   test("AniListProvider.getSeriesMetadataBatch chunks requests and maps results by ID", async () => {
