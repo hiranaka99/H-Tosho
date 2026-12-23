@@ -1785,8 +1785,10 @@ async function hydrateSearchIds(
   limit: number,
   opts?: DoujinSearchOptions,
   signal?: AbortSignal,
-  requireMetadata = false,
-  searchText = false
+  {
+    requireMetadata,
+    searchText,
+  }: Pick<DoujinSearchPageOptions, "requireMetadata" | "searchText"> = {}
 ): Promise<DoujinSearchResult[]> {
   const target = Math.max(limit, 1);
   const rawSkip = Math.max(opts?.skip ?? 0, 0);
@@ -1929,8 +1931,7 @@ export const hitomiProvider: DoujinProvider = {
       limit,
       undefined,
       opts?.signal,
-      opts?.requireMetadata,
-      opts?.searchText
+      opts
     );
     if (offset < ids.length && !items.length)
       throw new Error("Could not load this Hitomi results page. Please retry.");

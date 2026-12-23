@@ -818,6 +818,12 @@ for (const { query, expected } of [
   { query: 'language:japanese "k-on!"', expected: "language:japanese k on" },
   // Nothing was dropped, so an exclusion on its own still runs.
   { query: '-"full color"', expected: "language:english" },
+  { query: "Re:Zero", expected: "Re Zero" },
+  { query: '"Ｆｕｌｌ color"', expected: "Full color" },
+  // Alone, a number would open the gallery with that ID.
+  { query: "300!", expected: "300 language:english" },
+  { query: '"2023"', expected: "2023 language:english" },
+  { query: "1984 or", expected: "1984 language:english" },
 ]) {
   test(`Hitomi searches the words of ${query}`, async () => {
     const { lane, queries } = await hitomiLane(query);
@@ -881,15 +887,13 @@ async function hitomiSearch(
 }
 
 test("a colon title searches Hitomi for its words and keeps the galleries that contain it", async () => {
-  const { found, lane, queries } = await hitomiSearch("Re:Zero", [
-    item("hitomi", "in-title", { title: "RE:ZERO After Story" }),
-    item("hitomi", "in-parody", {
-      parodies: ["re zero kara hajimeru isekai seikatsu"],
-    }),
-    item("hitomi", "apart", { title: "Zero Regrets, Re Edition" }),
-    item("hitomi", "longer-word", { title: "Re Zeroed" }),
+  const { found, lane, queries } = await hitomiSearch("Ne:Mura", [
+    item("hitomi", "in-title", { title: "NE:MURA After Story" }),
+    item("hitomi", "in-parody", { parodies: ["ne mura no natsuyasumi"] }),
+    item("hitomi", "apart", { title: "Mura Diary, Ne Edition" }),
+    item("hitomi", "longer-word", { title: "Ne Murasaki" }),
   ]);
-  assert.deepEqual(queries, ["Re Zero"]);
+  assert.deepEqual(queries, ["Ne Mura"]);
   assert.deepEqual(found, ["in-title", "in-parody"]);
   assert.equal(lane?.status, "exhausted");
   assert.equal(lane?.message, undefined);
@@ -930,6 +934,17 @@ test("a phrase exclusion leaves out the Hitomi galleries that contain it", async
   ]);
   assert.deepEqual(queries, ["sample"]);
   assert.deepEqual(found, ["plain"]);
+});
+
+test("a quoted exclusion is a phrase even when punctuation joins its words", async () => {
+  const { found, lane, queries } = await hitomiSearch('sample -"full-color"', [
+    item("hitomi", "coloured", { tags: ["full color"] }),
+    item("hitomi", "plain"),
+  ]);
+  assert.deepEqual(queries, ["sample"]);
+  assert.deepEqual(found, ["plain"]);
+  assert.equal(lane?.watchQuery, undefined);
+  assert.equal(nhentaiQueries.at(-1), '-"full-color" sample');
 });
 
 test("every phrase of a query is checked", async () => {
@@ -1011,6 +1026,36 @@ test("a page of Hitomi candidates without the phrase is not the end of the searc
     ["w300"]
   );
 });
+
+for (const sort of ["default", "popular-week"] as const) {
+  test(`a phrase without Hitomi matches does not hold back the other sources (${sort})`, async () => {
+    hitomiItems = wordMatches(1_200, [1_000]).map((gallery) => ({
+      ...gallery,
+      uploadedAt: "2026-05-20T00:00:00.000Z",
+    }));
+    nhentaiItems = Array.from({ length: 60 }, (_, i) =>
+      item("nhentai", `n${i}`, {
+        artists: [`Other ${i}`],
+        uploadedAt: "2026-05-01T00:00:00.000Z",
+      })
+    );
+    let page = await runUnifiedSearch(
+      { query: '"red moon"', sort, principal: PRINCIPAL },
+      new AbortController().signal
+    );
+    const sizes = [page.items.length];
+    const seen = page.items.map((entry) => entry.primary.galleryId);
+    while (page.hasMore) {
+      page = await nextPage(page);
+      sizes.push(page.items.length);
+      seen.push(...page.items.map((entry) => entry.primary.galleryId));
+    }
+    assert.deepEqual(sizes.slice(0, 2), [25, 25]);
+    assert.equal(seen.length, 61);
+    assert.equal(new Set(seen).size, 61);
+    assert.ok(seen.includes("w1000"));
+  });
+}
 
 test("a phrase search stops asking Hitomi once it has a full page", async () => {
   const all = Array.from({ length: 200 }, (_, i) => i);
@@ -1194,6 +1239,13 @@ for (const {
     assert.ok(lanes.ehentai.watchQuery);
   });
 }
+
+test("a phrase can be followed on nHentai and E-Hentai, not on Hitomi", async () => {
+  const { lanes } = await askEverySource('"full color"');
+  assert.equal(lanes.hitomi.watchQuery, undefined);
+  assert.equal(lanes.nhentai.watchQuery, '"full color"');
+  assert.match(lanes.ehentai.watchQuery ?? "", /^"full color"/);
+});
 
 test("an nHentai note covers both a searched and an excluded gendered tag", async () => {
   const { lanes } = await askEverySource("female:glasses -male:beard");

@@ -21,6 +21,7 @@ import { ehentaiExactTag as exactTag } from "../contracts/doujinProviders/ehenta
 import {
   HITOMI_DEFAULT_LANGUAGE,
   HITOMI_TAG_NAMESPACES,
+  hitomiDescriptor,
   hitomiFilterTerm as hitomiTerm,
 } from "../contracts/doujinProviders/hitomi.js";
 import {
@@ -53,6 +54,15 @@ const FILTER_ALIASES_TO_CANONICAL: Record<string, SharedFilter> = {
   languages: "language",
   tags: "tag",
 };
+
+/** The shared filter a name or one of its other spellings stands for. */
+export function sharedFilter(name: string): SharedFilter | null {
+  const lower = name.toLowerCase();
+  if (isOneOf(SHARED_FILTERS, lower)) return lower;
+  return Object.hasOwn(FILTER_ALIASES_TO_CANONICAL, lower)
+    ? FILTER_ALIASES_TO_CANONICAL[lower]
+    : null;
+}
 
 /**
  * Filters only some Doujin Providers read (with E-Hentai's short forms). They
@@ -180,12 +190,7 @@ function readToken(raw: string, quotedValue: boolean): Token {
   const field = /^([a-z_]+):(.*)$/is.exec(value);
   if (field) {
     const alias = field[1].toLowerCase();
-    const namespace =
-      alias in FILTER_ALIASES_TO_CANONICAL
-        ? FILTER_ALIASES_TO_CANONICAL[alias]
-        : isOneOf(SHARED_FILTERS, alias)
-          ? alias
-          : null;
+    const namespace = sharedFilter(alias);
     if (namespace) return { kind: "filter", namespace, value: field[2].trim() };
     // `name:"value"` is filter syntax whatever the name.
     if (quotedValue || PROVIDER_FILTERS.has(alias))
@@ -199,9 +204,6 @@ function readToken(raw: string, quotedValue: boolean): Token {
   if (!word) return { kind: "separator" };
   return { kind: word.includes(":") ? "phrase" : "keyword", value: word };
 }
-
-/** Whether an excluded value is exact text rather than a single keyword. */
-const isExactText = (value: string): boolean => /[\s:]/.test(value);
 
 /** Tokenize raw input into plain terms, quoted phrases, and namespace filters.
  *  Rejects unmatched quotes, provider-only filters, and over-long input. */
@@ -336,9 +338,10 @@ export function parseCommonQuery(raw: string): ParsedCommonQuery {
     };
   const exclusions = terms
     .filter((t) => t.excluded)
-    .map((t): { namespace: string | null; value: string } => ({
+    .map((t): CommonSearchQuery["exclusions"][number] => ({
       namespace: t.kind === "filter" ? (t.namespace ?? null) : null,
       value: t.value,
+      ...(t.kind === "phrase" ? { phrase: true } : {}),
     }));
 
   if (
@@ -357,7 +360,8 @@ export interface CompiledLaneQuery {
   query: string;
   /** Lane-level language option, compiled by the provider into its native syntax. */
   language?: string;
-  /** Phrases the provider's index can't search: the lane checks its results. */
+  /** Phrases the Doujin Provider's index can't search: the lane checks its
+   *  results. */
   phrases?: PhraseCheck;
   /** Set when the lane runs, but reads a filter more loosely than it is typed. */
   note?: string;
@@ -392,7 +396,7 @@ export function compileHitomi(q: CommonSearchQuery): CompiledLaneQuery {
     if (ex.namespace) {
       for (const term of hitomiBranches(ex.namespace, ex.value))
         out.push(`-${term}`);
-    } else if (isExactText(ex.value)) {
+    } else if (ex.phrase) {
       if (wordsOf(ex.value).length) excludedPhrases.push(ex.value);
     } else {
       const word = ex.value.replace(AROUND_WORD, "");
@@ -420,8 +424,14 @@ export function compileHitomi(q: CommonSearchQuery): CompiledLaneQuery {
     required: q.phrases.filter((phrase) => wordsOf(phrase).length),
     excluded: excludedPhrases,
   };
+  // Name the default language when the phrase exclusions left no term, and next
+  // to a number, which Hitomi would open as a gallery ID on its own.
+  const query = out.join(" ");
+  const needsLanguage =
+    !query || hitomiDescriptor.parseGalleryReference(query, { bareId: true });
+  if (needsLanguage) out.push(`language:${HITOMI_DEFAULT_LANGUAGE}`);
   return {
-    query: out.join(" ") || `language:${HITOMI_DEFAULT_LANGUAGE}`,
+    query: out.join(" "),
     ...(phrases.required.length || phrases.excluded.length ? { phrases } : {}),
   };
 }
@@ -474,7 +484,7 @@ export function compileNhentai(q: CommonSearchQuery): CompiledLaneQuery {
     out.push(
       ex.namespace
         ? `-${nhentaiNamespace(ex.namespace)}:${quote(ex.value)}`
-        : isExactText(ex.value)
+        : ex.phrase
           ? `-${quote(ex.value)}`
           : `-${ex.value}`
     );
@@ -505,7 +515,7 @@ export function compileEhentai(q: CommonSearchQuery): CompiledLaneQuery {
       out.push(`-${ex.namespace}:${exactTag(ex.value)}`);
     } else {
       out.push(
-        `-${isExactText(ex.value) ? `"` + ex.value.replace(/"/g, "") + '"' : ex.value}`
+        `-${ex.phrase ? `"` + ex.value.replace(/"/g, "") + '"' : ex.value}`
       );
     }
   }

@@ -696,8 +696,8 @@ test("a search page gives every title, tag and name on request, beyond the short
     title: "Moon Story",
     japanese_title: "月の物語",
     tags: tags.map((tag) => ({ tag, female: "1", male: "" })),
-    parodys: [{ parody: "re zero", url: "/series/re%20zero-all.html" }],
-    characters: [{ character: "rem" }],
+    parodys: [{ parody: "paper harbour" }],
+    characters: [{ character: "lumi" }],
     artists: [{ artist: "lantern keeper" }],
     groups: [{ group: "night press" }],
   });
@@ -710,8 +710,8 @@ test("a search page gives every title, tag and name on request, beyond the short
     "Moon Story",
     "月の物語",
     ...tags,
-    "re zero",
-    "rem",
+    "paper harbour",
+    "lumi",
     "lantern keeper",
     "night press",
   ]);

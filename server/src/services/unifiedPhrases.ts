@@ -17,14 +17,14 @@ export interface PhraseCheck {
 
 const NOT_IN_WORDS = /[^\p{L}\p{N}\p{M}]+/u;
 
-/** The words of a text, without its punctuation. */
+/** The words of a text after Unicode normalization, without its punctuation. */
 export function wordsOf(text: string): string[] {
-  return text.split(NOT_IN_WORDS).filter(Boolean);
+  return text.normalize("NFKC").split(NOT_IN_WORDS).filter(Boolean);
 }
 
 /** A text's words with a space around each, so a match is of whole words. */
 const comparable = (text: string): string =>
-  ` ${wordsOf(text.normalize("NFKC").toLowerCase()).join(" ")} `;
+  ` ${wordsOf(text).join(" ").toLowerCase()} `;
 
 /** Whether a result contains every required phrase and no excluded one. */
 export function phraseMatcher(

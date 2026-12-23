@@ -696,7 +696,8 @@ behaviour is documented in the [README](../README.md) and the
 - Hitomi gallery-detail cache: `downloader/hitomi.ts` remembers the details a
   search result needs per gallery id (title, artists, groups, series,
   characters, tags with namespaces, gallery type, language, page count, upload
-  date, and the cover's file hash and extension), in memory for 6 hours, at
+  date, the cover's file hash and extension, and the uncut titles, tags and
+  names a phrase is looked for in), in memory for 6 hours, at
   most 5,000 entries, least recently used evicted first. Search and search
   pages read it, so Following checks, recommendations and All sources lanes
   only fetch galleries they haven't seen recently; concurrent detail requests
@@ -810,7 +811,7 @@ behaviour is documented in the [README](../README.md) and the
   answers. On that streamed first page Hitomi is asked for one 12-item
   hydration wave per chunk. Under either sort any lane slower than the
   12-second lane deadline is reported unavailable and retryable while the
-  others settle.
+  others settle, unless it has checked part of a phrase chunk (below).
 - `services/unifiedQuery.ts` parses the shared query syntax once and compiles it
   per Doujin Provider. A lane runs only if its Doujin Provider can represent
   the query without widening it, and is `unsupported-query` otherwise. The one
@@ -826,8 +827,10 @@ behaviour is documented in the [README](../README.md) and the
   titles, tags and names (`searchText`). A chunk checks up to 100 candidates,
   25 at a time, and stops at a full page; its continuation is the first
   candidate not checked. One that reaches the lane deadline returns what it
-  has, and its lane is not fetched again for that page. Such a lane offers no
-  watch query, because a watch would run without the check.
+  has, and its lane is not fetched again for that page. Under **Newest** such a
+  lane stops holding the other lanes back once the page's extra chunks are
+  spent, so its later matches can follow older cards. It offers no watch query,
+  because a watch would run without the check.
 - Late details: nHentai lists tag ids only, and looking up unknown ones can
   take several paced requests. With `deferMetadata`, its `searchPage` returns
   such results at once, marked `detailsPending` and without artists or tags,

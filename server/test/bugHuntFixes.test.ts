@@ -45,7 +45,7 @@ describe("unified search: a dash between words", () => {
     assert.deepEqual(query.keywords, ["Sword"]);
     assert.deepEqual(query.exclusions, [
       { namespace: null, value: "Extra" },
-      { namespace: null, value: "side story" },
+      { namespace: null, value: "side story", phrase: true },
       { namespace: "artist", value: "two words" },
     ]);
   });
@@ -89,7 +89,9 @@ describe("unified search: a colon inside a title", () => {
 
   it("excludes a title with a colon as exact text", () => {
     const query = parsed("Subaru -Re:Zero");
-    assert.deepEqual(query.exclusions, [{ namespace: null, value: "Re:Zero" }]);
+    assert.deepEqual(query.exclusions, [
+      { namespace: null, value: "Re:Zero", phrase: true },
+    ]);
     assert.equal(compileNhentai(query).query, '-"Re:Zero" Subaru');
     assert.equal(compileEhentai(query).query, '-"Re:Zero" Subaru');
     assert.deepEqual(compileHitomi(query).phrases, {

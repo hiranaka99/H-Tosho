@@ -504,6 +504,8 @@ nothing else is not run there. Hitomi.la can't search phrases itself, so
 H-Tosho searches for the words and keeps the galleries that contain the phrase
 in one title, tag, parody, character, artist or circle. A rare phrase can give
 a short or empty page while there is more to check: **Load more** carries on.
+The other sources don't wait for it, so under **Newest** a match found later can
+appear below older cards.
 Following a search with a phrase watches the other sources but not Hitomi.la.
 
 The sort menu next to the search box offers **Newest** (the default) and

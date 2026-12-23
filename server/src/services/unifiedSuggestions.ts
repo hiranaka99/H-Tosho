@@ -7,7 +7,11 @@ import {
 import type { DoujinSource } from "../contracts/doujin.js";
 import { HITOMI_TAG_NAMESPACES } from "../contracts/doujinProviders/hitomi.js";
 import { isOneOf } from "../contracts/guards.js";
-import { parseCommonQuery, SHARED_FILTERS } from "./unifiedQuery.js";
+import {
+  parseCommonQuery,
+  SHARED_FILTERS,
+  sharedFilter,
+} from "./unifiedQuery.js";
 
 /** No Doujin Provider may hold All sources autocomplete up for longer. */
 const SUGGEST_DEADLINE_MS = 2_000;
@@ -30,7 +34,7 @@ function providerLookups(source: DoujinSource, lookup: string): string[] {
 }
 
 /** One Doujin Provider's answer, the most used tags first when it took several
- *  lookups. A provider with nothing to look up is skipped. */
+ *  lookups. A Doujin Provider with nothing to look up is skipped. */
 async function providerSuggestions(
   provider: DoujinProvider,
   lookup: string,
@@ -136,21 +140,8 @@ export async function unifiedSuggestions(
   signal?: AbortSignal
 ): Promise<DoujinSuggestion[]> {
   const field = /^([a-z]+):(.*)$/is.exec(query.trim());
-  const aliases: Record<string, string> = {
-    artists: "artist",
-    groups: "group",
-    circles: "group",
-    circle: "group",
-    parodies: "parody",
-    characters: "character",
-    languages: "language",
-    tags: "tag",
-  };
-  const namespace = field
-    ? (aliases[field[1].toLowerCase()] ?? field[1].toLowerCase())
-    : null;
-  if (namespace && !(SHARED_FILTERS as readonly string[]).includes(namespace))
-    return [];
+  const namespace = field ? sharedFilter(field[1]) : null;
+  if (field && !namespace) return [];
   const lookup = field ? `${namespace}:${field[2]}` : query.trim();
   const lanes = await answeredLanes(lookup, signal);
   const seen = new Set<string>();

@@ -217,8 +217,13 @@ export interface CommonSearchQuery {
       | "male";
     value: string;
   }>;
-  /** Negated terms: `-term` for keywords, `{namespace, value}` for filters. */
-  exclusions: Array<{ namespace: string | null; value: string }>;
+  /** Negated terms: `-term` for keywords, `{namespace, value}` for filters;
+   *  `phrase` marks exact text rather than a keyword. */
+  exclusions: Array<{
+    namespace: string | null;
+    value: string;
+    phrase?: true;
+  }>;
 }
 
 /** One real provider gallery inside a unified search entry. */

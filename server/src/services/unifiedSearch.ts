@@ -167,9 +167,9 @@ interface LaneState {
   /** Skipped only because its Doujin Provider lacks the chosen sort. */
   sortSkipped: boolean;
   retriesUsed: number;
-  /** Its last chunk ran out of time and returned what it had: the request being
-   *  served does not wait for another one. */
-  ranLong: boolean;
+  /** Its last chunk ran out of time (or failed part-way) and returned what it
+   *  had: the request being served does not ask it for another one. */
+  cutShort: boolean;
 }
 
 /** Why a lane does not run (see `laneSkip`). */
@@ -379,7 +379,7 @@ function makeLane(source: DoujinSource): LaneState {
     lastMergedAt: 0,
     sortSkipped: false,
     retriesUsed: 0,
-    ranLong: false,
+    cutShort: false,
   };
 }
 
@@ -690,7 +690,7 @@ function queryLaneSkip(
  * is full or the chunk has checked its share. The continuation is the first
  * candidate not checked yet, so a chunk without matches is not the end of the
  * lane. Out of time (or failing part-way), it returns what it has. The
- * provider's total counts word matches, so it is not passed on.
+ * Doujin Provider's total counts word matches, so it is not passed on.
  */
 async function fetchPhraseChunk(
   session: UnifiedSession,
@@ -726,7 +726,7 @@ async function fetchPhraseChunk(
     });
   } catch (error) {
     if (signal.aborted || next === start) throw error;
-    lane.ranLong = true;
+    lane.cutShort = true;
   }
   return { items, nextCursor: exhausted ? null : String(next), exhausted };
 }
@@ -1175,7 +1175,10 @@ async function fetchIdleLanes(
  * keeps its Doujin Provider's order; only the heads are compared. A lane that has
  * run dry but can continue may hold a newer card than every head, so nothing
  * is placed until it has been fetched; once the extra-chunk budget is spent
- * the page ends short rather than risk placing cards out of order.
+ * the page ends short rather than risk placing cards out of order. A lane
+ * checking for a phrase is the exception: it can stay dry for many pages, so
+ * past the budget the other lanes go on without it, and its later matches join
+ * the merge when they are found.
  */
 async function mergeByDate(
   session: UnifiedSession,
@@ -1190,18 +1193,15 @@ async function mergeByDate(
       (l) =>
         l.phase === "success" && laneAvailable(l) === 0 && hasContinuation(l)
     );
-    if (dry.length) {
-      if (
-        extraChunks >= MAX_EXTRA_CHUNKS_PER_REQUEST ||
-        dry.some((lane) => lane.ranLong)
-      )
-        break;
+    const fetchable = dry.filter((l) => !l.cutShort);
+    if (fetchable.length && extraChunks < MAX_EXTRA_CHUNKS_PER_REQUEST) {
       extraChunks += 1;
       await Promise.all(
-        dry.map((lane) => fetchLane(session, lane, signal, limit))
+        fetchable.map((lane) => fetchLane(session, lane, signal, limit))
       );
       continue;
     }
+    if (dry.some((l) => !session.compiled[l.source].phrases)) break;
     let next: LaneState | undefined;
     for (const lane of merging) {
       if (!laneAvailable(lane)) continue;
@@ -1234,7 +1234,7 @@ async function producePage(
 ): Promise<UnifiedSearchPage> {
   session.lastUsedAt = Date.now();
   assertSessionLive(session, session.context.principal);
-  for (const lane of session.lanes) lane.ranLong = false;
+  for (const lane of session.lanes) lane.cutShort = false;
 
   // Optional scoped retry: one failed/unavailable lane, at most once each.
   // A retry re-fetches only that lane and merges its new results into the
@@ -1309,7 +1309,7 @@ async function producePage(
         l.phase === "success" &&
         laneAvailable(l) === 0 &&
         hasContinuation(l) &&
-        !l.ranLong
+        !l.cutShort
     );
     if (!needing.length || extraChunks >= MAX_EXTRA_CHUNKS_PER_REQUEST) break;
     extraChunks += 1;
