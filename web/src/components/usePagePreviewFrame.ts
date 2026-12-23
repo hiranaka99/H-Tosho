@@ -75,7 +75,8 @@ function updatePreloads(
   entries: Map<number, PreloadedPage>,
   pages: readonly string[],
   fallbacks: readonly (string | null)[] | undefined,
-  page: number
+  page: number,
+  paced: boolean
 ) {
   const { first, last } = preloadRange(page, pages.length);
   const fallbackFor = (index: number) => fallbacks?.[index] ?? null;
@@ -95,23 +96,40 @@ function updatePreloads(
   const src = pages[page];
   if (!src) return undefined;
 
+  // A paced source answers in the order it was asked, so pages asked for
+  // earlier would hold up the selected one.
+  if (paced && entries.get(page)?.frame === undefined)
+    for (const [index, entry] of entries) {
+      if (index === page) break;
+      if (entry.frame !== undefined) continue;
+      entry.dispose();
+      entries.delete(index);
+    }
+
   const active =
     entries.get(page) ?? preloadPage(src, fallbackFor(page), "high");
   active.image.fetchPriority = "high";
   entries.set(page, active);
-  for (let index = first; index <= last; index++) {
-    const url = pages[index];
-    if (url && !entries.has(index))
-      entries.set(index, preloadPage(url, fallbackFor(index), "low"));
-  }
-  return active;
+  const preloadNearby = () => {
+    // Onwards first, then the previous page.
+    for (const index of [page + 1, page + 2, page - 1]) {
+      const url = pages[index];
+      if (url && index >= first && index <= last && !entries.has(index))
+        entries.set(index, preloadPage(url, fallbackFor(index), "low"));
+    }
+  };
+  if (!paced || active.frame !== undefined) preloadNearby();
+  return { active, preloadNearby };
 }
 
 /** Present a decoded frame while the selected page and nearby pages load. */
 export function usePagePreviewFrame(
   pages: readonly string[],
   fallbacks: readonly (string | null)[] | undefined,
-  page: number
+  page: number,
+  /** The source spaces its requests out: load the selected page before any
+   *  other, and drop requests for pages that were skipped. */
+  paced = false
 ) {
   const [attempt, setAttempt] = React.useState(0);
   const src = pages[page];
@@ -137,13 +155,15 @@ export function usePagePreviewFrame(
   }, []);
 
   React.useLayoutEffect(() => {
-    const active = updatePreloads(
+    const update = updatePreloads(
       preloads.current,
       pages,
       fallbacks,
-      selection.page
+      selection.page,
+      paced
     );
-    if (!active) return undefined;
+    if (!update) return undefined;
+    const { active, preloadNearby } = update;
 
     // Both the decoded image and its dimensions are ready before the next paint.
     if (active.frame !== undefined) {
@@ -156,6 +176,7 @@ export function usePagePreviewFrame(
       if (selected) {
         window.clearTimeout(timer);
         setSettled({ selection, frame });
+        preloadNearby();
       }
       return undefined;
     });
@@ -163,7 +184,7 @@ export function usePagePreviewFrame(
       selected = false;
       window.clearTimeout(timer);
     };
-  }, [selection, pages, fallbacks]);
+  }, [selection, pages, fallbacks, paced]);
 
   const current = settled?.selection === selection ? settled : null;
   // Navigation and a decode can be batched together. Commit only the frame

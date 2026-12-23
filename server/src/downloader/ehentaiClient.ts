@@ -747,6 +747,8 @@ export interface EhentaiFetchOptions {
   timeoutMs?: number;
   /** Extra per-hop headers (e.g. Referer) — never use this to send cookies. */
   headers?: Record<string, string>;
+  /** A page someone is looking at (see `GateLane.acquire`). */
+  preview?: boolean;
 }
 
 /** Fetch a family-host HTML/JSON page through the pacing gate. The target
@@ -758,7 +760,9 @@ export async function ehentaiFetchText(
   options: EhentaiFetchOptions
 ): Promise<EhentaiTextResponse> {
   const gate = getEhentaiGate();
-  const release = await gate[lane].acquire(options.signal);
+  const release = await gate[lane].acquire(options.signal, {
+    preview: options.preview,
+  });
   try {
     const parsed = new URL(url);
     const authorizedHost =
@@ -1272,7 +1276,7 @@ export async function fetchEhentaiImageBuffer(
     );
   }
   const gate = getEhentaiGate();
-  const release = await gate.image.acquire(options.signal);
+  const release = await gate.image.acquire(options.signal, { preview: true });
   try {
     const res = await pinnedGet(
       url,

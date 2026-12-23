@@ -269,6 +269,73 @@ test("gate honors caller cancellation, including queued waiters", async () => {
   await first;
 });
 
+test("previews may start a small burst close together, then keep to the paced rate", async () => {
+  resetEhentaiGate({
+    html: { minGapMs: 2000, maxConcurrent: 1, previewBurst: 3 },
+  });
+  const { html } = getEhentaiGate();
+  const startedAt = Date.now();
+  const starts: number[] = [];
+  const stop = new AbortController();
+  const waiting = Array.from({ length: 4 }, async () => {
+    const release = await html.acquire(stop.signal, { preview: true });
+    starts.push(Date.now() - startedAt);
+    release();
+  });
+  await Promise.all(waiting.slice(0, 3));
+  assert.ok(starts[1] - starts[0] >= 240, "burst requests are still spaced");
+  assert.ok(starts[2] < 1500, `the burst took ${starts[2]} ms`);
+  await sleep(400);
+  assert.equal(starts.length, 3, "the burst is spent");
+  stop.abort();
+  await assert.rejects(waiting[3], RequestAbortedError);
+});
+
+test("a preview burst overtakes a waiting request only as often as the burst allows", async () => {
+  resetEhentaiGate({
+    html: { minGapMs: 400, maxConcurrent: 1, previewBurst: 2 },
+  });
+  const { html } = getEhentaiGate();
+  const order: string[] = [];
+  const run = async (name: string, preview: boolean) => {
+    const release = await html.acquire(undefined, { preview });
+    order.push(name);
+    release();
+  };
+  await Promise.all([
+    run("first", false),
+    run("download", false),
+    run("preview 1", true),
+    run("preview 2", true),
+    run("preview 3", true),
+  ]);
+  assert.deepEqual(order, [
+    "first",
+    "preview 1",
+    "preview 2",
+    "download",
+    "preview 3",
+  ]);
+});
+
+test("no preview burst follows a cooldown", async () => {
+  resetEhentaiGate({
+    html: { minGapMs: 1000, maxConcurrent: 1, previewBurst: 4 },
+  });
+  const { html } = getEhentaiGate();
+  html.setCooldown(Date.now() + 50);
+  (await html.acquire(undefined, { preview: true }))();
+  const stop = new AbortController();
+  let started = false;
+  const second = html
+    .acquire(stop.signal, { preview: true })
+    .then(() => (started = true));
+  await sleep(500);
+  assert.equal(started, false);
+  stop.abort();
+  await assert.rejects(second, RequestAbortedError);
+});
+
 test("gate reset drops pacing state and restores production defaults", async () => {
   resetEhentaiGate({ html: { minGapMs: 80, maxConcurrent: 1 } });
   const gate = getEhentaiGate();

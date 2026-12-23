@@ -18,6 +18,7 @@ const { saveEhentaiAccount, removeEhentaiAccount, getAccountRevision } =
 import type { DoujinSearchResult } from "../src/downloader/types.js";
 import type {
   DoujinSource,
+  UnifiedSearchEntry,
   UnifiedSearchPage,
   UnifiedSearchProgress,
   UnifiedSearchStreamEvent,
@@ -1640,4 +1641,157 @@ test("under Newest a retried lane's cards left over from its catch-up merge by t
     ehentai.searchChunk = originalChunk;
     removeEhentaiAccount(getAccountRevision());
   }
+});
+
+// ---------------- cards before their artists and tags ----------------
+
+/** nHentai answers without artists and tags until `release` is called. */
+function lateNhentaiDetails(t: { after(fn: () => void): void }) {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  let release!: (rows?: DoujinSearchResult[]) => void;
+  const arrived = new Promise<DoujinSearchResult[]>((resolve) => {
+    release = (rows = nhentaiItems) => resolve(rows);
+  });
+  const realDetails = nhentai.searchDetails;
+  nhentai.searchPage = async (_query, offset, limit, _sort, opts) => ({
+    items: nhentaiItems
+      .slice(offset, offset + limit)
+      .map((row) =>
+        opts?.deferMetadata
+          ? { ...row, artists: [], tags: [], detailsPending: true }
+          : row
+      ),
+    total: nhentaiItems.length,
+  });
+  nhentai.searchDetails = async (galleryIds) =>
+    (await arrived).filter((row) => galleryIds.includes(row.galleryId));
+  t.after(() => {
+    nhentai.searchPage = stubNhentaiSearchPage;
+    nhentai.searchDetails = realDetails;
+  });
+  return release;
+}
+
+test("the streamed route sends nHentai cards before their tags, then completes them and joins duplicates", async (t) => {
+  hitomiItems = [
+    item("hitomi", "7001", { title: "Shared Work" }),
+    ...Array.from({ length: 29 }, (_, i) => item("hitomi", String(7100 + i))),
+  ];
+  nhentaiItems = [
+    item("nhentai", "7501", { title: "Shared Work" }),
+    item("nhentai", "7502", { title: "Only nh", tags: ["glasses"] }),
+    // The same work as a card on the next page.
+    item("nhentai", "7503", { title: "Title 7128" }),
+  ];
+  const release = lateNhentaiDetails(t);
+  const { api } = await import("../src/routes/api/doujin.js");
+  const res = await api.request("/doujin/search/unified", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      query: "late details",
+      sort: "popular-today",
+      stream: true,
+    }),
+  });
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffered = "";
+  const nextEvent = async (): Promise<UnifiedSearchStreamEvent | null> => {
+    while (!buffered.includes("\n")) {
+      const { done, value } = await reader.read();
+      if (done) return null;
+      buffered += value;
+    }
+    const end = buffered.indexOf("\n");
+    const line = buffered.slice(0, end);
+    buffered = buffered.slice(end + 1);
+    return JSON.parse(line) as UnifiedSearchStreamEvent;
+  };
+
+  let event = await nextEvent();
+  while (event?.type === "progress") event = await nextEvent();
+  assert.ok(event?.type === "page", "the page does not wait for the tags");
+  const { page } = event;
+  const cardOf = (galleryId: string) =>
+    page.items.find((e) => e.primary.galleryId === galleryId);
+  const shared = cardOf("7001")!;
+  const early = cardOf("7501")!;
+  assert.equal(early.primary.detailsPending, true);
+  assert.equal(shared.variants.length, 1, "nothing to match it by yet");
+
+  release();
+  const details = await nextEvent();
+  assert.ok(details?.type === "details");
+  assert.deepEqual(details.removed, [early.entryId]);
+  assert.equal(details.loadedUniqueCount, page.loadedUniqueCount - 1);
+  const updated = new Map(details.updates.map((e) => [e.entryId, e]));
+  assert.deepEqual(
+    updated.get(shared.entryId)?.variants.map((v) => v.galleryId),
+    ["7001", "7501"]
+  );
+  const only = updated.get(cardOf("7502")!.entryId)!;
+  assert.deepEqual(only.primary.tags, ["glasses"]);
+  assert.deepEqual(only.primary.artists, ["Artist A"]);
+  assert.equal(only.primary.detailsPending, undefined);
+  assert.deepEqual(only.variants[0].artists, ["Artist A"]);
+  assert.equal(await nextEvent(), null, "the stream ends with the details");
+});
+
+test("a card completed later still groups with matches on the next page", async (t) => {
+  hitomiItems = Array.from({ length: 30 }, (_, i) =>
+    item("hitomi", String(7200 + i))
+  );
+  nhentaiItems = [item("nhentai", "7601", { title: "Title 7229" })];
+  const release = lateNhentaiDetails(t);
+  const work: Promise<void>[] = [];
+  const page = await runUnifiedSearch(
+    { query: "late", sort: "popular-today", principal: PRINCIPAL },
+    new AbortController().signal,
+    undefined,
+    { onDetails: () => {}, track: (w) => work.push(w) }
+  );
+  const card = page.items.find((e) => e.primary.source === "nhentai")!;
+  assert.ok(!page.items.some((e) => e.primary.galleryId === "7229"));
+  release();
+  await Promise.all(work);
+  const next = await runUnifiedSearch(
+    { cursor: page.nextCursor!, principal: PRINCIPAL },
+    new AbortController().signal
+  );
+  assert.deepEqual(
+    next.updates.map((e) => [e.entryId, e.variants.length]),
+    [[card.entryId, 2]]
+  );
+});
+
+test("cards whose details can't be had stop waiting for them", async (t) => {
+  hitomiItems = [];
+  nhentaiItems = [item("nhentai", "7701")];
+  const release = lateNhentaiDetails(t);
+  const work: Promise<void>[] = [];
+  const updates: UnifiedSearchEntry[] = [];
+  const page = await runUnifiedSearch(
+    { query: "late", principal: PRINCIPAL },
+    new AbortController().signal,
+    undefined,
+    {
+      onDetails: (d) => updates.push(...d.updates),
+      track: (w) => work.push(w),
+    }
+  );
+  assert.equal(page.items[0].primary.detailsPending, true);
+  release([]);
+  await Promise.all(work);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].primary.detailsPending, undefined);
+  assert.equal(updates[0].primary.title, "Title 7701");
+});
+
+test("without a place for late details, a search waits for complete results", async (t) => {
+  hitomiItems = [];
+  nhentaiItems = [item("nhentai", "7801")];
+  lateNhentaiDetails(t);
+  const page = await fresh("complete");
+  assert.deepEqual(page.items[0].primary.artists, ["Artist A"]);
+  assert.equal(page.items[0].primary.detailsPending, undefined);
 });

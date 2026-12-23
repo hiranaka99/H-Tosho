@@ -32,7 +32,7 @@ export function mediaRouter(): Hono {
     if (!target) return c.json({ error: "Invalid media URL" }, 400);
     if (!doujinFeaturesOn() && isDoujinMedia(target))
       return c.json({ error: DOUJIN_FEATURES_OFF }, 403);
-    const result = await fetchCover(target);
+    const result = await fetchCover(target, c.req.raw.signal);
     if (!result.ok)
       return c.json(
         { error: result.error },

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, mock } from "node:test";
 
 type Reply = (request: { url: URL; body: unknown }) => unknown;
 
-/** Serve JSON over fetch so page tests run the same clients and guards as the app. */
+/** Serve JSON (or a ready Response) over fetch so page tests run the same clients and guards as the app. */
 export function mockPageApi() {
   const routes = new Map<string, Reply>();
   const requests: string[] = [];
@@ -24,7 +24,8 @@ export function mockPageApi() {
         const body: unknown = init?.body
           ? JSON.parse(String(init.body))
           : undefined;
-        return Response.json(await reply({ url, body }));
+        const answer = await reply({ url, body });
+        return answer instanceof Response ? answer : Response.json(answer);
       }
     );
   });

@@ -5,6 +5,7 @@ import { DATA_DIR } from "../db/index.js";
 import { errnoCode } from "../contracts/guards.js";
 import { toUint8Array } from "../lib/httpCompress.js";
 import { mapLimit, readBodyWithCap } from "../lib/http.js";
+import { awaitWithSignal } from "../providers/lookupCache.js";
 import {
   HITOMI_CDN,
   refreshHitomiImageUrl,
@@ -52,7 +53,12 @@ async function withDigest(type: string, buf: Buffer): Promise<Media> {
  */
 const cache = new Map<string, { at: number; file: string; media: Media }>();
 let cacheBytes = 0;
-const inflight = new Map<string, Promise<MediaResult>>();
+interface InflightMedia {
+  promise: Promise<MediaResult>;
+  controller: AbortController;
+  waiters: number;
+}
+const inflight = new Map<string, InflightMedia>();
 const CACHE_TTL_MS = 60 * 60_000; // covers are stable once a gallery exists
 /**
  * Enough entries for several pages of cover grids across tabs; the total byte
@@ -644,26 +650,63 @@ function routedSource(parsed: URL): URL {
   return isAllowedHost(rewritten.hostname) ? rewritten : parsed;
 }
 
-/** Resolve one proxy target through the memory → disk → upstream layers. */
-async function loadMedia(target: string, parsed: URL): Promise<MediaResult> {
+/**
+ * Resolve one proxy target through the memory → disk → upstream layers.
+ * Concurrent requests share one load. Only an E-Hentai page can be cancelled:
+ * it waits its turn on the shared request gate, so once nobody waits for it
+ * any more it must not hold up the page being looked at. Any other image is
+ * fetched to the end and cached.
+ */
+async function loadMedia(
+  target: string,
+  parsed: URL,
+  requestSignal?: AbortSignal
+): Promise<MediaResult> {
   const key = mediaCacheKey(target, parsed);
   const cached = getCached(key);
   if (cached) return { ok: true, ...cached };
 
-  const existing = inflight.get(key);
-  if (existing) return existing;
-
-  const promise = loadMediaUncached(key, target, parsed).finally(() => {
-    if (inflight.get(key) === promise) inflight.delete(key);
-  });
-  inflight.set(key, promise);
-  return promise;
+  const signal = isEhentaiViewerUrl(parsed) ? requestSignal : undefined;
+  if (signal?.aborted) return { ok: false, error: "Request cancelled" };
+  let entry = inflight.get(key);
+  if (!entry) {
+    const controller = new AbortController();
+    const started: InflightMedia = {
+      controller,
+      waiters: 0,
+      promise: loadMediaUncached(
+        key,
+        target,
+        parsed,
+        controller.signal
+      ).finally(() => {
+        if (inflight.get(key) === started) inflight.delete(key);
+      }),
+    };
+    entry = started;
+    inflight.set(key, entry);
+  }
+  const shared = entry;
+  shared.waiters++;
+  try {
+    return await awaitWithSignal(shared.promise, signal);
+  } catch (error) {
+    if (signal?.aborted) return { ok: false, error: "Request cancelled" };
+    throw error;
+  } finally {
+    if (--shared.waiters === 0 && signal?.aborted) {
+      // A later request starts afresh instead of joining the cancelled load.
+      if (inflight.get(key) === shared) inflight.delete(key);
+      shared.controller.abort();
+    }
+  }
 }
 
 async function loadMediaUncached(
   key: string,
   target: string,
-  parsed: URL
+  parsed: URL,
+  signal: AbortSignal
 ): Promise<MediaResult> {
   const file = diskFile(key);
   const onDisk = await getFromDisk(file);
@@ -679,7 +722,7 @@ async function loadMediaUncached(
   if (isEhentaiViewerUrl(parsed)) {
     let out: { buf: Buffer; type: string };
     try {
-      out = await ehentaiPreviewBytes(target);
+      out = await ehentaiPreviewBytes(target, signal);
     } catch (error) {
       return {
         ok: false,
@@ -783,13 +826,17 @@ export type CoverFetchResult =
  * Fetch a cover URL under the cover proxy's rules: allowed hosts, per-host
  * Referer, validated redirects, the size cap, the upstream timeout and image
  * sniffing. Served through the same memory and disk caches as `/media`. A
- * success always carries a safe raster content type.
+ * success always carries a safe raster content type. Aborting `signal` drops
+ * an E-Hentai page still waiting its turn (see `loadMedia`).
  */
-export async function fetchCover(url: string): Promise<CoverFetchResult> {
+export async function fetchCover(
+  url: string,
+  signal?: AbortSignal
+): Promise<CoverFetchResult> {
   const parsed = validTarget(url);
   if (!parsed)
     return { ok: false, reason: "not-allowed", error: "Invalid media URL" };
-  const result = await loadMedia(url, parsed);
+  const result = await loadMedia(url, parsed, signal);
   if (!result.ok)
     return { ok: false, reason: "unavailable", error: result.error };
   // Re-checked on every result: disk-cache entries written by older builds

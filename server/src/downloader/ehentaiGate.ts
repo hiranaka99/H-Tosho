@@ -8,6 +8,11 @@
  *
  * - requests on a lane start at least `minGapMs` apart, even when many
  *   callers race;
+ * - someone reading a preview is waiting for each page, so preview requests
+ *   may spend a small burst (`previewBurst` starts, close together) before
+ *   that gap applies. The burst is earned back only by leaving the lane
+ *   unused, so a lane never starts more than `previewBurst` requests above
+ *   its paced rate, however previews and other work mix;
  * - at most `maxConcurrent` requests are in flight per lane;
  * - `setCooldown` pushes out every future start (Retry-After, quota, bans);
  * - an AbortSignal rejects the wait and releases nothing — queued work is
@@ -36,7 +41,13 @@ export interface GateLane {
    * release function that MUST be called exactly once when the request
    * completes (success, failure, or abort after the start).
    */
-  acquire(signal?: AbortSignal): Promise<() => void>;
+  acquire(
+    signal?: AbortSignal,
+    options?: {
+      /** A page someone is looking at: may use the lane's preview burst. */
+      preview?: boolean;
+    }
+  ): Promise<() => void>;
   /** Defer every future start until `untilMs` (epoch ms). */
   setCooldown(untilMs: number): void;
   /** Milliseconds remaining on the current cooldown (0 when none). */
@@ -45,213 +56,115 @@ export interface GateLane {
   estimatedWaitMs(): number;
 }
 
-const abortError = (): Error => new RequestAbortedError();
+/** Spacing inside a preview burst, so its requests never land all at once. */
+const PREVIEW_BURST_GAP_MS = 250;
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
-function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.reject(abortError());
-  if (ms <= 0) return Promise.resolve();
-  return new Promise<void>((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = (): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      reject(abortError());
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
+interface Waiter {
+  preview: boolean;
+  /** Preview requests that started ahead of this older one. */
+  overtaken: number;
+  start: () => void;
 }
 
-interface SlotWaiter {
-  signal?: AbortSignal;
-  resolve: () => void;
-  reject: (error: Error) => void;
-  onAbort: () => void;
-}
-
-interface HeadWaiter {
-  signal?: AbortSignal;
-  resolve: (release: () => void) => void;
-  reject: (error: Error) => void;
-  settled: boolean;
-}
-
-function createLane(minGapMs: number, maxConcurrent: number): GateLane {
-  const queue: HeadWaiter[] = [];
-  const slotWaiters: SlotWaiter[] = [];
+function createLane({
+  minGapMs,
+  maxConcurrent,
+  previewBurst = 1,
+}: LaneConfig): GateLane {
+  const queue: Waiter[] = [];
   let active = 0;
   let lastStartAt = 0;
   let cooldownUntil = 0;
-  let scheduling = false;
+  /** When the starts so far are paid off at one per `minGapMs`. */
+  let paidUntil = 0;
+  let timer: NodeJS.Timeout | undefined;
+  /** How far ahead of its paced rate the lane may run for previews. */
+  const burstCreditMs = (previewBurst - 1) * minGapMs;
 
-  function wakeSlotWaiters(): void {
-    for (;;) {
-      const head = slotWaiters[0];
-      if (!head) return;
-      if (head.signal?.aborted) {
-        slotWaiters.shift();
-        try {
-          head.signal?.removeEventListener("abort", head.onAbort);
-        } catch {
-          /* already detached */
-        }
-        head.reject(abortError());
-        continue;
-      }
-      slotWaiters.shift();
-      head.resolve();
-      return;
+  function dueAt(waiter: Waiter): number {
+    const paced = lastStartAt + minGapMs;
+    const due = waiter.preview
+      ? Math.min(
+          paced,
+          Math.max(
+            lastStartAt + PREVIEW_BURST_GAP_MS,
+            paidUntil - burstCreditMs
+          )
+        )
+      : paced;
+    return Math.max(due, cooldownUntil);
+  }
+
+  /** Oldest first. A preview request that is due sooner goes ahead of older
+   *  ordinary work, but only `previewBurst` times per waiting request. */
+  function nextWaiter(): Waiter | undefined {
+    const oldest = queue[0];
+    if (!oldest) return undefined;
+    for (const waiter of queue) {
+      if (waiter.preview)
+        return dueAt(waiter) < dueAt(oldest) ? waiter : oldest;
+      if (waiter.overtaken >= previewBurst) break;
     }
-  }
-
-  function releaseSlot(): void {
-    active--;
-    wakeSlotWaiters();
-  }
-
-  function waitForSlot(signal?: AbortSignal): Promise<void> {
-    if (active < maxConcurrent) return Promise.resolve();
-    return new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const onAbort = (): void => {
-        if (settled) return;
-        settled = true;
-        signal?.removeEventListener("abort", onAbort);
-        reject(abortError());
-      };
-      const entry: SlotWaiter = {
-        signal,
-        resolve: (): void => {
-          if (settled) return;
-          settled = true;
-          signal?.removeEventListener("abort", onAbort);
-          resolve();
-        },
-        reject: (error: Error): void => {
-          if (settled) return;
-          settled = true;
-          signal?.removeEventListener("abort", onAbort);
-          reject(error);
-        },
-        onAbort,
-      };
-      slotWaiters.push(entry);
-      signal?.addEventListener("abort", onAbort, { once: true });
-    });
-  }
-
-  /**
-   * Sleep until the next start is due (minGap after the last start, and past
-   * any cooldown). A timer can fire a millisecond early by `Date.now()`, so it
-   * sleeps again until the clock really reaches the due time. Rejects when
-   * `signal` aborts.
-   */
-  async function paceUntilDue(signal?: AbortSignal): Promise<void> {
-    for (;;) {
-      const wait = Math.max(lastStartAt + minGapMs, cooldownUntil) - Date.now();
-      if (wait <= 0) return;
-      await abortableSleep(wait, signal);
-    }
+    return oldest;
   }
 
   function pump(): void {
-    if (scheduling) return;
-    scheduling = true;
-    void (async () => {
-      try {
-        for (;;) {
-          let head = queue[0];
-          while (head && head.signal?.aborted) {
-            queue.shift();
-            // The settlement closure owns the settled flag; a pre-assignment
-            // here would make the closure no-op and strand the promise.
-            if (!head.settled) head.reject(abortError());
-            head = queue[0];
-          }
-          if (!head) break;
-
-          // Pacing: the head may start no earlier than minGap after the last
-          // start and never during a cooldown.
-          await paceUntilDue(head.signal);
-          if (head.signal?.aborted) {
-            queue.shift();
-            if (!head.settled) head.reject(abortError());
-            continue;
-          }
-
-          // Concurrency: park until a lane slot is free.
-          if (active >= maxConcurrent) {
-            await waitForSlot(head.signal);
-            if (head.signal?.aborted) {
-              queue.shift();
-              if (!head.settled) head.reject(abortError());
-              continue;
-            }
-            // Time may have passed while waiting for the slot; re-check pacing
-            // so the gap guarantee holds against other lane activity.
-            await paceUntilDue(head.signal);
-            if (head.signal?.aborted) {
-              queue.shift();
-              if (!head.settled) head.reject(abortError());
-              continue;
-            }
-          }
-
-          queue.shift();
-          active++;
-          lastStartAt = Date.now();
-          if (!head.settled) head.resolve(releaseSlot);
-        }
-      } catch {
-        // Expected: a parked head's abort rejected the pacing/slot wait. The
-        // re-pump below settles the head; this IIFE's own promise must not
-        // surface as an unhandled rejection.
-      } finally {
-        scheduling = false;
-        // A slot release may have queued a start while the loop was idle.
-        if (queue.length > 0) pump();
+    clearTimeout(timer);
+    while (active < maxConcurrent) {
+      const next = nextWaiter();
+      if (!next) return;
+      const now = Date.now();
+      const wait = dueAt(next) - now;
+      if (wait > 0) {
+        // Timers can fire a millisecond early by `Date.now()`, and a cooldown
+        // can move the due time: every wake-up works it out again.
+        timer = setTimeout(pump, Math.min(wait, MAX_TIMER_MS));
+        return;
       }
-    })();
+      const position = queue.indexOf(next);
+      for (const older of queue.slice(0, position)) older.overtaken++;
+      queue.splice(position, 1);
+      active++;
+      lastStartAt = now;
+      paidUntil = Math.max(paidUntil, now) + minGapMs;
+      next.start();
+    }
+  }
+
+  function release(): void {
+    active--;
+    pump();
   }
 
   return {
     minGapMs,
-    acquire(signal?: AbortSignal): Promise<() => void> {
-      if (signal?.aborted) return Promise.reject(abortError());
-      const waiter: HeadWaiter = {
-        signal,
-        settled: false,
-        resolve: () => undefined,
-        reject: () => undefined,
-      };
-      // The executor runs synchronously, so settlement functions are bound
-      // before the pump can observe the waiter.
-      const promise = new Promise<() => void>((resolve, reject) => {
-        waiter.resolve = (release) => {
-          if (waiter.settled) return;
-          waiter.settled = true;
-          resolve(release);
+    acquire(signal, options): Promise<() => void> {
+      if (signal?.aborted) return Promise.reject(new RequestAbortedError());
+      return new Promise<() => void>((resolve, reject) => {
+        const onAbort = (): void => {
+          queue.splice(queue.indexOf(waiter), 1);
+          reject(new RequestAbortedError());
+          pump();
         };
-        waiter.reject = (error) => {
-          if (waiter.settled) return;
-          waiter.settled = true;
-          reject(error);
+        const waiter: Waiter = {
+          preview: options?.preview === true,
+          overtaken: 0,
+          start: () => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve(release);
+          },
         };
+        signal?.addEventListener("abort", onAbort, { once: true });
+        queue.push(waiter);
+        pump();
       });
-      queue.push(waiter);
-      pump();
-      return promise;
     },
     setCooldown(untilMs: number): void {
-      if (Number.isFinite(untilMs) && untilMs > cooldownUntil)
-        cooldownUntil = untilMs;
+      if (!Number.isFinite(untilMs) || untilMs <= cooldownUntil) return;
+      cooldownUntil = untilMs;
+      // The provider asked for less traffic: no burst straight after.
+      paidUntil = Math.max(paidUntil, untilMs + burstCreditMs);
     },
     cooldownRemainingMs(): number {
       return Math.max(0, cooldownUntil - Date.now());
@@ -277,16 +190,20 @@ export interface EhentaiGate {
 /** Defaults per the documented limits: >=3s between HTML/API request starts,
  *  one concurrent HTML resolution, and image starts at least 3s apart with at
  *  most two in flight (a sustainable rate under the default 250-images/10min
- *  quota even when several galleries download concurrently). */
+ *  quota even when several galleries download concurrently). A preview burst
+ *  covers the page on screen and the three the reader loads around it. */
 export const EHENTAI_GATE_DEFAULTS = {
-  html: { minGapMs: 3000, maxConcurrent: 1 },
+  html: { minGapMs: 3000, maxConcurrent: 1, previewBurst: 4 },
   api: { minGapMs: 3000, maxConcurrent: 1 },
-  image: { minGapMs: 3000, maxConcurrent: 2 },
+  image: { minGapMs: 3000, maxConcurrent: 2, previewBurst: 4 },
 } as const;
 
 export interface LaneConfig {
   minGapMs: number;
   maxConcurrent: number;
+  /** Starts a preview may make close together on an unused lane (default 1:
+   *  no burst). */
+  previewBurst?: number;
 }
 
 let gate: EhentaiGate | null = null;
@@ -303,9 +220,9 @@ export function getEhentaiGate(): EhentaiGate {
     const api = laneOverride?.api ?? EHENTAI_GATE_DEFAULTS.api;
     const image = laneOverride?.image ?? EHENTAI_GATE_DEFAULTS.image;
     gate = {
-      html: createLane(html.minGapMs, html.maxConcurrent),
-      api: createLane(api.minGapMs, api.maxConcurrent),
-      image: createLane(image.minGapMs, image.maxConcurrent),
+      html: createLane(html),
+      api: createLane(api),
+      image: createLane(image),
     };
   }
   return gate;

@@ -111,6 +111,9 @@ export interface DoujinSearchResult {
   url?: string;
   /** When the gallery was uploaded/published, as an ISO 8601 date string. */
   uploadedAt?: string;
+  /** The artists and tags are still to come from `searchDetails`
+   *  (see `DoujinSearchPageOptions.deferMetadata`). */
+  detailsPending?: boolean;
 }
 
 export type DoujinGalleryMetadata = DoujinSearchResult;
@@ -235,6 +238,13 @@ export interface DoujinSearchPageOptions {
    * records a query as having covered its results sets it.
    */
   requireMetadata?: boolean;
+  /**
+   * Return results without waiting for metadata that needs another request.
+   * Such a result is marked `detailsPending` and has no artists or tags until
+   * the caller asks `searchDetails` for it. Doujin Providers without
+   * `searchDetails` ignore it.
+   */
+  deferMetadata?: boolean;
 }
 
 /**
@@ -291,6 +301,14 @@ export interface DoujinProvider {
     sort?: DoujinSort,
     opts?: DoujinSearchPageOptions
   ): Promise<{ items: DoujinSearchResult[]; total: number }>;
+  /**
+   * The complete results behind recent `detailsPending` ones. Galleries this
+   * process no longer remembers are left out.
+   */
+  searchDetails?(
+    galleryIds: readonly string[],
+    signal?: AbortSignal
+  ): Promise<DoujinSearchResult[]>;
   /** Optional tag/artist autocomplete suggestions for a query prefix. */
   suggest?(
     query: string,

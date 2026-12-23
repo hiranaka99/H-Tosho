@@ -50,7 +50,7 @@ function stubServer() {
   const continuations: unknown[] = [];
   serve("POST /api/doujin/search/unified", ({ body }) => {
     assert.ok(isRecord(body));
-    if (body.stream === true) {
+    if (body.cursor === undefined) {
       starts.push({ query: body.query, sort: body.sort });
       return page(`c-${starts.length}`);
     }
@@ -182,4 +182,77 @@ void test("the chosen sort is remembered and the restored search uses it", async
     query: "artist:foo",
     sort: "popular-month",
   });
+});
+
+void test("cards show before their tags, and loading more doesn't cut the tags off", async () => {
+  const { items } = page("c-1");
+  const [entry] = items;
+  const pending = {
+    ...entry,
+    primary: { ...entry.primary, detailsPending: true },
+  };
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const lines = new ReadableStream<Uint8Array>({
+    start(controller) {
+      stream = controller;
+    },
+  });
+  const send = (event: unknown) =>
+    stream.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
+  serve("POST /api/doujin/search/unified", ({ body }) => {
+    assert.ok(isRecord(body));
+    if (body.cursor !== undefined) return page(null);
+    return new Response(lines, {
+      headers: { "Content-Type": "application/x-ndjson" },
+    });
+  });
+  const { unified } = renderUnified();
+  act(() => unified().startSearch("artist:foo"));
+  send({ type: "page", page: { ...page("c-1"), items: [pending] } });
+  await waitFor(() => assert.equal(unified().status, "idle"));
+  assert.equal(
+    editionFor(unified().entries[0]).primary.detailsPending,
+    true,
+    "the card is usable while its tags are on the way"
+  );
+
+  act(() => unified().loadMore());
+  await waitFor(() => assert.equal(unified().entries.length, 2));
+
+  send({
+    type: "details",
+    updates: [
+      { ...entry, primary: { ...entry.primary, artists: ["Sample Artist"] } },
+    ],
+    removed: [],
+    loadedUniqueCount: 2,
+  });
+  await waitFor(() =>
+    assert.deepEqual(unified().entries[0].primary.artists, ["Sample Artist"])
+  );
+  assert.equal(unified().entries[0].primary.detailsPending, undefined);
+  stream.close();
+});
+
+void test("cards stop waiting for tags when the stream breaks off", async () => {
+  const [entry] = page("c-1").items;
+  const pending = {
+    ...entry,
+    primary: { ...entry.primary, detailsPending: true },
+  };
+  const event = { type: "page", page: { ...page("c-1"), items: [pending] } };
+  serve(
+    "POST /api/doujin/search/unified",
+    () =>
+      new Response(`${JSON.stringify(event)}\n{"type":"det`, {
+        headers: { "Content-Type": "application/x-ndjson" },
+      })
+  );
+  const { unified } = renderUnified();
+  act(() => unified().startSearch("artist:foo"));
+  await waitFor(() => assert.equal(unified().entries.length, 1));
+  await waitFor(() =>
+    assert.equal(unified().entries[0].primary.detailsPending, false)
+  );
+  assert.equal(unified().error, null);
 });
