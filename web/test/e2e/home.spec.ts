@@ -18,6 +18,7 @@ import {
   jobFixture,
   seriesDetail,
 } from "./fixtures";
+import { navigate } from "./navigation";
 
 // At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
 const taskPanel = (page: Page) =>
@@ -90,17 +91,8 @@ const discoveries = [
   reviewedAt: null,
 }));
 
-async function navigate(page: Page, name: string) {
-  const toggle = page.getByRole("button", {
-    name: "Open navigation",
-    exact: true,
-  });
-  if (await toggle.isVisible()) await toggle.click();
-  await page
-    .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("link", { name, exact: true })
-    .click();
-}
+// The longest files: their tests share nothing, so any worker may take each one.
+test.describe.configure({ mode: "parallel" });
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/recommendations", (route) =>

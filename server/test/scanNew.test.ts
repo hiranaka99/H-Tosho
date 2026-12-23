@@ -25,7 +25,13 @@ const { anilistPacing } = await import("../src/providers/anilistClient.js");
 // Pace the shared AniList client in milliseconds instead of seconds.
 Object.assign(anilistPacing, { minIntervalMs: 0, retryBaseMs: 1 });
 initDb();
-setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
+// A known installation ID: without one, every Task asks Kavita for it and waits
+// through the retries, because this mock does not answer that request.
+setKavitaConnection({
+  baseUrl: "https://kavita.example",
+  apiKey: "secret",
+  installId: "test-install",
+});
 // Both libraries were empty when a scan first saw them, so every series is new.
 for (const libraryId of [1, 2]) recordLibraryBaseline(libraryId, []);
 

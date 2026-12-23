@@ -26,7 +26,13 @@ let failPush = false;
 
 beforeEach(() => {
   getDb().delete(schema.seriesMatches).run();
-  setKavitaConnection({ baseUrl: "https://kavita.test", apiKey: "test-key" });
+  // A known installation ID: without one, every Task asks Kavita for it and waits
+  // through the retries, because this mock does not answer that request.
+  setKavitaConnection({
+    baseUrl: "https://kavita.test",
+    apiKey: "test-key",
+    installId: "test-install",
+  });
   for (const id of ["anilist", "mangadex", "myanimelist"])
     setProviderSetting(id, { enabled: id === "anilist" });
   candidateId = "accepted";
@@ -56,7 +62,11 @@ beforeEach(() => {
       return Response.json({ seriesId: 1 });
     if (url.endsWith("/Series/update"))
       return failPush ? Response.json({}, { status: 403 }) : Response.json({});
-    if (url.endsWith("/Series/scan")) return Response.json({});
+    if (
+      url.endsWith("/Series/scan") ||
+      url.endsWith("/Series/refresh-metadata")
+    )
+      return Response.json({});
     if (url.endsWith("/Library/libraries"))
       return Response.json([{ id: 1, name: "Manga", type: 0 }]);
     if (url.includes("/Series/all-v2"))

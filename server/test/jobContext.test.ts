@@ -20,9 +20,12 @@ const { setKavitaConnection, setProviderSetting } =
   await import("../src/services/settings.js");
 const { getProvider } = await import("../src/providers/registry.js");
 const { KavitaClient } = await import("../src/kavita/client.js");
+const { coverRepairTiming } =
+  await import("../src/services/coverRepairWithinLock.js");
 const { buildZip } = await import("../src/downloader/zip.js");
 const { readComicInfo } = await import("../src/lib/cbz.js");
 initDb();
+Object.assign(coverRepairTiming, { pollMs: 5, settleMs: 10, timeoutMs: 60 });
 const originalFetch = globalThis.fetch;
 const originalTaskStatus = KavitaClient.prototype.isTaskRunning;
 afterEach(() => {

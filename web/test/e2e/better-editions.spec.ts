@@ -3,6 +3,7 @@ import { test } from "./webApp";
 import { holdChunk, saveData } from "./chunks";
 import { acceptEnqueuesAfterReview } from "./enqueue";
 import { downloaderSettings, jobFixture, recommendationSet } from "./fixtures";
+import { navigate } from "./navigation";
 
 /** What the server's Better Edition Search fixture set up for this browser project. */
 interface Fixture {
@@ -933,22 +934,6 @@ test("pointing at or focusing Next fetches the next page of finds ahead, so it s
   expect(finds.requests.some((request) => request.offset >= 36)).toBe(false);
 });
 
-/** Follow a Primary navigation link, through the drawer at phone width, without reloading the app. */
-async function navigateTo(page: Page, name: string) {
-  const toggle = page.getByRole("button", {
-    name: "Open navigation",
-    exact: true,
-  });
-  const link = page
-    .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("link", { name, exact: true });
-  await expect(toggle.or(link).filter({ visible: true }).first()).toBeVisible();
-  const mobile = await toggle.isVisible();
-  if (mobile) await toggle.click();
-  await link.click();
-  if (mobile) await expect(toggle).toBeVisible();
-}
-
 test("starting a search refreshes its status and the Tasks list, and leaves the finds and Home's count alone until the Task settles", async ({
   page,
 }, testInfo) => {
@@ -971,7 +956,7 @@ test("starting a search refreshes its status and the Tasks list, and leaves the 
   // Home has read its count of waiting finds; Discover is opened in the app.
   await page.reload();
   await expect.poll(() => count(COUNT)).toBe(1);
-  await navigateTo(page, "Discover");
+  await navigate(page, "Discover");
   await page.getByRole("tab", { name: "Better editions", exact: true }).click();
   await panel
     .getByRole("group", { name: "Libraries to search for better editions" })
@@ -996,7 +981,7 @@ test("starting a search refreshes its status and the Tasks list, and leaves the 
   expect(count(LIST)).toBe(listed);
 
   // Home still shows the count it read, without asking again.
-  await navigateTo(page, "Home");
+  await navigate(page, "Home");
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();
@@ -1007,7 +992,7 @@ test("starting a search refreshes its status and the Tasks list, and leaves the 
   await expect.poll(() => count(COUNT), { timeout: 15_000 }).toBe(2);
 
   // And the finds list shows what the search stored.
-  await navigateTo(page, "Discover");
+  await navigate(page, "Discover");
   await expect(findCard(page, fixture.find.title)).toBeVisible({
     timeout: 15_000,
   });

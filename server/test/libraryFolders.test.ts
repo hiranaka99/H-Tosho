@@ -459,7 +459,13 @@ function denyDirectoryRead(t: TestContext, deniedFolder: string): void {
 }
 
 function serveSeriesFolders(folders: string[], folderPath: string): void {
-  setKavitaConnection({ baseUrl: "https://kavita.test", apiKey: "test-key" });
+  // A known installation ID: without one, every Task asks Kavita for it and waits
+  // through the retries, because this mock does not answer that request.
+  setKavitaConnection({
+    baseUrl: "https://kavita.test",
+    apiKey: "test-key",
+    installId: "test-install",
+  });
   globalThis.fetch = async (input) => {
     const url = String(input);
     if (url.endsWith("/Library/libraries"))
@@ -500,7 +506,13 @@ test("locates and renames mapped Manga archives without changing an identically 
     ).status,
     200
   );
-  setKavitaConnection({ baseUrl: "https://kavita.test", apiKey: "test-key" });
+  // A known installation ID: without one, every Task asks Kavita for it and waits
+  // through the retries, because this mock does not answer that request.
+  setKavitaConnection({
+    baseUrl: "https://kavita.test",
+    apiKey: "test-key",
+    installId: "test-install",
+  });
   let name = title;
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     const url = String(input);

@@ -311,8 +311,15 @@ test("switching to a cached library swaps the shelf in one commit without card o
   const commits = await countCommits(page);
   const animations = await recordAnimations(page);
   await mockLibraries(page);
+  // The sidebar's deferred startup reads commit too; have them done before counting.
+  const startup = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/app-update/status" &&
+      new URL(page.url()).pathname === "/libraries/7"
+  );
   await page.goto("/libraries/7");
   await expect(page.getByText("Manga 01", { exact: true })).toBeVisible();
+  await startup;
   // Visit library 8 once so both shelves are cached, then come back.
   await pickLibrary(page, "Other");
   await expect(page.getByText("Other 1", { exact: true })).toBeVisible();

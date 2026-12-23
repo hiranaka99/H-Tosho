@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { navigate } from "./navigation";
 
 // At 1280px and wider Task details is a non-modal side panel; below that it is a dialog.
 const taskPanel = (page: Page) =>
@@ -236,22 +237,6 @@ test("a running Better Edition Search shows its progress per Doujin Provider on 
   ).toBeVisible();
 });
 
-/** Follow a Primary navigation link, through the drawer at phone width, without reloading the app. */
-async function navigateTo(page: Page, name: string) {
-  const toggle = page.getByRole("button", {
-    name: "Open navigation",
-    exact: true,
-  });
-  const link = page
-    .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("link", { name, exact: true });
-  await expect(toggle.or(link).filter({ visible: true }).first()).toBeVisible();
-  const mobile = await toggle.isVisible();
-  if (mobile) await toggle.click();
-  await link.click();
-  if (mobile) await expect(toggle).toBeVisible();
-}
-
 test("a Better Edition Search started from Libraries is listed on Tasks at once, and Home's count of waiting finds is read again only when it settles", async ({
   page,
 }) => {
@@ -311,7 +296,7 @@ test("a Better Edition Search started from Libraries is listed on Tasks at once,
   // Home reads its count of waiting finds.
   await page.goto("/");
   await expect.poll(() => countReads.length).toBe(1);
-  await navigateTo(page, "Libraries");
+  await navigate(page, "Libraries");
   await page
     .getByRole("button", { name: "Actions for Summer anthology" })
     .click();
@@ -321,13 +306,13 @@ test("a Better Edition Search started from Libraries is listed on Tasks at once,
   ).toBeVisible();
 
   // The Tasks list already has the search, without waiting for its next poll.
-  await navigateTo(page, "Tasks");
+  await navigate(page, "Tasks");
   await expect(row(page, 413).getByText("Find better editions")).toBeVisible({
     timeout: 2_000,
   });
 
   // Nothing is stored yet: Home shows the count it read, without asking again.
-  await navigateTo(page, "Home");
+  await navigate(page, "Home");
   await expect(
     page.getByRole("heading", { name: "Home", exact: true })
   ).toBeVisible();

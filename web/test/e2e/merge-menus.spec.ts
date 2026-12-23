@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { downloadTask, jobFixture } from "./fixtures";
+import { navigate } from "./navigation";
 
 const gallery = {
   source: "hitomi",
@@ -861,20 +862,12 @@ test("the merge target picker reuses fresh shelves and refreshes stale ones", as
       ],
     });
   });
-  const navigate = async (name: string) => {
-    const menu = page.getByRole("button", { name: "Open navigation" });
-    if (await menu.isVisible()) await menu.click();
-    await page
-      .getByRole("navigation", { name: "Primary navigation" })
-      .getByRole("link", { name, exact: true })
-      .click();
-  };
-  await navigate("Libraries");
+  await navigate(page, "Libraries");
   await expect(
     page.getByText(targetName, { exact: true }).first()
   ).toBeVisible();
   expect(shelfRequests).toBe(1);
-  await navigate("Discover");
+  await navigate(page, "Discover");
   await page.getByRole("tab", { name: "For you", exact: true }).click();
   await selectGardenGallery(page);
 

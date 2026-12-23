@@ -24,7 +24,7 @@ const { coverRepairTiming } =
   await import("../src/services/coverRepairWithinLock.js");
 
 setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: dataDir });
-Object.assign(coverRepairTiming, { pollMs: 5, timeoutMs: 60 });
+Object.assign(coverRepairTiming, { pollMs: 5, settleMs: 10, timeoutMs: 60 });
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -47,6 +47,8 @@ function stubKavita(
         kavitaVersion: "0.9.1",
         installId: "unmatch-install",
       });
+    if (url.includes("/api/Server/is-task-running?"))
+      return Response.json(false);
     const m = url.match(/\/api\/Series\/(\d+)$/);
     if (m)
       return Response.json({
@@ -458,6 +460,8 @@ function coverKavita(options: {
     kavita.requests.push({ method, url, body });
     if (url.includes("/api/Server/server-info-slim"))
       return Response.json({ kavitaVersion: "0.9.1", installId: "unmatch" });
+    if (url.includes("/api/Server/is-task-running?"))
+      return Response.json(false);
     if (url.endsWith(`/api/Series/${seriesId}`))
       return Response.json({
         id: seriesId,
