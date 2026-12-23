@@ -16,6 +16,8 @@ const { hitomiDescriptor } =
   await import("../src/contracts/doujinProviders/hitomi.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
+const { compileHitomi, parseCommonQuery } =
+  await import("../src/services/unifiedQuery.js");
 
 const API_BASE = "https://ltn.gold-usergeneratedcontent.net";
 const VERSION = "v-test";
@@ -207,6 +209,7 @@ function galleryInfo(id: number): string {
             },
           ]
         : [],
+    ...detailOverrides.get(id),
   })};`;
 }
 
@@ -218,6 +221,8 @@ let servedGgJs = ggJs("base/");
 const failingGalleries = new Set<number>();
 /** Gallery titles changed upstream since a gallery was first served. */
 const titleOverrides = new Map<number, string>();
+/** Details that replace a gallery's own. */
+const detailOverrides = new Map<number, Record<string, unknown>>();
 /** While set, detail responses for the gallery ids it matches wait for its release. */
 let galleryHold: {
   matches: (id: number) => boolean;
@@ -247,6 +252,11 @@ const NOZOMI: Record<string, number[] | Int32Array> = {
   "/n/artist/lantern keeper-korean.nozomi": [501, 502, 503, 504],
   "/n/tag/female:blue sky-all.nozomi": [101, 108],
   "/n/tag/female:blue sky-english.nozomi": [101, 108],
+  // No gallery files "blue sky" as a plain tag: that list does not exist.
+  "/n/tag/male:blue sky-all.nozomi": [103, 108],
+  "/n/tag/male:blue sky-english.nozomi": [103, 108],
+  "/n/tag/night-all.nozomi": [103, 104],
+  "/n/tag/female:night-all.nozomi": [108],
   "/n/popular/year-english.nozomi": [108, 104, 105, 101, 107, 103, 102, 106],
   "/n/popular/month-english.nozomi": [103, 107, 101],
   "/n/popular/week-english.nozomi": [101, 104, 108],
@@ -310,6 +320,7 @@ beforeEach(() => {
   servedGgJs = ggJs("base/");
   failingGalleries.clear();
   titleOverrides.clear();
+  detailOverrides.clear();
   galleryHold = null;
   keywordListFailure = null;
   failingIndexes.clear();
@@ -674,6 +685,62 @@ for (const { query, expected } of [
     const results = await hitomiProvider.search(query, 24);
     assert.deepEqual(
       results.map((result) => Number(result.galleryId)),
+      expected
+    );
+  });
+}
+
+test("a search page gives every title, tag and name on request, beyond the short lists cards show", async () => {
+  const tags = Array.from({ length: 30 }, (_, i) => `tag ${i}`);
+  detailOverrides.set(101, {
+    title: "Moon Story",
+    japanese_title: "月の物語",
+    tags: tags.map((tag) => ({ tag, female: "1", male: "" })),
+    parodys: [{ parody: "re zero", url: "/series/re%20zero-all.html" }],
+    characters: [{ character: "rem" }],
+    artists: [{ artist: "lantern keeper" }],
+    groups: [{ group: "night press" }],
+  });
+  const query = "artist:sample_group blue_sky";
+  const { items } = await hitomiProvider.searchPage!(query, 0, 25, "default", {
+    searchText: true,
+  });
+  assert.equal(items[0].tags.length, 24, "the card's own tags stay short");
+  assert.deepEqual(items[0].searchText, [
+    "Moon Story",
+    "月の物語",
+    ...tags,
+    "re zero",
+    "rem",
+    "lantern keeper",
+    "night press",
+  ]);
+
+  const plain = await hitomiProvider.searchPage!(query, 0, 25);
+  assert.equal(plain.items[0].searchText, undefined);
+});
+
+// An All sources `tag:` filter as Hitomi runs it: any of a tag's three lists.
+for (const { query, expected } of [
+  { query: 'tag:"blue sky"', expected: [101, 103, 108] },
+  { query: 'tag:"blue sky" cat', expected: [101, 103, 108] },
+  { query: 'tag:"blue sky" moon', expected: [101, 108] },
+  { query: 'tag:"blue sky" tag:night', expected: [103, 108] },
+  { query: 'artist:"sample group" tag:"blue sky"', expected: [101, 108] },
+  { query: 'tag:"blue sky" -female:night', expected: [101, 103] },
+  { query: 'cat -tag:"blue sky"', expected: [104, 105, 107] },
+  { query: 'male:"blue sky"', expected: [103, 108] },
+  { query: 'language:korean tag:"blue sky"', expected: [] },
+]) {
+  test(`an All sources tag filter finds the right galleries: ${query}`, async () => {
+    const results = await hitomiProvider.search(
+      compileHitomi(parseCommonQuery(query).query!).query,
+      24
+    );
+    assert.deepEqual(
+      results
+        .map((result) => Number(result.galleryId))
+        .toSorted((a, b) => a - b),
       expected
     );
   });

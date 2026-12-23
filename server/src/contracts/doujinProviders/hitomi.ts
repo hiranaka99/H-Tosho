@@ -36,6 +36,9 @@ export function hitomiFilterTerm(namespace: string, value: string): string {
   return `${ns}:${value.toLowerCase().replace(/\s+/g, "_")}`;
 }
 
+/** The lists Hitomi files a tag under: plain, or by the gender it is about. */
+export const HITOMI_TAG_NAMESPACES = ["tag", "female", "male"] as const;
+
 /**
  * hitomi.la's own sort menu. `popular` (the yearly index) is still accepted
  * internally but not offered: it duplicates `popular-year`. Kept literal so

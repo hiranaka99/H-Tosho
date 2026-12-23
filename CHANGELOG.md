@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Search tags in All sources.** `tag:`, `female:` and `male:` now work in **All sources** search, also as exclusions and combined with other filters, and autocomplete suggests tags from every source. `tag:` finds a tag however a source files it. nHentai doesn't separate male and female tags, so it matches both and says so beside its name.
+- **All sources reads titles and phrases the same everywhere.**
+  - Titles with a colon (`Re:Zero`) and quoted phrases now run on Hitomi too, matched against titles, tags, parodies, characters, artists and circles. **Load more** keeps looking when a rare phrase gives a short page. Following such a search watches the other sources but not Hitomi.
+  - The word "or" in a title (`trick or treat`) is no longer an operator on Hitomi, and punctuation around a word (`love live!`) no longer hides its results there.
+  - Two different `language:` filters now ask you to choose one, instead of E-Hentai silently using the last.
+
 ## v5.2.0
 
 Clicking **Already have it** on a **For you** recommendation now lets you link the gallery to a local `.cbz` archive in your library so **Discover** search displays it as **In library** as well.

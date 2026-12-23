@@ -69,7 +69,10 @@ describe("unified search: a colon inside a title", () => {
     assert.equal(compileNhentai(query).query, '"Re:Zero"');
     assert.equal(compileEhentai(query).query, '"Re:Zero"');
     // Hitomi reads `re:zero` as a filter and has no exact text search.
-    assert.match(compileHitomi(query).unsupported ?? "", /exact phrases/);
+    assert.deepEqual(compileHitomi(query).phrases, {
+      required: ["Re:Zero"],
+      excluded: [],
+    });
   });
 
   it("drops a colon that ends a word", () => {
@@ -89,13 +92,16 @@ describe("unified search: a colon inside a title", () => {
     assert.deepEqual(query.exclusions, [{ namespace: null, value: "Re:Zero" }]);
     assert.equal(compileNhentai(query).query, '-"Re:Zero" Subaru');
     assert.equal(compileEhentai(query).query, '-"Re:Zero" Subaru');
-    assert.match(compileHitomi(query).unsupported ?? "", /exact phrases/);
+    assert.deepEqual(compileHitomi(query).phrases, {
+      required: [],
+      excluded: ["Re:Zero"],
+    });
   });
 
   it("still refuses a filter that belongs to one Doujin Provider", () => {
     for (const raw of [
-      "female:glasses",
-      "tag:glasses",
+      "mixed:glasses",
+      "other:glasses",
       "f:glasses",
       "pages:>20",
       "type:manga",

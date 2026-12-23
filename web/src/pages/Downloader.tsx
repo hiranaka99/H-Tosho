@@ -1237,7 +1237,11 @@ export function Downloader() {
     ? unified.status === "idle" &&
       unified.providers.length > 0 &&
       unifiedWatchTargets.length === 0
-      ? "None of these sources' searches ran, so there's nothing to watch."
+      ? unified.providers.some((p) =>
+          ["success", "exhausted"].includes(p.status)
+        )
+        ? "The sources that ran can't watch this search."
+        : "None of these sources' searches ran, so there's nothing to watch."
       : undefined
     : !canWatchDoujinSource(source)
       ? `Watching isn’t available for ${SOURCE_LABELS[source]}.`
