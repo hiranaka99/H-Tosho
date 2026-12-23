@@ -66,7 +66,7 @@ import {
   parseCommonQuery,
   type CompiledLaneQuery,
 } from "./unifiedQuery.js";
-import { readWorkTitles, type WorkTitles } from "./unifiedTitle.js";
+import { readWorkTitles, sameParts, type WorkTitles } from "./unifiedTitle.js";
 import { isOneOf } from "../contracts/guards.js";
 
 // ---------------- limits ----------------
@@ -146,7 +146,7 @@ interface Candidate {
   /** 1-based rank within the provider's native result ordering. */
   rank: number;
   /** Upload time (ms) the Newest merge orders this card by: the source's own
-   *  date, an estimate, or a neighbour's; null when the lane has none. Never
+   *  date, an estimate, or a neighbour's; null when its chunk has none. Never
    *  shown (see `pub.uploadedAt`). */
   date: number | null;
 }
@@ -161,9 +161,6 @@ interface LaneState {
   buffer: Candidate[];
   bufferHead: number;
   rank: number;
-  /** Date of the lane's latest dated card, if any; an undated card after it
-   *  inherits it. */
-  lastDate: number | null;
   /** The session's `mergedCards` count when the Newest merge last took from
    *  this lane (0 = never). Equal dates go to the lane that has waited
    *  longest, so sources take turns. */
@@ -401,7 +398,7 @@ function sameWork(a: Work, b: Work): boolean {
     overlap(a.titles.keys, b.titles.keys) &&
     overlap(a.credits, b.credits) &&
     !conflict(a.titles.translators, b.titles.translators) &&
-    !conflict(a.titles.parts, b.titles.parts)
+    sameParts(a.titles.parts, b.titles.parts)
   );
 }
 
@@ -416,7 +413,6 @@ function makeLane(source: DoujinSource): LaneState {
     buffer: [],
     bufferHead: 0,
     rank: 0,
-    lastDate: null,
     lastMergedAt: 0,
     sortSkipped: false,
     retriesUsed: 0,
@@ -837,7 +833,9 @@ async function fetchLane(
 /**
  * Date a chunk's cards for the Newest merge. A card without a date from its
  * source takes its estimate, else the previous card's date; at the start of
- * the chunk it takes the first date that follows.
+ * the chunk it takes the first date that follows. A chunk without any date
+ * takes turns with the other lanes: holding it all to the date of the chunk
+ * before would let it fill the page.
  */
 async function dateCandidates(
   session: UnifiedSession,
@@ -868,9 +866,8 @@ async function dateCandidates(
       : undefined;
   for (const cand of cands)
     cand.date ??= estimates?.get(cand.pub.galleryId) ?? null;
-  let date = cands.find((cand) => cand.date !== null)?.date ?? lane.lastDate;
+  let date = cands.find((cand) => cand.date !== null)?.date ?? null;
   for (const cand of cands) date = cand.date ??= date;
-  lane.lastDate = date;
 }
 
 /** How many items one chunk asks the lane's provider for. */

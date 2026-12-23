@@ -209,15 +209,15 @@ async function throttledFetchJson(
   for (let attempt = 0; ; attempt++) {
     await acquireSlot(cls, signal);
     const res = await fetchJson(url, init, timeoutMs, { raw: true });
-    if ((res.status !== 429 && res.status < 500) || attempt >= maxRetries) {
-      return { status: res.status, data: res.data ?? null };
-    }
     if (res.status === 429) {
       last429At = Date.now();
       throttleMultiplier = Math.min(
         throttleMultiplier * 1.5,
         THROTTLE_MULTIPLIER_MAX
       );
+    }
+    if ((res.status !== 429 && res.status < 500) || attempt >= maxRetries) {
+      return { status: res.status, data: res.data ?? null };
     }
     await sleep(nhentaiRateLimits.backoffBaseMs * 2 ** attempt, signal);
   }
@@ -1066,7 +1066,7 @@ function hasUploadTimeWithin(from: number, to: number): boolean {
  * Upload times of a run of Newest results, read off between known galleries at
  * (or just outside) its two ends, which are looked up when missing: at most
  * two detail requests, and one when the page before gave the first end. The
- * rate of uploads varies, so a gallery further away than a quarter of the
+ * rate of uploads varies, so a gallery further away than an eighth of the
  * run's own ID range does not count as its end. All or nothing: without both
  * ends, the dates that are known would pull the rest of the run to them.
  */
@@ -1079,7 +1079,7 @@ async function estimateUploadTimes(
   if (!ids.length) return estimates;
   const newest = Math.max(...ids);
   const oldest = Math.min(...ids);
-  const slack = (newest - oldest) / 4;
+  const slack = (newest - oldest) / 8;
   const missing = new Set<number>();
   if (!hasUploadTimeWithin(newest, newest + slack)) missing.add(newest);
   if (!hasUploadTimeWithin(oldest - slack, oldest)) missing.add(oldest);

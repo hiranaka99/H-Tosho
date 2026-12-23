@@ -62,6 +62,9 @@ function releaseLabel(value: string): boolean {
   );
 }
 
+/** A Comiket label, the one event also given behind a title: "(C97)". */
+const EVENT_LABEL = /^\s*(?:c|comiket|comic market)\s*\d+\s*$/i;
+
 /** A label saying the copy is in colour ("[Full Color]", "[Colorized by X]"). */
 function colourLabel(value: string): boolean {
   return /^(?:(?:full[ -]?)?colou?r(?:ed|i[sz]ed)?(?:\s+(?:ver(?:sion)?\.?|edition))?(?:\s+by\s+.+)?|フルカラー版?|カラー[化版])$/i.test(
@@ -144,11 +147,11 @@ function significantLabel(value: string): boolean {
   return (
     describesRelease(label) ||
     namesOnlyPart(label) ||
-    /^(?:無修正|進行中|見本|サンプル)$/.test(label)
+    /^(?:進行中|見本|サンプル)$/.test(label)
   );
 }
 
-/** Short and Japanese names sources give a language in a title label. */
+/** Short and native names sources give a language in a title label. */
 const LANGUAGE_LABELS: Record<string, readonly string[]> = {
   english: ["en", "eng"],
   japanese: ["ja", "jp", "jpn", "日本語"],
@@ -160,7 +163,15 @@ const LANGUAGE_LABELS: Record<string, readonly string[]> = {
   german: ["de", "ger"],
   italian: ["it", "ita"],
   russian: ["ru", "rus"],
+  thai: ["th", "ภาษาไทย"],
+  vietnamese: ["vi", "vie", "tiếng việt"],
 };
+/** What may follow a language's name in its label: "[English Translation]",
+ *  "[Portuguese-BR]", "[Thai ภาษาไทย]". */
+const LANGUAGE_LABEL_ENDING =
+  /[\s-]+(?:translation|translated|br|[^\p{ASCII}].*|tiếng việt)$/u;
+/** The Japanese and Chinese label of an uncensored copy. */
+const UNCENSORED_LABEL = /^[無无]修正$/;
 /** "[英訳]", "[中国翻訳]", "[スペイン翻訳]": the translation labels of Japanese titles. */
 const JAPANESE_TRANSLATION_LABEL = /^(?:英訳|[中韓]国翻訳|[ァ-ヶー]+翻訳)$/;
 
@@ -356,6 +367,8 @@ export interface TitledGallery {
 interface TitleReading {
   name: string;
   coloured: boolean;
+  /** Stated by a label `censorshipEdition()` doesn't read. */
+  uncensored: boolean;
   translators: string[];
 }
 
@@ -378,13 +391,20 @@ function readTitle(
     ...(LANGUAGE_LABELS[language] ?? []),
   ]);
   let coloured = false;
-  const annotation = (value: string): boolean => {
+  let uncensored = false;
+  /** Whether to take a label off wherever it stands, noting what it states. */
+  const readLabel = (value: string): boolean => {
     const text = value.trim().toLowerCase();
-    if (colourLabel(text)) return (coloured = true);
+    const colour = colourLabel(text);
+    const unmasked = UNCENSORED_LABEL.test(text);
+    coloured ||= colour;
+    uncensored ||= unmasked;
     return (
+      colour ||
+      unmasked ||
       releaseLabel(text) ||
       JAPANESE_TRANSLATION_LABEL.test(text) ||
-      languageLabels.has(text.replace(/\s+(?:translation|translated)$/, ""))
+      languageLabels.has(text.replace(LANGUAGE_LABEL_ENDING, ""))
     );
   };
   let core = title
@@ -396,7 +416,7 @@ function readTitle(
         square: string | undefined,
         round: string | undefined,
         corner: string | undefined
-      ) => (annotation(square ?? round ?? corner ?? "") ? " " : whole)
+      ) => (readLabel(square ?? round ?? corner ?? "") ? " " : whole)
     );
   // Catalogue grammar, independent of artist spelling or the search query:
   // (Event), [Artist], [Circle], [Circle (Artist)] and stacked credits precede
@@ -430,38 +450,56 @@ function readTitle(
   ) {
     core = core.slice(0, match.index);
     const text = match[1].slice(1, -1);
-    if (named.has(compact(text))) continue;
-    if (!/^[[【]/.test(match[1])) round.unshift(match[1]);
-    else if (significantLabel(text)) trailing.unshift(match[1]);
-    else translators.push(text);
+    // "(Persona 4, Persona 5)" gives several parodies.
+    if (
+      EVENT_LABEL.test(text) ||
+      named.has(compact(text)) ||
+      text.split(",").every((name) => named.has(compact(name)))
+    )
+      continue;
+    if (significantLabel(text)) trailing.unshift(match[1]);
+    else if (match[1].startsWith("(")) round.unshift(match[1]);
+    else if (!match[1].startsWith("{")) translators.push(text);
   }
   // Also recognize an explicitly separated edition suffix, not ordinary words
   // in titles such as "Uncensored Love".
   const suffix = /\s+[-–—|]\s+([^[\]()【】]+)\s*$/u.exec(core);
-  if (suffix && annotation(suffix[1])) core = core.slice(0, suffix.index);
+  if (suffix && readLabel(suffix[1])) core = core.slice(0, suffix.index);
   return {
     name: [...leading, coreTitle([core, ...round].join(" ")), ...trailing].join(
       " "
     ),
     coloured,
+    uncensored,
     translators,
   };
 }
 
+const titleKey = (name: string, edition: CensorshipEdition): string =>
+  `${edition}:${compact(name)}`;
+
 /**
- * The key two titles of one work share, or "" when the title names no work.
- * The censorship edition is an independent part of it: by default the one the
- * title states, or the one its gallery is known to be.
+ * The key two titles of one work share in the censorship edition they state,
+ * or "" when the title names no work. A gallery's keys, which also take in its
+ * tags and other titles, come from `readWorkTitles()`.
  */
 export function unifiedTitleKey(
   title: string,
   credits: readonly string[],
-  language: string,
-  tags: readonly string[] = [],
-  edition: CensorshipEdition = censorshipEdition([title], tags)
+  language: string
 ): string {
-  const name = compact(readTitle(title, { credits, language, tags }).name);
-  return name ? `${edition}:${name}` : "";
+  const { name } = readTitle(title, { credits, language, tags: [] });
+  return compact(name) ? titleKey(name, censorshipEdition([title])) : "";
+}
+
+/** The chapters, volumes and parts a gallery's titles name. */
+interface NamedParts {
+  /** Every part named: "Title Vol. 1 Ch. 2" gives 1 and 2. */
+  marks: ReadonlySet<string>;
+  /** Names that end in a part, without it. */
+  numbered: ReadonlySet<string>;
+  /** Names that end in none. */
+  plain: ReadonlySet<string>;
 }
 
 /** What a gallery's titles and tags say about its work and release. */
@@ -471,53 +509,90 @@ export interface WorkTitles {
   coloured: boolean;
   /** Empty when no translator is named. */
   translators: ReadonlySet<string>;
-  /** The chapter, volume or part the titles name, if any. */
-  parts: ReadonlySet<string>;
+  parts: NamedParts;
 }
 
-/** The parts a work's name ends in ("Title 2", "Title (Jou)") or numbers ("Title Ch. 2: Umi"). */
-function namedParts(name: string): string[] {
-  const parts: string[] = [];
-  const all = words(name.toLowerCase());
-  for (let i = all.length - 1; i > 0 && PART_WORD.test(all[i]); i--)
-    parts.push(all[i]);
-  for (const [, number] of name.matchAll(
-    /(?:\b(?:ch(?:apter)?|vol(?:ume)?|part|pt|ep(?:isode)?|sono)\.?\s*|第)(\d+)/gi
-  ))
-    parts.push(number);
-  return parts.map((part) => part.replace(/^\D*0*(?=\d)/, ""));
+/** The parts names end in ("Title 2", "Title (Jou)") or number ("Title Ch. 2: Umi"). */
+function readParts(names: readonly string[]): NamedParts {
+  const marks: string[] = [];
+  const numbered = new Set<string>();
+  const plain = new Set<string>();
+  for (const name of names) {
+    const rest = words(name.toLowerCase());
+    const length = rest.length;
+    while (rest.length > 1 && PART_WORD.test(rest[rest.length - 1]))
+      marks.push(...rest.splice(-1));
+    if (rest.length === length) plain.add(rest.join(""));
+    else {
+      while (rest.length > 1 && PART_FILLER.test(rest[rest.length - 1]))
+        rest.pop();
+      numbered.add(rest.join(""));
+    }
+    for (const [, number] of name.matchAll(
+      /(?:\b(?:ch(?:apter)?|vol(?:ume)?|part|pt|ep(?:isode)?|sono)\.?\s*|第)(\d+)/gi
+    ))
+      marks.push(number);
+  }
+  return {
+    marks: new Set(marks.map((mark) => mark.replace(/^\D*0*(?=\d)/, ""))),
+    numbered,
+    plain,
+  };
 }
+
+const isWithin = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+  [...a].every((value) => b.has(value));
+
+/**
+ * Whether two galleries that share a title can be the same part of it. Titles
+ * can agree on one side ("Umi 2 | Sea") and still name different parts. One
+ * may name a part the other leaves out, unless the other has the very same
+ * name without it.
+ */
+export function sameParts(a: NamedParts, b: NamedParts): boolean {
+  return (
+    (isWithin(a.marks, b.marks) || isWithin(b.marks, a.marks)) &&
+    ![...a.numbered].some((name) => b.plain.has(name)) &&
+    ![...b.numbered].some((name) => a.plain.has(name))
+  );
+}
+
+/** A pipe inside a label ("(Parody | Its Other Name)") doesn't part a title. */
+const withoutLabelPipes = (title: string): string =>
+  title
+    .normalize("NFKC")
+    .replace(new RegExp(ANNOTATION, "g"), (label) =>
+      label.replaceAll("|", " ")
+    );
 
 /** Read the titles of a gallery for grouping it with copies from other sources. */
 export function readWorkTitles(gallery: TitledGallery): WorkTitles {
-  const { credits, language, tags } = gallery;
   const titles = [gallery.title, gallery.titleAlt ?? ""].filter(Boolean);
-  const edition = censorshipEdition(titles, tags);
-  const variants = titles.flatMap((title) => {
-    const [whole, ...sides] = titleVariants(title.normalize("NFKC"));
+  const wholes = titles.map((title) => readTitle(title, gallery));
+  const sides = titles
+    .flatMap((title) => titleVariants(withoutLabelPipes(title)).slice(1))
+    .map((side) => readTitle(side, gallery).name)
     // A side that only says "Part 2" would match any other work's part 2.
-    return [
-      whole,
-      ...sides.filter((side) => !namesOnlyPart(readTitle(side, gallery).name)),
-    ];
-  });
-  const readings = titles.map((title) => readTitle(title, gallery));
+    .filter((name) => !namesOnlyPart(name));
+  const names = [...wholes.map((title) => title.name), ...sides];
+  const edition = censorshipEdition(
+    titles,
+    wholes.some((title) => title.uncensored)
+      ? [...gallery.tags, "uncensored"]
+      : gallery.tags
+  );
   return {
     keys: new Set(
-      variants
-        .map((variant) =>
-          unifiedTitleKey(variant, credits, language, tags, edition)
-        )
-        .filter(
-          (key) => key.length >= edition.length + 1 + MIN_CORE_TITLE_LENGTH
-        )
+      names
+        .filter((name) => compact(name).length >= MIN_CORE_TITLE_LENGTH)
+        .map((name) => titleKey(name, edition))
     ),
     coloured:
-      readings.some((reading) => reading.coloured) ||
-      tags.some((tag) => colourLabel(tagName(tag))),
+      wholes.some((title) => title.coloured) ||
+      gallery.tags.some((tag) => colourLabel(tagName(tag))),
     translators: new Set(
-      readings
-        .flatMap((reading) => reading.translators)
+      wholes
+        .flatMap((title) => title.translators)
         // "[Translated by A + B]" names both.
         .flatMap((label) =>
           label.replace(/^.*\btranslat(?:ed|ion)\s+by\s+/i, "").split(/[+,&]/)
@@ -525,10 +600,6 @@ export function readWorkTitles(gallery: TitledGallery): WorkTitles {
         .map(compact)
         .filter(Boolean)
     ),
-    parts: new Set(
-      variants.flatMap((variant) =>
-        namedParts(readTitle(variant, gallery).name)
-      )
-    ),
+    parts: readParts(names),
   };
 }

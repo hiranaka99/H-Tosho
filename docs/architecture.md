@@ -802,8 +802,8 @@ behaviour is documented in the [README](../README.md) and the
   merge of the lane heads by upload date (equal dates take turns), each lane
   keeping its Doujin Provider's order. A card without a date takes its
   estimate, else the date of the card before it; undated cards at the start of
-  a chunk take the first date after them, and a lane without any date takes
-  turns with the others. A lane that runs dry is fetched again before anything
+  a chunk take the first date after them, and a chunk without any date takes
+  turns with the other lanes. A lane that runs dry is fetched again before anything
   newer can be placed, so a page may end short once the extra-chunk budget is
   spent, and the first page is not streamed: the listener only hears each lane settle.
   Under a **Popular** sort pages round-robin across the lanes, and a new query
@@ -851,7 +851,8 @@ behaviour is documented in the [README](../README.md) and the
   title and each side of a `Japanese | English` one, without event, credit,
   parody, language, digital and translator labels. A translator is a trailing
   square-bracketed label of no recognised kind, and is compared separately,
-  like colour. Chapter, part and other edition labels stay in the key.
+  like colour. Labels for a chapter, a part, a rewrite and the like stay in the
+  key.
   `censorshipEdition()` reads the censorship edition from title labels and
   source tags; it keeps unmarked, censored and uncensored/decensored editions
   in separate groups, and contradictory labels never join either. The module

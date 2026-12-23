@@ -334,3 +334,14 @@ test("no date lookup is sent when it could not finish in the caller's time", asy
   assert.equal(estimates.size, 0);
   assert.deepEqual(detailRequests, []);
 });
+
+test("a refused date lookup slows the lookups after it", async () => {
+  detailAnswer = () => new Response("{}", { status: 429 });
+  const page = await newestPage(850_000, 1);
+  await estimate(page);
+  assert.equal(detailRequests.length, 1);
+  // At its usual pace the pair would fit: one interval's wait, then another.
+  nhentaiRateLimits.intervalMs.gallery = 1_000;
+  await estimate(page, { waitBudgetMs: 2_500 });
+  assert.equal(detailRequests.length, 1, "there is no time left for it");
+});

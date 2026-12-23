@@ -289,6 +289,27 @@ const GROUPING_RULES: Record<string, GroupingCase[]> = {
       true,
     ],
     [
+      "several parodies in one label",
+      { title: "Umi no Hanashi" },
+      {
+        title: "[Artist A] Umi no Hanashi (Persona 4, Persona 5) [English]",
+        tags: ["persona 4", "persona 5"],
+      },
+      true,
+    ],
+    [
+      "an event behind the title",
+      { title: "Umi no Hanashi" },
+      { title: "[Artist A] Umi no Hanashi (C97) [English]" },
+      true,
+    ],
+    [
+      "a pipe inside a label two works share",
+      { title: "Yama no Kaze (Hero School | School of Heroes)" },
+      { title: "Umi no Hanashi (Hero School | School of Heroes) [English]" },
+      false,
+    ],
+    [
       "another work's name",
       { title: "Yama no Hanashi" },
       { title: "(C97) [Sample Circle] Umi no Hanashi [English]" },
@@ -395,6 +416,19 @@ const GROUPING_RULES: Record<string, GroupingCase[]> = {
       { title: "Title h [English] [Colorized]" },
       true,
     ],
+    [
+      "uncensored by a Japanese label",
+      { title: "Title h", tags: ["uncensored"] },
+      { title: "Title h [無修正]" },
+      true,
+    ],
+    [
+      "uncensored by a Chinese label and unmarked",
+      {},
+      { title: "Title h [无修正]" },
+      false,
+    ],
+    ["a textless copy", {}, { title: "Title h (Textless) [English]" }, false],
     ["colour and unmarked", {}, { title: "Title h [Full Color]" }, false],
     ["colour by tag alone and unmarked", { tags: ["full color"] }, {}, false],
   ],
@@ -420,6 +454,24 @@ const GROUPING_RULES: Record<string, GroupingCase[]> = {
       { title: "Umi no Hanashi | A Story of the Sea Ch. 1" },
       { title: "Umi no Hanashi | A Story of the Sea Ch. 2 [English]" },
       false,
+    ],
+    [
+      "chapters of one volume",
+      { title: "Umi no Hanashi | Sea Story Vol. 1 Ch. 2" },
+      { title: "Umi no Hanashi | Sea Story Vol. 1 Ch. 3 [English]" },
+      false,
+    ],
+    [
+      "a sequel numbered on one side only of a bilingual title",
+      { title: "Umi no Hanashi | Sea Story" },
+      { title: "Umi no Hanashi 2 | Sea Story [English]" },
+      false,
+    ],
+    [
+      "a part each side names in its own way",
+      { title: "Sea Story Part 2" },
+      { title: "Umi no Hanashi Kouhen | Sea Story Part 2 [English]" },
+      true,
     ],
     [
       "different works whose English side is only a part",
@@ -458,6 +510,18 @@ const GROUPING_RULES: Record<string, GroupingCase[]> = {
       { title: "Title h [Other Group]" },
       { title: "Title h [English] [Sample Scans]" },
       false,
+    ],
+    [
+      "different translators behind a language label in its own script",
+      { title: "Title h [Thai ภาษาไทย] [Other Group]", language: "thai" },
+      { title: "Title h [Thai ภาษาไทย] [Sample Scans]", language: "thai" },
+      false,
+    ],
+    [
+      "a regional language label",
+      { title: "Title h [Sample Scans]", language: "portuguese" },
+      { title: "Title h [Portuguese-BR]", language: "portuguese" },
+      true,
     ],
     [
       "a language label is no translator",
@@ -1763,6 +1827,35 @@ test("under Newest a source without dates or estimates takes turns with the othe
   const failed = await sorted("failed estimates", "default");
   assert.deepEqual(ids(failed), taken);
   assert.equal(status(failed, "nhentai"), "exhausted");
+});
+
+test("under Newest sources take turns again once later dates can't be estimated", async (t) => {
+  nhentaiItems = nhentaiRows(680_000, 75);
+  hitomiItems = Array.from({ length: 75 }, (_, i) =>
+    item("hitomi", `later-h${i}`, {
+      artists: [`Artist h${i}`],
+      uploadedAt: new Date(hoursAfter(200 - 2 * i)).toISOString(),
+    })
+  );
+  let chunk = 0;
+  stubEstimates(t, async (galleryIds) =>
+    chunk++
+      ? new Map()
+      : new Map(
+          galleryIds.map((id) => [id, hoursAfter(199 - 2 * (680_000 - +id))])
+        )
+  );
+  let page = await sorted("later estimates fail", "default");
+  while (page.nextCursor) {
+    assert.ok(
+      new Set(page.items.map((e) => e.primary.source)).size === 2,
+      "no page is filled by one source"
+    );
+    page = await runUnifiedSearch(
+      { cursor: page.nextCursor, principal: PRINCIPAL },
+      new AbortController().signal
+    );
+  }
 });
 
 test("under Newest a slow date estimate is given up on without losing the lane", async (t) => {
