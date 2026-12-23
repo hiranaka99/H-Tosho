@@ -308,7 +308,9 @@ test("the move handle opens a keyboard and touch accessible folder selector", as
   ).toHaveCount(0);
   await expect(row).toContainText("Not checked yet");
   await expect(row).toContainText(/Every \d+ (min|hours?)/);
-  expect((await currentWatch(page)).folderId).toBe(folderIds[0]);
+  await expect
+    .poll(async () => (await currentWatch(page)).folderId)
+    .toBe(folderIds[0]);
   await expect(row.getByRole("button", { name: /^Edit watch/ })).toBeFocused();
   await expect(row.getByRole("button", { name: /^Check once/ })).toHaveCount(0);
   const actions = row.locator("[data-watch-actions]");
@@ -330,11 +332,13 @@ test("the move handle opens a keyboard and touch accessible folder selector", as
   const resume = actions.getByRole("button", { name: /^Resume watch/ });
   await expect(resume).toHaveAttribute("aria-pressed", "true");
   await expect(resume).toHaveAttribute("title", "Resume watch");
-  expect((await currentWatch(page)).pausedAt).not.toBeNull();
+  await expect
+    .poll(async () => (await currentWatch(page)).pausedAt)
+    .not.toBeNull();
   await expect(resume).toBeEnabled();
   await resume.click();
   await expect(pause).toHaveAttribute("aria-pressed", "false");
-  expect((await currentWatch(page)).pausedAt).toBeNull();
+  await expect.poll(async () => (await currentWatch(page)).pausedAt).toBeNull();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth

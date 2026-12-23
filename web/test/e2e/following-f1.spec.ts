@@ -340,12 +340,14 @@ test("Following organizes watches, recovers revisions, checks paused watches and
     row.getByRole("button", { name: `Edit watch ${label}`, exact: true })
   ).toBeFocused();
   await expect(row).toContainText(/Every 1 hour(?! \(default\))/);
-  expect(await watchByQuery(page, query)).toMatchObject({
-    source: "hitomi",
-    query,
-    displayName: label,
-    intervalMinutes: 60,
-  });
+  await expect
+    .poll(() => watchByQuery(page, query))
+    .toMatchObject({
+      source: "hitomi",
+      query,
+      displayName: label,
+      intervalMinutes: 60,
+    });
   const namedSearch = row.getByRole("button").filter({ hasText: label });
   await expect(namedSearch).toHaveAccessibleName(new RegExp(label));
 
@@ -515,7 +517,9 @@ test("Following organizes watches, recovers revisions, checks paused watches and
     .getByRole("button", { name: `Resume watch ${label}`, exact: true })
     .click();
   await expect(row).toContainText(/Every 1 hour(?! \(default\))/);
-  expect((await watchByQuery(page, query)).nextCheckAt).not.toBeNull();
+  await expect
+    .poll(async () => (await watchByQuery(page, query)).nextCheckAt)
+    .not.toBeNull();
   await page
     .getByLabel("Watched search check interval", { exact: true })
     .selectOption("0");

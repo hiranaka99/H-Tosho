@@ -52,7 +52,13 @@ beforeEach(() => {
     schema.libraryOverrides,
   ])
     getDb().delete(table).run();
-  setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
+  // A known installation ID: without one, every Task asks Kavita for it and waits
+  // through the retries, because this mock does not answer that request.
+  setKavitaConnection({
+    baseUrl: "https://kavita.example",
+    apiKey: "secret",
+    installId: "test-install",
+  });
   for (const id of ["anilist", "mangadex", "myanimelist"])
     setProviderSetting(id, { enabled: id === "anilist" });
   setTitleLanguage("english");

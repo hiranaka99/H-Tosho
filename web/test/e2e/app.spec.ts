@@ -1,30 +1,10 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "./webApp";
 import { renderStamp } from "./renderStamp";
+import { navigate } from "./navigation";
 
-async function navigate(page: Page, name: string, blocked = false) {
-  const toggle = page.getByRole("button", {
-    name: "Open navigation",
-    exact: true,
-  });
-  const link = page
-    .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("link", { name, exact: true });
-  // isVisible() does not wait: right after a reload the shell may not have
-  // rendered yet, which would read a mobile layout as desktop.
-  await expect(toggle.or(link).filter({ visible: true }).first()).toBeVisible();
-  const mobile = await toggle.isVisible();
-  if (mobile) await toggle.click();
-  const target = await link.getAttribute("href");
-  await link.click();
-  if (!blocked)
-    await expect(page).toHaveURL(
-      (url) =>
-        url.pathname === target ||
-        (target === "/libraries" && url.pathname.startsWith("/libraries/"))
-    );
-  if (mobile && !blocked) await expect(toggle).toBeVisible(); // Wait for the drawer to close before the next navigation.
-}
+// The longest files: their tests share nothing, so any worker may take each one.
+test.describe.configure({ mode: "parallel" });
 
 test.beforeEach(async ({ page }) => {
   // Keep third-party catalog availability independent of local UI checks.

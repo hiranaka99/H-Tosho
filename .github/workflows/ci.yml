@@ -82,11 +82,15 @@ jobs:
         run: npm run build
 
   test:
-    name: Unit tests
+    name: Unit tests (${{ matrix.workspace }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: [server, web]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,10 +106,10 @@ jobs:
         run: npm install -g npm@12 && npm ci
 
       - name: Test
-        run: npm test
+        run: npm test --workspace @h-tosho/${{ matrix.workspace }}
 
   e2e:
-    name: Browser tests (${{ matrix.shard }}/6)
+    name: Browser tests (${{ matrix.shard }}/4)
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -114,9 +118,9 @@ jobs:
       # Report every shard's failures, not just the first one's.
       fail-fast: false
       matrix:
-        # The suite runs one worker against one server, about 7 minutes in
-        # total, so it is split across parallel jobs, each with its own server.
-        shard: [1, 2, 3, 4, 5, 6]
+        # About 21 minutes of tests, split across parallel jobs. Each job runs
+        # four workers, one per CPU, and each worker has its own server.
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,7 +167,7 @@ jobs:
         run: npm run build
 
       - name: Browser tests
-        run: npm run test:e2e --workspace @h-tosho/web -- --shard=${{ matrix.shard }}/6
+        run: npm run test:e2e --workspace @h-tosho/web -- --shard=${{ matrix.shard }}/4
 
       - name: Upload Playwright report
         if: failure()

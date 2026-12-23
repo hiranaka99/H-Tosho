@@ -1,25 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-
-async function navigate(page: Page, name: string) {
-  const toggle = page.getByRole("button", {
-    name: "Open navigation",
-    exact: true,
-  });
-  const link = page
-    .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("link", { name, exact: true });
-  await expect(toggle.or(link).filter({ visible: true }).first()).toBeVisible();
-  const mobile = await toggle.isVisible();
-  if (mobile) await toggle.click();
-  const target = await link.getAttribute("href");
-  await link.click();
-  await expect(page).toHaveURL(
-    (url) =>
-      url.pathname === target ||
-      (target === "/libraries" && url.pathname.startsWith("/libraries/"))
-  );
-  if (mobile) await expect(toggle).toBeVisible();
-}
+import { expect, test } from "@playwright/test";
+import { navigate } from "./navigation";
 
 const untested = { state: "untested", testedAt: null };
 // The saved account as the server reports it before any access test.

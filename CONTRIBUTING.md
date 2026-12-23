@@ -74,10 +74,12 @@ sets up the DOM and Testing Library's cleanup. For interface
 changes, also run the browser tests with `npm run test:e2e` after installing
 Chromium once with
 `npm exec --workspace @h-tosho/web -- playwright install chromium`. They build
-the app and start an isolated server with a fresh temporary database, without
-download workers or scheduled jobs, on port 18787; set `E2E_PORT` to run them
-from several checkouts at once. `npm run screenshots` regenerates the README
-screenshots from the same isolated server, using fictional sample data.
+the app and start up to four isolated servers, one per Playwright worker, each
+with a fresh temporary database and without download workers or scheduled jobs.
+They use ports 18787 to 18790; to run them from several checkouts at once, set
+`E2E_PORT` to another first port, at least four apart. `npm run screenshots`
+regenerates the README screenshots from one such server, using fictional sample
+data.
 
 The app refuses changes that come without the web app's header. In server tests,
 wrap the app as `asWebApp(createApp())` (`server/test/helpers/webApp.ts`); in
@@ -88,7 +90,8 @@ Tests must not contact real providers or download real galleries. Stub network
 calls the way the existing tests do. Tests must not sleep through real rate
 limits or polling intervals either: shorten them through the timing objects the
 modules export (`anilistPacing`, `nhentaiRateLimits`, `malPagePacing`,
-`kavitaScanTiming`).
+`kavitaScanTiming`, `coverRepairTiming`), and answer every request the code
+makes, because an unanswered one is retried for 1.5 seconds.
 
 ### Docker image check
 

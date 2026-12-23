@@ -30,7 +30,13 @@ const { api } = await import("../src/routes/api.js");
 const { mangaDexProvider } = await import("../src/providers/mangadex.js");
 
 initDb();
-setKavitaConnection({ baseUrl: "https://kavita.example", apiKey: "secret" });
+// A known installation ID: without one, every Task asks Kavita for it and waits
+// through the retries, because this mock does not answer that request.
+setKavitaConnection({
+  baseUrl: "https://kavita.example",
+  apiKey: "secret",
+  installId: "test-install",
+});
 setDownloaderSettings({ ...DEFAULT_DOWNLOADER, downloadDirectory: dataDir });
 const originalFetch = globalThis.fetch;
 
