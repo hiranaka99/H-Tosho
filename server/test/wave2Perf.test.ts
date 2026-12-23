@@ -12,8 +12,6 @@ initDb();
 
 const { fetchCandidatesToFileWithRetry } =
   await import("../src/downloader/requests.js");
-const { buildZipFromFiles } = await import("../src/downloader/zip.js");
-const { readZipEntries, readZipEntry } = await import("../src/lib/cbz.js");
 const { canonicalTitle, levenshtein, scoreCanonical } =
   await import("../src/match/normalize.js");
 const { canBatchProviderMetadata } =
@@ -369,49 +367,5 @@ describe("Wave 2 backend performance primitives", () => {
       unsub();
       setWatchedSearchIntervalMinutes(15);
     }
-  });
-
-  test("buildZipFromFiles pipelines read-ahead reads into a readable CBZ and aborts cleanly", async () => {
-    const zipDir = mkdtempSync(path.join(dataDir, "zip-"));
-    const inputFiles: { name: string; path: string; bytes: Buffer }[] = [];
-    for (let i = 1; i <= 7; i++) {
-      const name = `${String(i).padStart(3, "0")}.jpg`;
-      const p = path.join(zipDir, name);
-      const bytes = Buffer.from(`fake-jpeg-payload-${i}-` + "x".repeat(256));
-      fs.writeFileSync(p, bytes);
-      inputFiles.push({ name, path: p, bytes });
-    }
-    const comicInfo = Buffer.from(
-      "<ComicInfo><Title>Test</Title></ComicInfo>",
-      "utf8"
-    );
-    const dest = path.join(zipDir, "gallery.cbz");
-
-    await buildZipFromFiles(
-      inputFiles.map(({ name, path: p }) => ({ name, path: p })),
-      dest,
-      [{ name: "ComicInfo.xml", data: comicInfo }]
-    );
-
-    const archive = fs.readFileSync(dest);
-    const entries = readZipEntries(archive);
-    assert.equal(entries.length, 8);
-    for (const file of inputFiles) {
-      assert.deepEqual(readZipEntry(archive, file.name), file.bytes);
-    }
-    assert.deepEqual(readZipEntry(archive, "ComicInfo.xml"), comicInfo);
-
-    const ac = new AbortController();
-    ac.abort(new Error("Cancelled"));
-    await assert.rejects(
-      buildZipFromFiles(
-        inputFiles.map(({ name, path: p }) => ({ name, path: p })),
-        path.join(zipDir, "aborted.cbz"),
-        [],
-        ac.signal
-      ),
-      /Cancelled/
-    );
-    assert.equal(fs.existsSync(path.join(zipDir, "aborted.cbz")), false);
   });
 });

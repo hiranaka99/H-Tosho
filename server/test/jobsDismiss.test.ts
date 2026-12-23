@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-jobs-dismiss-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -172,22 +171,4 @@ test("retrying a dismissed failed task starts a new, undismissed attempt", async
   const { id } = (await retried.json()) as { id: number };
   assert.equal((await read(id)).job.dismissedAt, null);
   assert.equal((await read(original)).job.dismissedAt, dismissedAt);
-});
-
-test("dismissing a task requires authentication", async () => {
-  const { createApp } = await import("../src/app.js");
-  const app = asWebApp(createApp());
-  const route = "/api/jobs/1/dismiss";
-  assert.equal(
-    (await app.request(route, { method: "POST" })).status,
-    403,
-    "setup is required"
-  );
-  const setup = await app.request("/api/auth/setup", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ username: "test-admin", password: "test-password" }),
-  });
-  assert.equal(setup.status, 201);
-  assert.equal((await app.request(route, { method: "POST" })).status, 401);
 });

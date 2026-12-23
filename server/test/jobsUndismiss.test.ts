@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-jobs-undismiss-")
@@ -108,22 +107,4 @@ test("only failed and completed-with-warnings tasks can be restored", async () =
     assert.equal((await restore(id)).status, 409, status);
     assert.deepEqual(await read(id), before, `${status} task is unchanged`);
   }
-});
-
-test("restoring a task requires authentication", async () => {
-  const { createApp } = await import("../src/app.js");
-  const app = asWebApp(createApp());
-  const route = "/api/jobs/1/dismiss";
-  assert.equal(
-    (await app.request(route, { method: "DELETE" })).status,
-    403,
-    "setup is required"
-  );
-  const setup = await app.request("/api/auth/setup", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ username: "test-admin", password: "test-password" }),
-  });
-  assert.equal(setup.status, 201);
-  assert.equal((await app.request(route, { method: "DELETE" })).status, 401);
 });

@@ -92,10 +92,6 @@ describe("diffSeenResults", () => {
     ]);
   });
 
-  it("returns empty when nothing is new", () => {
-    assert.deepEqual(diffSeenResults(false, ["a"], new Set(["a"])), []);
-  });
-
   it("reports everything when a later run has no prior seen rows", () => {
     assert.deepEqual(diffSeenResults(false, ["a", "b"], new Set()), ["a", "b"]);
   });

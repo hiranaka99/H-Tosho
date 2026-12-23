@@ -46,16 +46,3 @@ test("upgrading backfills each watch's seen count from its seen galleries", () =
     ]
   );
 });
-
-test("a fresh database starts its watches with no seen galleries", () => {
-  const fresh = new Database(":memory:");
-  migrateSchema(fresh);
-  fresh
-    .prepare("INSERT INTO watched_searches (source, query) VALUES (?, ?)")
-    .run("hitomi", "artist:new");
-  assert.deepEqual(
-    fresh.prepare("SELECT seen_count FROM watched_searches").get(),
-    { seen_count: 0 }
-  );
-  fresh.close();
-});

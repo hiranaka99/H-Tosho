@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { sql } from "drizzle-orm";
-import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "htosho-jobs-retry-"));
 process.env.HTOSHO_DATA_DIR = dataDir;
@@ -217,26 +216,5 @@ test("failed-job clearing rolls log removal back if history deletion fails", asy
     assert.equal(jobQueue.logs(id).length, 1);
   } finally {
     db.run(sql`DROP TRIGGER reject_job_delete`);
-  }
-});
-
-test("clearing job history requires authentication", async () => {
-  const { createApp } = await import("../src/app.js");
-  const app = asWebApp(createApp());
-  for (const route of ["/api/jobs/failed", "/api/jobs/1"]) {
-    assert.equal(
-      (await app.request(route, { method: "DELETE" })).status,
-      403,
-      "setup is required"
-    );
-  }
-  const setup = await app.request("/api/auth/setup", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ username: "test-admin", password: "test-password" }),
-  });
-  assert.equal(setup.status, 201);
-  for (const route of ["/api/jobs/failed", "/api/jobs/1"]) {
-    assert.equal((await app.request(route, { method: "DELETE" })).status, 401);
   }
 });

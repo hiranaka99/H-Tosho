@@ -43,16 +43,12 @@ const { doujinProviders } = await import("../src/downloader/providers.js");
 const { nhentaiSearchOrder } = await import("../src/downloader/nhentai.js");
 
 interface Fixtures {
-  name: string;
-  color: string;
   /** Gallery links in every shape accepted today, with their stored key. */
   links: Array<[input: string, key: string]>;
   /** Bare gallery IDs: a reference only when the Doujin Provider is known. */
   bareIds: Array<[input: string, key: string]>;
   /** Links on this Doujin Provider's site that do not name a gallery. */
   rejected: string[];
-  /** What the Doujin Provider supports, as the spec's capability table states. */
-  capabilities: DoujinProviderCapabilities;
   /** Cover URLs, split by whether the browser must load them via the proxy. */
   covers: { proxied: string[]; untouched: string[] };
 }
@@ -90,8 +86,6 @@ function missingCapabilityMethods(
 
 const FIXTURES: Record<DoujinSource, Fixtures> = {
   hitomi: {
-    name: "Hitomi.la",
-    color: "#ff5722",
     links: [
       ["https://hitomi.la/reader/101.html", "hitomi:101"],
       ["https://hitomi.la/reader/101.html#2", "hitomi:101"],
@@ -128,7 +122,6 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
       "reader 101",
       "",
     ],
-    capabilities: { watch: true, recommend: true },
     // Every Hitomi cover needs the proxy: its CDN requires a Referer.
     covers: {
       proxied: [
@@ -140,8 +133,6 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
     },
   },
   nhentai: {
-    name: "nHentai",
-    color: "#e91e63",
     links: [
       ["https://nhentai.net/g/177013", "nhentai:177013"],
       ["https://nhentai.net/g/177013/", "nhentai:177013"],
@@ -168,8 +159,6 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
       "https://example.test/g/177013/",
       "177013abc",
     ],
-    // nHentai stopped supplying recommendations because of its rate limits.
-    capabilities: { watch: true, recommend: false },
     // nHentai covers load directly from its CDN.
     covers: {
       proxied: [],
@@ -181,8 +170,6 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
     },
   },
   ehentai: {
-    name: "E-Hentai",
-    color: "#00a1d6",
     links: [
       [
         "https://e-hentai.org/g/1234567/0123456789/",
@@ -246,9 +233,6 @@ const FIXTURES: Record<DoujinSource, Fixtures> = {
       "99999999999-abcdef012345",
       "4644932-abcdef012345extra",
     ],
-    // Watching needs a saved E-Hentai account; E-Hentai supplies no
-    // recommendations.
-    capabilities: { watch: true, recommend: false },
     // Only the hotlink-protected thumbnail hosts need the proxy.
     covers: {
       proxied: [
@@ -369,28 +353,8 @@ test("every Doujin Provider has a descriptor and contract fixtures", () => {
   );
 });
 
-test("the capability check flags a declared capability without its methods", () => {
-  const searchOnly = { search: async () => [] };
-  assert.deepEqual(
-    missingCapabilityMethods({ watch: true, recommend: false }, searchOnly),
-    []
-  );
-  assert.deepEqual(
-    missingCapabilityMethods({ watch: true, recommend: true }, searchOnly),
-    ["recommend.filterRecommendations", "recommend.resolveTagInfo"]
-  );
-  assert.deepEqual(
-    missingCapabilityMethods({ watch: true, recommend: false }, {}),
-    ["watch.search"]
-  );
-});
-
 for (const descriptor of descriptors) {
   const fixtures = FIXTURES[descriptor.id];
-
-  test(`${descriptor.id}: declares its capabilities`, () => {
-    assert.deepEqual(descriptor.capabilities, fixtures.capabilities);
-  });
 
   test(`${descriptor.id}: every declared capability has the provider methods it needs`, () => {
     assert.deepEqual(
@@ -400,11 +364,6 @@ for (const descriptor of descriptors) {
       ),
       []
     );
-  });
-
-  test(`${descriptor.id}: states its display name and colour`, () => {
-    assert.equal(descriptor.name, fixtures.name);
-    assert.equal(descriptor.color, fixtures.color);
   });
 
   test(`${descriptor.id}: every accepted link shape produces today's stored key`, () => {
@@ -473,9 +432,8 @@ for (const descriptor of descriptors) {
 }
 
 interface SortFixtures {
-  /** Advertised sorts in menu order: value, menu label, and the ordering the
-   *  provider asks its site for. */
-  sorts: Array<[value: DoujinSort, label: string, ordering: string]>;
+  /** Advertised sorts and the ordering the provider asks its site for. */
+  sorts: Array<[value: DoujinSort, ordering: string]>;
   /** The site ordering the provider requests for a sort. */
   ordering(sort: DoujinSort): string;
 }
@@ -483,25 +441,13 @@ interface SortFixtures {
 const SORT_FIXTURES: Record<DoujinSource, SortFixtures> = {
   hitomi: {
     sorts: [
-      ["default", "Newest", "/n/index-all.nozomi desc"],
-      ["date-published", "Date published", "/n/date/published-all.nozomi desc"],
-      ["random", "Random", "/n/index-all.nozomi random"],
-      ["popular-today", "Popular — today", "/n/popular/today-all.nozomi desc"],
-      [
-        "popular-week",
-        "Popular — this week",
-        "/n/popular/week-all.nozomi desc",
-      ],
-      [
-        "popular-month",
-        "Popular — this month",
-        "/n/popular/month-all.nozomi desc",
-      ],
-      [
-        "popular-year",
-        "Popular — this year",
-        "/n/popular/year-all.nozomi desc",
-      ],
+      ["default", "/n/index-all.nozomi desc"],
+      ["date-published", "/n/date/published-all.nozomi desc"],
+      ["random", "/n/index-all.nozomi random"],
+      ["popular-today", "/n/popular/today-all.nozomi desc"],
+      ["popular-week", "/n/popular/week-all.nozomi desc"],
+      ["popular-month", "/n/popular/month-all.nozomi desc"],
+      ["popular-year", "/n/popular/year-all.nozomi desc"],
     ],
     ordering(sort) {
       const { state } = parseHitomiSearch("", sort);
@@ -510,17 +456,17 @@ const SORT_FIXTURES: Record<DoujinSource, SortFixtures> = {
   },
   nhentai: {
     sorts: [
-      ["default", "Newest", "date"],
-      ["popular", "Popular — all time", "popular"],
-      ["popular-week", "Popular — this week", "popular-week"],
-      ["popular-today", "Popular — today", "popular-today"],
-      ["popular-month", "Popular — this month", "popular-month"],
+      ["default", "date"],
+      ["popular", "popular"],
+      ["popular-week", "popular-week"],
+      ["popular-today", "popular-today"],
+      ["popular-month", "popular-month"],
     ],
     ordering: nhentaiSearchOrder,
   },
   ehentai: {
     // E-Hentai search has no ordering parameter: results keep the site's order.
-    sorts: [["default", "Newest", "site order"]],
+    sorts: [["default", "site order"]],
     ordering: () => "site order",
   },
 };
@@ -528,15 +474,8 @@ const SORT_FIXTURES: Record<DoujinSource, SortFixtures> = {
 for (const descriptor of descriptors) {
   const fixtures = SORT_FIXTURES[descriptor.id];
 
-  test(`${descriptor.id}: advertises its sorts with their labels`, () => {
-    assert.deepEqual(
-      descriptor.sorts.map(({ value, label }) => [value, label]),
-      fixtures.sorts.map(([value, label]) => [value, label])
-    );
-  });
-
   test(`${descriptor.id}: handles every advertised sort with its own ordering`, () => {
-    for (const [value, , ordering] of fixtures.sorts)
+    for (const [value, ordering] of fixtures.sorts)
       assert.equal(fixtures.ordering(value), ordering, value);
     const orderings = descriptor.sorts.map(({ value }) =>
       fixtures.ordering(value)

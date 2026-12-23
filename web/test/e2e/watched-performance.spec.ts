@@ -210,9 +210,6 @@ test("Watched keeps large saved lists cheap and follows checks promptly", async 
   expect(await siblingChanges.evaluate((finish) => finish())).toEqual([]);
   await siblingChanges.dispose();
   expect(listings.slice(beforeIdle)).toEqual([]);
-  await page
-    .getByRole("dialog", { name: "Manage watches", exact: true })
-    .screenshot({ path: testInfo.outputPath("watched-large-list.png") });
   await page.getByRole("button", { name: "Close dialog", exact: true }).click();
   await expect(page.locator("[data-watched-search-id]")).toHaveCount(0);
   await page.getByRole("button", { name: "Check now", exact: true }).click();

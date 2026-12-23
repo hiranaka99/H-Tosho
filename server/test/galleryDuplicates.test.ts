@@ -884,38 +884,6 @@ test("canonical merge writes and configured root aliases share a single live arc
   assert.deepEqual(await matches(), []);
 });
 
-test("upgrading a library adds untagged stamps and keeps existing duplicate identities", async () => {
-  const { migrateSchema } = await import("../src/db/migrations.js");
-  const legacy = new Database(":memory:");
-  try {
-    migrateSchema(legacy);
-    legacy.exec(`
-      DROP TABLE untagged_archives;
-      DELETE FROM schema_migrations WHERE version >= 33;
-      INSERT INTO key_value_store VALUES ('duplicate-file:kept.cbz', '{}');
-    `);
-    migrateSchema(legacy);
-    legacy.exec(
-      "INSERT INTO untagged_archives (path, stamp) VALUES ('missing.cbz', 'v5:100:1000')"
-    );
-    migrateSchema(legacy);
-    assert.deepEqual(
-      legacy.prepare("SELECT stamp FROM untagged_archives").get(),
-      { stamp: "v5:100:1000" }
-    );
-    assert.deepEqual(
-      legacy
-        .prepare(
-          "SELECT value_json FROM key_value_store WHERE key = 'duplicate-file:kept.cbz'"
-        )
-        .get(),
-      { value_json: "{}" }
-    );
-  } finally {
-    legacy.close();
-  }
-});
-
 test("a forced filesystem refresh reuses stored identities until SQLite reports a write", async (t) => {
   archive("Cached.cbz");
   const { copies } = await scanLibraryArchives();

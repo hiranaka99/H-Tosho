@@ -203,20 +203,7 @@ test("Following organizes watches, recovers revisions, checks paused watches and
     name: "New folder",
     exact: true,
   });
-  const folderHeader = page
-    .getByRole("heading", { name: "Folders", exact: true })
-    .locator("..");
   await expect(newFolder).toHaveCount(0);
-  await folderHeader.screenshot({
-    path: testInfo.outputPath("folder-create-collapsed-light.png"),
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await folderHeader.screenshot({
-    path: testInfo.outputPath("folder-create-collapsed-dark.png"),
-    animations: "disabled",
-  });
-  await page.evaluate(() => document.documentElement.classList.remove("dark"));
   await newFolderTrigger.focus();
   await newFolderTrigger.press("Enter");
   await expect(
@@ -251,18 +238,6 @@ test("Following organizes watches, recovers revisions, checks paused watches and
     ).toHaveValue("");
     await newFolder.getByLabel("New folder name", { exact: true }).fill(name);
     if (name === folderA) {
-      await folderHeader.screenshot({
-        path: testInfo.outputPath("folder-create-open-light.png"),
-        animations: "disabled",
-      });
-      await page.evaluate(() => document.documentElement.classList.add("dark"));
-      await folderHeader.screenshot({
-        path: testInfo.outputPath("folder-create-open-dark.png"),
-        animations: "disabled",
-      });
-      await page.evaluate(() =>
-        document.documentElement.classList.remove("dark")
-      );
       await newFolder
         .getByRole("button", { name: "Create", exact: true })
         .click();
@@ -425,10 +400,6 @@ test("Following organizes watches, recovers revisions, checks paused watches and
     await expect(
       otherEditor.getByLabel("Watch name", { exact: true })
     ).toHaveValue("Keep this second-watch draft");
-    await page.screenshot({
-      path: testInfo.outputPath("following-f1-late-save-draft.png"),
-      animations: "disabled",
-    });
     await otherEditor
       .getByRole("button", { name: "Cancel edit", exact: true })
       .click();
@@ -505,10 +476,6 @@ test("Following organizes watches, recovers revisions, checks paused watches and
     })
   ).toHaveCount(0);
   await expect(watchFilter).toHaveValue("");
-  await page.screenshot({
-    path: testInfo.outputPath("following-f1-filter-reset.png"),
-    animations: "disabled",
-  });
   await openManage();
   await row
     .getByRole("button", { name: `Edit watch ${label}`, exact: true })
@@ -596,11 +563,6 @@ test("Following organizes watches, recovers revisions, checks paused watches and
       const height = (await control.boundingBox())!.height;
       expect(Math.round(height * 1000) / 1000).toBeGreaterThanOrEqual(44);
     }
-    await page.screenshot({
-      path: testInfo.outputPath(`following-f1-${theme}.png`),
-      fullPage: true,
-      animations: "disabled",
-    });
   }
   await page
     .getByRole("button", {

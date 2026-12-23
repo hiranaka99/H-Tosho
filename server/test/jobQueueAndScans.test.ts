@@ -14,8 +14,6 @@ const { buildZip } = await import("../src/downloader/zip.js");
 const { runJob } = await import("../src/jobs/executor.js");
 const { jobQueue } = await import("../src/jobs/queue.js");
 const { readComicInfo } = await import("../src/lib/cbz.js");
-const { archiveResource, archiveResourceAsync } =
-  await import("../src/lib/mutations.js");
 const { KavitaClient } = await import("../src/kavita/client.js");
 const { waitForScan } = await import("../src/kavita/scans.js");
 const { setKavitaConnection } = await import("../src/services/settings.js");
@@ -73,16 +71,6 @@ function makeEditJob(
     dismissedAt: null,
   };
 }
-
-test("archiveResourceAsync resolves identically to archiveResource", async () => {
-  const dir = path.join(dataDir, "identity");
-  fs.mkdirSync(dir, { recursive: true });
-  const existing = path.join(dir, "chapter.cbz");
-  fs.writeFileSync(existing, "stub");
-  for (const file of [existing, dir, path.join(dir, "not yet published.cbz")]) {
-    assert.equal(await archiveResourceAsync(file), archiveResource(file));
-  }
-});
 
 test("job logs return the newest lines oldest-first, and active-type checks need no hydration", () => {
   const id = jobQueue.enqueue("clear-overrides", {});

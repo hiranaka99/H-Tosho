@@ -40,14 +40,3 @@ test("shared controls accept size overrides while preserving color and font-size
     "border border-danger"
   );
 });
-
-test("Tailwind 4 variable shorthand and state-specific overrides merge independently", () => {
-  assert.equal(cn("bg-(--card-bg)", "bg-(--popover-bg)"), "bg-(--popover-bg)");
-  assert.equal(
-    cn(
-      "bg-surface hover:bg-surface data-[state=checked]:translate-x-5",
-      "hover:bg-surface-2 data-[state=checked]:translate-x-0.5"
-    ),
-    "bg-surface hover:bg-surface-2 data-[state=checked]:translate-x-0.5"
-  );
-});

@@ -450,7 +450,7 @@ for (const [answer, sameServer] of [
 ] as const)
   test(`an unknown Kavita address asks before saving, and "${answer}" is sent with the save`, async ({
     page,
-  }, testInfo) => {
+  }) => {
     const { saves, question, saveButton } = await changeToUnknownServer(page);
     await saveButton.click();
     await expect(question).toBeVisible();
@@ -461,9 +461,6 @@ for (const [answer, sameServer] of [
       await expect(
         question.getByRole("listitem").filter({ hasText: name })
       ).toContainText(/matches.*Protected Fields/i);
-    await page.screenshot({
-      path: `.impeccable/review/same-server-${testInfo.project.name}.png`,
-    });
     expect(saves).toEqual([unanswered]);
     await question.getByRole("button", { name: answer, exact: true }).click();
     await expect(question).toHaveCount(0);
@@ -524,7 +521,7 @@ test("the same-server question works while leaving Settings, and Back cancels it
 
 test("login, lazy page navigation, deep links, theme and logout work", async ({
   page,
-}, testInfo) => {
+}) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await navigate(page, "Settings");
@@ -543,16 +540,10 @@ test("login, lazy page navigation, deep links, theme and logout work", async ({
   await expect(
     page.getByRole("heading", { name: "Tasks", exact: true })
   ).toBeVisible();
-  await page.screenshot({
-    path: `.impeccable/review/navigation-tasks-${testInfo.project.name}.png`,
-  });
   await navigate(page, "Discover");
   await expect(
     page.getByRole("heading", { name: "Discover galleries", exact: true })
   ).toBeVisible();
-  await page.screenshot({
-    path: `.impeccable/review/navigation-discover-${testInfo.project.name}.png`,
-  });
   await page.getByRole("tab", { name: "Downloads", exact: true }).click();
   await page.reload();
   await expect(
@@ -1028,14 +1019,6 @@ test("watched Dismiss marks reviewed beside Download and retains reversible Hist
   const downloadBounds = await download.boundingBox();
   expect(Math.abs(dismissBounds!.y - downloadBounds!.y)).toBeLessThan(2);
   expect(dismissBounds!.x).toBeGreaterThan(downloadBounds!.x);
-  await dismiss.evaluate((element) =>
-    element.scrollIntoView({ block: "center" })
-  );
-  await page.mouse.move(0, 0);
-  await page.screenshot({
-    path: testInfo.outputPath("watched-dismiss.png"),
-    fullPage: true,
-  });
 
   let finishReview!: () => void;
   const pausedReview = new Promise<void>((resolve) => {
@@ -1055,10 +1038,6 @@ test("watched Dismiss marks reviewed beside Download and retains reversible Hist
     await expect(
       page.getByRole("radio", { name: "Inbox (5)", exact: true })
     ).toBeVisible();
-    await page.screenshot({
-      path: testInfo.outputPath("watched-review-pending.png"),
-      fullPage: true,
-    });
   } finally {
     finishReview();
   }
@@ -1187,14 +1166,6 @@ test("watched queries use full-height autocomplete shared with Search", async ({
     .poll(() => suggestionRequests.at(-1))
     .toEqual({ source: "hitomi", query: "mi" });
   await expect(option).toBeVisible();
-  await query.evaluate((element) =>
-    element.scrollIntoView({ block: "center" })
-  );
-  await page.mouse.move(0, 0);
-  await page.screenshot({
-    path: testInfo.outputPath("watched-autocomplete.png"),
-    fullPage: true,
-  });
   await query.press("ArrowDown");
   await query.press("Enter");
   await expect(query).toHaveValue(
@@ -1274,14 +1245,6 @@ test("Watched controls fit each viewport and failed removal can be retried", asy
     expect(
       Math.round((await control.boundingBox())!.height)
     ).toBeGreaterThanOrEqual(44);
-  await page
-    .locator("main")
-    .evaluate((element) => element.scrollTo({ top: 0 }));
-  await page.mouse.move(0, 0);
-  await page.screenshot({
-    path: testInfo.outputPath("watched-polished.png"),
-    fullPage: true,
-  });
   expect(
     await page
       .locator("main")
@@ -1302,10 +1265,6 @@ test("Watched controls fit each viewport and failed removal can be retried", asy
         .locator("main")
         .evaluate((element) => element.scrollWidth <= element.clientWidth)
     ).toBeTruthy();
-    await page.screenshot({
-      path: testInfo.outputPath("watched-tablet.png"),
-      fullPage: true,
-    });
     await page.setViewportSize({ width: 1280, height: 720 });
   }
   await page.getByRole("button", { name: /^Manage watches/ }).click();
@@ -1327,7 +1286,6 @@ test("Watched controls fit each viewport and failed removal can be retried", asy
       (element) => element.scrollWidth <= element.clientWidth
     )
   ).toBeTruthy();
-  await drawer.screenshot({ path: testInfo.outputPath("watched-manage.png") });
   await remove.click();
   const dialog = page.getByRole("dialog", {
     name: "Remove watched search?",
@@ -1440,9 +1398,6 @@ test("Watched motion preserves drafts, keyboard access and reduced-motion feedba
   await expect(latest).toHaveCount(0);
   await finds.click();
   await expect(latest).toBeVisible();
-  await drawer.screenshot({
-    path: testInfo.outputPath("watched-motion-expanded.png"),
-  });
   expect(
     await drawer.evaluate(
       (element) => element.scrollWidth <= element.clientWidth
@@ -1497,7 +1452,7 @@ test("Watched motion preserves drafts, keyboard access and reduced-motion feedba
 
 test("Hitomi search preserves exclusions, scoped autocomplete and website sort controls", async ({
   page,
-}, testInfo) => {
+}) => {
   const searches: { source: string; query: string; sort?: string }[] = [];
   const suggestions: { source: string; query: string; context?: string }[] = [];
   await page.route("**/api/doujin/suggestions", async (route) => {
@@ -1608,10 +1563,6 @@ test("Hitomi search preserves exclusions, scoped autocomplete and website sort c
   await expect
     .poll(() => searches.at(-1)?.query)
     .toBe("cat OR moon -artist:evil orderbydirection:asc");
-  await page.screenshot({
-    path: testInfo.outputPath("hitomi-search.png"),
-    fullPage: true,
-  });
 });
 
 test("a quickly typed single-source draft survives scope switches, submits and reloads", async ({
@@ -1673,7 +1624,7 @@ test("a quickly typed single-source draft survives scope switches, submits and r
 
 test("Hitomi pages browse the full result count and preserve selections across pages", async ({
   page,
-}, testInfo) => {
+}) => {
   const requests: { offset: number; limit: number; query: string }[] = [];
   await page.route("**/api/doujin/suggestions", (route) =>
     route.fulfill({ json: [] })
@@ -1745,14 +1696,6 @@ test("Hitomi pages browse the full result count and preserve selections across p
   await expect(
     pages.getByRole("button", { name: "Next", exact: true })
   ).toBeDisabled();
-  await pages.screenshot({
-    path: `.impeccable/review/pager-${testInfo.project.name}.png`,
-  });
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await pages.screenshot({
-    path: `.impeccable/review/pager-${testInfo.project.name}-dark.png`,
-  });
-  await page.evaluate(() => document.documentElement.classList.remove("dark"));
   const later = page.locator('[data-gallery-motion-id="hitomi:sample-1301"]');
   await expect(later).toBeVisible();
   await later
@@ -1801,18 +1744,11 @@ test("Hitomi pages browse the full result count and preserve selections across p
   await expect(
     page.getByRole("region", { name: "Gallery selection", exact: true })
   ).toHaveCount(0);
-  await page
-    .locator("main")
-    .evaluate((element) => element.scrollTo({ top: 0 }));
-  await page.screenshot({
-    path: testInfo.outputPath("hitomi-paged-search.png"),
-    fullPage: true,
-  });
 });
 
 test("nHentai search keeps quoted exclusions, website sorts and selections across native pages", async ({
   page,
-}, testInfo) => {
+}) => {
   const suggestions: { source: string; query: string }[] = [];
   const searches: {
     source: string;
@@ -1976,13 +1912,6 @@ test("nHentai search keeps quoted exclusions, website sorts and selections acros
     page.getByText("Showing 1–25 of 701 galleries on nHentai", { exact: true })
   ).toBeVisible();
   expect(searches.at(-1)?.offset).toBe(0);
-  await page
-    .locator("main")
-    .evaluate((element) => element.scrollTo({ top: 0 }));
-  await page.screenshot({
-    path: testInfo.outputPath("nhentai-search.png"),
-    fullPage: true,
-  });
 });
 
 test("provider switching translates current queries, reports losses and preserves round trips", async ({
@@ -2067,9 +1996,6 @@ test("provider switching translates current queries, reports losses and preserve
     )
     .toBe("artist:new_name -group:other_group");
   expect(requests).toHaveLength(beforeSwitch);
-  await query
-    .locator("xpath=ancestor::form/..")
-    .screenshot({ path: testInfo.outputPath("provider-translation.png") });
   await page.reload();
   await expect(notice).toContainText("pages:>20 is unsupported");
   await nhentai.click();
@@ -2144,7 +2070,7 @@ test("authenticated download events stream over the upgraded HTTP adapter", asyn
 
 test("Libraries searches saved tags across pages alongside titles and artists", async ({
   page,
-}, testInfo) => {
+}) => {
   const rows = Array.from({ length: 85 }, (_, index) => ({
     id: 5000 + index,
     name:
@@ -2224,9 +2150,6 @@ test("Libraries searches saved tags across pages alongside titles and artists", 
   await page.reload();
   await expect(query).toHaveValue("tag:rare");
   await expect(cards).toHaveCount(1);
-  await page
-    .locator("main")
-    .screenshot({ path: testInfo.outputPath("library-tag-search.png") });
   await query.fill("Test Artist");
   await expect(cards).toHaveCount(1);
   await query.fill("tag:missing");
