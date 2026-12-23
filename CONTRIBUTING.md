@@ -74,10 +74,10 @@ sets up the DOM and Testing Library's cleanup. For interface
 changes, also run the browser tests with `npm run test:e2e` after installing
 Chromium once with
 `npm exec --workspace @h-tosho/web -- playwright install chromium`. They build
-the app and start up to four isolated servers, one per Playwright worker, each
+the app and start up to three isolated servers, one per Playwright worker, each
 with a fresh temporary database and without download workers or scheduled jobs.
-They use ports 18787 to 18790; to run them from several checkouts at once, set
-`E2E_PORT` to another first port, at least four apart. `npm run screenshots`
+They use ports 18787 to 18789; to run them from several checkouts at once, set
+`E2E_PORT` to another first port, at least three apart. `npm run screenshots`
 regenerates the README screenshots from one such server, using fictional sample
 data.
 

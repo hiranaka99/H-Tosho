@@ -2,9 +2,10 @@ import { availableParallelism } from "node:os";
 
 /**
  * Browser tests run in this many Playwright workers, each with a server and
- * database of its own, because specs change what their server stores.
+ * database of its own, because specs change what their server stores. Three
+ * suit CI's four CPUs: with four, each test took up to twice as long.
  */
-export const E2E_WORKERS = Math.min(4, availableParallelism());
+export const E2E_WORKERS = Math.min(3, availableParallelism());
 
 // The first E2E server's port; each further worker's server takes the next one.
 // Set E2E_PORT to run browser tests from several worktrees at once.
