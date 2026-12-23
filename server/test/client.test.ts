@@ -4,16 +4,20 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import {
-  COVER_REFRESH_TASK_METHODS,
-  KavitaClient,
-  kavitaNormalizeName,
-} from "../src/kavita/client.js";
-import {
   KavitaAgeRating,
   KavitaPublicationStatus,
   type KavitaSeriesMetadataDto,
 } from "../src/kavita/types.js";
 import type { SeriesMetadata } from "../src/providers/types.js";
+
+// The client loads the DB module, which reads HTOSHO_DATA_DIR at module initialization, so these imports must follow the environment setup.
+process.env.HTOSHO_DATA_DIR = mkdtempSync(
+  path.join(tmpdir(), "htosho-client-")
+);
+const { COVER_REFRESH_TASK_METHODS, KavitaClient, kavitaNormalizeName } =
+  await import("../src/kavita/client.js");
+const { initDb } = await import("../src/db/index.js");
+const { applyToKavita } = await import("../src/services/sync.js");
 
 const originalFetch = globalThis.fetch;
 
@@ -570,14 +574,7 @@ describe("KavitaClient", () => {
   });
 
   it("falls back to a local cover download + base64 apply when upload-by-url fails", async () => {
-    // applyToKavita writes sync history, so point the DB at a throwaway
-    // directory before the db module loads (dynamic-import module boundary).
-    process.env.HTOSHO_DATA_DIR = mkdtempSync(
-      path.join(tmpdir(), "htosho-client-cover-")
-    );
-    const { initDb } = await import("../src/db/index.js");
-    const { applyToKavita } = await import("../src/services/sync.js");
-    initDb();
+    initDb(); // applyToKavita writes sync history.
 
     const requests: Array<{ url: string; init?: RequestInit }> = [];
     globalThis.fetch = async (input, init) => {
