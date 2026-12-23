@@ -793,18 +793,19 @@ behaviour is documented in the [README](../README.md) and the
   compilation.
 - `services/unifiedSearch.ts` owns the All sources search session: one
   compiled lane per Doujin Provider, fetched concurrently with settled-result
-  handling, strict cross-provider grouping (title, first artist, language,
-  page count; missing pieces never wildcard), bounded pages over replayable
+  handling, strict cross-provider grouping, bounded pages over replayable
   cursors, one-time scoped lane retries, and invalidation on
   account/settings/principal change. The session keeps the sort it started
   with (`UNIFIED_SORTS`: Newest plus the popular periods Hitomi and nHentai
   both offer); a lane whose Doujin Provider does not offer it is skipped, and
   a continuation naming another sort is stale. Under **Newest** a page is a
-  merge of the lane heads by upload date (an undated card inherits its lane's
-  last date; equal dates take turns), each lane keeping its Doujin Provider's
-  order. A lane that runs dry is fetched again before anything newer can be
-  placed, so a page may end short once the extra-chunk budget is spent, and
-  the first page is not streamed: the listener only hears each lane settle.
+  merge of the lane heads by upload date (equal dates take turns), each lane
+  keeping its Doujin Provider's order. A card without a date takes its
+  estimate, else the date of the card before it; undated cards at the start of
+  a chunk take the first date after them, and a lane without any date takes
+  turns with the others. A lane that runs dry is fetched again before anything
+  newer can be placed, so a page may end short once the extra-chunk budget is
+  spent, and the first page is not streamed: the listener only hears each lane settle.
   Under a **Popular** sort pages round-robin across the lanes, and a new query
   can stream NDJSON events so each Doujin Provider's cards appear as it
   answers. On that streamed first page Hitomi is asked for one 12-item
@@ -812,27 +813,50 @@ behaviour is documented in the [README](../README.md) and the
   12-second lane deadline is reported unavailable and retryable while the
   others settle. `services/unifiedQuery.ts` compiles the shared query syntax
   per Doujin Provider.
+- Upload date estimates: nHentai's search results have no date, so its lane
+  would otherwise never merge by date. A Doujin Provider can offer
+  `estimateUploadTimes()`; under Newest the search asks it for a chunk's
+  undated galleries, within 7 seconds and the lane deadline, and carries on
+  without estimates when it fails. nHentai's gallery IDs follow upload order,
+  so its adapter reads dates off between known galleries. It remembers the
+  date of every gallery detail it fetches and looks up a chunk's first and
+  last gallery unless a known one is close to that end: at most two detail
+  requests per chunk, through the shared throttle and never retried. An
+  estimate only orders cards. It is not in the response, and Following,
+  recommendations and Better Edition Search don't ask for one.
+- Grouping: a gallery joins the first card, in delivery order, on which every
+  gallery is the same work (`sameWork()`): a shared core title, a shared
+  credit (any artist or circle), and the same known language, page count,
+  censorship edition and colour marking. Copies that name different
+  translators, or different chapters or parts, stay apart. A copy that names
+  no translator can join either, and checking the whole card keeps it from
+  bridging them. A gallery without a credit, language or page count stands
+  alone.
 - Late details: nHentai lists tag ids only, and looking up unknown ones can
   take several paced requests. With `deferMetadata`, its `searchPage` returns
   such results at once, marked `detailsPending` and without artists or tags,
   and `searchDetails` completes them. A single-source search asks for them
   with `POST /doujin/search/details`. A streamed All sources page sends them
   as `details` events, before or after its `page` event, and the stream stays
-  open until they are in. A pending card has no fingerprint, so it stands
+  open until they are in. A pending card can't be matched, so it stands
   alone; once completed it joins the card it matches, and its own entry is
   reported in `removed`. The web keeps pending cards out of library checks and
   doesn't keep a page for Back until its details are in. Callers that don't
   ask for this (Following, Better Edition Search, unstreamed searches) still
   wait for complete results.
-- `services/unifiedTitle.ts` builds comparison-only title keys from recognized
-  author/event, language and digital annotations. `censorshipEdition()` reads
-  the censorship edition from title labels and source tags; it keeps unmarked,
-  censored and uncensored/decensored editions in separate groups, and
-  contradictory labels never join either. Artist, language and page count must
-  still match. Unknown annotations, chapter numbers, translator labels and
-  color editions remain significant. It is also the one definition of an
-  **Edition Label** (`editionLabels()`, matched on the NFKC form but returned
-  as written) and builds the Edition-Labelled provider title written to Kavita
+- `services/unifiedTitle.ts` reads titles for comparison only. `coreTitle()`
+  is the one definition of a work's own name without the labels sources wrap
+  around it; library checks and search grouping both use it.
+  `readWorkTitles()` gives grouping its title keys: the title, the alternate
+  title and each side of a `Japanese | English` one, without event, credit,
+  parody, language, digital and translator labels. A translator is a trailing
+  square-bracketed label of no recognised kind, and is compared separately,
+  like colour. Chapter, part and other edition labels stay in the key.
+  `censorshipEdition()` reads the censorship edition from title labels and
+  source tags; it keeps unmarked, censored and uncensored/decensored editions
+  in separate groups, and contradictory labels never join either. The module
+  is also the one definition of an **Edition Label** (`editionLabels()`,
+  matched on the NFKC form but returned as written) and builds the Edition-Labelled provider title written to Kavita
   (`labelProviderTitle()`, from the current title's label or, without one, the
   series' censorship tags).
 - `services/unifiedSuggestions.ts` merges Doujin Provider autocomplete into

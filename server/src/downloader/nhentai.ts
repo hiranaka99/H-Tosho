@@ -15,6 +15,7 @@ import {
 import {
   descriptorIdentity,
   ensureStartsWithinBudget,
+  type DoujinDateEstimateOptions,
   type DoujinGallery,
   type DoujinProvider,
   type DoujinSearchPageOptions,
@@ -201,16 +202,14 @@ async function throttledFetchJson(
   cls: RateClass,
   url: string,
   init: RequestInit = {},
-  timeoutMs = 15_000
+  timeoutMs = 15_000,
+  maxRetries = nhentaiRateLimits.maxRetries
 ): Promise<{ status: number; data: unknown }> {
   const signal = init.signal ?? undefined;
   for (let attempt = 0; ; attempt++) {
     await acquireSlot(cls, signal);
     const res = await fetchJson(url, init, timeoutMs, { raw: true });
-    if (
-      (res.status !== 429 && res.status < 500) ||
-      attempt >= nhentaiRateLimits.maxRetries
-    ) {
+    if ((res.status !== 429 && res.status < 500) || attempt >= maxRetries) {
       return { status: res.status, data: res.data ?? null };
     }
     if (res.status === 429) {
@@ -1024,6 +1023,91 @@ function parseGalleryDetail(value: unknown): ApiGalleryDetail | null {
   };
 }
 
+/** A gallery's detail, or null with the HTTP status when it can't be had. */
+async function fetchGalleryDetail(
+  id: string,
+  signal?: AbortSignal,
+  maxRetries?: number
+): Promise<{ status: number; detail: ApiGalleryDetail | null }> {
+  const { status, data } = await throttledFetchJson(
+    "gallery",
+    `${BASE}/api/v2/galleries/${id}`,
+    { headers: headers(), ...(signal ? { signal } : {}) },
+    undefined,
+    maxRetries
+  );
+  const detail = status === 200 ? parseGalleryDetail(data) : null;
+  if (detail?.upload_date)
+    boundedSet(
+      uploadTimes,
+      UPLOAD_TIMES_MAX,
+      Number(id),
+      detail.upload_date * 1000
+    );
+  return { status, detail };
+}
+
+// ---- upload date estimates ----------------------------------------------------
+// Search rows carry no upload date, but gallery IDs are given out in upload
+// order, so a date is read off between two galleries whose dates are known.
+
+/** Upload times (ms) by gallery ID, from every gallery detail fetched. A
+ *  gallery's date never changes, so they are kept for the process lifetime. */
+const uploadTimes = new Map<number, number>();
+const UPLOAD_TIMES_MAX = 5_000;
+
+/** Whether a gallery in this ID range has a known upload time. */
+function hasUploadTimeWithin(from: number, to: number): boolean {
+  for (const id of uploadTimes.keys()) if (id >= from && id <= to) return true;
+  return false;
+}
+
+/**
+ * Upload times of a run of Newest results, read off between known galleries at
+ * (or just outside) its two ends, which are looked up when missing: at most
+ * two detail requests, and one when the page before gave the first end. The
+ * rate of uploads varies, so a gallery further away than a quarter of the
+ * run's own ID range does not count as its end. All or nothing: without both
+ * ends, the dates that are known would pull the rest of the run to them.
+ */
+async function estimateUploadTimes(
+  galleryIds: readonly string[],
+  { signal, waitBudgetMs = Infinity }: DoujinDateEstimateOptions = {}
+): Promise<Map<string, number>> {
+  const estimates = new Map<string, number>();
+  const ids = galleryIds.map(Number).filter(isPositiveId);
+  if (!ids.length) return estimates;
+  const newest = Math.max(...ids);
+  const oldest = Math.min(...ids);
+  const slack = (newest - oldest) / 4;
+  const missing = new Set<number>();
+  if (!hasUploadTimeWithin(newest, newest + slack)) missing.add(newest);
+  if (!hasUploadTimeWithin(oldest - slack, oldest)) missing.add(oldest);
+  const lookupMs =
+    estimatedSlotWaitMs("gallery") +
+    (missing.size - 1) * classIntervalMs("gallery") * throttleMultiplier;
+  if (missing.size && lookupMs > waitBudgetMs) return estimates;
+  for (const id of missing) {
+    // Not worth a retry: that would only add to nHentai's rate limit.
+    await fetchGalleryDetail(String(id), signal, 0);
+    if (!uploadTimes.has(id)) return estimates;
+  }
+
+  const known = [...uploadTimes].toSorted(([a], [b]) => a - b);
+  for (const id of ids) {
+    const next = known.findIndex(([knownId]) => knownId >= id);
+    const [aboveId, aboveTime] = known[next];
+    const [belowId, belowTime] = aboveId === id ? known[next] : known[next - 1];
+    const share =
+      aboveId === belowId ? 0 : (id - belowId) / (aboveId - belowId);
+    estimates.set(
+      String(id),
+      Math.round(belowTime + share * (aboveTime - belowTime))
+    );
+  }
+  return estimates;
+}
+
 const SEARCH_PAGE_SIZE = 25;
 
 function directGalleryId(query: string): string | null {
@@ -1574,6 +1658,8 @@ export const nhentaiProvider: DoujinProvider = {
     );
   },
 
+  estimateUploadTimes,
+
   /**
    * Tag/artist autocomplete, mirroring the live site's search dropdown.
    * Backed by `POST /api/v2/tags/search` (name-prefix search across all tag
@@ -1617,14 +1703,9 @@ export const nhentaiProvider: DoujinProvider = {
     if (!id)
       throw new Error("Could not parse an nHentai gallery ID from the input.");
 
-    const res = await throttledFetchJson(
-      "gallery",
-      `${BASE}/api/v2/galleries/${id}`,
-      { headers: headers() }
-    );
-    const g = res.status === 200 ? parseGalleryDetail(res.data) : null;
+    const { status, detail: g } = await fetchGalleryDetail(id);
     if (!g) {
-      throw new Error(`nHentai gallery fetch failed (HTTP ${res.status})`);
+      throw new Error(`nHentai gallery fetch failed (HTTP ${status})`);
     }
 
     const title =

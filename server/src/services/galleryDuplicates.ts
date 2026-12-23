@@ -36,6 +36,10 @@ import {
 } from "./ehentaiAccount.js";
 import {
   censorshipEdition,
+  coreTitle,
+  MIN_CORE_TITLE_LENGTH,
+  PART_MARKER,
+  titleVariants,
   withoutCensorshipLabels,
   type CensorshipEdition,
 } from "./unifiedTitle.js";
@@ -278,36 +282,6 @@ function titleKeys(identity: GalleryIdentity): Set<string> {
   );
 }
 
-// Bracketed annotation groups doujin titles wrap around the work's name:
-// "(C97) [Circle (Artist)] Title (Parody) [English] [Decensored]".
-const ANNOTATION = String.raw`(?:\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}|【[^【】]*】)`;
-const LEADING_ANNOTATION = new RegExp(String.raw`^\s*${ANNOTATION}\s*`);
-const TRAILING_ANNOTATION = new RegExp(String.raw`\s*(${ANNOTATION})\s*$`);
-// A trailing annotation that may distinguish one part of a work from another
-// ("(2)", "(Jou)"/"(Ge)", "[Zenpen]", "(Final)", "(II)") is kept, never stripped.
-const PART_MARKER =
-  /\d|[①-⑳]|^.\s*(?:[上中下続]|[前中後]編|[前中後]篇|完結編?|続編|総集編)\s*.$|chapter|volume|part|final|\b(?:ch|vol|ep|jou|chuu|ge|zenpen|chuuhen|kouhen|kanketsu|zoku|sequel|prequel|extra|omake|bonus|after|side|another|ex|[ivx]+)\b/i;
-
-/** The work's own name with event, circle/artist, parody, language and release annotations removed. */
-function coreTitle(raw: string): string {
-  let title = raw.normalize("NFKC").trim();
-  for (
-    let match = LEADING_ANNOTATION.exec(title);
-    match && match[0].length < title.length;
-    match = LEADING_ANNOTATION.exec(title)
-  ) {
-    title = title.slice(match[0].length);
-  }
-  for (
-    let match = TRAILING_ANNOTATION.exec(title);
-    match && match.index > 0 && !PART_MARKER.test(match[1]);
-    match = TRAILING_ANNOTATION.exec(title)
-  ) {
-    title = title.slice(0, match.index);
-  }
-  return title.trim();
-}
-
 /**
  * Looser title keys: annotation-free core titles (each side of a bilingual
  * "Japanese | English" title too) and titles too short for titleKeys. Only
@@ -316,17 +290,9 @@ function coreTitle(raw: string): string {
 function coreTitleKeys(identity: GalleryIdentity): Set<string> {
   return new Set(
     [identity.title, identity.titleAlt ?? ""]
-      .flatMap((title) => {
-        const variants = [
-          title,
-          ...title.split(/\s+\|\s+/).filter((_, __, parts) => parts.length > 1),
-        ];
-        return variants.flatMap((variant) => [
-          normalize(variant),
-          normalize(coreTitle(variant)),
-        ]);
-      })
-      .filter((key) => key.length >= 3)
+      .flatMap(titleVariants)
+      .flatMap((variant) => [normalize(variant), normalize(coreTitle(variant))])
+      .filter((key) => key.length >= MIN_CORE_TITLE_LENGTH)
   );
 }
 

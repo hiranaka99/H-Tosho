@@ -6,7 +6,7 @@
  * concurrently with explicit per-lane failure states (plan P2.2). Results are
  * interleaved in deterministic source order (a streamed first page instead
  * appends each lane's share as it answers), grouped conservatively by exact
- * identity and strict metadata fingerprints, and paged through a small
+ * identity and matching works (see `sameWork`), and paged through a small
  * in-memory session store with opaque cursors (plan P2.4).
  *
  * Cursor semantics: a cursor names the search state after the page that issued
@@ -16,7 +16,7 @@
  *
  * Details: a provider that needs another request for artists and tags (nHentai)
  * returns its cards first when the caller can take the details later. Such a
- * card has no fingerprint, so it stands alone until its details arrive; it
+ * card can't be matched, so it stands alone until its details arrive; it
  * then joins the card it matches, if there is one (see `fillDetails`).
  *
  * Honesty constraints: provider relevance/recall legitimately differ; "N
@@ -66,7 +66,7 @@ import {
   parseCommonQuery,
   type CompiledLaneQuery,
 } from "./unifiedQuery.js";
-import { unifiedTitleKey } from "./unifiedTitle.js";
+import { readWorkTitles, type WorkTitles } from "./unifiedTitle.js";
 import { isOneOf } from "../contracts/guards.js";
 
 // ---------------- limits ----------------
@@ -76,6 +76,12 @@ const MAX_LIMIT = 50;
 /** A lane slower than this is reported unavailable (and retryable), so the
  *  page settles with the lanes that answered. */
 const LANE_DEADLINE_MS = 12_000;
+/**
+ * Longest a lane that has its results waits for upload date estimates, within
+ * the lane deadline: enough for nHentai's anonymous pacing to fit the CDN
+ * lookup and both date lookups of a first search.
+ */
+const DATE_ESTIMATE_BUDGET_MS = 7_000;
 /**
  * Hitomi's chunk size on a streamed first page: one hydration wave, so its
  * cards arrive fast. Later pages ask for the full page limit again.
@@ -139,8 +145,10 @@ interface Candidate {
   pub: PublicDoujinSearchResult;
   /** 1-based rank within the provider's native result ordering. */
   rank: number;
-  /** Upload time (ms) the Newest merge orders this card by. */
-  date: number;
+  /** Upload time (ms) the Newest merge orders this card by: the source's own
+   *  date, an estimate, or a neighbour's; null when the lane has none. Never
+   *  shown (see `pub.uploadedAt`). */
+  date: number | null;
 }
 
 interface LaneState {
@@ -153,8 +161,9 @@ interface LaneState {
   buffer: Candidate[];
   bufferHead: number;
   rank: number;
-  /** Date of the lane's latest dated card; an undated card inherits it. */
-  lastDate: number;
+  /** Date of the lane's latest dated card, if any; an undated card after it
+   *  inherits it. */
+  lastDate: number | null;
   /** The session's `mergedCards` count when the Newest merge last took from
    *  this lane (0 = never). Equal dates go to the lane that has waited
    *  longest, so sources take turns. */
@@ -189,8 +198,10 @@ interface UnifiedSession {
   lanes: LaneState[];
   /** identity key -> entryId */
   identityToEntry: Map<string, string>;
-  /** fingerprint -> entryId */
-  fingerprintToEntry: Map<string, string>;
+  /** entryId -> the works of the galleries on it that can be matched */
+  entryWorks: Map<string, Work[]>;
+  /** title key -> ids of the entries with a gallery of that title */
+  titleToEntries: Map<string, Set<string>>;
   entries: Map<string, UnifiedSearchEntry>;
   delivered: Set<string>;
   pendingUpdates: Set<string>;
@@ -269,7 +280,7 @@ function settingsFingerprint(): string {
   ]);
 }
 
-// ---------------- identity & fingerprinting (P2.3) ----------------
+// ---------------- identity & matching works (P2.3) ----------------
 
 function identityKey(source: DoujinSource, galleryId: string): string {
   // E-Hentai galleryId is already the canonical family `<gid>-<token>` shared
@@ -338,20 +349,60 @@ function normalizeLanguage(value: string | null | undefined): string | null {
   return v.replace(/s$/, "") === "ukranian" ? "ukrainian" : v || null;
 }
 
+/** What decides whether two galleries are copies of one work (see `sameWork`). */
+interface Work {
+  titles: WorkTitles;
+  /** Artists and circles: sources disagree on which one a name is. */
+  credits: ReadonlySet<string>;
+  language: string;
+  pageCount: number;
+}
+
 /**
- * A strict cross-provider group key. Missing pieces are NOT wildcards: any
- * missing/unknown title, artist, language, or page count keeps the candidate
- * in its own entry (P2.3.6).
+ * A gallery's work, or null when it can't be matched. Missing pieces are NOT
+ * wildcards: without a title, credit, language or page count the gallery
+ * keeps its own entry (P2.3.6).
  */
-function fingerprint(pub: PublicDoujinSearchResult): string | null {
-  const artists = pub.artists.map(normalizeText).filter(Boolean);
-  if (artists.length === 0) return null;
+function workOf(pub: PublicDoujinSearchResult): Work | null {
+  const credited = [...pub.artists, ...(pub.groups ?? [])];
+  const credits = new Set(credited.map(normalizeText).filter(Boolean));
   const language = normalizeLanguage(pub.language);
-  if (!language) return null;
-  const title = unifiedTitleKey(pub.title, pub.artists, language);
-  if (!title) return null;
-  if (pub.pageCount === null || pub.pageCount <= 0) return null;
-  return `t=${title}|a=${artists[0]}|l=${language}|p=${pub.pageCount}`;
+  if (!credits.size || !language || !pub.pageCount) return null;
+  const titles = readWorkTitles({
+    title: pub.title,
+    titleAlt: pub.titleAlt,
+    credits: credited,
+    language,
+    tags: pub.tags,
+  });
+  if (!titles.keys.size) return null;
+  return { titles, credits, language, pageCount: pub.pageCount };
+}
+
+const overlap = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => {
+  for (const value of a) if (b.has(value)) return true;
+  return false;
+};
+
+/** Both sides name some, and none is the same. */
+const conflict = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+  a.size > 0 && b.size > 0 && !overlap(a, b);
+
+/**
+ * Two galleries are copies of one work in the same release: same core title
+ * and censorship edition (one key), a shared credit, the same language, page
+ * count and colour, and neither different translators nor different parts.
+ */
+function sameWork(a: Work, b: Work): boolean {
+  return (
+    a.language === b.language &&
+    a.pageCount === b.pageCount &&
+    a.titles.coloured === b.titles.coloured &&
+    overlap(a.titles.keys, b.titles.keys) &&
+    overlap(a.credits, b.credits) &&
+    !conflict(a.titles.translators, b.titles.translators) &&
+    !conflict(a.titles.parts, b.titles.parts)
+  );
 }
 
 // ---------------- session lifecycle ----------------
@@ -365,9 +416,7 @@ function makeLane(source: DoujinSource): LaneState {
     buffer: [],
     bufferHead: 0,
     rank: 0,
-    // Until a lane shows a date, its undated cards count as newest, so they
-    // are placed where the Doujin Provider put them: at the top.
-    lastDate: Infinity,
+    lastDate: null,
     lastMergedAt: 0,
     sortSkipped: false,
     retriesUsed: 0,
@@ -409,7 +458,8 @@ function newSession(
     compiled,
     lanes: SOURCE_ORDER.map(makeLane),
     identityToEntry: new Map(),
-    fingerprintToEntry: new Map(),
+    entryWorks: new Map(),
+    titleToEntries: new Map(),
     entries: new Map(),
     delivered: new Set(),
     pendingUpdates: new Set(),
@@ -736,15 +786,15 @@ async function fetchLane(
     };
   };
   try {
+    const deadline = Date.now() + LANE_DEADLINE_MS;
     const chunk = await runWithDeadline(LANE_DEADLINE_MS, signal, fetchChunk);
+    const cands: Candidate[] = [];
     const awaiting = new Map<string, Candidate>();
     for (const item of chunk.items) {
       const pub = toPublicSearchResult(item);
       if (!pub) continue;
-      const date = Date.parse(pub.uploadedAt ?? "");
-      if (!Number.isNaN(date)) lane.lastDate = date;
-      const cand = { pub, rank: ++lane.rank, date: lane.lastDate };
-      lane.buffer.push(cand);
+      const cand: Candidate = { pub, rank: ++lane.rank, date: null };
+      cands.push(cand);
       if (details && item.detailsPending && !awaiting.has(pub.galleryId)) {
         pub.detailsPending = true;
         awaiting.set(pub.galleryId, cand);
@@ -760,6 +810,14 @@ async function fetchLane(
           details.signal
         )
       );
+    await dateCandidates(
+      session,
+      lane,
+      cands,
+      Math.min(DATE_ESTIMATE_BUDGET_MS, deadline - Date.now()),
+      signal
+    );
+    lane.buffer.push(...cands);
     lane.continuation =
       chunk.nextCursor === null
         ? {}
@@ -774,6 +832,45 @@ async function fetchLane(
     lane.message = info.message;
     lane.retryable = info.retryable && lane.retriesUsed < LANE_RETRY_LIMIT;
   }
+}
+
+/**
+ * Date a chunk's cards for the Newest merge. A card without a date from its
+ * source takes its estimate, else the previous card's date; at the start of
+ * the chunk it takes the first date that follows.
+ */
+async function dateCandidates(
+  session: UnifiedSession,
+  lane: LaneState,
+  cands: readonly Candidate[],
+  budgetMs: number,
+  signal: AbortSignal
+): Promise<void> {
+  const undated: string[] = [];
+  for (const cand of cands) {
+    const stated = Date.parse(cand.pub.uploadedAt ?? "");
+    if (Number.isNaN(stated)) undated.push(cand.pub.galleryId);
+    else cand.date = stated;
+  }
+  const provider = doujinProviders[lane.source];
+  const estimates =
+    undated.length && isNewest(session) && provider.estimateUploadTimes
+      ? await runWithDeadline(
+          budgetMs,
+          signal,
+          async (estimateSignal) =>
+            provider.estimateUploadTimes?.(undated, {
+              signal: estimateSignal,
+              waitBudgetMs: budgetMs,
+            })
+          // Without estimates the cards are still placed, just less exactly.
+        ).catch(() => undefined)
+      : undefined;
+  for (const cand of cands)
+    cand.date ??= estimates?.get(cand.pub.galleryId) ?? null;
+  let date = cands.find((cand) => cand.date !== null)?.date ?? lane.lastDate;
+  for (const cand of cands) date = cand.date ??= date;
+  lane.lastDate = date;
 }
 
 /** How many items one chunk asks the lane's provider for. */
@@ -836,7 +933,7 @@ function addVariant(
   if (session.delivered.has(entryId)) session.pendingUpdates.add(entryId);
 }
 
-/** An entry the session's identity or fingerprint index points at. */
+/** An entry the session's identity or title index points at. */
 function sessionEntry(
   session: UnifiedSession,
   entryId: string
@@ -846,9 +943,38 @@ function sessionEntry(
   return entry;
 }
 
+/** Let later galleries match this one on its entry. */
+function indexWork(session: UnifiedSession, entryId: string, work: Work): void {
+  const works = session.entryWorks.get(entryId);
+  if (works) works.push(work);
+  else session.entryWorks.set(entryId, [work]);
+  for (const key of work.titles.keys) {
+    const entries = session.titleToEntries.get(key);
+    if (entries) entries.add(entryId);
+    else session.titleToEntries.set(key, new Set([entryId]));
+  }
+}
+
 /**
- * Place one candidate: exact identity coalesces first, then the strict
- * fingerprint. Returns the (possibly pre-existing) entry.
+ * The first entry, in delivery order, whose every gallery is the same work as
+ * this one: checking only one would let a copy that names no translator join
+ * two that name different ones.
+ */
+function matchingEntry(session: UnifiedSession, work: Work): string | null {
+  const titled = new Set<string>();
+  for (const key of work.titles.keys)
+    for (const entryId of session.titleToEntries.get(key) ?? [])
+      if (session.entryWorks.get(entryId)?.every((w) => sameWork(w, work)))
+        titled.add(entryId);
+  if (!titled.size) return null;
+  for (const entryId of session.entries.keys())
+    if (titled.has(entryId)) return entryId;
+  return null;
+}
+
+/**
+ * Place one candidate: exact identity coalesces first, then the work it is a
+ * copy of. Returns the (possibly pre-existing) entry.
  */
 function placeCandidate(
   session: UnifiedSession,
@@ -861,11 +987,12 @@ function placeCandidate(
     return { entry: sessionEntry(session, existingId), fresh: false };
   }
   // Without its details a card can't be matched yet.
-  const fp = cand.pub.detailsPending ? null : fingerprint(cand.pub);
-  if (fp) {
-    const groupId = session.fingerprintToEntry.get(fp);
+  const work = cand.pub.detailsPending ? null : workOf(cand.pub);
+  if (work) {
+    const groupId = matchingEntry(session, work);
     if (groupId) {
       session.identityToEntry.set(ident, groupId);
+      indexWork(session, groupId, work);
       addVariant(session, groupId, cand);
       return { entry: sessionEntry(session, groupId), fresh: false };
     }
@@ -875,7 +1002,7 @@ function placeCandidate(
   }
   const entry = createEntry(session, cand);
   session.identityToEntry.set(ident, entry.entryId);
-  if (fp) session.fingerprintToEntry.set(fp, entry.entryId);
+  if (work) indexWork(session, entry.entryId, work);
   return { entry, fresh: true };
 }
 
@@ -951,21 +1078,20 @@ async function fillDetails(
     });
 }
 
-/** Move an entry's variants to the entry that already has its fingerprint and
+/** Move an entry's variants to the entry its completed gallery matches and
  *  return that one, or null when the entry stays on its own. */
 function joinMatchingEntry(
   session: UnifiedSession,
   entry: UnifiedSearchEntry,
   pub: PublicDoujinSearchResult
 ): UnifiedSearchEntry | null {
-  const fp = fingerprint(pub);
-  if (!fp) return null;
-  const groupId = session.fingerprintToEntry.get(fp);
-  if (!groupId) {
-    session.fingerprintToEntry.set(fp, entry.entryId);
-    return null;
-  }
-  if (groupId === entry.entryId) return null;
+  // An entry that already takes part in matching keeps its place.
+  if (session.entryWorks.has(entry.entryId)) return null;
+  const work = workOf(pub);
+  if (!work) return null;
+  const groupId = matchingEntry(session, work);
+  indexWork(session, groupId ?? entry.entryId, work);
+  if (!groupId) return null;
   const group = sessionEntry(session, groupId);
   group.variants.push(...entry.variants);
   for (const variant of entry.variants)
@@ -1139,16 +1265,13 @@ async function mergeByDate(
       );
       continue;
     }
+    const heads = merging.filter((l) => laneAvailable(l) > 0);
+    const newest = Math.max(...heads.map((l) => laneHeadDate(l) ?? -Infinity));
     let next: LaneState | undefined;
-    for (const lane of merging) {
-      if (!laneAvailable(lane)) continue;
-      const date = laneHeadDate(lane);
-      if (
-        !next ||
-        date > laneHeadDate(next) ||
-        (date === laneHeadDate(next) && lane.lastMergedAt < next.lastMergedAt)
-      )
-        next = lane;
+    for (const lane of heads) {
+      // A head without any date can't be compared, so it ties with the newest.
+      if ((laneHeadDate(lane) ?? newest) !== newest) continue;
+      if (!next || lane.lastMergedAt < next.lastMergedAt) next = lane;
     }
     const cand = next && shiftLane(next);
     if (!next || !cand) break;
@@ -1158,8 +1281,8 @@ async function mergeByDate(
   }
 }
 
-function laneHeadDate(lane: LaneState): number {
-  return lane.buffer[lane.bufferHead]?.date ?? -Infinity;
+function laneHeadDate(lane: LaneState): number | null {
+  return lane.buffer[lane.bufferHead]?.date ?? null;
 }
 
 async function producePage(

@@ -497,9 +497,11 @@ popular periods both Hitomi.la and nHentai offer. Each source is asked for the
 chosen order itself. Under **Newest** the sources' results are merged into one
 newest-first list, where newest means newest on that source: date added on
 Hitomi.la, upload date on nHentai and posted date on E-Hentai/ExHentai. Each
-source's own order is kept, and a result without a date stays where its
-source listed it. The first page appears once every source has answered (or
-timed out), so the chips show **Searching** until then. A page can end with
+source's own order is kept. nHentai's search results don't include a date, so
+H-Tosho estimates one from nearby galleries to place them; the estimate is
+never shown as the upload date. When it can't be estimated, for example while
+nHentai is limiting requests, the sources take turns. The first page
+appears once every source has answered (or timed out), so the chips show **Searching** until then. A page can end with
 fewer than 25 entries when one source needs more requests before the order is
 certain; **Load more** carries on from there. A card stays where it first appeared even when
 an edition from another source joins it later. Under a Popular sort the
@@ -511,10 +513,15 @@ the sort re-runs the current search from the first page. Typed `sortby:` and
 Following a sorted search follows the same queries as a Newest one: watched
 searches always check for the newest galleries.
 Results load 25 unique entries at a time with **Load more**. When the same
-work (same title, first artist, language, and page count) appears on several
-sources it shows once, with an **Also on** badge on the card and an
-**Available from** list in the details view; choosing a variant re-targets
-the preview, source link, and download at that concrete gallery. If a source
+work appears on several sources it shows once, with an **Also on** badge on
+the card and an **Available from** list in the details view; choosing a variant re-targets
+the preview, source link, and download at that concrete gallery. Two galleries
+count as the same work when they share a title, an artist or circle, the
+language, the page count, and the same censorship and colour marking. Event,
+circle, parody, language and translator labels around the title don't matter,
+and either side of a `Japanese | English` title can match. Copies naming
+different translators stay on separate cards, as do chapters and volumes, and
+so does any gallery missing one of these details. If a source
 fails, the others' results stay visible and a one-time **Retry** re-runs only
 the failed source. Its results are added together below the cards already
 shown, in that source's own order; under **Newest** the rest of its results

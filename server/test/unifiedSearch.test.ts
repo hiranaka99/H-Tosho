@@ -100,6 +100,9 @@ const stubNhentaiSearchPage = async (
   };
 };
 nhentai.searchPage = stubNhentaiSearchPage;
+/** No upload date can be estimated unless a test says otherwise. */
+const noEstimates = async () => new Map<string, number>();
+nhentai.estimateUploadTimes = noEstimates;
 
 const PRINCIPAL = "tester";
 async function fresh(query: string): Promise<UnifiedSearchPage> {
@@ -202,6 +205,322 @@ test("does not merge uncertain editions (different artist or unknown language)",
     page.items.some((e) => e.variants.some((v) => v.galleryId === "202"))
   );
   assert.equal(page.items.length, 3);
+});
+
+/** The gallery ids on each card of a search over these rows, card by card. */
+async function cardsOf(
+  hitomiRows: DoujinSearchResult[],
+  nhentaiRows: DoujinSearchResult[],
+  ehentaiRows: DoujinSearchResult[] = []
+): Promise<string[][]> {
+  hitomiItems = hitomiRows;
+  nhentaiItems = nhentaiRows;
+  const originalChunk = ehentai.searchChunk;
+  if (ehentaiRows.length) {
+    saveEhentaiAccount({
+      session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+      expectedRevision: getAccountRevision(),
+    });
+    ehentai.searchChunk = async () => ({
+      items: ehentaiRows,
+      nextCursor: null,
+      exhausted: true,
+    });
+  }
+  try {
+    const page = await runUnifiedSearch(
+      { query: "grouping", sort: "default", limit: 50, principal: PRINCIPAL },
+      new AbortController().signal
+    );
+    return page.items.map((entry) =>
+      entry.variants.map((variant) => variant.galleryId)
+    );
+  } finally {
+    ehentai.searchChunk = originalChunk;
+    if (ehentaiRows.length) removeEhentaiAccount(getAccountRevision());
+  }
+}
+
+type Row = Partial<DoujinSearchResult>;
+/** Whether a Hitomi and an nHentai row, alike but for these fields, share a card. */
+async function share(hitomiRow: Row, nhentaiRow: Row): Promise<boolean> {
+  const cards = await cardsOf(
+    [item("hitomi", "h", hitomiRow)],
+    [item("nhentai", "n", nhentaiRow)]
+  );
+  return cards.length === 1;
+}
+
+/** Each case: what it shows, the Hitomi row, the nHentai row, whether they share. */
+type GroupingCase = [
+  label: string,
+  hitomiRow: Row,
+  nhentaiRow: Row,
+  shares: boolean,
+];
+
+const GROUPING_RULES: Record<string, GroupingCase[]> = {
+  "labels a source wraps around the title": [
+    [
+      "event, circle, parody, language, translator and digital labels",
+      { title: "Umi no Hanashi" },
+      {
+        title:
+          "(C97) [Sample Circle (Artist A)] Umi no Hanashi (Touhou Project) [English] [Sample Scans] [Digital]",
+      },
+      true,
+    ],
+    [
+      "an event other than Comiket",
+      { title: "Umi no Hanashi" },
+      {
+        title:
+          "(Reitaisai 14) [Sample Circle] Umi no Hanashi (Touhou Project) [English]",
+      },
+      true,
+    ],
+    [
+      "a parody whose name has a number",
+      { title: "Umi no Hanashi" },
+      {
+        title: "[Artist A] Umi no Hanashi (Persona 5) [English]",
+        tags: ["persona 5"],
+      },
+      true,
+    ],
+    [
+      "another work's name",
+      { title: "Yama no Hanashi" },
+      { title: "(C97) [Sample Circle] Umi no Hanashi [English]" },
+      false,
+    ],
+    [
+      "a very short name",
+      { title: "Um" },
+      { title: "[Artist A] Um [English]" },
+      false,
+    ],
+  ],
+  "bilingual and alternate titles": [
+    [
+      "the Japanese side alone",
+      { title: "Umi no Hanashi" },
+      {
+        title:
+          "[Artist A] Umi no Hanashi | A Story of the Sea [English] [Sample Scans]",
+      },
+      true,
+    ],
+    [
+      "the English side alone",
+      { title: "A Story of the Sea" },
+      {
+        title:
+          "[Artist A] Umi no Hanashi (Touhou Project) | A Story of the Sea [English]",
+      },
+      true,
+    ],
+    [
+      "an alternate title",
+      { title: "海の話" },
+      {
+        title: "[Artist A] Umi no Hanashi [English]",
+        titleAlt: "(C97) [作者] 海の話 (東方Project) [英訳]",
+      },
+      true,
+    ],
+    [
+      "neither side",
+      { title: "A Story of the Hills" },
+      { title: "[Artist A] Umi no Hanashi | A Story of the Sea [English]" },
+      false,
+    ],
+  ],
+  credits: [
+    [
+      "a shared artist listed second",
+      { artists: ["Artist B", "Artist C"] },
+      { artists: ["Artist A", "Artist B"] },
+      true,
+    ],
+    [
+      "a circle matching an artist",
+      { artists: ["Sample Circle"] },
+      { artists: ["Artist A"], groups: ["sample circle"] },
+      true,
+    ],
+    [
+      "a circle with no artist named",
+      { artists: [], groups: ["Sample Circle"] },
+      { artists: ["Artist A"], groups: ["Sample Circle"] },
+      true,
+    ],
+    [
+      "no credit in common",
+      { artists: ["Artist B"], groups: ["Circle B"] },
+      { artists: ["Artist A"], groups: ["Circle A"] },
+      false,
+    ],
+    ["no credit at all", { artists: [] }, { artists: [] }, false],
+  ],
+  "language and page count": [
+    ["a language code and its name", { language: "en" }, {}, true],
+    ["another language", { language: "japanese" }, {}, false],
+    ["no language", { language: undefined }, { language: undefined }, false],
+    ["another page count", { pageCount: 41 }, {}, false],
+    [
+      "no page count",
+      { pageCount: undefined },
+      { pageCount: undefined },
+      false,
+    ],
+  ],
+  editions: [
+    [
+      "uncensored by title and by tag",
+      { tags: ["uncensored"] },
+      { title: "Title h [English] [Decensored]" },
+      true,
+    ],
+    ["uncensored and unmarked", { tags: ["uncensored"] }, {}, false],
+    [
+      "uncensored and censored",
+      { title: "Title h (Uncensored)" },
+      { title: "Title h [Censored]" },
+      false,
+    ],
+    [
+      "colour by title and by tag",
+      { tags: ["full color"] },
+      { title: "Title h [English] [Colorized]" },
+      true,
+    ],
+    ["colour and unmarked", {}, { title: "Title h [Full Color]" }, false],
+    ["colour by tag alone and unmarked", { tags: ["full color"] }, {}, false],
+  ],
+  "parts of a series": [
+    [
+      "the same chapter",
+      { title: "Title h Ch. 2" },
+      { title: "[Artist A] Title h Ch. 2 (Touhou Project) [English]" },
+      true,
+    ],
+    ["a sequel", { title: "Title h" }, { title: "Title h 2 [English]" }, false],
+    ["a chapter label", {}, { title: "Title h [Chapter 2] [English]" }, false],
+    [
+      "a leading part label",
+      {},
+      { title: "[Part 2] Title h [English]" },
+      false,
+    ],
+    ["a volume half", {}, { title: "Title h (Zenpen) [English]" }, false],
+    ["an extra", {}, { title: "Title h [Omake] [English]" }, false],
+    [
+      "chapters numbered on one side only of a bilingual title",
+      { title: "Umi no Hanashi | A Story of the Sea Ch. 1" },
+      { title: "Umi no Hanashi | A Story of the Sea Ch. 2 [English]" },
+      false,
+    ],
+    [
+      "different works whose English side is only a part",
+      { title: "Yama no Hanashi | Part 2" },
+      { title: "Umi no Hanashi | Part 2 [English]" },
+      false,
+    ],
+    [
+      "chapters under one alternate title",
+      { title: "Title h Part 1", titleAlt: "海の話" },
+      { title: "Title h Part 2", titleAlt: "海の話" },
+      false,
+    ],
+  ],
+  translators: [
+    [
+      "the same translator",
+      { title: "Title h [Sample Scans]" },
+      { title: "Title h [English] [sample scans] [Digital]" },
+      true,
+    ],
+    [
+      "a translator whose name has a number",
+      {},
+      { title: "[Artist A] Title h [English] [4samples]" },
+      true,
+    ],
+    [
+      "one of two translators in common",
+      { title: "Title h [Other Group] [Sample Scans]" },
+      { title: "Title h [English] [Sample Scans]" },
+      true,
+    ],
+    [
+      "different translators",
+      { title: "Title h [Other Group]" },
+      { title: "Title h [English] [Sample Scans]" },
+      false,
+    ],
+    [
+      "a language label is no translator",
+      { title: "Title h [English] [Sample Scans]" },
+      { titleAlt: "Title h [英訳] [DL版]" },
+      true,
+    ],
+  ],
+};
+
+for (const [rule, cases] of Object.entries(GROUPING_RULES)) {
+  test(`grouping across sources: ${rule}`, async () => {
+    for (const [label, hitomiRow, nhentaiRow, shares] of cases)
+      assert.equal(
+        await share(
+          { title: "Title h", ...hitomiRow },
+          { title: "Title h", ...nhentaiRow }
+        ),
+        shares,
+        label
+      );
+  });
+}
+
+test("a copy naming no translator never bridges two that conflict, in any arrival order", async () => {
+  const copies = {
+    a: "Umi no Hanashi [English] [Sample Scans]",
+    b: "Umi no Hanashi [English] [Other Group]",
+    plain: "Umi no Hanashi",
+  };
+  const arrive = (order: (keyof typeof copies)[]) =>
+    cardsOf(
+      [],
+      order.map((id) => item("nhentai", id, { title: copies[id] }))
+    );
+  assert.deepEqual(await arrive(["a", "b", "plain"]), [["a", "plain"], ["b"]]);
+  assert.deepEqual(await arrive(["b", "a", "plain"]), [["b", "plain"], ["a"]]);
+  assert.deepEqual(await arrive(["a", "plain", "b"]), [["a", "plain"], ["b"]]);
+  assert.deepEqual(await arrive(["b", "plain", "a"]), [["b", "plain"], ["a"]]);
+  assert.deepEqual(await arrive(["plain", "a", "b"]), [["plain", "a"], ["b"]]);
+  assert.deepEqual(await arrive(["plain", "b", "a"]), [["plain", "b"], ["a"]]);
+});
+
+test("one card lists a work found on Hitomi, nHentai and E-Hentai under their own titles", async () => {
+  const cards = await cardsOf(
+    [item("hitomi", "h", { title: "Umi no Hanashi", artists: ["artist a"] })],
+    [
+      item("nhentai", "n", {
+        title:
+          "(C97) [Sample Circle (Artist A)] Umi no Hanashi | A Story of the Sea (Touhou Project) [English] [Sample Scans]",
+        titleAlt: "(C97) [作者] 海の話 (東方Project) [英訳]",
+      }),
+    ],
+    [
+      item("ehentai", "1-abcdef0123", {
+        title:
+          "(C97) [Sample Circle (Artist A)] Umi no Hanashi | A Story of the Sea (Touhou Project) [English] [Sample Scans]",
+        titleAlt: "(C97) [作者] 海の話 (東方Project) [英訳]",
+        groups: ["sample circle"],
+      }),
+    ]
+  );
+  assert.deepEqual(cards, [["h", "n", "1-abcdef0123"]]);
 });
 
 // ---------------- pagination & cursors ----------------
@@ -1310,7 +1629,7 @@ test("under Newest the cards of every source merge newest-first, each source kee
   }
 });
 
-test("under Newest an undated card takes the previous date in its lane; a lane's undated first card counts as newest", async () => {
+test("under Newest an undated card takes the previous date in its lane; undated cards at the start of a chunk take the first date after them", async () => {
   if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
   hitomiItems = [
     undated("hitomi", "nodate-h0"),
@@ -1324,13 +1643,154 @@ test("under Newest an undated card takes the previous date in its lane; a lane's
   ];
   const page = await sorted("newest undated", "default");
   assert.deepEqual(ids(page), [
-    "nodate-h0",
     "nodate-n1",
     "nodate-n2",
+    "nodate-h0",
     "nodate-h1",
     "nodate-h2",
     "nodate-n3",
   ]);
+});
+
+/** nHentai lists newest first by gallery ID and gives no upload date. */
+const nhentaiRows = (firstId: number, count: number) =>
+  Array.from({ length: count }, (_, i) =>
+    undated("nhentai", String(firstId - i))
+  );
+
+/** Estimates from the nHentai adapter for this test, and what it was asked. */
+function stubEstimates(
+  t: { after(fn: () => void): void },
+  estimate: NonNullable<typeof nhentai.estimateUploadTimes>
+) {
+  if (getAccountRevision() > 0) removeEhentaiAccount(getAccountRevision());
+  const asked: string[][] = [];
+  nhentai.estimateUploadTimes = (galleryIds, opts) => {
+    asked.push([...galleryIds]);
+    return estimate(galleryIds, opts);
+  };
+  t.after(() => {
+    nhentai.estimateUploadTimes = noEstimates;
+  });
+  return asked;
+}
+
+const hoursAfter = (hours: number) =>
+  Date.parse("2026-05-01T00:00:00.000Z") + hours * 3_600_000;
+
+test("under Newest undated nHentai cards are placed by their estimated dates across pages, and the estimate is never shown", async (t) => {
+  // Gallery 640000 - i went up 100 - 2i hours in; Hitomi has one card at every
+  // odd hour, so the true order alternates between the two.
+  nhentaiItems = nhentaiRows(640_000, 40);
+  const asked = stubEstimates(
+    t,
+    async (galleryIds) =>
+      new Map(
+        galleryIds.map((id) => [id, hoursAfter(100 - 2 * (640_000 - +id))])
+      )
+  );
+  hitomiItems = Array.from({ length: 40 }, (_, i) =>
+    item("hitomi", `est-h${i}`, {
+      artists: [`Artist h${i}`],
+      uploadedAt: new Date(hoursAfter(99 - 2 * i)).toISOString(),
+    })
+  );
+  let page = await sorted("newest estimates", "default");
+  const pages = [page];
+  while (page.nextCursor) {
+    page = await runUnifiedSearch(
+      { cursor: page.nextCursor, principal: PRINCIPAL },
+      new AbortController().signal
+    );
+    pages.push(page);
+  }
+  assert.ok(pages.length > 3);
+  assert.deepEqual(
+    pages.flatMap(ids),
+    Array.from({ length: 40 }, (_, i) => [
+      String(640_000 - i),
+      `est-h${i}`,
+    ]).flat()
+  );
+  const cards = pages.flatMap((p) => p.items);
+  for (const { primary, variants } of cards.filter(
+    (card) => card.primary.source === "nhentai"
+  )) {
+    assert.equal(primary.uploadedAt, null);
+    assert.equal(variants[0].uploadedAt, null);
+  }
+  assert.deepEqual(
+    asked.flat(),
+    nhentaiItems.map((row) => row.galleryId),
+    "each undated card is asked for once"
+  );
+});
+
+test("estimates are only asked for undated cards, and only under Newest", async (t) => {
+  const asked = stubEstimates(t, noEstimates);
+  hitomiItems = [];
+  nhentaiItems = [
+    dated("nhentai", "650003", "20"),
+    undated("nhentai", "650002"),
+    dated("nhentai", "650001", "10"),
+  ];
+  await sorted("estimate which", "default");
+  assert.deepEqual(asked, [["650002"]]);
+  await sorted("estimate which", "popular-week");
+  assert.equal(asked.length, 1);
+});
+
+test("under Newest a source without dates or estimates takes turns with the others", async (t) => {
+  hitomiItems = ["28", "20", "12", "04"].map((day) =>
+    dated("hitomi", `turn-h${day}`, day)
+  );
+  nhentaiItems = nhentaiRows(660_004, 4);
+  const taken = [
+    "turn-h28",
+    "660004",
+    "turn-h20",
+    "660003",
+    "turn-h12",
+    "660002",
+    "turn-h04",
+    "660001",
+  ];
+  stubEstimates(t, noEstimates);
+  assert.deepEqual(ids(await sorted("no estimates", "default")), taken);
+  nhentai.estimateUploadTimes = async () => {
+    throw new Error("rate-limited");
+  };
+  const failed = await sorted("failed estimates", "default");
+  assert.deepEqual(ids(failed), taken);
+  assert.equal(status(failed, "nhentai"), "exhausted");
+});
+
+test("under Newest a slow date estimate is given up on without losing the lane", async (t) => {
+  hitomiItems = [dated("hitomi", "slow-h1", "28")];
+  nhentaiItems = nhentaiRows(670_002, 2);
+  let aborted = false;
+  stubEstimates(
+    t,
+    (_ids, opts) =>
+      new Promise((_resolve, reject) => {
+        opts?.signal?.addEventListener("abort", () => {
+          aborted = true;
+          reject(new Error("aborted"));
+        });
+      })
+  );
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let page: UnifiedSearchPage | null = null;
+  const work = sorted("slow estimates", "default").then((p) => (page = p));
+  await flush();
+  assert.equal(page, null);
+  t.mock.timers.tick(8_000);
+  await flush();
+  assert.ok(page, "the page settles well before the 12 s lane deadline");
+  assert.ok(aborted);
+  const settled = await work;
+  assert.deepEqual(ids(settled), ["slow-h1", "670002", "670001"]);
+  assert.equal(status(settled, "nhentai"), "exhausted");
 });
 
 test("under Newest cards with the same date take turns across sources", async () => {
@@ -1761,6 +2221,49 @@ test("a card completed later still groups with matches on the next page", async 
   assert.deepEqual(
     next.updates.map((e) => [e.entryId, e.variants.length]),
     [[card.entryId, 2]]
+  );
+});
+
+test("a card completed later joins a match whose title is wrapped differently, unless its translator conflicts", async (t) => {
+  hitomiItems = [
+    item("hitomi", "7650", { title: "Umi no Hanashi" }),
+    item("hitomi", "7651", { title: "Yama no Hanashi [Other Group]" }),
+  ];
+  nhentaiItems = [
+    item("nhentai", "7660", {
+      title: "(C97) [Sample Circle] Umi no Hanashi [English] [Sample Scans]",
+    }),
+    item("nhentai", "7661", {
+      title: "[Sample Circle] Yama no Hanashi [English] [Sample Scans]",
+    }),
+  ];
+  const release = lateNhentaiDetails(t);
+  const work: Promise<void>[] = [];
+  const removed: string[] = [];
+  const updates: UnifiedSearchEntry[] = [];
+  const page = await runUnifiedSearch(
+    { query: "late", principal: PRINCIPAL },
+    new AbortController().signal,
+    undefined,
+    {
+      onDetails: (d) => {
+        removed.push(...d.removed);
+        updates.push(...d.updates);
+      },
+      track: (w) => work.push(w),
+    }
+  );
+  assert.equal(page.items.length, 4);
+  release();
+  await Promise.all(work);
+  const entryOf = (galleryId: string) =>
+    page.items.find((e) => e.primary.galleryId === galleryId)!.entryId;
+  assert.deepEqual(removed, [entryOf("7660")]);
+  assert.deepEqual(
+    updates
+      .find((e) => e.entryId === entryOf("7650"))
+      ?.variants.map((v) => v.galleryId),
+    ["7650", "7660"]
   );
 });
 
