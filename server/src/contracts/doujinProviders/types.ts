@@ -67,6 +67,9 @@ export interface DoujinProviderCapabilities {
   readonly watch: boolean;
   /** The Doujin Provider supplies recommendation candidates. */
   readonly recommend: boolean;
+  /** Its page images can only be fetched with a pause between them, so a
+   *  reader asks for the page on screen before any other. */
+  readonly pacedPages: boolean;
 }
 
 export interface DoujinProviderDescriptor {

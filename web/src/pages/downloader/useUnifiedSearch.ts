@@ -10,6 +10,8 @@
  * Responses carry their request sequence; a superseded or aborted response
  * can never replace a newer search. A new search streams: each provider's
  * cards are appended as it answers, and the final page fills in the rest.
+ * Cards can arrive before their artists and tags (`detailsPending`); those
+ * follow on the same stream, which outlives its page and any continuation.
  */
 import * as React from "react";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
@@ -20,8 +22,8 @@ import {
   type PublicDoujinSearchResult,
   type UnifiedSearchEntry,
   type UnifiedSort,
+  type UnifiedSearchDetails,
   unifiedSearch,
-  unifiedSearchStream,
 } from "../../lib/api/doujin";
 import { queryKeys } from "../../lib/queryKeys";
 import { readDownloaderState, writeDownloaderState } from "./state";
@@ -41,6 +43,7 @@ function toWebResult(pub: PublicDoujinSearchResult): DoujinSearchResult {
     pageCount: pub.pageCount,
     uploadedAt: pub.uploadedAt,
     url: pub.url ?? undefined,
+    ...(pub.detailsPending ? { detailsPending: true } : {}),
   };
 }
 
@@ -137,6 +140,8 @@ type Action =
       totalUnique: number | null;
       providers: ProviderSearchStatus[];
     }
+  | ({ type: "details" } & UnifiedSearchDetails)
+  | { type: "details-ended"; entryIds: ReadonlySet<string> }
   | { type: "retry"; source: string }
   | { type: "cancel" }
   | { type: "fail"; error: UnifiedSessionError };
@@ -223,6 +228,32 @@ export function reducer(state: UnifiedState, action: Action): UnifiedState {
         retrying: null,
       };
     }
+    case "details": {
+      const updates = new Map(action.updates.map((e) => [e.entryId, e]));
+      const removed = new Set(action.removed);
+      return {
+        ...state,
+        entries: state.entries
+          .filter((e) => !removed.has(e.entryId))
+          .map((e) => updates.get(e.entryId) ?? e),
+        loadedUniqueCount: action.loadedUniqueCount,
+        totalUnique:
+          state.totalUnique === null ? null : action.loadedUniqueCount,
+      };
+    }
+    case "details-ended":
+      return state.entries.some(
+        (e) => e.primary.detailsPending && action.entryIds.has(e.entryId)
+      )
+        ? {
+            ...state,
+            entries: state.entries.map((e) =>
+              e.primary.detailsPending && action.entryIds.has(e.entryId)
+                ? { ...e, primary: { ...e.primary, detailsPending: false } }
+                : e
+            ),
+          }
+        : state;
     case "retry":
       return { ...state, status: "loading-more", retrying: action.source };
     case "cancel":
@@ -310,6 +341,33 @@ export function initialUnifiedState(
   return { ...state, ...cached.data };
 }
 
+function abortAll(requests: Set<AbortController>) {
+  for (const controller of requests) controller.abort();
+  requests.clear();
+}
+
+/** Complete a page's cards as their artists and tags arrive. */
+async function takeDetails(
+  items: UnifiedSearchEntry[],
+  details: AsyncIterable<UnifiedSearchDetails>,
+  signal: AbortSignal,
+  dispatch: React.Dispatch<Action>
+) {
+  try {
+    for await (const update of details) {
+      if (signal.aborted) return;
+      dispatch({ ...update, type: "details" });
+    }
+  } catch {
+    // The cards stay useful without them.
+  }
+  if (signal.aborted) return;
+  dispatch({
+    type: "details-ended",
+    entryIds: new Set(items.map((e) => e.entryId)),
+  });
+}
+
 export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
   const queryClient = useQueryClient();
   const [state, dispatch] = React.useReducer(reducer, undefined, () => {
@@ -322,7 +380,9 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
   });
 
   const seqRef = React.useRef(0);
-  const abortRef = React.useRef<AbortController | null>(null);
+  // The current search's requests: its page and any streams still sending
+  // details. Loading more leaves earlier streams open.
+  const requestsRef = React.useRef(new Set<AbortController>());
   const startedRef = React.useRef(false);
   // The query whose cards came from a snapshot, until this mount searches.
   const restoredRef = React.useRef(
@@ -335,6 +395,8 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
 
   React.useEffect(() => {
     if (!page1ArrivedRef.current || state.status !== "idle") return;
+    // Without its details a restored page would never get them.
+    if (state.entries.some((e) => e.primary.detailsPending)) return;
     page1ArrivedRef.current = false;
     saveUnifiedSnapshot(queryClient, state);
   }, [queryClient, state]);
@@ -366,7 +428,7 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
   // still comes Back to it.
   React.useEffect(
     () => () => {
-      abortRef.current?.abort();
+      abortAll(requestsRef.current);
       startedRef.current = false;
       writeDownloaderState(persistedRef.current);
     },
@@ -381,9 +443,9 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
     busy: "start" | "retry" | "more"
   ) {
     const sort = sortRef.current;
-    abortRef.current?.abort();
+    if (busy === "start") abortAll(requestsRef.current);
     const controller = new AbortController();
-    abortRef.current = controller;
+    requestsRef.current.add(controller);
     const seq = ++seqRef.current;
     const query = (body.query ?? "").trim();
     const restored = restoredRef.current;
@@ -392,20 +454,14 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
     else if (busy === "retry")
       dispatch({ type: "retry", source: body.retry ?? "" });
     else dispatch({ type: "busy-more" });
-    const request =
-      busy === "start"
-        ? unifiedSearchStream(
-            query,
-            sort,
-            (progress) => {
-              if (seq === seqRef.current)
-                dispatch({ type: "progress", ...progress });
-            },
-            controller.signal
-          )
-        : unifiedSearch({ ...body, sort }, controller.signal);
-    void request
-      .then((page) => {
+    void unifiedSearch(
+      busy === "start" ? { query, sort } : { ...body, sort },
+      (event) => {
+        if (seq === seqRef.current) dispatch(event);
+      },
+      controller.signal
+    )
+      .then(({ page, details }) => {
         if (seq !== seqRef.current) return undefined;
         if (busy === "start") page1ArrivedRef.current = true;
         dispatch({
@@ -418,6 +474,9 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
           totalUnique: page.totalUnique ?? null,
           providers: page.providers,
         });
+        void takeDetails(page.items, details, controller.signal, dispatch).then(
+          () => requestsRef.current.delete(controller)
+        );
         return undefined;
       })
       .catch((e: unknown) => {
@@ -484,7 +543,7 @@ export function useUnifiedSearch(visible: boolean, linkedQuery: string | null) {
     [state.committed]
   );
   const reset = React.useCallback(() => {
-    abortRef.current?.abort();
+    abortAll(requestsRef.current);
     seqRef.current += 1;
     startedRef.current = false;
     dispatch({ type: "clear" });

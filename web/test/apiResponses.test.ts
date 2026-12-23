@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { authStatus, login } from "../src/lib/api/auth.js";
 import { ApiError } from "../src/lib/api/core.js";
-import { unifiedSearchStream } from "../src/lib/api/doujin.js";
+import { unifiedSearch } from "../src/lib/api/doujin.js";
 import { duplicateCheckOf, startDownload } from "../src/lib/api/downloads.js";
 import { fieldPolicy } from "../src/lib/api/fieldPolicy.js";
 import { watchedSearchSummaries } from "../src/lib/api/following.js";
@@ -279,7 +279,7 @@ test("every API request names the web app, including sign-in and the streamed se
     return Response.json({ error: "No" }, { status: 400 });
   };
   await assert.rejects(login("owner", "correct horse"));
-  await assert.rejects(unifiedSearchStream("query", "default", () => {}));
+  await assert.rejects(unifiedSearch({ query: "query" }, () => {}));
   await assert.rejects(identify(5));
   await assert.rejects(fieldPolicy(5));
   await assert.rejects(kavitaStatus());

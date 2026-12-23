@@ -901,3 +901,66 @@ test("a ban notice in place of a gallery or image page is reported as the ban, o
     /temporarily banned this IP address/
   );
 });
+
+// ---------------- skipped preview pages ----------------
+
+const previewUrl = (page: number) =>
+  `https://exhentai.org${viewerPath("3300900", "9a9b9c9d9e", page)}`;
+const askedPages = () =>
+  requests
+    .filter((r) => r.path.startsWith("/s/"))
+    .map((r) => Number(r.path.split("-").at(-1)));
+
+function pacedPreviews(t: { after(fn: () => void): void }) {
+  const fast = { minGapMs: 1, maxConcurrent: 4 };
+  resetEhentaiGate({
+    html: { minGapMs: 200, maxConcurrent: 1 },
+    api: fast,
+    image: fast,
+  });
+  t.after(() => resetEhentaiGate({ html: fast, api: fast, image: fast }));
+  requests.length = 0;
+  route = (hostname, reqPath) =>
+    hostname === "exhentai.org"
+      ? {
+          status: 200,
+          body: viewerHtml(
+            `https://i1.hathost.com/skip/${reqPath.split("-").at(-1)}.jpg`
+          ),
+        }
+      : { status: 200, body: JPEG, contentType: "image/jpeg" };
+}
+
+const previewPage = (page: number, signal?: AbortSignal) =>
+  Promise.resolve(
+    router.request(mediaProxyUrl(previewUrl(page)), { method: "GET", signal })
+  );
+
+test("preview pages skipped while they wait are never asked of E-Hentai", async (t) => {
+  pacedPreviews(t);
+  const skipped = new AbortController();
+  const first = previewPage(1);
+  const passed = [2, 3, 4].map((page) => previewPage(page, skipped.signal));
+  const shown = previewPage(5);
+  skipped.abort();
+  assert.equal((await first).status, 200);
+  assert.equal((await shown).status, 200);
+  await Promise.all(passed);
+  assert.deepEqual(askedPages(), [1, 5]);
+
+  // Going back to a skipped page loads it like any other.
+  assert.equal((await previewPage(3)).status, 200);
+});
+
+test("a preview page someone else still waits for survives a cancelled request", async (t) => {
+  pacedPreviews(t);
+  const skipped = new AbortController();
+  const first = previewPage(11);
+  const passed = previewPage(12, skipped.signal);
+  const kept = previewPage(12, new AbortController().signal);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  skipped.abort();
+  assert.equal((await kept).status, 200);
+  await Promise.all([first, passed]);
+  assert.deepEqual(askedPages(), [11, 12], "both requests share one load");
+});

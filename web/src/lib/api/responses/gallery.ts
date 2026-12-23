@@ -1,5 +1,6 @@
 import { isDoujinSource } from "../../../../../server/src/contracts/doujin";
 import {
+  isBoolean,
   isNumber,
   isString,
   isStringArray,
@@ -23,6 +24,7 @@ export const doujinSearchResultFields = {
   pageCount: maybe(isNumber),
   uploadedAt: maybe(isString),
   url: optional(isString),
+  detailsPending: optional(isBoolean),
 };
 export const isDoujinSearchResult: Guard<DoujinSearchResult> = objectOf(
   doujinSearchResultFields

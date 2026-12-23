@@ -1339,10 +1339,14 @@ function searchCoverPath(thumbnail: string): string {
   return thumbnail.replace(/(^|\/)thumb(\.[^/]+)$/, "$1cover$2");
 }
 
+/** Listing rows returned before their tags were known, for `searchDetails`. */
+const deferredRows = new Map<string, ApiGalleryListItem>();
+const DEFERRED_ROWS_MAX = 1000;
+
 async function mapSearchRows(
   items: ApiGalleryListItem[],
   signal?: AbortSignal,
-  requireMetadata = false
+  opts: Pick<DoujinSearchPageOptions, "requireMetadata" | "deferMetadata"> = {}
 ): Promise<NhentaiSearchRow[]> {
   if (!items.length) return [];
   const tagIds = items.flatMap((item) =>
@@ -1350,7 +1354,9 @@ async function mapSearchRows(
   );
   const [cdn, tagsById] = await Promise.all([
     raceAbort(getCdn(), signal),
-    resolveTags(tagIds, signal, requireMetadata),
+    opts.deferMetadata
+      ? tagCache
+      : resolveTags(tagIds, signal, opts.requireMetadata),
   ]);
   return items
     .filter((item) => item && typeof item.id === "number")
@@ -1361,8 +1367,16 @@ async function mapSearchRows(
       const resolved = (item.tag_ids ?? [])
         .map((tagId) => tagsById.get(tagId))
         .filter((tag): tag is ApiTag => !!tag);
-      const split = splitTags(resolved);
+      const detailsPending =
+        opts.deferMetadata === true &&
+        (item.tag_ids ?? []).some((tagId) => !tagsById.has(tagId));
+      if (detailsPending) boundedSet(deferredRows, DEFERRED_ROWS_MAX, id, item);
+      // Some of the artists would read as all of them, so a pending row gives
+      // only its language.
+      const split = splitTags(detailsPending ? [] : resolved);
+      const { langTags } = splitTags(resolved);
       return {
+        ...(detailsPending ? { detailsPending } : {}),
         source: "nhentai",
         galleryId: id,
         title,
@@ -1377,7 +1391,7 @@ async function mapSearchRows(
         parodies: split.parodies,
         groups: split.groups,
         characters: split.characters,
-        language: detectLanguage(split.langTags, title),
+        language: detectLanguage(langTags, title),
         pageCount: item.num_pages ?? undefined,
         url: `${BASE}/g/${id}/`,
       };
@@ -1462,7 +1476,6 @@ export const nhentaiProvider: DoujinProvider = {
     const q = query.trim();
     if (!q) return { items: [], total: 0 };
     const signal = opts?.signal;
-    const requireMetadata = opts?.requireMetadata === true;
     const id = directGalleryId(q);
     if (id) {
       const gallery = await this.getGallery(id);
@@ -1484,7 +1497,7 @@ export const nhentaiProvider: DoujinProvider = {
         ? Math.max(rows.length, offset + slice.length + 1)
         : rows.length;
       return {
-        items: await mapSearchRows(slice, signal, requireMetadata),
+        items: await mapSearchRows(slice, signal, opts),
         total,
       };
     }
@@ -1549,9 +1562,16 @@ export const nhentaiProvider: DoujinProvider = {
       rows.push(...next.slice(0, limit - rows.length));
     }
     return {
-      items: await mapSearchRows(rows, signal, requireMetadata),
+      items: await mapSearchRows(rows, signal, opts),
       total,
     };
+  },
+
+  async searchDetails(galleryIds, signal) {
+    return mapSearchRows(
+      galleryIds.flatMap((id) => deferredRows.get(id) ?? []),
+      signal
+    );
   },
 
   /**

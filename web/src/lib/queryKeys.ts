@@ -157,6 +157,12 @@ export const queryKeys = {
     sort: string | undefined,
     page: number
   ) => ["doujin-search", source, searchKey, sort, page] as const,
+  /** Artists and tags of results that were shown without them. No Task
+   *  changes them. */
+  doujinSearchDetails: <const Source extends string>(
+    source: Source,
+    galleryIds: readonly string[]
+  ) => ["doujin-search-details", source, galleryIds] as const,
   /** Gallery search autocomplete for one term. No Task changes them. */
   doujinSuggestions: <const Source extends string>(
     source: Source,

@@ -1971,9 +1971,11 @@ export function parseEhentaiReloadToken(html: string): string | null {
 }
 
 /** Resolve one viewer reference to validated image bytes (media proxy only).
- *  Throws EhentaiUpstreamError with a user-safe message on any failure. */
+ *  Throws EhentaiUpstreamError with a user-safe message on any failure.
+ *  Aborting `signal` gives up its place on the request gate. */
 export async function ehentaiPreviewBytes(
-  viewerUrl: string
+  viewerUrl: string,
+  signal?: AbortSignal
 ): Promise<{ buf: Buffer; type: string }> {
   const url = new URL(viewerUrl);
   const parts =
@@ -1994,6 +1996,8 @@ export async function ehentaiPreviewBytes(
   const viewer = await ehentaiFetchText(viewerUrl, "html", {
     site,
     session,
+    signal,
+    preview: true,
     headers: { Referer: referer },
   });
   if (viewer.status !== 200)
@@ -2014,6 +2018,7 @@ export async function ehentaiPreviewBytes(
     galleryKey,
     referer: viewerUrl,
     maxBytes: PREVIEW_MAX_BYTES,
+    signal,
   });
   return { buf, type: IMAGE_CONTENT_TYPES[format] };
 }

@@ -14,6 +14,11 @@
  * page to the cursor; repeating the same cursor replays the same response.
  * Any cursor that is neither the pending one nor the last served one is stale.
  *
+ * Details: a provider that needs another request for artists and tags (nHentai)
+ * returns its cards first when the caller can take the details later. Such a
+ * card has no fingerprint, so it stands alone until its details arrive; it
+ * then joins the card it matches, if there is one (see `fillDetails`).
+ *
  * Honesty constraints: provider relevance/recall legitimately differ; "N
  * unique galleries loaded" is never a summed provider total; uncertain
  * editions stay separate rather than being merged.
@@ -35,6 +40,7 @@ import {
   type SearchChunk,
   type SearchCursor,
   toPublicSearchResult,
+  type UnifiedSearchDetails,
   type UnifiedSearchEntry,
   type UnifiedSearchPage,
   type UnifiedSearchProgress,
@@ -197,6 +203,9 @@ interface UnifiedSession {
   servedCursor: SearchCursor | null;
   lastResponse: UnifiedSearchPage | null;
   inflight: Promise<UnifiedSearchPage> | null;
+  /** Where the request being served takes late details; null = nowhere, so
+   *  its lanes wait for complete results. */
+  details: { sink: UnifiedDetailsSink; signal: AbortSignal } | null;
   /** null = alive; otherwise the invalidation reason. */
   dead: string | null;
   /** Every store key pointing at this session. */
@@ -410,6 +419,7 @@ function newSession(
     servedCursor: null,
     lastResponse: null,
     inflight: null,
+    details: null,
     dead: null,
     keys: new Set(),
     createdAt: Date.now(),
@@ -682,6 +692,7 @@ async function fetchLane(
     return;
   }
   const provider = doujinProviders[lane.source];
+  const { details } = session;
   const limit = Math.min(Math.max(1, pageLimit), MAX_LIMIT);
   const opts =
     lane.source === "ehentai" && compiled.language
@@ -710,7 +721,11 @@ async function fetchLane(
       offset,
       limit,
       session.context.sort,
-      { exactTotal: false, signal: laneSignal }
+      {
+        exactTotal: false,
+        signal: laneSignal,
+        deferMetadata: details !== null,
+      }
     );
     const exhausted = offset + limit >= page.total || page.items.length === 0;
     return {
@@ -722,13 +737,29 @@ async function fetchLane(
   };
   try {
     const chunk = await runWithDeadline(LANE_DEADLINE_MS, signal, fetchChunk);
+    const awaiting = new Map<string, Candidate>();
     for (const item of chunk.items) {
       const pub = toPublicSearchResult(item);
       if (!pub) continue;
       const date = Date.parse(pub.uploadedAt ?? "");
       if (!Number.isNaN(date)) lane.lastDate = date;
-      lane.buffer.push({ pub, rank: ++lane.rank, date: lane.lastDate });
+      const cand = { pub, rank: ++lane.rank, date: lane.lastDate };
+      lane.buffer.push(cand);
+      if (details && item.detailsPending && !awaiting.has(pub.galleryId)) {
+        pub.detailsPending = true;
+        awaiting.set(pub.galleryId, cand);
+      }
     }
+    if (details && awaiting.size)
+      details.sink.track(
+        fillDetails(
+          session,
+          lane.source,
+          awaiting,
+          details.sink,
+          details.signal
+        )
+      );
     lane.continuation =
       chunk.nextCursor === null
         ? {}
@@ -829,7 +860,8 @@ function placeCandidate(
     addVariant(session, existingId, cand);
     return { entry: sessionEntry(session, existingId), fresh: false };
   }
-  const fp = fingerprint(cand.pub);
+  // Without its details a card can't be matched yet.
+  const fp = cand.pub.detailsPending ? null : fingerprint(cand.pub);
   if (fp) {
     const groupId = session.fingerprintToEntry.get(fp);
     if (groupId) {
@@ -859,6 +891,90 @@ function deliverCandidate(
   if (!fresh || session.delivered.has(entry.entryId)) return null;
   session.delivered.add(entry.entryId);
   return entry;
+}
+
+// ---------------- late details ----------------
+
+/** Receives the details of cards sent without them. */
+export interface UnifiedDetailsSink {
+  onDetails(details: UnifiedSearchDetails): void;
+  /** Work that may still call `onDetails`. It never rejects. */
+  track(work: Promise<void>): void;
+}
+
+/**
+ * Complete the candidates a lane returned without their artists and tags. One
+ * still in its lane's buffer is placed like any other afterwards; one already
+ * on a card updates that card, or joins the card it turns out to match. When
+ * the details can't be had, the cards stay as they are, no longer pending.
+ */
+async function fillDetails(
+  session: UnifiedSession,
+  source: DoujinSource,
+  awaiting: ReadonlyMap<string, Candidate>,
+  sink: UnifiedDetailsSink,
+  signal: AbortSignal
+): Promise<void> {
+  const rows =
+    (await doujinProviders[source]
+      .searchDetails?.([...awaiting.keys()], signal)
+      .catch(() => undefined)) ?? [];
+  if (signal.aborted) return;
+  const complete = new Map(rows.map((row) => [row.galleryId, row]));
+  const updates = new Set<UnifiedSearchEntry>();
+  const removed: string[] = [];
+  for (const [galleryId, { pub }] of awaiting) {
+    const row = complete.get(galleryId);
+    // Cards hold this object, so it is completed in place.
+    Object.assign(pub, row && toPublicSearchResult(row));
+    delete pub.detailsPending;
+    const entryId = session.identityToEntry.get(identityKey(source, galleryId));
+    if (!entryId) continue;
+    const entry = sessionEntry(session, entryId);
+    entry.variants = entry.variants.map((variant) =>
+      variant.source === source && variant.galleryId === galleryId
+        ? toVariant(pub, variant.providerPosition)
+        : variant
+    );
+    const group = joinMatchingEntry(session, entry, pub);
+    if (group) {
+      updates.delete(entry);
+      removed.push(entry.entryId);
+    }
+    updates.add(group ?? entry);
+  }
+  if (updates.size)
+    sink.onDetails({
+      updates: [...updates],
+      removed,
+      loadedUniqueCount: session.entries.size,
+    });
+}
+
+/** Move an entry's variants to the entry that already has its fingerprint and
+ *  return that one, or null when the entry stays on its own. */
+function joinMatchingEntry(
+  session: UnifiedSession,
+  entry: UnifiedSearchEntry,
+  pub: PublicDoujinSearchResult
+): UnifiedSearchEntry | null {
+  const fp = fingerprint(pub);
+  if (!fp) return null;
+  const groupId = session.fingerprintToEntry.get(fp);
+  if (!groupId) {
+    session.fingerprintToEntry.set(fp, entry.entryId);
+    return null;
+  }
+  if (groupId === entry.entryId) return null;
+  const group = sessionEntry(session, groupId);
+  group.variants.push(...entry.variants);
+  for (const variant of entry.variants)
+    session.identityToEntry.set(
+      identityKey(variant.source, variant.galleryId),
+      groupId
+    );
+  session.entries.delete(entry.entryId);
+  return group;
 }
 
 // ---------------- page production ----------------
@@ -1192,10 +1308,18 @@ function laneStatuses(
   });
 }
 
+/** Late details can join a placed card to another one. */
+const withoutJoined = (
+  session: UnifiedSession,
+  entries: UnifiedSearchEntry[]
+): UnifiedSearchEntry[] =>
+  entries.filter((entry) => session.entries.has(entry.entryId));
+
 function finishPage(
   session: UnifiedSession,
-  items: UnifiedSearchEntry[]
+  placed: UnifiedSearchEntry[]
 ): UnifiedSearchPage {
+  const items = withoutJoined(session, placed);
   const updates = drainUpdates(session, items);
   const providers = laneStatuses(session);
 
@@ -1332,13 +1456,17 @@ export interface UnifiedSearchRequest {
 /**
  * `onProgress` streams a new search's first page per provider (see
  * fetchIdleLanes); continuations and URL lookups never report progress.
+ * With a `details` sink, cards may be returned before their artists and tags;
+ * without one, every result is complete.
  */
 export async function runUnifiedSearch(
   req: UnifiedSearchRequest,
   signal: AbortSignal,
-  onProgress?: UnifiedProgressListener
+  onProgress?: UnifiedProgressListener,
+  details?: UnifiedDetailsSink
 ): Promise<UnifiedSearchPage> {
   evictExpired();
+  const lateDetails = details ? { sink: details, signal } : null;
 
   if (!req.cursor) {
     if (!req.query?.trim())
@@ -1361,6 +1489,7 @@ export async function runUnifiedSearch(
       req.principal,
       compileLanes(parsed.query)
     );
+    session.details = lateDetails;
     return producePage(
       session,
       req.limit ?? DEFAULT_LIMIT,
@@ -1387,7 +1516,12 @@ export async function runUnifiedSearch(
   if (session.inflight) return session.inflight;
   if (session.servedCursor === req.cursor && session.lastResponse) {
     // Repeating the last served cursor replays the same response.
-    return session.lastResponse;
+    const { lastResponse } = session;
+    return {
+      ...lastResponse,
+      items: withoutJoined(session, lastResponse.items),
+      updates: withoutJoined(session, lastResponse.updates),
+    };
   }
   if (session.nextCursor !== req.cursor) {
     throw new UnifiedSessionError(
@@ -1396,6 +1530,7 @@ export async function runUnifiedSearch(
     );
   }
   const retrySource = isOneOf(SOURCE_ORDER, req.retry) ? req.retry : undefined;
+  session.details = lateDetails;
   const work = producePage(
     session,
     req.limit ?? DEFAULT_LIMIT,

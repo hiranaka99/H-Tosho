@@ -23,6 +23,7 @@ import {
 import { Compass } from "lucide-react";
 import {
   doujinProviders,
+  doujinSearchDetails,
   doujinSearchPage,
   type DoujinSearchResult,
   type DoujinSort,
@@ -576,7 +577,33 @@ export function Downloader() {
   });
   // The previous grid stays mounted while a new query loads; it is dimmed and inert until then.
   const showingStaleResults = searchNative && isFetching && !!searchResponse;
-  const results = searchResponse?.items;
+  // nHentai's artists and tags need more requests than its results do, so the
+  // cards show first and are completed here.
+  const pendingDetailIds = React.useMemo(
+    () =>
+      (searchResponse?.items ?? [])
+        .filter((item) => item.detailsPending)
+        .map((item) => item.galleryId),
+    [searchResponse]
+  );
+  const detailSource = searchResponse?.items[0]?.source ?? source;
+  const { data: searchDetails, isError: detailsFailed } = useQuery({
+    queryKey: queryKeys.doujinSearchDetails(detailSource, pendingDetailIds),
+    queryFn: ({ signal }) =>
+      doujinSearchDetails(detailSource, pendingDetailIds, signal),
+    staleTime: QUERY_STALE_TIME.DOUJIN_PROVIDER,
+    enabled: searchNative && pendingDetailIds.length > 0,
+  });
+  const results = React.useMemo(() => {
+    const items = searchResponse?.items;
+    if (!items || (!searchDetails && !detailsFailed)) return items;
+    const complete = new Map(searchDetails?.map((d) => [d.galleryId, d]));
+    return items.map((item) =>
+      item.detailsPending
+        ? (complete.get(item.galleryId) ?? { ...item, detailsPending: false })
+        : item
+    );
+  }, [searchResponse, searchDetails, detailsFailed]);
   const pageItems = results ?? EMPTY_GALLERIES;
 
   // Galleries with a completed download task — powers the duplicate badges.
@@ -1074,7 +1101,7 @@ export function Downloader() {
   });
   const matchItems = React.useMemo(
     () =>
-      searchAll
+      (searchAll
         ? unified.entries.flatMap((e) => editionFor(e).items)
         : tab === "search"
           ? pageItems
@@ -1082,9 +1109,11 @@ export function Downloader() {
             ? visibleRecs
             : tab === "watched"
               ? feedPageItems
-              : [],
+              : EMPTY_GALLERIES
+      ).filter((item) => !item.detailsPending),
     [searchAll, unified.entries, tab, pageItems, visibleRecs, feedPageItems]
   );
+  // A gallery is checked once its artists and tags are known: the verdict is kept.
   // Incremental per-gallery check: cached galleries (including 0-match results) skip network calls within TTL.
   const reportsByKey = useLibraryMatchReports(matchItems, {
     completed,

@@ -56,7 +56,7 @@ export const hitomiDescriptor: DoujinProviderDescriptor = {
   name: "Hitomi.la",
   color: "#ff5722",
   sorts: HITOMI_SORTS,
-  capabilities: { watch: true, recommend: true },
+  capabilities: { watch: true, recommend: true, pacedPages: false },
   // Hitomi tolerates parallel searches.
   watchCheckConcurrency: 3,
   proxiedCoverHosts: "all",

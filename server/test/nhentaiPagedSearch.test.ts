@@ -24,11 +24,14 @@ const ENGLISH = {
   name: "english",
   slug: "english",
 };
+/** Known only from /tags/ids, so a search row carrying it needs that lookup. */
+const LATE_ARTIST = { id: 7999, type: "artist", name: "late", slug: "late" };
 const LISTING_PAGES = 30;
 const PER_PAGE = 100;
 
 let listingPages: number[];
 let searchRequests: number;
+let tagRequests: number;
 
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -46,7 +49,10 @@ globalThis.fetch = (async (input: unknown) => {
     });
   if (url.pathname === "/api/v2/tags/artist/prolific") return json(ARTIST);
   if (url.pathname === "/api/v2/tags/language/english") return json(ENGLISH);
-  if (url.pathname === "/api/v2/tags/ids") return json([ARTIST, ENGLISH]);
+  if (url.pathname === "/api/v2/tags/ids") {
+    tagRequests++;
+    return json([ARTIST, ENGLISH, LATE_ARTIST]);
+  }
   if (url.pathname === "/api/v2/galleries/tagged") {
     const page = Number(url.searchParams.get("page"));
     listingPages.push(page);
@@ -65,6 +71,21 @@ globalThis.fetch = (async (input: unknown) => {
   }
   if (url.pathname === "/api/v2/search") {
     searchRequests++;
+    if (url.searchParams.get("query")?.includes("late tags"))
+      return json({
+        result: [
+          {
+            id: 799_001,
+            english_title: "Late Work",
+            thumbnail: "galleries/late/thumb.webp",
+            num_pages: 20,
+            tag_ids: [ENGLISH.id, LATE_ARTIST.id],
+          },
+        ],
+        num_pages: 1,
+        per_page: 25,
+        total: 1,
+      });
     return json({ result: [], num_pages: 0, per_page: 25, total: 0 });
   }
   return new Response("{}", { status: 404 });
@@ -85,6 +106,7 @@ beforeEach(() => {
   nhentaiRateLimits.minAnyGapMs = 0;
   listingPages = [];
   searchRequests = 0;
+  tagRequests = 0;
 });
 
 async function pagedSearch(offset: number, limit: number, sort: string) {
@@ -136,4 +158,52 @@ test("a later page reads only the listing pages up to its window", async () => {
   const next = await pagedSearch(175, 25, "popular-week");
   assert.deepEqual(listingPages, [1, 2], "the next window reuses read pages");
   assert.equal(next.items.length, 25);
+});
+
+async function post(route: string, body: unknown): Promise<unknown> {
+  const response = await api.request(route, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+  return response.json();
+}
+
+test("results can be shown before their tags are looked up, and are completed afterwards", async () => {
+  type Row = {
+    galleryId: string;
+    title: string;
+    artists: string[];
+    tags: string[];
+    detailsPending?: boolean;
+  };
+  const search = {
+    source: "nhentai",
+    query: "late tags",
+    offset: 0,
+    limit: 25,
+    deferDetails: true,
+  };
+
+  const [early] = ((await post("/doujin/search", search)) as { items: Row[] })
+    .items;
+  assert.equal(tagRequests, 0, "the results don't wait for a tag lookup");
+  assert.equal(early.title, "Late Work");
+  assert.equal(early.detailsPending, true);
+  assert.deepEqual([early.artists, early.tags], [[], []]);
+
+  const details = (await post("/doujin/search/details", {
+    source: "nhentai",
+    galleryIds: [early.galleryId, "unknown"],
+  })) as Row[];
+  assert.equal(tagRequests, 1);
+  assert.equal(details.length, 1, "an unknown gallery is left out");
+  assert.deepEqual(details[0].artists, ["late"]);
+  assert.equal(details[0].detailsPending, undefined);
+
+  const [known] = ((await post("/doujin/search", search)) as { items: Row[] })
+    .items;
+  assert.deepEqual(known.artists, ["late"], "known tags need no second step");
+  assert.equal(known.detailsPending, undefined);
 });

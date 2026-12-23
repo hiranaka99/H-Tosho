@@ -605,8 +605,9 @@ behaviour is documented in the [README](../README.md) and the
   on the route and in the web's saved state. The contract
   suite checks that every advertised sort reaches the site as its own
   ordering.
-- Capabilities: each descriptor declares `capabilities: { watch, recommend }`
-  (Hitomi both, nHentai and E-Hentai `watch` only). Callers read the
+- Capabilities: each descriptor declares
+  `capabilities: { watch, recommend, pacedPages }` (Hitomi `watch` and
+  `recommend`, nHentai `watch`, E-Hentai `watch` and `pacedPages`). Callers read the
   flags, or `WATCHABLE_DOUJIN_SOURCES`, `RECOMMENDING_DOUJIN_SOURCES` and
   `canWatchDoujinSource()`, and never check Doujin Provider names. Watch rules
   beyond the flag (E-Hentai's account, request-limit warning and query
@@ -619,6 +620,9 @@ behaviour is documented in the [README](../README.md) and the
   suite fails when a declared capability lacks the adapter methods it needs
   (`watch`: `search`; `recommend`: `search`, `filterRecommendations`,
   `resolveTagInfo`). Turning a capability on starts at the descriptor flag.
+  `pacedPages` marks a source whose page images need a pause between them:
+  Gallery Detail's page reader then loads the page on screen before its
+  neighbours and drops its requests for pages that were skipped.
 - Filter terms and default language: each descriptor module exports how that
   Doujin Provider writes a filter value (`hitomiFilterTerm`: lowercase with
   underscores; `nhentaiQuoted`: quoted; `ehentaiExactTag`: quoted with the `$`
@@ -771,6 +775,15 @@ behaviour is documented in the [README](../README.md) and the
   the entry, and sweeps remove sidecars with their entry or once orphaned.
   Browsers keep proxied covers for a day
   (`Cache-Control: private, max-age=86400`) and revalidate them by ETag.
+- Request gate (`downloader/ehentaiGate.ts`): every E-Hentai request waits on
+  one of three lanes (list and viewer pages, metadata API, images), each
+  starting requests at least 3 seconds apart. Page previews may start a burst
+  of 4 close together (`previewBurst`), which only an unused lane earns back,
+  so a lane never exceeds its paced rate by more than those requests. A burst
+  passes older waiting work at most 4 times, and none follows a cooldown.
+  Aborting a waiting request removes it at no cost: `/media` passes the
+  browser's abort to `fetchCover`, which cancels an E-Hentai page once nobody
+  waits for it. Every other image is still fetched to the end and cached.
 - E-Hentai gallery resolution follows only the same gallery's numbered
   thumbnail continuations and requires a complete, contiguous image list.
   Preview resolution selects the primary viewer image (`#img`); H@H ports are
@@ -799,6 +812,18 @@ behaviour is documented in the [README](../README.md) and the
   12-second lane deadline is reported unavailable and retryable while the
   others settle. `services/unifiedQuery.ts` compiles the shared query syntax
   per Doujin Provider.
+- Late details: nHentai lists tag ids only, and looking up unknown ones can
+  take several paced requests. With `deferMetadata`, its `searchPage` returns
+  such results at once, marked `detailsPending` and without artists or tags,
+  and `searchDetails` completes them. A single-source search asks for them
+  with `POST /doujin/search/details`. A streamed All sources page sends them
+  as `details` events, before or after its `page` event, and the stream stays
+  open until they are in. A pending card has no fingerprint, so it stands
+  alone; once completed it joins the card it matches, and its own entry is
+  reported in `removed`. The web keeps pending cards out of library checks and
+  doesn't keep a page for Back until its details are in. Callers that don't
+  ask for this (Following, Better Edition Search, unstreamed searches) still
+  wait for complete results.
 - `services/unifiedTitle.ts` builds comparison-only title keys from recognized
   author/event, language and digital annotations. `censorshipEdition()` reads
   the censorship edition from title labels and source tags; it keeps unmarked,

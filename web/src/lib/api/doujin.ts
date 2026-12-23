@@ -1,7 +1,8 @@
 import {
   type DoujinSource,
+  type UnifiedSearchDetails,
   type UnifiedSearchPage,
-  type UnifiedSearchProgress,
+  type UnifiedSearchStreamEvent,
   isUnifiedSearchPage,
   isUnifiedSearchStreamEvent,
 } from "../../../../server/src/contracts/doujin";
@@ -35,6 +36,7 @@ export type {
   GalleryVariant,
   ProviderSearchStatus,
   ProviderLaneStatus,
+  UnifiedSearchDetails,
   UnifiedSearchEntry,
   UnifiedSearchPage,
   UnifiedSearchProgress,
@@ -77,6 +79,8 @@ export interface DoujinSearchResult {
   uploadedAt?: string | null;
   /** Canonical gallery URL; frozen as the download origin at enqueue time. */
   url?: string;
+  /** Shown before its artists and tags are known; they follow. */
+  detailsPending?: boolean;
 }
 
 export interface DoujinSuggestion {
@@ -121,34 +125,79 @@ export interface DoujinGallery {
 
 const UNIFIED_SEARCH_PATH = "/doujin/search/unified";
 
-/** Start a unified search that reports each provider as it answers. Resolves
- *  with the complete first page; `onProgress` sees the partial cards first.
- *  The server may answer with a plain JSON page when nothing streamed. */
-export async function unifiedSearchStream(
-  query: string,
-  sort: UnifiedSort,
-  onProgress: (progress: UnifiedSearchProgress) => void,
+/** What a streamed search reports before its page. */
+export type UnifiedSearchEarlyEvent = Extract<
+  UnifiedSearchStreamEvent,
+  { type: "progress" | "details" }
+>;
+
+/** Start a unified search with { query } or continue one with { cursor,
+ *  retry? } (the server replays the last served cursor). Resolves with the
+ *  complete page as soon as it is known; `onEvent` sees what comes before it.
+ *  `details` then yields the artists and tags still missing from the page's
+ *  cards, and ends once the server has none left to send. The server answers
+ *  with a plain JSON page when there is nothing to stream. */
+export async function unifiedSearch(
+  body: {
+    query?: string;
+    cursor?: string;
+    retry?: string;
+    sort?: UnifiedSort;
+  },
+  onEvent: (event: UnifiedSearchEarlyEvent) => void,
   signal?: AbortSignal
-): Promise<UnifiedSearchPage> {
+): Promise<{
+  page: UnifiedSearchPage;
+  details: AsyncIterable<UnifiedSearchDetails>;
+}> {
   const res = await apiFetch(UNIFIED_SEARCH_PATH, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, sort, stream: true }),
+    body: JSON.stringify({ ...body, stream: true }),
     signal,
   });
   if (res.status === 401)
     window.dispatchEvent(new Event("htosho:unauthorized"));
   if (!res.ok) throw await apiError(res);
-  if (!res.headers.get("content-type")?.includes("ndjson") || !res.body) {
-    const body: unknown = await res.json();
-    return checkedReply(
-      UNIFIED_SEARCH_PATH,
-      isUnifiedSearchPage,
-      body,
-      res.status
-    );
+  const events =
+    res.headers.get("content-type")?.includes("ndjson") && res.body
+      ? streamEvents(res.body, res.status)
+      : plainPage(await res.json(), res.status);
+  for (;;) {
+    const { done, value: event } = await events.next();
+    if (done)
+      throw new ApiError(
+        "The search ended before every source answered. Try again.",
+        {},
+        502
+      );
+    if (event.type === "page")
+      return { page: event.page, details: detailsIn(events) };
+    if (event.type === "error")
+      throw new ApiError(
+        event.error,
+        { error: event.error, ...(event.kind ? { kind: event.kind } : {}) },
+        event.status
+      );
+    onEvent(event);
   }
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+}
+
+async function* plainPage(
+  body: unknown,
+  status: number
+): AsyncGenerator<UnifiedSearchStreamEvent, void> {
+  yield {
+    type: "page",
+    page: checkedReply(UNIFIED_SEARCH_PATH, isUnifiedSearchPage, body, status),
+  };
+}
+
+async function* streamEvents(
+  body: ReadableStream<Uint8Array<ArrayBuffer>>,
+  status: number
+): AsyncGenerator<UnifiedSearchStreamEvent, void> {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
   let buffered = "";
   for (;;) {
     const { done, value } = await reader.read();
@@ -157,28 +206,21 @@ export async function unifiedSearchStream(
     buffered = done ? "" : (lines.pop() ?? "");
     for (const line of lines) {
       if (!line.trim()) continue;
-      const event = checkedReply(
+      yield checkedReply(
         UNIFIED_SEARCH_PATH,
         isUnifiedSearchStreamEvent,
         parseJson(line),
-        res.status
+        status
       );
-      if (event.type === "progress") onProgress(event);
-      else if (event.type === "page") return event.page;
-      else
-        throw new ApiError(
-          event.error,
-          { error: event.error, ...(event.kind ? { kind: event.kind } : {}) },
-          event.status
-        );
     }
-    if (done)
-      throw new ApiError(
-        "The search ended before every source answered. Try again.",
-        {},
-        502
-      );
+    if (done) return;
   }
+}
+
+async function* detailsIn(
+  events: AsyncGenerator<UnifiedSearchStreamEvent, void>
+): AsyncGenerator<UnifiedSearchDetails, void> {
+  for await (const event of events) if (event.type === "details") yield event;
 }
 
 export const doujinProviders = (options?: RequestSignalOption) =>
@@ -212,11 +254,24 @@ export const doujinSearchPage = (
       query,
       offset,
       limit,
+      deferDetails: true,
       ...(sort && sort !== "default" ? { sort } : {}),
     }),
   }).then((result) =>
     Array.isArray(result) ? { items: result, total: result.length } : result
   );
+
+/** The complete results behind `detailsPending` ones. */
+export const doujinSearchDetails = (
+  source: DoujinSource,
+  galleryIds: readonly string[],
+  signal?: AbortSignal
+) =>
+  request(isDoujinSearchResultList, "/doujin/search/details", {
+    method: "POST",
+    body: JSON.stringify({ source, galleryIds }),
+    signal,
+  });
 
 export const doujinSuggestions = (
   source: DoujinSource | "unified",
@@ -231,23 +286,6 @@ export const doujinSuggestions = (
       query,
       ...(context !== undefined ? { context } : {}),
     }),
-    signal,
-  });
-
-/** Unified search across all sources: start with { query }, continue with
- *  { cursor, retry? }. The server replays the last served cursor. */
-export const unifiedSearch = (
-  body: {
-    query?: string;
-    cursor?: string;
-    retry?: string;
-    sort?: UnifiedSort;
-  },
-  signal?: AbortSignal
-) =>
-  request(isUnifiedSearchPage, "/doujin/search/unified", {
-    method: "POST",
-    body: JSON.stringify(body),
     signal,
   });
 

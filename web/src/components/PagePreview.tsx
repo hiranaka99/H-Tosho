@@ -66,6 +66,7 @@ export const PagePreview = React.memo(function PagePreview({
   memoryScope = "gallery",
   sourceLabel,
   failureNote,
+  paced,
   ref,
 }: {
   pages: readonly string[];
@@ -78,6 +79,8 @@ export const PagePreview = React.memo(function PagePreview({
   sourceLabel?: string;
   /** Extra reassurance under a failed page. */
   failureNote?: string;
+  /** The source spaces its requests out (see `usePagePreviewFrame`). */
+  paced?: boolean;
   ref?: React.Ref<PagePreviewHandle>;
 }) {
   const lastPage = Math.max(0, pages.length - 1);
@@ -88,7 +91,7 @@ export const PagePreview = React.memo(function PagePreview({
   });
   const currentPage = Math.min(page, lastPage);
   const { frame, displayedPage, failed, pending, showLoading, retry } =
-    usePagePreviewFrame(pages, fallbacks, currentPage);
+    usePagePreviewFrame(pages, fallbacks, currentPage, paced);
   const [fit, setFitState] = React.useState<Fit>(preferredFit);
   const [zoomIndex, setZoomIndex] = React.useState(0);
   const [viewport, setViewport] = React.useState<{

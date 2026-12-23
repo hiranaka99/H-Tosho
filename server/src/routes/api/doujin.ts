@@ -31,6 +31,7 @@ import {
 
 import { errMsg } from "../../lib/errors.js";
 import { readJsonObject } from "../../lib/requestBody.js";
+import { isStringArray } from "../../contracts/guards.js";
 export const api = new Hono();
 api.get("/doujin/providers", (c) => {
   // The E-Hentai entry reflects the saved account's family site (E-Hentai vs
@@ -50,6 +51,7 @@ api.post("/doujin/search", async (c) => {
     sort?: unknown;
     offset?: number;
     limit?: number;
+    deferDetails?: boolean;
   } | null>();
   if (
     !body ||
@@ -99,7 +101,7 @@ api.post("/doujin/search", async (c) => {
         body.offset ?? 0,
         body.limit ?? 25,
         sort,
-        { exactTotal: false }
+        { exactTotal: false, deferMetadata: body.deferDetails === true }
       );
       return c.json({ ...page, items: page.items.map(publicCover) });
     }
@@ -107,6 +109,33 @@ api.post("/doujin/search", async (c) => {
     // internally).
     const results = await provider.search(body.query, 1000, sort);
     return c.json(results.map(publicCover));
+  } catch (e) {
+    return c.json({ error: errMsg(e) }, 502);
+  }
+});
+
+/**
+ * The artists and tags of results a paged search with `deferDetails: true`
+ * returned as `detailsPending`. Body: { source, galleryIds }. Galleries the
+ * server no longer remembers are left out.
+ */
+api.post("/doujin/search/details", async (c) => {
+  const body = await readJsonObject(c);
+  const galleryIds = body?.galleryIds;
+  if (
+    !isDoujinSource(body?.source) ||
+    !isStringArray(galleryIds) ||
+    galleryIds.length > 100
+  )
+    return c.json(
+      { error: "source and up to 100 galleryIds are required" },
+      400
+    );
+  try {
+    const provider = getDoujinProvider(body.source);
+    const items =
+      (await provider?.searchDetails?.(galleryIds, c.req.raw.signal)) ?? [];
+    return c.json(items.map(publicCover));
   } catch (e) {
     return c.json({ error: errMsg(e) }, 502);
   }
@@ -136,11 +165,12 @@ function unifiedError(e: unknown): {
  *  replay its page. Pages are cached with raw covers; they are made public
  *  here, on the way out.
  *
- *  `stream: true` on a new query answers with NDJSON UnifiedSearchStreamEvent
- *  lines, so each provider's results show as soon as it answers. The status
- *  line waits for the first event: errors raised before any progress (bad
- *  query, URL lookups) keep their plain JSON error response, and a search
- *  that never reports progress is answered as a plain JSON page. */
+ *  `stream: true` answers with NDJSON UnifiedSearchStreamEvent lines, so each
+ *  provider's results show as soon as it answers and artists and tags can
+ *  follow their cards. The status line waits for the first event: errors
+ *  raised before any progress (bad query, URL lookups, a stale cursor) keep
+ *  their plain JSON error response, and a page with nothing before or after
+ *  it is answered as plain JSON. */
 api.post("/doujin/search/unified", async (c) => {
   const body = await readJsonObject(c);
   if (!body) return c.json({ error: "Invalid request body" }, 400);
@@ -181,7 +211,7 @@ api.post("/doujin/search/unified", async (c) => {
     principal: currentPrincipal(c),
   };
 
-  if (body.stream === true && !cursor) {
+  if (body.stream === true) {
     const encoder = new TextEncoder();
     const pending: Uint8Array[] = [];
     let sink: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -196,10 +226,23 @@ api.post("/doujin/search/unified", async (c) => {
     const firstProgress = new Promise<"progress">((resolve) => {
       progressed = () => resolve("progress");
     });
-    const work = runUnifiedSearch(req, controller.signal, (progress) => {
-      write({ type: "progress", ...publicUnifiedCovers(progress) });
-      progressed();
-    });
+    const lateDetails: Promise<void>[] = [];
+    const work = runUnifiedSearch(
+      req,
+      controller.signal,
+      (progress) => {
+        write({ type: "progress", ...publicUnifiedCovers(progress) });
+        progressed();
+      },
+      {
+        onDetails: (details) =>
+          write({
+            type: "details",
+            ...publicUnifiedCovers({ ...details, items: [] }),
+          }),
+        track: (details) => lateDetails.push(details),
+      }
+    );
     const first = await Promise.race([
       firstProgress,
       work.then(
@@ -207,7 +250,7 @@ api.post("/doujin/search/unified", async (c) => {
         () => "settled" as const
       ),
     ]);
-    if (first === "settled" && !pending.length) {
+    if (first === "settled" && !pending.length && !lateDetails.length) {
       try {
         return c.json(publicUnifiedCovers(await work), 200, {
           "Cache-Control": "private, no-store",
@@ -223,7 +266,11 @@ api.post("/doujin/search/unified", async (c) => {
         for (const chunk of pending.splice(0)) controllerRef.enqueue(chunk);
         void work
           .then(
-            (page) => write({ type: "page", page: publicUnifiedCovers(page) }),
+            async (page) => {
+              write({ type: "page", page: publicUnifiedCovers(page) });
+              await Promise.all(lateDetails);
+              return undefined;
+            },
             (e: unknown) => {
               const { status, body: errorBody } = unifiedError(e);
               write({

@@ -17,7 +17,7 @@ import { useGalleryDownloadPhase } from "../../lib/DownloadsContext";
 import { DOWNLOAD_PHASE_LOOK, PhaseIcon } from "../../lib/downloadPhase";
 import type { DownloadPhase } from "../../../../server/src/contracts/downloads";
 import { cn, timeAgo, toIsoUtc, withUniqueKeys } from "../../lib/utils";
-import { Button, Badge } from "../../components/ui";
+import { Button, Badge, Skeleton } from "../../components/ui";
 import { Cover } from "../../components/Cover";
 import { PageCountPill } from "../../components/PageCountPill";
 
@@ -480,6 +480,13 @@ export const GalleryCard = React.memo(function GalleryCard({
               )}
               {item.artists.join(", ")}
             </p>
+          )}
+          {item.detailsPending && (
+            // Holds the place of the artist and tag lines still to come.
+            <>
+              <Skeleton className="h-4 w-24" />
+              {showTags && <Skeleton className="h-6 w-40 max-w-full" />}
+            </>
           )}
           {reasonLine && (
             <p className="truncate text-xs text-muted" title={reasonLine.full}>

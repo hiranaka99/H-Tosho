@@ -109,6 +109,8 @@ export interface PublicDoujinSearchResult {
   uploadedAt: string | null;
   /** E-Hentai family only: the actual site this result was found on. */
   site?: EhentaiSite;
+  /** The artists and tags follow in a `details` event of the same stream. */
+  detailsPending?: boolean;
 }
 
 function publicText(value: unknown): string | null {
@@ -292,12 +294,23 @@ export interface UnifiedSearchProgress {
   providers: ProviderSearchStatus[];
 }
 
-/** Newline-delimited events of a streamed first page (`stream: true`):
- *  any number of `progress`, then exactly one `page` or `error`. The final
- *  page repeats every item of the request, so it alone is complete. */
+/** Artists and tags that arrived after their cards (`detailsPending`).
+ *  `updates` replace the cards with the same `entryId`. A card that turned out
+ *  to be another card's gallery joined it: its `entryId` is in `removed`. */
+export interface UnifiedSearchDetails {
+  updates: UnifiedSearchEntry[];
+  removed: string[];
+  loadedUniqueCount: number;
+}
+
+/** Newline-delimited events of a streamed page (`stream: true`): any number
+ *  of `progress` (first page only), then exactly one `page` or `error`. The
+ *  page repeats every item of the request. `details` can come at any point,
+ *  and the stream stays open after the page while some are outstanding. */
 export type UnifiedSearchStreamEvent =
   | ({ type: "progress" } & UnifiedSearchProgress)
   | { type: "page"; page: UnifiedSearchPage }
+  | ({ type: "details" } & UnifiedSearchDetails)
   | { type: "error"; error: string; status: number; kind?: string };
 
 const isPublicSearchResult: Guard<PublicDoujinSearchResult> = objectOf({
@@ -314,6 +327,7 @@ const isPublicSearchResult: Guard<PublicDoujinSearchResult> = objectOf({
   url: nullable(isString),
   uploadedAt: nullable(isString),
   site: optional(isEhentaiSite),
+  detailsPending: optional(isBoolean),
 });
 
 const isGalleryVariant: Guard<GalleryVariant> = objectOf({
@@ -364,6 +378,12 @@ export const isUnifiedSearchStreamEvent: Guard<UnifiedSearchStreamEvent> =
   anyOf(
     objectOf({ type: literal("progress"), ...progressFields }),
     objectOf({ type: literal("page"), page: isUnifiedSearchPage }),
+    objectOf({
+      type: literal("details"),
+      updates: arrayOf(isUnifiedSearchEntry),
+      removed: isStringArray,
+      loadedUniqueCount: isNumber,
+    }),
     objectOf({
       type: literal("error"),
       error: isString,

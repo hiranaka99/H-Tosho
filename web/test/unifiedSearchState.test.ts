@@ -295,3 +295,28 @@ test("a search still running or one that failed is not kept for Back", () => {
     assert.equal(state.error, null);
   }
 });
+
+test("late details complete a card in place and drop the card that joined another", () => {
+  const loaded = {
+    ...idle,
+    committed: "x",
+    entries: [
+      card("e1", ["hitomi"]),
+      card("e2", ["nhentai"]),
+      card("e3", ["nhentai"]),
+    ],
+    loadedUniqueCount: 3,
+    totalUnique: 3,
+  };
+  const joined = card("e1", ["hitomi", "nhentai"]);
+  const completed = card("e3", ["nhentai"]);
+  const after = reducer(loaded, {
+    type: "details",
+    updates: [joined, completed],
+    removed: ["e2"],
+    loadedUniqueCount: 2,
+  });
+  assert.deepEqual(after.entries, [joined, completed]);
+  assert.equal(after.loadedUniqueCount, 2);
+  assert.equal(after.totalUnique, 2);
+});

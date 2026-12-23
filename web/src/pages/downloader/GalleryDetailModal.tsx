@@ -40,6 +40,7 @@ import {
 import { SOURCE_LABELS, type DownloadSetup } from "./state";
 import { DownloadDestination, DownloadFailure } from "./DownloadSetup";
 import { readField } from "../../../../server/src/contracts/guards";
+import { doujinProviderDescriptors } from "../../../../server/src/contracts/doujinProviders/index";
 import {
   galleryDetailQuery,
   isDetailIntentPress,
@@ -583,6 +584,10 @@ function GalleryDetailModalView({
                   fallbacks={g?.previewFallbacks}
                   name={title}
                   sourceLabel={sourceLabel}
+                  paced={
+                    doujinProviderDescriptors[item.source].capabilities
+                      .pacedPages
+                  }
                   failureNote="Only the preview is affected: a download fetches every page again."
                 />
               ) : (

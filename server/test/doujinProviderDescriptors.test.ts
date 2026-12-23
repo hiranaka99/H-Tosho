@@ -64,6 +64,7 @@ const CAPABILITY_METHODS: Record<
 > = {
   watch: ["search"],
   recommend: ["search", "filterRecommendations", "resolveTagInfo"],
+  pacedPages: [],
 };
 
 /** `capability.method` for every declared capability the provider can't serve. */
