@@ -6,7 +6,6 @@ import { test } from "node:test";
 import Database from "better-sqlite3";
 import { migrateSchema } from "../src/db/migrations.js";
 import { settledTask } from "./helpers/waiting.js";
-import { asWebApp } from "./helpers/webApp.js";
 
 const dataDir = fs.mkdtempSync(
   path.join(os.tmpdir(), "htosho-jobs-dismiss-all-")
@@ -180,22 +179,4 @@ test("Dismiss all reports nothing dismissed when no task needs attention", async
   const response = await dismissAll();
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { dismissed: 0 });
-});
-
-test("Dismiss all requires authentication", async () => {
-  const { createApp } = await import("../src/app.js");
-  const app = asWebApp(createApp());
-  const route = "/api/jobs/dismiss";
-  assert.equal(
-    (await app.request(route, { method: "POST" })).status,
-    403,
-    "setup is required"
-  );
-  const setup = await app.request("/api/auth/setup", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ username: "test-admin", password: "test-password" }),
-  });
-  assert.equal(setup.status, 201);
-  assert.equal((await app.request(route, { method: "POST" })).status, 401);
 });

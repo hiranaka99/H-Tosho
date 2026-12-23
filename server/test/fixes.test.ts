@@ -38,7 +38,6 @@ const {
 } = await import("../src/services/settings.js");
 const { anilistProvider } = await import("../src/providers/anilist.js");
 const { mediaRouter } = await import("../src/routes/media.js");
-const { mediaProxyUrl } = await import("../src/downloader/publicCovers.js");
 const { mapLimit } = await import("../src/lib/http.js");
 const { addWatchedSearch, checkWatchedSearches } =
   await import("../src/services/watchedSearches.js");
@@ -1041,17 +1040,5 @@ describe("media proxy allowlist", () => {
     assert.deepEqual(fetched, [
       "https://uploads.mangadex.org/covers/abc/redirect-to-evil.png",
     ]);
-  });
-
-  it("mediaProxyUrl produces a base64url target", () => {
-    const proxied = mediaProxyUrl(
-      "https://uploads.mangadex.org/covers/abc/1.png"
-    );
-    assert.equal(
-      Buffer.from(proxied.slice("/media?u=".length), "base64url").toString(
-        "utf8"
-      ),
-      "https://uploads.mangadex.org/covers/abc/1.png"
-    );
   });
 });

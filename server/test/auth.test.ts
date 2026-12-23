@@ -43,6 +43,9 @@ test("first-time setup creates an authenticated session and closes setup", async
     doujinFeatures: null,
   });
 
+  response = await app.request("/api/health");
+  assert.equal(response.status, 403, "setup is required");
+
   response = await app.request(
     "/api/auth/setup",
     json("POST", { username: "admin", password: "correct horse" })

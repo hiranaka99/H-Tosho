@@ -1439,6 +1439,8 @@ async function seriesTitleChoicesFor(name: string) {
 
 test("applying the plain title is remembered: the series' title choices default to it", async () => {
   await applyTitleChoice("Remembered plain", PROVIDER_NAME);
+  // Choosing it again keeps the choice.
+  await applyTitleChoice("Remembered plain again", PROVIDER_NAME);
   const choices = await seriesTitleChoicesFor(DOWNLOADED_NAME);
   assert.deepEqual(choices, {
     options: [LABELLED_NAME, PROVIDER_NAME],

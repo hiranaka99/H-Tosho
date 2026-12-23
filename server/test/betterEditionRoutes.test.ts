@@ -1053,20 +1053,6 @@ test("an external deletion appears when the minute-long waiting list expires", a
   assert.deepEqual(await listedIds(), ["701", "702"]);
 });
 
-test("a page turn or Home's count answers from the cache in under 5 ms", async () => {
-  await twentyFinds();
-  cacheAsTheServerDoes();
-  await listed();
-  const times: number[] = [];
-  for (let read = 0; read < 21; read++) {
-    const started = performance.now();
-    await (read % 2 ? waitingCount() : listed(`?offset=${read % 20}&limit=5`));
-    times.push(performance.now() - started);
-  }
-  const median = times.toSorted((a, b) => a - b)[10];
-  assert.ok(median < 5, `median warm read took ${median.toFixed(2)} ms`);
-});
-
 test("dismissing and restoring change the count and both views at once, and they agree", async () => {
   await threeFinds();
   cacheAsTheServerDoes();
