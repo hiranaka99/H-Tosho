@@ -3,7 +3,8 @@
  * Copy show the same pictures. A Better Edition Search asks for verdicts and
  * knows nothing of how they are reached. This module decides which images a
  * verdict needs; `comparedImages.ts` fetches and reads them,
- * `imageFingerprint.ts` reduces them to what can be compared, and
+ * `imageFingerprint.ts` reduces them to what can be compared,
+ * `storedFingerprints.ts` keeps that for the next search, and
  * `pageSampling.ts` says which pages to look at and what they add up to
  * (docs/adr/0002-better-edition-search-compares-images.md).
  */
@@ -29,6 +30,7 @@ import {
   positionsToSearch,
   type SampledPage,
 } from "./pageSampling.js";
+import { openFingerprintStore } from "./storedFingerprints.js";
 
 /**
  * What comparing one kind of image said. `unclear` images were read and don't
@@ -57,7 +59,7 @@ export const isNotCompared = ({ cover, pages }: ImageVerdict): boolean =>
   pages !== "different" &&
   (cover === "unread" || pages === "unread");
 
-/** The images of one search: each archive's are read at most once. */
+/** The images of one search: each archive's are read at most once, and none an earlier search knew. */
 export interface ImageComparison {
   /**
    * Compare a gallery with Owned Copies, given by archive path: their covers,
@@ -137,15 +139,19 @@ async function compareImages(
 
 /**
  * Open the image comparison of one search. Rejects when the image decoder
- * cannot be loaded: the search then runs on metadata alone. Aborting `signal`
- * cancels the requests underway and starts no other work.
+ * cannot be loaded: the search then runs on metadata alone. `stampOf` gives an
+ * archive's change stamp from the library scan, which says whether what an
+ * earlier search read of it still holds. Aborting `signal` cancels the requests
+ * underway and starts no other work.
  */
 export async function openImageComparison(
+  stampOf: (archivePath: string) => string | undefined,
   signal?: AbortSignal
 ): Promise<ImageComparison> {
   const fingerprint = await openFingerprinter(signal);
-  const galleryImages = openGalleryImages(fingerprint, signal);
-  const copyImages = openCopyImages(fingerprint, signal);
+  const store = openFingerprintStore();
+  const galleryImages = openGalleryImages(fingerprint, store, signal);
+  const copyImages = openCopyImages(fingerprint, store, stampOf, signal);
   const compare: ImageComparison["compare"] = async (
     gallery,
     archivePaths,
@@ -164,11 +170,22 @@ export async function openImageComparison(
       )
     );
   };
+  let underway = 0;
   return {
     // Cancelling doesn't wait for an archive that is slow to answer.
-    compare: (gallery, archivePaths, requests) =>
-      awaitWithSignal(compare(gallery, archivePaths, requests), signal).catch(
-        () => new Map()
-      ),
+    async compare(gallery, archivePaths, requests) {
+      underway++;
+      try {
+        return await awaitWithSignal(
+          compare(gallery, archivePaths, requests),
+          signal
+        );
+      } catch {
+        return new Map();
+      } finally {
+        // The comparisons of a query run together and are written together.
+        if (--underway === 0) store.save();
+      }
+    },
   };
 }
