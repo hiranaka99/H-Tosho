@@ -195,6 +195,9 @@ async function listPages(
   return urls;
 }
 
+/** What an address answers while the Doujin Provider is down. */
+const outage = () => new Response("busy", { status: 503 });
+
 const nhentaiCover = () =>
   `https://t1.nhentai.net/galleries/${++nextCover}/thumb.webp`;
 const ehentaiCover = () => `https://ehgt.org/w/01/${++nextCover}.webp`;
@@ -1220,6 +1223,7 @@ test("a gallery is counted when the copy's own images cannot be read, and a sear
 test("a query none of whose images could be fetched keeps its finds and is sent again by the next search", async () => {
   archive("lantern.cbz", await picture(1));
   const covers = [nhentaiCover(), nhentaiCover()];
+  for (const url of covers) images.set(url, outage);
   answers.nhentai = () =>
     covers.map((coverUrl, index) =>
       gallery("nhentai", `60${index}`, { coverUrl })
@@ -1251,7 +1255,49 @@ test("a query none of whose images could be fetched keeps its finds and is sent 
   assert.equal(queries.nhentai, 2);
 });
 
-test("an image that never arrives doesn't make a query repeat once the others are known", async () => {
+test("an outage is not remembered as searched because earlier searches knew some of the images", async () => {
+  archive("lantern.cbz", await picture(1));
+  const known = await listCover(nhentaiCover(), 1);
+  const added = nhentaiCover();
+  images.set(added, outage);
+  const covers = [known];
+  answers.nhentai = () =>
+    covers.map((coverUrl, index) =>
+      gallery("nhentai", `60${index}`, { ...RETITLED, coverUrl })
+    );
+  await listPages("601", seeds(100, 20), nhentaiCover);
+  const scope = libraryScope([1]);
+  await run({ scope });
+  getDb().delete(schema.betterEditionSearched).run();
+  covers.push(added);
+  requested = [];
+
+  await run({ scope });
+
+  assert.deepEqual(
+    requested.map(({ url }) => url),
+    [added, added]
+  );
+  queries.nhentai = 0;
+  await run({ scope });
+  assert.equal(queries.nhentai, 1);
+});
+
+test("an image that is gone for good is an answer, so it doesn't make a query repeat", async () => {
+  archive("lantern.cbz", await picture(1));
+  for (const [index, status] of [404, 410].entries()) {
+    const coverUrl = nhentaiCover();
+    images.set(coverUrl, () => new Response("gone", { status }));
+    queries.nhentai = 0;
+    answers.nhentai = () => [gallery("nhentai", `60${index}`, { coverUrl })];
+    const scope = libraryScope([1]);
+    await run({ scope, searchEverythingAgain: true });
+    await run({ scope });
+    assert.equal(queries.nhentai, 1, String(status));
+  }
+});
+
+test("an image that is gone doesn't make a query repeat once the others are known", async () => {
   archive("lantern.cbz", await picture(1));
   const covers = [nhentaiCover(), nhentaiCover()];
   images.set(covers[0], await picture(1, { format: "webp" }));
@@ -1274,8 +1320,10 @@ test("an image that never arrives doesn't make a query repeat once the others ar
 test("a list of pages that arrives doesn't make up for images that don't", async () => {
   const pages = await copyAndGalleries({ "501": seeds(100, 20) });
   const [find] = answers.hitomi!("");
-  answers.hitomi = () => [{ ...find, coverUrl: hitomiCover().coverUrl }];
-  for (const url of pages.get("501")!) images.delete(url);
+  const cover = hitomiCover();
+  answers.hitomi = () => [{ ...find, coverUrl: cover.coverUrl }];
+  for (const url of [cover.small, ...pages.get("501")!])
+    images.set(url, outage);
   const scope = libraryScope([1]);
 
   await run({ scope });

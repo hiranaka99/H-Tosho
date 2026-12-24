@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 
 import { getDownloaderSettings } from "../services/settings.js";
 import { statesCensorship } from "../services/unifiedTitle.js";
-import { fetchJson, sleep } from "../lib/http.js";
+import { fetchJson, isGone, sleep } from "../lib/http.js";
 import { toIsoDate } from "./util.js";
 import { nhentaiDescriptor } from "../contracts/doujinProviders/nhentai.js";
 import { offeredSort } from "../contracts/doujinProviders/index.js";
@@ -16,6 +16,7 @@ import {
 import {
   descriptorIdentity,
   ensureStartsWithinBudget,
+  ImagesGoneError,
   ImagesRefusedError,
   type DoujinDateEstimateOptions,
   type DoujinGallery,
@@ -1518,6 +1519,8 @@ async function getSmallPages(
   const { status, detail } = await fetchGalleryDetail(galleryId, signal, 0);
   if (status === 429)
     throw new ImagesRefusedError("nHentai is limiting gallery requests.");
+  if (isGone(status))
+    throw new ImagesGoneError(`nHentai has no gallery ${galleryId}.`);
   if (!detail) throw new Error(`nHentai gallery fetch failed (HTTP ${status})`);
   const listed = (detail.pages ?? []).toSorted((a, b) => a.number - b.number);
   const count = detail.num_pages || listed.length;
@@ -1530,7 +1533,7 @@ async function getSmallPages(
     }
   );
   if (!count || pages.length !== count)
-    throw new Error(
+    throw new ImagesGoneError(
       `nHentai did not list the page thumbnails of gallery ${galleryId}.`
     );
   return pages;

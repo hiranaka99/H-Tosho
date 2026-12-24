@@ -8,7 +8,7 @@ import {
   parseHitomiSearch,
 } from "./hitomiSearch.js";
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
-import { fetchBuffer } from "../lib/http.js";
+import { fetchBuffer, HttpStatusError, isGone } from "../lib/http.js";
 import { getDownloaderSettings } from "../services/settings.js";
 import { statesCensorship } from "../services/unifiedTitle.js";
 import { stripTags, toIsoDate } from "./util.js";
@@ -23,7 +23,7 @@ import type {
   DoujinSort,
   SmallPage,
 } from "./types.js";
-import { descriptorIdentity } from "./types.js";
+import { descriptorIdentity, ImagesGoneError } from "./types.js";
 import { deleteOldest } from "../lib/collections.js";
 import { hasFields, isRecord, readField } from "../contracts/guards.js";
 import { typicalPageSize, type PageSize } from "../contracts/pageSize.js";
@@ -1857,9 +1857,15 @@ export const hitomiProvider: DoujinProvider = {
     galleryId: string,
     signal?: AbortSignal
   ): Promise<SmallPage[]> {
-    const { files } = await loadGalleryInfo(galleryId, signal);
+    const { files } = await loadGalleryInfo(galleryId, signal).catch(
+      (error: unknown) => {
+        throw error instanceof HttpStatusError && isGone(error.status)
+          ? new ImagesGoneError(`Hitomi has no gallery ${galleryId}.`)
+          : error;
+      }
+    );
     if (!files?.length)
-      throw new Error(
+      throw new ImagesGoneError(
         `Could not find any images for Hitomi gallery ${galleryId}.`
       );
     return files.map(({ hash, width, height }) => ({

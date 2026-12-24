@@ -124,6 +124,9 @@ export type DoujinGalleryMetadata = DoujinSearchResult;
 /** A Doujin Provider is refusing requests for a gallery's images or details because it had too many. */
 export class ImagesRefusedError extends Error {}
 
+/** A Doujin Provider answered that it has no such images, which asking again won't change. */
+export class ImagesGoneError extends Error {}
+
 /** How a Doujin Provider that limits image requests is kept within that limit. */
 export interface ImageLimit {
   /** Resolves once an image may be asked for; rejects with `ImagesRefusedError` while the last refusal is recent. */
@@ -332,7 +335,8 @@ export interface DoujinProvider {
   /**
    * The pages of a gallery as small renditions, in reading order, for comparing
    * them without fetching full-size ones. One request at most; rejects with
-   * `ImagesRefusedError` when that is refused for asking too often. Left out by a
+   * `ImagesRefusedError` when that is refused for asking too often, and with
+   * `ImagesGoneError` when the gallery is gone or lists no pages. Left out by a
    * Doujin Provider that lists none, or whose pages cost the user something, as
    * E-Hentai's count against an image quota: it is then asked for no page.
    */

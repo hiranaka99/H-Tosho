@@ -1189,7 +1189,7 @@ behaviour is documented in the [README](../README.md) and the
     (`BETTER_EDITION_MEMORY_DAYS`), and sent otherwise. A completed query
     records every in-scope copy it covered, in one transaction, as soon as its
     finds are stored, also when it reached the 100-result limit; a query that
-    failed, was interrupted or got none of the images it asked for records
+    failed, was interrupted or got no answer to any image it asked for records
     nothing, so the next search sends it again. The artist is part of the row so that a search that stopped between
     two artists of one copy continues with the second. The memory is read
     once, when the search starts. `searchEverythingAgain` ignores it, and so
@@ -1348,12 +1348,16 @@ behaviour is documented in the [README](../README.md) and the
     `isNotCompared()` says whether a failed image kept a verdict from settling,
     and the gallery then counts once towards the summary's
     `galleriesNotCompared`; a page that was `not-offered` is no failure.
-    `ImageRequests` counts the query's requests: `answered` ones brought an
-    image or were spared because an earlier search did, `failed` ones none after the second try. When some failed and none
+    `ImageRequests` counts this query's own requests: `answered` ones brought an
+    image, `failed` ones none after the second try. An image an earlier search
+    kept wasn't asked for, so it counts as neither: an outage is noticed however
+    many are known. When some failed and none
     was answered, the query's finds are stored and its copies aren't
-    remembered, and the log says so. An image that is damaged or too large to
-    compare was answered: it would be the same next time, and must not make the
-    query repeat for ever. A page list counts only when it fails, and an
+    remembered, and the log says so. A query that had nothing to ask for is
+    remembered as usual. An image that is damaged, too large to
+    compare or gone (HTTP 404 or 410) was answered: it would be the same next time, and must not make the
+    query repeat for ever. So was a page list whose gallery is gone or lists no
+    pages (`ImagesGoneError`). One that arrives doesn't count, because no image has come yet, and an
     address `fetchCover()` never fetches (`not-allowed`) doesn't count.
     `refused` is set when an image or page list was lost to a rate limit. The
     query's copies aren't remembered then either, whatever else was answered,

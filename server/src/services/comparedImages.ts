@@ -10,6 +10,7 @@ import { typicalPageSize, type PageSize } from "../contracts/pageSize.js";
 import { fetchCover } from "../downloader/coverFetch.js";
 import { doujinProviders } from "../downloader/providers.js";
 import {
+  ImagesGoneError,
   ImagesRefusedError,
   type DoujinSearchResult,
   type SmallPage,
@@ -111,12 +112,16 @@ async function knownOr(
 
 /**
  * How the image requests of one query ended, each counted once whether or not
- * it was repeated. An image known from an earlier search counts as answered, as
- * it was then: one that never arrives would otherwise look like an outage once
- * all the others are known.
+ * it was repeated. An image known from an earlier search was not asked for, so
+ * it isn't counted: it says nothing about whether the Doujin Provider answers
+ * now.
  */
 export interface ImageRequests {
-  /** Images the Doujin Provider sent, also when they are of no use, such as one too large to compare. */
+  /**
+   * Requests the Doujin Provider answered for good: with an image, also when it
+   * is of no use, such as one too large to compare, or by saying that it has no
+   * such image or pages.
+   */
   answered: number;
   /** Images, or lists of a gallery's pages, that it did not send however often they were asked for. */
   failed: number;
@@ -178,9 +183,14 @@ export function openGalleryImages(
         limit?.refused();
         throw new ImagesRefusedError(answer.error);
       }
-      // An image too large or damaged was sent all the same: asking again on
-      // another day brings nothing else.
-      if (answer.ok || answer.reason === "too-large") outcome = "answered";
+      // An image too large or damaged was sent all the same, and one that is
+      // gone won't be: asking again on another day brings nothing else.
+      if (
+        answer.ok ||
+        answer.reason === "too-large" ||
+        answer.reason === "gone"
+      )
+        outcome = "answered";
       // An address that is never fetched asked the Doujin Provider for nothing.
       else if (answer.reason === "not-allowed") outcome = undefined;
       return answer.ok ? fingerprint(answer.bytes) : null;
@@ -193,13 +203,24 @@ export function openGalleryImages(
     const images = once(() => store.gallery(source, galleryId));
     let pageSize: PageSize | undefined;
     const listed = once(async () => {
+      let gone = false;
       const pages = await fetched<SmallPage[] | NotOffered>(
         source,
         requests,
-        async () => provider.getSmallPages?.(galleryId, signal) ?? "not-offered"
+        async () => {
+          try {
+            return (
+              (await provider.getSmallPages?.(galleryId, signal)) ??
+              "not-offered"
+            );
+          } catch (error) {
+            gone = error instanceof ImagesGoneError;
+            throw error;
+          }
+        }
       );
-      // A list that arrives is no image yet, so only its failure counts.
-      if (!pages) requests.failed++;
+      // A list that arrives is no image yet, so it doesn't count.
+      if (!pages) requests[gone ? "answered" : "failed"]++;
       else if (pages !== "not-offered") {
         pageSize = typicalPageSize(pages);
         (await images()).countPages(pages.length);
@@ -211,9 +232,7 @@ export function openGalleryImages(
       name: ImageName,
       find: () => Promise<string | null>
     ): Promise<Fingerprint | null> => {
-      const known = await images();
-      if (known.get(name)) requests.answered++;
-      return knownOr(known, name, async () => {
+      return knownOr(await images(), name, async () => {
         const url = await find();
         return url === null ? null : image(source, url, requests);
       });

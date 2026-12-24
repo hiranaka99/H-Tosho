@@ -174,7 +174,10 @@ export async function fetchBuffer(
   });
   if (!res.ok) {
     void res.body?.cancel().catch(() => {});
-    throw new Error(`Download failed: HTTP ${res.status}`);
+    throw new HttpStatusError(
+      `Download failed: HTTP ${res.status}`,
+      res.status
+    );
   }
   return Buffer.from(await res.arrayBuffer());
 }
@@ -225,6 +228,10 @@ export class HttpStatusError extends Error {
     this.name = "HttpStatusError";
   }
 }
+
+/** Whether an HTTP status says that what was asked for is gone, not that the server is in trouble. */
+export const isGone = (status: number): boolean =>
+  status === 404 || status === 410;
 
 /** Parse a Retry-After header (delay seconds or HTTP date) into ms; null when absent/invalid. */
 export function parseRetryAfterMs(

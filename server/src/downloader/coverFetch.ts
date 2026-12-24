@@ -4,7 +4,12 @@ import path from "node:path";
 import { DATA_DIR } from "../db/index.js";
 import { errnoCode } from "../contracts/guards.js";
 import { toUint8Array } from "../lib/httpCompress.js";
-import { mapLimit, readBodyWithCap, SizeCapError } from "../lib/http.js";
+import {
+  isGone,
+  mapLimit,
+  readBodyWithCap,
+  SizeCapError,
+} from "../lib/http.js";
 import { awaitWithSignal } from "../providers/lookupCache.js";
 import {
   HITOMI_CDN,
@@ -632,8 +637,9 @@ export interface FetchCoverOptions {
  * Why an image can't be had:
  * `too-large`: it is over the size cap, and will be next time.
  * `rate-limited`: the host had too many requests; ask less often.
+ * `gone`: the host has no such image.
  */
-type MediaFailure = "too-large" | "rate-limited" | "unavailable";
+type MediaFailure = "too-large" | "rate-limited" | "gone" | "unavailable";
 
 type MediaResult =
   ({ ok: true } & Media) | { ok: false; reason: MediaFailure; error: string };
@@ -643,6 +649,10 @@ const unavailable = (error: string): MediaResult => ({
   reason: "unavailable",
   error,
 });
+const failureOf = (status: number): MediaFailure => {
+  if (status === 429) return "rate-limited";
+  return isGone(status) ? "gone" : "unavailable";
+};
 const TOO_LARGE: MediaResult = {
   ok: false,
   reason: "too-large",
@@ -808,7 +818,7 @@ async function loadMediaUncached(
     discardBody(res);
     return {
       ok: false,
-      reason: res.status === 429 ? "rate-limited" : "unavailable",
+      reason: failureOf(res.status),
       error: `Upstream returned HTTP ${res.status}`,
     };
   }

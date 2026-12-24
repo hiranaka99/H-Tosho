@@ -374,6 +374,29 @@ test("while nHentai refuses gallery details, title matches are kept and the arti
   assert.deepEqual(await evidence(), { "901": ["pages"] });
 });
 
+test("a gallery whose details are gone, or list no page thumbnails, doesn't make its artist's query repeat", async () => {
+  await picturedCopy();
+  await listGallery("901", "The Lantern Keeper [Uncensored]", 300, []);
+  const unlisted = details.get("901")!;
+  for (const answer of [
+    () => new Response("", { status: 404 }),
+    () => new Response("", { status: 410 }),
+    unlisted,
+  ]) {
+    details.set("901", answer);
+    await runLibrary();
+    // From now on its cover is known, and its details are all there is to ask for.
+    getDb().delete(schema.betterEditionSearched).run();
+    await runLibrary();
+    pagesRead = [];
+
+    await runLibrary();
+
+    assert.deepEqual(pagesRead, []);
+    getDb().delete(schema.betterEditionSearched).run();
+  }
+});
+
 test("once nHentai refuses an image, none is asked for until a while later, and no find is lost", async () => {
   await picturedCopy();
   await listGallery("901", "The Lantern Keeper [Uncensored]", 100);

@@ -741,9 +741,10 @@ list of finds. What to expect:
   without comparing images and the Task says so.
 - When covers or pages can't be fetched or read, the title matches are listed
   all the same, and the Task says how many galleries could not be fully
-  compared. That is not a warning. If none of the images for an artist could be
-  fetched, the next search tries that artist's copies again instead of skipping
-  them for 30 days.
+  compared. That is not a warning. If a source answered none of the image
+  requests for an artist, the next search tries that artist's copies again
+  instead of skipping them for 30 days. An image the source no longer has
+  doesn't cause that.
 - nHentai limits how fast images can be requested, so H-Tosho asks for about two
   a second. If nHentai still refuses one, the search goes on by title alone there
   and compares no nHentai images for 15 minutes. The next search tries the

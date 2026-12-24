@@ -126,6 +126,22 @@ describe("fetchCover", () => {
     assert.equal(result.reason, "unavailable");
   });
 
+  it("tells an image that is gone from a host in trouble", async () => {
+    for (const [status, reason] of [
+      [404, "gone"],
+      [410, "gone"],
+      [429, "rate-limited"],
+      [503, "unavailable"],
+    ] as const) {
+      globalThis.fetch = async () => new Response("", { status });
+      const result = await fetchCover(
+        `https://t3.nhentai.net/galleries/${status}/cover.jpg`
+      );
+      assert.ok(!result.ok);
+      assert.equal(result.reason, reason);
+    }
+  });
+
   it("rejects a response that is not an image", async () => {
     globalThis.fetch = async () =>
       new Response("<html><script>alert(1)</script></html>", {
