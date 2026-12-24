@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
+import { eq } from "drizzle-orm";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type {
   DoujinGallery,
@@ -1631,4 +1632,110 @@ test("a queued download of one edition hides the same work's other finds, and th
   getDb().update(schema.downloadQueue).set({ status: "failed" }).run();
 
   assert.deepEqual(await idsIn(), ["501", "901"]);
+});
+
+/** Put a gallery in the download queue. */
+const queueDownload = (source: DoujinSource, galleryId: string) =>
+  getDb()
+    .insert(schema.downloadQueue)
+    .values({ source, galleryId, status: "queued" })
+    .run();
+
+/** What a Better Edition route answers. */
+async function read(query: string): Promise<Record<string, unknown>> {
+  const response = await api.request(`/doujin/better-editions${query}`);
+  return (await response.json()) as Record<string, unknown>;
+}
+const idsShown = async (view: "waiting" | "dismissed") =>
+  ((await read(`?view=${view}`)).items as { galleryId: string }[])
+    .map((find) => find.galleryId)
+    .toSorted();
+/** Both lists as the tab reads them, once Home's count agrees with the waiting one. */
+async function shown() {
+  const lists = {
+    waiting: await idsShown("waiting"),
+    dismissed: await idsShown("dismissed"),
+  };
+  assert.deepEqual(await read("/count"), { count: lists.waiting.length });
+  return lists;
+}
+
+test("queueing one find hides the others for the same archive whatever their titles, until the download fails, is cancelled or is removed", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper | Glass Harbour",
+    artist: "Sample Artist",
+  });
+  archive("meadow.cbz", { title: "Meadow Song", artist: "Sample Artist" });
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+  ];
+  answers.nhentai = () => [
+    gallery("nhentai", "901", "Glass Harbour [Uncensored]"),
+    gallery("nhentai", "902", "Glass Harbour [Decensored]"),
+    gallery("nhentai", "903", "Meadow Song [Uncensored]"),
+  ];
+  await run();
+  dismissBetterEditionFinds([{ source: "nhentai", galleryId: "902" }]);
+  const all = { waiting: ["501", "901", "903"], dismissed: ["902"] };
+  assert.deepEqual(await shown(), all);
+
+  queueDownload("hitomi", "501");
+  // The queued find itself stays until its download completes.
+  const hidden = { waiting: ["501", "903"], dismissed: [] };
+  assert.deepEqual(await shown(), hidden);
+  for (const [change, expected] of [
+    [{ status: "downloading" }, hidden],
+    [{ status: "paused" }, hidden],
+    [{ status: "failed" }, all],
+    [{ status: "queued" }, hidden],
+    [{ status: "failed", errorCode: "cancelled" }, all],
+    [{ status: "queued", errorCode: null }, hidden],
+    [{ status: "completed" }, { waiting: ["903"], dismissed: [] }],
+  ] as const) {
+    getDb().update(schema.downloadQueue).set(change).run();
+    assert.deepEqual(await shown(), expected, JSON.stringify(change));
+  }
+  getDb().delete(schema.downloadQueue).run();
+  assert.deepEqual(await shown(), all);
+
+  // A dismissed find that is queued hides the waiting ones just the same.
+  queueDownload("nhentai", "902");
+  assert.deepEqual(await shown(), { waiting: ["903"], dismissed: ["902"] });
+});
+
+test("a find that improves on several archives stays listed until each of them has another find queued or downloaded", async () => {
+  archive("lantern.cbz", {
+    title: "The Lantern Keeper | Glass Harbour",
+    artist: "Sample Artist",
+  });
+  const signals = archive("signals.cbz", {
+    title: "Glass Harbour | Night Signals",
+    artist: "Sample Artist",
+  });
+  answers.hitomi = () => [
+    gallery("hitomi", "501", "Glass Harbour [Decensored]"),
+  ];
+  answers.nhentai = () => [
+    gallery("nhentai", "901", "The Lantern Keeper [Uncensored]"),
+    gallery("nhentai", "902", "Night Signals [Uncensored]"),
+  ];
+  await run();
+  assert.deepEqual(await idsIn(), ["501", "901", "902"]);
+
+  queueDownload("nhentai", "901");
+  assert.deepEqual(await idsIn(), ["501", "901", "902"]);
+
+  queueDownload("nhentai", "902");
+  assert.deepEqual(await idsIn(), ["901", "902"]);
+
+  getDb()
+    .update(schema.downloadQueue)
+    .set({ status: "failed" })
+    .where(eq(schema.downloadQueue.galleryId, "902"))
+    .run();
+  assert.deepEqual(await idsIn(), ["501", "901", "902"]);
+
+  // An archive that is gone needs no other find.
+  fs.rmSync(signals);
+  assert.deepEqual(await idsIn(), ["901"]);
 });

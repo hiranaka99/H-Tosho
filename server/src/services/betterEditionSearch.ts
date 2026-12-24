@@ -57,7 +57,10 @@ import {
   EhentaiUpstreamError,
   type EhentaiFailureKind,
 } from "../downloader/ehentaiClient.js";
-import { completedGalleryKeys } from "../downloader/duplicateTasks.js";
+import {
+  completedGalleryKeys,
+  duplicateTasksByGallery,
+} from "../downloader/duplicateTasks.js";
 import { doujinProviders } from "../downloader/providers.js";
 import type {
   DoujinProvider,
@@ -1372,6 +1375,45 @@ function acquiredRule(): (find: {
 }
 
 /**
+ * The archives that a find the user acquired or queued improves on, by
+ * `pathKey()`, each with the keys of those finds. It reads every find of the
+ * current Kavita server, whichever view it is in and however its title is
+ * written. A failed or cancelled download is not queued any more.
+ */
+function archivesTaken(): ReadonlyMap<string, ReadonlySet<string>> {
+  const owned = ownedGalleryKeys();
+  const downloads = duplicateTasksByGallery();
+  const taken = new Map<string, Set<string>>();
+  const rows = getDb()
+    .select({
+      source: findsTable.source,
+      galleryId: findsTable.galleryId,
+      ownedCopiesJson: findsTable.ownedCopiesJson,
+    })
+    .from(findsTable)
+    .where(eq(findsTable.connectionKey, connection()))
+    .all();
+  for (const row of rows) {
+    const key = keyOf(row);
+    if (!owned.has(key) && !downloads.has(key)) continue;
+    for (const file of archivesNamed(row.ownedCopiesJson)) {
+      const finds = taken.get(file);
+      if (finds) finds.add(key);
+      else taken.set(file, new Set([key]));
+    }
+  }
+  return taken;
+}
+
+/** The archives a stored find improves on, by `pathKey()`. */
+function archivesNamed(ownedCopiesJson: string): string[] {
+  const copies = parseJson(ownedCopiesJson);
+  return (isImprovedCopies(copies) ? copies : []).flatMap((copy) =>
+    copy.path ? [pathKey(copy.path)] : []
+  );
+}
+
+/**
  * A stored find as the Better Edition check reads it. Its tags were not kept;
  * every find was marked uncensored when it was stored.
  */
@@ -1398,10 +1440,12 @@ interface StoredFind {
  * Copies it improves on that still exist: those waiting to be reviewed, newest
  * first, or those the user dismissed, latest dismissal first. In either view a
  * find is left out once its gallery is owned or downloaded, once none of the
- * archives it improves on exist any more, and while another copy of its work
- * is held in the same or an uncensored edition (`heldEditionKeys()`): the
- * same work found on a second Doujin Provider is no upgrade once the first
- * one is downloaded.
+ * archives it improves on exist any more, while another copy of its work
+ * is held in the same or an uncensored edition (`heldEditionKeys()`), and
+ * while each of those archives has another find that is owned, downloaded or
+ * queued (`archivesTaken()`), which needs no matching title: the same work
+ * found on a second Doujin Provider is no upgrade once the first one is
+ * downloaded.
  *
  * The rules are applied when the finds are read, so a find stops being listed
  * the moment a rule hides it, without its row being touched. The archives are
@@ -1466,8 +1510,21 @@ export async function listBetterEditionFinds(
     if (listed.some((copy) => copy.path))
       finds.push({ ...find, ownedCopies: listed });
   }
+  // Every find is asked about, also those the archives will hide: a queued one
+  // may hold the work of another by its title alone.
   const held = await heldEditionKeys(finds.map(findIdentity), disk);
-  return held.size ? finds.filter((find) => !held.has(keyOf(find))) : finds;
+  const taken = archivesTaken();
+  return finds.filter((find) => {
+    const key = keyOf(find);
+    return !(
+      held.has(key) ||
+      find.ownedCopies.every(({ path: file }) => {
+        if (!file) return true;
+        const others = taken.get(pathKey(file));
+        return others && (others.size > 1 || !others.has(key));
+      })
+    );
+  });
 }
 
 /** A view's list, worked out once for Home's count and every page (`betterEditionFindsCache.ts`). */
