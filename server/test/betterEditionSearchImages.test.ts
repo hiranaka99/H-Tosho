@@ -1746,7 +1746,7 @@ test("a gallery under another title is a find when its cover and its pages are t
 test("page counts decide which galleries under another title are compared, and the others cost no image", async () => {
   const extra = seeds(300, 40);
   const { covers, pages } = await retitledGalleries({
-    // At most 30% fewer or more pages, counted from the longer of the two.
+    // At most 30% fewer or more pages than the copy.
     "501": { pages: seeds(100, 14) },
     "502": { pages: seeds(100, 13) },
     "503": { pages: [...seeds(100, 20), ...extra.slice(0, 8)] },
@@ -1811,6 +1811,7 @@ test("under another title, E-Hentai galleries are found by cover and page count 
   const other = await listCover(ehentaiCover(), 2);
   // Without pages to look at, a much longer gallery can't be confirmed.
   const longer = await listCover(ehentaiCover(), 1);
+  const slightlyLonger = await listCover(ehentaiCover(), 1);
   const results = [
     gallery("ehentai", "701-abcdef0123", { ...RETITLED, coverUrl: same }),
     gallery("ehentai", "702-abcdef0123", {
@@ -1822,7 +1823,12 @@ test("under another title, E-Hentai galleries are found by cover and page count 
     gallery("ehentai", "704-abcdef0123", {
       ...RETITLED,
       coverUrl: longer,
-      pageCount: 29,
+      pageCount: 27,
+    }),
+    gallery("ehentai", "705-abcdef0123", {
+      ...RETITLED,
+      coverUrl: slightlyLonger,
+      pageCount: 26,
     }),
   ];
   answers.ehentai = () => results;
@@ -1832,15 +1838,17 @@ test("under another title, E-Hentai galleries are found by cover and page count 
   assert.deepEqual(await evidence(), {
     "ehentai:701-abcdef0123": ["cover"],
     "ehentai:702-abcdef0123": ["cover"],
+    "ehentai:705-abcdef0123": ["cover"],
   });
   // Page counts are compared as for any find; E-Hentai states no page size.
   assert.deepEqual(await sizes(), {
     "ehentai:701-abcdef0123": ["unknown, 20 pages", "unknown, 20 pages"],
     "ehentai:702-abcdef0123": ["unknown, 14 pages", "unknown, 20 pages"],
+    "ehentai:705-abcdef0123": ["unknown, 26 pages", "unknown, 20 pages"],
   });
   assert.deepEqual(
     requested.map(({ url }) => url).toSorted(),
-    [same, shorter, other].toSorted()
+    [same, shorter, other, slightlyLonger].toSorted()
   );
 });
 

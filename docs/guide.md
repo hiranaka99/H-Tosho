@@ -733,8 +733,8 @@ list of finds. What to expect:
 - A gallery by the same artist and in the same language is also found when its
   title is different but its cover is the same as your copy's. On Hitomi and
   nHentai its pages must match too, and it can be much longer than your copy,
-  such as an extended release. On E-Hentai the page counts must be within 30% of
-  each other. A work you already own uncensored under another title is left out
+  such as an extended release. On E-Hentai it may have at most 30% more or fewer
+  pages than your copy. A work you already own uncensored under another title is left out
   in the same way.
 - Images are compared on your server, and yours are sent nowhere. E-Hentai pages
   count against your image quota, so none are requested. If H-Tosho can't load its image decoder, the search runs

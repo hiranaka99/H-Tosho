@@ -13,9 +13,9 @@ const MAX_SEARCHED = 120;
 const MIN_USABLE = 3;
 
 /**
- * How a gallery's length compares with an Owned Copy's: `close` when the
- * shorter of the two has at least 70% of the longer one's pages. Null when
- * either length is unknown.
+ * How a gallery's length compares with an Owned Copy's: `close` when it has at
+ * most 30% more or fewer pages than the copy. Null when either length is
+ * unknown.
  */
 export function compareLengths(
   copyCount: number | undefined,
@@ -24,7 +24,7 @@ export function compareLengths(
   if (!copyCount || !galleryCount) return null;
   const gap = Math.abs(galleryCount - copyCount);
   // In whole numbers, so that exactly 30% is never lost to rounding.
-  if (gap * 10 <= Math.max(copyCount, galleryCount) * 3) return "close";
+  if (gap * 10 <= copyCount * 3) return "close";
   return galleryCount > copyCount ? "longer" : "shorter";
 }
 

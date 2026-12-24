@@ -1285,7 +1285,7 @@ behaviour is documented in the [README](../README.md) and the
       add up to. Six pages of the Owned Copy, at 10, 25, 40, 55, 70 and 85% of
       its length, are each looked for near the same position in the gallery,
       nearest first, as many pages away as the two lengths differ by and one
-      more. A gallery more than 30% longer (`compareLengths()`) is searched
+      more. A gallery more than 30% longer than the copy (`compareLengths()`) is searched
       whole, up to its first 120 pages. Nearly blank pages are skipped, and so is a page that wasn't found
       while one it could have been failed to load. At least half found is
       `same`, at most one in six is `different`, and anything else, or fewer
@@ -1325,7 +1325,7 @@ behaviour is documented in the [README](../README.md) and the
     `services/coverMatches.ts` holds the rule for finds whose title differs.
     `mayMatchByCover()` picks the pairs from metadata alone, before any image is
     asked for: a gallery marked uncensored, an artist in common, no different
-    language, and page counts within 30% of the longer, or a longer gallery
+    language, and at most 30% more or fewer pages than the copy, or a longer gallery
     where the adapter has `getSmallPages()`. Unknown page counts rule a pair
     out. `matchesByCover()` then accepts a matching cover with matching pages,
     or with pages that are `not-offered`; pages that are `unread` don't count.

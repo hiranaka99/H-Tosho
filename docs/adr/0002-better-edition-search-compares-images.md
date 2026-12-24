@@ -10,7 +10,7 @@ Images also find works whose titles differ. A gallery marked uncensored, by the 
 | At most 30% apart                       | Not offered by the source | **Cover matches** |
 | The gallery is longer by more than that | The same                  | **Pages match**   |
 
-The 30% is of the longer of the two. Anything else is no find, and a page that failed to load is not a page the source doesn't offer. A result that shows a work already owned uncensored by the same rule is no find either, whatever its title. This covers all three Doujin Providers. A new one needs a matching title until the thresholds are tested there.
+The 30% is of the Owned Copy's page count: a copy of 20 pages allows 14 to 26. Anything else is no find, and a page that failed to load is not a page the source doesn't offer. A result that shows a work already owned uncensored by the same rule is no find either, whatever its title. This covers all three Doujin Providers. A new one needs a matching title until the thresholds are tested there.
 
 Images are compared only in a Better Edition Search. Following checks and Discover badges stay with metadata, because they must answer quickly and run often.
 
