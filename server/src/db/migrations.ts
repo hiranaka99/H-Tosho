@@ -495,6 +495,16 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       createSchemaTables(sqlite);
       createIndexes(sqlite, true);
     },
+    () => {
+      // 46: the matching rule each Better Edition Search record was made with.
+      // Earlier records stay NULL, so the next search covers their copies again.
+      addColumnIfMissing(
+        sqlite,
+        "better_edition_searched",
+        "rule_version",
+        "INTEGER"
+      );
+    },
   ];
 }
 
