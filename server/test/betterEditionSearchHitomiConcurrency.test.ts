@@ -181,6 +181,8 @@ beforeEach(() => {
   let nhentaiAtOnce = 0;
   doujinProviders.hitomi = {
     ...originalProviders.hitomi,
+    // No images to compare: these tests are about the queries.
+    getSmallPages: undefined,
     searchPage(query, _offset, _limit, _sort, opts) {
       const letter = /artist:artist_(\w)/i.exec(query)?.[1].toUpperCase();
       assert.ok(letter, `an artist query: ${query}`);

@@ -18,6 +18,7 @@ import {
   BETTER_EDITION_RESULT_LIMIT,
   countOf,
   describeArtistsSearched,
+  describeImagesUnavailable,
   describeLaneSkip,
   describeLaneStop,
   describeLimitReached,
@@ -95,9 +96,11 @@ import {
 } from "./coverMatches.js";
 import { isAccountConfigured } from "./ehentaiAccount.js";
 import {
+  isNotCompared,
   openImageComparison,
   type ImageAnswer,
   type ImageComparison,
+  type ImageRequests,
   type ImageVerdict,
 } from "./imageComparison.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
@@ -800,32 +803,42 @@ const underAnotherTitle = (copies: readonly { path?: string }[]) =>
 async function compareResult(
   { result, gallery, byTitle, otherwise }: ResultToCompare,
   images: ImageComparison,
-  search: SharedSearch
+  search: SharedSearch,
+  requests: ImageRequests
 ): Promise<ComparedResult> {
-  const verdicts = await images.compare(result, [
-    ...byTitle.map((copy) => ({ archivePath: copy.path, titlesMatch: true })),
-    ...underAnotherTitle(otherwise),
-  ]);
+  const verdicts = await images.compare(
+    result,
+    [
+      ...byTitle.map((copy) => ({ archivePath: copy.path, titlesMatch: true })),
+      ...underAnotherTitle(otherwise),
+    ],
+    requests
+  );
   const byCover = otherwise.filter((copy) =>
     matchesByCover(verdicts.get(copy.path))
   );
   const uncensored =
     byTitle.length || byCover.length ? search.uncensoredCopies(gallery) : [];
   if (!uncensored.length) return { verdicts, byCover, ownedUncensored: false };
-  const owned = await images.compare(result, underAnotherTitle(uncensored));
+  const owned = await images.compare(
+    result,
+    underAnotherTitle(uncensored),
+    requests
+  );
   return {
-    verdicts,
+    verdicts: new Map([...verdicts, ...owned]),
     // Cancelled before it was known: the next search compares it again.
     byCover: search.signal?.aborted ? [] : byCover,
     ownedUncensored: [...owned.values()].some(matchesByCover),
   };
 }
 
-/** Compare the images of a query's results with those of Owned Copies, where they can matter. */
+/** Compare the images of a query's results with those of Owned Copies, where they can matter, counting the requests. */
 async function compareResults(
   results: readonly DoujinSearchResult[],
   planned: ArtistQuery,
-  search: SharedSearch
+  search: SharedSearch,
+  requests: ImageRequests
 ): Promise<ComparedResults> {
   const { images } = search;
   if (!images) return new Map();
@@ -839,7 +852,7 @@ async function compareResults(
         async (asked) =>
           [
             keyOf(asked.result),
-            await compareResult(asked, images, search),
+            await compareResult(asked, images, search, requests),
           ] as const
       )
     )
@@ -856,6 +869,8 @@ async function compareResults(
  * is kept, so the next search sends it again. It also sends again a query
  * whose images were being compared when the search was cancelled: its finds are
  * kept, but not remembered as searched, and this throws once they are stored.
+ * Likewise a query whose image requests all failed: the Doujin Provider's
+ * images were unavailable, which says nothing about the query itself.
  * Resolves to how many finds were not stored before.
  *
  * The archives the check asks about are looked up on disk first, without
@@ -868,14 +883,16 @@ async function commitQuery(
   results: readonly DoujinSearchResult[],
   search: SharedSearch
 ): Promise<number> {
-  const compared = await compareResults(results, planned, search);
+  const requests: ImageRequests = { answered: 0, failed: 0 };
+  const compared = await compareResults(results, planned, search, requests);
   const cutShort = compared.size > 0 && search.signal?.aborted === true;
+  const imagesUnavailable = requests.failed > 0 && requests.answered === 0;
   const added = await search.withBetterEditions(
     results.map(searchResultIdentity),
     (found) =>
       storeQuery(
         source,
-        cutShort ? null : planned,
+        cutShort || imagesUnavailable ? null : planned,
         findsAmong(results, found, compared, search),
         compared,
         search
@@ -885,6 +902,14 @@ async function commitQuery(
     search.checkCancelled();
     search.signal?.throwIfAborted();
   }
+  for (const [gallery, { verdicts }] of compared)
+    if ([...verdicts.values()].some(isNotCompared))
+      search.notCompared.add(gallery);
+  if (imagesUnavailable)
+    search.log(
+      "info",
+      describeImagesUnavailable(source, planned.artist, planned.language)
+    );
   return added;
 }
 
@@ -924,6 +949,8 @@ interface SharedSearch {
   uncensoredCopies: ReturnType<typeof uncensoredCopies>;
   /** Compares the images of galleries and Owned Copies; null when images cannot be read here. */
   images: ImageComparison | null;
+  /** The galleries that failed images kept from being compared (`keyOf()`). */
+  notCompared: Set<string>;
   log: LogFn;
   checkCancelled: () => void;
   signal?: AbortSignal;
@@ -1266,6 +1293,7 @@ export async function runBetterEditionSearch(
     ),
     uncensoredCopies: uncensoredCopies(library.copies),
     images: await comparisonFor(options),
+    notCompared: new Set(),
     log: options.log,
     checkCancelled: options.checkCancelled ?? (() => {}),
     signal: options.signal,
@@ -1317,6 +1345,9 @@ export async function runBetterEditionSearch(
     providers,
     ...(skipped.length ? { skipped } : {}),
     ...(search.images ? {} : { imagesNotCompared: true }),
+    ...(search.notCompared.size
+      ? { galleriesNotCompared: search.notCompared.size }
+      : {}),
     newFinds: search.newFinds,
     missingMetadata,
   };

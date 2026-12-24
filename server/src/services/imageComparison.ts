@@ -17,6 +17,7 @@ import {
   type CopyPages,
   type GalleryImages,
   type GalleryPages,
+  type ImageRequests,
 } from "./comparedImages.js";
 import {
   openFingerprinter,
@@ -45,6 +46,21 @@ export interface ImageVerdict {
   pages?: ImageAnswer;
 }
 
+export type { ImageRequests } from "./comparedImages.js";
+
+/**
+ * Whether an image that could not be fetched or read kept a comparison from
+ * settling. One that failed beside others that settled it did no harm.
+ */
+export function isNotCompared({ cover, pages }: ImageVerdict): boolean {
+  if (cover === "same") return pages === "unread";
+  return (
+    pages !== "same" &&
+    pages !== "different" &&
+    (cover === "unread" || pages === "unread")
+  );
+}
+
 /** An Owned Copy to compare a gallery with. */
 export interface ComparedCopy {
   archivePath: string;
@@ -56,17 +72,20 @@ export interface ComparedCopy {
   titlesMatch: boolean;
 }
 
-/** The images of one search: each archive's are read, and each gallery's fetched, at most once. */
+/** The images of one search: each archive's are read at most once, and each gallery's fetched at most once per query. */
 export interface ImageComparison {
   /**
    * Compare a gallery with Owned Copies: their covers, and inside pages where
    * those are needed (`ComparedCopy`). The verdicts are by archive path. An
    * image that cannot be fetched or read never rejects this. When the search
-   * is cancelled there are no verdicts.
+   * is cancelled there are no verdicts. How the requests to the Doujin
+   * Provider ended is added to `requests`, which stands for one query: a
+   * gallery compared again with the same one is not fetched again.
    */
   compare(
     gallery: ComparedGallery,
-    copies: readonly ComparedCopy[]
+    copies: readonly ComparedCopy[],
+    requests: ImageRequests
   ): Promise<ReadonlyMap<string, ImageVerdict>>;
 }
 
@@ -144,12 +163,22 @@ export async function openImageComparison(
   const fingerprint = await openFingerprinter(signal);
   const galleryImages = openGalleryImages(fingerprint, signal);
   const copyImages = openCopyImages(fingerprint, signal);
-  // A gallery is asked about again for its uncensored copies, or its other artists.
-  const known = new Map<string, GalleryImages>();
-  const compare: ImageComparison["compare"] = async (gallery, copies) => {
+  // A gallery found by its images is asked about again for uncensored copies.
+  const fetchedFor = new WeakMap<ImageRequests, Map<string, GalleryImages>>();
+  const imagesOf = (gallery: ComparedGallery, requests: ImageRequests) => {
+    const known = fetchedFor.get(requests) ?? new Map<string, GalleryImages>();
+    fetchedFor.set(requests, known);
     const key = galleryKey(gallery.source, gallery.galleryId);
-    const images = known.get(key) ?? galleryImages(gallery);
+    const images = known.get(key) ?? galleryImages(gallery, requests);
     known.set(key, images);
+    return images;
+  };
+  const compare: ImageComparison["compare"] = async (
+    gallery,
+    copies,
+    requests
+  ) => {
+    const images = imagesOf(gallery, requests);
     return new Map(
       await Promise.all(
         copies.map(
@@ -164,7 +193,9 @@ export async function openImageComparison(
   };
   return {
     // Cancelling doesn't wait for an archive that is slow to answer.
-    compare: (gallery, copies) =>
-      awaitWithSignal(compare(gallery, copies), signal).catch(() => new Map()),
+    compare: (gallery, copies, requests) =>
+      awaitWithSignal(compare(gallery, copies, requests), signal).catch(
+        () => new Map()
+      ),
   };
 }

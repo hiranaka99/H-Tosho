@@ -261,6 +261,13 @@ export interface BetterEditionSearchSummary {
    * metadata alone. Not a key the Tasks page reads as Needs attention.
    */
   imagesNotCompared?: boolean;
+  /**
+   * Galleries that could not be compared with every Owned Copy because images
+   * failed, each counted once. Left out when there are none, as in summaries
+   * from before they were counted. Not a key the Tasks page reads as Needs
+   * attention.
+   */
+  galleriesNotCompared?: number;
   /** Galleries stored as finds for the first time by this search. */
   newFinds: number;
   /** Owned Copies in scope that were not searched for lack of title or artist metadata. */
@@ -284,6 +291,7 @@ const isSummary: Guard<BetterEditionSearchSummary> = objectOf({
     arrayOf(objectOf({ source: isDoujinSource, reason: isString }))
   ),
   imagesNotCompared: optional(isBoolean),
+  galleriesNotCompared: optional(isNonNegativeInteger),
   newFinds: isNonNegativeInteger,
   missingMetadata: isNonNegativeInteger,
 });
@@ -355,6 +363,15 @@ export function describeLimitReached(
 export const IMAGES_NOT_COMPARED =
   "Covers and pages were not compared, because H-Tosho could not load its image decoder";
 
+/** "nHentai sent no images for Artist A (english), so the next search tries again". */
+export function describeImagesUnavailable(
+  source: DoujinSource,
+  artist: string,
+  language: string
+): string {
+  return `${name(source)} sent no images for ${artist} (${language}), so the next search tries again`;
+}
+
 /** The summary as the Tasks page states it, one statement per entry. */
 export function describeBetterEditionSearch(
   summary: BetterEditionSearchSummary
@@ -363,6 +380,10 @@ export function describeBetterEditionSearch(
   lines.push(...(summary.skipped ?? []).map(describeLaneSkip));
   if (summary.imagesNotCompared) lines.push(IMAGES_NOT_COMPARED);
   lines.push(newFindsLabel(summary.newFinds));
+  if (summary.galleriesNotCompared)
+    lines.push(
+      `${countOf(summary.galleriesNotCompared, "gallery", "galleries")} could not be fully compared, because images could not be fetched or read`
+    );
   if (summary.missingMetadata > 0)
     lines.push(
       `${countOf(summary.missingMetadata, "copy", "copies")} not searched for lack of title or artist metadata`
