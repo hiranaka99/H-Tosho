@@ -414,13 +414,11 @@ test("a gallery's small pages are the thumbnails its details list, in page order
   assert.deepEqual(await nhentaiProvider.getSmallPages!("123"), [
     {
       url: "https://t1.nhentai.net/galleries/m123/1t.jpg.webp",
-      width: 1280,
-      height: 1810,
+      pageSize: { width: 1280, height: 1810 },
     },
     {
       url: "https://t1.nhentai.net/galleries/m123/2t.jpg.webp",
-      width: 2560,
-      height: 1810,
+      pageSize: { width: 2560, height: 1810 },
     },
     { url: "https://t1.nhentai.net/galleries/m123/3t.jpg.webp" },
   ]);

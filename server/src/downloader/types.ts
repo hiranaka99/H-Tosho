@@ -138,9 +138,8 @@ export interface ImageLimit {
 /** A small rendition of a gallery's page (`DoujinProvider.getSmallPages`). */
 export interface SmallPage {
   url: string;
-  /** The size in pixels of the page itself, not of the rendition, where the source states it. */
-  width?: number;
-  height?: number;
+  /** The size of the page itself, not of the rendition, where the source states it. */
+  pageSize?: PageSize;
 }
 
 /** Full gallery metadata + image list resolved by a provider fetcher. */

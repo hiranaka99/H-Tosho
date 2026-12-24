@@ -1942,7 +1942,7 @@ test("an nHentai find keeps both page sizes when a later search reuses its finge
     "601",
     smallPages
       .get("601")!
-      .map(({ url }) => ({ url, width: 1280, height: 1810 }))
+      .map(({ url }) => ({ url, pageSize: { width: 1280, height: 1810 } }))
   );
   const coverUrl = await listCover(nhentaiCover(), 1);
   answers.nhentai = () => {

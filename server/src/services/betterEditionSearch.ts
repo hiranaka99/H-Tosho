@@ -52,7 +52,7 @@ import {
   galleryKey,
 } from "../contracts/doujinProviders/index.js";
 import { isStringArray, parseJson } from "../contracts/guards.js";
-import type { PageSize } from "../contracts/pageSize.js";
+import { pageSizeOf, type PageSize } from "../contracts/pageSize.js";
 import { watchNeedsAccount } from "../contracts/watchRules.js";
 import { getDb, schema, type Db } from "../db/index.js";
 import {
@@ -1631,6 +1631,7 @@ export async function listBetterEditionFinds(
     if (!isDoujinSource(row.source) || acquired(row)) continue;
     const artists = parseJson(row.artistsJson);
     const copies = parseJson(row.ownedCopiesJson);
+    const pageSize = pageSizeOf(row.pageWidth, row.pageHeight);
     stored.push({
       find: {
         source: row.source,
@@ -1639,9 +1640,7 @@ export async function listBetterEditionFinds(
         artists: isStringArray(artists) ? artists : [],
         language: row.language,
         pageCount: row.pageCount,
-        ...(row.pageWidth && row.pageHeight
-          ? { pageSize: { width: row.pageWidth, height: row.pageHeight } }
-          : {}),
+        ...(pageSize ? { pageSize } : {}),
         coverUrl: row.coverUrl,
         url: row.url,
         foundAt: row.foundAt,

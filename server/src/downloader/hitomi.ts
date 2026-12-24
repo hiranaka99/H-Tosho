@@ -26,7 +26,11 @@ import type {
 import { descriptorIdentity, ImagesGoneError } from "./types.js";
 import { deleteOldest } from "../lib/collections.js";
 import { hasFields, isRecord, readField } from "../contracts/guards.js";
-import { typicalPageSize, type PageSize } from "../contracts/pageSize.js";
+import {
+  pageSizeOf,
+  typicalPageSize,
+  type PageSize,
+} from "../contracts/pageSize.js";
 
 /**
  * Hitomi.la provider.
@@ -1868,10 +1872,13 @@ export const hitomiProvider: DoujinProvider = {
       throw new ImagesGoneError(
         `Could not find any images for Hitomi gallery ${galleryId}.`
       );
-    return files.map(({ hash, width, height }) => ({
-      url: smallThumbnailUrl(hash),
-      ...(width && height ? { width, height } : {}),
-    }));
+    return files.map(({ hash, width, height }) => {
+      const pageSize = pageSizeOf(width, height);
+      return {
+        url: smallThumbnailUrl(hash),
+        ...(pageSize ? { pageSize } : {}),
+      };
+    });
   },
 
   async search(

@@ -13,7 +13,11 @@ import {
   parseJsonRecord,
   type Guard,
 } from "../contracts/guards.js";
-import { isPageSize, type PageSize } from "../contracts/pageSize.js";
+import {
+  isPageSize,
+  pageSizeOf,
+  type PageSize,
+} from "../contracts/pageSize.js";
 import { getDb, schema } from "../db/index.js";
 import { batches } from "../lib/collections.js";
 import { mapLimit } from "../lib/http.js";
@@ -158,10 +162,7 @@ function recordFrom(item: Item, row: Row | undefined): ItemRecord {
     ? {
         item,
         pageCount: row.pageCount,
-        pageSize:
-          row.pageWidth && row.pageHeight
-            ? { width: row.pageWidth, height: row.pageHeight }
-            : null,
+        pageSize: pageSizeOf(row.pageWidth, row.pageHeight) ?? null,
         images: decoded(row.fingerprintsJson),
       }
     : { item, pageCount: null, pageSize: null, images: new Map() };

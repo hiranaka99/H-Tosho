@@ -237,7 +237,9 @@ export function openGalleryImages(
       else if (pages !== "not-offered") {
         const kept = await images();
         kept.countPages(pages.length);
-        const pageSize = typicalPageSize(pages);
+        const pageSize = typicalPageSize(
+          pages.map((page) => page.pageSize ?? {})
+        );
         if (pageSize) kept.keepPageSize(pageSize);
       }
       return pages;

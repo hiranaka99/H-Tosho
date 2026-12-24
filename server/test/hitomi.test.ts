@@ -389,8 +389,8 @@ test("a gallery's small pages come from one details request, with the page sizes
   const pages = await hitomiProvider.getSmallPages!("101");
 
   assert.deepEqual(pages, [
-    { url: smallThumbnail(hashes[0]), width: 1280, height: 1810 },
-    { url: smallThumbnail(hashes[1]), width: 2560, height: 1810 },
+    { url: smallThumbnail(hashes[0]), pageSize: { width: 1280, height: 1810 } },
+    { url: smallThumbnail(hashes[1]), pageSize: { width: 2560, height: 1810 } },
     { url: smallThumbnail(hashes[2]) },
   ]);
   assert.equal(fetchedUrls.length, 1);

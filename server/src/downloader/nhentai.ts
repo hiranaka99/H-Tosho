@@ -29,6 +29,7 @@ import {
   type ImageLimit,
   type SmallPage,
 } from "./types.js";
+import { pageSizeOf } from "../contracts/pageSize.js";
 import { deleteOldest } from "../lib/collections.js";
 import { createSlots } from "../lib/slots.js";
 import {
@@ -1566,7 +1567,8 @@ async function getSmallPages(
     ({ number, thumbnail, width, height }, position) => {
       const url = thumbnail && joinServer(thumbServers[0], thumbnail);
       if (!url || number !== position + 1) return [];
-      return [{ url, ...(width && height ? { width, height } : {}) }];
+      const pageSize = pageSizeOf(width, height);
+      return [{ url, ...(pageSize ? { pageSize } : {}) }];
     }
   );
   if (!count || pages.length !== count)
