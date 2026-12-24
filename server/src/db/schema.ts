@@ -771,6 +771,9 @@ export const betterEditionFinds = sqliteTable(
     artistsJson: text("artists_json").notNull().default("[]"),
     language: text("language"),
     pageCount: integer("page_count"),
+    /** The typical size of its pages in pixels; NULL when no search has said. */
+    pageWidth: integer("page_width"),
+    pageHeight: integer("page_height"),
     /** Raw cover URL; routes make it public on the way out. */
     coverUrl: text("cover_url"),
     /** The gallery's own link, so an ExHentai find keeps pointing at ExHentai. */

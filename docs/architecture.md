@@ -1272,7 +1272,8 @@ behaviour is documented in the [README](../README.md) and the
     view in display order), one row per gallery and Kavita
     server address (`connection_key`): title, artists, language, page count,
     raw cover URL, the gallery's own link, when it was found, when it was
-    dismissed, and the Owned Copies it improves on. Of the copies the check
+    dismissed, its typical page size (`page_width` and `page_height`,
+    migration 48), and the Owned Copies it improves on. Of the copies the check
     reported, a row names those a search was asked about: the ones in this
     search's scope, the ones an earlier search stored, and galleries on
     record with no archive, which lie in no library. A copy in a library left
@@ -1288,6 +1289,23 @@ behaviour is documented in the [README](../README.md) and the
     title. A search cancelled while it compares a query's images stores that
     query's finds without remembering its copies, so the next search compares
     them.
+  - Page sizes and page counts: a gallery's typical page size is that of the
+    page with the median number of pixels (`typicalPageSize()` in
+    `contracts/pageSize.ts`), so it is always a real page's. Hitomi's search
+    results carry it as `pageSize`, from the gallery details the search reads
+    anyway, so no find costs a request for it. The other Doujin Providers state
+    none in a search. For a copy it is that of the sampled pages. Once a query's
+    images are compared, `measureCopies()` asks
+    `ImageComparison.copyPageSize()` for the copies in scope of each find whose
+    own size is known: from the fingerprints when the pages were compared, and
+    otherwise from the pages' headers, without decoding them. No archive is
+    opened for a find with no size of its own. Each copy in a find's row carries
+    `pageSize` and `pageCount`, the latter from the library scan. A size a
+    search didn't learn stays as an earlier one stored it. `compareWithCopy()`
+    in `contracts/betterEditionSearch.ts` words the card's comparison with the
+    first copy: a value known on one side only is left out, **Lower resolution**
+    means less than 70% of the copy's pixels, and **Fewer pages** more than two
+    pages missing. Neither decides what counts as a find.
   - Summary: the Task's result is a `BetterEditionSearchSummary`
     (`contracts/betterEditionSearch.ts`): per Doujin Provider, artists
     searched, artists skipped as recently searched (`artistsRecentlySearched`,
@@ -1703,7 +1721,8 @@ behaviour is documented in the [README](../README.md) and the
   it is part of the buttons' description too. The
   finds lists do not depend on Kavita, so they stay usable while the buttons
   are disabled. Each find is a `GalleryCard` with the Better edition
-  verdict and the card's `improvesOn` line, which names the Owned Copies.
+  verdict and the card's `improvesOn` line, which names the Owned Copies, with
+  what the match rests on and the comparison with the first of them.
   Details, page preview and **Download** are the page's own
   (`GalleryDetailModal`, `useGalleryDownload`), so a find downloads by its own
   link through the **Download better edition** review.

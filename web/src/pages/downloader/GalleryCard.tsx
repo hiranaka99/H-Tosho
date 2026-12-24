@@ -15,6 +15,7 @@ import {
 import type { DoujinSearchResult, DoujinSource } from "../../lib/api/doujin";
 import { useGalleryDownloadPhase } from "../../lib/DownloadsContext";
 import { DOWNLOAD_PHASE_LOOK, PhaseIcon } from "../../lib/downloadPhase";
+import type { CopyComparison } from "../../../../server/src/contracts/betterEditionSearch";
 import type { DownloadPhase } from "../../../../server/src/contracts/downloads";
 import { cn, timeAgo, toIsoUtc, withUniqueKeys } from "../../lib/utils";
 import { Button, Badge, Skeleton } from "../../components/ui";
@@ -162,6 +163,8 @@ interface GalleryCardProps {
   improvesOn?: readonly string[];
   /** What the match with the first of those copies rests on, e.g. "Cover matches"; left out when no search has said. */
   matchEvidence?: string;
+  /** How the gallery's page size and page count compare with that copy's; left out when neither can be compared. */
+  comparison?: CopyComparison | null;
 }
 
 /**
@@ -240,6 +243,7 @@ function sameGalleryCardProps(
     return false;
   if (
     prev.matchEvidence !== next.matchEvidence ||
+    prev.comparison !== next.comparison ||
     !sameTitles(prev.improvesOn, next.improvesOn)
   )
     return false;
@@ -322,6 +326,38 @@ function summarizeRecommendationReasons(
   return { summary: `Because you like ${topTags.join(", ")}`, full };
 }
 
+/** The comparison with an Owned Copy: the values, then a note for each thing the copy has more of. */
+function CopyComparisonLines({ comparison }: { comparison: CopyComparison }) {
+  const { facts, spoken, notes } = comparison;
+  return (
+    <span data-copy-comparison className="block">
+      <span aria-hidden="true" className="block tabular-nums">
+        {/* A narrow card breaks between the values, not inside one. */}
+        {facts.map((fact, index) => (
+          <React.Fragment key={fact}>
+            {index > 0 && " "}
+            <span className="inline-block">
+              {fact}
+              {index < facts.length - 1 && " ·"}
+            </span>
+          </React.Fragment>
+        ))}
+      </span>
+      <span className="sr-only">{spoken}</span>
+      {notes.length > 0 && (
+        <span className="flex flex-wrap gap-x-2 font-medium text-warning">
+          {notes.map((note) => (
+            <span key={note} className="inline-flex items-center gap-1">
+              <AlertTriangle aria-hidden="true" className="h-3 w-3 shrink-0" />
+              <span>{note}</span>
+            </span>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export const GalleryCard = React.memo(function GalleryCard({
   item,
   onOpen,
@@ -342,6 +378,7 @@ export const GalleryCard = React.memo(function GalleryCard({
   onOriginSelect,
   improvesOn,
   matchEvidence,
+  comparison,
 }: GalleryCardProps) {
   const selectMode = selection?.mode === "select",
     selected = selection?.selected ?? false;
@@ -596,6 +633,7 @@ export const GalleryCard = React.memo(function GalleryCard({
               </span>
             )}
             {matchEvidence && <span className="block">{matchEvidence}</span>}
+            {comparison && <CopyComparisonLines comparison={comparison} />}
           </p>
         )}
         <div className="flex min-w-0 items-stretch gap-2">

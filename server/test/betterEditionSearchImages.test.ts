@@ -684,7 +684,9 @@ test("a find from before images were compared has no evidence until a search see
 
   assert.deepEqual(await evidence(), {});
   const [dismissed] = await listBetterEditionFinds("dismissed");
-  assert.deepEqual(dismissed.ownedCopies, [{ ...ref, match: "cover" }]);
+  assert.deepEqual(dismissed.ownedCopies, [
+    { ...ref, match: "cover", pageCount: 20 },
+  ]);
 });
 
 test("a later search keeps what an earlier one saw when it cannot compare, and corrects it when the covers differ", async () => {
@@ -989,4 +991,123 @@ test("cancelling while pages are compared stops the requests, and the next searc
     images.set(url, answersAgain[index]);
   await run({ scope });
   assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
+});
+
+/** What a find, or an Owned Copy it names, says about its pages. */
+const pagesText = ({
+  pageSize,
+  pageCount,
+}: {
+  pageSize?: { width: number; height: number };
+  pageCount?: number | null;
+}) =>
+  `${pageSize ? `${pageSize.width}x${pageSize.height}` : "unknown"}, ${pageCount ?? "unknown"} pages`;
+/** The same for each find: its own pages, then those of each Owned Copy it names. */
+const sizes = async () =>
+  Object.fromEntries(
+    (await listBetterEditionFinds()).map((find) => [
+      `${find.source}:${find.galleryId}`,
+      [pagesText(find), ...find.ownedCopies.map(pagesText)],
+    ])
+  );
+/** A page of the given size, in the picture of a seed. */
+const pageOf = async (seed: number, width: number, height: number) =>
+  sharp(await picture(seed))
+    .resize({ width, height, fit: "fill" })
+    .jpeg()
+    .toBuffer();
+
+test("a find with a matching cover states both page sizes and page counts, without asking for its pages", async () => {
+  // Of the sampled pages 2, 5, 8, 11, 14 and 17, one is a spread, one small and one unreadable.
+  const inside = await Promise.all(
+    seeds(101, 19).map(async (seed, index) => {
+      const position = index + 1;
+      if (position === 5) return pageOf(seed, 640, 450);
+      if (position === 8) return pageOf(seed, 100, 80);
+      if (position === 11) return Buffer.from("not an image");
+      // The other sampled pages; the ones nobody samples have another size.
+      if ([2, 14, 17].includes(position)) return pageOf(seed, 320, 450);
+      return pageOf(seed, 900, 1200);
+    })
+  );
+  archive("lantern.cbz", await picture(1), { inside });
+  const { coverUrl, small } = hitomiCover();
+  images.set(small, await picture(1, { format: "webp", width: 100 }));
+  answers.hitomi = () => [
+    gallery("hitomi", "501", {
+      coverUrl,
+      pageCount: 19,
+      pageSize: { width: 1280, height: 1810 },
+    }),
+  ];
+
+  await run();
+
+  assert.deepEqual(await evidence(), { "hitomi:501": ["cover"] });
+  assert.deepEqual(await sizes(), {
+    "hitomi:501": ["1280x1810, 19 pages", "320x450, 20 pages"],
+  });
+  assert.deepEqual(pagesAsked, []);
+  assert.deepEqual(
+    requested.map(({ url }) => url),
+    [small]
+  );
+});
+
+test("page sizes come from the pages already compared, each read once, and stay known when a later search can't read them", async () => {
+  await copyAndGalleries({ "501": seeds(100, 20), "502": seeds(200, 20) });
+  const answer = answers.hitomi!;
+  const sized = (query: string) =>
+    answer(query).map((result, index) => ({
+      ...result,
+      ...(index ? {} : { pageSize: { width: 1000, height: 1400 } }),
+    }));
+  answers.hitomi = sized;
+  await run();
+
+  const seen = {
+    "hitomi:501": ["1000x1400, 20 pages", "360x509, 20 pages"],
+    // Hitomi states no size for this one; its copy was measured all the same.
+    "hitomi:502": ["unknown, 20 pages", "360x509, 20 pages"],
+  };
+  assert.deepEqual(await sizes(), seen);
+  assert.deepEqual(
+    timesRead(await pictures(seeds(101, 19))),
+    seeds(1, 19).map((at) => ([2, 5, 8, 11, 14, 17].includes(at) ? 1 : 0))
+  );
+
+  // The archive now holds no readable page, and Hitomi states no size.
+  archive("lantern.cbz", Buffer.from("not an image"));
+  invalidateDuplicateLibrary();
+  answers.hitomi = answer;
+  await run();
+  assert.deepEqual(await sizes(), seen);
+});
+
+test("no archive is opened to measure pages when the Doujin Provider states no page size, and page counts are still shown", async () => {
+  archive("lantern.cbz", await picture(1));
+  answers.nhentai = () => {
+    opened = [];
+    return [gallery("nhentai", "601", { coverUrl: undefined, pageCount: 19 })];
+  };
+
+  await run();
+
+  assert.deepEqual(await sizes(), {
+    "nhentai:601": ["unknown, 19 pages", "unknown, 20 pages"],
+  });
+  assert.deepEqual(opened, []);
+});
+
+test("a copy none of whose pages can be read has no page size, and its find is stored all the same", async () => {
+  archive("lantern.cbz", await picture(1));
+  answers.hitomi = () => [
+    gallery("hitomi", "501", { pageSize: { width: 1280, height: 1810 } }),
+  ];
+
+  assert.equal((await run()).newFinds, 1);
+
+  assert.deepEqual(await sizes(), {
+    "hitomi:501": ["1280x1810, 20 pages", "unknown, 20 pages"],
+  });
 });

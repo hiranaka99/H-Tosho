@@ -22,6 +22,7 @@ import {
   optional,
   type Guard,
 } from "./guards.js";
+import { isPageSize, pixels, type PageSize } from "./pageSize.js";
 
 /**
  * An Owned Copy a gallery improves on, as the Better Edition check reports it;
@@ -32,6 +33,8 @@ export interface OwnedCopyRef {
   path?: string;
   source: string;
   galleryId: string;
+  /** How many pages it has, where H-Tosho knows. */
+  pageCount?: number;
 }
 
 /**
@@ -63,6 +66,8 @@ export const EDITION_MATCH_LABELS: Record<EditionMatch, string> = {
  */
 export interface ImprovedCopy extends OwnedCopyRef {
   match?: EditionMatch;
+  /** The typical size of its sampled pages, read when the find's own is known. */
+  pageSize?: PageSize;
 }
 
 /** A stored find: a gallery that is a Better Edition of Owned Copies. */
@@ -73,6 +78,8 @@ export interface BetterEditionFind {
   artists: string[];
   language: string | null;
   pageCount: number | null;
+  /** The typical size of its pages, where the Doujin Provider states page sizes. */
+  pageSize?: PageSize;
   /** Raw inside the server; a route makes it public on the way out. */
   coverUrl: string | null;
   /** The gallery's own link on its Doujin Provider. */
@@ -81,6 +88,51 @@ export interface BetterEditionFind {
   foundAt: string;
   /** The Owned Copies the gallery improves on, in the order the Better Edition check reported them. */
   ownedCopies: ImprovedCopy[];
+}
+
+/** What a find's card says about how it compares with an Owned Copy. */
+export interface CopyComparison {
+  /** The copy's value, then the find's: "1280×1810 → 2560×3620", "32 → 31 pages". */
+  facts: string[];
+  /** The same in words that say which side is which, for a screen reader. */
+  spoken: string;
+  /** What the user would lose with the find. */
+  notes: string[];
+}
+
+/**
+ * Compare a find's page size and page count with those of an Owned Copy. Each
+ * is compared only when both sides are known; null when neither can be. The
+ * notes inform, and never hide a find or block its download.
+ */
+export function compareWithCopy(
+  find: Pick<BetterEditionFind, "pageCount" | "pageSize">,
+  copy: Pick<ImprovedCopy, "pageCount" | "pageSize">
+): CopyComparison | null {
+  const facts: string[] = [];
+  const spoken: string[] = [];
+  const notes: string[] = [];
+  if (find.pageSize && copy.pageSize) {
+    const [ours, theirs] = [copy.pageSize, find.pageSize];
+    facts.push(
+      `${ours.width}×${ours.height} → ${theirs.width}×${theirs.height}`
+    );
+    spoken.push(
+      `Page size: ${ours.width} by ${ours.height} in your copy, ${theirs.width} by ${theirs.height} in this gallery.`
+    );
+    // Below 70% of the copy's pixels, in whole numbers.
+    if (pixels(theirs) * 10 < pixels(ours) * 7) notes.push("Lower resolution");
+  }
+  if (find.pageCount && copy.pageCount) {
+    facts.push(
+      `${copy.pageCount} → ${countOf(find.pageCount, "page", "pages")}`
+    );
+    spoken.push(
+      `Pages: ${copy.pageCount} in your copy, ${find.pageCount} in this gallery.`
+    );
+    if (copy.pageCount - find.pageCount > 2) notes.push("Fewer pages");
+  }
+  return facts.length ? { facts, spoken: spoken.join(" "), notes } : null;
 }
 
 /**
@@ -113,6 +165,8 @@ export const isImprovedCopies: Guard<ImprovedCopy[]> = arrayOf(
     galleryId: isString,
     path: optional(isString),
     match: optional(isEditionMatch),
+    pageCount: optional(isNumber),
+    pageSize: optional(isPageSize),
   })
 );
 
@@ -125,6 +179,7 @@ export const isBetterEditionFindPage: Guard<BetterEditionFindPage> = objectOf({
       artists: isStringArray,
       language: nullable(isString),
       pageCount: nullable(isNumber),
+      pageSize: optional(isPageSize),
       coverUrl: nullable(isString),
       url: nullable(isString),
       foundAt: isString,

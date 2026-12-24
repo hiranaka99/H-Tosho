@@ -505,6 +505,25 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
         "INTEGER"
       );
     },
+    () => {
+      // 47: taken by the stored image fingerprints (#352), which land apart from this.
+    },
+    () => {
+      // 48: the typical page size of a stored find. Earlier finds have none
+      // until a search sees them again.
+      addColumnIfMissing(
+        sqlite,
+        "better_edition_finds",
+        "page_width",
+        "INTEGER"
+      );
+      addColumnIfMissing(
+        sqlite,
+        "better_edition_finds",
+        "page_height",
+        "INTEGER"
+      );
+    },
   ];
 }
 

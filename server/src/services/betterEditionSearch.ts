@@ -50,6 +50,7 @@ import {
   galleryKey,
 } from "../contracts/doujinProviders/index.js";
 import { isStringArray, parseJson } from "../contracts/guards.js";
+import type { PageSize } from "../contracts/pageSize.js";
 import { watchNeedsAccount } from "../contracts/watchRules.js";
 import { getDb, schema, type Db } from "../db/index.js";
 import {
@@ -561,6 +562,9 @@ const keyOf = ({ source, galleryId }: { source: string; galleryId: string }) =>
 /** Per gallery compared (`keyOf()`), the verdict on each Owned Copy it was compared with, by archive path. */
 type ImageVerdicts = ReadonlyMap<string, ReadonlyMap<string, ImageVerdict>>;
 
+/** The typical page sizes of Owned Copies, by archive path; those not read are left out. */
+type CopyPageSizes = ReadonlyMap<string, PageSize>;
+
 /** Whether an answer rests on no image at all, so it says nothing about what an earlier search saw. */
 const sawNothing = (answer: ImageAnswer | undefined) =>
   answer === "unread" || answer === "not-offered";
@@ -589,13 +593,15 @@ function matchAfter(
  * scope, those an earlier search stored, and galleries on record with no
  * archive, which lie in no library. A copy in a library left out of every
  * search therefore never appears among the finds. Each copy is stored with
- * what its match rests on.
+ * what its match rests on and its page size. A page size this search did not
+ * learn stays as an earlier one read it.
  */
 function storeFind(
   tx: Tx,
   result: DoujinSearchResult,
   improvesOn: readonly OwnedCopyRef[],
   verdicts: ReadonlyMap<string, ImageVerdict> | undefined,
+  copySizes: CopyPageSizes,
   inScope: InScope
 ): boolean {
   const stored = tx
@@ -617,18 +623,30 @@ function storeFind(
     .filter(
       (copy) => !copy.path || inScope(copy.path) || named.has(keyOf(copy))
     )
-    .map((copy): ImprovedCopy => ({
-      ...copy,
-      match: matchAfter(
-        copy.path ? verdicts?.get(copy.path) : undefined,
-        named.get(keyOf(copy))?.match
-      ),
-    }));
+    .map((copy): ImprovedCopy => {
+      const known = named.get(keyOf(copy));
+      const pageSize =
+        (copy.path && copySizes.get(copy.path)) || known?.pageSize;
+      return {
+        ...copy,
+        match: matchAfter(
+          copy.path ? verdicts?.get(copy.path) : undefined,
+          known?.match
+        ),
+        ...(pageSize ? { pageSize } : {}),
+      };
+    });
   const seen = {
     title: result.title,
     artistsJson: JSON.stringify(result.artists ?? []),
     language: result.language ?? null,
     pageCount: searchResultIdentity(result).pageCount ?? null,
+    ...(result.pageSize
+      ? {
+          pageWidth: result.pageSize.width,
+          pageHeight: result.pageSize.height,
+        }
+      : {}),
     coverUrl: result.coverUrl ?? null,
     url: result.url ?? null,
     ownedCopiesJson: JSON.stringify(ownedCopies),
@@ -703,15 +721,46 @@ async function compareFinds(
 }
 
 /**
- * Commit one accepted query: compare the images of its finds, put its results
- * through the Better Edition check against the search's library snapshot, then
- * store the finds (Better Editions of at least one Owned Copy in scope) and
- * remember the copies the query covered, in one transaction. A query with no
- * finds is remembered all the same; when any write fails, nothing of the query
- * is kept, so the next search sends it again. It also sends again a query
- * whose images were being compared when the search was cancelled: its finds are
- * kept, but not remembered as searched, and this throws once they are stored.
- * Resolves to how many finds were not stored before.
+ * Read the page sizes of the Owned Copies a query's finds were searched for.
+ * Only a find whose own page size is known has something to compare them with,
+ * so no archive is opened for any other.
+ */
+async function measureCopies(
+  results: readonly DoujinSearchResult[],
+  search: SharedSearch
+): Promise<CopyPageSizes> {
+  const { images } = search;
+  const measured = results.filter((result) => result.pageSize);
+  if (!images || !measured.length) return new Map();
+  const archives = await search.withBetterEditions(
+    measured.map(searchResultIdentity),
+    (better) =>
+      new Set(
+        findsAmong(measured, better, search).flatMap(({ searchedFor }) =>
+          searchedFor.map((copy) => copy.path)
+        )
+      )
+  );
+  const sizes = await Promise.all(
+    [...archives].map(async (archive) => {
+      const size = await images.copyPageSize(archive);
+      return size ? ([[archive, size]] as const) : [];
+    })
+  );
+  return new Map(sizes.flat());
+}
+
+/**
+ * Commit one accepted query: compare the images of its finds, read the page
+ * sizes of the copies they improve on, put its results through the Better
+ * Edition check against the search's library snapshot, then store the finds
+ * (Better Editions of at least one Owned Copy in scope) and remember the copies
+ * the query covered, in one transaction. A query with no finds is remembered
+ * all the same; when any write fails, nothing of the query is kept, so the next
+ * search sends it again. It also sends again a query whose images were being
+ * compared or measured when the search was cancelled: its finds are kept, but
+ * not remembered as searched, and this throws once they are stored. Resolves to
+ * how many finds were not stored before.
  *
  * The archives the check asks about are looked up on disk first, without
  * blocking; from the check to the commit it is synchronous, so lanes, or
@@ -724,6 +773,7 @@ async function commitQuery(
   search: SharedSearch
 ): Promise<number> {
   const verdicts = await compareFinds(results, search);
+  const copySizes = await measureCopies(results, search);
   const cutShort = verdicts.size > 0 && search.signal?.aborted === true;
   const added = await search.withBetterEditions(
     results.map(searchResultIdentity),
@@ -733,6 +783,7 @@ async function commitQuery(
         cutShort ? null : planned,
         findsAmong(results, better, search),
         verdicts,
+        copySizes,
         search
       )
   );
@@ -749,6 +800,7 @@ function storeQuery(
   covered: ArtistQuery | null,
   finds: readonly FoundEdition[],
   verdicts: ImageVerdicts,
+  copySizes: CopyPageSizes,
   search: SharedSearch
 ): number {
   const added = getDb().transaction((tx) => {
@@ -758,6 +810,7 @@ function storeQuery(
         result,
         improvesOn,
         verdicts.get(keyOf(result)),
+        copySizes,
         search.inScope
       )
     );
@@ -1261,6 +1314,9 @@ export async function listBetterEditionFinds(
         artists: isStringArray(artists) ? artists : [],
         language: row.language,
         pageCount: row.pageCount,
+        ...(row.pageWidth && row.pageHeight
+          ? { pageSize: { width: row.pageWidth, height: row.pageHeight } }
+          : {}),
         coverUrl: row.coverUrl,
         url: row.url,
         foundAt: row.foundAt,

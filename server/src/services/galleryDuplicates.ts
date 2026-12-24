@@ -1681,6 +1681,7 @@ function ownedCopiesOf(matches: DuplicateMatch[]): OwnedCopyRef[] {
       source: owned.source,
       galleryId: owned.galleryId,
       ...(owned.path ? { path: owned.path } : {}),
+      ...(owned.pageCount ? { pageCount: owned.pageCount } : {}),
     }));
 }
 

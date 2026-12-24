@@ -26,6 +26,7 @@ import type {
 import { descriptorIdentity } from "./types.js";
 import { deleteOldest } from "../lib/collections.js";
 import { hasFields, isRecord, readField } from "../contracts/guards.js";
+import { typicalPageSize, type PageSize } from "../contracts/pageSize.js";
 
 /**
  * Hitomi.la provider.
@@ -1656,6 +1657,7 @@ interface HitomiSearchDetail {
   tags: string[];
   tagNamespaces: (string | undefined)[];
   pageCount?: number;
+  pageSize?: PageSize;
   uploadedAt?: string;
   url: string;
   cover?: { hash: string; ext: "webp" | "avif" };
@@ -1703,6 +1705,7 @@ function searchDetailFrom(
     tags,
     tagNamespaces,
     pageCount: files.length || undefined,
+    pageSize: typicalPageSize(files),
     uploadedAt: toIsoDate(info.date),
     url: galleryUrlFor(info, id),
     ...(first?.hash && ext ? { cover: { hash: first.hash, ext } } : {}),
@@ -1759,6 +1762,7 @@ function searchResultFrom(
     ...(detail.groups.length ? { groups: [...detail.groups] } : {}),
     ...(detail.characters.length ? { characters: [...detail.characters] } : {}),
     pageCount: detail.pageCount,
+    ...(detail.pageSize ? { pageSize: { ...detail.pageSize } } : {}),
     url: detail.url,
     uploadedAt: detail.uploadedAt,
   };

@@ -7,6 +7,7 @@
  * `pageSampling.ts` says which pages to look at and what they add up to
  * (docs/adr/0002-better-edition-search-compares-images.md).
  */
+import type { PageSize } from "../contracts/pageSize.js";
 import { awaitWithSignal } from "../providers/lookupCache.js";
 import {
   openCopyImages,
@@ -19,6 +20,7 @@ import {
 } from "./comparedImages.js";
 import {
   openFingerprinter,
+  openPageMeasurer,
   sameCover,
   samePage,
   type Fingerprint,
@@ -56,6 +58,12 @@ export interface ImageComparison {
     gallery: ComparedGallery,
     archivePaths: readonly string[]
   ): Promise<ReadonlyMap<string, ImageVerdict>>;
+  /**
+   * The typical page size of an Owned Copy, given by archive path; null when
+   * none of its sampled pages could be read, or the search is cancelled. Asked
+   * for after `compare()`, it reads no page that was compared again.
+   */
+  copyPageSize(archivePath: string): Promise<PageSize | null>;
 }
 
 async function compareCovers(
@@ -130,7 +138,11 @@ export async function openImageComparison(
 ): Promise<ImageComparison> {
   const fingerprint = await openFingerprinter(signal);
   const galleryImages = openGalleryImages(fingerprint, signal);
-  const copyImages = openCopyImages(fingerprint, signal);
+  const copyImages = openCopyImages(
+    fingerprint,
+    await openPageMeasurer(),
+    signal
+  );
   const compare: ImageComparison["compare"] = async (gallery, archivePaths) => {
     const images = galleryImages(gallery);
     return new Map(
@@ -150,6 +162,10 @@ export async function openImageComparison(
     compare: (gallery, archivePaths) =>
       awaitWithSignal(compare(gallery, archivePaths), signal).catch(
         () => new Map()
+      ),
+    copyPageSize: (archivePath) =>
+      awaitWithSignal(copyImages(archivePath).pageSize(), signal).catch(
+        () => null
       ),
   };
 }

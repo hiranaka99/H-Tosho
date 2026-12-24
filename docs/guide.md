@@ -773,10 +773,25 @@ says what the match rests on:
 A cover or page with next to nothing on it says nothing either way, so it never
 counts as a match.
 
-When a find improves on several of your galleries, this is about the one the
-card names. Finds from before H-Tosho compared covers say nothing, and those
-from before it compared pages can say **Title match only**, until a search finds
-them again; **Search everything again** does that at once.
+Below that, the card compares your copy with the find, for example
+**1280×1810 → 2560×3620 · 32 → 31 pages**: your copy's typical page size and
+page count first, the find's after the arrow. The typical size is that of the
+middle page when a gallery's pages are put in order of size; for your copy,
+H-Tosho looks at six pages. Two notes tell you when you would lose something:
+
+- **Lower resolution**: the find's pages have less than 70% of the pixels of
+  yours.
+- **Fewer pages**: the find is more than two pages shorter.
+
+Neither note hides a find or stops you from downloading it. A value that isn't
+known for both sides is left out. Of the three sources, only Hitomi states page
+sizes in its search results, so finds from the others compare page counts only.
+
+When a find improves on several of your galleries, all of this is about the one
+the card names. Finds from before H-Tosho compared covers or sizes say nothing
+about them, and those from before it compared pages can say **Title match
+only**, until a search finds them again; **Search everything again** does that
+at once.
 
 Open the card to preview its pages. **Download** opens the same
 **Download better edition** review as anywhere else in Discover; once the

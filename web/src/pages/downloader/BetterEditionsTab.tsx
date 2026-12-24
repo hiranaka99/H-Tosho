@@ -3,6 +3,7 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { EyeOff, Sparkles } from "lucide-react";
 import {
+  compareWithCopy,
   EDITION_MATCH_LABELS,
   type BetterEditionFindView,
 } from "../../../../server/src/contracts/betterEditionSearch";
@@ -133,7 +134,7 @@ export function BetterEditionsTab({
   const cards = React.useMemo(
     () =>
       (finds.data?.items ?? []).map((find) => {
-        const match = find.ownedCopies.at(0)?.match;
+        const first = find.ownedCopies.at(0);
         return {
           key: `${find.source}:${find.galleryId}`,
           item: {
@@ -149,7 +150,8 @@ export function BetterEditionsTab({
             ...(find.url ? { url: find.url } : {}),
           } satisfies DoujinSearchResult,
           improvesOn: find.ownedCopies.map((copy) => copy.title),
-          matchEvidence: match && EDITION_MATCH_LABELS[match],
+          matchEvidence: first?.match && EDITION_MATCH_LABELS[first.match],
+          comparison: first && compareWithCopy(find, first),
         };
       }),
     [finds.data]
@@ -193,35 +195,38 @@ export function BetterEditionsTab({
               : `${total} better ${total === 1 ? "edition" : "editions"} waiting`}
           </h2>
           <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-            {cards.map(({ key, item, improvesOn, matchEvidence }, index) => (
-              <div
-                key={key}
-                data-better-edition-find
-                className="flex min-w-0 flex-col [&>article]:flex-1"
-              >
-                <GalleryCard
-                  item={item}
-                  priority={index < PRIORITY_COVERS}
-                  onOpen={onOpen}
-                  onDownload={onDownload}
-                  starting={pendingKeys.has(key)}
-                  downloadSetup={downloadSetup}
-                  ownership={BETTER_EDITION}
-                  display="discovery"
-                  improvesOn={improvesOn}
-                  matchEvidence={matchEvidence}
-                  review={{
-                    state: changing.has(key)
-                      ? "pending"
-                      : view === "dismissed"
-                        ? "reviewed"
-                        : "unreviewed",
-                    onChange: setDismissed,
-                    wording: FIND_WORDING,
-                  }}
-                />
-              </div>
-            ))}
+            {cards.map(
+              ({ key, item, improvesOn, matchEvidence, comparison }, index) => (
+                <div
+                  key={key}
+                  data-better-edition-find
+                  className="flex min-w-0 flex-col [&>article]:flex-1"
+                >
+                  <GalleryCard
+                    item={item}
+                    priority={index < PRIORITY_COVERS}
+                    onOpen={onOpen}
+                    onDownload={onDownload}
+                    starting={pendingKeys.has(key)}
+                    downloadSetup={downloadSetup}
+                    ownership={BETTER_EDITION}
+                    display="discovery"
+                    improvesOn={improvesOn}
+                    matchEvidence={matchEvidence}
+                    comparison={comparison}
+                    review={{
+                      state: changing.has(key)
+                        ? "pending"
+                        : view === "dismissed"
+                          ? "reviewed"
+                          : "unreviewed",
+                      onChange: setDismissed,
+                      wording: FIND_WORDING,
+                    }}
+                  />
+                </div>
+              )
+            )}
           </div>
           <Pager
             page={shownPage}
