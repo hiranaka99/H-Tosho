@@ -38,8 +38,10 @@ export const isSeriesDeletionReply = objectOf({
   dir: nullable(isString),
   reason: nullable(isString),
   files: arrayOf(objectOf({ path: isString, name: isString })),
+  count: isNumber,
   unlisted: isNumber,
   onlyFile: isBoolean,
+  wholeFolder: isBoolean,
 });
 export const isCbzImagesReply = objectOf({
   path: isString,

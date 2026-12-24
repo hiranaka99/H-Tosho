@@ -180,6 +180,9 @@ const BULK_UNMATCH_CONCURRENCY = 4;
 /** Chips shown in the selection bar before the rest fold behind "+N more". */
 const SELECTION_CHIP_LIMIT = 12;
 
+const fileCount = (count: number) =>
+  count === 1 ? "1 file" : `${count} files`;
+
 // Dialogs open on demand, so they stay out of the shelf's first paint and are
 // fetched once the shelf is idle; the first open is then as quick as before.
 const loadIdentifyModal = () => import("../components/IdentifyModal");
@@ -1268,6 +1271,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
     id: number;
     name: string;
     dir: string;
+    count: number;
+    unlisted: number;
+    wholeFolder: boolean;
   } | null>(null);
   const [deleteArchiveTarget, setDeleteArchiveTarget] =
     React.useState<DeleteArchiveTarget | null>(null);
@@ -1863,7 +1869,14 @@ export function Libraries({ review = false }: { review?: boolean }) {
           description: res.reason ?? undefined,
         });
       else if (!oneFile)
-        setDeleteTarget({ id: row.id, name: row.name, dir: res.dir });
+        setDeleteTarget({
+          id: row.id,
+          name: row.name,
+          dir: res.dir,
+          count: res.count,
+          unlisted: res.unlisted,
+          wholeFolder: res.wholeFolder,
+        });
       else if (res.files.length)
         setDeleteArchiveTarget({
           id: row.id,
@@ -1902,7 +1915,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
         tone: "success",
         title: `Deleting “${target.name}”`,
         description:
-          "The folder is being removed in the background — follow progress on the Tasks page.",
+          "The files are being removed in the background — follow progress on the Tasks page.",
       });
     },
     onError: (e) =>
@@ -2751,7 +2764,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
               title="Delete series files?"
               description={
                 deleteTarget
-                  ? `This permanently deletes the folder containing “${deleteTarget.name}” and its .cbz files:`
+                  ? deleteTarget.wholeFolder
+                    ? `This permanently deletes the folder containing “${deleteTarget.name}”, with its ${fileCount(deleteTarget.count)}:`
+                    : `This permanently deletes ${fileCount(deleteTarget.count)} of “${deleteTarget.name}” from this folder:`
                   : ""
               }
               details={
@@ -2760,6 +2775,16 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     <code className="break-all rounded bg-surface-2 px-2 py-1.5 font-mono text-xs text-foreground">
                       {deleteTarget.dir}
                     </code>
+                    {deleteTarget.unlisted > 0 && (
+                      <p>
+                        {deleteTarget.unlisted === 1
+                          ? "1 other file in this folder stays"
+                          : `${deleteTarget.unlisted} other files in this folder stay`}{" "}
+                        because Kavita does not list{" "}
+                        {deleteTarget.unlisted === 1 ? "it" : "them"} under this
+                        series.
+                      </p>
+                    )}
                     <p>
                       Kavita drops the series on its next scan. This cannot be
                       undone.

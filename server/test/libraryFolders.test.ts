@@ -532,6 +532,10 @@ test("locates and renames mapped Manga archives without changing an identically 
         name,
         folderPath: `/kavita/Manga/${title}`,
       });
+    if (url.includes("/Search/chapters-by-series?"))
+      return Response.json([
+        { files: [{ filePath: `/kavita/Manga/${title}/Chapter 1.cbz` }] },
+      ]);
     if (url.endsWith("/Series/update")) {
       name = JSON.parse(String(init?.body)).name;
       return Response.json({});

@@ -4,8 +4,17 @@ import { errnoCode } from "../contracts/guards.js";
 import type { KavitaClient } from "../kavita/client.js";
 import { createPathTranslator } from "../kavita/libraryPaths.js";
 import type { KavitaLibrary, KavitaSeries } from "../kavita/types.js";
-import { canonicalPathAsync, pathContains } from "../lib/paths.js";
-import { resolveSeriesArchives } from "./seriesFiles.js";
+import {
+  canonicalPathAsync,
+  isPathUnreachable,
+  pathContains,
+} from "../lib/paths.js";
+import {
+  fileKey,
+  noRecordedFiles,
+  recordedFiles,
+  resolveSeriesArchives,
+} from "./seriesFiles.js";
 import { getDownloaderSettings } from "./settings.js";
 
 type SeriesInLibrary = Pick<KavitaSeries, "id" | "libraryId" | "folderPath">;
@@ -64,28 +73,6 @@ export async function resolveSeriesDeletion(
       reason: `Refusing to delete ${dir}: it is not strictly inside a known library root`,
     };
   return { dir, reason: null, files };
-}
-
-/** One spelling per file: Kavita's separators and, on Windows, letter case vary. */
-function fileKey(file: string): string {
-  const resolved = path.resolve(file);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-}
-
-/** The host files Kavita records for a series, as `fileKey()` spells them. */
-async function recordedFiles(
-  client: Pick<KavitaClient, "getChaptersBySeries">,
-  seriesId: number
-): Promise<Set<string>> {
-  const paths = createPathTranslator();
-  const chapters = await client.getChaptersBySeries(seriesId);
-  return new Set(
-    chapters.flatMap((chapter) =>
-      (chapter.files ?? []).flatMap(({ filePath }) =>
-        filePath ? [fileKey(paths.toHost(filePath))] : []
-      )
-    )
-  );
 }
 
 /** Whether Kavita still records `file` for the series. */
@@ -147,4 +134,137 @@ export async function deletableArchives(
     unlisted: folder.files.length - own.length,
     onlyFile,
   };
+}
+
+/** Folders that thumbnailers and macOS add; Kavita ignores them too. */
+const SYSTEM_FOLDERS = new Set([
+  "@eadir",
+  ".@__thumb",
+  "__macosx",
+  ".yacreaderlibrary",
+]);
+const COVER_FILE =
+  /^(?:cover|folder|poster|thumb|thumbnail|banner|fanart|logo)\.(?:jpe?g|png|webp|gif|avif|bmp)$/i;
+const METADATA_FILE = /\.(?:xml|json|opf|nfo|txt|url|db|ini)$/i;
+
+/**
+ * Whether a file only accompanies the books around it: a cover, metadata or a
+ * system file. Anything else, such as a page image or a book in any format,
+ * may be another series' content or not scanned by Kavita yet.
+ */
+function isSideFile(relative: string): boolean {
+  const segments = relative.split(/[\\/]/);
+  const name = segments.pop() ?? "";
+  return (
+    segments.some((segment) => SYSTEM_FOLDERS.has(segment.toLowerCase())) ||
+    name.startsWith("._") ||
+    name === ".DS_Store" ||
+    COVER_FILE.test(name) ||
+    METADATA_FILE.test(name)
+  );
+}
+
+/** Everything under `dir`, folders before their contents. Links are entries, never followed. */
+async function walkFolder(
+  dir: string
+): Promise<{ files: string[]; folders: string[] }> {
+  const files: string[] = [];
+  const folders = [dir];
+  // The list grows while it is walked.
+  for (const folder of folders)
+    for (const entry of await fs.promises.readdir(folder, {
+      withFileTypes: true,
+    }))
+      (entry.isDirectory() ? folders : files).push(
+        path.join(folder, entry.name)
+      );
+  return { files, folders };
+}
+
+export type SeriesFilesDeletion =
+  | {
+      reason: null;
+      /** How many files Kavita records for the series, in any format. */
+      own: number;
+      /** Files that stay: Kavita does not record them for this series. */
+      unlisted: number;
+      /** Nothing else is in the folder, so the folder goes too. */
+      wholeFolder: boolean;
+      /** The files to delete, then the folders to remove once empty. */
+      files: string[];
+      folders: string[];
+    }
+  | { reason: string };
+
+/**
+ * What "Delete files" deletes from `dir`, a folder `resolveSeriesDeletion()`
+ * accepted: all of it when nothing in it can belong to another series,
+ * otherwise only the files Kavita records for this one. The dialog and the
+ * delete Task both ask here, the Task again right before it deletes.
+ */
+export async function planSeriesFilesDeletion(
+  client: Pick<KavitaClient, "getChaptersBySeries">,
+  seriesId: number,
+  dir: string
+): Promise<SeriesFilesDeletion> {
+  const recorded = await recordedFiles(client, seriesId);
+  let found: Awaited<ReturnType<typeof walkFolder>>;
+  try {
+    found = await walkFolder(path.resolve(dir));
+  } catch (error) {
+    if (!isPathUnreachable(error)) throw error;
+    return {
+      reason: `H-Tosho cannot read everything in "${dir}", so it cannot tell which files belong to this series. Check the folder's permissions, then try again.`,
+    };
+  }
+  const own = found.files.filter((file) => recorded.has(fileKey(file)));
+  const unlisted = found.files.filter(
+    (file) =>
+      !recorded.has(fileKey(file)) && !isSideFile(path.relative(dir, file))
+  ).length;
+  if (unlisted && !own.length) return { reason: noRecordedFiles(dir) };
+  const wholeFolder = unlisted === 0;
+  return {
+    reason: null,
+    own: own.length,
+    unlisted,
+    wholeFolder,
+    files: wholeFolder ? found.files : own,
+    folders: wholeFolder
+      ? found.folders
+      : found.folders
+          .slice(1)
+          .filter((folder) => own.some((file) => pathContains(folder, file))),
+  };
+}
+
+/** A `catch` handler that ignores only errors with these codes. */
+const ignoring =
+  (...codes: string[]) =>
+  (error: unknown) => {
+    if (!codes.includes(errnoCode(error) ?? "")) throw error;
+  };
+
+/**
+ * Carry out a plan. Files go one by one and folders only when empty, so a file
+ * that appeared since the plan was made survives. Returns whether `dir` itself
+ * is gone.
+ */
+export async function deleteSeriesFiles(
+  dir: string,
+  plan: Extract<SeriesFilesDeletion, { reason: null }>
+): Promise<boolean> {
+  const root = path.resolve(dir);
+  if (plan.wholeFolder && (await fs.promises.lstat(root)).isSymbolicLink()) {
+    // Only the link is in the library; what it points to stays.
+    await fs.promises.unlink(root);
+    return true;
+  }
+  for (const file of plan.files)
+    await fs.promises.unlink(file).catch(ignoring("ENOENT"));
+  for (const folder of plan.folders.toReversed())
+    await fs.promises
+      .rmdir(folder)
+      .catch(ignoring("ENOENT", "ENOTEMPTY", "EEXIST"));
+  return plan.wholeFolder && (await isGone(root));
 }

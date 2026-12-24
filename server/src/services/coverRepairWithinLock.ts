@@ -23,7 +23,7 @@ import {
 } from "./metadataHistory.js";
 import { getFieldPolicy } from "./fieldPolicies.js";
 import { invalidateSeriesCoverCache } from "./seriesCoverCache.js";
-import { resolveSeriesArchives } from "./seriesFiles.js";
+import { resolveOwnSeriesArchives } from "./seriesFiles.js";
 
 /**
  * How long a repair waits for Kavita's forced refresh to produce a cover.
@@ -64,6 +64,7 @@ export type CoverRepairClient = Pick<
   | "getVolumeForCoverHistory"
   | "refreshSeriesMetadata"
   | "getLibraries"
+  | "getChaptersBySeries"
   | "updateSeriesCover"
   | "isTaskRunning"
 >;
@@ -215,7 +216,7 @@ async function refreshedCover(
 
 type FirstPage =
   | { kind: "found"; data: Buffer }
-  /** H-Tosho reached no CBZ file of the series. */
+  /** H-Tosho reached no CBZ file it can tell to be the series' own. */
   | { kind: "no-archives"; reason: string }
   /** It reached the archives, but none has a readable image page. */
   | { kind: "unreadable"; dir: string; archives: number };
@@ -223,10 +224,10 @@ type FirstPage =
 /** The first page of the series' first archive that has one. */
 async function firstPage(
   client: CoverRepairClient,
-  series: { libraryId: number; folderPath?: string | null }
+  series: { id: number; libraryId: number; folderPath?: string | null }
 ): Promise<FirstPage> {
-  const { dir, files, reason } = await resolveSeriesArchives(
-    await client.getLibraries(),
+  const { dir, files, reason } = await resolveOwnSeriesArchives(
+    client,
     series,
     "root"
   );

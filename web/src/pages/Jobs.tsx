@@ -423,7 +423,7 @@ const JOB_PURPOSE: Record<string, string> = {
   "edit-comicinfo": "Rewrite ComicInfo.xml in the selected archive",
   "merge-series":
     "Move archives into one series folder and update chapter metadata",
-  "delete-series": "Delete the series folder and request a Kavita rescan",
+  "delete-series": "Delete the series' files and request a Kavita rescan",
   "delete-archive": "Delete the selected archive and request a Kavita rescan",
   "find-better-editions":
     "Search each Doujin Provider for better editions of the galleries in this series, or in the libraries ticked for the search. Nothing is downloaded",
@@ -537,7 +537,7 @@ function jobOutcome(job: Job): string {
     typeof result.deleted === "number"
   ) {
     parts.push(
-      `${result.deleted} ${result.deleted === 1 ? "archive" : "archives"} deleted`
+      `${result.deleted} ${result.deleted === 1 ? "file" : "files"} deleted`
     );
     if (result.rescanPending === true)
       parts.push("Kavita lists the file until its next scan has run");
@@ -664,7 +664,7 @@ function jobSummary(job: Job): string | null {
     (job.type === "delete-series" || job.type === "delete-archive") &&
     typeof result.deleted === "number"
   )
-    return `${result.deleted} ${result.deleted === 1 ? "archive" : "archives"} deleted`;
+    return `${result.deleted} ${result.deleted === 1 ? "file" : "files"} deleted`;
   if (job.type === "merge-series" && typeof result.processed === "number") {
     return `${result.processed} ${result.processed === 1 ? "archive" : "archives"} merged${typeof result.failed === "number" && result.failed > 0 ? ` · ${result.failed} failed` : ""}`;
   }

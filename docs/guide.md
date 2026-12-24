@@ -85,6 +85,10 @@ only the match's link.
 Applied series and volume covers are locked in Kavita so later scans keep them.
 In the metadata comparison, expand **Protected from H-Tosho sync** to protect
 individual fields across future provider updates. Changes save immediately.
+A new title is also written into the `.cbz` files Kavita records for the series.
+Other files in the same folder, such as another series' or ones Kavita hasn't
+scanned yet, keep theirs, and the Task log says how many. If Kavita lists none
+of the folder's files under the series, the title is not changed.
 Protected titles also skip CBZ title rewrites; cover protection includes volume
 covers. Unmatch retains protected values. Unlock a field before syncing it;
 deliberate edits in the ComicInfo editor remain allowed. When protection keeps a
@@ -437,9 +441,18 @@ To delete a single chapter or volume, choose **Delete one file** in the same
 menu, pick the `.cbz` file and confirm with **Delete file**. The series' other
 files stay. The list holds the files Kavita records for this series, so scan the
 library in Kavita first if a new file is missing from it. When several series
-share the folder, the other series' files are left out. **Delete files** removes
-the whole series folder instead. Both are permanent, run as Tasks and ask Kavita
-to rescan. Neither works on a series whose folder is the library folder itself.
+share the folder, the other series' files are left out.
+
+**Delete files** deletes all of a series' files. When the folder holds nothing
+else, the folder goes too, with its covers and metadata files. When it holds
+other files, such as another series' or ones Kavita hasn't scanned yet, only the
+files Kavita records for this series are deleted, along with subfolders that end
+up empty. The confirmation says how many files are deleted and how many stay. If
+Kavita lists none of the folder's files under this series, nothing is deleted:
+scan the library in Kavita and check your library path mappings first.
+
+Both are permanent, run as Tasks and ask Kavita to rescan. Neither works on a
+series whose folder is the library folder itself.
 
 To combine related series, choose **Select to merge**, select the ones to combine,
 and use the merge action. On phones, sorting and selection are under

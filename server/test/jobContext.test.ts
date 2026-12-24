@@ -363,6 +363,10 @@ test("delete snapshots target before files disappear", async () => {
         name: "Removed title",
         folderPath: dir,
       });
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json([
+        { files: [{ filePath: path.join(dir, "chapter.cbz") }] },
+      ]);
     return Response.json({});
   }) as typeof fetch;
   const id = insertJob("delete-series", { seriesId: 50 });

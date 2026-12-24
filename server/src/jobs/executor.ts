@@ -39,12 +39,13 @@ import {
 } from "../kavita/libraryOperations.js";
 import { eq, inArray } from "drizzle-orm";
 import path from "node:path";
-import fs from "node:fs";
 import { getDb, schema } from "../db/index.js";
 import { KavitaClient } from "../kavita/client.js";
 import {
   deletableArchives,
+  deleteSeriesFiles,
   kavitaRecordsFile,
+  planSeriesFilesDeletion,
   resolveSeriesDeletion,
 } from "../services/seriesDeletion.js";
 import { invalidateDuplicateFolder } from "../services/galleryDuplicates.js";
@@ -338,6 +339,8 @@ async function matchAndApply(
     for (const warning of result.warnings) log?.("warn", warning);
     const kept = describeKeptProtected(result.keptProtected);
     if (kept) log?.("info", `${series.name}: ${kept}`);
+    const keptFiles = describeKeptTitleFiles(result.titleFilesKept);
+    if (keptFiles) log?.("info", `${series.name}: ${keptFiles}`);
     base.errors = result.errors;
     base.keptProtected = result.keptProtected;
     base.coverUrl = meta.coverUrl ?? best.coverUrl;
@@ -391,6 +394,14 @@ async function matchAndApply(
     log?.("error", `${series.name}: ${msg}`);
   }
   return base;
+}
+
+/** Task log line for the archives a title change left alone, or null for none. */
+function describeKeptTitleFiles(count: number): string | null {
+  if (!count) return null;
+  return count === 1
+    ? "1 other .cbz file in the folder kept its title because Kavita does not list it under this series"
+    : `${count} other .cbz files in the folder kept their titles because Kavita does not list them under this series`;
 }
 
 function connectedClientOrNull(): KavitaClient | null {
@@ -454,6 +465,8 @@ async function runApplySeries(
   for (const warning of result.warnings) log("warn", warning);
   const kept = describeKeptProtected(result.keptProtected);
   if (kept) log("info", kept);
+  const keptFiles = describeKeptTitleFiles(result.titleFilesKept);
+  if (keptFiles) log("info", keptFiles);
   log(
     ok && result.warnings.length === 0 ? "success" : "warn",
     `${result.name} -> ${p.providerId}${ok ? "" : ` — ${result.errors.join("; ")}`}`
@@ -1024,24 +1037,39 @@ async function runDeleteSeriesJob(
 ): Promise<JobResult> {
   const {
     client,
+    series,
     lib,
-    folder: { dir, files },
+    folder: { dir },
   } = await resolveDeletion(job);
-  const archives = await archiveMutations.run(
+  const deleted = await archiveMutations.run(
     [await archiveResourceAsync(dir)],
     async () => {
+      // Read once the folder is held: it can have changed since the dialog
+      // opened, and while this waited for a download into it.
+      const plan = await planSeriesFilesDeletion(client, series.id, dir);
       throwIfJobCancelled(job.id);
-      // The archives the folder held when it was resolved; the whole folder
-      // goes, so this count is only what the delete reports.
-      log("info", `Deleting ${dir} (${files.length} archive(s))`);
+      if (plan.reason !== null) throw new Error(plan.reason);
+      const { own, unlisted, wholeFolder } = plan;
+      log(
+        "info",
+        wholeFolder
+          ? `Deleting ${dir} (${own} file(s) of this series)`
+          : `Deleting ${own} file(s) of this series from ${dir}. ${unlisted === 1 ? "1 other file there stays" : `${unlisted} other files there stay`} because Kavita does not list ${unlisted === 1 ? "it" : "them"} under this series`
+      );
+      let folderGone: boolean;
       try {
-        await fs.promises.rm(dir, { recursive: true });
+        folderGone = await deleteSeriesFiles(dir, plan);
       } finally {
-        // Even a failed recursive removal can have deleted some archives.
+        // Even a failed removal can have deleted some archives.
         invalidateDuplicateFolder(dir);
       }
-      log("success", `Deleted ${dir}`);
-      return files.length;
+      log(
+        "success",
+        folderGone
+          ? `Deleted ${dir}`
+          : `Deleted ${own} file(s) of this series from ${dir}`
+      );
+      return own;
     },
     signal
   );
@@ -1057,7 +1085,7 @@ async function runDeleteSeriesJob(
       `Kavita rescan failed: ${e instanceof Error ? e.message : String(e)}`
     );
   }
-  return { deleted: archives };
+  return { deleted };
 }
 
 /** Delete one archive of a series; its other files and its folder stay. */

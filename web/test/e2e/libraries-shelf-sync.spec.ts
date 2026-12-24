@@ -163,8 +163,10 @@ test("Delete files shows which folder it is resolving, then queues deletion from
           dir: folder,
           reason: null,
           files: [],
+          count: 3,
           unlisted: 0,
           onlyFile: false,
+          wholeFolder: true,
         },
       });
     }
@@ -203,6 +205,10 @@ test("Delete files shows which folder it is resolving, then queues deletion from
     release();
   }
   await expect(dialog).toContainText(folder);
+  await expect(dialog).toContainText(
+    "deletes the folder containing “Delete me”, with its 3 files"
+  );
+  await expect(dialog).not.toContainText("other file");
   await expect(pending).toBeHidden();
   expect(files).toBe("false");
 
@@ -214,6 +220,39 @@ test("Delete files shows which folder it is resolving, then queues deletion from
   await expect(page.getByLabel("Library activity")).toBeVisible({
     timeout: 3_000,
   });
+});
+
+test("Delete files says which files stay in a folder several series share", async ({
+  page,
+}) => {
+  await mockShelves(page, { [MANGA]: [series(21, "Work A")] });
+  await mockTasks(page);
+  await page.route(
+    (url) => url.pathname === "/api/cbz/series/21/deletion",
+    (route) =>
+      route.fulfill({
+        json: {
+          seriesId: 21,
+          dir: "C:/Library/Manga/Artist",
+          reason: null,
+          files: [],
+          count: 1,
+          unlisted: 4,
+          onlyFile: false,
+          wholeFolder: false,
+        },
+      })
+  );
+  await signIn(page);
+  await page.goto(`/libraries/${MANGA}`);
+  await cardMenu(page, "Work A", "Delete files");
+  const dialog = page.getByRole("dialog").or(page.getByRole("alertdialog"));
+  await expect(dialog).toContainText(
+    "deletes 1 file of “Work A” from this folder"
+  );
+  await expect(dialog).toContainText(
+    "4 other files in this folder stay because Kavita does not list them under this series."
+  );
 });
 
 test("Delete one file queues only the file picked in the dialog", async ({
@@ -234,8 +273,10 @@ test("Delete one file queues only the file picked in the dialog", async ({
             path: `${folder}/Chapter ${30 - i}.cbz`,
             name: `Chapter ${30 - i}.cbz`,
           })),
+          count: 30,
           unlisted: 2,
           onlyFile: false,
+          wholeFolder: false,
         },
       })
   );
@@ -280,8 +321,10 @@ for (const { failure, response, title, detail } of [
         dir: null,
         reason: "The mapped folder is unavailable",
         files: [],
+        count: 0,
         unlisted: 0,
         onlyFile: false,
+        wholeFolder: false,
       },
     },
     title: "Cannot delete this series' files",

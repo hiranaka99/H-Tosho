@@ -254,8 +254,12 @@ behaviour is documented in the [README](../README.md) and the
   the series unavailable: `root` only the series folder, skipping unreadable
   subfolders, `recursive` (series sync) any of them. When a folder is
   unavailable the module writes the whole message (the Kavita folder, then the
-  mount or mapping advice) and every caller reports it as given. Series
-  deletion counts the archives it reports from the resolved list.
+  mount or mapping advice) and every caller reports it as given. Kavita reports
+  the first folder below the library root, so several series can share one.
+  Title rewrites and first-page covers therefore use
+  `resolveOwnSeriesArchives()`, which keeps only the files Kavita records for
+  the series (`chapters-by-series`, mapped to host paths) and makes a folder
+  with none of them unavailable.
 - `services/seriesDeletion.ts` decides what may be deleted of a series. The
   delete Tasks and `GET /cbz/series/:id/deletion`, which the Libraries dialogs
   read, both ask it, so a dialog never offers what its Task refuses. The folder
@@ -263,7 +267,12 @@ behaviour is documented in the [README](../README.md) and the
   root by canonical path (`canonicalPath()`), so a folder Kavita reports in other
   letter case still passes on Windows. Several series can share a folder, so a
   single archive must also be a file Kavita records for the series
-  (`chapters-by-series`). After deleting one, the Task waits up to two minutes
+  (`chapters-by-series`). `planSeriesFilesDeletion()` applies the same test to
+  the whole folder, in every format and at any depth: only when nothing but
+  covers, metadata and system files is left over does the folder go too,
+  otherwise just the recorded files, and with none recorded nothing. The Task
+  plans again once it holds the folder, and deletes file by file, so a file
+  that arrives meanwhile survives. After deleting one, the Task waits up to two minutes
   for Kavita to drop the file, so its Settle refreshes from current data;
   otherwise its result carries `rescanPending`.
 - `services/matchSuggestions.ts` discovers candidates for unmatched series

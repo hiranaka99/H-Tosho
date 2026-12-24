@@ -1,8 +1,11 @@
 import path from "node:path";
+import type { KavitaClient } from "../kavita/client.js";
 import type { KavitaLibrary } from "../kavita/types.js";
 import { listCbzFilesAsync } from "../lib/cbz.js";
+import { errMsg } from "../lib/errors.js";
 import { isPathUnreachable } from "../lib/paths.js";
 import {
+  createPathTranslator,
   discoverSeriesHostDirectory,
   exactSeriesHostDirectory,
   libraryRootFor,
@@ -84,6 +87,71 @@ export function listSeriesArchives(
   depth: SeriesArchiveDepth
 ): Promise<SeriesArchives> {
   return seriesArchives(libraries, series, depth, { discover: true });
+}
+
+/** One spelling per file: Kavita's separators and, on Windows, letter case vary. */
+export function fileKey(file: string): string {
+  const resolved = path.resolve(file);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+/** The host files Kavita records for a series, as `fileKey()` spells them. */
+export async function recordedFiles(
+  client: Pick<KavitaClient, "getChaptersBySeries">,
+  seriesId: number
+): Promise<Set<string>> {
+  const paths = createPathTranslator();
+  const chapters = await client.getChaptersBySeries(seriesId);
+  return new Set(
+    chapters.flatMap((chapter) =>
+      (chapter.files ?? []).flatMap(({ filePath }) =>
+        filePath ? [fileKey(paths.toHost(filePath))] : []
+      )
+    )
+  );
+}
+
+/** Why none of the files in `dir` can be taken for the series' own. */
+export const noRecordedFiles = (dir: string) =>
+  `Kavita does not list any file in "${dir}" under this series. Scan the library in Kavita, check the Library Path Mapping in Settings → Kavita → Kavita library folders, then try again.`;
+
+/**
+ * {@link resolveSeriesArchives} without the archives Kavita does not record
+ * for the series, which `unlisted` counts: Kavita reports the first folder
+ * below the library root, so several series, such as an artist's, can share
+ * one. A folder with archives of which none can be told to be the series' own
+ * is unavailable, with the reason.
+ */
+export async function resolveOwnSeriesArchives(
+  client: Pick<KavitaClient, "getLibraries" | "getChaptersBySeries">,
+  series: SeriesToLocate & { id: number },
+  depth: SeriesArchiveDepth
+): Promise<SeriesArchives & { unlisted: number }> {
+  const found = await resolveSeriesArchives(
+    await client.getLibraries(),
+    series,
+    depth
+  );
+  if (found.dir === null || !found.files.length)
+    return { ...found, unlisted: 0 };
+  const unavailable = (reason: string) => ({
+    dir: null,
+    reason,
+    files: [],
+    unlisted: found.files.length,
+  });
+  let recorded: Set<string>;
+  try {
+    recorded = await recordedFiles(client, series.id);
+  } catch (error) {
+    return unavailable(
+      `Kavita did not say which files in "${found.dir}" belong to this series: ${errMsg(error)}`
+    );
+  }
+  const files = found.files.filter((file) => recorded.has(fileKey(file)));
+  return files.length
+    ? { ...found, files, unlisted: found.files.length - files.length }
+    : unavailable(noRecordedFiles(found.dir));
 }
 
 type FoundFolder = { dir: string | null; mappedPath?: string };

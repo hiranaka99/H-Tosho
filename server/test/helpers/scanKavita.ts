@@ -8,6 +8,8 @@ export interface FakeDetails {
   series?: object;
   metadata?: object;
   volumes?: object[];
+  /** The files Kavita records for the series, as Kavita spells their paths. */
+  files?: string[];
 }
 
 const READ_ONLY_POSTS = /\/(Series\/all-v2|Library\/scan(-all)?)(\?|$)/;
@@ -114,6 +116,13 @@ export function fakeKavita(
     const volumes = /\/Series\/volumes\?seriesId=(\d+)/.exec(url);
     if (volumes)
       return Response.json(state.details[Number(volumes[1])]?.volumes ?? []);
+    const chapters = /\/Search\/chapters-by-series\?seriesId=(\d+)/.exec(url);
+    if (chapters)
+      return Response.json(
+        (state.details[Number(chapters[1])]?.files ?? []).map(
+          (filePath, index) => ({ id: index + 1, files: [{ filePath }] })
+        )
+      );
     const one = /\/Series\/(\d+)$/.exec(url);
     if (one) return Response.json(series(Number(one[1])));
     if (/\/(Library|Series)\//.test(url)) return Response.json({});

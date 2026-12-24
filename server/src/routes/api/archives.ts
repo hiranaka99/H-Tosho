@@ -6,6 +6,7 @@ import { getDownloaderSettings } from "../../services/settings.js";
 import { listSeriesArchives } from "../../services/seriesFiles.js";
 import {
   deletableArchives,
+  planSeriesFilesDeletion,
   resolveSeriesDeletion,
 } from "../../services/seriesDeletion.js";
 import {
@@ -223,7 +224,10 @@ async function openRequestedCbz(
 
 /**
  * What the delete Tasks would accept for a series: its folder, or the reason
- * nothing may be deleted, and its own archives unless `files=false`.
+ * nothing may be deleted, with how many files are its own (`count`) and how
+ * many others the folder holds (`unlisted`). "Delete one file" gets the own
+ * archives to pick from; `files=false`, for "Delete files", counts files in
+ * every format and says whether the whole folder goes.
  */
 api.get("/cbz/series/:id/deletion", async (c) => {
   const id = intParam(c.req.param("id"));
@@ -240,12 +244,39 @@ api.get("/cbz/series/:id/deletion", async (c) => {
     await client.getLibraries({ fresh: true }),
     series
   );
-  const { dir, reason } = folder;
-  const archives =
-    folder.dir === null || c.req.query("files") === "false"
-      ? { files: [], unlisted: 0, onlyFile: false }
-      : await deletableArchives(client, id, folder);
-  return c.json({ seriesId: id, dir, reason, ...archives });
+  const nothing = {
+    seriesId: id,
+    files: [],
+    count: 0,
+    unlisted: 0,
+    onlyFile: false,
+    wholeFolder: false,
+  };
+  if (folder.dir === null) return c.json({ ...nothing, ...folder });
+  const { dir } = folder;
+  if (c.req.query("files") === "false") {
+    const plan = await planSeriesFilesDeletion(client, id, dir);
+    return c.json(
+      plan.reason === null
+        ? {
+            ...nothing,
+            dir,
+            reason: null,
+            count: plan.own,
+            unlisted: plan.unlisted,
+            wholeFolder: plan.wholeFolder,
+          }
+        : { ...nothing, dir: null, reason: plan.reason }
+    );
+  }
+  const archives = await deletableArchives(client, id, folder);
+  return c.json({
+    ...nothing,
+    dir,
+    reason: null,
+    ...archives,
+    count: archives.files.length,
+  });
 });
 
 /** List the .cbz archives on disk for a Kavita series (host-side path resolution). */

@@ -55,7 +55,10 @@ export const cbzSeriesFiles = (
   );
 };
 
-/** What may be deleted of a series: its folder and, with `files`, its archives. */
+/**
+ * What may be deleted of a series: with `files` the archives to pick one from,
+ * otherwise how many files "Delete files" deletes and how many stay.
+ */
 export const seriesDeletion = (seriesId: number, files: boolean) =>
   requestGet(
     isSeriesDeletionReply,
