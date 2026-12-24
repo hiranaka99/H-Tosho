@@ -9,6 +9,9 @@ import { statesCensorship } from "../services/unifiedTitle.js";
  * helpers used by the scraper modules and the queue writer.
  */
 
+/** How many tags a downloaded gallery, and an nHentai search result, keeps. */
+export const GALLERY_TAG_LIMIT = 40;
+
 /**
  * Whether a gallery's next tag is kept in a list capped at `limit`: one that
  * states the gallery's censorship always is, because the Better Edition check

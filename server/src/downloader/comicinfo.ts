@@ -14,7 +14,8 @@ function cdata(value: string | null | undefined): string {
   return `<![CDATA[${safe}]]>`;
 }
 
-function clean(values?: (string | null | undefined)[]): string {
+/** Names as ComicInfo lists them: trimmed, each once whatever its case, comma-separated. */
+export function joinNames(values?: (string | null | undefined)[]): string {
   if (!values?.length) return "";
   // de-duplicate while preserving order
   const seen = new Set<string>();
@@ -61,7 +62,7 @@ export interface ComicInfoFields {
 }
 
 export function buildComicInfoFields(g: DoujinGallery): ComicInfoFields {
-  const artists = clean(g.artists);
+  const artists = joinNames(g.artists);
   // Series is the primary series name, or falls back to the gallery title.
   const series = (g.series ?? "").trim() || g.title.trim();
   // Doujinshi "genres" are the gendered content tags (female:/male: areas);
@@ -75,12 +76,12 @@ export function buildComicInfoFields(g: DoujinGallery): ComicInfoFields {
     Series: series,
     Artist: artists,
     Writer: artists, // doujinshi typically credit the same circle for writing
-    Characters: clean(g.characters),
-    Publisher: clean(g.groups), // circles map to the ComicInfo Publisher role
-    Genre: clean(g.genres ?? genreNames),
-    SeriesGroup: clean(g.parodies),
-    Summary: clean(g.tags).slice(0, 2000),
-    Tags: clean(g.tags),
+    Characters: joinNames(g.characters),
+    Publisher: joinNames(g.groups), // circles map to the ComicInfo Publisher role
+    Genre: joinNames(g.genres ?? genreNames),
+    SeriesGroup: joinNames(g.parodies),
+    Summary: joinNames(g.tags).slice(0, 2000),
+    Tags: joinNames(g.tags),
     Language: pickLanguage(g),
     Year: pickYear(g),
     Web: g.url ?? "",

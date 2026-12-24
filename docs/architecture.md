@@ -559,8 +559,8 @@ behaviour is documented in the [README](../README.md) and the
   first-run question can precede the app. It and Settings → Sources both
   save through `PUT /api/settings/doujin-features`.
 - Only `on` makes `doujinFeaturesOn()` true. At startup and on changes,
-  `index.ts` schedules or stops recommendation preloading and Following
-  checks. Switching off cancels Following and Better Edition Search Tasks,
+  `index.ts` schedules or stops recommendation preloading, the check for
+  cut-off editions and Following checks. Switching off cancels Following and Better Edition Search Tasks,
   and the executor checks the setting before either can start. The download
   queue checks before claiming each row, leaving running downloads alone.
   Metadata matching has its own schedule.
@@ -697,7 +697,9 @@ behaviour is documented in the [README](../README.md) and the
   gallery details and nHentai results the first 40. A later tag that states a
   censorship edition (`statesCensorship()` in `services/unifiedTitle.ts`) is
   kept as well, after the others, so a gallery with many tags isn't read as
-  unmarked, in a search or once it is downloaded.
+  unmarked, in a search or once it is downloaded. Downloads from before that
+  are checked in the background (**Cut-off editions** under
+  [Downloads, duplicates and better editions](#downloads-duplicates-and-better-editions)).
 - Hitomi gallery-detail cache: `downloader/hitomi.ts` remembers the details a
   search result needs per gallery id (title, artists, groups, series,
   characters, tags with namespaces, gallery type, language, page count, upload
@@ -1005,6 +1007,41 @@ behaviour is documented in the [README](../README.md) and the
   reported once, as the archive. Following checks record the first owned copy
   on new finds (`watched_search_new.better_edition_json`) for the feed, Home
   and Discord. Nothing is replaced or deleted automatically.
+- Cut-off editions: a Hitomi or nHentai download once kept only its first 40
+  tags (`GALLERY_TAG_LIMIT`), so a later one stating its edition was lost.
+  `services/cutOffEditions.ts` restores it in the background: the first pass is
+  two minutes after startup, the next ten minutes after each one ends.
+  - Which copies: `cutOffGallery()` in `services/statedEditions.ts` decides for
+    an archive when it is read, and its identity keeps the answer as
+    `cutOffFrom` (a gallery key, or null). The archive states no edition, and
+    its links, file name or completed download name a Hitomi or nHentai gallery.
+    It holds at least 40 tags, or exactly the tags of a record that does, since
+    ComicInfo lists a tag once where Hitomi has it for both `female` and
+    `male`. Without a link it must also hold the recorded tags, when there is a
+    record, because another archive may have taken its place. Archives scanned
+    before `cutOffFrom` existed are opened by the passes, at most 200 each, so
+    the change stamp keeps its version and image fingerprints stay valid. A
+    `gallery_tags` row with 40 tags counts too, unless an archive of the gallery
+    states an edition.
+  - Asking: `getGalleryTags()` lists every tag of a gallery with one request.
+    A pass asks each source for at most 25 galleries, one at a time and five
+    seconds apart, and nHentai's go through its throttle. nHentai's page checks
+    and these share one slot and one pause after a 429. A failure ends the
+    source's part of the pass, and that gallery waits an hour, doubling up to
+    a week (`lib/backoff.ts`, also behind the tag backfill). The tag backfill
+    doesn't fit here: it runs only when recommendations are generated, and only
+    for downloads without a `gallery_tags` row.
+  - Answers go to `gallery_editions` (migration 51), one row per gallery, with
+    a NULL edition when it states none, or both, or is gone. A gallery with a
+    row is never asked for again. `noteFullTagList()` gives a stated edition to
+    each copy that states none itself: archives by `cutOffFrom`, stored gallery
+    identities, and the held tag profiles, which join the table. An archive read
+    again looks its gallery up by what it holds then, so a replaced archive
+    never keeps the old one's edition. `persistGalleryTags` notes a
+    gallery with 40 tags or more the same way, so new downloads aren't asked
+    about.
+  - Archives, ComicInfo, Kavita and `gallery_tags` are never written, so
+    recommendations read the same tags as before.
 - `services/betterEditionSearch.ts` is the **Better Edition Search** module
   ([ADR 0001](adr/0001-better-edition-search-queries-by-artist.md),
   [ADR 0002](adr/0002-better-edition-search-compares-images.md)). It owns
@@ -1448,7 +1485,7 @@ behaviour is documented in the [README](../README.md) and the
     default), newest first, or `dismissed`, latest dismissal first. In either
     view it leaves a find out once its gallery is owned (`owned_galleries`) or
     has a completed download, once none of the archives it improves on exist
-    any more, and while one of three rules says the work is taken care of:
+    any more, and while one of four rules says the work is taken care of:
     - By archive (`archivesTaken()`): each archive it improves on has another
       find that is owned, downloaded, or in the download queue (queued,
       downloading or paused). Titles don't matter, so this covers finds made by
@@ -1469,6 +1506,9 @@ behaviour is documented in the [README](../README.md) and the
       disk. The row keeps its dismissal and still hides the copy's other finds
       once the gallery is queued. A later search that can compare the two and
       sees another work clears it.
+    - By edition (`isUncensoredArchive()`): an archive it improves on is now
+      read as uncensored, because its tags changed or its cut-off edition was
+      restored. This covers finds with another title.
 
     So queueing or downloading one find removes the copy's others, and they
     come back if that download fails or is cancelled. The queued find itself

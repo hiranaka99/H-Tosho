@@ -915,6 +915,31 @@ export const galleryTags = sqliteTable(
   ]
 );
 
+/**
+ * The censorship edition the full tag list of a downloaded gallery states, for
+ * galleries whose download may have cut that tag off. A gallery with a row was
+ * checked and is never asked for again. Written only by
+ * `services/statedEditions.ts`.
+ */
+export const galleryEditions = sqliteTable(
+  "gallery_editions",
+  {
+    source: text("source").notNull(),
+    galleryId: text("gallery_id").notNull(),
+    /** uncensored | censored; NULL when the gallery states none, or is gone. */
+    edition: text("edition"),
+    checkedAt: text("checked_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+  },
+  (table) => [
+    uniqueIndex("idx_gallery_editions_unique").on(
+      table.source,
+      table.galleryId
+    ),
+  ]
+);
+
 export const untaggedArchives = sqliteTable("untagged_archives", {
   path: text("path").primaryKey(),
   stamp: text("stamp").notNull(),

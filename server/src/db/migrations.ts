@@ -550,6 +550,11 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
         "TEXT"
       );
     },
+    () => {
+      // 51: the editions that tags cut off from earlier downloads stated.
+      createSchemaTables(sqlite);
+      createIndexes(sqlite, true);
+    },
   ];
 }
 

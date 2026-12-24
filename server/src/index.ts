@@ -38,6 +38,7 @@ import {
 import { interruptMetadataHistory } from "./services/metadataHistory.js";
 import { interruptMetadataRestore } from "./services/metadataRestore.js";
 import { pruneBetterEditionSearch } from "./services/betterEditionSearch.js";
+import { startCutOffEditions } from "./services/cutOffEditions.js";
 import { closeDownloadEventStreams } from "./routes/api/downloads.js";
 import { startUsageReports } from "./services/usageReport.js";
 
@@ -211,13 +212,17 @@ function main(): void {
   // Everything the server starts on its own that contacts a Doujin Provider
   // follows the setting, without a restart. Matching never depends on it.
   let stopRecommendationPreloading: (() => void) | undefined;
+  let stopCutOffEditions: (() => void) | undefined;
   function applyDoujinFeatures(): void {
     stopRecommendationPreloading?.();
     stopRecommendationPreloading = undefined;
-    if (doujinFeaturesOn())
+    stopCutOffEditions?.();
+    stopCutOffEditions = undefined;
+    if (doujinFeaturesOn()) {
       stopRecommendationPreloading =
         startRecommendationPreloading(prefetchMedia);
-    else
+      stopCutOffEditions = startCutOffEditions();
+    } else
       for (const job of jobQueue.active())
         if (searchesDoujinProviders(job.type)) jobQueue.cancel(job.id);
     downloadQueue.onSettingsChanged();
@@ -255,6 +260,7 @@ function main(): void {
     clearInterval(matchableTimer);
     unsubscribeDoujinFeatures();
     stopRecommendationPreloading?.();
+    stopCutOffEditions?.();
     cancelCoverCacheSweep();
     stopUsageReports();
     stopDatabaseMaintenance();

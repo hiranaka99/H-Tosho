@@ -124,7 +124,7 @@ export type DoujinGalleryMetadata = DoujinSearchResult;
 /** A Doujin Provider is refusing requests for a gallery's images or details because it had too many. */
 export class ImagesRefusedError extends Error {}
 
-/** A Doujin Provider answered that it has no such images, which asking again won't change. */
+/** A Doujin Provider answered that it has no such gallery or images, which asking again won't change. */
 export class ImagesGoneError extends Error {}
 
 /** How a Doujin Provider that limits image requests is kept within that limit. */
@@ -340,6 +340,14 @@ export interface DoujinProvider {
    * E-Hentai's count against an image quota: it is then asked for no page.
    */
   getSmallPages?(galleryId: string, signal?: AbortSignal): Promise<SmallPage[]>;
+  /**
+   * Every tag of a gallery by name, however many it has, for finding one that
+   * an earlier download left out. One request at most; rejects with
+   * `ImagesGoneError` when the gallery is gone, and with anything else when
+   * asking again later may work. Left out by a Doujin Provider whose downloads
+   * always kept every tag.
+   */
+  getGalleryTags?(galleryId: string, signal?: AbortSignal): Promise<string[]>;
   /** Left out by a Doujin Provider whose images can be asked for as fast as they arrive. */
   imageLimit?: ImageLimit;
   /** Optional full-count paging without hydrating the entire catalog match. */

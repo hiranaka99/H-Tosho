@@ -10,7 +10,7 @@ import {
 import { BoundedTtlCache } from "../lib/boundedTtlCache.js";
 import { fetchBuffer, HttpStatusError, isGone } from "../lib/http.js";
 import { getDownloaderSettings } from "../services/settings.js";
-import { keepsTag, stripTags, toIsoDate } from "./util.js";
+import { GALLERY_TAG_LIMIT, keepsTag, stripTags, toIsoDate } from "./util.js";
 import { hitomiDescriptor } from "../contracts/doujinProviders/hitomi.js";
 import type {
   DoujinGallery,
@@ -1635,6 +1635,17 @@ async function loadGalleryInfo(
   return raceAbort(pending, signal);
 }
 
+/** A gallery's details for a background check, which tells one that is gone from an outage. */
+const checkGalleryInfo = (
+  galleryId: string,
+  signal?: AbortSignal
+): Promise<HitomiGalleryInfo> =>
+  loadGalleryInfo(galleryId, signal).catch((error: unknown) => {
+    throw error instanceof HttpStatusError && isGone(error.status)
+      ? new ImagesGoneError(`Hitomi has no gallery ${galleryId}.`)
+      : error;
+  });
+
 // ---------------------------------------------------------------------------
 // Search-detail cache
 // ---------------------------------------------------------------------------
@@ -1860,13 +1871,7 @@ export const hitomiProvider: DoujinProvider = {
     galleryId: string,
     signal?: AbortSignal
   ): Promise<SmallPage[]> {
-    const { files } = await loadGalleryInfo(galleryId, signal).catch(
-      (error: unknown) => {
-        throw error instanceof HttpStatusError && isGone(error.status)
-          ? new ImagesGoneError(`Hitomi has no gallery ${galleryId}.`)
-          : error;
-      }
-    );
+    const { files } = await checkGalleryInfo(galleryId, signal);
     if (!files?.length)
       throw new ImagesGoneError(
         `Could not find any images for Hitomi gallery ${galleryId}.`
@@ -1878,6 +1883,15 @@ export const hitomiProvider: DoujinProvider = {
         ...(pageSize ? { pageSize } : {}),
       };
     });
+  },
+
+  async getGalleryTags(
+    galleryId: string,
+    signal?: AbortSignal
+  ): Promise<string[]> {
+    const { tags } = await checkGalleryInfo(galleryId, signal);
+    if (!tags) throw new Error(`Hitomi listed no tags for ${galleryId}.`);
+    return tagNames(tags);
   },
 
   async search(
@@ -2093,7 +2107,7 @@ export const hitomiProvider: DoujinProvider = {
     const tagNamespaces: (string | undefined)[] = [];
     for (const t of info.tags ?? []) {
       const name = tagValue(t);
-      if (!name || !keepsTag(tags, 40, name)) continue;
+      if (!name || !keepsTag(tags, GALLERY_TAG_LIMIT, name)) continue;
       tags.push(name);
       tagNamespaces.push(tagNamespace(t));
     }
