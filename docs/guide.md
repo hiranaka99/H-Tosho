@@ -403,7 +403,7 @@ for better editions of what you already own, see
 [Find better editions](#find-better-editions).
 
 These are metadata matches, not image comparisons; only a Better Edition Search
-compares covers. Known differences in language or page count stay separate;
+compares covers and pages. Known differences in language or page count stay separate;
 missing metadata, unrelated source title variants, and archives without usable
 ComicInfo may prevent a match. Detection metadata persists independently of
 cleared download history.
@@ -725,9 +725,12 @@ list of finds. What to expect:
   downloaded, dismissed and restored.
 - A gallery is found by its title, artist, language and page count, and a
   source is only asked about galleries it marks as uncensored. The search then
-  compares each find's cover with the cover of your copy, on your server: your
-  images are sent nowhere. If H-Tosho can't load its image decoder, the search
-  runs without comparing covers and the Task says so.
+  compares each find's cover with the cover of your copy. If they don't match,
+  it also looks for six pages of your copy among small versions of the
+  gallery's pages, which only Hitomi offers. This happens on your server: your
+  images are sent nowhere. E-Hentai pages count against your image quota, so
+  none are requested. If H-Tosho can't load its image decoder, the search runs
+  without comparing images and the Task says so.
 
 E-Hentai/ExHentai has rules of its own:
 
@@ -757,13 +760,23 @@ says what the match rests on:
 
 - **Cover matches**: the two covers show the same picture, even if one is
   resized or compressed more.
-- **Title match only**: the covers differ, or one of them could not be read.
-  It can still be the same work with a new cover, so check it before you
-  download.
+- **Pages match**: the covers differ or could not be compared, but at least half
+  of the inside pages checked are in both.
+- **Pages look different**: the covers don't match and almost none of the pages
+  checked were found. It may be another work with the same title, or the same
+  one redrawn or recoloured. It stays in the list and you can still download
+  it, so check it first.
+- **Title match only**: the covers don't match, and the pages could not be
+  compared or don't settle it. It can still be the same work with a new cover,
+  so check it before you download.
+
+A cover or page with next to nothing on it says nothing either way, so it never
+counts as a match.
 
 When a find improves on several of your galleries, this is about the one the
-card names. Finds from before H-Tosho compared covers say neither until a
-search finds them again; **Search everything again** does that at once.
+card names. Finds from before H-Tosho compared covers say nothing, and those
+from before it compared pages can say **Title match only**, until a search finds
+them again; **Search everything again** does that at once.
 
 Open the card to preview its pages. **Download** opens the same
 **Download better edition** review as anywhere else in Discover; once the

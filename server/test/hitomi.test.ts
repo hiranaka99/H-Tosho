@@ -184,6 +184,9 @@ const rootNodeBuffer = btreeNodeBuffer(
   rootEntries.map((e) => [e.offset, e.data.length])
 );
 
+/** What every gallery's details list as its files, when a test sets it. */
+let galleryFiles: Record<string, unknown>[] | null = null;
+
 function galleryInfo(id: number): string {
   const edition = EDITION_GALLERIES[id];
   if (edition)
@@ -203,7 +206,9 @@ function galleryInfo(id: number): string {
     language: id === 301 ? "japanese" : "english",
     type: TYPE_BY_ID[id],
     date: id === 101 ? "2026-08-01" : "2026-08-01 00:00:00",
-    files: [{ name: "page1.jpg", hash: "ab".repeat(32), haswebp: 1 }],
+    files: galleryFiles ?? [
+      { name: "page1.jpg", hash: "ab".repeat(32), haswebp: 1 },
+    ],
     tags: tagOverrides.get(id) ?? [],
     artists: [],
     groups:
@@ -320,6 +325,7 @@ beforeEach(() => {
   servedGgJs = ggJs("base/");
   failingGalleries.clear();
   titleOverrides.clear();
+  galleryFiles = null;
   tagOverrides.clear();
   galleryHold = null;
   keywordListFailure = null;
@@ -363,6 +369,43 @@ async function untilDetailRequests(count: number): Promise<number> {
 test("gallery details retain Hitomi group objects for circle display and ComicInfo metadata", async () => {
   const gallery = await hitomiProvider.getGallery("101");
   assert.deepEqual(gallery.groups, ["shirukke no ooi zakuro"]);
+});
+
+/** Where Hitomi serves the small thumbnail of a page whose hash ends in "c". */
+const smallThumbnail = (hash: string) =>
+  `https://tn.gold-usergeneratedcontent.net/webpsmallsmalltn/c/${hash.slice(-3, -1)}/${hash}.webp`;
+
+test("a gallery's small pages come from one details request, with the page sizes Hitomi states", async () => {
+  const hashes = ["1", "2", "3"].map((digit) => `${"0".repeat(61)}${digit}bc`);
+  galleryFiles = [
+    { name: "1.jpg", hash: hashes[0], haswebp: 1, width: 1280, height: 1810 },
+    { name: "2.jpg", hash: hashes[1], hasavif: 1, width: 2560, height: 1810 },
+    { name: "3.jpg", hash: hashes[2] },
+  ];
+  fetchedUrls = [];
+
+  const pages = await hitomiProvider.getSmallPages!("101");
+
+  assert.deepEqual(pages, [
+    { url: smallThumbnail(hashes[0]), width: 1280, height: 1810 },
+    { url: smallThumbnail(hashes[1]), width: 2560, height: 1810 },
+    { url: smallThumbnail(hashes[2]) },
+  ]);
+  assert.equal(fetchedUrls.length, 1);
+});
+
+test("a gallery with no pages, and a cancelled request, give no small pages", async () => {
+  galleryFiles = [];
+  await assert.rejects(
+    hitomiProvider.getSmallPages!("101"),
+    /Could not find any images/
+  );
+  const release = holdGalleryDetails();
+  const controller = new AbortController();
+  const pages = hitomiProvider.getSmallPages!("101", controller.signal);
+  controller.abort(new Error("Cancelled"));
+  await assert.rejects(pages, /Cancelled/);
+  release();
 });
 
 // Every accepted link shape is covered by the descriptor contract suite; these

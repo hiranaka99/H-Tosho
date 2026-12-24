@@ -1038,7 +1038,7 @@ export async function listCbzImages(
   });
 }
 
-/** Hard cap on a cover payload (a single page image, never the whole archive). */
+/** Hard cap on the payload of a cover or a page read to compare it (one image, never the whole archive). */
 const COVER_MAX_BYTES = 32 * 1024 * 1024;
 /** Hard cap on any single entry read for serving (one page image). */
 const ENTRY_MAX_BYTES = 64 * 1024 * 1024;
@@ -1079,25 +1079,60 @@ export async function readZipEntryFromDisk(
   maxBytes = ENTRY_MAX_BYTES
 ): Promise<Buffer> {
   return withOpenZip(source, async (file) => {
-    const { handle: fh, stat } = file;
     const entries = await readCachedZipEntriesFromDisk(file);
     const e = entries.find((x) => x.name === entryName);
     if (!e) throw new Error(`Entry "${entryName}" not found`);
-    const start = await payloadStartFromDisk(fh, e);
-    // Sizes come from the archive itself: bound them before allocating.
-    checkPayloadBounds(e, start, stat.size, maxBytes);
-    const raw = Buffer.allocUnsafe(e.compressedSize);
-    await readFull(fh, raw, start);
-    switch (e.method) {
-      case 0:
-        return raw;
-      case 8:
-        return inflateRawAsync(raw, { maxOutputLength: maxBytes });
-      default:
-        throw new Error(
-          `Unsupported compression method ${e.method} for entry "${entryName}"`
-        );
-    }
+    return readEntryPayload(file, e, maxBytes);
+  });
+}
+
+/** Read one entry's bytes, inflated, from an open archive. */
+async function readEntryPayload(
+  { handle: fh, stat }: OpenZipFile,
+  e: ZipEntryInfo,
+  maxBytes: number
+): Promise<Buffer> {
+  const start = await payloadStartFromDisk(fh, e);
+  // Sizes come from the archive itself: bound them before allocating.
+  checkPayloadBounds(e, start, stat.size, maxBytes);
+  const raw = Buffer.allocUnsafe(e.compressedSize);
+  await readFull(fh, raw, start);
+  switch (e.method) {
+    case 0:
+      return raw;
+    case 8:
+      return inflateRawAsync(raw, { maxOutputLength: maxBytes });
+    default:
+      throw new Error(
+        `Unsupported compression method ${e.method} for entry "${e.name}"`
+      );
+  }
+}
+
+/** The pages of an open archive, in reading order. */
+export interface PageImages {
+  count: number;
+  /** One page's bytes, by its position counted from 0. Rejects when it cannot be read. */
+  read: (position: number) => Promise<Buffer>;
+}
+
+/**
+ * Open an archive once to read some of its pages. Positional reads: the
+ * central directory and the payloads asked for are touched, nothing else.
+ */
+export async function withPageImages<T>(
+  archivePath: string,
+  work: (pages: PageImages) => Promise<T>
+): Promise<T> {
+  return withOpenZip(archivePath, async (file) => {
+    const pages = (await readCachedZipEntriesFromDisk(file))
+      .filter((e) => pageMime(e.name) !== null)
+      .toSorted((a, b) => comparePageNames(a.name, b.name));
+    return work({
+      count: pages.length,
+      read: (position) =>
+        readEntryPayload(file, pages[position], COVER_MAX_BYTES),
+    });
   });
 }
 

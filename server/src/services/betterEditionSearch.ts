@@ -91,6 +91,7 @@ import {
 import { isAccountConfigured } from "./ehentaiAccount.js";
 import {
   openImageComparison,
+  type ImageAnswer,
   type ImageComparison,
   type ImageVerdict,
 } from "./imageComparison.js";
@@ -560,17 +561,24 @@ const keyOf = ({ source, galleryId }: { source: string; galleryId: string }) =>
 /** Per gallery compared (`keyOf()`), the verdict on each Owned Copy it was compared with, by archive path. */
 type ImageVerdicts = ReadonlyMap<string, ReadonlyMap<string, ImageVerdict>>;
 
+/** Whether an answer rests on no image at all, so it says nothing about what an earlier search saw. */
+const sawNothing = (answer: ImageAnswer | undefined) =>
+  answer === "unread" || answer === "not-offered";
+
 /**
- * What a match rests on after a search. A search that could not compare the
- * images learnt nothing about them, so what an earlier one saw still stands.
+ * What a match rests on after a search. An image that could not be read says
+ * nothing, so what an earlier search saw of it still stands.
  */
 function matchAfter(
   verdict: ImageVerdict | undefined,
-  before: EditionMatch | undefined
+  before: EditionMatch = "title"
 ): EditionMatch {
-  if (verdict === "cover") return "cover";
-  if (verdict === "different") return "title";
-  return before ?? "title";
+  if (!verdict) return before;
+  if (verdict.cover === "same") return "cover";
+  if (verdict.pages === "same") return "pages";
+  if (verdict.pages === "different") return "pages-different";
+  const stands = sawNothing(before === "cover" ? verdict.cover : verdict.pages);
+  return stands ? before : "title";
 }
 
 /**

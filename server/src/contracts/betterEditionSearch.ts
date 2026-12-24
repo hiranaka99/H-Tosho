@@ -36,14 +36,23 @@ export interface OwnedCopyRef {
 
 /**
  * What a find's match with an Owned Copy rests on besides its artist and
- * language: their covers match, or only the titles do.
+ * language: their covers match, their inside pages do, or only their titles.
+ * `pages-different` is a title match whose inside pages were compared and look
+ * different: another work, or the same one redrawn or recoloured.
  */
-export const EDITION_MATCHES = ["cover", "title"] as const;
+export const EDITION_MATCHES = [
+  "cover",
+  "pages",
+  "pages-different",
+  "title",
+] as const;
 export type EditionMatch = (typeof EDITION_MATCHES)[number];
 
 /** How a find's card states what its match rests on. */
 export const EDITION_MATCH_LABELS: Record<EditionMatch, string> = {
   cover: "Cover matches",
+  pages: "Pages match",
+  "pages-different": "Pages look different",
   title: "Title match only",
 };
 
@@ -344,7 +353,7 @@ export function describeLimitReached(
 
 /** How a search says that it could not compare images. */
 export const IMAGES_NOT_COMPARED =
-  "Covers were not compared, because H-Tosho could not load its image decoder";
+  "Covers and pages were not compared, because H-Tosho could not load its image decoder";
 
 /** The summary as the Tasks page states it, one statement per entry. */
 export function describeBetterEditionSearch(
