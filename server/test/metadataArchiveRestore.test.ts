@@ -59,6 +59,7 @@ setKavitaConnection({
   apiKey: "private-key",
 });
 let nextId = 1000;
+const OTHER_SERIES = 999;
 const oldXml =
   '<ComicInfo vendor="keep"><Series>Old</Series><!-- keep comment --><Summary><![CDATA[Saved summary]]></Summary><Pages><Page Image="0" Bookmark="Keep"/></Pages><Unknown flag="1">keep</Unknown></ComicInfo>';
 
@@ -113,6 +114,8 @@ async function fixture(options: { absent?: boolean; files?: number } = {}) {
     readFailure: false,
     cancel: false,
     indexed: [...files],
+    /** Files Kavita records for another series that shares the folder. */
+    others: [] as string[],
   };
   const client = {
     getSeriesDto: async () => structuredClone(series),
@@ -127,16 +130,22 @@ async function fixture(options: { absent?: boolean; files?: number } = {}) {
     getLibraries: async () => [
       { id: 7, path: "/remote/library", paths: ["/remote/library"] },
     ],
-    getChaptersBySeries: async () =>
-      state.indexed.map((file, index) => ({
-        id: index + 1,
-        files: [
-          {
-            id: index + 1,
-            filePath: `/remote/library/${id}/${path.basename(file)}`,
-          },
-        ],
-      })),
+    getSeries: async () => [
+      structuredClone(series),
+      { ...structuredClone(series), id: OTHER_SERIES, name: "Other" },
+    ],
+    getChaptersBySeries: async (seriesId: number) =>
+      (seriesId === OTHER_SERIES ? state.others : state.indexed).map(
+        (file, index) => ({
+          id: index + 1,
+          files: [
+            {
+              id: index + 1,
+              filePath: `/remote/library/${id}/${path.basename(file)}`,
+            },
+          ],
+        })
+      ),
     restoreSeriesMetadataExact: async (
       _id: number,
       values: ExactMetadataRestoreValues,
@@ -591,6 +600,33 @@ test("archive target resolution refuses a symlink inside a series folder", async
     resolveRestoreArchiveTargets(f.client, snapshot),
     /Symlinked/
   );
+});
+
+test("in a folder several series share, a restore touches only its series' archives, and none while a file is unscanned", async () => {
+  const f = await fixture();
+  const other = path.join(f.folder, "other series.cbz");
+  fs.copyFileSync(f.files[0], other);
+  const before = fs.readFileSync(other);
+  f.state.others = [other];
+  const preview = () =>
+    createMetadataRestorePreview(f.client, f.id, f.operationId, {
+      snapshot: "before",
+      fields: ["title"],
+      archives: [],
+    });
+  const unscanned = path.join(f.folder, "unscanned.cbz");
+  fs.copyFileSync(f.files[0], unscanned);
+  assert.equal((await preview()).canRestore, false);
+  fs.unlinkSync(unscanned);
+
+  const ready = await preview();
+  assert.equal(ready.canRestore, true, ready.conflicts.join("; "));
+  const { command, jobId } = approve(f.id, ready.id);
+  await executeMetadataRestore(f.client, command, jobId, () => {});
+  assert.equal(f.series.name, "Old");
+  for (const file of f.files)
+    assert.equal(comicInfoSeries(await readComicInfo(file)), "Old");
+  assert.deepEqual(fs.readFileSync(other), before);
 });
 
 test("unindexed files, unavailable mounts and replaced source content make previews non-restorable", async () => {

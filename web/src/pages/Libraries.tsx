@@ -26,7 +26,8 @@ import {
   ListChecks,
   Sparkles,
 } from "lucide-react";
-import { seriesDeletion } from "../lib/api/cbz";
+import { deletableArchives, seriesDeletion } from "../lib/api/cbz";
+import { countOf, notListedReason } from "../../../server/src/contracts/counts";
 import {
   isLibraryContentType,
   type LibraryContentType,
@@ -179,6 +180,21 @@ const identifyTarget = (row: SeriesRow): IdentifyTarget => ({
 const BULK_UNMATCH_CONCURRENCY = 4;
 /** Chips shown in the selection bar before the rest fold behind "+N more". */
 const SELECTION_CHIP_LIMIT = 12;
+
+const deletionRefused = (reason: string) =>
+  toast({
+    tone: "danger",
+    title: "Cannot delete this series' files",
+    description: reason,
+  });
+
+/** The files "Delete files" is about to delete, as its dialog counts them. */
+const deletedFiles = ({ own, sideFiles }: { own: number; sideFiles: number }) =>
+  `${countOf(own, "file", "files")}${
+    sideFiles
+      ? ` and ${countOf(sideFiles, "cover, metadata or system file", "cover, metadata and system files")}`
+      : ""
+  }`;
 
 // Dialogs open on demand, so they stay out of the shelf's first paint and are
 // fetched once the shelf is idle; the first open is then as quick as before.
@@ -1268,6 +1284,10 @@ export function Libraries({ review = false }: { review?: boolean }) {
     id: number;
     name: string;
     dir: string;
+    own: number;
+    sideFiles: number;
+    unlisted: number;
+    wholeFolder: boolean;
   } | null>(null);
   const [deleteArchiveTarget, setDeleteArchiveTarget] =
     React.useState<DeleteArchiveTarget | null>(null);
@@ -1848,30 +1868,26 @@ export function Libraries({ review = false }: { review?: boolean }) {
     onSettled: () => setUnmatchProgress(null),
   });
 
-  // "Delete files" and "Delete one file": first resolve the series' on-disk
-  // folder and archives (for the confirmation dialog; the server lists only
-  // what the Task will accept), then queue the deletion as a background job — the
-  // server re-resolves and validates the path itself.
+  // "Delete files" and "Delete one file": first ask the server what its Task
+  // will accept, for the confirmation dialog, then queue the deletion as a
+  // background job — the server re-resolves and validates the path itself.
   const prepareDelete = useMutation({
-    mutationFn: ({ row, oneFile }: { row: SeriesRow; oneFile: boolean }) =>
-      seriesDeletion(row.id, oneFile),
-    onSuccess: (res, { row, oneFile }) => {
-      if (!res.dir)
-        toast({
-          tone: "danger",
-          title: "Cannot delete this series' files",
-          description: res.reason ?? undefined,
-        });
-      else if (!oneFile)
-        setDeleteTarget({ id: row.id, name: row.name, dir: res.dir });
-      else if (res.files.length)
-        setDeleteArchiveTarget({
-          id: row.id,
-          name: row.name,
-          files: res.files,
-          unlisted: res.unlisted,
-          onlyFile: res.onlyFile,
-        });
+    mutationFn: async ({
+      row: { id, name },
+      oneFile,
+    }: {
+      row: SeriesRow;
+      oneFile: boolean;
+    }) => {
+      if (!oneFile) {
+        const res = await seriesDeletion(id);
+        if (res.dir === null) deletionRefused(res.reason);
+        else setDeleteTarget({ id, name, ...res });
+        return;
+      }
+      const res = await deletableArchives(id);
+      if (res.dir === null) deletionRefused(res.reason);
+      else if (res.files.length) setDeleteArchiveTarget({ id, name, ...res });
       else
         toast({
           title: "No .cbz files to delete",
@@ -1902,7 +1918,7 @@ export function Libraries({ review = false }: { review?: boolean }) {
         tone: "success",
         title: `Deleting “${target.name}”`,
         description:
-          "The folder is being removed in the background — follow progress on the Tasks page.",
+          "The files are being removed in the background — follow progress on the Tasks page.",
       });
     },
     onError: (e) =>
@@ -2751,7 +2767,9 @@ export function Libraries({ review = false }: { review?: boolean }) {
               title="Delete series files?"
               description={
                 deleteTarget
-                  ? `This permanently deletes the folder containing “${deleteTarget.name}” and its .cbz files:`
+                  ? deleteTarget.wholeFolder
+                    ? `This permanently deletes the folder containing “${deleteTarget.name}”, with its ${deletedFiles(deleteTarget)}:`
+                    : `This permanently deletes ${deletedFiles(deleteTarget)} of “${deleteTarget.name}” from this folder:`
                   : ""
               }
               details={
@@ -2760,6 +2778,16 @@ export function Libraries({ review = false }: { review?: boolean }) {
                     <code className="break-all rounded bg-surface-2 px-2 py-1.5 font-mono text-xs text-foreground">
                       {deleteTarget.dir}
                     </code>
+                    {deleteTarget.unlisted > 0 && (
+                      <p>
+                        {countOf(
+                          deleteTarget.unlisted,
+                          "other file in this folder stays",
+                          "other files in this folder stay"
+                        )}{" "}
+                        {notListedReason(deleteTarget.unlisted)}.
+                      </p>
+                    )}
                     <p>
                       Kavita drops the series on its next scan. This cannot be
                       undone.

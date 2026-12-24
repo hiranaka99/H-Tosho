@@ -15,6 +15,7 @@ import {
 } from "../../../server/src/contracts/downloads";
 import { DOWNLOAD_PHASE_LOOK } from "../lib/downloadPhase";
 import { Link } from "react-router";
+import { countOf, notListedReason } from "../../../server/src/contracts/counts";
 import { cbzSeriesFiles } from "../lib/api/cbz";
 import type { DoujinSearchResult, DoujinSource } from "../lib/api/doujin";
 import {
@@ -427,7 +428,15 @@ export function MergeIntoSeriesDialog({
     !targetFiles.isFetching &&
     !!targetFiles.data?.dir &&
     !targetFiles.data.reason;
-  const existingFiles = targetFiles.data?.files ?? NO_FILES;
+  // Archives Kavita does not list for the target may be another series', or not
+  // scanned yet: their numbers count, but they are not edited here.
+  const { existingFiles, ownFiles } = React.useMemo(() => {
+    const own = targetFiles.data?.files ?? NO_FILES;
+    return {
+      existingFiles: [...own, ...(targetFiles.data?.unlisted ?? NO_FILES)],
+      ownFiles: new Set(own),
+    };
+  }, [targetFiles.data]);
   const chapterNumbers = targetFiles.data?.chapterNumbers;
   const {
     sourceFiles,
@@ -893,6 +902,8 @@ export function MergeIntoSeriesDialog({
                       className="text-xs text-muted"
                     >
                       Blank clears the number.
+                      {existingFiles.length > ownFiles.size &&
+                        ` ${countOf(existingFiles.length - ownFiles.size, "other file in the folder", "other files in the folder")} cannot be changed here ${notListedReason(existingFiles.length - ownFiles.size)}.`}
                     </p>
                     {editedExisting.length > 0 && (
                       <p className="text-xs text-warning">
@@ -922,7 +933,9 @@ export function MergeIntoSeriesDialog({
                                 }
                                 placeholder="—"
                                 inputMode="decimal"
-                                disabled={busy || !targetReady}
+                                disabled={
+                                  busy || !targetReady || !ownFiles.has(file)
+                                }
                                 className="w-full px-2 text-base sm:text-base lg:text-xs pointer-coarse:text-base"
                                 aria-label={`Chapter number for ${filename(file)}`}
                                 aria-invalid={!!errors[file]}

@@ -117,6 +117,17 @@ function kavitaApplyMock(
       return Response.json([
         { id: 7, name: "Test", type: 0, folders: [dataDir] },
       ]);
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json(
+        // A folder only Kavita sees holds the two chapters these tests write.
+        (fs.existsSync(dir)
+          ? fs.readdirSync(dir)
+          : ["Chapter 1.cbz", "Chapter 2.cbz"]
+        ).map((name, index) => ({
+          id: index + 1,
+          files: [{ filePath: path.join(dir, name) }],
+        }))
+      );
     if (url.includes("/api/Series/metadata?"))
       return Response.json({
         ...EMPTY_METADATA,

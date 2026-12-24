@@ -109,7 +109,12 @@ async function addSeries(
   const kavita = fakeKavita({ 1: [] }, undefined, {
     names: { 1: name },
     folder,
-    details: { 1: { series: { pages, ...ids } } },
+    details: {
+      1: {
+        series: { pages, ...ids },
+        ...(folder ? { files: [path.join(folder, "1", "Chapter 1.cbz")] } : {}),
+      },
+    },
   });
   const baseUrl = `https://certain-${++servers}.test`;
   const connect = () => setKavitaConnection({ baseUrl, apiKey: "key" });

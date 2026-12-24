@@ -70,6 +70,7 @@ test.beforeEach(async ({ page }) => {
         dir: `/library/${id}`,
         reason: null,
         files: [file],
+        unlisted: [],
         chapterNumbers: { [file]: id === 50 ? "1" : "2" },
       },
     });
@@ -221,6 +222,7 @@ test("reopening ComicInfo after a save Task settles shows the updated chapter", 
         dir: "/library/50",
         reason: null,
         files: [file],
+        unlisted: [],
         chapterNumbers: { [file]: number },
       },
     })
@@ -309,6 +311,7 @@ test("ComicInfo auto-selects from the refreshed archive listing", async ({
         dir: "/library/50",
         reason: null,
         files: [file],
+        unlisted: [],
         chapterNumbers: {},
       },
     });
@@ -383,6 +386,7 @@ test("the ComicInfo picker preserves series drafts while browsing for an outside
         dir: "/library/50",
         reason: null,
         files: [second, first],
+        unlisted: [],
         chapterNumbers: { [second]: "10", [first]: "2" },
       },
     })
@@ -609,6 +613,7 @@ test("library merge waits for invalidated sources and refreshes untouched chapte
         dir: "/library/50",
         reason: null,
         files: [first],
+        unlisted: [],
         chapterNumbers: { [first]: firstNumber },
       },
     })
@@ -622,6 +627,7 @@ test("library merge waits for invalidated sources and refreshes untouched chapte
         dir: "/library/51",
         reason: null,
         files: [second],
+        unlisted: [],
         chapterNumbers: { [second]: secondNumber },
       },
     });

@@ -363,6 +363,10 @@ test("delete snapshots target before files disappear", async () => {
         name: "Removed title",
         folderPath: dir,
       });
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json([
+        { files: [{ filePath: path.join(dir, "chapter.cbz") }] },
+      ]);
     return Response.json({});
   }) as typeof fetch;
   const id = insertJob("delete-series", { seriesId: 50 });
@@ -399,6 +403,8 @@ test("edit saves Kavita name before changing archive and series title", async ()
     const url = String(input);
     if (url.endsWith("/api/Library/libraries"))
       return Response.json([{ id: 7, name: "Comics", type: 0 }]);
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json([{ id: 1, files: [{ filePath: file }] }]);
     if (url.endsWith("/api/Series/60"))
       return Response.json({ id: 60, libraryId: 7, name: "Old title" });
     if (url.endsWith("/api/Series/update")) {

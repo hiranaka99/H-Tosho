@@ -11,12 +11,12 @@
  * brief cache of the finds lists (`betterEditionFindsCache.ts`).
  */
 import path from "node:path";
+import { countOf } from "../contracts/counts.js";
 import { and, desc, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
 import {
   BETTER_EDITION_FAILURES_TO_STOP,
   BETTER_EDITION_MEMORY_DAYS,
   BETTER_EDITION_RESULT_LIMIT,
-  countOf,
   describeArtistsSearched,
   describeImagesRefused,
   describeImagesUnavailable,
@@ -112,7 +112,7 @@ import {
   type ImageVerdict,
 } from "./imageComparison.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
-import { listSeriesArchives } from "./seriesFiles.js";
+import { listOwnSeriesArchives } from "./seriesFiles.js";
 import { pruneStoredFingerprints } from "./storedFingerprints.js";
 import { getDownloaderSettings, getKavitaConnection } from "./settings.js";
 
@@ -246,7 +246,12 @@ async function resolveSeries(seriesId: number): Promise<InScope> {
     throw kavitaDidNotAnswer("this series' archives", error);
   }
   rememberDuplicateLibraryRoots(libraries);
-  const archives = await listSeriesArchives(libraries, series, "root");
+  const archives = await listOwnSeriesArchives(
+    client,
+    libraries,
+    series,
+    "root"
+  );
   if (archives.dir === null) throw new Error(archives.reason);
   const keys = new Set(archives.files.map(pathKey));
   return (archivePath) => keys.has(pathKey(archivePath));

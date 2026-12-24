@@ -187,6 +187,8 @@ test("edit-comicinfo retries a deferred scan until Kavita indexes the new chapte
       }
       return Response.json(false);
     }
+    if (url.endsWith("/api/Library/libraries"))
+      return Response.json([{ id: 7, name: "Comics", type: 0 }]);
     if (url.endsWith("/api/Series/50"))
       return Response.json({
         id: 50,
@@ -258,6 +260,8 @@ test("edit-comicinfo fails with manual-scan guidance when Kavita never picks up 
       const url = String(input);
       if (url.includes("/api/Server/is-task-running"))
         return Response.json(false);
+      if (url.endsWith("/api/Library/libraries"))
+        return Response.json([{ id: 7, name: "Comics", type: 0 }]);
       if (url.endsWith("/api/Series/50"))
         return Response.json({
           id: 50,
@@ -442,6 +446,8 @@ test("edit-comicinfo settles a fast Kavita scan within seconds instead of the fu
       statusRequests++;
       return Response.json(false);
     }
+    if (url.endsWith("/api/Library/libraries"))
+      return Response.json([{ id: 7, name: "Comics", type: 0 }]);
     if (url.endsWith("/api/Series/60"))
       return Response.json({
         id: 60,

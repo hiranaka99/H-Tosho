@@ -472,6 +472,12 @@ function coverKavita(options: {
         coverImage: kavita.cover.token,
         coverImageLocked: kavita.cover.locked,
       });
+    if (url.includes("/api/Search/chapters-by-series?"))
+      return Response.json([
+        {
+          files: [{ filePath: path.join(options.folderPath, "Chapter 1.cbz") }],
+        },
+      ]);
     if (url.includes("/api/Series/metadata?"))
       return Response.json({ ...EMPTY_METADATA, seriesId });
     if (url.includes("/api/Library/libraries"))

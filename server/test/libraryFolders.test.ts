@@ -230,7 +230,9 @@ test("archive listing discovers readable volumes under the secondary root's shar
     ...DEFAULT_DOWNLOADER,
     downloadDirectory: downloads,
   });
-  serveSeriesFolders([primary, secondary], path.join(secondary, relative));
+  serveSeriesFolders([primary, secondary], path.join(secondary, relative), [
+    "Chapter.cbz",
+  ]);
   denyDirectoryRead(t, unavailableVolume);
 
   const response = await api.request("/cbz/series/1");
@@ -241,6 +243,7 @@ test("archive listing discovers readable volumes under the secondary root's shar
     dir: target,
     reason: null,
     files: [chapter],
+    unlisted: [],
     chapterNumbers: { [chapter]: "7" },
   });
 });
@@ -270,7 +273,10 @@ test("the lightweight archive listing keeps the folder and sorted files without 
     ...DEFAULT_DOWNLOADER,
     libraryPathMappings: mappings,
   });
-  serveSeriesFolders(["/kavita/Manga"], "/kavita/Manga/Lightweight listing");
+  serveSeriesFolders(["/kavita/Manga"], "/kavita/Manga/Lightweight listing", [
+    "Chapter 1.cbz",
+    "Volume 2/Chapter 2.cbz",
+  ]);
   const open = t.mock.method(fs.promises, "open");
 
   const lightweight = await api.request("/cbz/series/1?chapters=false");
@@ -281,6 +287,7 @@ test("the lightweight archive listing keeps the folder and sorted files without 
     dir: folder,
     reason: null,
     files: [first, second],
+    unlisted: [],
   };
   assert.deepEqual(await readJson(lightweight), {
     ...listing,
@@ -294,6 +301,59 @@ test("the lightweight archive listing keeps the folder and sorted files without 
     ...listing,
     chapterNumbers: { [first]: "1", [second]: "2" },
   });
+});
+
+test("a listing keeps to the series' own archives in a folder several series share, mapped or discovered", async () => {
+  const relative = "Shared artist";
+  for (const [root, libraryPathMappings, kavitaRoot] of [
+    [manga, mappings, "/kavita/Manga"],
+    // No mapping applies: the folder is found in the download directory.
+    [downloads, [], "/elsewhere/Manga"],
+  ] as const) {
+    const folder = path.join(root, relative);
+    const own = path.join(folder, "Work A", "Chapter 1.cbz");
+    const other = path.join(folder, "Work B", "Chapter 1.cbz");
+    for (const [file, number] of [
+      [own, "1"],
+      [other, "2"],
+    ]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(
+        file,
+        buildZip([
+          {
+            name: "ComicInfo.xml",
+            data: Buffer.from(
+              `<ComicInfo><Number>${number}</Number></ComicInfo>`
+            ),
+          },
+        ])
+      );
+    }
+    setDownloaderSettings({
+      ...DEFAULT_DOWNLOADER,
+      downloadDirectory: downloads,
+      libraryPathMappings: [...libraryPathMappings],
+    });
+    serveSeriesFolders([kavitaRoot], `${kavitaRoot}/${relative}`, [
+      "Work A/Chapter 1.cbz",
+    ]);
+    assert.deepEqual(await readJson(await api.request("/cbz/series/1")), {
+      seriesId: 1,
+      name: "Series",
+      dir: folder,
+      reason: null,
+      files: [own],
+      unlisted: [other],
+      chapterNumbers: { [own]: "1", [other]: "2" },
+    });
+
+    serveSeriesFolders([kavitaRoot], `${kavitaRoot}/${relative}`);
+    const unidentified = await readJson(await api.request("/cbz/series/1"));
+    assert.equal(unidentified.dir, null);
+    assert.deepEqual(unidentified.files, []);
+    assert.match(unidentified.reason, /does not list any file .* this series/);
+  }
 });
 
 test("the preview listing includes the same pages as the image list for the first sorted archive", async () => {
@@ -314,7 +374,10 @@ test("the preview listing includes the same pages as the image list for the firs
     ...DEFAULT_DOWNLOADER,
     libraryPathMappings: mappings,
   });
-  serveSeriesFolders(["/kavita/Manga"], "/kavita/Manga/Preview listing");
+  serveSeriesFolders(["/kavita/Manga"], "/kavita/Manga/Preview listing", [
+    "Chapter 1.cbz",
+    "Chapter 10.cbz",
+  ]);
 
   const response = await api.request(
     "/cbz/series/1?chapters=false&includeFirstImages=true"
@@ -332,6 +395,7 @@ test("the preview listing includes the same pages as the image list for the firs
     dir: folder,
     reason: null,
     files: [first, second],
+    unlisted: [],
     chapterNumbers: {},
     firstImages: images,
   });
@@ -348,7 +412,8 @@ test("the preview listing keeps folder details when the first archive is unreada
   });
   serveSeriesFolders(
     ["/kavita/Manga"],
-    "/kavita/Manga/Unavailable preview pages"
+    "/kavita/Manga/Unavailable preview pages",
+    ["Chapter 1.cbz"]
   );
 
   const previewUrl = "/cbz/series/1?chapters=false&includeFirstImages=true";
@@ -359,6 +424,7 @@ test("the preview listing keeps folder details when the first archive is unreada
     name: "Series",
     dir: folder,
     reason: null,
+    unlisted: [],
     chapterNumbers: {},
     firstImages: null,
   };
@@ -392,7 +458,8 @@ test("archive listing matches Windows roots regardless of case and keeps POSIX r
   ]) {
     serveSeriesFolders(
       [primary, `${primary}/Secondary/`],
-      `${primary}/secondary/${relative}`
+      `${primary}/secondary/${relative}`,
+      ["Chapter.cbz", "Other archive.cbz"]
     );
     const response = await api.request("/cbz/series/1");
     assert.equal(response.status, 200);
@@ -458,7 +525,12 @@ function denyDirectoryRead(t: TestContext, deniedFolder: string): void {
   );
 }
 
-function serveSeriesFolders(folders: string[], folderPath: string): void {
+function serveSeriesFolders(
+  folders: string[],
+  folderPath: string,
+  /** The files Kavita records for the series, as paths inside `folderPath`. */
+  recorded: string[] = []
+): void {
   // A known installation ID: without one, every Task asks Kavita for it and waits
   // through the retries, because this mock does not answer that request.
   setKavitaConnection({
@@ -472,6 +544,13 @@ function serveSeriesFolders(folders: string[], folderPath: string): void {
       return Response.json([{ id: 2, name: "Manga", type: 0, folders }]);
     if (url.endsWith("/Series/1"))
       return Response.json({ id: 1, libraryId: 2, name: "Series", folderPath });
+    if (url.includes("/Search/chapters-by-series"))
+      return Response.json(
+        recorded.map((name, index) => ({
+          id: index + 1,
+          files: [{ filePath: `${folderPath}/${name}` }],
+        }))
+      );
     throw new Error(`Unexpected request: ${url}`);
   };
 }
@@ -532,6 +611,10 @@ test("locates and renames mapped Manga archives without changing an identically 
         name,
         folderPath: `/kavita/Manga/${title}`,
       });
+    if (url.includes("/Search/chapters-by-series?"))
+      return Response.json([
+        { files: [{ filePath: `/kavita/Manga/${title}/Chapter 1.cbz` }] },
+      ]);
     if (url.endsWith("/Series/update")) {
       name = JSON.parse(String(init?.body)).name;
       return Response.json({});

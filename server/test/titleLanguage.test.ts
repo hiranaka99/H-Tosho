@@ -107,6 +107,12 @@ const fakeServices = (async (input, init) => {
     return Response.json([
       { id: 7, name: "Test", type: 0, folders: [dataDir] },
     ]);
+  if (url.includes("/api/Search/chapters-by-series?"))
+    return Response.json(
+      fs
+        .readdirSync(kavita.dir)
+        .map((file) => ({ files: [{ filePath: path.join(kavita.dir, file) }] }))
+    );
   if (url.includes("/api/Series/metadata?"))
     return Response.json({
       id: 1,

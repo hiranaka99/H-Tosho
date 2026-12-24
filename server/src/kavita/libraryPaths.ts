@@ -78,7 +78,10 @@ export function createPathTranslator(
 }
 
 /** Use the remote filesystem's case rules and preserve the reported subpath. */
-function kavitaRelativePath(root: string, folder: string): string | null {
+export function kavitaRelativePath(
+  root: string,
+  folder: string
+): string | null {
   const base = toPosixRoot(root);
   const remote = toPosixRoot(folder);
   const parent = remoteRootKey(base);

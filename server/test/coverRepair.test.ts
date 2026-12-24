@@ -102,6 +102,8 @@ interface FakeKavita {
  */
 function fakeKavita(options: {
   folderPath: string;
+  /** The files Kavita records for the series; by default all in its folder. */
+  files?: string[];
   regenerates: boolean;
   refreshReads?: number;
   /**
@@ -167,6 +169,15 @@ function fakeKavita(options: {
     }
     if (url.includes("/api/Series/metadata?"))
       return Response.json({ ...EMPTY_METADATA, seriesId });
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json(
+        (
+          options.files ??
+          fs
+            .readdirSync(options.folderPath)
+            .map((name) => path.join(options.folderPath, name))
+        ).map((filePath, index) => ({ id: index + 1, files: [{ filePath }] }))
+      );
     if (url.includes("/api/Library/libraries"))
       return Response.json([
         {
@@ -323,6 +334,7 @@ test("the first page comes from the mapped folder when a guessed folder also exi
   });
   const kavita = fakeKavita({
     folderPath: "/kavita/Doujins/Mapped series",
+    files: ["/kavita/Doujins/Mapped series/Chapter 1.cbz"],
     regenerates: false,
   });
 
@@ -481,6 +493,32 @@ async function withProductionTimeout<T>(body: () => Promise<T>): Promise<T> {
     Object.assign(coverRepairTiming, saved);
   }
 }
+
+test("in a folder several series share, only the series' own first page is uploaded", async () => {
+  const dir = seriesFolder("Shared by two");
+  const own = path.join(dir, "Chapter 2.cbz");
+  const kavita = fakeKavita({
+    folderPath: dir,
+    files: [own],
+    regenerates: false,
+  });
+  assert.equal((await repair(kavita.seriesId)).status, 200);
+  assert.deepEqual(kavita.cover.image, secondPage);
+
+  // Nothing says which of the files is the series' own.
+  const unknown = fakeKavita({
+    folderPath: dir,
+    files: [],
+    regenerates: false,
+  });
+  const res = await repair(unknown.seriesId);
+  assert.notEqual(res.status, 200);
+  assert.match(
+    (await readJson(res)).error,
+    /does not list any file .* under this series/
+  );
+  assert.deepEqual(posts(unknown), ["/api/Series/refresh-metadata"]);
+});
 
 /** Series DTO reads before Kavita was asked to refresh the cover. */
 const dtoReadsBeforeRefresh = (kavita: FakeKavita) => {

@@ -36,7 +36,7 @@ import { fetchProviderMetadata } from "../match/autoMatcher.js";
 import { setSeriesTitleInCbzFiles } from "../lib/cbz.js";
 import { xmlSafeSeriesTitle } from "../lib/xmlChar.js";
 import { isPathUnreachable } from "../lib/paths.js";
-import { resolveSeriesArchives } from "./seriesFiles.js";
+import { resolveOwnSeriesArchives } from "./seriesFiles.js";
 import { mapLimit } from "../lib/http.js";
 import { matchVolumeCovers } from "../contracts/volumeCovers.js";
 import { invalidateSeriesArtists } from "./seriesArtists.js";
@@ -459,6 +459,8 @@ export interface ApplySeriesResult {
   keptProtected: ProtectedField[];
   titleFilesUpdated: number;
   titleFilesVerified: number;
+  /** Archives in the folder a title change left alone: Kavita does not record them for this series. */
+  titleFilesKept: number;
   coverUpdated: boolean;
   volumeCoversUpdated: number;
   meta: SeriesMetadata;
@@ -634,8 +636,9 @@ async function prepareTitleArchives(
   series: KavitaSeries,
   journal: MetadataJournal,
   opts: Pick<ApplySeriesOptions, "signal" | "isCancelled">
-): Promise<{ files: string[] } | { reason: string }> {
-  const { dir, files, reason } = await resolveSeriesArchives(
+): Promise<{ files: string[]; unlisted: string[] } | { reason: string }> {
+  const { dir, files, unlisted, reason } = await resolveOwnSeriesArchives(
+    client,
     await client.getLibraries(),
     series,
     "recursive"
@@ -662,7 +665,7 @@ async function prepareTitleArchives(
     };
   }
   checkCancelled();
-  return { files };
+  return { files, unlisted };
 }
 
 async function applyResolvedSeriesMatchRecorded(
@@ -680,7 +683,8 @@ async function applyResolvedSeriesMatchRecorded(
     throw opts.signal?.reason ?? new JobCancelled();
   let titleFilesUpdated = 0;
   let titleFilesVerified = 0;
-  // Rewrite ComicInfo.Series in the exact series folder before renaming the
+  let titleFilesKept = 0;
+  // Rewrite ComicInfo.Series in the series' own files before renaming the
   // Kavita record so both titles agree on the next scan.
   const excludedFields = [
     ...new Set([...(opts.excludedFields ?? []), ...protectedFields]),
@@ -727,6 +731,7 @@ async function applyResolvedSeriesMatchRecorded(
       );
       titleFilesUpdated = rewrite.changed;
       titleFilesVerified = rewrite.verified;
+      titleFilesKept = preflight.unlisted.length;
     }
   }
   // Per-dialog overrides: deselected fields are skipped, and unchecking Cover
@@ -821,6 +826,7 @@ async function applyResolvedSeriesMatchRecorded(
     keptProtected,
     titleFilesUpdated,
     titleFilesVerified,
+    titleFilesKept,
     coverUpdated: result.coverUpdated,
     volumeCoversUpdated: result.volumeCoversUpdated,
     meta,

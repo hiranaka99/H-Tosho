@@ -17,6 +17,7 @@ import {
   type JobExecutionState,
   type JobType,
 } from "../contracts/jobs.js";
+import { countOf, notListedReason } from "../contracts/counts.js";
 import { totalBetterEditionProgress } from "../contracts/betterEditionSearchProgress.js";
 import { upsertMatch } from "../services/matchRecords.js";
 import {
@@ -39,14 +40,16 @@ import {
 } from "../kavita/libraryOperations.js";
 import { eq, inArray } from "drizzle-orm";
 import path from "node:path";
-import fs from "node:fs";
 import { getDb, schema } from "../db/index.js";
 import { KavitaClient } from "../kavita/client.js";
 import {
   deletableArchives,
+  deleteSeriesFiles,
   kavitaRecordsFile,
+  planSeriesFilesDeletion,
   resolveSeriesDeletion,
 } from "../services/seriesDeletion.js";
+import { seriesOwnsFile } from "../services/seriesFiles.js";
 import { invalidateDuplicateFolder } from "../services/galleryDuplicates.js";
 import {
   DOUJIN_FEATURES_OFF,
@@ -336,8 +339,8 @@ async function matchAndApply(
       meta
     );
     for (const warning of result.warnings) log?.("warn", warning);
-    const kept = describeKeptProtected(result.keptProtected);
-    if (kept) log?.("info", `${series.name}: ${kept}`);
+    for (const kept of describeKept(result))
+      log?.("info", `${series.name}: ${kept}`);
     base.errors = result.errors;
     base.keptProtected = result.keptProtected;
     base.coverUrl = meta.coverUrl ?? best.coverUrl;
@@ -391,6 +394,22 @@ async function matchAndApply(
     log?.("error", `${series.name}: ${msg}`);
   }
   return base;
+}
+
+/** Task log lines for what an apply left as it was. */
+function describeKept({
+  keptProtected,
+  titleFilesKept,
+}: ApplySeriesResult): string[] {
+  const fields = describeKeptProtected(keptProtected);
+  return [
+    ...(fields ? [fields] : []),
+    ...(titleFilesKept
+      ? [
+          `${countOf(titleFilesKept, "other .cbz file in the folder kept its title", "other .cbz files in the folder kept their titles")} ${notListedReason(titleFilesKept)}`,
+        ]
+      : []),
+  ];
 }
 
 function connectedClientOrNull(): KavitaClient | null {
@@ -452,8 +471,7 @@ async function runApplySeries(
   }
   const ok = result.errors.length === 0;
   for (const warning of result.warnings) log("warn", warning);
-  const kept = describeKeptProtected(result.keptProtected);
-  if (kept) log("info", kept);
+  for (const kept of describeKept(result)) log("info", kept);
   log(
     ok && result.warnings.length === 0 ? "success" : "warn",
     `${result.name} -> ${p.providerId}${ok ? "" : ` — ${result.errors.join("; ")}`}`
@@ -571,6 +589,7 @@ async function executeTypedJob(
       return runBetterEditionSearchJob(typed, log, signal);
     case "edit-comicinfo": {
       const client = connectedClientOrNull();
+      if (client) await requireOwnArchive(client, typed);
       return typed.payload.seriesId && client
         ? withMetadataHistory(
             client,
@@ -922,6 +941,25 @@ async function runBetterEditionSearchJob(
   return { ...summary };
 }
 
+/**
+ * An edit made for a series also renames that series in Kavita, so its archive
+ * must be one Kavita records for it: the folder can hold other series' files.
+ */
+async function requireOwnArchive(
+  client: KavitaClient,
+  { payload: { seriesId, path: file } }: JobFor<"edit-comicinfo">
+): Promise<void> {
+  if (!seriesId || !file) return;
+  const [series, libraries] = await Promise.all([
+    client.getSeriesById(seriesId),
+    client.getLibraries(),
+  ]);
+  if (!(await seriesOwnsFile(client, libraries, series, file)))
+    throw new Error(
+      `Kavita does not list ${file} under "${series.name}", so nothing was changed. Scan the library in Kavita, then open the file from its own series.`
+    );
+}
+
 async function runEditComicInfoJob(
   job: JobFor<"edit-comicinfo">,
   log: LogFn,
@@ -1022,26 +1060,40 @@ async function runDeleteSeriesJob(
   log: LogFn,
   signal?: AbortSignal
 ): Promise<JobResult> {
-  const {
-    client,
-    lib,
-    folder: { dir, files },
-  } = await resolveDeletion(job);
-  const archives = await archiveMutations.run(
+  const { client, series, lib, folder } = await resolveDeletion(job);
+  const { dir } = folder;
+  const deleted = await archiveMutations.run(
     [await archiveResourceAsync(dir)],
     async () => {
+      // Read once the folder is held: it can have changed since the dialog
+      // opened, and while this waited for a download into it.
+      const plan = await planSeriesFilesDeletion(client, series.id, folder);
       throwIfJobCancelled(job.id);
-      // The archives the folder held when it was resolved; the whole folder
-      // goes, so this count is only what the delete reports.
-      log("info", `Deleting ${dir} (${files.length} archive(s))`);
+      if (plan.reason !== null) throw new Error(plan.reason);
+      const { own, sideFiles, unlisted, wholeFolder } = plan;
+      const what = `${countOf(own, "file", "files")} of this series${
+        sideFiles
+          ? ` and ${countOf(sideFiles, "cover, metadata or system file", "cover, metadata and system files")}`
+          : ""
+      }`;
+      log(
+        "info",
+        wholeFolder
+          ? `Deleting ${dir} (${what})`
+          : `Deleting ${what} from ${dir}. ${countOf(unlisted, "other file there stays", "other files there stay")} ${notListedReason(unlisted)}`
+      );
+      let folderGone: boolean;
       try {
-        await fs.promises.rm(dir, { recursive: true });
+        folderGone = await deleteSeriesFiles(dir, plan);
       } finally {
-        // Even a failed recursive removal can have deleted some archives.
+        // Even a failed removal can have deleted some archives.
         invalidateDuplicateFolder(dir);
       }
-      log("success", `Deleted ${dir}`);
-      return files.length;
+      log(
+        "success",
+        folderGone ? `Deleted ${dir}` : `Deleted ${what} from ${dir}`
+      );
+      return plan.files.length;
     },
     signal
   );
@@ -1057,7 +1109,7 @@ async function runDeleteSeriesJob(
       `Kavita rescan failed: ${e instanceof Error ? e.message : String(e)}`
     );
   }
-  return { deleted: archives };
+  return { deleted };
 }
 
 /** Delete one archive of a series; its other files and its folder stay. */
@@ -1096,7 +1148,7 @@ async function runDeleteArchiveJob(
       series,
       emptied: onlyFile,
       isDropped: async () =>
-        !(await kavitaRecordsFile(client, series.id, file)),
+        !(await kavitaRecordsFile(client, series.id, file, folder.paths)),
     },
     log,
     job.id

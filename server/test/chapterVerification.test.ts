@@ -81,6 +81,11 @@ async function edit(t: TestContext, options: Options = {}) {
   };
   globalThis.fetch = (async (input) => {
     const url = String(input);
+    // Before the edit: whether the archive is the series' own.
+    if (!state.scans && url.includes("/api/Search/chapters-by-series"))
+      return Response.json([
+        { id: 1, number: "4", files: [{ filePath: file }] },
+      ]);
     state.requests.push({ url, at: Date.now() });
     if (url.endsWith("/api/Series/scan")) state.scans++;
     if (

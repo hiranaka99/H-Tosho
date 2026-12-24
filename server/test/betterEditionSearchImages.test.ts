@@ -16,6 +16,7 @@ import type { DoujinSource } from "../src/contracts/doujin.js";
 import { doujinProviderDescriptors } from "../src/contracts/doujinProviders/index.js";
 import { downloadState, takesCareOfCopy } from "../src/contracts/downloads.js";
 import type { DoujinSearchResult, SmallPage } from "../src/downloader/types.js";
+import { scannedChapters } from "./helpers/kavita.js";
 import { drawing, nearlyBlank, picture } from "./helpers/pictures.js";
 import { until } from "./helpers/waiting.js";
 
@@ -273,6 +274,8 @@ beforeEach(() => {
         { id: 1, name: "Doujinshi", type: 0, folders: [libraryRoot] },
         { id: 2, name: "Others", type: 0, folders: [otherLibraryRoot] },
       ]);
+    if (url.includes("/api/Search/chapters-by-series"))
+      return Response.json(scannedChapters(seriesDir));
     if (url.endsWith(`/api/Series/${SERIES_ID}`))
       return Response.json({
         id: SERIES_ID,

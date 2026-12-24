@@ -9,6 +9,7 @@ import {
   isCbzComicInfoReply,
   isCbzSeriesFilesReply,
   isCbzImagesReply,
+  isDeletableArchivesReply,
   isSeriesDeletionReply,
 } from "./responses/cbz";
 
@@ -32,7 +33,7 @@ export const cbzComicInfo = (file: string, options?: RequestSignalOption) =>
     options
   );
 
-/** .cbz archives on disk for a Kavita series (resolved host-side). */
+/** A Kavita series' own .cbz archives on disk (resolved host-side), and the others in its folder. */
 export const cbzSeriesFiles = (
   seriesId: number,
   options?:
@@ -55,11 +56,15 @@ export const cbzSeriesFiles = (
   );
 };
 
-/** What may be deleted of a series: its folder and, with `files`, its archives. */
-export const seriesDeletion = (seriesId: number, files: boolean) =>
+/** How many files "Delete files" deletes of a series, and how many stay. */
+export const seriesDeletion = (seriesId: number) =>
+  requestGet(isSeriesDeletionReply, `/cbz/series/${seriesId}/deletion`);
+
+/** The archives of a series "Delete one file" picks from. */
+export const deletableArchives = (seriesId: number) =>
   requestGet(
-    isSeriesDeletionReply,
-    `/cbz/series/${seriesId}/deletion${files ? "" : "?files=false"}`
+    isDeletableArchivesReply,
+    `/cbz/series/${seriesId}/deletable-archives`
   );
 
 /** Image entries (pages) of a .cbz, in reading order. */

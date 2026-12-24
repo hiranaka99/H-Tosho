@@ -14,8 +14,11 @@ import type {
 import { PROTECTABLE_FIELDS } from "../contracts/metadata.js";
 import { archiveResourceAsync } from "../lib/mutations.js";
 import { mapLimit } from "../lib/http.js";
-import { pathContains } from "../lib/paths.js";
-import { createPathTranslator } from "../kavita/libraryPaths.js";
+import { pathContains, safeRealpathAsync } from "../lib/paths.js";
+import {
+  createPathTranslator,
+  type PathTranslator,
+} from "../kavita/libraryPaths.js";
 import {
   captureArchiveSnapshot,
   verifyArchiveSnapshot,
@@ -139,7 +142,45 @@ function realpathResourceKey(real: string): string {
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
-/** Current Kavita index, current allowed roots, and the complete readable folder must agree. No guessed paths. */
+/**
+ * The files Kavita records for the other series of a library whose folder is,
+ * holds or lies in `directory`, as resource keys.
+ */
+async function otherSeriesFiles(
+  client: KavitaClient,
+  { id, libraryId }: MetadataSnapshot["series"],
+  directory: string,
+  paths: PathTranslator
+): Promise<Set<string>> {
+  const root = realpathResourceKey(directory);
+  const neighbours = (await client.getSeries(libraryId)).filter((series) => {
+    if (series.id === id || !series.folderPath) return false;
+    const folder = realpathResourceKey(paths.toHost(series.folderPath));
+    return pathContains(root, folder) || pathContains(folder, root);
+  });
+  const files = (
+    await mapLimit(neighbours, 6, (series) =>
+      client.getChaptersBySeries(series.id)
+    )
+  ).flatMap((chapters) =>
+    chapters.flatMap((chapter) =>
+      (chapter.files ?? []).flatMap(({ filePath }) =>
+        filePath ? [paths.toHost(filePath)] : []
+      )
+    )
+  );
+  return new Set(
+    await mapLimit(files, 16, async (file) =>
+      realpathResourceKey(await safeRealpathAsync(file))
+    )
+  );
+}
+
+/**
+ * Current Kavita index, current allowed roots, and the complete readable folder
+ * must agree: each archive in it is indexed for this series, or for another one
+ * that shares the folder and is then left out. No guessed paths.
+ */
 export async function resolveRestoreArchiveTargets(
   client: KavitaClient,
   snapshot: MetadataSnapshot
@@ -220,15 +261,20 @@ export async function resolveRestoreArchiveTargets(
   );
   const keyed = files.map((file) => ({ file, key: realpathResourceKey(file) }));
   const actual = new Set(keyed.map((item) => item.key));
+  const extras = [...actual].filter((file) => !indexed.has(file));
+  const others = extras.length
+    ? await otherSeriesFiles(client, snapshot.series, directory, paths)
+    : new Set<string>();
   if (
-    !actual.size ||
-    indexed.size !== actual.size ||
-    [...indexed].some((file) => !actual.has(file))
+    !indexed.size ||
+    [...indexed].some((file) => !actual.has(file)) ||
+    extras.some((file) => !others.has(file))
   )
     throw new Error(
       "Indexed and on-disk archive membership differ; rescan and review"
     );
   return keyed
+    .filter((item) => indexed.has(item.key))
     .toSorted((a, b) => a.key.localeCompare(b.key))
     .map((item) => item.file);
 }

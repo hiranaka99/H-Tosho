@@ -346,6 +346,8 @@ function inMemoryCoverClient(state: FakeKavitaState, port: KavitaMergePort) {
     getSeriesMetadata: (seriesId: number) =>
       session().getSeriesMetadata(seriesId),
     getLibraries: async () => state.libraries,
+    getChaptersBySeries: (seriesId: number) =>
+      session().getChaptersBySeries(seriesId),
     getServerInfo: async () => ({ version: "0.9.1", installId: "install" }),
     getSeriesCoverForHistory: async (seriesId: number) => {
       const image = state.covers.get(seriesId)?.image;
