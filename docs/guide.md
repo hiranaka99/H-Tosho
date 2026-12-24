@@ -390,12 +390,14 @@ require review before proceeding.
 
 A gallery whose title or tags mark it uncensored or decensored, and that matches
 a gallery you own whose copy is censored or not marked either way, shows
-**Better edition** instead of a duplicate warning. This also applies to a
-decensored upload on the same source. Downloading it still opens a review
-(**Download better edition**); your existing copy is never replaced or
-deleted. Following finds that are better editions are counted on Home and
-called out in Discord notifications. To look for better editions of what you
-already own, see [Find better editions](#find-better-editions).
+**Better edition** instead of a duplicate warning. The label can be written
+"Title (Decensored)" or "Title - Decensored Version", and a source's alternate
+title counts too. This also applies to a decensored upload on the same source.
+Downloading it still opens a review (**Download better edition**); your
+existing copy is never replaced or deleted. Following finds that are better
+editions are counted on Home and called out in Discord notifications. To look
+for better editions of what you already own, see
+[Find better editions](#find-better-editions).
 
 These are metadata matches, not image comparisons. Known differences in language
 or page count stay separate; missing metadata, unrelated source title variants,

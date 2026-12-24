@@ -961,8 +961,15 @@ behaviour is documented in the [README](../README.md) and the
   match carries `betterEdition: true`; it is compared even on the same source
   (decensored uploads are separate galleries there), and still asks for review
   before download. Library archives read the edition from ComicInfo `Tags` as well as
-  titles. `findBetterEditions()` calls a gallery a Better Edition only when
-  every library match is an earlier edition and no owned copy is already an
+  titles. Owned copies are indexed and looked up by their titles both as written
+  and without **Edition Labels** (`indexTitleKeys()`), so every copy a rule
+  accepts is reached, "Title - Decensored Version" and "Title (Decensored)"
+  alike. The rules alone decide which of the copies reached count, so duplicate
+  warnings still compare the titles as written. Better Edition Search and
+  Following turn a search result into what the check reads with
+  `searchResultIdentity()`, which keeps its alternate title and circles, as the
+  Discover badge does. `findBetterEditions()` calls a gallery a Better Edition
+  only when every library match is an earlier edition and no owned copy is already an
   uncensored edition of the work. The second condition uses the Better
   Edition's wider page tolerance even if the gap is too large for duplicate
   review. It reports every Owned Copy the gallery

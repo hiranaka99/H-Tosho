@@ -13,6 +13,7 @@ import type {
   DoujinGallery,
   DoujinGalleryMetadata,
   DoujinProvider,
+  DoujinSearchResult,
 } from "../downloader/types.js";
 import {
   type DoujinSource,
@@ -213,6 +214,31 @@ export interface GalleryIdentity {
   /** Censorship edition stated by tags (title labels are read separately). */
   edition?: "uncensored" | "censored";
 }
+
+/**
+ * A search result as the checks read it, with everything the Doujin Provider
+ * stated that they compare; no gallery page is fetched. A page count that
+ * can't be one is left out.
+ */
+export function searchResultIdentity(
+  result: DoujinSearchResult
+): GalleryIdentity {
+  const { pageCount } = result;
+  return {
+    source: result.source,
+    galleryId: result.galleryId,
+    title: result.title,
+    titleAlt: result.titleAlt,
+    artists: result.artists ?? [],
+    groups: result.groups,
+    language: result.language,
+    ...(pageCount && Number.isSafeInteger(pageCount) && pageCount > 0
+      ? { pageCount }
+      : {}),
+    tags: result.tags ?? [],
+  };
+}
+
 export interface DuplicateMatch {
   title: string;
   source: string;
@@ -363,9 +389,19 @@ function keySets(identity: GalleryIdentity): TitleKeySets {
   return sets;
 }
 
-/** Every key a candidate may be found by; duplicateReasons decides which ones count. */
-function indexTitleKeys(identity: GalleryIdentity): Set<string> {
-  return keySets(identity).index;
+/**
+ * Every key a gallery is indexed and looked up by: those of its titles as
+ * written and without their Edition Labels. Two galleries that any matching
+ * rule accepts must share one, so a rule that compares new keys adds them
+ * here. Sharing one decides nothing: the rules do (`duplicateReasons()`,
+ * `sameWorkAcrossEditions()`, `isOwnedWork()`).
+ */
+function indexTitleKeys(identity: GalleryIdentity): ReadonlySet<string> {
+  const asWritten = keySets(identity).index;
+  const unlabelled = withoutCensorship(identity);
+  return unlabelled === identity
+    ? asWritten
+    : new Set([...asWritten, ...keySets(unlabelled).index]);
 }
 
 function intersects(a: Set<string>, b: Set<string>): boolean {
@@ -522,7 +558,10 @@ function tagEdition(
     : undefined;
 }
 
-/** Label-free copies are memoized per identity so their title keys are derived once too. */
+/**
+ * Label-free copies are memoized per identity so their title keys are derived
+ * once too. An identity whose titles stay as they are is its own.
+ */
 const strippedIdentities = new WeakMap<
   GalleryIdentity,
   { title: string; titleAlt: string | undefined; stripped: GalleryIdentity }
@@ -536,14 +575,15 @@ function withoutCensorship(identity: GalleryIdentity): GalleryIdentity {
     hit.stripped.pageCount === identity.pageCount
   )
     return hit.stripped;
-  const stripped = {
-    ...identity,
-    title: withoutCensorshipLabels(identity.title),
-    titleAlt:
-      identity.titleAlt === undefined
-        ? undefined
-        : withoutCensorshipLabels(identity.titleAlt),
-  };
+  const title = withoutCensorshipLabels(identity.title);
+  const titleAlt =
+    identity.titleAlt === undefined
+      ? undefined
+      : withoutCensorshipLabels(identity.titleAlt);
+  const stripped =
+    title === identity.title && titleAlt === identity.titleAlt
+      ? identity
+      : { ...identity, title, titleAlt };
   strippedIdentities.set(identity, {
     title: identity.title,
     titleAlt: identity.titleAlt,
@@ -2446,12 +2486,8 @@ function ownedWorkKeys(
       if (eligible(candidate)) verify(candidate.path, () => found.add(key));
     }
     if (found.has(key)) continue;
-    const titles = new Set([
-      ...indexTitleKeys(item),
-      ...indexTitleKeys(withoutCensorship(item)),
-    ]);
     const candidates = new Set<GalleryIdentity>();
-    for (const title of titles)
+    for (const title of indexTitleKeys(item))
       for (const bucket of [index.byTitle.get(title), tags.byTitle.get(title)])
         for (const candidate of bucket ?? [])
           if (eligible(candidate)) candidates.add(candidate);

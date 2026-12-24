@@ -78,6 +78,7 @@ import {
   ownedGalleryKeys,
   rememberDuplicateLibraryRoots,
   scannedArchivePaths,
+  searchResultIdentity,
   snapshotLibrary,
   type BetterEditionOf,
   type GalleryIdentity,
@@ -528,27 +529,6 @@ function plannedProgress(
       };
 }
 
-/** A search result as the Better Edition check reads it; no gallery page is fetched. */
-function identityOf(result: DoujinSearchResult): GalleryIdentity {
-  return {
-    source: result.source,
-    galleryId: result.galleryId,
-    title: result.title,
-    artists: result.artists ?? [],
-    language: result.language,
-    ...(pageCountOf(result) === null ? {} : { pageCount: result.pageCount }),
-    tags: result.tags ?? [],
-  };
-}
-
-/** A result's page count, or null when the Doujin Provider gave none worth showing. */
-function pageCountOf(result: DoujinSearchResult): number | null {
-  const count = result.pageCount;
-  return typeof count === "number" && Number.isSafeInteger(count) && count > 0
-    ? count
-    : null;
-}
-
 /** The canonical key of a gallery or an Owned Copy: `<source>:<galleryId>`. */
 const keyOf = ({ source, galleryId }: { source: string; galleryId: string }) =>
   galleryKey(source, galleryId);
@@ -585,7 +565,7 @@ function storeFind(
     title: result.title,
     artistsJson: JSON.stringify(result.artists ?? []),
     language: result.language ?? null,
-    pageCount: pageCountOf(result),
+    pageCount: searchResultIdentity(result).pageCount ?? null,
     coverUrl: result.coverUrl ?? null,
     url: result.url ?? null,
     ownedCopiesJson: JSON.stringify(
@@ -630,8 +610,9 @@ function commitQuery(
   results: readonly DoujinSearchResult[],
   search: SharedSearch
 ): Promise<number> {
-  return search.withBetterEditions(results.map(identityOf), (better) =>
-    storeQuery(source, planned, results, better, search)
+  return search.withBetterEditions(
+    results.map(searchResultIdentity),
+    (better) => storeQuery(source, planned, results, better, search)
   );
 }
 
