@@ -13,8 +13,13 @@ import {
   parseJsonRecord,
   type Guard,
 } from "../contracts/guards.js";
-import { isPageSize, type PageSize } from "../contracts/pageSize.js";
+import {
+  isPageSize,
+  pageSizeOf,
+  type PageSize,
+} from "../contracts/pageSize.js";
 import { getDb, schema } from "../db/index.js";
+import { batches } from "../lib/collections.js";
 import { mapLimit } from "../lib/http.js";
 import { FINGERPRINT_VERSION, type Fingerprint } from "./imageFingerprint.js";
 
@@ -27,8 +32,6 @@ const DAY_MS = 86_400_000;
 const GALLERY_RETENTION_DAYS = 90;
 /** Changed records written together at the latest, so a search that dies loses little. */
 const SAVE_AT = 100;
-/** Rows read or deleted per statement, well under SQLite's limit on bound values. */
-const BATCH = 400;
 /** Archives a sweep looks up at once; their lookups share the server's limit. */
 const ARCHIVES_AT_ONCE = 16;
 
@@ -39,7 +42,7 @@ export type ImageName = "cover" | number;
 export interface KnownImages {
   /** How many pages it has; null when nothing has looked yet. */
   readonly pageCount: number | null;
-  /** The typical size of an archive's pages; null when none was kept. */
+  /** The typical size of its pages; null when none was kept. */
   readonly pageSize: PageSize | null;
   get(image: ImageName): Fingerprint | undefined;
   keep(image: ImageName, fingerprint: Fingerprint): void;
@@ -109,13 +112,6 @@ function decoded(json: string): Map<string, Fingerprint> {
   return images;
 }
 
-function batches<T>(values: readonly T[]): T[][] {
-  const out: T[][] = [];
-  for (let start = 0; start < values.length; start += BATCH)
-    out.push(values.slice(start, start + BATCH));
-  return out;
-}
-
 /** The rows of these items, under `idOf()`. */
 function readRows(items: readonly Item[]): Map<string, Row> {
   const bySource = new Map<string, string[]>();
@@ -166,10 +162,7 @@ function recordFrom(item: Item, row: Row | undefined): ItemRecord {
     ? {
         item,
         pageCount: row.pageCount,
-        pageSize:
-          row.pageWidth && row.pageHeight
-            ? { width: row.pageWidth, height: row.pageHeight }
-            : null,
+        pageSize: pageSizeOf(row.pageWidth, row.pageHeight) ?? null,
         images: decoded(row.fingerprintsJson),
       }
     : { item, pageCount: null, pageSize: null, images: new Map() };

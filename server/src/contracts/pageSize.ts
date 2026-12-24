@@ -14,6 +14,12 @@ export const isPageSize: Guard<PageSize> = objectOf({
 const isStated = (size: number | undefined): size is number =>
   size !== undefined && Number.isSafeInteger(size) && size > 0;
 
+/** The size that two values stated apart give, such as two columns or fields; undefined unless both are there. */
+export const pageSizeOf = (
+  width: number | null | undefined,
+  height: number | null | undefined
+): PageSize | undefined => (width && height ? { width, height } : undefined);
+
 /** How many pixels a page has. */
 export const pixels = ({ width, height }: PageSize): number => width * height;
 

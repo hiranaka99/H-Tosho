@@ -606,8 +606,8 @@ behaviour is documented in the [README](../README.md) and the
   suite checks that every advertised sort reaches the site as its own
   ordering.
 - Capabilities: each descriptor declares
-  `capabilities: { watch, recommend, pacedPages }` (Hitomi `watch` and
-  `recommend`, nHentai `watch`, E-Hentai `watch` and `pacedPages`). Callers read the
+  `capabilities: { watch, recommend, pacedPages, foundByCover }` (Hitomi `watch` and
+  `recommend`, nHentai `watch`, E-Hentai `watch` and `pacedPages`, all three `foundByCover`). Callers read the
   flags, or `WATCHABLE_DOUJIN_SOURCES`, `RECOMMENDING_DOUJIN_SOURCES` and
   `canWatchDoujinSource()`, and never check Doujin Provider names. Watch rules
   beyond the flag (E-Hentai's account, request-limit warning and query
@@ -1189,7 +1189,7 @@ behaviour is documented in the [README](../README.md) and the
     (`BETTER_EDITION_MEMORY_DAYS`), and sent otherwise. A completed query
     records every in-scope copy it covered, in one transaction, as soon as its
     finds are stored, also when it reached the 100-result limit; a query that
-    failed, was interrupted or got none of the images it asked for records
+    failed, was interrupted or got no answer to any image it asked for records
     nothing, so the next search sends it again. The artist is part of the row so that a search that stopped between
     two artists of one copy continues with the second. The memory is read
     once, when the search starts. `searchEverythingAgain` ignores it, and so
@@ -1216,7 +1216,7 @@ behaviour is documented in the [README](../README.md) and the
     how finds are listed: a rise makes the next search of every library a full
     one, at about six seconds per artist on E-Hentai.
   - Images: `services/imageComparison.ts` owns comparing images, and the
-    search knows nothing of hashes. `openImageComparison(signal)` loads `sharp`
+    search knows nothing of hashes. `openImageComparison(stampOf, signal)` loads `sharp`
     once the search starts and returns one search's `ImageComparison`, whose
     `compare(gallery, copies, requests)` gives an `ImageVerdict` per archive: what
     the covers said and, where they were needed, what the inside pages said.
@@ -1254,22 +1254,26 @@ behaviour is documented in the [README](../README.md) and the
       the adapter's own throttle (`nhentaiRateLimits.intervalMs.image`, about
       two a second), and after an HTTP 429 (`rate-limited` from `fetchCover()`)
       no image is asked for there for 15 minutes (`imagePauseMs`). Covers and
-      previews a page shows don't wait for it.
+      previews a page shows don't wait for it. nHentai's gallery details are
+      asked for one at a time, so a gallery the user opens waits behind at most
+      one, and after a 429 for the same 15 minutes `getSmallPages()` rejects without
+      asking. Only page checks go by that pause, never browsing or downloads.
     - `services/imageFingerprint.ts` decodes an image, reduces it to its hashes
       and holds the hash thresholds. It accepts JPEG, PNG, WebP, AVIF and GIF
       by their bytes, whatever they are called, so SVG never reaches the
       decoder. One image is decoded at a time, on one thread, and none above
       60 megapixels, or 25 for AVIF, which keeps a decode under about 450 MB.
       **Raise `FINGERPRINT_VERSION`** by one, with no migration, whenever the
-      same file would give another fingerprint, a new field included.
+      same file would give another fingerprint. A new field needs no rise: a kept
+      fingerprint without it isn't used, so its image is looked at again.
     - `services/storedFingerprints.ts` keeps fingerprints between searches in
       `image_fingerprints` (migration 47), for any Kavita server: one row per
       gallery, by Doujin Provider and gallery ID, or per archive, by path and
       the library scan's change stamp (`stamp` of the scanned copy). A row
       holds the page count and, for the cover and each page looked at, the two
-      hashes, whether it is nearly blank and the image's size, and for an
-      archive the typical size of its pages once a search asked for it
-      (`page_width` and `page_height`, migration 48); never an image or its
+      hashes, whether it is nearly blank and the image's size, and the typical size
+      of its pages, for a gallery once its page list stated sizes and for an
+      archive once a search asked for it (`page_width` and `page_height`, migration 48); never an image or its
       address. So a
       gallery whose cover or pages change under the same ID keeps its old
       fingerprints, unless a page that isn't known yet is asked for and the
@@ -1285,7 +1289,7 @@ behaviour is documented in the [README](../README.md) and the
       add up to. Six pages of the Owned Copy, at 10, 25, 40, 55, 70 and 85% of
       its length, are each looked for near the same position in the gallery,
       nearest first, as many pages away as the two lengths differ by and one
-      more. A gallery more than 30% longer (`compareLengths()`) is searched
+      more. A gallery more than 30% longer than the copy (`compareLengths()`) is searched
       whole, up to its first 120 pages. Nearly blank pages are skipped, and so is a page that wasn't found
       while one it could have been failed to load. At least half found is
       `same`, at most one in six is `different`, and anything else, or fewer
@@ -1325,17 +1329,24 @@ behaviour is documented in the [README](../README.md) and the
     `services/coverMatches.ts` holds the rule for finds whose title differs.
     `mayMatchByCover()` picks the pairs from metadata alone, before any image is
     asked for: a gallery marked uncensored, an artist in common, no different
-    language, and page counts within 30% of the longer, or a longer gallery
+    language, and at most 30% more or fewer pages than the copy, or a longer gallery
     where the adapter has `getSmallPages()`. Unknown page counts rule a pair
     out. `matchesByCover()` then accepts a matching cover with matching pages,
     or with pages that are `not-offered`; pages that are `unread` don't count.
-    `FOUND_BY_COVER` lists the Doujin Providers this applies to, today all
-    three: adding one there switches the rule on for it, once the thresholds
-    were tested on it. The copies compared
+    The rule applies to the Doujin Providers whose descriptor declares the
+    `foundByCover` capability, today all three: turn it on for another once the
+    thresholds were tested on it. The copies compared
     are those the query covers. A result that would be a find is then compared
     with the same artist's uncensored copies in every library
     (`uncensoredCopies()`), and a match there means the work is already owned,
-    so it is no find. The Better Edition check gives the same answer from
+    so it is no find. Where the adapter has `getSmallPages()`, that includes
+    copies more than 30% longer or shorter. In a much longer copy
+    (`muchLonger`) most pages aren't the gallery's, so the gallery's six sampled
+    pages are looked for among the archive's first 120 instead
+    (`CopyImages.withPages()`, which opens the archive only for a page no
+    search has read). One stored by an earlier search then keeps those copies'
+    archive paths in its row (`owned_uncensored_json`, migration 50), which
+    takes it off the lists. The Better Edition check gives the same answer from
     titles first: a result it reports as `held` is not compared at all.
     When `sharp` can't load, the search runs on metadata alone, logs why
     and sets `imagesNotCompared` in its summary, which is not a warning.
@@ -1346,12 +1357,16 @@ behaviour is documented in the [README](../README.md) and the
     `isNotCompared()` says whether a failed image kept a verdict from settling,
     and the gallery then counts once towards the summary's
     `galleriesNotCompared`; a page that was `not-offered` is no failure.
-    `ImageRequests` counts the query's requests: `answered` ones brought an
-    image or were spared because an earlier search did, `failed` ones none after the second try. When some failed and none
+    `ImageRequests` counts this query's own requests: `answered` ones brought an
+    image, `failed` ones none after the second try. An image an earlier search
+    kept wasn't asked for, so it counts as neither: an outage is noticed however
+    many are known. When some failed and none
     was answered, the query's finds are stored and its copies aren't
-    remembered, and the log says so. An image that is damaged or too large to
-    compare was answered: it would be the same next time, and must not make the
-    query repeat for ever. A page list counts only when it fails, and an
+    remembered, and the log says so. A query that had nothing to ask for is
+    remembered as usual. An image that is damaged, too large to
+    compare or gone (HTTP 404 or 410) was answered: it would be the same next time, and must not make the
+    query repeat for ever. So was a page list whose gallery is gone or lists no
+    pages (`ImagesGoneError`). One that arrives doesn't count, because no image has come yet, and an
     address `fetchCover()` never fetches (`not-allowed`) doesn't count.
     `refused` is set when an image or page list was lost to a rate limit. The
     query's copies aren't remembered then either, whatever else was answered,
@@ -1397,7 +1412,8 @@ behaviour is documented in the [README](../README.md) and the
     `contracts/pageSize.ts`), so it is always a real page's. Hitomi's search
     results carry it as `pageSize`, from the gallery details the search reads
     anyway. nHentai's don't, but its page list does, so an nHentai find has a
-    size when its pages were compared (`ImageComparison.listedPageSize()`). No
+    size when its pages were compared (`ImageComparison.listedPageSize()`), by
+    this search or by an earlier one whose fingerprints it reuses. No
     find costs a request for its size, and E-Hentai states none. For a copy it is that of the sampled pages. Once a query's
     images are compared, `measureCopies()` asks
     `ImageComparison.copyPageSize()` for the copies in scope of each find whose
@@ -1432,7 +1448,7 @@ behaviour is documented in the [README](../README.md) and the
     default), newest first, or `dismissed`, latest dismissal first. In either
     view it leaves a find out once its gallery is owned (`owned_galleries`) or
     has a completed download, once none of the archives it improves on exist
-    any more, and while one of two rules says the work is taken care of:
+    any more, and while one of three rules says the work is taken care of:
     - By archive (`archivesTaken()`): each archive it improves on has another
       find that is owned, downloaded, or in the download queue (queued,
       downloading or paused). Titles don't matter, so this covers finds made by
@@ -1448,10 +1464,16 @@ behaviour is documented in the [README](../README.md) and the
       in earlier rows until a search sees them again). The rule runs no scan,
       so it knows the archives of the last scan and every gallery on record,
       and a copy H-Tosho has not read yet hides nothing.
+    - By images (`owned_uncensored_json`): a search saw that an uncensored copy
+      shows the same work under another title, and that archive is still on
+      disk. The row keeps its dismissal and still hides the copy's other finds
+      once the gallery is queued. A later search that can compare the two and
+      sees another work clears it.
 
     So queueing or downloading one find removes the copy's others, and they
     come back if that download fails or is cancelled. The queued find itself
-    stays until its download completes. Of the
+    stays until its download completes, unless another find of the same archives
+    is queued as well: two queued finds hide each other. Of the
     archives, only an Owned Copy with an archive decides whether any exist: it
     exists
     while that file is on disk. One without an archive is a gallery H-Tosho
@@ -1909,8 +1931,8 @@ behaviour is documented in the [README](../README.md) and the
   `queryKeys.betterEditions("count")`), linking to
   `/downloader?tab=better-editions` and left out at zero. The query has no
   polling: it sits under the `queryKeys.betterEditions()` prefix, so the
-  refreshes above (a settled search, a dismissal or restore, a completed
-  download) cover it. It is a separate number from Following's
+  refreshes above (a settled search, a dismissal or restore, a download that is
+  queued, fails, is cancelled, is removed or completes) cover it. It is a separate number from Following's
   `betterEditionCount`, and it does not decide whether Home is caught up.
 
 ## Checks

@@ -12,6 +12,8 @@ process.env.HTOSHO_DATA_DIR = mkdtempSync(
 );
 
 const { hitomiProvider } = await import("../src/downloader/hitomi.js");
+const { ImagesGoneError } = await import("../src/downloader/types.js");
+const { HttpStatusError } = await import("../src/lib/http.js");
 const { hitomiDescriptor } =
   await import("../src/contracts/doujinProviders/hitomi.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings, setKavitaConnection } =
@@ -387,8 +389,8 @@ test("a gallery's small pages come from one details request, with the page sizes
   const pages = await hitomiProvider.getSmallPages!("101");
 
   assert.deepEqual(pages, [
-    { url: smallThumbnail(hashes[0]), width: 1280, height: 1810 },
-    { url: smallThumbnail(hashes[1]), width: 2560, height: 1810 },
+    { url: smallThumbnail(hashes[0]), pageSize: { width: 1280, height: 1810 } },
+    { url: smallThumbnail(hashes[1]), pageSize: { width: 2560, height: 1810 } },
     { url: smallThumbnail(hashes[2]) },
   ]);
   assert.equal(fetchedUrls.length, 1);
@@ -427,12 +429,18 @@ test("a search result states no page size when Hitomi states none", async () => 
   assert.ok(!("pageSize" in items[0]));
 });
 
-test("a gallery with no pages, and a cancelled request, give no small pages", async () => {
+test("a gallery with no pages, one that is gone, and a cancelled request give no small pages", async () => {
   galleryFiles = [];
-  await assert.rejects(
-    hitomiProvider.getSmallPages!("101"),
-    /Could not find any images/
-  );
+  await assert.rejects(hitomiProvider.getSmallPages!("101"), ImagesGoneError);
+  const answering = globalThis.fetch;
+  for (const [status, expected] of [
+    [404, ImagesGoneError],
+    [503, HttpStatusError],
+  ] as const) {
+    globalThis.fetch = async () => new Response("", { status });
+    await assert.rejects(hitomiProvider.getSmallPages!("101"), expected);
+  }
+  globalThis.fetch = answering;
   const release = holdGalleryDetails();
   const controller = new AbortController();
   const pages = hitomiProvider.getSmallPages!("101", controller.signal);

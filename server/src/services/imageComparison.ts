@@ -16,10 +16,10 @@ import {
   openGalleryImages,
   type ComparedGallery,
   type CopyImages,
-  type CopyPages,
+  type ComparedPages,
   type GalleryImages,
-  type GalleryPages,
   type ImageRequests,
+  type SampledPages,
 } from "./comparedImages.js";
 import {
   openFingerprinter,
@@ -31,6 +31,7 @@ import {
 import {
   judgePages,
   positionsToSearch,
+  sampledPositions,
   type SampledPage,
 } from "./pageSampling.js";
 import { openFingerprintStore } from "./storedFingerprints.js";
@@ -74,6 +75,11 @@ export interface ComparedCopy {
    * Otherwise the pages only confirm a matching cover.
    */
   titlesMatch: boolean;
+  /**
+   * Set for a copy that may hold the whole gallery and much more: the
+   * gallery's pages are then looked for in the copy, not the other way round.
+   */
+  muchLonger?: boolean;
 }
 
 /**
@@ -95,9 +101,9 @@ export interface ImageComparison {
     requests: ImageRequests
   ): Promise<ReadonlyMap<string, ImageVerdict>>;
   /**
-   * The typical page size of a gallery, when comparing it for the same
-   * `requests` had its pages listed and the Doujin Provider states their sizes.
-   * Sends no request of its own.
+   * The typical page size of a gallery compared for the same `requests`, when
+   * that or an earlier search had its pages listed and the Doujin Provider
+   * states their sizes. Sends no request of its own.
    */
   listedPageSize(
     gallery: ComparedGallery,
@@ -125,17 +131,17 @@ async function compareCovers(
   return same ? "same" : "different";
 }
 
-/** Look for one sampled page of an Owned Copy in a gallery, until it is found. */
+/** Look for one sampled page in the gallery or archive that may have it, until it is found. */
 async function findPage(
   wanted: Fingerprint | null,
   positions: readonly number[],
-  gallery: GalleryPages
+  pages: ComparedPages
 ): Promise<SampledPage> {
   if (!wanted) return "unread";
   if (wanted.nearlyBlank) return "blank";
   let unread = false;
   for (const position of positions) {
-    const page = await gallery.page(position);
+    const page = await pages.page(position);
     if (!page) unread = true;
     else if (samePage(wanted, page)) return "found";
   }
@@ -143,35 +149,52 @@ async function findPage(
   return unread ? "unread" : "missing";
 }
 
-async function comparePages(
-  gallery: GalleryImages,
-  copy: CopyImages
-): Promise<ImageAnswer> {
-  const theirs = await gallery.pages();
-  if (theirs === "not-offered") return theirs;
-  const ours: CopyPages | null = theirs && (await copy.sampledPages());
-  if (!theirs || !ours) return "unread";
-  return judgePages(
+/** What the sampled pages of one side say when looked for in the other. */
+const lookFor = async (sample: SampledPages, pages: ComparedPages) =>
+  judgePages(
     await Promise.all(
-      ours.sampled.map(({ position, fingerprint }) =>
+      sample.sampled.map(({ position, fingerprint }) =>
         findPage(
           fingerprint,
-          positionsToSearch(position, ours.count, theirs.count),
-          theirs
+          positionsToSearch(position, sample.count, pages.count),
+          pages
         )
       )
     )
   );
+
+async function comparePages(
+  gallery: GalleryImages,
+  copy: CopyImages,
+  muchLonger = false
+): Promise<ImageAnswer> {
+  const theirs = await gallery.pages();
+  if (theirs === "not-offered") return theirs;
+  if (!theirs) return "unread";
+  if (!muchLonger) {
+    const ours = await copy.sampledPages();
+    return ours ? lookFor(ours, theirs) : "unread";
+  }
+  const sampled = await Promise.all(
+    sampledPositions(theirs.count).map(async (position) => ({
+      position,
+      fingerprint: await theirs.page(position),
+    }))
+  );
+  const answer = await copy.withPages((ours) =>
+    lookFor({ count: theirs.count, sampled }, ours)
+  );
+  return answer ?? "unread";
 }
 
 async function compareImages(
   gallery: GalleryImages,
   copy: CopyImages,
-  titlesMatch: boolean
+  { titlesMatch, muchLonger }: ComparedCopy
 ): Promise<ImageVerdict> {
   const cover = await compareCovers(gallery, copy);
   if ((cover === "same") === titlesMatch) return { cover };
-  return { cover, pages: await comparePages(gallery, copy) };
+  return { cover, pages: await comparePages(gallery, copy, muchLonger) };
 }
 
 /**
@@ -214,10 +237,10 @@ export async function openImageComparison(
     return new Map(
       await Promise.all(
         copies.map(
-          async ({ archivePath, titlesMatch }) =>
+          async (copy) =>
             [
-              archivePath,
-              await compareImages(images, copyImages(archivePath), titlesMatch),
+              copy.archivePath,
+              await compareImages(images, copyImages(copy.archivePath), copy),
             ] as const
         )
       )

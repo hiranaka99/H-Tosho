@@ -596,6 +596,13 @@ test("a download that is queued, fails, is retried or is removed refreshes the B
   assert.deepEqual(await afterReport(other, download(1, "cancelled")), [lists]);
   assert.deepEqual(await afterReport(other, download(1, "failed")), []);
   assert.deepEqual(await afterReport(other, download(1, "queued")), [lists]);
+  // A download waiting to retry hides nothing until it is queued again.
+  const waiting = download(1, "retry-wait");
+  assert.deepEqual(await afterReport(other, waiting), [lists]);
+  assert.deepEqual(await afterReport(other, download(1, "failed")), []);
+  assert.deepEqual(await afterReport(other, waiting), []);
+  assert.deepEqual(await afterReport(other), []);
+  assert.deepEqual(await afterReport(other, download(1, "queued")), [lists]);
   assert.deepEqual(await afterReport(other), [lists]);
   // Clearing the history changes nothing about what is owned.
   assert.deepEqual(await afterReport(), []);

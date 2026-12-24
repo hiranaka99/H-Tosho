@@ -540,6 +540,16 @@ function schemaMigrations(sqlite: Database.Database): (() => void)[] {
       // them again.
       addColumnIfMissing(sqlite, "better_edition_finds", "title_alt", "TEXT");
     },
+    () => {
+      // 50: the uncensored copies whose images showed a stored find's work.
+      // Earlier finds have none until a search sees them again.
+      addColumnIfMissing(
+        sqlite,
+        "better_edition_finds",
+        "owned_uncensored_json",
+        "TEXT"
+      );
+    },
   ];
 }
 

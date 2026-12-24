@@ -10,6 +10,7 @@ import { typicalPageSize, type PageSize } from "../contracts/pageSize.js";
 import { fetchCover } from "../downloader/coverFetch.js";
 import { doujinProviders } from "../downloader/providers.js";
 import {
+  ImagesGoneError,
   ImagesRefusedError,
   type DoujinSearchResult,
   type SmallPage,
@@ -44,11 +45,15 @@ export type NotOffered = "not-offered";
 /** One gallery's images. */
 export interface GalleryImages {
   cover(): Promise<Fingerprint | NotOffered | null>;
-  pages(): Promise<GalleryPages | NotOffered | null>;
-  /** The typical size of its pages, when `pages()` had them listed and the Doujin Provider states sizes. */
+  pages(): Promise<ComparedPages | NotOffered | null>;
+  /**
+   * The typical size of its pages, when `pages()` or an earlier search had them
+   * listed and the Doujin Provider states sizes. Known once an image was asked for.
+   */
   listedPageSize(): PageSize | undefined;
 }
-export interface GalleryPages {
+/** The pages of a gallery or an archive, each looked at when asked for. */
+export interface ComparedPages {
   count: number;
   /** The page at a position, counted from 0. */
   page(position: number): Promise<Fingerprint | null>;
@@ -58,7 +63,13 @@ export interface GalleryPages {
 export interface CopyImages {
   cover(): Promise<Fingerprint | null>;
   /** Its sampled pages (`sampledPositions()`), and how many it has in all. */
-  sampledPages(): Promise<CopyPages | null>;
+  sampledPages(): Promise<SampledPages | null>;
+  /**
+   * What `look` makes of its pages, whichever it asks for; null when the archive
+   * cannot be read. `look` runs again, from the start, once it asks for a page
+   * no search has read yet: only then is the archive opened.
+   */
+  withPages<T>(look: (pages: ComparedPages) => Promise<T>): Promise<T | null>;
   /**
    * The typical size of its sampled pages: known once those were compared or an
    * earlier search measured them, and read from their headers otherwise. Null
@@ -66,7 +77,8 @@ export interface CopyImages {
    */
   pageSize(): Promise<PageSize | null>;
 }
-export interface CopyPages {
+/** The sampled pages of a gallery or an archive (`sampledPositions()`). */
+export interface SampledPages {
   count: number;
   sampled: { position: number; fingerprint: Fingerprint | null }[];
 }
@@ -111,12 +123,16 @@ async function knownOr(
 
 /**
  * How the image requests of one query ended, each counted once whether or not
- * it was repeated. An image known from an earlier search counts as answered, as
- * it was then: one that never arrives would otherwise look like an outage once
- * all the others are known.
+ * it was repeated. An image known from an earlier search was not asked for, so
+ * it isn't counted: it says nothing about whether the Doujin Provider answers
+ * now.
  */
 export interface ImageRequests {
-  /** Images the Doujin Provider sent, also when they are of no use, such as one too large to compare. */
+  /**
+   * Requests the Doujin Provider answered for good: with an image, also when it
+   * is of no use, such as one too large to compare, or by saying that it has no
+   * such image or pages.
+   */
   answered: number;
   /** Images, or lists of a gallery's pages, that it did not send however often they were asked for. */
   failed: number;
@@ -178,9 +194,14 @@ export function openGalleryImages(
         limit?.refused();
         throw new ImagesRefusedError(answer.error);
       }
-      // An image too large or damaged was sent all the same: asking again on
-      // another day brings nothing else.
-      if (answer.ok || answer.reason === "too-large") outcome = "answered";
+      // An image too large or damaged was sent all the same, and one that is
+      // gone won't be: asking again on another day brings nothing else.
+      if (
+        answer.ok ||
+        answer.reason === "too-large" ||
+        answer.reason === "gone"
+      )
+        outcome = "answered";
       // An address that is never fetched asked the Doujin Provider for nothing.
       else if (answer.reason === "not-allowed") outcome = undefined;
       return answer.ok ? fingerprint(answer.bytes) : null;
@@ -190,19 +211,36 @@ export function openGalleryImages(
   };
   return ({ source, galleryId, coverUrl }, requests) => {
     const provider = doujinProviders[source];
-    const images = once(() => store.gallery(source, galleryId));
-    let pageSize: PageSize | undefined;
+    let known: KnownImages | undefined;
+    const images = once(
+      async () => (known = await store.gallery(source, galleryId))
+    );
     const listed = once(async () => {
+      let gone = false;
       const pages = await fetched<SmallPage[] | NotOffered>(
         source,
         requests,
-        async () => provider.getSmallPages?.(galleryId, signal) ?? "not-offered"
+        async () => {
+          try {
+            return (
+              (await provider.getSmallPages?.(galleryId, signal)) ??
+              "not-offered"
+            );
+          } catch (error) {
+            gone = error instanceof ImagesGoneError;
+            throw error;
+          }
+        }
       );
-      // A list that arrives is no image yet, so only its failure counts.
-      if (!pages) requests.failed++;
+      // A list that arrives is no image yet, so it doesn't count.
+      if (!pages) requests[gone ? "answered" : "failed"]++;
       else if (pages !== "not-offered") {
-        pageSize = typicalPageSize(pages);
-        (await images()).countPages(pages.length);
+        const kept = await images();
+        kept.countPages(pages.length);
+        const pageSize = typicalPageSize(
+          pages.map((page) => page.pageSize ?? {})
+        );
+        if (pageSize) kept.keepPageSize(pageSize);
       }
       return pages;
     });
@@ -211,15 +249,13 @@ export function openGalleryImages(
       name: ImageName,
       find: () => Promise<string | null>
     ): Promise<Fingerprint | null> => {
-      const known = await images();
-      if (known.get(name)) requests.answered++;
-      return knownOr(known, name, async () => {
+      return knownOr(await images(), name, async () => {
         const url = await find();
         return url === null ? null : image(source, url, requests);
       });
     };
     return {
-      listedPageSize: () => pageSize,
+      listedPageSize: () => known?.pageSize ?? undefined,
       cover: once(async () => {
         if (!coverUrl && !(await images()).get("cover")) return "not-offered";
         return see("cover", async () =>
@@ -250,15 +286,39 @@ export function openGalleryImages(
 }
 
 /** The sampled pages of an archive when all of them are known, so it need not be opened. */
-function knownSample(known: KnownImages): CopyPages | null {
+function knownSample(known: KnownImages): SampledPages | null {
   if (known.pageCount === null) return null;
-  const sampled: CopyPages["sampled"] = [];
+  const sampled: SampledPages["sampled"] = [];
   for (const position of sampledPositions(known.pageCount)) {
     const fingerprint = known.get(position);
     if (!fingerprint) return null;
     sampled.push({ position, fingerprint });
   }
   return { count: known.pageCount, sampled };
+}
+
+/** Asked for a page that no search has read yet. */
+class PageNotKnown extends Error {}
+
+/** What `look` makes of the pages already known; null when it asks for another. */
+async function lookAtKnown<T>(
+  known: KnownImages,
+  look: (pages: ComparedPages) => Promise<T>
+): Promise<T | null> {
+  if (known.pageCount === null) return null;
+  try {
+    return await look({
+      count: known.pageCount,
+      page: async (position) => {
+        const fingerprint = known.get(position);
+        if (!fingerprint) throw new PageNotKnown();
+        return fingerprint;
+      },
+    });
+  } catch (error) {
+    if (error instanceof PageNotKnown) return null;
+    throw error;
+  }
 }
 
 /**
@@ -303,8 +363,8 @@ export function openCopyImages(
           return { count, sampled };
         })
       );
-    let compared: Promise<CopyPages | null> | undefined;
-    const comparePages = async (): Promise<CopyPages | null> => {
+    let compared: Promise<SampledPages | null> | undefined;
+    const comparePages = async (): Promise<SampledPages | null> => {
       const known = await images();
       const before = knownSample(known);
       if (before) return before;
@@ -342,6 +402,29 @@ export function openCopyImages(
         )
       ),
       sampledPages: () => (compared ??= comparePages()),
+      withPages: async (look) => {
+        const known = await images();
+        const before = await lookAtKnown(known, look);
+        if (before !== null) return before;
+        return reading(() =>
+          withPageImages(archivePath, ({ count, read }) => {
+            known.countPages(count);
+            // One after another, so one page is held in memory at a time.
+            const inTurn = createSlots(1);
+            return look({
+              count,
+              page: onceEach((position) =>
+                inTurn(() => {
+                  signal?.throwIfAborted();
+                  return knownOr(known, position, () =>
+                    triedTwice(async () => fingerprint(await read(position)))
+                  );
+                })
+              ),
+            });
+          })
+        );
+      },
       pageSize: once(async () => {
         const known = await images();
         if (known.pageSize) return known.pageSize;

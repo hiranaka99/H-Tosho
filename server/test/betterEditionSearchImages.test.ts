@@ -10,9 +10,11 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { inflateRawSync } from "node:zlib";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import sharp from "sharp";
 import type { DoujinSource } from "../src/contracts/doujin.js";
+import { doujinProviderDescriptors } from "../src/contracts/doujinProviders/index.js";
+import { downloadState, takesCareOfCopy } from "../src/contracts/downloads.js";
 import type { DoujinSearchResult, SmallPage } from "../src/downloader/types.js";
 import { drawing, nearlyBlank, picture } from "./helpers/pictures.js";
 import { until } from "./helpers/waiting.js";
@@ -194,6 +196,9 @@ async function listPages(
   );
   return urls;
 }
+
+/** What an address answers while the Doujin Provider is down. */
+const outage = () => new Response("busy", { status: 503 });
 
 const nhentaiCover = () =>
   `https://t1.nhentai.net/galleries/${++nextCover}/thumb.webp`;
@@ -1037,6 +1042,28 @@ test("an update that changes how fingerprints are made has every image compared 
   assert.deepEqual(await searchAgain(), NOTHING);
 });
 
+test("an image kept without its size, as a version that didn't keep one left it, is compared afresh", async () => {
+  await copyAndGalleries({ "501": seeds(100, 20) });
+  const first = await searchAgain();
+  for (const { id, fingerprintsJson } of getDb()
+    .select()
+    .from(schema.imageFingerprints)
+    .all())
+    getDb()
+      .update(schema.imageFingerprints)
+      .set({
+        fingerprintsJson: fingerprintsJson.replace(/,"size":\{[^}]*\}/g, ""),
+      })
+      .where(eq(schema.imageFingerprints.id, id))
+      .run();
+
+  const second = await searchAgain();
+
+  assert.deepEqual(second.images.toSorted(), first.images.toSorted());
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
+  assert.deepEqual(await searchAgain(), NOTHING);
+});
+
 test("an image that failed is tried again by the next search, and only that one", async () => {
   const pages = (await copyAndGalleries({ "501": seeds(200, 20) })).get("501")!;
   const third = images.get(pages[2])!;
@@ -1220,6 +1247,7 @@ test("a gallery is counted when the copy's own images cannot be read, and a sear
 test("a query none of whose images could be fetched keeps its finds and is sent again by the next search", async () => {
   archive("lantern.cbz", await picture(1));
   const covers = [nhentaiCover(), nhentaiCover()];
+  for (const url of covers) images.set(url, outage);
   answers.nhentai = () =>
     covers.map((coverUrl, index) =>
       gallery("nhentai", `60${index}`, { coverUrl })
@@ -1251,7 +1279,49 @@ test("a query none of whose images could be fetched keeps its finds and is sent 
   assert.equal(queries.nhentai, 2);
 });
 
-test("an image that never arrives doesn't make a query repeat once the others are known", async () => {
+test("an outage is not remembered as searched because earlier searches knew some of the images", async () => {
+  archive("lantern.cbz", await picture(1));
+  const known = await listCover(nhentaiCover(), 1);
+  const added = nhentaiCover();
+  images.set(added, outage);
+  const covers = [known];
+  answers.nhentai = () =>
+    covers.map((coverUrl, index) =>
+      gallery("nhentai", `60${index}`, { ...RETITLED, coverUrl })
+    );
+  await listPages("601", seeds(100, 20), nhentaiCover);
+  const scope = libraryScope([1]);
+  await run({ scope });
+  getDb().delete(schema.betterEditionSearched).run();
+  covers.push(added);
+  requested = [];
+
+  await run({ scope });
+
+  assert.deepEqual(
+    requested.map(({ url }) => url),
+    [added, added]
+  );
+  queries.nhentai = 0;
+  await run({ scope });
+  assert.equal(queries.nhentai, 1);
+});
+
+test("an image that is gone for good is an answer, so it doesn't make a query repeat", async () => {
+  archive("lantern.cbz", await picture(1));
+  for (const [index, status] of [404, 410].entries()) {
+    const coverUrl = nhentaiCover();
+    images.set(coverUrl, () => new Response("gone", { status }));
+    queries.nhentai = 0;
+    answers.nhentai = () => [gallery("nhentai", `60${index}`, { coverUrl })];
+    const scope = libraryScope([1]);
+    await run({ scope, searchEverythingAgain: true });
+    await run({ scope });
+    assert.equal(queries.nhentai, 1, String(status));
+  }
+});
+
+test("an image that is gone doesn't make a query repeat once the others are known", async () => {
   archive("lantern.cbz", await picture(1));
   const covers = [nhentaiCover(), nhentaiCover()];
   images.set(covers[0], await picture(1, { format: "webp" }));
@@ -1274,8 +1344,10 @@ test("an image that never arrives doesn't make a query repeat once the others ar
 test("a list of pages that arrives doesn't make up for images that don't", async () => {
   const pages = await copyAndGalleries({ "501": seeds(100, 20) });
   const [find] = answers.hitomi!("");
-  answers.hitomi = () => [{ ...find, coverUrl: hitomiCover().coverUrl }];
-  for (const url of pages.get("501")!) images.delete(url);
+  const cover = hitomiCover();
+  answers.hitomi = () => [{ ...find, coverUrl: cover.coverUrl }];
+  for (const url of [cover.small, ...pages.get("501")!])
+    images.set(url, outage);
   const scope = libraryScope([1]);
 
   await run({ scope });
@@ -1698,7 +1770,7 @@ test("a gallery under another title is a find when its cover and its pages are t
 test("page counts decide which galleries under another title are compared, and the others cost no image", async () => {
   const extra = seeds(300, 40);
   const { covers, pages } = await retitledGalleries({
-    // At most 30% fewer or more pages, counted from the longer of the two.
+    // At most 30% fewer or more pages than the copy.
     "501": { pages: seeds(100, 14) },
     "502": { pages: seeds(100, 13) },
     "503": { pages: [...seeds(100, 20), ...extra.slice(0, 8)] },
@@ -1763,6 +1835,7 @@ test("under another title, E-Hentai galleries are found by cover and page count 
   const other = await listCover(ehentaiCover(), 2);
   // Without pages to look at, a much longer gallery can't be confirmed.
   const longer = await listCover(ehentaiCover(), 1);
+  const slightlyLonger = await listCover(ehentaiCover(), 1);
   const results = [
     gallery("ehentai", "701-abcdef0123", { ...RETITLED, coverUrl: same }),
     gallery("ehentai", "702-abcdef0123", {
@@ -1774,7 +1847,12 @@ test("under another title, E-Hentai galleries are found by cover and page count 
     gallery("ehentai", "704-abcdef0123", {
       ...RETITLED,
       coverUrl: longer,
-      pageCount: 29,
+      pageCount: 27,
+    }),
+    gallery("ehentai", "705-abcdef0123", {
+      ...RETITLED,
+      coverUrl: slightlyLonger,
+      pageCount: 26,
     }),
   ];
   answers.ehentai = () => results;
@@ -1784,15 +1862,17 @@ test("under another title, E-Hentai galleries are found by cover and page count 
   assert.deepEqual(await evidence(), {
     "ehentai:701-abcdef0123": ["cover"],
     "ehentai:702-abcdef0123": ["cover"],
+    "ehentai:705-abcdef0123": ["cover"],
   });
   // Page counts are compared as for any find; E-Hentai states no page size.
   assert.deepEqual(await sizes(), {
     "ehentai:701-abcdef0123": ["unknown, 20 pages", "unknown, 20 pages"],
     "ehentai:702-abcdef0123": ["unknown, 14 pages", "unknown, 20 pages"],
+    "ehentai:705-abcdef0123": ["unknown, 26 pages", "unknown, 20 pages"],
   });
   assert.deepEqual(
     requested.map(({ url }) => url).toSorted(),
-    [same, shorter, other].toSorted()
+    [same, shorter, other, slightlyLonger].toSorted()
   );
 });
 
@@ -1852,6 +1932,55 @@ test("nHentai galleries are told by their cover and pages as Hitomi's are, wheth
   ]);
   // Pages that could not be listed, which is not the same as none offered.
   assert.equal(summary.galleriesNotCompared, 2);
+});
+
+test("an nHentai find keeps both page sizes when a later search reuses its fingerprints, also under another Kavita address or for a replaced archive", async () => {
+  const inside = await pictures(seeds(101, 19));
+  archive("lantern.cbz", await picture(1), { inside });
+  await listPages("601", seeds(100, 20), nhentaiCover);
+  smallPages.set(
+    "601",
+    smallPages
+      .get("601")!
+      .map(({ url }) => ({ url, pageSize: { width: 1280, height: 1810 } }))
+  );
+  const coverUrl = await listCover(nhentaiCover(), 1);
+  answers.nhentai = () => {
+    opened = [];
+    return [gallery("nhentai", "601", { ...RETITLED, coverUrl })];
+  };
+  await searchAgain();
+  const seen = { "nhentai:601": ["1280x1810, 20 pages", "360x509, 20 pages"] };
+  assert.deepEqual(await sizes(), seen);
+
+  // Finds are kept by Kavita address, fingerprints are not.
+  setKavitaConnection({ baseUrl: "https://moved.example", apiKey: "secret" });
+  assert.deepEqual(await searchAgain(), NOTHING);
+  assert.deepEqual(await sizes(), seen);
+
+  archive("lantern.cbz", await picture(1), {
+    inside: await Promise.all(
+      seeds(101, 19).map((seed) => pageOf(seed, 300, 424))
+    ),
+  });
+  invalidateDuplicateLibrary();
+  const again = await searchAgain();
+  assert.deepEqual([again.images, again.pages], [[], []]);
+  assert.deepEqual(await sizes(), {
+    "nhentai:601": ["1280x1810, 20 pages", "300x424, 20 pages"],
+  });
+});
+
+test("a Doujin Provider whose thresholds were not tested needs a matching title, and no other cover is asked for", async (t) => {
+  await retitledGalleries({ "501": { pages: seeds(100, 20) } });
+  const { capabilities } = doujinProviderDescriptors.hitomi;
+  t.mock.property(doujinProviderDescriptors.hitomi, "capabilities", {
+    ...capabilities,
+    foundByCover: false,
+  });
+
+  assert.equal((await run()).newFinds, 0);
+  assert.deepEqual(requested, []);
 });
 
 test("a gallery under another title needs the copy's artist and language, a label that marks it uncensored, and a cover that shows something", async () => {
@@ -1928,6 +2057,119 @@ test("a work already owned uncensored under another title is no find, whichever 
   await run();
 
   assert.deepEqual(await evidence(), { "hitomi:503": ["pages-different"] });
+});
+
+const dismissed = async () =>
+  (await listBetterEditionFinds("dismissed")).map((find) => find.galleryId);
+
+test("a stored find leaves both lists once a search sees its work owned uncensored under another title, and comes back with its dismissal when that copy is gone", async () => {
+  await retitledGalleries({
+    "501": { pages: seeds(100, 20) },
+    "502": { pages: seeds(100, 20) },
+  });
+  answers.nhentai = () => [gallery("nhentai", "901")];
+  await run();
+  dismissBetterEditionFinds([{ source: "hitomi", galleryId: "502" }]);
+  const waiting = { "hitomi:501": ["pages"], "nhentai:901": ["title"] };
+  assert.deepEqual(await evidence(), waiting);
+  assert.deepEqual(await dismissed(), ["502"]);
+
+  const owned = archive("owned.cbz", await picture(1), {
+    title: "Evening Broadcast [Uncensored]",
+    inside: await pictures(seeds(101, 19)),
+  });
+  invalidateDuplicateLibrary();
+  await run();
+  assert.deepEqual(await evidence(), { "nhentai:901": ["title"] });
+  assert.deepEqual(await dismissed(), []);
+  await pruneBetterEditionSearch();
+
+  // A search that can't compare the copies says nothing new.
+  raiseFingerprintVersion();
+  const readable = images;
+  images = new Map();
+  await run();
+  images = readable;
+  assert.deepEqual(await evidence(), { "nhentai:901": ["title"] });
+
+  // Its row still hides the copy's other finds while it is downloading.
+  const download = getDb()
+    .insert(schema.downloadQueue)
+    .values({ source: "hitomi", galleryId: "501", status: "queued" })
+    .returning()
+    .get();
+  assert.deepEqual(await evidence(), {});
+  getDb()
+    .delete(schema.downloadQueue)
+    .where(eq(schema.downloadQueue.id, download.id))
+    .run();
+
+  fs.rmSync(owned);
+  assert.deepEqual(await evidence(), waiting);
+  assert.deepEqual(await dismissed(), ["502"]);
+});
+
+test("a find hidden by an uncensored copy is listed again once that copy turns out to be another work", async () => {
+  await retitledGalleries({ "501": { pages: seeds(100, 20) } });
+  const owned = {
+    title: "Evening Broadcast [Uncensored]",
+    inside: await pictures(seeds(101, 19)),
+  };
+  await run();
+  archive("owned.cbz", await picture(1), owned);
+  invalidateDuplicateLibrary();
+  await run();
+  assert.deepEqual(await evidence(), {});
+
+  archive("owned.cbz", await picture(3), owned);
+  invalidateDuplicateLibrary();
+  await run();
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
+});
+
+test("a work owned in a much longer uncensored release is no find once the gallery's pages are seen in it, and a cover alone hides nothing", async () => {
+  await retitledGalleries({
+    "501": { pages: seeds(100, 20) },
+    "502": { pages: seeds(100, 20) },
+  });
+  const [retitled, titled] = answers.hitomi!("");
+  answers.hitomi = () => {
+    opened = [];
+    return [retitled, { ...titled, title: "The Lantern Keeper [Decensored]" }];
+  };
+  saveEhentaiAccount({
+    site: "e-hentai",
+    session: { ipb_member_id: "12345", ipb_pass_hash: "abcdef" },
+    expectedRevision: getAccountRevision(),
+  });
+  const coverUrl = await listCover(ehentaiCover(), 1);
+  answers.ehentai = () => [
+    gallery("ehentai", "701-abcdef0123", { ...RETITLED, coverUrl }),
+  ];
+  // 35 pages: extra ones before and after the work's.
+  const release = async (work: readonly number[]) => {
+    archive("release.cbz", await picture(1), {
+      title: "Evening Broadcast [Uncensored]",
+      inside: await pictures([...seeds(300, 8), ...work, ...seeds(400, 7)]),
+    });
+    invalidateDuplicateLibrary();
+  };
+  // E-Hentai offers no pages that could confirm it.
+  const others = { "ehentai:701-abcdef0123": ["cover"] };
+
+  await release(seeds(500, 19));
+  await searchAgain();
+  assert.deepEqual(await evidence(), {
+    ...others,
+    "hitomi:501": ["pages"],
+    "hitomi:502": ["cover"],
+  });
+
+  await release(seeds(101, 19));
+  await searchAgain();
+  assert.deepEqual(await evidence(), others);
+  assert.deepEqual(await searchAgain(), NOTHING);
+  assert.deepEqual(await evidence(), others);
 });
 
 test("an uncensored copy whose images can't be compared, or differ, hides no find, and its archive is only opened when there is one", async () => {
@@ -2022,7 +2264,7 @@ test("a find by cover names only copies in the libraries searched, and keeps wha
   assert.deepEqual(await matches(), both);
 });
 
-test("queueing a find made by its cover hides the one made by its title, until the download fails", async () => {
+test("a find made by its cover hides the one made by its title in every Download Phase but those that may end without it", async () => {
   await retitledGalleries({ "501": { pages: seeds(100, 20) } });
   answers.nhentai = () => [gallery("nhentai", "901")];
   await run();
@@ -2033,10 +2275,26 @@ test("queueing a find made by its cover hides the one made by its title, until t
     .insert(schema.downloadQueue)
     .values({ source: "hitomi", galleryId: "501", status: "queued" })
     .run();
-  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
-
-  getDb().update(schema.downloadQueue).set({ status: "failed" }).run();
-  assert.deepEqual(await evidence(), both);
+  const none = { errorCode: null, retryAt: null, progressTotal: 1 };
+  for (const stored of [
+    { ...none, status: "queued" },
+    { ...none, status: "downloading" },
+    { ...none, status: "paused" },
+    { ...none, status: "failed" },
+    { ...none, status: "failed", errorCode: "cancelled" },
+    { ...none, status: "failed", retryAt: "2026-12-02T00:05:00.000Z" },
+    { ...none, status: "completed" },
+  ] as const) {
+    getDb().update(schema.downloadQueue).set(stored).run();
+    const phase = downloadState({ ...stored, retryCount: 0 }).type;
+    const listed = Object.keys(await evidence());
+    // The web refreshes the lists by the same rule.
+    assert.equal(
+      !listed.includes("nhentai:901"),
+      takesCareOfCopy(phase),
+      phase
+    );
+  }
 });
 
 test("a copy found by its cover stays named while a later search can't compare it, and goes once its pages differ", async () => {

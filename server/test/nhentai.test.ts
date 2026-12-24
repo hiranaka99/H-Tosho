@@ -14,7 +14,8 @@ const { nhentaiProvider, nhentaiRateLimits } =
   await import("../src/downloader/nhentai.js");
 const { DEFAULT_DOWNLOADER, setDownloaderSettings } =
   await import("../src/services/settings.js");
-const { SuggestionsSkipped } = await import("../src/downloader/types.js");
+const { ImagesGoneError, ImagesRefusedError, SuggestionsSkipped } =
+  await import("../src/downloader/types.js");
 
 type FetchHandler = (
   url: string,
@@ -413,13 +414,11 @@ test("a gallery's small pages are the thumbnails its details list, in page order
   assert.deepEqual(await nhentaiProvider.getSmallPages!("123"), [
     {
       url: "https://t1.nhentai.net/galleries/m123/1t.jpg.webp",
-      width: 1280,
-      height: 1810,
+      pageSize: { width: 1280, height: 1810 },
     },
     {
       url: "https://t1.nhentai.net/galleries/m123/2t.jpg.webp",
-      width: 2560,
-      height: 1810,
+      pageSize: { width: 2560, height: 1810 },
     },
     { url: "https://t1.nhentai.net/galleries/m123/3t.jpg.webp" },
   ]);
@@ -447,8 +446,42 @@ test("a gallery whose page thumbnails are not all listed gives no small pages, r
   ])
     await assert.rejects(
       nhentaiProvider.getSmallPages!("123"),
-      /page thumbnails/
+      ImagesGoneError
     );
+});
+
+const detailRequests = () =>
+  requests.filter(({ url }) => url.includes("/api/v2/galleries/")).length;
+
+test("after nHentai refuses a page check its details, only page checks stop asking", async (t) => {
+  const pause = nhentaiRateLimits.imagePauseMs;
+  t.after(() => {
+    nhentaiRateLimits.imagePauseMs = pause;
+  });
+  nhentaiRateLimits.imagePauseMs = 60_000;
+  let refusing = true;
+  handler = (url) => {
+    if (url.includes("/api/v2/cdn")) return jsonResponse(CDN);
+    return refusing
+      ? jsonResponse({}, 429)
+      : jsonResponse(galleryDetailPayload());
+  };
+  const pageCheck = () =>
+    assert.rejects(nhentaiProvider.getSmallPages!("123"), ImagesRefusedError);
+
+  await pageCheck();
+  refusing = false;
+  await pageCheck();
+  assert.equal(detailRequests(), 1);
+
+  await nhentaiProvider.imageLimit!.turn();
+  assert.ok((await nhentaiProvider.getGallery("123")).pages.length > 0);
+  assert.equal(detailRequests(), 2);
+  await pageCheck();
+  assert.equal(detailRequests(), 2);
+  nhentaiRateLimits.imagePauseMs = 0;
+  assert.ok((await nhentaiProvider.getSmallPages!("123")).length > 0);
+  assert.equal(detailRequests(), 3);
 });
 
 test("page URLs use the first image server with same-quality alternates as fallbacks", async () => {

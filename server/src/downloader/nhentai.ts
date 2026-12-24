@@ -2,9 +2,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import { getDownloaderSettings } from "../services/settings.js";
-import { statesCensorship } from "../services/unifiedTitle.js";
-import { fetchJson, sleep } from "../lib/http.js";
-import { toIsoDate } from "./util.js";
+import { fetchJson, isGone, sleep } from "../lib/http.js";
+import { keepsTag, toIsoDate } from "./util.js";
 import { nhentaiDescriptor } from "../contracts/doujinProviders/nhentai.js";
 import { offeredSort } from "../contracts/doujinProviders/index.js";
 import {
@@ -16,6 +15,7 @@ import {
 import {
   descriptorIdentity,
   ensureStartsWithinBudget,
+  ImagesGoneError,
   ImagesRefusedError,
   type DoujinDateEstimateOptions,
   type DoujinGallery,
@@ -28,7 +28,9 @@ import {
   type ImageLimit,
   type SmallPage,
 } from "./types.js";
+import { pageSizeOf } from "../contracts/pageSize.js";
 import { deleteOldest } from "../lib/collections.js";
+import { createSlots } from "../lib/slots.js";
 import {
   hasFields,
   isNonNegativeInteger,
@@ -115,9 +117,11 @@ export const nhentaiRateLimits = {
   /** Minimum gap between any two requests, regardless of endpoint class. */
   minAnyGapMs: 250,
   /**
-   * How long no image is compared after the image server refused one. Going on
-   * asking turns the refusal into a temporary ban, which was over after 12
-   * minutes when measured.
+   * How long no image is compared after the image server refused one, and how
+   * long page checks ask for no gallery details after those were refused. Going
+   * on asking the image server turns the refusal into a temporary ban, which
+   * was over after 12 minutes when measured; each refused detail request slows
+   * down every other request to nHentai.
    */
   imagePauseMs: 15 * 60_000,
 };
@@ -532,10 +536,7 @@ function splitTags(apiTags: ApiTag[]): SplitTags {
     // Cap the flat tag list (the ComicInfo Tags field stays bounded), except
     // for a censorship tag; category lists stay uncapped — they are naturally
     // small.
-    if (
-      out.tags.length < 40 ||
-      (category === "tag" && statesCensorship(t.name))
-    ) {
+    if (keepsTag(out.tags, 40, category === "tag" ? t.name : null)) {
       out.tags.push(t.name);
       out.tagNamespaces.push(category);
     }
@@ -1506,6 +1507,33 @@ async function mapSearchRows(
 }
 
 /**
+ * Keeps image comparisons from asking for more once nHentai refused them
+ * something. Nothing else goes by it: what the user opens or downloads is
+ * asked for as always.
+ */
+function comparisonPause(reason: string) {
+  let refusedAt = -Infinity;
+  return {
+    /** Throws while the last refusal is recent. */
+    check(): void {
+      if (Date.now() - refusedAt < nhentaiRateLimits.imagePauseMs)
+        throw new ImagesRefusedError(reason);
+    },
+    start(): void {
+      refusedAt = Date.now();
+    },
+  };
+}
+
+const DETAILS_REFUSED = "nHentai is limiting gallery requests.";
+const detailPause = comparisonPause(DETAILS_REFUSED);
+/**
+ * One page check asks for a gallery's details at a time: those requests share a
+ * queue with the galleries the user opens and downloads, seconds apart.
+ */
+const pageCheckSlot = createSlots(1);
+
+/**
  * A gallery's page thumbnails, by position. nHentai bans clients that ask for
  * addresses it doesn't list, so none is ever made up: a gallery that doesn't
  * list one for each of its pages has none.
@@ -1514,10 +1542,19 @@ async function getSmallPages(
   galleryId: string,
   signal?: AbortSignal
 ): Promise<SmallPage[]> {
-  // Whoever compares images asks a second time itself.
-  const { status, detail } = await fetchGalleryDetail(galleryId, signal, 0);
-  if (status === 429)
-    throw new ImagesRefusedError("nHentai is limiting gallery requests.");
+  const { status, detail } = await pageCheckSlot(async () => {
+    signal?.throwIfAborted();
+    detailPause.check();
+    // Whoever compares images asks a second time itself.
+    const answer = await fetchGalleryDetail(galleryId, signal, 0);
+    if (answer.status === 429) {
+      detailPause.start();
+      throw new ImagesRefusedError(DETAILS_REFUSED);
+    }
+    return answer;
+  });
+  if (isGone(status))
+    throw new ImagesGoneError(`nHentai has no gallery ${galleryId}.`);
   if (!detail) throw new Error(`nHentai gallery fetch failed (HTTP ${status})`);
   const listed = (detail.pages ?? []).toSorted((a, b) => a.number - b.number);
   const count = detail.num_pages || listed.length;
@@ -1526,23 +1563,18 @@ async function getSmallPages(
     ({ number, thumbnail, width, height }, position) => {
       const url = thumbnail && joinServer(thumbServers[0], thumbnail);
       if (!url || number !== position + 1) return [];
-      return [{ url, ...(width && height ? { width, height } : {}) }];
+      const pageSize = pageSizeOf(width, height);
+      return [{ url, ...(pageSize ? { pageSize } : {}) }];
     }
   );
   if (!count || pages.length !== count)
-    throw new Error(
+    throw new ImagesGoneError(
       `nHentai did not list the page thumbnails of gallery ${galleryId}.`
     );
   return pages;
 }
 
-/** When the image server last refused an image compared here. */
-let imageRefusedAt = -Infinity;
-
-function throwIfImagesPaused(): void {
-  if (Date.now() - imageRefusedAt < nhentaiRateLimits.imagePauseMs)
-    throw new ImagesRefusedError("nHentai is limiting image requests.");
-}
+const imagePause = comparisonPause("nHentai is limiting image requests.");
 
 /**
  * Keeps the images a Better Edition Search compares within what nHentai allows.
@@ -1551,14 +1583,12 @@ function throwIfImagesPaused(): void {
  */
 const imageLimit: ImageLimit = {
   async turn(signal) {
-    throwIfImagesPaused();
+    imagePause.check();
     await acquireSlot("image", signal);
     // Refused while this one waited.
-    throwIfImagesPaused();
+    imagePause.check();
   },
-  refused() {
-    imageRefusedAt = Date.now();
-  },
+  refused: () => imagePause.start(),
 };
 
 export const nhentaiProvider: DoujinProvider = {

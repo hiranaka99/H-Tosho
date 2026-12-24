@@ -733,20 +733,24 @@ list of finds. What to expect:
 - A gallery by the same artist and in the same language is also found when its
   title is different but its cover is the same as your copy's. On Hitomi and
   nHentai its pages must match too, and it can be much longer than your copy,
-  such as an extended release. On E-Hentai the page counts must be within 30% of
-  each other. A work you already own uncensored under another title is left out
-  in the same way.
+  such as an extended release. On E-Hentai it may have at most 30% more or fewer
+  pages than your copy. A work you already own uncensored under another title is left out
+  in the same way, on Hitomi and nHentai also when your copy is a much longer
+  release that contains it.
 - Images are compared on your server, and yours are sent nowhere. E-Hentai pages
   count against your image quota, so none are requested. If H-Tosho can't load its image decoder, the search runs
   without comparing images and the Task says so.
 - When covers or pages can't be fetched or read, the title matches are listed
   all the same, and the Task says how many galleries could not be fully
-  compared. That is not a warning. If none of the images for an artist could be
-  fetched, the next search tries that artist's copies again instead of skipping
-  them for 30 days.
+  compared. That is not a warning. If a source answered none of the image
+  requests for an artist, the next search tries that artist's copies again
+  instead of skipping them for 30 days. An image the source no longer has
+  doesn't cause that.
 - nHentai limits how fast images can be requested, so H-Tosho asks for about two
   a second. If nHentai still refuses one, the search goes on by title alone there
-  and compares no nHentai images for 15 minutes. The next search tries the
+  and compares no nHentai images for 15 minutes. If it refuses the details that
+  list a gallery's pages, only covers are compared there for as long. Browsing
+  and downloads go on meanwhile. The next search tries the
   artists this affected again.
 
 E-Hentai/ExHentai has rules of its own:

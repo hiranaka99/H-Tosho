@@ -260,6 +260,15 @@ export function movesOnItsOwn(phase: DownloadPhase): boolean {
   return !isSettled(phase) && phase !== "paused";
 }
 
+/**
+ * Queued, underway, paused or completed: the Better Edition finds of a copy
+ * are hidden while another of them is. A download that failed or was cancelled
+ * hides nothing, and neither does one waiting to retry, which may fail for good.
+ */
+export function takesCareOfCopy(phase: DownloadPhase): boolean {
+  return phase === "completed" || (!isSettled(phase) && phase !== "retry-wait");
+}
+
 /** The engine is working on the download right now. */
 export function isWorking(phase: DownloadPhase): boolean {
   return (

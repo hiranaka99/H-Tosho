@@ -5,7 +5,8 @@
  * are in docs/adr/0002-better-edition-search-compares-images.md; loading and
  * comparing the images is `imageComparison.ts`'s part.
  */
-import { isDoujinSource, type DoujinSource } from "../contracts/doujin.js";
+import { isDoujinSource } from "../contracts/doujin.js";
+import { doujinProviderDescriptors } from "../contracts/doujinProviders/index.js";
 import { doujinProviders } from "../downloader/providers.js";
 import {
   artistKey,
@@ -15,17 +16,6 @@ import {
 } from "./galleryDuplicates.js";
 import type { ImageVerdict } from "./imageComparison.js";
 import { compareLengths } from "./pageSampling.js";
-
-/**
- * The Doujin Providers whose galleries are found by their cover. Test the
- * thresholds on a new one before adding it (the ADR says how): without it, a
- * find there needs a matching title.
- */
-const FOUND_BY_COVER: ReadonlySet<DoujinSource> = new Set([
-  "hitomi",
-  "nhentai",
-  "ehentai",
-]);
 
 /**
  * Whether images could show that a gallery is an uncensored edition of an
@@ -38,15 +28,24 @@ export function mayMatchByCover(
   gallery: GalleryIdentity,
   copy: GalleryIdentity
 ): boolean {
-  const { source } = gallery;
-  if (!isDoujinSource(source) || !FOUND_BY_COVER.has(source)) return false;
-  if (galleryEdition(gallery) !== "uncensored") return false;
-  if (!sameArtistAndLanguage(gallery, copy)) return false;
-  const length = compareLengths(copy.pageCount, gallery.pageCount);
-  if (length === "longer")
-    return doujinProviders[source].getSmallPages !== undefined;
-  return length === "close";
+  const length = comparedLengths(gallery, copy);
+  return length === "close" || (length === "longer" && offersPages(gallery));
 }
+
+/** How the lengths compare (`compareLengths()`) where the rest of the metadata lets images decide; null where it doesn't. */
+function comparedLengths(gallery: GalleryIdentity, copy: GalleryIdentity) {
+  const { source } = gallery;
+  return isDoujinSource(source) &&
+    doujinProviderDescriptors[source].capabilities.foundByCover &&
+    galleryEdition(gallery) === "uncensored" &&
+    sameArtistAndLanguage(gallery, copy)
+    ? compareLengths(copy.pageCount, gallery.pageCount)
+    : null;
+}
+
+/** Whether the gallery's Doujin Provider lists pages that can be compared. */
+const offersPages = ({ source }: GalleryIdentity): boolean =>
+  isDoujinSource(source) && doujinProviders[source].getSmallPages !== undefined;
 
 /**
  * Whether the images of a pair `mayMatchByCover()` let through show the same
@@ -60,14 +59,22 @@ export function matchesByCover(verdict: ImageVerdict | undefined): boolean {
   );
 }
 
+/** An uncensored Owned Copy that may hold a gallery's work. */
+export interface UncensoredCopy {
+  archivePath: string;
+  /** It is much longer than the gallery, such as an extended release or a collection. */
+  muchLonger: boolean;
+}
+
 /**
  * The uncensored Owned Copies that images may show to be a gallery's work, so
  * that it improves on nothing. `copies` is the whole library: a work is owned
- * uncensored whichever library holds it.
+ * uncensored whichever library holds it. Unlike a find, the gallery may also be
+ * much shorter than the copy, where its pages can show that the copy has them.
  */
 export function uncensoredCopies(
   copies: readonly GalleryIdentity[]
-): (gallery: GalleryIdentity) => GalleryIdentity[] {
+): (gallery: GalleryIdentity) => UncensoredCopy[] {
   const byArtist = new Map<string, GalleryIdentity[]>();
   for (const copy of copies) {
     if (!copy.path || galleryEdition(copy) !== "uncensored") continue;
@@ -81,6 +88,12 @@ export function uncensoredCopies(
     const sameArtist = new Set(
       gallery.artists.flatMap((name) => byArtist.get(artistKey(name)) ?? [])
     );
-    return [...sameArtist].filter((copy) => mayMatchByCover(gallery, copy));
+    return [...sameArtist].flatMap((copy) => {
+      const length = comparedLengths(gallery, copy);
+      return copy.path &&
+        (length === "close" || (length !== null && offersPages(gallery)))
+        ? [{ archivePath: copy.path, muchLonger: length === "shorter" }]
+        : [];
+    });
   };
 }
