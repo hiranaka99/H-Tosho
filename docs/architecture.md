@@ -1258,8 +1258,10 @@ behaviour is documented in the [README](../README.md) and the
       gallery, by Doujin Provider and gallery ID, or per archive, by path and
       the library scan's change stamp (`stamp` of the scanned copy). A row
       holds the page count and, for the cover and each page looked at, the two
-      hashes and whether it is nearly blank, with the image's width and height
-      where the fingerprint has them; never an image or its address. So a
+      hashes, whether it is nearly blank and the image's size, and for an
+      archive the typical size of its pages once a search asked for it
+      (`page_width` and `page_height`, migration 48); never an image or its
+      address. So a
       gallery whose cover or pages change under the same ID keeps its old
       fingerprints, unless a page that isn't known yet is asked for and the
       gallery then lists another number of pages: all its pages are forgotten.
@@ -1331,7 +1333,8 @@ behaviour is documented in the [README](../README.md) and the
     view in display order), one row per gallery and Kavita
     server address (`connection_key`): title, artists, language, page count,
     raw cover URL, the gallery's own link, when it was found, when it was
-    dismissed, and the Owned Copies it improves on. Of the copies the check
+    dismissed, its typical page size (`page_width` and `page_height`,
+    migration 48), and the Owned Copies it improves on. Of the copies the check
     reported, a row names those a search was asked about: the ones in this
     search's scope, the ones an earlier search stored, and galleries on
     record with no archive, which lie in no library. A copy in a library left
@@ -1349,6 +1352,24 @@ behaviour is documented in the [README](../README.md) and the
     (`matchStands()`). A search cancelled while it compares a query's images stores that
     query's finds without remembering its copies, so the next search compares
     them.
+  - Page sizes and page counts: a gallery's typical page size is that of the
+    page with the median number of pixels (`typicalPageSize()` in
+    `contracts/pageSize.ts`), so it is always a real page's. Hitomi's search
+    results carry it as `pageSize`, from the gallery details the search reads
+    anyway, so no find costs a request for it. The other Doujin Providers state
+    none in a search. For a copy it is that of the sampled pages. Once a query's
+    images are compared, `measureCopies()` asks
+    `ImageComparison.copyPageSize()` for the copies in scope of each find whose
+    own size is known: from the fingerprints when the pages were compared, and
+    otherwise from the pages' headers, without decoding them. It is kept with
+    the archive's fingerprints, so an unchanged archive is measured once. No archive is
+    opened for a find with no size of its own. Each copy in a find's row carries
+    `pageSize` and `pageCount`, the latter from the library scan. A size a
+    search didn't learn stays as an earlier one stored it. `compareWithCopy()`
+    in `contracts/betterEditionSearch.ts` words the card's comparison with the
+    first copy: a value known on one side only is left out, **Lower resolution**
+    means less than 70% of the copy's pixels, and **Fewer pages** more than two
+    pages missing. Neither decides what counts as a find.
   - Summary: the Task's result is a `BetterEditionSearchSummary`
     (`contracts/betterEditionSearch.ts`): per Doujin Provider, artists
     searched, artists skipped as recently searched (`artistsRecentlySearched`,
@@ -1769,7 +1790,8 @@ behaviour is documented in the [README](../README.md) and the
   it is part of the buttons' description too. The
   finds lists do not depend on Kavita, so they stay usable while the buttons
   are disabled. Each find is a `GalleryCard` with the Better edition
-  verdict and the card's `improvesOn` line, which names the Owned Copies.
+  verdict and the card's `improvesOn` line, which names the Owned Copies, with
+  what the match rests on and the comparison with the first of them.
   Details, page preview and **Download** are the page's own
   (`GalleryDetailModal`, `useGalleryDownload`), so a find downloads by its own
   link through the **Download better edition** review.

@@ -11,6 +11,7 @@ import {
   detectImageFormat,
   type ImageFormat,
 } from "../downloader/ehentaiClient.js";
+import type { PageSize } from "../contracts/pageSize.js";
 import { createSlots } from "../lib/slots.js";
 
 /** What an image's pixels say about it, whatever its size, format or quality. */
@@ -23,6 +24,8 @@ export interface Fingerprint {
    * pictures can agree on every bit and still be of different works.
    */
   nearlyBlank: boolean;
+  /** The size of the file it was read from. For a small rendition, not that of the page it shows. */
+  size: PageSize;
 }
 
 /**
@@ -51,6 +54,7 @@ const MAX_AVIF_PIXELS = 25_000_000;
 const WORKING_SIZE = 512;
 
 type Decoder = (typeof import("sharp"))["default"];
+type Sharp = ReturnType<Decoder>;
 
 /** Load the decoder; Node keeps the module, so only the first call costs time. */
 async function loadDecoder(): Promise<Decoder> {
@@ -77,6 +81,23 @@ function rasterFormat(bytes: Buffer): ImageFormat | "avif" | null {
   return null;
 }
 
+/** Open an image to decode it or read its header; rejects when it is no picture H-Tosho compares. */
+function openImage(sharp: Decoder, bytes: Buffer): Sharp {
+  const format = rasterFormat(bytes);
+  if (!format) throw new Error("Not a picture H-Tosho compares");
+  return sharp(bytes, {
+    limitInputPixels: format === "avif" ? MAX_AVIF_PIXELS : MAX_PIXELS,
+    // A slightly damaged page still shows its picture; a truncated one may not.
+    failOn: "error",
+  });
+}
+
+/** The size an image is shown at, from its header alone. */
+async function readSize(image: Sharp): Promise<PageSize> {
+  const { width, height } = (await image.metadata()).autoOrient;
+  return { width, height };
+}
+
 interface GreyImage {
   pixels: Uint8Array;
   width: number;
@@ -84,14 +105,8 @@ interface GreyImage {
 }
 
 /** Decode an image to greyscale, no larger than the hashes need. */
-async function decodeGrey(sharp: Decoder, bytes: Buffer): Promise<GreyImage> {
-  const format = rasterFormat(bytes);
-  if (!format) throw new Error("Not a picture H-Tosho compares");
-  const { data, info } = await sharp(bytes, {
-    limitInputPixels: format === "avif" ? MAX_AVIF_PIXELS : MAX_PIXELS,
-    // A slightly damaged page still shows its picture; a truncated one may not.
-    failOn: "error",
-  })
+async function decodeGrey(image: Sharp): Promise<GreyImage> {
+  const { data, info } = await image
     .flatten({ background: "#ffffff" })
     .toColourspace("srgb")
     .resize({
@@ -199,12 +214,13 @@ function gradientHash(small: Uint8ClampedArray, size: number): bigint {
   return hash;
 }
 
-function fingerprintOf(image: GreyImage): Fingerprint {
+function fingerprintOf(image: GreyImage, size: PageSize): Fingerprint {
   const small = resizeGrey(image, 9, 8);
   return {
     coarse: gradientHash(small, 8),
     fine: gradientHash(resizeGrey(image, 17, 16), 16),
     nearlyBlank: deviation(small) <= BLANK_MAX_DEVIATION,
+    size,
   };
 }
 
@@ -213,6 +229,8 @@ const decodeSlot = createSlots(1);
 
 /** Fingerprints an image file. Rejects when it is not a picture that can be read. */
 export type Fingerprinter = (bytes: Buffer) => Promise<Fingerprint>;
+/** Reads the size of an image file without decoding it. Rejects as a `Fingerprinter` does. */
+export type PageMeasurer = (bytes: Buffer) => Promise<PageSize>;
 
 /**
  * Load the decoder; rejects when it cannot be loaded. Images are decoded one
@@ -227,8 +245,16 @@ export async function openFingerprinter(
   return (bytes) =>
     decodeSlot(async () => {
       signal?.throwIfAborted();
-      return fingerprintOf(await decodeGrey(sharp, bytes));
+      const image = openImage(sharp, bytes);
+      const size = await readSize(image);
+      return fingerprintOf(await decodeGrey(image), size);
     });
+}
+
+/** Load the decoder to read image sizes only; rejects when it cannot be loaded. */
+export async function openPageMeasurer(): Promise<PageMeasurer> {
+  const sharp = await loadDecoder();
+  return async (bytes) => readSize(openImage(sharp, bytes));
 }
 
 /** How many bits two hashes differ by. */

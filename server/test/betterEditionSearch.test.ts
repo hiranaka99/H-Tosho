@@ -266,6 +266,7 @@ test("a Better Edition of a copy in the series is stored with that copy", async 
             galleryId: copy,
             path: copy,
             match: "title",
+            pageCount: 20,
           },
         ],
       },

@@ -9,6 +9,7 @@
  * (docs/adr/0002-better-edition-search-compares-images.md).
  */
 import { galleryKey } from "../contracts/doujinProviders/index.js";
+import type { PageSize } from "../contracts/pageSize.js";
 import { awaitWithSignal } from "../providers/lookupCache.js";
 import {
   openCopyImages,
@@ -22,6 +23,7 @@ import {
 } from "./comparedImages.js";
 import {
   openFingerprinter,
+  openPageMeasurer,
   sameCover,
   samePage,
   type Fingerprint,
@@ -92,6 +94,12 @@ export interface ImageComparison {
     copies: readonly ComparedCopy[],
     requests: ImageRequests
   ): Promise<ReadonlyMap<string, ImageVerdict>>;
+  /**
+   * The typical page size of an Owned Copy, given by archive path; null when
+   * none of its sampled pages could be read, or the search is cancelled. Asked
+   * for after `compare()`, it reads no page that was compared again.
+   */
+  copyPageSize(archivePath: string): Promise<PageSize | null>;
 }
 
 async function compareCovers(
@@ -171,7 +179,13 @@ export async function openImageComparison(
   const fingerprint = await openFingerprinter(signal);
   const store = openFingerprintStore();
   const galleryImages = openGalleryImages(fingerprint, store, signal);
-  const copyImages = openCopyImages(fingerprint, store, stampOf, signal);
+  const copyImages = openCopyImages(
+    fingerprint,
+    await openPageMeasurer(),
+    store,
+    stampOf,
+    signal
+  );
   // A gallery found by its images is asked about again for uncensored copies.
   const fetchedFor = new WeakMap<ImageRequests, Map<string, GalleryImages>>();
   const imagesOf = (gallery: ComparedGallery, requests: ImageRequests) => {
@@ -201,21 +215,32 @@ export async function openImageComparison(
     );
   };
   let underway = 0;
+  /** What `work` gives, or else `failed()`, with what was learnt on the way kept for the next search. */
+  const saved = async <T>(
+    work: () => Promise<T>,
+    failed: () => T
+  ): Promise<T> => {
+    underway++;
+    try {
+      // Cancelling doesn't wait for an archive that is slow to answer.
+      return await awaitWithSignal(work(), signal);
+    } catch {
+      return failed();
+    } finally {
+      // What a query asks for runs together and is written together.
+      if (--underway === 0) store.save();
+    }
+  };
   return {
-    // Cancelling doesn't wait for an archive that is slow to answer.
-    async compare(gallery, copies, requests) {
-      underway++;
-      try {
-        return await awaitWithSignal(
-          compare(gallery, copies, requests),
-          signal
-        );
-      } catch {
-        return new Map();
-      } finally {
-        // The comparisons of a query run together and are written together.
-        if (--underway === 0) store.save();
-      }
-    },
+    compare: (gallery, copies, requests) =>
+      saved(
+        () => compare(gallery, copies, requests),
+        () => new Map()
+      ),
+    copyPageSize: (archivePath) =>
+      saved(
+        () => copyImages(archivePath).pageSize(),
+        () => null
+      ),
   };
 }
