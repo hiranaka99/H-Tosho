@@ -90,7 +90,7 @@ Tests must not contact real providers or download real galleries. Stub network
 calls the way the existing tests do. Tests must not sleep through real rate
 limits or polling intervals either: shorten them through the timing objects the
 modules export (`anilistPacing`, `nhentaiRateLimits`, `malPagePacing`,
-`kavitaScanTiming`, `coverRepairTiming`), and answer every request the code
+`kavitaScanTiming`, `coverRepairTiming`, `cutOffEditionTiming`), and answer every request the code
 makes, because an unanswered one is retried for 1.5 seconds.
 
 ### Docker image check

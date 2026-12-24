@@ -1537,19 +1537,19 @@ const detailCheckSlot = createSlots(1);
 
 /**
  * A gallery's details for a background check: one request, and none for a while
- * after nHentai refused one.
+ * after nHentai refused one to a page check. Whoever checks tries again itself.
  */
 async function checkGalleryDetail(
   galleryId: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onRefused?: () => void
 ): Promise<ApiGalleryDetail> {
   const { status, detail } = await detailCheckSlot(async () => {
     signal?.throwIfAborted();
     detailPause.check();
-    // Whoever checks asks a second time itself.
     const answer = await fetchGalleryDetail(galleryId, signal, 0);
     if (answer.status === 429) {
-      detailPause.start();
+      onRefused?.();
       throw new ImagesRefusedError(DETAILS_REFUSED);
     }
     return answer;
@@ -1560,7 +1560,11 @@ async function checkGalleryDetail(
   return detail;
 }
 
-/** Every tag nHentai lists for a gallery; its artists, language and the like can't state an edition. */
+/**
+ * Every tag nHentai lists for a gallery; its artists, language and the like
+ * can't state an edition. A refusal doesn't pause page checks: one of these is
+ * sent now and then, and a search the user started goes by its own.
+ */
 async function getGalleryTags(
   galleryId: string,
   signal?: AbortSignal
@@ -1581,7 +1585,9 @@ async function getSmallPages(
   galleryId: string,
   signal?: AbortSignal
 ): Promise<SmallPage[]> {
-  const detail = await checkGalleryDetail(galleryId, signal);
+  const detail = await checkGalleryDetail(galleryId, signal, () =>
+    detailPause.start()
+  );
   const listed = (detail.pages ?? []).toSorted((a, b) => a.number - b.number);
   const count = detail.num_pages || listed.length;
   const { thumbServers } = await raceAbort(getCdn(), signal);

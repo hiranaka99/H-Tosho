@@ -234,10 +234,13 @@ export function censorshipEdition(
   return labels.size > 1 ? "mixed" : ([...labels].at(0) ?? "unmarked");
 }
 
+/** An edition a gallery states. */
+export type StatedEdition = "uncensored" | "censored";
+
 /** The one edition a gallery's tags state; undefined when they state none, or both. */
 export function tagEdition(
   tags: readonly string[] | undefined
-): "uncensored" | "censored" | undefined {
+): StatedEdition | undefined {
   const edition = censorshipEdition([], tags ?? []);
   return edition === "uncensored" || edition === "censored"
     ? edition

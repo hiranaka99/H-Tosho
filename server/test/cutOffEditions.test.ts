@@ -612,3 +612,42 @@ test("once started, passes follow each other until they are stopped", async () =
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.deepEqual(asked, ["hitomi:1", "hitomi:2"]);
 });
+
+test("a restored edition survives edits to the archive's tags", async () => {
+  archive("harbour.cbz", { web: hitomiPage("100") });
+  await isOffered();
+  sourceTags["hitomi:100"] = uncensored;
+  await restoreCutOffEditions();
+
+  archive("harbour.cbz", { tags: plainTags(3), web: hitomiPage("100") });
+
+  assert.equal(await isOffered(), false);
+});
+
+test("an archive still counts as its download once the gallery's record holds the full list", async () => {
+  // Named by its file only, or with a tag ComicInfo lists once.
+  const tags = [...plainTags(38), "glasses"];
+  archive("Quiet Harbour [hitomi-100].cbz");
+  archive("meadow.cbz", {
+    title: "Meadow Song",
+    tags,
+    web: hitomiPage("200"),
+  });
+  recordedDownload("hitomi", "100", {
+    title: "Another Title",
+    tags: [...plainTags(40), "uncensored"],
+  });
+  recordedDownload("hitomi", "200", {
+    title: "Another Title",
+    tags: [...tags, "glasses", "uncensored"],
+  });
+  assert.equal(await isOffered(), true);
+  assert.equal(await isOffered("Meadow Song"), true);
+  sourceTags["hitomi:100"] = uncensored;
+  sourceTags["hitomi:200"] = uncensored;
+
+  await restoreCutOffEditions();
+
+  assert.equal(await isOffered(), false);
+  assert.equal(await isOffered("Meadow Song"), false);
+});

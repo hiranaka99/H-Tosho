@@ -50,6 +50,7 @@ import {
   titleVariants,
   withoutCensorshipLabels,
   type CensorshipEdition,
+  type StatedEdition,
   type TitleParts,
 } from "./unifiedTitle.js";
 import {
@@ -233,7 +234,7 @@ export interface GalleryIdentity {
   /** Source tags of an incoming gallery; only their censorship edition is retained when stored. */
   tags?: string[];
   /** Censorship edition stated by tags (title labels are read separately). */
-  edition?: "uncensored" | "censored";
+  edition?: StatedEdition;
   /**
    * The gallery (`<source>:<id>`) an archive was downloaded from when the tag
    * stating its edition may have been cut off (`cutOffGallery()`); null when it
@@ -1164,6 +1165,10 @@ export function invalidateDuplicateLibrary(): void {
   invalidateBetterEditionFinds();
 }
 
+/** Tells whether an archive changed since it was read. v5 also reads the censorship edition stated by ComicInfo Tags. */
+const archiveStamp = ({ mtimeMs, size }: fs.Stats): string =>
+  `v5:${mtimeMs}:${size}`;
+
 /** Incrementally record a newly completed archive without forcing a full library directory rescan. */
 export async function noteDownloadedArchive(
   filePath: string,
@@ -1184,7 +1189,7 @@ export async function noteDownloadedArchive(
     invalidateDuplicateArchive(abs);
     return;
   }
-  const stamp = `v5:${stat.mtimeMs}:${stat.size}`;
+  const stamp = archiveStamp(stat);
   const artists = (gallery.artists ?? [])
     .map((artist) => artist.trim())
     .filter(Boolean);
@@ -1406,8 +1411,7 @@ async function scanLibrary(
           return null;
         }
         const stat = await fs.promises.stat(file);
-        // v5 also reads the censorship edition stated by ComicInfo Tags.
-        const stamp = `v5:${stat.mtimeMs}:${stat.size}`;
+        const stamp = archiveStamp(stat);
         if (previous.get(file)?.stamp === stamp) {
           nextUntagged.delete(file);
           return null;
@@ -1821,7 +1825,9 @@ export async function snapshotLibrary(): Promise<LibrarySnapshot> {
  * Ownership and tag profiles, held in memory.
  *
  * Both tables have one writer, recordGalleryTags in the recommendations
- * module, which calls noteGalleryTagsRecorded after its writes commit. Rows
+ * module, which calls noteGalleryTagsRecorded after its writes commit. A
+ * profile also takes the edition kept in gallery_editions, whose one writer,
+ * noteFullTagList, refreshes it. Rows
  * written any other way (legacy-database migration, tests) are only seen
  * after the database is reopened: a new handle drops both copies, and the next
  * check loads them again. Profiles keep the table's row order, which is the
@@ -2075,9 +2081,9 @@ export async function readEarlierArchives(
   await mapLimit(earlier, 2, async ({ key, file, stamp }) => {
     signal?.throwIfAborted();
     try {
-      const { mtimeMs, size } = await fs.promises.stat(file);
+      const stat = await fs.promises.stat(file);
       const read = getStoredIndex().entries.get(key)?.identity;
-      if (!read || stamp !== `v5:${mtimeMs}:${size}`)
+      if (!read || stamp !== archiveStamp(stat))
         throw new Error("The archive changed since it was scanned");
       const { fields } = parseComicInfo((await readComicInfo(file)) ?? "");
       const from = await cutOffFrom(read, fields, downloads);

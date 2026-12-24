@@ -4,9 +4,9 @@
  * kept a gallery's first 40 tags only (`GALLERY_TAG_LIMIT`), so a later
  * "uncensored" was cut off.
  *
- * The one module that reads and writes `gallery_editions`.
- * `galleryDuplicates.ts` applies the answers to the Owned Copies, and
- * `cutOffEditions.ts` asks the sources.
+ * The one module that writes `gallery_editions`. `galleryDuplicates.ts` applies
+ * the answers to the Owned Copies, joining the table to the tag profiles it
+ * holds, and `cutOffEditions.ts` asks the sources.
  */
 import path from "node:path";
 import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
@@ -19,9 +19,16 @@ import { getDb, schema } from "../db/index.js";
 import { joinNames } from "../downloader/comicinfo.js";
 import { GALLERY_TAG_LIMIT } from "../downloader/util.js";
 import { canonicalPathAsync } from "../lib/paths.js";
-import { censorshipEdition } from "./unifiedTitle.js";
+import {
+  censorshipEdition,
+  statesCensorship,
+  type StatedEdition,
+} from "./unifiedTitle.js";
 
-/** The Doujin Providers whose downloads kept only so many tags. E-Hentai isn't known to be affected. */
+/**
+ * The Doujin Providers whose earlier downloads kept only so many tags. A fact
+ * about those downloads, not a capability: E-Hentai isn't known to be affected.
+ */
 const CUT_OFF_SOURCES = ["hitomi", "nhentai"] as const;
 export type CutOffSource = (typeof CUT_OFF_SOURCES)[number];
 export const isCutOffSource = (source: string): source is CutOffSource =>
@@ -32,8 +39,7 @@ export interface CutOffGallery {
   galleryId: string;
 }
 
-const STATED_EDITIONS = ["uncensored", "censored"] as const;
-export type StatedEdition = (typeof STATED_EDITIONS)[number];
+const STATED_EDITIONS: readonly StatedEdition[] = ["uncensored", "censored"];
 export const isStatedEdition = (value: unknown): value is StatedEdition =>
   isOneOf(STATED_EDITIONS, value);
 
@@ -179,7 +185,11 @@ function namedGallery(
     : null;
 }
 
-/** The tags H-Tosho recorded for a download, as its ComicInfo lists them; null without a record. */
+/**
+ * The tags H-Tosho recorded for a download, as a ComicInfo that lost the one
+ * stating an edition lists them: a record made since may have it. Null without
+ * a record.
+ */
 function recordedTags({
   source,
   galleryId,
@@ -196,12 +206,16 @@ function recordedTags({
     .get();
   if (!record) return null;
   const names = recordedNames(record.tagsJson);
-  return { count: names.length, listed: joinNames(names) };
+  return {
+    count: names.length,
+    listed: joinNames(names.filter((name) => !statesCensorship(name))),
+  };
 }
 
 /**
  * The gallery an archive that states no edition was downloaded from, when it
- * holds so many tags that the one stating it may have been cut off.
+ * holds so many tags that the one stating it may have been cut off, or when the
+ * gallery it links to was already found to state one.
  *
  * ComicInfo lists a tag once where Hitomi has it for both `female` and `male`,
  * so an archive may hold fewer than the download did: one with exactly the
@@ -216,12 +230,20 @@ export async function cutOffGallery(
   inFileName: GalleryReference | null,
   downloads: DownloadedArchives
 ): Promise<CutOffGallery | null> {
+  const linked = galleryReferencesInText(comicInfo.Web);
+  const named = namedGallery(linked, inFileName);
+  // Once the edition is known, a link is enough: the tags may have been edited.
+  if (
+    linked.length &&
+    named &&
+    isCutOffSource(named.source) &&
+    statedEdition(named.source, named.galleryId)
+  )
+    return { source: named.source, galleryId: named.galleryId };
   const tags = (comicInfo.Tags ?? "").trim();
   const count = tags.split(",").filter((tag) => tag.trim()).length;
   // Each tag is listed for two areas at most.
   if (count * 2 < GALLERY_TAG_LIMIT) return null;
-  const linked = galleryReferencesInText(comicInfo.Web);
-  const named = namedGallery(linked, inFileName);
   const found = named ?? (await downloads.galleryOf(file));
   if (!found || !isCutOffSource(found.source)) return null;
   const gallery = { source: found.source, galleryId: found.galleryId };

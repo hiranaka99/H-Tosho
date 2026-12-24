@@ -288,16 +288,16 @@ function persistGalleryTags(
       })
       .run();
     tagged = true;
-    // Resolved just now, with any tag that states an edition: an older copy of
-    // the gallery may have lost it, and this one needs no check.
-    if (isCutOffSource(source) && tags.length >= GALLERY_TAG_LIMIT)
-      noteFullTagList({ source, galleryId: gallery.galleryId }, gallery.tags);
     getDb()
       .insert(schema.ownedGalleries)
       .values({ source, galleryId: gallery.galleryId })
       .onConflictDoNothing()
       .run();
     noteGalleryTagsRecorded(source, gallery.galleryId, { owned: true });
+    // Resolved just now, with any tag that states an edition: an older copy of
+    // the gallery may have lost it, and this one needs no check.
+    if (isCutOffSource(source) && tags.length >= GALLERY_TAG_LIMIT)
+      noteFullTagList({ source, galleryId: gallery.galleryId }, gallery.tags);
     if (invalidate) invalidateTasteInputs();
   } catch (err) {
     if (tagged)

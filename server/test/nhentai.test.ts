@@ -507,6 +507,39 @@ test("after nHentai refuses a page check its details, only page checks stop aski
 
 const tag = (type: string, name: string) => ({ type, name });
 
+test("a refused tag check leaves page checks going, and none is sent while those are refused", async (t) => {
+  const pause = nhentaiRateLimits.imagePauseMs;
+  t.after(() => {
+    nhentaiRateLimits.imagePauseMs = pause;
+  });
+  nhentaiRateLimits.imagePauseMs = 200;
+  // What an earlier test was refused lapses first.
+  await new Promise((resolve) => setTimeout(resolve, 210));
+  let status = 429;
+  handler = (url) =>
+    url.includes("/api/v2/cdn")
+      ? jsonResponse(CDN)
+      : jsonResponse(status === 200 ? galleryDetailPayload() : {}, status);
+  await assert.rejects(
+    nhentaiProvider.getGalleryTags!("123"),
+    ImagesRefusedError
+  );
+  status = 200;
+  assert.ok((await nhentaiProvider.getSmallPages!("123")).length > 0);
+
+  status = 429;
+  await assert.rejects(
+    nhentaiProvider.getSmallPages!("123"),
+    ImagesRefusedError
+  );
+  const sent = detailRequests();
+  await assert.rejects(
+    nhentaiProvider.getGalleryTags!("123"),
+    ImagesRefusedError
+  );
+  assert.equal(detailRequests(), sent);
+});
+
 test("every tag of an nHentai gallery is listed with one request, and one that is gone is told from an outage", async (t) => {
   const pause = nhentaiRateLimits.imagePauseMs;
   t.after(() => {

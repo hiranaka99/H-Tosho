@@ -944,7 +944,9 @@ behaviour is documented in the [README](../README.md) and the
   order as a fresh read. The copies belong to the open database handle: a
   reopen (`closeDb()`, then the next `getDb()`) drops them, so tests and
   legacy-database migration start clean. Any other write to these tables must
-  go through that writer or a reopen. Download tasks (completed and unsettled
+  go through that writer or a reopen. A profile also takes the edition kept in
+  `gallery_editions`, whose one writer, `noteFullTagList()`, refreshes it the
+  same way. Download tasks (completed and unsettled
   rows) are indexed in memory by `downloader/duplicateTasks.ts`, loaded on
   first use: its `trackTopic()` triggers report each written row id, and the
   next check rereads only those rows (a check inside a transaction reads them
@@ -1018,7 +1020,9 @@ behaviour is documented in the [README](../README.md) and the
     It holds at least 40 tags, or exactly the tags of a record that does, since
     ComicInfo lists a tag once where Hitomi has it for both `female` and
     `male`. Without a link it must also hold the recorded tags, when there is a
-    record, because another archive may have taken its place. Archives scanned
+    record, because another archive may have taken its place. With a link, once
+    its gallery is known to state an edition, its tags no longer matter, so
+    editing them doesn't lose it. Archives scanned
     before `cutOffFrom` existed are opened by the passes, at most 200 each, so
     the change stamp keeps its version and image fingerprints stay valid. A
     `gallery_tags` row with 40 tags counts too, unless an archive of the gallery
@@ -1026,7 +1030,7 @@ behaviour is documented in the [README](../README.md) and the
   - Asking: `getGalleryTags()` lists every tag of a gallery with one request.
     A pass asks each source for at most 25 galleries, one at a time and five
     seconds apart, and nHentai's go through its throttle. nHentai's page checks
-    and these share one slot and one pause after a 429. A failure ends the
+    and these share one slot. A failure ends the
     source's part of the pass, and that gallery waits an hour, doubling up to
     a week (`lib/backoff.ts`, also behind the tag backfill). The tag backfill
     doesn't fit here: it runs only when recommendations are generated, and only
@@ -1294,7 +1298,8 @@ behaviour is documented in the [README](../README.md) and the
       previews a page shows don't wait for it. nHentai's gallery details are
       asked for one at a time, so a gallery the user opens waits behind at most
       one, and after a 429 for the same 15 minutes `getSmallPages()` rejects without
-      asking. Only page checks go by that pause, never browsing or downloads.
+      asking. Tag checks for cut-off editions go by that pause too but never
+      start it. Browsing and downloads ignore it.
     - `services/imageFingerprint.ts` decodes an image, reduces it to its hashes
       and holds the hash thresholds. It accepts JPEG, PNG, WebP, AVIF and GIF
       by their bytes, whatever they are called, so SVG never reaches the
@@ -1537,7 +1542,7 @@ behaviour is documented in the [README](../README.md) and the
     A search clears the cache once after all its lanes settle if it wrote
     finds, including partial results on cancellation or failure.
     `invalidateBetterEditionFinds()` clears it at once when stored finds are
-    pruned, dismissed or restored, a gallery becomes owned, the duplicate library is invalidated (every Task
+    pruned, dismissed or restored, a gallery becomes owned, a cut-off edition is restored, the duplicate library is invalidated (every Task
     that changes archives, such as deleting a series, and a change of the
     library folders) or rescanned, and when the Kavita connection changes. The
     download queue has many writers, so a read compares its revision

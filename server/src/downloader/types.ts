@@ -345,7 +345,7 @@ export interface DoujinProvider {
    * an earlier download left out. One request at most; rejects with
    * `ImagesGoneError` when the gallery is gone, and with anything else when
    * asking again later may work. Left out by a Doujin Provider whose downloads
-   * always kept every tag.
+   * aren't known to have lost any.
    */
   getGalleryTags?(galleryId: string, signal?: AbortSignal): Promise<string[]>;
   /** Left out by a Doujin Provider whose images can be asked for as fast as they arrive. */
