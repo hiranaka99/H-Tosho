@@ -40,9 +40,12 @@ import {
   coreTitle,
   MIN_CORE_TITLE_LENGTH,
   PART_MARKER,
+  readTitleParts,
+  shareTitlePart,
   titleVariants,
   withoutCensorshipLabels,
   type CensorshipEdition,
+  type TitleParts,
 } from "./unifiedTitle.js";
 import { deleteOldest } from "../lib/collections.js";
 import { similarity } from "../match/normalize.js";
@@ -341,6 +344,8 @@ interface TitleKeySets {
   normalizedArtists: Set<string>;
   langKey: string;
   computedEdition: CensorshipEdition;
+  /** Filled in by `titleParts()`. */
+  parts?: TitleParts[];
 }
 const titleKeyMemo = new WeakMap<GalleryIdentity, TitleKeySets>();
 function keySets(identity: GalleryIdentity): TitleKeySets {
@@ -397,11 +402,30 @@ function keySets(identity: GalleryIdentity): TitleKeySets {
  * `sameWorkAcrossEditions()`, `isOwnedWork()`).
  */
 function indexTitleKeys(identity: GalleryIdentity): ReadonlySet<string> {
-  const asWritten = keySets(identity).index;
   const unlabelled = withoutCensorship(identity);
-  return unlabelled === identity
-    ? asWritten
-    : new Set([...asWritten, ...keySets(unlabelled).index]);
+  return new Set([
+    ...keySets(identity).index,
+    ...keySets(unlabelled).index,
+    ...titleParts(unlabelled).flatMap(({ whole, parts }) => [whole, ...parts]),
+  ]);
+}
+
+/**
+ * The titles of a gallery without Edition Labels, taken apart. Kept beside its
+ * other title keys but never among them: only `sameWorkAcrossEditions()`
+ * matches by a part, so duplicate warnings stay as strict as they are. An
+ * archive's alternate title is mostly its file name, which is left out: its
+ * numbers and dashes ("012 - Artist - Title") say nothing about the work.
+ */
+function titleParts(unlabelled: GalleryIdentity): TitleParts[] {
+  const keys = keySets(unlabelled);
+  const { title, titleAlt, path: file } = unlabelled;
+  const isFileName =
+    file !== undefined &&
+    titleAlt === withoutCensorshipLabels(archiveDisplayName(file));
+  return (keys.parts ??= [title, isFileName ? "" : (titleAlt ?? "")]
+    .filter(Boolean)
+    .map((name) => readTitleParts(name, unlabelled.artists, keys.langKey)));
 }
 
 function intersects(a: Set<string>, b: Set<string>): boolean {
@@ -635,7 +659,8 @@ function sameWorkAcrossEditions(
     keysB = keySets(b);
   if (
     !intersects(keysA.exact, keysB.exact) &&
-    !(pageGap === 0 && intersects(keysA.core, keysB.core))
+    !(pageGap === 0 && intersects(keysA.core, keysB.core)) &&
+    !shareTitlePart(titleParts(a), titleParts(b))
   )
     return null;
   return { bothStateLanguage: Boolean(languageA && languageB) };

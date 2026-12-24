@@ -615,6 +615,234 @@ test("Following recognises a Better Edition by its alternate title or a suffix l
   );
 });
 
+/** Two names of one fictional work, put together into two-part titles. */
+const [harbour, minato] = ["The Harbour Light", "Minato no Akari"];
+
+test("a title in two parts matches a copy named after either part, whichever separator stands between them", async () => {
+  // A page more than the upload, so no title rule for equal lengths applies.
+  const files = [
+    archive("Harbour.cbz", harbour, "", 21),
+    archive("Moth.cbz", "Ga to Honoo - Moth and Flame", "", 21),
+  ];
+  const separated = ["|", " | ", " - ", " – ", " — ", " ~ ", " : "];
+  const items = [
+    ...separated.flatMap((separator) => [
+      `${minato}${separator}${harbour} (Decensored)`,
+      `[Sample Circle (Sample Artist)] ${harbour}${separator}${minato} [English] [Decensored]`,
+    ]),
+    "Moth and Flame [Uncensored]",
+    "Ga to Honoo - Uncensored",
+    "Ga to Honoo | The Flame's Moth (Uncensored)",
+  ].map((title, index) => ({
+    ...upload(String(100 + index), title),
+    pageCount: 20,
+  }));
+
+  const better = await findBetterEditions(items);
+
+  assert.deepEqual(
+    items.map(({ galleryId, title }) => [
+      title,
+      better.get(`nhentai:${galleryId}`)?.ownedCopies.map((copy) => copy.path),
+    ]),
+    items.map(({ title }, index) => [
+      title,
+      [files[index < separated.length * 2 ? 0 : 1]],
+    ])
+  );
+  const { reports } = await lookupLibraryMatches(items);
+  assert.ok(
+    reports.every(
+      ({ matches }) => matches.length === 1 && matches[0].betterEdition
+    ),
+    "The Discover badge agrees"
+  );
+});
+
+/** A 20-page decensored upload. */
+const item = (title: string, patch: Partial<DoujinSearchResult> = {}) => ({
+  ...upload("1", `${title} (Decensored)`),
+  pageCount: 20,
+  ...patch,
+});
+
+test("sequels, other parts, short parts and other galleries' titles are not matched by a title in two parts", async () => {
+  const copies = [
+    harbour,
+    "Tidal Song - The Calm",
+    "Umi no Uta Zenpen | Song of the Sea",
+    "Fuyu no Uta - Yuki Hen",
+    "Evening Market - Full Color",
+    "Old Lighthouse - After Story",
+    "Third Floor 3 | Sangai 1",
+    "Akari | Lamp",
+    "Winter Garden",
+    "Sample Artist - Paper Boats",
+  ];
+  copies.forEach((title, index) => archive(`${index}.cbz`, title, "", 21));
+  const rejected: [string, DoujinSearchResult][] = [
+    ["another number", item(`${minato} 2 | ${harbour} 2`)],
+    ["a number on one side", item(`${minato} 2 | ${harbour}`)],
+    ["numbers in another order", item("Night Lift 1 | Third Floor 3")],
+    ["a chapter on one side", item(`${harbour} - Last Chapter`)],
+    ["a volume on one side", item(`${harbour} - First Volume`)],
+    ["a sequel on one side", item(`${harbour} - The Sequel`)],
+    ["an extra on one side", item(`${harbour} - Summer Extra`)],
+    ["a bonus on one side", item(`${harbour} ~ Omake`)],
+    ["a story after it", item(`${harbour} - After Story`)],
+    ["a part label on one side", item(`${minato} (Kouhen) | ${harbour}`)],
+    ["a native part on one side", item(`港の灯 後編 | ${harbour}`)],
+    ["a native part written together", item(`港の灯後編 | ${harbour}`)],
+    ["a roman numeral on one side", item(`${minato} II | ${harbour}`)],
+    ["the other half", item("Umi no Uta Kouhen | Song of the Sea")],
+    ["another named arc", item("Fuyu no Uta - Hana Hen")],
+    ["a colour label in common", item("Morning Market - Full Color")],
+    ["only a part's name in common", item("New Lighthouse - After Story")],
+    ["a part under six letters", item("Akari - Night Shift")],
+    ["only the artist in common", item("Sample Artist - Paper Kites")],
+    [
+      "a sequel by its alternate title",
+      item("Winter Garden | Snowy Yard", { titleAlt: "Fuyu no Niwa 2" }),
+    ],
+    [
+      "another artist",
+      item(`${minato} | ${harbour}`, { artists: ["Someone Else"] }),
+    ],
+    [
+      "another language",
+      item(`${minato} | ${harbour}`, { language: "Japanese" }),
+    ],
+    ["too many pages more", item(`${minato} | ${harbour}`, { pageCount: 24 })],
+  ];
+  const items = rejected.map(([, gallery], index) => ({
+    ...gallery,
+    galleryId: String(200 + index),
+  }));
+  const accepted = [
+    `${minato} | ${harbour}`,
+    "Tidal Song",
+    "Umi no Uta Zenpen",
+    "Third Floor 3 | Night Lift 1",
+    "Winter Garden | Snowy Yard",
+    "Paper Boats | Kami no Fune",
+  ].map((title, index) => ({ ...item(title), galleryId: String(250 + index) }));
+
+  const better = await findBetterEditions([...items, ...accepted]);
+
+  assert.deepEqual(
+    accepted
+      .filter(({ galleryId }) => !better.has(`nhentai:${galleryId}`))
+      .map(({ title }) => title),
+    [],
+    "The same copies are found by a title that fits"
+  );
+
+  assert.deepEqual(
+    rejected
+      .filter((_, index) => better.has(`nhentai:${200 + index}`))
+      .map(([name]) => name),
+    []
+  );
+});
+
+test("a chapter, part or arc named by both titles, and ordinary words that look like one, do not keep two-part titles apart", async () => {
+  const pairs = [
+    ["Umi no Uta | Song of the Sea Ch. 2", "Umi no Uta | Sea Song Chapter 02"],
+    ["Kaze no Uta (Zenpen) | Song of the Wind", "Kaze no Uta [Zenpen]"],
+    ["Fuyu no Uta - Yuki Hen | The Winter Song", "Fuyu no Uta - Yuki Hen"],
+    ["Boku to Neko | My Cat and I Go Out", "Boku to Neko"],
+    ["Ame no Machi | Part of the Rain", "Ame no Machi"],
+    ["Hoshi no Michi | After the Stars Fall", "Hoshi no Michi"],
+    [
+      "(C97) [Sample Circle (Sample Artist)] Yoru no Mori | Night Woods",
+      "Yoru no Mori",
+    ],
+  ];
+  pairs.forEach(([, owned], index) => archive(`${index}.cbz`, owned, "", 21));
+  const better = await findBetterEditions(
+    pairs.map(([title], index) => ({
+      ...upload(String(300 + index), `${title} [Decensored]`),
+      pageCount: 20,
+    }))
+  );
+  assert.deepEqual(
+    pairs
+      .filter((_, index) => !better.has(`nhentai:${300 + index}`))
+      .map(([title]) => title),
+    []
+  );
+});
+
+test("a work owned uncensored under one part of its title has no Better Edition", async () => {
+  archive("Harbour.cbz", harbour);
+  archive("Harbour (uncensored).cbz", `${minato} | ${harbour} (Uncensored)`);
+  archive("Moth.cbz", "Moth and Flame");
+  archive(
+    "Moth 2 (uncensored).cbz",
+    "Ga to Honoo 2 | Moth and Flame",
+    "uncensored"
+  );
+  const better = await findBetterEditions([
+    upload("60", `${harbour} [Decensored]`),
+    upload("61", `${minato} - Uncensored`),
+    upload("62", `${harbour} | The Lamp at the Pier [Uncensored]`),
+    { ...upload("63", "Moth and Flame | Mushi [Uncensored]"), pageCount: 3 },
+  ]);
+  assert.deepEqual(
+    [...better.keys()],
+    ["nhentai:63"],
+    "A sequel owned uncensored does not stand in the way"
+  );
+});
+
+test("two-part titles raise no new duplicate warning, and recommendations judge them as before", async () => {
+  archive("Harbour.cbz", harbour, "", 21);
+  archive("Moth.cbz", "Ga to Honoo - Moth and Flame", "uncensored", 21);
+  // A download's check relies on an earlier scan.
+  await findBetterEditions([decensoredLantern]);
+  const items = [
+    `${minato} | ${harbour}`,
+    `${minato} - ${harbour}`,
+    "Moth and Flame",
+    "Moth and Flame [Uncensored]",
+    "Ga to Honoo ~ The Flame's Moth",
+  ].map((title, index) => ({
+    ...upload(String(80 + index), title),
+    pageCount: 20,
+  }));
+  const { reports } = await findDuplicateReports(items);
+  assert.deepEqual(
+    reports.map(({ matches }) => matches.map(({ title }) => title)),
+    [[], [], [], [], []]
+  );
+  assert.deepEqual(
+    [...(await findOwnedWorkKeys(items))],
+    ["nhentai:80"],
+    "Only a side of a piped title counts there, as it did"
+  );
+});
+
+test("Following recognises a Better Edition by either part of its title", async () => {
+  archive("Harbour.cbz", harbour);
+  addWatchedSearch("nhentai", 'artist:"sample artist"');
+  await checkWatchedSearches(() => {});
+  results = [
+    { ...upload("50", `${minato} - ${harbour} [Uncensored]`), pageCount: 3 },
+    { ...upload("51", `${minato} 2 - ${harbour} [Uncensored]`), pageCount: 3 },
+  ];
+
+  const result = await checkWatchedSearches(() => {});
+
+  assert.equal(result.newGalleries, 2);
+  assert.equal(result.betterEditions, 1);
+  assert.deepEqual(
+    listGalleryFeed({ view: "inbox" })
+      .items.toSorted((a, b) => a.galleryId.localeCompare(b.galleryId))
+      .map(({ betterEditionOf }) => betterEditionOf?.title),
+    [harbour, undefined]
+  );
+});
+
 test("a language code with a region, and the codes of the languages the Doujin Providers name, compare as that language", () => {
   for (const [code, name] of [
     ["en-US", "english"],
