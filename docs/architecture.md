@@ -1335,7 +1335,9 @@ behaviour is documented in the [README](../README.md) and the
     are those the query covers. A result that would be a find is then compared
     with the same artist's uncensored copies in every library
     (`uncensoredCopies()`), and a match there means the work is already owned,
-    so it is no find. The Better Edition check gives the same answer from
+    so it is no find. One stored by an earlier search then keeps those copies'
+    archive paths in its row (`owned_uncensored_json`, migration 50), which
+    takes it off the lists. The Better Edition check gives the same answer from
     titles first: a result it reports as `held` is not compared at all.
     When `sharp` can't load, the search runs on metadata alone, logs why
     and sets `imagesNotCompared` in its summary, which is not a warning.
@@ -1432,7 +1434,7 @@ behaviour is documented in the [README](../README.md) and the
     default), newest first, or `dismissed`, latest dismissal first. In either
     view it leaves a find out once its gallery is owned (`owned_galleries`) or
     has a completed download, once none of the archives it improves on exist
-    any more, and while one of two rules says the work is taken care of:
+    any more, and while one of three rules says the work is taken care of:
     - By archive (`archivesTaken()`): each archive it improves on has another
       find that is owned, downloaded, or in the download queue (queued,
       downloading or paused). Titles don't matter, so this covers finds made by
@@ -1448,6 +1450,11 @@ behaviour is documented in the [README](../README.md) and the
       in earlier rows until a search sees them again). The rule runs no scan,
       so it knows the archives of the last scan and every gallery on record,
       and a copy H-Tosho has not read yet hides nothing.
+    - By images (`owned_uncensored_json`): a search saw that an uncensored copy
+      shows the same work under another title, and that archive is still on
+      disk. The row keeps its dismissal and still hides the copy's other finds
+      once the gallery is queued. A later search that can compare the two and
+      sees another work clears it.
 
     So queueing or downloading one find removes the copy's others, and they
     come back if that download fails or is cancelled. The queued find itself

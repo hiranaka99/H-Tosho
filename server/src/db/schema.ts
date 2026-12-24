@@ -786,6 +786,12 @@ export const betterEditionFinds = sqliteTable(
     dismissedAt: text("dismissed_at"),
     /** The Owned Copies the gallery improves on, as the Better Edition check reported them (JSON array). */
     ownedCopiesJson: text("owned_copies_json").notNull().default("[]"),
+    /**
+     * The uncensored Owned Copies whose images showed the gallery's work, by
+     * archive path (JSON array): the find is not listed while one of them
+     * exists. NULL when no search saw any.
+     */
+    ownedUncensoredJson: text("owned_uncensored_json"),
   },
   (table) => [
     uniqueIndex("idx_better_edition_finds_unique").on(

@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { inflateRawSync } from "node:zlib";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import sharp from "sharp";
 import type { DoujinSource } from "../src/contracts/doujin.js";
 import type { DoujinSearchResult, SmallPage } from "../src/downloader/types.js";
@@ -1928,6 +1928,74 @@ test("a work already owned uncensored under another title is no find, whichever 
   await run();
 
   assert.deepEqual(await evidence(), { "hitomi:503": ["pages-different"] });
+});
+
+const dismissed = async () =>
+  (await listBetterEditionFinds("dismissed")).map((find) => find.galleryId);
+
+test("a stored find leaves both lists once a search sees its work owned uncensored under another title, and comes back with its dismissal when that copy is gone", async () => {
+  await retitledGalleries({
+    "501": { pages: seeds(100, 20) },
+    "502": { pages: seeds(100, 20) },
+  });
+  answers.nhentai = () => [gallery("nhentai", "901")];
+  await run();
+  dismissBetterEditionFinds([{ source: "hitomi", galleryId: "502" }]);
+  const waiting = { "hitomi:501": ["pages"], "nhentai:901": ["title"] };
+  assert.deepEqual(await evidence(), waiting);
+  assert.deepEqual(await dismissed(), ["502"]);
+
+  const owned = archive("owned.cbz", await picture(1), {
+    title: "Evening Broadcast [Uncensored]",
+    inside: await pictures(seeds(101, 19)),
+  });
+  invalidateDuplicateLibrary();
+  await run();
+  assert.deepEqual(await evidence(), { "nhentai:901": ["title"] });
+  assert.deepEqual(await dismissed(), []);
+  await pruneBetterEditionSearch();
+
+  // A search that can't compare the copies says nothing new.
+  raiseFingerprintVersion();
+  const readable = images;
+  images = new Map();
+  await run();
+  images = readable;
+  assert.deepEqual(await evidence(), { "nhentai:901": ["title"] });
+
+  // Its row still hides the copy's other finds while it is downloading.
+  const download = getDb()
+    .insert(schema.downloadQueue)
+    .values({ source: "hitomi", galleryId: "501", status: "queued" })
+    .returning()
+    .get();
+  assert.deepEqual(await evidence(), {});
+  getDb()
+    .delete(schema.downloadQueue)
+    .where(eq(schema.downloadQueue.id, download.id))
+    .run();
+
+  fs.rmSync(owned);
+  assert.deepEqual(await evidence(), waiting);
+  assert.deepEqual(await dismissed(), ["502"]);
+});
+
+test("a find hidden by an uncensored copy is listed again once that copy turns out to be another work", async () => {
+  await retitledGalleries({ "501": { pages: seeds(100, 20) } });
+  const owned = {
+    title: "Evening Broadcast [Uncensored]",
+    inside: await pictures(seeds(101, 19)),
+  };
+  await run();
+  archive("owned.cbz", await picture(1), owned);
+  invalidateDuplicateLibrary();
+  await run();
+  assert.deepEqual(await evidence(), {});
+
+  archive("owned.cbz", await picture(3), owned);
+  invalidateDuplicateLibrary();
+  await run();
+  assert.deepEqual(await evidence(), { "hitomi:501": ["pages"] });
 });
 
 test("an uncensored copy whose images can't be compared, or differ, hides no find, and its archive is only opened when there is one", async () => {
