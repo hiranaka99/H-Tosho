@@ -131,7 +131,6 @@ function uncensoredEdition(
     language: "english",
     pageCount: 20,
     tags: [],
-    coverUrl: `https://covers.example/${source}/${letter}.jpg`,
     url: `https://${source}.example/g/${letter}`,
   };
 }
@@ -217,6 +216,8 @@ beforeEach(() => {
   for (const source of ["hitomi", "nhentai", "ehentai"] as const)
     doujinProviders[source] = {
       ...originalProviders[source],
+      // No images to compare: these tests are about the queries.
+      getSmallPages: undefined,
       async getGallery(idOrUrl) {
         if (source !== "ehentai")
           throw new Error("A Better Edition Search fetches no gallery page");

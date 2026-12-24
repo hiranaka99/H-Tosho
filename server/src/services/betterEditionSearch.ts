@@ -18,6 +18,7 @@ import {
   BETTER_EDITION_RESULT_LIMIT,
   countOf,
   describeArtistsSearched,
+  describeImagesUnavailable,
   describeLaneSkip,
   describeLaneStop,
   describeLimitReached,
@@ -91,9 +92,11 @@ import {
 } from "./galleryDuplicates.js";
 import { isAccountConfigured } from "./ehentaiAccount.js";
 import {
+  isNotCompared,
   openImageComparison,
   type ImageAnswer,
   type ImageComparison,
+  type ImageRequests,
   type ImageVerdict,
 } from "./imageComparison.js";
 import { kavitaConnectionKey } from "./kavitaState.js";
@@ -693,10 +696,11 @@ function findsAmong(
   });
 }
 
-/** Compare the images of a query's finds with those of the Owned Copies searched for. */
+/** Compare the images of a query's finds with those of the Owned Copies searched for, counting the requests. */
 async function compareFinds(
   results: readonly DoujinSearchResult[],
-  search: SharedSearch
+  search: SharedSearch,
+  requests: ImageRequests
 ): Promise<ImageVerdicts> {
   const { images } = search;
   if (!images) return new Map();
@@ -712,7 +716,8 @@ async function compareFinds(
             keyOf(result),
             await images.compare(
               result,
-              searchedFor.map((copy) => copy.path)
+              searchedFor.map((copy) => copy.path),
+              requests
             ),
           ] as const
       )
@@ -759,8 +764,10 @@ async function measureCopies(
  * all the same; when any write fails, nothing of the query is kept, so the next
  * search sends it again. It also sends again a query whose images were being
  * compared or measured when the search was cancelled: its finds are kept, but
- * not remembered as searched, and this throws once they are stored. Resolves to
- * how many finds were not stored before.
+ * not remembered as searched, and this throws once they are stored. Likewise a
+ * query whose image requests all failed: the Doujin Provider's images were
+ * unavailable, which says nothing about the query itself. Resolves to how many
+ * finds were not stored before.
  *
  * The archives the check asks about are looked up on disk first, without
  * blocking; from the check to the commit it is synchronous, so lanes, or
@@ -772,15 +779,17 @@ async function commitQuery(
   results: readonly DoujinSearchResult[],
   search: SharedSearch
 ): Promise<number> {
-  const verdicts = await compareFinds(results, search);
+  const requests: ImageRequests = { answered: 0, failed: 0 };
+  const verdicts = await compareFinds(results, search, requests);
   const copySizes = await measureCopies(results, search);
   const cutShort = verdicts.size > 0 && search.signal?.aborted === true;
+  const imagesUnavailable = requests.failed > 0 && requests.answered === 0;
   const added = await search.withBetterEditions(
     results.map(searchResultIdentity),
     (better) =>
       storeQuery(
         source,
-        cutShort ? null : planned,
+        cutShort || imagesUnavailable ? null : planned,
         findsAmong(results, better, search),
         verdicts,
         copySizes,
@@ -791,6 +800,14 @@ async function commitQuery(
     search.checkCancelled();
     search.signal?.throwIfAborted();
   }
+  for (const [gallery, byArchive] of verdicts)
+    if ([...byArchive.values()].some(isNotCompared))
+      search.notCompared.add(gallery);
+  if (imagesUnavailable)
+    search.log(
+      "info",
+      describeImagesUnavailable(source, planned.artist, planned.language)
+    );
   return added;
 }
 
@@ -834,6 +851,8 @@ interface SharedSearch {
   withBetterEditions: LibrarySnapshot["withBetterEditions"];
   /** Compares the images of finds and Owned Copies; null when images cannot be read here. */
   images: ImageComparison | null;
+  /** The galleries that failed images kept from being compared (`keyOf()`). */
+  notCompared: Set<string>;
   log: LogFn;
   checkCancelled: () => void;
   signal?: AbortSignal;
@@ -1172,6 +1191,7 @@ export async function runBetterEditionSearch(
     inScope,
     withBetterEditions: library.withBetterEditions,
     images: await comparisonFor(options),
+    notCompared: new Set(),
     log: options.log,
     checkCancelled: options.checkCancelled ?? (() => {}),
     signal: options.signal,
@@ -1223,6 +1243,9 @@ export async function runBetterEditionSearch(
     providers,
     ...(skipped.length ? { skipped } : {}),
     ...(search.images ? {} : { imagesNotCompared: true }),
+    ...(search.notCompared.size
+      ? { galleriesNotCompared: search.notCompared.size }
+      : {}),
     newFinds: search.newFinds,
     missingMetadata,
   };

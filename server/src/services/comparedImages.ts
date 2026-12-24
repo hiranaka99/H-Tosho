@@ -83,11 +83,19 @@ function onceEach<K, V>(make: (key: K) => V): (key: K) => V {
   };
 }
 
-/** The images of galleries. Aborting `signal` cancels the requests underway and sends no other. */
+/** How the image requests of one query ended, each counted once whether or not it was repeated. */
+export interface ImageRequests {
+  /** Images the Doujin Provider sent, also when they are of no use, such as one too large to compare. */
+  answered: number;
+  /** Images, or lists of a gallery's pages, that it did not send however often they were asked for. */
+  failed: number;
+}
+
+/** The images of galleries, each request counted in `requests`. Aborting `signal` cancels the requests underway and sends no other. */
 export function openGalleryImages(
   fingerprint: Fingerprinter,
   signal?: AbortSignal
-): (gallery: ComparedGallery) => GalleryImages {
+): (gallery: ComparedGallery, requests: ImageRequests) => GalleryImages {
   const fetchSlot = onceEach((_source: DoujinSource) =>
     createSlots(FETCHES_AT_ONCE)
   );
@@ -101,17 +109,35 @@ export function openGalleryImages(
         return ask();
       })
     );
-  const image = (source: DoujinSource, url: string) =>
-    fetched(source, async () => {
+  const image = async (
+    source: DoujinSource,
+    url: string,
+    requests: ImageRequests
+  ) => {
+    let outcome: keyof ImageRequests | undefined;
+    const print = await fetched(source, async () => {
+      outcome ??= "failed";
       const answer = await fetchCover(url, signal, { cancelFetch: true });
+      // An image too large or damaged was sent all the same: asking again on
+      // another day brings nothing else.
+      if (answer.ok || answer.reason === "too-large") outcome = "answered";
+      // An address that is never fetched asked the Doujin Provider for nothing.
+      else if (answer.reason === "not-allowed") outcome = undefined;
       return answer.ok ? fingerprint(answer.bytes) : null;
     });
-  return ({ source, galleryId, coverUrl }) => {
+    if (outcome) requests[outcome]++;
+    return print;
+  };
+  return ({ source, galleryId, coverUrl }, requests) => {
     const provider = doujinProviders[source];
     return {
       cover: once(async () =>
         coverUrl
-          ? image(source, provider.smallCoverUrl?.(coverUrl) ?? coverUrl)
+          ? image(
+              source,
+              provider.smallCoverUrl?.(coverUrl) ?? coverUrl,
+              requests
+            )
           : "not-offered"
       ),
       pages: once(async () => {
@@ -120,10 +146,14 @@ export function openGalleryImages(
           async () =>
             provider.getSmallPages?.(galleryId, signal) ?? "not-offered"
         );
+        // A list that arrives is no image yet, so only its failure counts.
+        if (!pages) requests.failed++;
         if (!pages || pages === "not-offered") return pages;
         return {
           count: pages.length,
-          page: onceEach((position) => image(source, pages[position].url)),
+          page: onceEach((position) =>
+            image(source, pages[position].url, requests)
+          ),
         };
       }),
     };

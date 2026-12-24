@@ -17,6 +17,7 @@ import {
   type CopyPages,
   type GalleryImages,
   type GalleryPages,
+  type ImageRequests,
 } from "./comparedImages.js";
 import {
   openFingerprinter,
@@ -46,17 +47,31 @@ export interface ImageVerdict {
   pages?: ImageAnswer;
 }
 
+export type { ImageRequests } from "./comparedImages.js";
+
+/**
+ * Whether an image that could not be fetched or read kept a comparison from
+ * settling. One that failed beside others that settled it did no harm.
+ */
+export const isNotCompared = ({ cover, pages }: ImageVerdict): boolean =>
+  cover !== "same" &&
+  pages !== "same" &&
+  pages !== "different" &&
+  (cover === "unread" || pages === "unread");
+
 /** The images of one search: each archive's are read at most once. */
 export interface ImageComparison {
   /**
    * Compare a gallery with Owned Copies, given by archive path: their covers,
    * and inside pages where those don't match. An image that cannot be fetched
    * or read never rejects this. When the search is cancelled there are no
-   * verdicts.
+   * verdicts. How the requests to the Doujin Provider ended is added to
+   * `requests`.
    */
   compare(
     gallery: ComparedGallery,
-    archivePaths: readonly string[]
+    archivePaths: readonly string[],
+    requests: ImageRequests
   ): Promise<ReadonlyMap<string, ImageVerdict>>;
   /**
    * The typical page size of an Owned Copy, given by archive path; null when
@@ -143,8 +158,12 @@ export async function openImageComparison(
     await openPageMeasurer(),
     signal
   );
-  const compare: ImageComparison["compare"] = async (gallery, archivePaths) => {
-    const images = galleryImages(gallery);
+  const compare: ImageComparison["compare"] = async (
+    gallery,
+    archivePaths,
+    requests
+  ) => {
+    const images = galleryImages(gallery, requests);
     return new Map(
       await Promise.all(
         archivePaths.map(
@@ -159,8 +178,8 @@ export async function openImageComparison(
   };
   return {
     // Cancelling doesn't wait for an archive that is slow to answer.
-    compare: (gallery, archivePaths) =>
-      awaitWithSignal(compare(gallery, archivePaths), signal).catch(
+    compare: (gallery, archivePaths, requests) =>
+      awaitWithSignal(compare(gallery, archivePaths, requests), signal).catch(
         () => new Map()
       ),
     copyPageSize: (archivePath) =>

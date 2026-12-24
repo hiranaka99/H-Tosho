@@ -124,7 +124,6 @@ function gallery(
     language: "english",
     pageCount: 20,
     tags: [],
-    coverUrl: `https://covers.example/${source}/${galleryId}.jpg`,
     url: `https://${source}.example/g/${galleryId}`,
     ...patch,
   };
@@ -203,6 +202,8 @@ beforeEach(() => {
   for (const source of ["hitomi", "nhentai", "ehentai"] as const)
     doujinProviders[source] = {
       ...originalProviders[source],
+      // No images to compare: these tests are about the queries.
+      getSmallPages: undefined,
       async getGallery() {
         throw new Error("A Better Edition Search fetches no gallery page");
       },
@@ -236,7 +237,9 @@ test("a Better Edition of a copy in the series is stored with that copy", async 
     artist: "Sample Artist",
   });
   answers.hitomi = () => [
-    gallery("hitomi", "501", "The Lantern Keeper [Decensored]"),
+    gallery("hitomi", "501", "The Lantern Keeper [Decensored]", {
+      coverUrl: "https://covers.example/hitomi/501.jpg",
+    }),
     gallery("hitomi", "502", "A Different Work [Uncensored]"),
   ];
 
