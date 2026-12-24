@@ -7,6 +7,7 @@
  * `pageSampling.ts` says which pages to look at and what they add up to
  * (docs/adr/0002-better-edition-search-compares-images.md).
  */
+import { galleryKey } from "../contracts/doujinProviders/index.js";
 import { awaitWithSignal } from "../providers/lookupCache.js";
 import {
   openCopyImages,
@@ -40,21 +41,32 @@ export type ImageAnswer =
 /** What comparing a gallery's images with an Owned Copy's said. */
 export interface ImageVerdict {
   cover: ImageAnswer;
-  /** Left out when their covers match, which spares looking inside. */
+  /** Left out when the covers settled it, which spares looking inside. */
   pages?: ImageAnswer;
 }
 
-/** The images of one search: each archive's are read at most once. */
+/** An Owned Copy to compare a gallery with. */
+export interface ComparedCopy {
+  archivePath: string;
+  /**
+   * Whether the titles already say they are one work. A matching cover then
+   * settles it, and the pages are looked at where the covers don't match.
+   * Otherwise the pages only confirm a matching cover.
+   */
+  titlesMatch: boolean;
+}
+
+/** The images of one search: each archive's are read, and each gallery's fetched, at most once. */
 export interface ImageComparison {
   /**
-   * Compare a gallery with Owned Copies, given by archive path: their covers,
-   * and inside pages where those don't match. An image that cannot be fetched
-   * or read never rejects this. When the search is cancelled there are no
-   * verdicts.
+   * Compare a gallery with Owned Copies: their covers, and inside pages where
+   * those are needed (`ComparedCopy`). The verdicts are by archive path. An
+   * image that cannot be fetched or read never rejects this. When the search
+   * is cancelled there are no verdicts.
    */
   compare(
     gallery: ComparedGallery,
-    archivePaths: readonly string[]
+    copies: readonly ComparedCopy[]
   ): Promise<ReadonlyMap<string, ImageVerdict>>;
 }
 
@@ -113,10 +125,11 @@ async function comparePages(
 
 async function compareImages(
   gallery: GalleryImages,
-  copy: CopyImages
+  copy: CopyImages,
+  titlesMatch: boolean
 ): Promise<ImageVerdict> {
   const cover = await compareCovers(gallery, copy);
-  if (cover === "same") return { cover };
+  if ((cover === "same") === titlesMatch) return { cover };
   return { cover, pages: await comparePages(gallery, copy) };
 }
 
@@ -131,15 +144,19 @@ export async function openImageComparison(
   const fingerprint = await openFingerprinter(signal);
   const galleryImages = openGalleryImages(fingerprint, signal);
   const copyImages = openCopyImages(fingerprint, signal);
-  const compare: ImageComparison["compare"] = async (gallery, archivePaths) => {
-    const images = galleryImages(gallery);
+  // A gallery is asked about again for its uncensored copies, or its other artists.
+  const known = new Map<string, GalleryImages>();
+  const compare: ImageComparison["compare"] = async (gallery, copies) => {
+    const key = galleryKey(gallery.source, gallery.galleryId);
+    const images = known.get(key) ?? galleryImages(gallery);
+    known.set(key, images);
     return new Map(
       await Promise.all(
-        archivePaths.map(
-          async (archivePath) =>
+        copies.map(
+          async ({ archivePath, titlesMatch }) =>
             [
               archivePath,
-              await compareImages(images, copyImages(archivePath)),
+              await compareImages(images, copyImages(archivePath), titlesMatch),
             ] as const
         )
       )
@@ -147,9 +164,7 @@ export async function openImageComparison(
   };
   return {
     // Cancelling doesn't wait for an archive that is slow to answer.
-    compare: (gallery, archivePaths) =>
-      awaitWithSignal(compare(gallery, archivePaths), signal).catch(
-        () => new Map()
-      ),
+    compare: (gallery, copies) =>
+      awaitWithSignal(compare(gallery, copies), signal).catch(() => new Map()),
   };
 }

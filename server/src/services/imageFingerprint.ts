@@ -222,6 +222,7 @@ export async function openFingerprinter(
       return fingerprintOf(await decodeGrey(sharp, bytes));
     });
 }
+
 /** How many bits two hashes differ by. */
 function distance(a: bigint, b: bigint): number {
   let bits = 0;

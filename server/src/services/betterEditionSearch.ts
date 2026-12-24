@@ -83,11 +83,16 @@ import {
   scannedArchivePaths,
   searchResultIdentity,
   snapshotLibrary,
-  type BetterEditionOf,
+  type BetterEditionVerdicts,
   type GalleryIdentity,
   type LibraryArchives,
   type LibrarySnapshot,
 } from "./galleryDuplicates.js";
+import {
+  matchesByCover,
+  mayMatchByCover,
+  uncensoredCopies,
+} from "./coverMatches.js";
 import { isAccountConfigured } from "./ehentaiAccount.js";
 import {
   openImageComparison,
@@ -308,6 +313,12 @@ interface OwnedCopies {
   missingMetadata: number;
 }
 
+/** Whether a copy is one a Better Edition may improve on: censored, or not marked either way. */
+function isEarlierEdition(copy: GalleryIdentity): boolean {
+  const edition = galleryEdition(copy);
+  return edition === "censored" || edition === "unmarked";
+}
+
 /**
  * The scope's Owned Copies, from the duplicate-library scan. Copies marked
  * uncensored, or with contradictory labels, are left out without comment.
@@ -320,8 +331,7 @@ function ownedCopiesIn(
   const eligible: GalleryIdentity[] = [];
   for (const copy of library.copies) {
     if (!copy.path || !inScope(copy.path)) continue;
-    const edition = galleryEdition(copy);
-    if (edition !== "censored" && edition !== "unmarked") continue;
+    if (!isEarlierEdition(copy)) continue;
     if (!copy.title.trim() || !copy.artists.some(artistKey)) missingMetadata++;
     else eligible.push(copy);
   }
@@ -398,7 +408,7 @@ const memoryTable = schema.betterEditionSearched;
  * covers every copy once more. When to raise it, and when not to, is under
  * "Memory" in docs/architecture.md.
  */
-const MATCHING_RULE_VERSION = 1;
+const MATCHING_RULE_VERSION = 2;
 
 /**
  * The copies the memory holds as searched: under `searchedKey()`, the
@@ -558,8 +568,17 @@ function plannedProgress(
 const keyOf = ({ source, galleryId }: { source: string; galleryId: string }) =>
   galleryKey(source, galleryId);
 
-/** Per gallery compared (`keyOf()`), the verdict on each Owned Copy it was compared with, by archive path. */
-type ImageVerdicts = ReadonlyMap<string, ReadonlyMap<string, ImageVerdict>>;
+/** What comparing one result's images said. */
+interface ComparedResult {
+  /** The verdict on each Owned Copy it was compared with, by archive path. */
+  verdicts: ReadonlyMap<string, ImageVerdict>;
+  /** The Owned Copies searched for that it improves on by its images, whatever the titles say. */
+  byCover: CopyInScope[];
+  /** Its images show a work already owned uncensored, so it is no find at all. */
+  ownedUncensored: boolean;
+}
+/** The results compared, by gallery (`keyOf()`). */
+type ComparedResults = ReadonlyMap<string, ComparedResult>;
 
 /** Whether an answer rests on no image at all, so it says nothing about what an earlier search saw. */
 const sawNothing = (answer: ImageAnswer | undefined) =>
@@ -574,11 +593,32 @@ function matchAfter(
   before: EditionMatch = "title"
 ): EditionMatch {
   if (!verdict) return before;
-  if (verdict.cover === "same") return "cover";
+  if (verdict.cover === "same")
+    return verdict.pages === "same" ? "pages" : "cover";
+  // The pages were only looked at because the cover could not be compared again.
+  if (before === "cover" && sawNothing(verdict.cover)) return before;
   if (verdict.pages === "same") return "pages";
   if (verdict.pages === "different") return "pages-different";
-  const stands = sawNothing(before === "cover" ? verdict.cover : verdict.pages);
-  return stands ? before : "title";
+  return before !== "cover" && sawNothing(verdict.pages) ? before : "title";
+}
+
+/**
+ * Whether a copy an earlier search found by its images stays named by a find
+ * that this search didn't find for it: the copy was not compared, or an image
+ * needed for it could not be read, and its metadata still allows the match.
+ */
+function matchStands(
+  gallery: GalleryIdentity,
+  { path: file, match }: ImprovedCopy,
+  verdict: ImageVerdict | undefined,
+  { copyAt }: SharedSearch
+): boolean {
+  if (!file || (match !== "cover" && match !== "pages")) return false;
+  const copy = copyAt.get(file);
+  if (!copy || !isEarlierEdition(copy) || !mayMatchByCover(gallery, copy))
+    return false;
+  if (!verdict || sawNothing(verdict.cover)) return true;
+  return verdict.cover === "same" && sawNothing(verdict.pages);
 }
 
 /**
@@ -588,16 +628,17 @@ function matchAfter(
  * came across: of the copies the gallery improves on, those in this search's
  * scope, those an earlier search stored, and galleries on record with no
  * archive, which lie in no library. A copy in a library left out of every
- * search therefore never appears among the finds. Each copy is stored with
- * what its match rests on.
+ * search therefore never appears among the finds. A copy an earlier search
+ * found by its images stays until this one sees otherwise (`matchStands()`).
+ * Each copy is stored with what its match rests on.
  */
 function storeFind(
   tx: Tx,
-  result: DoujinSearchResult,
-  improvesOn: readonly OwnedCopyRef[],
+  { result, improvesOn }: FoundEdition,
   verdicts: ReadonlyMap<string, ImageVerdict> | undefined,
-  inScope: InScope
+  search: SharedSearch
 ): boolean {
+  const gallery = searchResultIdentity(result);
   const stored = tx
     .select({ id: findsTable.id, ownedCopiesJson: findsTable.ownedCopiesJson })
     .from(findsTable)
@@ -613,22 +654,30 @@ function storeFind(
   const named = new Map(
     (isImprovedCopies(before) ? before : []).map((copy) => [keyOf(copy), copy])
   );
+  const found = new Set(improvesOn.map(keyOf));
+  const verdictOn = (copy: OwnedCopyRef) =>
+    copy.path ? verdicts?.get(copy.path) : undefined;
   const ownedCopies = improvesOn
     .filter(
-      (copy) => !copy.path || inScope(copy.path) || named.has(keyOf(copy))
+      (copy) =>
+        !copy.path || search.inScope(copy.path) || named.has(keyOf(copy))
     )
     .map((copy): ImprovedCopy => ({
       ...copy,
-      match: matchAfter(
-        copy.path ? verdicts?.get(copy.path) : undefined,
-        named.get(keyOf(copy))?.match
-      ),
-    }));
+      match: matchAfter(verdictOn(copy), named.get(keyOf(copy))?.match),
+    }))
+    .concat(
+      [...named.values()].filter(
+        (copy) =>
+          !found.has(keyOf(copy)) &&
+          matchStands(gallery, copy, verdictOn(copy), search)
+      )
+    );
   const seen = {
     title: result.title,
     artistsJson: JSON.stringify(result.artists ?? []),
     language: result.language ?? null,
-    pageCount: searchResultIdentity(result).pageCount ?? null,
+    pageCount: gallery.pageCount ?? null,
     coverUrl: result.coverUrl ?? null,
     url: result.url ?? null,
     ownedCopiesJson: JSON.stringify(ownedCopies),
@@ -651,23 +700,41 @@ function storeFind(
   return true;
 }
 
+/** An Owned Copy's archive in the search's scope. */
+type CopyInScope = OwnedCopyRef & { path: string };
+
 /** A result that is a find: a Better Edition of at least one Owned Copy in scope. */
 interface FoundEdition {
   result: DoujinSearchResult;
-  /** Every Owned Copy the check says it improves on. */
+  /** Every Owned Copy it improves on, by the check or by its images. */
   improvesOn: OwnedCopyRef[];
   /** The archives in scope among them. Never empty. */
-  searchedFor: (OwnedCopyRef & { path: string })[];
+  searchedFor: CopyInScope[];
 }
 
-/** A query's finds, from the Better Edition check's verdicts on its results. */
+/**
+ * A query's finds: the results the Better Edition check accepts, and those
+ * whose images show an Owned Copy under another title. A result whose work is
+ * already owned uncensored, by its title or by its images, is none.
+ */
 function findsAmong(
   results: readonly DoujinSearchResult[],
-  better: ReadonlyMap<string, BetterEditionOf>,
+  { better, held }: BetterEditionVerdicts,
+  compared: ComparedResults,
   { inScope }: SharedSearch
 ): FoundEdition[] {
   return results.flatMap((result) => {
-    const improvesOn = better.get(keyOf(result))?.ownedCopies ?? [];
+    const key = keyOf(result);
+    const images = compared.get(key);
+    if (held.has(key) || images?.ownedUncensored) return [];
+    const byTitle = better.get(key)?.ownedCopies ?? [];
+    const byCover = images?.byCover ?? [];
+    const improvesOn = [
+      ...byTitle,
+      ...byCover.filter(
+        ({ path: file }) => !byTitle.some((copy) => copy.path === file)
+      ),
+    ];
     const searchedFor = improvesOn.flatMap((copy) =>
       copy.path && inScope(copy.path) ? [{ ...copy, path: copy.path }] : []
     );
@@ -675,27 +742,104 @@ function findsAmong(
   });
 }
 
-/** Compare the images of a query's finds with those of the Owned Copies searched for. */
-async function compareFinds(
+/** A result to compare, with the Owned Copies its title matches and the others its cover may. */
+interface ResultToCompare {
+  result: DoujinSearchResult;
+  gallery: GalleryIdentity;
+  byTitle: CopyInScope[];
+  otherwise: CopyInScope[];
+}
+
+/**
+ * The results of a query worth comparing: finds, with the Owned Copies
+ * searched for, and results that may show one of the query's copies under
+ * another title.
+ */
+function resultsToCompare(
   results: readonly DoujinSearchResult[],
+  planned: ArtistQuery,
+  verdicts: BetterEditionVerdicts,
   search: SharedSearch
-): Promise<ImageVerdicts> {
+): ResultToCompare[] {
+  const found = new Map(
+    findsAmong(results, verdicts, new Map(), search).map((find) => [
+      find.result,
+      find.searchedFor,
+    ])
+  );
+  return results.flatMap((result) => {
+    if (verdicts.held.has(keyOf(result))) return [];
+    const gallery = searchResultIdentity(result);
+    const byTitle = found.get(result) ?? [];
+    const matched = new Set(byTitle.map((copy) => copy.path));
+    const otherwise = planned.copies.flatMap((copy) =>
+      copy.path && !matched.has(copy.path) && mayMatchByCover(gallery, copy)
+        ? [
+            {
+              title: copy.title,
+              source: copy.source,
+              galleryId: copy.galleryId,
+              path: copy.path,
+            },
+          ]
+        : []
+    );
+    return byTitle.length || otherwise.length
+      ? [{ result, gallery, byTitle, otherwise }]
+      : [];
+  });
+}
+
+/** Ask for the images of copies whose titles say nothing about the gallery. */
+const underAnotherTitle = (copies: readonly { path?: string }[]) =>
+  copies.flatMap(({ path: archivePath }) =>
+    archivePath ? [{ archivePath, titlesMatch: false }] : []
+  );
+
+/** Compare one result with the Owned Copies searched for and, should it be a find, with the uncensored ones. */
+async function compareResult(
+  { result, gallery, byTitle, otherwise }: ResultToCompare,
+  images: ImageComparison,
+  search: SharedSearch
+): Promise<ComparedResult> {
+  const verdicts = await images.compare(result, [
+    ...byTitle.map((copy) => ({ archivePath: copy.path, titlesMatch: true })),
+    ...underAnotherTitle(otherwise),
+  ]);
+  const byCover = otherwise.filter((copy) =>
+    matchesByCover(verdicts.get(copy.path))
+  );
+  const uncensored =
+    byTitle.length || byCover.length ? search.uncensoredCopies(gallery) : [];
+  if (!uncensored.length) return { verdicts, byCover, ownedUncensored: false };
+  const owned = await images.compare(result, underAnotherTitle(uncensored));
+  return {
+    verdicts,
+    // Cancelled before it was known: the next search compares it again.
+    byCover: search.signal?.aborted ? [] : byCover,
+    ownedUncensored: [...owned.values()].some(matchesByCover),
+  };
+}
+
+/** Compare the images of a query's results with those of Owned Copies, where they can matter. */
+async function compareResults(
+  results: readonly DoujinSearchResult[],
+  planned: ArtistQuery,
+  search: SharedSearch
+): Promise<ComparedResults> {
   const { images } = search;
   if (!images) return new Map();
-  const finds = await search.withBetterEditions(
+  const toCompare = await search.withBetterEditions(
     results.map(searchResultIdentity),
-    (better) => findsAmong(results, better, search)
+    (found) => resultsToCompare(results, planned, found, search)
   );
   return new Map(
     await Promise.all(
-      finds.map(
-        async ({ result, searchedFor }) =>
+      toCompare.map(
+        async (asked) =>
           [
-            keyOf(result),
-            await images.compare(
-              result,
-              searchedFor.map((copy) => copy.path)
-            ),
+            keyOf(asked.result),
+            await compareResult(asked, images, search),
           ] as const
       )
     )
@@ -703,9 +847,10 @@ async function compareFinds(
 }
 
 /**
- * Commit one accepted query: compare the images of its finds, put its results
- * through the Better Edition check against the search's library snapshot, then
- * store the finds (Better Editions of at least one Owned Copy in scope) and
+ * Commit one accepted query: compare the images of its results where they can
+ * matter, put the results through the Better Edition check against the search's
+ * library snapshot, then store the finds (Better Editions of at least one Owned
+ * Copy in scope, by that check or by their images) and
  * remember the copies the query covered, in one transaction. A query with no
  * finds is remembered all the same; when any write fails, nothing of the query
  * is kept, so the next search sends it again. It also sends again a query
@@ -723,16 +868,16 @@ async function commitQuery(
   results: readonly DoujinSearchResult[],
   search: SharedSearch
 ): Promise<number> {
-  const verdicts = await compareFinds(results, search);
-  const cutShort = verdicts.size > 0 && search.signal?.aborted === true;
+  const compared = await compareResults(results, planned, search);
+  const cutShort = compared.size > 0 && search.signal?.aborted === true;
   const added = await search.withBetterEditions(
     results.map(searchResultIdentity),
-    (better) =>
+    (found) =>
       storeQuery(
         source,
         cutShort ? null : planned,
-        findsAmong(results, better, search),
-        verdicts,
+        findsAmong(results, found, compared, search),
+        compared,
         search
       )
   );
@@ -748,18 +893,12 @@ function storeQuery(
   source: DoujinSource,
   covered: ArtistQuery | null,
   finds: readonly FoundEdition[],
-  verdicts: ImageVerdicts,
+  compared: ComparedResults,
   search: SharedSearch
 ): number {
   const added = getDb().transaction((tx) => {
-    const stored = finds.filter(({ result, improvesOn }) =>
-      storeFind(
-        tx,
-        result,
-        improvesOn,
-        verdicts.get(keyOf(result)),
-        search.inScope
-      )
+    const stored = finds.filter((find) =>
+      storeFind(tx, find, compared.get(keyOf(find.result))?.verdicts, search)
     );
     if (covered) rememberSearched(tx, source, covered);
     return stored;
@@ -779,7 +918,11 @@ interface SharedSearch {
   inScope: InScope;
   /** Better Edition verdicts against the library as the search found it when it started (`LibrarySnapshot`). */
   withBetterEditions: LibrarySnapshot["withBetterEditions"];
-  /** Compares the images of finds and Owned Copies; null when images cannot be read here. */
+  /** The library's Owned Copies, by archive path. */
+  copyAt: ReadonlyMap<string, GalleryIdentity>;
+  /** The uncensored Owned Copies whose images may show a gallery's work, whatever their library. */
+  uncensoredCopies: ReturnType<typeof uncensoredCopies>;
+  /** Compares the images of galleries and Owned Copies; null when images cannot be read here. */
   images: ImageComparison | null;
   log: LogFn;
   checkCancelled: () => void;
@@ -1118,6 +1261,10 @@ export async function runBetterEditionSearch(
   const search: SharedSearch = {
     inScope,
     withBetterEditions: library.withBetterEditions,
+    copyAt: new Map(
+      library.copies.flatMap((copy) => (copy.path ? [[copy.path, copy]] : []))
+    ),
+    uncensoredCopies: uncensoredCopies(library.copies),
     images: await comparisonFor(options),
     log: options.log,
     checkCancelled: options.checkCancelled ?? (() => {}),
